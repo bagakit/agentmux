@@ -1813,8 +1813,7 @@ export async function runBenchmark(options) {
         tmux: { available: true, version: environment.environment.tmux },
         zellij: { available: await commandAvailable('zellij') },
         weztermMux: { available: await commandAvailable('wezterm') },
-        terminalBaseline: { status: 'not_comparable' },
-        relayBaseline: { status: 'not_comparable' }
+        agentDesktops: { status: 'not_comparable' }
       },
       workloads,
       correctness: Object.fromEntries(
