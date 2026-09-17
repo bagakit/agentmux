@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 // Artifact identity only. The adapter verifies the packed manifest and owner receipt
 // with this digest; changing an artifact must not change the Runtime's address.
-export const CTXMUX_MANIFEST_SHA256 = 'cf34c988ccd2800bd7e122bf75feb625910e0d2184792a89a174367c9b34629f'
+export const CTXMUX_MANIFEST_SHA256 = 'c32d7a45d4ab058970f5440d8a07bd2a179f9a5bfd924f509d7d4939e42c572c'
 
 // The already deployed host namespace is durable, independent of artifact identity.
 // Keep the existing address so upgrades reach the same listener, state and healthy Runs.

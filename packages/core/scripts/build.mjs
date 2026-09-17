@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
-const expectedManifestSha256 = 'cf34c988ccd2800bd7e122bf75feb625910e0d2184792a89a174367c9b34629f'
+const expectedManifestSha256 = 'c32d7a45d4ab058970f5440d8a07bd2a179f9a5bfd924f509d7d4939e42c572c'
 const packageRoot = fileURLToPath(new URL('../', import.meta.url))
 const buildRoot = join(packageRoot, '.ctxmux-build')
 const artifactRoot = join(
@@ -42,8 +42,8 @@ try {
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
   if (
     manifest.schema !== 'ctxmux.local-artifacts.v1' ||
-    manifest.source.commit !== 'd5b6c14ac3275c16a0a42befe98fc91bb54351af' ||
-    manifest.source.tree !== '3cdbea382e689c63698a1da3b78e14f1ef01e8c0' ||
+    manifest.source.commit !== '2e28efe33fd9104dcca6ca5e6a0292590a3ddd53' ||
+    manifest.source.tree !== '81003f8494b6f47c7879e673a404e428d8ebb652' ||
     manifest.source.worktree_clean !== true ||
     manifest.product.version !== '0.1.0' ||
     manifest.product.protocol !== 18 ||
