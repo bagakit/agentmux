@@ -78,6 +78,10 @@ function parseDesktopFocusTarget(value: unknown, code: Code): AgentMuxDesktopFoc
     return { kind: 'mote', spaceId: spaceControlId(source.spaceId, 'Mote Space', code, true),
       ...(Object.hasOwn(source, 'eventId') ? { eventId: spaceControlId(source.eventId, 'Mote work event', code, true) } : {}) }
   }
+  if (source.kind === 'mote-group') {
+    fields(source, ['kind', 'groupId'], code)
+    return { kind: 'mote-group', groupId: spaceControlId(source.groupId, 'Mote Group', code, true) }
+  }
   if (source.kind === 'settings') {
     fields(source, ['kind', 'sectionId', 'hostId'], code)
     const sectionId = nullableId(source.sectionId, 'Settings section ID', code)
@@ -172,7 +176,7 @@ function input(value: unknown, code: Code): AgentMuxDesktopInput {
     connected: nullableBoolean(source.connected, 'Input connected', code), visible: nullableBoolean(source.visible, 'Input visible', code), inert: nullableBoolean(source.inert, 'Input inert', code) }
 }
 function presentation(value: unknown, code: Code): AgentMuxDesktopPresentation {
-  const source = fields(value, ['provenance', 'state', 'tabId', 'regionId', 'blockers', 'windowId', 'documentGeneration', 'surface', 'mote', 'goal'], code)
+  const source = fields(value, ['provenance', 'state', 'tabId', 'regionId', 'blockers', 'windowId', 'documentGeneration', 'surface', 'mote', 'moteGroup', 'goal'], code)
   const surface = source.surface === undefined ? undefined : member(source.surface, ['survey', 'recall'] as const, 'Independent surface', code)
   const mote = Object.hasOwn(source, 'mote') ? (() => {
     const value = fields(source.mote, ['spaceId', 'page', 'eventId'], code)
@@ -189,7 +193,10 @@ function presentation(value: unknown, code: Code): AgentMuxDesktopPresentation {
     return { ...(isGoalTicketHash(nodeId) ? { nodeId } : {}), goalId: goalId(value.goalId, 'Presented Goal', code), runtimeId: nullableId(value.runtimeId, 'Presented Goal Runtime', code), namespace: nullableId(value.namespace, 'Presented Goal namespace', code),
       section: member(value.section, ['overview', 'plan', 'activity'] as const, 'Presented Goal section', code) }
   })()
-  const result = { ...(goal ? { goal } : {}), ...(mote ? { mote } : {}), provenance: provenance(source.provenance, code), state: member(source.state, ['main-visible', 'floating', 'window', 'covered', 'pending', 'unknown'], 'Presentation', code),
+  const moteGroup = source.moteGroup === undefined ? undefined : {
+    groupId: spaceControlId(fields(source.moteGroup, ['groupId'], code).groupId, 'Presented Mote Group', code, true)
+  }
+  const result = { ...(moteGroup ? { moteGroup } : {}), ...(goal ? { goal } : {}), ...(mote ? { mote } : {}), provenance: provenance(source.provenance, code), state: member(source.state, ['main-visible', 'floating', 'window', 'covered', 'pending', 'unknown'], 'Presentation', code),
     ...documentIdentity(source, source.state === 'window' || surface !== undefined, code), ...(surface ? { surface } : {}),
     tabId: nullableId(source.tabId, 'Presented Tab', code), regionId: nullableId(source.regionId, 'Presented Region', code),
     blockers: list(source.blockers, value => member(value, ['settings', 'quick-switcher'] as const, 'Overlay blocker', code), code) }
@@ -296,6 +303,8 @@ export function parseDesktopFocusSuccessReceipt(value: unknown): AgentMuxControl
         result.presentation.mote.spaceId !== original.spaceId || result.presentation.mote.page !== (original.eventId === undefined ? 'discussion' : 'threads') ||
         result.presentation.mote.eventId !== (original.eventId ?? null)) fail('Mote receipt identities or original thread presentation are mismatched.', code)
     }
+    if (requested.kind === 'mote-group' && (result.presentation.state !== 'floating' || result.presentation.moteGroup?.groupId !== requested.groupId))
+      fail('Mote Group receipt does not confirm the exact visible conversation.', code)
     if (requested.kind === 'space') {
       const { kind: _, ...parent } = requested
       if (actual.surface !== 'space' || !actual.space || Object.entries(parent).some(([key, id]) => actual.space![(key === 'displayWorkspaceId' ? 'workspaceId' : key) as keyof AgentMuxDesktopSpaceSelection] !== id)) {
@@ -305,12 +314,16 @@ export function parseDesktopFocusSuccessReceipt(value: unknown): AgentMuxControl
   }
   if (result.focus.agent?.state === 'visible' && (navigation.selection.surface !== 'focus' || navigation.selection.focusView !== 'list' || !independent && result.presentation.state !== 'main-visible'))
     fail('A visible Focus Agent requires the actual Focus list presentation.', code)
-  const map = presentedSurface === 'focus' && navigation.selection.focusView === 'map'
+  const groupView = result.presentation.moteGroup
+  if (groupView && (navigation.requested.kind !== 'mote-group' || navigation.requested.groupId !== groupView.groupId ||
+    result.presentation.state !== 'floating' || result.presentation.provenance !== 'observed' ||
+    result.presentation.tabId !== null || result.presentation.regionId !== null)) fail('Invalid floating Group presentation.', code)
+  const map = !groupView && presentedSurface === 'focus' && navigation.selection.focusView === 'map'
   if (map && (result.presentation.tabId !== null || result.presentation.regionId !== null || result.presentation.windowId !== undefined ||
     result.presentation.documentGeneration !== undefined || result.presentation.state === 'floating' || result.presentation.state === 'window')) {
     fail('A map presentation cannot identify a retained, borrowed or native Region.', code)
   }
-  if (result.presentation.state === 'main-visible' || result.presentation.state === 'floating' || result.presentation.state === 'window') {
+  if (!groupView && (result.presentation.state === 'main-visible' || result.presentation.state === 'floating' || result.presentation.state === 'window')) {
     const survey = navigation.selection.survey
     const presented = presentedSurface === 'space' ? navigation.selection.space
       : presentedSurface === 'survey' && survey ? ('zoneId' in survey ? survey.active
@@ -331,7 +344,7 @@ export function parseDesktopFocusSuccessReceipt(value: unknown): AgentMuxControl
       (result.presentation.state === 'window' && observedInput.after.scope !== 'window') ||
       (result.presentation.windowId !== undefined && (observedInput.after.windowId !== result.presentation.windowId ||
         observedInput.after.documentGeneration !== result.presentation.documentGeneration)))) ||
-    (!result.partial && (navigation.state === 'rejected' || navigation.state === 'unconfirmed' || (navigation.requested.kind !== 'settings' && result.presentation.state !== 'main-visible' && result.presentation.state !== 'window') ||
+    (!result.partial && (navigation.state === 'rejected' || navigation.state === 'unconfirmed' || (navigation.requested.kind !== 'settings' && !groupView && result.presentation.state !== 'main-visible' && result.presentation.state !== 'window') ||
       observedInput.outcome === 'unavailable' || observedInput.outcome === 'unconfirmed'))) fail('Focus receipt confirmation is inconsistent.', code)
   const receipt = { schemaVersion: 5 as const, requestId: spaceControlId(source.requestId, 'Receipt Request', code), ok: true as const, operation: 'focus' as const, result }
   budget(receipt, code)

@@ -188,7 +188,7 @@ import type { WorkbenchPresentation } from './lib/workbench-presentation'
 import { mainRegionReference, desktopMainSurface, desktopSelection, desktopSpaceSelectionAfterClose, resolveDesktopSpaceSelection, resolveDesktopMoteSelection, resolveWorkbenchOccurrenceSelection, reconcileWorkbenchSpaceSelection, workbenchSelectionCatalog, sessionWorkbenchReferences, type SessionLocationReference, projectWorkbenchSpaceSelection, workbenchObjectLayout, restoreWorkbenchSpaceSelection, DesktopFocusFailure } from './lib/desktop-focus-navigation'
 import type { FocusAgentReveal, FocusAgentTarget } from './lib/focus-agent-navigation'
 import { presentKnowledgeSurface } from './lib/knowledge-surface-navigation'
-import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, readDesktopOverlays, requestDesktopSettingsNavigation, requestDesktopSurveyNavigation, requestDesktopFocusWorkfaceReveal, readGoalReadingPresentation, readFocusAgentPresentation, readMoteLinkPresentation, awaitDesktopPresentation, desktopInputPreserved } from './lib/desktop-presentation'
+import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, readDesktopOverlays, requestDesktopSettingsNavigation, requestDesktopSurveyNavigation, requestDesktopFocusWorkfaceReveal, readGoalReadingPresentation, readFocusAgentPresentation, readMoteLinkPresentation, readMoteGroupPresentation, awaitDesktopPresentation, desktopInputPreserved } from './lib/desktop-presentation'
 import { refreshNotebookLibrary, restoreNotebookRecoveries, useNotebookLibrary, type NotebookRecovery } from './lib/notebook-library'
 import type { AgentMuxDesktopSpaceSelection, AgentMuxDesktopFocusResult, AgentMuxSpatialSave, AgentMuxSpatialIssue } from '@agentmux/core/control'
 import type { SpaceZoneBindings, SpatialRequestBinding } from '../../shared/space-addresses'
@@ -248,7 +248,7 @@ import type { AgentCapabilities, AgentCatalogEntry, AgentMuxInteractionResponse 
 import { EMPTY_LAUNCHER_OPTIONS, updateLauncherOption, type LauncherOptionDrafts, type LauncherProviderOptions } from './lib/launcher-option-draft'
 import { expandSemanticReferences } from '@agentmux/client-ui/composer-semantic-reference'
 import { primaryMoteExecutorChoice } from './lib/primary-mote-executor'
-import { requestPmoTeamsTopicFloatingOpen, readPmoTeamsTopicFloatingState, subscribePmoTeamsTopicFloatingState, initializeMoteFloatingPreferences, moteFloatingUnreadEditsPending, reconcileMoteRegionClose } from './lib/pmo-teams-topic-floating'
+import { requestMoteGroupFloatingOpen, requestPmoTeamsTopicFloatingOpen, readPmoTeamsTopicFloatingState, subscribePmoTeamsTopicFloatingState, initializeMoteFloatingPreferences, moteFloatingUnreadEditsPending, reconcileMoteRegionClose } from './lib/pmo-teams-topic-floating'
 import { validateAgentPromptCondition, type AgentPromptCondition } from '@agentmux/core/prompt-condition'
 import type {
   AgentLaunchInput,
@@ -8520,6 +8520,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       })
       signal?.addEventListener('abort', stopObservingNavigation, { once: true })
       const issues: AgentMuxSpatialIssue[] = []
+      const groupTarget = request.target.kind === 'mote-group' ? request.target : undefined
+      const beforeGroup = groupTarget ? readPmoTeamsTopicFloatingState() : null
       const goalTarget = request.target.kind === 'goal' ? request.target : undefined
       const nodeId = goalTarget?.nodeId, goalSection = nodeId === undefined ? goalTarget?.section : 'plan'
       const needsGoalOwner = goalTarget && (goalTarget.runtimeId !== undefined || nodeId !== undefined || goalTarget.bound)
@@ -8547,6 +8549,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           }
           sourceGoal = demand
         } catch (error) { sourceFailure = error }
+        if (groupTarget) try {
+          const { group } = await api.moteGroup.call('space.mote.group.inspect',
+            { groupId: groupTarget.groupId, limit: 1, receiptProjection: 'stored' })
+          if (group.id !== groupTarget.groupId)
+            throw new Error('The Group owner returned a different conversation.')
+        } catch (error) { sourceFailure = error }
       } finally { stopObservingNavigation(); signal?.removeEventListener('abort', stopObservingNavigation) }
       const currentFacts = get()
       const topics = scratchTopicsForConfig(currentFacts.config, currentFacts.scratchTopicSnapshots) ?? []
@@ -8565,6 +8573,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       let navigationState: AgentMuxDesktopFocusResult['navigation']['state'] = 'applied'
       let moteEntryToken: string | undefined
+      let groupSelection: ReturnType<typeof readPmoTeamsTopicFloatingState> = null
       try {
         requireActive()
         if (navigationChanged || fileNavigationSelection(get()) !== originalNavigation || goalReadingToken !== undefined && get().goalReadingEntry?.token !== goalReadingToken) throw new DesktopFocusFailure({ step: 'navigation', code: 'NAVIGATION_CHANGED',
@@ -8588,6 +8597,15 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           set({ mainSurface: 'board', regionCaretFocus: null, workbenchNavigationInputPolicy: request.inputPolicy,
             goalReadingEntry: goalSection ? { goalId: request.target.goalId, ...(address ? { runtimeId: address.runtimeId, namespace: address.namespace } : {}),
               section: goalSection, ...(ticketNodeId ? { ticketNodeId } : {}), phase: 'ready', token: goalReadingToken! } : null })
+        } else if (request.target.kind === 'mote-group') {
+          const { groupId } = request.target
+          const currentGroup = readPmoTeamsTopicFloatingState()
+          if (currentGroup?.open !== beforeGroup?.open || currentGroup?.groupSelection !== beforeGroup?.groupSelection)
+            throw new DesktopFocusFailure({ step: 'navigation', code: 'NAVIGATION_CHANGED',
+              message: 'The Mote selection changed while the original Group was being read.', recovery: 'Open the Group link again to replace the newer selection.' })
+          if (readMoteGroupPresentation(groupId)) navigationState = 'unchanged'
+          else requestMoteGroupFloatingOpen(groupId)
+          groupSelection = readPmoTeamsTopicFloatingState()
         } else if (request.target.kind === 'mote') {
           if (request.target.address) throw new DesktopFocusFailure({step:'target',code:'SPACE_LINK_UNRESOLVED',message:'Resolve the exact public Mote address at its original Core before navigation.',recovery:'Keep the original link and use space link resolve; the current workface is kept.'})
           const resolved = resolveDesktopMoteSelection(get(), catalog, request.target.spaceId)
@@ -8631,7 +8649,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const expected = readSelection()
       let caretIntentNonce: number | undefined
       const revealRequestId = request.target.kind === 'focus-agent' ? get().focusAgentReveal?.requestId : undefined
-      if (navigationState !== 'rejected' && request.target.kind !== 'focus-agent' && request.target.kind !== 'settings' && JSON.stringify(expected) === JSON.stringify(beforeSelection)) navigationState = 'unchanged'
+      if (navigationState !== 'rejected' && request.target.kind !== 'focus-agent' && request.target.kind !== 'settings' && !groupTarget && JSON.stringify(expected) === JSON.stringify(beforeSelection)) navigationState = 'unchanged'
       if (navigationState !== 'rejected' && request.inputPolicy === 'target' && expected.space?.tabId && expected.space.regionId) {
         const observed = readDesktopPresentation(expected, get().tabs, independent)
         if (observed.overlays.provenance === 'observed' && !observed.presentation.blockers.length) {
@@ -8647,6 +8665,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (request.target.kind === 'mote' && !request.target.address) return get().moteDiscussionEntry?.token !== moteEntryToken ||
           actual.space?.spaceId !== request.target.spaceId || Boolean('spaceId' in request.target && readMoteLinkPresentation(request.target))
         if (JSON.stringify(actual) !== JSON.stringify(expected)) return true
+        if (groupTarget) return readPmoTeamsTopicFloatingState()?.groupSelection !== groupSelection?.groupSelection ||
+          Boolean(readMoteGroupPresentation(groupTarget.groupId))
         if (goalPresentationTarget && requiresGoalPresentation) return (goalSection !== undefined && get().goalReadingEntry?.token !== goalReadingToken) ||
           Boolean(readGoalReadingPresentation(goalPresentationTarget))
         const observed = readDesktopPresentation(actual, get().tabs, independent)
@@ -8658,8 +8678,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           ((observed.presentation.state === 'main-visible' || observed.presentation.state === 'floating' || observed.presentation.state === 'window') &&
             (request.inputPolicy === 'preserve' || captureDesktopInput(get().tabs).fact.regionId === expected.space?.regionId))
       }, signal)
-      const save = request.target.kind === 'settings' ? { layoutApplied: false, clientStateWritten: false, storageFlushRequested: false,
-        diskDurability: 'unconfirmed' as const, reason: 'Settings navigation is transient. The original workface selection and preferences are unchanged.' } : navigationState === 'rejected' ? { layoutApplied: false, clientStateWritten: false, storageFlushRequested: false,
+      const save = request.target.kind === 'settings' || groupTarget ? { layoutApplied: false, clientStateWritten: false, storageFlushRequested: false,
+        diskDurability: 'unconfirmed' as const, reason: 'This view does not persist a workbench selection.' } : navigationState === 'rejected' ? { layoutApplied: false, clientStateWritten: false, storageFlushRequested: false,
         diskDurability: 'unconfirmed' as const, reason: 'No selection was applied.' } : await saveWorkbenchSelection(true)
       const selection = readSelection()
       const retainedMote = request.target.kind === 'mote' && selection.space?.spaceId === request.target.spaceId && get().moteDiscussionEntry?.token === moteEntryToken
@@ -8689,6 +8709,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         navigationState = 'unconfirmed'
         issues.push({ step: 'presentation', code: 'GOAL_READING_UNCONFIRMED', message: 'The exact original Goal reading position has not been visibly confirmed.',
           recovery: 'The original link, later selection and drafts are retained. Open that same Goal again when its original source is available.' })
+      }
+      if (groupTarget && navigationState !== 'rejected') {
+        const visible = readPmoTeamsTopicFloatingState()?.groupSelection === groupSelection?.groupSelection &&
+          readMoteGroupPresentation(groupTarget.groupId)
+        if (visible) observed.presentation = { provenance: 'observed', state: 'floating', tabId: null, regionId: null,
+          blockers: observed.presentation.blockers, moteGroup: visible }
+        else {
+          navigationState = 'unconfirmed'
+          issues.push({ step: 'presentation', code: 'MOTE_GROUP_PRESENTATION_UNCONFIRMED',
+            message: 'The original Group conversation could not be confirmed as visible.', recovery: 'Open the original link again when its Group is available.' })
+        }
       }
       const motePresentation = request.target.kind === 'mote' && !request.target.address ? readMoteLinkPresentation(request.target) : null
       if (motePresentation) observed.presentation = { ...observed.presentation, mote: motePresentation }
@@ -8721,7 +8752,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         get().clearRegionCaretFocus(caretIntentNonce)
       }
       const partial = navigationState === 'rejected' || navigationState === 'unconfirmed' || (request.target.kind !== 'settings' && observed.presentation.state !== 'main-visible' && observed.presentation.state !== 'window' && observed.presentation.state !== 'floating') ||
-        inputOutcome === 'unavailable' || inputOutcome === 'unconfirmed' || request.target.kind !== 'settings' && !save.clientStateWritten
+        inputOutcome === 'unavailable' || inputOutcome === 'unconfirmed' || request.target.kind !== 'settings' && !groupTarget && !save.clientStateWritten
       if (partial && navigationState !== 'rejected') {
         const notice = { step: 'presentation', code: 'DESKTOP_PRESENTATION_PARTIAL',
           message: `Main selection is kept. Presentation: ${observed.presentation.state}; input: ${inputOutcome}.`,

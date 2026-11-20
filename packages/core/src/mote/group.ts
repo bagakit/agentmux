@@ -7,6 +7,7 @@ import { parseAgentScheduleTiming, type AgentScheduleTiming } from '../agent-sch
 import { scheduleMatchesCreation, validateScheduleRpcResult, type ScheduleResultMap } from '../public-rpc-schedules.js'
 import type { MoteScheduleContext, MoteScheduledRecipient } from './scheduled-work.js'
 import { parsePrivateImageUploads } from './private-images.js'
+import { formatAmuxObjectLink } from '../sharing.js'
 
 /** Maximum message length in UTF-16 code units, shared with Group composers. */
 export const MOTE_GROUP_MAX_BODY_LENGTH = 64 * 1024
@@ -63,6 +64,7 @@ type GroupReceiptProjection = { receiptProjection?: 'stored' }
 const groupEdits = ['groupId', 'operationId', 'expectedRevision'] as const
 const groupFiles = ['groupId', 'inputOperationId'] as const
 export type MoteGroupParamsMap = {
+  'space.mote.group.directory': Page
   'space.mote.group.list': Page & GroupMainSource & GroupReceiptProjection & { moteId?: string; includeLastAssignment?: true }
   'space.mote.group.create': { operationId: string; name: string; members: MotePreferencesTarget[];
     avatarMoteIds?: string[]; announcement?: string; topic?: MotePreferencesTarget; adminMoteIds?: string[] } & GroupMainSource
@@ -81,6 +83,7 @@ export type MoteGroupParamsMap = {
   'space.mote.group.reply': { groupId: string; operationId: string; inputOperationId: string; body: string }
 }
 export type MoteGroupResultMap = {
+  'space.mote.group.directory': { groups: { id: string; name: string; url: string }[]; nextBeforeSequence: number | null }
   'space.mote.group.list': { groups: MoteGroupSummary[]; nextBeforeSequence: number | null }
   'space.mote.group.create': { group: MoteGroupSummary }
   'space.mote.group.update': { group: MoteGroupSummary }
@@ -97,6 +100,7 @@ export type MoteGroupResultMap = {
 }
 export type MoteGroupMethod = keyof MoteGroupParamsMap
 export const MOTE_GROUP_METHODS = {
+  'space.mote.group.directory': 'short',
   'space.mote.group.list': 'short', 'space.mote.group.create': 'long', 'space.mote.group.inspect': 'short',
   'space.mote.group.send': 'long', 'space.mote.group.retry': 'long', 'space.mote.group.reply': 'short',
   'space.mote.group.schedule': 'long',
@@ -155,6 +159,7 @@ function page(p: Record<string, unknown>): void {
   if (p.beforeSequence !== undefined) field('beforeSequence', 'Use the original positive page cursor.', () => number(p.beforeSequence, requestCode, 1))
 }
 const requestFields = {
+  'space.mote.group.directory': ['beforeSequence', 'limit'],
   'space.mote.group.list': ['moteId', 'beforeSequence', 'limit', 'sourceMote', 'includeLastAssignment', 'receiptProjection'],
   'space.mote.group.create': ['operationId', 'name', 'members', 'avatarMoteIds', 'announcement', 'topic', 'adminMoteIds', 'sourceMote'],
   'space.mote.group.update': [...groupEdits, 'avatarMoteIds', 'announcement', 'topic', 'adminMoteIds'],
@@ -209,7 +214,9 @@ export function parseMoteGroupParams<M extends MoteGroupMethod>(method: M, value
       if (required && !values.length) return invalid(code)
       unique(values, code)
     })
-  if (method === 'space.mote.group.list') {
+  if (method === 'space.mote.group.directory') {
+    page(p)
+  } else if (method === 'space.mote.group.list') {
     page(p)
     if (p.moteId !== undefined) id('moteId')
     if (p.includeLastAssignment !== undefined) field('includeLastAssignment', 'Use true with a Mote scope to include the latest original assignment.',
@@ -355,6 +362,17 @@ export function parseMoteGroupResult<M extends MoteGroupMethod>(method: M, value
       !scheduleMatchesCreation(schedule, { ...timing, prompt: body, target: { hostId, agentSessionId, providerId, workspacePath },
         ...(schedule.inputEpoch ? { inputEpoch: schedule.inputEpoch } : {}) })) return invalid(code)
     return result as MoteGroupResultMap[M]
+  } else if (method === 'space.mote.group.directory') {
+    const p = rpcRecord(value, ['groups', 'nextBeforeSequence'], code), query = input as Page
+    const ids = list(p.groups, code, query.limit ?? 100, entry => {
+      const group = rpcRecord(entry, ['id', 'name', 'url'], code)
+      const id = string(group.id, code)
+      string(group.name, code, 120)
+      if (group.url !== formatAmuxObjectLink({ kind: 'mote-group', groupId: id })) return invalid(code)
+      return id
+    })
+    unique(ids, code)
+    if (p.nextBeforeSequence !== null) number(p.nextBeforeSequence, code, 1, (query.beforeSequence ?? Number.MAX_SAFE_INTEGER) - 1)
   } else if (method === 'space.mote.group.list') {
     const p = rpcRecord(value, ['groups', 'nextBeforeSequence'], code), query = input as MoteGroupParamsMap['space.mote.group.list']
     const groups = list(p.groups, code, query.limit ?? 100, parseMoteGroupSummary)

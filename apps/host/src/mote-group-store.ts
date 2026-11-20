@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { mkdir, stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { AgentMuxError, parseMoteGroupMessage, parseMoteGroupSummary, type MoteGroupDelivery,
+import { AgentMuxError, formatAmuxObjectLink, parseMoteGroupMessage, parseMoteGroupSummary, type MoteGroupDelivery,
   type MoteGroupMember, type MoteGroupMessage, type MoteGroupSettings, type MoteGroupSummary } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { MoteChatPreparedLaunch } from '@agentmux/connectors'
 import type { MoteWorkOccurrence, MoteWorkPublication, ScheduleHistoryQuery, ScheduleHistoryReading } from '@agentmux/core/schedule-rpc'
-import type { MoteGroupCallContext } from '@agentmux/core'
+import type { MoteGroupCallContext, MoteGroupResultMap } from '@agentmux/core'
 import { readMotePublicationHistory } from './mote-publication-history.js'
 
 const applicationIds = { group: 0x414d4752, direct: 0x414d444d }
@@ -197,6 +197,17 @@ export class MoteGroupStore {
       for (const record of records)
         this.writeMember(db, id, this.kind === 'group' ? this.invited(id, record, operationId, settings.announcement, now) : record)
       return this.group(db, this.originalGroup(db, id))
+    })
+  }
+
+  async directory(before: number, limit: number): Promise<MoteGroupResultMap['space.mote.group.directory']> {
+    return this.read({ groups: [], nextBeforeSequence: null }, db => {
+      const rows = db.prepare('SELECT id,name,sequence FROM groups WHERE sequence < ? ORDER BY sequence DESC LIMIT ?').all(before, limit + 1)
+      const groups = rows.slice(0, limit).map(row => {
+        const id = String(row.id)
+        return { id, name: String(row.name), url: formatAmuxObjectLink({ kind: 'mote-group', groupId: id }) }
+      })
+      return { groups, nextBeforeSequence: rows.length > limit ? Number(rows[limit - 1]!.sequence) : null }
     })
   }
 

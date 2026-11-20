@@ -8,6 +8,7 @@
 .mobile-mote-groups__row small { color: var(--text-3); font-size: var(--fs-meta); }
 .mobile-mote-groups__thread { min-width: 0; }
 .mobile-mote-groups :is(.agent-button, .mote-group__views button, .mote-group__recipients button, .mote-group__members button, .mote-group__quiet-action) { min-height: 44px; }
+.mobile-mote-groups .mote-group__quiet-action { min-inline-size: 44px; justify-content: center; }
 .mobile-sheet--mote-groups { display: flex; flex-direction: column; }
 .mobile-sheet--mote-groups > .mobile-mote-groups { overflow: auto; }
 .mobile-mote-groups-entry { margin-inline: 12px; }

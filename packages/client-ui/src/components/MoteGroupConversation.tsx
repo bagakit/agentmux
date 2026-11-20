@@ -3,6 +3,9 @@ import type { AgentMuxRpcParams, AgentMuxRpcResult } from '@agentmux/core'
 import { MOTE_GROUP_MAX_BODY_LENGTH, type MoteGroupMember, type MoteGroupMessage, type MoteGroupMethod, type MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { mintObjectId } from '@agentmux/core/object-id'
+import { formatAmuxObjectLink } from '@agentmux/core/sharing'
+import { useMarkdownCopyText } from '../platform.js'
+import { useContentCopyAction } from '../lib/use-content-copy-action.js'
 import { Button } from './Button.js'
 import { IconButton } from './IconButton.js'
 import { SearchInput } from '../input/SearchInput.js'
@@ -113,6 +116,18 @@ export function useMoteGroups(call: MoteGroupCall, { enabled = true, moteId }: {
     if (page.key === moteId && page.next !== null) void read(page.next)
   }, [read, moteId, page])
   return { groups: page.key === moteId ? page.groups : [], error, loading, refresh, observe, loadMore, hasMore: page.key === moteId && page.next !== null }
+}
+
+function CopyMoteGroupLink({ groupId }: { groupId: string }) {
+  const copyText = useMarkdownCopyText()
+  const copy = useContentCopyAction(groupId, copyText, true, 1800)
+  if (!copyText) return null
+  const label = copy.state === 'copied' ? '已复制群链接' : copy.state === 'failed' ? '重试复制群链接' : '复制群链接'
+  return <button type="button" className="mote-group__quiet-action" aria-label={label} title={label}
+    aria-busy={copy.state === 'copying' || undefined}
+    onClick={() => { void copy.copy(formatAmuxObjectLink({ kind: 'mote-group', groupId })) }}>
+    <SemanticIcon name={copy.state === 'copied' ? 'status.copied' : copy.state === 'failed' ? 'status.failed' : 'object.link'} size={15} />
+  </button>
 }
 
 export function MoteGroupConversation(props: Props) {
@@ -500,12 +515,13 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     if (article) { article.scrollIntoView({ block: 'nearest' }); article.focus({ preventScroll: true }) }
   }
   const author = (message: MoteGroupMessage) => message.author.kind === 'system' ? '群公告' : message.author.kind === 'mote' ? message.author.name : message.author.id === viewerId ? '我' : '用户'
-  return <section className="mote-group" hidden={!active} aria-label={group?.name ?? '群聊'} onKeyDown={handleEscape} data-group-local-escape={membersOpen || undefined}>
+  return <section className="mote-group" hidden={!active} aria-label={group?.name ?? '群聊'} onKeyDown={handleEscape} data-mote-group-id={group && !moteId && !membersOpen ? group.id : undefined} data-group-local-escape={membersOpen || undefined}>
     <header className="mote-group__header mote-group__conversation-header">
       <div className="mote-group__identity"><MoteGroupAvatar memberIds={group?.avatarMoteIds ?? []} members={group?.members ?? []} renderMoteAvatar={renderMoteAvatar} />
         <div><h2>{group?.name ?? '群聊'}</h2>
           {group ? <p>{member ? `正在查看 ${member.name} 的群内视角` : `${activeMembers.length} 位 Mote`}</p> : null}</div></div>
       <div className="mote-group__header-actions">
+        {group ? <CopyMoteGroupLink key={group.id} groupId={group.id} /> : null}
         {boundTopic && onOpenTopicFiles ? <button type="button" className="mote-group__quiet-action" aria-label="群文件" title={topicName || '群文件'}
           onClick={event => onOpenTopicFiles(boundTopic, event.currentTarget)}><SemanticIcon name="object.folder" size={15} /><span>{topicName || '群文件'}</span></button> : null}
         {group ? <button ref={groupDetailsButton} type="button" className="mote-group__quiet-action" aria-expanded={membersOpen} onClick={() => setMembersOpen(open => !open)}>群资料</button> : null}

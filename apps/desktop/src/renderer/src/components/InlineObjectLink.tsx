@@ -13,6 +13,7 @@ const ThemeObjectTabIcon = semanticIconComponent('object.tab')
 const ThemeObjectSpacesIcon = semanticIconComponent('object.spaces')
 const ThemeObjectZoneIcon = semanticIconComponent('object.zone')
 const ThemeObjectCapsuleIcon = semanticIconComponent('object.browser')
+const ThemeObjectGroupIcon = semanticIconComponent('object.team')
 const ThemeObjectHostIcon = semanticIconComponent('object.host')
 const ThemeStatusCopiedIcon = semanticIconComponent('status.copied')
 const ThemeActionCopyIcon = semanticIconComponent('action.copy')
@@ -24,9 +25,9 @@ export function InlineObjectLink({ uri, target, label }: ObjectLinkReference) {
   const copied = copiedUri === uri
   if (target.kind === 'mote') return <MoteReference uri={uri} target={target} {...(label ? { label } : {})} />
   if (target.kind === 'agent') return <InlineAgentLink uri={uri} agentSessionId={target.agentSessionId} {...(label ? {label} : {})} />
-  const kind = target.kind === 'goal' ? target.nodeId !== undefined ? 'Ticket' : target.section === 'plan' ? 'Goal plan' : 'Goal' : target.kind === 'host' ? 'Node' : target.kind === 'region' ? 'Region' : target.kind === 'tab' ? 'Tab' : target.kind === 'space' ? 'Space' : target.kind === 'capsule' ? 'Capsule' : 'Zone'
-  const id = target.kind === 'goal' ? target.nodeId ?? target.goalId : target.kind === 'host' ? target.alias + (target.resource ? ` / ${target.resource.kind === 'agent' ? 'Agent' : 'Capsule'} / ${target.resource.kind === 'agent' ? target.resource.agentSessionId : target.resource.capsuleId}` : '') : target.kind === 'region' ? target.regionId : target.kind === 'tab' ? target.tabId : target.kind === 'space' ? target.spaceId : target.kind === 'capsule' ? target.capsuleId : target.zoneId
-  const Icon = target.kind === 'goal' ? ThemeObjectGoalIcon : target.kind === 'host' ? ThemeObjectHostIcon : target.kind === 'region' ? ThemeObjectRegionIcon : target.kind === 'tab' ? ThemeObjectTabIcon : target.kind === 'space' ? ThemeObjectSpacesIcon : target.kind === 'capsule' ? ThemeObjectCapsuleIcon : ThemeObjectZoneIcon
+  const kind = target.kind === 'goal' ? target.nodeId !== undefined ? 'Ticket' : target.section === 'plan' ? 'Goal plan' : 'Goal' : target.kind === 'host' ? 'Node' : target.kind === 'region' ? 'Region' : target.kind === 'tab' ? 'Tab' : target.kind === 'space' ? 'Space' : target.kind === 'capsule' ? 'Capsule' : target.kind === 'mote-group' ? '群聊' : 'Zone'
+  const id = target.kind === 'goal' ? target.nodeId ?? target.goalId : target.kind === 'host' ? target.alias + (target.resource ? ` / ${target.resource.kind === 'agent' ? 'Agent' : 'Capsule'} / ${target.resource.kind === 'agent' ? target.resource.agentSessionId : target.resource.capsuleId}` : '') : target.kind === 'region' ? target.regionId : target.kind === 'tab' ? target.tabId : target.kind === 'space' ? target.spaceId : target.kind === 'capsule' ? target.capsuleId : target.kind === 'mote-group' ? target.groupId : target.zoneId
+  const Icon = target.kind === 'goal' ? ThemeObjectGoalIcon : target.kind === 'host' ? ThemeObjectHostIcon : target.kind === 'region' ? ThemeObjectRegionIcon : target.kind === 'tab' ? ThemeObjectTabIcon : target.kind === 'space' ? ThemeObjectSpacesIcon : target.kind === 'capsule' ? ThemeObjectCapsuleIcon : target.kind === 'mote-group' ? ThemeObjectGroupIcon : ThemeObjectZoneIcon
   return <span className="inline-object-link" data-object-link={uri}>
     <button type="button" className="inline-object-link__open" data-object-link-open={target.kind}
       title={`${kind}: ${id}\n${uri}`} onClick={() => { void api.ui.openObjectLink(uri).catch(useAppStore.getState().reportError) }}>

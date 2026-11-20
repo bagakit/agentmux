@@ -46,6 +46,7 @@ export type AmuxObjectLinkTarget =
   | { kind: 'space'; spaceId: string }
   | { kind: 'zone'; zoneId: string }
   | { kind: 'capsule'; capsuleId: string }
+  | { kind: 'mote-group'; groupId: string }
   | { kind: 'mote'; spaceId: string; eventId?: string; address?: never }
   | { kind: 'mote'; address: SpaceLinkAddress; spaceId?: never; eventId?: never }
 
@@ -120,6 +121,7 @@ export function formatAmuxObjectLink(target: AmuxObjectLinkTarget): string {
     : target.kind === 'tab' ? target.tabId
     : target.kind === 'space' || target.kind === 'mote' ? target.spaceId
     : target.kind === 'zone' ? target.zoneId
+    : target.kind === 'mote-group' ? target.groupId
     : target.kind === 'capsule' ? target.capsuleId : undefined
   if (typeof id !== 'string' || !id) throw new TypeError('An exact original object identity is required.')
   const eventId = target.kind === 'mote' ? target.eventId : undefined
@@ -158,7 +160,7 @@ export function parseAmuxObjectLink(raw: string): AmuxObjectLinkTarget {
     if (formatAmuxObjectLink(target) !== raw) throw new TypeError('The Node link encoding is not canonical.')
     return target
   }
-  const match = /^amux:\/\/(agent|region|tab|space|zone|capsule|mote)\/([^/?#]+)(?:\/thread\/([^/?#]+))?$/u.exec(raw)
+  const match = /^amux:\/\/(agent|region|tab|space|zone|capsule|mote|mote-group)\/([^/?#]+)(?:\/thread\/([^/?#]+))?$/u.exec(raw)
   if (!match || match[3] !== undefined && match[1] !== 'mote') throw new TypeError('Choose an exact amux object link or a Mote thread link.')
   const id = decodeURIComponent(match[2]!)
   const target: AmuxObjectLinkTarget = match[1] === 'agent' ? { kind: 'agent', agentSessionId: id }
@@ -167,6 +169,7 @@ export function parseAmuxObjectLink(raw: string): AmuxObjectLinkTarget {
     : match[1] === 'space' ? { kind: 'space', spaceId: id }
     : match[1] === 'zone' ? { kind: 'zone', zoneId: id }
     : match[1] === 'capsule' ? { kind: 'capsule', capsuleId: id }
+    : match[1] === 'mote-group' ? { kind: 'mote-group', groupId: id }
     : { kind: 'mote', spaceId: id, ...(match[3] === undefined ? {} : { eventId: decodeURIComponent(match[3]) }) }
   if (formatAmuxObjectLink(target) !== raw) throw new TypeError('The object link encoding is not an exact original identity.')
   return target

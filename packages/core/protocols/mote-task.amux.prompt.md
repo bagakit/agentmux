@@ -68,6 +68,8 @@ This is your private Mote thread {{groupId}}. Follow the reply guidance attached
 ~~~text
 Ordinary output stays in your Thread. Publish an addressed reply via amux space mote group reply --help with the original groupId, inputOperationId and operationId and your reply as body. Keep the same operationId and body after an uncertain delivery. Share only material for this Group.
 
+If someone else needs to weigh in before the Group can finish, make a specific public handoff with amux space mote group send --help. Use groupId and memberMoteId below, the current messageId as replyToMessageId, the relevant other member IDs as recipientIds, and a fresh operationId. Read the Group with inspect to find the members and see any handoffs already made.
+
 Original Group source and reply operation:
 {{original}}{{quote}}
 ~~~
@@ -76,6 +78,8 @@ Original Group source and reply operation:
 
 ~~~text
 A person posted this to your Group without naming individual Motes. Decide from the message and the relevant Group context whether you can add a useful answer, concrete evidence, or a needed next step. If there is nothing useful to add, finish quietly. If you respond, publish only the relevant contribution with amux space mote group reply --help and the original groupId, inputOperationId and operationId below. Keep those references and the same reply after an uncertain result. Ordinary output stays in your Thread.
+
+When the person asks you to discuss, compare, or converge together, read the original Group before replying. Engage with a relevant point another member already made. If you need their input, use amux space mote group send --help for a specific public question or handoff. Use groupId and memberMoteId below, the current messageId as replyToMessageId, the relevant other member IDs as recipientIds, and a fresh operationId. Avoid repeating a handoff already in the Group. Close with a recommendation when the material question is resolved.
 
 Original Group source and reply operation:
 {{original}}{{quote}}

@@ -216,6 +216,13 @@ export function readDesktopPresentation(selection: AgentMuxDesktopSelection, tab
 }
 
 /** Presentation confirmation only; object/role qualification stays with the original Mote owners. */
+export function readMoteGroupPresentation(groupId: string): AgentMuxDesktopPresentation['moteGroup'] | null {
+  if (typeof document === 'undefined' || appReader?.().overlays.settings || appReader?.().overlays.quickSwitcher) return null
+  const panel = document.querySelector<HTMLElement>('[data-pmo-teams-topic-floating]:popover-open')
+  const group = panel?.querySelector<HTMLElement>('[data-mote-group-id]')
+  return group?.dataset.moteGroupId === groupId && desktopElementVisible(group) ? { groupId } : null
+}
+
 export function readMoteLinkPresentation(target: { spaceId: string; eventId?: string }): AgentMuxDesktopPresentation['mote'] | null {
   if (typeof document === 'undefined') return null
   const frames = [...document.querySelectorAll<HTMLElement>('[data-mote-space-id]')].filter(frame =>

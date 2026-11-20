@@ -8,7 +8,7 @@ export type AgentMuxDesktopFocusTarget =
   | ({ kind: 'space' } & AgentMuxSpaceSelector)
   /** The reference identifies an existing saved item, not a pin or a new membership. */
   | { kind: 'survey'; selection: AgentMuxSurveyPinReference; reference?: Pick<AgentMuxSpaceAddress, 'displayWorkspaceId' | 'groupId' | 'tabId' | 'regionId'> }
-  | Extract<import('./sharing.js').AmuxObjectLinkTarget, {kind:'mote'}>
+  | Extract<import('./sharing.js').AmuxObjectLinkTarget, {kind:'mote' | 'mote-group'}>
   | { kind: 'settings'; sectionId: string | null; hostId?: string }
   | { kind: 'goal'; goalId: string; runtimeId?: string; namespace?: string; section?: 'plan'; nodeId?: string; bound?: true }
   | { kind: 'focus-agent'; hostId: string; agentSessionId: string }
@@ -50,6 +50,7 @@ export type AgentMuxDesktopPresentation = {
   /** Actual client presentation of one original Mote, distinct from the requested target. */
   goal?: { goalId: string; runtimeId: string | null; namespace: string | null; section: 'overview' | 'plan' | 'activity'; nodeId?: string }
   mote?: { spaceId: string; page: 'discussion' | 'threads'; eventId: string | null }
+  moteGroup?: { groupId: string }
 }
 export type AgentMuxDesktopFloating = {
   provenance: AgentMuxDesktopProvenance

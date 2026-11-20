@@ -29,12 +29,12 @@ const currentIssue = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).replaceAll('\0', '').slice(0, 4096) || 'The original member delivery is unconfirmed.'
 
 function inputNote(thread: { kind: 'group' | 'direct'; id: string }, operationId: string,
-  quoted: Pick<MoteGroupMessage, 'id' | 'body'> | undefined, message: MoteGroupMessage): string {
+  quoted: Pick<MoteGroupMessage, 'id' | 'body'> | undefined, message: MoteGroupMessage, memberMoteId: string): string {
   const direct = thread.kind === 'direct'
   return renderAmuxProtocol('mote-task', direct ? 'private-input' : message.participation === 'contextual' ? 'group-contextual-input' : 'group-input', {
     original: JSON.stringify({ [direct ? 'threadId' : 'groupId']: thread.id, inputOperationId: operationId,
       operationId: stable(direct ? 'direct-reply' : 'reply', thread.id, operationId), sender: message.author,
-      ...(message.participation ? { messageId: message.id, participation: message.participation } : {}),
+      ...(!direct ? { messageId: message.id, memberMoteId, ...(message.participation ? { participation: message.participation } : {}) } : {}),
       ...(direct && message.privateImages ? { messageId: message.id, images: message.privateImages.map(({ operationId, name }) => ({ operationId, name })) } : {}) }),
     quote: quoted ? '\n\n' + renderAmuxProtocol('mote-task', 'thread-quote', {
       original: JSON.stringify({ messageId: quoted.id, body: quoted.body })
@@ -314,7 +314,7 @@ export function createHostMoteGroups(options: {
           const session = await groupSession(thread)
           const key: GroupInputKey = { kind: 'prompt', agentSessionId: session.agentSessionId, expectedRun: session.run, submissionId: record.delivery.operationId }
           const quoted = message.replyToMessageId ? await store.messageById(message.groupId, message.replyToMessageId) : undefined
-          const note = inputNote({ kind: store.kind, id: message.groupId }, key.submissionId, quoted, message)
+          const note = inputNote({ kind: store.kind, id: message.groupId }, key.submissionId, quoted, message, moteId)
           record = { ...record, key, note,
             ...(session.inputEpoch ? { inputEpoch: session.inputEpoch } : {}) }
           await store.saveDelivery(message.id, record)
@@ -527,6 +527,14 @@ export function createHostMoteGroups(options: {
     async call<M extends MoteGroupMethod>(method: M, raw: MoteGroupParamsMap[M], context: MoteGroupCallContext): Promise<MoteGroupResultMap[M]> {
       await context.assertCurrent()
       const { actor } = context
+      if (method === 'space.mote.group.directory') {
+        if (actor.kind === 'agent' && actor.hostId !== 'local')
+          return groupFailure('The Group directory is available to authenticated Agents on this Host.', 'CONTROL_PERMISSION_DENIED')
+        const input = raw as MoteGroupParamsMap['space.mote.group.directory']
+        const result = await store.directory(input.beforeSequence ?? Number.MAX_SAFE_INTEGER, input.limit ?? 20)
+        await context.assertCurrent()
+        return result as MoteGroupResultMap[M]
+      }
       if (method === 'space.mote.group.reply') {
         if (actor.kind !== 'agent') return groupFailure('A Group reply requires its original member Agent.', 'CONTROL_PERMISSION_DENIED')
         return { message: await publish(raw as MoteGroupParamsMap['space.mote.group.reply'], actor, context) } as MoteGroupResultMap[M]
