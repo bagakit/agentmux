@@ -1,5 +1,5 @@
 import { fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
-import { execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -16,6 +16,7 @@ const smoke = functions.find(node => node.name?.text === 'verifyLaunchServices')
 const dmg = functions.find(node => node.name?.text === 'verifyDmg')!
 const main = functions.find(node => node.name?.text === 'main')!
 const relaunch = functions.find(node => node.name?.text === 'relaunchInstalledApplication')!
+const launchCommand = functions.find(node => node.name?.text === 'run')!
 function calls(node: ts.Node, name: string): boolean {
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name) return true
   return ts.forEachChild(node, child => calls(child, name) || undefined) ?? false
@@ -75,7 +76,7 @@ it.each([undefined, '1'])('LaunchServices smoke uses GUI environment when caller
   expect(caller).toEqual(original)
 })
 
-it.skipIf(process.platform !== 'darwin')('launches the installed GUI outside the installer’s temporary environment', async () => {
+it.skipIf(process.platform !== 'darwin')('keeps the installed GUI’s temporary storage after installer cleanup', async () => {
   const scope = await mkdtemp(path.join(tmpdir(), 'amx-launch-environment-'))
   try {
     const temporary = path.join(scope, 'staged', 'tmp')
@@ -89,28 +90,46 @@ it.skipIf(process.platform !== 'darwin')('launches the installed GUI outside the
       <key>CFBundleExecutable</key><string>probe</string><key>CFBundlePackageType</key><string>APPL</string>
       <key>LSBackgroundOnly</key><true/></dict></plist>`)
     await writeFile(executable, `#!/bin/sh
-printf '%s\n' "$$" "\${TMPDIR-}" "\${AGENTMUX_DESKTOP_USER_DATA-}" "\${NODE_OPTIONS-}" > "$0.result"
+printf '%s\n' "$$" "\${TMPDIR-}" "\${TMP-}" "\${TEMP-}" "\${AGENTMUX_DESKTOP_USER_DATA-}" "\${NODE_OPTIONS-}" > "$0.result.next"
+/bin/mv "$0.result.next" "$0.result"
+attempt=0
+while [ ! -f "$0.continue" ] && [ "$attempt" -lt 200 ]; do
+  attempt=$((attempt + 1))
+  /bin/sleep 0.02
+done
+[ -f "$0.continue" ] || exit 1
+if directory=$(/usr/bin/mktemp -d "\${TMPDIR%/}/amux-native-XXXXXX" 2>/dev/null); then
+  /bin/rmdir "$directory" && printf 'created\n' > "$0.late-result"
+else
+  printf 'unavailable\n' > "$0.late-result"
+fi
 `, { mode: 0o700 })
     const caller = { PATH: '/usr/bin:/bin', TMPDIR: temporary, TEMP: temporary, TMP: temporary,
       AGENTMUX_DESKTOP_USER_DATA: path.join(scope, 'staged', 'profile'), NODE_OPTIONS: '--trace-warnings', ELECTRON_RUN_AS_NODE: '1' }
     const boundaries = {
       process: { env: caller },
-      run: async (command: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
-        execFileSync(command, ['-W', ...args], { env: options.env, timeout: 5000 })
-      },
+      // The original run supplies env and starts LaunchServices. Waiting for
+      // this private probe makes its last receipt and exit observable.
+      spawn: (command: string, args: string[], options: Parameters<typeof spawn>[2]) => spawn(command, ['-W', ...args], options),
       processIdsForApplication: async () => [Number((await readFile(executable + '.result', 'utf8')).split('\n')[0])],
       assert: (condition: unknown, message: string) => { if (!condition) throw new Error(message) }
     }
-    const launch = new Function(...Object.keys(boundaries), 'app', `return (${relaunch.getText(ast)})(app)`)
-    const pids = await launch(...Object.values(boundaries), app)
+    const launch = new Function(...Object.keys(boundaries), 'app', `${launchCommand.getText(ast)}\nreturn (${relaunch.getText(ast)})(app)`)
+    const [pids, observed] = await Promise.all([
+      launch(...Object.values(boundaries), app),
+      (async () => {
+        const receipt = await vi.waitFor(() => readFile(executable + '.result', 'utf8'), { timeout: 3000 })
+        await rm(path.dirname(temporary), { recursive: true })
+        await writeFile(executable + '.continue', '')
+        return receipt
+      })()
+    ])
     expect(pids[0]).toBeGreaterThan(0)
-    const [, appTemp, profile, nodeOptions] = (await readFile(executable + '.result', 'utf8')).split('\n')
-    await rm(path.dirname(temporary), { recursive: true })
-    expect(appTemp).not.toBe(temporary)
-    expect(profile).toBe('')
-    expect(nodeOptions).toBe('')
+    expect((await readFile(executable + '.late-result', 'utf8')).trim()).toBe('created')
+    const [, appTemp, appTmp, alternateTemp, profile, nodeOptions] = observed.split('\n')
+    expect([appTemp, appTmp, alternateTemp]).not.toContain(temporary)
+    expect(profile).not.toBe(caller.AGENTMUX_DESKTOP_USER_DATA)
+    expect(nodeOptions).not.toBe(caller.NODE_OPTIONS)
     expect(appTemp).toBeTruthy()
-    const communication = await mkdtemp(path.join(appTemp!, 'amux-native-'))
-    await rm(communication, { recursive: true })
   } finally { await rm(scope, { recursive: true, force: true }) }
 })
