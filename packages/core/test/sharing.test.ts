@@ -4,6 +4,13 @@ import { formatAmuxSharing, formatSessionAddress, formatRegionAddress, formatTab
   formatSpaceAddress, formatZoneAddress, formatMoteAddress, formatHostAddress, formatAmuxObjectLink, parseAmuxObjectLink, type AmuxObjectLinkTarget } from '../src/sharing.js'
 
 describe('amux object sharing', () => {
+  it('round-trips one original Group and rejects authority or execution additions', () => {
+    const original = { kind: 'mote-group' as const, groupId: 'original/group' }
+    expect(formatAmuxObjectLink(original)).toBe('amux://mote-group/original%2Fgroup')
+    expect(parseAmuxObjectLink('amux://mote-group/original%2Fgroup')).toEqual(original)
+    for (const link of ['amux://mote-group/original/thread/later', 'amux://mote-group/original?runtime=other', 'amux://mote-group/%6Friginal'])
+      expect(() => parseAmuxObjectLink(link)).toThrow()
+  })
   it('keeps published aliases separate from original Runtime and nested resource identities', () => {
     for (const runtimeId of [undefined, 'Original/Runtime ?#']) {
       const base = { alias: 'studio-mac', ...(runtimeId === undefined ? {} : { runtimeId }) }

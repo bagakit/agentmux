@@ -154,6 +154,29 @@ function boundMains(bindings: Map<string, string>): MoteMainReader {
   }
 }
 
+it('lets an authenticated Agent read the local Group directory without reading either conversation', async () => {
+  const f = await fixture(undefined, ['ordinary-agent'])
+  const { rpc } = await f.start()
+  const first = (await rpc.call('space.mote.group.create', {
+    operationId: 'first-directory-entry', name: 'Research', members: [f.target('mote-a')], announcement: 'Scoped announcement'
+  })).group
+  const second = (await rpc.call('space.mote.group.create', {
+    operationId: 'second-directory-entry', name: 'Release', members: [f.target('mote-b')]
+  })).group
+  const page = await f.cli('directory', { limit: 1 }, 'ordinary-agent')
+  expect(page.code, page.stderr).toBe(0)
+  const result = JSON.parse(page.stdout).result
+  expect(result).toEqual({ groups: [{ id: second.id, name: second.name, url: 'amux://mote-group/' + second.id }], nextBeforeSequence: expect.any(Number) })
+  const remaining = await f.cli('directory', { limit: 1, beforeSequence: result.nextBeforeSequence }, 'ordinary-agent')
+  expect(remaining.code, remaining.stderr).toBe(0)
+  expect(JSON.parse(remaining.stdout).result).toEqual({
+    groups: [{ id: first.id, name: first.name, url: 'amux://mote-group/' + first.id }], nextBeforeSequence: null
+  })
+  expect(cliError(await f.cli('list', {}, 'ordinary-agent'))).toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect((await f.cli('inspect', { groupId: first.id }, 'ordinary-agent')).code).not.toBe(0)
+  expect(f.send).not.toHaveBeenCalled()
+})
+
 it('hands off a public Group message from the original ordinary member Thread', async () => {
   const f = await fixture(undefined, ['unrelated-agent'])
   const { rpc } = await f.start()
@@ -785,6 +808,10 @@ it('freezes a contextual Group discussion audience and publishes replies without
   await waitForDelivery(() => expect(f.send.mock.calls.filter(([prompt]) => prompt.includes(input.body))).toHaveLength(2))
   const wires = f.send.mock.calls.filter(([prompt]) => prompt.includes(input.body)).map(([prompt]) => prompt)
   expect(wires.every(wire => wire.includes('finish quietly') && wire.includes('"participation":"contextual"') && wire.includes(message.id))).toBe(true)
+  for (const memberMoteId of ['mote-a', 'mote-b']) {
+    expect(wires.some(wire => wire.includes(JSON.stringify({ messageId: message.id, memberMoteId }).slice(1, -1)) &&
+      wire.includes('amux space mote group send --help') && wire.includes('replyToMessageId'))).toBe(true)
+  }
   const latest = await rpc.call('space.mote.group.inspect', { groupId: group.id, messageId: message.id })
   const worker = latest.group.members.find(member => member.moteId === a.spaceId)?.thread?.agentSessionId
   expect(worker).toBeTruthy()

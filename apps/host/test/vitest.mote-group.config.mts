@@ -5,6 +5,8 @@ import { resolve } from 'node:path'
 
 const root = resolve(import.meta.dirname, '../../..')
 const variants = {
+  'group-directory-wrong-address': ['apps/host/src/mote-group-store.ts',
+    "url: formatAmuxObjectLink({ kind: 'mote-group', groupId: id })", "url: formatAmuxObjectLink({ kind: 'mote-group', groupId: 'wrong-group' })"],
   'wait-for-live-group-history': ['apps/host/src/mote-group.ts', "const stored = input.receiptProjection === 'stored'", 'const stored = false'],
   'block-fast-publication': ['apps/host/src/mote-group.ts', "if (participation || receiptProjection === 'stored') return { message }", "if (participation) return { message }"],
   'trust-other-turn': ['apps/host/src/mote-group.ts', 'activity.nativeTurnId === native.turnId &&', 'true &&'],
@@ -45,7 +47,7 @@ const variants = {
     'function wakeRecoveries(at = Date.now()) {\n    return'],
   'mix-assignment-replies': ['apps/host/src/mote-group-store.ts', "AND json_extract(data,'$.replyToMessageId')=?",
     "AND json_extract(data,'$.replyToMessageId') IS NOT NULL AND ? IS NOT NULL"],
-  'drop-quote': ['apps/host/src/mote-group.ts', 'key.submissionId, quoted, message)', 'key.submissionId, undefined, message)'],
+  'drop-quote': ['apps/host/src/mote-group.ts', 'key.submissionId, quoted, message, moteId)', 'key.submissionId, undefined, message, moteId)'],
   'reply-admission': ['apps/host/src/mote-group.ts',
     'if (!accepted(receipt) || fact?.userContent', 'if (fact?.userContent'],
   'reply-readback': ['apps/host/src/mote-group.ts',

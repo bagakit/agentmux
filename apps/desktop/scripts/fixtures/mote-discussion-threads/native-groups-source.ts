@@ -1,5 +1,6 @@
 import type { MoteGroupMessage, MoteGroupParamsMap, MoteGroupResultMap, MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { parseAmuxObjectLink } from '@agentmux/core/sharing'
 import { scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import { originalTopicAddress } from '../../../src/shared/space-addresses'
 import { useAppStore } from '../../../src/renderer/src/store'
@@ -134,5 +135,15 @@ export function connectGroupFixture(target: MotePreferencesTarget) {
     }
     throw new Error('Unexpected group method: ' + method)
   }) as typeof api.moteGroup.call
-  Object.assign(window, { moteNativeGroupsCapture: { calls, groupId, conflictNextUpdate() { revisionConflict = true } } })
+  const clipboard: string[] = []
+  api.ui.writeClipboardText = async text => { clipboard.push(text) }
+  Object.assign(window, { moteNativeGroupsCapture: { calls, groupId, clipboard,
+    conflictNextUpdate() { revisionConflict = true },
+    async openGroupLink(uri: string) {
+      const target = parseAmuxObjectLink(uri)
+      if (target.kind !== 'mote-group') throw Error('Expected original Group link')
+      return useAppStore.getState().executeControl({ schemaVersion: 5, operation: 'focus',
+        requestId: 'fixture-group-link', target, inputPolicy: 'preserve' })
+    }
+  } })
 }
