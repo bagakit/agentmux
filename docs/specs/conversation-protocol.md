@@ -51,6 +51,12 @@ Adoption is qualified against the accepted reading inventory and its known count
 
 A Room Binding may select a native input source only in an explicit new bind/relink through `inputTarget`; this long-lived choice carries no turn ID. The original ingress claim freezes that target with the exact Run, and Core checks the frozen target alongside its original author authority. Publication source cuts confer no input authority. Existing bindings without this choice keep ordinary terminal delivery, and historical claims without a frozen intent are not upgraded.
 
+### Follow-up prompts
+
+An original native assistant reply may carry `followUpPrompts`, an ordered list of one to three short plain-text drafts. A Provider with the `assistant-reply` capability can return this field directly from an attributable machine source, or use the shared projection of the optional AMUX follow-up envelope in its original reply. The projection preserves the source bytes and makes the reply body readable without the envelope. The original record and its source qualify the drafts.
+
+The Provider catalog, native history, and unified conversation reads expose the same field. Suggestions carry no delivery, approval, or turn-completion authority. Invalid suggestions have no effect on the original record. The [Message Tools contract](../design/behavior/conversation-input.md#推荐追问) governs when a client offers a draft.
+
 ### Native request and turn outcomes
 
 The common outcome contract is `AgentTurnOutcome`, carried as `turnOutcome` on the original native history item or captured timeline item:
