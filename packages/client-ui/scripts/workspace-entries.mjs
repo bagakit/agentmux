@@ -62,6 +62,7 @@ export const workspaceSources = {
     'MoteFace',
     'MoteFirstMessage',
     'MoteGroupConversation',
+    'MoteGroupFiles',
     'MoteExecutorPriority',
     'MoteIcon',
     'MotePeriodConversation',
