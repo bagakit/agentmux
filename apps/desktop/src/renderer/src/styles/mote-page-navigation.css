@@ -19,7 +19,15 @@
 }
 .mote-page-bar__identity { gap: 8px; }
 .mote-page-bar__identity > .sidebar-toggle-chrome { flex: none; width: auto; height: auto; padding: 0; }
-.mote-page-bar__actions { justify-content: flex-end; }
+.mote-page-bar__actions { justify-content: flex-end; gap: 2px; }
+.mote-workface__navigation .mote-page-bar__actions .mote-cooperation { border-bottom: 0; background: transparent; }
+.mote-workface__navigation .mote-cooperation__team {
+  padding-inline: 7px;
+  border-color: transparent;
+  color: var(--text-3);
+}
+.mote-workface__navigation .mote-cooperation__team:is(:hover, :focus-visible, [aria-expanded="true"], [data-needs-you="true"]) { color: var(--text); background: var(--surface-2); }
+.mote-workface__navigation .mote-main-actions__trigger { min-height: 28px; padding-inline: 7px; }
 .mote-page-bar__actions .mote-cooperation--navigation { min-width: 0; padding: 0; }
 .mote-page-bar__actions .mote-cooperation__team { min-height: 28px; }
 .mote-page-bar__actions :is(.pane-action,.mote-profile-trigger) { flex: none; }
@@ -51,6 +59,8 @@
   box-shadow: inset 0 0 0 1px var(--line-soft), 0 1px 3px var(--wash-1);
 }
 .mote-page-bar__pages .mote-thread-count { background: transparent; min-width: 1ch; padding: 0; }
+.mote-workface__navigation .mote-page-bar__pages .surface-mode-switch { padding: 2px; background: transparent; }
+.mote-workface__navigation .mote-page-bar__pages .surface-mode-switch > .liquid-selection { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-soft); }
 @container (max-width: 940px) {
   .mote-page-bar {
     grid-template-columns: minmax(0, 1fr) auto;

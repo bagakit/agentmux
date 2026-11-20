@@ -52,3 +52,19 @@
 .mote-main-service { padding: 4px 12px; border-bottom: 1px solid var(--line-soft); }
 .mote-main-recovery__actions, .activity-feed__session-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .activity-feed__session-actions { padding: 8px 12px; font-size: var(--fs-meta); color: var(--text-2); }
+
+.activity-feed[data-mote-conversation="true"] .mote-conversation > .conversation-native-thread {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 920px;
+  margin-inline: auto;
+  padding-inline: clamp(var(--sp-3), 3cqi, var(--sp-6));
+}
+.activity-feed[data-mote-conversation="true"] .conversation-record-process { margin-block: var(--sp-1) var(--sp-3); }
+.activity-feed[data-mote-conversation="true"] .wf-card.wf-card--observation { margin-block: var(--sp-1) var(--sp-2); }
+.activity-feed[data-mote-conversation="true"] .wf-observation__header > .wf-head { min-height: 28px; }
+.activity-feed[data-mote-conversation="true"] .conversation-reply-observation {
+  --conversation-disclosure-padding: var(--sp-2);
+  margin-block: var(--sp-1) var(--sp-3);
+}
+.activity-feed[data-mote-conversation="true"] .conversation-reply-observation__controls { padding-inline: var(--sp-2); }
