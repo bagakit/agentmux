@@ -65,7 +65,8 @@ import type {
 } from './types.js'
 
 import type { AgentProviderAcpProbe, AgentProviderAcpProbeContext } from './agent-provider-acp-probe.js'
-import { projectFollowUpPrompts } from './agent-follow-up-prompts.js'
+import { projectFollowUpPage, projectFollowUpPrompts } from './agent-follow-up-prompts.js'
+import { SESSION_HISTORY_MAX_PAGE_BYTES } from './session-history.js'
 
 export type AgentExecutableProbe = {
   hasExecutable(executable: string): Promise<boolean>
@@ -610,12 +611,10 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     ...(definition.assertNativeResumeSource ? { assertNativeResumeSource: definition.assertNativeResumeSource } : {}),
     ...(definition.recoveryFiles ? { recoveryFiles: definition.recoveryFiles } : {}),
     ...(definition.readConversationChanges ? { async readConversationChanges(context: ProviderConversationChangesContext) {
-      const page = await definition.readConversationChanges!(context)
-      return { ...page, items: page.items.map(projectFollowUpPrompts) }
+      return projectFollowUpPage(await definition.readConversationChanges!(context), SESSION_HISTORY_MAX_PAGE_BYTES)
     } } : {}),
     ...(definition.readSessionHistoryPage ? { async readSessionHistoryPage(context: AgentProviderSessionHistoryContext) {
-      const page = await definition.readSessionHistoryPage!(context)
-      return { ...page, items: page.items.map(projectFollowUpPrompts) }
+      return projectFollowUpPage(await definition.readSessionHistoryPage!(context), SESSION_HISTORY_MAX_PAGE_BYTES)
     } } : {}),
     ...(definition.readSessionHistoryRecord ? { async readSessionHistoryRecord(context: AgentProviderSessionHistoryRecordContext) {
       return projectFollowUpPrompts(await definition.readSessionHistoryRecord!(context))

@@ -51,3 +51,11 @@ export function projectFollowUpPrompts(item: AgentSessionHistoryItem): AgentSess
     ...parts.slice(0, -1), { ...part, readingRange: { start: visibleStart, end: boundary } }
   ] } : item
 }
+
+/** Optional reading metadata cannot make an otherwise readable native page exceed its budget. */
+export function projectFollowUpPage<Page extends { items: AgentSessionHistoryItem[] }>(page: Page, maxBytes: number): Page {
+  const items = page.items.map(projectFollowUpPrompts)
+  if (items.every((item, index) => item === page.items[index])) return page
+  const projected = { ...page, items }
+  return Buffer.byteLength(JSON.stringify(projected)) <= maxBytes ? projected : page
+}
