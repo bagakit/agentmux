@@ -9,8 +9,7 @@ import { FocusCreationMark } from './FocusCreationConnections'
 import { FocusInteractionAge } from './FocusInteractionAge'
 import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListContent'
 import { useAgentInformationPreview } from './AgentInformationPreview'
-import { currentDisplayNameRevision, focusAgentNameEditor, useAppStore } from '../store'
-import type { FocusNameEditor } from '../lib/focus-name-edit'
+import { focusAgentRenameDraft } from '../lib/focus-name-edit'
 import { FocusAgentNameEdit } from './FocusAgentNameEdit'
 import { AgentContextContent, mandatoryAgentContextDetails } from './AgentContextContent'
 import type { FocusContextIdentity } from '../lib/focus-context-identity'
@@ -40,7 +39,7 @@ function moveTaskFocus(button: HTMLButtonElement, forward: boolean) {
 
 export const FocusContextRow = memo(function FocusContextRow({ context, identity, goalLinks, selected, compact = false, list = false, pinGroup, resolvePreview, disclosure, onSelect, onOpenWorkface, topic, activity, interactionAt, creationLabel, creationMark }: { creationLabel?: string | undefined; creationMark?: boolean; interactionAt?: number | undefined; context: FocusContext; identity?: FocusContextIdentity | undefined; goalLinks?: GoalLinks | undefined; selected: boolean; compact?: boolean; list?: boolean; pinGroup?: FocusAgentPinGroup | undefined; resolvePreview?: (() => FocusContext) | undefined; disclosure?: { status: number; summary: number } | undefined; onSelect(id: string): void; onOpenWorkface?: ((id: string) => void) | undefined; topic?: FocusTopicHeading | undefined; activity?: FocusListActivity | undefined }) {
   const [menuOpen, setMenuOpen] = useState(false)
-  const [rename, setRename] = useState<{ name: string; revision: number; owner: FocusNameEditor } | null>(null)
+  const [rename, setRename] = useState<ReturnType<typeof focusAgentRenameDraft>>(null)
   const [goalOpen, setGoalOpen] = useState(false)
   const device = useFocusExecutionDevice(context)
   const deviceLabel = device && <FocusExecutionDevice device={device} />
@@ -57,14 +56,10 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
     }
   }, [active, rename])
   function beginRename() {
-    const owner = context.access ? context.access.rename : focusAgentNameEditor(context.id)
-    const revision = context.access ? context.access.nameRevision : currentDisplayNameRevision('agent-session', context.id)
-    if (!owner || revision === undefined) {
-      useAppStore.getState().reportError(new Error('The original name owner is unavailable. Check the original Agent and try opening Rename again.'))
-      return
-    }
+    const draft = focusAgentRenameDraft(context)
+    if (!draft) return
     hover.close()
-    setRename({ name: context.name, revision, owner })
+    setRename(draft)
   }
   const description = [context.detailIsRecap && context.recap ? null : context.detail, context.recap ? `${context.recap.source} (${context.recap.origin}) · ${context.recap.text}` : null].filter(Boolean).join('\n')
   const className = `focus-context focus-context--card${list ? ' focus-context--list' : ''}${compact ? ' focus-context--compact' : ''}${selected ? ' is-selected' : ''}${menuOpen || goalOpen ? ' is-menu-open' : ''}`

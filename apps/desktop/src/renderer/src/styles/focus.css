@@ -591,6 +591,7 @@ button.recent-focus__scope:focus-visible { color: var(--text); background: var(-
   overflow-y: auto;
   list-style: none;
 }
+.focus-agent-pins ul:has(.focus-context--renaming) { max-block-size: none; }
 .focus-agent-pins li {
   display: flex;
   min-width: 0;
