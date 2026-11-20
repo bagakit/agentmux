@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { MoteGroupAvatar, MoteGroupConversation, useMoteGroups, type MoteGroupDraft, type MoteGroupCreation, type MoteGroupCandidate, type MoteGroupReadingPositions, type RenderMoteGroupAvatar } from '@agentmux/client-ui/components/MoteGroupConversation'
@@ -77,42 +77,62 @@ export function DesktopMoteGroup({ groupId, initialGroup, moteId, members, creat
   onPerspectiveChange(moteId: string | undefined): void
 }) {
   const [files, setFiles] = useState<{ groupId: string | null; target: MotePreferencesTarget } | null>(null)
-  if (!creating && groupId && files && groupId === files.groupId) {
-    const original = topicCandidates.find(candidate => candidate.target.spaceId === files.target.spaceId && candidate.target.zoneId === files.target.zoneId)
-    return <MoteGroupFiles key={groupId} call={api.moteGroup.call} groupId={groupId} target={files.target} name={original?.name} onBack={() => setFiles(null)}
+  const fileTrigger = useRef<HTMLButtonElement | null>(null)
+  const activeFiles = !creating && groupId && files?.groupId === groupId ? files : null
+  useLayoutEffect(() => {
+    if (activeFiles) return
+    fileTrigger.current?.focus({ preventScroll: true })
+    fileTrigger.current = null
+  }, [activeFiles])
+  const original = activeFiles && topicCandidates.find(candidate => candidate.target.spaceId === activeFiles.target.spaceId && candidate.target.zoneId === activeFiles.target.zoneId)
+  return <>
+    <MoteGroupConversation call={api.moteGroup.call} initialGroup={initialGroup} candidates={candidates} topicCandidates={topicCandidates} renderMoteAvatar={renderMoteAvatar}
+      active={!activeFiles} onOpenTopicFiles={(target, trigger) => { fileTrigger.current = trigger; setFiles({ groupId, target }) }}
+      groupId={groupId} creating={creating}
+      {...(moteId === undefined ? {} : { initialMoteId: moteId })} {...(members === undefined ? {} : { initialMembers: members })}
+      onOpen={onOpen} onClose={onClose} onChanged={onChanged} onPerspectiveChange={onPerspectiveChange} draft={draft} creation={creation} positions={positions}
+      renderThread={thread => <MoteSessionConversation {...thread} identity={'mote-group:' + groupId} active={!activeFiles} />} />
+    {activeFiles && groupId && <MoteGroupFiles key={groupId} call={api.moteGroup.call} groupId={groupId} target={activeFiles.target} name={original?.name} onBack={() => setFiles(null)}
       actions={original && <Button onClick={() => {
-        void useAppStore.getState().openScratchTopic(original.topicId, files.target.expectedResource.workspaceId).then(opened => {
+        void useAppStore.getState().openScratchTopic(original.topicId, activeFiles.target.expectedResource.workspaceId).then(opened => {
           if (opened) { setFiles(null); requestPmoTeamsTopicFloatingClose({ restoreFocus: false }) }
         }).catch(error => useAppStore.getState().reportError(error instanceof Error ? error.message : String(error)))
-      }}>打开 Topic</Button>} />
-  }
-  return <MoteGroupConversation call={api.moteGroup.call} initialGroup={initialGroup} candidates={candidates} topicCandidates={topicCandidates} renderMoteAvatar={renderMoteAvatar}
-    onOpenTopicFiles={target => setFiles({ groupId, target })} groupId={groupId} creating={creating}
-    {...(moteId === undefined ? {} : { initialMoteId: moteId })} {...(members === undefined ? {} : { initialMembers: members })}
-    onOpen={onOpen} onClose={onClose} onChanged={onChanged} onPerspectiveChange={onPerspectiveChange} draft={draft} creation={creation} positions={positions}
-    renderThread={thread => <MoteSessionConversation {...thread} identity={'mote-group:' + groupId} active />} />
+      }}>打开 Topic</Button>} />}
+  </>
 }
 
-export function DesktopMoteGroupRail({ groups, selectedId, avatars, renderMoteAvatar, open }: {
-  groups: readonly MoteGroupSummary[]
-  selectedId?: string | undefined
+export function MoteRailTime({ at, id }: { at: number; id?: string }) {
+  const time = new Date(at)
+  const detail = time.toLocaleString()
+  return <time id={id} className="mote-chooser__time" dateTime={time.toISOString()} title={detail}>
+    {time.toDateString() === new Date().toDateString()
+      ? time.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      : time.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })}
+  </time>
+}
+
+export function DesktopMoteGroupRow({ group, selected, avatars, renderMoteAvatar, open }: {
+  group: MoteGroupSummary
+  selected: boolean
   avatars: boolean
   renderMoteAvatar: RenderMoteGroupAvatar
-  open(groupId: string, members: boolean): void
+  open(groupId: string, members: boolean, trigger: HTMLButtonElement): void
 }) {
-  return groups.map(group => <div className="mote-chooser__row" key={group.id}>
+  return <div className="mote-chooser__row">
     <button type="button" className="mote-chooser__profile mote-chooser__group-icon" aria-label={group.name + ' · 群成员'}
-      title={group.name + ' · 群成员'} onClick={() => open(group.id, true)}>
+      title={group.name + ' · 群成员'} onClick={event => open(group.id, true, event.currentTarget)}>
       <MoteGroupAvatar memberIds={group.avatarMoteIds ?? []} members={group.members} renderMoteAvatar={renderMoteAvatar} /></button>
-    <button type="button" className="mote-chooser__choice" aria-pressed={selectedId === group.id} aria-label={group.name} onClick={() => open(group.id, false)}>
+    <button type="button" className="mote-chooser__choice" aria-pressed={selected} aria-label={group.name}
+      title={group.name + ' · 群聊'} onClick={event => open(group.id, false, event.currentTarget)}>
       {avatars ? <span className="mote-chooser__group-selection" aria-hidden="true" /> : <>
-        <span className="mote-chooser__name"><strong>{group.name}</strong></span>
-        <span className="mote-chooser__preview" data-mote-message-preview={group.lastMessage ? true : undefined}>
+        <span className="mote-chooser__headline"><span className="mote-chooser__name"><strong>{group.name}</strong></span>
+          <span className="mote-chooser__group-label">群聊</span>{group.lastMessage && <MoteRailTime at={group.lastMessage.createdAt} />}</span>
+        <span className="mote-chooser__summary"><span className="mote-chooser__preview" data-mote-message-preview={group.lastMessage ? true : undefined}>
           {group.lastMessage ? (group.lastMessage.author.kind === 'mote' ? group.lastMessage.author.name + ' · ' : group.lastMessage.author.kind === 'system' ? '群公告 · ' : '我 · ') + group.lastMessage.body.replace(/\s+/gu, ' ') : group.members.filter(member => (member.state ?? 'active') === 'active').length + ' 位 Mote'}
-        </span>
+        </span></span>
       </>}
     </button>
-  </div>)
+  </div>
 }
 
 export function DesktopMoteThreadGroups({ moteId, active }: { moteId: string | undefined; active: boolean }): ReactNode {

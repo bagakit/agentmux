@@ -16,6 +16,7 @@
 .mote-chooser__name > strong { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 520; }
 .mote-chooser__choice[aria-pressed="true"] .mote-chooser__name > strong { font-weight: 660; }
 .mote-chooser__time { flex: none; color: var(--text-3); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mote-chooser__group-label { flex: none; padding: 1px 4px; border-radius: 4px; color: var(--text-2); background: var(--surface-3); font-size: var(--fs-micro); white-space: nowrap; }
 .mote-chooser__attention { display: inline-flex; flex: none; color: var(--amber); }
 .mote-chooser__summary { display: grid; min-width: 0; }
 .mote-chooser__summary > span { grid-area: 1 / 1; }

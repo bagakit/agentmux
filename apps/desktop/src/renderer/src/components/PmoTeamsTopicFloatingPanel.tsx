@@ -26,7 +26,8 @@ import { agentSessionPresentationIndex, sessionPresentationById } from '../lib/s
 import { useAppStore } from '../store'
 import { WorkspaceWorkbench } from './WorkspaceWorkbench'
 import { MoteWorkface } from './MoteWorkface'
-import { DesktopMoteGroup, DesktopMoteGroupRail, DesktopGroupMoteAvatar } from './DesktopMoteGroup'
+import { DesktopMoteGroup, DesktopMoteGroupRow, DesktopGroupMoteAvatar, MoteRailTime } from './DesktopMoteGroup'
+import type { MoteGroupSummary } from '@agentmux/core/mote/group'
 import { moteConnectionTarget } from '../lib/mote-connection-default'
 import { useMoteGroups, type MoteGroupReadingPositions } from '@agentmux/client-ui/components/MoteGroupConversation'
 import { MoteProfilePopover } from './MoteProfilePopover'
@@ -119,7 +120,12 @@ function settleContextOperation(operation: MoteContextOperation, state: MoteCont
   }))
 }
 
-function MoteConversationPreview({ id, name, primary, emptyLabel, needsInput }: {
+function moteRailSession(primary: { hostId: string; sessionId: string } | undefined) {
+  return primary ? JSON.stringify([primary.hostId, primary.sessionId]) : null
+}
+
+function MoteConversationPreview({ id, name, primary, emptyLabel, needsInput, onLatest }: {
+  onLatest(key: string, at: number): void
   id: string; name: string; primary: { hostId: string; sessionId: string } | undefined; emptyLabel: string; needsInput: boolean
 }) {
   const node = useRef<HTMLSpanElement>(null)
@@ -152,16 +158,16 @@ function MoteConversationPreview({ id, name, primary, emptyLabel, needsInput }: 
   const label = !primary ? emptyLabel : unknown ? 'Unconfirmed' : complete ? 'No messages' : view.snapshot ? 'No recent text' : 'Reading…'
   const date = message?.recordedAt === undefined ? null : new Date(message.recordedAt)
   const time = date && Number.isFinite(date.getTime()) ? date : null
-  const detailedTime = time?.toLocaleString()
+  const recordedAt = time?.getTime()
+  useEffect(() => {
+    const session = moteRailSession(primary)
+    if (session && recordedAt !== undefined) onLatest(session, recordedAt)
+  }, [onLatest, recordedAt, primary])
   return <>
     <span className="mote-chooser__headline">
       <span className="mote-chooser__name"><strong>{name}</strong></span>
       {needsInput && <span className="mote-chooser__attention" title="Needs your input" aria-hidden="true"><ThemeNeedsInputIcon size={13} /></span>}
-      {time ? <time id={id + '-time'} className="mote-chooser__time" dateTime={time.toISOString()} title={detailedTime} aria-label={'Latest message · ' + detailedTime}>
-        {time.toDateString() === new Date().toDateString()
-          ? time.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-          : time.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })}
-      </time> : <span id={id + '-time'} hidden />}
+      {recordedAt !== undefined ? <MoteRailTime at={recordedAt} id={id + '-time'} /> : <span id={id + '-time'} hidden />}
     </span>
     <span className="mote-chooser__summary">
       <span id={id} ref={node} className="mote-chooser__preview" data-mote-message-preview={message ? 'message' : undefined}
@@ -171,7 +177,8 @@ function MoteConversationPreview({ id, name, primary, emptyLabel, needsInput }: 
   </>
 }
 
-const MoteChoice = memo(function MoteChoice({ topic, selected, savedTabId, onSelect, onIdentity, onArchive, pending, container, currentTopicId, onRename, onAvatar, onOpenSpace, catalog, reference, targetAgent, onReferenceSelect, railMode }: {
+const MoteChoice = memo(function MoteChoice({ topic, selected, savedTabId, onSelect, onIdentity, onArchive, pending, container, currentTopicId, onRename, onAvatar, onOpenSpace, catalog, reference, targetAgent, onReferenceSelect, railMode, onLatest }: {
+  onLatest(key: string, at: number): void
   catalog?: AgentMuxSpaceCatalog | null | undefined; reference?: WorkbenchProjectionSelection | null | undefined
   targetAgent?: PmoTeamsTopicFloatingState['targetAgent']
   onReferenceSelect(topicId: string, reference: WorkbenchProjectionSelection): void
@@ -250,7 +257,7 @@ const MoteChoice = memo(function MoteChoice({ topic, selected, savedTabId, onSel
       {railMode === 'avatars' ? needsInput ? <ThemeNeedsInputIcon className="mote-chooser__attention" size={15} aria-hidden />
         : <ThemeConversationIcon size={13} aria-hidden />
         : <MoteConversationPreview key={primary ? JSON.stringify([primary.hostId, primary.sessionId]) : undefined} id={previewId} name={topic.title}
-          primary={primary} emptyLabel={!pendingPrimary && (target?.kind === 'no-target' || region?.kind === 'launcher') ? 'No messages' : 'Unconfirmed'} needsInput={needsInput} />}
+          primary={primary} onLatest={onLatest} emptyLabel={!pendingPrimary && (target?.kind === 'no-target' || region?.kind === 'launcher') ? 'No messages' : 'Unconfirmed'} needsInput={needsInput} />}
     </button>
   </div>
   return iconTarget ? <SpaceObjectContextMenu target={iconTarget} container={container} onChangeIcon={onAvatar} moteActions={{
@@ -293,8 +300,10 @@ function MoteIdentityTip({ anchor }: { anchor: HTMLButtonElement }) {
   return <div ref={ref} role="tooltip" className="mote-chooser__identity">{label}</div>
 }
 
-const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode, onToggleMode, onSelect, onClose, onArchive, pending, container, onRename, onAvatar, onOpenMoteSpace, catalog, reference, targetAgent, onReferenceSelect, groupRows, groupActions, groupActive }: {
-  groupRows?: React.ReactNode; groupActions?: React.ReactNode; groupActive: boolean
+const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode, onToggleMode, onSelect, onClose, onArchive, pending, container, onRename, onAvatar, onOpenMoteSpace, catalog, reference, targetAgent, onReferenceSelect, groups, selectedGroupId, openGroup, renderGroupMoteAvatar, groupFooter, groupActions, groupActive }: {
+  groups: readonly MoteGroupSummary[]; selectedGroupId: string | undefined; groupFooter?: React.ReactNode; groupActions?: React.ReactNode; groupActive: boolean
+  openGroup(groupId: string, members: boolean, trigger: HTMLButtonElement): void
+  renderGroupMoteAvatar: Parameters<typeof DesktopMoteGroupRow>[0]['renderMoteAvatar']
   catalog?: AgentMuxSpaceCatalog | null | undefined; reference?: WorkbenchProjectionSelection | null | undefined
   targetAgent?: PmoTeamsTopicFloatingState['targetAgent']
   onReferenceSelect(topicId: string, reference: WorkbenchProjectionSelection): void
@@ -305,15 +314,39 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
   onRename(topic: ScratchTopicSnapshot): void; onAvatar(target: SpaceIconTarget): void; onOpenMoteSpace(topicId: string, tabId: string | undefined, intent?: 'space' | 'persona'): void
 }) {
   const [showArchived, setShowArchived] = useState(false)
+  const [latest, setLatest] = useState(new Map<string, number>())
+  const onLatest = useCallback((session: string, time: number) => setLatest(previous => previous.get(session) === time ? previous : new Map(previous).set(session, time)), [])
+  const pinned = useAppStore(state => state.pinnedItems[SCRATCH_WORKSPACE_ID])
+  const rows = useMemo(() => [
+    ...topics.filter(topic => topic.moteArchive?.state !== 'archived' || showArchived).map(topic => {
+      const key = moteRailSession(topic.quickMode?.status === 'saved' ? topic.quickMode.defaults.conversation : undefined)
+      return { kind: 'mote' as const, topic, at: key ? latest.get(key) ?? 0 : 0, priority: topic.id === PMO_TEAMS_TOPIC_ID ? 2 : pinned?.includes(topic.id) ? 1 : 0 }
+    }),
+    ...groups.map(group => ({ kind: 'group' as const, group, at: group.lastMessage?.createdAt ?? 0, priority: 0 }))
+  ].sort((a, b) => b.priority - a.priority || b.at - a.at), [groups, latest, pinned, showArchived, topics])
   const [identityAnchor, setIdentityAnchor] = useState<HTMLButtonElement | null>(null)
   const showIdentity = useCallback((anchor: HTMLButtonElement | null) => {
     const name = anchor?.querySelector<HTMLElement>('.mote-chooser__name > strong')
     setIdentityAnchor(anchor && (railMode === 'avatars' || name && name.scrollWidth > name.clientWidth) ? anchor : null)
   }, [railMode])
   return <div className="mote-chooser">
-    <div className="mote-chooser__choices" role="group" aria-label="Clubs">
-      {topics.filter(topic => topic.moteArchive?.state !== 'archived' || showArchived).map(topic => <MoteChoice key={topic.id} topic={topic} selected={!groupActive && topic.id === topicId} savedTabId={tabId} railMode={railMode} onSelect={onSelect} onIdentity={showIdentity} onArchive={onArchive} pending={pending} container={container} currentTopicId={topicId} onRename={onRename} onAvatar={onAvatar} onOpenSpace={onOpenMoteSpace} catalog={catalog} reference={reference} targetAgent={targetAgent} onReferenceSelect={onReferenceSelect} />)}
-      {groupRows}
+    <div className="mote-chooser__choices" role="group" aria-label="会话" onKeyDown={event => {
+      if (isImeOwnedKeyboardEvent(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+          (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return
+      const choices = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('.mote-chooser__choice'))
+      const index = choices.indexOf(event.target as HTMLButtonElement)
+      if (index < 0) return
+      event.preventDefault()
+      choices[index + (event.key === 'ArrowUp' ? -1 : 1)]?.focus()
+    }}>
+      {rows.map(row => row.kind === 'group'
+        ? <DesktopMoteGroupRow key={'group:' + row.group.id} group={row.group} selected={selectedGroupId === row.group.id} avatars={railMode === 'avatars'}
+          renderMoteAvatar={renderGroupMoteAvatar} open={openGroup} />
+        : <MoteChoice key={'mote:' + row.topic.id} topic={row.topic} selected={!groupActive && row.topic.id === topicId} savedTabId={tabId}
+          railMode={railMode} onLatest={onLatest} onSelect={onSelect} onIdentity={showIdentity} onArchive={onArchive} pending={pending} container={container}
+          currentTopicId={topicId} onRename={onRename} onAvatar={onAvatar} onOpenSpace={onOpenMoteSpace} catalog={catalog}
+          reference={reference} targetAgent={targetAgent} onReferenceSelect={onReferenceSelect} />)}
+      {groupFooter}
     </div>
     <div className="mote-chooser__actions">
       {groupActions}
@@ -383,14 +416,18 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
   const readingMote = visible && !showingGroup
   const groupReadingPositions = useRef<MoteGroupReadingPositions>(new Map())
   const groupDirectory = useMoteGroups(api.moteGroup.call, { enabled: visible })
-  function openGroup(groupId: string, members = false) {
+  const groupOpener = useRef<HTMLButtonElement | null>(null)
+  function openGroup(groupId: string, members = false, trigger?: HTMLButtonElement) {
+    groupOpener.current = trigger ?? null
     pinPmoTeamsTopicFloating()
     setCreatingGroup(false)
     setFloating({ groupSelection: { groupId, members } })
   }
-  function exitGroup() {
+  function exitGroup(restoreFocus = false) {
     setCreatingGroup(false)
     setFloating({ groupSelection: undefined })
+    if (restoreFocus) groupOpener.current?.focus({ preventScroll: true })
+    groupOpener.current = null
   }
   const railMode = floating.railMode ?? 'cards'
   const panelRef = useRef<HTMLDivElement>(null)
@@ -583,13 +620,15 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
       if (event.key !== 'Escape' || event.defaultPrevented || isImeOwnedKeyboardEvent(event)) return
       // Escape is terminal input when xterm has focus. Leave it on the native path.
       if (event.target instanceof Element && event.target.closest('.xterm')) return
+      if (showingGroup && event.target instanceof Element &&
+          event.target.closest('[data-group-local-escape], .mote-group__audience[open], [data-completion-open]')) return
       if (foreignFloatOwnsKeyboardEvent(event, panelRef.current)) return
       event.preventDefault(); event.stopPropagation(); spaceActionRef.current?.abort()
       requestPmoTeamsTopicFloatingClose({ restoreFocus: floatingRef.current.open })
     }
     document.addEventListener('keydown', dismiss, true)
     return () => document.removeEventListener('keydown', dismiss, true)
-  }, [visible])
+  }, [visible, showingGroup])
   // Retained Views are React portals whose logical owner stays in App. The
   // operative boundary is this actual DOM surface, including those Views.
   useEffect(() => {
@@ -854,7 +893,8 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
     {visible ? <MoteChooser onReferenceSelect={selectFileReference} catalog={projectionState?.catalog} reference={floating.reference} targetAgent={floating.targetAgent} topics={motes} topicId={target.topicId} tabId={floating.targetTabId === null ? null : target.tabId} railMode={railMode}
       onToggleMode={() => { pinPmoTeamsTopicFloating(); setFloating({ railMode: railMode === 'cards' ? 'avatars' : 'cards' }) }}
       groupActive={showingGroup}
-      groupRows={<><DesktopMoteGroupRail groups={groupDirectory.groups} selectedId={creatingGroup ? undefined : groupSelection?.groupId} avatars={railMode === 'avatars'} renderMoteAvatar={renderGroupMoteAvatar} open={openGroup} />
+      groups={groupDirectory.groups} selectedGroupId={creatingGroup ? undefined : groupSelection?.groupId} renderGroupMoteAvatar={renderGroupMoteAvatar} openGroup={openGroup}
+      groupFooter={<>
         {groupDirectory.error ? <Button className="mote-chooser__group-more" onClick={groupDirectory.refresh} title={groupDirectory.error}>重读群聊</Button> : null}
         {groupDirectory.hasMore ? <Button className="mote-chooser__group-more" disabled={groupDirectory.loading} onClick={groupDirectory.loadMore}>更多群聊</Button> : null}</>}
       groupActions={<button type="button" aria-label="创建群聊" title="创建群聊" onClick={() => {
@@ -880,7 +920,7 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
     <div className="pmo-teams-topic-floating__body">
       {showingGroup ? <DesktopMoteGroup groupId={groupSelection?.groupId ?? null} moteId={groupSelection?.moteId} members={groupSelection?.members}
         initialGroup={groupDirectory.groups.find(group => group.id === groupSelection?.groupId)}
-        candidates={groupCandidates} topicCandidates={groupTopicCandidates} renderMoteAvatar={renderGroupMoteAvatar} creating={creatingGroup} onOpen={openGroup} onClose={creatingGroup ? () => setCreatingGroup(false) : exitGroup} onChanged={groupDirectory.observe} positions={groupReadingPositions.current}
+        candidates={groupCandidates} topicCandidates={groupTopicCandidates} renderMoteAvatar={renderGroupMoteAvatar} creating={creatingGroup} onOpen={openGroup} onClose={creatingGroup ? () => setCreatingGroup(false) : () => exitGroup(true)} onChanged={groupDirectory.observe} positions={groupReadingPositions.current}
         onPerspectiveChange={moteId => { if (groupSelection) setFloating({ groupSelection: { groupId: groupSelection.groupId, moteId } }) }} /> : null}
       <div className="pmo-teams-topic-floating__mote" hidden={showingGroup}>
       {floating.agentTarget ? <OriginalAgentConversation floating={floating} target={target} projectionState={projectionState} visible={readingMote}
