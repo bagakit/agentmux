@@ -52,7 +52,7 @@ import { hasOriginalGoalBinding, parseAmuxObjectLink } from '@agentmux/core/shar
 import { createGitReadingActions, type GitReadingActions } from './store/git-reading-actions'
 import { runIndependentCheckpoints } from './store/storage-checkpoint'
 import { MOTE_INPUT_GUIDANCE } from './lib/mote-input-source'
-import { initialNativeComposerBinding } from './lib/initial-native-composer-binding'
+import { managedComposerConversationBinding } from './lib/managed-composer-conversation-binding'
 import { editComposerInputImages, restoreComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import { isBackgroundLocalAgentOpen } from '@agentmux/core/spatial-graph'
 import { hostGoalRecord } from '@agentmux/host/goal-projection'
@@ -1001,16 +1001,8 @@ function manualComposerBinding(sessionId: string, text: string, origin?: 'manual
   if (session.pendingInteraction) return interactionNativeComposerBinding(session)
   if (session.structuredPromptInput) return { expectedRun: { ...session.control.run },
     ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'session-conversation' } }
-  return initialNativeComposerBinding(session, options?.inputImages?.length ? undefined : text) ??
+  return managedComposerConversationBinding(session, options?.inputImages?.length ? undefined : text) ??
     { expectedRun: { ...session.control.run }, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'manual-actor' } }
-}
-
-function originalMemberComposerBinding(session: SessionSnapshot | undefined, origin?: 'manual'): AgentSteerQueueEntry['directInputBinding'] {
-  if (origin !== 'manual' || session?.kind !== 'agent' || session.processState !== 'running') return
-  if (session.pendingInteraction) return interactionNativeComposerBinding(session)
-  if (session.structuredPromptInput) return { expectedRun: { ...session.control.run },
-    ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'session-conversation' } }
-  return initialNativeComposerBinding(session) ?? { expectedRun: { ...session.control.run }, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }), admissionIntent: { kind: 'manual-actor' as const } }
 }
 
 function originalInputRoute(entry: Pick<AgentSteerQueueEntry, 'originalMember' | 'directInputControl'>): AgentSessionControl | AgentInputTarget {
