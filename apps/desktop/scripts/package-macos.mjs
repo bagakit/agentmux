@@ -23,7 +23,7 @@ import {
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import process from 'node:process'
 import { observeApplicationProcesses, assertApplicationActivationOwnership, applicationQuitOwnershipDiagnostic } from './package-process-scope.mjs'
 import {
@@ -599,7 +599,8 @@ async function detachCreatedImage(imagePath) {
   const images = JSON.parse(json.stdout).images ?? []
   const canonicalImagePath = await realpath(imagePath)
   for (const image of images) {
-    if (!image['image-path'] || await realpath(image['image-path']) !== canonicalImagePath) continue
+    const imagePath = image['image-path']
+    if (typeof imagePath !== 'string' || !isAbsolute(imagePath) || await realpath(imagePath) !== canonicalImagePath) continue
     const device = image['system-entities']
       ?.find((entity) => typeof entity['dev-entry'] === 'string')?.['dev-entry']
     assert(device, `Created DMG is busy without an owned device: ${imagePath}`)
