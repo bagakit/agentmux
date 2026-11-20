@@ -108,6 +108,10 @@ not reinput. Inspection remains a read even when the original Run is gone. A new
 can read the retained ACK but reports diskDurability=unconfirmed: readable bytes do not prove
 the previous producer received its directory-sync acknowledgement.
 
+Native replies may include `followUpPrompts` in `agent history --source native` and
+`agent conversation inspect`. Read the original item and source before using a suggestion
+as editable text. `agent provider ls` declares which Providers can read such suggestions.
+
 For a complete participant set, page agent ls to nextCursor=null. Narrow by the actual
 Executor/Provider before reading status. Use semantic=active for current work; running alone
 does not mean active. status, semantic, readiness and unavailable facts remain distinct.
