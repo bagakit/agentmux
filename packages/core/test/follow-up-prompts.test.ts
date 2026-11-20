@@ -4,7 +4,7 @@ import { appendFile } from 'node:fs/promises'
 import { afterEach, expect, it } from 'vitest'
 import { renderAmuxProtocol } from '../src/amux-protocol.js'
 import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
-import { normalizeFollowUpPrompts } from '../src/agent-follow-up-prompts.js'
+import { normalizeFollowUpPrompts, projectFollowUpPage } from '../src/agent-follow-up-prompts.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import type { AgentConversationReadPage } from '../src/conversation.js'
 import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
@@ -96,4 +96,11 @@ it('keeps suggested drafts plain text', () => {
   expect(normalizeFollowUpPrompts(['How does this work 👩‍💻?'])).toEqual(['How does this work 👩‍💻?'])
   expect(normalizeFollowUpPrompts(['Open [file](agentmux-file:%40settings)?'])).toBeUndefined()
   expect(normalizeFollowUpPrompts(['Explain @' + fixturePath('follow-up/.agentmux/pasted/example.png')])).toBeUndefined()
+})
+
+it('preserves a full original page when adding suggestions would exhaust its byte budget', () => {
+  const page = { items: [{ id: 'final', kind: 'assistant-message' as const, contentParts: [{ kind: 'text' as const, text: output }] }] }
+  const originalBytes = Buffer.byteLength(JSON.stringify(page))
+  expect(projectFollowUpPage(page, originalBytes)).toBe(page)
+  expect(projectFollowUpPage(page, originalBytes + 4096).items[0]).toMatchObject({ followUpPrompts: prompts })
 })
