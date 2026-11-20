@@ -44,6 +44,22 @@ api.continuousProgress.list = async (target) =>
     ? [loop]
     : []
 api.schedule.list = async () => ({ schedules: [], executionScope: 'connected-host' })
+api.sessions.inspectConfiguration = async (control) => {
+  const session = useAppStore.getState().sessions.find(candidate => candidate.id === control.agentSessionId)
+  if (session?.kind !== 'agent') throw new Error('The private model observation requires its Agent Session')
+  return {
+    kind: 'configuration',
+    target: { hostId: control.hostId, runtimeId: 'private-badge-runtime', agentSessionId: session.id,
+      expectedRun: control.run, providerId: session.providerId },
+    snapshot: {
+      revision: 'private-badge-model',
+      observation: { nativeSessionId: session.nativeHandle?.sessionId ?? 'private-badge-native',
+        sourceId: 'private-badge-model', observedAt: Date.now(), state: 'confirmed' },
+      options: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'original-model',
+        choices: [{ value: 'original-model', name: 'Original Model' }, { value: 'other-model', name: 'Other Model' }] }]
+    }
+  }
+}
 api.sessions.listMessages = async (reference, query) => {
   reads.push({ kind: 'messages', reference, query })
   const matching = journal

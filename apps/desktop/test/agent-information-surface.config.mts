@@ -7,10 +7,8 @@ const mutations = [
   ['apps/desktop/src/renderer/src/lib/use-agent-native-information.ts', 'at - previous.at >= SAMPLE_INTERVAL', 'at - previous.at >= SAMPLE_INTERVAL * 2'],
   ['apps/desktop/src/renderer/src/components/AgentAvatar.tsx', 'near.bottom - near.top >= naturalHeight || ', ''],
   ['packages/client-ui/src/components/AgentComposer.tsx',
-    `            {configurationTool || contextUsage ? <div className="composer-session-controls__settings">{configurationTool}{contextUsage}</div> : null}
-            {mailbox || identity ? <div className="composer-session-controls__activity">{mailbox}{identity}</div> : null}`,
-    `            {mailbox || identity ? <div className="composer-session-controls__activity">{mailbox}{identity}</div> : null}
-            {configurationTool || contextUsage ? <div className="composer-session-controls__settings">{configurationTool}{contextUsage}</div> : null}`],
+    '{identity}{configurationTool}{contextUsage}',
+    '{configurationTool}{contextUsage}{identity}'],
 ] as const
 export default defineConfig({ ...base, plugins: [...(base.plugins ?? []), ...(process.env.AMX_MUTATE_COMPOSER_INFORMATION === '1' ? [{
   name: 'mutate-composer-information', enforce: 'pre' as const,

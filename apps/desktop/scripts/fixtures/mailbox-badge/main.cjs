@@ -21,7 +21,11 @@ const result = {
 }
 const surface = `document.querySelector('[data-workbench-region-id="result-input-owner"] .agent-surface')`,
   trigger = `${surface}.querySelector('.composer__mailbox')`,
-  popover = `${surface}.querySelector('.composer-mailbox:popover-open')`
+  mailbox = `${surface}.querySelector('.composer-mailbox')`,
+  popover = `${surface}.querySelector('.composer-mailbox:popover-open')`,
+  editor = `${surface}.querySelector('.composer [role="textbox"]')`,
+  modeButton = `${surface}.querySelector('.composer-tool--mode')`,
+  mode = `${surface}.querySelector('.composer-tools').dataset.mode`
 const delay = (ms) => new Promise((done) => setTimeout(done, ms))
 async function evaluate(expression) {
   const value = await win.webContents.executeJavaScript(
@@ -102,6 +106,7 @@ async function geometry() {
             }
           },
           b = t.querySelector('.composer-mailbox__unread'),
+          editor = s.querySelector('.composer [role="textbox"]'),
           envelope = t.querySelector('.composer-mailbox__envelope')
         let text = null
         if (b) {
@@ -127,8 +132,15 @@ async function geometry() {
           attention: rect(t.querySelector('.composer-mailbox__attention')),
           progress: rect(t.querySelector('.composer-mailbox__progress')),
           avatar: rect(s.querySelector('.composer-agent-identity')),
+          model: rect(s.querySelector('.composer-session-controls .composer-model-picker')),
+          context: rect(s.querySelector('.composer__context')),
+          send: rect(s.querySelector('.composer-send')),
+          editorSlot: rect(s.querySelector('.composer-completion-editor')),
+          mode: s.querySelector('.composer-tools').dataset.mode,
+          region: rect(s.closest('[data-workbench-region-id]')),
           composer: rect(s.querySelector('.composer')),
-          editor: rect(s.querySelector('.composer [role="textbox"]')),
+          editor: rect(editor),
+          editorCanScroll: editor.scrollHeight > editor.clientHeight,
           text,
           label: t.getAttribute('aria-label'),
           coarse: matchMedia('(pointer:coarse)').matches,
@@ -142,7 +154,7 @@ async function geometry() {
 const separated = (a, b) =>
   a.right <= b.x + 0.1 || b.right <= a.x + 0.1 || a.bottom <= b.y + 0.1 || b.bottom <= a.y + 0.1
 function stable(a, b) {
-  for (const name of ['trigger', 'mark', 'envelope', 'face', 'composer', 'editor', 'avatar', 'terminal'])
+  for (const name of ['trigger', 'mark', 'envelope', 'face', 'composer', 'editor', 'editorSlot', 'avatar', 'model', 'context', 'send', 'terminal'])
     assert.deepEqual(b[name], a[name], 'Original geometry/terminal preserved: ' + name)
   for (const name of ['sessions', 'tab', 'layout', 'drafts', 'resizes', 'writes'])
     assert.deepEqual(b.facts[name], a.facts[name], 'Original workface preserved: ' + name)
@@ -153,6 +165,21 @@ function luminance(rgb) {
     return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
   })
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+}
+function verifyLayout(g) {
+  assert.ok(g.avatar.right <= g.model.x && g.model.right <= g.context.x,
+    'Executor, model and Context read left to right with independent targets')
+  assert.ok(g.avatar.y < g.context.bottom && g.context.y < g.avatar.bottom,
+    'Session controls share one baseline')
+  if (g.mode === 'collapsed') {
+    assert.ok(g.context.right <= g.trigger.x && g.trigger.right <= g.send.x && g.trigger.y === g.send.y,
+      'One-line mode keeps Messages between Context and Send')
+  } else {
+    assert.ok(g.trigger.bottom <= g.send.y && g.trigger.y - g.editorSlot.y <= 8 && g.trigger.right <= g.composer.right,
+      'Expanded modes place Messages at the top right')
+    assert.ok(g.editorSlot.right <= g.trigger.x,
+      'The upper Messages slot leaves the entire editor and its scrollbar clear')
+  }
 }
 async function verify(count, notices, automation) {
   const g = await geometry(),
@@ -165,6 +192,7 @@ async function verify(count, notices, automation) {
   assert.equal(g.trigger.height, g.coarse ? 44 : 24, 'Original fine/coarse hit height')
   assert.equal(g.mark.width, 28)
   assert.equal(g.mark.height, 24)
+  verifyLayout(g)
   assert.equal(g.envelopeIcon, 'object.session-messages')
   assert.equal(g.envelope.width, 21, 'Compact envelope stays within the toolbar icon scale')
   assert.equal(g.envelope.height, 21)
@@ -306,26 +334,34 @@ async function readAutomation(expected) {
   await click(`${popover}.querySelector('[aria-label="Close mailbox"]')`)
   await waitFor(`!${popover}`)
 }
-async function keyboardToggle() {
-  const before = await evaluate('mailboxBadge.facts().inputs.length')
-  await evaluate(`${trigger}.focus({ preventScroll: true })`)
-  assert.equal(await evaluate(`document.activeElement === ${trigger}`), true)
-  for (const [key, code] of [
-    ['Enter', 13],
-    ['Escape', 27]
-  ]) {
-    for (const type of ['keyDown', 'keyUp']) {
-      await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
-        type,
-        key,
-        code: key,
-        windowsVirtualKeyCode: code,
-        nativeVirtualKeyCode: key === 'Enter' ? 36 : 53,
-        ...(key === 'Enter' && type === 'keyDown' ? { text: '\r', unmodifiedText: '\r' } : {})
-      })
-    }
-    await waitFor(key === 'Enter' ? `Boolean(${popover})` : `!${popover}`)
+async function press(key, code, nativeVirtualKeyCode) {
+  for (const type of ['keyDown', 'keyUp']) {
+    await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+      type, key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode,
+      ...(key === 'Enter' && type === 'keyDown' ? { text: '\r', unmodifiedText: '\r' } : {})
+    })
   }
+}
+async function setMode(expected) {
+  await evaluate(`globalThis.originalComposerLayout = { editor: ${editor}, trigger: ${trigger}, mailbox: ${mailbox}, draft: ${editor}.textContent }`)
+  for (let i = 0; i < 2 && await evaluate(mode) !== expected; i++) await click(modeButton)
+  assert.equal(await evaluate(mode), expected)
+  assert.ok(await evaluate(`originalComposerLayout.editor === ${editor} && originalComposerLayout.trigger === ${trigger} && originalComposerLayout.mailbox === ${mailbox} && originalComposerLayout.draft === ${editor}.textContent`),
+    'Mode changes retain the original editor, draft, Messages button and panel')
+}
+async function keyboardToggle(fromEditor = false) {
+  const before = await evaluate('mailboxBadge.facts().inputs.length')
+  if (fromEditor) {
+    await evaluate(`${editor}.focus({ preventScroll: true })`)
+    await press('Tab', 9, 48)
+  } else {
+    await evaluate(`${trigger}.focus({ preventScroll: true })`)
+  }
+  assert.equal(await evaluate(`document.activeElement === ${trigger}`), true, 'Tab from the editor reaches upper Messages before the footer')
+  await press('Enter', 13, 36)
+  await waitFor(`Boolean(${popover})`)
+  await press('Escape', 27, 53)
+  await waitFor(`!${popover}`)
   assert.equal(
     await evaluate(`document.activeElement === ${trigger}`),
     true,
@@ -339,6 +375,7 @@ async function keyboardToggle() {
     )
   }
   result.keyboard.push({
+    fromEditor,
     openedWith: 'Enter',
     closedWith: 'Escape',
     originalTriggerFocused: true,
@@ -365,6 +402,12 @@ async function scene(s) {
       mailboxBadge.notices(false)
     `
   )
+  await waitFor(`Boolean(${editor}) && Boolean(${trigger}) && ${surface}.querySelector('.composer-model-picker')?.textContent.includes('Original Model')`)
+  if (s.width === 320 && s.mode === 'current') {
+    await setMode('collapsed')
+    verifyLayout(await geometry())
+  }
+  await setMode(s.mode)
   await waitFor(`${trigger}&&${trigger}.title.includes('Agent messages 25 unread')`)
   if (s.width === 640 || (!s.touch && s.appearance === 'light')) {
     await evaluate('mailboxBadge.unread(1)')
@@ -407,13 +450,15 @@ async function scene(s) {
     'Actual received-message pagination records the original human-read receipts'
   )
   await readAutomation('active')
-  if (s.width === 640) await keyboardToggle()
+  if (s.width === 640 || s.mode === 'expanded') await keyboardToggle(s.mode === 'expanded')
   await evaluate('mailboxBadge.unread(0)')
   await click(`${surface}.querySelector('.terminal-view__xterm')`)
   await waitFor(`mailboxBadge.terminal().visibleLines.some(line=>line.includes('typed prompt'))`)
   await painted()
   const baseline = await verify(0, false, true)
+  assert.ok(Math.abs(baseline.region.width - s.width) <= 1, 'The rendered Region matches the requested width')
   assert.equal(baseline.coarse, Boolean(s.touch), 'Actual emulated pointer family is explicit')
+  if (s.mode === 'expanded') assert.ok(baseline.editorCanScroll, 'The original tall editor retains its own scroll area')
   await frame(s, 'unread-0')
   const observations = []
   for (const count of [1, 12, 100]) {
@@ -444,6 +489,11 @@ async function scene(s) {
     selector: '.composer-mailbox__attention', value: 'auto 8px', count: 100, notices: true,
     failure: /Notices stays in the upper-right corner/
   })
+  if (s.mode === 'expanded') await cssMutation({
+    name: 'expanded-mailbox-slips-down', selector: '.composer__mailbox-slot',
+    property: 'transform', value: 'translateY(48px)', count: 100, notices: true,
+    failure: /Expanded modes place Messages at the top right/
+  })
   result.scenes.push({ scene: s, baseline, observations, noticesOnly, mixed })
 }
 app.whenReady().then(async () => {
@@ -468,23 +518,25 @@ app.whenReady().then(async () => {
     })
     await waitFor('Boolean(window.mailboxBadge)')
     for (const s of [
-      { width: 640, appearance: 'dark', draft: 'Original short draft' },
+      { width: 640, appearance: 'dark', mode: 'collapsed', draft: 'Original short draft' },
       {
         width: 320,
         appearance: 'light',
+        mode: 'current',
         draft: 'Original long draft remains in the same editor, close to its natural wrap boundary.'
       },
       {
         width: 320,
         appearance: 'dark',
-        draft: 'Original unsent draft\nSecond retained line\nThird unsent line'
+        mode: 'expanded',
+        draft: Array.from({ length: 24 }, (_, i) => `Original unsent draft line ${i + 1}`).join('\n')
       },
-      { width: 320, appearance: 'light', touch: true, draft: 'Original touch draft' }
+      { width: 320, appearance: 'light', mode: 'current', touch: true, draft: 'Original touch draft' }
     ])
       await scene(s)
     assert.equal(result.scenes.length, 4)
-    assert.equal(result.mutations.length, 3)
-    assert.equal(result.keyboard.length, 1)
+    assert.equal(result.mutations.length, 4)
+    assert.equal(result.keyboard.length, 2)
     result.passed = true
   } catch (error) {
     result.failure = { name: error.name, message: error.message, stack: error.stack }

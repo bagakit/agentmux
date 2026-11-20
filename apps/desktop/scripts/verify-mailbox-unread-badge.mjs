@@ -142,13 +142,13 @@ try {
   result.render = JSON.parse(await readFile(join(evidence, 'render.json'), 'utf8'))
   assert.equal(result.process.exitCode, 0, result.render.failure?.message)
   assert.equal(result.render.passed, true)
-  assert.equal(result.render.keyboard.length, 1)
-  assert.equal(result.render.mutations.length, 3)
+  assert.deepEqual(result.render.keyboard.map(check => check.fromEditor), [false, true])
+  assert.equal(result.render.mutations.length, 4)
   for (const mutation of result.render.mutations) {
     assert.equal(mutation.failed.name, 'AssertionError')
     assert.equal(mutation.restored, 'same-page geometry green')
   }
-  for (const file of ['apps/desktop/src/renderer/src/components/SessionMailbox.tsx', css])
+  for (const file of ['apps/desktop/src/renderer/src/components/SessionMailbox.tsx', 'packages/client-ui/src/components/AgentComposer.tsx', css])
     assert.equal(
       hash(await readFile(join(root, file))),
       result.sourceInputs[file] ?? result.styleInputs[file],

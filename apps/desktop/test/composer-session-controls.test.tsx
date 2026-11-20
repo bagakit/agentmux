@@ -15,19 +15,17 @@ it('groups real Session controls and interrupts only the current reply', async (
   const groups = dom.container.querySelectorAll('[role="group"][aria-label="Session controls"]')
   expect(groups).toHaveLength(1)
   const group = groups[0]!
-  const settings = group.querySelector('.composer-session-controls__settings')!
-  expect([...settings.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
-    expect.stringMatching(/^Model\b/), expect.stringContaining('Context usage')
+  expect([...group.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))).toEqual([
+    expect.stringContaining('Agent status and actions'), expect.stringMatching(/^Model\b/), expect.stringContaining('Context usage')
   ])
-  const activity = group.querySelector('.composer-session-controls__activity')!
-  const button = group.querySelector<HTMLButtonElement>('[aria-label="Interrupt the current turn"]')!
-  expect([...group.children]).toEqual([settings, activity, button])
-  expect(dom.container.querySelector('.composer__toolbar > div:last-child')?.contains(group)).toBe(true)
+  const footer = dom.container.querySelector('.composer__toolbar > div:last-child')!
+  const button = footer.querySelector<HTMLButtonElement>('[aria-label="Interrupt the current turn"]')!
+  const mailboxSlot = footer.querySelector('.composer__mailbox-slot')!
+  expect([...footer.children]).toEqual([group, mailboxSlot, button])
   expect(button.querySelector('[data-semantic-icon="action.stop"]')).not.toBeNull()
   expect(button.title).toContain('keep this session')
-  const identity = activity.querySelector('.composer-agent-identity')!
-  const mailbox = activity.querySelector('.composer__mailbox')!
-  expect(mailbox.compareDocumentPosition(identity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  const identity = group.querySelector('.composer-agent-identity')!
+  const mailbox = mailboxSlot.querySelector('.composer__mailbox')!
   expect(identity.contains(mailbox)).toBe(false)
   // 两个 disclosure 依旧各自独立，只是机制不同了：身份走 AgentAvatar 的 hover/focus 门户
   // （`aria-describedby` 指向它自己的面板），mailbox 仍走原生 popover。要守的是"互不相干"，
