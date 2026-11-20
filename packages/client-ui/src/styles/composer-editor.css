@@ -55,9 +55,8 @@
 .composer-tool { max-width: 180px; display: flex; align-items: center; gap:var(--sp-2); padding:var(--sp-2) var(--sp-3); overflow: hidden; border: 0; border-radius: var(--radius-sm); color: var(--text-3); background: transparent; font-size: var(--fs-micro); cursor: pointer; white-space: nowrap; }
 .composer-tool:hover:not(:disabled) { color: var(--text); background: var(--surface-3); }
 .composer-tool--danger:hover:not(:disabled) { color: var(--red); }
-/* Composer provides the surface. Space groups settings and activity without adding a second frame. */
-.composer-session-controls { display: inline-flex; align-items: center; gap: var(--sp-2); flex-shrink: 0; }
-.composer-session-controls__settings, .composer-session-controls__activity { display: inline-flex; align-items: center; min-width: 0; }
+.composer-session-controls { display: inline-flex; align-items: center; flex-shrink: 0; }
+.composer__mailbox-slot { display: flex; align-items: center; flex: none; }
 .composer-send { display: inline-flex; align-items: center; justify-content: center; min-width: var(--sp-7); padding: 0 var(--sp-2); border: 0; border-radius: var(--radius-sm); color: var(--surface-0); background: var(--green-text); cursor: pointer; }
 .composer-send:hover:not(:disabled) { filter: brightness(1.1); }
 .composer-send:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -2px; }
@@ -219,7 +218,7 @@
   .composer:has(.composer-tools[data-mode='collapsed']) .composer__toolbar > div:last-child { grid-column: 2 / -1; justify-self: end; }
 }
 .composer__toolbar > div:first-child { overflow-x: auto; scrollbar-width: none; }
-.composer__toolbar > div:last-child { flex-shrink: 0; }
+.composer__toolbar > div:last-child { flex-shrink: 0; gap: var(--sp-2); }
 .composer-feedback { display: flex; align-items: baseline; gap: var(--sp-2); grid-column: 1 / -1; padding: var(--sp-2) var(--sp-3); color: var(--amber); font-size: var(--fs-micro); }
 .composer-feedback > span { min-width: 0; overflow-wrap: anywhere; }
 .composer-feedback > button { flex-shrink: 0; border: 0; background: transparent; color: inherit; cursor: pointer; text-decoration: underline; }
@@ -227,8 +226,10 @@
 
 
 /* The hit area is constant across modes; collapsed controls are quieter, never shorter. */
+.composer { --mailbox-mark-width: 28px; --composer-mailbox-hit: var(--mailbox-mark-width); }
 .composer__toolbar :is(.composer-tool, .composer-send, .composer__identity, .composer__context, .composer__mailbox) { height: var(--sp-7); padding-block: 0; flex-shrink: 0; }
 @media (pointer: coarse) {
+  .composer { --composer-mailbox-hit: 44px; }
   .composer__toolbar :is(.composer-tool, .composer-send, .composer__context, .composer__mailbox) { min-width: 44px; height: 44px; justify-content: center; }
   .composer__toolbar .composer-agent-identity .agent-avatar { min-width: 44px; min-height: 44px; }
   .composer:has(.composer-tools[data-mode='collapsed']) { grid-template-columns: max-content minmax(0, 1fr) max-content; }
@@ -238,7 +239,21 @@
     .composer:has(.composer-tools[data-mode='collapsed']) .composer__toolbar > div:last-child { grid-column: 2 / -1; justify-self: end; }
   }
 }
-.composer__mailbox { --mailbox-mark-width: 28px; --mailbox-status-surround: var(--surface-1); display: inline-grid; place-items: center; inline-size: var(--mailbox-mark-width); padding: 0; border: 0; border-radius: var(--radius-sm); color: var(--text-3); background: transparent; cursor: pointer; }
+.composer:has(> .composer__toolbar .composer-tools:is([data-mode='current'], [data-mode='expanded'])):has(> .composer__toolbar .composer__mailbox-slot) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content calc(var(--composer-mailbox-hit) + 2 * var(--sp-2));
+  grid-template-areas: 'editor editor mailbox' 'tools session primary';
+  reading-flow: grid-rows;
+
+  & > .composer-completion-editor { grid-area: editor; }
+  & > .composer__toolbar, & > .composer__toolbar > div:last-child { display: contents; }
+  & > .composer__toolbar > div:first-child { grid-area: tools; margin-inline-start: var(--sp-2); }
+  & .composer-session-controls { grid-area: session; }
+  & .composer__mailbox-slot { grid-area: mailbox; align-self: start; justify-self: end; margin: var(--sp-2); }
+  & .composer-send { grid-area: primary; justify-self: end; margin-inline-end: var(--sp-2); }
+  & :is(.composer__toolbar > div:first-child, .composer-session-controls, .composer-send) { align-self: end; margin-block: var(--sp-1) var(--sp-2); }
+}
+.composer__mailbox { --mailbox-status-surround: var(--surface-1); display: inline-grid; place-items: center; inline-size: var(--composer-mailbox-hit); padding: 0; border: 0; border-radius: var(--radius-sm); color: var(--text-3); background: transparent; cursor: pointer; }
 .composer__mailbox:hover { --mailbox-status-surround: var(--surface-3); background: var(--mailbox-status-surround); }
 .composer__mailbox:focus-visible { outline: 1px solid var(--focus-line); }
 .composer-mailbox { position: fixed; position-anchor: --composer-mailbox; position-area: top span-left; position-try-fallbacks: flip-inline; margin: 0 0 var(--sp-2); width: min(440px, 96vw, anchor-size(--composer-mailbox width)); max-height: min(560px, 78vh); overflow: hidden; padding: 0; border: 1px solid color-mix(in srgb, var(--line-soft) 76%, transparent); border-radius: var(--radius-lg); color: var(--text-2); background: radial-gradient(ellipse at 12% -18%, color-mix(in srgb, var(--green) 4%, transparent), transparent 46%), var(--surface-2); box-shadow: 0 22px 64px rgb(0 0 0 / 22%), var(--hl); font-size: var(--fs-meta); }

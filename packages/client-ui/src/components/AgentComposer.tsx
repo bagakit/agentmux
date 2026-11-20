@@ -184,22 +184,24 @@ export function AgentComposer({
           {postureTool}
         </div>
         <div>
-          <div className="composer-session-controls" role="group" aria-label="Session controls">
-            {configurationTool || contextUsage ? <div className="composer-session-controls__settings">{configurationTool}{contextUsage}</div> : null}
-            {mailbox || identity ? <div className="composer-session-controls__activity">{mailbox}{identity}</div> : null}
-            <button
-              type="button"
-              className={`composer-send${primaryAction === 'stop' ? ' composer-send--working' : ''}`}
-              disabled={primaryAction === 'stop' ? disabled || !onInterrupt : !canSubmit}
-              onClick={primaryAction === 'stop' ? onInterrupt : onSubmit}
-              aria-label={primaryAction === 'stop' ? 'Interrupt the current turn' : submitLabel}
-              title={primaryAction === 'stop' ? 'Interrupt the current reply — keep this session' : submitLabel}
-            >
-              {primaryAction === 'stop'
-                ? <SemanticIcon name="action.stop" size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
-                : <SemanticIcon name="action.submit" size={15} aria-hidden="true" />}
-            </button>
-          </div>
+          {identity || configurationTool || contextUsage ? (
+            <div className="composer-session-controls" role="group" aria-label="Session controls">
+              {identity}{configurationTool}{contextUsage}
+            </div>
+          ) : null}
+          {mailbox ? <div className="composer__mailbox-slot">{mailbox}</div> : null}
+          <button
+            type="button"
+            className={`composer-send${primaryAction === 'stop' ? ' composer-send--working' : ''}`}
+            disabled={primaryAction === 'stop' ? disabled || !onInterrupt : !canSubmit}
+            onClick={primaryAction === 'stop' ? onInterrupt : onSubmit}
+            aria-label={primaryAction === 'stop' ? 'Interrupt the current turn' : submitLabel}
+            title={primaryAction === 'stop' ? 'Interrupt the current reply — keep this session' : submitLabel}
+          >
+            {primaryAction === 'stop'
+              ? <SemanticIcon name="action.stop" size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
+              : <SemanticIcon name="action.submit" size={15} aria-hidden="true" />}
+          </button>
         </div>
       </div>
       {feedback}
