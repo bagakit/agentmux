@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { Fragment, useMemo } from 'react'
 import type { GoalPlanNodeState } from '@agentmux/demand/goal-plan'
 import { goalPlanEdgePath } from '../lib/goal-plan-routing'
 import type { DemandProjection } from '../lib/global-demand-board'
@@ -53,7 +53,10 @@ export function GoalPlanThumbnail({ demand: { plan, planState } }: { demand: Pic
     viewBox={`0 0 ${graph.width} ${graph.height}`} preserveAspectRatio="xMinYMid meet">
     <path d={graph.edges} className="goal-card-workflow__edges" />
     <circle cx={graph.start.x} cy={graph.start.y} r="2" className="goal-card-workflow__boundary" />
-    {graph.points.map(node => <circle key={node.id} cx={node.x} cy={node.y} r="3.2" data-ticket-state={node.state ?? 'whole-goal'} />)}
+    {graph.points.map(node => <Fragment key={node.id}>
+      {node.state === 'working' ? <circle cx={node.x} cy={node.y} r="4.7" className="goal-card-workflow__pulse" aria-hidden="true" /> : null}
+      <circle cx={node.x} cy={node.y} r="3.2" data-ticket-state={node.state ?? 'whole-goal'} />
+    </Fragment>)}
     <rect x={graph.finish.x - 2} y={graph.finish.y - 2} width="4" height="4" rx=".5" className="goal-card-workflow__boundary" />
   </svg>
 }
