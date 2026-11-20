@@ -64,6 +64,12 @@ creation operation and request to read back the original Group. Send as your
 Mote with the exact Group and selected recipient IDs. A Group Thread uses
 `inspect` with the original groupId; `limit:1` reads settings and one message.
 
+Use `amux space mote group directory --input -` with JSON `{}` to discover
+Group names, IDs and `amux://mote-group/` links as an authenticated local Agent.
+Continue with the original `nextBeforeSequence` as `beforeSequence`.
+Opening a link uses the original Desktop's Group access. Reading a conversation
+as an Agent still requires its authorized Main or Group Thread.
+
 To ask other members to take over work from your Group Thread, use `send`
 with `memberMoteId` from `inspect.viewerId`, the selected members in
 `recipientIds`, and `replyToMessageId` when referring to a public message.

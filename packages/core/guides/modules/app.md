@@ -53,6 +53,8 @@ Use app focus --mote SPACE to open the exact Mote's logical main conversation, o
 app focus --mote SPACE --thread EVENT to open its original work thread. SPACE is the Mote's
 stable spaceId from space ls; EVENT is the original scoped work eventId from dialogue read.
 Opening preserves original Sessions, inputs and drafts; no new Agent or task is created.
+Use `app focus --mote-group URI` to open the shared timeline for one exact local Group
+while preserving the current workbench. Check `presentation.moteGroup.groupId` in the receipt.
 Use app focus --surface focus --host HOST --session SID for one exact Agent in the list.
 Both identities are required; this cannot use map view or transfer input. Original filters
 remain, with one explained temporary reveal. Inspect focus.agent for actual card visibility,
