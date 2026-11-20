@@ -445,7 +445,8 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     await save(proposal, true, report()); const related = { id: 'healthy-run', kind: 'agent', hostId: 'local', providerId: 'codex', control: { kind: 'agent', hostId: 'local', agentSessionId: 'healthy-run', run: { runId: 'original-healthy-run' } }, label: 'Original Agent', status: { state: 'waiting' }, workspacePath: _hygiene_fixturePath("repo"), capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' } } as SessionSnapshot
     const unrelated = { ...related, id: 'unrelated', control: { kind: 'agent', hostId: 'local', agentSessionId: 'unrelated', run: { runId: 'unrelated-run' } } } as SessionSnapshot; useAppStore.setState({ sessions: [related, unrelated] })
     const commits = vi.fn(); await act(async () => root.render(createElement(Profiler, { id: 'goals', onRender: commits }, createElement(GlobalBoardSurface))))
-    expect(container.querySelectorAll('[data-goal-criterion-id]')).toHaveLength(2); expect(container.querySelector('[data-demand-id]')?.textContent).toContain('1 linked · waiting')
+    expect(container.querySelectorAll('.goal-review--report [data-goal-criterion-id]')).toHaveLength(2)
+    expect(useAppStore.getState().demands.goal?.sessionIds).toEqual([related.id])
     await act(async () => { await host.settle(); await prepareRendererUpdate() })
     const count = commits.mock.calls.length; expect(count).toBeGreaterThan(0)
     await act(async () => useAppStore.setState({ sessions: [related, { ...unrelated, latestOutputBytes: 99999, updatedAt: _reshape_fixtureEpoch(0, 0, 9) }], tabs: { ...useAppStore.getState().tabs } }))
@@ -497,14 +498,23 @@ it('opens the Goal card context menu and copies its original link without select
     { id: 'verify', title: 'Verify', outcome: 'Verified work', executor: null, dependsOn: ['prepare'], criterionIds: ['agent'], check: 'Inspect original Session' },
   ] }, { kind: 'user', id: 'reviewer' })
   await useAppStore.getState().refreshDemand('goal')
-  useAppStore.setState({ selectedDemandId: null })
+  const unrelated = {
+    id: 'unrelated', kind: 'agent', hostId: 'local', providerId: 'codex', label: 'Unrelated Agent',
+    control: { kind: 'agent', hostId: 'local', agentSessionId: 'unrelated', run: { runId: 'unrelated-run' } },
+  } as SessionSnapshot
+  useAppStore.setState({ selectedDemandId: null, sessions: [unrelated] })
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
-  await mount()
+  const commits = vi.fn()
+  await act(async () => root.render(createElement(Profiler, { id: 'goal-board', onRender: commits }, createElement(GlobalBoardSurface))))
   await click('Board view', false)
   const card = container.querySelector<HTMLElement>('[data-demand-id="goal"]')!
   const preview = card.querySelector('[data-goal-workflow-preview]')!
   expect([...preview.querySelectorAll('[data-ticket-state]')].map(node => node.getAttribute('data-ticket-state'))).toEqual(['ready', 'waiting'])
   expect(preview.querySelector('path')?.getAttribute('d')?.match(/M /gu)).toHaveLength(3)
+  await act(async () => { await host.settle(); await prepareRendererUpdate() })
+  const beforeUnrelatedOutput = commits.mock.calls.length
+  await act(async () => useAppStore.setState({ sessions: [{ ...unrelated, latestOutputBytes: 99999 }] }))
+  expect(commits.mock.calls.length).toBe(beforeUnrelatedOutput)
   await act(async () => card.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 24, clientY: 80 })))
   const menuItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === 'Copy goal link')!
   expect(menuItem).toBeDefined()
