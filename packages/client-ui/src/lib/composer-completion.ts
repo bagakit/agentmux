@@ -11,6 +11,7 @@ export type ComposerSuggestion = {
   searchText?: string
   insertText?: string
   icon?: ReactNode
+  layout?: 'list'
   /** A directory continues the same query rather than terminating it with a space. */
   keepOpen?: boolean
 }

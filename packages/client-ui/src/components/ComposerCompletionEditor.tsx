@@ -157,7 +157,8 @@ export function ComposerCompletionEditor({ completionConfig, commands = [], skil
           onClick={() => choose(item)}>{item.icon ? <span className="composer__suggestion-icon">{item.icon}</span> : null}
           <span className="composer__suggestion-label" data-choice-reading=""><span>{item.label ?? item.text}</span></span>{item.description ? <small data-choice-reading=""><span>{item.description}</span></small> : null}</button>)
         const label = group || ({ command: 'Commands', skill: 'Skills', reference: 'Agents & files', keyword: 'Prompts' }[range!.kind])
-        return <div className="composer__suggestion-group" role="group" aria-label={label} key={group}>{groups.size > 1 ? <h4>{label}<span>{items.length}</span></h4> : null}{options}</div>
+        return <div className="composer__suggestion-group" role="group" aria-label={label} key={group}
+          data-completion-layout={items.length > 0 && items.every(item => item.layout === 'list') ? 'list' : undefined}>{groups.size > 1 ? <h4>{label}<span>{items.length}</span></h4> : null}{options}</div>
       })}
     </div> : null}
     {completionFeedback ? <div className="composer__suggestion-feedback" role="status">{completionFeedback}</div> : null}

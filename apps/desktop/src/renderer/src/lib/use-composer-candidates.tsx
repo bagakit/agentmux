@@ -122,7 +122,7 @@ export function useComposerCandidates({ scope: callerScope, active, config, reso
       const label = details?.mote?.name ?? details?.label ?? session.label
       const link = formatSessionAddress(id)
       const location = `${roster.config?.hosts.find(host => host.id === session.hostId)?.label ?? session.hostId} · ${details?.project?.name ?? session.workspacePath} · ${id}`
-      agents.push({ id: `agent:${id}`, text: `@${label}`, label, description: location, group: 'Agents',
+      agents.push({ id: `agent:${id}`, text: `@${label}`, label, description: location, group: 'Agents', layout: 'list',
         searchText: `${label} ${location}`, insertText: encodeSemanticReference({ kind: 'agent', token: `@${label}`, label, reference: link }),
         icon: <ConversationMessageAvatar speaker={{ role: 'agent', id }} name={label} providerId={session.providerId}
           project={details?.project} mote={details?.mote} size={18} /> })
