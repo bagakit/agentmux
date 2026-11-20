@@ -155,6 +155,27 @@ it('retains real focused-option arrow/Enter/Escape ownership without taking ordi
   expect(document.activeElement).toBe(host.querySelector('.tiptap'))
   await key('Enter'); expect(queued).toHaveBeenCalledTimes(1)
 })
+it('keeps detailed Agent references in one list without changing exact keyboard insertion', async () => {
+  const references = [
+    { text: '@Same', label: '研究下', description: 'This Mac · Project One · agent-one', group: 'Agents', layout: 'list' as const, searchText: 'Same research one', insertText: agent('agent-one') },
+    { text: '@Same', label: '研究下', description: 'This Mac · Project Two · agent-two', group: 'Agents', layout: 'list' as const, searchText: 'Same research two', insertText: agent('agent-two') },
+    { text: '@notes', label: 'notes', description: 'Project One / notes', group: 'Files / Folders', searchText: 'Same notes' }
+  ]
+  const { queued } = await mount('@Same', { references }, true)
+  await caretAtText('@Same')
+  const agentGroup = document.querySelector<HTMLElement>('.composer__suggestion-group[aria-label="Agents"]')!
+  const fileGroup = document.querySelector<HTMLElement>('.composer__suggestion-group[aria-label="Files / Folders"]')!
+  expect(agentGroup.dataset.completionLayout).toBe('list')
+  expect(fileGroup.hasAttribute('data-completion-layout')).toBe(false)
+  expect([...agentGroup.querySelectorAll('[role="option"]')]).toHaveLength(2)
+  expect([...fileGroup.querySelectorAll('[role="option"]')]).toHaveLength(1)
+  expect(agentGroup.textContent).toContain('Project Two · agent-two')
+  await key('ArrowDown'); expect(document.activeElement).toBe(options()[0])
+  await key('ArrowDown'); expect(document.activeElement).toBe(options()[1])
+  await key('Enter')
+  expect(expandSemanticReferences(draft())).toContain('amux://agent/agent-two')
+  expect(queued).not.toHaveBeenCalled()
+})
 it('prepares complete overflow reading only for the interacted original choice and preserves exact insertion', async () => {
   const selected = { text: '/read-complete-name-tail', description: 'Read the entire original description tail', insertText: '/exact original' }
   const { submitted, queued } = await mount('/re', { commands: [selected, { text: '/rest', description: 'Short' }] }, true)

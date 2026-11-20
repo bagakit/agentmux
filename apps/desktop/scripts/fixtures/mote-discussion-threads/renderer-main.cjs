@@ -10,7 +10,7 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null)
   win = new BrowserWindow({ width: 1180, height: 850, useContentSize: true, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
   win.webContents.on('console-message', (_event, details) => { if (details.level === 'error') result.errors.push(details.message) })
-  const { read, until, settle, click, type } = nativeRendererInput(win, result.interactions, '')
+  const { read, until, settle, click, type, press } = nativeRendererInput(win, result.interactions, '')
   const panel = 'document.querySelector("[data-pmo-teams-topic-floating]:popover-open")'
   const findButton = label => `(()=>{const p=${panel};return [...p.querySelectorAll('button')].find(n=>n.checkVisibility()&&n.textContent.trim()===${JSON.stringify(label)})})()`
   async function load(initialDelay = false, initialUnbound = false) {
@@ -30,6 +30,12 @@ app.whenReady().then(async () => {
   }
   await load(); await until(panel + '.innerText.includes("把协作体验补完整")', 'Original Main native messages')
   const before = await facts(); result.initial = before
+  if (process.argv.includes('--chat-refinement')) {
+   await require('./chat-refinement.cjs')({ win, result, panel, read, until, click, press, capture, settle, theme: light => read('window.moteDiscussionCapture.theme(' + light + ')') })
+   result.final = await facts(); assert.deepEqual(result.final.identities, before.identities); assert.deepEqual(result.final.drafts, before.drafts)
+   result.passed = true
+   return
+  }
   if (process.argv.includes('--direct-threads')) {
    win.webContents.debugger.attach('1.3')
    await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
