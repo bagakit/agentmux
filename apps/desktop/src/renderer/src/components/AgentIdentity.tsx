@@ -12,6 +12,7 @@ import { useObservedAppStore } from '../lib/use-observed-app-store'
 import { sessionPresentationById } from '../lib/session-presentation'
 import { useShallow } from 'zustand/react/shallow'
 import { AgentNativeInformation } from './AgentNativeInformation'
+import { ComposerFollowUps, type ComposerFollowUpSource } from './ComposerFollowUps'
 
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeNavigationDisclosureIcon = semanticIconComponent('navigation.disclosure')
@@ -23,7 +24,7 @@ type AgentIdentitySession = Pick<AgentSession, 'id' | 'control' | 'processState'
 }
 type AgentStatusDetails = Pick<AgentSession, 'status' | 'semanticStatus' | 'terminalPromptDelivery'>
 
-function AgentStateFace({ session, originalStatus, executorLabel, prompts, disabled, inputAction, inputNotice, onSelect, resultReview, close, information }: {
+function AgentStateFace({ session, originalStatus, executorLabel, prompts, disabled, inputAction, inputNotice, onSelect, resultReview, followUps, close, information }: {
   session: AgentIdentitySession
   originalStatus?: AgentStatusDetails | undefined
   executorLabel: string
@@ -33,11 +34,14 @@ function AgentStateFace({ session, originalStatus, executorLabel, prompts, disab
   inputNotice?: boolean | undefined
   onSelect(prompt: ComposerShortcut): boolean
   resultReview?: ((onNavigate: () => void) => ReactNode) | undefined
+  followUps?: ComposerFollowUpSource | undefined
   close(restoreInput?: boolean): void
   information?: ComponentProps<typeof AgentNativeInformation> | undefined
 }) {
   const [review, setReview] = useState(false)
   const face = useRef<HTMLDivElement>(null)
+  const summary = useRef<HTMLElement>(null)
+  const reviewButton = useRef<HTMLButtonElement>(null)
   const transferFocus = useRef(false)
   useLayoutEffect(() => {
     if (!transferFocus.current) return
@@ -61,19 +65,21 @@ function AgentStateFace({ session, originalStatus, executorLabel, prompts, disab
   const providerLabel = agentProviderLabel(session.providerId)
   return <div ref={face} className="agent-state-face">
     <div className="agent-state-face__summary">
-      <strong>{meaning.label}</strong>
+      <strong ref={summary} tabIndex={-1}>{meaning.label}</strong>
       {review && reviewReady ? <Button type="button" aria-label="Back to Agent status" onClick={(event) => { transferFocus.current = document.activeElement === event.currentTarget; setReview(false) }}><ThemeNavigationBackIcon size={12} /><span>Back to Agent status</span></Button>
         : <span className="agent-state-face__provider">{providerLabel === executorLabel ? providerLabel : `${providerLabel} · ${executorLabel}`}</span>}
       {!review && inputNotice ? <p className="agent-state-face__input-notice" role="status">{inputAction}</p> : null}
     </div>
     <div className="agent-state-face__body">
       {review && reviewReady ? resultReview?.(() => close()) : <>
+        {reviewReady ? <Button ref={reviewButton} type="button" className="agent-state-face__review" onClick={(event) => { transferFocus.current = document.activeElement === event.currentTarget; setReview(true) }}>
+          <span>Review result</span><ThemeNavigationDisclosureIcon size={13} aria-hidden="true" />
+        </Button> : null}
+        {followUps ? <ComposerFollowUps key={followUps.scope} source={followUps} onInserted={() => close(true)}
+          onEmptyRetry={() => (reviewButton.current ?? summary.current)?.focus({ preventScroll: true })} /> : null}
         <AgentNativeInformation {...information} />
         <AgentStatusPromptActions prompts={prompts} state={session.status.state} disabled={disabled}
           disabledReason={disabled ? inputAction : undefined} onSelect={(prompt) => { if (onSelect(prompt)) close(true) }} />
-        {reviewReady ? <Button type="button" className="agent-state-face__review" onClick={(event) => { transferFocus.current = document.activeElement === event.currentTarget; setReview(true) }}>
-          <span>Review result</span><ThemeNavigationDisclosureIcon size={13} aria-hidden="true" />
-        </Button> : null}
         <details className="agent-state-face__facts"><summary>State and source</summary>
           <dl><dt>Process</dt><dd>{session.processState}</dd>
             <dt>Last activity</dt><dd>{statement
@@ -90,7 +96,7 @@ function AgentStateFace({ session, originalStatus, executorLabel, prompts, disab
 }
 
 /** The existing receiver avatar is the single state, Prompt and result entrance. */
-export function AgentIdentity({ session, originalStatus, name, executorLabel, appearance, prompts = [], disabled = false, inputAction = 'Send a message to this Session.', inputNotice, onSelect = () => false, resultReview, visible = true, information }: {
+export function AgentIdentity({ session, originalStatus, name, executorLabel, appearance, prompts = [], disabled = false, inputAction = 'Send a message to this Session.', inputNotice, onSelect = () => false, resultReview, followUps, visible = true, information }: {
   session: AgentIdentitySession
   originalStatus?: AgentStatusDetails | undefined
   name: string
@@ -102,11 +108,12 @@ export function AgentIdentity({ session, originalStatus, name, executorLabel, ap
   inputNotice?: boolean | undefined
   onSelect?: (prompt: ComposerShortcut) => boolean
   resultReview?: ((onNavigate: () => void) => ReactNode) | undefined
+  followUps?: ComposerFollowUpSource | undefined
   visible?: boolean
   information?: ComponentProps<typeof AgentNativeInformation> | undefined
 }) {
   return <span className="composer-agent-identity"><AgentAvatar sessionId={session.id} executorId={session.executorId}
     providerId={session.providerId} state={session.status.state} detail={session.status.detail} label={name} appearance={appearance} visible={visible}
     actionDisclosure={({ close }) => <AgentStateFace key={session.id} session={session} originalStatus={originalStatus} executorLabel={executorLabel} prompts={prompts}
-      disabled={disabled} inputAction={inputAction} inputNotice={inputNotice} onSelect={onSelect} resultReview={resultReview} close={close} information={information} />} /></span>
+      disabled={disabled} inputAction={inputAction} inputNotice={inputNotice} onSelect={onSelect} resultReview={resultReview} followUps={followUps} close={close} information={information} />} /></span>
 }

@@ -42,6 +42,7 @@ import { ComposerSource, type ComposerConnection } from '@agentmux/client-ui/com
 import { moteComposerSessionKey } from './MoteComposer'
 import { useLauncherState } from '../lib/launcher-state'
 import { AgentIdentity } from './AgentIdentity'
+import { latestFollowUpPrompts, type ComposerFollowUpSource } from './ComposerFollowUps'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { ComposerFeedback, useComposerFeedback } from './ComposerFeedback'
@@ -54,6 +55,7 @@ import type { ConversationReadingProps } from '@agentmux/client-ui/components/Co
 import type { OpenHttpLinkOrigin } from '../lib/open-destination'
 import type { RevealMailboxMessage } from '../lib/mailbox-message-navigation'
 import { useServiceNotices, type ServiceNoticeItem } from '../lib/use-service-notices'
+import { nativeBindingKey, nativeSourceUnconfirmed } from '../../../shared/agent-native-source'
 
 export type AgentComposerAvailability = {
   disabled: boolean
@@ -90,7 +92,8 @@ function composerSessionFields(session: SessionSnapshot | undefined, includeReco
     ...(nativeService === undefined ? {} : { nativeService }) }
   if (session.kind === 'terminal') return { ...common, kind: session.kind, control: session.control }
   const { control, providerId, executorId, label, capabilities, inputEpoch, structuredPromptInput, nativeHandle, terminalFrontend,
-    toolExecution, workPlacement, pendingInteraction, nativeConfiguration, nativeInformation, turnUsage, contextWindowUsage } = session
+    toolExecution, workPlacement, pendingInteraction, nativeConfiguration, nativeInformation, turnUsage, contextWindowUsage,
+    nativeBinding, nativeConfirmation, nativeSourceObservation, mainSessionActivity } = session
   return { ...common, kind: session.kind, control, providerId, executorId, label, capabilities,
     detail: status.detail, continuity: status.continuity, continuityReason: status.continuityReason,
     ...(includeRecoveryFacts && session.continuityOperations ? { continuityOperations: session.continuityOperations } : {}),
@@ -98,7 +101,28 @@ function composerSessionFields(session: SessionSnapshot | undefined, includeReco
     ...(nativeHandle ? { nativeHandle } : {}), ...(terminalFrontend ? { terminalFrontend } : {}),
     ...(toolExecution ? { toolExecution } : {}), ...(workPlacement ? { workPlacement } : {}),
     ...(pendingInteraction ? { pendingInteraction } : {}), ...(nativeConfiguration ? { nativeConfiguration } : {}),
-    nativeInformation, turnUsage, contextWindowUsage }
+    nativeInformation, turnUsage, contextWindowUsage, mainSessionActivity,
+    ...(nativeBinding ? { nativeBinding } : {}),
+    ...(nativeConfirmation ? { nativeConfirmation } : {}),
+    ...(nativeSourceObservation ? { nativeSourceObservation } : {}) }
+}
+
+type FollowUpSession = Pick<AgentSession, 'control' | 'capabilities' | 'nativeHandle' | 'nativeBinding' | 'nativeConfirmation' |
+  'nativeSourceObservation' | 'pendingInteraction' | 'processState' | 'mainSessionActivity'> & { status: Pick<AgentSession['status'], 'state'> }
+
+function followUpTarget(session: FollowUpSession | undefined) {
+  const handle = session?.nativeHandle
+  if (!session || session.capabilities.followUpPrompts !== 'assistant-reply' || session.status.state !== 'done' ||
+    session.pendingInteraction || session.processState !== 'running' || handle?.kind !== 'provider' ||
+    nativeSourceUnconfirmed(session)) return
+  const activity = session.mainSessionActivity
+  const { hostId, agentSessionId, run } = session.control
+  return {
+    hostId, agentSessionId,
+    nativeSource: { providerId: handle.providerId, nativeSessionId: handle.sessionId },
+    key: JSON.stringify([hostId, agentSessionId, run.runId, nativeBindingKey(session), activity?.nativeTurnId, activity?.observedAt]),
+    turnId: activity?.nativeTurnId
+  }
 }
 
 /** Keep the original service outcome live, including diagnostic times carried by an actual notice. */
@@ -346,6 +370,44 @@ export function AgentSessionComposer({
     providerId: !source && session?.kind === 'agent' ? session.providerId : undefined, ...(source ? { originalSkills: source.inputReading?.skills ?? originalSkillsUnavailable } : {}), commands: composerOptions?.commands ?? [], insertion: insertionRef })
   const requestPending = session?.kind === 'agent' && Boolean(session.pendingInteraction)
   const nativeQueuePending = session?.kind === 'agent' && Boolean(interactionNativeComposerBinding(session))
+  const originalHistory = source?.inputReading
+  const followUp = visible && submitMode.canType && !readOnly && !sendingId && (!source || originalHistory)
+    ? followUpTarget(session?.kind === 'agent' ? session : undefined) : undefined
+  const followUpScope = followUp ? JSON.stringify([followUp.key, draftOwner, originalHistory?.conversation.identity]) : undefined
+  const currentFollowUpScope = useRef(followUpScope)
+  currentFollowUpScope.current = followUpScope
+  const followUps: ComposerFollowUpSource | undefined = followUp && followUpScope ? {
+    scope: followUpScope,
+    async read(signal) {
+      const options = { source: 'native' as const, limit: 12 }
+      const reference = originalHistory?.reference ?? { hostId: followUp.hostId, agentSessionId: followUp.agentSessionId }
+      const page = await (originalHistory ? originalHistory.readHistory(options, signal) :
+        api.sessions.readHistory(reference, options, { signal }))
+      if (page.hostId !== reference.hostId || page.agentSessionId !== followUp.agentSessionId ||
+        page.nativeSource?.providerId !== followUp.nativeSource.providerId ||
+        page.nativeSource.nativeSessionId !== followUp.nativeSource.nativeSessionId) return []
+      return latestFollowUpPrompts(page, followUp.turnId)
+    },
+    async insert(prompt) {
+      const editor = insertionRef.current
+      if (!editor) return false
+      let current = false
+      try {
+        await editor.insert(() => {
+          const app = useAppStore.getState()
+          const sessionNow = readSession(app)
+          current = currentFollowUpScope.current === followUpScope && insertionRef.current === editor && !app.agentSteerInFlight?.[ownerKey] &&
+            (Boolean(source) || followUpTarget(sessionNow?.kind === 'agent' ? sessionNow : undefined)?.key === followUp.key)
+          if (!current) return null
+          return readDraft().text.trim() ? '\n\n' + prompt : prompt
+        }, { append: true })
+        return current
+      } catch (error) {
+        feedback.report(error)
+        return false
+      }
+    }
+  } : undefined
 
   function acceptsMoteMainInput(): boolean {
     const direct = motePresentation.moteInputIntent === 'member' || moteWorkface?.memberIntent
@@ -574,7 +636,7 @@ export function AgentSessionComposer({
           ? nativeQueuePending ? 'Send to the Agent’s message queue. The request remains open.' : `${SEND_AFTER_REQUEST_ENDS}.` : !submitMode.canSubmit ? submitMode.placeholder
             : session.processState !== 'running' || session.status.state === 'disconnected'
               ? 'Send to restore this Session.' : 'Send a message to this Session.'}
-        onSelect={sendStatusPrompt} resultReview={resultReview} /> : null}
+        onSelect={sendStatusPrompt} resultReview={resultReview} followUps={followUps} /> : null}
       contextUsage={<AgentContextUsage visible={visible} source={session?.kind === 'agent' ? JSON.stringify([session.hostId, session.id, session.providerId, session.control.run.runId]) : sessionId} usage={session?.kind === 'agent' ? session.turnUsage : undefined} contextWindowUsage={session?.kind === 'agent' ? session.contextWindowUsage : undefined} />}
       {...(workspace || runtimeWorkspace ? { onActivateSemanticReference: (reference: ComposerSemanticReference) => {
         if (reference.kind === 'agent') { void api.ui.openObjectLink(reference.reference).catch(reportError); return }

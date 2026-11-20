@@ -1,9 +1,11 @@
 import { closeHistory } from '@tiptap/pm/history'
+import { Selection } from '@tiptap/pm/state'
 import { selectionToInsertionEnd, type Editor, type JSONContent } from '@tiptap/core'
 
+type ComposerInsertOptions = { separate?: boolean; append?: boolean }
 export type ComposerInsert = (
   resolve: () => string | null | Promise<string | null>,
-  options?: { separate?: boolean }
+  options?: ComposerInsertOptions
 ) => Promise<void>
 export type ComposerInsertionHandle = {
   insert: ComposerInsert
@@ -40,7 +42,7 @@ export async function insertComposerContent(
   editor: Editor,
   resolve: () => string | null | Promise<string | null>,
   parse: (value: string) => JSONContent,
-  options: { separate?: boolean } = {}
+  options: ComposerInsertOptions = {}
 ): Promise<void> {
   if (!editor.isEditable || editor.view.composing) throw new Error('The message editor is not accepting this attachment. Your draft was not changed.')
   let bookmark = editor.state.selection.getBookmark()
@@ -55,7 +57,7 @@ export async function insertComposerContent(
     if (value === null || value === '') return
     if (editor.isDestroyed) throw new Error('The message editor closed before the attachment finished. The saved draft was not changed.')
     if (!editor.isEditable || editor.view.composing) throw new Error('The message editor is not accepting this attachment. Your draft was not changed.')
-    const range = bookmark.resolve(editor.state.doc)
+    const range = options.append ? Selection.atEnd(editor.state.doc) : bookmark.resolve(editor.state.doc)
     const { from } = range
     const before = editor.state.doc.textBetween(Math.max(0, from - 1), from, '\n', '\ufffc')
     const after = editor.state.doc.textBetween(range.to, Math.min(editor.state.doc.content.size, range.to + 1), '\n', '\ufffc')
