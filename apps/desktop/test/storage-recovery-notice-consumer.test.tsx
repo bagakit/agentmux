@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, Profiler } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { bridge, owningBridge } from './helpers/first-execution-ipc-bridge'
 import { api } from '../src/renderer/src/lib/api'
@@ -15,7 +15,8 @@ import type { RecoveryStatus } from '@agentmux/core'
 
 const dom = composerDOM(), fence = { runtimeId: 'original-runtime', ownerInstanceId: 'original-instance' }
 const generation = { generationId: 'original-point', namespace: fence.runtimeId, createdAt: 1_800_000_000_000, memberCount: 2,
-  gaps: [{ sourceId: 'original-owner', memberId: 'original-member', code: 'EIO' }], manifestHash: 'a'.repeat(64) }
+  gaps: [{ sourceId: 'original-owner', memberId: 'original-member', code: 'EIO' }], manifestHash: 'a'.repeat(64),
+  coverage: [{ sourceId: 'original-owner', memberId: 'covered-member', kind: 'file' as const }] }
 const broken: RecoveryStatus = { state: 'unavailable', lastGeneration: generation, pending: true, issue: 'EIO' }
 const restored: RecoveryStatus = { state: 'idle', lastGeneration: { ...generation, generationId: 'confirmed-new-point', gaps: [] }, pending: false, issue: null }
 beforeEach(() => useAppStore.setState({ loading: false, sessions: [], tabs: {}, notificationEvents: [], noticeReadReceipts: {},
@@ -45,19 +46,23 @@ async function originalBackupHost() {
     if (method === 'storage.backup.create') { status = restored; return { generation: restored.lastGeneration } }
     expect(method).toBe('storage.recovery.status')
     if (hold) { hold = false; return await new Promise<{ status: RecoveryStatus }>(resolve => { release = resolve }) }
-    return { status }
+    return { status: structuredClone(status) }
   })
   Object.assign(f.client, { forwardRpc: forward })
   vi.spyOn(api.ui, 'readStorageRecovery').mockImplementation(() => bridge.api!.ui.readStorageRecovery())
   vi.spyOn(api.ui, 'createStorageBackup').mockImplementation(owner => bridge.api!.ui.createStorageBackup(owner))
-  return { ...f, forward, hold: () => { hold = true }, release: () => release({ status: broken }) }
+  return { ...f, forward, publish: (next: RecoveryStatus) => { status = next },
+    hold: () => { hold = true }, release: () => release({ status: broken }) }
 }
 
 it('actual preload/Main/RuntimeController preserves the original Host fence for status and backup retry', async () => {
   const f = await originalBackupHost()
   try {
-    expect(await bridge.api!.ui.readStorageRecovery()).toEqual({ owner: fence, status: broken })
-    expect(await bridge.api!.ui.createStorageBackup(fence)).toEqual({ owner: fence, status: restored })
+    const point = { generationId: generation.generationId, createdAt: generation.createdAt, memberCount: generation.memberCount }
+    expect(await bridge.api!.ui.readStorageRecovery()).toEqual({ owner: fence,
+      status: { state: 'unavailable', issue: 'EIO', lastGeneration: { ...point, gaps: generation.gaps } } })
+    expect(await bridge.api!.ui.createStorageBackup(fence)).toEqual({ owner: fence,
+      status: { state: 'idle', issue: null, lastGeneration: { ...point, generationId: 'confirmed-new-point', gaps: [] } } })
     expect(f.forward.mock.calls.map(call => call[0])).toEqual(['runtime.owner.identity', 'storage.recovery.status', 'storage.backup.create', 'storage.recovery.status'])
     const before = f.forward.mock.calls.length
     await expect(bridge.api!.ui.createStorageBackup(undefined as never)).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
@@ -67,6 +72,34 @@ it('actual preload/Main/RuntimeController preserves the original Host fence for 
     expect(f.forward).toHaveBeenCalledTimes(before)
     expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled(); expect(f.client.submitAgentPrompt).not.toHaveBeenCalled()
   } finally { await f.dispose() }
+})
+
+it('keeps equal recovery polls out of the mounted notification feed and applies a changed backup', async () => {
+  const f = await originalBackupHost()
+  const commit = vi.fn()
+  try {
+    vi.useFakeTimers()
+    await dom.render(<Profiler id="original-notifications" onRender={commit}><GlobalSystemNotices /></Profiler>)
+    await toggleNotificationCenter(dom.container, 'open')
+    await selectNotificationView(dom.container, 'current')
+    const row = () => dom.container.querySelector('[data-notice-id="storage-recovery"]')
+    await vi.waitFor(() => expect(row()).not.toBeNull())
+    const reads = () => f.forward.mock.calls.filter(call => call[0] === 'storage.recovery.status').length
+    const before = reads()
+    commit.mockClear()
+    for (let i = 0; i < 3; i++) {
+      f.publish({ ...broken, pending: i % 2 === 0 })
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+    }
+    expect(reads()).toBe(before + 3)
+    expect(row()?.textContent).toContain('Recovery point needs attention')
+    expect(commit).not.toHaveBeenCalled()
+    f.publish(restored)
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+    expect(reads()).toBe(before + 4)
+    expect(row()).toBeNull()
+    expect(commit).toHaveBeenCalled()
+  } finally { vi.useRealTimers(); await f.dispose() }
 })
 
 it('the real notice feed displays failure, retains the point through a lost read, and clears only after original backup recovery', async () => {

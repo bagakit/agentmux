@@ -1,11 +1,11 @@
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { expect, it, vi } from 'vitest'
 import { storageRecoveryNotice } from '../src/renderer/src/lib/storage-recovery-notice'
 import type { DesktopStorageRecoveryRead } from '../src/shared/storage-recovery'
 
-const point = { generationId: 'original-point', namespace: 'original-runtime', createdAt: 1_800_000_000_000, memberCount: 2,
-  gaps: [], manifestHash: 'a'.repeat(64) }
+const point = { generationId: 'original-point', createdAt: fixtureEpoch(2), memberCount: 2, gaps: [] }
 const read: DesktopStorageRecoveryRead = { owner: { runtimeId: 'original-runtime', ownerInstanceId: 'original-instance' },
-  status: { state: 'idle', lastGeneration: point, pending: false, issue: null } }
+  status: { state: 'idle', lastGeneration: point, issue: null } }
 it('keeps normal backups quiet and treats only exact not-created owner coverage as informational', () => {
   const action = vi.fn()
   expect(storageRecoveryNotice(read, null, null, action, action)).toBeNull()
