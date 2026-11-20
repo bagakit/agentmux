@@ -99,6 +99,7 @@
 - [新建 Agent 与 resume 后终端丢色](casestudy/terminal-colors-lost-after-resume.md)：长寿命 Runtime 的环境继承与显式 unset。
 - [Agent 正在执行却显示空闲，改过的名字又变了](casestudy/working-agents-idle-and-names-reset.md)：活动状态投影与显示名写入。
 - [新安装包无法启动，随后只显示界面超时](casestudy/packaged-app-could-not-start.md)：preload 外置与签名资格，启动检查须留下真正的首错。
+- [更新后截图和复制一起失效](casestudy/screenshots-and-copy-fail-after-app-update.md)：正式 GUI 的环境来源和打包暂存的生命周期。
 - [安装包更新后黑屏：菜单 Hook 读到空 dispatcher](casestudy/packaged-renderer-duplicate-react-black-screen.md)：Renderer 依赖必须单例。
 - [功能已经做过，界面却像没做过：启动了旧 App 包](casestudy/stale-package-feature-disappearance.md)：运行实例与当前源码的身份核对。
 - [历史清理改坏引用与候选代码](casestudy/history-hygiene-changes-semantics.md)：隐私扫描越过语义边界的红线事件，区分候选验证故障、审查拒收与尚未证实的线上影响。
