@@ -6,6 +6,8 @@ import { resolve } from 'node:path'
 const root = resolve(import.meta.dirname, '../../..')
 const variants = {
   'wait-for-live-group-history': ['apps/host/src/mote-group.ts', "const stored = input.receiptProjection === 'stored'", 'const stored = false'],
+  'block-fast-publication': ['apps/host/src/mote-group.ts', "if (participation || receiptProjection === 'stored') return { message }", "if (participation) return { message }"],
+  'trust-other-turn': ['apps/host/src/mote-group.ts', 'activity.nativeTurnId === native.turnId &&', 'true &&'],
   'drop-contextual-audience': ['apps/host/src/mote-group-store.ts', "const audience = body.participation === 'contextual'", 'const audience = false'],
   'handoff-without-binding': ['apps/host/src/mote-group.ts',
     'membership = await store.memberForThread(input.groupId, actor.hostId, actor.agentSessionId)',
@@ -38,7 +40,7 @@ const variants = {
   'main-authority': ['apps/host/src/mote-group.ts',
     'if (original.current?.hostId !== actor.hostId || original.current.sessionId !== actor.agentSessionId)',
     'if (false)'],
-  'duplicate-send': ['apps/host/src/mote-group.ts', 'if (!fresh) return { message: await readMessage(message) }', 'if (false) return { message: await readMessage(message) }'],
+  'duplicate-send': ['apps/host/src/mote-group.ts', 'if (!fresh) return { message: participation', 'if (false) return { message: participation'],
   'drop-delivery-recovery': ['apps/host/src/mote-group.ts', 'function wakeRecoveries(at = Date.now()) {\n    if (!running) return',
     'function wakeRecoveries(at = Date.now()) {\n    return'],
   'mix-assignment-replies': ['apps/host/src/mote-group-store.ts', "AND json_extract(data,'$.replyToMessageId')=?",

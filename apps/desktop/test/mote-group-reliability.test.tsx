@@ -32,8 +32,8 @@ afterEach(async () => {
   vi.useRealTimers()
 })
 
-it('selects an exact active recipient from a typed group mention', async () => {
-  const { root, container, button } = mount()
+it('selects an exact active recipient from a typed group mention and sends by keyboard', async () => {
+  const { root, container } = mount()
   const removed = { ...group.members[0]!, moteId: 'removed', name: 'Original departed', state: 'removed' as const }
   const room = { ...group, members: [...group.members, removed] }
   const rpc = vi.fn(async (method: string, params: { body?: string }) => method === 'space.mote.group.send'
@@ -48,12 +48,15 @@ it('selects an exact active recipient from a typed group mention', async () => {
   expect(menu.textContent).toBe('Original member')
   await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
   expect(document.activeElement).toBe(menu.querySelector('button'))
-  await act(async () => menu.querySelector('button')!.click())
+  await act(async () => menu.querySelector('button')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
   expect(input.querySelector('[data-tool-reference="mote"]')?.textContent).toBe('@Original member')
-  expect(container.querySelector('[aria-label="选择参与成员"] [aria-pressed="true"]')?.textContent).toBe('Original member')
-  await act(async () => button('发送')!.click())
+  expect(container.querySelector('[aria-label="本次受众"] [aria-pressed="true"]')?.textContent).toBe('Original member')
+  expect(container.querySelector('[aria-label="选择参与成员"]')?.textContent).toContain('已点名 Original member')
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })))
+  expect(rpc.mock.calls.filter(([method]) => method === 'space.mote.group.send')).toHaveLength(0)
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
   expect(rpc).toHaveBeenCalledWith('space.mote.group.send', expect.objectContaining({ groupId: room.id,
-    body: '请 @Original member ', recipientIds: ['member'] }))
+    body: expect.stringMatching(/^请\s+@Original member\s*$/u), recipientIds: ['member'], receiptProjection: 'stored' }))
   expect(rpc.mock.calls.find(([method]) => method === 'space.mote.group.send')?.[1]).not.toHaveProperty('selectedMentions')
 })
 
@@ -70,9 +73,8 @@ it('uses the saved group identity and retains it against an older observation', 
   expect(container.querySelector('.mote-group__identity [data-original-face="member"]')).not.toBeNull()
   expect(container.querySelector('[aria-label="群文件"]')?.textContent).toBe('Research sources')
   expect(container.querySelector('.mote-group__current-announcement summary')?.textContent).toContain('Publish the original scope')
-  for (const label of ['会话视角', '选择参与成员']) {
-    expect(container.querySelector(`[aria-label="${label}"] [data-original-face="member"]`)).not.toBeNull()
-  }
+  expect(container.querySelector('[aria-label="本次受众"] [data-original-face="member"]')).not.toBeNull()
+  expect(container.querySelector('[role="tablist"] [role="tab"]:last-child')?.textContent).toBe('Original member')
 })
 
 it.each([
@@ -87,7 +89,7 @@ it.each([
   await act(async () => root.render(<MoteGroupConversation initialGroup={group} groupId={group.id} call={rpc as MoteGroupCall} candidates={[]}
     draft={{ read: () => ({ body: 'Can anyone confirm the result?', recipientIds: [...recipientIds], ...(operationId ? { operationId } : {}) }), write() {} }}
     onOpen={() => {}} onClose={() => {}} />))
-  await act(async () => button(operationId ? '确认发送' : '发送')!.click())
+  await act(async () => button(operationId ? '核对发送' : '发送')!.click())
   const sent = rpc.mock.calls.find(([method]) => method === 'space.mote.group.send')?.[1]
   expect(sent).toMatchObject({ body: 'Can anyone confirm the result?', recipientIds: [] })
   expect(sent?.participation).toBe(participation)
@@ -102,18 +104,26 @@ it('uses the precise original reply and shows each member’s delivery milestone
       { moteId: member.moteId, operationId: 'first-delivery', status: 'accepted' },
       { moteId: other.moteId, operationId: 'other-delivery', status: 'pending' },
     ] }
-  const reply: MoteGroupMessage = { ...sent, id: 'known-reply', sequence: 2, body: 'Original result', deliveries: [], replyToMessageId: sent.id,
+  const reply: MoteGroupMessage = { ...sent, id: 'known-reply', sequence: 2, body: 'Original result\n\n- Read the `evidence`', deliveries: [], replyToMessageId: sent.id,
     author: { kind: 'mote', moteId: member.moteId, name: member.name } }
   const unrelated: MoteGroupMessage = { ...reply, id: 'unrelated', sequence: 3, replyToMessageId: 'another-original', body: 'Unrelated result',
     author: { kind: 'mote', moteId: other.moteId, name: other.name } }
   const rpc = vi.fn(async () => ({ group: { ...group, members: [member, other] }, messages: [sent, reply, unrelated], nextBeforeSequence: null, viewerId: 'viewer' }))
   await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={group.id} candidates={[]} onOpen={() => {}} onClose={() => {}} />))
   const progress = container.querySelector('[data-group-message-id="original"] [aria-label="投递进展"]')!
+  expect(container.querySelector('[data-group-message-id="known-reply"] li code')?.textContent).toBe('evidence')
   expect(progress.querySelector('[data-status="reported"]')?.textContent).toContain('Original result')
   expect(progress.querySelector('[data-status="pending"]')?.textContent).toContain('正在送往群内会话')
   expect(progress.textContent).not.toContain('Unrelated result')
   await act(async () => progress.querySelector('button')!.click())
   expect(document.activeElement?.getAttribute('data-group-message-id')).toBe(reply.id)
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-group-message-id="known-reply"] .mote-group__quote-action')!.click())
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('群消息')
+  expect(container.querySelector('.mote-group__quote-preview')?.textContent).toContain('Original result')
+  const tab = container.querySelector<HTMLButtonElement>('[role="tab"]')!
+  await act(async () => tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
+  expect(document.activeElement?.textContent).toBe(member.name)
+  expect(document.activeElement?.getAttribute('aria-selected')).toBe('true')
 })
 
 it('opens Group Topic files by group identity with relative paths and rejects a changed binding', async () => {
@@ -164,12 +174,13 @@ it('shows valid slow observations without overlapping background polls', async (
   vi.useFakeTimers()
   const { root, container } = mount()
   let inFlight = 0, peak = 0, resolved = 0
-  const request = vi.fn(() => new Promise(resolve => {
+  const result = { group, viewerId: 'user', messages: [], nextBeforeSequence: null }
+  const request = vi.fn(async (_method, input) => input.receiptProjection !== 'stored' ? result : new Promise(resolve => {
     peak = Math.max(peak, ++inFlight)
     setTimeout(() => {
       --inFlight
       ++resolved
-      resolve({ group, viewerId: 'user', messages: [], nextBeforeSequence: null })
+      resolve(result)
     }, 3500)
   }))
   await act(async () => root.render(<MoteGroupConversation call={request as MoteGroupCall} groupId={group.id} candidates={[]} onOpen={() => {}} onClose={() => {}} />))
@@ -177,6 +188,29 @@ it('shows valid slow observations without overlapping background polls', async (
   expect(resolved).toBeGreaterThanOrEqual(2)
   expect(container.textContent).toContain(group.name)
   expect(peak).toBe(1)
+})
+
+it('keeps fresh stored messages and original recipient milestones independent of a stalled live poll', async () => {
+  vi.useFakeTimers()
+  const { root, container } = mount()
+  const delivery = { moteId: 'member', operationId: 'original-delivery', status: 'accepted' as const }
+  const start: MoteGroupMessage = { id: 'asked', groupId: group.id, sequence: 1, createdAt: 1, body: 'Original question',
+    author: { kind: 'human', id: 'viewer' }, deliveries: [delivery] }
+  const follow: MoteGroupMessage = { ...start, id: 'later-post', sequence: 2, body: 'Independent new post', deliveries: [] }
+  const live = Promise.withResolvers<unknown>()
+  let history = [start]
+  const response = (messages: MoteGroupMessage[]) => ({ group, messages, viewerId: 'viewer', nextBeforeSequence: null })
+  const call = vi.fn(async (_method, input) => input.receiptProjection === 'stored' ? response(history) : live.promise)
+  await act(async () => root.render(<MoteGroupConversation call={call as MoteGroupCall} groupId={group.id} candidates={[]} onOpen={() => {}} onClose={() => {}} />))
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(container.querySelector('[data-group-message-id="asked"] summary')?.textContent).toBe('1 已接收')
+  history = [start, follow]
+  await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+  expect(container.querySelector('[data-group-message-id="later-post"]')?.textContent).toContain(follow.body)
+  expect(call.mock.calls.filter(([, input]) => input.receiptProjection !== 'stored')).toHaveLength(1)
+  await act(async () => { live.resolve(response([{ ...start, deliveries: [{ ...delivery, turn: 'working' }] }])) })
+  expect(container.querySelector('[data-group-message-id="asked"] summary')?.textContent).toBe('1 处理中')
+  expect(container.querySelector('[data-group-message-id="later-post"]')?.textContent).toContain(follow.body)
 })
 
 it('releases a definitively refused revision through the desktop error envelope and uses a fresh request only after confirmation', async () => {

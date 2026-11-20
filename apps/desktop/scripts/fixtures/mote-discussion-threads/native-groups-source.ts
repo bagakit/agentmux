@@ -38,7 +38,8 @@ export function connectGroupFixture(target: MotePreferencesTarget) {
   const messages: MoteGroupMessage[] = [
     { id: 'initial', sequence: 1, groupId, createdAt, author: human, body: '我们先把新手第一次找到群聊的路径走一遍。研究搭档，能帮忙对照一下现有会话列表吗？', deliveries: [{ moteId: target.spaceId, operationId: 'original-input', status: 'accepted' },
       { moteId: 'design-mote', operationId: 'waiting-input', status: 'pending' }] },
-    { id: 'public-reply', sequence: 2, groupId, createdAt: createdAt + 45_000, author: researcher, replyToMessageId: 'initial', body: '看过了。可以先让群聊和其他会话出现在同一个列表里，展开成员时再展示各自的工作进展。', deliveries: [] },
+    { id: 'public-reply', sequence: 2, groupId, createdAt: createdAt + 45_000, author: researcher, replyToMessageId: 'initial',
+      body: '看过了。公开讨论可以先集中在两个可验证的动作。\n\n**会话列表**\n\n- 群聊和私聊按最近消息排在一起。\n- 群成员的进展从原消息就地展开。\n\n**阅读确认**\n\n先用 `open group` 回到原讨论，再验证长回复中的列表和代码在窄窗口中可读。', deliveries: [] },
     { id: 'public-only', sequence: 3, groupId, createdAt: createdAt + 90_000, author: human, body: '好，先用这条路径做第一轮体验验证。', deliveries: [] }
   ]
   const group = (): MoteGroupSummary => ({ id: groupId, name: '协作体验研究', members, revision: 1, avatarMoteIds: [target.spaceId], announcement: { body: '比较新成员找到群聊的路径，把验证记录留在群资料。', updatedAt: createdAt, operationId: 'original-announcement' }, topic: topicTarget, lastMessage: messages.at(-1) ?? null })

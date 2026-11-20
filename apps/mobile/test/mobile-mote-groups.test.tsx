@@ -156,7 +156,9 @@ it('opens an independent group from the Mobile Mote directory and the exact part
   await vi.waitFor(() => expect(createCalls()).toHaveLength(2))
   expect(createCalls()[1]?.[1]).toEqual(createCalls()[0]?.[1])
   await paste(await waitForElement<HTMLElement>(sheet(), '.mote-group__send'), '这条消息只请研究参与')
-  const recipients = await waitForElement(sheet(), '[aria-label="选择参与成员"]')
+  const audience = await waitForElement<HTMLDetailsElement>(sheet(), '.mote-group__audience')
+  await act(async () => { audience.open = true })
+  const recipients = await waitForElement(sheet(), '[aria-label="本次受众"]')
   await click(button(recipients, '研究'))
   await submit(await waitForElement(sheet(), '.mote-group__composer'))
   await vi.waitFor(() => expect(sheet().textContent).toContain('原请求的回执暂不可用'))
@@ -247,9 +249,10 @@ it('creates, publishes, and manages a Mobile group through the public Core and o
   const store = new MoteGroupStore(join(transport.root, 'original-group.sqlite'))
   const confirm = vi.fn(async (source: typeof filesTarget) => expect(source).toEqual(filesTarget))
   const untouched = async () => { throw new Error('This operation only binds the original Topic') }
-  const server = new core.AgentMuxControlServer({ socketPath: join(transport.root, 'groups.sock'), coreClients: transport.coreClients,
-    moteGroups: createHostMoteGroups({ store, agents, client: () => transport.client, files: { confirm, list: untouched, read: untouched } }) })
+  const moteGroups = createHostMoteGroups({ store, agents, client: () => transport.client, files: { confirm, list: untouched, read: untouched } })
+  const server = new core.AgentMuxControlServer({ socketPath: join(transport.root, 'groups.sock'), coreClients: transport.coreClients, moteGroups })
   await server.start()
+  moteGroups.start()
   const rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
   try {
     const forward: NonNullable<AgentMuxHostedClient['forwardRpc']> = async (method, input) => {
@@ -281,14 +284,20 @@ it('creates, publishes, and manages a Mobile group through the public Core and o
     await submit(await waitForElement(sheet(), '.mote-group__create'))
     await vi.waitFor(() => expect(sheet().textContent, sheet().textContent ?? '').toContain('按需回应'), { timeout: 1800 })
     await paste(await waitForElement<HTMLElement>(sheet(), '.mote-group__send'), '从手机发给这个群')
-    await click(button(await waitForElement(sheet(), '[aria-label="选择参与成员"]'), '研究'))
+    const audience = await waitForElement<HTMLDetailsElement>(sheet(), '.mote-group__audience')
+    await act(async () => { audience.open = true })
+    await click(button(await waitForElement(sheet(), '[aria-label="本次受众"]'), '研究'))
     await submit(await waitForElement(sheet(), '.mote-group__composer'))
     await vi.waitFor(() => expect(sheet().querySelector('.mote-group__message[data-own] strong')?.textContent).toBe('我'))
     const listing = await rpc.call('space.mote.group.list', { moteId: spaceId })
     expect(listing.groups).toHaveLength(1)
     expect(listing.groups[0]).toMatchObject({ avatarMoteIds: [spaceId], topic: filesTarget, announcement: { body: '只在本群留原项目材料' } })
     expect(confirm).toHaveBeenCalledOnce()
-    const read = await rpc.call('space.mote.group.inspect', { groupId: listing.groups[0]!.id })
+    const read = await vi.waitFor(async () => {
+      const result = await rpc.call('space.mote.group.inspect', { groupId: listing.groups[0]!.id })
+      expect(result.messages[0]?.deliveries[0]?.status).toBe('failed')
+      return result
+    })
     expect(read.messages).toHaveLength(1)
     expect(read.messages[0]).toMatchObject({ body: '从手机发给这个群', author: { kind: 'human', id: read.viewerId },
       deliveries: [{ moteId: spaceId, status: 'failed', issue: 'Original member executor temporarily unavailable' }] })
@@ -312,6 +321,7 @@ it('creates, publishes, and manages a Mobile group through the public Core and o
     expect(getDeviceWorkface().snapshot().record.selectedSessionId).toBe(main.sessionId)
   } finally {
     await rpc.dispose()
+    await moteGroups.dispose()
     await server.stop()
     await transport.close()
   }

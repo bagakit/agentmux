@@ -56,6 +56,7 @@ async function fixture(retainedRoot?: string, initialSessions: string[] = []) {
   closes.push(f.close)
   let blockSecond = true
   const created = vi.fn(), preparedTargets = vi.fn()
+  let preparationBarrier: Promise<void> | undefined
   let nativeBarrier: Promise<void> | undefined
   const send = vi.fn(async (_prompt: string, plan: { operation: string }) => {
     await nativeBarrier
@@ -80,6 +81,7 @@ async function fixture(retainedRoot?: string, initialSessions: string[] = []) {
     },
     async prepare(original, value) {
       preparedTargets(original.spaceId)
+      await preparationBarrier
       if (original.spaceId === 'mote-b' && blockSecond) throw new Error('Second Mote preparation is temporarily unavailable')
       return { absolutePath: workspacePath, snapshot: value.topic, prompt: 'Original Mote setup', optionalContext: [] }
     }
@@ -133,7 +135,9 @@ async function fixture(retainedRoot?: string, initialSessions: string[] = []) {
   const cli = (action: string, body: unknown, agentSessionId?: string, kind = 'group') =>
     runSourceObjectCli(['--endpoint', 'unix:' + socketPath, 'space', 'mote', kind, ...action.split(' '), '--input', '-'],
       objectCliEnvironment(f.root, agentSessionId ? { AGENTMUX_AGENT_SESSION_ID: agentSessionId, AGENTMUX_AGENT_CAPABILITY: f.capability } : {}), JSON.stringify(body), 45_000)
-  return { ...f, start, target, created, send, cli, preparedTargets, holdNative: (barrier: Promise<void>) => { nativeBarrier = barrier }, unblockSecond: () => { blockSecond = false } }
+  return { ...f, start, target, created, send, cli, preparedTargets,
+    holdPreparation: (barrier: Promise<void>) => { preparationBarrier = barrier },
+    holdNative: (barrier: Promise<void>) => { nativeBarrier = barrier }, unblockSecond: () => { blockSecond = false } }
 }
 
 function boundMains(bindings: Map<string, string>): MoteMainReader {
@@ -715,6 +719,53 @@ it('reads saved Group history while a live Core receipt is still pending', async
     expect(observe.mock.calls.filter(([input]) => 'key' in input && input.key.submissionId === delivery.operationId)).toHaveLength(1)
   } finally { clearTimeout(timer); held.resolve(); await live.catch(() => {}) }
   expect((await live).messages[0]?.deliveries[0]?.status).toBe('accepted')
+})
+
+it('returns early Group publication through CLI while the original member is still preparing', async () => {
+  const f = await fixture(), { rpc } = await f.start()
+  const a = f.target('mote-a')
+  const { group } = await rpc.call('space.mote.group.create', { name: 'Quick publication', operationId: 'quick-room', members: [a] })
+  const openPreparation = Promise.withResolvers<void>()
+  f.holdPreparation(openPreparation.promise)
+  const input = { groupId: group.id, operationId: 'publish-once', body: 'Original addressed question.',
+    recipientIds: [a.spaceId], receiptProjection: 'stored' as const }
+  let message!: core.MoteGroupMessage
+  const sending = f.cli('send', input)
+  const timeout = Promise.withResolvers<never>()
+  const timer = setTimeout(() => timeout.reject(new Error('Publication waited for original member preparation.')), 8000)
+  try {
+    const result = await Promise.race([sending, timeout.promise])
+    expect(result.code, result.stderr).toBe(0)
+    message = JSON.parse(result.stdout).result.message
+    expect(message.deliveries).toMatchObject([{ moteId: a.spaceId, status: 'pending' }])
+    await waitForDelivery(() => expect(f.preparedTargets).toHaveBeenCalledWith(a.spaceId))
+    expect(f.send).not.toHaveBeenCalled()
+    const repeated = await rpc.call('space.mote.group.send', input)
+    expect(repeated.message.id).toBe(message.id)
+    const next = await rpc.call('space.mote.group.send', { ...input, recipientIds: [], body: 'Publish independently.', operationId: 'later-post' })
+    const saved = await rpc.call('space.mote.group.inspect', { groupId: group.id, receiptProjection: 'stored' })
+    expect(saved.messages.map(item => item.id)).toEqual([message.id, next.message.id])
+  } finally {
+    clearTimeout(timer)
+    openPreparation.resolve()
+    await sending.catch(() => {})
+  }
+  const query = { groupId: group.id, messageId: message.id }
+  await waitForDelivery(async () => expect((await rpc.call('space.mote.group.inspect', query)).messages[0]?.deliveries[0]?.status).toBe('accepted'))
+  expect(f.send.mock.calls.filter(([body]) => body.includes(input.body))).toHaveLength(1)
+  const { group: confirmed } = await rpc.call('space.mote.group.inspect', { ...query, receiptProjection: 'stored' })
+  const thread = confirmed.members[0]!.thread!
+  const readAgentSession = f.client.readAgentSession.bind(f.client)
+  let nativeTurnId = 'another-turn'
+  vi.spyOn(f.client, 'readAgentSession').mockImplementation(async id => {
+    const session = await readAgentSession(id)
+    return id === thread.agentSessionId && session ? { ...session,
+      currentActivity: { state: 'active', run: session.run, nativeSessionId: 'native-' + thread.agentSessionId, nativeTurnId,
+        source: 'native-hook', sourceId: 'original-activity', hookReceiptId: 'original-hook-receipt', observedAt: Date.now(), sequence: 1 } } : session
+  })
+  expect((await rpc.call('space.mote.group.inspect', query)).messages[0]?.deliveries[0]).not.toHaveProperty('turn')
+  nativeTurnId = 'original-native-turn'
+  expect((await rpc.call('space.mote.group.inspect', query)).messages[0]?.deliveries[0]).toMatchObject({ turn: 'working' })
 })
 
 it('freezes a contextual Group discussion audience and publishes replies without another invitation', async () => {

@@ -17,7 +17,10 @@ const mutations = {
   'miss-exact-mention': ['MoteGroupMessageInput.tsx', 'if (completing.current) confirmed.add(completing.current)', 'if (false) confirmed.add("unconfirmed")'],
   'conflate-reports': ['MoteAssignment.tsx', 'reply.replyToMessageId === target.messageId ? [reply.author.moteId]', 'true ? [reply.author.moteId]'],
   'mix-group-progress': ['MoteGroupConversation.tsx', 'replies={byReply.get(message.id)}', 'replies={new Map([...byReply.values()].flatMap(replies => [...replies]))}'],
-  'stale-group-identity': ['MoteGroupConversation.tsx', 'result.group.revision >= known.revision', 'true'],
+  'stale-group-identity': ['MoteGroupConversation.tsx', 'if (result.group.revision < known.revision) return known', 'if (result.group.revision < known.revision) return result.group'],
+  'live-only-timeline': ['MoteGroupConversation.tsx', "receiptProjection: 'stored', ...(beforeSequence", "...(beforeSequence"],
+  'no-keyboard-send': ['MoteGroupMessageInput.tsx', '      onSend()', '      void onSend'],
+  'plain-group-reply': ['MoteGroupConversation.tsx', "return message.author.kind === 'mote'", 'return false'],
   'wrong-group-attachment-root': ['MoteGroupFiles.tsx', 'resource.zoneId !== target.zoneId', 'false'],
 } as const
 const mutation = variant ? mutations[variant as keyof typeof mutations] : undefined
