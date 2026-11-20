@@ -204,6 +204,22 @@ export function createHostMoteGroups(options: {
     return receipt
   }
 
+  async function observeDeliveredTurn(groupId: string, moteId: string, receipt: AgentInputSubmissionReceipt): Promise<MoteGroupDelivery['turn']> {
+    const { key, admission } = receipt
+    if (key.kind !== 'prompt' || !admission || admission.agentSessionId !== key.agentSessionId || admission.run.runId !== key.expectedRun.runId) return
+    const { nativeResult, semanticIdle, nativeSource } = admission
+    if ((nativeResult?.state === 'completed' || nativeResult?.state === 'failed' || nativeResult?.state === 'interrupted') &&
+        nativeResult.run.runId === key.expectedRun.runId && nativeResult.promptSubmissionId === key.submissionId) return nativeResult.state
+    if (semanticIdle?.run.runId === key.expectedRun.runId && semanticIdle.promptSubmissionId === key.submissionId) return 'idle'
+    const native = admission.admission?.native
+    if (!nativeSource || native?.outcome !== 'admitted' || !native.turnId) return
+    const { member } = await store.member(groupId, moteId)
+    if (!member.thread || member.thread.agentSessionId !== key.agentSessionId) return
+    const activity = (await options.client(member.thread.hostId).readAgentSession(key.agentSessionId))?.currentActivity
+    if (activity?.run.runId === key.expectedRun.runId && activity.nativeTurnId === native.turnId &&
+        activity.nativeSessionId === nativeSource.nativeHandle.sessionId && activity.state === 'active') return 'working'
+  }
+
   function inputAuthority(groupId: string, moteId: string, generation: string) {
     const assertCurrent = async () => requireActive(await store.member(groupId, moteId), generation)
     return { assertCurrent, retainAcceptedInputAuthority: async () => ({ assertCurrent, release() {} }) }
@@ -327,16 +343,19 @@ export function createHostMoteGroups(options: {
     })
   }
 
-  async function readMessage(message: MoteGroupMessage): Promise<MoteGroupMessage> {
-    if (!message.deliveries.some(delivery => delivery.status === 'pending' || delivery.status === 'unknown')) return message
+  async function readMessage(message: MoteGroupMessage, observeTurn = false): Promise<MoteGroupMessage> {
+    if (!message.deliveries.length) return message
     const deliveries = await Promise.all(message.deliveries.map(async delivery => {
-      if (delivery.status === 'accepted' || delivery.status === 'failed') return delivery
+      if (delivery.status === 'failed' || delivery.status === 'accepted' && (!observeTurn || store.kind !== 'group')) return delivery
       try {
         const record = await store.delivery(message.groupId, message.id, delivery.moteId)
         if (!record?.key) return delivery
         const receipt = await readReceipt(message.groupId, record)
-        return receipt ? project(delivery, receipt) : delivery
-      } catch { return project(delivery, null) }
+        if (!receipt) return delivery
+        const observed = delivery.status === 'accepted' ? delivery : project(delivery, receipt)
+        const turn = observeTurn && store.kind === 'group' && accepted(receipt) ? await observeDeliveredTurn(message.groupId, delivery.moteId, receipt) : undefined
+        return turn ? { ...observed, turn } : observed
+      } catch { return delivery.status === 'accepted' ? delivery : project(delivery, null) }
     }))
     return { ...message, deliveries }
   }
@@ -538,7 +557,7 @@ export function createHostMoteGroups(options: {
         if (membership) requireActive(membership)
         const page = await store.inspect(input.groupId, input.beforeSequence ?? Number.MAX_SAFE_INTEGER, input.limit ?? 30, input)
         const stored = input.receiptProjection === 'stored'
-        const messages = stored ? page.messages : await Promise.all(page.messages.map(readMessage))
+        const messages = stored ? page.messages : await Promise.all(page.messages.map(message => readMessage(message, true)))
         const group = stored ? page.group : await readSummary(page.group, messages.find(message => message.id === page.group.lastMessage?.id))
         await context.assertCurrent()
         await main?.assertCurrent()
@@ -598,7 +617,7 @@ export function createHostMoteGroups(options: {
           target: { hostId: target.hostId, agentSessionId: target.agentSessionId, providerId: target.providerId, workspacePath: target.workspacePath },
           ...(target.inputEpoch ? { inputEpoch: target.inputEpoch } : {}) }, { kind: 'group', mote, groupId, recipients })) as MoteGroupResultMap[M]
       }
-      const input = raw as MoteGroupParamsMap['space.mote.group.send']
+      const { receiptProjection, ...input } = raw as MoteGroupParamsMap['space.mote.group.send']
       let membership = main ? await mainMembership(input.groupId, main.target) : undefined
       if (input.memberMoteId !== undefined) {
         if (actor.kind !== 'agent')
@@ -628,9 +647,9 @@ export function createHostMoteGroups(options: {
       recipients, membership && memberAuthority(membership), undefined, generations, context.scheduledOccurrence)
       if (!main) await context.assertCurrent()
       const { message, fresh } = await (main ? main.commit(append) : append())
-      if (!fresh) return { message: participation ? message : await readMessage(message) } as MoteGroupResultMap[M]
+      if (!fresh) return { message: participation || receiptProjection === 'stored' ? message : await readMessage(message) } as MoteGroupResultMap[M]
       wakeRecoveries()
-      if (participation) return { message } as MoteGroupResultMap[M]
+      if (participation || receiptProjection === 'stored') return { message } as MoteGroupResultMap[M]
       // The public message has been committed once. One failing member cannot stop other recipients.
       const deliveries = await Promise.allSettled(message.deliveries.map(delivery => freshDelivery(message, delivery.moteId, 'initial')))
       return { message: { ...message, deliveries: deliveries.map((result, index) => result.status === 'fulfilled' ? result.value

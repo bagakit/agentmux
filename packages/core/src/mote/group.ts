@@ -16,6 +16,8 @@ export type MoteGroupDelivery = {
   operationId: string
   status: 'pending' | 'accepted' | 'failed' | 'unknown'
   issue?: string
+  /** Exact native turn evidence, independent of public replies. */
+  turn?: 'working' | 'idle' | 'completed' | 'failed' | 'interrupted'
 }
 export type MoteGroupMember = {
   moteId: string
@@ -73,7 +75,7 @@ export type MoteGroupParamsMap = {
   'space.mote.group.file.read': GroupFile & { path: string; maxBytes?: number }
   'space.mote.group.inspect': Page & GroupMainSource & GroupReceiptProjection & { groupId: string; messageId?: string; replyToMessageId?: string }
   'space.mote.group.send': { groupId: string; operationId: string; body: string; recipientIds: string[]; replyToMessageId?: string;
-    memberMoteId?: string; participation?: 'contextual' } & GroupMainSource
+    memberMoteId?: string; participation?: 'contextual' } & GroupMainSource & GroupReceiptProjection
   'space.mote.group.schedule': { groupId: string; operationId: string; body: string; recipientIds: string[]; sourceMote: MotePreferencesTarget } & AgentScheduleTiming & { checkIn?: never }
   'space.mote.group.retry': { groupId: string; messageId: string; memberId: string }
   'space.mote.group.reply': { groupId: string; operationId: string; inputOperationId: string; body: string }
@@ -162,7 +164,7 @@ const requestFields = {
   'space.mote.group.file.list': [...groupFiles, 'path', 'limit'],
   'space.mote.group.file.read': [...groupFiles, 'path', 'maxBytes'],
   'space.mote.group.inspect': ['groupId', 'beforeSequence', 'limit', 'sourceMote', 'messageId', 'replyToMessageId', 'receiptProjection'],
-  'space.mote.group.send': ['groupId', 'operationId', 'body', 'recipientIds', 'replyToMessageId', 'sourceMote', 'memberMoteId', 'participation'],
+  'space.mote.group.send': ['groupId', 'operationId', 'body', 'recipientIds', 'replyToMessageId', 'sourceMote', 'memberMoteId', 'participation', 'receiptProjection'],
   'space.mote.group.schedule': ['groupId', 'operationId', 'body', 'recipientIds', 'sourceMote', 'calendar', 'afterMs', 'everyMs'],
   'space.mote.group.retry': ['groupId', 'messageId', 'memberId'],
   'space.mote.group.reply': ['groupId', 'operationId', 'inputOperationId', 'body']
@@ -275,10 +277,11 @@ export function parseMoteGroupParams<M extends MoteGroupMethod>(method: M, value
 }
 
 export function parseMoteGroupDelivery(value: unknown): MoteGroupDelivery {
-  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['moteId', 'operationId', 'status', 'issue'], code)
+  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['moteId', 'operationId', 'status', 'issue', 'turn'], code)
   string(p.moteId, code); string(p.operationId, code)
   if (!['pending', 'accepted', 'failed', 'unknown'].includes(String(p.status))) return invalid(code)
   if (p.issue !== undefined) string(p.issue, code, 4096, true)
+  if (p.turn !== undefined && (p.status !== 'accepted' || !['working', 'idle', 'completed', 'failed', 'interrupted'].includes(String(p.turn)))) return invalid(code)
   return p as MoteGroupDelivery
 }
 export function parseMoteGroupMessage(value: unknown, scope?: 'group' | 'direct'): MoteGroupMessage {
