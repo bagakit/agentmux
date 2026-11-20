@@ -312,9 +312,9 @@ export function parseDesktopFocusSuccessReceipt(value: unknown): AgentMuxControl
       }
     }
   }
-  if (result.focus.agent?.state === 'visible' && (navigation.selection.surface !== 'focus' || navigation.selection.focusView !== 'list' || !independent && result.presentation.state !== 'main-visible'))
-    fail('A visible Focus Agent requires the actual Focus list presentation.', code)
   const groupView = result.presentation.moteGroup
+  if (result.focus.agent?.state === 'visible' && (navigation.selection.surface !== 'focus' || navigation.selection.focusView !== 'list' || !independent && !groupView && result.presentation.state !== 'main-visible'))
+    fail('A visible Focus Agent requires the actual Focus list presentation.', code)
   if (groupView && (navigation.requested.kind !== 'mote-group' || navigation.requested.groupId !== groupView.groupId ||
     result.presentation.state !== 'floating' || result.presentation.provenance !== 'observed' ||
     result.presentation.tabId !== null || result.presentation.regionId !== null)) fail('Invalid floating Group presentation.', code)
