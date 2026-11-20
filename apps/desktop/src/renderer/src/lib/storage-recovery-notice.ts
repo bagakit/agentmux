@@ -1,9 +1,8 @@
-import type { RecoveryGeneration } from '@agentmux/core'
-import type { DesktopStorageRecoveryRead } from '../../../shared/storage-recovery'
+import type { DesktopStorageRecoveryPoint, DesktopStorageRecoveryRead } from '../../../shared/storage-recovery'
 import type { ServiceNoticeItem } from './use-service-notices'
 
-/** Read-only presentation of the original Core DTO and an observation failure. */
-export function storageRecoveryNotice(read: DesktopStorageRecoveryRead | null, point: RecoveryGeneration | null, error: string | null,
+/** Read-only presentation of the original Host observation and an observation failure. */
+export function storageRecoveryNotice(read: DesktopStorageRecoveryRead | null, point: DesktopStorageRecoveryPoint | null, error: string | null,
   retry: () => void, check: () => void): ServiceNoticeItem | null {
   const status = read?.status, gaps = status?.lastGeneration?.gaps ?? []
   const informational = gaps.length > 0 && gaps.every(gap => gap.code === 'RECOVERY_OWNER_NOT_CREATED')

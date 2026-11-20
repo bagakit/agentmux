@@ -1,35 +1,47 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { dequal } from 'dequal'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import type { RecoveryGeneration } from '@agentmux/core'
-import type { DesktopStorageRecoveryRead } from '../../../shared/storage-recovery'
+import type { DesktopStorageRecoveryPoint, DesktopStorageRecoveryRead } from '../../../shared/storage-recovery'
 import { api } from './api'
 import { storageRecoveryNotice } from './storage-recovery-notice'
 import { useLocalRuntimeRecovery } from './use-local-runtime-recovery'
+
+type RecoveryObservation = {
+  read: DesktopStorageRecoveryRead | null
+  point: DesktopStorageRecoveryPoint | null
+  error: string | null
+}
 
 /** Only caches exact owner observations for this mounted reader; no backup state or persistence owner. */
 export function useStorageRecoveryNotice() {
   const { notice: identityRecovery, refresh: refreshIdentity } = useLocalRuntimeRecovery(!__AGENTMUX_WEB_PREVIEW__)
   const hasIdentityRecoveryNotice = Boolean(identityRecovery)
-  const [read, setRead] = useState<DesktopStorageRecoveryRead | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const lastPoint = useRef<{ runtimeId: string; value: RecoveryGeneration } | null>(null)
+  const [{ read, point, error }, setObservation] = useState<RecoveryObservation>({ read: null, point: null, error: null })
   const mounted = useRef(false), observation = useRef(0)
   const accept = useCallback((value: DesktopStorageRecoveryRead, generation: number) => {
     if (!mounted.current || generation !== observation.current) return
-    if (value.status.lastGeneration) lastPoint.current = { runtimeId: value.owner.runtimeId, value: value.status.lastGeneration }
-    else if (lastPoint.current?.runtimeId !== value.owner.runtimeId) lastPoint.current = null
-    setRead(value); setError(null)
+    setObservation(current => {
+      if (current.error === null && dequal(current.read, value)) return current
+      const point = value.status.lastGeneration ??
+        (current.read?.owner.runtimeId === value.owner.runtimeId ? current.point : null)
+      return { read: value, point, error: null }
+    })
+  }, [])
+  const reject = useCallback((cause: unknown, generation: number) => {
+    if (!mounted.current || generation !== observation.current) return
+    const message = presentError(cause)
+    setObservation(current => current.error === message ? current : { ...current, error: message })
   }, [])
   const check = useCallback(async () => {
     const generation = ++observation.current
     try { accept(await api.ui.readStorageRecovery(), generation) }
     catch (error) {
       if (mounted.current && generation === observation.current) {
-        setError(presentError(error))
+        reject(error, generation)
         refreshIdentity()
       }
     }
-  }, [accept, refreshIdentity])
+  }, [accept, reject, refreshIdentity])
   useEffect(() => {
     if (__AGENTMUX_WEB_PREVIEW__ || hasIdentityRecoveryNotice) return
     mounted.current = true
@@ -42,9 +54,8 @@ export function useStorageRecoveryNotice() {
     if (!read) { await check(); return }
     const generation = ++observation.current
     try { accept(await api.ui.createStorageBackup(read.owner), generation) }
-    catch (error) { if (mounted.current && generation === observation.current) setError(presentError(error)) }
-  }, [read, accept, check])
-  const point = lastPoint.current?.value ?? null
+    catch (error) { reject(error, generation) }
+  }, [read, accept, check, reject])
   const backupNotice = useMemo(() => storageRecoveryNotice(read, point, error, () => { void retry() }, () => { void check() }), [read, point, error, retry, check])
   return identityRecovery ?? backupNotice
 }

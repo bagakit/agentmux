@@ -86,6 +86,7 @@ import type {
   TerminalLaunchInput
 } from '../shared/contracts.js'
 import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, runInterruptionFact, SESSION_EVENT_CHANNEL } from '../shared/contracts.js'
+import { projectStorageRecoveryRead, type DesktopStorageRecoveryRead } from '../shared/storage-recovery.js'
 import { projectNativeSourceFacts } from '../shared/agent-native-source.js'
 import {
   scanTerminalOscColorQueries,
@@ -2820,7 +2821,7 @@ export class RuntimeController {
     return (method === 'message.read' || method === 'message.dispatch.read') ? { ...result, hostId } as AgentMuxRpcResult<M> : result
   }
 
-  async readStorageRecovery(): Promise<import('../shared/storage-recovery').DesktopStorageRecoveryRead> {
+  async readStorageRecovery(): Promise<DesktopStorageRecoveryRead> {
     const client = this.configuredClient('local'), controller = new AbortController()
     const deadline = setTimeout(() => controller.abort(new Error('Reading the original backup status is overdue. Existing work remains available.')), 15_000)
     try {
@@ -2829,11 +2830,11 @@ export class RuntimeController {
       const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
       const result = await callOriginalDesktopHost(client, 'storage.recovery.status', {}, context, fence)
       if (this.configuredClient('local') !== client) throw new AgentMuxError('The original backup Host changed. Its last observed recovery point is retained.', 'RUNTIME_OWNER_MISMATCH')
-      return { owner: fence, status: result.status }
+      return projectStorageRecoveryRead(fence, result.status)
     } finally { clearTimeout(deadline) }
   }
 
-  async createStorageBackup(owner: import('@agentmux/core').AgentMuxRuntimeFence): Promise<import('../shared/storage-recovery').DesktopStorageRecoveryRead> {
+  async createStorageBackup(owner: import('@agentmux/core').AgentMuxRuntimeFence): Promise<DesktopStorageRecoveryRead> {
     if (!owner || typeof owner !== 'object' || Object.keys(owner).some(key => !['runtimeId', 'ownerInstanceId'].includes(key)) ||
       typeof owner.runtimeId !== 'string' || !owner.runtimeId.trim() || typeof owner.ownerInstanceId !== 'string' || !owner.ownerInstanceId.trim())
       throw new AgentMuxError('Select the original observed backup Host before retrying.', 'INVALID_CONTROL_REQUEST')
@@ -2846,7 +2847,7 @@ export class RuntimeController {
       await callOriginalDesktopHost(client, 'storage.backup.create', {}, context, owner)
       const result = await callOriginalDesktopHost(client, 'storage.recovery.status', {}, context, owner)
       if (this.configuredClient('local') !== client) throw new AgentMuxError('The original backup Host changed. Its operation and recovery points are retained.', 'RUNTIME_OWNER_MISMATCH')
-      return { owner, status: result.status }
+      return projectStorageRecoveryRead(owner, result.status)
     } finally { clearTimeout(deadline) }
   }
 
