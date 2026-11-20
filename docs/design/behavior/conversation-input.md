@@ -142,7 +142,7 @@ AgentMux 在准确 Provider 可读取助理回复且当前启动采用 AgentMux 
 
 ### Message Tools 右侧操作整体
 
-输入区右下角的用量、主操作（发送与打断）、邮箱与 Agent 头像组成一个固定的右侧操作组，读起来是一个整体；忙闲变化、三种输入框形态和窄分屏都不改变组高度或右侧落点。邮箱与头像分别交互，打开邮箱不发送也不打断。头像名称留在 hover 和详情，不挤占功能区。
+输入区的 Executor 头像、模型和 Context 属于同一会话信息组，各自保留原操作。主操作在工具带右端保持稳定。一行态与展开态共用同一个邮箱入口、浮层与阅读状态，位置沿[呈现合同同名小节](../presentation/conversation-input.md#message-tools-右侧操作整体)。模式变化保留原邮箱和编辑器、草稿与焦点，键盘顺序跟随可见布局。打开邮箱不触发发送或打断。头像名称留在悬停与详情。
 
 - 发送与打断共用一个图标主按钮：空闲时是发送，执行中是打断。打断只中断当前回复并保留 Session，终止 Session 仍归生命周期入口；键盘的发送、排队与 steer 意图保持独立且可用。图形与材质见[Message Tools 主按钮密度](../presentation/conversation-input.md#message-tools-主按钮密度)。
 - Mailbox 的主入口是 Inputs、Agent messages、Notices，分别表达给当前 Agent 的输入、Agent 通信及服务问题；分类、内部路径和 Automation 管理边界只见下文[Message Tools 邮箱](#message-tools-邮箱)。打开优先未读来信／告示，没有未读且有输入记录时默认 Inputs，其余为空来信列表；打开后不因新消息到达强制换栏。已读只表示用户看过，不代表 Agent 处理或投递成功。
