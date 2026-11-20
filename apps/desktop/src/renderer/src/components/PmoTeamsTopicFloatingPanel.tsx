@@ -341,7 +341,7 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
     }}>
       {rows.map(row => row.kind === 'group'
         ? <DesktopMoteGroupRow key={'group:' + row.group.id} group={row.group} selected={selectedGroupId === row.group.id} avatars={railMode === 'avatars'}
-          renderMoteAvatar={renderGroupMoteAvatar} open={openGroup} />
+          renderMoteAvatar={renderGroupMoteAvatar} open={openGroup} container={container} />
         : <MoteChoice key={'mote:' + row.topic.id} topic={row.topic} selected={!groupActive && row.topic.id === topicId} savedTabId={tabId}
           railMode={railMode} onLatest={onLatest} onSelect={onSelect} onIdentity={showIdentity} onArchive={onArchive} pending={pending} container={container}
           currentTopicId={topicId} onRename={onRename} onAvatar={onAvatar} onOpenSpace={onOpenMoteSpace} catalog={catalog}

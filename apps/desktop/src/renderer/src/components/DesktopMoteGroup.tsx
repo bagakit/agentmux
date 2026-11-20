@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import * as ContextMenu from '@radix-ui/react-context-menu'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { MoteGroupAvatar, MoteGroupConversation, useMoteGroups, type MoteGroupDraft, type MoteGroupCreation, type MoteGroupCandidate, type MoteGroupReadingPositions, type RenderMoteGroupAvatar } from '@agentmux/client-ui/components/MoteGroupConversation'
 import type { MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { formatAmuxObjectLink } from '@agentmux/core/sharing'
 import { MoteGroupFiles } from '@agentmux/client-ui/components/MoteGroupFiles'
 import type { ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { useAppStore } from '../store'
@@ -13,6 +15,9 @@ import { api } from '../lib/api'
 import { checkpointLauncherState, useLauncherState } from '../lib/launcher-state'
 import { requestMoteGroupFloatingOpen, requestPmoTeamsTopicFloatingClose } from '../lib/pmo-teams-topic-floating'
 import { MoteSessionConversation } from './MoteSessionConversation'
+import { DocumentOverlayPortal } from './WindowOverlayHost'
+import { copyTextToClipboard } from '../lib/clipboard-copy'
+import { opensContextMenuFromKeyboard } from '../lib/context-menu-key'
 
 const draftKey = (groupId: string) => 'mote-group:' + groupId
 const creationKey = 'mote-group-creation'
@@ -111,28 +116,63 @@ export function MoteRailTime({ at, id }: { at: number; id?: string }) {
   </time>
 }
 
-export function DesktopMoteGroupRow({ group, selected, avatars, renderMoteAvatar, open }: {
+export function DesktopMoteGroupRow({ group, selected, avatars, renderMoteAvatar, open, container }: {
   group: MoteGroupSummary
   selected: boolean
   avatars: boolean
   renderMoteAvatar: RenderMoteGroupAvatar
   open(groupId: string, members: boolean, trigger: HTMLButtonElement): void
+  container(): HTMLElement | null
 }) {
-  return <div className="mote-chooser__row">
-    <button type="button" className="mote-chooser__profile mote-chooser__group-icon" aria-label={group.name + ' · 群成员'}
-      title={group.name + ' · 群成员'} onClick={event => open(group.id, true, event.currentTarget)}>
-      <MoteGroupAvatar memberIds={group.avatarMoteIds ?? []} members={group.members} renderMoteAvatar={renderMoteAvatar} /></button>
-    <button type="button" className="mote-chooser__choice" aria-pressed={selected} aria-label={group.name}
-      title={group.name + ' · 群聊'} onClick={event => open(group.id, false, event.currentTarget)}>
-      {avatars ? <span className="mote-chooser__group-selection" aria-hidden="true" /> : <>
-        <span className="mote-chooser__headline"><span className="mote-chooser__name"><strong>{group.name}</strong></span>
-          <span className="mote-chooser__group-label">群聊</span>{group.lastMessage && <MoteRailTime at={group.lastMessage.createdAt} />}</span>
-        <span className="mote-chooser__summary"><span className="mote-chooser__preview" data-mote-message-preview={group.lastMessage ? true : undefined}>
-          {group.lastMessage ? (group.lastMessage.author.kind === 'mote' ? group.lastMessage.author.name + ' · ' : group.lastMessage.author.kind === 'system' ? '群公告 · ' : '我 · ') + group.lastMessage.body.replace(/\s+/gu, ' ') : group.members.filter(member => (member.state ?? 'active') === 'active').length + ' 位 Mote'}
-        </span></span>
-      </>}
-    </button>
-  </div>
+  const invoker = useRef<HTMLButtonElement | null>(null)
+  const showDetails = useRef(false)
+  return <ContextMenu.Root modal={false}>
+    <ContextMenu.Trigger asChild onContextMenu={event => {
+      showDetails.current = false
+      invoker.current = (event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button') : null)
+        ?? event.currentTarget.querySelector<HTMLButtonElement>('.mote-chooser__choice')
+    }} onKeyDown={event => {
+      if (!opensContextMenuFromKeyboard(event) || !(event.target instanceof HTMLButtonElement)) return
+      event.preventDefault()
+      const button = event.target
+      const bounds = button.getBoundingClientRect()
+      button.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true,
+        clientX: bounds.left + 8, clientY: bounds.bottom }))
+    }}>
+      <div className="mote-chooser__row">
+        <button type="button" className="mote-chooser__profile mote-chooser__group-icon" aria-label={group.name + ' · 群成员'}
+          title={group.name + ' · 群成员'} onClick={event => open(group.id, true, event.currentTarget)}>
+          <MoteGroupAvatar memberIds={group.avatarMoteIds ?? []} members={group.members} renderMoteAvatar={renderMoteAvatar} /></button>
+        <button type="button" className="mote-chooser__choice" aria-pressed={selected} aria-label={group.name}
+          title={group.name + ' · 群聊'} onClick={event => open(group.id, false, event.currentTarget)}>
+          {avatars ? <span className="mote-chooser__group-selection" aria-hidden="true" /> : <>
+            <span className="mote-chooser__headline"><span className="mote-chooser__name"><strong>{group.name}</strong></span>
+              <span className="mote-chooser__group-label">群聊</span>{group.lastMessage && <MoteRailTime at={group.lastMessage.createdAt} />}</span>
+            <span className="mote-chooser__summary"><span className="mote-chooser__preview" data-mote-message-preview={group.lastMessage ? true : undefined}>
+              {group.lastMessage ? (group.lastMessage.author.kind === 'mote' ? group.lastMessage.author.name + ' · ' : group.lastMessage.author.kind === 'system' ? '群公告 · ' : '我 · ') + group.lastMessage.body.replace(/\s+/gu, ' ') : group.members.filter(member => (member.state ?? 'active') === 'active').length + ' 位 Mote'}
+            </span></span>
+          </>}
+        </button>
+      </div>
+    </ContextMenu.Trigger>
+    <DocumentOverlayPortal component={ContextMenu.Portal} container={container()}>
+      <ContextMenu.Content className="tab-context-menu" collisionPadding={8}
+        onInteractOutside={() => { invoker.current = null }} onCloseAutoFocus={event => {
+          event.preventDefault()
+          const trigger = invoker.current
+          invoker.current = null
+          trigger?.focus({ preventScroll: true })
+          if (trigger && showDetails.current) open(group.id, true, trigger)
+        }}>
+        <ContextMenu.Item className="tab-context-menu__item" onSelect={() => { showDetails.current = true }}>
+          <SemanticIcon name="object.team" size={14} /><span>群资料</span>
+        </ContextMenu.Item>
+        <ContextMenu.Item className="tab-context-menu__item" onSelect={() => {
+          void copyTextToClipboard(formatAmuxObjectLink({ kind: 'mote-group', groupId: group.id }), useAppStore.getState().reportError)
+        }}><SemanticIcon name="object.link" size={14} /><span>复制群链接</span></ContextMenu.Item>
+      </ContextMenu.Content>
+    </DocumentOverlayPortal>
+  </ContextMenu.Root>
 }
 
 export function DesktopMoteThreadGroups({ moteId, active }: { moteId: string | undefined; active: boolean }): ReactNode {
