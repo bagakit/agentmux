@@ -51,6 +51,7 @@ function imageFrame(node: ImageNode): CSSProperties | undefined {
 function defaultOpenHttpLink(): void {}
 
 type InlineContext = {
+  decorateText?: ((text: string) => ReactNode) | undefined
   openHttpLink: OpenHttpLink
   openWorkspaceFile?: OpenWorkspaceFile
   readPastedImage?: ReadPastedImage
@@ -80,7 +81,9 @@ function FileReference({ text, reference, openWorkspaceFile }: {
 
 /** Pasted tokens claim their own narrow syntax before the common Terminal file scanner. */
 function TextWithFileReferences({ text, context }: { text: string; context: InlineContext }) {
-  if (context.readOnly && !context.readOnlyImages || context.inLink) return <>{text}</>
+  if (context.inLink) return <>{text}</>
+  const plain = (value: string) => context.decorateText?.(value) ?? value
+  if (context.readOnly && !context.readOnlyImages) return <>{plain(text)}</>
   if (context.renderObjectLink) return <>{splitObjectLinkReferences(text).map((segment, index) => segment.kind === 'object'
     ? <span key={index} data-reading-find-boundary>{context.renderObjectLink?.(segment.reference) ?? segment.text}</span>
     : <TextWithFileReferences key={index} text={segment.text} context={{ ...context, renderObjectLink: undefined }} />)}</>
@@ -88,9 +91,9 @@ function TextWithFileReferences({ text, context }: { text: string; context: Inli
   const images = readPastedImage ? splitPastedImageReferences(text) : [{ kind: 'text' as const, text }]
   return <>{images.map((image, imageIndex) => {
     if (image.kind === 'image' && readPastedImage) return <span key={imageIndex} data-reading-find-boundary><ConversationImage active={context.visible} interactive={!context.readOnly} text={image.text} path={image.path} readImage={readPastedImage} /></span>
-    if (!openWorkspaceFile) return <Fragment key={imageIndex}>{image.text}</Fragment>
+    if (!openWorkspaceFile) return <Fragment key={imageIndex}>{plain(image.text)}</Fragment>
     return <Fragment key={imageIndex}>{splitMarkdownFileReferences(image.text, workspaceRoot, homeDir).map((segment, index) => segment.kind === 'text'
-      ? <Fragment key={index}>{segment.text}</Fragment>
+      ? <Fragment key={index}>{plain(segment.text)}</Fragment>
       : <FileReference key={index} text={segment.text} reference={segment.reference} openWorkspaceFile={openWorkspaceFile} />)}</Fragment>
   })}</>
 }
@@ -153,7 +156,7 @@ function Inline({ nodes, context }: { nodes: InlineNode[]; context: InlineContex
     const key = `${node.kind}-${index}`
     if (node.kind === 'text') return <TextWithFileReferences key={key} text={node.text} context={context} />
     if (node.kind === 'break') return <br key={key} />
-    if (node.kind === 'code') return <code key={key} className="md-code"><TextWithFileReferences text={node.text} context={{ ...context, renderObjectLink: undefined }} /></code>
+    if (node.kind === 'code') return <code key={key} className="md-code"><TextWithFileReferences text={node.text} context={{ ...context, renderObjectLink: undefined, decorateText: undefined }} /></code>
     if (node.kind === 'math') return <MarkdownMath key={key} expression={node.text} source={node.source} visible={context.visible && !context.readOnly} />
     if (node.kind === 'strong') return <strong key={key}><Inline nodes={node.children} context={context} /></strong>
     if (node.kind === 'emphasis') return <em key={key}><Inline nodes={node.children} context={context} /></em>
@@ -371,6 +374,7 @@ function Block({ node, context, path, topLevel = false }: { node: BlockNode; con
 
 type AgentMarkdownProps = {
   content: string
+  decorateText?: (text: string) => ReactNode
   /** Exact original message/part reading identity supplied by the source owner; never grants authority. */
   embedIdentity?: string | undefined
   className?: string
@@ -425,7 +429,7 @@ export function AgentMarkdown(props: AgentMarkdownProps) {
       return value
     }
   }, [content, parseMode, embedCapsules])
-  const context: InlineContext = { openHttpLink, workspaceRoot, homeDir, documentMode, inputMode: isInput, readOnly, readOnlyImages, visible, hasDiagramRenderer, embedCapsules, embedIdentity,
+  const context: InlineContext = { openHttpLink, workspaceRoot, homeDir, documentMode, inputMode: isInput, readOnly, readOnlyImages, visible, hasDiagramRenderer, embedCapsules, embedIdentity, decorateText: props.decorateText,
     ...(!readOnly && !documentMode && renderObjectLink ? { renderObjectLink } : {}),
     ...(sourcePath ? { sourcePath } : {}), ...(!readOnly && openWorkspaceFile ? { openWorkspaceFile } : {}),
     ...((!readOnly || readOnlyImages) && readPastedImage ? { readPastedImage } : {}), ...(!readOnly && renderWorkspaceImage ? { renderWorkspaceImage } : {}),
