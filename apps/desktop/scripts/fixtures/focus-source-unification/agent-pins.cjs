@@ -17,6 +17,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   const renderer = win.webContents.debugger
   const layouts = taskLayoutControls({ read, until, click })
   const query = selector => `document.querySelector(${JSON.stringify(selector)})`
+  const shortcut = name => pinned + ` button[aria-label^=${JSON.stringify(`Open ${name} · `)}]`
   const pinEntries = () => read(`Array.from(document.querySelectorAll(${JSON.stringify(pinned + ' [data-focus-agent-pin]')})).map(entry => {
     const open = entry.querySelector('.focus-agent-pin__open')
     return {name: open.querySelector('strong').textContent, detail: open.querySelector(':scope > span:last-child')?.textContent ?? '', actionable: open.tagName === 'BUTTON',
@@ -50,17 +51,17 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
       })()`)
       for (const type of ['mousePressed', 'mouseReleased']) await renderer.sendCommand('Input.dispatchMouseEvent', {type, ...point, button:'right', clickCount:1})
     }
-    await until('the real Agent menu offers its group pin action', () => read(`Array.from(document.querySelectorAll(${JSON.stringify(menuItem)})).some(item => /^(Pin in|Unpin from) group$/.test(item.textContent.trim()))`))
+    await until(`the real Agent menu offers its group pin action from ${row}`, () => read(`Array.from(document.querySelectorAll(${JSON.stringify(menuItem)})).some(item => /^(Pin in|Unpin from) group$/.test(item.textContent.trim()))`))
     return read(`Array.from(document.querySelectorAll(${JSON.stringify(menuItem)})).find(item => /^(Pin in|Unpin from) group$/.test(item.textContent.trim())).textContent.trim()`)
   }
-  async function choosePinAction() {
+  async function chooseMenuAction(action) {
     const target = await read(`(() => {
-      const item = Array.from(document.querySelectorAll(${JSON.stringify(menuItem)})).find(item => /^(Pin in|Unpin from) group$/.test(item.textContent.trim()))
+      const item = Array.from(document.querySelectorAll(${JSON.stringify(menuItem)})).find(item => ${action ? `item.textContent.trim() === ${JSON.stringify(action)}` : '/^(Pin in|Unpin from) group$/.test(item.textContent.trim())'})
       item.dataset.agentPinsFixtureAction = ''
       return '[data-agent-pins-fixture-action]'
     })()`)
     await click(target)
-    await until('the Agent pin action closes its menu', () => read(`!${query(target)}`))
+    await until('the Agent action closes its menu', () => read(`!${query(target)}`))
   }
   async function pinControl(name, control, keyboard = false) {
     const selector = await read(`(() => {
@@ -126,7 +127,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await until('the original saved pin finds its only confirmed group', async () => (await pinEntries()).length === 1)
   assert.ok((await pinEntries())[0].inGroup)
   assert.equal(await taskMenu(task('reading'), true), 'Unpin from group')
-  await choosePinAction()
+  await chooseMenuAction()
   await until('removing the original preference leaves no hidden global shortcut', async () => (await pinEntries()).length === 0)
   assert.deepEqual(await read('window.agentPinsProof.checkpoint()'), {})
   const originalFacts = await read('window.unifiedFocusProof.facts()')
@@ -136,17 +137,35 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   const originalRowCount = await rowCount()
   assert.equal(await taskMenu(task('working')), 'Pin in group')
   await frame('pin-menu-cards', 'The original Cards menu exposes the specific Agent pin action')
-  await choosePinAction()
+  await chooseMenuAction()
   await until('pin appears without replacing a task', async () => (await pinEntries()).length === 1)
   assert.deepEqual(await selected(), localSelection, 'Pinning does not select a new workface')
   assert.equal(await rowCount(), originalRowCount, 'Pinning leaves the original Task rows intact')
 
   await layouts.choose('list')
   assert.equal(await taskMenu(foreignTask, true), 'Pin in group', 'A same-SID Agent on another Runtime remains independently pinnable')
-  await choosePinAction()
+  await chooseMenuAction()
   assert.equal(await taskMenu(archiveTask, true), 'Pin in group')
-  await choosePinAction()
+  await chooseMenuAction()
   await originalPins()
+  const localPin = shortcut(localName), sourcePin = shortcut(foreignName)
+  assert.equal(await taskMenu(localPin), 'Unpin from group')
+  assert.ok(await read(`${query('.focus-context-menu')}.textContent.includes(window.unifiedFocusProof.localName)`))
+  await frame('pinned-local-menu', 'Right click opens the original Agent menu from the pinned shortcut')
+  await key('Escape', 'Escape', 27)
+  assert.ok(await read(`document.activeElement === ${query(localPin)}`), 'Closing the pointer menu restores the pinned shortcut')
+  assert.equal(await taskMenu(localPin, true), 'Unpin from group')
+  await chooseMenuAction('Rename Agent')
+  const editor = pinned + ' input[aria-label^="Rename Agent"]'
+  await until('the pinned Agent opens the shared original name editor', () => read(`document.activeElement === ${query(editor)} && ${query(editor)}?.value === window.unifiedFocusProof.localName`))
+  await frame('pinned-agent-rename', 'The pinned shortcut uses the original Agent name editor')
+  await key('Escape', 'Escape', 27)
+  assert.ok(await read(`document.activeElement === ${query(localPin)}`), 'Cancelling rename restores the pinned shortcut')
+  assert.equal(await taskMenu(sourcePin, true), 'Unpin from group')
+  assert.ok(await read(`${query('.focus-context-menu')}.textContent.includes(window.unifiedFocusProof.foreignName)`))
+  await frame('pinned-source-menu', 'The pinned Source Agent opens its own shared menu by keyboard')
+  await key('Escape', 'Escape', 27)
+  assert.ok(await read(`document.activeElement === ${query(sourcePin)}`), 'Closing the keyboard menu restores the exact Source shortcut')
   assert.equal(await taskMenu(projectTask('ordinary-analysis', 'interrupted'), true), 'Pin in group', 'The same Agent in another original group is not pinned there')
   await key('Escape', 'Escape', 27)
   assert.equal(await rowCount(), originalRowCount, 'Two shortcuts preserve the same Task rows')
@@ -176,7 +195,7 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   result.navigation = {sourceTab: 'source-tab-3', sourceRegions: exactSourceRegions, localTab: 'ordinary-tab', localRegion: 'ordinary-region', originalDraft: true}
 
   assert.equal(await taskMenu(task('reading'), true), 'Pin in group')
-  await choosePinAction()
+  await chooseMenuAction()
   await until('a new group pin appears before its observation goes away', async () => (await pinEntries()).length === names.length + 1)
   await read('window.agentPinsProof.observeReading(false)')
   await until('temporarily unobserved original pin remains removable', async () =>
@@ -200,14 +219,14 @@ module.exports = async function exerciseAgentPins({ win, read, until, settle, cl
   await until('the original task can be observed after the pin is removed', () => read(`Boolean(${query(task('reading'))})`))
   win.setContentSize(1100, 850)
   await settle()
-  assert.equal(await taskMenu(foreignTask, true), 'Unpin from group')
-  await choosePinAction()
+  assert.equal(await taskMenu(sourcePin, true), 'Unpin from group')
+  await chooseMenuAction()
   await until('the exact Source preference is removed by its menu', async () => {
     const entries = await pinEntries()
     return entries.length === 2 && entries.some(entry => entry.name === localName) && entries.some(entry => entry.name === otherProjectName)
   })
   assert.equal(await taskMenu(foreignTask, true), 'Pin in group')
-  await choosePinAction()
+  await chooseMenuAction()
   await originalPins()
   await frame('pins-restored-filter', 'Restored shortcuts preserve their ordering and the original local workface')
 
