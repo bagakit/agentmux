@@ -1,0 +1,92 @@
+import { fixturePath } from '../../../test/fixture-values.mjs'
+import { join } from 'node:path'
+import { afterEach, expect, it } from 'vitest'
+import { renderAmuxProtocol } from '../src/amux-protocol.js'
+import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
+import { normalizeFollowUpPrompts } from '../src/agent-follow-up-prompts.js'
+import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import type { AgentConversationReadPage } from '../src/conversation.js'
+import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
+import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
+
+const closes: Array<() => Promise<unknown>> = []
+afterEach(async () => { for (const close of closes.splice(0).reverse()) await close() })
+
+const sessionId = 'native-main'
+const answer = 'The narrow layout still needs verification.'
+const prompts = ['How does the panel behave at 320 px?', 'Which inputs should we verify first?']
+const output = answer + '\n\n' + renderAmuxProtocol('follow-ups', 'wire', { json: JSON.stringify(prompts) })
+const malformed = answer + '\n\n' + renderAmuxProtocol('follow-ups', 'wire', { json: '["next", "next"]' })
+
+function codexMessage(id: string, text: string, role = 'assistant', phase = 'final_answer') {
+  return { type: 'response_item', payload: { type: 'message', id, role, phase,
+    content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] } }
+}
+function claudeMessage(uuid: string, text: string, role = 'assistant', stopReason = 'end_turn') {
+  return { type: role, sessionId, uuid, message: { id: uuid, role, stop_reason: stopReason, content: [{ type: 'text', text }] } }
+}
+
+it.each(['codex', 'claude'] as const)('%s provides suggestions only on the original qualifying reply', async provider => {
+  const fixture = await nativeHistoryFixture(provider, root => jsonl(provider === 'codex' ? [
+    { type: 'session_meta', payload: { id: sessionId, cwd: root } },
+    codexMessage('user', output, 'user'), codexMessage('progress', output, 'assistant', 'commentary'),
+    codexMessage('malformed', malformed), codexMessage('final', output)
+  ] : [
+    claudeMessage('user', output, 'user'), claudeMessage('progress', output, 'assistant', 'tool_use'),
+    claudeMessage('malformed', malformed), claudeMessage('final', output)
+  ]))
+  closes.push(fixture.close)
+  const read = await fixture.client.sessionHistoryPage(fixture.session.agentSessionId)
+  expect(read.items.filter(item => item.followUpPrompts !== undefined).map(item => item.id)).toEqual(['final'])
+  expect(read.items.at(-1)).toMatchObject({
+    followUpPrompts: prompts,
+    contentParts: [{ kind: 'text', text: output, readingRange: { start: 0, end: answer.length } }]
+  })
+  expect(read.items.find(item => item.id === 'malformed')?.contentParts[0]).toMatchObject({ text: malformed })
+  expect(fixture.client.providers.get(provider).catalog.capabilities).toMatchObject({ followUpPrompts: 'assistant-reply' })
+  expect(fixture.client.providers.get('gemini').catalog.capabilities).not.toHaveProperty('followUpPrompts')
+  expect(fixture.client.providers.get('copilot').catalog.capabilities).not.toHaveProperty('followUpPrompts')
+  for (const control of fixture.controls) expect(control).not.toHaveBeenCalled()
+  const after = await fixture.bytes()
+  expect(after.native.equals(fixture.before.native)).toBe(true)
+  expect(after.store.equals(fixture.before.store)).toBe(true)
+})
+
+it('ships original suggestions through the existing public CLI history and Provider catalog', async () => {
+  const fixture = await nativeHistoryFixture('claude', jsonl([claudeMessage('final', output)]))
+  closes.push(fixture.close)
+  const server = new AgentMuxControlServer({ socketPath: join(fixture.root, 'control.sock'),
+    coreClients: () => [{ hostId: 'local', client: fixture.client }] })
+  await server.start()
+  closes.push(() => server.stop())
+  const env = objectCliEnvironment(fixture.root)
+  const sid = fixture.session.agentSessionId
+  const results = await Promise.all([
+    runCompiledObjectCli(['agent', 'history', '--host', 'local', '--session', sid, '--source', 'native'], env),
+    runCompiledObjectCli(['agent', 'provider', 'ls', '--host', 'local', '--provider', 'claude'], env),
+    runCompiledObjectCli(['agent', 'conversation', 'inspect', '--host', 'local', '--session', sid, '--limit', '3'], env)
+  ])
+  for (const result of results) expect(result.code, result.stderr).toBe(0)
+  const [history, catalog, conversation] = results.map(result => JSON.parse(result.stdout).result)
+  expect(history.nativeSource).toEqual({ providerId: 'claude', nativeSessionId: sessionId })
+  expect(history.items[0].item.followUpPrompts).toEqual(prompts)
+  expect(catalog.catalog[0].capabilities.followUpPrompts).toBe('assistant-reply')
+  expect((conversation as AgentConversationReadPage).items.flatMap(entry => entry.kind === 'item'
+    ? entry.item.records.flatMap(record => record.original.kind === 'native' ? record.original.item.followUpPrompts ?? [] : [])
+    : [])).toEqual(prompts)
+})
+
+it('asks for optional same-turn suggestions only on guided launches with a reply source', () => {
+  const guided = composeAgentLaunchPrompt('Check the settings.', true, undefined, [], undefined, true)
+  expect(guided.systemContext).toContain(renderAmuxProtocol('follow-ups', 'wire', { json: '["What remains unverified?"]' }))
+  expect(guided.text).toMatch(/Check the settings\.$/u)
+  expect(composeAgentLaunchPrompt('Check the settings.', true).systemContext).not.toContain('<amux:follow-ups')
+  expect(composeAgentLaunchPrompt('Check the settings.', false, undefined, [], undefined, true).systemContext)
+    .not.toContain('<amux:follow-ups')
+})
+
+it('keeps suggested drafts plain text', () => {
+  expect(normalizeFollowUpPrompts(['How does this work 👩‍💻?'])).toEqual(['How does this work 👩‍💻?'])
+  expect(normalizeFollowUpPrompts(['Open [file](agentmux-file:%40settings)?'])).toBeUndefined()
+  expect(normalizeFollowUpPrompts(['Explain @' + fixturePath('follow-up/.agentmux/pasted/example.png')])).toBeUndefined()
+})
