@@ -248,7 +248,7 @@
 
 .composer-mailbox__mark { position: relative; display: grid; place-items: center; inline-size: var(--mailbox-mark-width); block-size: var(--sp-7); pointer-events: none; }
 .composer__mailbox[data-unread='true'] .composer-mailbox__envelope { color: var(--text-2); }
-.composer-mailbox__unread { position: absolute; inset-block-end: 3px; color: var(--surface-1); font-size: max(10px, var(--fs-micro)); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.composer-mailbox__unread { position: absolute; inset-block-end: 4px; font-family: var(--font-mono); color: var(--surface-1); font-size: max(10px, var(--fs-micro)); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .composer-mailbox__attention, .composer-mailbox__progress { position: absolute; inset-block-start: 1px; inset-inline-end: 1px; border-radius: 50%; background: var(--mailbox-status-surround); box-shadow: 0 0 0 1px var(--mailbox-status-surround); }
 .composer-mailbox__attention { color: var(--amber); }
 .composer-mailbox__progress { color: var(--text-2); }
