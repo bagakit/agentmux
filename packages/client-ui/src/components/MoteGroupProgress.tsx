@@ -6,19 +6,37 @@ const milestones = {
   accepted: ['已接收', '等待成员回报'],
   failed: ['投递失败', '可重试这次投递'],
   unknown: ['投递待核对', '可查看原投递回执'],
+  working: ['处理中', '该成员正在处理这条消息'],
+  ended: ['本轮已结束', '暂未公开回复'],
+  interrupted: ['本轮已中断', '暂未公开回复'],
+  turnFailed: ['本轮未完成', '成员处理时出错'],
   reported: ['已回报', ''],
 } as const
 
-export function MoteGroupProgress({ deliveries, members, replies, contextual, renderAvatar, retrying, onRetry, onOpenReply }: {
+function milestone(delivery: MoteGroupMessage['deliveries'][number], replied: boolean): keyof typeof milestones {
+  if (replied) return 'reported'
+  if (delivery.turn === 'working' || delivery.turn === 'interrupted') return delivery.turn
+  if (delivery.turn === 'failed') return 'turnFailed'
+  if (delivery.turn === 'completed' || delivery.turn === 'idle') return 'ended'
+  return delivery.status
+}
+
+export function MoteGroupProgress({ deliveries, members, replies, contextual, renderAvatar, retrying, onRetry, onOpenReply, onObserve }: {
   deliveries: MoteGroupMessage['deliveries']; members: ReadonlyMap<string, MoteGroupMember>;
   contextual: boolean; replies?: ReadonlyMap<string, MoteGroupMessage> | undefined; renderAvatar?: RenderMoteGroupAvatar | undefined;
-  retrying: boolean; onRetry(memberId: string): void; onOpenReply(messageId: string): void
+  retrying: boolean; onRetry(memberId: string): void; onOpenReply(messageId: string): void; onObserve(): void
 }) {
-  return <ul className="mote-group__receipts" aria-label="投递进展">{deliveries.map(delivery => {
+  const states = deliveries.map(delivery => ({ delivery, phase: milestone(delivery, Boolean(replies?.get(delivery.moteId))) }))
+  const counts = new Map<keyof typeof milestones, number>()
+  for (const { phase } of states) counts.set(phase, (counts.get(phase) ?? 0) + 1)
+  const phases = ['failed', 'unknown', 'turnFailed', 'interrupted', 'working', 'reported', 'ended', 'accepted', 'pending'] as const
+  return <details className="mote-group__progress" onToggle={event => { if (event.currentTarget.open) onObserve() }}>
+    <summary><span className="mote-group__progress-summary">{phases.flatMap(phase => counts.has(phase)
+      ? [<span key={phase} data-status={phase}>{counts.get(phase)} {milestones[phase][0]}</span>] : [])}</span></summary>
+    <ul className="mote-group__receipts" aria-label="投递进展">{states.map(({ delivery, phase }) => {
     const member = members.get(delivery.moteId)
     const name = member?.name ?? delivery.moteId
     const reply = replies?.get(delivery.moteId)
-    const phase = reply ? 'reported' : delivery.status
     const [title, fallback] = milestones[phase]
     return <li key={delivery.moteId} data-status={phase} title={delivery.issue}>
       <MoteGroupMemberAvatar member={member ?? { moteId: delivery.moteId, name }} render={renderAvatar} size="small" />
@@ -31,5 +49,6 @@ export function MoteGroupProgress({ deliveries, members, replies, contextual, re
         {phase === 'failed' ? '重试' : '核对'}
       </button> : null}
     </li>
-  })}</ul>
+    })}</ul>
+  </details>
 }

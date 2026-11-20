@@ -1,4 +1,5 @@
 import { useMemo, useRef, type ReactNode } from 'react'
+import { matchComposerShortcut } from '../lib/composer-keyboard.js'
 import type { MoteGroupMember } from '@agentmux/core/mote/group'
 import type { ComposerSuggestion } from '../lib/composer-completion.js'
 import { encodeSemanticReference, parseComposerDraft } from '../lib/composer-semantic-reference.js'
@@ -46,9 +47,10 @@ export function MoteGroupMessageText({ body, recipients, members }: {
   return [...parts, body.slice(offset)]
 }
 
-export function MoteGroupMessageInput({ value, members, locked, onEdit, renderAvatar }: {
+export function MoteGroupMessageInput({ value, members, locked, onEdit, renderAvatar, onSend }: {
   value: MoteGroupDraft; members: readonly MoteGroupMember[]; locked: boolean; onEdit(value: MoteGroupDraft): void
   renderAvatar?: RenderMoteGroupAvatar | undefined
+  onSend(): void
 }) {
   const completing = useRef<string | undefined>(undefined)
   const references = useMemo<ComposerSuggestion[]>(() => members.map(member => ({
@@ -58,7 +60,13 @@ export function MoteGroupMessageInput({ value, members, locked, onEdit, renderAv
   })), [members, renderAvatar])
   return <ComposerCompletionEditor completionConfig={completionConfig} references={references}
     value={value.body} disabled={locked} placeholder="发消息，输入 @ 点名成员…" aria-label="群消息" suggestionListLabel="点名成员"
-    onKeyDown={() => {}}
+    onKeyDown={(event, _position, _selectionEmpty, suggestionsOpen) => {
+      if (event.defaultPrevented || suggestionsOpen) return
+      const shortcut = matchComposerShortcut(event)
+      if (shortcut !== 'message-tool.send' && shortcut !== 'message-tool.send-immediately') return
+      event.preventDefault()
+      onSend()
+    }}
     onSelectSuggestion={(_text, _kind, item) => { completing.current = item.id }}
     onSuggestionApplied={() => { completing.current = undefined }}
     onValueChange={body => {

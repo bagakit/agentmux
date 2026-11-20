@@ -29,7 +29,8 @@
 .mobile-mote-groups .mote-group-settings__member-actions { justify-content: start; padding-inline-start: 47px; }
 .mobile-mote-groups .mote-group-settings__member-actions .agent-button { min-block-size: 44px; }
 
-.mobile-sheet--mote-groups .mote-group__composer-footer { flex-wrap: wrap; justify-content: end; gap: var(--sp-1); }
+.mobile-sheet--mote-groups .mote-group__audience > summary { min-block-size: 44px; }
+.mobile-sheet--mote-groups .mote-group__progress > summary { min-block-size: 28px; }
 .mobile-sheet--mote-groups .mote-group__recipients {
   flex: 1 0 auto;
   max-inline-size: 100%;

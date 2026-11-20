@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import type { AgentMuxRpcParams, AgentMuxRpcResult } from '@agentmux/core'
 import { MOTE_GROUP_MAX_BODY_LENGTH, type MoteGroupMember, type MoteGroupMessage, type MoteGroupMethod, type MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -12,6 +12,8 @@ import { MoteGroupAvatar, MoteGroupDetails, MoteGroupMemberAvatar, MoteGroupSett
 export { MoteGroupAvatar, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 import { groupDraftBody, groupDraftRecipients, MoteGroupMessageInput, MoteGroupMessageText } from './MoteGroupMessageInput.js'
 import { MoteGroupProgress } from './MoteGroupProgress.js'
+import { AgentMarkdown } from './AgentMarkdown.js'
+import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import { SemanticIcon } from '../theme/semantic-icon.js'
 import '../styles/mote-group.css'
 
@@ -37,9 +39,10 @@ type Props = {
   topicCandidates?: readonly MoteGroupCandidate[]
   renderMoteAvatar?: RenderMoteGroupAvatar
   initialGroup?: MoteGroupSummary | undefined
-  onOpenTopicFiles?(target: MotePreferencesTarget): void
+  onOpenTopicFiles?(target: MotePreferencesTarget, trigger: HTMLButtonElement): void
   groupId: string | null
   creating?: boolean
+  active?: boolean
   initialMoteId?: string
   initialMembers?: boolean
   onOpen(groupId: string): void
@@ -98,7 +101,9 @@ export function useMoteGroups(call: MoteGroupCall, { enabled = true, moteId }: {
   const observe = useCallback((confirmed?: MoteGroupSummary) => {
     if (confirmed && (!moteId || confirmed.members.some(member => member.moteId === moteId && member.state === 'active'))) {
       setPage(previous => previous.key === moteId ? { ...previous, groups: previous.groups.some(group => group.id === confirmed.id)
-        ? previous.groups.map(group => group.id === confirmed.id && confirmed.revision >= group.revision ? confirmed : group)
+        ? previous.groups.map(group => group.id === confirmed.id && confirmed.revision >= group.revision ? {
+          ...confirmed, lastMessage: (group.lastMessage?.sequence ?? 0) > (confirmed.lastMessage?.sequence ?? 0) ? group.lastMessage : confirmed.lastMessage,
+        } : group)
         : [confirmed, ...previous.groups] } : previous)
     }
     void read()
@@ -228,26 +233,45 @@ function bySequence(messages: MoteGroupMessage[]) {
   return [...new Map(messages.map(message => [message.id, message])).values()].sort((left, right) => left.sequence - right.sequence)
 }
 
-function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers, onChanged, onClose, onPerspectiveChange, draft, renderThread, positions, candidates, topicCandidates = [], renderMoteAvatar, onOpenTopicFiles }: Props & { groupId: string }) {
+const noMembers: readonly MoteGroupMember[] = []
+
+const GroupMessageBody = memo(function GroupMessageBody({ message, members }: { message: MoteGroupMessage; members: readonly MoteGroupMember[] }) {
+  const recipients = message.deliveries.map(delivery => delivery.moteId)
+  const decorate = (body: string) => <MoteGroupMessageText body={body} recipients={recipients} members={members} />
+  return message.author.kind === 'mote'
+    ? <AgentMarkdown content={message.body} className="mote-group__markdown" decorateText={decorate} />
+    : <div className="mote-group__input-text">{decorate(message.body)}</div>
+})
+
+function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, initialMembers, onChanged, onClose, onPerspectiveChange, draft, renderThread, positions, candidates, topicCandidates = [], renderMoteAvatar, onOpenTopicFiles }: Props & { groupId: string }) {
   const [group, setGroup] = useState<MoteGroupSummary | null>(initialGroup ?? null)
+  const timelineId = useId()
   const [messages, setMessages] = useState<MoteGroupMessage[]>(initialGroup?.lastMessage ? [initialGroup.lastMessage] : [])
   const [viewerId, setViewerId] = useState<string>()
   const [newerAvailable, setNewerAvailable] = useState(false)
+  const [awayFromTail, setAwayFromTail] = useState(false)
   const [cursor, setCursor] = useState<number | null>(null)
   const [moteId, setMoteId] = useState(initialMoteId)
   const [membersOpen, setMembersOpen] = useState(initialMembers ?? false)
   const [value, setValue] = useState(() => draft?.read(groupId) ?? EMPTY_DRAFT)
   const [issue, setIssue] = useState<string | null>(null)
   const [sendIssue, setSendIssue] = useState<string | null>(null)
+  const [draftIssue, setDraftIssue] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [sending, setSending] = useState(false)
   const [retrying, setRetrying] = useState<string | null>(null)
   const sendingRef = useRef(false)
   const observing = useRef(0)
   const reading = useRef<number | null>(null)
+  const observingProgress = useRef<symbol | null>(null)
+  const hasRecentDeliveries = useRef(false)
+  hasRecentDeliveries.current = messages.slice(-12).some(message => message.deliveries.length > 0)
+  const [observedProgress, setObservedProgress] = useState(new Map<string, MoteGroupMessage['deliveries']>())
   const loaded = useRef(false)
   const latestSequence = useRef<number | null>(null)
   const list = useRef<HTMLDivElement>(null)
+  const composer = useRef<HTMLFormElement>(null)
+  const groupDetailsButton = useRef<HTMLButtonElement>(null)
   const localPositions = useRef<MoteGroupReadingPositions>(new Map())
   const readingPositions = positions ?? localPositions.current
   const positionKey = JSON.stringify([groupId, moteId])
@@ -270,6 +294,35 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
   const activeMembers = group?.members.filter(item => (item.state ?? 'active') === 'active') ?? []
   const visibleMessages = moteId ? messages.filter(message => message.deliveries.some(delivery => delivery.moteId === moteId) || (message.author.kind === 'mote' && message.author.moteId === moteId)) : messages
 
+  const readProgress = useCallback(async (messageId?: string) => {
+    if (observingProgress.current) return
+    const request = Symbol()
+    observingProgress.current = request
+    try {
+      const { messages: observed } = await call('space.mote.group.inspect', { groupId, ...(messageId ? { messageId } : { limit: 12 }) })
+      if (observingProgress.current !== request) return
+      setObservedProgress(previous => {
+        const changed = observed.filter(message => message.deliveries.length &&
+          JSON.stringify(previous.get(message.id)) !== JSON.stringify(message.deliveries))
+        return changed.length ? new Map([...previous, ...changed.map(message => [message.id, message.deliveries] as const)]) : previous
+      })
+    } catch {
+      if (observingProgress.current !== request) return
+      // Current activity can lapse independently of retained delivery or a terminal result.
+      setObservedProgress(previous => {
+        const changes = [...previous].filter(([, deliveries]) => deliveries.some(delivery => delivery.turn === 'working'))
+        return changes.length ? new Map([...previous, ...changes.map(([id, deliveries]) =>
+          [id, deliveries.map(delivery => {
+            if (delivery.turn !== 'working') return delivery
+            const { turn: _, ...retained } = delivery
+            return retained
+          })] as const)]) : previous
+      })
+    } finally {
+      if (observingProgress.current === request) observingProgress.current = null
+    }
+  }, [call, groupId])
+
   const read = useCallback(async (beforeSequence?: number, quiet = false, replace = false) => {
     if (quiet && reading.current !== null) return
     const request = ++observing.current
@@ -277,11 +330,14 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
     if (!quiet) setLoading(true)
     const height = list.current?.scrollHeight ?? 0
     try {
-      const stored = !loaded.current || replace || beforeSequence !== undefined
       const result = await call('space.mote.group.inspect', { groupId, limit: quiet ? 12 : 60,
-        ...(stored ? { receiptProjection: 'stored' } : {}), ...(beforeSequence === undefined ? {} : { beforeSequence }) })
+        receiptProjection: 'stored', ...(beforeSequence === undefined ? {} : { beforeSequence }) })
       if (request !== observing.current) return
-      setGroup(known => !known || result.group.revision >= known.revision ? result.group : known)
+      setGroup(known => {
+        if (!known || result.group.revision > known.revision) return result.group
+        if (result.group.revision < known.revision) return known
+        return JSON.stringify(result.group.members) === JSON.stringify(known.members) ? known : result.group
+      })
       setViewerId(result.viewerId)
       const first = result.messages[0]?.sequence
       if (!replace && beforeSequence === undefined && first !== undefined && latestSequence.current !== null && first > latestSequence.current) {
@@ -289,7 +345,12 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
       } else {
         const last = result.messages.at(-1)?.sequence
         if (beforeSequence === undefined && last !== undefined) latestSequence.current = last
-        setMessages(previous => bySequence(replace ? result.messages : [...previous, ...result.messages]))
+        setMessages(previous => {
+          if (replace) return result.messages
+          const known = new Map(previous.map(message => [message.id, message]))
+          const changes = result.messages.filter(message => JSON.stringify(known.get(message.id)?.deliveries) !== JSON.stringify(message.deliveries))
+          return changes.length ? bySequence([...previous, ...changes]) : previous
+        })
         if (!loaded.current || beforeSequence !== undefined || replace) setCursor(result.nextBeforeSequence)
         if (beforeSequence === undefined) setNewerAvailable(false)
       }
@@ -311,10 +372,14 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
     setMembersOpen(Boolean(initialMembers))
   }, [initialMembers, initialMoteId])
   useEffect(() => {
+    if (!active) return
     void read()
-    const timer = setInterval(() => void read(undefined, true), 2500)
-    return () => { ++observing.current; reading.current = null; clearInterval(timer) }
-  }, [read])
+    const timer = setInterval(() => {
+      void read(undefined, true)
+      if (!membersOpen && hasRecentDeliveries.current) void readProgress()
+    }, 2000)
+    return () => { ++observing.current; reading.current = null; observingProgress.current = null; clearInterval(timer) }
+  }, [active, membersOpen, read, readProgress])
   useEffect(() => {
     const viewport = list.current
     if (!viewport || !loaded.current || membersOpen) return
@@ -322,6 +387,7 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
       readingView.current = positionKey
       const saved = readingPositions.get(positionKey)
       keepTail.current = saved?.atTail ?? true
+      setAwayFromTail(!keepTail.current)
       viewport.scrollTop = keepTail.current ? viewport.scrollHeight : saved?.top ?? 0
     } else if (keepTail.current) viewport.scrollTop = viewport.scrollHeight
     if (!moteId && focusMessage.current) {
@@ -336,7 +402,7 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
     await draft?.write(groupId, next)
   }
   function edit(next: MoteGroupDraft) {
-    void change(next).catch(error => setSendIssue(errorText(error)))
+    void change(next).then(() => setDraftIssue(null), error => setDraftIssue(errorText(error)))
   }
   async function send(event: FormEvent) {
     event.preventDefault()
@@ -352,14 +418,18 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
     const exact: MoteGroupDraft = { ...value, recipientIds: receiverIds, operationId, ...(participation ? { participation } : {}) }
     try {
       await change(exact)
-      const receipt = await call('space.mote.group.send', { groupId, body, recipientIds: receiverIds, operationId,
+      const receipt = await call('space.mote.group.send', { groupId, body, recipientIds: receiverIds, operationId, receiptProjection: 'stored',
         ...(participation ? { participation } : {}), ...(value.replyToMessageId ? { replyToMessageId: value.replyToMessageId } : {}) })
       keepTail.current = true
+      setAwayFromTail(false)
       setMessages(previous => bySequence([...previous, receipt.message]))
-      onChanged?.()
-      if (draft?.clear) await draft.clear(groupId, operationId)
-      else if (draft && draft.read(groupId)?.operationId === operationId) await draft.write(groupId, EMPTY_DRAFT)
+      onChanged?.(group ? { ...group, lastMessage: receipt.message } : undefined)
       setValue(current => current.operationId === operationId ? EMPTY_DRAFT : current)
+      const clear = async () => {
+        if (draft?.clear) await draft.clear(groupId, operationId)
+        else if (draft && draft.read(groupId)?.operationId === operationId) await draft.write(groupId, EMPTY_DRAFT)
+      }
+      void clear().then(() => setDraftIssue(null), error => setDraftIssue(errorText(error)))
       void read()
     } catch (error) { setSendIssue(errorText(error)) }
     finally { sendingRef.current = false; setSending(false) }
@@ -384,6 +454,41 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
     setMoteId(next)
     onPerspectiveChange?.(next)
   }
+  function navigateViews(event: KeyboardEvent<HTMLElement>) {
+    if (isImeOwnedKeyboardEvent(event) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+    const index = tabs.indexOf(event.target as HTMLButtonElement)
+    if (index < 0) return
+    const next = ({ ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length,
+      Home: 0, End: tabs.length - 1 } as Record<string, number>)[event.key]
+    if (next === undefined) return
+    event.preventDefault()
+    tabs[next]?.click()
+    tabs[next]?.focus()
+  }
+  function closeDetails() {
+    setMembersOpen(false)
+    groupDetailsButton.current?.focus({ preventScroll: true })
+  }
+  function jumpToLatest() {
+    keepTail.current = true
+    setAwayFromTail(false)
+    if (newerAvailable) void read(undefined, false, true)
+    else if (list.current) list.current.scrollTop = list.current.scrollHeight
+  }
+  function handleEscape(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== 'Escape' || event.defaultPrevented || isImeOwnedKeyboardEvent(event)) return
+    const target = event.target instanceof Element ? event.target : null
+    const audience = target?.closest<HTMLDetailsElement>('.mote-group__audience[open]')
+    if (audience) {
+      event.preventDefault()
+      audience.open = false
+      audience.querySelector('summary')?.focus()
+    } else if (membersOpen) {
+      event.preventDefault()
+      closeDetails()
+    }
+  }
   const locked = Boolean(value.operationId)
   const recipients = groupDraftRecipients(value)
   const body = groupDraftBody(value.body)
@@ -395,22 +500,23 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
     if (article) { article.scrollIntoView({ block: 'nearest' }); article.focus({ preventScroll: true }) }
   }
   const author = (message: MoteGroupMessage) => message.author.kind === 'system' ? '群公告' : message.author.kind === 'mote' ? message.author.name : message.author.id === viewerId ? '我' : '用户'
-  return <section className="mote-group" aria-label={group?.name ?? '群聊'}>
+  return <section className="mote-group" hidden={!active} aria-label={group?.name ?? '群聊'} onKeyDown={handleEscape} data-group-local-escape={membersOpen || undefined}>
     <header className="mote-group__header mote-group__conversation-header">
       <div className="mote-group__identity"><MoteGroupAvatar memberIds={group?.avatarMoteIds ?? []} members={group?.members ?? []} renderMoteAvatar={renderMoteAvatar} />
         <div><h2>{group?.name ?? '群聊'}</h2>
           {group ? <p>{member ? `正在查看 ${member.name} 的群内视角` : `${activeMembers.length} 位 Mote`}</p> : null}</div></div>
       <div className="mote-group__header-actions">
         {boundTopic && onOpenTopicFiles ? <button type="button" className="mote-group__quiet-action" aria-label="群文件" title={topicName || '群文件'}
-          onClick={() => onOpenTopicFiles(boundTopic)}><SemanticIcon name="object.folder" size={15} /><span>{topicName || '群文件'}</span></button> : null}
-        {group ? <button type="button" className="mote-group__quiet-action" aria-expanded={membersOpen} onClick={() => setMembersOpen(open => !open)}>群资料</button> : null}
-        <button type="button" className="mote-group__quiet-action" onClick={membersOpen ? () => setMembersOpen(false) : onClose}>返回</button>
+          onClick={event => onOpenTopicFiles(boundTopic, event.currentTarget)}><SemanticIcon name="object.folder" size={15} /><span>{topicName || '群文件'}</span></button> : null}
+        {group ? <button ref={groupDetailsButton} type="button" className="mote-group__quiet-action" aria-expanded={membersOpen} onClick={() => setMembersOpen(open => !open)}>群资料</button> : null}
+        <button type="button" className="mote-group__quiet-action" onClick={membersOpen ? closeDetails : onClose}>返回</button>
       </div>
     </header>
-    {group && !membersOpen ? <nav className="mote-group__views" aria-label="会话视角">
-      <button type="button" aria-pressed={!moteId} onClick={() => selectView(undefined)}><SemanticIcon name="object.team" size={15} />群聊</button>
-      {group.members.map(item => <button type="button" key={item.moteId} aria-pressed={item.moteId === moteId} onClick={() => selectView(item.moteId)}>
-        <MoteGroupMemberAvatar member={item} render={renderMoteAvatar} size="small" /><span>{item.name}</span>
+    {group && !membersOpen ? <nav className="mote-group__views" role="tablist" aria-label="会话视角" onKeyDown={navigateViews}>
+      <button type="button" role="tab" aria-selected={!member} tabIndex={member ? -1 : 0} aria-controls={timelineId} onClick={() => selectView(undefined)}>群聊</button>
+      {group.members.map(item => <button type="button" key={item.moteId} role="tab" aria-selected={item.moteId === moteId}
+        tabIndex={item.moteId === moteId ? 0 : -1} aria-controls={timelineId} onClick={() => selectView(item.moteId)}>
+        <span>{item.name}</span>
       </button>)}
     </nav> : null}
     {!membersOpen && group?.announcement ? <details className="mote-group__current-announcement">
@@ -420,16 +526,13 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
     {membersOpen && group ? <MoteGroupDetails group={group} candidates={candidates} topicCandidates={topicCandidates} call={call}
       onReload={() => void read()} onUpdated={summary => { ++observing.current; setGroup(summary); onChanged?.(summary); void read() }}
       onPerspective={selectView} renderMoteAvatar={renderMoteAvatar} /> : null}
-    {newerAvailable ? <Notice tone="info" density="compact" messageRole="status" actions={<Button onClick={() => {
-      keepTail.current = true
-      void read(undefined, false, true)
-    }}>读取最新</Button>}>有新消息可读。</Notice> : null}
     {issue ? <Notice tone="warning" density="compact" messageRole="status" actions={<Button onClick={() => void read()}>重读</Button>}>{issue}</Notice> : null}
-    <div className="mote-group__timeline" hidden={membersOpen} ref={list} onScroll={event => {
+    <div className="mote-group__timeline" id={timelineId} hidden={membersOpen} ref={list} onScroll={event => {
       const viewport = event.currentTarget
       keepTail.current = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 48
+      setAwayFromTail(!keepTail.current)
       readingPositions.set(positionKey, { top: viewport.scrollTop, atTail: keepTail.current })
-    }} role="region" tabIndex={0} aria-label={moteId ? '群内消息' : '公开群聊记录'}>
+    }} role="tabpanel" tabIndex={0} aria-label={moteId ? '群内消息' : '公开群聊记录'}>
       {cursor !== null ? <Button type="button" disabled={loading} onClick={() => void read(cursor)}>更早的消息</Button> : null}
       {!visibleMessages.length && !issue ? <div className="mote-group__empty">
         <h3>{!loaded.current ? '正在读取消息' : member ? '尚无参与记录' : '开始群聊'}</h3>
@@ -441,7 +544,11 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
         </Notice>
         const own = message.author.kind === 'human' && message.author.id === viewerId
         const reply = message.replyToMessageId ? byMessage.get(message.replyToMessageId) : undefined
-        const deliveries = moteId ? message.deliveries.filter(delivery => delivery.moteId === moteId) : message.deliveries
+        const observations = observedProgress.get(message.id)
+        const deliveries = message.deliveries.filter(delivery => !moteId || delivery.moteId === moteId).map(delivery => {
+          const observed = observations?.find(value => value.moteId === delivery.moteId && value.operationId === delivery.operationId)
+          return observed && (delivery.status === observed.status || delivery.status === 'pending' || delivery.status === 'unknown') ? observed : delivery
+        })
         return <article className="mote-group__message" data-own={own || undefined} data-group-message-id={message.id} tabIndex={-1} key={message.id}>
           {message.author.kind === 'mote' ? <MoteGroupMemberAvatar member={roster.get(message.author.moteId) ?? message.author} render={renderMoteAvatar} />
             : <span className="mote-group__avatar" aria-hidden="true">{initial(author(message))}</span>}
@@ -450,13 +557,17 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
               focusMessage.current = message.id
               selectView(undefined)
             }}>群聊原文</button> : null}
-            {!moteId && !locked ? <button className="mote-group__quote-action" type="button" aria-label={`回复 ${author(message)} 的消息`} onClick={() => edit({ ...value, replyToMessageId: message.id })}>回复</button> : null}</div>
+            {!moteId && !locked ? <button className="mote-group__quote-action" type="button" aria-label={`回复 ${author(message)} 的消息`} onClick={() => {
+              edit({ ...value, replyToMessageId: message.id })
+              composer.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true })
+            }}>回复</button> : null}</div>
             <div className="mote-group__bubble">
               {message.replyToMessageId ? <p className="mote-group__quote">{reply ? `${author(reply)} · ${reply.body}` : '回复一条较早的消息'}</p> : null}
-              <div><MoteGroupMessageText body={message.body} recipients={message.deliveries.map(delivery => delivery.moteId)} members={group?.members ?? []} /></div>
+              <GroupMessageBody message={message} members={group?.members ?? noMembers} />
             </div>
             {deliveries.length ? <MoteGroupProgress deliveries={deliveries} members={roster} replies={byReply.get(message.id)} contextual={message.participation === 'contextual'}
-              renderAvatar={renderMoteAvatar} retrying={retrying !== null} onRetry={id => void retry(message.id, id)} onOpenReply={revealReply} /> : null}
+              renderAvatar={renderMoteAvatar} retrying={retrying !== null} onRetry={id => void retry(message.id, id)} onOpenReply={revealReply}
+              onObserve={() => void readProgress(message.id)} /> : null}
             {!moteId && message.author.kind === 'mote' && message.deliveries.length > 0
               ? <MoteAssignmentButton target={{ kind: 'group', conversationId: groupId, messageId: message.id, read: call }} /> : null}
           </div>
@@ -464,15 +575,22 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
       })}
       {member?.thread && renderThread ? <ThreadDetails key={member.moteId} thread={member.thread} renderThread={renderThread} /> : null}
     </div>
-    {group && !moteId && !membersOpen ? <form className="mote-group__composer" data-completion-anchor onSubmit={send}>
+    {!membersOpen && (awayFromTail || newerAvailable) ? <div className="mote-group__latest"><Button onClick={jumpToLatest}>{newerAvailable ? '有新消息 · 回到最新' : '回到最新'}</Button></div> : null}
+    {group && !moteId && !membersOpen ? <form className="mote-group__composer" data-completion-anchor ref={composer} onSubmit={send}>
       {sendIssue || (locked && !sending) ? <Notice tone="warning" density="compact" heading="原发送结果待确认" messageRole="status">{sendIssue ?? '继续确认同一个发送请求。'}</Notice> : null}
+      {draftIssue ? <Notice tone="warning" density="compact" heading="草稿保存待核对" messageRole="status">{draftIssue}</Notice> : null}
       {value.replyToMessageId ? <div className="mote-group__quote-preview"><span>{messages.find(message => message.id === value.replyToMessageId)?.body ?? '回复原消息'}</span>
         <Button type="button" aria-label="取消引用" disabled={locked} onClick={() => { const { replyToMessageId: _, ...rest } = value; edit(rest) }}>取消</Button></div> : null}
-      <div className="mote-group__send"><MoteGroupMessageInput value={value} members={activeMembers} locked={locked} onEdit={edit} renderAvatar={renderMoteAvatar} /></div>
+      <div className="mote-group__send"><MoteGroupMessageInput value={value} members={activeMembers} locked={locked} onEdit={edit} renderAvatar={renderMoteAvatar}
+        onSend={() => { if (!locked) composer.current?.requestSubmit() }} /></div>
       {overLimit && <small role="status">群消息最多 {MOTE_GROUP_MAX_BODY_LENGTH} 个字符。</small>}
       <div className="mote-group__composer-footer">
-        <div className="mote-group__recipients" role="group" aria-label="选择参与成员">
-          <span title={recipients.length ? undefined : '当前成员可根据内容选择回应'}>{recipients.length ? '参与' : '按需回应'}</span>
+        <details className="mote-group__audience">
+          <summary aria-label="选择参与成员" title={recipients.length ? '这条消息只邀请已选成员' : '当前成员可根据内容选择回应'}>
+            <SemanticIcon name="object.team" size={15} />
+            <span>{recipients.length ? `已点名 ${activeMembers.filter(item => recipients.includes(item.moteId)).map(item => item.name).join('、')}` : '按需回应'}</span>
+          </summary>
+          <div className="mote-group__recipients" role="group" aria-label="本次受众">
           {activeMembers.map(item => {
             const selected = recipients.includes(item.moteId)
             return <button type="button" key={item.moteId} aria-pressed={selected} disabled={locked} onClick={() => edit({ ...value,
@@ -480,8 +598,10 @@ function GroupView({ call, groupId, initialGroup, initialMoteId, initialMembers,
               ...(selected ? { body: groupDraftBody(value.body, item.moteId), selectedMentions: value.selectedMentions?.filter(id => id !== item.moteId) ?? [] } : {})
             })}><MoteGroupMemberAvatar member={item} render={renderMoteAvatar} size="small" /><span>{item.name}</span></button>
           })}
-        </div>
-        <Button type="submit" variant="primary" disabled={sending || !body.trim() || overLimit}>{sending ? '发送中…' : locked ? '确认发送' : '发送'}</Button>
+          </div>
+        </details>
+        <Button type="submit" variant="primary" title={locked ? '沿同一次发送核对原消息' : 'Enter 发送 · Shift+Enter 换行'}
+          disabled={sending || !body.trim() || overLimit}>{sending ? '发送中…' : locked ? '核对发送' : '发送'}</Button>
       </div>
     </form> : null}
   </section>

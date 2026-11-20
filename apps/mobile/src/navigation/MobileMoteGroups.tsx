@@ -52,9 +52,15 @@ export function MobileMoteGroups({ client, connected, moteId, positions, openHtt
   const [appearances, setAppearances] = useState(new Map<string, AgentMuxSpaceAppearance | null>())
   const appearanceRequests = useRef(new Set<string>())
   const [files, setFiles] = useState<MotePreferencesTarget | null>(null)
+  const fileTrigger = useRef<HTMLButtonElement | null>(null)
   const [fileBack, setFileBack] = useState<(() => void) | null>(null)
   const registerFileBack = useCallback((back: (() => void) | null) => setFileBack(() => back), [])
   const closeFiles = useCallback(() => setFiles(null), [])
+  useLayoutEffect(() => {
+    if (files) return
+    fileTrigger.current?.focus({ preventScroll: true })
+    fileTrigger.current = null
+  }, [files])
   const listView = view === null
   useLayoutEffect(() => {
     if (listView || !onBackChange) return
@@ -199,7 +205,7 @@ export function MobileMoteGroups({ client, connected, moteId, positions, openHtt
       actions={<Button type="button" onClick={() => setCandidateRevision(value => value + 1)}>重读 Topics</Button>}>{topicCandidates.error}</Notice> : null}
     {draftNotice ? <Notice tone="warning" density="compact" messageRole="status">{draftNotice}</Notice> : null}
     <MoteGroupConversation call={call} initialGroup={groups.groups.find(group => group.id === groupId)} candidates={candidates.values} topicCandidates={topicCandidates.values} groupId={groupId} creating={creating}
-      renderMoteAvatar={renderMoteAvatar} onOpenTopicFiles={setFiles}
+      renderMoteAvatar={renderMoteAvatar} active={!files} onOpenTopicFiles={(target, trigger) => { fileTrigger.current = trigger; setFiles(target) }}
       {...(moteId ? { initialMoteId: moteId } : {})} initialMembers={view !== 'create' && view.members}
       onOpen={groupId => setView({ groupId, members: false })} onChanged={groups.observe} onClose={() => setView(null)} positions={positions} {...custody}
       renderThread={thread => <MobileMoteGroupThread client={connected && sourceMatches() ? client : null} thread={thread} />} />

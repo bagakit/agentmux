@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
 import type { FileDirectoryEntry, FileReadResource } from '@agentmux/core/files'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { SemanticIcon } from '../theme/semantic-icon.js'
@@ -21,7 +22,10 @@ export function MoteGroupFiles({ call, groupId, target, name, onBack, onBackChan
   const [route, setRoute] = useState<Entry[]>([])
   const [reading, setReading] = useState<{ entry: Entry | undefined; content?: Contents; issue?: string }>()
   const [retry, setRetry] = useState(0)
+  const returnButton = useRef<HTMLButtonElement>(null)
   const entry = route.at(-1)
+  const goUp = () => setRoute(previous => previous.slice(0, -1))
+  useLayoutEffect(() => { returnButton.current?.focus({ preventScroll: true }) }, [entry])
   const path = entry?.path ?? '.'
   const visible = reading?.entry === entry ? reading : undefined
   useEffect(() => {
@@ -52,12 +56,17 @@ export function MoteGroupFiles({ call, groupId, target, name, onBack, onBackChan
       error => { if (active) setReading({ entry, issue: error instanceof Error ? error.message : String(error) }) })
     return () => { active = false }
   }, [call, entry, groupId, path, retry, target])
-  return <section className="mote-group mote-group-files" aria-label="群文件">
+  return <section className="mote-group mote-group-files" aria-label="群文件" data-group-local-escape onKeyDown={event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || isImeOwnedKeyboardEvent(event)) return
+    event.preventDefault()
+    if (entry) goUp()
+    else onBack()
+  }}>
     <header className="mote-group__header"><div><h2>{entry?.name ?? '群文件'}</h2><p>{name ?? '绑定的 Topic'}</p></div>
-      <div className="mote-group__header-actions">{actions}<Button onClick={onBack}>返回群聊</Button></div>
+      <div className="mote-group__header-actions">{actions}<Button ref={returnButton} onClick={onBack}>返回群聊</Button></div>
     </header>
     <div className="mote-group-files__body">
-      {entry && <Button onClick={() => setRoute(previous => previous.slice(0, -1))}>返回上层来源</Button>}
+      {entry && <Button onClick={goUp}>返回上层来源</Button>}
       {visible?.issue ? <Notice tone="warning" density="compact" messageRole="status" actions={<Button onClick={() => setRetry(value => value + 1)}>重读</Button>}>{visible.issue}</Notice>
       : !visible?.content ? <p role="status">正在读取群文件…</p>
       : visible.content.kind === 'document' ? <article><AgentMarkdown content={visible.content.body} documentMode {...(openHttpLink ? { openHttpLink } : {})} /></article>
