@@ -3,11 +3,16 @@ import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentTerminalInitialization } from '@agentmux/core'
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-recovery'
+import type { AgentProviderRegistry } from '../../../packages/core/src/agent-provider'
+import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div data-live-terminal>Original terminal</div> }))
+vi.mock('electron', () => ({ app: { isPackaged: false }, nativeImage: {} }))
+import { RuntimeController } from '../src/main/runtime-controller'
+import { sessionInputWriteResult, unwrapSessionInputWriteResult } from '../src/shared/session-input-result'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import { api } from '../src/renderer/src/lib/api'
 import { sessionFrontendPresentation } from '../src/renderer/src/lib/session-recovery-banner'
-import { initialNativeComposerBinding } from '../src/renderer/src/lib/initial-native-composer-binding'
+import { managedComposerConversationBinding } from '../src/renderer/src/lib/managed-composer-conversation-binding'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { workbenchSessionStageHostId, type WorkbenchViewTarget } from '../src/renderer/src/lib/workbench-presentation'
@@ -168,7 +173,7 @@ it('keeps pending original frontend join visible without covering the terminal o
   expect(sessionFrontendPresentation(stale)).toBeNull()
 })
 
-it('captures the same managed native target for new prose before and after terminal attachment', async () => {
+it('keeps the same managed conversation intent before and after terminal attachment', async () => {
   vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
   const session = startup('ready')
   session.terminalFrontend.initialization.native = { state: 'confirmed', sessionId: 'original-native' } as never
@@ -179,7 +184,7 @@ it('captures the same managed native target for new prose before and after termi
     { execution: 'immediate' })).toBe(true) })
   const captured = useAppStore.getState().agentSteerQueues[session.id]![0]!
   expect(captured.directInputBinding).toEqual({ expectedRun: session.control.run,
-    admissionIntent: { kind: 'native-conversation', source: { providerId: session.providerId, nativeSessionId: 'original-native' } } })
+    admissionIntent: { kind: 'session-conversation' } })
   await act(async () => useAppStore.setState({ sessions: [{ ...session, terminalFrontend: { ...session.terminalFrontend, state: 'attached' } }] }))
   expect(useAppStore.getState().agentSteerQueues[session.id]![0]!.directInputBinding).toEqual(captured.directInputBinding)
   await act(async () => { expect(useAppStore.getState().enqueueAgentSteer(session.id, 'Later native draft', undefined, 'later-draft', 'manual', undefined,
@@ -192,10 +197,63 @@ it('captures the same managed native target for new prose before and after termi
     { ...session, terminalFrontend: { ...session.terminalFrontend, run: { runId: 'old-run' } } },
     { ...session, nativeHandle: { ...session.nativeHandle, sessionId: 'different-native' } },
     { ...session, capabilities: { ...session.capabilities, nativeConversationInput: undefined } }
-  ]) expect(initialNativeComposerBinding(changed)).toBeUndefined()
+  ]) expect(managedComposerConversationBinding(changed)).toBeUndefined()
   await act(async () => { expect(useAppStore.getState().enqueueAgentSteer(session.id, 'Not a fresh manual producer', undefined, 'background-message')).toBe(true) })
   expect(useAppStore.getState().agentSteerQueues[session.id]![3]!.directInputBinding).toBeUndefined()
   noSideEffects()
+})
+
+it('sends a managed composer message once to the same conversation after the Core Run changes', async () => {
+  const nativeHandle = { kind: 'provider' as const, providerId: 'codex', sessionId: 'original-native' }
+  const owner = await rpcOwnerFixture([original.id], undefined, () => ({ nativeHandle }))
+  try {
+    const old = (await owner.store.readMetadata(original.id))!
+    const run = { runId: 'recovered-run' }, resumeId = 'resume-original-conversation'
+    const continuity = { kind: 'resumed' as const, operationId: resumeId, agentSessionId: original.id,
+      trigger: 'startup' as const, policy: DEFAULT_AGENT_CONTINUITY_POLICY, previousRun: old.run, newRun: run,
+      evidence: { kind: 'run-ended' as const, state: 'exited' as const, observedAt: old.updatedAt }, nativeTarget: nativeHandle,
+      reason: 'run-ended' as const, admittedAt: old.updatedAt, observedAt: old.updatedAt, rechecks: 0 }
+    await owner.store.compareAndSwap(old, { ...old, run, retiredRuns: [old.run], continuity,
+      continuityOperations: { [resumeId]: continuity },
+      continuityExecutors: { [resumeId]: { source: 'provider', providerId: old.providerId, executorId: old.executorId } },
+      nativeBinding: { run, source: 'process-witness', observedAt: old.updatedAt } })
+    await owner.inner.registry.load('local')
+    owner.inner.kernel.status = vi.fn(async (id: string) => id === old.run.runId
+      ? { ...owner.run(id), state: { type: 'exited' as const, exitCode: 0, signal: null } }
+      : { ...owner.run(id), pid: 1234 })
+    const provider = (Reflect.get(owner.client, 'providers') as AgentProviderRegistry).get('codex')
+    const nativeSend = vi.fn(async (_prompt: string) => ({ outcome: 'admitted' as const, turnId: 'original-native-turn' }))
+    vi.spyOn(provider, 'prepareNativeInput').mockImplementation(async (_context, target) => ({
+      plan: { kind: 'native-rpc', protocolId: 'test-native-port', actorId: 'original-actor',
+        sourceId: JSON.stringify([target.providerId, target.nativeSessionId]), threadId: target.nativeSessionId, operation: 'start-or-steer' },
+      assertCurrent: async () => {}, dispose: () => {}, send: nativeSend
+    }))
+    const session = startup('ready')
+    session.nativeHandle = nativeHandle
+    session.terminalFrontend.initialization.native = { state: 'confirmed', sessionId: nativeHandle.sessionId } as never
+    session.capabilities = { ...session.capabilities, nativeConversationInput: { managedRuns: true } }
+    vi.spyOn(api.continuousProgress, 'pauseForInput').mockResolvedValue(undefined)
+    const controller = Object.create(RuntimeController.prototype) as RuntimeController
+    Object.assign(controller, { trackHostOperation: (_host: string, call: () => unknown) => call(),
+      configuredClient: () => owner.client })
+    vi.spyOn(api.sessions, 'inspectInput').mockImplementation(async (control, key) => (await controller.inspectInput(control, key)) ?? null)
+    const submit = vi.spyOn(api.sessions, 'submitPrompt').mockImplementation(async (control, prompt, operationId, binding, choice, authorHuman, note, channel) =>
+      unwrapSessionInputWriteResult(await sessionInputWriteResult(() => controller.submitPrompt(control, prompt, operationId, binding, undefined, choice, authorHuman, note, channel))))
+    await mount(session)
+    const operationId = 'original-composer-send', prompt = 'Send the original draft to this conversation'
+    const key = { kind: 'prompt' as const, agentSessionId: original.id, expectedRun: old.run, submissionId: operationId }
+    await act(async () => {
+      expect(useAppStore.getState().enqueueAgentSteer(session.id, prompt, undefined, operationId, 'manual', undefined, { execution: 'immediate' })).toBe(true)
+      await useAppStore.getState().sendQueuedAgentSteer(session.id, operationId)
+      await vi.waitFor(async () => expect(await owner.client.inspectAgentInput({ key })).toMatchObject({
+        key, status: 'admitted', admission: { run, admission: { transport: 'native' } }
+      }))
+    })
+    expect(submit).toHaveBeenCalledOnce()
+    expect(nativeSend).toHaveBeenCalledOnce()
+    expect(nativeSend.mock.calls[0]?.[0]).toBe(prompt)
+    expect(owner.inner.kernel.input).not.toHaveBeenCalled()
+  } finally { await owner.close() }
 })
 
 it('forwards hidden visibility from the actual SessionPane without a waiting timer or animation', async () => {

@@ -25,7 +25,7 @@ async function sources(path) {
 }
 const related = ['apps/desktop/src/renderer/src/components/SessionPane.tsx',
   'apps/desktop/src/renderer/src/lib/session-recovery-banner.ts', 'apps/desktop/test/session-startup-service-window.test.tsx',
-  'apps/desktop/scripts/verify-session-startup-service-window.mjs', 'apps/desktop/test/session-startup-service-window.config.mts', 'apps/desktop/src/renderer/src/lib/initial-native-composer-binding.ts', 'apps/desktop/src/renderer/src/store.ts',
+  'apps/desktop/scripts/verify-session-startup-service-window.mjs', 'apps/desktop/test/session-startup-service-window.config.mts', 'apps/desktop/src/renderer/src/lib/managed-composer-conversation-binding.ts', 'apps/desktop/src/renderer/src/store.ts',
   'packages/core/test/frontend-startup-continuity.integration.test.ts', 'packages/core/test/frontend-startup-continuity.config.mts',
   'packages/core/test/helpers/headless-runtime-fixture.ts', 'packages/core/test/helpers/codex-offline-endpoint.ts',
   'packages/core/test/helpers/private-codex-config.ts', 'packages/core/scripts/verify-frontend-startup-continuity.mjs']

@@ -193,7 +193,7 @@ it('fresh Send uses the exact native queue without settling the request; unknown
   useAppStore.getState().send(sid, 'first native message', undefined, 'manual')
   await useAppStore.getState().flushAgentSteerQueue(sid)
   expect(queue()[0]).toMatchObject({ text: 'first native message', inputIntakeStarted: true, inputReceipt: { status: 'unknown' },
-    directInputBinding: { expectedRun: { runId }, admissionIntent: { kind: 'native-conversation', source: { providerId: idle.providerId, nativeSessionId: 'original-native' } } } })
+    directInputBinding: { expectedRun: { runId }, admissionIntent: { kind: 'session-conversation' } } })
   expect(useAppStore.getState().agentSteerInFlight[sid]).toBeUndefined()
   const original = queue()[0]!
   useAppStore.getState().send(sid, 'independent next message', undefined, 'manual')

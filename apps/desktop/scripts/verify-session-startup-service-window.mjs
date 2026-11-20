@@ -4,7 +4,7 @@ import { verifyRendererSourceMutations } from './lib/verify-renderer-source-muta
 const root = resolve(import.meta.dirname, '../../..')
 const pane = 'apps/desktop/src/renderer/src/components/SessionPane.tsx'
 const store = 'apps/desktop/src/renderer/src/store.ts'
-const nativeBinding = 'apps/desktop/src/renderer/src/lib/initial-native-composer-binding.ts'
+const nativeBinding = 'apps/desktop/src/renderer/src/lib/managed-composer-conversation-binding.ts'
 const projection = 'apps/desktop/src/renderer/src/lib/session-recovery-banner.ts'
 const frontendJoinOnly = process.argv.includes('--frontend-join-only')
 await verifyRendererSourceMutations({
@@ -19,7 +19,7 @@ await verifyRendererSourceMutations({
     'apps/desktop/test/helpers/agent-information-root.tsx', 'apps/desktop/scripts/lib/fixture-values.mjs'],
   mutations: [
     { label: 'pending-native-join-loses-new-composer-target', file: store,
-      before: 'return initialNativeComposerBinding(session) ??', after: 'return undefined ??' },
+      before: 'return managedComposerConversationBinding(session, options?.inputImages?.length ? undefined : text) ??', after: 'return undefined ??' },
     { label: 'hide-pending-native-join', file: projection,
       before: "if (initialization?.phase === 'ready' && frontend.state === 'starting') return",
       after: 'if (false) return' },

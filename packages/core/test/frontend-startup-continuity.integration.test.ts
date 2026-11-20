@@ -10,7 +10,7 @@ import { privateCodexConfigArgs } from './helpers/private-codex-config.js'
 import { runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { nativeProcessTcpListeners } from '../src/agent-native-process.js'
 import { connectCodexNativeActor } from '@agentmux/providers/codex/native-rpc'
-import { initialNativeComposerBinding } from '../../../apps/desktop/src/renderer/src/lib/initial-native-composer-binding.js'
+import { managedComposerConversationBinding } from '../../../apps/desktop/src/renderer/src/lib/managed-composer-conversation-binding.js'
 
 const core = await import(/* @vite-ignore */ process.env.AGENTMUX_NATIVE_STARTUP_CORE_ENTRY!)
 const native = process.env.AGENTMUX_TEST_CODEX_EXECUTABLE!, exec = promisify(execFile)
@@ -66,10 +66,10 @@ child.once('exit',(code,signal)=>{if(timer)clearInterval(timer);process.exitCode
       expect(historyState).toMatchObject({ state: 'unknown', run: original.run })
       emptyUnknownHistory = true
       pending = await sdk.statusAgent(original.agentSessionId)
-      const binding = initialNativeComposerBinding({ providerId: pending.session.providerId,
+      const binding = managedComposerConversationBinding({ providerId: pending.session.providerId,
         capabilities: pending.capabilities, nativeHandle: pending.session.nativeHandle, terminalFrontend: pending.session.terminalFrontend,
         control: { kind: 'agent', hostId: 'local', agentSessionId: original.agentSessionId, run: original.run } })
-      expect(binding, 'The production new-composer target capture retains the exact live native object').toBeDefined()
+      expect(binding, 'The production composer addresses the live Session conversation').toBeDefined()
       await sdk.submitAgentPrompt({ agentSessionId: original.agentSessionId, expectedRun: original.run,
         operationId: 'later-first-' + mode, prompt, authorHuman: true, execution: 'immediate', admissionIntent: binding!.admissionIntent })
     }

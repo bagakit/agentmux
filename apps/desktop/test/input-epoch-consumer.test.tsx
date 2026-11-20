@@ -8,7 +8,7 @@ import { useAppStore, recoveryCandidateSession } from '../src/renderer/src/store
 import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
-import { initialNativeComposerBinding } from '../src/renderer/src/lib/initial-native-composer-binding'
+import { managedComposerConversationBinding } from '../src/renderer/src/lib/managed-composer-conversation-binding'
 import { interactionNativeComposerBinding } from '../src/renderer/src/lib/interaction-native-composer-binding'
 import { sendConversationQuestionReply } from '../src/renderer/src/lib/conversation-question'
 import { restoredQuestionReplies } from '../src/renderer/src/lib/conversation-question-intent'
@@ -157,8 +157,8 @@ it.each(['First user body', undefined])('a genuinely new user create freezes nam
 it('Core-native initial/interaction producers and saved recovery candidates preserve their observed epoch', () => {
   const session = { ...composerSession(), inputEpoch: 'observed-current-cut', nativeHandle: { kind: 'provider' as const, providerId: 'codex', sessionId: 'native-original' },
     capabilities: { ...composerSession().capabilities, nativeConversationInput: { managedRuns: true, interactionQueue: true } } }
-  const initialSession = { ...session, terminalFrontend: { state: 'starting', run: session.control.run, initialization: { phase: 'ready', native: { state: 'confirmed', sessionId: 'native-original' } } } } as Parameters<typeof initialNativeComposerBinding>[0]
-  expect(initialNativeComposerBinding(initialSession)).toMatchObject({ inputEpoch: session.inputEpoch })
+  const initialSession = { ...session, terminalFrontend: { state: 'starting', run: session.control.run, initialization: { phase: 'ready', native: { state: 'confirmed', sessionId: 'native-original' } } } } as Parameters<typeof managedComposerConversationBinding>[0]
+  expect(managedComposerConversationBinding(initialSession)).toMatchObject({ inputEpoch: session.inputEpoch })
   expect(interactionNativeComposerBinding({ ...session, pendingInteraction: {} } as never)).toMatchObject({ inputEpoch: session.inputEpoch })
   const candidate = recoveryCandidateSession({ agentSessionId: session.id, hostId: session.hostId, workspacePath: session.workspacePath, providerId: session.providerId,
     executorId: session.executorId, capabilities: session.capabilities, inputEpoch: session.inputEpoch, label: session.label, createdAt: 1, updatedAt: 1, run: session.control.run }, { kind: 'pending', detail: 'Original current metadata' })
