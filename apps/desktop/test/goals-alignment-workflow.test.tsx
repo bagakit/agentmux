@@ -522,4 +522,29 @@ it('opens the Goal card context menu and copies its original link without select
   await eventually(() => expect(copy).toHaveBeenCalledExactlyOnceWith(goal.address!.goalUrl))
   expect(useAppStore.getState().selectedDemandId).toBeNull()
   expect(card.querySelector('[role="status"]')?.textContent).toBe('Goal link copied')
+
+  const pulse = '.goal-card-workflow__pulse'
+  expect(preview.querySelector(pulse)).toBeNull()
+  await act(async () => {
+    await owner.update('goal', { supervisorSessionId: 'supervisor', assigneeSessionIds: ['supervisor', 'healthy-run'] })
+    await owner.prepareDelegation('goal', {
+      operationId: 'card-workflow-attempt', sourceMessageId: 'card-workflow-source',
+      hostId: 'local', ownerAgentSessionId: 'supervisor', workerAgentSessionId: 'healthy-run',
+      ownerRunId: 'supervisor-run', workerRunId: 'worker-run', threadId: 'workflow-thread',
+      text: 'Prepare materials', alignmentRevision: 1, criterionIds: ['tabs'],
+      planNodeId: (await owner.get('goal'))!.plan!.nodes[0]!.id,
+    }, 'supervisor')
+    await useAppStore.getState().refreshDemand('goal')
+  })
+  expect(card.querySelector('[data-ticket-state="unknown"]')).not.toBeNull()
+  expect(card.querySelector(pulse)).toBeNull()
+
+  await act(async () => {
+    await owner.linkDelegation('goal', 'card-workflow-attempt', 'card-workflow-source', 'supervisor')
+    await useAppStore.getState().refreshDemand('goal')
+  })
+  const working = card.querySelector('[data-ticket-state="working"]')!
+  expect(card.querySelectorAll(pulse)).toHaveLength(1)
+  expect(working.previousElementSibling).toBe(card.querySelector(pulse))
+  expect(card.querySelector('[data-ticket-state="waiting"]')).not.toBeNull()
 })
