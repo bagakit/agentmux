@@ -47,6 +47,9 @@ const AGENTMUX_RUNTIME_GUIDE = /* @__PURE__ */ renderAmuxProtocol('agent-runtime
   messaging: AGENTMUX_AGENT_MESSAGING_ENTRY,
   goal: AGENTMUX_GOAL_SKILL_ENTRY
 })
+const FOLLOW_UP_GUIDANCE = /* @__PURE__ */ renderAmuxProtocol('follow-ups', 'guidance', {
+  example: /* @__PURE__ */ renderAmuxProtocol('follow-ups', 'wire', { json: '["What remains unverified?"]' })
+})
 
 /**
  * 把 AgentMux 自己的话裹进署名信封。只在内部用于 {@link composeOutboundMessage}——
@@ -130,7 +133,8 @@ export function composeAgentLaunchPrompt(
   injectAgentMuxGuide: boolean,
   agentMuxNote?: string,
   optionalContext: readonly AgentMuxOptionalContext[] = [],
-  agentMuxTask?: string
+  agentMuxTask?: string,
+  followUpPrompts = false
 ): { text: string; systemContext?: string } {
   // trim 只用来判断 "有没有内容"；一旦有，透传/署名的是**未修剪的原文**，保住每一个字节。
   const userRequest = prompt?.trim() ? prompt : undefined
@@ -156,6 +160,12 @@ export function composeAgentLaunchPrompt(
   for (const [index, part] of optionalContext.entries()) {
     selected[index] = part.text
     if (agentLaunchContextExceedsBudget(compose().text)) selected[index] = part.omittedText
+  }
+  if (injectAgentMuxGuide && followUpPrompts) {
+    amuxParts.push(FOLLOW_UP_GUIDANCE)
+    const withFollowUps = compose()
+    if (!agentLaunchContextExceedsBudget(withFollowUps.text)) return withFollowUps
+    amuxParts.pop()
   }
   // Retain the generated system segment before wire formatting. Clients consume this fact;
   // an amux-looking string in the user's text never becomes a system message.

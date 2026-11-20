@@ -15,6 +15,7 @@ import { parseConversationLandmarkRef } from './conversation-landmarks.js'
 import { parseConversationProvenance } from './conversation-provenance.js'
 import { validateAgentPromptInputKey } from './agent-prompt-condition.js'
 import type { AgentSessionHistoryItem, AgentTimelineItem, AgentSessionHistorySource, AgentSessionUserMessage, AgentCapturedTimelineStream } from './types.js'
+import { normalizeFollowUpPrompts } from './agent-follow-up-prompts.js'
 
 // Pure wire/data contract. Host readers own crypto, source IO and read leases;
 // Hosted/browser consumers validate the same result without importing those owners.
@@ -106,6 +107,9 @@ export function parseAgentSessionHistoryReadPage(value: unknown, input: AgentSes
       if (!text(item.id) || input.source === 'captured' && item.agentSessionId !== input.agentSessionId) return bad()
       if (input.source === 'native') {
         if (!Array.isArray(item.contentParts)) return bad()
+        if (item.followUpPrompts !== undefined && (item.kind !== 'assistant-message' ||
+          item.messagePhase === 'progress' || item.questionRequest !== undefined ||
+          !sameOriginal(item.followUpPrompts, normalizeFollowUpPrompts(item.followUpPrompts)))) return bad()
         try { for (const part of item.contentParts) { const value = rpcRecord(part, undefined, 'CONTROL_PROTOCOL_ERROR'); normalizeSessionHistoryContentEligibility(value.contentEligibility); normalizeSessionHistoryContentRole(value.contentRole) } } catch { return bad() }
       }
       if (item.turnOutcome !== undefined) {

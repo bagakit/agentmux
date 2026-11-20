@@ -181,6 +181,7 @@ function agentCapabilities(value: unknown): void {
   }
   if (capabilities.nativeInterruption !== undefined && capabilities.nativeInterruption !== true) fail()
   if (capabilities.asyncQuestionReply !== undefined) member(capabilities.asyncQuestionReply, ['native-input'])
+  if (capabilities.followUpPrompts !== undefined) member(capabilities.followUpPrompts, ['assistant-reply'])
   if (capabilities.terminal !== true) fail()
   member(capabilities.timeline, ['unavailable', 'complete-events', 'streaming'])
   member(capabilities.permission, ['none', 'observe', 'respond']); bool(capabilities.providerResume)
@@ -557,7 +558,7 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
       case 'agent.native.ls': {
         record(p, ['hostId', 'executorId', 'providerId', 'capabilities', 'availability', 'sessions', 'issues'])
         string(p.hostId); string(p.executorId); string(p.providerId)
-        record(p.capabilities, ['terminal', 'timeline', 'permission', 'providerResume', 'turnOutcomes', 'nativeInterruption', 'providerFork', 'replyCorrelation', 'asyncQuestionReply', 'promptExecution', 'nativeConversationInput', 'usage'])
+        record(p.capabilities, ['terminal', 'timeline', 'permission', 'providerResume', 'turnOutcomes', 'nativeInterruption', 'providerFork', 'replyCorrelation', 'asyncQuestionReply', 'followUpPrompts', 'promptExecution', 'nativeConversationInput', 'usage'])
         agentCapabilities(p.capabilities)
         if (p.hostId !== input.hostId || p.executorId !== input.executorId) fail()
         member(p.availability, ['available', 'unsupported'])

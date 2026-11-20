@@ -590,6 +590,8 @@ export type AgentCapabilities = {
   replyCorrelation: 'none' | 'native-turn-id' | 'acp-turn-id'
   /** Exact async answers use the original native input queue when declared. */
   asyncQuestionReply?: 'native-input'
+  /** This Provider can read structured suggestions on original assistant replies. */
+  followUpPrompts?: 'assistant-reply'
   /** Manual current-terminal submit reports bytes; it does not promise Native steering. */
   promptExecution?: { immediate: 'terminal-submit' | 'interrupt-before-input' }
   /** Explicit selected-source input; only supported original managed Runs have its private transport. */

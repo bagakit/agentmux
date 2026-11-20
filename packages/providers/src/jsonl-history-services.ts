@@ -22,6 +22,7 @@ export type NativeHistoryItem<Text> = {
   kind: 'user-message' | 'assistant-message' | 'system-message' | 'activity'
   recordPurpose?: 'system-event'
   messagePhase?: 'progress' | 'final'
+  followUpPrompts?: string[]
   contentParts: NativeHistoryPart<Text>[]
   title?: string
   startedAt?: number

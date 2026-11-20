@@ -1,6 +1,7 @@
 import { AgentMuxError } from './errors.js'
 import { normalizeTurnOutcome } from './turn-outcome.js'
 import { conversationProvenanceFields } from './conversation-provenance.js'
+import { isPublicReplyText, normalizeFollowUpPrompts } from './agent-follow-up-prompts.js'
 import type {
   AgentProviderSessionHistoryPage,
   AgentSessionHistoryContentPart,
@@ -298,13 +299,19 @@ export function normalizeSessionHistoryPage(
     const questionDiagnostic = item.questionDiagnostic === undefined ? undefined : object(item.questionDiagnostic)
     if (questionDiagnostic && item.kind !== 'assistant-message' && item.kind !== 'user-message') return invalid()
     const collaborationMetadata = item.collaboration === undefined ? {} : collaborationFields(item.collaboration, source)
+    const outcome = normalizeTurnOutcome(item)
+    const followUpPrompts = item.followUpPrompts !== undefined && item.kind === 'assistant-message' &&
+      item.messagePhase !== 'progress' && item.questionRequest === undefined &&
+      (!outcome.turnOutcome || outcome.turnOutcome.status === 'completed') && contentParts.some(isPublicReplyText)
+      ? normalizeFollowUpPrompts(item.followUpPrompts) : undefined
     return { id, kind: item.kind, contentParts,
       ...(item.kind === 'activity' && item.recordPurpose === 'system-event' ? { recordPurpose: 'system-event' as const } : {}),
       ...conversationProvenanceFields(item),
       ...collaborationMetadata,
       ...normalizeSessionHistoryMetrics(item),
-      ...normalizeTurnOutcome(item),
+      ...outcome,
       ...(item.messagePhase === undefined ? {} : { messagePhase: choice(item.messagePhase, ['progress', 'final']) }),
+      ...(followUpPrompts ? { followUpPrompts } : {}),
       ...(item.questionRequest === undefined ? {} : { questionRequest: questionRequest(item.questionRequest) }),
       ...(item.questionAnswers === undefined ? {} : { questionAnswers: questionAnswers(item.questionAnswers) }),
       ...(questionDiagnostic === undefined ? {} : { questionDiagnostic: {

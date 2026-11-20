@@ -120,6 +120,8 @@ export type AgentSessionHistoryItem = {
   /** Provider-confirmed machine-event purpose for reading only; not current state or input authority. */
   recordPurpose?: 'system-event'
   messagePhase?: AgentSessionHistoryMessagePhase
+  /** Optional prompts for a person to edit and send after this original reply. */
+  followUpPrompts?: string[]
   questionRequest?: AgentSessionHistoryQuestionRequest
   questionAnswers?: AgentSessionHistoryQuestionAnswer[]
   /** A local native question/answer reading projection diagnostic; original speech and adjacent history stay readable. */

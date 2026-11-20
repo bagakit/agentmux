@@ -87,7 +87,8 @@ function catalogEntry(value: unknown): AgentCatalogEntry {
   rpcRecord(p.hookStrategy, ['kind', 'installation'], 'CONTROL_PROTOCOL_ERROR')
   rpcRecord(p.resumeStrategy, ['kind', 'locator'], 'CONTROL_PROTOCOL_ERROR')
   rpcRecord(p.acpStrategy, ['kind'], 'CONTROL_PROTOCOL_ERROR')
-  rpcRecord(p.capabilities, ['terminal', 'timeline', 'permission', 'providerResume', 'turnOutcomes', 'nativeInterruption', 'providerFork', 'replyCorrelation', 'asyncQuestionReply', 'promptExecution', 'nativeConversationInput', 'usage'], 'CONTROL_PROTOCOL_ERROR')
+  const capabilities = rpcRecord(p.capabilities, ['terminal', 'timeline', 'permission', 'providerResume', 'turnOutcomes', 'nativeInterruption', 'providerFork', 'replyCorrelation', 'asyncQuestionReply', 'followUpPrompts', 'promptExecution', 'nativeConversationInput', 'usage'], 'CONTROL_PROTOCOL_ERROR')
+  if (capabilities.followUpPrompts !== undefined && capabilities.followUpPrompts !== 'assistant-reply') invalid()
   parseProviderLaunchOptions(p.launchOptions)
   if (p.postureControl !== undefined) {
     const control = rpcRecord(p.postureControl, ['id', 'label', 'modes'], 'CONTROL_PROTOCOL_ERROR')

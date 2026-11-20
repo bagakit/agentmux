@@ -1,0 +1,53 @@
+import { renderAmuxProtocol } from './amux-protocol.js'
+import { splitPastedImageReferences } from './pasted-images.js'
+import type { AgentSessionHistoryContentPart, AgentSessionHistoryItem } from './types.js'
+
+const [header, footer] = /* @__PURE__ */ renderAmuxProtocol('follow-ups', 'wire', { json: '' }).split('\n\n')
+const start = '\n\n' + header + '\n'
+const end = '\n' + footer
+const maxEnvelopeLength = 4096
+
+export function normalizeFollowUpPrompts(value: unknown): string[] | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 3) return
+  const prompts: string[] = []
+  for (const entry of value) {
+    if (typeof entry !== 'string' || entry.length > 280 || /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/u.test(entry) ||
+      entry.includes('<amux') || entry.includes('](agentmux-') ||
+      splitPastedImageReferences(entry).some(part => part.kind === 'image')) return
+    const prompt = entry.trim()
+    if (!prompt || prompts.includes(prompt)) return
+    prompts.push(prompt)
+  }
+  return prompts
+}
+
+export function isPublicReplyText(part: AgentSessionHistoryContentPart | undefined): part is Extract<AgentSessionHistoryContentPart, { kind: 'text' }> {
+  return part?.kind === 'text' && part.contentRole === undefined &&
+    part.contentEligibility !== 'private' && part.contentEligibility !== 'unconfirmed'
+}
+
+/** The original text stays available for copy and source inspection. */
+export function projectFollowUpPrompts(item: AgentSessionHistoryItem): AgentSessionHistoryItem {
+  if (item.kind !== 'assistant-message' || item.messagePhase === 'progress' || item.questionRequest ||
+    item.turnOutcome && item.turnOutcome.status !== 'completed') return item
+  const parts = item.contentParts
+  const part = parts.at(-1)
+  if (!isPublicReplyText(part)) return item
+  const text = part.text
+  if (!text.endsWith(end)) return item
+  const tailStart = Math.max(0, text.length - maxEnvelopeLength)
+  const relativeIndex = text.slice(tailStart).lastIndexOf(start)
+  if (relativeIndex < 0) return item
+  const boundary = tailStart + relativeIndex
+  const visibleStart = part.readingRange?.start ?? 0
+  const visibleEnd = part.readingRange?.end ?? text.length
+  if (boundary <= visibleStart || visibleEnd !== boundary && visibleEnd !== text.length) return item
+  const json = text.slice(boundary + start.length, -end.length)
+  if (json.includes('\n')) return item
+  let value: unknown
+  try { value = JSON.parse(json) } catch { return item }
+  const prompts = normalizeFollowUpPrompts(value)
+  return prompts ? { ...item, followUpPrompts: prompts, contentParts: [
+    ...parts.slice(0, -1), { ...part, readingRange: { start: visibleStart, end: boundary } }
+  ] } : item
+}

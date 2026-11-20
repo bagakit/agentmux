@@ -65,6 +65,7 @@ import type {
 } from './types.js'
 
 import type { AgentProviderAcpProbe, AgentProviderAcpProbeContext } from './agent-provider-acp-probe.js'
+import { projectFollowUpPrompts } from './agent-follow-up-prompts.js'
 
 export type AgentExecutableProbe = {
   hasExecutable(executable: string): Promise<boolean>
@@ -474,6 +475,9 @@ function assertProviderContributions(contribution: AgentProviderDefinition | Age
   if (catalog.capabilities.asyncQuestionReply && (!contribution.prepareNativeInput || !contribution.planQuestionReply)) {
     throw new AgentMuxError('Native question replies require input and reply planning contributions.', 'INVALID_AGENT_PROVIDER')
   }
+  if (catalog.capabilities.followUpPrompts && !contribution.readSessionHistoryPage) {
+    throw new AgentMuxError('Follow-up prompts require an original native reply reader.', 'INVALID_AGENT_PROVIDER')
+  }
 }
 
 function assertRegisteredProvider(provider: AgentProvider): void {
@@ -567,7 +571,9 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     : undefined
   const catalog: AgentCatalogEntry = {
     ...catalogSeed,
-    capabilities: { ...catalogSeed.capabilities, promptExecution: catalogSeed.capabilities.promptExecution ?? { immediate: 'terminal-submit' } },
+    capabilities: { ...catalogSeed.capabilities,
+      ...(definition.readSessionHistoryPage ? { followUpPrompts: 'assistant-reply' as const } : {}),
+      promptExecution: catalogSeed.capabilities.promptExecution ?? { immediate: 'terminal-submit' } },
     launchOptions: describeLaunchOptions(launchOptionDeclarations),
     ...(posture ? { postureControl: posture.control } : {})
   }
@@ -603,9 +609,17 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     ...(definition.listNativeSessions ? { listNativeSessions: definition.listNativeSessions } : {}),
     ...(definition.assertNativeResumeSource ? { assertNativeResumeSource: definition.assertNativeResumeSource } : {}),
     ...(definition.recoveryFiles ? { recoveryFiles: definition.recoveryFiles } : {}),
-    ...(definition.readConversationChanges ? { readConversationChanges: definition.readConversationChanges } : {}),
-    ...(definition.readSessionHistoryPage ? { readSessionHistoryPage: definition.readSessionHistoryPage } : {}),
-    ...(definition.readSessionHistoryRecord ? { readSessionHistoryRecord: definition.readSessionHistoryRecord } : {}),
+    ...(definition.readConversationChanges ? { async readConversationChanges(context: ProviderConversationChangesContext) {
+      const page = await definition.readConversationChanges!(context)
+      return { ...page, items: page.items.map(projectFollowUpPrompts) }
+    } } : {}),
+    ...(definition.readSessionHistoryPage ? { async readSessionHistoryPage(context: AgentProviderSessionHistoryContext) {
+      const page = await definition.readSessionHistoryPage!(context)
+      return { ...page, items: page.items.map(projectFollowUpPrompts) }
+    } } : {}),
+    ...(definition.readSessionHistoryRecord ? { async readSessionHistoryRecord(context: AgentProviderSessionHistoryRecordContext) {
+      return projectFollowUpPrompts(await definition.readSessionHistoryRecord!(context))
+    } } : {}),
     ...(definition.observeSessionHistory ? { observeSessionHistory: definition.observeSessionHistory } : {}),
     ...(definition.planManagedHooks ? { planManagedHooks: definition.planManagedHooks } : {}),
     ...(definition.inspectHookActivation ? { inspectHookActivation: definition.inspectHookActivation } : {}),

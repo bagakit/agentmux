@@ -102,6 +102,12 @@ export const AMUX_PROTOCOL_DEFINITIONS = {
     "title": "Focus group tasks",
     "description": "Task bodies for the three Focus menu presets."
   },
+  "follow-ups": {
+    "tag": "amux:follow-ups",
+    "form": "envelope",
+    "title": "Follow-up prompts",
+    "description": "Optional editable prompts attached to an assistant reply."
+  },
   "generic": {
     "tag": "amux:NAME",
     "form": "extension",
@@ -275,6 +281,10 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "learn": "从这组工作中提炼{{perspective}}。每条写清什么情况下适用、具体怎么做、依据是什么，以及什么时候会失效。交付可审阅的知识草稿，等用户决定是否写入。",
     "mote-perspective": "与你职责相关、下次还能用的方法",
     "project-perspective": "对本项目后续工作有用的方法"
+  },
+  "follow-ups": {
+    "wire": "<amux:follow-ups version=\"1\">\n{{json}}\n</amux:follow-ups>",
+    "guidance": "When a completed reply leaves a useful next question or decision, you may append one follow-up block after a blank line, outside Markdown code fences. Put one to three short, standalone prompts the user could send next in a single-line JSON string array, using the user's language. Omit the block for routine replies, pending questions, and unfinished work. Do not repeat generic offers or add actions outside the user's scope.\n\n{{example}}"
   },
   "generic": {
     "wire": "<amux:{{name}}{{attributes}}>{{body}}</amux:{{name}}>"
@@ -583,6 +593,14 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     ],
     "mote-perspective": [],
     "project-perspective": []
+  },
+  "follow-ups": {
+    "wire": [
+      "json"
+    ],
+    "guidance": [
+      "example"
+    ]
   },
   "generic": {
     "wire": [
@@ -1011,6 +1029,15 @@ export const AMUX_PROTOCOL_EXAMPLES = {
       "label": "Focus group tasks",
       "template": "organize",
       "parameters": {}
+    }
+  ],
+  "follow-ups": [
+    {
+      "label": "A focused next question",
+      "template": "wire",
+      "parameters": {
+        "json": "[\"What remains unverified?\"]"
+      }
     }
   ],
   "generic": [
