@@ -238,12 +238,19 @@
     .composer:has(.composer-tools[data-mode='collapsed']) .composer__toolbar > div { grid-row: 2; }
     .composer:has(.composer-tools[data-mode='collapsed']) .composer__toolbar > div:last-child { grid-column: 2 / -1; justify-self: end; }
   }
+  @container composer (max-width: 400px) {
+    .composer:has(.composer-tools[data-mode='collapsed']):has(> .composer__toolbar .composer__mailbox-slot) {
+      & > .composer-completion-editor { grid-column: 2 / -1; }
+      & > .composer__toolbar > div:first-child { grid-row: 1; }
+      & > .composer__toolbar > div:last-child { grid-column: 1 / -1; }
+    }
+  }
 }
+.composer:has(> .composer__toolbar .composer__mailbox-slot) { reading-flow: grid-rows; }
 .composer:has(> .composer__toolbar .composer-tools:is([data-mode='current'], [data-mode='expanded'])):has(> .composer__toolbar .composer__mailbox-slot) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content calc(var(--composer-mailbox-hit) + 2 * var(--sp-2));
   grid-template-areas: 'editor editor mailbox' 'tools session primary';
-  reading-flow: grid-rows;
 
   & > .composer-completion-editor { grid-area: editor; }
   & > .composer__toolbar, & > .composer__toolbar > div:last-child { display: contents; }
