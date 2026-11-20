@@ -1,5 +1,6 @@
 import { fixturePath } from '../../../test/fixture-values.mjs'
 import { join } from 'node:path'
+import { appendFile } from 'node:fs/promises'
 import { afterEach, expect, it } from 'vitest'
 import { renderAmuxProtocol } from '../src/amux-protocol.js'
 import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
@@ -71,9 +72,15 @@ it('ships original suggestions through the existing public CLI history and Provi
   expect(history.nativeSource).toEqual({ providerId: 'claude', nativeSessionId: sessionId })
   expect(history.items[0].item.followUpPrompts).toEqual(prompts)
   expect(catalog.catalog[0].capabilities.followUpPrompts).toBe('assistant-reply')
-  expect((conversation as AgentConversationReadPage).items.flatMap(entry => entry.kind === 'item'
-    ? entry.item.records.flatMap(record => record.original.kind === 'native' ? record.original.item.followUpPrompts ?? [] : [])
-    : [])).toEqual(prompts)
+  const originals = (page: Pick<AgentConversationReadPage, 'items'>) => page.items.flatMap(entry => entry.kind === 'item'
+    ? entry.item.records.flatMap(record => record.original.kind === 'native' ? [record.original.item] : []) : [])
+  expect(originals(conversation).find(item => item.id === 'final')?.followUpPrompts).toEqual(prompts)
+  await appendFile(fixture.path, jsonl([claudeMessage('later-final', output)]))
+  const changed = await runCompiledObjectCli(['agent', 'conversation', 'changes', '--input', '-'], env, JSON.stringify({
+    hostId: 'local', agentSessionId: sid, view: conversation.window.view, checkpoint: conversation.window.checkpoint
+  }))
+  expect(changed.code, changed.stderr).toBe(0)
+  expect(originals(JSON.parse(changed.stdout).result).find(item => item.id === 'later-final')?.followUpPrompts).toEqual(prompts)
 })
 
 it('asks for optional same-turn suggestions only on guided launches with a reply source', () => {
