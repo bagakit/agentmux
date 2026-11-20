@@ -39,3 +39,15 @@ it('rejects receipts that only selected Focus or mismatched the visible exact Ag
  }
  expect(() => parseAgentMuxControlReceipt({ ...receipt, result: { ...receipt.result, navigation: { ...receipt.result.navigation, selection: { ...body.navigation.selection, focusView: 'map' } } } })).toThrow()
 })
+
+it('keeps the visible Focus card when confirming a Group in the floating panel', () => {
+ const input = request(), { operation, ...body } = focusFacts(input)
+ const group = { kind: 'mote-group', groupId: 'original-group' } as const
+ const receipt = { schemaVersion: 5, requestId: input.requestId, operation, ok: true, result: { ...body,
+  navigation: { ...body.navigation, requested: group, state: 'applied' },
+  presentation: { ...body.presentation, provenance: 'observed', state: 'floating', moteGroup: { groupId: group.groupId } },
+  focus: { ...body.focus, agent: { hostId: target.hostId, agentSessionId: target.agentSessionId, presentationSessionId: 'original-presentation', state: 'visible' } } } }
+ expect(parseAgentMuxControlReceipt(receipt)).toEqual(receipt)
+ expect(() => parseAgentMuxControlReceipt({ ...receipt, result: { ...receipt.result,
+  presentation: { ...receipt.result.presentation, moteGroup: { groupId: 'unrelated-group' } } } })).toThrow('exact visible conversation')
+})
