@@ -119,18 +119,25 @@ app.whenReady().then(async () => {
       const slowMotion = await win.webContents.insertCSS('.schedule-subscription-dialog[data-state="open"] { animation-duration: 1400ms !important; }')
       await click(subscribe)
       await waitFor(`!!${choose}`, 'the original subscription catalog')
-      assert.equal(await read(`(() => {
-        const animation = ${picker}.getAnimations().find(item => item.animationName === 'dialog-surface-enter')
-        if (!animation) return false
+      const opening = await read(`(async () => {
+        const panel = ${picker}
+        const animation = panel.getAnimations().find(item => item.animationName === 'dialog-surface-enter')
+        if (!animation) return null
         animation.pause()
+        await animation.ready
         animation.currentTime = Number(animation.effect.getTiming().duration) / 2
         window.subscriptionOpening = animation
-        return true
-      })()`), true, 'Original dialog opening motion has an inspectable intermediate frame')
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        return { opacity: Number(getComputedStyle(panel).opacity), width: panel.getBoundingClientRect().width }
+      })()`)
+      assert.ok(opening && opening.opacity > 0.1 && opening.opacity < 0.99 && opening.width > 0, 'The opening frame shows the actual catalog at intermediate opacity')
       await capture('subscriptions-catalog-enter')
       await read('window.subscriptionOpening.finish()')
       await win.webContents.removeInsertedCSS(slowMotion)
       await settleMotion()
+      const originalThumbnail = locator('[data-schedule-thumbnail="official"]')
+      await waitFor('!!' + originalThumbnail + '?.querySelector("img[data-app-icon]") && !!' + originalThumbnail + '?.querySelector(".schedule-thumbnail__avatar .space-object-icon")', 'official preview combines original Brand icon and Mote avatar')
+      assert.equal(await read(originalThumbnail + '.querySelectorAll("[data-beat]").length'), 1)
       await capture('subscriptions-catalog-wide')
       const audit = locator('[aria-label="Subscribe to Goal progress check"]')
       const scenario = locator('[aria-label="Subscribe to Research checkpoint"]')
@@ -155,7 +162,13 @@ app.whenReady().then(async () => {
       assert.equal(await read("window.moteCalendarScene.facts().calls.some(c=>c.method==='schedule.subscribe')"), false)
       await click(control(categories, 'Scenarios'))
       await waitFor('!' + choose + ' && !' + audit + ' && !!' + scenario, 'external scenario definitions only')
+      const communityImage = locator('[data-schedule-thumbnail="community"][data-kind="both"] img')
+      await waitFor('!!' + communityImage + '?.naturalWidth', 'the community artwork and cadence render together')
+      await waitFor('!!' + locator('[data-schedule-thumbnail="community"][data-kind="image"] img') + '?.naturalWidth', 'the community can also load an image-only preview')
+      await settleMotion()
       await capture('subscriptions-catalog-scenarios')
+      await read(communityImage + '.dispatchEvent(new Event("error"))')
+      await waitFor('!!' + locator('[data-schedule-thumbnail="community"][data-kind="calendar"] .schedule-thumbnail__marks'), 'unavailable community artwork leaves a usable calendar preview')
       await click(control(categories, 'General'))
       await waitFor('!!' + choose + ' && !' + audit + ' && !' + scenario, 'general schedules only')
       await click(control(categories, 'All'))

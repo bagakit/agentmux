@@ -1,3 +1,4 @@
+import { schedulePreviewImage } from '../agent-schedules/preview.mjs'
 import { motePresenceSourceId, sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../../../test/fixture-values.mjs"
 import { createRoot } from 'react-dom/client'
@@ -177,8 +178,10 @@ if (subscriptionProof) {
       { title: 'Automatic care (Heartbeat)', description: 'Check new events and carry forward work in this Mote’s main conversation.', source: 'official',
         category: 'agentmux', management: 'mote-heartbeat', defaultTiming: { everyMs: 30 * minute },
         reference: { pluginId: 'agentmux.builtins', version: '1.0.0', scheduleId: 'mote-heartbeat', digest: '3'.repeat(64) } },
-      { title: 'Research checkpoint', description: 'Find research worth revisiting next week.', source: 'third-party',
-        defaultTiming: { everyMs: day * 7 }, reference: { pluginId: 'example.research', version: '2.0.1', scheduleId: 'checkpoint', digest: '7'.repeat(64) } }
+      { title: 'Research checkpoint', description: 'Find research worth revisiting next week.', source: 'third-party', preview: { calendar: true, image: schedulePreviewImage },
+        defaultTiming: { everyMs: day * 7 }, reference: { pluginId: 'example.research', version: '2.0.1', scheduleId: 'checkpoint', digest: '7'.repeat(64) } },
+      { title: 'Reading desk', description: 'Return to saved reading notes.', source: 'third-party', preview: { calendar: false, image: schedulePreviewImage },
+        defaultTiming: { everyMs: day }, reference: { pluginId: 'example.research', version: '2.0.1', scheduleId: 'reading-desk', digest: 'b'.repeat(64) } }
     ]
   })
   api.schedule.catalog = async () => catalog

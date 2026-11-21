@@ -242,7 +242,11 @@ describe('Mote calendar original schedule consumer', () => {
     expect(form.closest('li')?.querySelector('h4')?.textContent).toBe('Daily work plan')
     expect(dialog().textContent).toContain('DreamingRSI')
     expect(api.schedule.subscribe).not.toHaveBeenCalled()
+    const thumbnail = form.closest('li')!.querySelector('[data-schedule-thumbnail="official"]')!
+    expect(thumbnail.querySelectorAll('[data-beat]')).toHaveLength(7)
     await edit('Repeat frequency', 'weekly', form)
+    expect(thumbnail.querySelectorAll('[data-beat]')).toHaveLength(1)
+    expect(thumbnail.querySelector('strong')?.textContent).toBe('09:00')
     await edit('Schedule Thread', 'per-occurrence', form)
     await act(async () => { form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click() })
     await vi.waitFor(() => expect(dialog().querySelector('[aria-label="View Daily work plan subscription"]')).not.toBeNull())

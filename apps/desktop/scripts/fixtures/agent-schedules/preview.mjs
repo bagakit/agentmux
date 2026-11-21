@@ -1,0 +1,2 @@
+// Small synthetic artwork for the isolated community-catalog proof.
+export const schedulePreviewImage = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAIAAABvFaqvAAAAeklEQVR42mMQVrQiG6n4psERA1VMId8gNFNINuj2jgZkRKZBaKagmTV0DQIqpYJBEKWUGoQcNeTHGmZ6wYUYqGIKPoNIMgWnQaSagt0gMkzBYhB5poAMilu1EoJwmQJXAES4TAFKMSCrw6oBqwJMNQy41JGKRg2io0EA11BaF8Nlg0EAAAAASUVORK5CYII='

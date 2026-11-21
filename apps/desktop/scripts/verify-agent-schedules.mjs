@@ -1,3 +1,4 @@
+import { schedulePreviewImage } from './fixtures/agent-schedules/preview.mjs'
 import { fixtureCivil as _hygiene_fixtureCivil, fixtureClock as _hygiene_fixtureClock, fixtureIso as _hygiene_fixtureIso, fixturePath as _hygiene_fixturePath } from "./lib/fixture-values.mjs"
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -48,7 +49,7 @@ if (subscriptionTask) sourceFiles.push('packages/core/src/agent-plugin.ts', 'pac
 if (resultTask) sourceFiles.push('packages/core/src/schedule-result.ts', 'packages/core/src/scheduled-prompt-history.ts', 'apps/host/src/scheduled-input-source.ts')
 if (moteThreadTask) sourceFiles.push('apps/host/src/mote-schedule-threads.ts', 'apps/host/src/spatial-agent-control.ts', 'packages/core/src/mote/scheduled-work.ts')
 const sourceBindings = await Promise.all(sourceFiles.map(async path => ({ path, sha256: sha(await readFile(join(root,path))) })))
-const testFiles = ['apps/desktop/test/agent-schedules.test.ts','apps/desktop/test/continuous-progress-loop-manager.test.ts','apps/desktop/test/continuous-progress-loop-store.test.ts','packages/core/test/client-submit-prompt-run-binding.test.ts','packages/core/test/continuous-progress.test.ts','packages/core/test/continuous-progress-scheduler.test.ts','packages/core/test/schedule-cli-discovery.test.ts','packages/core/test/helpers/object-cli-rpc.ts','apps/desktop/scripts/fixtures/agent-schedules/vitest.config.mjs','apps/desktop/scripts/fixtures/agent-schedules/isolate-core.mjs','apps/desktop/scripts/fixtures/agent-schedules/owner.ts','apps/desktop/scripts/fixtures/agent-schedules/native-agent.mjs','apps/desktop/scripts/fixtures/agent-schedules/electron.ts','apps/desktop/scripts/fixtures/agent-schedules/cli.ts','tsconfig.base.json','apps/desktop/tsconfig.json','packages/core/package.json']
+const testFiles = ['apps/desktop/test/agent-schedules.test.ts','apps/desktop/test/continuous-progress-loop-manager.test.ts','apps/desktop/test/continuous-progress-loop-store.test.ts','packages/core/test/client-submit-prompt-run-binding.test.ts','packages/core/test/continuous-progress.test.ts','packages/core/test/continuous-progress-scheduler.test.ts','packages/core/test/schedule-cli-discovery.test.ts','packages/core/test/helpers/object-cli-rpc.ts','apps/desktop/scripts/fixtures/agent-schedules/vitest.config.mjs','apps/desktop/scripts/fixtures/agent-schedules/isolate-core.mjs','apps/desktop/scripts/fixtures/agent-schedules/owner.ts','apps/desktop/scripts/fixtures/agent-schedules/native-agent.mjs','apps/desktop/scripts/fixtures/agent-schedules/electron.ts','apps/desktop/scripts/fixtures/agent-schedules/cli.ts','apps/desktop/scripts/fixtures/agent-schedules/preview.mjs','apps/desktop/scripts/fixtures/agent-schedules/preview.d.mts','tsconfig.base.json','apps/desktop/tsconfig.json','packages/core/package.json']
 const testBindings = await Promise.all(testFiles.map(async path => ({ path, sha256: sha(await readFile(join(root,path))) })))
 const verificationBinding = { path: 'apps/desktop/scripts/verify-agent-schedules.mjs', sha256: sha(await readFile(import.meta.filename)) }
 const privateOnly = process.env.AGENT_SCHEDULE_PROBE_ONLY === '1'
@@ -103,6 +104,10 @@ if (officialTask) subscriptionMutations.push({
   file: 'packages/core/src/agent-plugin.ts', from: 'const [official] = officialScheduleCatalog.map(parseSchedulePluginContribution)',
   to: "const [official] = officialScheduleCatalog.map(parseSchedulePluginContribution).map(plugin => ({ ...plugin, schedules: plugin.schedules.filter(item => item.id !== 'weekly-work-review') }))",
   filter: 'exact offered definition snapshot', name: 'official-weekly-definition-identity'
+})
+if (resourcesTask) subscriptionMutations.push({
+  file: 'packages/core/src/agent-schedule-plugin.ts', from: 'preview.image = image',
+  to: 'preview.image = undefined', filter: 'projects only bounded raster previews', name: 'catalog-suppressed-raster'
 })
 if (resourcesTask) subscriptionMutations.push({
   file: 'apps/host/src/continuous-progress-loop-manager.ts', from: "if (entry.management === 'mote-heartbeat')",
@@ -198,7 +203,7 @@ if (resourcesTask) {
     } else {
       response.setHeader('Content-Type', 'application/json')
       response.end(JSON.stringify([{ id: 'example.remote', version: '1.0.0', schedules: [
-        { id: 'remote-review', title: 'HTTPS review', description: 'Review remote evidence.', category: 'scenario',
+        { id: 'remote-review', title: 'HTTPS review', description: 'Review remote evidence.', category: 'scenario', preview: { calendar: true, image: schedulePreviewImage },
           defaultTiming: { everyMs: 180_000 }, prompt: remotePrompt }
       ] }]))
     }
@@ -272,6 +277,7 @@ try {
       const remote = definitions.find(entry => entry.reference.pluginId === 'example.remote')
       assert.equal(remote?.category, 'scenario')
       assert.equal(remote.source, 'third-party')
+      assert.deepEqual(remote.preview, { calendar: true, image: schedulePreviewImage })
       remoteSchedule = (await cli(baseEnv, 'subscribe', { target: a.target, definition: remote.reference, operationId: 'private-https-subscription' })).result.schedule
       assert.deepEqual(remoteSchedule.subscription.definition, remote)
       remoteFailure = true

@@ -1,3 +1,4 @@
+import { schedulePreviewImage } from '../scripts/fixtures/agent-schedules/preview.mjs'
 import { fixtureCivil as _hygiene_fixtureCivil, fixtureClock as _hygiene_fixtureClock, fixtureIso as _hygiene_fixtureIso, fixturePath as _hygiene_fixturePath } from "../scripts/lib/fixture-values.mjs"
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -242,6 +243,25 @@ describe('original schedule owner', () => {
     expect(() => createDefaultAgentMuxPluginRegistry([{ id: 'example.spoof', version: '1', schedules: [
       { id: 'care', title: 'Care', description: 'Care', prompt: 'Work.', defaultTiming: { everyMs: 60_000 }, management: 'mote-heartbeat' }
     ] }])).toThrow('Managed schedules require the official catalog source')
+  })
+
+  it('projects only bounded raster previews and keeps the original definition identity', async () => {
+    const basic = { id: 'review', title: 'Review', description: 'Review the sample.', prompt: 'Check it.', defaultTiming: { everyMs: 60_000 } }
+    const read = async (preview: unknown) => {
+      const directory = await mkdtemp(_hygiene_fixturePath("tmp/am-preview-")); dirs.push(directory)
+      await writeFile(join(directory, 'schedule-plugins.json'), JSON.stringify([{ id: 'example.preview', version: '1', schedules: [{ ...basic, preview }] }]))
+      const catalog = await readSchedulePlugins(directory)
+      expect(catalog.issues).toEqual([])
+      return catalog.registry.scheduleCatalog().find(item => item.reference.pluginId === 'example.preview')!
+    }
+    const withImage = await read({ calendar: true, image: schedulePreviewImage })
+    expect(withImage.preview).toEqual({ calendar: true, image: schedulePreviewImage })
+    const imageOnly = await read({ calendar: false, image: schedulePreviewImage })
+    expect(imageOnly.preview).toEqual({ calendar: false, image: schedulePreviewImage })
+    const unsafe = await read({ calendar: true, image: 'https://example.invalid/image.png' })
+    expect(unsafe.preview).toEqual({ calendar: true })
+    expect(unsafe.reference).toEqual(withImage.reference)
+    expect(imageOnly.reference).toEqual(withImage.reference)
   })
 
   it('uses complete Goal coverage in the official progress check', () => {

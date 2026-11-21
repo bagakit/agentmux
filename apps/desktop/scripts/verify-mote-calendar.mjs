@@ -26,7 +26,7 @@ export async function verifyMoteCalendar(subject = 'all') {
     'apps/desktop/scripts/fixtures/agent-schedules/vitest.ui.config.mts', 'apps/desktop/scripts/fixtures/agent-schedules/isolate-core.mjs',
     'apps/desktop/scripts/verify-mote-calendar.mjs', 'apps/desktop/scripts/verify-agent-schedules-ui.mjs',
     'packages/core/src/schedule-calendar.ts', 'packages/core/src/public-rpc-schedules.ts', 'packages/core/package.json']
-  if (subscriptions) paths.push(component('ScheduleSubscriptionDialog'), component('MoteQuickMode'), 'apps/desktop/src/renderer/src/lib/mote-heartbeat-reading.ts', 'apps/desktop/src/renderer/src/styles/mote-calendar-subscriptions.css', 'apps/desktop/src/main/ipc.ts')
+  if (subscriptions) paths.push(component('ScheduleSubscriptionDialog'), component('ScheduleThumbnail'), 'apps/desktop/src/renderer/src/styles/schedule-thumbnail.css', component('MoteQuickMode'), 'apps/desktop/src/renderer/src/lib/mote-heartbeat-reading.ts', 'apps/desktop/src/renderer/src/styles/mote-calendar-subscriptions.css', 'apps/desktop/src/main/ipc.ts')
   if (moteThreads) paths.push(component('MoteScheduleThreadChoice'), component('MoteScheduledThreads'), component('MoteWorkface'))
   if (results) paths.push(component('ScheduleResultPanel'), 'apps/desktop/src/renderer/src/styles/schedule-result-panel.css')
   const sourceBindings = await Promise.all(paths.map(async path => ({ path, sha256: sha(await readFile(join(root, path))) })))
@@ -89,6 +89,9 @@ export async function verifyMoteCalendar(subject = 'all') {
   if (subscriptions) changes.push({ file: component('ScheduleSubscriptionDialog'), name: 'disconnect-managed-care',
     from: 'onClick={event => onManageCare(event.currentTarget)}', to: 'onClick={() => {}}',
     filter: 'opens the original care settings from the official schedule catalog' })
+  if (moteThreads) changes.push({ file: component('ScheduleThumbnail'), name: 'ignore-civil-weekday-preview',
+    from: "rule.kind === 'daily' || index === rule.weekday", to: 'true',
+    filter: 'customizes the subscription inline' })
   if (results) changes.push({ file: component('MoteCalendarEvents'), name: 'replace-original-result-operation',
     from: 'inputOperationId: receipt.operationId', to: 'inputOperationId: "another-original-input"',
     filter: 'reads a cancelled subscription result' })
