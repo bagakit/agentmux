@@ -1,0 +1,48 @@
+const assert = require('node:assert/strict')
+module.exports = async function reviewHandson({ win, panel, read, until, click, type, capture, theme }) {
+ const dialog = 'document.querySelector(".mote-handson-create")'
+ const detail = 'document.querySelector(".mote-handson-thread")'
+ const exactButton = (root, name) => `js:[...${root}.querySelectorAll('button')].find(node=>node.checkVisibility()&&(node.getAttribute('aria-label')===${JSON.stringify(name)}||node.textContent.trim()===${JSON.stringify(name)}))`
+ await until('window.moteHandsonCapture?.ready', 'Original Handson owner')
+ await click(exactButton(panel, '委派工作'))
+ await click(exactButton(panel, '新建 Handson Thread'))
+ await until('!!' + dialog)
+ await type('.mote-handson-create input', '升级工程的发布回执与回滚检查')
+ await click(exactButton(dialog, '项目与工作位置'))
+ await click('js:[...document.querySelectorAll("[role=option]")].find(node=>node.checkVisibility()&&node.textContent.includes("Original project"))')
+ await type('.mote-handson-create textarea', '比较升级前后的发布回执。核对同一构建在 staging 的验证结果，整理现有回滚步骤和待确认项。')
+ await capture('handson-create-wide-dark', dialog)
+ win.setContentSize(740, 735); await theme(true)
+ await capture('handson-create-narrow-light', dialog)
+ win.setContentSize(1180, 850); await theme(false)
+ await click(exactButton(dialog, '创建 Thread 并启动 Agent'))
+ await until(detail + '?.innerText.includes("升级工程的发布回执与回滚检查")', 'Same project-backed Thread in original Mote')
+ await until(detail + '?.querySelector("[data-mote-session-conversation]")?.getAttribute("data-mote-session-conversation")?.includes("project-worker")')
+ win.setContentSize(740, 735); await theme(true)
+ await capture('handson-thread-unconfirmed-narrow-light', detail)
+ await click(exactButton(detail, '继续原请求'))
+ await until('!document.querySelector(".mote-handson-thread__service")')
+ win.setContentSize(1180, 850); await theme(false)
+ await capture('handson-thread-original-conversation', detail)
+ await click(exactButton(panel, '返回 Threads'))
+ await capture('handson-list-and-dispatch', panel)
+ await click('js:' + panel + '.querySelector(".mote-handson-thread-row")')
+ await click(exactButton(detail, '在项目中打开'))
+ const selection = await read('window.moteDiscussionCapture.facts().selection')
+ assert.equal(selection?.tabId, 'original-project-tab', 'Exact original Project Tab is selected')
+ assert.equal(selection?.regionId, 'original-worker-region', 'Exact original Agent occurrence is selected')
+ const activity = 'js:[...document.querySelectorAll("[data-space-entry]")].find(node=>node.querySelector(".project-rail-row__identity strong")?.textContent==="Original project")?.querySelector(".project-activity")'
+ const projectAgent = '.project-activity-agent[data-session-id="project-worker"]'
+ const reader = 'document.querySelector(".agent-information-reader")'
+ await click(activity)
+ await until(`document.querySelector(${JSON.stringify(projectAgent)})?.checkVisibility()`, 'Original Project Agent row')
+ const point = await read(`(()=>{const r=document.querySelector(${JSON.stringify(projectAgent)}).getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`)
+ win.webContents.sendInputEvent({ type: 'mouseMove', ...point })
+ await until(`!!${reader}`, 'Project Agent information reader')
+ await click('.agent-information-reader__facts')
+ await click(exactButton(reader, 'Source'))
+ await until(`${reader}?.innerText.includes("Open Mote Thread")`, 'Exact Handson origin in Project Agent Source')
+ await capture('handson-project-agent-source', reader)
+ await click(exactButton(reader, 'Open Mote Thread'), { settleAfter: false })
+ await until(`(()=>{const origin=window.moteHandsonCapture.original();const source=document.querySelector('[data-mote-page=threads] .mote-handson-thread');return source?.checkVisibility()&&source.dataset.moteWorkThread==='handson:'+origin.operationId&&window.moteDiscussionCapture.facts().selection?.spaceId===origin.spaceId})()`, 'Source opens the same Mote Thread')
+}

@@ -15,7 +15,7 @@ app.whenReady().then(async () => {
   const panel = 'document.querySelector("[data-pmo-teams-topic-floating]:popover-open")'
   const findButton = label => `(()=>{const p=${panel};return [...p.querySelectorAll('button')].find(n=>n.checkVisibility()&&n.textContent.trim()===${JSON.stringify(label)})})()`
   async function load(initialDelay = false, initialUnbound = false) {
-   await win.loadFile(html, { query: { phase: restoring ? 'restore' : 'seed', retained: '1', zoneSelection: '1', ...(initialDelay ? { initialDelay: '1' } : {}), ...(initialUnbound ? { initialUnbound: '1' } : {}), ...(process.argv.includes('--native-groups') ? { nativeGroups: '1' } : {}), ...(process.argv.includes('--group-threads') ? { groupThreads: '1' } : {}), ...(process.argv.includes('--direct-threads') ? { directThreads: '1' } : {}), ...(process.argv.includes('--linked-mote') ? { linkedMote: '1' } : {}) } })
+   await win.loadFile(html, { query: { phase: restoring ? 'restore' : 'seed', retained: '1', zoneSelection: '1', ...(initialDelay ? { initialDelay: '1' } : {}), ...(initialUnbound ? { initialUnbound: '1' } : {}), ...(process.argv.includes('--native-groups') ? { nativeGroups: '1' } : {}), ...(process.argv.includes('--group-threads') ? { groupThreads: '1' } : {}), ...(process.argv.includes('--direct-threads') ? { directThreads: '1' } : {}), ...(process.argv.includes('--linked-mote') ? { linkedMote: '1' } : {}), ...(process.argv.includes('--handson') ? { handson: '1' } : {}) } })
    await until('window.moteDiscussionCapture?.ready && !!' + panel, 'Complete original App Mote entry')
    await read('window.__connectionsTrustedEvents=window.moteDiscussionCapture.facts().trustedEvents'); app.focus({ steal: true }); win.show(); win.focus(); win.webContents.focus(); if (!initialDelay) await until('document.hasFocus()'); await settle()
   }
@@ -31,6 +31,14 @@ app.whenReady().then(async () => {
   }
   await load(); await until(panel + '.innerText.includes("把协作体验补完整")', 'Original Main native messages')
   const before = await facts(); result.initial = before
+  if (process.argv.includes('--handson')) {
+   await require('./handson.cjs')({ win, panel, findButton, read, until, click, type, capture, theme: light => read('window.moteDiscussionCapture.theme(' + light + ')') })
+   result.final = await facts()
+   assert.deepEqual(result.final.identities, before.identities)
+   assert.deepEqual(result.final.drafts, before.drafts)
+   result.passed = true
+   return
+  }
   if (process.argv.includes('--linked-mote')) {
    await require('./linked-mote.cjs')({ win, panel, read, until, click, type, capture, theme: light => read('window.moteDiscussionCapture.theme(' + light + ')') })
    result.final = await facts()

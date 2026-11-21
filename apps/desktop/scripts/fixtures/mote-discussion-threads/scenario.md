@@ -1,5 +1,9 @@
 # Mote 群内 Thread 产品验收
 
+## Handson 工作 Thread
+
+运行 `AMUX_DESKTOP_CAPTURE_ROOT="$PWD/.bagakit/mote-handson/desktop-ui" node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --handson`。在原 Mote 的委派工作页用原输入创立 Handson，选择准确 Project 及默认 Executor。采集宽面深色与窄面亮色的创建表单、窄面关联未确认且可继续原会话的服务状态、原会话正文与原稿、以及完整列表。从 Thread 打开 Project 的准确 Region，再由项目 Agent Activity 的 Source 点开原 Mote Thread。保留隔离 Electron 的完整截图、原布局、Session／Run 与草稿回执。首次创建与关联回执使用受控 Handson 端口，其余真实界面与导航由 Desktop App 构建。参见 [Handson 的行为](../../../../../docs/design/behavior/motes-and-coordination.md#handson-的项目关系与接续)与[呈现](../../../../../docs/design/presentation/motes-and-coordination.md#threads-设置与-handson)。
+
 ## 协作顶部导航与外部交互
 
 运行 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --top-navigation`。在真实浮窗与完整 Space 中打开「外部交互」，核对「外部群聊／连接器私聊」紧邻所属一级页签，正文不再出现独立类型工具行。分别采集群聊深色、连接器私聊、窄面亮色和 Space 宽面，核对分段选中、横向可达和原记录阅读；离开再返回外部交互保原类型。随后沿原主对话、成员、Club、工作 Thread 和 Space 返回，核对原身份、Session／Run、草稿与阅读位置。最后以不同进程重启同一隔离 Electron，核对原工作面和持久草稿。采图只证明受控真实 Desktop 调用链，不代替真实厂商连接或独立审美评审。
