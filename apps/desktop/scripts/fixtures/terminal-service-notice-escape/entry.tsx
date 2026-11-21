@@ -23,11 +23,18 @@ api.sessions.onEvent = (listener, ...args) => {
 }
 const ownAttachments = new Set<string>()
 let mode = 'healthy', delayed: (() => void) | null = null, redrawCalls = 0, liveCursor: number | null = null
+let historyAttachment: { attachmentId: string, afterByte: number } | null = null
+let historyReads: Array<{ attachmentId: string, afterByte: number }> = []
 let resumeOperation: string | undefined
 let stopCalls = 0
 const current = () => useAppStore.getState().sessions.find(s => s.id === original.sessionId)!
 api.sessions.attach = async (...args) => {
-  const result = await attach(...args)
+  const attached = await attach(...args)
+  // Confirm the checkpoint policy independently of the replay byte stream.
+  const result = attached.terminal.type === 'basic-vt' ? { ...attached, terminal: {
+    ...attached.terminal, checkpoint: { ...attached.terminal.checkpoint,
+      historyPolicy: { status: 'observed' as const, scrollbackRows: 1000 } }
+  } } : attached
   if (args[0].kind !== 'agent' || args[0].agentSessionId !== original.sessionId) return result
   ownAttachments.add(result.attachmentId)
   if (mode === 'reveal') await new Promise<void>(resolve => { delayed = resolve })
@@ -36,6 +43,7 @@ api.sessions.attach = async (...args) => {
     terminal: { type: 'unknown', reason: 'origin_unknown' } }
   if (mode === 'gap') return { ...result, terminal: { type: 'unknown', reason: 'source_gap' },
     gap: { requestedFromByte: 0, firstAvailableByte: 0 } }
+  if (mode === 'history') historyAttachment = { attachmentId: result.attachmentId, afterByte: result.session.latestOutputBytes }
   return result
 }
 api.sessions.resize = async (...args) => {
@@ -45,12 +53,15 @@ api.sessions.resize = async (...args) => {
 }
 api.sessions.refreshAttachment = async () => { throw new Error('Private observation failure Diagnostic: cursor=' + Date.now()) }
 useAppStore.setState({ refreshSession: async () => current() })
-api.sessions.replay = async () => { throw new Error('Private retained history read failure') }
+api.sessions.replay = async (attachmentId, afterByte) => {
+  historyReads.push({ attachmentId, afterByte })
+  throw new Error('Private retained history read failure')
+}
 api.sessions.redraw = async () => { redrawCalls++; return undefined }
 function event(data: string, startByte: number) {
   const session = current(), dataBytes = new TextEncoder().encode(data), endByte = startByte + dataBytes.length
   const value: RuntimeEvent = { type: 'core', hostId: session.hostId, event: { type: 'terminal-output',
-    agentSessionId: session.id, run: session.control.run, dataBytes,
+    agentSessionId: session.id, run: session.control.run, data, dataBytes,
     evidence: { source: 'terminal-output', observedAt: Date.now(), run: session.control.run, outputByteRange: { startByte, endByte } } } }
   for (const listener of listeners) listener(value)
   return endByte
@@ -66,7 +77,7 @@ function observed(value: boolean) {
     : s) })))
 }
 Object.assign(window, { terminalNotice: {
-  seed(value: string, readonly = false) { mode = value; delayed = null; liveCursor = null; original.seed(readonly ? 'readonly' : 'healthy');
+  seed(value: string, readonly = false) { mode = value; delayed = null; liveCursor = null; historyAttachment = null; historyReads = []; original.seed(readonly ? 'readonly' : 'healthy');
     if (['session', 'all', 'attachment'].includes(value)) observed(true)
   }, observed, facts: () => {
     const nativeOverlays = document.querySelectorAll('.service-disclosure__details:popover-open').length
@@ -75,7 +86,8 @@ Object.assign(window, { terminalNotice: {
   observation() {
     const session = current(), state = useAppStore.getState()
     return { terminalCapability: session.terminalCapability, notifications: state.notificationEvents.map(event => event.message),
-      view: state.viewModes[session.id], operation: resumeOperation, overlays: document.querySelectorAll('.service-disclosure').length }
+      view: state.viewModes[session.id], operation: resumeOperation, overlays: document.querySelectorAll('.service-disclosure').length,
+      historyAttachment, historyReads }
   },
   async failResume() {
     const session = current()

@@ -42,7 +42,11 @@ const mutations = [
   { label: 'run-scope-binding', file: 'components/TerminalView.tsx', probe: 'identity', expected: /new Run is isolated/,
     change: source => replaceOne(source, 'scope={noticeScope} visible={visible} available={!hydrating}', 'scope="private-broken-shared-scope" visible={visible} available={!hydrating}') },
   { label: 'terminal-input-geometry', file: 'styles/service-notice.css', expected: /floating compact track/, probe: 'combined',
-    change: source => replaceOne(source, 'position: absolute; z-index: 42; inset:', 'position: relative; z-index: 42; inset:') }
+    change: source => replaceOne(source, 'position: absolute; z-index: 42; inset:', 'position: relative; z-index: 42; inset:') },
+  { label: 'continuation-input-claim', file: 'components/TerminalView.tsx', probe: 'readonly', expected: /Only the writable terminal can advertise live input/,
+    change: source => replaceOne(source,
+      'terminalContinuationOutcome(continuationAbsence, session.processState, liveInputAvailable)',
+      'terminalContinuationOutcome(continuationAbsence, session.processState, true)') }
 ]
 async function renderer(label, mutation = null, probe = 'complete') {
   const directory = join(evidence, label), outDir = join(privateRoot, label, 'out'), processRoot = join(privateRoot, label)

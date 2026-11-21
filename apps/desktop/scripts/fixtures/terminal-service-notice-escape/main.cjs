@@ -68,7 +68,12 @@ async function scene(width,mode,readonly=false) {
   await evaluate(`terminalNotice.seed(${JSON.stringify(mode)},${readonly})`)
   await wait(`Boolean(${textarea})`)
   await wait(`!${surface}.querySelector('.terminal-view__xterm--hydrating')`,mode==='reveal'?9000:5000)
-  if(mode==='history') { await evaluate('terminalNotice.historyFailure()');await wait(`${track}?.textContent.includes('Retained history read unconfirmed')`) }
+  if(mode==='history') {
+    await evaluate('terminalNotice.historyFailure()');await wait(`${track}?.textContent.includes('Retained history read unconfirmed')`)
+    const { historyAttachment, historyReads } = await evaluate('terminalNotice.observation()')
+    assert.ok(historyAttachment?.afterByte > 0, 'Retained output belongs to a nonempty original attachment')
+    assert.deepEqual(historyReads,[historyAttachment],'Terminal reads retained output from the original attachment and cursor')
+  }
   let healthy = null
   if(mode==='combined') {
     await click(`${surface}.querySelector('.terminal-view__xterm')`);await evaluate(`${textarea}.focus()`);await paint()
@@ -102,6 +107,8 @@ async function scene(width,mode,readonly=false) {
   if(mode==='all'||mode==='continuation'||mode==='combined'||readonly) await frame(width,(readonly?'readonly-':'')+mode+'-details')
   const originalText=await evaluate(`${panel}.innerText`)
   assert.ok(originalText.length>80,'Original diagnostic and recovery text remain nonempty')
+  if(mode==='continuation') assert.equal(originalText.includes('Live input remains available.'),!readonly,
+    'Only the writable terminal can advertise live input in continuation details')
   const contentGeometry=await evaluate(`(()=>{const c=${panel}.querySelector('.service-disclosure__content'),b=c.getBoundingClientRect(),style=getComputedStyle(c);return {clientWidth:c.clientWidth,scrollWidth:c.scrollWidth,scrollbarGutter:style.scrollbarGutter,textRects:[...c.querySelectorAll('.service-window__step,.service-window__mode,.service-window__restore')].flatMap(e=>{const nodes=document.createTreeWalker(e,NodeFilter.SHOW_TEXT),out=[];while(nodes.nextNode()){const n=nodes.currentNode;for(const m of n.textContent.matchAll(/\\S/g)){const r=document.createRange();r.setStart(n,m.index);r.setEnd(n,m.index+1);out.push(...[...r.getClientRects()].map(x=>({left:x.left,right:x.right})))}}return out}),left:b.left,right:b.left+c.clientWidth-parseFloat(style.paddingRight)}})()`)
   ;(report.contentGeometries??=[]).push({width,mode,contentGeometry})
   assert.ok(contentGeometry.textRects.length>0,'Actual original diagnostic text has painted fragments')
@@ -201,7 +208,8 @@ app.whenReady().then(async()=>{
     await fs.mkdir(evidence,{recursive:true});win=new BrowserWindow({show:false,width:1281,height:740,webPreferences:{backgroundThrottling:false,sandbox:false}})
     await win.loadFile(html);win.webContents.debugger.attach('1.3');await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true})
     await wait('Boolean(window.terminalNotice)')
-    for(const width of proof==='complete'||proof==='combined'?[640,320]:[320]) {
+    if(proof==='readonly') await scene(320,'continuation',true)
+    else for(const width of proof==='complete'||proof==='combined'?[640,320]:[320]) {
       for(const mode of proof==='combined'?['combined']:proof==='gap'?['gap']:proof==='identity'?['session']:proof!=='complete'?['all']:['combined','continuation','geometry','viewport','session','attachment','reveal','gap','history','all']) await scene(width,mode)
     }
     if(proof==='complete') await scene(320,'continuation',true); if(proof==='complete'||proof==='identity') await identity()
@@ -212,7 +220,7 @@ app.whenReady().then(async()=>{
     if (win) report.renderer = await evaluate(`({ observation: window.terminalNotice?.observation(),
       surfaces: [...document.querySelectorAll('.agent-surface')].map(node => ({ mode: node.dataset.agentSurfaceMode,
         region: node.closest('[data-workbench-region-id]')?.dataset.workbenchRegionId,
-        notices: [...node.querySelectorAll('.service-disclosure')].map(notice => notice.className) })) })`).catch(() => null)
+        notices: [...node.querySelectorAll('.service-disclosure__trigger')].map(notice => notice.getAttribute('aria-label')) })) })`).catch(() => null)
   }
   finally {await fs.writeFile(path.join(evidence,'render.json'),JSON.stringify(report,null,2));win?.destroy();app.exit(report.passed?0:1)}
 })
