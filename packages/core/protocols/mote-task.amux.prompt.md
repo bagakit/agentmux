@@ -28,7 +28,7 @@ Check the original reports. Record a verified result or a specific blocker; stay
 Original Mote Space: {{space}}
 Original Zone: {{zone}}
 Original resource: Host {{host}}, Workspace {{workspace}}, directory {{directory}}
-Use amux space mote dialogue supervision read --help for the original work and reports. For this heartbeat’s result, follow the reporting section of amux mote --skill.
+Use amux space mote dialogue supervision read --help for the original work and reports. Leave recurring work to its dedicated schedule. Review its receipts and act on a distinct authorized next step or a verified exception. For this heartbeat’s result, follow the reporting section of amux mote --skill.
 ~~~
 
 ## observation
