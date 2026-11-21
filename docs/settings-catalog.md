@@ -54,7 +54,7 @@ AppConfig 偏好的 GUI 与 CLI 写入都经过唯一 [Main ConfigOwner](../apps
 | 页面 | 内容与作用范围 | CLI 范围 | 原 owner |
 | --- | --- | --- | --- |
 | Motes | 全局目录视图与头像尺寸。打开准确 Mote 管理其名称、头像、角色、Profile 与 SOUL。 | `amux settings inspect moteDirectoryView`、`amux settings inspect moteDirectoryAvatarSize` 查询全局目录偏好。具体 Mote 的内容沿原对象管理。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/mote.tsx)、[Main scalar](../apps/desktop/src/main/settings/modules/general.ts)、[Mote 身份与协作合同](design/behavior/motes-and-coordination.md) |
-| Threads | 内部、Club、外部与 Handson 的创建方式和原关系。按 Mote 进入原 Quick mode、Profile 或 Threads 管理具体对象。 | 原 Mote 主角色、外部连接、Club 与工作 Thread 各自的公共入口管理对应配置和关系。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/mote-threads.tsx)、[Thread 类型与设置](design/behavior/motes-and-coordination.md#thread-类型与设置) |
+| Threads | 内部、Club、外部与 Handson 的创建方式和原关系。每种类型可以直接打开当前 Mote 的主对话设置、Club、外部交互或 Handson。 | 原 Mote 主角色、外部连接、Club 与工作 Thread 各自的公共入口管理对应配置和关系。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/mote-threads.tsx)、[Thread 类型与设置](design/behavior/motes-and-coordination.md#thread-类型与设置) |
 | Promotion | 允许新晋升的开关，以及 Agent／Topic 进入 Mote 的路径。 | `amux settings inspect/set promotion.enabled`。原晋升各自保留原 operationId，关闭只限制新受理。 | [设置入口](../apps/desktop/src/renderer/src/components/settings/modules/topic.tsx)、[Agent 晋升](../apps/host/src/agent-promotion.ts)、[Topic 晋升](../apps/host/src/topic-promotion.ts)、[开关合同](design/behavior/companions-from-work.md#promotion-配置与允许开关) |
 
 ## Work
