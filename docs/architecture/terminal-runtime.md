@@ -39,6 +39,8 @@ Renderer
 
 物理终端通路只传输字节、尺寸与生命周期，不承载 Desktop 主题：`client.ts` 的 `AgentMuxTerminalCreateInput` 与 `ctxmux-run-adapter.ts` 的 `CtxmuxAdapterRun` 都没有颜色或主题字段。主题归 Desktop，见 [Terminal 外观](terminal-appearance.md)；Core 在字节之上另持有 Provider、AgentSession 等 Agent 语义。
 
+远端工作面沿用原输出通路。[@agentmux/relay](../../packages/relay/src/index.ts) 提供设备加密通道、Mesh 路径与网关。[Core 的承载选择](../../packages/core/src/relay-hosted-routes.ts)使用已保存设备凭据和原 Runtime／owner fence 核验候选，在原订阅沉默或断开时持续观察可用承载。[Hosted 客户端](../../packages/core/src/hosted-client.ts)持有同一消费者、首份状态的确认和输出续读。承载变更后，原操作仍经 Host 与 ctxmux 的回执查询。Desktop 持有窗口、草稿和打开信号。保存 Host 的 SSH／Tailcat 承载沿[原 Host 拨号边界](../../packages/core/src/rpc-remote-transport.ts)，使用该 Host 的授权。设备入口和换路的产品行为见[Mesh 工作面](../design/behavior/mesh.md#机器资源观察)。
+
 空间操作走另一条路径。Core 在启动托管 Agent 时注入 `AGENTMUX_RPC_ENDPOINT=unix:<control.sock>`，因此托管 Agent 的 CLI 先到达 Host：
 
 ```text
