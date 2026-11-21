@@ -77,6 +77,17 @@ it('actual Agent Command keeps the editor connected, open and focused at every c
   expect(dom.container.textContent).toContain('Unsaved'); expect(onSave).not.toHaveBeenCalled()
 })
 
+it('keeps the saved Terminal-only restriction when editing an Executor', async () => {
+  const terminal = { ...config.executors.codex!, providerId: 'antigravity', command: 'agy-wrapper', terminalOnly: true as const }
+  const initial = { ...config, executors: { terminal } }
+  await dom.render(<AgentSettingsPane config={initial} onSave={onSave} />)
+  const command = dom.container.querySelector<HTMLInputElement>('[aria-label="Executor executable"]')!
+  await fill(command, 'other-agy-wrapper')
+  const save = Array.from(dom.container.querySelectorAll('button')).find(button => button.textContent === 'Save all executors')!
+  await act(async () => save.click())
+  expect(onSave).toHaveBeenCalledExactlyOnceWith({ terminal: { ...terminal, command: 'other-agy-wrapper' } }, { terminal })
+})
+
 it('non-probe label/args/env/avatar changes preserve current checks; command/provider/connection replacements do not', async () => {
   const nonProbe: AppConfig = { ...config,
     hosts: config.hosts.map(host => ({ ...host, label: 'Later label' })),

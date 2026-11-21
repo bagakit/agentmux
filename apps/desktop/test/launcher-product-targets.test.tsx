@@ -29,6 +29,29 @@ beforeEach(() => {
 const launcher = () => <NewTabSurface tabGroupId="quality-group" tabId={tabId} regionId={regionId} />
 
 describe('Launcher exact presentation and action targets', () => {
+  it('keeps Terminal launch usable when a previous ACP choice belongs to another Executor', async () => {
+    const catalog = await api.providers.list()
+    const provider = catalog.find(item => item.id === 'antigravity')!
+    expect(provider.launchOptions.map(option => option.id)).toContain('interaction')
+    const launch = vi.fn(async (..._args: unknown[]) => null)
+    useAppStore.setState({
+      config: { ...composerConfig, executors: { wrapper: { label: 'Terminal wrapper', providerId: provider.id, command: 'agy-wrapper',
+        args: [], env: {}, injectAgentMuxGuide: true, terminalOnly: true } } },
+      providerCatalog: catalog, launchAgent: launch,
+      launcherOptionDrafts: { [regionId]: { antigravity: { interaction: 'acp', sandbox: 'sandboxed' } } }
+    })
+    await dom.render(launcher())
+    await dom.click('[aria-label="Launch options"]')
+    const refine = document.querySelector('[role="dialog"]')!
+    expect(refine.textContent).toContain('Sandbox')
+    expect(refine.textContent).not.toContain('Interaction')
+    await act(async () => refine.querySelector<HTMLButtonElement>('[aria-label="Close launch options"]')!.click())
+    await dom.click('.launcher-launch-button')
+    expect(launch).toHaveBeenCalledOnce()
+    expect(launch.mock.calls[0]?.[4]).toEqual({ sandbox: 'sandboxed' })
+    expect(useAppStore.getState().launcherOptionDrafts[regionId]?.antigravity?.interaction).toBe('acp')
+  })
+
   it('derives actual Mote and Survey defaults without saving a preference or remounting the input', async () => {
     await dom.render(<WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, surface: 'space' }}>{launcher()}</WorkbenchPresentationContext.Provider>)
     const editor = dom.container.querySelector('[aria-label="Agent prompt"]')
