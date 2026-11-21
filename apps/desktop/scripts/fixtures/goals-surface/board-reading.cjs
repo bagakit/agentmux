@@ -23,17 +23,25 @@ function sample() {
     ...review.grounding, submissionId: 'unverified-recovery-report', summary: 'The original workspace reopened. The previous drafts could not be checked.',
     checks: [{ criterionId: 'restored', outcome: 'unknown', note: 'The prior draft evidence is unavailable.', evidence: [] }]
   } }
+  const justClosedAt = Date.now() - 86_400_000
+  const retained = { ...base, id: 'retained-release', title: 'Close the previous release', status: 'done', updatedAt: justClosedAt,
+    closures: [{ operationId: 'release-closeout', reason: 'No further follow-up is needed.',
+      by: { kind: 'user', id: 'owner' }, recordedAt: justClosedAt, expectedUpdatedAt: createdAt }] }
+  const archived = { ...retained, id: 'archived-release', title: 'Check the older release record',
+    closures: [{ ...retained.closures[0], operationId: 'archived-closeout', originalAt: createdAt }] }
   const inventory = [
     { ...base, id: 'document-recovery', title: 'Restore the active document', status: 'done' },
     { ...base, id: 'navigation', title: 'Keep the navigation history', status: 'in_progress', dispatches: [start] },
     { ...base, id: 'draft', title: 'Preserve unsent changes', status: 'backlog' },
-    review, unverifiedReview,
+    review, unverifiedReview, retained, archived,
+    { ...review, id: 'marked-with-report', title: 'Confirm the saved work', status: 'done' },
     { ...base, id: 'workspace-check', title: 'Verify the original workspace', status: 'done', alignment: {
       summary: 'Keep working in the same workspace.', revision: 1, confirmedAt: null, openQuestions: [], criteria: [{ id: 'workspace', text: 'Restore the same workspace.' }] } }
   ]
-  const observations = Object.fromEntries(inventory.map(goal => [goal.id, { goalId: goal.id, goalUpdatedAt: createdAt,
+  const observations = Object.fromEntries(inventory.map(goal => [goal.id, { goalId: goal.id, goalUpdatedAt: goal.updatedAt,
     delegations: [], diskDurability: 'confirmed', dispatches: goal.dispatches ?? [] }]))
-  return { inventory, observations, startGoal: 'navigation', unverifiedGoal: 'document-recovery', reviewGoal: review.id, unverifiedReviewGoal: unverifiedReview.id }
+  return { inventory, observations, startGoal: 'navigation', unverifiedGoal: 'document-recovery', reviewGoal: review.id, unverifiedReviewGoal: unverifiedReview.id,
+    retainedGoal: retained.id, archivedGoal: archived.id }
 }
 
 const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
@@ -47,7 +55,7 @@ const pressEnter = async session => {
 module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result, debuggerSession }) => {
   const snapshot = process.env.AGENTMUX_BOARD_READING_SNAPSHOT
   const source = snapshot ? await readFile(snapshot) : Buffer.from(JSON.stringify(sample()))
-  const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal, unverifiedReviewGoal } = input
+  const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal, unverifiedReviewGoal, retainedGoal, archivedGoal } = input
   const original = inventory.find(goal => goal.id === startGoal)?.dispatches.find(start => start.execution === 'finite' && typeof start.prompt === 'string')
   const done = inventory.find(goal => goal.id === unverifiedGoal)
   assert.ok(original && done?.status === 'done' && !done.grounding && !done.alignment)
@@ -84,6 +92,23 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     assert.ok(visible.includes(unverifiedGoal) && visible.includes(startGoal))
     assert.equal(new Set(visible).size, visible.length)
     await take(width + '-' + theme + '-board', width)
+    if (retainedGoal && archivedGoal) {
+      const pending = q(goalRow(unverifiedGoal)), retained = q(goalRow(retainedGoal)), history = q(`.goals-history [data-demand-id="${archivedGoal}"]`)
+      assert.equal(await evaluate(`${pending}.closest('.goals-board-column').getAttribute('aria-label')`), 'Needs closeout goals')
+      assert.equal(await evaluate(`${retained}.closest('.goals-board-column').getAttribute('aria-label')`), 'Finished goals')
+      assert.ok(!visible.includes(archivedGoal), 'Expired closeout leaves the current board')
+      await evaluate(`${retained}.scrollIntoView({block:'nearest', inline:'end'})`)
+      await paint()
+      await take(width + '-' + theme + '-closeout-lanes', width)
+      await click(q('[data-goal-flow-stage="finished"]'))
+      await waitFor(`${history}?.dataset.goalFreshness === 'history'`)
+      assert.ok(await evaluate(`${history}.closest('.goals-history').getBoundingClientRect().top - ${retained}.getBoundingClientRect().bottom < 64`),
+        'History follows the last current card without an empty viewport')
+      await evaluate(`${history}.scrollIntoView({block:'nearest', inline:'start'})`)
+      await paint()
+      await take(width + '-' + theme + '-finished-and-history', width)
+      await click(q(all))
+    }
     if (reviewGoal) {
       await click(q('[data-goal-flow-stage="you"]'))
       const row = q(goalRow(reviewGoal)), report = q('[data-goal-grounding-submission="original-recovery-report"]')

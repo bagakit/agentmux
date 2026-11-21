@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { GoalResponsibilityRow } from '@agentmux/core/goal-responsibility'
 import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSurface'
 import type { DemandRecord } from '../src/renderer/src/lib/global-demand-board'
@@ -48,7 +48,7 @@ it('filters the actual board lanes by workflow and restores the exact default co
   expect(dom.container.querySelector('[data-goal-summary-stage]')).toBeNull()
   await dom.click(stage('attention'))
   expect(visible()).toEqual(['api', 'other'])
-  expect(row('api').closest('[data-status]')?.getAttribute('data-status')).toBe('done')
+  expect(row('api').closest('.goals-board-column')?.getAttribute('aria-label')).toBe('Needs closeout goals')
   expect(row('api').querySelector('.goals-row__next')?.textContent).toBe(goalNextStepFact(records[0]!).text)
   expect(row('api').querySelector('[data-goal-board-role]')?.textContent).toBe('Supervisor / AssigneeRelease lead')
   expect(row('api').querySelector('.goal-agent-group')?.textContent).not.toContain('Former participant')
@@ -59,6 +59,39 @@ it('filters the actual board lanes by workflow and restores the exact default co
   expect(visible()).toEqual(['api', 'other', 'ui'])
   expect(useAppStore.getState().selectedDemandId).toBeNull()
   expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('separates unfinished closeout from finished Goals and moves only ended records at the retention deadline', async () => {
+  const now = Date.now(), retainedFor = 30 * 86_400_000, remaining = 60_000
+  const closedAt = now - retainedFor + remaining
+  const closed = goal('recent-closeout', 'Review previous rollout', { status: 'done', updatedAt: now,
+    closures: [{ operationId: 'original-closeout', expectedUpdatedAt: closedAt, recordedAt: closedAt,
+      by: { kind: 'user', id: 'owner' }, reason: 'This rollout no longer needs a follow-up.' }] })
+  const recentAccepted = { ...records[3]!, id: 'recent-acceptance', updatedAt: now }
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+  const timeout = vi.spyOn(window, 'setTimeout')
+  await mount()
+  await act(async () => useAppStore.setState(state => ({ demands: { ...state.demands, [closed.id]: closed, [recentAccepted.id]: recentAccepted } })))
+  const lane = (id: string) => row(id).closest('.goals-board-column')?.getAttribute('aria-label')
+  expect(lane('api')).toBe('Needs closeout goals')
+  expect(lane(closed.id)).toBe('Finished goals')
+  expect(lane(recentAccepted.id)).toBe('Finished goals')
+  expect(row('api').dataset.goalFreshness).toBe('stale')
+  expect(row(closed.id).dataset.goalFreshness).toBe('fresh')
+  await dom.click('[aria-label="Goal filters"]')
+  await chooseField(button('[aria-label="Filter work status"]'), 'done')
+  expect(visible()).toEqual(['api', 'other', recentAccepted.id, closed.id].sort())
+  expect(row('accepted').closest('.goals-history')).not.toBeNull()
+
+  const wake = timeout.mock.calls.find(([, delay]) => delay === remaining)?.[0]
+  if (typeof wake !== 'function') throw Error('The original retention clock did not schedule its next threshold.')
+  clock.mockReturnValue(now + remaining)
+  await act(async () => { wake() })
+  expect(lane('api')).toBe('Needs closeout goals')
+  expect(row(closed.id).closest('.goals-history')).not.toBeNull()
+  expect(row(closed.id).dataset.goalFreshness).toBe('history')
+  expect(useAppStore.getState().demands[closed.id]).toBe(closed)
+  expect(useAppStore.getState().demands.api).toBe(records[0])
 })
 
 it('exposes accepted history by explicit Finished selection and preserves other filters and the original history preference', async () => {

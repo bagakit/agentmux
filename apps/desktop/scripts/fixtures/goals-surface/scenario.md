@@ -10,6 +10,8 @@
 
 默认看板样例还覆盖待本人验收。按 Needs you 找到明确写出下一步的卡片，打开后核对当前报告取得焦点，阅读接受动作和标准入口，返回后焦点仍在原卡片。宽窄窗都不得触发实际验收写入。
 
+同一看板样例对比 `Needs closeout`、保留期内的 `Finished` 和到期历史。切到 Finished 筛选后，历史紧接当前卡片。宽窄窗读取卡片的核验缺口、次级日期及原结案日期。
+
 运行：`node apps/desktop/scripts/verify-goals-surface.mjs`。输出私有编译身份、截图、render.json、receipt.json和review.md。
 
 T3 adds actual App views of a current proposal, unresolved choice, confirmed target, complete report, explicit gap acceptance, unknown result, stale earlier accepted report, normal acceptance, accepted gaps, and an actual failed-confirmation service window. Wide + 620px key reading states are captured. Proposal/report/acknowledgement facts are deterministic fixture data; the receipt-failure transport intentionally rejects. These images do not prove native persistence or real Agent evidence contents; the mounted workflow suite uses the unique real durable owner for acknowledgements.
