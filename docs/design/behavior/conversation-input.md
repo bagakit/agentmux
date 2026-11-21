@@ -454,6 +454,12 @@ Fork、Resume、打开 Browser 或新建 Tab 的落点，以及目标不可定�
 
 ## 持续推进
 
+### Automation 目标与单次投递
+
+已保存的安排绑定领域确认的稳定目标和授权范围。每次触发由目标的 owner 确认当前接收者、是否可安全接续以及实际的输入争用范围。只有原授权包含恢复、创建或换代时，目标 owner 才能做相应动作。不同目标没有输入争用时独立检查与推进。目标暂时不可确认时保留原安排，明确显示等待或未知。
+
+一轮输入认领后保留准确 operation、接收者、Run 和输入条件。已交接或效果未知的轮次继续按原输入回执核对，之后的目标流转只决定新轮次。普通 Agent 以 Session 为目标。Goal Supervisor 及 Mote 角色、Thread 的授权与流转分别由[Goal 持续推进](goal-execution-and-supervision.md#goal-与原持续推进的连接)及 [Mote 安排](motes-and-coordination.md#mote-安排日历)的原 owner 定义。
+
 ### 内置任务持续推进（AFTERTIME 使用需求）
 
 - 用户开启一次「持续推进」后，不应因 Agent 阶段总结、关闭观察面板或正常结束一轮而丢失配置；默认每 30 分钟检查，可修改间隔与续行提示。目标必须显示并绑定精确 Host、Session、Provider 与 workspace，Run 是可替换的执行实例。

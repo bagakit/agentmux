@@ -71,6 +71,10 @@ Browser 包按能力提供 package exports。Desktop 和无窗口宿主依赖公
 
 Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](../../apps/host/src/mote-handson.ts)。Mote 的原 [DialogueStore](../../packages/core/src/mote/dialogue-store.ts) 先保存明确的 Project、显示 Group、操作及归属，沿同一索引提供 Mote 列表和项目 Agent 的逆向入口。`agent.open` 仍负责原创建身份、首条输入及空间绑定；两侧导航读取该回执对应的同一个 AgentSession。只读检查按原创建身份观察已留存事实，明确继续才保存尚未确认的关系。同一操作 ID 保留原选择，即使观察或 Thread 关联失败也能从原项目工作面使用已确认的 Session。确认未受理的操作保留独立的终态，可按原 ID 读取，项目 Thread 目录只返回已受理的关系。产品范围见 [Handson 的项目关系与接续](../design/behavior/motes-and-coordination.md#handson-的项目关系与接续)。
 
+## Automation
+
+[Automation 包](../../packages/automation/README.md)持有通用的到期选择、认领时序和冲突范围内的排队。Host 在[Automation owner](../../apps/host/src/automation-owner.ts)装配原持久安排和 Core 输入端口，Goal 与 Mote 提供自己的授权和稳定目标。Mote Schedule 的 Thread 与执行者流转归[原 Thread owner](../../apps/host/src/mote-schedule-threads.ts)。Core 保存单次输入的准确 Run 和回执。产品合同见[Automation 目标与单次投递](../design/behavior/conversation-input.md#automation-目标与单次投递)。
+
 ## Goal 工作流
 
 独立 Host 在 `createHostGoals` 装配规划、派工和评审输入，`@agentmux/demand` 持有目标、计划与 Ticket 的事实。工作流沿 [Goal 计划与 Ticket](../design/behavior/goal-plans-and-tickets.md#工作流模板与计划修订指引) 的原身份、授权和回执推进。见 [Host 组装](../../apps/host/src/goals.ts)与 [DemandStore](../../packages/demand/src/demand-store.ts)。

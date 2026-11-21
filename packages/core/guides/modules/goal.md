@@ -71,6 +71,11 @@ A Start or delivery receipt records input, while the plan, review and result hav
 receipts. Retain the original Goal, attempt and Session on unknown outcomes. Read
 `goal delegations --help` for role, report, input and recovery details.
 
+A Goal Loop can continue on a new Run of the same Supervisor after Core confirms the
+original native conversation recovered. Inspect the Loop with `goal inspect` and use
+`goal continuation-action --help` for controls. An uncertain input keeps its original
+Run and operation; inspect it with `agent input inspect`.
+
 ## Create, discuss or inspect progress
 
 - `goal create --help` explains creating a new Goal with the actual routing and authorization.
