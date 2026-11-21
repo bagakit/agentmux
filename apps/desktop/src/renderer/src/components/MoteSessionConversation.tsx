@@ -33,7 +33,8 @@ export function MoteSessionConversation({ hostId, agentSessionId, identity, acti
     <div ref={scroll.viewport} className="mote-session-conversation__scroll" data-workbench-reading-scroll role="region" tabIndex={0} aria-label="对话消息"><div ref={scroll.content} className="mote-session-conversation__content">
     {view.error || view.observationError ? <p role="status" className="mote-conversation__issue">{(view.error ?? view.observationError)?.message} 原对话与已读内容保留。</p> : null}
     {reading ? <ConversationView sessionId={agentSessionId} executionHostId={hostId} records={reading.records} originalRecords={reading.originalRecords}
-      readingGeometry={scroll.readingGeometry} page={reading.historyPage ?? null} coverage={reading.timeline.coverage} active={active} readProcessDetail={view.readProcessDetail} detailsOnlyMetadata sourceLabelsInDetails />
+      readingGeometry={scroll.readingGeometry} page={reading.historyPage ?? null} coverage={reading.timeline.coverage} coverageSummary="阅读范围与来源"
+      active={active} readProcessDetail={view.readProcessDetail} detailsOnlyMetadata sourceLabelsInDetails />
       : <p className="mote-conversation__muted">{view.loading ? '读取原对话…' : view.error ? '原来源暂不可读，可重读同一会话。' : '此读取范围尚无对话记录。'}</p>}
     <div ref={scroll.tail} data-mote-conversation-tail aria-hidden="true" /></div>
     <div className="mote-session-conversation__footer"><div className="mote-chat-actions">{view.hasMore ? <Button type="button" disabled={view.loading} onClick={earlier}>更早的消息</Button> : null}

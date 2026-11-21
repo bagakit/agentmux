@@ -307,10 +307,11 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const groupDetailsButton = useRef<HTMLButtonElement>(null)
   const localPositions = useRef<MoteGroupReadingPositions>(new Map())
   const readingPositions = positions ?? localPositions.current
-  const positionKey = JSON.stringify([groupId, moteId])
+  const positionKey = JSON.stringify([groupId, null])
   const keepTail = useRef(readingPositions.get(positionKey)?.atTail ?? true)
-  const readingView = useRef<string | undefined>(undefined)
-  const focusMessage = useRef<string | null>(null)
+  const restoredPublicPosition = useRef(false)
+  const viewTabs = useRef<HTMLElement>(null)
+  const focusView = useRef(false)
   const roster = useMemo(() => new Map(group?.members.map(member => [member.moteId, member])), [group])
   const byMessage = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages])
   const byReply = useMemo(() => {
@@ -325,7 +326,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   }, [messages])
   const member = group?.members.find(item => item.moteId === moteId)
   const activeMembers = group?.members.filter(item => (item.state ?? 'active') === 'active') ?? []
-  const visibleMessages = moteId ? messages.filter(message => message.deliveries.some(delivery => delivery.moteId === moteId) || (message.author.kind === 'mote' && message.author.moteId === moteId)) : messages
+  const publicView = !moteId && !membersOpen
 
   const readProgress = useCallback(async (messageId?: string) => {
     if (observingProgress.current.has(messageId)) return
@@ -411,26 +412,27 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     void read()
     const timer = setInterval(() => {
       void read(undefined, true)
-      if (!membersOpen && hasRecentActivity.current) void readProgress()
+      if (list.current && hasRecentActivity.current) void readProgress()
     }, 2000)
     return () => { ++observing.current; reading.current = null; observingProgress.current.clear(); clearInterval(timer) }
   }, [active, membersOpen, read, readProgress])
   useEffect(() => {
     const viewport = list.current
-    if (!viewport || !loaded.current || membersOpen) return
-    if (readingView.current !== positionKey) {
-      readingView.current = positionKey
+    if (!viewport) { restoredPublicPosition.current = false; return }
+    if (!loaded.current) return
+    if (!restoredPublicPosition.current) {
+      restoredPublicPosition.current = true
       const saved = readingPositions.get(positionKey)
       keepTail.current = saved?.atTail ?? true
       setAwayFromTail(!keepTail.current)
       viewport.scrollTop = keepTail.current ? viewport.scrollHeight : saved?.top ?? 0
     } else if (keepTail.current) viewport.scrollTop = viewport.scrollHeight
-    if (!moteId && focusMessage.current) {
-      const article = Array.from(viewport.querySelectorAll<HTMLElement>('[data-group-message-id]')).find(node => node.dataset.groupMessageId === focusMessage.current)
-      focusMessage.current = null
-      if (article) { keepTail.current = false; article.scrollIntoView({ block: 'nearest' }); article.focus({ preventScroll: true }) }
-    }
-  }, [messages, discussions, observedProgress, moteId, membersOpen, positionKey, readingPositions])
+  }, [messages, discussions, observedProgress, publicView, positionKey, readingPositions])
+  useEffect(() => {
+    if (!focusView.current || membersOpen) return
+    focusView.current = false
+    viewTabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
+  }, [membersOpen, moteId])
 
   async function change(next: MoteGroupDraft) {
     setValue(next)
@@ -484,7 +486,8 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   }
 
   function selectView(next: string | undefined) {
-    if (list.current && !membersOpen) readingPositions.set(positionKey, { top: list.current.scrollTop, atTail: keepTail.current })
+    if (list.current) readingPositions.set(positionKey, { top: list.current.scrollTop, atTail: keepTail.current })
+    focusView.current = membersOpen
     setMembersOpen(false)
     setMoteId(next)
     onPerspectiveChange?.(next)
@@ -535,27 +538,30 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     if (article) { article.scrollIntoView({ block: 'nearest' }); article.focus({ preventScroll: true }) }
   }
   const author = (message: MoteGroupMessage) => message.author.kind === 'system' ? '群公告' : message.author.kind === 'mote' ? message.author.name : message.author.id === viewerId ? '我' : '用户'
-  return <section className="mote-group" hidden={!active} aria-label={group?.name ?? '群聊'} onKeyDown={handleEscape} data-mote-group-id={group && !moteId && !membersOpen ? group.id : undefined} data-group-local-escape={membersOpen || undefined}>
+  const originalThread = !membersOpen && member?.thread ? member.reference
+    ? renderLinkedThread?.(member.thread, member.reference) : renderThread?.(member.thread) : null
+  return <section className="mote-group" hidden={!active} aria-label={group?.name ?? '群聊'} onKeyDown={handleEscape} data-mote-group-id={publicView ? group?.id : undefined} data-group-local-escape={membersOpen || undefined}>
     <header className="mote-group__header mote-group__conversation-header">
       <div className="mote-group__identity"><MoteGroupAvatar memberIds={group?.avatarMoteIds ?? []} members={group?.members ?? []} renderMoteAvatar={renderMoteAvatar} />
-        <div><h2>{group?.name ?? '群聊'}</h2>
-          {group ? <p>{member ? `正在查看 ${member.name} 的群内视角` : `${activeMembers.length} 位 Mote`}</p> : null}</div></div>
+        <div><h2 title={group?.name}>{group?.name ?? '群聊'}</h2>
+          {group ? <p>{activeMembers.length} 位成员</p> : null}</div></div>
       <div className="mote-group__header-actions">
         {group ? <CopyMoteGroupLink key={group.id} groupId={group.id} /> : null}
         {boundTopic && onOpenTopicFiles ? <button type="button" className="mote-group__quiet-action" aria-label="群文件" title={topicName || '群文件'}
-          onClick={event => onOpenTopicFiles(boundTopic, event.currentTarget)}><SemanticIcon name="object.folder" size={15} /><span>{topicName || '群文件'}</span></button> : null}
+          onClick={event => onOpenTopicFiles(boundTopic, event.currentTarget)}><SemanticIcon name="object.folder" size={15} /><span className="mote-group__topic-title">{topicName || '群文件'}</span></button> : null}
         {group ? <button ref={groupDetailsButton} type="button" className="mote-group__quiet-action" aria-expanded={membersOpen} onClick={() => setMembersOpen(open => !open)}>群资料</button> : null}
-        <button type="button" className="mote-group__quiet-action" onClick={membersOpen ? closeDetails : onClose}>返回</button>
+        <button type="button" className="mote-group__quiet-action" onClick={membersOpen ? closeDetails : onClose}><SemanticIcon name="navigation.back" size={15} />返回</button>
       </div>
     </header>
-    {group && !membersOpen ? <nav className="mote-group__views" role="tablist" aria-label="会话视角" onKeyDown={navigateViews}>
-      <button type="button" role="tab" aria-selected={!member} tabIndex={member ? -1 : 0} aria-controls={timelineId} onClick={() => selectView(undefined)}>群聊</button>
-      {group.members.map(item => <button type="button" key={item.moteId} role="tab" aria-selected={item.moteId === moteId}
+    {group && !membersOpen ? <nav ref={viewTabs} className="mote-group__views mote-group__conversation-views" role="tablist" aria-label="群聊与成员会话" onKeyDown={navigateViews}>
+      <button type="button" role="tab" aria-selected={!moteId} tabIndex={moteId ? -1 : 0} aria-controls={timelineId} onClick={() => selectView(undefined)}><SemanticIcon name="object.team" size={15} />群聊</button>
+      {group.members.map(item => <button type="button" key={item.moteId} role="tab" aria-selected={item.moteId === moteId} title={item.name}
         tabIndex={item.moteId === moteId ? 0 : -1} aria-controls={timelineId} onClick={() => selectView(item.moteId)}>
+        <MoteGroupMemberAvatar member={item} render={renderMoteAvatar} size="small" />
         <span>{item.name}</span>
       </button>)}
     </nav> : null}
-    {!membersOpen && group?.announcement ? <details className="mote-group__current-announcement">
+    {publicView && group?.announcement ? <details className="mote-group__current-announcement">
       <summary><strong>群公告</strong><span>{group.announcement.body}</span></summary>
       <p>{group.announcement.body}</p>
     </details> : null}
@@ -563,29 +569,32 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       onReload={() => void read()} onUpdated={summary => { ++observing.current; setGroup(summary); onChanged?.(summary); void read() }}
       onPerspective={selectView} renderMoteAvatar={renderMoteAvatar} renderMemberPresence={renderMemberPresence} /> : null}
     {issue ? <Notice tone="warning" density="compact" messageRole="status" actions={<Button onClick={() => void read()}>重读</Button>}>{issue}</Notice> : null}
-    {member?.thread ? member.reference
-      ? renderLinkedThread && <ThreadDetails key={member.moteId} hidden={membersOpen} render={() => renderLinkedThread(member.thread!, member.reference)} />
-      : renderThread && <ThreadDetails key={member.moteId} hidden={membersOpen} render={() => renderThread(member.thread!)} /> : null}
-    <div className="mote-group__timeline" id={timelineId} hidden={membersOpen} ref={list} onScroll={event => {
+    {moteId && !membersOpen ? <div key={moteId} className="mote-group__original-thread" id={timelineId} role="tabpanel" tabIndex={0}
+      aria-label={member ? `${member.name} 的群内会话` : '成员群内会话'}>
+      {originalThread ?? <div className="mote-group__empty" role="status">
+        <h3>{!group ? '正在读取成员会话' : !member ? '成员来源待确认' : member.thread ? '原会话暂不可读' : '暂无群内会话'}</h3>
+        {member && !member.thread ? <p>{member.state === 'active' ? '首次参与群聊时建立会话。' : '此成员没有保留的群内会话。'}</p> : null}
+      </div>}
+    </div> : null}
+    {publicView ? <div className="mote-group__timeline" id={timelineId} ref={list} onScroll={event => {
       const viewport = event.currentTarget
       keepTail.current = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 48
       setAwayFromTail(!keepTail.current)
       readingPositions.set(positionKey, { top: viewport.scrollTop, atTail: keepTail.current })
-    }} role="tabpanel" tabIndex={0} aria-label={moteId ? '群内消息' : '公开群聊记录'}>
+    }} role="tabpanel" tabIndex={0} aria-label="公开群聊记录">
       {cursor !== null ? <Button type="button" disabled={loading} onClick={() => void read(cursor)}>更早的消息</Button> : null}
-      {!visibleMessages.length && !issue ? member?.thread ? loaded.current && <p className="mote-group__thread-public-empty">暂无这位成员的公开群消息。</p>
-        : <div className="mote-group__empty">
-        <h3>{!loaded.current ? '正在读取消息' : member ? '暂无公开群消息' : '开始群聊'}</h3>
-        {loaded.current ? <p>{member ? `发给 ${member.name} 的消息和它在群里的回复会显示在这里。` : '你可以直接发言，也可以选择希望回答的 Mote。'}</p> : null}
+      {!messages.length && !issue ? <div className="mote-group__empty">
+        <h3>{!loaded.current ? '正在读取消息' : '开始群聊'}</h3>
+        {loaded.current ? <p>你可以直接发言，也可以选择希望回答的 Mote。</p> : null}
       </div> : null}
-      {visibleMessages.map(message => {
+      {messages.map(message => {
         if (message.author.kind === 'system') return <Notice key={message.id} className="mote-group__announcement" density="compact" heading="群公告已更新">
           {message.body}
         </Notice>
         const own = message.author.kind === 'human' && message.author.id === viewerId
         const reply = message.replyToMessageId ? byMessage.get(message.replyToMessageId) : undefined
         const observations = observedProgress.get(message.id)
-        const deliveries = message.deliveries.filter(delivery => !moteId || delivery.moteId === moteId).map(delivery => {
+        const deliveries = message.deliveries.map(delivery => {
           const observed = observations?.find(value => value.moteId === delivery.moteId && value.operationId === delivery.operationId)
           return observed && (delivery.status === observed.status || delivery.status === 'pending' || delivery.status === 'unknown') ? observed : delivery
         })
@@ -595,11 +604,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
               speaker: { role: 'human', id: message.author.id }, name: author(message), size: 34
             }) : null}</MoteChatAvatar>}
           <div className="mote-group__message-content"><div className="mote-group__byline"><strong>{author(message)}</strong><time dateTime={new Date(message.createdAt).toISOString()}>{time(message.createdAt)}</time>
-            {moteId && message.author.kind === 'mote' ? <button className="mote-group__quote-action" type="button" onClick={() => {
-              focusMessage.current = message.id
-              selectView(undefined)
-            }}>群聊原文</button> : null}
-            {!moteId && !locked ? <button className="mote-group__quote-action" type="button" aria-label={`回复 ${author(message)} 的消息`} onClick={() => {
+            {!locked ? <button className="mote-group__quote-action" type="button" aria-label={`回复 ${author(message)} 的消息`} onClick={() => {
               edit({ ...value, replyToMessageId: message.id })
               composer.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true })
             }}>回复</button> : null}</div>
@@ -612,16 +617,16 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
               onObserve={() => {
                 void readProgress(message.id)
                 const viewport = list.current
-                if (viewport && keepTail.current && message.id === visibleMessages.at(-1)?.id) viewport.scrollTop = viewport.scrollHeight
+                if (viewport && keepTail.current && message.id === messages.at(-1)?.id) viewport.scrollTop = viewport.scrollHeight
               }} /> : null}
-            {!moteId && message.author.kind === 'mote' && message.deliveries.length > 0
+            {message.author.kind === 'mote' && message.deliveries.length > 0
               ? <MoteAssignmentButton target={{ kind: 'group', conversationId: groupId, messageId: message.id, read: call }} /> : null}
           </div>
         </article>
       })}
-    </div>
-    {!membersOpen && (awayFromTail || newerAvailable) ? <div className="mote-group__latest"><Button onClick={jumpToLatest}>{newerAvailable ? '有新消息 · 回到最新' : '回到最新'}</Button></div> : null}
-    {group && !moteId && !membersOpen ? <form className="mote-group__composer" data-completion-anchor ref={composer} onSubmit={send}>
+    </div> : null}
+    {publicView && (awayFromTail || newerAvailable) ? <div className="mote-group__latest"><Button onClick={jumpToLatest}>{newerAvailable ? '有新消息 · 回到最新' : '回到最新'}</Button></div> : null}
+    {group && publicView ? <form className="mote-group__composer" data-completion-anchor ref={composer} onSubmit={send}>
       {sendIssue || (locked && !sending) ? <Notice tone="warning" density="compact" heading="原发送结果待确认" messageRole="status">{sendIssue ?? '继续确认同一个发送请求。'}</Notice> : null}
       {draftIssue ? <Notice tone="warning" density="compact" heading="草稿保存待核对" messageRole="status">{draftIssue}</Notice> : null}
       {value.replyToMessageId ? <div className="mote-group__quote-preview"><span>{messages.find(message => message.id === value.replyToMessageId)?.body ?? '回复原消息'}</span>
@@ -650,11 +655,4 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       </div>
     </form> : null}
   </section>
-}
-
-function ThreadDetails({ hidden, render }: { hidden: boolean; render(): ReactNode }) {
-  const [open, setOpen] = useState(false)
-  return <details className="mote-group__thread" hidden={hidden} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>原群内会话</summary>{open ? render() : null}
-  </details>
 }
