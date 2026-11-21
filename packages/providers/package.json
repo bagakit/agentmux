@@ -168,6 +168,10 @@
       "types": "./dist/codex/native-catalog.d.ts",
       "import": "./dist/codex/native-catalog.js"
     },
+    "./acp/actor-wire": {
+      "types": "./dist/acp/actor-wire.d.ts",
+      "import": "./dist/acp/actor-wire.js"
+    },
     "./acp/acp-actor": {
       "types": "./dist/acp/acp-actor.d.ts",
       "import": "./dist/acp/acp-actor.js"

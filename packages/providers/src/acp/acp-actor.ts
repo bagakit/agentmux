@@ -1,7 +1,5 @@
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { once } from 'node:events'
-import { chmod } from 'node:fs/promises'
-import { createConnection, createServer } from 'node:net'
+import { randomUUID } from 'node:crypto'
+import { createActorWire, type ActorIdentity } from './actor-wire.js'
 import { isAbsolute } from 'node:path'
 import { JSONRPCErrorException, type JSONRPCResponse } from 'json-rpc-2.0'
 import { acpRecord, initializeAcp, launchAcp, type AcpWireServices } from './acp-process.js'
@@ -46,7 +44,6 @@ type Permission = {
   record: EventEnvelope & { event: Extract<ActorEvent, { type: 'permission' | 'question' }> }
 }
 
-type ActorIdentity = { actorId: string; lifecycleOperationId: string; processId: number }
 export type AcpActorPlan = { command: string; args: string[]; cwd: string; resumeSessionId?: string }
 type AcpActorOptions = {
   locateTranscript?: (sessionId: string) => string | undefined
@@ -57,11 +54,6 @@ type AcpActorOptions = {
 type AcpActorSnapshot = { state: 'initializing' } |
   { state: 'ready'; sessionId: string; promptImages: boolean; transcriptPath?: string; activePromptId?: string } |
   { state: 'authentication-required' | 'initialization-unconfirmed'; stage: 'launch' | 'initialize' | 'session/new' | 'session/load' | 'session/resume' }
-
-const signature = (token: string, body: unknown) => createHmac('sha256', token).update(JSON.stringify(body)).digest('hex')
-const verifies = (expected: string, observed: unknown) => typeof observed === 'string' && observed.length === expected.length &&
-  /^[a-f0-9]{64}$/u.test(observed) && timingSafeEqual(Buffer.from(expected), Buffer.from(observed))
-const socketPath = (token: string) => `/tmp/amxa-${createHash('sha256').update(token).digest('hex').slice(0, 32)}.sock`
 
 type StopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled'
 type TurnResult = { state: 'stopped'; stopReason: StopReason } | { state: 'refused' } | { state: 'unconfirmed' }
@@ -81,48 +73,14 @@ export function createAcpActor(services: AcpWireServices & {
   AgentMuxError: new (message: string, code: string, detail?: string,
     controlFailure?: { disposition: 'not_applied'; confirmedInputBytes: 0 }) => Error
 }) {
-  const { AgentMuxError, AgentMuxRpcLines, rpcEncode, observeRead } = services
+  const { AgentMuxError } = services
   const unavailable = () => new AgentMuxError('The original ACP actor could not be observed.', 'AGENT_ACP_ACTOR_UNCONFIRMED')
 
-  function openActorConnection(identity: ActorIdentity, token: string, command: ActorRequest,
-    receive: (value: Record<string, unknown>) => void, lost: (error: Error) => void): () => void {
-    const request = { ...identity, nonce: randomBytes(32).toString('hex'), command }
-    const socket = createConnection(socketPath(token))
-    const lines = new AgentMuxRpcLines()
-    let closed = false
-    const close = () => { closed = true; socket.destroy() }
-    const disconnect = () => { if (!closed) { close(); lost(unavailable()) } }
-    socket.once('connect', () => {
-      const frame = rpcEncode({ ...request, proof: signature(token, request) })
-      if (command.method === 'session.watch') socket.write(frame)
-      else socket.end(frame)
-    })
-    socket.once('error', disconnect)
-    socket.once('close', disconnect)
-    socket.on('data', (chunk: Buffer) => {
-      try {
-        lines.accept(chunk, value => {
-          const frame = acpRecord(value)
-          const result = acpRecord(frame?.result)
-          if (!result || !verifies(signature(token, { request, result }), frame?.proof)) throw unavailable()
-          receive(result)
-        })
-      } catch { disconnect() }
-    })
-    return close
-  }
-
-  async function acpActorCall(identity: ActorIdentity, token: string, command: ActorRequest, signal: AbortSignal): Promise<Record<string, unknown>> {
-    signal.throwIfAborted()
-    let close!: () => void
-    const result = new Promise<Record<string, unknown>>((resolve, reject) => { close = openActorConnection(identity, token, command, resolve, reject) })
-    try { return await observeRead(result, signal) }
-    finally { close() }
-  }
+  const wire = createActorWire(services, unavailable)
 
   function observeAcpActor(identity: ActorIdentity, token: string, sessionId: string,
     receive: (event: ActorEvent, observedAt: number) => void, lost: (error: Error) => void): () => void {
-    return openActorConnection(identity, token, { method: 'session.watch', sessionId }, result => {
+    return wire.connect(identity, token, { method: 'session.watch', sessionId }, true, result => {
       const record = acpRecord(result.record)
       if (result.state !== 'observation' || !acpRecord(record?.event) || typeof record?.observedAt !== 'number') throw unavailable()
       receive(record.event as ActorEvent, record.observedAt)
@@ -131,19 +89,19 @@ export function createAcpActor(services: AcpWireServices & {
 
   async function respondAcpPermission(identity: ActorIdentity, token: string, sessionId: string,
     requestId: string, decision: PermissionOutcome, signal: AbortSignal): Promise<void> {
-    const result = await acpActorCall(identity, token, { method: 'permission.respond', sessionId, requestId, decision }, signal)
+    const result = await wire.call(identity, token, { method: 'permission.respond', sessionId, requestId, decision }, signal)
     if (result.state !== 'permission-settled' || result.requestId !== requestId) throw new AgentMuxError(
       'The original ACP permission and its offered decision could not be confirmed.', 'UNKNOWN_AGENT_INTERACTION')
   }
 
   async function readAcpConfiguration(identity: ActorIdentity, token: string, sessionId: string, signal: AbortSignal) {
-    const result = await acpActorCall(identity, token, { method: 'configuration.inspect', sessionId }, signal)
+    const result = await wire.call(identity, token, { method: 'configuration.inspect', sessionId }, signal)
     if (result.state !== 'configuration') throw unavailable()
     return result.snapshot as AgentConfigurationSnapshot | null
   }
 
   async function setAcpConfiguration(identity: ActorIdentity, token: string, sessionId: string, request: ConfigurationCommand, signal: AbortSignal) {
-    const result = await acpActorCall(identity, token, { method: 'configuration.set', sessionId, ...request }, signal)
+    const result = await wire.call(identity, token, { method: 'configuration.set', sessionId, ...request }, signal)
     if (result.state === 'not-applied') throw new AgentMuxError('The original ACP choice or configuration revision changed.',
       'AGENT_CONFIGURATION_CHANGED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
     if (result.state !== 'configuration' || result.requestId !== request.requestId || !result.snapshot) throw unavailable()
@@ -151,7 +109,7 @@ export function createAcpActor(services: AcpWireServices & {
   }
 
   async function inspectAcpActor(identity: ActorIdentity, token: string, signal: AbortSignal): Promise<AcpActorSnapshot> {
-    const result = await acpActorCall(identity, token, { method: 'session.inspect' }, signal)
+    const result = await wire.call(identity, token, { method: 'session.inspect' }, signal)
     if (result.state === 'initializing') return { state: 'initializing' }
     if (result.state === 'ready' && typeof result.sessionId === 'string' && result.sessionId.trim()) {
       if (result.activePromptId !== undefined && typeof result.activePromptId !== 'string') throw unavailable()
@@ -167,14 +125,14 @@ export function createAcpActor(services: AcpWireServices & {
   }
 
   async function submitAcpPrompt(identity: ActorIdentity, token: string, command: Omit<Extract<ActorRequest, { method: 'prompt.start' }>, 'method'>, signal: AbortSignal) {
-    const result = await acpActorCall(identity, token, { method: 'prompt.start', ...command }, signal)
+    const result = await wire.call(identity, token, { method: 'prompt.start', ...command }, signal)
     if (result.state === 'accepted' && result.requestId === command.requestId) return { outcome: 'admitted' as const, requestId: command.requestId }
     if (result.state === 'busy' || result.state === 'not-applied') return { outcome: 'not-applied' as const, errorCode: result.state === 'busy' ? -32003 : -32602 }
     throw unavailable()
   }
 
   async function cancelAcpPrompt(identity: ActorIdentity, token: string, command: Omit<Extract<ActorRequest, { method: 'prompt.cancel' }>, 'method'>, signal: AbortSignal) {
-    const result = await acpActorCall(identity, token, { method: 'prompt.cancel', ...command }, signal)
+    const result = await wire.call(identity, token, { method: 'prompt.cancel', ...command }, signal)
     if (result.state !== 'stopped' || result.stopReason !== 'cancelled' || result.requestId !== command.requestId) {
       throw new AgentMuxError('The original ACP turn did not confirm cancellation. Its Session and Run are retained.', 'AGENT_ACP_CANCEL_UNCONFIRMED')
     }
@@ -394,62 +352,23 @@ export function createAcpActor(services: AcpWireServices & {
       await next.written
       return { state: 'accepted', requestId }
     }
-    const sockets = new Set<import('node:net').Socket>()
-    const server = createServer({ allowHalfOpen: true }, socket => {
-      sockets.add(socket)
-      socket.once('close', () => sockets.delete(socket))
-      const lines = new AgentMuxRpcLines()
-      socket.setTimeout(5_000, () => socket.destroy())
-      socket.on('error', () => socket.destroy())
-      let accepted = false, watching = false
-      socket.on('data', (chunk: Buffer) => {
-        try {
-          lines.accept(chunk, value => {
-            if (accepted) { socket.destroy(); return }
-            const request = acpRecord(value)
-            const command = acpRecord(request?.command)
-            if (!command || request?.actorId !== identity.actorId ||
-                request?.lifecycleOperationId !== identity.lifecycleOperationId || request?.processId !== identity.processId ||
-                typeof request.nonce !== 'string' || !/^[a-f0-9]{64}$/u.test(request.nonce)) { socket.destroy(); return }
-            const signed = { ...identity, nonce: request.nonce, command }
-            if (!verifies(signature(token, signed), request.proof)) { socket.destroy(); return }
-            accepted = true
-            if (command.method === 'session.watch' && snapshot.state === 'ready' && command.sessionId === snapshot.sessionId) {
-              watching = true
-              socket.setTimeout(0)
-              const send = (record: EventEnvelope) => {
-                const result = { state: 'observation', record }
-                if (socket.destroyed) return
-                if (socket.writableLength > 4 * 1024 * 1024) { socket.destroy(); return }
-                socket.write(rpcEncode({ result, proof: signature(token, { request: signed, result }) }))
-              }
-              watches.add(send)
-              socket.once('close', () => watches.delete(send))
-              for (const record of observations.values()) send(record)
-              for (const record of settledPermissions.values()) send(record)
-              for (const item of pending.values()) send(item.record)
-              if (observationGap) send(observationGap)
-              if (status) send(status)
-              if (configurationEvent) send(configurationEvent)
-              if (contextWindowEvent) send(contextWindowEvent)
-              return
-            }
-            void apply(command).then(result => {
-              if (!socket.destroyed) socket.end(rpcEncode({ result, proof: signature(token, { request: signed, result }) }))
-            }).catch(() => socket.destroy())
-          })
-        } catch { socket.destroy() }
-      })
-      socket.once('end', () => {
-        if (watching) socket.destroy()
-        else if (!accepted && !socket.writableEnded) socket.end()
-      })
+    const closeWire = await wire.listen(identity, token, {
+      apply,
+      watch(command, publish) {
+        if (command.method !== 'session.watch' || snapshot.state !== 'ready' || command.sessionId !== snapshot.sessionId) return
+        const send = (record: EventEnvelope) => publish({ state: 'observation', record })
+        watches.add(send)
+        for (const record of observations.values()) send(record)
+        for (const record of settledPermissions.values()) send(record)
+        for (const item of pending.values()) send(item.record)
+        if (observationGap) send(observationGap)
+        if (status) send(status)
+        if (configurationEvent) send(configurationEvent)
+        if (contextWindowEvent) send(contextWindowEvent)
+        return () => { watches.delete(send) }
+      }
     })
-    const path = socketPath(token)
-    server.listen(path)
-    await once(server, 'listening')
     try {
-      await chmod(path, 0o600)
       const { [ACP_ACTOR_TOKEN]: _token, [ACP_ACTOR_ID]: _actor, [ACP_ACTOR_LIFECYCLE]: _operation,
         AGENTMUX_HOOK_TOKEN: _hookToken, AGENTMUX_HOOK_URL: _hookUrl, ...env } = process.env
       const child = native = launchAcp(services, { command: plan.command, args: plan.args, cwd: plan.cwd, env, onNativeFrame })
@@ -497,8 +416,7 @@ export function createAcpActor(services: AcpWireServices & {
         process.off('SIGINT', stop)
       }
     } finally {
-      for (const socket of sockets) socket.destroy()
-      await new Promise<void>(resolve => server.close(() => resolve()))
+      await closeWire()
     }
   }
   return { inspect: inspectAcpActor, submitPrompt: submitAcpPrompt, cancelPrompt: cancelAcpPrompt, observe: observeAcpActor, respondPermission: respondAcpPermission, readConfiguration: readAcpConfiguration, setConfiguration: setAcpConfiguration, run: runAcpActor }
