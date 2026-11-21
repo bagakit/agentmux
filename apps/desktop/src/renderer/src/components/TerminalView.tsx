@@ -18,7 +18,7 @@ import { terminalCheckpointHistoryPolicy, terminalContinuationSteps } from '@age
 import { registerTerminalViewObservation, type TerminalInputGeometry } from '../lib/terminal-view-observation'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
-import { WebglAddon } from '@xterm/addon-webgl'
+import type { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal, type IBuffer, type IMarker } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { SemanticIcon, semanticIconComponent, type SemanticIconId } from '@agentmux/client-ui/icons'
@@ -125,6 +125,18 @@ const ThemeActionSearchIcon = semanticIconComponent('action.search')
 const ThemeNavigationUpIcon = semanticIconComponent('navigation.up')
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
+
+let webglModule: typeof WebglAddon | Promise<typeof WebglAddon | null> | null | undefined
+
+function importWebglAddon() {
+  return import('@xterm/addon-webgl').then(
+    ({ WebglAddon }) => webglModule = WebglAddon,
+    error => {
+      console.warn('[terminal] WebGL module unavailable; xterm DOM renderer remains active', error)
+      return webglModule = null
+    }
+  )
+}
 
 
 function terminalWrite(terminal: Terminal, data: string | Uint8Array): Promise<void> {
@@ -1012,6 +1024,7 @@ function TerminalViewOwner({
     let webgl: WebglAddon | null = null
     let webglContextLoss: { dispose(): void } | null = null
     let releaseWebglAccounting: (() => void) | undefined
+    let webglLoad: AbortController | undefined
     const observeDisposal = (operation: RendererTerminalCleanupContext['operation'], dispose: () => void): void => {
       let start: number | undefined, context: Omit<RendererTerminalCleanupContext, 'outcome'> | undefined
       try {
@@ -1047,17 +1060,9 @@ function TerminalViewOwner({
       } catch (error) { failure ??= { error } }
       if (failure) throw failure.error
     }
-    // Visibility owns only the GPU addon. The retained parser and Run attachment keep their
-    // existing lifetime, including ordered output while this Region is hidden.
-    const synchronizeWebglVisibility = (shown: boolean): void => {
-      incidents?.mark('visibility')
-      if (!shown) {
-        releaseWebgl()
-        return
-      }
-      if (webgl) return
+    const attachWebgl = (Addon: typeof WebglAddon): void => {
       try {
-        const addon = new WebglAddon()
+        const addon = new Addon()
         webgl = addon
         terminal.loadAddon(addon)
         webglContextLoss = addon.onContextLoss(() => {
@@ -1070,6 +1075,33 @@ function TerminalViewOwner({
         releaseWebgl()
         console.warn('[terminal] WebGL unavailable; xterm DOM renderer remains active', error)
       }
+    }
+    const cancelWebglLoad = (): void => {
+      webglLoad?.abort()
+      webglLoad = undefined
+    }
+    // The original parser and Attachment stay usable while only the display addon loads.
+    const synchronizeWebglVisibility = (shown: boolean): void => {
+      incidents?.mark('visibility')
+      if (!shown) {
+        cancelWebglLoad()
+        releaseWebgl()
+        return
+      }
+      if (webgl || webglLoad || webglModule === null) return
+      if (typeof webglModule === 'function') {
+        attachWebgl(webglModule)
+        return
+      }
+      const load = new AbortController()
+      webglLoad = load
+      void observeRead(webglModule ??= importWebglAddon(), load.signal).then(Addon => {
+        if (load.signal.aborted) return
+        webglLoad = undefined
+        if (Addon) attachWebgl(Addon)
+      }).catch(error => {
+        if (!load.signal.aborted) console.warn('[terminal] WebGL activation failed', error)
+      })
     }
     webglVisibilityRef.current = synchronizeWebglVisibility
     synchronizeWebglVisibility(visibleRef.current)
@@ -2158,6 +2190,7 @@ function TerminalViewOwner({
       cleanup(() => renderReady?.dispose())
       if (webglVisibilityRef.current === synchronizeWebglVisibility) webglVisibilityRef.current = null
       // Each retired owner releases independently; preserve the first original failure.
+      cleanup(cancelWebglLoad)
       cleanup(releaseWebgl)
       cleanup(() => oscHandlers.dispose())
       cleanup(() => kittyInputMode.dispose())
