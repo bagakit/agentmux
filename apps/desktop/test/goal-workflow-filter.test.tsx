@@ -139,7 +139,13 @@ it('keeps the stage when switching to List and supports keyboard discovery witho
 it('toggles Compact in place and retains the workbench preference and Goal actions across views', async () => {
   await mount()
   const current = useAppStore.getState().demands.api!
-  await act(async () => useAppStore.setState(state => ({ demands: { ...state.demands, api: { ...current, closureBasis: 'current-closeout' } } })))
+  const api: DemandRecord = { ...current, closureBasis: 'current-closeout',
+    plan: { revision: 1, alignmentRevision: 1, history: [], reviews: [],
+      nodes: [{ id: 'verify', title: 'Verify release', outcome: 'Release confirmed', dependsOn: [], criterionIds: ['release'], check: 'Read the delivery', executor: null }] },
+    planState: { revision: 1, done: 0, total: 1, next: ['verify'],
+      nodes: [{ id: 'verify', state: 'ready', column: 0, attempts: 0, staleCriteria: [], unknown: [], attempt: null }] }
+  }
+  await act(async () => useAppStore.setState(state => ({ demands: { ...state.demands, api } })))
   await search('Release')
   await dom.click(stage('attention'))
   const compact = '[aria-label="Compact goals"]'
@@ -163,6 +169,7 @@ it('toggles Compact in place and retains the workbench preference and Goal actio
   expect(original.querySelector('.goals-row__next')?.textContent).toBe(next)
   expect(action()).toBe(handoff)
   expect(original.querySelector('[data-goal-board-role]')?.textContent).toBe('Release lead')
+  expect(original.querySelector('[data-goal-plan-ring="0/1"]')?.getAttribute('aria-label')).toBe('0 of 1 Tickets passed')
   expect(original.querySelector('[data-goal-workflow-preview]')).toBeNull()
 
   const workbench = useAppStore.persist.getOptions()

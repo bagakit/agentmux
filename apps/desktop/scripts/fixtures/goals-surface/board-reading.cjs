@@ -191,7 +191,8 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     await click(compact)
     await waitFor(`${compactCollection} && ${compact}.getAttribute('aria-pressed') === 'true'`)
     assert.deepEqual(await ids(), visible, 'Changing density keeps the same Goal cards')
-    assert.ok(await heightOf(boardCard) < regularCard, 'Compact saves actual height on a Goal board card')
+    const compactCard = await heightOf(boardCard)
+    assert.ok(compactCard < regularCard, 'Compact saves actual height on a Goal board card')
     assert.equal(await evaluate(`Boolean(${boardCard}.querySelector('[data-goal-workflow-preview]'))`), false)
     assert.equal(await evaluate(`document.activeElement === ${compact}`), true)
     await take(width + '-' + theme + '-compact-board', width)
@@ -200,10 +201,17 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     const listRow = q('.goals-list [data-demand-id=' + JSON.stringify(startGoal) + ']')
     await waitFor(`${listRow} && ${compactCollection}`)
     const compactRow = await heightOf(listRow)
+    if (width === 1600) {
+      const nextColumns = await evaluate(`[...document.querySelectorAll('.goals-list .goals-row__next')].map(row => row.getBoundingClientRect().left)`)
+      assert.ok(nextColumns.length > 1 && Math.max(...nextColumns) - Math.min(...nextColumns) < 1,
+        'The next-step column aligns across wide compact rows with and without actions')
+    }
     await take(width + '-' + theme + '-compact-list', width)
     await click(compact)
     await waitFor(regularCollection)
-    assert.ok(await heightOf(listRow) > compactRow, 'Compact saves actual height on a Goal list row')
+    const regularRow = await heightOf(listRow)
+    assert.ok(regularRow > compactRow, 'Compact saves actual height on a Goal list row')
+    result.observations.push({ scene: 'compact-density', width, regularCard, compactCard, regularRow, compactRow })
     await take(width + '-' + theme + '-regular-list', width)
     await click(q('[aria-label="Board view"]'))
     await waitFor(`${boardCard}?.querySelector('[data-goal-workflow-preview]')`)
