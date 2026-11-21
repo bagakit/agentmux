@@ -53,7 +53,7 @@
 .note-block-content h2, .note-block-content h3 { font-size: var(--fs-title); font-weight: 600; }
 .note-block-content > :first-child { margin-top: 0; }
 .note-block-content pre, .note-embedded-content pre { white-space: pre-wrap; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-1); }
-.note-block-content blockquote, .note-embedded-content blockquote { margin: 12px 0; padding-left: 16px; border-left: 2px solid var(--line); color: var(--text-2); }
+:is(.note-block-content, .note-embedded-content) blockquote:not(.note-recall-card) { margin: 12px 0; padding-left: 16px; border-left: 2px solid var(--line); color: var(--text-2); }
 .note-block-content a, .note-embedded-content a { color: var(--green); }
 .note-block--folded > ul, .note-block--folded > ol, .note-block--folded > :not(:first-child) { display: none; }
 .note-block--folded::after { content: '…'; display: block; color: var(--text-3); }
