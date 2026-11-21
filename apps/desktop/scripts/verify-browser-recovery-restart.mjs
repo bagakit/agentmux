@@ -20,6 +20,8 @@ const repositoryRoot = resolve(import.meta.dirname, '../../..')
 const desktopRoot = join(repositoryRoot, 'apps/desktop')
 const privateCase = process.argv.includes('--case-private')
 const collaborationCase = process.argv.includes('--case-collaboration')
+const collaborationReceipt = process.env.AGENTMUX_BROWSER_COLLABORATION_RECEIPT
+assert.ok(!collaborationCase || collaborationReceipt, 'Pass the collaboration runner’s exact receipt path.')
 const zoomCase = process.argv.includes('--case-zoom')
 const taskDataCase = process.argv.includes('--case-task-data-outcomes')
 const dailyCase = process.argv.includes('--case-daily-workface')
@@ -1075,7 +1077,7 @@ async function consumeNativeProof(indexPath) {
 }
 function lastReceiptPath() {
   if(zoomCase)return join(repositoryRoot,'.tmp/browser-zoom-restart-last.json')
-  if(collaborationCase)return join(repositoryRoot,'.tmp/browser-collaboration-recovery-last.json')
+  if(collaborationCase)return collaborationReceipt
   if(taskDataCase)return join(repositoryRoot,'.tmp/browser-task-data-outcomes-last.json')
   if(dailyCase)return join(repositoryRoot,'.tmp/browser-daily-workface-last.json')
   return join(repositoryRoot,'.tmp',privateCase?(privateCrash?'browser-private-crash-restart-last.json':'browser-private-restart-last.json'):localRecoveryCase?`browser-local-recovery-${localRecoveryKind}-last.json`:framesCase?'browser-frame-observation-last.json':taskDownloadCase?'browser-task-outcome-download-last.json':downloadCase?'browser-files-download-last.json':uploadCase?'browser-files-upload-last.json':demonstrationCase?'browser-demonstration-last.json':overlayCase?'browser-overlay-last.json':taskAssetsCase?'browser-task-assets-last.json':browserToolsCase?'browser-tools-last.json':structuredCase?'browser-structured-output-last.json':outcomeCase?'browser-outcome-last.json':continuityCase?'browser-continuity-last.json':'browser-recovery-restart-last.json')
@@ -1109,7 +1111,7 @@ try {
     diagnoseTarget:process.argv.includes('--diagnose-demonstration-target'),
     capture:(probe,label,content,actualPageUrl=pageUrl)=>capture(probe,label,content??(demonstrationCase||taskAssetsCase||taskDownloadCase?'demonstration':overlayCase?'overlay':browserToolsCase?'page':structuredCase?'structured-output':'operations'),actualPageUrl),desktopRoot,userData,workspacePath,repositoryRoot,coreRoot})
   await Promise.all([mkdir(userData,{recursive:true}),mkdir(workspacePath,{recursive:true}),mkdir(codexHome,{recursive:true,mode:0o700}),mkdir(runtimeDirectory,{recursive:true}),...(collaborationCase || taskDataCase || dailyCase?[mkdir(join(root,'app-data'),{recursive:true})]:[])])
-  receipt.identityBefore=await identity();receipt.sourceCommit=collaborationCase?JSON.parse(await readFile(process.env.AGENTMUX_COLLABORATION_BUILD,'utf8')).candidate:(await exec('git',['rev-parse','HEAD'],{cwd:qualificationRoot})).stdout.trim()
+  receipt.identityBefore=await identity();receipt.sourceCommit=(await exec('git',['rev-parse','HEAD'],{cwd:qualificationRoot})).stdout.trim()
   if (privateApp) receipt.verifierCommit=(await exec('git',['rev-parse','HEAD'],{cwd:repositoryRoot})).stdout.trim()
   server=createServer((request,response)=>{
     if(privateScenario?.handlePrivateRequest(request,response,receipt))return
