@@ -24,7 +24,7 @@
   min-width: 0;
   display: flex;
   align-items: stretch;
-  gap: 0;
+  gap: var(--sp-1);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
@@ -46,8 +46,36 @@
   background: transparent;
   cursor: pointer;
 }
-.workbench-topology__tab-chip + .workbench-topology__tab-chip {
-  margin-left: calc(-1 * var(--sp-4));
+@media (any-pointer: coarse) {
+  .workbench-topology__tab-rail:has(> button) {
+    max-width: calc(3 * 36px + 2 * var(--sp-1));
+    scroll-snap-type: x mandatory;
+  }
+  button.workbench-topology__tab-chip { width: 36px; height: 36px; scroll-snap-align: start; }
+  .workbench-topology__tab-rail:has(> button:nth-child(4)) + .workbench-topology__browse { display: inline-flex; }
+}
+@media (any-pointer: coarse) and (max-width: 420px) {
+  .workbench-topology__tab-rail:has(> button) { max-width: calc(2 * 36px + var(--sp-1)); }
+  .workbench-topology__tab-rail:has(> button:nth-child(3)) + .workbench-topology__browse { display: inline-flex; }
+}
+.workbench-topology__browse {
+  display: none;
+  flex: 0 0 28px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  background: transparent;
+  cursor: pointer;
+}
+.workbench-topology__browse:hover, .workbench-topology__browse:focus-visible {
+  border-color: var(--focus-line);
+  color: var(--text);
+  background: var(--surface-3);
+  outline: none;
 }
 .workbench-topology__tab-glyph {
   position: relative;
@@ -96,7 +124,6 @@
 .workbench-topology__tab-chip.inspected,
 .workbench-topology__tab-chip:hover,
 .workbench-topology__tab-chip:focus-visible {
-  z-index: 20 !important;
   border-color: var(--focus-line);
   color: var(--text);
   background: var(--surface-3);
@@ -156,11 +183,10 @@
 .workbench-topology__inspector-regions__region-label small { display: block; color: var(--text-3); font-size: var(--fs-micro); }
 .workbench-topology__inspector-regions { width: 100%; }
 .workbench-topology__inspector {
-  position: absolute;
-  z-index: 30;
-  right: 0;
-  bottom: calc(100% + var(--sp-2));
-  display: none;
+  position: fixed;
+  z-index: var(--layer-tooltip);
+  display: grid;
+  gap: var(--sp-3);
   width: 280px;
   max-width: min(280px, 80vw);
   max-height: min(520px, 70vh);
@@ -173,17 +199,13 @@
   box-shadow: var(--elev-3), var(--hl);
   pointer-events: none;
 }
-.workbench-topology__inspector--portal {
-  position: fixed;
-  z-index: var(--layer-tooltip);
-  right: auto;
-  bottom: auto;
-  display: grid;
-  gap: var(--sp-3);
+.workbench-topology__inspector--preview {
+  z-index: var(--layer-popover);
+  pointer-events: auto;
 }
-.workbench-topology:hover .workbench-topology__inspector,
-.workbench-topology:focus-visible .workbench-topology__inspector,
-.workbench-topology:focus-within .workbench-topology__inspector { display: grid; gap: var(--sp-3); }
+.workbench-topology__inspector--preview .workbench-topology__inspector-head { padding-inline-end: 32px; }
+.workbench-topology__preview-close { position: absolute; inset-block-start: var(--sp-2); inset-inline-end: var(--sp-2); }
+.workbench-topology__preview-actions { display: flex; justify-content: flex-end; }
 .workbench-topology__inspector-head {
   display: grid;
   gap: 2px;

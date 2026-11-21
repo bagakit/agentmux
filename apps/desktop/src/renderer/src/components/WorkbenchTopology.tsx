@@ -4,9 +4,12 @@ import type { WorkbenchTab } from '../lib/workbench-tabs'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { Button } from '@agentmux/client-ui/components/Button'
+import { IconButton } from '@agentmux/client-ui/components/IconButton'
+import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { ResolvedAgentAvatar } from './AgentAvatar'
 import type { SelectorPresenceAgent } from './SelectorList'
-import { useWindowOverlayHost } from './WindowOverlayHost'
+import { DocumentOverlayPortal, useWindowOverlayHost } from './WindowOverlayHost'
 
 const ThemeObjectTerminalIcon = semanticIconComponent('object.terminal')
 const ThemeObjectBrowserIcon = semanticIconComponent('object.browser')
@@ -16,6 +19,9 @@ const ThemeObjectLauncherIcon = semanticIconComponent('object.launcher')
 const ThemeObjectAgentIcon = semanticIconComponent('object.agent')
 const ThemeObjectRegionIcon = semanticIconComponent('object.region')
 const ThemeObjectTopologyIcon = semanticIconComponent('object.topology')
+const ThemeActionCloseIcon = semanticIconComponent('action.close')
+const ThemeNavigationNextIcon = semanticIconComponent('navigation.next')
+const ThemeNavigationPreviousIcon = semanticIconComponent('navigation.previous')
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
 export type WorkbenchRegionDetail = RegionGeometry & {
@@ -40,6 +46,8 @@ export type WorkbenchTabDetail = {
   highlightedRegionIds?: readonly string[] | undefined
   regions: readonly WorkbenchRegionDetail[]
 }
+
+const entryKey = (tab: WorkbenchTabDetail) => tab.occurrenceKey ?? JSON.stringify([tab.tabId, tab.groupId])
 
 /**
  * A Tab's collapsed preview is a miniature of its actual workbench. One
@@ -165,17 +173,24 @@ export function WorkbenchTopology({ tabs, onSelectTab, interactive = true, enabl
 
   const popoverId = useId()
   const anchorRef = useRef<HTMLSpanElement>(null)
-  const inspectorRef = useRef<HTMLSpanElement>(null)
+  const railRef = useRef<HTMLSpanElement>(null)
+  const previewTrigger = useRef<HTMLButtonElement | null>(null)
+  const restoreFocus = useRef(false)
   const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [inspectorElement, setInspectorElement] = useState<HTMLElement | null>(null)
   const [inspectorPosition, setInspectorPosition] = useState<{ left: number; top: number } | null>(null)
   const active = tabs.find((tab) => tab.active) ?? tabs[0]
-  const entryKey = (tab: WorkbenchTabDetail, index: number) => tab.occurrenceKey ?? JSON.stringify([tab.tabId, index])
-  const [inspectedKey, setInspectedKey] = useState(active ? entryKey(active, tabs.indexOf(active)) : '')
-  const inspected = tabs.find((tab, index) => entryKey(tab, index) === inspectedKey) ?? active
+  const [inspectedKey, setInspectedKey] = useState(active ? entryKey(active) : '')
+  const [previewKey, setPreviewKey] = useState<string | null>(null)
+  const [railAtEnd, setRailAtEnd] = useState(false)
+  const canBrowse = interactive && tabs.length > 2
+  const preview = interactive && enabled ? tabs.find(tab => entryKey(tab) === previewKey) : undefined
+  const inspected = preview ?? tabs.find(tab => entryKey(tab) === inspectedKey) ?? active
   const [aspectRatio, setAspectRatio] = useState(16 / 10)
-  const label = `${tabs.length} ${tabs.length === 1 ? 'Tab' : 'Tabs'}. Hover or focus a Tab to inspect its Regions and recent activity.`
+  const label = `${tabs.length} ${tabs.length === 1 ? 'Tab' : 'Tabs'}. Hover or focus a Tab to inspect its Regions and recent activity.${interactive ? ' Tap a Tab to preview it before opening.' : ''}`
   const overlayHost = useWindowOverlayHost()
-  const inspectorInPortal = enabled && inspectorOpen && overlayHost !== null
+  const tooltipOpen = enabled && inspectorOpen && !preview && overlayHost !== null
+  const inspectorVisible = Boolean(preview) || tooltipOpen
 
   const inspectTab = (key: string) => {
     setInspectedKey(key)
@@ -186,21 +201,24 @@ export function WorkbenchTopology({ tabs, onSelectTab, interactive = true, enabl
     if (!enabled) setInspectorOpen(false)
   }, [enabled])
   useEffect(() => {
-    if (!inspectorInPortal) return
+    if (previewKey !== null && !preview) setPreviewKey(null)
+  }, [preview, previewKey])
+  useEffect(() => {
+    if (!tooltipOpen) return
     const dismiss = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setInspectorOpen(false)
     }
     document.addEventListener('keydown', dismiss, true)
     return () => document.removeEventListener('keydown', dismiss, true)
-  }, [inspectorInPortal, document])
+  }, [tooltipOpen, document])
 
   useIsomorphicLayoutEffect(() => {
-    if (!inspectorInPortal) {
+    if (!inspectorVisible) {
       setInspectorPosition(null)
       return
     }
-    const anchor = anchorRef.current
-    const inspector = inspectorRef.current
+    const anchor = preview && previewTrigger.current?.isConnected ? previewTrigger.current : anchorRef.current
+    const inspector = inspectorElement
     if (!anchor || !inspector) return
     const viewportGap = 8
     const updatePosition = () => {
@@ -233,30 +251,19 @@ export function WorkbenchTopology({ tabs, onSelectTab, interactive = true, enabl
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [inspected, inspectorInPortal, aspectRatio, document])
+  }, [inspected, inspectorVisible, inspectorElement, preview, aspectRatio, document])
 
-  const inspectorClassName = `workbench-topology__inspector${inspectorInPortal ? ' workbench-topology__inspector--portal' : ''}`
-  const inspector = (
-    <span
-      ref={inspectorRef}
-      id={popoverId}
-      className={inspectorClassName}
-      role="tooltip"
-      style={inspectorInPortal
-        ? {
-            left: inspectorPosition?.left ?? 0,
-            top: inspectorPosition?.top ?? 0,
-            visibility: inspectorPosition ? 'visible' : 'hidden'
-          }
-        : undefined}
-    >
-      <span className="workbench-topology__inspector-head">
-        <span><ThemeObjectTopologyIcon size={13} /><strong>{inspected?.title ?? 'Workbench'}</strong></span>
-        {inspected?.locationLabel ? <small>{inspected.locationLabel}</small> : null}
+  const title = inspected?.title ?? 'Workbench'
+  const inspectorStyle = { left: inspectorPosition?.left ?? 0, top: inspectorPosition?.top ?? 0, visibility: inspectorPosition ? 'visible' as const : 'hidden' as const }
+  const inspectorBody = <>
+    <span className="workbench-topology__inspector-head">
+      <span><ThemeObjectTopologyIcon size={13} aria-hidden="true" />
+        {preview ? <Dialog.Title asChild><strong title={title}>{title}</strong></Dialog.Title> : <strong title={title}>{title}</strong>}
       </span>
-      {inspected ? <WorkbenchRegionMap regions={inspected.regions} aspectRatio={aspectRatio} highlightedRegionIds={inspected.highlightedRegionIds} className="workbench-topology__inspector-regions" /> : null}
+      {inspected?.locationLabel ? <small>{inspected.locationLabel}</small> : null}
     </span>
-  )
+    {inspected ? <WorkbenchRegionMap regions={inspected.regions} aspectRatio={aspectRatio} highlightedRegionIds={inspected.highlightedRegionIds} className="workbench-topology__inspector-regions" /> : null}
+  </>
 
   return (
     <span
@@ -265,40 +272,89 @@ export function WorkbenchTopology({ tabs, onSelectTab, interactive = true, enabl
       tabIndex={interactive ? 0 : undefined}
       role="group"
       aria-label={label}
-      aria-describedby={inspectorInPortal ? popoverId : undefined}
+      aria-describedby={tooltipOpen ? popoverId : undefined}
       title={label}
       onMouseEnter={() => { if (enabled) setInspectorOpen(true) }}
       onMouseLeave={() => setInspectorOpen(false)}
-      onFocus={() => { if (enabled) setInspectorOpen(true) }}
+      onFocus={event => { if (enabled && event.target === event.currentTarget) setInspectorOpen(true) }}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setInspectorOpen(false)
       }}
     >
-      <span className="workbench-topology__tab-rail" role="group" aria-label="Tabs">
+      <span ref={railRef} className="workbench-topology__tab-rail" role="group" aria-label="Tabs" onScroll={canBrowse ? event => {
+        const rail = event.currentTarget
+        setRailAtEnd(rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 1)
+      } : undefined}>
         {tabs.map((tab, index) => (
           <TabEntry
             {...(interactive ? { type: 'button' as const } : {})}
-            className={`workbench-topology__tab-chip${tab.active ? ' active' : ''}${inspectorOpen && tab === inspected ? ' inspected' : ''}`}
-            key={entryKey(tab, index)}
-            style={{ zIndex: index + 1 }}
+            className={`workbench-topology__tab-chip${tab.active ? ' active' : ''}${inspectorVisible && tab === inspected ? ' inspected' : ''}`}
+            key={entryKey(tab)}
             data-topic-tab-id={tab.tabId}
             aria-pressed={interactive ? tab.active : undefined}
             aria-label={`T${index + 1}: ${tab.title}${tab.locationLabel ? ` · ${tab.locationLabel}` : ''}, ${tab.regions.length} ${tab.regions.length === 1 ? 'Region' : 'Regions'}${tab.regions.some(region => tab.highlightedRegionIds?.includes(region.regionId)) ? '. Current Agent Region highlighted' : ''}`}
             title={`${tab.title} · ${tab.regions.length} ${tab.regions.length === 1 ? 'Region' : 'Regions'}`}
-            onMouseEnter={() => inspectTab(entryKey(tab, index))}
-            onFocus={() => inspectTab(entryKey(tab, index))}
+            onMouseEnter={!interactive ? () => inspectTab(entryKey(tab)) : undefined}
+            onPointerEnter={interactive ? event => { if (event.pointerType !== 'touch') inspectTab(entryKey(tab)) } : undefined}
+            onFocus={() => inspectTab(entryKey(tab))}
             onPointerDown={interactive ? (event) => event.stopPropagation() : undefined}
             onKeyDown={interactive ? (event) => event.stopPropagation() : undefined}
             onClick={(event) => {
               setInspectorOpen(false)
-              if (interactive) { event.stopPropagation(); onSelectTab?.(tab.tabId, tab.groupId) }
+              if (!interactive) return
+              event.stopPropagation()
+              if ('pointerType' in event.nativeEvent && event.nativeEvent.pointerType === 'touch') {
+                if (!enabled) return
+                previewTrigger.current = event.currentTarget as HTMLButtonElement
+                restoreFocus.current = false
+                setPreviewKey(entryKey(tab))
+                return
+              }
+              onSelectTab?.(tab.tabId, tab.groupId)
             }}
           >
             <WorkbenchTabGlyph tab={tab} />
           </TabEntry>
         ))}
       </span>
-      {inspectorInPortal ? createPortal(inspector, overlayHost) : null}
+      {canBrowse ? <button type="button" className="workbench-topology__browse"
+        aria-label={railAtEnd ? 'Show first Tabs' : 'Show more Tabs'} title={railAtEnd ? 'Show first Tabs' : 'Show more Tabs'}
+        onPointerDown={event => event.stopPropagation()} onClick={event => {
+          event.stopPropagation()
+          setInspectorOpen(false)
+          const rail = railRef.current
+          if (rail) rail.scrollLeft = rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 1 ? 0 : rail.scrollLeft + rail.clientWidth
+        }}>
+        {railAtEnd ? <ThemeNavigationPreviousIcon size={14} /> : <ThemeNavigationNextIcon size={14} />}
+      </button> : null}
+      {tooltipOpen && overlayHost ? createPortal(<span ref={setInspectorElement} id={popoverId} role="tooltip"
+        className="workbench-topology__inspector workbench-topology__inspector--portal" style={inspectorStyle}>{inspectorBody}</span>, overlayHost) : null}
+      {preview ? <Dialog.Root modal={false} open onOpenChange={open => { if (!open) setPreviewKey(null) }}>
+        <DocumentOverlayPortal component={Dialog.Portal}>
+          <Dialog.Content ref={setInspectorElement} className="workbench-topology__inspector workbench-topology__inspector--preview"
+            style={inspectorStyle} aria-describedby={undefined}
+            onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}
+            onEscapeKeyDown={() => { restoreFocus.current = true }}
+            onCloseAutoFocus={event => {
+              event.preventDefault()
+              if (!restoreFocus.current) return
+              restoreFocus.current = false
+              const trigger = previewTrigger.current
+              if (trigger?.isConnected && trigger.ownerDocument === document) {
+                trigger.focus({ preventScroll: true })
+                setInspectorOpen(false)
+              }
+            }}>
+            {inspectorBody}
+            <Dialog.Close asChild><IconButton type="button" className="workbench-topology__preview-close" aria-label="Close Tab preview"
+              onClick={() => { restoreFocus.current = true }}><ThemeActionCloseIcon size={14} aria-hidden="true" /></IconButton></Dialog.Close>
+            {onSelectTab ? <div className="workbench-topology__preview-actions"><Button type="button" variant="primary" onClick={() => {
+              setPreviewKey(null)
+              onSelectTab(preview.tabId, preview.groupId)
+            }}>Open Tab</Button></div> : null}
+          </Dialog.Content>
+        </DocumentOverlayPortal>
+      </Dialog.Root> : null}
     </span>
   )
 }
