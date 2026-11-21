@@ -22,7 +22,7 @@ type Dependencies = {
 }
 const sameRun = (a: AgentMuxRunRef, b: AgentMuxRunRef) => a.runId === b.runId
 const terminal = (phase: AgentMuxContinuitySupervision['phase']) => ['settled', 'cancelled', 'paused'].includes(phase)
-const reobservableReasons = ['runtime-unverified', 'provider-unverified', 'exit-outcome-unverified', 'operation-unconfirmed', 'original-operation-unconfirmed']
+const reobservableReasons = ['runtime-unverified', 'lifecycle-unverified', 'provider-unverified', 'exit-outcome-unverified', 'operation-unconfirmed', 'original-operation-unconfirmed']
 const operationInput = (op: AgentMuxContinuityOperation): AgentMuxAgentContinuityInput => ({ ...optionalInputEpoch(op.inputEpoch), agentSessionId: op.agentSessionId,
   ...(op.moteMainEntry ? { moteMainEntry: structuredClone(op.moteMainEntry) } : {}),
   operationId: op.operationId, ...(op.standingIntent ? { standingIntent: op.standingIntent } : {}), expectedRun: op.previousRun, trigger: op.trigger, policy: op.policy,
@@ -315,12 +315,29 @@ export class AgentSessionContinuitySupervisor {
     if (!active || !root.nativeTarget || !matchesProviderNativeSessionTarget(root.nativeTarget, session.nativeHandle) ||
       !matchesProviderNativeSessionTarget(root.nativeTarget, active.nativeTarget) || !matchesProviderNativeSessionTarget(active.nativeTarget, session.nativeHandle)) return await settle('paused', 'original-target-changed')
     const nativeTarget = root.nativeTarget
-    // A failed lifecycle read is not evidence that Stop is absent.
-    const lifecycle = await this.deps.lifecycle(id)
+    if (supervision.observationError && root.nextActionAt !== undefined && root.nextActionAt > Date.now()) {
+      this.at(id, rootId, root.nextActionAt, () => this.wake(id)); return
+    }
+    const recheckObservation = async (error: unknown, reason: 'lifecycle-unverified' | 'runtime-unverified', process?: AgentMuxContinuitySupervision['process']) => {
+      if (this.disposed) return
+      const now = Date.now(), rechecks = root.rechecks + 1
+      const nextActionAt = rechecks < root.policy.recheckMaxAttempts ? Math.min(Number.MAX_SAFE_INTEGER, now + root.policy.recheckIntervalMs) : undefined
+      await this.save(session, root, { ...supervision, phase: nextActionAt === undefined ? 'paused' : supervision.phase,
+        reason, observedAt: now, ...(process ? { process } : {}),
+        observationError: { code: error instanceof AgentMuxError ? error.code : 'AGENT_CONTINUITY_OBSERVATION_UNCONFIRMED',
+          message: error instanceof Error ? error.message : String(error), observedAt: now } }, undefined,
+        { rechecks, ...(nextActionAt === undefined ? {} : { nextActionAt }) })
+      if (nextActionAt !== undefined) this.at(id, rootId, nextActionAt, () => this.wake(id))
+    }
+    // A failed lifecycle read cannot clear a Stop or consume the scheduled retry.
+    let lifecycle: Awaited<ReturnType<Dependencies['lifecycle']>>
+    try { lifecycle = await this.observation(() => this.deps.lifecycle(id)) }
+    catch (error) { return await recheckObservation(error, 'lifecycle-unverified') }
     const activeRun = active.newRun ?? (active.frontendReconnect || active.kind === 'reattachable' ? active.previousRun : undefined)
     const startRefused = active.kind === 'unavailable' && active.reason === 'start-not-applied'
-    if (lifecycle?.kind === 'stop' && sameRun(lifecycle.expectedRun, session.run) &&
-      (activeRun && sameRun(activeRun, session.run) || startRefused && sameRun(active.previousRun, session.run))) return await settle('cancelled', 'user-stop')
+    const controlledRun = activeRun ?? (startRefused ? active.previousRun : undefined)
+    if (lifecycle?.kind === 'stop' && controlledRun && sameRun(lifecycle.expectedRun, session.run) &&
+      sameRun(controlledRun, session.run)) return await settle('cancelled', 'user-stop')
     const cancellation = supervision.cancellation
     if (cancellation && activeRun && sameRun(cancellation.run, activeRun) &&
       sameRun(cancellation.run, session.run) && matchesProviderNativeSessionTarget(root.nativeTarget, cancellation.nativeTarget) && matchesProviderNativeSessionTarget(cancellation.nativeTarget, session.nativeHandle)) return await settle('cancelled', 'explicit-cancellation')
@@ -355,6 +372,7 @@ export class AgentSessionContinuitySupervisor {
         interruptedWorking: false, recoveryInputs: { reminder: '', continuation: '' } }
       const next = { ...supervision, phase: 'observing' as const, reason: 'attempt-admitted', activeAttemptOperationId: operationId, attemptCount, observedAt: Date.now() }
       delete next.nextAttemptAt
+      delete next.observationError
       await this.save(session, root, next, attempt, { rechecks: 0 })
       if (!this.disposed) await this.deps.perform(operationInput(attempt), rootId)
     }
@@ -372,9 +390,6 @@ export class AgentSessionContinuitySupervisor {
       }
       return await settle('paused', 'original-start-unconfirmed')
     }
-    if (supervision.process?.state === 'unknown' && root.nextActionAt !== undefined && root.nextActionAt > Date.now()) {
-      this.at(id, rootId, root.nextActionAt, () => this.wake(id)); return
-    }
     let run: CtxmuxAdapterRun
     try {
       const watchError = this.watchErrors.get(id); this.watchErrors.delete(id)
@@ -382,16 +397,7 @@ export class AgentSessionContinuitySupervisor {
       run = await this.observation(() => this.deps.status(session)); if (run.state.type === 'running') await this.watch(id, run); else this.closeWatch(id)
     }
     catch (error) {
-      if (this.disposed) return
-      const rechecks = root.rechecks + 1
-      const nextActionAt = rechecks < root.policy.recheckMaxAttempts ? Math.min(Number.MAX_SAFE_INTEGER, Date.now() + root.policy.recheckIntervalMs) : undefined
-      await this.save(session, root, { ...supervision, phase: nextActionAt === undefined ? 'paused' : 'observing', reason: 'runtime-unverified',
-        observedAt: Date.now(), process: { run: { ...session.run }, state: 'unknown', observedAt: Date.now() },
-        observationError: { code: error instanceof AgentMuxError ? error.code : 'AGENT_CONTINUITY_OBSERVATION_UNCONFIRMED',
-          message: error instanceof Error ? error.message : String(error), observedAt: Date.now() } }, undefined,
-        { rechecks, ...(nextActionAt === undefined ? {} : { nextActionAt }) })
-      if (nextActionAt !== undefined) this.at(id, rootId, nextActionAt, () => this.wake(id))
-      return
+      return await recheckObservation(error, 'runtime-unverified', { run: { ...session.run }, state: 'unknown', observedAt: Date.now() })
     }
     if (run.runId !== session.run.runId || run.workspacePath !== session.workspacePath) return await settle('paused', 'current-run-changed')
     const process = { run: { ...session.run }, state: run.state.type, observedAt: Date.now(),
