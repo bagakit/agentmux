@@ -37,7 +37,10 @@ async function task(value: 'start' | 'existing') {
 }
 async function pane(visible = true, initialTask: 'start' | 'existing' = 'existing') {
   await dom.render(<SettingsPanel initialSection="remote-execution" visible={visible} onClose={close} />)
-  if (visible) await task(initialTask)
+  if (visible) {
+    await task(initialTask)
+    if (initialTask === 'start') await click('Choose a custom startup directory')
+  }
 }
 async function click(text: string) {
   const found = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].filter(node => !node.closest('[hidden],[inert]') && node.textContent?.trim() === text)
@@ -86,17 +89,17 @@ it.each(['remote-project', 'remote-agent', 'remote-workspace'] as const)('new %s
   expect(launch).not.toHaveBeenCalled()
 })
 
-it('actual Settings catalog unifies Environment with distinct Host and Remote owners while visited Host drafts survive navigation', async () => {
-  expect(settingsNavGroups('').slice(0, 3).map(group => [group.id, group.items.map(item => item.id).filter(id => group.id !== 'environment' || ['hosts', 'remote-execution', 'mobile'].includes(id))])).toMatchObject([
-    ['preferences', expect.any(Array)], ['environment', ['hosts', 'remote-execution', 'mobile']], ['agents', expect.any(Array)]])
+it('Cluster Settings uses the same saved Host editor after opening Quick', async () => {
+  expect(settingsNavGroups('').find(group => group.id === 'cluster')?.items.map(item => item.id)).toEqual(['hosts', 'devices', 'network-node', 'remote-execution'])
   expect(visibleSettingsSections('remote execution').map(item => item.id)).toContain('remote-execution')
-  await dom.render(<SettingsPanel initialSection="hosts" navigationRequest={{ section: 'hosts', hostId: 'remote' }} onClose={close} />)
+  await dom.render(<SettingsPanel initialSection="hosts" navigationRequest={{ section: 'hosts', hostId: 'remote', field: 'connection' }} onClose={close} />)
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-host-name]')).toBeTruthy())
   const input = dom.container.querySelector<HTMLInputElement>('[data-host-name]')!
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Authored route draft'); input.dispatchEvent(new Event('input', { bubbles: true })) })
-  await dom.click('.remote-foundation button')
+  await dom.click('.settings-sidebar [data-settings-target="remote-execution"]')
+  await task('existing')
   expect(dom.container.querySelector('[data-settings-pane="remote-execution"] .agent-work-setup')).toBeNull()
-  expect(dom.container.querySelector('[role=tab][aria-selected=true]')?.textContent).toContain('Existing work')
-  await dom.click('.settings-sidebar [data-settings-target="hosts"]')
+  await dom.click('.settings-sidebar [data-settings-target="network-node"]')
   expect(dom.container.querySelector('[data-host-name]')).toBe(input); expect(input.value).toBe('Authored route draft')
 })
 
@@ -106,7 +109,7 @@ it('ordinary remote work is discoverable without a synthetic binding and opens i
   expect(dom.container.querySelectorAll('.remote-execution-library [data-resource-row]')).toHaveLength(2)
   expect(dom.container.querySelector('[data-resource-row="ordinary-local"]')).toBeNull()
   await dom.click('[data-resource-row="ordinary-remote"]')
-  expect(dom.container.querySelector('[data-remote-session="ordinary-remote"]')?.textContent).toContain('Remote Workspace')
+  expect(dom.container.querySelector('[data-remote-session="ordinary-remote"]')?.textContent).toContain('Agent runs on')
   expect(dom.container.querySelector('[data-remote-session="ordinary-remote"]')?.textContent).toContain('/original/remote')
   expect(observe).not.toHaveBeenCalled()
   await click('Open original work')
@@ -180,13 +183,12 @@ it('hiding Settings stops only its selected binding reader and retains original 
   expect(useAppStore.getState().sessions).toEqual([ordinary, split, composerSession('ordinary-local')])
 })
 
-it('Host service observation begins only when its disclosure is opened and closes its own pending read', async () => {
+it('Host service observation closes its pending read when its initially open disclosure is closed', async () => {
   const signals: AbortSignal[] = []
   const inspect = vi.spyOn(api.hosts, 'inspect').mockImplementation((_host, options) => { signals.push(options!.signal!); return new Promise(() => {}) })
   await dom.render(<HostSettingsPane config={config} active onSave={async () => {}} />)
-  expect(inspect).not.toHaveBeenCalled()
-  const disclosure = [...dom.container.querySelectorAll<HTMLDetailsElement>('.remote-host-section')].find(node => node.querySelector('summary')!.textContent!.startsWith('Service status'))!
-  await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')) })
+  const disclosure = [...dom.container.querySelectorAll<HTMLDetailsElement>('.remote-host-section')].find(node => node.querySelector('summary')!.textContent!.includes('Live metrics and runtime'))!
+  expect(disclosure.open).toBe(true)
   expect(inspect).toHaveBeenCalledOnce(); expect(signals[0]!.aborted).toBe(false)
   await act(async () => { disclosure.open = false; disclosure.dispatchEvent(new Event('toggle')) })
   expect(signals[0]!.aborted).toBe(true); expect(useAppStore.getState().agentComposerDrafts.retained).toBe('Keep the authored input')
@@ -198,13 +200,13 @@ it('task views keep the exact preparation nodes and authored arrangement without
   const setup = dom.container.querySelector('.agent-work-setup')!, project = setup.querySelector('[aria-label="Working folder for this arrangement"]')!
   await task('existing')
   expect(setup.isConnected, 'Changing tasks must keep the original preparation nodes mounted').toBe(true)
-  expect(setup.closest<HTMLElement>('[role=tabpanel]')!.hidden).toBe(true)
+  expect(setup.closest<HTMLElement>('.remote-execution-prepare')!.hidden).toBe(true)
   await task('start')
   expect(dom.container.querySelector('.agent-work-setup')).toBe(setup)
   expect(setup.querySelector('[aria-label="Working folder for this arrangement"]')).toBe(project)
   expect(setup.getAttribute('data-work-mode')).toBe('remote-project')
   expect(project.textContent).toContain('Atlas')
-  expect(setup.closest<HTMLElement>('[role=tabpanel]')!.hidden).toBe(false)
+  expect(setup.closest<HTMLElement>('.remote-execution-prepare')!.hidden).toBe(false)
   expect(useAppStore.getState().agentComposerDrafts.retained).toBe('Keep the authored input')
   expect(home).not.toHaveBeenCalled(); expect(launch).not.toHaveBeenCalled()
 })

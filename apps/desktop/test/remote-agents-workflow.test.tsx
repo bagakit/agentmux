@@ -27,15 +27,19 @@ beforeEach(() => {
   vi.spyOn(api.executors, 'discover').mockImplementation(async hostId => ({ routeHostId: hostId, runtimeId: 'runtime-' + hostId,
     executors: [{ executorId: 'codex', label: 'Original Core Agent', providerId: 'codex', command: '/original/codex', source: 'registered', configRevision: 'revision-' + hostId, availability: 'available' }] }))
 })
-const mount = () => dom.render(<ClusterQuickSettingsPane config={config} active onClose={close} onNavigate={() => {}} navigationRequest={{ section: 'remote-execution', field: 'prepare' }} />)
-async function select(label: string, value: string) { await act(async () => { const element = dom.container.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!; expect(element).not.toBeNull(); element.value = value; element.dispatchEvent(new Event('change', { bubbles: true })) }) }
-const prepare = () => dom.click('[data-remote-prepare]')
+async function mount() {
+  await dom.render(<ClusterQuickSettingsPane config={config} active onClose={close} onNavigate={() => {}} navigationRequest={{ section: 'remote-execution', field: 'prepare' }} />)
+  const custom = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Choose a custom startup directory')!
+  await act(async () => custom.click())
+}
+const select = (label: string, value: string) => chooseField(dom.container.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!, value)
+const prepare = () => dom.click('.agent-work-setup__actions .primary-button')
 function deferred<T>() { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail }); return { promise, resolve, reject } }
 
 it('prepares the current local project with only an Agent device, then the original Launcher sends exact Agent cwd and local tools', async () => {
   const launch = vi.spyOn(api.sessions, 'launchAgent').mockReturnValue(new Promise(() => {})), stop = vi.spyOn(api.sessions, 'stop')
   const original = useAppStore.getState(), navigation = fileNavigationSelection(original)
-  await mount(); expect(dom.container.querySelector('[aria-label="Project for remote Agent"]')).not.toBeNull()
+  await mount(); expect(dom.container.querySelector('[aria-label="Working folder for this arrangement"]')).not.toBeNull()
   expect(dom.container.querySelector('.remote-execution-intro')).toBeNull()
   await select('Agent runs on', remote.id)
   expect(fileNavigationSelection(useAppStore.getState())).toBe(navigation); expect(api.hosts.home).not.toHaveBeenCalled()
@@ -68,7 +72,7 @@ it('late preparation cannot overwrite a newer device intent, while an accepted d
   await act(async () => pending.resolve(home))
   expect(open).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled()
   expect(useAppStore.getState().config!.workspaces).toContainEqual(home)
-  expect(dom.container.querySelector<HTMLSelectElement>('[aria-label="Agent runs on"]')!.value).toBe(other.id)
+  expect(dom.container.querySelector<HTMLButtonElement>('[aria-label="Agent runs on"]')!.dataset.value).toBe(other.id)
   expect(useAppStore.getState().activeWorkspaceId).toBe('workspace')
 })
 
@@ -130,15 +134,21 @@ it.each([false, true])('an unconfirmed device choice cannot launch the old targe
   expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')!.disabled).toBe(false)
   const pending = deferred<{ routeHostId: string; homeDirectory: string }>(), otherHome = { ...home, id: 'other-home', hostId: other.id, path: '/Users/other-agent' }
   vi.mocked(api.hosts.home).mockReturnValue(pending.promise); vi.mocked(api.workspaces.add).mockResolvedValue(otherHome)
-  // Inside the Launcher the device is the Agent section's Runs on field.
-  await chooseField(dom.container.querySelector<HTMLButtonElement>('.launcher-agent-device [aria-label="Runs on"]')!, other.id)
+  await dom.click('[aria-label="Agent location"]')
+  const editor = document.querySelector<HTMLElement>('.launcher-work-arrangement__dialog')!
+  await chooseField(editor.querySelector<HTMLButtonElement>('[aria-label="Agent runs on"]')!, other.id)
+  await act(async () => [...editor.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Apply')!.click())
   expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')!.disabled).toBe(true)
   await dom.click('.launcher-launch-button')
   await act(async () => { for (const key of ['ctrlKey', 'metaKey']) dom.container.querySelector('[aria-label="Agent prompt"]')!.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter',code:'Enter',[key]:true,bubbles:true})) })
   expect(launch).not.toHaveBeenCalled()
   await act(async () => { if (failure) pending.reject(new Error('Original device home read failed')); else pending.resolve({ routeHostId: other.id, homeDirectory: otherHome.path }) })
-  expect(dom.container.querySelector<HTMLButtonElement>('.launcher-agent-device [aria-label="Runs on"]')!.dataset.value).toBe(failure ? remote.id : other.id)
-  if (failure) expect(dom.container.querySelector('.launcher-agent-device__status[data-state="failed"]')).not.toBeNull()
+  const adoptedDevice = failure ? remote : other
+  expect(dom.container.querySelector('.launcher-work-arrangement__name')?.textContent).toBe(`${adoptedDevice.label} · ${adoptedDevice.id}`)
+  if (failure) {
+    expect(editor.querySelector('.agent-work-setup__error')).not.toBeNull()
+    await act(async () => editor.querySelector<HTMLButtonElement>('[aria-label="Close Agent device editor"]')!.click())
+  }
   await vi.waitFor(() => expect(dom.container.querySelector<HTMLButtonElement>('.launcher-launch-button')!.disabled).toBe(false))
   await dom.click('.launcher-launch-button')
   expect(launch).toHaveBeenCalledWith(expect.objectContaining({ hostId: failure ? remote.id : other.id, workspacePath: failure ? home.path : otherHome.path,
