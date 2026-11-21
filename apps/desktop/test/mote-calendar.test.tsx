@@ -150,7 +150,7 @@ describe('Mote calendar original schedule consumer', () => {
     const dialog = () => document.body.querySelector<HTMLElement>('.schedule-subscription-dialog')
     await vi.waitFor(() => expect(dialog()?.textContent).toContain('DreamingRSI'))
     expect(calls.mock.calls.some(([method]) => method === 'schedule.subscribe')).toBe(false)
-    expect(dialog()!.textContent).toContain('Each schedule reuses a dedicated thread by default')
+    expect(dialog()!.textContent).toContain('New subscriptions reuse a dedicated thread by default')
     const pick = dialog()!.querySelector<HTMLButtonElement>('[aria-label="Subscribe to DreamingRSI"]')!
     expect(pick.closest('li')?.textContent).toContain('Every week')
     expect(dialog()!.querySelector('form')).toBeNull()
@@ -200,6 +200,34 @@ describe('Mote calendar original schedule consumer', () => {
     expect(subscribe('DreamingRSI')).not.toBeNull()
     expect(subscribe('Goal progress check')).toBeNull()
     expect(fixture!.manager.list()).toHaveLength(0)
+  })
+
+  it('opens the original care settings from the official schedule catalog', async () => {
+    await owner([])
+    const read = vi.spyOn(api.motePreferences, 'read').mockImplementation(async input => {
+      if (input.kind !== 'quick') throw new Error('Expected quick preferences')
+      return { kind: input.kind, target: input.target, status: 'unconfirmed', source: null, defaults: null, choices: null, main: null,
+        issue: 'Fixture keeps original preferences unavailable.' }
+    })
+    try {
+      await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+      await button('Subscribe')
+      const manage = () => document.querySelector<HTMLButtonElement>('[aria-label="Manage automatic care"]')
+      await vi.waitFor(() => expect(manage()).toBeTruthy())
+      expect(manage()!.closest('li')?.querySelector('[aria-label="Subscribe to Automatic care (Heartbeat)"]')).toBeNull()
+      await act(async () => { manage()!.click() })
+      await vi.waitFor(() => expect(document.querySelector('.mote-quick-mode-dialog .mote-quick-mode__heartbeat')).toBeTruthy())
+      expect(read).toHaveBeenCalledWith({ kind: 'quick', target: moteTarget, includeChoices: false })
+      expect(read.mock.calls.every(([input]) => input.kind === 'quick' && input.includeChoices === false)).toBe(true)
+      expect(document.querySelector('.mote-quick-mode-dialog [aria-label="Conversation settings"]')).toBeNull()
+      expect(api.schedule.subscribe).not.toHaveBeenCalled()
+      expect(fixture!.manager.list()).toHaveLength(0)
+      await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Close automatic care"]')!.click() })
+      expect(document.querySelector('.mote-quick-mode-dialog')).toBeNull()
+      expect(manage()).toBeTruthy()
+    } finally {
+      read.mockRestore()
+    }
   })
 
   it('customizes the subscription inline and saves the exact timing and Thread policy', async () => {

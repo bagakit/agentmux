@@ -174,6 +174,9 @@ if (subscriptionProof) {
         defaultTiming: { everyMs: day }, reference: { pluginId: 'agentmux.builtins', version: '1.0.0', scheduleId: 'commitment-review', digest: '8'.repeat(64) } },
       { title: 'Goal progress check', description: 'Review active AgentMux Goals for stalled work and decisions that need attention.', source: 'official', category: 'agentmux',
         defaultTiming: { everyMs: day }, reference: { pluginId: 'agentmux.builtins', version: '1.0.0', scheduleId: 'goal-progress-review', digest: '9'.repeat(64) } },
+      { title: 'Automatic care (Heartbeat)', description: 'Check new events and carry forward work in this Mote’s main conversation.', source: 'official',
+        category: 'agentmux', management: 'mote-heartbeat', defaultTiming: { everyMs: 30 * minute },
+        reference: { pluginId: 'agentmux.builtins', version: '1.0.0', scheduleId: 'mote-heartbeat', digest: '3'.repeat(64) } },
       { title: 'Research checkpoint', description: 'Find research worth revisiting next week.', source: 'third-party',
         defaultTiming: { everyMs: day * 7 }, reference: { pluginId: 'example.research', version: '2.0.1', scheduleId: 'checkpoint', digest: '7'.repeat(64) } }
     ]
@@ -349,6 +352,21 @@ api.files.readPublic = async params => {
   if (behaviorUnknown && file === rootPath + '/BEHAVIOR.md') return { resource, result: { status: 'unknown', code: 'PRIVATE_BEHAVIOR_READ_UNCONFIRMED', message: 'The original saved behavior could not be confirmed. Inspect or retry the same source.' } } as FileReadResult
   if (noteUnknown && file === rootPath + '/experiment-notes.md') return { resource, result: { status: 'unknown', code: 'PRIVATE_NOTE_READ_UNCONFIRMED', message: 'The original saved note could not be confirmed. Last confirmed content is kept; retry the same file.' } } as FileReadResult
   return { resource, result: files[file] === undefined ? { status: 'deleted' } : { status: 'read', document: { path: file, content: files[file], revision: await revision(files[file]) } } } as FileReadResult
+}
+if (subscriptionProof) {
+  const loop = make('current-mote-care', 0, 'Check current work and new events.', now + 45 * minute,
+    { calendar: undefined, everyMs: 45 * minute, managedSource: { sourceId: motePresenceSourceId({ hostId: workspace.hostId, moteId: topic.id }), revision: 'care-role' } })
+  records.push(loop)
+  api.motePreferences.read = async input => {
+    if (input.kind !== 'quick' || !sameMotePreferencesTarget(input.target, assignmentMote)) throw new Error('Expected the original Mote quick preferences')
+    calls.push({ method: 'space.mote.preferences.read', params: input })
+    return { kind: input.kind, target: input.target, status: 'ready', source: await api.files.readPublic({ ...input.target, path: 'MOTE.md' }), defaults: {
+      presence: { enabled: true, intervalMs: 45 * minute }, conversationRevision: 'care-role',
+      conversation: { hostId: workspace.hostId, sessionId: loop.agentSessionId, displayWorkspaceId: workspace.id,
+        groupId, tabId: tabs[0]!.id, regionId: 'calendar-region-0' }
+    }, choices: input.includeChoices === false ? null : { executors: [], conversations: null, destinations: null },
+      main: false, issue: null, maintenance: { status: 'active', schedule: loop, issue: null } }
+  }
 }
 api.files.observe = async () => {}; api.files.unobserve = async () => {}; api.files.onInvalidated = () => () => {}
 api.scratch.listTopics = async () => [topic]; api.scratch.readTopic = async () => topic

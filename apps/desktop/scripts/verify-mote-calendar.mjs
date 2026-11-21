@@ -26,7 +26,7 @@ export async function verifyMoteCalendar(subject = 'all') {
     'apps/desktop/scripts/fixtures/agent-schedules/vitest.ui.config.mts', 'apps/desktop/scripts/fixtures/agent-schedules/isolate-core.mjs',
     'apps/desktop/scripts/verify-mote-calendar.mjs', 'apps/desktop/scripts/verify-agent-schedules-ui.mjs',
     'packages/core/src/schedule-calendar.ts', 'packages/core/src/public-rpc-schedules.ts', 'packages/core/package.json']
-  if (subscriptions) paths.push(component('ScheduleSubscriptionDialog'), 'apps/desktop/src/renderer/src/styles/mote-calendar-subscriptions.css', 'apps/desktop/src/main/ipc.ts')
+  if (subscriptions) paths.push(component('ScheduleSubscriptionDialog'), component('MoteQuickMode'), 'apps/desktop/src/renderer/src/lib/mote-heartbeat-reading.ts', 'apps/desktop/src/renderer/src/styles/mote-calendar-subscriptions.css', 'apps/desktop/src/main/ipc.ts')
   if (moteThreads) paths.push(component('MoteScheduleThreadChoice'), component('MoteScheduledThreads'), component('MoteWorkface'))
   if (results) paths.push(component('ScheduleResultPanel'), 'apps/desktop/src/renderer/src/styles/schedule-result-panel.css')
   const sourceBindings = await Promise.all(paths.map(async path => ({ path, sha256: sha(await readFile(join(root, path))) })))
@@ -39,7 +39,7 @@ export async function verifyMoteCalendar(subject = 'all') {
       ...(mutation ? { AGENT_SCHEDULE_MUTANT_OWNER: join(root, mutation.file), AGENT_SCHEDULE_MUTANT_COPY: mutation.copy } : {}) }
     let code = 0, output = ''
     const filter = mutation?.filter ?? (subscriptions ?
-      'subscribes from the real Calendar|filters the real Host schedule catalog by purpose|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|retries the same one-click subscription' : '') : null)
+      'subscribes from the real Calendar|filters the real Host schedule catalog by purpose|opens the original care settings from the official schedule catalog|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|retries the same one-click subscription' : '') : null)
     try { const result = await run(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config, '--reporter=json', '--outputFile', reportPath,
       'test/mote-calendar.test.tsx', ...(subscriptions ? [] : ['test/mote-calendar-related-cost.test.tsx', 'test/calendar-schedule-control.test.tsx', 'test/continuous-progress-panel.test.tsx']),
       ...(filter ? ['-t', filter] : [])], { cwd: root, env, timeout: 180000, maxBuffer: 8 * 1024 * 1024 }); output = result.stdout + result.stderr }
@@ -86,6 +86,9 @@ export async function verifyMoteCalendar(subject = 'all') {
   if (subscriptions) changes.push({ file: component('ScheduleSubscriptionDialog'), name: 'ignore-schedule-category',
     from: 'definitions.filter(entry => categoryOf(entry) === value &&', to: 'definitions.filter(entry =>',
     filter: 'filters the real Host schedule catalog by purpose' })
+  if (subscriptions) changes.push({ file: component('ScheduleSubscriptionDialog'), name: 'disconnect-managed-care',
+    from: 'onClick={event => onManageCare(event.currentTarget)}', to: 'onClick={() => {}}',
+    filter: 'opens the original care settings from the official schedule catalog' })
   if (results) changes.push({ file: component('MoteCalendarEvents'), name: 'replace-original-result-operation',
     from: 'inputOperationId: receipt.operationId', to: 'inputOperationId: "another-original-input"',
     filter: 'reads a cancelled subscription result' })

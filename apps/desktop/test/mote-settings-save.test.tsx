@@ -26,7 +26,7 @@ async function fixture(){
 }
 it('actual Automatic care Save reaches original public Host CAS with reference:null and retains Main, paused unknown input and existing work',async()=>{
  const x=await fixture();expect(confirmedMoteReference(useAppStore.getState(),x.scope,{reference:null})).toBeNull()
- await app!.mount(createElement(MoteQuickModeDialog,{scope:x.scope,reference:null,onOpenPath:x.onOpenPath,onClose:x.onClose,returnFocus:()=>null,focusHeartbeat:true}))
+ await app!.mount(createElement(MoteQuickModeDialog,{scope:x.scope,reference:null,onOpenPath:x.onOpenPath,onClose:x.onClose,returnFocus:()=>null,view:'care'}))
  const input=await vi.waitFor(()=>{const node=document.querySelector<HTMLInputElement>('[aria-label="Heartbeat interval (minutes)"]');expect(node).not.toBeNull();return node!})
  await vi.waitFor(()=>{const save=[...document.querySelectorAll<HTMLButtonElement>('.mote-quick-mode-dialog button')].find(node=>node.textContent?.trim()==='Save');expect(save?.disabled).toBe(false)})
  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'60');input.dispatchEvent(new Event('input',{bubbles:true}))});await settleMoteApp()
