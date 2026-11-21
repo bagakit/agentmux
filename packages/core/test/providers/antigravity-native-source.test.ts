@@ -1,3 +1,4 @@
+import { fixtureIso } from '../../../../test/fixture-values.mjs'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { appendFile, mkdir, mkdtemp, open, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
@@ -135,12 +136,13 @@ it('compact append through an already-open writer invalidates public history and
   observed.dispose(); observed.dispose(); expect(await readFile(f.storePath)).toEqual(f.before)
 })
 
-it('the current public watch and real CLI preserve the retained full transcript of an active AGY Run', async () => {
-  const f = await fixture([user(0, 'Question in the full transcript'), assistant(1, 'Complete answer')], 'full')
+it.each(['full', 'compact'] as const)('the public watch and real CLI preserve the retained %s transcript of an active AGY Run', async binding => {
+  const f = await fixture([user(0, 'Original question'), assistant(1, 'Complete answer')], binding)
   const h = await holder(f.root)
-  await writeFile(f.path, jsonl([user(0, 'Compact question'), assistant(1, 'Compact answer')]))
+  const [retained, sibling] = binding === 'full' ? [f.full, f.path] : [f.path, f.full]
+  await writeFile(sibling, jsonl([user(0, 'Sibling question'), assistant(1, 'Sibling answer')]))
   const stored = (await loadAgentSessions(f.store))[0]!
-  await f.store.compareAndSwap(stored, { ...stored,
+  if (binding === 'full') await f.store.compareAndSwap(stored, { ...stored,
     updatedAt: 2,
     nativeBinding: { source: 'native-hook', run: stored.run, observedAt: 1 },
     observedNativeHandle: { kind: 'provider', providerId: 'antigravity', sessionId: NATIVE, transcriptPath: f.path },
@@ -168,7 +170,7 @@ it('the current public watch and real CLI preserve the retained full transcript 
     contentParts: [{ kind: 'text', text: 'Complete answer' }] } }])
   const older = await cli([...nativeHistory, '--cursor', history.nextCursor])
   expect(older.items).toMatchObject([{ kind: 'item', item: { id: NATIVE + ':0', kind: 'user-message',
-    contentParts: [{ kind: 'text', text: 'Question in the full transcript' }] } }])
+    contentParts: [{ kind: 'text', text: 'Original question' }] } }])
   expect(older.nextCursor).toBeNull()
 
   const ref = { hostId: 'local', agentSessionId: SID }
@@ -188,14 +190,17 @@ it('the current public watch and real CLI preserve the retained full transcript 
   if (consumed.kind !== 'complete') throw Error('Expected the complete conversation window')
   const projected = projectConversationWindow(consumed.snapshot)
   expect(projected.records.map(record => [record.kind, record.content])).toEqual([
-    ['user-message', 'Question in the full transcript'], ['assistant-message', 'Complete answer']
+    ['user-message', 'Original question'], ['assistant-message', 'Complete answer']
   ])
 
   const onEvent = vi.fn()
   const bound = await rpc.subscribe('agent.conversation.watch', { ...ref, view: page.window.view }, { onInitial() {}, onEvent })
   cleanups.push(() => bound.dispose())
   await current.dispose()
-  await appendFile(f.full, jsonl([assistant(2, 'Appended full answer')]))
+  if (binding === 'compact') {
+    await appendFile(sibling, jsonl([assistant(2, 'Appended answer')]))
+    await appendFile(retained, jsonl([{ ...assistant(2, 'Appended'), truncated_fields: ['content'] }]))
+  } else await appendFile(retained, jsonl([assistant(2, 'Appended answer')]))
   await vi.waitFor(() => expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
     type: 'snapshot', data: expect.objectContaining({ kind: 'invalidated', source: { kind: 'native', ...SOURCE } })
   })))
@@ -206,11 +211,22 @@ it('the current public watch and real CLI preserve the retained full transcript 
   if (updated.kind !== 'complete') throw Error('Expected the complete updated conversation window')
   expect(changes.window.id).toBe(page.window.id)
   expect(projectConversationWindow(updated.snapshot).records.map(record => [record.rawId, record.content])).toEqual([
-    [NATIVE + ':0', 'Question in the full transcript'], [NATIVE + ':1', 'Complete answer'], [NATIVE + ':2', 'Appended full answer']
+    [NATIVE + ':0', 'Original question'], [NATIVE + ':1', 'Complete answer'], [NATIVE + ':2', 'Appended answer']
   ])
   await cli(['conversation', 'release', ...target, '--view', changes.window.view])
   expect(await f.store.readMetadata(SID)).toMatchObject({ nativeHandle: f.session.nativeHandle, run: f.session.run })
 }, 25_000)
+
+it('does not borrow full text from a different version of an AGY step', async () => {
+  const compact = { ...assistant(1, 'retained preview'), created_at: fixtureIso(0).replace('.000Z', 'Z'), truncated_fields: ['content'] }
+  const f = await fixture([compact])
+  await writeFile(f.full, jsonl([{ ...assistant(1, 'different branch content'), created_at: fixtureIso(23_000).replace('.000Z', 'Z') }]))
+  const oldest = await f.client.sessionHistoryPage(SID)
+  expect(oldest.items[0]!.contentParts).toMatchObject([
+    { kind: 'text', text: 'retained preview' },
+    { kind: 'text', text: '[Antigravity truncated fields: omitted fields content]' }
+  ])
+})
 
 it('observes the bound full transcript even without a compact sibling', async () => {
   const f = await fixture(undefined, 'full'), events: AgentSessionHistoryObservation[] = []
