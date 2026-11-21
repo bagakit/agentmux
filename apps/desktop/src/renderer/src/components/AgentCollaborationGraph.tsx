@@ -88,21 +88,21 @@ const AgentNodeView = memo(function AgentNodeView({ data }: NodeProps<AgentNode>
     {data.activity ? <ActivityMark activity={data.activity} style={{ left: hull.x - data.box.x + hull.width / 2, top: hull.y - data.box.y + hull.height / 2, width: hull.width, height: hull.height, borderRadius: hull.radius }} /> : null}
   </div>
 })
-/** The local route or layout failure, as a compact corner service window. It collapses to a
- * count that stays visible; it cannot be closed while lines are missing, and a successful
- * retry removes it because its issues clear. */
+/** Keep the same disclosure in the corner until the original layout issues clear. */
 function CollaborationLayoutNotice({ issues, onRetry }: { issues: ReadonlyMap<string, string>; onRetry(): void }) {
-  const [collapsed, setCollapsed] = useState(false), layout = issues.has('layout')
-  const summary = layout ? 'Layout needs attention. Original Agents and records are retained.'
-    : `${issues.size} ${issues.size === 1 ? 'connection could' : 'connections could'} not be drawn. Original records remain readable.`
-  const count = layout ? 'Layout issue' : `${issues.size} not drawn`
-  return <div className="collaboration-canvas__issue" role="status" data-collapsed={collapsed || undefined}>
-    {collapsed ? <button type="button" className="collaboration-canvas__issue-chip" aria-expanded={false} aria-label={summary} title={summary} onClick={() => setCollapsed(false)}><SemanticIcon name="status.warning" size={12} /><span>{count}</span></button> : <>
-      <span>{summary}</span>
-      <span className="collaboration-canvas__issue-actions"><button type="button" onClick={onRetry}>Retry layout</button>
-        <IconButton type="button" aria-label="Collapse layout notice" aria-expanded title="Collapse" onClick={() => setCollapsed(true)}><SemanticIcon name="action.collapse" size={12} /></IconButton></span>
+  const [expanded, setExpanded] = useState(true)
+  const layout = issues.has('layout')
+  const summary = layout ? 'Layout needs attention' : `${issues.size} ${issues.size === 1 ? 'connection' : 'connections'} not drawn`
+  return <div className="collaboration-canvas__issue" role="status" data-collapsed={!expanded || undefined}>
+    <button type="button" className="collaboration-canvas__issue-chip" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+      <SemanticIcon name="status.warning" size={12} /><span>{summary}</span>
+      <SemanticIcon name={expanded ? 'navigation.up' : 'navigation.down'} size={12} />
+    </button>
+    {expanded ? <>
+      <span className="collaboration-canvas__issue-actions"><button type="button" onClick={onRetry}>Retry layout</button></span>
+      <span className="collaboration-canvas__issue-copy">{layout ? 'Original Agents and records are retained.' : 'Original records remain readable.'}</span>
       <details><summary>Details</summary>{[...issues].map(([id, message]) => <p key={id}>{message}</p>)}</details>
-    </>}
+    </> : null}
   </div>
 }
 function ActivityMark({ activity, style }: { activity: NodeActivity; style: CSSProperties }) {
