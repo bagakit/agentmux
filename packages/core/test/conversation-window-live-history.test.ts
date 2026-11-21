@@ -155,10 +155,14 @@ it('a live span re-read keeps one record once, at the latest version the source 
     nativeCheckpoint: async () => ({ agentSessionId, source, cursor: '0' }), nativeRecord: async () => { throw Error('unused') },
     nativePage: async () => ({ agentSessionId, source, items: opening, nextCursor: null, changesCursor: '0' }),
     nativeChanges: async (checkpoint, limit, through) => {
-      const upper = Math.min(Number(through?.cursor ?? written), written), entries = log.slice(Number(checkpoint.cursor), upper).slice(0, Math.min(limit, 10))
+      const start = Number(checkpoint.cursor), upper = Math.min(Number(through?.cursor ?? written), written)
+      const entries = log.slice(start, upper).slice(0, Math.min(limit, start === 0 && !through ? 1 : 10))
       delivered += entries.length
-      const cursor = String(Number(checkpoint.cursor) + entries.length)
-      return { hostId: 'local', agentSessionId, source, items: entries.map(entry => entry.item), checkpoint: { agentSessionId, source, cursor }, more: Number(cursor) < upper }
+      const cursor = String(start + entries.length), replayGroup = through?.replayGroup ?? (cursor === '1' ? 'original-companion' : 'later-companion')
+      // An auxiliary file can acquire a newer body without revising the first delivered record.
+      const items = entries.map(entry => entry.cut === 1 && replayGroup === 'later-companion'
+        ? message(entry.item.id, 'Body from the later companion cut') : entry.item)
+      return { hostId: 'local', agentSessionId, source, items, checkpoint: { agentSessionId, source, cursor, replayGroup }, more: Number(cursor) < upper }
     } }
   const ref = { hostId: 'local', agentSessionId }, input = { ...ref, limit: 100, maxBytes: 4 * 1024 * 1024 }
   const frame = async (first: () => Promise<AgentConversationReadPage>, next: (cursor: string) => Promise<AgentConversationReadPage>) => {
@@ -189,6 +193,7 @@ it('a live span re-read keeps one record once, at the latest version the source 
     const liveSequence = ids.filter(id => id.startsWith('live-')).map(id => Number(id.slice('live-'.length)))
     expect(liveSequence).toEqual([...liveSequence].sort((a, b) => a - b))
     expect(value.window).toMatchObject({ id: live.id, checkpoint: live.checkpoint })
+    if (text(value).has('live-0')) expect(text(value).get('live-0')).toMatchObject({ text: 'Live body 0' })
     if (text(value).has('live-1100')) expect(text(value).get('live-1100')).toMatchObject(latest)
     if (text(value).has('live-10')) expect(text(value).get('live-10')).toMatchObject({ text: 'Live body 10, continued after eviction' })
     for (const id of ids) seen.add(id)
@@ -196,6 +201,7 @@ it('a live span re-read keeps one record once, at the latest version the source 
   const revisit = async (cursor: string) => {
     delivered = 0
     visit(snapshot = await read(cursor))
+    expect(snapshot.coverage.find(coverage => coverage.source.kind === 'native')?.gaps).toEqual([])
     // Reopen one original span plus the read that accepted a replacement. The
     // cuts between first delivery and a later version can contain many spans.
     expect(delivered).toBeLessThanOrEqual(110)

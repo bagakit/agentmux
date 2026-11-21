@@ -16,12 +16,20 @@ import type { AgentMuxStoredAgentSession, AgentProviderNativeSessionDiscoveryCon
 import { projectConversationRecords, projectConversationWindow } from '../../../client-ui/src/lib/conversation-records.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../helpers/object-cli-rpc.js'
 
-const openRace = vi.hoisted(() => ({ path: '' }))
+const nativeFiles = vi.hoisted(() => ({ failOpen: '', countReads: '', bytes: 0 }))
 vi.mock('node:fs/promises', async importOriginal => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return { ...actual, open: async (...args: Parameters<typeof actual.open>) => {
-    if (String(args[0]) === openRace.path && typeof args[1] === 'number') throw Object.assign(new Error('controlled presence open race'), { code: 'ENOENT' })
-    return await actual.open(...args)
+    if (String(args[0]) === nativeFiles.failOpen && typeof args[1] === 'number') throw Object.assign(new Error('controlled presence open race'), { code: 'ENOENT' })
+    const handle = await actual.open(...args)
+    if (String(args[0]) === nativeFiles.countReads) {
+      handle.read = new Proxy(handle.read, { async apply(read, receiver, input) {
+        const receipt = await Reflect.apply(read, receiver, input)
+        nativeFiles.bytes += receipt.bytesRead
+        return receipt
+      } })
+    }
+    return handle
   } }
 })
 
@@ -34,7 +42,7 @@ const jsonl = (records: unknown[]) => records.map(record => JSON.stringify(recor
 const user = (index: number, body: string) => ({ step_index: index, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: `<USER_REQUEST>${body}</USER_REQUEST>` })
 const assistant = (index: number, body: string) => ({ step_index: index, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: body })
 const cleanups: Array<() => Promise<void>> = []
-afterEach(async () => { openRace.path = ''; for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); vi.restoreAllMocks() })
+afterEach(async () => { Object.assign(nativeFiles, { failOpen: '', countReads: '', bytes: 0 }); for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); vi.restoreAllMocks() })
 
 async function fixture(records: unknown[] = [user(0, 'Original question'), assistant(1, 'Original answer')], boundFile: 'compact' | 'full' = 'compact') {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-antigravity-native-')))
@@ -214,6 +222,17 @@ it.each(['full', 'compact'] as const)('the public watch and real CLI preserve th
     [NATIVE + ':0', 'Original question'], [NATIVE + ':1', 'Complete answer'], [NATIVE + ':2', 'Appended answer']
   ])
   if (binding === 'compact') {
+    await appendFile(sibling, jsonl([assistant(2, 'A later native version of the full record')]))
+    const replayPaired = () => cli(['conversation', 'changes', '--input', '-'], JSON.stringify({
+      ...ref, checkpoint: page.window.checkpoint, through: changes.window.checkpoint
+    }))
+    const paired = await replayPaired()
+    expect(paired.coverage).toContainEqual(expect.objectContaining({ source: { kind: 'native', ...SOURCE }, gaps: [] }))
+    const replayed = consumeConversationWindowPage(paired)
+    if (replayed.kind !== 'complete') throw Error('Expected the exact paired range')
+    expect(projectConversationWindow(replayed.snapshot).records.map(record => [record.rawId, record.content]))
+      .toEqual([[NATIVE + ':2', 'Appended answer']])
+    await cli(['conversation', 'release', ...target, '--view', paired.window.view])
     await rename(sibling, sibling + '.old')
     await vi.waitFor(() => expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
       type: 'snapshot', data: expect.objectContaining({ kind: 'unavailable', code: 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE' })
@@ -240,12 +259,10 @@ it.each(['full', 'compact'] as const)('the public watch and real CLI preserve th
     expect(projectConversationWindow(fixed.snapshot).records.map(record => [record.rawId, record.content]))
       .toEqual([[NATIVE + ':3', 'Compact source stays live']])
     await cli(['conversation', 'release', ...target, '--view', replay.window.view])
-    const paired = await cli(['conversation', 'changes', '--input', '-'], JSON.stringify({
-      ...ref, checkpoint: page.window.checkpoint, through: changes.window.checkpoint
-    }))
-    expect(paired.coverage).toContainEqual(expect.objectContaining({ source: { kind: 'native', ...SOURCE },
-      gaps: [expect.objectContaining({ code: 'AGENT_CONVERSATION_CHANGES_UNSUPPORTED' })] }))
-    await cli(['conversation', 'release', ...target, '--view', paired.window.view])
+    const missing = await replayPaired()
+    expect(missing.coverage).toContainEqual(expect.objectContaining({ source: { kind: 'native', ...SOURCE },
+      gaps: [expect.objectContaining({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })] }))
+    await cli(['conversation', 'release', ...target, '--view', missing.window.view])
   }
   await cli(['conversation', 'release', ...target, '--view', changes.window.view])
   expect(await f.store.readMetadata(SID)).toMatchObject({ nativeHandle: f.session.nativeHandle, run: f.session.run })
@@ -259,6 +276,52 @@ it('does not borrow full text from a different version of an AGY step', async ()
   expect(oldest.items[0]!.contentParts).toMatchObject([
     { kind: 'text', text: 'retained preview' },
     { kind: 'text', text: '[Antigravity truncated fields: omitted fields content]' }
+  ])
+})
+
+it('replays the same companion fields when append and replay pages have different sizes', async () => {
+  const f = await fixture()
+  const ref = { hostId: 'local', agentSessionId: SID }
+  const opened = await f.client.readAgentConversation(ref)
+  await writeFile(f.full, jsonl([assistant(3, 'Full second'), assistant(2, 'Full first')]))
+  await appendFile(f.path, jsonl([
+    { ...assistant(2, 'First preview'), truncated_fields: ['content'] },
+    { ...assistant(3, 'Second preview'), truncated_fields: ['content'] }
+  ]))
+  const first = await f.client.readConversationChanges({ ...ref, checkpoint: opened.window.checkpoint, limit: 1 })
+  const second = await f.client.readConversationChanges({ ...ref, checkpoint: first.window.checkpoint, limit: 1 })
+  const replay = await f.client.readConversationChanges({ ...ref, checkpoint: opened.window.checkpoint, through: second.window.checkpoint, limit: 10 })
+  const consumed = consumeConversationWindowPage(replay)
+  if (consumed.kind !== 'complete') throw Error('Expected one complete paired replay frame')
+  expect(projectConversationWindow(consumed.snapshot).records.map(record => record.content)).toEqual(['Full first', 'Full second'])
+})
+
+it('bounds companion reads and keeps partial matches stable across an incomplete native tail', async () => {
+  const f = await fixture()
+  const ref = { hostId: 'local', agentSessionId: SID }
+  const opened = await f.client.readAgentConversation(ref)
+  await writeFile(f.full, jsonl([assistant(99, 'x'.repeat(17 * 1024 * 1024)), assistant(3, 'Known content')]) +
+    JSON.stringify(assistant(2, 'A row without its original delimiter')))
+  await appendFile(f.path, jsonl([
+    { ...assistant(2, 'First preview'), truncated_fields: ['content'] },
+    { ...assistant(3, 'Second preview'), truncated_fields: ['content', 'thinking'] },
+    { ...assistant(4, 'Unaddressed preview'), id: 'unaddressed', step_index: undefined, truncated_fields: ['content'] }
+  ]))
+  nativeFiles.countReads = f.full
+  const first = await f.client.readConversationChanges({ ...ref, checkpoint: opened.window.checkpoint, limit: 1 })
+  expect(nativeFiles.bytes).toBeGreaterThanOrEqual(15 * 1024 * 1024)
+  expect(nativeFiles.bytes).toBeLessThanOrEqual(16 * 1024 * 1024 + 256 * 1024)
+  const second = await f.client.readConversationChanges({ ...ref, checkpoint: first.window.checkpoint, limit: 1 })
+  const third = await f.client.readConversationChanges({ ...ref, checkpoint: second.window.checkpoint, limit: 1 })
+  await appendFile(f.full, '\n')
+  const replay = await f.client.readConversationChanges({ ...ref, checkpoint: opened.window.checkpoint, through: third.window.checkpoint, limit: 10 })
+  const consumed = consumeConversationWindowPage(replay)
+  if (consumed.kind !== 'complete') throw Error('Expected one complete paired replay frame')
+  const records = projectConversationWindow(consumed.snapshot).historyPage!.items
+  expect(records.map(item => item.contentParts)).toMatchObject([
+    [{ text: 'First preview' }, { text: '[Antigravity full transcript budget exceeded: omitted fields content]' }],
+    [{ text: 'Known content' }, { text: '[Antigravity truncated fields: omitted fields thinking]' }],
+    [{ text: 'Unaddressed preview' }, { text: '[Antigravity truncated fields: omitted fields content]' }]
   ])
 })
 
@@ -357,7 +420,7 @@ it('semantic resume uses the retained exact conversation token and preserves old
 })
 
 it('maps a presence unlink race to a structured unknown identity without controlling the process', async () => {
-  const f = await fixture(), h = await holder(f.root); openRace.path = h.paths[0]!
+  const f = await fixture(), h = await holder(f.root); nativeFiles.failOpen = h.paths[0]!
   await expect(provider().discoverNativeSession!(h.context)).rejects.toMatchObject({ code: 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE' })
 })
 
