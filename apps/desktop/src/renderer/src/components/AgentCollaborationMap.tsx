@@ -291,7 +291,11 @@ function Evidence({ evidence, active }: { evidence: CollaborationEvidence; activ
 
 function SupervisionSource({ subject, messageId, incarnation, active }: { subject: CollaborationSubject; messageId: string; incarnation: string | null; active: boolean }) {
   type Issue = { kind: 'refresh' | 'source'; message: string }
-  const [reading, setReading] = useState<{ record?: AgentMuxRpcResult<'message.dispatch.read'>; issue?: Issue; loading: boolean }>({ loading: true })
+  const [reading, setReading] = useState<{
+    lastRead?: { record: AgentMuxRpcResult<'message.dispatch.read'>; at: number }
+    issue?: Issue
+    loading: boolean
+  }>({ loading: true })
   const [retry, setRetry] = useState(0)
   const readStatus = useRef<HTMLParagraphElement>(null), retryButton = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -316,19 +320,22 @@ function SupervisionSource({ subject, messageId, incarnation, active }: { subjec
           fail({ kind: 'source', message: 'The original request did not match this Host and participant.' })
           return
         }
+        const lastRead = { record, at: Date.now() }
         const button = retryButton.current
         if (button && button.ownerDocument.activeElement === button) readStatus.current?.focus({ preventScroll: true })
-        setReading({ record, loading: false })
+        setReading({ lastRead, loading: false })
       } catch (error) { fail({ kind: 'refresh', message: error instanceof Error ? error.message : String(error) }) }
     }
     void load()
     const unsubscribe = api.sessions.onEvent(({ hostId, event }) => { if (hostId === subject.hostId && event.type === 'agent-message-changed' && event.messageId === messageId) void load() })
     return () => { current = false; ++generation; unsubscribe() }
   }, [subject.hostId, subject.agentSessionId, messageId, incarnation, active, retry])
-  const report = reading.record ? `${reading.record.dispatch.originAwaits ? 'Origin awaits report' : 'Worker report recorded'} · Task acceptance is separate` : null
+  const lastRead = reading.lastRead
+  const readAt = lastRead && new Date(lastRead.at)
+  const report = lastRead ? `${lastRead.record.dispatch.originAwaits ? 'Origin awaits report' : 'Worker report recorded'} · Task acceptance is separate` : null
   return <section aria-label="Original supervised request">
     <div className="collaboration-supervision__status">
-      <p ref={readStatus} tabIndex={-1} role="status">{reading.loading ? reading.record ? 'Refreshing original request…' : 'Reading original request…'
+      <p ref={readStatus} tabIndex={-1} role="status">{reading.loading ? lastRead ? 'Refreshing original request…' : 'Reading original request…'
         : reading.issue?.kind === 'source' ? <><strong>Source unconfirmed</strong><span>{reading.issue.message}</span></> : reading.issue?.message ?? report}</p>
       {reading.issue ? <Button ref={retryButton} aria-disabled={reading.loading} onClick={() => {
         if (reading.loading) return
@@ -336,9 +343,9 @@ function SupervisionSource({ subject, messageId, incarnation, active }: { subjec
         setRetry(value => value + 1)
       }}>Retry</Button> : null}
     </div>
-    {reading.record ? <>
-      {reading.loading || reading.issue ? <p>Last successful read · {report}</p> : null}
-      <MailboxOriginalMessage record={reading.record.source} />{reading.record.replies.map(reply => <MailboxOriginalMessage key={reply.envelope.messageId} record={reply} />)}
+    {lastRead ? <>
+      {readAt && (reading.loading || reading.issue) ? <p>Last successful read <time dateTime={readAt.toISOString()}>{readAt.toLocaleString()}</time> · {report}</p> : null}
+      <MailboxOriginalMessage record={lastRead.record.source} />{lastRead.record.replies.map(reply => <MailboxOriginalMessage key={reply.envelope.messageId} record={reply} />)}
     </> : null}
   </section>
 }
