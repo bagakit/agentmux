@@ -922,23 +922,24 @@ const agentSteerDrains = new Map<string, { promise: Promise<void>; active: boole
 // authority, and receipts remain in the queue. Reopen never recreates this index.
 const agentInputIntakeRetries = new Map<string, { operationId: string; delay: number; readyAt: number }>()
 let agentInputIntakeWake: ReturnType<typeof setTimeout> | undefined
+let agentInputIntakeWakeAt = Infinity
 
-function armAgentInputIntakeWake(): void {
+function armAgentInputIntakeWake(readyAt: number): void {
+  if (readyAt >= agentInputIntakeWakeAt) return
   clearTimeout(agentInputIntakeWake)
-  agentInputIntakeWake = undefined
-  let next = Infinity
-  for (const [sessionId, retry] of agentInputIntakeRetries) {
-    if (!agentSteerDrains.get(sessionId)?.active) next = Math.min(next, retry.readyAt)
-  }
-  if (!Number.isFinite(next)) return
+  agentInputIntakeWakeAt = readyAt
   agentInputIntakeWake = setTimeout(() => {
     agentInputIntakeWake = undefined
+    agentInputIntakeWakeAt = Infinity
     const now = Date.now()
+    let next = Infinity
     for (const [sessionId, retry] of agentInputIntakeRetries) {
-      if (retry.readyAt <= now && !agentSteerDrains.get(sessionId)?.active) void useAppStore.getState().flushAgentSteerQueue(sessionId)
+      if (agentSteerDrains.get(sessionId)?.active) continue
+      if (retry.readyAt <= now) void useAppStore.getState().flushAgentSteerQueue(sessionId)
+      else next = Math.min(next, retry.readyAt)
     }
-    armAgentInputIntakeWake()
-  }, Math.max(0, next - Date.now()))
+    armAgentInputIntakeWake(next)
+  }, Math.max(0, readyAt - Date.now()))
 }
 
 function parkAgentInputIntake(sessionId: string, operationId: string): void {
@@ -950,7 +951,11 @@ function parkAgentInputIntake(sessionId: string, operationId: string): void {
 function clearAgentInputIntakeRetry(sessionId: string, operationId: string): boolean {
   if (agentInputIntakeRetries.get(sessionId)?.operationId !== operationId) return false
   agentInputIntakeRetries.delete(sessionId)
-  armAgentInputIntakeWake()
+  if (agentInputIntakeRetries.size === 0) {
+    clearTimeout(agentInputIntakeWake)
+    agentInputIntakeWake = undefined
+    agentInputIntakeWakeAt = Infinity
+  }
   return true
 }
 
@@ -14355,10 +14360,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         // Release this owner before notifying subscribers that its attempt has ended. A new
         // explicit send during that synchronous notification must get its own live drain.
         if (agentSteerDrains.get(sessionId) === drain) {
-          if (agentInputIntakeRetries.has(sessionId)) {
+          const retry = agentInputIntakeRetries.get(sessionId)
+          if (retry) {
             // A parked save holds the already-selected exact sends until this drain wakes.
             drain.active = false
-            armAgentInputIntakeWake()
+            armAgentInputIntakeWake(retry.readyAt)
           } else agentSteerDrains.delete(sessionId)
           set((current) => {
             const agentSteerInFlight = { ...current.agentSteerInFlight }
