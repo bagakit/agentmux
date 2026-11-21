@@ -68,6 +68,29 @@ it('actual startHost injects the Main source into Headless and a live original H
   expect(await recoverWorkbenchBeforeLoad(current)).toEqual({ state: 'unchanged' })
 })
 
+it('checks the installed Host before opening its new source protocol for missing workbench data', async () => {
+  const f = await backedUpHost(), current = f.owners()
+  const before = (await f.rpc.call('runtime.owner.identity', {})).owner
+  const confirmInstalledForRecovery = vi.fn(async (storePath: string, socketPath: string) => {
+    expect([storePath, socketPath]).toEqual([current.storePath, current.socketPath])
+    await f.rpc.dispose()
+    await f.host.dispose()
+    const next = await startAgentMuxHost({ store: new AgentMuxFileAgentSessionStore(storePath), socketPath,
+      desktopSocketPath: current.desktopSocketPath, mobileBuildDirectory: join(f.root, 'no-mobile-assets'), mobilePort: 0 })
+    cleanups.push(() => next.dispose())
+  })
+  await expect(recoverWorkbenchBeforeLoad({ ...current, confirmInstalledForRecovery })).resolves.toMatchObject({ state: 'restored' })
+  expect(confirmInstalledForRecovery).toHaveBeenCalledOnce()
+  const reader = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: current.socketPath } })
+  cleanups.push(() => reader.dispose())
+  const after = (await reader.call('runtime.owner.identity', {})).owner
+  expect(after.runtimeId).toBe(before.runtimeId)
+  expect(after.ownerInstanceId).not.toBe(before.ownerInstanceId)
+  expect(JSON.parse((await current.user.read())!).state.agentComposerDrafts.original).toBe('Original unsent input')
+  await expect(recoverWorkbenchBeforeLoad({ ...current, confirmInstalledForRecovery })).resolves.toEqual({ state: 'unchanged' })
+  expect(confirmInstalledForRecovery).toHaveBeenCalledOnce()
+})
+
 it('a cold data owner restores only original Main members without constructing or connecting a Client', async () => {
   const f = await backedUpHost(); await f.rpc.dispose(); await f.host.dispose()
   const count = vi.mocked(AgentMuxClient.prototype.connect).mock.calls.length, current = f.owners()

@@ -12,7 +12,8 @@ for (const [label, selected] of [
   ['accept-wrong-runtime-binding', 'the App picker'], ['keep-stale-healthy-identity', 'Desktop boot restores missing identity'],
   ['require-readable-auxiliary-signer', 'the App picker'], ['select-only-newest-identity-backup', 'verified earlier backup'],
   ['reuse-completed-identity-receipt', 'verified earlier backup'], ['skip-missing-originals', 'actual startHost'],
-  ['unknown-default-write', 'explicitly unused namespace'], ['disconnect-host-source', 'actual startHost'], ['restored']
+  ['unknown-default-write', 'explicitly unused namespace'], ['disconnect-host-source', 'actual startHost'],
+  ['use-previous-host-build', 'checks the installed Host'], ['restored']
 ]) {
   const mutation = selected ? label : '', output = join(evidence, label + '.json'), sources = join(evidence, label + '.sources.ndjson')
   writeFileSync(sources, '', { mode: 0o600 })
