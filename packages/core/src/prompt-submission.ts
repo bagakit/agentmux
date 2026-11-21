@@ -1,7 +1,7 @@
 import { withAgentInputClaimLease, type AgentInputClaimLease } from './agent-input-claim-lease.js'
 import type { AgentInputCarrier, AgentInputHandoff } from './agent-input-handoff.js'
 import type { InputPerformanceHandle, InputPerformanceStage } from './performance-diagnostics.js'
-import { readAgentPromptPreparationWait, type AgentPromptPreparationWait, type AgentPromptPreparationRetryFence } from './prompt-preparation.js'
+import { readAgentPromptPreparationWait, type AgentPromptPreparationRetryFence } from './prompt-preparation.js'
 import { createHash } from 'node:crypto'
 import { inputImageMatches, readOriginalInputImage, type AgentInputResourceOwner } from './agent-input-resource.js'
 import { FILE_UPLOAD_MAX_BYTES, fileUploadRevision } from './public-rpc-files.js'
@@ -88,7 +88,7 @@ export type AgentPromptProtocolInputBoundary = {
   origin?: { inputByte: number | null; processId: number | null }
   cancelled?: Error
   /** Invocation-local lane release; closed before any claim may be persisted. */
-  preclaim?: { interruption: Error; claimStarted: boolean; wait?: AgentPromptPreparationWait | undefined; observation?: {
+  preclaim?: { interruption: Error; claimStarted: boolean; observation?: {
     phase: AgentPromptPreparationPhase
     phaseEnteredAt: number
     lastCompletedPhase: AgentPromptPreparationPhase | null
@@ -108,7 +108,6 @@ export type AgentPromptPreparationPhase = 'input-lane' | 'current-run' | 'submis
 export function beginPromptPreparationPhase(boundary: AgentPromptProtocolInputBoundary | undefined, phase: AgentPromptPreparationPhase): void {
   const preclaim = boundary?.preclaim
   if (!preclaim?.observation || preclaim.claimStarted) return
-  if (phase !== 'current-pane') delete preclaim.wait
   preclaim.observation.phase = phase
   preclaim.observation.phaseEnteredAt = Date.now()
 }
@@ -125,8 +124,7 @@ export function promptPreparationObservationDetail(boundary: AgentPromptProtocol
   const observation = boundary?.preclaim?.observation
   // Diagnostics retain the original phase/reason even when a pane was incomplete.
   // These records are never input qualification or retry authority.
-  const wait = boundary?.preclaim?.wait
-  return observation ? JSON.stringify({ preclaimObservation: observation, ...(wait ? { preparationWait: wait } : {}) }) : undefined
+  return observation ? JSON.stringify({ preclaimObservation: observation }) : undefined
 }
 
 export type AgentPromptTransportQualification = Readonly<{

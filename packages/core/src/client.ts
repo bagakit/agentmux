@@ -12968,15 +12968,6 @@ export class AgentMuxClient {
         const preclaim = protocolInput?.preclaim
         // Once claim starts, only its durable input receipt can describe the outcome.
         if (!preclaim || preclaim.claimStarted) return
-        const pane = preclaim.observation?.pane
-        if (protocolInput?.invalid || pane?.evidenceGeneration !== this.screenEvidence.generation(agentSessionId)) delete preclaim.wait
-        if (preclaim.wait) {
-          try {
-            const current = this.requireAgentSession(agentSessionId)
-            if (current.run.runId !== preclaim.wait.runId || !this.screenEvidence.currentCompleteFrame(current)) delete preclaim.wait
-          }
-          catch { delete preclaim.wait }
-        }
         const error = new AgentMuxError('Original input preparation timed out; the terminal remains available.', 'AGENT_INPUT_PREPARATION_UNCONFIRMED', promptPreparationObservationDetail(protocolInput))
         protocolInput!.cancelled ??= error
         renderObservation?.abort(protocolInput!.cancelled)

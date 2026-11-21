@@ -327,19 +327,6 @@ export class AgentScreenEvidenceStore {
     return this.generations.get(agentSessionId) ?? 0
   }
 
-  /** Observe the existing owner only; this accessor never builds, waits or writes bytes. */
-  currentCompleteFrame(session: AgentMuxAgentSession): {
-    snapshot: import('./types.js').AgentTerminalScreenSnapshot
-    outputThroughByte: number
-    geometryRevision: number
-    evidenceGeneration: number
-  } | null {
-    const entry = this.evidence.get(session.agentSessionId)
-    if (!entry || entry.runId !== session.run.runId) return null
-    const current = entry.evidence.completeSnapshot
-    return current ? { ...current, evidenceGeneration: this.generation(session.agentSessionId) } : null
-  }
-
   private invalidationError(agentSessionId: string, generation: number,
     phase: 'handshake' | 'frame-scan' | 'registered-wait'): ScreenObservationInvalidated {
     const invalidation = this.invalidations.get(agentSessionId)
