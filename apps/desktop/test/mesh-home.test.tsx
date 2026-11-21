@@ -8,6 +8,7 @@ import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import type { AppConfig } from '../src/shared/contracts'
+import { meshDeviceMapId } from '../src/shared/mesh-device-link'
 import type { SettingsNavigationRequest } from '../src/renderer/src/components/SettingsNavigation'
 import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/mesh-network'
 import type { MacMapLocationResult } from '../src/shared/mesh-map-locations'
@@ -599,21 +600,25 @@ it('shares the connected separate Mesh identity from the device directory', asyn
   expect(dom.container.querySelector(panel + ' .mesh-network-heading')?.textContent).toContain('Separate Mesh identity')
 })
 
-it('opens the paired device links from the Devices row and keeps its SSH entry explicit', async () => {
+it('opens the paired device links when the saved SSH check times out and keeps SSH explicit', async () => {
   const runtimeId = 'neighbor-original-runtime'
   const offer = { v: 2 as const, serverId: 'original-lan-device', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: 'original-device.local:8443', useTls: false } }
   const direct = connectionOfferUrl('http://original-device.local:8443', offer)
   const gateway = connectionOfferUrl('https://first-gateway.example', { ...offer, relay: { endpoint: 'first-gateway.example', useTls: true } })
   const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ runtimeId, link: gateway })
   config = { ...config, hosts: config.hosts.map(host => host.id === 'neighbor-farm' && host.kind === 'ssh'
-    ? { ...host, hostname: 'original-device.local', runtimeId } : host) }
-  useAppStore.setState({ config, meshDeviceLinks: { draft: '', saved: [direct, gateway] } })
-  vi.spyOn(api.nodePublishing, 'deviceLocation').mockResolvedValue({
-    node: { runtimeId, ownerInstanceId: 'original-instance', alias: 'Original device' }, location: null,
-  })
+    ? { ...host, hostname: 'original-device.local', transport: 'ssh', runtimeId } : host) }
+  const ssh = config.hosts.find(host => host.id === 'neighbor-farm')!
+  useAppStore.setState({ config, meshDeviceLinks: { draft: '', saved: [direct, gateway],
+    bindings: { [meshDeviceMapId(offer)]: { runtimeId, alias: 'Original device' } } },
+    hostChecks: { [ssh.id]: { state: 'error', input: ssh, detail: 'SSH connection timed out', observedAt: 1000 } } })
   await dom.render(<SettingsPanel initialSection="devices" onClose={vi.fn()} />)
-  await vi.waitFor(() => expect(dom.container.querySelector('.cluster-machine[data-cluster-host^="device:"]')).toBeNull())
-  await dom.click('[data-cluster-host="neighbor-farm"] [aria-label^="Remote View for"]')
+  const openPairedDevice = '[data-cluster-host="neighbor-farm"] [aria-label^="Remote View for"]'
+  await vi.waitFor(() => {
+    expect(dom.container.querySelector(openPairedDevice)).not.toBeNull()
+    expect(dom.container.querySelector('.cluster-machine[data-cluster-host^="device:"]')).toBeNull()
+  })
+  await dom.click(openPairedDevice)
   expect(open).toHaveBeenCalledExactlyOnceWith({ deviceLinks: [direct, gateway], expectedRuntimeId: runtimeId })
   await showDevice('neighbor-farm')
   const explicit = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-cluster-host="neighbor-farm"] button')]
