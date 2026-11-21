@@ -13,7 +13,9 @@ const rules: Record<string, readonly [string, string, string]> = {
   'media-readiness': ['apps/desktop/src/renderer/src/components/FilePreviewPane.tsx', 'const element = player.current', "setState('loading'); const element = player.current"],
   'image-visibility': ['apps/desktop/src/renderer/src/components/WorkspaceImage.tsx', 'useWorkspaceFilePreview(workspaceId, path, visible)', 'useWorkspaceFilePreview(workspaceId, path, true)'],
   'draft-owner': ['apps/desktop/src/renderer/src/components/FileSurfaceView.tsx', 'content={doc.content} kind={dataKind}', 'content="{}" kind={dataKind}'],
-  'resource-fence': ['apps/desktop/src/renderer/src/lib/use-workspace-file-preview.ts', 'if (next.config === previous.config) return', 'if (next.config !== previous.config || next.config === previous.config) return']
+  'resource-fence': ['apps/desktop/src/renderer/src/lib/use-workspace-file-preview.ts', 'if (next.config === previous.config) return', 'if (next.config !== previous.config || next.config === previous.config) return'],
+  'preview-recovery-capability': ['apps/desktop/src/renderer/src/components/FilePreviewPane.tsx', '{canRetryFailure ? <button', '{failure ? <button'],
+  'binary-system-capability': ['apps/desktop/src/renderer/src/components/FilePreviewPane.tsx', "const binaryOpening = canOpenExternally ?", "const binaryOpening = true ?"]
 }
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
 export default defineConfig({ ...original, root,

@@ -6,6 +6,7 @@ import { WindowOverlayHost } from '../../../../src/renderer/src/components/Windo
 import { useAppStore, prepareRendererUpdate } from '../../../../src/renderer/src/store'
 import { api } from '../../../../src/renderer/src/lib/api'
 import { addWorkbenchRegion, documentKey, fileTabId, type FileWorkbenchSurface } from '../../../../src/renderer/src/lib/workbench-tabs'
+import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import '../../../../src/renderer/src/styles/index.css'
 
 const boot = (window as any).filePreviewFixtureBoot
@@ -15,9 +16,10 @@ api.files = window.agentmux.files
 api.spatial = window.agentmux.spatial
 api.config.get = async () => structuredClone(boot.config)
 api.config.save = async (config) => structuredClone(config)
-api.sessions.snapshot = async () => ({ sessions: [], timelines: {}, recoveryCandidates: [], runtimeOwnershipWarnings: [], environmentWarning: null })
+api.sessions.snapshot = async () => ({ sessions: [], timelines: {}, recoveryCandidates: [], runtimeOwnershipWarnings: [] })
 await useAppStore.getState().initialize()
 const restored = useAppStore.getState()
+const unmountTheme = mountThemeRuntime(window, restored.config?.appearance)
 const beforeFixture = boot.phase.endsWith('restart') ? { tabs: structuredClone(restored.tabs), layouts: structuredClone(restored.layouts),
   activeWorkspaceId: restored.activeWorkspaceId, documents: structuredClone(restored.documents), dirtyDocuments: structuredClone(restored.dirtyDocuments) } : null
 const root = createRoot(document.getElementById('root')!)
@@ -64,7 +66,7 @@ const probe = {
     state.updateDocument(tabId, content, tab.layout.activeRegionId)
   },
   theme(theme: 'dark' | 'light') {
-    document.documentElement.dataset.appearance = theme
+    updateThemeSelection({ ...useAppStore.getState().config?.appearance, appAppearance: theme })
     useAppStore.setState(state => ({ config: state.config ? { ...state.config, appearance: { ...state.config.appearance, appAppearance: theme } } : null }))
   },
   facts() {
@@ -102,7 +104,7 @@ const probe = {
     })
   },
   flush() { return prepareRendererUpdate('quit') },
-  unmount() { flushSync(() => root.unmount()) },
+  unmount() { flushSync(() => root.unmount()); unmountTheme() },
   key: (path: string) => documentKey(workspaceId, path)
 }
 Object.assign(window, { filePreviewProbe: probe })

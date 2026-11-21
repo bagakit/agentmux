@@ -10,6 +10,9 @@ vi.mock('monaco-editor', () => ({}))
 vi.mock('@monaco-editor/react', () => ({ default: ({ value, path }: { value: string; path: string }) => <textarea data-monaco-path={path} value={value} readOnly /> }))
 import { FilePreviewPane } from '../src/renderer/src/components/FilePreviewPane'
 import { FileSurfaceView } from '../src/renderer/src/components/FileSurfaceView'
+import { WorkspaceFiles } from '../src/main/workspace-files'
+import { WorkspaceFileSources } from '../src/main/workspace-file-sources'
+import { WorkspaceMediaStreams } from '../src/main/workspace-media-streams'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab, documentKey, fileTabId, fileViewPointerKey, initialWorkbenchRegionId, type FileWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
@@ -33,8 +36,8 @@ function seed(path: string, content?: string) {
     dirtyDocuments: {}, documentIssues: {}, documentGenerations: {}, savingDocuments: {} })
   return { file, id, key: documentKey(file.workspaceId, path) }
 }
-function ready(revision = 'image-original', kind: 'image' | 'audio' | 'video' | 'pdf' = 'image') {
-  return { status: 'ready' as const, kind, mimeType: kind === 'pdf' ? 'application/pdf' : ("" + (kind) + _hygiene_fixturePath("fixture")), bytes: new Uint8Array([1, 2, 3]), revision, byteLength: 3, readCost: { payloadBytes: 3 } }
+function ready(revision = 'image-original') {
+  return { status: 'ready' as const, kind: 'image' as const, mimeType: 'image/png', bytes: new Uint8Array([1, 2, 3]), revision, byteLength: 3, readCost: { payloadBytes: 3 } }
 }
 async function render(node: ReactNode) { await act(async () => root.render(node)); await act(async () => { await vi.dynamicImportSettled(); await new Promise(resolve => setTimeout(resolve, 0)) }) }
 async function click(title: string) {
@@ -254,6 +257,77 @@ describe('real format preview pane', () => {
     await render(<FilePreviewPane tabId="test-file-tab" surface={file} />)
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('File was deleted')
     await click('Retry'); expect(open).toHaveBeenCalledTimes(2)
+  })
+  it('preview recovery names the remote binary limitation and rechecks the original file', async () => {
+    const { file, id, key } = seed('opaque.remote')
+    const workspace = { ...composerConfig.workspaces[0]!, hostId: 'remote' }
+    useAppStore.setState({ config: { ...composerConfig, workspaces: [workspace] }, documentIssues: {
+      [key]: { kind: 'binary', revision: 'original-remote', byteLength: 64 }
+    } })
+    const read = vi.spyOn(api.files, 'read').mockResolvedValue({ status: 'read', document: { path: file.path, content: 'Recovered original file', revision: 'next-original' } })
+    const open = vi.spyOn(api.files, 'openSystem').mockResolvedValue(undefined)
+    const reveal = vi.spyOn(api.files, 'reveal').mockResolvedValue(undefined)
+    const original = useAppStore.getState().tabs[id]
+    await render(<FileSurfaceView tabId={id} surface={file} />)
+    expect(container.querySelector('.file-preview-state')?.textContent).toContain('System opening is unavailable for this workspace.')
+    expect(container.querySelector('button[aria-label="Open file in system application"]')).toBeNull()
+    expect(container.querySelector('button[title^="Reveal"]')).toBeNull()
+    await click('Reload file preview')
+    await vi.waitFor(() => expect(container.querySelector('textarea')?.value).toBe('Recovered original file'))
+    expect(read.mock.calls.map(args => args.slice(0, 2))).toEqual([[workspace.id, file.path]])
+    expect(useAppStore.getState().tabs[id]).toBe(original)
+    expect(open).not.toHaveBeenCalled(); expect(reveal).not.toHaveBeenCalled()
+  })
+  it.each([
+    { path: 'remote.png', detail: 'Binary preview is unavailable' },
+    { path: 'remote.pdf', detail: 'Random-access reading is unavailable' },
+    { path: 'remote.mp4', detail: 'Media playback is unavailable' }
+  ])('preview recovery uses the real capability failure from the remote file owner for $path', async ({ path, detail }) => {
+    const { file, id } = seed(path)
+    const workspace = { ...composerConfig.workspaces[0]!, hostId: 'remote' }
+    const run = vi.fn(() => { throw new Error('Unexpected remote execution') })
+    const owner = new WorkspaceFiles(() => ({ id: workspace.hostId, kind: 'ssh', run }) as unknown as import('@agentmux/core').ExecutionHost)
+    const resolveWorkspace = () => workspace
+    const sources = new WorkspaceFileSources(owner, resolveWorkspace)
+    const streams = new WorkspaceMediaStreams(owner, resolveWorkspace)
+    const read = vi.mocked(api.files.readPreview).mockImplementation((_workspace, path, options) => owner.readPreview(workspace, path, options))
+    const openSource = vi.spyOn(api.files, 'openSource').mockImplementation((_workspace, path) => sources.open(1, workspace, path))
+    const openStream = vi.spyOn(api.files, 'openMediaStream').mockImplementation((_workspace, path) => streams.open(workspace, path))
+    const preview = path.endsWith('.pdf') ? openSource : path.endsWith('.mp4') ? openStream : read
+    useAppStore.setState({ config: { ...composerConfig, workspaces: [workspace] } })
+    try {
+      await render(<FileSurfaceView tabId={id} surface={file} />)
+      await vi.waitFor(() => expect(container.querySelector('.file-preview-state')?.textContent).toContain(detail))
+      expect(container.querySelector('.file-preview-state button')).toBeNull()
+      await click('Reload file preview')
+      await vi.waitFor(() => expect(preview).toHaveBeenCalledTimes(2))
+      expect(preview.mock.calls.map(args => args.slice(0, 2))).toEqual([[workspace.id, file.path], [workspace.id, file.path]])
+      expect(run).not.toHaveBeenCalled()
+    } finally { await Promise.all([streams.dispose(), sources.dispose(), owner.dispose()]) }
+  })
+  it.each([
+    { status: 'directory' },
+    { status: 'too-large', maxBytes: 16777216, message: 'Preview is limited to 16 MB.' },
+    { status: 'changed', message: 'Original file changed while reading.' }
+  ] as const)('preview recovery preserves the same File after $status', async outcome => {
+    const { file, id, key } = seed(`same-${outcome.status}.png`)
+    vi.mocked(api.files.readPreview).mockResolvedValueOnce(outcome).mockResolvedValue(ready())
+    const write = vi.spyOn(api.files, 'write')
+    await render(<FileSurfaceView tabId={id} surface={file} />)
+    await vi.waitFor(() => expect(container.querySelector('[data-preview-state]')?.getAttribute('data-preview-state')).toBe(outcome.status))
+    const retry = container.querySelector<HTMLButtonElement>('.file-preview-state button')
+    if (outcome.status === 'changed') {
+      expect(retry?.textContent).toBe('Retry')
+      await act(async () => retry!.click())
+    } else {
+      expect(retry).toBeNull()
+      await click('Reload file preview')
+    }
+    await vi.waitFor(() => expect(container.querySelector('img')).not.toBeNull())
+    expect(vi.mocked(api.files.readPreview).mock.calls.map(args => args.slice(0, 2))).toEqual([[file.workspaceId, file.path], [file.workspaceId, file.path]])
+    expect(useAppStore.getState().tabs[id]?.regions[file.regionId]).toBe(file)
+    expect(useAppStore.getState().documents[key]).toBeUndefined()
+    expect(write).not.toHaveBeenCalled()
   })
   it('unknown binary has metadata and external actions but no media read or editable model', async () => {
     const { file, id, key } = seed('opaque.bin')
