@@ -27,6 +27,8 @@ Antigravity 的探测回执保留 CLI 报告的协议版本号。已观测到早
 
 Antigravity 的原生单选问题在原 Session 的问答入口作答。回合结束后，来自同一原生会话的后续输出和已知工具更新继续进入 Activity，并保留原回合的完成记录。
 
+AGY 的原始拒绝或取消可以用 `amux agent input inspect --input FILE` 查询。传入原输入 key，回执对应原 ACP 请求。普通 `end_turn` 仍可能伴随上游执行失败。
+
 Grok 的原生提问在同一个入口处理。Oh My Pi 的选项及自填表单也在这里回答，可在提交前逐题修改，并区分拒绝和取消。使用 `amux agent interaction respond --input FILE` 时，保留原 Session、Run、请求与 operation ID。每一题使用原 `questionId` 加上原 `optionId` 或允许填写的 `text`。AgentMux 支持可核实的单选、布尔和文本形状。
 
 在 Grok 的 ACP 会话中，使用 `amux agent input inspect --input FILE` 读取正在运行的原 prompt 的 `record.admission.native.requestId`。向同一个 Agent 追加输入时，用 `amux agent input submit --input FILE` 的 `native-conversation` 意图填写原 Provider、原会话 ID 和 `expectedTurnId`。该追加只送到原活动回合，Grok 返回排队时才记为已接纳，原回合仍由自己的 prompt 回包确认。
