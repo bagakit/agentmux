@@ -29,6 +29,44 @@ afterEach(async () => {
   document.body.replaceChildren(); vi.restoreAllMocks()
 })
 describe('actual Relay mobile shell and shared conversation caller', () => {
+  it.each([['Topics', 'Escape'], ['Focus', 'close button']] as const)('returns from the settings drawer to the original %s opener after %s', async (page, close) => {
+    const f = clientFixture()
+    const view = await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} />)
+    await openPrimary(view.element, page)
+    const header = page === 'Topics' ? '.mobile-topics-primary .mobile-topics-actions' : '.mobile-focus-facet .mobile-page-header'
+    const trigger = await waitForElement<HTMLButtonElement>(view.element, `${header} [aria-label="手机设置与连接"]`)
+    expect(trigger.closest('[hidden], [inert]')).toBeNull()
+    const before = getDeviceWorkface().snapshotIdentity()
+    trigger.focus()
+    expect(document.activeElement === trigger).toBe(true)
+    await click(trigger)
+    const dialog = await waitForElement<HTMLElement>(document.body, '.mobile-drawer')
+    await vi.waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+    if (close === 'Escape') await act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    })
+    else await click(button(dialog, '关闭面板'))
+    await vi.waitFor(() => expect(document.querySelector('.mobile-drawer')).toBeNull())
+    await vi.waitFor(() => expect(document.activeElement === trigger).toBe(true), { timeout: 600 })
+    expect(getDeviceWorkface().snapshotIdentity()).toEqual(before)
+  })
+
+  it('leaves the settings drawer for Survey and focuses the new workface', async () => {
+    const f = clientFixture()
+    const view = await mount(<MobileApp client={f.client} connection={connected} platform={createBrowserPlatform()} />)
+    await openPrimary(view.element, 'Topics')
+    const trigger = await waitForElement<HTMLButtonElement>(view.element, '.mobile-topics-primary .mobile-topics-actions [aria-label="手机设置与连接"]')
+    trigger.focus()
+    await click(trigger)
+    const dialog = await waitForElement<HTMLElement>(document.body, '.mobile-drawer')
+    await click(await waitForElement<HTMLButtonElement>(dialog, '.mobile-drawer-workfaces button'))
+    await vi.waitFor(() => expect(document.querySelector('.mobile-drawer')).toBeNull())
+    const main = view.element.querySelector('main.mobile-main')
+    expect(main?.getAttribute('aria-hidden')).toBeNull()
+    await vi.waitFor(() => expect(document.activeElement).toBe(main), { timeout: 600 })
+    expect(view.element.querySelector('.mobile-topics-host')?.hasAttribute('hidden')).toBe(true)
+  })
+
   it('opens the client-owned connection dialog without claiming authentication or replacing original connection records', async () => {
     const overlay = document.createElement('div'); document.body.append(overlay)
     const original = localStorage.getItem(STORAGE)

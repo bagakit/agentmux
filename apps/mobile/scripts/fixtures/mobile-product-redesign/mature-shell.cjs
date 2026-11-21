@@ -2,44 +2,48 @@ const assert = require('node:assert/strict')
 // The confirmed mature shell: five-tab bar, header menu, needs-you Focus home and 64px rows,
 // exercised through the actual MobileApp with controlled original catalog facts.
 module.exports = async ({ win, read, until, resize, tap, button, capture, result }) => {
+  const drawerOnly = process.env.AMUX_MOBILE_DRAWER_FOCUS_ONLY === '1'
   await read('mobileProductScene.prepareFocusState()')
   await button('Focus', '.mobile-navigation')
   await until('document.querySelectorAll(".mobile-focus-project .mobile-agent-row").length >= 3')
-  result.matureShell = []
-  for (const [width, height] of [[390, 844], [320, 760]]) for (const appearance of ['dark', 'light']) {
-    await resize(width, height); await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)
-    await read('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
-    const facts = await read(`(()=>{
-      const r=n=>n?n.getBoundingClientRect().toJSON():null
-      const tabs=[...document.querySelectorAll('.mobile-navigation button')]
-      const header=document.querySelector('.mobile-spatial-panel .mobile-page-header')
-      const rows=[...document.querySelectorAll('.mobile-focus-project .mobile-agent-row__open')]
-      return {tabs:tabs.map(t=>({label:t.getAttribute('aria-label'),rect:r(t)})),menuInBar:!!document.querySelector('.mobile-navigation-bar [aria-label="手机设置与连接"]'),
-        menuLeadsHeader:header?.firstElementChild?.getAttribute('aria-label')==='手机设置与连接',title:getComputedStyle(header.querySelector('h1')).fontSize,
-        rowHeights:rows.map(n=>Math.round(n.getBoundingClientRect().height)),nameSize:rows[0]&&getComputedStyle(rows[0].querySelector('.mobile-row-title strong')).fontSize,
-        strip:!!document.querySelector('.mobile-needs-you'),overflow:document.querySelector('.mobile-app').scrollWidth>document.querySelector('.mobile-app').clientWidth}
-    })()`)
-    assert.deepEqual(facts.tabs.map(tab => tab.label), ['Goals', 'Topics', 'Mote', 'Focus', 'Space'])
-    assert.equal(facts.menuInBar, false, 'The tab bar holds only the five workfaces')
-    assert.equal(facts.menuLeadsHeader, true, 'The menu leads the directory header')
-    const widths = facts.tabs.map(tab => Math.round(tab.rect.width))
-    assert.ok(Math.max(...widths) - Math.min(...widths) <= 1, 'Five equal tabs')
-    const mote = facts.tabs[2].rect, centre = mote.left + mote.width / 2
-    assert.ok(Math.abs(centre - width / 2) <= 8, 'Mote is centred')
-    assert.equal(facts.title, '24px'); assert.equal(facts.nameSize, '15px')
-    for (const height of facts.rowHeights) assert.ok(height >= 64, 'Rows keep the 64px rhythm')
-    assert.equal(facts.overflow, false)
-    result.matureShell.push({ width, height, appearance, facts })
-    await capture(`mature-focus-${width}-${appearance}`)
+  if (!drawerOnly) {
+    result.matureShell = []
+    for (const [width, height] of [[390, 844], [320, 760]]) for (const appearance of ['dark', 'light']) {
+      await resize(width, height); await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)
+      await read('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+      const facts = await read(`(()=>{
+        const r=n=>n?n.getBoundingClientRect().toJSON():null
+        const tabs=[...document.querySelectorAll('.mobile-navigation button')]
+        const header=document.querySelector('.mobile-spatial-panel .mobile-page-header')
+        const rows=[...document.querySelectorAll('.mobile-focus-project .mobile-agent-row__open')]
+        return {tabs:tabs.map(t=>({label:t.getAttribute('aria-label'),rect:r(t)})),menuInBar:!!document.querySelector('.mobile-navigation-bar [aria-label="手机设置与连接"]'),
+          menuLeadsHeader:header?.firstElementChild?.getAttribute('aria-label')==='手机设置与连接',title:getComputedStyle(header.querySelector('h1')).fontSize,
+          rowHeights:rows.map(n=>Math.round(n.getBoundingClientRect().height)),nameSize:rows[0]&&getComputedStyle(rows[0].querySelector('.mobile-row-title strong')).fontSize,
+          strip:!!document.querySelector('.mobile-needs-you'),overflow:document.querySelector('.mobile-app').scrollWidth>document.querySelector('.mobile-app').clientWidth}
+      })()`)
+      assert.deepEqual(facts.tabs.map(tab => tab.label), ['Goals', 'Topics', 'Mote', 'Focus', 'Space'])
+      assert.equal(facts.menuInBar, false, 'The tab bar holds only the five workfaces')
+      assert.equal(facts.menuLeadsHeader, true, 'The menu leads the directory header')
+      const widths = facts.tabs.map(tab => Math.round(tab.rect.width))
+      assert.ok(Math.max(...widths) - Math.min(...widths) <= 1, 'Five equal tabs')
+      const mote = facts.tabs[2].rect, centre = mote.left + mote.width / 2
+      assert.ok(Math.abs(centre - width / 2) <= 8, 'Mote is centred')
+      assert.equal(facts.title, '24px'); assert.equal(facts.nameSize, '15px')
+      for (const height of facts.rowHeights) assert.ok(height >= 64, 'Rows keep the 64px rhythm')
+      assert.equal(facts.overflow, false)
+      result.matureShell.push({ width, height, appearance, facts })
+      await capture(`mature-focus-${width}-${appearance}`)
+    }
+    await resize(390, 844); await read('mobileProductScene.setAppearance("dark")')
+    // The platform marks the root while the soft keyboard is up; the browser's own cascade must fold the tab bar away.
+    const keyboard = await read(`(()=>{const root=document.documentElement,original=root.dataset.browserKeyboard,display=()=>getComputedStyle(document.querySelector('.mobile-navigation-bar')).display
+      root.dataset.browserKeyboard='shown';const shown=display();root.dataset.browserKeyboard='hidden';const hidden=display()
+      if(original===undefined)delete root.dataset.browserKeyboard;else root.dataset.browserKeyboard=original;return {shown,hidden}})()`)
+    assert.deepEqual(keyboard, { shown: 'none', hidden: 'block' }, 'The soft keyboard folds the tab bar away and restores it afterwards')
+    result.operations.push({ action: 'tab-bar-soft-keyboard', ...keyboard })
   }
-  await resize(390, 844); await read('mobileProductScene.setAppearance("dark")')
-  // The platform marks the root while the soft keyboard is up; the browser's own cascade must fold the tab bar away.
-  const keyboard = await read(`(()=>{const root=document.documentElement,original=root.dataset.browserKeyboard,display=()=>getComputedStyle(document.querySelector('.mobile-navigation-bar')).display
-    root.dataset.browserKeyboard='shown';const shown=display();root.dataset.browserKeyboard='hidden';const hidden=display()
-    if(original===undefined)delete root.dataset.browserKeyboard;else root.dataset.browserKeyboard=original;return {shown,hidden}})()`)
-  assert.deepEqual(keyboard, { shown: 'none', hidden: 'block' }, 'The soft keyboard folds the tab bar away and restores it afterwards')
-  result.operations.push({ action: 'tab-bar-soft-keyboard', ...keyboard })
-  await tap('.mobile-spatial-panel .mobile-page-header [aria-label="手机设置与连接"]', 'Header menu')
+  const settingsTrigger = '.mobile-spatial-panel .mobile-page-header [aria-label="手机设置与连接"]'
+  await tap(settingsTrigger, 'Header menu')
   await until('!!document.querySelector(".mobile-drawer")')
   await read('Promise.all(document.querySelector(".mobile-drawer").getAnimations().map(animation=>animation.finished))')
   result.matureDrawer = []
@@ -62,11 +66,19 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     result.matureDrawer.push({ width, height, appearance, drawer })
     await capture(`mature-drawer-${width}-${appearance}`)
   }
+  await win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+  await win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+  await until(`!document.querySelector('.mobile-drawer') && document.activeElement === document.querySelector(${JSON.stringify(settingsTrigger)})`)
+  result.operations.push({ action: 'drawer-escape-returns-to-original-focus-header', width: 320 })
+  await capture('mature-drawer-focus-return-320-light')
   await resize(390, 844); await read('mobileProductScene.setAppearance("dark")')
+  await tap(settingsTrigger, 'Reopen the same header menu')
   await tap('.mobile-drawer-connection', 'Connection card')
   await until('[...document.querySelectorAll(".mobile-sheet .mobile-sheet-title h2")].some(n=>n.textContent==="连接与设备")')
   await tap('[aria-label="关闭面板"]', 'Close connection and devices')
   await until('!document.querySelector("[role=dialog]")')
+  await until(`document.activeElement === document.querySelector(${JSON.stringify(settingsTrigger)})`)
+  if (drawerOnly) return
   // A permission that fits one tap answers on the card, through the same original request and Core receipt.
   await button('Focus', '.mobile-navigation')
   await until('!!document.querySelector(".mobile-needs-you-card .mobile-ticket-answer__choices button")')
