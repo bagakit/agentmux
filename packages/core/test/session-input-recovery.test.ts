@@ -22,6 +22,18 @@ import { messageJournalIo } from './helpers/message-journal-io.js'
 import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
 import { runSourceObjectCli } from './helpers/source-object-cli.js'
 
+const journalPublication = vi.hoisted(() => ({ path: '', fault: undefined as (() => Promise<void>) | undefined }))
+vi.mock('node:fs/promises', async original => {
+  const fs = await original<typeof import('node:fs/promises')>()
+  return { ...fs, async open(...args: Parameters<typeof fs.open>) {
+    const handle = await fs.open(...args)
+    if (args[0] !== journalPublication.path) return handle
+    const sync = handle.sync.bind(handle)
+    handle.sync = async () => { await journalPublication.fault?.(); await sync() }
+    return handle
+  } }
+})
+
 vi.mock('node:child_process', async original => {
   const actual = await original<typeof import('node:child_process')>()
   return { ...actual, fork: ((path: string | URL, args: readonly string[], options: import('node:child_process').ForkOptions) =>
@@ -30,7 +42,11 @@ vi.mock('node:child_process', async original => {
 })
 
 const cleanup: Array<() => Promise<unknown>> = []
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
+afterEach(async () => {
+  journalPublication.path = ''; journalPublication.fault = undefined
+  for (const close of cleanup.splice(0).reverse()) await close()
+  vi.restoreAllMocks(); vi.unstubAllEnvs()
+})
 
 /** Actual Core, journal, Store, coordinator and RPC. The Runtime port is controlled;
  * retained continuity operations are authoritative fixture inputs, not a real native resume. */
@@ -276,6 +292,93 @@ it('ends an unaccepted intake when its original Unix transport closes', async ()
   cleanup.push(() => reopened.dispose())
   expect((await reopened.call('agent.input.inspect', { key: h.key(id) })).input).toBeUndefined()
   expect(h.writes).not.toHaveBeenCalled()
+})
+
+it('continues the committed original after a failed durability fence and the Unix reader closes', async () => {
+  const h = await fixture(), id = 'committed-before-disconnect'
+  await h.queue.readJournal()
+  h.connect()
+  const started = Promise.withResolvers<void>(), fail = Promise.withResolvers<void>()
+  let attempts = 0
+  journalPublication.path = h.queue.path
+  journalPublication.fault = async () => {
+    if (++attempts === 1) { started.resolve(); await fail.promise }
+    throw Object.assign(new Error('Private fixture journal sync failed after SQLite commit'), { code: 'ENOSPC' })
+  }
+  const { authorHuman: _authorHuman, ...input } = h.input(id)
+  const original = h.rpc.call('agent.input.submit', input)
+  const dropped = expect(original).rejects.toBeDefined()
+  await started.promise
+  const closing = h.rpc.dispose()
+  fail.resolve()
+  await closing
+  await dropped
+  await h.settled()
+  const reader = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: h.endpoint } })
+  cleanup.push(() => reader.dispose())
+  const observed = (await reader.call('agent.input.inspect', { key: h.key(id) })).input
+  expect(observed).toMatchObject({ key: h.key(id), persistence: 'observed', observation: 'owned',
+    control: { state: 'enabled' }, ref: { waitGeneration: 1 } })
+  expect(h.writes).not.toHaveBeenCalled()
+  journalPublication.fault = undefined
+  await vi.waitFor(() => expect(h.writes).toHaveBeenCalledTimes(2), { interval: 20, timeout: 3_000 })
+  expect((await reader.call('agent.input.inspect', { key: h.key(id) })).input).toMatchObject({
+    key: h.key(id), persistence: 'confirmed', status: 'terminal-confirmed', ref: observed!.ref
+  })
+})
+
+it('preserves the original accepted receipt through the public submit reply without another inspection', async () => {
+  const h = await fixture(), id = 'accepted-cut'
+  vi.spyOn(h.client, 'inspectAgentInput').mockRejectedValue(new AgentMuxError('Unavailable supplementary journal read', 'MESSAGE_QUEUE_UNAVAILABLE'))
+  const { authorHuman: _authorHuman, ...input } = h.input(id)
+  await expect(h.rpc.call('agent.input.submit', input)).resolves.toMatchObject({
+    key: h.key(id), input: { persistence: 'confirmed', ref: { waitGeneration: 1 } }
+  })
+})
+
+it('keeps the original gate available to Stop while confirming a committed save', async () => {
+  const h = await fixture(), id = 'stop-before-durability'
+  await h.queue.readJournal()
+  h.connect()
+  const capacity = () => Object.assign(new Error('Original save durability temporarily unavailable'), { code: 'ENOSPC' })
+  journalPublication.path = h.queue.path
+  journalPublication.fault = async () => { journalPublication.fault = undefined; throw capacity() }
+  const confirm = h.queue.observeInput.bind(h.queue)
+  vi.spyOn(h.queue, 'observeInput').mockImplementation(async (selector, requireDurability) => {
+    if (requireDurability) throw capacity()
+    return await confirm(selector, requireDurability)
+  })
+  const { authorHuman: _authorHuman, ...input } = h.input(id)
+  const result = await h.rpc.call('agent.input.submit', input)
+  expect(result.input?.persistence).toBe('observed')
+  await h.settled()
+  const stopped = await h.rpc.call('agent.input.stop', { ref: result.input!.ref, cancelOperationId: 'stop-pending-fence' })
+  expect(stopped).toMatchObject({ outcome: 'stopped-before-dispatch' })
+  expect(h.writes).not.toHaveBeenCalled()
+})
+
+it('reports the saved journal and the unavailable Admission separately over Unix', async () => {
+  const h = await fixture(), id = 'admission-observation-gap'
+  await h.save(id)
+  vi.spyOn(h.client, 'inspectAgentPromptSubmission').mockRejectedValueOnce(
+    new AgentMuxError('Original Session claim is unreadable', 'AGENT_SESSION_STORE_UNAVAILABLE'))
+  const observed = await h.read(id)
+  expect(observed).toMatchObject({ key: h.key(id), persistence: 'confirmed', status: 'unknown',
+    admission: null, admissionFailure: { code: 'AGENT_SESSION_STORE_UNAVAILABLE' } })
+  expect(observed.continuation).toBeUndefined()
+})
+
+it('freezes the original SDK native target before a storage retry', async () => {
+  const h = await fixture(), id = 'frozen-native-target'
+  const source = { providerId: 'codex', nativeSessionId: h.nativeHandle.sessionId }
+  vi.spyOn(h.queue, 'savePromptInput').mockImplementationOnce(async () => {
+    source.nativeSessionId = 'different-native-session'
+    throw Object.assign(new Error('Readonly-volume pressure before first save'), { code: 'ENOSPC' })
+  })
+  await h.client.submitAgentPrompt({ ...h.input(id), admissionIntent: { kind: 'native-conversation', source } })
+  expect((await h.queue.inspectInput({ key: h.key(id) }))?.intent.admissionIntent).toMatchObject({
+    kind: 'native-conversation', source: { nativeSessionId: h.nativeHandle.sessionId }
+  })
 })
 
 it('reads the original legacy queue without changing it and lets real input intake adopt its original format', async () => {
