@@ -46,7 +46,7 @@ function Measurement({ id, label, ratio, value }: { id: string; label: string; r
     {ratio === undefined ? null : <MeterTrack ratio={ratio} />}
   </span>
 }
-function ResourceMetric({ label, ratio, precision = 0, detail }: { label: string; ratio: number | undefined; precision?: number; detail?: string }) {
+function ResourceMetric({ label, ratio, precision = 0, detail }: { label: string; ratio: number | undefined; precision?: number; detail: string | undefined }) {
   return <div className="cluster-machine-resource-metric">
     <dt>{label}</dt>
     <dd>
