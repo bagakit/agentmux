@@ -53,11 +53,7 @@ import { channelProfileKey, useChannelActorProfiles } from '../lib/use-channel-a
 import type { RevealMailboxMessage } from '../lib/mailbox-message-navigation'
 import { createMailboxMessagesSelector, mailboxInputMessages, mailboxMessageKey as messageKey, isMailboxUserMessage as isUserMessage, type MailboxDisplayItem } from '../lib/session-mailbox-messages'
 
-const ThemeObjectNotificationsIcon = semanticIconComponent('object.notifications')
-const ThemeActionRepeatIcon = semanticIconComponent('action.repeat')
 const ThemeObjectAutomationIcon = semanticIconComponent('object.automation')
-const ThemeActionPauseIcon = semanticIconComponent('action.pause')
-const ThemeStatusUnknownIcon = semanticIconComponent('status.unknown')
 const ThemeObjectMailIcon = semanticIconComponent('object.mail')
 const ThemeSessionMessagesIcon = semanticIconComponent('object.session-messages')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
@@ -283,8 +279,6 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
   const progressStatus = progressUnavailable ? 'unconfirmed'
     : progress?.target === progressTarget ? progress.status : 'checking'
   const saveUnconfirmed = progressStatus === 'save-unconfirmed'
-  const ProgressIcon = progressStatus === 'active' ? ThemeActionRepeatIcon : progressStatus === 'paused' ? ThemeActionPauseIcon
-    : progressStatus === 'unconfirmed' || saveUnconfirmed ? ThemeStatusUnknownIcon : undefined
 
   const storeSession = useAppStore((state) =>
     propControl !== undefined ? undefined : state.sessions.find((s) => s.id === timeline?.agentSessionId)
@@ -646,6 +640,7 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
     row?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [open, folder, scope, selection])
   const mailboxLabel = `Mailbox: Agent messages ${unread} unread in loaded messages, Inputs ${pendingCount} pending, Notices ${system.unread.length} need attention${hasProgress ? `. Automation: ${automationStatusText[progressStatus]}` : ''}`
+  const noticeNeedsAction = !unread && system.unread.some(item => item.action || item.notice.kind === 'process-degraded')
   function showUserMessages(operationId: string) {
     motion.captureSource(Array.from(dock.current?.querySelectorAll<HTMLElement>('[data-operation-id]') ?? []).find(node => node.dataset.operationId === operationId))
     explicitUserReveal.current = { scope, operationId }
@@ -658,15 +653,14 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
       .call(popover.current, { source: trigger.current! })
   }
   const mailbox = <>
-    <button ref={trigger} type="button" className="composer__mailbox" data-unread={unread > 0} data-progress-state={hasProgress ? (saveUnconfirmed ? 'unconfirmed' : progressStatus) : undefined}
+    <button ref={trigger} type="button" className="composer__mailbox" data-unread={unread > 0}
       aria-label={mailboxLabel}
       title={mailboxLabel} popoverTarget={id} popoverTargetAction="toggle"
       onPointerEnter={enter} onPointerLeave={leave}
       onClick={(event) => { if (preview.current && popover.current!.matches(':popover-open')) { event.preventDefault(); pin() } }}>
       <span className="composer-mailbox__mark" aria-hidden="true">
         <ThemeSessionMessagesIcon size={16} className="composer-mailbox__envelope" />
-        {hasProgress && ProgressIcon ? <ProgressIcon size={8} className="composer-mailbox__progress" /> : null}
-        {system.unread.length ? <ThemeObjectNotificationsIcon size={8} className="composer-mailbox__attention" /> : null}
+        {noticeNeedsAction ? <span className="composer-mailbox__attention" /> : null}
         {unread ? <span className="composer-mailbox__unread">{unread > 99 ? '99+' : unread}</span> : null}
       </span>
     </button>

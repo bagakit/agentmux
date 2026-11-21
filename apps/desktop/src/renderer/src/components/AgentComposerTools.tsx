@@ -84,8 +84,10 @@ export function AgentComposerTools({ active = true, disabled, commands, loadSkil
     </span> : null}
     {layoutControl ? <ComposerLayoutToggle phase={mode} onChange={setMode} /> : null}
     </span> : null}
-    {mode === 'collapsed' ? null : <>
-    <span className="composer-tool-group" role="group" aria-label="Skills, commands and references">
+    {mode !== 'collapsed' && <span className="composer-tool-group" role="group" aria-label="Draft tools">
+    {referenceTools}
+    {onCapture ? <button type="button" className="composer-tool" disabled={disabled || capturing}
+      aria-label="Capture a screen region" title={isMacPlatform() ? `Capture a screen region (${SCREENSHOT_SHORTCUTS.map(binding => `${formatChord(binding.chord, true).join('')} ${binding.background === 'included' ? 'includes' : 'hides'} AgentMux`).join(' · ')} · system-wide)` : 'Capture a screen region'} onClick={() => { void runAction(() => capture()) }}>{capturing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionCaptureIcon size={14} />} <span className="composer-tool__label">Capture</span></button> : null}
     <SearchChoiceDialog label="Skills" searchLabel="Find skills" clearLabel="Clear skills search" previewOnHover
       boundary={composerBoundary}
       trigger={<button type="button" className="composer-tool" disabled={disabled} aria-label="Choose a skill" title="Choose a skill">
@@ -117,11 +119,6 @@ export function AgentComposerTools({ active = true, disabled, commands, loadSkil
         {!commands.some(command => `${command.text} ${command.label ?? ''} ${command.description}`.toLocaleLowerCase().includes(query)) ? <div className="composer-menu__hint" role="status">No matching commands.</div> : null}
       </>}
     </SearchChoiceDialog> : null}
-    {referenceTools}
-    </span>
-    {onCapture ? <span className="composer-tool-group" role="group" aria-label="Screen capture"><button type="button" className="composer-tool" disabled={disabled || capturing}
-      aria-label="Capture a screen region" title={isMacPlatform() ? `Capture a screen region (${SCREENSHOT_SHORTCUTS.map(binding => `${formatChord(binding.chord, true).join('')} ${binding.background === 'included' ? 'includes' : 'hides'} AgentMux`).join(' · ')} · system-wide)` : 'Capture a screen region'} onClick={() => { void runAction(() => capture()) }}>{capturing ? <ThemeStatusLoadingIcon size={14} animation="spin" /> : <ThemeActionCaptureIcon size={14} />} <span className="composer-tool__label">Capture</span></button>
-      </span> : null}
-    </>}
+    </span>}
   </span>
 }

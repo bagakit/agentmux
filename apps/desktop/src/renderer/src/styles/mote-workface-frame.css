@@ -383,7 +383,7 @@
   --composer-input-pad-bottom: var(--sp-1);
 }
 .mote-composer-surface > .composer:has(.composer-tools[data-mode='collapsed']) > .composer__toolbar { display: flex; }
-.mote-composer-surface > .composer:has(.composer-tools[data-mode='collapsed']) > .composer__toolbar > div { align-self: auto; padding: 0; }
+.mote-composer-surface > .composer:has(.composer-tools[data-mode='collapsed']) > .composer__toolbar > :is(.composer__tool-strip, .composer__session-strip) { align-self: auto; padding: 0; }
 .mote-composer-stage[data-phase='conversation'] { animation: mote-body-arrive var(--dur-enter) var(--ease-enter); }
 .mote-composer-stage[data-phase='welcome'] { animation: mote-welcome-arrive var(--dur-enter) var(--ease-enter); }
 @keyframes mote-body-arrive { from { opacity: .3; transform: translateY(3px); } to { opacity: 1; transform: none; } }

@@ -169,7 +169,7 @@ export function AgentComposer({
         placeholder={placeholder}
       />
       <div className="composer__toolbar">
-        <div onFocusCapture={(event) => {
+        <div className="composer__tool-strip" onFocusCapture={(event) => {
           // Keep keyboard focus inside this scroll strip without moving the editor or terminal.
           const strip = event.currentTarget
           if (strip.contains(event.target)) {
@@ -183,7 +183,7 @@ export function AgentComposer({
               and only while the composer can write to the live process. */}
           {postureTool}
         </div>
-        <div>
+        <div className="composer__session-strip">
           {identity || configurationTool || contextUsage ? (
             <div className="composer-session-controls" role="group" aria-label="Session controls">
               {identity}{configurationTool}{contextUsage}
