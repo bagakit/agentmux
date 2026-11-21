@@ -55,7 +55,9 @@ export function continuitySupervisionPresentation(session: Agent) {
     displayedTargetMatches(context.nativeTarget, session.nativeHandle)
   const inputUnconfirmed = root.previousInput?.outcome === 'unknown' || root.launchInput && ['prepared', 'unknown', 'launch-carried'].includes(root.launchInput.state) ||
     root.recoveryDelivery && !['accepted', 'not-applied', 'superseded'].includes(root.recoveryDelivery.phase)
-  if (supervision.phase === 'settled' && contextConfirmed && !inputUnconfirmed) return null
+  const originalRunReattached = supervision.reason === 'original-run-reattached' && root.kind === 'reattachable' &&
+    session.processState === 'running' && !session.runUnobserved && !targetChanged
+  if (supervision.phase === 'settled' && (contextConfirmed || originalRunReattached) && !inputUnconfirmed) return null
   // Core keeps this original intent available to observe a later frontend exit.
   // A healthy connection alone neither needs a context-check banner nor confirms context.
   const frontendAttached = supervision.phase === 'observing' && supervision.reason === 'frontend-attached' && !targetChanged &&
