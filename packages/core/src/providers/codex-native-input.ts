@@ -29,17 +29,17 @@ export const prepareCodexManagedLaunch: NonNullable<AgentProvider['prepareManage
   const version = await runProcess(plan.command, ['--version'], { env: plan.env, timeoutMs: 2_000, maxOutputBytes: 4096 }).catch(() => null)
   if (!version || version.exitCode !== 0 || version.stderr) return { plan }
   const release = version.stdout.trim()
-  if (!['codex-cli 0.163.0', 'codex-cli 0.165.0', 'codex-cli 0.171.0'].includes(release)) return { plan }
-  // In 0.171 the first admitted prompt materializes the rollout that the TUI
-  // joins. Empty creates in this release still need the ordinary terminal.
-  if (context.kind === 'create' && (release === 'codex-cli 0.165.0' || release === 'codex-cli 0.171.0' && !carriesPrompt)) return { plan }
+  const requiresMaterializedHistory = release === 'codex-cli 0.171.0' || release === 'codex-cli 0.172.0'
+  if (!requiresMaterializedHistory && release !== 'codex-cli 0.163.0' && release !== 'codex-cli 0.165.0') return { plan }
+  // The first admitted prompt materializes the rollout that these TUI releases join.
+  if (context.kind === 'create' && (release === 'codex-cli 0.165.0' || requiresMaterializedHistory && !carriesPrompt)) return { plan }
   const nativeActor = { protocolId: PROTOCOL_ID, actorId: mintObjectId(), lifecycleOperationId, token: randomBytes(32).toString('hex'), frontendControl: true as const,
     initializationControl: true as const, configurationObservation: true as const, launch: { command: plan.command, args: [...plan.args] } }
   const managed: CodexManagedRunPlan = { command: plan.command, serverConfig, frontendArgs,
     ...(prepared ? { resume: prepared.resume } : { create: creation!.configuration,
       // The CLI's remote frontend and AgentMux's original history reader both
-      // consume a materialized rollout. 0.171's paginated default cannot join it.
-      ...(release === 'codex-cli 0.171.0' ? { historyMode: 'legacy' as const } : {}) }) }
+      // consume the same materialized rollout.
+      ...(requiresMaterializedHistory ? { historyMode: 'legacy' as const } : {}) }) }
   return { nativeActor, promptDelivery: 'post-launch', plan: { ...plan, command: process.execPath,
     args: [fileURLToPath(new URL('./codex-managed-run.js', import.meta.url)), JSON.stringify(managed)],
     env: { ...plan.env, ELECTRON_RUN_AS_NODE: '1', [CODEX_NATIVE_TOKEN_ENV]: nativeActor.token, [CODEX_ACTOR_ID_ENV]: nativeActor.actorId, [CODEX_ACTOR_LIFECYCLE_ENV]: lifecycleOperationId } } }
