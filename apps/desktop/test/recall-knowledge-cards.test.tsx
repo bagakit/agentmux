@@ -20,6 +20,8 @@ import { copyRecallLink } from '../src/renderer/src/lib/recall-object-links'
 import { recallBacklinks } from '../src/renderer/src/lib/recall-card-navigation'
 import { restoreRecallCardIntents } from '../src/renderer/src/lib/recall-card-intent'
 import { ConversationRecallCard } from '../src/renderer/src/components/ConversationRecallCard'
+import { renderConversationLandmarkAction } from '../src/renderer/src/components/ConversationLandmarks'
+import { StaticConversationView as ConversationView } from './helpers/conversation-static-fixture'
 import { NotebookDirectoryContextMenu } from '../src/renderer/src/components/NotebookDirectoryContextMenu'
 import { openDesktopObjectLink } from '../src/main/desktop-object-link'
 import { SpatialLinkIngress } from '../src/main/spatial-link-ingress'
@@ -146,6 +148,49 @@ afterEach(async () => {
   if (root) await act(async () => root!.unmount())
   container?.remove(); root = undefined; container = undefined
   vi.restoreAllMocks(); vi.unstubAllGlobals()
+})
+
+it('saves one selected original message to today’s Daily from the conversation bookmark', async () => {
+  const originalText = 'An idea to keep.\n\nThese supporting details belong to the same record.'
+  const conversation = originalConversation([{ kind: 'text', text: originalText }])
+  vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(conversation.client.readAgentConversation)
+  vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(conversation.client.releaseConversationView)
+  const scope = { hostId: card.routeHostId, agentSessionId: card.reference.agentSessionId }
+  let points: Awaited<ReturnType<typeof api.landmarks.list>>['points'] = []
+  vi.spyOn(api.landmarks, 'list').mockImplementation(async () => ({ ...scope, revision: points.length, points, recordedOperation: null }))
+  vi.spyOn(api.landmarks, 'apply').mockImplementation(async input => {
+    if (input.change.kind !== 'create') throw new Error('Expected original bookmark creation')
+    points = [...points, input.change.point]
+    return { ...scope, revision: points.length, points, recordedOperation: { input, actor, revision: points.length } }
+  })
+  const source = card.reference.source
+  if (source.kind !== 'native') throw new Error('Expected an original native message')
+  await display(<ConversationView page={{
+    agentSessionId: scope.agentSessionId, sourceHostId: card.reference.hostId, nextCursor: null,
+    source: { providerId: source.providerId, nativeSessionId: source.nativeSessionId },
+    items: [{ id: source.recordId, kind: 'user-message', contentParts: [{ kind: 'text', text: originalText }] }]
+  }} sessionId={scope.agentSessionId} executionHostId={scope.hostId} renderRecordActions={renderConversationLandmarkAction}/>)
+  const bookmark = container!.querySelector<HTMLButtonElement>('button[aria-label="Save to Today’s Daily"]')!
+  expect(bookmark).not.toBeNull()
+  expect(api.landmarks.list).not.toHaveBeenCalled()
+  const daily = recallDailyAddress(new Date())
+  await act(async () => bookmark.click())
+  for (let attempt = 0; attempt < 30 && !bookmark.dataset.saved; attempt++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+  expect(document.querySelector('.conversation-landmark')).toBeNull()
+  expect(bookmark.dataset.saved).toBe('true')
+  expect(points).toMatchObject([{ name: 'An idea to keep.', reference: card.reference, routeHostId: scope.hostId }])
+  const note = readNoteDocument(files.get(daily.path)!)
+  if (note.status !== 'valid') throw new Error('Expected the saved Daily Markdown')
+  expect(recallCardBlocks(note.note.content)).toMatchObject([{ card: { id: points[0]!.id, reference: card.reference } }])
+  expect(files.get(daily.path)).toContain('These supporting details belong to the same record.')
+  expect(files.get(daily.path)).not.toContain('Unselected neighbour.')
+  expect(api.conversation.readAgentConversation).toHaveBeenCalledTimes(1)
+  await act(async () => bookmark.click())
+  for (let attempt = 0; attempt < 30 && bookmark.getAttribute('aria-busy'); attempt++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+  expect(bookmark.dataset.saved).toBe('true')
+  expect(api.landmarks.apply).toHaveBeenCalledTimes(1)
+  expect(api.files.createPublic).toHaveBeenCalledTimes(1)
+  expect(api.files.writePublic).not.toHaveBeenCalled()
 })
 
 it('writes the chosen original file and projects one exact card from the Notebook graph into both consumers', async () => {
@@ -609,6 +654,19 @@ it('keeps the exact pending destination after a lost write reply and checks the 
   expect(api.files.writePublic).toHaveBeenCalledTimes(1)
   expect(api.files.createPublic).not.toHaveBeenCalled()
   expect(workbench.useAppStore.getState().recallCardIntents).toEqual({})
+})
+
+it('returns the confirmed card receipt even if clearing the local intent cannot be acknowledged', async () => {
+  const persist = vi.mocked(workbench.persistRecallCardIntent).getMockImplementation()!
+  vi.mocked(workbench.persistRecallCardIntent).mockImplementation(async (intent, settled) => {
+    if (settled) throw new Error('Local metadata is busy')
+    await persist(intent, settled)
+  })
+  const destination = await saveRecallCard(card, catalog.pages['selected-note']!, date, null)
+  expect(destination.page.noteId).toBe('selected-note')
+  const graph = parseNotebookGraph(await originalObservation.graph(catalog, {}), {})
+  expect(graph.recallCards).toEqual([{ source: { noteId: destination.page.noteId, blockId: destination.blockId }, card }])
+  expect(api.files.writePublic).toHaveBeenCalledTimes(1)
 })
 
 it('keeps overlapping requests for two destinations distinct', async () => {
