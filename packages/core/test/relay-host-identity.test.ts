@@ -4,7 +4,7 @@ import { networkInterfaces } from 'node:os'
 import { exportPublicKey, generateKeyPair } from '@agentmux/relay/e2ee'
 import { hashPublisherToken, startRelayGateway } from '@agentmux/relay/gateway'
 import { CONNECTION_METADATA_PATH, parseConnectionLinkUrl, readPinnedConnectionOffer } from '@agentmux/relay/offer'
-import { connectRelayHostedClient } from '../src/relay-hosted.js'
+import { connectRelayHostedClient, openRelayHostedWorkface } from '../src/relay-hosted.js'
 import { mobileLinkCandidates } from '../../../apps/host/src/mobile-link-candidates.js'
 import { actualRelayOwner, carrierFact, held } from './helpers/relay-carrier-owner.js'
 
@@ -66,6 +66,40 @@ it('the raw RPC hello refuses a foreign Host and retains the original authentica
   expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   carrierFact({ kind: 'raw-foreign-hello-refused', originalRun: 'run-caller', originalReaderUsable: true })
+})
+
+it('initial workface admission passes a reachable carrier that refuses the workface read', async () => {
+  const f = await actualRelayOwner()
+  await f.rpc.call('device.hello', { name: 'original paired device' })
+  const originalDevices = f.authority.devices().map(device => device.deviceId)
+  const { owner } = await f.local.call('runtime.owner.identity', {})
+  const { offer } = f.options
+  const alternate = { endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.2:'), useTls: false }
+  let refused = false
+  f.reply(async (frame, connection, send) => {
+    const request = f.requests.find(value => value.connection === connection && value.frame.id === frame.id)
+    if (!refused && request?.frame.method === 'runtime.bootstrap') {
+      refused = true
+      await send({ jsonrpc: '2.0', id: frame.id,
+        error: { code: -32000, message: 'Workface access was denied', data: { code: 'CONTROL_PERMISSION_DENIED' } } } as typeof frame)
+    } else await send(frame)
+  })
+  const controller = new AbortController()
+  const opened = await openRelayHostedWorkface({ ...f.options, offer: { ...offer, alternateRelays: [alternate] },
+    expectedRuntimeId: owner.runtimeId, signal: controller.signal, createWebSocket: address => {
+      const url = new URL(address)
+      url.host = offer.relay.endpoint
+      return new WebSocket(url)
+    } })
+  f.cleanup(async () => { await opened.client.dispose(); controller.abort() })
+
+  expect(refused).toBe(true)
+  expect(opened.relay).toEqual(alternate)
+  expect((await opened.client.readAgentSessions()).map(session => session.agentSessionId)).toContain('caller')
+  expect(f.requests.filter(request => request.frame.method === 'runtime.events')).toHaveLength(1)
+  expect(f.requests.filter(request => request.frame.method === 'device.hello')).toHaveLength(1)
+  expect(f.authority.devices().map(device => device.deviceId)).toEqual(originalDevices)
+  expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
 })
 
 it('the mobile client skips the wrong Runtime and reconnects the original consumer without replaying input', async () => {
