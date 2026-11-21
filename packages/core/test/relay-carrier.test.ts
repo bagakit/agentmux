@@ -1,10 +1,73 @@
 import { expect, it, vi } from 'vitest'
+import { createServer } from 'node:net'
+import { exportPublicKey, generateKeyPair } from '@agentmux/relay/e2ee'
+import { hashPublisherToken, startRelayGateway } from '@agentmux/relay/gateway'
 import * as relayLeaf from '../src/public-rpc-relay.js'
-import { HostedRelayRpcPort } from '../src/relay-hosted.js'
+import { HostedRelayRpcPort, openRelayHostedWorkface } from '../src/relay-hosted.js'
 import { createMobileTerminalControl } from '../../../apps/mobile/src/terminal/control.js'
 import { actualRelayOwner, carrierFact, held } from './helpers/relay-carrier-owner.js'
 
 const settle = <T>(promise: Promise<T>) => promise.then(value => ({ value }), error => ({ error }))
+
+it('rejects a late workface admission from the previous carrier generation', async () => {
+  const reservation = createServer()
+  await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))
+  const { port } = reservation.address() as { port: number }
+  await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()))
+  const backup = { endpoint: '127.0.0.1:' + port, useTls: false }
+  const keyPair = generateKeyPair(), publisherToken = 'private-workface-generation'
+  const f = await actualRelayOwner({ outboundRelay: { relay: backup, publisherToken,
+    allowedClientKeys: [exportPublicKey(keyPair.publicKey)] } })
+  const gateway = await startRelayGateway({ host: '127.0.0.1', port,
+    publishers: [{ serverId: f.authority.hostId, tokenHash: hashPublisherToken(publisherToken) }] })
+  f.cleanup(() => gateway.stop())
+  await expect.poll(async () => (await f.local.call('device.link', { via: 'gateway' })).mobileAccess.state, { timeout: 10_000 }).toBe('connected')
+  const { owner } = await f.local.call('runtime.owner.identity', {})
+  const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+  const { offer } = f.options
+  const controller = new AbortController()
+  const primarySockets: WebSocket[] = []
+  let primaryUnavailable = false
+  const workface = await openRelayHostedWorkface({ offer: { ...offer, alternateRelays: [backup] }, keyPair,
+    name: 'private Desktop workface', expectedRuntimeId: owner.runtimeId, signal: controller.signal,
+    createWebSocket(url) {
+      if (new URL(url).host !== offer.relay.endpoint) return new WebSocket(url)
+      if (primaryUnavailable) throw new Error('The original carrier cannot open another reader')
+      const socket = new WebSocket(url)
+      primarySockets.push(socket)
+      return socket
+    },
+  })
+  f.cleanup(async () => { controller.abort(); await workface.client.dispose() })
+  const originalReader = primarySockets.at(-1)!
+  expect(workface.relay).toEqual(offer.relay)
+  expect(await workface.readCurrentWorkface(fence, controller.signal)).toEqual({ relay: offer.relay, runtimeId: owner.runtimeId })
+
+  const release = held(), response = held()
+  f.cleanup(() => release.resolve())
+  let delayed = false
+  f.reply(async (frame, connection, send) => {
+    if (!delayed && frame.result && f.requests.some(request => request.connection === connection &&
+        request.frame.id === frame.id && request.frame.method === 'runtime.bootstrap')) {
+      delayed = true
+      response.resolve()
+      await release.promise
+    }
+    await send(frame)
+  })
+  const oldRead = settle(workface.readCurrentWorkface(fence, controller.signal))
+  await response.promise
+  primaryUnavailable = true
+  originalReader.close(4001, 'Original workface stream disconnected')
+  await expect.poll(() => workface.readCurrentWorkface(fence, controller.signal), { timeout: 7_000 })
+    .toEqual({ relay: backup, runtimeId: owner.runtimeId })
+  release.resolve()
+  expect(await oldRead, 'a result from the prior workface generation cannot qualify a window').toEqual({ value: null })
+  expect((await workface.client.readAgentSessions()).map(session => session.agentSessionId)).toContain('caller')
+  expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
+  carrierFact({ kind: 'late-workface-admission', previousReplyDiscarded: true, newCarrierConfirmed: true,
+    runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId, originalRun: 'run-caller' })
+})
 
 it('actual Host reuses sequential finite Hosted and public RPC calls with separate client identity', async () => {
   const f = await actualRelayOwner()

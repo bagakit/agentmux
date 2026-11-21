@@ -23,7 +23,10 @@ export const carrierVariants = {
   'dispose-idle-leak': { path: 'packages/core/src/relay-hosted.ts', from: 'try { rpc.dispose() }', to: 'try { void rpc }', pattern: 'held native ACK' },
   'callback-stops-cleanup': { path: 'packages/core/src/relay-hosted.ts', from: 'try { abort() } catch (error) { errors.push(error) }', to: 'abort()', pattern: 'original Hosted stream callback failure' },
   'leaf-callback-stops-cleanup': { path: leaf, from: 'try { close(carrier, cancelled()) } catch (error) { errors.push(error) }', to: 'close(carrier, cancelled())', pattern: 'leaf callback failure' },
-  'retain-extra-idle': { path: leaf, from: 'carrier.socket.readyState === WebSocket.OPEN && !idle', to: 'carrier.socket.readyState === WebSocket.OPEN', pattern: 'held native ACK' }
+  'retain-extra-idle': { path: leaf, from: 'carrier.socket.readyState === WebSocket.OPEN && !idle', to: 'carrier.socket.readyState === WebSocket.OPEN', pattern: 'held native ACK' },
+  'accept-old-workface-generation': { path: 'packages/core/src/relay-hosted-routes.ts',
+    from: "current === route && route.workfaceReader === reader && !reader.signal.aborted && owner.availability === 'connected'",
+    to: "owner.availability === 'connected'", pattern: 'late workface admission' }
 } as const
 const mutation = process.env.HOST_RELAY_CARRIER_MUTATION as keyof typeof carrierVariants | undefined
 if (mutation && !carrierVariants[mutation]) throw Error('Unknown carrier source mutant')
