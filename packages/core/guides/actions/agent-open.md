@@ -41,6 +41,13 @@ unknown, and a category display selector does not hide its Zone's Mote membershi
 Promotion still follows the original Host policy. None of these relations grants a
 Main role, Goal authority or another Agent's credentials.
 
+For the original initial Main of a newly prepared local Mote, combine
+`--takeover-source` and `--mote-main` with its exact home and unbound MOTE baseline.
+The selected Executor starts the Agent and becomes the saved default when unset.
+Core advances the original Main setup and includes File Base initialization in the
+first Takeover task. Inspect the original space operation and Main setup after an
+uncertain result. Continue with the original inputs and the same operation ID.
+
 Read `agent takeover ls --input FILE|-` with
 `{expectedRuntimeId,direction:"incoming"|"outgoing",subject:{runtimeId,agentSessionId},limit?}`.
 Select the exact original admission Core and follow each `nextCursor` with that same
