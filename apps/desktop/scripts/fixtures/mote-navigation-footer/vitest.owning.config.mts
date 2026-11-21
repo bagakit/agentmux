@@ -1,10 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
+import { staleDistComplaint } from '../../../../../vitest.dist-freshness'
 
 const repository = resolve(import.meta.dirname, '../../../../..')
+let runtimeSourceCheck: Promise<string | null> | undefined
 // This bounded UI gate consumes current Source directly. It does not build or
-// claim freshness of Core's published dist, nor exercise a live Runtime/Run.
+// exercise a live Runtime/Run. Main consumers may also require a fresh
+// generated identity runtime source.
 const aliases = ['core', 'demand', 'layout', 'identity', 'client-ui', 'host'].flatMap(name => {
   const directory = resolve(repository, name === 'host' ? 'apps' : 'packages', name)
   const manifest = JSON.parse(readFileSync(resolve(directory, 'package.json'), 'utf8')) as {
@@ -31,7 +34,11 @@ const aliases = ['core', 'demand', 'layout', 'identity', 'client-ui', 'host'].fl
     const specifier = '@agentmux/' + name + (subpath === '.' ? '' : subpath.slice(1))
     if (name === 'identity' && subpath === './runtime-source') return {
       find: /^@agentmux\/identity\/runtime-source$/, replacement: specifier,
-      customResolver() { throw new Error('Generated identity runtime source requires a build-qualified consumer fixture') }
+      async customResolver() {
+        const issue = await (runtimeSourceCheck ??= staleDistComplaint(directory, 'dist/runtime-source.js'))
+        if (issue) throw new Error(issue)
+        return resolve(directory, 'dist/runtime-source.js')
+      }
     }
     const source = name === 'identity' && subpath === './runtime' ? './src/runtime-entry.ts'
       : target.import.replace('./dist/', name === 'core' || name === 'identity' || name === 'host' ? './src/' : './').replace(/\.js$/, '.ts')
