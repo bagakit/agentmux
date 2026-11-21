@@ -78,7 +78,7 @@ export class GoalDelegationOwner implements GoalDelegationsOwner {
     if (method === 'goal.patrol' || method === 'goal.patrol.continue' || method === 'goal.patrol.report') {
       if (!this.patrol) throw new AgentMuxError('The original Goal patrol owner is unavailable; retain original requests and native input.', 'CONTROL_UNAVAILABLE')
       if (method === 'goal.patrol') {
-        const p = input as GoalDelegationParamsMap['goal.patrol']; await this.patrol.request(p.goalId, p.operationId, context, authority)
+        const p = input as GoalDelegationParamsMap['goal.patrol']; await this.patrol.request(p.goalId, p.operationId, context, authority, undefined, p.expectedSupervisor)
       } else if (method === 'goal.patrol.continue') {
         const p = input as GoalDelegationParamsMap['goal.patrol.continue']; await this.patrol.continue(p.goalId, p.patrolOperationId, p.operationId, p.expectedRunId, context, authority)
       } else {

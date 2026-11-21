@@ -492,7 +492,7 @@ const NATIVE_FIELDS = {
   'goal.report': ['goalId', 'operationId', 'sourceMessageId', 'report'], 'goal.collect': ['goalId', 'operationId', 'collection'], 'goal.delegations': ['goalId'],
   'goal.closeout': ['goalId', 'attempt', 'agentSessionId', 'runId', 'operationId', 'inspect'],
   'goal.progress': ['goalId', 'progress'],
-  'goal.patrol': ['goalId', 'operationId'],
+  'goal.patrol': ['goalId', 'operationId', 'expectedSupervisor'],
   'goal.patrol.continue': ['goalId', 'patrolOperationId', 'operationId', 'expectedRunId'],
   'goal.patrol.report': ['goalId', 'patrolOperationId', 'report'],
   'goal.plan': ['goalId', 'expectedOwner'],

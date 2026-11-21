@@ -165,7 +165,7 @@ export function createHostGoals(options: {
   const delegations = new GoalDelegationOwner(demands, runtime, options.files, core,
     (goalId, saved) => attention.observe(goalId, saved), (goal, saved) => starts.observe(goal, saved),
     { observe: (goal, work) => responsibility.observe(goal, work), progress: (id, input, context, authority) => responsibility.progress(id, input, context, authority) },
-    { request: (id, op, context, authority) => patrol.request(id, op, context, authority),
+    { request: (...args) => patrol.request(...args),
       continue: (id, patrolId, op, run, context, authority) => patrol.continue(id, patrolId, op, run, context, authority),
       report: (id, patrolId, report, authority) => patrol.report(id, patrolId, report, authority), observe: goal => patrol.observe(goal) }, planOwner, workflowReview)
   delegations.closeout = createGoalWorkerCloseout({

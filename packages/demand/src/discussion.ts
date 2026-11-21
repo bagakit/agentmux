@@ -40,6 +40,12 @@ export function currentGoalCloseoutInput(goal: Demand) {
   return input
 }
 
+/** A live Goal keeps its round. A historical Done needs a new verification round. */
+export function nextGoalCloseoutWorkRound(goal: Demand): number | undefined {
+  if (goalConclusion(goal).closed || currentGoalCloseoutInput(goal)) return undefined
+  return (goal.workRound ?? 0) + (goal.status === 'done' ? 1 : 0)
+}
+
 function latestGoalCloseoutInput(goal: Demand) {
   const inputs = goal.discussionInputs ?? []
   for (let index = inputs.length - 1; index >= 0; index--) {

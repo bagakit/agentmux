@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { parseDemandAgentReference, parseDemandAgentReferences, demandAgentReferenceKey, mergeDemandAgentReferences, type DemandAgentReference } from './agent-reference.js'
-import { currentGoalCloseoutInput, discussionInputBinding, parseDemandDiscussionInput, parseDemandDiscussionInputs, parseDemandDiscussionIntent, revokeGoalCloseoutInput, type DemandDiscussionInput, type DemandDiscussionIntent, type DiscussionInputBinding } from './discussion.js'
+import { currentGoalCloseoutInput, discussionInputBinding, nextGoalCloseoutWorkRound, parseDemandDiscussionInput, parseDemandDiscussionInputs, parseDemandDiscussionIntent, revokeGoalCloseoutInput, type DemandDiscussionInput, type DemandDiscussionIntent, type DiscussionInputBinding } from './discussion.js'
 import { demandPatrolScope, goalAdvancement, completedGoalPlanRequest, currentGoalConfirmationNotice, assertPatrolExecutions, parseDemandPatrols, parseDemandPatrolAttempt, parseDemandPatrolReportInput, type DemandPatrolPreparation, type DemandPatrolAttempt, type DemandPatrolReportInput, type GoalConfirmationRecipient } from './goal-patrol.js'
 import { parseDemandDispatch, parseDemandDispatchIntent, parseDemandDispatchRequest, parseDemandDispatches, qualifiedDemandDispatch, runBoundDemandDispatch, sameDemandDispatchIntent, type DemandDispatch, type DemandDispatchIntent, type DemandDispatchRequest, type DemandDispatchRequestOrigin, type DemandDispatchRejection } from './dispatch.js'
 import { parseDemandDelegationRuntimeIdentity, type DemandDelegationRuntimeIdentity, parseDemandDelegationIntent, parseDemandDelegations, parseDemandDelegationReportInput, parseDemandDelegationCollectionInput, parseDemandDelegationCollector, sameDemandDelegationIntent, validateDemandDelegationReport,
@@ -1568,12 +1568,11 @@ export class DemandStore {
         return { unchanged: demand }
       }
       if (intent.closeout) {
-        if (currentGoalCloseoutInput(demand) || goalConclusion(demand).kind !== 'marked-done' ||
-            goalClosureBasis(demand) !== intent.closeout.basis || (demand.workRound ?? 0) + 1 !== intent.closeout.workRound ||
+        if (nextGoalCloseoutWorkRound(demand) !== intent.closeout.workRound || goalClosureBasis(demand) !== intent.closeout.basis ||
             demand.projectId !== intent.closeout.projectId ||
             (demand.alignment?.confirmedAt != null ? demand.alignment.revision : null) !== intent.closeout.confirmedRevision)
           throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Read the current Goal and its original closeout handoff before submitting another request.')
-        changeGoalWorkStatus(demand, 'in_progress')
+        if (demand.status === 'done') changeGoalWorkStatus(demand, 'in_progress')
       }
       demand.discussionInputs = [...(demand.discussionInputs ?? []), intent]
       demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)

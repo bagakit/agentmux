@@ -8,8 +8,7 @@ import { deriveObjectId } from '@agentmux/core/object-id'
 import type { AgentMuxControlRequest, AgentMuxControlResult } from '@agentmux/core/control'
 import type { Demand, DemandStore, DemandDiscussionIntent } from '@agentmux/demand'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
-import { currentGoalCloseoutInput, currentGoalGrounding, discussionInputBinding, goalClosureBasis, isDemandStoreError, type GoalCloseoutGrant } from '@agentmux/demand'
-import { goalConclusion } from '@agentmux/demand/goals'
+import { currentGoalCloseoutInput, currentGoalGrounding, discussionInputBinding, goalClosureBasis, isDemandStoreError, nextGoalCloseoutWorkRound, type GoalCloseoutGrant } from '@agentmux/demand'
 import { goalPmoOperation } from './goal-pmo-origin.js'
 import { goalProjectContext, goalProjectContextText } from './goal-project-context.js'
 import type { ProjectWorkspace } from './workspace-projects.js'
@@ -181,10 +180,11 @@ export function createHostGoalDiscussions(options: {
           if (currentGoalCloseoutInput(goal)?.operationId !== original.operationId)
             throw new AgentMuxError('The original closeout no longer has current scope. Read this Goal and its saved result.', 'CONTROL_REQUEST_CONFLICT')
         } else {
-          if (currentGoalCloseoutInput(goal) || goalConclusion(goal).kind !== 'marked-done' || goalClosureBasis(goal) !== request.expectedCloseoutBasis)
+          const workRound = nextGoalCloseoutWorkRound(goal)
+          if (workRound === undefined || goalClosureBasis(goal) !== request.expectedCloseoutBasis)
             throw new AgentMuxError('Read the current Goal and its original closeout handoff before sending.', 'CONTROL_REQUEST_CONFLICT')
           closeoutScope = { authorizedBy: { kind: actor.kind, id: actor.id }, basis: request.expectedCloseoutBasis,
-            workRound: (goal.workRound ?? 0) + 1, projectId: goal.projectId,
+            workRound, projectId: goal.projectId,
             confirmedRevision: goal.alignment?.confirmedAt != null ? goal.alignment.revision : null }
         }
       }

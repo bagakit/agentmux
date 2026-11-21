@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { AgentMuxError, agentPromptCondition, decideContinuousProgress, decideFutureProgress, type AgentMuxClientEvent, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { currentGoalGrounding, demandExecutionReferences, demandPatrolScope, completedGoalPlanRequest, type Demand, type DemandPatrol, type DemandPatrolAttempt,
   type DemandPatrolReportInput, type DemandPatrolTarget, type DemandStore, type DemandStoreChanges, type DemandStoreSnapshot } from '@agentmux/demand'
-import type { GoalDelegationAuthority, GoalDelegationResult } from '@agentmux/core/goal-delegation'
+import type { GoalDelegationAuthority, GoalDelegationParamsMap, GoalDelegationResult } from '@agentmux/core/goal-delegation'
 import type { GoalPatrolObservation } from '@agentmux/core/goal-patrol'
 import type { DemandEvidence } from '@agentmux/demand/goals'
 import { goalSupervisorHost } from './goal-supervisor-identity.js'
@@ -16,6 +16,9 @@ type Runtime = Pick<GoalRuntimePort, 'resolveGoalAgent' | 'observeCoreEvents' | 
   'disableGoalAttention' | 'inspectGoalAttention' | 'observeContinuousProgress' | 'submitPrompt' | 'observeGoalAgent'>
 const key = (a: string, b: string) => JSON.stringify([a, b])
 const describe = (e: unknown) => e instanceof Error ? e.message : String(e)
+type ExpectedSupervisor = NonNullable<GoalDelegationParamsMap['goal.patrol']['expectedSupervisor']>
+const matchesSupervisor = (target: DemandPatrolTarget | undefined, expected: ExpectedSupervisor) =>
+  target?.hostId === expected.hostId && target.agentSessionId === expected.agentSessionId && target.runId === expected.runId
 const input = (attempt: DemandPatrolAttempt) => ({ hostId: attempt.target.hostId, supervisorAgentSessionId: attempt.target.agentSessionId,
   supervisorRunId: attempt.target.runId, intentId: attempt.intentId, operationId: attempt.operationId, agentMuxNote: attempt.agentMuxNote,
   ...(attempt.target.runtimeId === undefined ? {} : { expectedRuntimeId: attempt.target.runtimeId }),
@@ -146,16 +149,19 @@ export class GoalPatrolOwner {
       next: getAmuxProtocolTemplate('goal-task', 'patrol') }) + '\n\n' + guidance }
 
   }
-  async request(goalId: string, operationId: string, context: AgentMuxRpcCallContext, authority: GoalDelegationAuthority, purpose?: 'plan'): Promise<DemandPatrol> {
+  async request(goalId: string, operationId: string, context: AgentMuxRpcCallContext, authority: GoalDelegationAuthority, purpose?: 'plan', expectedSupervisor?: ExpectedSupervisor): Promise<DemandPatrol> {
     const goal = await this.demands.get(goalId)
     if (!goal) throw new AgentMuxError('The original Goal is unavailable.', 'CONTROL_UNAVAILABLE')
     if (purpose !== 'plan' && authority.actor.kind === 'agent' && authority.actor.id !== goal.supervisorSessionId && !demandExecutionReferences(goal).some(ref => !('target' in ref) && ref.agentSessionId === authority.actor.id))
       throw new AgentMuxError('Only this Goal’s original execution or management authority can request inspection.', 'CONTROL_PERMISSION_DENIED')
     const original = goal.patrols?.find(item => item.operationId === operationId || item.requestOperationIds?.includes(operationId))
     if (original) {
-      if (original.purpose !== purpose) throw new AgentMuxError('This original operation belongs to another Goal request purpose. Its original input is retained.', 'CONTROL_REQUEST_CONFLICT')
+      if (original.purpose !== purpose || expectedSupervisor && !matchesSupervisor(original.attempts[0]?.target, expectedSupervisor))
+        throw new AgentMuxError('This original operation belongs to another Goal request purpose or Supervisor. Its original input is retained.', 'CONTROL_REQUEST_CONFLICT')
       await this.check(goalId, original.operationId); return original
     }
+    if (expectedSupervisor && goal.supervisorSessionId !== expectedSupervisor.agentSessionId)
+      throw new AgentMuxError('The chosen Supervisor changed before inspection. Read the original Goal and its current responsibility.', 'CONTROL_REQUEST_CONFLICT')
     if (goal.supervisorSessionId && typeof goal.supervisorSessionId !== 'string') throw new AgentMuxError('This Source-qualified Supervisor has no approved automatic patrol contract. Its original relation and work remain retained.', 'CONTROL_UNAVAILABLE')
     if (purpose === 'plan' && !goal.supervisorSessionId) throw new AgentMuxError('This Goal has no Supervisor. Keep this planning request and choose a Supervisor in the original Goal relationships, then explicitly send it.', 'GOAL_PLAN_SUPERVISOR_REQUIRED')
     let planningHost: string | undefined
@@ -163,7 +169,11 @@ export class GoalPatrolOwner {
     if (purpose === 'plan' && authority.actor.kind === 'agent' && authority.actor.id === goal.supervisorSessionId && planningHost !== undefined && authority.hostId === planningHost) throw new AgentMuxError('You are this Goal’s Supervisor. Read goal plan and save at the original Goal instead of requesting a plan from yourself.', 'GOAL_PLAN_REQUEST_SELF')
     const expectedScope = demandPatrolScope(goal, purpose)
     const retained = [...goal.patrols ?? []].reverse().find(item => !item.report && item.purpose === purpose && !completedGoalPlanRequest(goal, item) && item.expectedScope === expectedScope)
-    if (retained && purpose !== 'plan') { await this.check(goalId, retained.operationId); return retained }
+    if (retained && purpose !== 'plan') {
+      if (expectedSupervisor && !matchesSupervisor(retained.attempts[0]?.target, expectedSupervisor))
+        throw new AgentMuxError('An inspection is already retained for another binding. Read that original inspection before sending.', 'CONTROL_REQUEST_CONFLICT')
+      await this.check(goalId, retained.operationId); return retained
+    }
     if (retained) {
       await this.demands.preparePatrol(goalId, { operationId, expectedScope, purpose: 'plan', planRevision: retained.planRevision!,
         supervisorAgentSessionId: retained.supervisorAgentSessionId, executions: [], context: retained.context, requestedBy: authority.actor })
@@ -173,9 +183,11 @@ export class GoalPatrolOwner {
     const work = purpose === 'plan' ? undefined : await this.read(goalId, context)
     let target: DemandPatrolTarget | undefined
     if (goal.supervisorSessionId && (purpose !== 'plan' || planningHost !== undefined)) { try {
-      const resolved = await this.runtime.resolveGoalAgent(goal.supervisorSessionId, planningHost), session = resolved.status.session
+      const resolved = await this.runtime.resolveGoalAgent(goal.supervisorSessionId, expectedSupervisor?.hostId ?? planningHost), session = resolved.status.session
       target = { hostId: resolved.hostId, agentSessionId: session.agentSessionId, runId: session.run.runId, providerId: session.providerId, workspacePath: session.workspacePath }
     } catch (e) { this.issues.set(key(goalId, operationId), describe(e)) } }
+    if (expectedSupervisor && !matchesSupervisor(target, expectedSupervisor))
+      throw new AgentMuxError('The chosen Supervisor Host or Run changed. Inspect that exact Agent before requesting inspection.', 'CONTROL_REQUEST_CONFLICT')
     const grounding = purpose === 'plan' ? undefined : currentGoalGrounding(goal)
     const frozen = purpose === 'plan' ? JSON.stringify({ goalId, expectedScope, title: goal.title, description: goal.description,
       requestedBy: authority.actor, requester: authority, requestOperationId: operationId, supervisorAgentSessionId: goal.supervisorSessionId,
@@ -189,6 +201,8 @@ export class GoalPatrolOwner {
       executions: purpose === 'plan' ? [] : demandExecutionReferences(goal), context: frozen, requestedBy: authority.actor,
       ...(target ? { attempt: this.attempt(goalId, operationId, target, frozen, operationId, purpose) } : {}) })
     const saved = [...receipt.demand.patrols!].reverse().find(item => item.purpose === purpose && item.expectedScope === expectedScope && !item.report)!
+    if (expectedSupervisor && !matchesSupervisor(saved.attempts[0]?.target, expectedSupervisor))
+      throw new AgentMuxError('A concurrent inspection retained another binding. Read that original inspection.', 'CONTROL_REQUEST_CONFLICT')
     await this.check(goalId, saved.operationId)
     return saved
   }

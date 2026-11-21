@@ -1,6 +1,6 @@
 import { isObjectId } from '@agentmux/identity'
 import { parseGoalAgentReference } from './goal-agent-reference.js'
-import { parseDemandPatrols, parseDemandPatrolReportInput, type DemandPatrol, type DemandPatrolReportInput } from '@agentmux/demand/goal-patrol'
+import { parseDemandPatrols, parseDemandPatrolReportInput, type DemandPatrol, type DemandPatrolReportInput, type DemandPatrolTarget } from '@agentmux/demand/goal-patrol'
 import { parseGoalPatrolObservations, type GoalPatrolObservation } from './goal-patrol.js'
 import { type GoalDelegationMethod } from './goal-delegation-methods.js'
 export { GOAL_DELEGATION_METHODS, isGoalDelegationMethod, type GoalDelegationMethod } from './goal-delegation-methods.js'
@@ -55,7 +55,7 @@ export type GoalDelegationParamsMap = {
   'goal.closeout': GoalCloseout
   'goal.delegations': { goalId: string }
   'goal.progress': { goalId: string; progress: DemandProgressInput }
-  'goal.patrol': { goalId: string; operationId: string }
+  'goal.patrol': { goalId: string; operationId: string; expectedSupervisor?: Pick<DemandPatrolTarget, 'hostId' | 'agentSessionId' | 'runId'> }
   'goal.patrol.continue': { goalId: string; patrolOperationId: string; operationId: string; expectedRunId: string }
   'goal.patrol.report': { goalId: string; patrolOperationId: string; report: DemandPatrolReportInput }
   'goal.plan': GoalPlanTarget
@@ -106,9 +106,11 @@ export function parseGoalDelegationParams<M extends GoalDelegationMethod>(method
       ...(owner ? { expectedOwner: { runtimeId: id(owner.runtimeId), namespace: id(owner.namespace) } } : {}) } as GoalDelegationParamsMap[M]
   }
   if (method === 'goal.patrol' || method === 'goal.patrol.continue' || method === 'goal.patrol.report') {
-    const p = record(value, method === 'goal.patrol' ? ['goalId', 'operationId'] : method === 'goal.patrol.continue' ? ['goalId', 'patrolOperationId', 'operationId', 'expectedRunId'] : ['goalId', 'patrolOperationId', 'report'])
+    const p = record(value, method === 'goal.patrol' ? ['goalId', 'operationId', 'expectedSupervisor'] : method === 'goal.patrol.continue' ? ['goalId', 'patrolOperationId', 'operationId', 'expectedRunId'] : ['goalId', 'patrolOperationId', 'report'])
+    const expected = p.expectedSupervisor === undefined ? undefined : record(p.expectedSupervisor, ['hostId', 'agentSessionId', 'runId'])
     return { goalId: id(p.goalId), ...(method === 'goal.patrol.report' ? { patrolOperationId: id(p.patrolOperationId), report: parseDemandPatrolReportInput(p.report) }
-      : { operationId: id(p.operationId), ...(method === 'goal.patrol.continue' ? { patrolOperationId: id(p.patrolOperationId), expectedRunId: id(p.expectedRunId) } : {}) }) } as GoalDelegationParamsMap[M]
+      : { operationId: id(p.operationId), ...(method === 'goal.patrol.continue' ? { patrolOperationId: id(p.patrolOperationId), expectedRunId: id(p.expectedRunId) } : {}),
+        ...(expected ? { expectedSupervisor: { hostId: id(expected.hostId), agentSessionId: id(expected.agentSessionId), runId: id(expected.runId) } } : {}) }) } as GoalDelegationParamsMap[M]
   }
   if (method === 'goal.plan' || method === 'goal.plan.assignment' || method === 'goal.plan.claim' || method === 'goal.plan.revise') {
     const keys = ['goalId', 'expectedOwner']
