@@ -135,6 +135,8 @@ Codex 保存的 rollout 由首条 `session_meta` 中的 `history_mode` 声明格
 
 [`AgentTurnOutcome`](../../packages/core/src/types.ts) 是记录上的结果合同，与计量、当前活动和 Run 健康分开。Codex 的 [`codexTurnOutcome`](../../packages/providers/src/codex/turn-outcome.ts) 由原生状态观察、输入完成证据与 saved-history 共用；[`codexFailure`](../../packages/providers/src/codex/errors.ts) 保留原生错误码、有限诊断以及 Provider 明确提供的公开摘要。Claude 的结构化主轮错误由它自己的 Hook 适配贡献，缺少可信 turn 身份的信号只作诊断。
 
+Codex 的实时状态与首轮证据共用 [rollout 边界解析](../../packages/providers/src/codex/turn-evidence.ts)。已核对来源的完整记录以追加位置归属；有原生序号时继续核对序号。省略序号的 rollout 以同一文件的准确字节位置识别记录，重叠读取不会再发布旧完成。
+
 Core 在当前活动排序与显示资格判断之前保存结果。历史归一、公共 wire、changes 与 deferred header 都保留 `turnOutcome`；native 记录与 captured witness 只凭明确的 `same-event` 关系归并，迟到的失败不覆盖新的一轮，也不被新的一轮抹去。共享 [`ConversationView`](../../packages/client-ui/src/components/ConversationView.tsx) 把失败卡放在过程折叠之外，原始详情按需读取。外部发布如何使用结果见 [Connector publication](#外部-publication-的接线)。
 
 Provider catalog 的 `turnOutcomes.observation`／`history` 只声明对应适配器已验证能解释的结果类别，不保证所有来源完整。Codex 当前只声明 observation 的结果覆盖：有界的 app-server indexed history 没有轮结果 envelope，因此不声明 history 覆盖；保存的 JSONL 与实时观察仍可提供结果，缺字段时不补成功，也不为补结果无界读取所有 turn。读取故障与模型请求失败由不同 owner 表达。协议见[原生结果协议](../specs/conversation-protocol.md#native-request-and-turn-outcomes)。
