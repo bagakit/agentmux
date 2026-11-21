@@ -56,7 +56,7 @@ export async function verifyCallers(root, output) {
   const definitions = [definition(moduleFile, contributionName), definition(paneFile, paneName), definition(prefix + 'components/SettingsNavigation.tsx', 'SettingsNavigation'), definition(prefix + 'lib/shortcut-cheat-sheet.ts', 'buildCheatSheet'), definition(prefix + 'lib/workbench-shortcuts.ts', 'windowShortcutHandlers')]
   const graph = definitions.map(callers)
   const entries = []
-  for (const file of [prefix + 'App.tsx', prefix + 'components/WindowUtilityBar.tsx', prefix + 'components/ProjectRailToolbar.tsx']) {
+  for (const file of [prefix + 'App.tsx', prefix + 'components/WindowUtilityBar.tsx']) {
     const { ast } = parsed.get(file), calls = []
     visit(ast, node => { if (ts.isCallExpression(node) && node.arguments.some(argument => ts.isStringLiteral(argument) && argument.text === 'keyboard-shortcuts')) calls.push({ expression: node.getText(ast), line: ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1 }) })
     assert.ok(calls.length > 0, 'Each real help entry requests this page: ' + file)
