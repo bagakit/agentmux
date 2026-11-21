@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { createServer } from 'node:http'
 import { app, BrowserWindow, ipcMain, BaseWindow } from 'electron'
 import { BrowserViewManager } from '../../../src/main/browser-view-manager'
+import { BrowserNativeInputShield } from '../../../src/main/browser-native-input-shield'
 import { BrowserRefLedgerStore, BrowserOperationJournal, BrowserOperationFileStore } from '@agentmux/browser/operations'
 
 const [html, root, preload, evidence] = process.argv.slice(2)
@@ -13,6 +14,26 @@ app.on('window-all-closed', () => {})
 ipcMain.on('ui:themeBootstrap', event => { event.returnValue = null })
 const receipt: any = { passed: false, pid: process.pid, protocols: [], events: [], ipc: [], frames: [],
   boundary: 'Actual source BrowserPresentationStage + useBrowserPresentationCapture, original preload and BrowserViewManager. Narrow presentation IPC delegates original manager with exact sender/frame; not full App navigator/registerIpc or OS/compositor/hardware focus. Actual Browser program, real HTTP/file documents; no Session/Run or user pages.' }
+const diagnosePhysical = process.argv.includes('--diagnose-physical')
+const inspect = (read: () => unknown): any => { try { return read() } catch (error: any) { return { unavailable: error.message } } }
+if (diagnosePhysical) {
+  receipt.physical = []; receipt.backgroundCalls = []
+  const original = BrowserNativeInputShield.prototype.synchronize
+  BrowserNativeInputShield.prototype.synchronize = function () {
+    const event: any = { at: Date.now(), type: 'shield.synchronize', before: shieldFacts(this) }; receipt.physical.push(event)
+    try { const result = original.call(this); event.after = shieldFacts(this); return result }
+    catch (error: any) { event.thrown = { message: error.message, stack: error.stack }; event.after = shieldFacts(this); throw error }
+  }
+  app.on('web-contents-created', (_event, contents) => {
+    const original = contents.setBackgroundThrottling
+    contents.setBackgroundThrottling = function (allowed: boolean) {
+      const event: any = { at: Date.now(), contents: contents.id, allowed, before: inspect(() => contents.getBackgroundThrottling()) }
+      receipt.backgroundCalls.push(event)
+      try { const result = original.call(this, allowed); event.after = inspect(() => contents.getBackgroundThrottling()); return result }
+      catch (error: any) { event.thrown = error.message; throw error }
+    }
+  })
+}
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms))
 const document = `<!doctype html><meta charset="utf-8"><title>Original Agent-owned document</title><style>body{margin:0;background:rgb(220,40,60);color:white;font:22px system-ui}#paint{height:260px;padding:28px}input{font:20px system-ui;margin:16px;width:400px}</style><div id="paint">Original page · phase <span id="phase">0</span></div><input id="draft" aria-label="Original unsent input"><script>window.phase=0;window.setPhase=n=>{phase=n;document.querySelector('#phase').textContent=n;document.body.style.background=n%2?'rgb(30,180,90)':'rgb(220,40,60)'};</script>`
 let win: BrowserWindow, manager: BrowserViewManager, server: ReturnType<typeof createServer>, journal: BrowserOperationJournal
@@ -37,6 +58,15 @@ app.whenReady().then(async () => {
     manager = new BrowserViewManager(win, { defaultProfileId: () => 'private-profile', resolvePartition: id => `persist:survey-agent-return-${id}` },
       new BrowserRefLedgerStore(join(root!, 'refs.json')),
       { rememberedSchemes: async () => ({}), rememberScheme: async () => { throw Error('No external app permission in fixture') }, openExternal: () => { throw Error('No external app in fixture') } }, journal)
+    if (diagnosePhysical) {
+      const original = (manager as any).inputSurfaceFailed
+      ;(manager as any).inputSurfaceFailed = function (surface: any) {
+        const event: any = { at: Date.now(), type: 'manager.inputSurfaceFailed', browserId: surface.entry.id,
+          rawFlagBefore: surface.entry.inputIsolation, before: shieldFacts(surface.shield) }; receipt.physical.push(event)
+        try { const result = original.call(this, surface); event.rawFlagAfter = surface.entry.inputIsolation; event.after = shieldFacts(surface.shield); return result }
+        catch (error: any) { event.thrown = { message: error.message, stack: error.stack }; throw error }
+      }
+    }
     const send = win.webContents.send.bind(win.webContents)
     win.webContents.send = (channel, ...args) => { if (channel === 'agentmux:browser-presentation-event') receipt.events.push({ at: Date.now(), ...args[0] }); send(channel, ...args) }
     for (const method of ['registerPresentation', 'updatePresentation', 'removePresentation', 'armPresentationCapture', 'ackPresentationCapture', 'activatePresentation'] as const) {
@@ -86,7 +116,35 @@ function nativeState(id: string) {
     visible: entry.visible, viewVisible: entry.view.getVisible(), viewBounds: entry.view.getBounds(), bounds: entry.bounds,
     inputLeaseId: entry.inputLeaseId, control: manager.target(id)?.control, viewport: entry.viewport,
     zoomFactor: entry.view.webContents.getZoomFactor(),
-    shells: BaseWindow.getAllWindows().map(w => ({ id: w.id, visible: w.isVisible(), containsSource: w.contentView.children.includes(entry.view) })) }
+    shells: BaseWindow.getAllWindows().map(w => ({ id: w.id, visible: w.isVisible(), containsSource: w.contentView.children.includes(entry.view) })),
+    physical: {
+      rawInputIsolation: entry.inputIsolation, hasInputShield: !!entry.inputShield,
+      source: viewFacts(entry.view), shield: entry.inputShield ? shieldFacts(entry.inputShield) : null,
+      capture: inspect(() => { const held = (manager as any).presentationCaptures.get(entry.captureId); return held ? {
+        captureId: held.id, preparingSource: held.preparingSource, granted: held.granted, revoked: held.revoked, trackIds: held.trackIds,
+        preparationWindow: held.preparationWindow ? { id: held.preparationWindow.id, visible: held.preparationWindow.isVisible(),
+          containsSource: held.preparationWindow.contentView.children.includes(entry.view) } : null } : null })
+    } }
+}
+function viewFacts(view: any) {
+  return inspect(() => {
+    const contents = view.webContents
+    return { contents: contents.id, destroyed: contents.isDestroyed(), bounds: view.getBounds(), visible: view.getVisible(),
+      parents: BaseWindow.getAllWindows().filter(window => window.contentView.children.includes(view)).map(window => ({ id: window.id,
+        visible: window.isVisible(), index: window.contentView.children.indexOf(view), children: window.contentView.children.map(child => inspect(() => (child as any).webContents?.id ?? null)) })),
+      logicalWindow: inspect(() => manager.windowForView(view).id), isBeingCaptured: inspect(() => contents.isBeingCaptured()),
+      backgroundThrottling: inspect(() => contents.getBackgroundThrottling()),
+      frame: inspect(() => ({ processId: contents.mainFrame.processId, routingId: contents.mainFrame.routingId, frameToken: contents.mainFrame.frameToken })) }
+  })
+}
+function shieldFacts(shield: any) {
+  return inspect(() => {
+    const entry = manager ? (manager as any).entriesByContents.get(shield.page.webContents) : null
+    return { source: viewFacts(shield.page), shield: viewFacts(shield.view), isolated: inspect(() => shield.isolated),
+      host: shield.host?.id ?? null, resolvedHost: inspect(() => shield.window().id), disposed: shield.disposed, closeRequested: shield.closeRequested,
+      rawInputIsolation: entry?.inputIsolation ?? null, entryStillOwnsShield: entry?.inputShield === shield,
+      currentSurfaceStillOwnsShield: manager ? (manager as any).inputSurfaces.get(shield.page)?.shield === shield : null }
+  })
 }
 async function runProtocol(protocol: string, url: string) {
   const id = currentId = `original-${protocol}`, row: any = { protocol, url, passed: false, phases: [], frameChecks: [] }
@@ -213,6 +271,24 @@ async function runProtocol(protocol: string, url: string) {
   assert.equal(row.original.sameContents, true); assert.equal(row.original.sameSession, true)
   assert.equal(row.original.draft.value, `unsent ${protocol} original`)
   assert.equal(row.after.navigationId, before!.navigationId); assert.deepEqual(row.after.control, before!.control)
+  const originalShield = before!.physical.shield?.shield.contents
+  const preparations = receipt.ipc.filter((call: any) => call.method === 'armPresentationCapture' && call.after?.browserId === id &&
+    call.after.control?.owner === 'agent' && call.after.physical.capture?.preparingSource)
+  row.preparations = preparations.map((call: any) => ({ at: call.at, captureId: call.result.captureId, physical: call.after.physical, control: call.after.control }))
+  assert.ok(originalShield && preparations.length > 0, 'An original shield and real Agent-owned preparation are observed')
+  for (const prepared of row.preparations) {
+    const physical = prepared.physical, sourceParent = physical.source.parents, shield = physical.shield
+    assert.equal(physical.rawInputIsolation, 'isolated', 'Preparation does not replace isolation with unknown')
+    assert.equal(prepared.control.inputIsolation, 'isolated', 'The original preparation projects confirmed isolation')
+    assert.equal(shield?.shield.contents, originalShield, 'Capture keeps the same original shield')
+    assert.equal(shield?.isolated, true, 'The original shield remains actually isolated during preparation')
+    assert.equal(sourceParent.length, 1); assert.equal(shield.shield.parents.length, 1)
+    assert.equal(sourceParent[0].id, physical.capture.preparationWindow.id)
+    assert.equal(shield.shield.parents[0].id, sourceParent[0].id)
+    assert.equal(shield.shield.parents[0].index, sourceParent[0].index + 1, 'Original page and shield remain adjacent in their actual capture host')
+  }
+  assert.equal(row.after.physical.shield?.shield.contents, originalShield, 'Return retains the same original input shield')
+  assert.equal(row.after.physical.shield?.isolated, true, 'Return confirms original native isolation without a second handoff')
   assert.deepEqual(row.after.viewport, before!.viewport); assert.equal(row.after.zoomFactor, before!.zoomFactor)
   assert.ok(row.frameChecks.every((check: any) => check.source.innerWidth === row.executionViewportBefore.width && check.source.innerHeight === row.executionViewportBefore.height), 'The Agent execution CSS viewport remains the original size')
   assert.ok(row.frameChecks.every((check: any) => check.matched), 'Each returned preview must deliver distinct fresh original page pixels')

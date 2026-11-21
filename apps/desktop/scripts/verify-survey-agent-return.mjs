@@ -10,13 +10,18 @@ mkdirSync(evidence, { recursive: true })
 const stage = 'apps/desktop/src/renderer/src/components/BrowserPresentationStage.tsx'
 const hash = file => createHash('sha256').update(readFileSync(resolve(root, file))).digest('hex')
 const main = 'apps/desktop/src/main/browser-view-manager.ts'
+const shield = 'apps/desktop/src/main/browser-native-input-shield.ts'
 const contracts = 'apps/desktop/src/shared/contracts.ts'
-const sources = Object.fromEntries([stage, main, contracts].map(file => [file, hash(file)]))
+const sources = Object.fromEntries([stage, main, shield, contracts].map(file => [file, hash(file)]))
 const cases = [
   ['lose-original-revocation', stage, 'armingRevocations.current?.set(event.captureId, event.reason)', 'void event.captureId'],
   ['confirm-before-first-frame', stage, "if (media.captureId) media.receivedFrame(media.captureId)", 'void media.captureId'],
   ['lose-current-reader', stage, "media.capturePhase !== 'idle' || !current", 'true || !current'],
-  ['close-before-frame', main, "if (ack.outcome !== 'ready') this.finishPresentationCapturePreparation(capture)", 'this.finishPresentationCapturePreparation(capture)']
+  ['close-before-frame', main, "if (ack.outcome !== 'ready') this.finishPresentationCapturePreparation(capture)", 'this.finishPresentationCapturePreparation(capture)'],
+  ['use-logical-shield-parent', main, 'new BrowserNativeInputShield(page, () => this.nativeParentForView(page)', 'new BrowserNativeInputShield(page, () => this.windowForView(page)'],
+  ['mask-missing-page', shield, "if (pageIndex < 0) throw new Error('The original Browser native parent is not attached')", 'void pageIndex'],
+  ['reuse-index-before-reorder', shield, 'host.contentView.addChildView(this.view, index + 1)', 'host.contentView.addChildView(this.view, pageIndex + 1)'],
+  ['skip-drawable-native-sync', main, 'this.synchronizeDrawablePage(lease.entry, capture.source)', 'void capture.source']
 ]
 const receipt = { passed: false, sources, tests: [], native: null }
 try {
@@ -26,7 +31,7 @@ try {
     delete env.SURVEY_RETURN_MUTATION
     if (entry) env.SURVEY_RETURN_MUTATION = JSON.stringify({ file: entry[1], before: entry[2], after: entry[3] })
     const args = ['node_modules/vitest/vitest.mjs', 'run', '--config', 'apps/desktop/scripts/fixtures/survey-agent-return/vitest.config.mts', '--reporter=json', '--outputFile=' + report]
-    if (entry) args.push('-t', 'hide revokes capture before|playable first frame|former reader revocation|prepares a never-selected')
+    if (entry) args.push('-t', 'hide revokes capture before|playable first frame|former reader revocation|prepares a never-selected|physical capture parent|passive drawable source')
     const result = spawnSync(process.execPath, args, { cwd: root, env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
     writeFileSync(resolve(evidence, name + '.log'), (result.stdout ?? '') + (result.stderr ?? ''))
     assert.ifError(result.error)

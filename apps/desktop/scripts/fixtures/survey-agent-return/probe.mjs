@@ -62,7 +62,7 @@ try {
   const env = privatePackageSmokeEnvironment(process.env, { userData: join(temporary, 'user-data'), runtimeRoot: temporary, readyFile: join(temporary, 'ready.json') })
   delete env.AGENTMUX_DESKTOP_EXIT_AFTER_READY
   receipt.process = await runProbeProcess(require('electron'), [main, html, temporary, preload, evidence,
-    ...process.argv.slice(2).filter(argument => ['--http-only', '--arm-response-race'].includes(argument))], { cwd: root, env, temporaryRoot: temporary, timeoutMs: 60000, onLine: line => { logs.push(line); console.error(line) } })
+    ...process.argv.slice(2).filter(argument => ['--http-only', '--arm-response-race', '--diagnose-physical'].includes(argument))], { cwd: root, env, temporaryRoot: temporary, timeoutMs: 60000, onLine: line => { logs.push(line); console.error(line) } })
   receipt.native = JSON.parse(await readFile(join(evidence, 'native.json'), 'utf8'))
   receipt.frames = await Promise.all(receipt.native.frames.map(async frame => {
     const bytes = await readFile(join(evidence, frame.file)); return { ...frame, sha256: sha(bytes), bytes: bytes.length }

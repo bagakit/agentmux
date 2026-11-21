@@ -46,7 +46,8 @@ window.agentReturn = {
       style: { display: getComputedStyle(video).display, visibility: getComputedStyle(video).visibility, opacity: getComputedStyle(video).opacity },
       width: video.videoWidth, height: video.videoHeight, time: video.currentTime, readyState: video.readyState,
       frames: video.getVideoPlaybackQuality().totalVideoFrames, pixel,
-      tracks: (video.srcObject as MediaStream | null)?.getTracks().map(t => ({ id: t.id, state: t.readyState, muted: t.muted }))
+      tracks: (video.srcObject as MediaStream | null)?.getTracks().map(t => ({ id: t.id, state: t.readyState, muted: t.muted,
+        settings: t.getSettings(), constraints: t.getConstraints() }))
     } : null }
   }
 }

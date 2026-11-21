@@ -42,6 +42,7 @@ const native = vi.hoisted(() => {
     isLoading = () => false
     isLoadingMainFrame = () => false
     isDestroyed = () => this.dead
+    isFocused = () => false
     on(event: string, listener: (...args: any[]) => void) {
       const set = this.listeners.get(event) ?? new Set()
       set.add(listener); this.listeners.set(event, set); return this
@@ -54,6 +55,7 @@ const native = vi.hoisted(() => {
       return this.on(event, wrapped)
     }
     removeListener(event: string, listener: (...args: any[]) => void) { this.listeners.get(event)?.delete(listener) }
+    off(event: string, listener: (...args: any[]) => void) { this.removeListener(event, listener); return this }
     emit(event: string, ...args: any[]) { for (const listener of this.listeners.get(event) ?? []) listener(...args) }
     async loadURL(url: string) {
       this.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url })
@@ -69,9 +71,19 @@ const native = vi.hoisted(() => {
     readonly webContents = new Contents()
     visible = false
     bounds = { x: 0, y: 0, width: 0, height: 0 }
+    readonly listeners = new Map<string, Set<(...args: any[]) => void>>()
+    on(event: string, listener: (...args: any[]) => void) {
+      const set = this.listeners.get(event) ?? new Set(); set.add(listener); this.listeners.set(event, set); return this
+    }
+    off(event: string, listener: (...args: any[]) => void) { this.listeners.get(event)?.delete(listener); return this }
+    setBackgroundColor = vi.fn()
     setVisible(value: boolean) { this.visible = value }
     getVisible() { return this.visible }
-    setBounds(value: typeof this.bounds) { this.bounds = { ...value } }
+    setBounds(value: typeof this.bounds) {
+      const changed = JSON.stringify(value) !== JSON.stringify(this.bounds)
+      this.bounds = { ...value }
+      if (changed) for (const listener of this.listeners.get('bounds-changed') ?? []) listener()
+    }
     getBounds() { return this.bounds }
   }
   const shells: BaseWindow[] = []
@@ -291,6 +303,55 @@ it('prepares a never-selected source in a hidden native shell without covering t
   expect(shell.destroy).toHaveBeenCalledOnce()
   expect(f.addChildView).toHaveBeenLastCalledWith(f.source, 1)
   expect(f.views).toEqual([f.source])
+})
+it('keeps the original Agent input shield with its physical capture parent and returns both to the logical workface', async () => {
+  const f = await fixture(), lease = f.register('shield-parent')
+  await f.manager.activatePresentation(f.app as never, f.frame as never, lease.leaseId, { kind: 'select', focus: 'preserve' })
+  const entry = (f.manager as any).entries.get('browser')
+  entry.agent = { hostId: 'local', agentSessionId: 'original-agent' }
+  await f.manager.returnControl('browser')
+  await vi.waitFor(() => expect(f.manager.target('browser')?.control?.inputIsolation).toBe('isolated'))
+  const shield = entry.inputShield, control = f.manager.target('browser')!.control
+  f.manager.updatePresentation(f.app as never, f.frame as never, lease.leaseId, { visible: false })
+  f.manager.updatePresentation(f.app as never, f.frame as never, lease.leaseId, geometry)
+  const capture = f.manager.armPresentationCapture(f.app as never, f.frame as never, lease.leaseId)
+  const shell = native.shells.at(-1)!
+  expect(entry.inputShield).toBe(shield)
+  expect(shell.views).toEqual([f.source, shield.view])
+  expect(shield.isolated).toBe(true)
+  expect(f.manager.target('browser')!.control).toEqual(control)
+  expect(f.manager.windowForView(f.source as never)).toBe(f.window)
+  f.request()
+  f.manager.ackPresentationCapture(f.app as never, f.frame as never, capture.captureId, { outcome: 'ready', trackIds: ['original-track'] })
+  f.manager.ackPresentationCapture(f.app as never, f.frame as never, capture.captureId, { outcome: 'presented', trackIds: ['original-track'] })
+  expect(entry.inputShield).toBe(shield)
+  expect(f.views).toEqual([f.source, shield.view])
+  expect(shield.isolated).toBe(true)
+  expect(f.manager.target('browser')!.control).toEqual(control)
+  const sibling = new native.View()
+  f.window.contentView.addChildView(shield.view, 0)
+  f.window.contentView.addChildView(sibling)
+  shield.synchronize()
+  expect(f.views).toEqual([f.source, shield.view, sibling])
+  expect(shield.isolated).toBe(true)
+  f.window.contentView.removeChildView(sibling)
+  f.window.contentView.removeChildView(f.source)
+  expect(f.views).toEqual([shield.view])
+  expect(() => shield.synchronize()).toThrow('native parent is not attached')
+})
+it.each([true, false])('synchronizes a passive drawable source with its original background policy (%s), without selecting native input', async policy => {
+  const f = await fixture(), lease = f.register('drawable-source')
+  vi.spyOn(f.source.webContents, 'getBackgroundThrottling').mockReturnValue(policy)
+  f.source.webContents.setBackgroundThrottling.mockClear()
+  const original = { contents: f.source.webContents, url: f.source.webContents.getURL(), bounds: f.source.getBounds() }
+  f.manager.armPresentationCapture(f.app as never, f.frame as never, lease.leaseId)
+  expect(f.source.webContents.setBackgroundThrottling.mock.calls).toEqual([[policy]])
+  expect(f.source.webContents).toBe(original.contents)
+  expect(f.source.webContents.getURL()).toBe(original.url)
+  expect(f.source.getBounds()).toMatchObject({ width: geometry.bounds.width, height: geometry.bounds.height })
+  expect(f.manager.nativeOwner('browser')).toBeUndefined()
+  expect(f.events()).toEqual([])
+  expect(f.source.webContents.focus).not.toHaveBeenCalled()
 })
 
 it.each(['failed', 'stopped', 'revoked'] as const)('ends passive source preparation on %s without navigation or input transfer', async outcome => {
