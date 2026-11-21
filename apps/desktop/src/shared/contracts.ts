@@ -1764,7 +1764,7 @@ export type AgentMuxDesktopApi = {
     open(): Promise<{ token: string } | null>
     report(token: string, report: import('@agentmux/core').AgentMuxClientIncidentReport): Promise<{ accepted: boolean; logId?: string }>
   }
-  conversation: import('./conversation-read').ConversationReadApi
+  conversation: import('./conversation-read').DesktopConversationReadApi
   executeRendererCache(input: import('@agentmux/core/control').RendererCacheInput, action: import('@agentmux/core/control').RendererCacheAction): import('@agentmux/core/control').RendererCacheResult
   performance: {
     inspectCache(input: import('@agentmux/core/control').RendererCacheInput): Promise<import('@agentmux/core/control').RendererCacheResult>

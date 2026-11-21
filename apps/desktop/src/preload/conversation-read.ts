@@ -10,16 +10,16 @@ type Ipc = {
 
 /** Cancellation and sender-owned subscriptions only; Core owns every read window. */
 export function createPreloadConversationRead(ipc: Ipc): ConversationReadPreloadApi {
-  const read = async (channel: string, input: unknown, options?: { onAbort?: (cancel: () => void) => () => void }) => {
+  const read = async (channel: string, input: unknown, options?: Parameters<ConversationReadPreloadApi['readAgentConversation']>[1]) => {
     const token = mintObjectId()
-    const pending = ipc.invoke(channel, token, input)
+    const pending = ipc.invoke(channel, token, input, options?.source)
     const cleanup = options?.onAbort?.(() => { void ipc.invoke('conversation:cancel', token).catch(() => {}) })
     try { return await pending } finally { cleanup?.() }
   }
   return {
     readAgentConversation: (input, options) => read('conversation:inspect', input, options),
     readConversationChanges: (input, options) => read('conversation:changes', input, options),
-    releaseConversationView: input => ipc.invoke('conversation:release', input),
+    releaseConversationView: (input, source) => ipc.invoke('conversation:release', input, source),
     observeConversation: async (input, listener, options) => {
       const token = mintObjectId()
       let disposed = false
@@ -36,7 +36,7 @@ export function createPreloadConversationRead(ipc: Ipc): ConversationReadPreload
         else listener(value.observation)
       }
       ipc.on(CONVERSATION_READ_EVENT, receive)
-      const pending = ipc.invoke('conversation:watch', token, input)
+      const pending = ipc.invoke('conversation:watch', token, input, options?.source)
       cleanup = options?.onAbort?.(dispose)
       if (disposed) cleanup?.()
       try {

@@ -8,14 +8,20 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { api } from '../lib/api'
 import { useMoteSessionReading } from '../lib/mote-session-reading'
 import { OriginalInputWaitingControl } from './OriginalInputWaitingControl'
+import type { ConversationReadSource } from '../../../shared/conversation-read'
 
 /** One exact original Session. Reading never creates, recovers or retargets it. */
-export function MoteSessionConversation({ hostId, agentSessionId, identity, active }: {
+export function MoteSessionConversation({ hostId, agentSessionId, identity, active, source }: {
   hostId: string; agentSessionId: string; identity: string; active: boolean
+  source?: ConversationReadSource
 }) {
   const reference = useMemo(() => ({ hostId, agentSessionId }), [hostId, agentSessionId])
-  const scroll = useMoteSessionReading(JSON.stringify([hostId, agentSessionId, identity]), active)
-  const view = useConversationView(api.conversation, reference, active, { identity, beforeCommit: scroll.beforeCommit })
+  const sourceHost = source?.hostId, runtimeId = source?.expectedRuntimeId
+  const port = useMemo(() => sourceHost && runtimeId ? api.conversation.atSource({ hostId: sourceHost, expectedRuntimeId: runtimeId }) : api.conversation,
+    [sourceHost, runtimeId])
+  const readingIdentity = runtimeId ? JSON.stringify([runtimeId, identity]) : identity
+  const scroll = useMoteSessionReading(JSON.stringify([hostId, agentSessionId, readingIdentity]), active)
+  const view = useConversationView(port, reference, active, { identity: readingIdentity, beforeCommit: scroll.beforeCommit })
   scroll.releaseHeld.current = view.acceptHeld
   scroll.resumeAtBottom.current = () => { if (view.historical || view.newerAvailable) void view.refresh(); else view.acceptHeld() }
   const reading = useMemo(() => view.reading ? describeConversationWindow(view.reading) : null, [view.reading])
@@ -32,9 +38,9 @@ export function MoteSessionConversation({ hostId, agentSessionId, identity, acti
     <div ref={scroll.tail} data-mote-conversation-tail aria-hidden="true" /></div>
     <div className="mote-session-conversation__footer"><div className="mote-chat-actions">{view.hasMore ? <Button type="button" disabled={view.loading} onClick={earlier}>更早的消息</Button> : null}
       <Button type="button" disabled={view.loading} onClick={() => void view.refresh()}>重读原对话</Button></div>
-    <details><summary>原会话来源</summary><code>{hostId} / {agentSessionId}</code></details>
+    <details><summary>原会话来源</summary><code>{runtimeId ?? hostId} / {agentSessionId}</code></details>
     {view.held ? <p className="mote-conversation__muted" role="status">保留选区，取消选择后更新原对话。</p> : null}
-    <details onToggle={event => setReceiptsOpen(event.currentTarget.open)}><summary>输入回执</summary><MoteSessionInputs hostId={hostId} agentSessionId={agentSessionId} active={active && receiptsOpen} /></details>
+    {source ? null : <details onToggle={event => setReceiptsOpen(event.currentTarget.open)}><summary>输入回执</summary><MoteSessionInputs hostId={hostId} agentSessionId={agentSessionId} active={active && receiptsOpen} /></details>}
     </div></div>
     {!scroll.atTail || view.historical || view.newerAvailable || view.held ? <Button type="button" className="mote-session-conversation__latest" onClick={latest}>回到最新</Button> : null}
   </section>

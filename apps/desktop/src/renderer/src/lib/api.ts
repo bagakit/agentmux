@@ -416,6 +416,7 @@ const mockApi: AgentMuxDesktopApi = {
   sourceFiles: { resolve: async () => ({ status: 'unconfirmed', issue: { code: 'SOURCE_FILES_UNAVAILABLE', message: 'The original Source Files owner is unavailable in this preview. Existing buffers are retained.' } }), call: async () => { throw new Error('The original Source Files owner is unavailable.') }, watch: async () => { throw new Error('The original Source Files observer is unavailable.') } },
   clientIncidents: { open: async () => null, report: async () => ({ accepted: false }) },
   conversation: {
+    atSource: () => mockApi.conversation,
     readAgentConversation: async () => { throw new Error('Open Desktop to read the original conversation.') },
     readConversationChanges: async () => { throw new Error('Open Desktop to read original conversation changes.') },
     observeConversation: async () => { throw new Error('Open Desktop to observe the original conversation.') },

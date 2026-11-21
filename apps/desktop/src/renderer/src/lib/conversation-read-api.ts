@@ -1,28 +1,29 @@
 import { parseConversationReadPageForWindow, parseConversationChangesPageForWindow, parseConversationViewReleaseResult, parseConversationWatchOpening, parseConversationObservation } from '@agentmux/core/conversation'
 import type { ConversationObservation, ConversationWatchOpening } from '@agentmux/core/conversation'
-import type { ConversationReadApi, ConversationReadPreloadApi } from '../../../shared/conversation-read'
+import type { ConversationReadPreloadApi, ConversationReadSource, DesktopConversationReadApi } from '../../../shared/conversation-read'
 import { unwrapSessionInputOperationResult } from '../../../shared/session-input-result'
 
-export function createConversationReadApi(bridge: ConversationReadPreloadApi): ConversationReadApi {
-  const cancellation = (signal?: AbortSignal) => signal ? { onAbort: (cancel: () => void) => {
+export function createConversationReadApi(bridge: ConversationReadPreloadApi, source?: ConversationReadSource): DesktopConversationReadApi {
+  const bridgeOptions = (signal?: AbortSignal) => ({ ...(source ? { source } : {}), ...(signal ? { onAbort: (cancel: () => void) => {
     if (signal.aborted) { cancel(); return () => {} }
     signal.addEventListener('abort', cancel, { once: true })
     return () => signal.removeEventListener('abort', cancel)
-  } } : undefined
+  } } : {}) })
   return {
+    atSource: pinned => createConversationReadApi(bridge, pinned),
     readAgentConversation: async (input, options = {}) => {
       options.signal?.throwIfAborted()
-      const result = await bridge.readAgentConversation(input, cancellation(options.signal))
+      const result = await bridge.readAgentConversation(input, bridgeOptions(options.signal))
       options.signal?.throwIfAborted()
       return parseConversationReadPageForWindow(unwrapSessionInputOperationResult(result), input)
     },
     readConversationChanges: async (input, options = {}) => {
       options.signal?.throwIfAborted()
-      const result = await bridge.readConversationChanges(input, cancellation(options.signal))
+      const result = await bridge.readConversationChanges(input, bridgeOptions(options.signal))
       options.signal?.throwIfAborted()
       return parseConversationChangesPageForWindow(unwrapSessionInputOperationResult(result), input)
     },
-    releaseConversationView: async input => parseConversationViewReleaseResult(unwrapSessionInputOperationResult(await bridge.releaseConversationView(input)), input),
+    releaseConversationView: async input => parseConversationViewReleaseResult(unwrapSessionInputOperationResult(await bridge.releaseConversationView(input, source)), input),
     observeConversation: async (input, listener, options = {}) => {
       options.signal?.throwIfAborted()
       const closed = new AbortController()
@@ -41,7 +42,7 @@ export function createConversationReadApi(bridge: ConversationReadPreloadApi): C
         } catch (error) { closed.abort(error) }
       }
       const handle = unwrapSessionInputOperationResult(await bridge.observeConversation(input, receive, {
-        ...cancellation(options.signal), onEnd: message => closed.abort(new Error(message ?? 'The original conversation observation ended.'))
+        ...bridgeOptions(options.signal), onEnd: message => closed.abort(new Error(message ?? 'The original conversation observation ended.'))
       }))
       const { dispose: release, ...value } = handle
       const dispose = () => { options.signal?.removeEventListener('abort', dispose); closed.signal.removeEventListener('abort', dispose); release(); closed.abort() }

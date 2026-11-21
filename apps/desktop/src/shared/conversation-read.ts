@@ -5,11 +5,14 @@ import type { SessionInputOperationResult } from './contracts'
 /** The original public Reader methods; Desktop adds only bridge cancellation. */
 export type ConversationReadApi = Pick<AgentMuxClient,
   'readAgentConversation' | 'readConversationChanges' | 'observeConversation' | 'releaseConversationView'>
-type BridgeOptions = { onAbort?: (cancel: () => void) => () => void }
+/** A configured carrier and the immutable Core identity of the original Session. */
+export type ConversationReadSource = { hostId: string; expectedRuntimeId: string }
+export type DesktopConversationReadApi = ConversationReadApi & { atSource(source: ConversationReadSource): ConversationReadApi }
+type BridgeOptions = { source?: ConversationReadSource; onAbort?: (cancel: () => void) => () => void }
 export type ConversationReadPreloadApi = {
   readAgentConversation(input: Parameters<ConversationReadApi['readAgentConversation']>[0], options?: BridgeOptions): Promise<SessionInputOperationResult<Awaited<ReturnType<ConversationReadApi['readAgentConversation']>>>>
   readConversationChanges(input: Parameters<ConversationReadApi['readConversationChanges']>[0], options?: BridgeOptions): Promise<SessionInputOperationResult<Awaited<ReturnType<ConversationReadApi['readConversationChanges']>>>>
-  releaseConversationView(input: Parameters<ConversationReadApi['releaseConversationView']>[0]): Promise<SessionInputOperationResult<Awaited<ReturnType<ConversationReadApi['releaseConversationView']>>>>
+  releaseConversationView(input: Parameters<ConversationReadApi['releaseConversationView']>[0], source?: ConversationReadSource): Promise<SessionInputOperationResult<Awaited<ReturnType<ConversationReadApi['releaseConversationView']>>>>
   observeConversation(input: ConversationWatchInput, listener: (value: ConversationObservation) => void,
     options?: BridgeOptions & { onEnd?(message?: string): void }): Promise<SessionInputOperationResult<ConversationWatchOpening & { dispose(): void }>>
 }

@@ -3045,6 +3045,14 @@ export class RuntimeController {
     if (owner.runtimeId !== expectedRuntimeId) throw new AgentMuxError('The mounted Space belongs to another original Runtime.', 'RUNTIME_OWNER_MISMATCH')
     return { rpc: carrier.rpc, context: { ...(signal ? { signal } : {}), runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } } }
   }
+  /** Durable original conversation reads need a Core, independent of Region placement or Run. */
+  async connectOriginalConversation(source: import('../shared/conversation-read.js').ConversationReadSource, signal?: AbortSignal): Promise<Pick<AgentMuxRpcClient, 'call' | 'subscribe'>> {
+    const { rpc, context } = await this.mountedSpaceControl(source, signal)
+    return {
+      call: (method, params, options) => rpc.call(method, params, { ...options, ...context }),
+      subscribe: (method, params, handlers) => rpc.subscribe(method, params, { ...handlers, ...context })
+    }
+  }
   async describeMountedSpace(target: SpaceMountSourceTarget, signal?: AbortSignal, birth?: Pick<import('@agentmux/core/agent-open-contract').AgentOpenParams['agent.open.describe'], 'execution' | 'executionOnly'>) {
     const { rpc, context } = await this.mountedSpaceControl(target, signal)
     return await rpc.call('agent.open.describe', { expectedRuntimeId: 'expectedRuntimeId' in target ? target.expectedRuntimeId : target.reference.runtimeId, ...birth }, context)
