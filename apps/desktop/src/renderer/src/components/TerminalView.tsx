@@ -2367,8 +2367,9 @@ function TerminalViewOwner({
   const viewportSyncNotice = serviceNoticeToRender(classifyServiceNotice(
     terminalViewportSyncOutcome(viewportSyncFailed, session.processState), observationAvailable
   ))
+  const liveInputAvailable = !readOnly && terminalAcceptsInput({ canControlRun, acceptsInput })
   const continuationNotice = serviceNoticeToRender(classifyServiceNotice(
-    terminalContinuationOutcome(continuationAbsence, session.processState), observationAvailable
+    terminalContinuationOutcome(continuationAbsence, session.processState, liveInputAvailable), observationAvailable
   ))
   const sessionObservationNotice = serviceNoticeToRender(classifyServiceNotice(nativeSessionServiceOutcome(session, nativeService, observationAvailable), observationAvailable)) ??
     (session.kind === 'agent' ? serviceNoticeToRender(classifyServiceNotice(agentSessionServiceOutcome(session), observationAvailable)) : null)
@@ -2400,7 +2401,7 @@ function TerminalViewOwner({
     id: 'history-read', cause: runtimeHistoryGap ? 'read-failed-after-runtime-gap' : 'retained-history-read-failed',
     notice: { kind: 'indeterminate' as const, notice: {
       step: 'Retained history read unconfirmed',
-      mode: `${runtimeHistoryGap ? 'Runtime reported a history gap. A later retained-history read failed.' : 'Retained history could not be read; earlier Runtime bytes may still exist.'} ${!readOnly && terminalAcceptsInput({ canControlRun, acceptsInput }) ? 'Live input remains available.' : 'This terminal is not currently accepting input.'}`,
+      mode: `${runtimeHistoryGap ? 'Runtime reported a history gap. A later retained-history read failed.' : 'Retained history could not be read; earlier Runtime bytes may still exist.'} ${liveInputAvailable ? 'Live input remains available.' : 'This terminal is not currently accepting input.'}`,
       restore: 'Reopen this session to replay retained output.'
     } }
   } : replayGap || runtimeHistoryGap ? {

@@ -5,7 +5,7 @@ import { agentViabilityFromProcessState, type StepOutcome } from './service-wind
 
 export type TerminalContinuationAbsence = Extract<AgentMuxTerminalContinuation, { type: 'unknown' | 'unavailable' }> & { duringReconnect?: boolean }
 
-export function terminalContinuationOutcome(absence: TerminalContinuationAbsence | null, processState: AgentMuxRunState): StepOutcome {
+export function terminalContinuationOutcome(absence: TerminalContinuationAbsence | null, processState: AgentMuxRunState, liveInputAvailable: boolean): StepOutcome {
   if (!absence) return { completed: true }
   const reasons: Record<TerminalContinuationAbsence['reason'], string> = {
     origin_unknown: 'The Runtime did not observe this terminal from its origin.',
@@ -14,14 +14,15 @@ export function terminalContinuationOutcome(absence: TerminalContinuationAbsence
     checkpoint_too_large: 'The terminal checkpoint exceeds the Runtime size limit.',
     invalid_checkpoint: 'The Runtime could not validate the terminal checkpoint.'
   }
+  const detail = absence.duringReconnect
+    ? 'Terminal state could not be continued across the disconnection. The existing display may be incomplete.'
+    : 'Retained bytes remain readable. Earlier history and input modes are unconfirmed.'
   return {
     completed: false,
     agentViability: agentViabilityFromProcessState(processState),
     step: {
       label: 'Restoring terminal state',
-      degradedMode: absence.duringReconnect
-        ? `${reasons[absence.reason]} Terminal state could not be continued across the disconnection. The existing display may be incomplete; live input remains available while the Run is healthy.`
-        : `${reasons[absence.reason]} Retained bytes remain readable, but earlier history and input modes cannot be confirmed. Live input remains available while the Run is healthy.`,
+      degradedMode: `${reasons[absence.reason]} ${detail}${liveInputAvailable ? ' Live input remains available.' : ''}`,
       restore: 'Reopening retries the Runtime checkpoint. Lost origin or evicted bytes cannot be reconstructed from a later repaint.'
     }
   }
