@@ -75,6 +75,8 @@ Region 右键、Agent Header 的 More、分屏方向与 Browser More 中的同�
 
 具体 Agent 的图标在各处保留同一 Executor 颜色／角标与默认底图，密度变化只调整尺寸，不丢身份定制。标识编辑控件嵌入该 Executor 配置，不归全局外观；行为归属见交互 SSOT 同名条目。
 
+DeepSeek Harness、Kiro CLI、Oh My Pi 用各自的原生产品标记。设置目录和具体 Executor 的默认底图来自同一图标资源，在明、暗底色和小尺寸下仍能区分。
+
 ### 对话身份色与语义色
 
 对话与参与者轨复用[共同消息头像](conversation-mode.md#消息布局与身份密度)：已核 Agent 使用真实项目图与 Agent 角标，Mote 使用原对象头像，人类与系统沿原作者呈现。身份解析、显示名与 Provider 资料各沿原事实 owner，不从事件 kind、消息声明或颜色认证作者；机器事件 glyph 仍可表达事件类型。

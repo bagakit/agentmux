@@ -128,6 +128,8 @@ Provider 目录展示原生通道总能力。创建使用所选 Executor 的确�
 
 DeepSeek Harness、Kiro CLI 和 Oh My Pi 各有自己的 Provider 身份及原生会话来源。各家经公开目录、Executor 创建和原生输入链验收。结构化通道可以共用成熟的 ACP 机制，原生会话路径、命令和恢复凭据由各 Provider 提供。
 
+AGY 的 ACP 握手按原生机器标识和响应结构判定可用通道，探测与实际 Run 使用同一判定。回执保留原生版本号；只有支持的消息结构才能进入当前协议实现。AGY 的原生单选问题使用语义请求和输入界面的问答入口，答案只用原选项 ID 回到原生请求。回合回包确认对应输入的终态；当前 Session 此后的原生工具更新、输出与待答请求仍可观察，不能因前一回合终结而丢弃，也不能据此重发前一条输入。
+
 运行中 Provider 模式设置沿原 Core／Provider 的姿态意图 owner，公开准确 Session、预期 Run、原控制／mode 声明与其修订、原 operation。读取复用同一 Provider catalog，不另存模式表；设置由原传输认证的人或设备发起，managed Agent不能自授权限。动作复用 Provider 的原生 plan、Core 输入串行与用户优先边界，不通过 prompt 或客户端硬编码按键模拟。原字节 ACK／派发结果不冒称当前模式已被原生协议确认；没有机器观测时 current mode 明确未知。丢回执沿原 ID 只读查询，不重新输入，不影响同 Session 已有健康能力。
 
 - **每个 Provider 的能力闭环分别可验证。** Provider 对照最新参考实现逐家完善，尤其是 Agent 的 Session 分析、对话模式与 trace 观察：原生 Session 身份与记录解析、完整对话与资源顺序、工具与推理等观察事实、恢复与交互能力不能只凭启动成功或 Hook 存在宣称完成。已有参考实现的能力应核验并复用；缺少协议依据时如实保留未知或不支持，不能把观察缺口变成健康 Agent 的阻断。完善任务按 Provider 分开验收，共享协议与展示只有一个 owner。

@@ -19,7 +19,11 @@ DeepSeek Harness 使用 `dsh --profile acp` 启动。Kiro CLI 和 Oh My Pi 默�
 
 选择 ACP 启动后，沿原 Session 的输入、权限和 Activity 入口使用。首次登录前 `agent provider probe` 可以确认原可执行文件的握手能力，并另外返回会话服务的认证状态。未确认的开场消息保留原输入记录，采用后可从原操作查询回执。
 
+Antigravity 的探测回执保留 CLI 报告的协议版本号。已观测到早期原生服务使用 ACP v1 响应结构并报告版本 2，同一结构化通道可以接入。
+
 原 ACP 连接接入后，当前 Run 的状态会显示可观察的 Activity 和原生权限回答能力。运行中的 Activity 和磁盘保有的历史分别读取。ACP 写入有独立回执，回合完成仍以原 prompt 回包为准。
+
+Antigravity 的原生单选问题在原 Session 的问答入口作答。回合结束后，来自同一原生会话的后续输出和已知工具更新继续进入 Activity，并保留原回合的完成记录。
 
 会话提供模型、推理力度或模式等选项时，输入框的 **Session settings** 显示原生当前值和可选项。切换完成以原会话返回的整组配置为准。CLI 可用 `amux agent configuration inspect --host HOST --session SESSION --run RUN` 读取原选项和修订，用 `amux agent configuration set --input FILE` 提交该原 Run 的选择。回执未知时，用 `inspect --operation-id OPERATION` 查询原操作。
 
