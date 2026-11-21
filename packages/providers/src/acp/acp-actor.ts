@@ -355,9 +355,13 @@ export function createAcpActor(services: AcpWireServices & {
         const event = item.record.event
         if ('questions' in event) return { state: 'not-applied' }
         const decision = acpRecord(command.decision)
-        if (!(decision?.outcome === 'cancelled' || decision?.outcome === 'selected' && typeof decision.optionId === 'string' &&
-              event.options.some(option => option.id === decision.optionId))) return { state: 'not-applied' }
-        await answerPermission(item, decision.outcome === 'selected' ? { outcome: 'selected', optionId: decision.optionId } : { outcome: 'cancelled' })
+        if (decision?.outcome === 'cancelled') await answerPermission(item, { outcome: 'cancelled' })
+        else {
+          const optionId = decision?.optionId
+          if (decision?.outcome !== 'selected' || typeof optionId !== 'string' ||
+              !event.options.some(option => option.id === optionId)) return { state: 'not-applied' }
+          await answerPermission(item, { outcome: 'selected', optionId })
+        }
         return { state: 'permission-settled', requestId }
       }
       if (!/^acp-prompt-[a-f0-9]{64}$/u.test(requestId)) return { state: 'not-applied' }
