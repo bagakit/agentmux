@@ -92,6 +92,12 @@ human approvals. SDK clients may use routedAgentMuxRpc over the same existing pu
 call/subscription port. Receiving dispatch uses the original business owner; it does
 not create another Runtime, permission service or execution journal.
 
+Remote View uses `expectedActor` from the original `route choices` and includes the
+exact receiver's `call.runtimeFence` in its signed call and watch. A direct route may
+request `call.workfaceAccess: true` on a fenced `runtime.bootstrap`. The original
+receiver reports its current event, prompt input and terminal input scopes with that
+observation. Each actual operation still goes through its own receiver grant.
+
 When A enters B to create an Agent on D through C, B remains the project/admission
 owner and D remains the Agent/Native owner. B signs each exact child as B, preserving
 A's verified original parent and source-qualified actor. The original binding journal
