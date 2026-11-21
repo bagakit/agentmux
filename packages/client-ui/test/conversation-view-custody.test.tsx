@@ -56,6 +56,39 @@ async function fixture(count = 4) {
   return { ...f, host, ref, render, dispose, released, replay, view: () => view, hold: (value: boolean) => { hold = value } }
 }
 
+it('retains previously read native records while the original captured checkpoint advances independently', async () => {
+  const f = await fixture()
+  await f.render()
+  await until(() => Boolean(f.view().snapshot && !f.view().loading && f.host.textContent?.includes('Original readable body 0.')))
+  const original = f.view().snapshot!
+  const provider = f.client.providers.get('claude')
+  vi.spyOn(provider, 'readSessionHistoryPage').mockRejectedValue(new Error('Original native page unavailable'))
+  vi.spyOn(provider, 'readConversationChanges').mockRejectedValue(new Error('Original native changes unavailable'))
+  await act(async () => { await f.view().refresh() })
+  expect(f.view().snapshot!.window.id).toBe(original.window.id)
+  expect(f.view().error?.message).toContain('Original native page unavailable')
+  expect(f.host.textContent).toContain('Original readable body 0.')
+  expect(f.released).not.toContain(original.window.id)
+
+  const content = 'A captured record after the original native source stopped responding'
+  const readChanges = vi.spyOn(f.client, 'readConversationChanges')
+  await act(async () => {
+    const agentSessionId = f.session.agentSessionId
+    await f.client['persistAndPublishTimeline']({ type: 'append', agentSessionId, item: {
+      id: 'healthy-captured', agentSessionId, kind: 'assistant_message', source: 'agentmux', title: 'Captured reply', content,
+      status: 'complete', createdAt: 2, updatedAt: 2
+    } }, { source: 'agentmux', observedAt: 2 }, 'local')
+    await f.view().changes()
+  })
+  await until(() => Boolean(f.host.textContent?.includes(content)))
+  expect(readChanges).toHaveBeenCalledWith(expect.objectContaining({ view: original.window.view }), expect.anything())
+  expect(f.view().snapshot!.window.id).toBe(original.window.id)
+  expect(f.host.textContent).toContain('Original readable body 0.')
+  expect(f.view().snapshot!.coverage).toEqual(expect.arrayContaining([
+    expect.objectContaining({ source: expect.objectContaining({ kind: 'native' }), current: 'unavailable' })
+  ]))
+})
+
 it('releases replaced accepted windows even when their exact observers never bound', async () => {
   const f = await fixture(), observe = f.client.observeConversation.bind(f.client)
   vi.spyOn(f.client, 'observeConversation').mockImplementation(async (input, listener, options) => {

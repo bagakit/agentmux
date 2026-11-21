@@ -686,6 +686,33 @@ it('authenticated Mobile pages the original captured stream beyond the recent wi
   expect(view.element.textContent).toContain('Original native source unavailable')
 }, 20000)
 
+it('authenticated Mobile explicitly refreshes captured history when native history was never readable', async () => {
+  const f = await authenticatedFixture()
+  const provider = f.core.providers.get('codex')
+  vi.mocked(provider.readSessionHistoryPage!).mockRejectedValue(new Error('Native history is still unavailable'))
+  vi.mocked(provider.readConversationChanges!).mockRejectedValue(new Error('Native history is still unavailable'))
+  const append = (id: string, time: number, content: string) => f.store.applyTimelineMutation({ type: 'append', agentSessionId: sid, item: {
+    id, agentSessionId: sid, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Captured reply',
+    content, createdAt: time, updatedAt: time
+  } })
+  await append('before-explicit-refresh', 1, 'Original captured Mobile history')
+  const status = vi.fn<NonNullable<Parameters<typeof MobileConversationSurface>[0]['onStatusChange']>>()
+  const view = await mount(f.surface(status))
+  await vi.waitFor(() => expect(view.element.textContent).toContain('Original captured Mobile history'))
+  await paste(view.element, 'Keep this original Mobile draft')
+  await append('after-explicit-refresh', 2, 'New captured Mobile history')
+  expect(view.element.textContent).not.toContain('New captured Mobile history')
+
+  const reads = vi.spyOn(f.client, 'readAgentConversation')
+  await act(async () => { await status.mock.lastCall![0].refresh() })
+  expect(reads).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ hostId: 'local', agentSessionId: sid }), expect.anything())
+  expect(view.element.textContent).toContain('Original captured Mobile history')
+  expect(view.element.textContent).toContain('New captured Mobile history')
+  expect(status.mock.lastCall![0].readingIssue).toContain('Native history is still unavailable')
+  expect(editor(view.element).textContent).toContain('Keep this original Mobile draft')
+  expect(f.writes).toHaveLength(0)
+})
+
 it('authenticated Mobile reads confirmed source labels from the original Core event without extra reads or Runtime actions',async()=>{
   const f=await authenticatedFixture()
   const item:AgentTimelineItem={id:'confirmed-hook-source',agentSessionId:sid,kind:'assistant_message',source:'native-hook',status:'complete',title:'Recorded observation',content:'Original observed contribution',createdAt:_historyTailFixtureEpoch(0, 0, 1),updatedAt:_historyTailFixtureEpoch(0, 0, 1),

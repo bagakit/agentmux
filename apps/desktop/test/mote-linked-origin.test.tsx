@@ -93,6 +93,10 @@ async function twoSources({ groupEvidence = false } = {}) {
         kind: 'assistant_message', source: 'agentmux', title: 'Thread Original', content: 'Original Group Thread on ' + id, status: 'complete', createdAt: 2, updatedAt: 2 } },
         { source: 'agentmux', observedAt: 2 }, 'local')
     }
+    const appendCaptured = (content: string) => core['persistAndPublishTimeline']({
+      type: 'upsert', agentSessionId: sharedThread, item: { agentSessionId: sharedThread, id: 'isolated-reconnect-record',
+        kind: 'assistant_message', source: 'agentmux', title: 'Reconnected original Thread', content, status: 'complete', createdAt: 3, updatedAt: 3 }
+    }, { source: 'agentmux', observedAt: 3 }, 'local')
     const readConversation = vi.spyOn(core, 'readAgentConversation')
     const readWatch = vi.spyOn(core, 'observeConversation')
     const releaseView = vi.spyOn(core, 'releaseConversationView')
@@ -107,7 +111,7 @@ async function twoSources({ groupEvidence = false } = {}) {
     const link = await rpc.call('space.link.ensure', { target: { runtimeId: identity.runtimeId, spaceId }, operationId: 'publish-link' })
     const forwardRpc: AgentMuxHostedForwardRpc = (method, params, context, fence) => rpc.call(method, params, { ...context, ...(fence ? { runtimeFence: fence } : {}) })
     const carrier = { forwardRpc, subscribeRpc: rpc.subscribe.bind(rpc) }
-    cores.push({ id, host, carrier, link, read, avatar, sessionId, path: server.path, choices, readConversation, readWatch, releaseView })
+    cores.push({ id, host, carrier, link, read, avatar, sessionId, path: server.path, choices, appendCaptured, readConversation, readWatch, releaseView })
   }
   const transport = spaceMountTransport(cleanup, cores)
   cores.forEach(core => Object.assign(transport.routes.get(core.id)!, { config: core.host }))
@@ -295,13 +299,32 @@ it('reads linked Group Threads at their original Runtime', async () => {
   const wrongSource = reader.atSource({ hostId: a.id, expectedRuntimeId: b.link.target.runtimeId })
   await expect(wrongSource.readAgentConversation({ hostId: 'local', agentSessionId: sharedThread })).rejects.toThrow('Another Runtime')
   expect(a.readConversation).not.toHaveBeenCalled()
+  const initialReadingIssue = thread.querySelector('.mote-conversation__issue')?.textContent
   const originalCarrier = transport.routes.get(b.id)!
   transport.routes.delete(b.id)
+  const appended = 'A new captured message from peer-b during loss of its Desktop carrier'
+  await b.appendCaptured(appended)
+  expect(thread.textContent).not.toContain(appended)
   await moteClick(button('重读原对话', thread))
   await vi.waitFor(() => expect(thread.textContent).toContain('原对话与已读内容保留'))
   expect(thread.textContent).toContain('Original Group Thread on peer-b')
   expect(a.readConversation).not.toHaveBeenCalled()
   transport.routes.set(b.id, originalCarrier)
+  const readsBeforeReconnect = b.readConversation.mock.calls.length
+  await moteClick(button('重读原对话', thread))
+  await vi.waitFor(() => expect(b.readConversation.mock.calls.length).toBeGreaterThan(readsBeforeReconnect))
+  expect(b.readConversation).toHaveBeenLastCalledWith(expect.objectContaining({ hostId: 'local', agentSessionId: sharedThread }), expect.anything())
+  const reconnectedPage = await b.readConversation.mock.results[readsBeforeReconnect]!.value
+  expect(JSON.stringify(reconnectedPage)).toContain(appended)
+  expect(reconnectedPage.coverage).toEqual(expect.arrayContaining([
+    expect.objectContaining({ source: expect.objectContaining({ kind: 'native-unavailable' }), current: 'unavailable' }),
+    expect.objectContaining({ source: expect.objectContaining({ kind: 'captured' }), current: 'partial' })
+  ]))
+  expect(a.readConversation).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(thread.textContent).toContain(appended))
+  expect(thread.querySelector('.mote-conversation__issue')?.textContent).toBe(initialReadingIssue)
+  expect(thread.textContent).toContain('Original Group Thread on peer-b')
+  expect(a.readConversation).not.toHaveBeenCalled()
   await moteClick(button('群聊', views))
   await vi.waitFor(() => expect(b.releaseView).toHaveBeenCalledWith(expect.objectContaining({ hostId: 'local', agentSessionId: sharedThread })))
   expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()

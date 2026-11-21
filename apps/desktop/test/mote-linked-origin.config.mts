@@ -12,7 +12,9 @@ const mutations = {
   'group-route-ignores-base': ['../../../packages/client-ui/src/components/MoteGroupInvitePicker.tsx',
     'discovery.byRuntime.get(candidate.reference.runtimeId) ?? []', '[...discovery.byRuntime.values()].flat()'],
   'group-thread-uses-local-reader': ['../src/renderer/src/components/MoteSessionConversation.tsx',
-    'api.conversation.atSource({ hostId: sourceHost, expectedRuntimeId: runtimeId })', 'api.conversation']
+    'api.conversation.atSource({ hostId: sourceHost, expectedRuntimeId: runtimeId })', 'api.conversation'],
+  'blocks-partial-refresh': ['../../../packages/client-ui/src/lib/use-conversation-view.ts',
+    '&& wouldLoseReadRecords(prior, complete)', '']
 } as const
 if (mutation && !Object.hasOwn(mutations, mutation)) throw Error('Unknown linked Mote mutation')
 export default defineConfig({
