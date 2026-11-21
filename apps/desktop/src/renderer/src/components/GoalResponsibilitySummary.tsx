@@ -20,6 +20,26 @@ export const GOAL_RESPONSIBILITY_LABELS: Record<GoalResponsibilityPhase, string>
   rework: 'Changes requested', 'handed-off': 'Handed off', ended: 'Original Run ended · Continue original work', unknown: 'Observation unconfirmed', closed: 'Closed'
 }
 
+export type GoalResponsibilityAlert = { label: string; kind: 'unknown' | 'attention' }
+
+export function goalResponsibilityAlert(current: DemandRecord): GoalResponsibilityAlert | null {
+  const observed = current.responsibility
+  const rows = observed?.executions ?? []
+  const attention = rows.filter(row => row.alert !== null)
+  const retained = Boolean(current.delegationReadCut && current.delegationReadCut.goalUpdatedAt < current.updatedAt)
+  const hasExecutionRecords = Boolean(current.delegations?.length || current.dispatches?.some(item => item.execution === 'finite'))
+  if (current.delegationObservationIssue || retained || (!observed && hasExecutionRecords)) return { label: 'Observation unconfirmed', kind: 'unknown' }
+  if (attention.length) return { label: `${attention.length} ${attention.length === 1 ? 'execution needs' : 'executions need'} attention`, kind: attention.every(row => row.phase === 'unknown') ? 'unknown' : 'attention' }
+  if (observed && ['unknown', 'missing', 'ended', 'blocked'].includes(observed.supervisor.state)) {
+    if (observed.supervisor.state === 'unknown') return { label: 'Supervisor unconfirmed', kind: 'unknown' }
+    return {
+      label: observed.supervisor.state === 'missing' ? 'Supervisor unassigned' : observed.supervisor.state === 'ended' ? 'Supervisor Run ended' : 'Supervisor needs attention',
+      kind: 'attention'
+    }
+  }
+  return null
+}
+
 /** Shared source-qualified responsibility in list, detail and Mote; navigation preserves original input. */
 export function GoalResponsibilitySummary({ demand, compact = false, active = true, embedded = false, represented = new Set<string>(), primary }: { demand: DemandRecord; compact?: boolean; active?: boolean; embedded?: boolean; represented?: ReadonlySet<string> | undefined; primary?: boolean | undefined }) {
   const current = useAppStore(state => active ? state.demands[demand.id] ?? demand : demand)

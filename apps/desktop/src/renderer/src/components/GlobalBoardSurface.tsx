@@ -36,6 +36,8 @@ const ThemeLayoutColumns3Icon = semanticIconComponent('layout.columns-3')
 const ThemeLayoutRows4Icon = semanticIconComponent('layout.rows-4')
 const ThemeActionCreateIcon = semanticIconComponent('action.create')
 const ThemeObjectGoalIcon = semanticIconComponent('object.goal')
+const ReviewActionIcon = semanticIconComponent('action.review-source')
+const RefreshActionIcon = semanticIconComponent('action.refresh')
 const historyPageSize = 20
 
 
@@ -176,31 +178,36 @@ export function GlobalBoardSurface() {
     if (projectFilter !== 'all' && !project) setProjectFilter('all')
     void startDirectGoal(project)
   }
-  function closeoutAction(demand: DemandProjection, action: GoalNextStepFact['action'] = goalNextStepFact(demand, retainedStarts[demand.id]).action) {
+  function closeoutAction(demand: DemandProjection, action: GoalNextStepFact['action'] = goalNextStepFact(demand, retainedStarts[demand.id]).action, compact = false, tone?: 'you' | 'attention') {
     if (acknowledgementFailed(demand.id) || !demand.closureBasis ||
         action !== 'handoff') return null
     return <GoalCloseoutHandoff goalId={demand.id} delivery={demand.closeoutHandoff?.delivery} pending={Boolean(motePending[demand.id])}
-      error={moteErrors[demand.id]?.mode === 'closeout' ? moteErrors[demand.id]?.message : undefined}
+      error={moteErrors[demand.id]?.mode === 'closeout' ? moteErrors[demand.id]?.message : undefined} compact={compact} tone={tone}
       onHandoff={() => void openMote(demand.id, 'closeout')} onOpen={() => void openMote(demand.id)} />
   }
-  function rowAction(demand: DemandProjection, action: GoalNextStepFact['action']) {
-    const entry = (label: string, section?: 'plan' | 'results') => <div className="goal-next-action">
-      <Button type="button" data-goal-next-entry={demand.id} onClick={event => {
-        selectedRowRef.current = event.currentTarget
-        setSelectedDemand(demand.id, section)
-      }}>{label}</Button>
-    </div>
-    if (acknowledgementFailed(demand.id)) return entry('Check acknowledgement')
-    if (action === 'handoff') return closeoutAction(demand, action)
+  function rowAction(demand: DemandProjection, fact: GoalNextStepFact, compact = false) {
+    const action = fact.action
+    const tone = fact.stage === 'you' ? 'you' : fact.stage === 'attention' ? 'attention' : undefined
+    const entry = (label: string, compactLabel: string, icon: 'review' | 'tickets' | 'refresh', section?: 'plan' | 'results') => {
+      const Icon = icon === 'review' ? ReviewActionIcon : icon === 'tickets' ? ThemeObjectListIcon : RefreshActionIcon
+      return <div className="goal-next-action" data-goal-action-tone={tone}>
+        <Button type="button" data-goal-next-entry={demand.id} title={compact ? label : undefined} aria-label={compact ? label : undefined} onClick={event => {
+          selectedRowRef.current = event.currentTarget
+          setSelectedDemand(demand.id, section)
+        }}>{compact ? <><Icon size={12} aria-hidden="true" /><span className="goal-next-action__label">{compactLabel}</span></> : label}</Button>
+      </div>
+    }
+    if (acknowledgementFailed(demand.id)) return entry('Check acknowledgement', 'Check', 'refresh')
+    if (action === 'handoff') return closeoutAction(demand, action, compact, tone)
     if (action === 'review-results' || action === 'review-proposal')
-      return entry(action === 'review-results' ? 'Review results' : 'Review proposal', 'results')
-    if (action === 'view-ready') return entry('View ready Tickets', 'plan')
+      return entry(action === 'review-results' ? 'Review results' : 'Review proposal', action === 'review-results' ? 'Review' : 'Proposal', 'review', 'results')
+    if (action === 'view-ready') return entry('View ready Tickets', 'Tickets', 'tickets', 'plan')
     return null
   }
   function renderRow(demand: DemandProjection) {
     const fact = goalNextStepFact(demand, retainedStarts[demand.id])
     return <GoalRow key={demand.id} board={view === 'board' && !selectedDemandId} demand={demand} fact={fact}
-      nextAction={!selectedDemandId ? rowAction(demand, fact.action) : null} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={compactGoals || Boolean(selectedDemandId)} onSelect={(row, section) => { selectedRowRef.current = row; setSelectedDemand(demand.id, section) }} />
+      nextAction={!selectedDemandId ? rowAction(demand, fact, compactGoals) : null} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={compactGoals || Boolean(selectedDemandId)} onSelect={(row, section) => { selectedRowRef.current = row; setSelectedDemand(demand.id, section) }} />
   }
 
   return <section ref={surfaceRef} data-desktop-goals-view className={`global-board-surface goals-surface${selectedDemandId ? ' goals-surface--detail-open' : ''}`} onKeyDown={(event) => {
@@ -249,7 +256,7 @@ export function GlobalBoardSurface() {
       {tickets ? <GoalActiveTickets demands={demands} project={projectFilter} query={query} onOpen={trigger => { selectedRowRef.current = trigger }}
         onShowGoals={() => { setView('list'); queueMicrotask(() => surfaceRef.current?.querySelector<HTMLButtonElement>('[data-surface-mode="list"]')?.focus()) }}
         onClearConditions={clearConditions} /> : <>
-        {view === 'board' && projectedDemands.length > 0 ? <GoalBoardWorkflow groups={workflowGroups} selected={stageFilter}
+        {view === 'board' && projectedDemands.length > 0 ? <GoalBoardWorkflow groups={workflowGroups} selected={stageFilter} compact={compactGoals}
           onSelect={value => setStageFilter(current => current === value ? null : value)} /> : null}
         <div className={`goals-collection goals-collection--${view}`} data-goals-density={compactGoals ? 'compact' : 'regular'} role="region" aria-label="Global goals" onScroll={event => {
           const scroller = event.currentTarget

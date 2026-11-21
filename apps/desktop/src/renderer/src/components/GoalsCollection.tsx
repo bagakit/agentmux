@@ -15,7 +15,7 @@ import type { GoalFreshness } from '../lib/goal-freshness'
 import { GOAL_GROUP_LABELS, GoalStageMark, type GoalGroup } from '../lib/goal-groups'
 import { goalNeedsCloseout, type DemandProjection, type GoalBoardColumn } from '../lib/global-demand-board'
 import { useAppStore } from '../store'
-import { GoalResponsibilitySummary } from './GoalResponsibilitySummary'
+import { GoalResponsibilitySummary, goalResponsibilityAlert } from './GoalResponsibilitySummary'
 import { GoalPlanRing } from './GoalPlanGraph'
 import { GoalPlanThumbnail } from './GoalPlanThumbnail'
 import { GoalFreshnessStamp } from './GoalFreshness'
@@ -30,17 +30,23 @@ const ThemeStatusSelectedIcon = semanticIconComponent('status.selected')
 const ThemeNavigationDisclosureIcon = semanticIconComponent('navigation.disclosure')
 const CopyLinkIcon = semanticIconComponent('action.copy-address')
 const CopiedIcon = semanticIconComponent('status.copied')
+const AlertIcon = semanticIconComponent('status.warning')
+const UnknownIcon = semanticIconComponent('status.unknown')
+const COMPACT_STAGE_LABELS: Record<GoalStage, string> = {
+  define: 'Define', agents: 'Agents', you: 'You', finished: 'Done', attention: 'Attn', unknown: 'Unk'
+}
 /** The four lifecycle reading positions and the two independent conditions all use the list's owner-derived grouping. */
-export function GoalBoardWorkflow({ groups, selected, onSelect }: { groups: readonly GoalGroup[]; selected: GoalStage | null; onSelect(stage: GoalStage | null): void }) {
+export function GoalBoardWorkflow({ groups, selected, compact = false, onSelect }: { groups: readonly GoalGroup[]; selected: GoalStage | null; compact?: boolean; onSelect(stage: GoalStage | null): void }) {
   const counts = new Map(groups.map(group => [group.stage, group.goals.length]))
   const stageButton = (stage: GoalStage) => {
     const count = counts.get(stage) ?? 0
+    const label = `${GOAL_GROUP_LABELS[stage]}, ${count} ${count === 1 ? 'goal' : 'goals'}`
     return <button key={stage} type="button" className="goals-flow__step" data-goal-flow-stage={stage} aria-pressed={selected === stage}
-      aria-label={`${GOAL_GROUP_LABELS[stage]}, ${count} ${count === 1 ? 'goal' : 'goals'}`} onClick={() => onSelect(stage)}>
-      <GoalStageMark stage={stage} size={13} /><span>{GOAL_GROUP_LABELS[stage]}</span><strong>{count}</strong>
+      title={label} aria-label={label} onClick={() => onSelect(stage)}>
+      <GoalStageMark stage={stage} size={compact ? 11 : 12} /><span>{compact ? COMPACT_STAGE_LABELS[stage] : GOAL_GROUP_LABELS[stage]}</span><strong>{count}</strong>
     </button>
   }
-  return <nav className="goals-flow" aria-label="Filter goals by workflow stage" onKeyDown={event => {
+  return <nav className="goals-flow" data-goals-density={compact ? 'compact' : 'regular'} aria-label="Filter goals by workflow stage" onKeyDown={event => {
     if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key) || event.altKey || event.metaKey || event.ctrlKey) return
     const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')], index = buttons.indexOf(event.target as HTMLButtonElement)
     if (index < 0) return
@@ -48,8 +54,8 @@ export function GoalBoardWorkflow({ groups, selected, onSelect }: { groups: read
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length
     buttons[next]?.focus()
   }}>
-    <button type="button" className="goals-flow__all" data-goal-flow-all aria-label="Show all workflow stages" aria-pressed={selected === null} onClick={() => onSelect(null)}>
-      Workflow<span>All</span>
+    <button type="button" className="goals-flow__all" data-goal-flow-all title="Show all workflow stages" aria-label="Show all workflow stages" aria-pressed={selected === null} onClick={() => onSelect(null)}>
+      {compact ? <span>All</span> : <>Workflow<span>All</span></>}
     </button>
     <div className="goals-flow__path">{(['define', 'agents', 'you', 'finished'] as const).map(stage => <div className="goals-flow__stop" key={stage}>
       {stageButton(stage)}
@@ -112,6 +118,10 @@ export function GoalRow({ demand, fact, nextAction, freshness, selected, selecte
   const select = () => { if (anchor.current) onSelect(anchor.current, review ? 'results' : undefined) }
   const original = board && !acknowledgementFailed ? boardExecution(fact.source) : undefined
   const responsibility = fact.action !== 'handoff' && original && demand.responsibility?.executions.find(row => sameDemandExecution(original, row.execution))
+  const responsibilityAlert = compact ? goalResponsibilityAlert(demand) : null
+  const hasPlanRing = Boolean(demand.plan && demand.planState?.total)
+  const hasLoop = Boolean((board || compact) && demand.goalLoop)
+  const hasSignals = hasPlanRing || hasLoop || Boolean(responsibilityAlert)
   const row = <div ref={anchor} role="button" tabIndex={0} className={`goals-row${!demand.alignment ? ' goals-row--undefined' : ''}${selected ? ' goals-row--selected' : ''}${compact ? ' goals-row--compact' : ''}`}
     data-demand-id={demand.id} data-demand-status={demand.status} data-goal-row-stage={stage}
     data-goal-freshness={freshness?.stage} data-goal-age-muted={demand.status === 'done' || goalNeedsCloseout(demand) || fact.action ? true : undefined}
@@ -124,22 +134,27 @@ export function GoalRow({ demand, fact, nextAction, freshness, selected, selecte
     }
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select() }
   }}>
-    <GoalStageMark stage={acknowledgementFailed ? stage : fact.mark ?? stage} cancelled={demand.status === 'cancelled'} />
+    <GoalStageMark stage={acknowledgementFailed ? stage : fact.mark ?? stage} size={compact ? 11 : 12} cancelled={demand.status === 'cancelled'} />
     <div className="goals-row__copy">
       <strong title={demand.title}>{demand.title}</strong>
-      <span className="goals-row__next">{nextStep}</span>
-      {board && !compact && !inHistory ? <GoalPlanThumbnail demand={demand} /> : null}
+      <span className="goals-row__next" title={compact ? nextStep : undefined}>{nextStep}</span>
+      {board && !compact && !inHistory ? <GoalPlanThumbnail demand={demand} stage={stage} cancelled={demand.status === 'cancelled'} /> : null}
       <div className="goals-row__footer">
         <div className="goals-row__facts">
-          <GoalPlanRing demand={demand} />
-          {board && demand.goalLoop ? <GoalLoopMark state={demand.goalLoop.state} /> : null}
-          {freshness ? <GoalFreshnessStamp freshness={freshness} id={freshnessId} /> : null}
-          {responsibility ? <BoardNextOwner row={responsibility} demand={demand} /> : null}
+          {freshness ? <GoalFreshnessStamp freshness={freshness} id={freshnessId} compact={compact} /> : null}
           {demand.projectName ? <span className="goals-row__project" title={demand.projectName}>{demand.projectName}</span> : null}
+          {hasSignals ? <span className="goals-row__signals">
+            <GoalPlanRing demand={demand} />
+            {hasLoop && demand.goalLoop ? <GoalLoopMark state={demand.goalLoop.state} compact={compact} /> : null}
+            {responsibilityAlert ? <span className="goals-row__alert-mark" data-goal-responsibility-alert={responsibilityAlert.kind} title={responsibilityAlert.label} aria-label={responsibilityAlert.label}>
+              {responsibilityAlert.kind === 'unknown' ? <UnknownIcon size={12} aria-hidden="true" /> : <AlertIcon size={12} aria-hidden="true" />}
+            </span> : null}
+          </span> : null}
+          {!compact && responsibility ? <BoardNextOwner row={responsibility} demand={demand} /> : null}
           {execution.context ? <span>{execution.context}</span> : null}
           {execution.unconfirmed ? <span>{execution.unconfirmed} linked {execution.unconfirmed === 1 ? 'Session' : 'Sessions'} unconfirmed</span> : null}
         </div>
-        <GoalAgentGroup demand={demand} descriptionId={teamDescriptionId} board={board} />
+        <GoalAgentGroup demand={demand} descriptionId={teamDescriptionId} board={board} compact={compact} />
       </div>
       {!compact ? <GoalResponsibilitySummary demand={demand} compact /> : null}
     </div>

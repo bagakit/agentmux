@@ -113,7 +113,7 @@ export function GoalConfirmationSupervisorAvatar({ face }: { face: Face }) {
     <FaceAvatar face={face} size={18} /><span className="goal-review__confirm-name">{name}</span>
   </span>{tooltip.content}</>
 }
-function GoalAgentButton({ face, row = false, branch }: { face: Face; row?: boolean; branch?: ReturnType<typeof Menu.useHoverMenuBranch> }) {
+function GoalAgentButton({ face, row = false, size = 22, branch }: { face: Face; row?: boolean; size?: number; branch?: ReturnType<typeof Menu.useHoverMenuBranch> }) {
   const preview = useAgentInformationPreview(undefined, true, undefined, undefined, () => { useAppStore.getState().selectSession(face.subject!.id) },
     { resolveContext: () => faceContext(face), ...(branch ? { readingKey: 'ArrowRight' as const, readingBranch: branch } : {}) })
   const button = <button ref={preview.anchor} type="button" className={row ? 'tab-context-menu__item goal-agent-menu__member' : 'goal-agent-group__avatar'}
@@ -121,7 +121,7 @@ function GoalAgentButton({ face, row = false, branch }: { face: Face; row?: bool
     onPointerDown={event => { event.stopPropagation() }}
     onClick={event => { event.stopPropagation(); branch?.enterKeyboard(); preview.read() }}
     onKeyDown={event => { event.stopPropagation(); preview.triggerEvents.onKeyDown(event); if (event.defaultPrevented) branch?.enterKeyboard() }}>
-    <FaceAvatar face={face} />{row ? <MemberText face={face} /> : null}
+    <FaceAvatar face={face} size={size} />{row ? <MemberText face={face} /> : null}
   </button>
   return row ? <Menu.Item asChild onSelect={event => event.preventDefault()}>{button}</Menu.Item> : button
 }
@@ -169,18 +169,19 @@ function GoalTeamMenu({ faces, children, className, label }: { faces: readonly F
 }
 
 /** Current relationship summary only: no history members, per-card RPC or inferred activity. */
-export const GoalAgentGroup = memo(function GoalAgentGroup({ demand, descriptionId, board = false }: { demand: DemandProjection; descriptionId: string; board?: boolean }) {
+export const GoalAgentGroup = memo(function GoalAgentGroup({ demand, descriptionId, board = false, compact = false }: { demand: DemandProjection; descriptionId: string; board?: boolean; compact?: boolean }) {
   const selector = useMemo(() => createGoalAgentGroupSelector(demand), [demand.supervisorSessionId, demand.assigneeSessionIds, demand.creationOrigin, demand.participations, demand.plan, demand.delegations])
   const faces = useAppStore(selector)
   if (!faces.length) return null
+  const avatarSize = compact ? 18 : 22
   const avatars = <AvatarGroup label="Goal agents" interactive items={faces.map(face => ({ key: face.key, label: face.label,
-    avatar: face.subject ? <GoalAgentButton face={face} /> : <GoalTeamMenu faces={[face]} className="goal-agent-group__avatar" label={`Read ${face.label}`}><FaceAvatar face={face} /></GoalTeamMenu> }))}
+    avatar: face.subject ? <GoalAgentButton face={face} size={avatarSize} /> : <GoalTeamMenu faces={[face]} className="goal-agent-group__avatar" label={`Read ${face.label}`}><FaceAvatar face={face} size={avatarSize} /></GoalTeamMenu> }))}
     overflow={<GoalTeamMenu faces={faces} className="goal-agent-group__overflow" label={`Read all ${faces.length} Goal agents`}>+{faces.length - 3}</GoalTeamMenu>} />
-  const label = <GoalTeamMenu faces={faces} className="goal-agent-group__label" label="Read all Goal agents">{board
+  const label = compact ? null : <GoalTeamMenu faces={faces} className="goal-agent-group__label" label="Read all Goal agents">{board
     ? faces.slice(0, 2).map(face => <span className="goals-board__member" data-goal-board-role key={face.key} title={face.label}>
         <span>{face.name ?? memberReference(face).join(' @ ')}</span>
       </span>) : 'Agents'}</GoalTeamMenu>
-  return <span className={`goal-agent-group${board ? ' goal-agent-group--board' : ''}`} data-goal-agent-group={demand.id}><span id={descriptionId} className="goals-visually-hidden">Goal agents: {faces.map(face => face.label).join('; ')}</span>
-    {board ? <>{avatars}{label}</> : <>{label}{avatars}</>}
+  return <span className={`goal-agent-group${board && !compact ? ' goal-agent-group--board' : ''}${compact ? ' goal-agent-group--compact' : ''}`} data-goal-agent-group={demand.id}><span id={descriptionId} className="goals-visually-hidden">Goal agents: {faces.map(face => face.label).join('; ')}</span>
+    {board || compact ? <>{avatars}{label}</> : <>{label}{avatars}</>}
   </span>
 })

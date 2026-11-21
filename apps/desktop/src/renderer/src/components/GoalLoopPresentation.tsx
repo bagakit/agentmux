@@ -8,8 +8,12 @@ import '../styles/goal-loop.css'
 export const GoalLoopIcon = semanticIconComponent('object.automation-continuous')
 export const goalLoopStateLabel: Record<GoalLoopSummary['state'], string> = { running: 'Active', waiting: 'Waiting', paused: 'Paused' }
 
-export function GoalLoopMark({ state }: { state: GoalLoopSummary['state'] }) {
-  return <span className="goal-loop-mark" data-goal-loop-state={state}><GoalLoopIcon size={14} aria-hidden="true" />Loop · {goalLoopStateLabel[state]}</span>
+export function GoalLoopMark({ state, compact = false }: { state: GoalLoopSummary['state']; compact?: boolean }) {
+  const label = `Loop · ${goalLoopStateLabel[state]}`
+  return <span className={`goal-loop-mark${compact ? ' goal-loop-mark--compact' : ''}`} data-goal-loop-state={state} title={label}>
+    <GoalLoopIcon size={compact ? 13 : 14} aria-hidden="true" />
+    <span className={compact ? 'goals-visually-hidden' : undefined}>{label}</span>
+  </span>
 }
 
 export function GoalAutomationCard({ loop }: { loop: ContinuousProgressLoop }) {

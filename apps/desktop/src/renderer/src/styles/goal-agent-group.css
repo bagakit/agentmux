@@ -1,4 +1,7 @@
 .goal-agent-group { display: inline-flex; align-items: center; flex: none; gap: var(--sp-3); min-height: 24px; color: var(--text-3); font-size: var(--fs-meta); }
+.goal-agent-group--compact { min-height: 18px; gap: 0; }
+.goal-agent-group--compact .avatar-group { --avatar-group-size: 18px; }
+.goal-agent-group--compact .avatar-group__more { font-size: var(--fs-micro); }
 .goal-agent-group__label { flex: none; }
 .goals-list .goal-agent-group { --avatar-group-surface: var(--surface-0); }
 .goals-row:hover .goal-agent-group { --avatar-group-surface: var(--surface-1); }

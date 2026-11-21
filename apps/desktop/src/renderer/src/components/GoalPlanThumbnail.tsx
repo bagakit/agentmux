@@ -2,8 +2,17 @@ import { Fragment, useMemo } from 'react'
 import type { GoalPlanNodeState } from '@agentmux/demand/goal-plan'
 import { goalPlanEdgePath } from '../lib/goal-plan-routing'
 import type { DemandProjection } from '../lib/global-demand-board'
+import type { GoalStage } from '../lib/goal-presentation'
 
 type GraphNode = { id: string; column: number; state: GoalPlanNodeState | null; dependsOn: readonly string[] }
+
+function wholeGoalNodeState(stage?: GoalStage, cancelled = false): GoalPlanNodeState | null {
+  if (cancelled) return 'cancelled'
+  if (stage === 'finished') return 'done'
+  if (stage === 'you' || stage === 'attention') return 'review'
+  if (stage === 'agents') return 'ready'
+  return null
+}
 
 function thumbnail(nodes: readonly GraphNode[]) {
   const counts = new Map<number, number>()
@@ -34,9 +43,9 @@ function thumbnail(nodes: readonly GraphNode[]) {
 }
 
 /** The thumbnail reads the owner layout directly, without mounting the interactive detail graph. */
-export function GoalPlanThumbnail({ demand: { plan, planState } }: { demand: Pick<DemandProjection, 'plan' | 'planState'> }) {
+export function GoalPlanThumbnail({ demand: { plan, planState }, stage, cancelled = false }: { demand: Pick<DemandProjection, 'plan' | 'planState'>; stage?: GoalStage; cancelled?: boolean }) {
   const graph = useMemo(() => {
-    if (!plan?.nodes.length) return thumbnail([{ id: '', column: 0, state: null, dependsOn: [] }])
+    if (!plan?.nodes.length) return thumbnail([{ id: '', column: 0, state: wholeGoalNodeState(stage, cancelled), dependsOn: [] }])
     if (!planState) return null
     const states = new Map(planState.nodes.map(node => [node.id, node]))
     const nodes: GraphNode[] = []
@@ -46,7 +55,7 @@ export function GoalPlanThumbnail({ demand: { plan, planState } }: { demand: Pic
       nodes.push({ id: node.id, column: state.column, state: state.state, dependsOn: node.dependsOn })
     }
     return thumbnail(nodes)
-  }, [plan, planState])
+  }, [plan, planState, stage, cancelled])
   if (!graph) return null
   return <svg className={`goal-card-workflow${graph.singleRow ? ' goal-card-workflow--single' : ''}`} data-goal-workflow-preview role="img"
     aria-label={plan?.nodes.length ? 'Goal workflow preview' : 'Single-step Goal workflow'}
@@ -57,6 +66,6 @@ export function GoalPlanThumbnail({ demand: { plan, planState } }: { demand: Pic
       {node.state === 'working' ? <circle cx={node.x} cy={node.y} r="4.7" className="goal-card-workflow__pulse" aria-hidden="true" /> : null}
       <circle cx={node.x} cy={node.y} r="3.2" data-ticket-state={node.state ?? 'whole-goal'} />
     </Fragment>)}
-    <rect x={graph.finish.x - 2} y={graph.finish.y - 2} width="4" height="4" rx=".5" className="goal-card-workflow__boundary" />
+    <rect x={graph.finish.x - 2} y={graph.finish.y - 2} width="4" height="4" rx=".5" className="goal-card-workflow__boundary" data-finish-state={stage === 'finished' && !cancelled ? 'done' : undefined} />
   </svg>
 }

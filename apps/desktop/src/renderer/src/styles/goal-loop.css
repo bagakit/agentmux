@@ -4,6 +4,15 @@
   flex-wrap: wrap;
   gap: var(--sp-2);
 }
+.goal-loop-mark--compact {
+  flex: none;
+  flex-wrap: nowrap;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0;
+  color: var(--text-3);
+}
 .goal-loop-mark > svg { flex: none; }
 .goal-loop-mark[data-goal-loop-state="running"] { color: var(--green-text); }
 .goal-loop-fields {
