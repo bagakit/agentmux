@@ -1,5 +1,5 @@
 import { spatialDestination } from '@agentmux/core/spatial-graph'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { LinkClickModifiers } from '@agentmux/client-ui/components/AgentMarkdown'
 import { resolveFocusLinkDestination } from '../../../shared/focus-preferences'
@@ -140,10 +140,21 @@ export function useSessionLinkOpening(origin: OpenHttpLinkOrigin, onService?: (m
   } } : {}) }), [presentation, origin.regionId, surface])
   const selector = useMemo(() => createSessionProjectFileContextSelector(origin.sessionId ?? '', origin, currentCoreSpatialGraph),
     [origin.workspaceId, origin.tabGroupId, origin.tabId, origin.regionId, origin.sessionId])
-  const context = useAppStore(selector)
   const [request, setRequest] = useState<LinkRequest | null>(null)
+  const fileRequest = request?.file ? request : null
   const next = useRef(0)
-  useEffect(() => { setRequest(null) }, [context, surface])
+  useLayoutEffect(() => { setRequest(null) }, [selector, surface])
+  useLayoutEffect(() => {
+    const observe = (state: ReturnType<typeof useAppStore.getState>) => {
+      if (!fileRequest?.file) {
+        selector.observeAssociation(state)
+      } else if (selector(state) !== fileRequest.file.context) {
+        setRequest(current => current === fileRequest ? null : current)
+      }
+    }
+    observe(useAppStore.getState())
+    return useAppStore.subscribe(observe)
+  }, [selector, fileRequest])
   const failure = useCallback((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error)
     if (onService) onService(message); else useAppStore.getState().reportError(error)
@@ -157,10 +168,11 @@ export function useSessionLinkOpening(origin: OpenHttpLinkOrigin, onService?: (m
     else setRequest({ id: ++next.current, origin, presentation: filePresentation, url, x: event.clientX, y: event.clientY })
   }, [selectRegion, origin, surface, filePresentation, failure])
   const activateFile = useCallback((path: string, location?: FileLocation, event?: LinkClickModifiers) => {
+    const context = selector(useAppStore.getState())
     flushSync(() => selectRegion?.())
-    if (selector(useAppStore.getState()) !== context) { failure(new Error('The rendered file resource or occurrence changed. The Agent is kept.')); return }
-    path = sessionFileResourcePath(context, path)
     const state = useAppStore.getState()
+    if (selector(state) !== context) { failure(new Error('The original file resource or occurrence changed. The Agent is kept.')); return }
+    path = sessionFileResourcePath(context, path)
     if (event && terminalLinkModifierOpensSystemBrowser(event, isMacPlatform())) {
       void openSessionFileLink(origin, context, path, location, 'system', surface, filePresentation).catch(failure)
       return
@@ -177,7 +189,7 @@ export function useSessionLinkOpening(origin: OpenHttpLinkOrigin, onService?: (m
       if (!workspaceId) { failure(new Error(context.issue ?? 'The original project file Workspace is unconfirmed. The Agent keeps running.')); return }
       void state.openFile(path, origin.tabGroupId, location, workspaceId, undefined, context.placement).catch(failure)
     }
-  }, [selectRegion, selector, context, origin, surface, filePresentation, failure, onService])
+  }, [selectRegion, selector, origin, surface, filePresentation, failure, onService])
   return { activateHttp, activateFile, request,
     canSplit: request?.file ? sessionFileRegionAvailable(origin, request.file.context) : Boolean(origin.tabId && origin.regionId),
     dismiss: (id: number) => setRequest(current => current?.id === id ? null : current),
@@ -186,8 +198,10 @@ export function useSessionLinkOpening(origin: OpenHttpLinkOrigin, onService?: (m
       const current = request
       setRequest(null)
       flushSync(() => selectRegion?.())
-      if (current.file) void openSessionFileLink(current.origin, current.file.context, current.url, current.file.location, destination, current.presentation.surface, current.presentation).catch(failure)
-      else void useAppStore.getState().openHttpLink(current.origin, current.url, destination, current.presentation).catch(failure)
+      if (current.file) {
+        if (selector(useAppStore.getState()) !== current.file.context) { failure(new Error('The original file resource or occurrence changed. The Agent is kept.')); return }
+        void openSessionFileLink(current.origin, current.file.context, current.url, current.file.location, destination, current.presentation.surface, current.presentation).catch(failure)
+      } else void useAppStore.getState().openHttpLink(current.origin, current.url, destination, current.presentation).catch(failure)
     }
   }
 }
