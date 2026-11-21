@@ -19,6 +19,21 @@
    After a lost receipt, read `goal plan --goal ID` and match the saved review operation,
    node and delegation. Node review and the person's Goal acceptance are separate decisions.
 
+### Reconcile existing work
+
+As Supervisor, compare project work with the original Tickets before dispatch, at handoff,
+and before reporting the Goal result. A ready Ticket with zero attempts has no Goal execution
+record. Check what already exists before asking anyone to implement it.
+
+For existing work, keep a current original attempt when there is one. Otherwise use
+`goal delegate` on the original Ticket and ask the executor to check the existing delivery.
+Put the exact artifact or commit, original check and result, and remaining questions in
+the request. The executor verifies those references and includes them in the evidence
+for each applicable criterion in `goal report`. Read back `goal plan`, collect that reply
+with `goal collect` and arrange independent review of its delivery hash. If a review requests
+changes, reuse the Ticket and thread, with a new attempt and report for the corrected evidence.
+Keep a blocker on its original attempt and advance the other ready Tickets.
+
 ### Claim an open node
 
 The Supervisor or a person opens a ready node with `goal plan assignment --input FILE`.

@@ -22,7 +22,9 @@ asks for a saved plan.
 
 Read the plan revision with `goal plan --goal ID` and current work with
 `goal plan active --goal ID`. Omit `--goal` and use `--view manage` to see current
-Tickets across the Goals you supervise at this owner. For a request in the
+Tickets across the Goals you supervise at this owner. Before dispatch, handoff or
+result reporting, follow **Reconcile existing work** in `goal --skill`.
+For a request in the
 current Goal, save the breakdown or follow-up with `goal plan append` and
 reply with the saved Ticket links. Use `goal plan revise` for changes to
 existing nodes.
