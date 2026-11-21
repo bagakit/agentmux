@@ -186,6 +186,32 @@ it('confirms the original Runtime from a single saved device link without probin
   expect(read).not.toHaveBeenCalled()
 })
 
+it('shows observed unavailable stages on the Devices failure and keeps unobserved stages unknown', async () => {
+  const primary = 'http://direct.example/', standby = 'https://gateway.example/'
+  const device = { id: 'saved-device', serverId: 'original-device', alias: 'Paired device',
+    routes: [{ url: primary, gateway: 'Direct LAN' }, { url: standby, gateway: 'Gateway' }] }
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ unavailable: 'The original workface could not be read.',
+    failures: [{ candidate: 1, phase: 'transport', outcome: 'failed' }] })
+  const read = vi.spyOn(api.nodePublishing, 'call')
+  const saved = useAppStore.getState().meshDeviceLinks
+  const show = (routes = device.routes) => act(async () => root.render(createElement(ClusterMachinesPane, {
+    hosts: [], active: false, devices: [{ ...device, routes }],
+  })))
+  await show()
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remote View for Paired device"]')!.click())
+  const stages = () => container.querySelector('[aria-label="Remote View connection stages"]')
+  expect(stages()?.closest('[role="status"]')?.textContent).toContain('The original workface could not be read.')
+  expect([...stages()!.children].map(node => node.textContent)).toEqual([
+    'Direct LAN', 'Stage unconfirmed', 'Gateway', 'Connection failed',
+  ])
+  expect(open).toHaveBeenCalledExactlyOnceWith({ deviceLinks: [primary, standby] })
+  expect(read).not.toHaveBeenCalled()
+  expect(useAppStore.getState().meshDeviceLinks).toEqual(saved)
+  await show([...device.routes].reverse())
+  expect(stages()).toBeNull()
+  expect(container.textContent).not.toContain('The original workface could not be read.')
+})
+
 it('rejects a foreign resource revision after real Main sampling and keeps the original last sample and unrelated machine', async () => {
   const f = await fixture(); await f.setupPublication(true); await render(f); await settled()
   expect(state('local')).toBe('Sampled'); expect(state('published-device')).toBe('Sampled')

@@ -28,6 +28,11 @@ it('shares one opening budget and preserves each ordered intent', async () => {
   expect(stdout).toContain('Remote View sharing one opening budget completed')
 }, 220_000)
 
+it('returns observed phases on a failed Devices opening and leaves a silent candidate unknown', async () => {
+  const { stdout } = await verifyRemoteView('opening-unavailable')
+  expect(stdout).toContain('Remote View reported actual failed routes and kept the silent route unknown at its original deadline')
+}, 220_000)
+
 it('opens and restores the same reader when a successful subscription stalls before its first state', async () => {
   const { stdout } = await verifyRemoteView('first-state-stall')
   expect(stdout).toContain('Remote View cold and warm first-state handover retained the original consumer and Native Run')

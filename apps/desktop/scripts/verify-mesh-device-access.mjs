@@ -22,7 +22,7 @@ const build = createRequire(vite)('esbuild').build
 const work = await mkdtemp(join(tmpdir(), 'mesh-device-'))
 const cleanups = []
 const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
-assert(!scope || ['window-reuse', 'opening-budget', 'first-state-stall', 'live-continuity', 'authority'].includes(scope), 'Unknown Remote View proof scope')
+assert(!scope || ['window-reuse', 'opening-budget', 'opening-unavailable', 'first-state-stall', 'live-continuity', 'authority'].includes(scope), 'Unknown Remote View proof scope')
 const needsNativeRoundTrip = !scope || scope === 'authority'
 let failed
 try {
@@ -65,6 +65,8 @@ try {
     'serial-reuse': ['const original = await Promise.race([reused, wait(EXISTING_WORKFACE_HEAD_START_MS, null, { signal }).catch(() => null)])', 'const original = await reused'],
     'sort-opening-intent': ['JSON.stringify([device, opening.expectedRuntimeId, opening.links])', 'JSON.stringify([device, opening.expectedRuntimeId, [...opening.links].sort()])'],
     'drop-opening-stages': ['resolve({ runtimeId, link, ...(failures?.length ? { failures } : {}) })', 'resolve({ runtimeId, link })'],
+    'drop-unavailable-stages': ['failures: error.failures', 'failures: []'],
+    'drop-deadline-stages': ['new RemoteViewOpeningUnavailable(openingTimeout, failures)', 'new RemoteViewOpeningUnavailable(openingTimeout, [])'],
   }
   assert(!mutant || Object.hasOwn(mutations, mutant), 'Unknown Remote View mutant')
   let mutated = false

@@ -11,7 +11,7 @@ app.on('window-all-closed', () => {})
 
 async function exercise() {
   await app.whenReady()
-  const { openMeshDeviceWindow, existingMeshDeviceWindow, openRemoteView, resolvePinnedMeshDeviceLink } = await import(pathToFileURL(join(work, 'main/mesh-device-window.mjs')).href)
+  const { openMeshDeviceWindow, existingMeshDeviceWindow, openRemoteView, openRemoteViewForDevices, resolvePinnedMeshDeviceLink } = await import(pathToFileURL(join(work, 'main/mesh-device-window.mjs')).href)
   const open = () => openMeshDeviceWindow(url, join(work, 'mobile'))
   await Promise.all([open(), open()])
   assert.equal(BrowserWindow.getAllWindows().length, 1)
@@ -67,6 +67,42 @@ async function exercise() {
     const partition = window.webContents.session
     const ids = () => BrowserWindow.getAllWindows().filter(candidate => candidate.webContents.session === partition).map(candidate => candidate.id)
     assert.deepEqual(ids(), [window.id])
+    if (scope === 'opening-unavailable') {
+      window.destroy()
+      const endpoints = [directOffer.relay.endpoint, new URL(url).host]
+      const target = { expectedRuntimeId: qualifications.runtimeId, deviceLinks: [directLink, url] }
+      const openFromDevices = () => openRemoteViewForDevices({}, target, join(work, 'mobile'))
+      const openingWith = async silent => {
+        const dials = []
+        partition.webRequest.onBeforeRequest({ urls: endpoints.map(endpoint => 'ws://' + endpoint + '/*') }, (request, respond) => {
+          const endpoint = new URL(request.url).host
+          dials.push(endpoint)
+          if (endpoint !== silent) respond({ cancel: true })
+        })
+        try {
+          const failure = await openFromDevices()
+          assert.equal(typeof failure.unavailable, 'string')
+          assert.equal(Object.hasOwn(failure, 'runtimeId'), false, 'A failed opening does not bind a Runtime')
+          assert.deepEqual(dials.toSorted(), endpoints.toSorted(), 'Diagnostic collection does not dial either original candidate again')
+          assert.deepEqual(ids(), [], 'A failed opening does not present a provisional window')
+          return failure
+        } finally { partition.webRequest.onBeforeRequest(null) }
+      }
+      const failed = candidate => ({ candidate, phase: 'transport', outcome: 'failed' })
+      const all = await openingWith()
+      assert.deepEqual(all.failures.toSorted((a, b) => a.candidate - b.candidate), [failed(0), failed(1)],
+        'The original Devices failure carries both observed transport stages')
+      const mixed = await openingWith(endpoints[0])
+      assert.match(mixed.unavailable, /did not confirm workface access in time/)
+      assert.deepEqual(mixed.failures, [failed(1)], 'The original deadline retains the observed stage and leaves the silent route unknown')
+      const restored = await openFromDevices()
+      assert.equal(restored.runtimeId, target.expectedRuntimeId)
+      assert.equal(restored.link, directLink)
+      assert.equal(ids().length, 1, 'The same saved intent opens again after both fault cuts are removed')
+      console.log('Remote View unavailable evidence: ' + JSON.stringify(mixed))
+      console.log('Remote View reported actual failed routes and kept the silent route unknown at its original deadline')
+      return
+    }
     if (process.env.AGENTMUX_REMOTE_VIEW_SCOPE === 'live-continuity') {
       window.destroy()
       const expectedRuntimeId = qualifications.runtimeId
