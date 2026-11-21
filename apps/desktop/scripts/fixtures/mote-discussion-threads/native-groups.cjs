@@ -49,6 +49,12 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
    press('Right')
    await verifyOriginalThread()
    await until(groupThread + '.innerText.includes("引用和原操作身份已经整理好")', 'The original record is visible immediately in the member panel')
+   const senderCard = text => `Array.from(${groupThread}.querySelectorAll('.log-turn')).find(row=>row.querySelector('.log-turn__body')?.innerText.includes(${JSON.stringify(text)}))`
+   const knownSender = senderCard('我把两条验证路径的差异整理好了')
+   const declaredSender = senderCard('这条记录只在正文里声明发件人')
+   await until(knownSender + '?.querySelector(".log-turn__who")?.textContent === "设计搭档"', 'Original recorded A2A author uses the Mote name')
+   assert.ok(await read(knownSender + '?.querySelector(".log-turn__node .mote-group__avatar")?.checkVisibility()'), 'The speaker uses the same Group Avatar as the roster')
+   assert.equal(await read(declaredSender + '?.querySelector(".log-turn__node .mote-group__avatar")'), null, 'A text declaration cannot borrow the Mote avatar')
    await capture('group-member-thread-wide-dark')
    win.setContentSize(720, 700); await theme(true)
    await capture('group-member-thread-narrow-light')

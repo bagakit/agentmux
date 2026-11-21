@@ -220,6 +220,11 @@ it('opens an independent group from the Mobile Mote directory and the exact part
   expect(sheet().querySelector('[aria-label="群消息"]')).toBeNull()
   await waitForElement(sheet(), '[aria-label="群内 Agent 原会话"]')
   await vi.waitFor(() => expect(f.readHistory.mock.calls.some(([id]) => id === 'peer')).toBe(true))
+  await vi.waitFor(() => {
+    const speaker = Array.from(sheet().querySelectorAll('.mote-group__original-thread .log-turn'))
+      .find(row => row.querySelector('.log-turn__who')?.textContent === '研究')
+    expect(speaker?.querySelector('.log-turn__node .mote-group__avatar')).toBeTruthy()
+  })
   await close()
   expect(editor(view.element)).toBe(originalEditor)
   expect(originalEditor.textContent).toBe('原主对话的草稿')

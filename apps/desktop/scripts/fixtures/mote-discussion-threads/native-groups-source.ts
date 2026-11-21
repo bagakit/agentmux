@@ -44,7 +44,8 @@ export function connectGroupFixture(target: MotePreferencesTarget) {
   const calls: { method: string; input: unknown }[] = []
   const members = [
     { moteId: target.spaceId, name: '研究搭档', target, role: 'member' as const, state: 'active' as const, thread: { hostId: 'local', agentSessionId: 'mote-neighbor' } },
-    { moteId: 'design-mote', name: '设计搭档', target: { ...target, spaceId: 'design-mote' }, role: 'member' as const, state: 'active' as const, thread: null }
+    { moteId: 'design-mote', name: '设计搭档', target: { ...target, spaceId: 'design-mote' }, role: 'member' as const, state: 'active' as const,
+      thread: { hostId: 'local', agentSessionId: 'visual-design-thread' } }
   ]
   const human = { kind: 'human', id: viewerId } as const
   const researcher = { kind: 'mote', moteId: target.spaceId, name: '研究搭档' } as const

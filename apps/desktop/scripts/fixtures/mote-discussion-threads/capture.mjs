@@ -25,7 +25,7 @@ const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-perfor
   boundary: 'Original App/PmoTeamsTopicFloatingPanel/MoteSpaceFrame/WorkspaceWorkbench/SessionPane/Composer/Store and CSS in private Electron. Original Core conversation projector/codec consumes controlled typed source pages. Exact private Sessions/Run/Space bindings and finite API/native ports only; no real user App/Run, Provider, model, package, install or native recovery claim.' }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const mutant = process.env.AMUX_MOTE_GROUP_UI_MUTANT
-assert.ok(!mutant || advanced && mutant === 'drop-topic-binding', 'Only the exact group management probe supports this mutant')
+assert.ok(!mutant || advanced && mutant === 'drop-topic-binding' || groupThreads && mutant === 'drop-thread-speaker-scope', 'Use a mutation from the selected Group scenario')
 const chatMutant = process.env.AMUX_MOTE_CHAT_REFINEMENT_MUTANT
 const chatMutations = {
   'reading-column': ['apps/desktop/src/renderer/src/styles/mote-workface.css', '.activity-feed[data-mote-conversation="true"] .mote-conversation > .conversation-native-thread', '.activity-feed[data-mote-conversation="true"] > .conversation-native-thread'],
@@ -49,8 +49,11 @@ const chatMutation = { name: 'mote-chat-refinement-product-mutation', setup(plug
 const groupMutation = { name: 'mote-group-product-mutation', setup(plugin) {
   plugin.onLoad({ filter: /MoteGroupConversation\.tsx$/ }, async args => {
     const original = await fs.readFile(args.path, 'utf8')
-    const changed = original.replace('...(setup.topic ? { topic: setup.topic } : {})', '...{}')
-    assert.notEqual(original, changed, 'The current group creation branch must be mutated')
+    const [before, after] = mutant === 'drop-thread-speaker-scope'
+      ? ['<ConversationSpeakerScope.Provider value={scope}>{children}</ConversationSpeakerScope.Provider>', '<>{children}</>']
+      : ['...(setup.topic ? { topic: setup.topic } : {})', '...{}']
+    assert.equal(original.split(before).length, 2, 'The exact current Group mutation must load once')
+    const changed = original.replace(before, after)
     receipt.mutant = { name: mutant, source: path.relative(root, args.path), original: sha(original), loaded: sha(changed) }
     return { contents: changed, loader: 'tsx' }
   })

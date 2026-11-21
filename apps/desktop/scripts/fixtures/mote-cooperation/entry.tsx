@@ -5,10 +5,13 @@ import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName, se
 import { directoryIdentity, homeZoneId } from '../../../src/shared/space-addresses'
 import { projectConversationReading, parseConversationReadPage, conversationRevision } from '@agentmux/core/conversation'
 import { moteInputNoticeWire } from '@agentmux/core/mote-input-notice'
+import { renderAgentMuxMessageEnvelope } from '@agentmux/core/agent-message-render'
+import type { AgentTimelineItem } from '@agentmux/core'
 import { moteNoticeCaptureFixture } from '../../../../../packages/client-ui/test/fixtures/mote-notice'
 
 const originalSourceHost = 'host-original'
 const initialNativeReadFailure = new URLSearchParams(location.search).get('nativeReaderFailure') === '1'
+const groupThreadFixture = new URLSearchParams(location.search).has('groupThreads')
 
 // Opening the private App may request the Reader immediately. Keep those same requests
 // pending until the finite source ports below are ready, rather than painting a fake error.
@@ -102,6 +105,17 @@ function conversation(input: Parameters<typeof api.conversation.readAgentConvers
   }
   const nativeSource = { providerId: 'codex', nativeSessionId: input.agentSessionId === 'mote-neighbor' ? 'preview-member-native' : 'original-native-' + input.agentSessionId }
   const isMain = input.agentSessionId === 'mote-primary'
+  const groupInput = groupThreadFixture && input.agentSessionId === 'mote-neighbor'
+  const captured: AgentTimelineItem[] = isMain ? [notice.item] : groupInput ? [true, false].map((recorded, index): AgentTimelineItem => {
+    const senderSessionId = 'visual-design-thread'
+    const at = notice.item.createdAt + 5 * 60 * 60 * 1_000 + 2_000 + index * 1000
+    const body = recorded ? '我把两条验证路径的差异整理好了。' : '这条记录只在正文里声明发件人。'
+    return { id: recorded ? 'known-group-sender' : 'declared-group-sender', agentSessionId: input.agentSessionId,
+      kind: 'user_message', source: 'user', status: 'complete', createdAt: at, updatedAt: at, title: '原讨论',
+      content: renderAgentMuxMessageEnvelope({ messageId: 'visual-group-peer-' + index,
+        sender: { kind: 'agent-session', agentSessionId: senderSessionId }, senderSessionId, body }),
+      ...(recorded ? { authorAgentSessionId: senderSessionId } : {}) }
+  }) : []
   const projected = projectConversationReading({ agentSessionId: input.agentSessionId, routeHostId: input.hostId, executionHostId: originalSourceHost,
     historyPage: { agentSessionId: input.agentSessionId, sourceHostId: originalSourceHost, source: nativeSource, nextCursor: null, items: [
       { id: 'original-human', kind: 'user-message', turnId: 'original-turn', startedAt: notice.item.createdAt + 5 * 60 * 60 * 1_000,
@@ -109,7 +123,9 @@ function conversation(input: Parameters<typeof api.conversation.readAgentConvers
       { id: input.agentSessionId === 'mote-neighbor' ? 'preview-member-reply' : 'original-reply', kind: 'assistant-message', turnId: 'original-turn', startedAt: notice.item.createdAt + 5 * 60 * 60 * 1_000 + 1_000,
         contentParts: [{ kind: 'text', text: isMain ? '我会留在这里接住新的方向。实现与校验正在原成员讨论里推进；需要你选择的事项可以从团队入口查看。'
           : '引用和原操作身份已经整理好。下一步有一个需要你选择的验证顺序；没有发送新的指令。' }] }
-    ] }, timeline: { agentSessionId: input.agentSessionId, sourceHostId: originalSourceHost, revision: 1, items: isMain ? [notice.item] : [], stream: { epoch: 'original-notice-epoch', sequence: isMain ? 1 : 0, revision: 1, origin: 'beginning', gaps: [], positions: isMain ? [{ id: notice.item.id, firstSequence: 1, sequence: 1, revision: conversationRevision(notice.item) }] : [] } } }).timeline
+    ] }, timeline: { agentSessionId: input.agentSessionId, sourceHostId: originalSourceHost, revision: 1, items: captured,
+      stream: { epoch: 'original-notice-epoch', sequence: captured.length, revision: 1, origin: 'beginning', gaps: [],
+        positions: captured.map((item, index) => ({ id: item.id, firstSequence: index + 1, sequence: index + 1, revision: conversationRevision(item) })) } } }).timeline
   const ref = { hostId: input.hostId, agentSessionId: input.agentSessionId }
   const checkpoint = { ...ref, sourceHostId: originalSourceHost, frontier: { ...ref, hostId: originalSourceHost, scope: projected.scope, cuts: [] } }
   const items = [...projected.events].reverse().map(event => ({ kind: 'item', item: { event, records: projected.records.filter(record => event.recordIds.includes(record.id)) } }))
