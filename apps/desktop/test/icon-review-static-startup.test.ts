@@ -5,7 +5,6 @@ import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {createContext, Script} from 'node:vm'
 import {expect, it, vi} from 'vitest'
-import futureDesigns from '../scripts/icon-review/future-designs.json'
 
 it('starts the real published icon workbench bundle without Node globals', async () => {
   const out = await mkdtemp(join(tmpdir(), 'agentmux-icon-static-startup-'))
@@ -54,11 +53,10 @@ it('starts the real published icon workbench bundle without Node globals', async
       expect(document.querySelectorAll('[data-motion-glyph]').length).toBeGreaterThan(0)
       document.getElementById('view-mote')!.click()
       await vi.waitFor(() => expect(document.querySelector('#mote-preview .mote-companion__rig')).not.toBeNull())
-      document.getElementById('view-future')!.click()
+      expect(document.querySelectorAll('[data-mote-family="mote-main-session"], [data-mote-family="mote-promotion-b"], [data-mote-family="mote-promotion-b2"]')).toHaveLength(3)
+      expect([...document.querySelectorAll('nav.view-switch button')].map(button => button.id)).toEqual(['view-brand', 'view-gallery', 'view-matrix', 'view-motion', 'view-mote'])
+      document.getElementById('view-brand')!.click()
       expect(document.querySelector('#mote-preview')).toBeNull()
-      expect(futureDesigns.length).toBeGreaterThan(0)
-      expect([...document.querySelectorAll<HTMLElement>('[data-future-glyph]')].map(node => node.dataset.futureGlyph)).toEqual(futureDesigns.map(design => design.id))
-      expect(document.querySelector('[data-future-glyph="shared-content"]')).toBeNull()
       expect(await readFile(join(out, 'mote-identity.css'), 'utf8')).toContain('.mote-companion__gaze')
     } finally { window.matchMedia = originalMedia }
   } finally { await rm(out, {recursive: true, force: true}) }
