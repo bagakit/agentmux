@@ -260,9 +260,9 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       setDestinationKey(existing?.value ?? '')
       setUnconfirmed(false)
       if (launch) {
-        if (!existing) throw new Error('The Club was created. Its original Takeover display location could not be confirmed.')
+        if (!existing) throw new Error('The Mote was created. Its original Takeover display location could not be confirmed.')
         await choose(launch.executorId, result.source, existing.destination)
-      } else setNotice('Club created. Choose the Club and an Agent to continue the original preparation.')
+      } else setNotice('Mote created. Choose the Mote and an Agent to continue the original preparation.')
     } catch (cause) { if (mounted.current) { setUnconfirmed(true); setIssue(presentError(cause)) } }
     finally { if (mounted.current) setCreatingClub(false) }
   }
@@ -281,9 +281,9 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           if (address) setDestinationKey(JSON.stringify({ ...address, displayWorkspaceId: launch.displayWorkspaceId, groupId: launch.groupId, newTab: true }))
         }
         setUnconfirmed(!topic || Boolean(prepared.launch))
-        setIssue(topic ? prepared.launch ? 'The Club is confirmed. Continue the original Takeover to set up its Main.' : null
-          : 'The original Club is not yet confirmed. Continue this same preparation to establish it.')
-        setNotice(topic && !prepared.launch ? 'The original Club is confirmed. Choose its destination and an Agent to take over.' : null)
+        setIssue(topic ? prepared.launch ? 'The Mote is confirmed. Continue the original Takeover to set up its Main.' : null
+          : 'The original Mote is not yet confirmed. Continue this same preparation to establish it.')
+        setNotice(topic && !prepared.launch ? 'The original Mote is confirmed. Choose its destination and an Agent to take over.' : null)
         return
       }
       const report = await inspectTakeover(workingSource)
@@ -316,7 +316,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       finally { if (mounted.current) setBusy(false) }
     } else if (held.clubPreparation) {
       setUnconfirmed(true)
-      setIssue('This original Club preparation is retained. Check its result or explicitly continue this same preparation.')
+      setIssue('This original Mote preparation is retained. Check its result or explicitly continue this same preparation.')
     }
   }
   const sourceExecutor = source.executorId ? config?.executors[source.executorId] : undefined
@@ -348,7 +348,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const history = <>
     {operations.length ? <details className="session-takeover__retained"><summary>Unfinished Takeovers · {operations.length}</summary>
       {operations.map(operation => <Button type="button" key={operation.operationId} disabled={busy || creatingClub} onClick={() => { void resume(operation) }}>
-        <span>{operation.takeoverSource.coreRequest ? 'Review original Takeover' : 'Review Club preparation'} · {operationDestination(operation)}</span>
+        <span>{operation.takeoverSource.coreRequest ? 'Review original Takeover' : 'Review Mote preparation'} · {operationDestination(operation)}</span>
         <code title={operation.operationId}>{operation.operationId}</code></Button>)}
     </details> : null}
     {!source.derived && subject.hostId && subject.agentSessionId ? <AgentPromotionRecovery target={{ hostId: subject.hostId, agentSessionId: subject.agentSessionId }} /> : null}
@@ -359,7 +359,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     <div className="session-takeover__issue-actions">
       {closedRequest ? <Button type="button" disabled={busy} onClick={chooseAnother}>Choose another Agent</Button> : null}
       {currentReport?.agent && currentReport.to && currentReport.outcome === 'partial' ? <Button type="button" onClick={() => { focusTakeoverResult(workingSource, currentReport); close(false) }}>Open created Agent</Button> : null}
-      {workingSource.clubPreparation && !workingSource.coreRequest ? <Button type="button" disabled={busy || creatingClub} onClick={() => { admitted.current = false; void createClub(true) }}>{workingSource.clubPreparation.launch ? 'Continue original Club Takeover' : 'Continue original Club preparation'}</Button> : null}
+      {workingSource.clubPreparation && !workingSource.coreRequest ? <Button type="button" disabled={busy || creatingClub} onClick={() => { admitted.current = false; void createClub(true) }}>{workingSource.clubPreparation.launch ? 'Continue original Mote Takeover' : 'Continue original Mote preparation'}</Button> : null}
       {workingSource.coreRequest && !closedRequest && (!mainIssue || mainIssue.code === 'MOTE_PROMOTION_MAIN_CAN_ADVANCE') ? <Button type="button" disabled={busy} onClick={() => { const request = workingSource.coreRequest!; if (request.content.kind === 'takeover-agent') { admitted.current = false; void choose(request.content.executorId) } }}>Continue original Takeover</Button> : null}
       <Button type="button" disabled={busy} onClick={() => { void check() }}><ThemeActionRefreshIcon size={12} /> {mainIssue ? 'Check Main binding' : 'Check again'}</Button>
     </div>
@@ -375,7 +375,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         {promotion ? <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : null}
         <div className="session-takeover__heading-copy">
           {promotion ? <span className="session-takeover__promotion-label"><ThemePromotionIcon size={15} aria-hidden="true" />Agent Promotion</span> : null}
-          <h2>{source.derived ? source.derived.label : promotion ? 'Continue in a Club.' : 'Keep the work moving.'}</h2>
+          <h2>{source.derived ? source.derived.label : promotion ? 'Continue in a Mote.' : 'Keep the work moving.'}</h2>
           <p>{source.derived ? 'Choose an Agent to start this from the original work.' : previousRequest ? 'The earlier takeover Agent was closed. Choose an Agent to take over again.' : promotion ? 'Take the work and its context with you.' : 'Choose where the next Agent takes over.'}</p>
         </div>
         <IconButton type="button" className="session-takeover__cancel" aria-label="Cancel takeover" title="Cancel · Esc" onClick={() => close()}><ThemeActionCancelIcon size={16} /></IconButton>
@@ -389,7 +389,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         {!promotion ? history : null}
         {!source.derived ? <>
           {!chooseDisplayFirst ? <SelectionField label="Takeover destination" value={destinationKey} missingOptionLabel="Selected destination unavailable" missingOptionDescription="The original resource choice is retained. Choose another destination or return after its observation recovers." onValueChange={value => { setDestinationKey(value); setSelected(null) }} disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
-            options={[{ value: '', label: source.destinationKind === 'club' ? 'Choose an existing Club' : 'Choose a destination' }, ...destinations]} /> : null}
+            options={[{ value: '', label: source.destinationKind === 'club' ? 'Choose an existing Mote' : 'Choose a destination' }, ...destinations]} /> : null}
           <details className="session-takeover__placement" open={chooseDisplayFirst || undefined}><summary>Show in · {placement?.label ?? 'Choose a display location'}</summary>
             <SelectionField label="Takeover display location" value={placementKey} missingOptionLabel="Selected display location unavailable" onValueChange={value => { setPlacementKey(value); setSelected(null) }}
               disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
@@ -398,19 +398,19 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           {placement && !destinations.length ? <p>No destination is confirmed for this Group. Choose another display location.</p> : null}
           {promotion && !destination && !workingSource.clubPreparation ? <div className="session-takeover__club-create">
             <div className="session-takeover__club-intro">
-              <h3>Start a new Club</h3>
+              <h3>Start a new Mote</h3>
               <p>The new Agent takes over as its Main.</p>
             </div>
             <div>
               <label htmlFor={clubExecutorFieldId}>Executor</label>
-              <SelectionField id={clubExecutorFieldId} label="New Club Executor" value={clubExecutor} onValueChange={setClubExecutorChoice} disabled={busy || creatingClub || unconfirmed}
+              <SelectionField id={clubExecutorFieldId} label="New Mote Executor" value={clubExecutor} onValueChange={setClubExecutorChoice} disabled={busy || creatingClub || unconfirmed}
                 options={[{ value: '', label: 'Choose an Executor' }, ...clubExecutors.map(executor => ({ value: executor.id, label: executor.label }))]} />
             </div>
             <Button type="button" variant="primary" disabled={!placement || !clubExecutors.some(executor => executor.id === clubExecutor) || busy || creatingClub || unconfirmed ||
               hasUnfinishedClub ||
-              closedRequest !== null || config?.promotion?.enabled === false} onClick={() => { void createClub() }}><MoteIcon size={14} />Create Club and take over</Button>
+              closedRequest !== null || config?.promotion?.enabled === false} onClick={() => { void createClub() }}><MoteIcon size={14} />Create Mote and take over</Button>
             {!creatingClub && !busy && (config?.promotion?.enabled === false || hasUnfinishedClub) ? <p className="session-takeover__club-blocked">
-              {hasUnfinishedClub ? 'Review the unfinished Club preparation below to continue.' : 'New Club creation is turned off in Promotion settings.'}
+              {hasUnfinishedClub ? 'Review the unfinished Mote preparation below to continue.' : 'New Mote creation is turned off in Promotion settings.'}
             </p> : null}
           </div> : null}
         </> : null}
@@ -419,7 +419,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
           onSelect={id => { void choose(id) }} /> : !placement || source.destinationKind !== 'club' ? <p className="session-takeover__notice">{!placement ? 'Choose where to show the new Agent.' : 'Choose a destination to see available Agents.'}</p> : null}
         <div className="session-takeover__footer" aria-live="polite">
           {busy ? <span><ThemeStatusLoadingIcon size={13} animation="spin" />{unconfirmed || closedRequest ? 'Checking the original request…' : 'Passing the work to your Agent…'}</span>
-            : creatingClub ? <span><ThemeStatusLoadingIcon size={13} animation="spin" />Preparing the Club…</span>
+            : creatingClub ? <span><ThemeStatusLoadingIcon size={13} animation="spin" />Preparing the Mote…</span>
             : <span>{source.derived ? 'The original work is read automatically. Your original session stays here.' : promotion ? 'Your original session stays here.' : 'Context follows automatically. Your original session stays here.'}</span>}
           <button type="button" className="session-takeover__back" onClick={() => close()}>Back<span aria-hidden="true">Esc</span></button>
         </div>

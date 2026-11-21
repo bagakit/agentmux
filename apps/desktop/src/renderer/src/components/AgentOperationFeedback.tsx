@@ -57,8 +57,8 @@ function label(operation: Operation) {
     return '取消未确认'
   }
   if (onlyClubPreparation(operation)) {
-    if (operation.phase === 'pending') return '正在准备 Club'
-    return operation.phase === 'partial' ? 'Club 已建立' : 'Club 准备待核对'
+    if (operation.phase === 'pending') return '正在准备 Mote'
+    return operation.phase === 'partial' ? 'Mote 已建立' : 'Mote 准备待核对'
   }
   if (operation.phase === 'cancelled') return '已取消接手'
   if (operation.phase === 'pending') return `${titles[operation.kind]}中`
@@ -179,7 +179,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
       : recordedCreation ? recordedCreation.initialPrompt === 'confirmed' ? '接手 Agent 已创建，首条交接已确认。'
         : recordedCreation.initialPrompt === 'not-requested' ? '接手 Agent 已创建，尚无首条交接记录。' : '接手 Agent 已创建，首条交接待确认。'
       : clubPreparation ? phase === 'partial' ? '接手尚未提交。可从原 Agent 的 Promotion 继续这次晋升。'
-        : '可检查原 Club，或从原 Agent 的 Promotion 继续这次晋升。'
+        : '可检查原 Mote，或从原 Agent 的 Promotion 继续这次晋升。'
       : hasRequest ? '取消会撤销尚未执行的接手步骤，原会话和草稿会保留。' : '旧记录缺少完整请求，只能检查结果。'}</p>
       : operation.message ? <p>{operation.message}</p> : null}
     {cancelPreparationIssue ? <p className="agent-operation-feedback__action-note" role="status">{cancelPreparationIssue.message}</p> : null}

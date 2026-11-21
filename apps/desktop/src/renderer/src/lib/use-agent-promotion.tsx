@@ -8,7 +8,7 @@ import { SessionTakeoverSurface } from '../components/SessionTakeoverSurface'
 import { FocusWorkspaceStage } from '../components/FocusWorkspaceStage'
 import { useAppStore } from '../store'
 
-/** Promotion selects a Club in the original Takeover surface; it has no separate creation path. */
+/** Promotion selects a Mote in the original Takeover surface; it has no separate creation path. */
 export function useAgentPromotion(session: Extract<SessionSnapshot, { kind: 'agent' }> | null | undefined,
   title: string, reference?: WorkbenchProjectionSelection, regionId?: string) {
   const [source, setSource] = useState<TakeoverSource | null>(null)
