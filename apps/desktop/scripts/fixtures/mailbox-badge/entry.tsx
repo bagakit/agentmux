@@ -40,12 +40,19 @@ api.sessions.onEvent = (listener) => {
 }
 let journal: DurableAgentMuxMessage[] = [],
   loop: ContinuousProgressLoop | null = null,
+  progressMode: 'empty' | 'active' | 'inactive' | 'failed' = 'empty',
   noticeRevision = 0
-api.continuousProgress.list = async (target) =>
-  loop && target.hostId === loop.hostId && target.agentSessionId === loop.agentSessionId
-    ? [loop]
+api.continuousProgress.list = async (target) => {
+  reads.push({ kind: 'progress', target })
+  if (progressMode === 'failed' && target.agentSessionId === base.sessionId) throw Error('Original progress observation failed')
+  return progressMode !== 'empty' && loop && target.hostId === loop.hostId && target.agentSessionId === loop.agentSessionId
+    ? [{ ...loop, status: progressMode === 'inactive' ? 'stopped' as const : 'active' as const }]
     : []
-api.schedule.list = async () => ({ schedules: [], executionScope: 'connected-host' })
+}
+api.schedule.list = async (query) => {
+  reads.push({ kind: 'schedules', target: query.target })
+  return { schedules: [], executionScope: 'connected-host' }
+}
 api.sessions.inspectConfiguration = async (control) => {
   const session = useAppStore.getState().sessions.find(candidate => candidate.id === control.agentSessionId)
   if (session?.kind !== 'agent') throw new Error('The private model observation requires its Agent Session')
@@ -141,6 +148,7 @@ const probe = {
       },
       delivery: { state: 'delivered', at: index + 1 }
     }))
+    progressMode = 'empty'
     loop = {
       loopId: 'private-badge-automation',
       hostId: owner.hostId,
@@ -232,9 +240,8 @@ const probe = {
       }))
     )
   },
-  progress(value: 'active' | 'inactive') {
-    if (!loop) throw Error('The original automation scope is absent.')
-    loop = { ...loop, status: value === 'active' ? 'active' : 'stopped' }
+  progress(value: typeof progressMode) {
+    progressMode = value
   },
   draft(text: string) {
     flushSync(() => useAppStore.getState().setAgentComposerDraft(base.sessionId, text))

@@ -153,9 +153,10 @@ it.each([0, 1, 9, 10, 12, 99, 100, 123])('shows %i Inbox unread separately from 
     }
     await toggle('closed'); await journal.publish(fresh)
   }
-  const label = `Mailbox: Agent messages ${count} unread in loaded messages, Inputs 2 pending, Notices 1 need attention. Continuous progress: active`
+  const progressStatus = count > 25 ? 'Running' : 'Checking…'
+  const label = `Mailbox: Agent messages ${count} unread in loaded messages, Inputs 2 pending, Notices 1 need attention. Automation: ${progressStatus}`
   await vi.waitFor(() => {
-    expect(trigger().dataset.progressState).toBe('active')
+    expect(trigger().dataset.progressState).toBe(count > 25 ? 'active' : 'checking')
     expect(trigger().getAttribute('aria-label')).toBe(label)
   })
   const badge = trigger().querySelector('.composer-mailbox__unread')
@@ -163,7 +164,7 @@ it.each([0, 1, 9, 10, 12, 99, 100, 123])('shows %i Inbox unread separately from 
   else { expect(badge).not.toBeNull(); expect(badge!.textContent).toBe(count > 99 ? '99+' : String(count)) }
   expect(trigger().title).toBe(label)
   expect(trigger().querySelector('.composer-mailbox__attention')).not.toBeNull()
-  expect(trigger().querySelector('.composer-mailbox__progress')).not.toBeNull()
+  expect(Boolean(trigger().querySelector('.composer-mailbox__progress'))).toBe(count > 25)
   expect(trigger().querySelector(':scope > span:not([class])')).toBeNull()
   expect(mailbox().querySelector('[id$="-user-tab"]')!.getAttribute('aria-label')).toBe('Inputs: 2 pending')
   expect(mailbox().querySelector('[id$="-user-tab"] .composer-mailbox__count')!.textContent).toBe('2')
@@ -441,7 +442,7 @@ it('uses one right Session mailbox, clears Notices attention on read and keeps t
   expect(unread()).toBe('false')
   expect(trigger().querySelector('.composer-mailbox__unread')).toBeNull()
   expect(trigger().querySelector('.composer-mailbox__attention')).toBeNull()
-  expect(trigger().title).toBe('Mailbox: Agent messages 0 unread in loaded messages, Inputs 0 pending, Notices 0 need attention. Continuous progress: inactive (not enabled)')
+  expect(trigger().title).toBe('Mailbox: Agent messages 0 unread in loaded messages, Inputs 0 pending, Notices 0 need attention. Automation: Not set up')
   expect(trigger().getAttribute('aria-label')).toBe(trigger().title)
   expect(mailbox().querySelectorAll('.composer-notice')).toHaveLength(1)
   expect(mailbox().textContent).toContain('screen confirmation')
@@ -783,75 +784,42 @@ it('keeps unconfirmed initial input visible and copyable without calling it Sent
   expect(copy).toHaveBeenCalledExactlyOnceWith('Body initial')
 })
 
-it('projects loop status without adding unread or pending mail, switching pages, or treating a pending list as inactive', async () => {
-  let resolveList!: (loops: ContinuousProgressLoop[]) => void
-  let changed!: (loop: ContinuousProgressLoop) => void
-  const list = vi.spyOn(api.continuousProgress, 'list').mockImplementation(() => new Promise(resolve => { resolveList = resolve }))
-  const dispose = vi.fn()
-  const observe = vi.spyOn(api.continuousProgress, 'onChanged').mockImplementation(listener => { changed = listener; return dispose })
+it('reads Automation on mailbox open and distinguishes pending, empty and failed sources', async () => {
+  let resolveLoops!: (loops: ContinuousProgressLoop[]) => void
   let resolveSchedules!: (result: Awaited<ReturnType<typeof api.schedule.list>>) => void
-  let scheduleChanged!: (schedule: ContinuousProgressLoop) => void
-  const scheduleList = vi.spyOn(api.schedule, 'list').mockImplementation(() => new Promise(resolve => { resolveSchedules = resolve }))
-  const scheduleDispose = vi.fn()
-  const scheduleObserve = vi.spyOn(api.schedule, 'onChanged').mockImplementation(listener => { scheduleChanged = listener; return scheduleDispose })
-  useAppStore.setState({ sessions: [composerSession()], agentSteerQueues: { 'agent-1': [
+  const list = vi.spyOn(api.continuousProgress, 'list').mockImplementation(() => new Promise(resolve => { resolveLoops = resolve }))
+  const scheduled = vi.spyOn(api.schedule, 'list').mockImplementation(() => new Promise(resolve => { resolveSchedules = resolve }))
+  const original = composerSession()
+  useAppStore.setState({ sessions: [original], agentSteerQueues: { 'agent-1': [
     { operationId: 'manual', runId: 'run-agent-1', text: 'Manual pending', status: 'queued' }
   ] } })
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
-  const control = mailbox().querySelector('.continuous-progress-control')!
-  expect(control).not.toBeNull()
-  expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(true)
-  expect(control.querySelector('[data-progress-details="interval"]')).toBeNull()
-  expect(trigger().getAttribute('data-progress-state')).toBe('unconfirmed')
-  expect(trigger().getAttribute('aria-label')).toContain('0 unread')
-  expect(trigger().getAttribute('aria-label')).toContain('Inputs 1 pending')
-  await act(async () => resolveList([]))
-  expect(trigger().getAttribute('data-progress-state')).toBe('unconfirmed')
-  await act(async () => resolveSchedules({ schedules: [], executionScope: 'connected-host' }))
-  expect(trigger().getAttribute('data-progress-state')).toBe('inactive')
-  expect(trigger().title).toContain('Continuous progress: inactive (not enabled)')
-  expect(trigger().getAttribute('aria-label')).toBe(trigger().title)
-  const calendar: ContinuousProgressLoop = { ...progressLoop(), loopId: 'mailbox-calendar',
-    calendar: { kind: 'daily', timezone: 'UTC', time: new Date(_tailFixtureEpoch(0, 9 * 60 * 60)).toISOString().slice(11, 16),
-      policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } } }
-  for (const schedule of [calendar, { ...calendar, status: 'paused' as const },
-    { ...calendar, status: 'paused' as const, lastOutcome: 'unknown' as const }]) {
-    await act(async () => scheduleChanged(schedule))
-    expect(trigger().dataset.progressState).toBe(schedule.lastOutcome === 'unknown' ? 'unconfirmed' : schedule.status)
-    expect(mailbox().dataset.state).toBe('closed')
-    expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(true)
-    expect(control.querySelector('[data-progress-details="interval"]')).toBeNull()
-  }
-  await act(async () => scheduleChanged({ ...calendar, status: 'stopped' }))
-  await act(async () => changed(progressLoop()))
-  expect(trigger().dataset.progressState).toBe('active')
-  expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(true)
-  expect(control.querySelector('[data-progress-details="interval"]')).toBeNull()
+  expect(trigger().dataset.progressState).toBe('checking')
+  expect(list).not.toHaveBeenCalled()
+  expect(scheduled).not.toHaveBeenCalled()
   await toggle('open')
+  const target = { hostId: original.hostId, agentSessionId: original.id, providerId: original.providerId, workspacePath: original.workspacePath }
+  expect(list).toHaveBeenCalledExactlyOnceWith(target)
+  expect(scheduled).toHaveBeenCalledExactlyOnceWith({ target })
+  await act(async () => resolveLoops([]))
+  expect(trigger().dataset.progressState).toBe('checking')
+  expect(trigger().querySelector('.composer-mailbox__progress')).toBeNull()
+  await act(async () => resolveSchedules({ schedules: [], executionScope: 'connected-host' }))
+  expect(trigger().dataset.progressState).toBe('not-configured')
+  expect(trigger().title).toContain('Automation: Not set up')
+  expect(trigger().title).toContain('Inputs 1 pending')
   expect(mailbox().querySelector('[aria-selected="true"]')?.getAttribute('aria-label')).toBe('Inputs: 1 pending')
-  for (const loop of [progressLoop(), progressLoop('paused'), { ...progressLoop('paused'), lastOutcome: 'unknown' as const }]) {
-    await act(async () => changed(loop))
-    expect(mailbox().querySelector('[aria-selected="true"]')?.getAttribute('aria-label')).toBe('Inputs: 1 pending')
-    expect(trigger().getAttribute('data-progress-state')).toBe(loop.lastOutcome === 'unknown' ? 'unconfirmed' : loop.status)
-    expect(unread()).toBe('false')
-    expect(trigger().textContent).toBe('')
-    expect(mailbox().querySelector('[id$="-user-tab"] .composer-mailbox__count')!.textContent).toBe('1')
-    expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(true)
-    expect(control.querySelector('[data-progress-details="interval"]')).toBeNull()
-  }
   await folder('progress')
-  expect(control.querySelector<HTMLElement>('.calendar-schedules')?.hidden).toBe(false)
-  expect(control.querySelector('[data-progress-details="interval"] > summary')?.textContent).toContain('Unconfirmed')
-  await act(async () => changed({ ...progressLoop(), workspacePath: _hygiene_fixturePath("unrelated") }))
-  expect(trigger().getAttribute('data-progress-state')).toBe('unconfirmed')
-  expect(mailbox().dataset.view).toBe('automation'); expect(mailbox().querySelector('[aria-label="Automation settings"]')?.hasAttribute('hidden')).toBe(false)
+  expect(mailbox().querySelector('[aria-label="Automation settings"]')?.hasAttribute('hidden')).toBe(false)
   expect(list).toHaveBeenCalledTimes(1)
-  expect(observe).toHaveBeenCalledTimes(1)
-  expect(scheduleList).toHaveBeenCalledTimes(1)
-  expect(scheduleObserve).toHaveBeenCalledTimes(1)
-  await dom.render(null)
-  expect(dispose).toHaveBeenCalledTimes(1)
-  expect(scheduleDispose).toHaveBeenCalledTimes(1)
+  expect(scheduled).toHaveBeenCalledTimes(1)
+  await toggle('closed')
+  list.mockRejectedValueOnce(new Error('Original progress unavailable'))
+  scheduled.mockResolvedValueOnce({ schedules: [], executionScope: 'connected-host' })
+  await toggle('open')
+  expect(trigger().dataset.progressState).toBe('unconfirmed')
+  expect(trigger().title).toContain('Automation: Status unknown')
+  expect(trigger().title).toContain('Inputs 1 pending')
 })
 
 it('scopes an original scheduled message save to its Session from the mailbox through reopening', async () => {

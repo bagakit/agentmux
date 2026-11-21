@@ -143,7 +143,7 @@ try {
   assert.equal(result.process.exitCode, 0, result.render.failure?.message)
   assert.equal(result.render.passed, true)
   assert.deepEqual(result.render.keyboard.map(check => check.fromEditor), [false, true])
-  assert.equal(result.render.mutations.length, 7)
+  assert.equal(result.render.mutations.length, 6)
   for (const mutation of result.render.mutations) {
     assert.equal(mutation.failed.name, 'AssertionError')
     assert.equal(mutation.restored, 'same-page geometry green')
@@ -151,6 +151,9 @@ try {
   for (const file of [
     'apps/desktop/src/renderer/src/components/SessionMailbox.tsx',
     'apps/desktop/src/renderer/src/components/ServiceNoticeRow.tsx',
+    'apps/desktop/src/renderer/src/components/ContinuousProgressControl.tsx',
+    'apps/desktop/src/renderer/src/components/CalendarScheduleControl.tsx',
+    'apps/desktop/src/renderer/src/styles/automation.css',
     'packages/client-ui/src/components/AgentComposer.tsx',
     'packages/client-ui/src/styles/composer.css',
     css

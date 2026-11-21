@@ -25,7 +25,7 @@ beforeEach(() => {
 async function mount(schedule?: ContinuousProgressLoop) {
   if (schedule) vi.mocked(api.schedule.list).mockResolvedValue({ schedules: [schedule], executionScope: 'connected-host' })
   await dom.render(<CalendarScheduleControl target={target} />)
-  await vi.waitFor(() => schedule ? expect(dom.container.querySelector('[data-schedule-id]')).not.toBeNull() : expect(dom.container.querySelector('[data-schedule-state]')!.getAttribute('data-schedule-state')).not.toBe('unconfirmed'))
+  await vi.waitFor(() => schedule ? expect(dom.container.querySelector('[data-schedule-id]')).not.toBeNull() : expect(dom.container.querySelector('[data-schedule-state]')!.getAttribute('data-schedule-state')).toBe('not-configured'))
 }
 async function edit(selector: string, text: string) {
   const input = dom.container.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(selector)!
@@ -143,14 +143,14 @@ describe('original calendar control', () => {
     const render = () => dom.render(<>{targets.map(exact => <CalendarScheduleControl key={exact.agentSessionId}
       target={exact} presented={false} onStatusChange={status} />)}</>)
     await render()
-    expect(dom.container.querySelectorAll('[data-schedule-state="unconfirmed"]')).toHaveLength(count)
+    expect(dom.container.querySelectorAll('[data-schedule-state="checking"]')).toHaveLength(count)
     expect(api.schedule.list).not.toHaveBeenCalled()
     expect(dom.container.querySelectorAll('textarea')).toHaveLength(count)
     const input = dom.container.querySelector('textarea')
     timezone.mockClear()
     for (let index = 0; index < 10; index++) await render()
     expect(timezone).not.toHaveBeenCalled()
-    expect(status).toHaveBeenLastCalledWith('unconfirmed')
+    expect(status).toHaveBeenLastCalledWith('checking')
     expect(dom.container.querySelector('textarea')).toBe(input)
     expect(timezone).not.toHaveBeenCalled()
     expect(dom.draft()).toBe('Keep my draft')
