@@ -104,7 +104,9 @@ it('the URI-independent adapter acquires the exact Runtime, renders A locally an
   let graph: any = null, currentUrl: string | undefined
   const recordOpen = vi.fn()
   const adapter = createRemoteCapsulePresentation({ acquire, graph: async () => graph,
-    current: () => currentUrl ? { url: currentUrl } : null,
+    hasOccurrence: () => false,
+    current: () => currentUrl ? { url: currentUrl, capsuleOrigin: new URL(currentUrl).origin, capsuleId: h.capsule.record.capsuleId,
+      capsuleRemote: { hostId: 'B', runtimeId: 'runtime-B' } } : null,
     ensure: async () => ({ id: 'browser-A', capsuleId: h.capsule.record.capsuleId, url: currentUrl! } as never),
     recordOpen: recordOpen as never, original: vi.fn() as never,
     observe: async () => ({ desktop: { selection: { space: { tabId: 'tab-original' } } }, activeWorkspaceId: null, layouts: {} }),
@@ -133,6 +135,10 @@ it('the URI-independent adapter acquires the exact Runtime, renders A locally an
     operationId: 'qualified-reopen', objectLink: link })
   expect(requests.filter(request => request.operation === 'open.browser')).toHaveLength(1)
   expect(recordOpen).toHaveBeenCalledWith('browser-A', h.capsule.record.capsuleId, 'qualified-reopen', link)
+  const bookmark = await adapter.acquireDocument({ hostId: 'B', runtimeId: 'runtime-B' }, h.capsule.record.capsuleId, link)
+  expect(bookmark).toMatchObject({ capsuleOrigin: new URL(request.url).origin,
+    capsuleRemote: { hostId: 'B', runtimeId: 'runtime-B' }, capsuleObjectLink: link })
+  expect(requests.filter(request => request.operation === 'open.browser')).toHaveLength(1)
   await adapter.restore(saved)
   expect(await adapter.document(request.url, h.capsule.record.capsuleId)).toMatchObject({ capsuleObjectLink: link, capsuleRemote: saved.capsuleRemote })
   const acquired = acquire.mock.calls.length

@@ -78,6 +78,26 @@ describe('the single native spatial link ingress', () => {
     expect(p.requests.map(request => request.target)).toEqual([{ kind: 'space', zoneId: 'newer' }])
     expect(open).toHaveBeenCalledTimes(1); expect(p.report).not.toHaveBeenCalled()
   })
+  it('hands the original placement to Capsule without cancelling another Tab or letting malformed input cancel it', async () => {
+    const ingress = new SpatialLinkIngress(), p = ports()
+    const open = vi.fn(async (_id: string, operationId: string, signal: AbortSignal, placement?: unknown) => {
+      await settled()
+      expect(signal.aborted).toBe(false)
+      expect(placement).toMatchObject({ kind: 'nearby' })
+      return capsuleResult(operationId)
+    })
+    const occurrence = { displayWorkspaceId: 'workspace', groupId: 'group', tabId: 'first', regionId: 'region' }
+    ingress.ready(p.execute, p.report, open)
+    const first = ingress.receive(capsule(), occurrence)
+    const second = ingress.receive(capsule(), { ...occurrence, tabId: 'second' })
+    await expect(ingress.receive('amux://run/not-an-object', occurrence)).resolves.toContain('was not opened')
+    await expect(Promise.all([first, second])).resolves.toEqual([null, null])
+    expect(open.mock.calls.map(call => call[3])).toEqual([
+      { kind: 'nearby', occurrence }, { kind: 'nearby', occurrence: { ...occurrence, tabId: 'second' } }
+    ])
+    expect(open.mock.calls[0]![1]).not.toEqual(open.mock.calls[1]![1])
+    expect(p.execute).not.toHaveBeenCalled()
+  })
   it('waits for actual renderer initialization, dispatches the latest cold URL once through typed focus, and preserves input', async () => {
     const ingress = new SpatialLinkIngress(), p = ports()
     receiveSpatialLinkArguments(ingress, [_hygiene_fixturePath("electron"), '--inspect=0', zone('older'), _hygiene_fixturePath("some/file"), space(JSON.stringify(["host", _hygiene_fixturePath("工作")]))])
@@ -98,9 +118,9 @@ describe('the single native spatial link ingress', () => {
     const ingress = new SpatialLinkIngress(), p = ports()
     ingress.receive(zone('valid-but-old')); ingress.receive('amux://run/unconfirmed-route')
     ingress.ready(p.execute, p.report); await settled()
-    expect(p.execute).not.toHaveBeenCalled(); expect(p.report).toHaveBeenCalledTimes(1)
+    expect(p.execute).toHaveBeenCalledOnce(); expect(p.report).toHaveBeenCalledTimes(1)
     expect(p.report.mock.calls[0]![0]).toContain('current workface is kept')
-    ingress.receive('amux://zone/Z?command=kill'); await settled(); expect(p.execute).not.toHaveBeenCalled()
+    ingress.receive('amux://zone/Z?command=kill'); await settled(); expect(p.execute).toHaveBeenCalledOnce()
   })
   it('aborts an earlier in-flight intent, ignores its late errors and never replays a consumed request after renderer reload', async () => {
     const ingress = new SpatialLinkIngress(), p = ports()

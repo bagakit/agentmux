@@ -19,10 +19,13 @@ import { DesktopControlIpcBridge } from '../../../src/main/control-ipc-bridge'
 import { NativeOverlayWindows } from '../../../src/main/native-overlay-windows'
 import { CONTROL_REQUEST_CHANNEL, CONTROL_RESPONSE_CHANNEL, CONTROL_CANCEL_CHANNEL, WORKSPACE_FILE_INVALIDATED_CHANNEL } from '../../../src/shared/contracts'
 import { SpatialLinkIngress } from '../../../src/main/spatial-link-ingress'
+import { openDesktopObjectLink } from '../../../src/main/desktop-object-link'
 import { capsulePresentation, createCapsuleBrowserDocument, resolveCapsuleColdDocument } from '../../../src/main/capsule-presentation'
 import { browserColdDescriptor } from '../../../src/main/browser-cold-descriptor'
+import { WorkbenchUserStateStore } from '../../../src/main/workbench-user-state'
 import { sessionInputOperationResult } from '../../../src/shared/session-input-result'
 import { mintObjectId, runProcess } from '@agentmux/core'
+import type { CapsuleOpenResult, CapsulePresentationPort } from '@agentmux/core/capsule'
 import { AgentMuxSpatialStateStore } from '../../../../../packages/core/src/spatial-state'
 
 const [html, profile, evidence, phase, workspacePath, externalUrl, attemptId] = process.argv.slice(2) as string[]
@@ -38,6 +41,8 @@ let win: BrowserWindow, owner: NodeCapsuleOwner, files: WorkspaceFiles, profiles
   browsers: BrowserViewManager, chrome: NativeOverlayWindows
 let objects: any, savedGraph: any = null
 let controlBridge: DesktopControlIpcBridge
+let presentationOpen: (capsuleId: string) => Promise<CapsuleOpenResult>
+let presentCapsule: CapsulePresentationPort['open']
 let spatial: AgentMuxSpatialStateStore, disposeSpatial: (() => void) | undefined
 const observers = new Map<string, () => void | Promise<void>>()
 const ingress = new SpatialLinkIngress()
@@ -78,8 +83,15 @@ async function type(contents: Electron.WebContents, text: string, enter = false)
   if (enter) for (const type of ['keyDown', 'keyUp']) await contents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', ...(type === 'keyDown' ? { text: '\r' } : {}) })
   await pause(80)
 }
-const active = `(()=>{const state=capsuleAddressProbe.facts(),layout=state.layouts[capsuleAddressProbe.workspaceId],group=layout.groups.find(group=>group.id===layout.activeGroupId),tab=state.liveTabs[group.activeTabId];return tab&&Object.values(tab.regions).find(region=>region.kind==='browser')})()`
+const activeTab = `(()=>{const state=capsuleAddressProbe.facts(),layout=state.layouts[capsuleAddressProbe.workspaceId],group=layout.groups.find(group=>group.id===layout.activeGroupId);return state.liveTabs[group.activeTabId]})()`
+const active = `(()=>{const tab=${activeTab};return tab?.regions[tab.layout.activeRegionId]})()`
 const control = (label: string) => `(()=>{const page=${active};return document.querySelector('[data-workbench-region-id="'+page.regionId+'"] button[aria-label=${JSON.stringify(label)}]')})()`
+async function toolbarAction(label: string, menuLabel = label) {
+  const button = control(label)
+  if (await evaluate(`Boolean(${button}?.getClientRects().length)`)) return click(button)
+  await click(control('More browser tools'))
+  await click(`[...document.querySelectorAll('[role="menuitem"]')].find(item=>item.getAttribute('aria-label')===${JSON.stringify(menuLabel)}||item.textContent===${JSON.stringify(menuLabel)})`)
+}
 const address = `(()=>{const page=${active};return document.querySelector('[data-workbench-region-id="'+page.regionId+'"] input[aria-label="Browser address"]')})()`
 async function submit(value: string, enter = true) {
   const before = report.opens.length, navigationBefore = report.navigations.length
@@ -151,11 +163,16 @@ async function capture() {
   await progress('keyboard-object-open')
   await evaluate('capsuleAddressProbe.create()')
   await until(`Boolean(${address})`, 'The actual production Browser address field must mount')
+  const initialTab = await evaluate(`${activeTab}.id`), blank = await evaluate(active)
   await submit(objects.primary.uri)
+  const opened = report.capsuleOpens.at(-1)
+  assert.equal(opened.rendering.tabId, initialTab)
+  assert.equal((await evaluate(active)).browserId, blank.browserId, 'The source remains selected after submitting a different object')
+  assert.equal(await evaluate(`document.activeElement===${address}`), true)
+  await focusBrowser(opened.rendering.browserId)
   let page = await nativePage(objects.primary.endpoint)
   await until(`${address}.value===${JSON.stringify(objects.primary.uri)}`)
   const original = await evaluate(active), originalOwner = browsers.nativeOwner(original.browserId)!
-  const opened = report.capsuleOpens.at(-1)
   assert.equal(opened.rendering.browserId, original.browserId); assert.equal(opened.rendering.regionId, original.regionId)
   assert.equal(original.objectLink, objects.primary.uri); assert.equal(original.capsuleId, objects.primary.id)
   assert.equal(original.profileId, null)
@@ -175,10 +192,10 @@ async function capture() {
   assert.equal((await evaluate(active)).navigationId, route.navigationId, 'Opening the same object keeps the existing route and native document')
   assert.equal(page, browsers.nativeOwner(original.browserId)!.view.webContents)
   report.original = { original, route, before, routeFacts, partitionIsIndependentOfProfile: true }
-  await click(control('Open in external browser'))
+  await toolbarAction('Open in external browser')
   assert.deepEqual(report.external, [route.url], 'An explicit external-browser request keeps the actual HTTP route separate from the stable object reference')
   await progress('production-bookmark-write-and-open')
-  await click(control('Save this page as a bookmark'))
+  await toolbarAction('Save this page as a bookmark')
   await until(`document.querySelector('[data-tree-path="Reading desk.webloc"]')`, 'The real Store and WorkspaceFiles writer must publish the bookmark')
   const bookmark = await readFile(join(workspacePath, 'Reading desk.webloc'), 'utf8')
   assert.ok(bookmark.includes(objects.primary.uri)); assert.ok(!bookmark.includes(objects.primary.endpoint))
@@ -203,32 +220,71 @@ async function capture() {
   const sameCapsuleDisplays = [...new Set(duplicateGraph.regions.filter(region => region.kind === 'browser' && region.browserId &&
     browserColdDescriptor(duplicateGraph, region.browserId).capsuleId === objects.primary.id).map(region => region.browserId))]
   assert.ok(sameCapsuleDisplays.length >= 2 && sameCapsuleDisplays.includes(original.browserId) && sameCapsuleDisplays.includes(bookmarked.browserId), 'The exact same Capsule must have two retained Browser identities for the contextual address proof')
-  const multiBefore = await evaluate(active), opensBefore = report.opens.length, navigationsBefore = report.navigations.length
+  const multiBefore = await evaluate(active), opensBefore = report.capsuleOpens.length, navigationsBefore = report.navigations.length
   await submit(objects.primary.uri)
-  const multiAfter = await evaluate(active), selfNavigation = report.navigations[navigationsBefore]
-  assert.equal(report.opens.length, opensBefore, 'Submitting this Browser own stable URI must keep its exact owner when another display exists')
-  assert.equal(selfNavigation?.id, original.browserId); assert.equal(selfNavigation?.url, objects.primary.uri)
+  const multiAfter = await evaluate(active)
+  assert.equal(report.capsuleOpens.length, opensBefore, 'Submitting this Browser own URI must keep its exact native document when another display exists')
+  assert.equal(report.navigations.length, navigationsBefore)
   assert.equal(multiAfter.navigationId, multiBefore.navigationId); assert.equal(multiAfter.url, route.url)
   assert.equal((await facts(page)).thought, before.thought)
-  report.multipleDisplaysSelfAddress = { before: multiBefore, after: multiAfter, selfNavigation, sameCapsuleDisplays }
+  report.multipleDisplaysSelfAddress = { before: multiBefore, after: multiAfter, sameCapsuleDisplays }
   await progress('different-capsule-keeps-original-partition')
+  const sourceTab = await evaluate(`${activeTab}.id`)
+  // The same Capsule already exists in an unrelated Tab. A contextual open
+  // cannot select that Tab or load the page into the original partition.
+  const externalOpen = await presentationOpen(objects.secondary.id)
+  assert.equal(externalOpen.rendering.status, 'available')
+  assert.notEqual(externalOpen.rendering.tabId, sourceTab)
+  await focusBrowser(original.browserId)
+  await submit(objects.secondary.endpoint)
+  const externalDocument = await nativePage(objects.secondary.endpoint)
+  assert.equal(externalDocument.session, originalOwner.view.webContents.session, 'An HTTP route does not change the source container')
+  const foregroundNavigationId = (await evaluate(active)).navigationId
+  const priorOpens = report.opens.length
+  await click(`document.querySelector('#fixture-tree [data-object-link-open="capsule"]')`)
+  for (let tries = 0; tries < 200 && (report.opens.length === priorOpens || !report.opens.at(-1)?.settled); tries++) await pause(30)
+  assert.equal(report.opens.length, priorOpens + 1)
+  assert.equal(report.opens.at(-1).issue, null, 'The real inline link must open in its source occurrence')
+  const nearbyReceipt = report.capsuleOpens.at(-1), nearby = nearbyReceipt.rendering
+  assert.equal(nearby.tabId, sourceTab)
+  assert.notEqual(nearby.browserId, externalOpen.rendering.browserId)
+  assert.equal((await evaluate(active)).browserId, original.browserId)
+  assert.equal((await evaluate(active)).navigationId, foregroundNavigationId)
+  const count = report.creates.length
   await submit(objects.secondary.uri)
+  assert.equal(await evaluate(`document.activeElement===${address}`), true)
+  assert.equal(report.creates.length, count, 'A second contextual open reuses the exact same-Tab Browser')
+  assert.deepEqual(report.capsuleOpens.at(-1).rendering, nearby)
+  await externalDocument.executeJavaScript(`(()=>{const link=document.createElement('a');link.id='original-object-link';link.href=${JSON.stringify(objects.secondary.uri)};link.textContent='Open original object';document.body.prepend(link)})()`)
+  await click(`document.querySelector('#original-object-link')`, externalDocument)
+  const approval = `[...document.querySelectorAll('.browser-app-link-prompt button')].find(button=>button.textContent==='Open')`
+  await until(approval, 'A page link must use the original human app-link decision')
+  assert.equal(report.handoffs.length, 0)
+  await click(approval)
+  for (let tries = 0; tries < 200 && !report.handoffs[0]?.settled; tries++) await pause(30)
+  assert.equal(report.handoffs[0]?.issue, null)
+  assert.equal(report.handoffs[0]?.source.occurrence.tabId, sourceTab)
+  assert.deepEqual(report.capsuleOpens.at(-1).rendering, nearby)
+  assert.equal(report.creates.length, count)
+  await focusBrowser(nearby.browserId)
   const secondary = await nativePage(objects.secondary.endpoint), second = await evaluate(active)
   assert.notEqual(second.browserId, original.browserId); assert.equal(second.capsuleId, objects.secondary.id)
   assert.notEqual(secondary.session, originalOwner.view.webContents.session, 'Another Capsule never occupies the original partition')
+  report.nearby = { sourceTab, external: externalOpen.rendering, nearby, differentPartition: true }
   await focusBrowser(original.browserId)
+  await toolbarAction('Back')
   page = await nativePage(route.url)
   assert.equal((await evaluate(active)).browserId, original.browserId)
   await progress('external-and-back')
   await submit(externalUrl)
   await nativePage(externalUrl); await until(`${address}.value===${JSON.stringify(externalUrl)}`)
   assert.equal((await evaluate(active)).objectLink, undefined)
-  await click(control('Back'))
+  await toolbarAction('Back')
   page = await nativePage(route.url); await until(`${address}.value===${JSON.stringify(objects.primary.uri)}`)
   assert.equal((await facts(page)).thought, before.thought)
   assert.equal((await facts(page)).count, '1')
   report.externalBack = { externalUrl, browserId: original.browserId, returned: await facts(page) }
-  await click(control('Reload'))
+  await toolbarAction('Reload', 'Reload page')
   page = await nativePage(route.url); await until(`${address}.value===${JSON.stringify(objects.primary.uri)}`)
   assert.equal((await facts(page)).thought, before.thought)
   for (const [name, width, theme] of [['normal-dark', 1180, 'dark'], ['normal-light', 1180, 'light'], ['narrow-dark', 700, 'dark'], ['narrow-light', 700, 'light']] as const) {
@@ -238,7 +294,7 @@ async function capture() {
   await paint(); await evaluate('capsuleAddressProbe.flush()')
   const savedState = await spatial.readForLayout(); assert.ok(savedState); savedGraph = savedState.graph
   const expected = { durable: await evaluate('capsuleAddressProbe.durable()'), graph: savedGraph, page: await facts(page),
-    spatialRevision: savedState.revision, active: await evaluate(active), primary: objects.primary, secondary: objects.secondary, bookmarkSha256: sha(bookmark) }
+    spatialRevision: savedState.revision, active: await evaluate(active), nearbyReceipt, bookmarkSha256: sha(bookmark) }
   await writeFile(join(profile, 'spatial-graph.json'), JSON.stringify(savedGraph, null, 2))
   await writeFile(join(evidence, 'expected-durable.json'), JSON.stringify(expected, null, 2))
   report.expected = expected
@@ -260,6 +316,12 @@ async function restart() {
   assert.equal(restored.browserId, expected.active.browserId); assert.equal(restored.regionId, expected.active.regionId)
   assert.equal(restored.capsuleId, expected.active.capsuleId); assert.equal(restored.objectLink, objects.primary.uri)
   assert.equal(restoredFacts.thought, expected.page.thought); assert.equal(restoredFacts.count, expected.page.count)
+  const placed = expected.nearbyReceipt.rendering
+  const nearby = stored.graph.regions.find((region: any) => region.regionId === placed.regionId)
+  assert.equal(nearby?.browserId, placed.browserId); assert.equal(nearby?.tabId, placed.tabId)
+  const receipt = await owner.call('capsule.operation.inspect', { operationId: expected.nearbyReceipt.operationId })
+  assert.equal(receipt.operation?.status, 'committed')
+  assert.deepEqual(receipt.operation?.result, expected.nearbyReceipt)
   assert.equal(sha(await readFile(join(workspacePath, 'Reading desk.webloc'))), expected.bookmarkSha256)
   const creates = report.creates.length
   await click(`document.querySelector('[data-tree-path="Reading desk.webloc"]')`)
@@ -290,7 +352,9 @@ try {
   report.paths = Object.fromEntries(['home', 'appData', 'userData', 'sessionData'].map(name => [name, app.getPath(name as any)]))
   for (const path of Object.values(report.paths) as string[]) assert.ok(path.startsWith(profile + '/'))
   await mkdir(workspacePath, { recursive: true })
-  owner = await NodeCapsuleOwner.open({ stateDirectory: join(profile, 'capsules') })
+  owner = await NodeCapsuleOwner.open({ stateDirectory: join(profile, 'capsules'), presentation: {
+    open: (params, context, resolved) => presentCapsule(params, context, resolved)
+  } })
   if (phase === 'capture') {
     const source = join(profile, 'source'); await mkdir(source)
     await writeFile(join(source, 'index.html'), `<!doctype html><meta charset="utf-8"><title>Reading desk</title><style>*{box-sizing:border-box}body{margin:0;padding:clamp(20px,5vw,56px);background:#eef4ef;color:#203b2d;font:16px/1.55 system-ui}main{max-width:680px;margin:auto}small{color:#557563;font-weight:600;letter-spacing:.1em}h1{font-size:clamp(26px,4vw,40px);line-height:1.15;margin:14px 0}p{color:#52705e}input{display:block;width:100%;font:inherit;background:white;border:1px solid #b6caba;border-radius:6px;padding:12px;margin:20px 0}button,a{font:inherit}button{background:#285b40;color:white;border:0;border-radius:6px;padding:10px 16px;margin-right:12px}a{color:#285b40}output{font-variant-numeric:tabular-nums;font-weight:600}</style><main><small>CAPSULE · ORIGINAL PAGE</small><h1>A result worth returning to.</h1><p>The same page, its saved thought and its reading position stay together.</p><input id="thought" aria-label="Page thought" placeholder="Keep a thought for later"><button id="increment">Keep count</button><output id="count">0</output><p><a id="route" href="/chapter?section=2#detail">Continue to the next chapter →</a></p><p id="detail">A stable Capsule reference identifies this page. Its internal HTTP route remains a separate navigation fact.</p></main><script>const thought=document.querySelector('#thought'),count=document.querySelector('#count');thought.value=localStorage.getItem('original-thought')||'';count.textContent=localStorage.getItem('original-count')||'0';thought.oninput=()=>localStorage.setItem('original-thought',thought.value);document.querySelector('#increment').onclick=()=>{count.textContent=String(Number(count.textContent)+1);localStorage.setItem('original-count',count.textContent)};</script>`)
@@ -315,6 +379,19 @@ try {
   spatial = new AgentMuxSpatialStateStore(join(profile, 'spatial-state.json'))
   const spatialBeforeInitialize = await spatial.readForLayout()
   ipcMain.on('fixture:boot', event => { event.returnValue = { phase, config, objects, spatialBeforeInitialize } })
+  const userState = new WorkbenchUserStateStore(join(profile, 'workbench-user-state.json'))
+  ipcMain.handle('ui:readWorkbenchState', () => userState.read())
+  ipcMain.handle('ui:importWorkbenchState', (_event, value) => userState.importIfAbsent(value))
+  ipcMain.handle('ui:writeWorkbenchState', (event, input) =>
+    userState.writeFromRenderer(event.senderFrame!, input, () => !win.isDestroyed() && event.sender === win.webContents))
+  ipcMain.handle('ui:readFileViewReading', (_event, owner) => ipcResult(() => userState.readFileViewReading(owner)))
+  ipcMain.handle('ui:writeFileViewReading', (_event, record) => ipcResult(() => userState.writeFileViewReading(record)))
+  ipcMain.handle('ui:requestStorageFlush', async event => {
+    await userState.flushFileViewReadings()
+    assert.ok(await userState.read())
+    assert.equal(userState.observe().contentDigest, userState.observe().lastConfirmedWrite?.contentDigest)
+    event.sender.session.flushStorageData()
+  })
   ipcMain.handle('sessions:endpointWarnings', () => [])
   ipcMain.handle('spatial:read', () => spatial.readForLayout())
   ipcMain.handle('spatial:commit', (_event, input) => spatial.commit(input))
@@ -327,13 +404,19 @@ try {
   ipcMain.handle('files:readBookmark', async (_event, id, path) => { const kind = bookmarkKindForPath(path); if (!kind) return null; const bytes = await files.readBookmarkBytes(workspace(id), path); return bytes ? await readBookmark(kind, bytes, runProcess) : { url: null, binary: false } })
   ipcMain.handle('files:observe', async (event, id, path) => { const key = id + '\0' + path; if (!observers.has(key)) observers.set(key, await files.observe(workspace(id), path, () => event.sender.send(WORKSPACE_FILE_INVALIDATED_CHANNEL, { workspaceId: id, path }))) })
   ipcMain.handle('files:unobserve', async (_event, id, path) => { const key = id + '\0' + path; await observers.get(key)?.(); observers.delete(key) })
-  ipcMain.handle('ui:requestStorageFlush', event => event.sender.session.flushStorageData())
   win = new BrowserWindow({ show: false, focusable: false, skipTaskbar: true, width: 1180, height: 820,
     webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false, preload: join(profile, '..', 'preload.cjs') } })
   profiles = new BrowserProfileManager(new BrowserProfileStore(join(profile, 'profiles.json'))); await profiles.initialize()
   browsers = new BrowserViewManager(win, profiles, new BrowserRefLedgerStore(join(profile, 'ledger.json')),
     { rememberedSchemes: async () => ({}), rememberScheme: async () => { throw new Error('No OS scheme preference changes are permitted') },
-      openExternal: async url => { report.handoffs.push(url); throw new Error('No OS handoff is permitted in this proof') } })
+      openExternal: async (url, source) => {
+        assert.equal(url, objects.secondary.uri, 'Only the original App link can enter this private handoff')
+        const attempt = { url, source, issue: null as string | null, settled: false }
+        report.handoffs.push(attempt)
+        try { await openDesktopObjectLink(ingress, browsers, url, source) }
+        catch (error) { attempt.issue = String(error); throw error }
+        finally { attempt.settled = true }
+      } })
   disposeSpatial = spatial.subscribe(state => { if (!win.isDestroyed()) win.webContents.send('spatial:changed', state) })
   controlBridge = new DesktopControlIpcBridge({ isAvailable: () => !win.isDestroyed() && !win.webContents.isDestroyed(),
     sendRequest: request => win.webContents.send(CONTROL_REQUEST_CHANNEL, request), sendCancellation: request => win.webContents.send(CONTROL_CANCEL_CHANNEL, request) })
@@ -352,14 +435,22 @@ try {
   }, input)
   const execute = async (request: any, signal?: AbortSignal) => { signal?.throwIfAborted(); report.controls.push(structuredClone(request)); const result = await controlBridge.execute(request, signal); (report.controlResults ??= []).push({ requestId: request.requestId, result }); return result }
   const presentation = capsulePresentation({ inspect: id => owner.call('capsule.inspect', { capsuleId: id }), graph,
-    current: id => browsers.target(id), ensure, recordOpen: (id, capsuleId, operationId) => browsers.recordCapsuleOpen(id, capsuleId, operationId), execute,
+    current: id => browsers.capsuleWorkface(id), hasOccurrence: browsers.hasBrowserOccurrence.bind(browsers),
+    ensure, recordOpen: (id, capsuleId, operationId) => browsers.recordCapsuleOpen(id, capsuleId, operationId), execute,
     observe: async () => { const result = await controlBridge.execute({ schemaVersion: 5, requestId: mintObjectId(), operation: 'inspect.client' }); assert.equal(result.operation, 'inspect.client'); return (result as any).observation }, original: async () => { throw new Error('The private transport never substitutes another Core owner') } })
+  presentCapsule = (params, context) => presentation.call('capsule.open', params, context)
   ingress.ready(execute, message => { report.ingressIssue = message; win.webContents.send('ui:spatialLinkIssue', message) },
-    async (capsuleId, operationId, signal) => { const result = await presentation.call('capsule.open', { capsuleId, operationId }, { signal }); (report.capsuleOpens ??= []).push(result); return result as any })
-  ipcMain.handle('ui:openObjectLink', async (_event, raw: string) => { const opening = { raw, issue: null as string | null, settled: false }; report.opens.push(opening); opening.issue = await ingress.receive(raw); opening.settled = true; if (opening.issue) throw new Error(opening.issue) })
+    async (capsuleId, operationId, signal, placement) => { const result = await owner.call('capsule.open', { capsuleId, operationId, ...(placement === undefined ? {} : { placement }) }, { signal }); (report.capsuleOpens ??= []).push(result); return result })
+  presentationOpen = capsuleId => owner.call('capsule.open', { capsuleId, operationId: mintObjectId() })
+  ipcMain.handle('ui:openObjectLink', async (_event, raw: string, source?: unknown) => {
+    const opening = { raw, source, issue: null as string | null, settled: false }; report.opens.push(opening)
+    try { await openDesktopObjectLink(ingress, browsers, raw, source) }
+    catch (error) { opening.issue = String(error); throw error }
+    finally { opening.settled = true }
+  })
   ipcMain.handle('ui:spatialLinksReady', () => {})
   ipcMain.handle('ui:openExternal', (_event, url) => { report.external.push(url) })
-  ipcMain.handle('capsules:call', (_event, method, params) => sessionInputOperationResult(() => method === 'capsule.open' ? presentation.call(method, params) : owner.call(method, params)))
+  ipcMain.handle('capsules:call', (_event, method, params) => sessionInputOperationResult(() => owner.call(method, params)))
   ipcMain.handle('ui:publishNativeOverlays', (_event, regions) => chrome.update(regions))
   ipcMain.handle('ui:nativeBrowserVisibility', (_event, scope) => chrome.visibility(scope))
   for (const method of ['registerPresentation', 'updatePresentation', 'removePresentation', 'armPresentationCapture', 'ackPresentationCapture', 'activatePresentation'] as const)
@@ -379,6 +470,7 @@ try {
     finally { if (receipt) receipt.settled = true }
   })
   ipcMain.handle('browser:reload', async (_event, id) => { await ensure(id); const capsuleId = browsers.capsuleId(id); return capsuleId ? await browsers.reloadCapsule(id, await owner.call('capsule.inspect', { capsuleId })) : await browsers.reload(id) })
+  ipcMain.handle('browser:answerAppLink', (_event, id, allow, remember) => browsers.answerAppLink(id, allow, remember))
   for (const method of ['setBounds', 'release', 'close', 'cancelElementSelection', 'setAnnotationMarkers'] as const) ipcMain.handle('browser:' + method, (_event, ...args) => (browsers[method] as any)(...args))
   ipcMain.handle('browser:listProfiles', () => ipcResult(() => profiles.listProfiles()))
   const inputHistory = new BrowserInputHistoryStore(join(profile, 'input-history'))
@@ -394,7 +486,7 @@ try {
   await until('Boolean(window.capsuleAddressProbe)', 'The production Workbench and Store must initialize')
   report.initialFocus = { focused: win.isFocused(), visible: win.isVisible() }
   if (phase === 'capture') await capture(); else await restart()
-  assert.deepEqual(report.handoffs, [], 'A stable object address never enters the generic OS scheme handoff')
+  assert.deepEqual(report.handoffs.map((handoff: any) => handoff.url), phase === 'capture' ? [objects.secondary.uri] : [])
   report.passed = true
 } catch (error) {
   report.failure = { name: (error as Error).name, message: (error as Error).message, stack: (error as Error).stack }

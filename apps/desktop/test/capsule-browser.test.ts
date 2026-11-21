@@ -37,9 +37,6 @@ const native = await vi.hoisted(async () => {
     constructor(readonly options: { webPreferences: Record<string, unknown> }) {
       super()
       Object.assign(this.webContents.mainFrame, { isDestroyed: () => this.webContents.dead })
-      Object.assign(this.webContents, { prependListener(event: string, listener: (...args: any[]) => void) {
-        const listeners = new Set([listener, ...(this.listeners.get(event) ?? [])]); this.listeners.set(event, listeners); return this
-      } })
       Object.assign(this.webContents.session, { webRequest: {
         onBeforeRequest: (listener: typeof this.request) => { this.request = listener },
         onResponseStarted: (listener: typeof this.response) => { this.response = listener }
@@ -262,10 +259,8 @@ it('derives stable object addresses from the original container while keeping re
   const { build } = browserSourceBuild(createRequire(new URL('../../../packages/core/package.json', import.meta.url))('esbuild'))
   await build({ entryPoints: [fileURLToPath(new URL('../src/main/browser-cold-descriptor.ts', import.meta.url))], outfile: coldModule,
     bundle: true, platform: 'node', format: 'esm', target: 'node24', packages: 'external',
-    plugins: [{ name: 'original-source-public-exports', setup(plugin: { onResolve(options: { filter: RegExp }, callback: () => { path: string }): void }) {
-      plugin.onResolve({ filter: /^@agentmux\/core$/ }, () => ({ path: join(coreSource, 'control-browser-targets.ts') }))
-      plugin.onResolve({ filter: /^@agentmux\/core\/sharing$/ }, () => ({ path: join(coreSource, 'sharing.ts') }))
-    } }] })
+    alias: { '@agentmux/core': join(coreSource, 'control-browser-targets.ts'), '@agentmux/core/sharing': join(coreSource, 'sharing.ts'),
+      '@agentmux/core/browser-viewport': join(coreSource, 'browser-viewport.ts') } })
   // A separate process reads the first real saved projection; it receives no re-created page or graph.
   const childResult = await new Promise<string>((yes, no) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e',
@@ -362,11 +357,11 @@ it('keeps exact current Capsule URI navigation in its original Browser through m
     resources: Object.fromEntries([current, duplicate].map((browser, index) => ['region:region-' + index, { ...browser, browserId: browser.id, workspaceId: 'workspace' }])) } as unknown as AgentMuxSpatialGraph
   const execute = vi.fn(async () => { throw new Error('A global ambiguous open cannot choose a Browser') })
   const presentation = capsulePresentation({ inspect: capsuleId => owner.call('capsule.inspect', { capsuleId }),
-    graph: async () => graph, current: id => manager.target(id), ensure: id => manager.ensure(id, async () => browserColdDescriptor(graph, id)),
+    graph: async () => graph, current: id => manager.capsuleWorkface(id), ensure: id => manager.ensure(id, async () => browserColdDescriptor(graph, id)),
     recordOpen: (id, capsuleId, operationId) => manager.recordCapsuleOpen(id, capsuleId, operationId), execute,
-    observe: async () => ({}), original: async () => { throw new Error('No replacement owner is permitted') } })
+    observe: async () => ({}), hasOccurrence: () => false, original: async () => { throw new Error('No replacement owner is permitted') } })
   await expect(presentation.call('capsule.open', { capsuleId: capsule.record.capsuleId, operationId: 'global-ambiguous-open' })).resolves.toMatchObject({
-    rendering: { status: 'unavailable', reason: expect.stringContaining('Several Browser workfaces') }
+    rendering: { status: 'unavailable', reason: expect.stringContaining('multiple Browser Regions') }
   })
   expect(execute).not.toHaveBeenCalled()
 

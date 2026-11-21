@@ -14,7 +14,8 @@ import { formatCapsuleAnswer } from '@agentmux/core/capsule'
 import type { AgentMuxRpcServiceOptions } from '../../../packages/core/src/public-rpc-service'
 
 const bridge = vi.hoisted(() => ({ root: '', handlers: new Map<string, (...args: any[]) => any>(), options: [] as any[],
-  nativeDocument: null as null | { sender: any; frame: any; record: any; browserId: string; navigationId: string; instanceId?: string; remote?: { hostId: string; runtimeId: string } }, failDispatchSave: false, controlPath: '' }))
+  nativeDocument: null as null | { sender: any; frame: any; record: any; browserId: string; navigationId: string; instanceId?: string; remote?: { hostId: string; runtimeId: string } },
+  createBrowser: vi.fn(), failDispatchSave: false, controlPath: '' }))
 vi.mock('electron', () => ({ app: { getPath: () => bridge.root, getAppPath: () => process.cwd() + '/apps/desktop', isPackaged: false, once: vi.fn(), on: vi.fn(), off: vi.fn() },
   ipcMain: { handle: (channel: string, handler: (...args: any[]) => any) => bridge.handlers.set(channel, handler),
     removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
@@ -34,10 +35,11 @@ vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class {
     capsuleDocumentIds() { return bridge.nativeDocument ? [bridge.nativeDocument.browserId] : [] }
     capsuleId(id: string) { return bridge.nativeDocument?.browserId === id ? bridge.nativeDocument.record.capsuleId : null }
     capsuleRemote(id: string) { return bridge.nativeDocument?.browserId === id ? bridge.nativeDocument.remote : undefined }
+    create(...args: unknown[]) { return bridge.createBrowser(...args) }
     setPresentationWindowOwner() {} resourceProcessIds() { return [] } resourceOwnerCounts() { return { browserViews: 0, releasedBrowserViews: 0 } }
     async flushProfileActivity() {} release() {} dispose() {}
   } }))
-vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { cookieFiles = { setFileOwner() {}, setConfirmationHandler() {} }; extensions = { setConfirmationHandler() {} }; async initialize() {} async dispose() {} onEnvironmentApplicationChange() { return () => {} } onChange() { return () => {} } } }))
+vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { cookieFiles = { setFileOwner() {}, setConfirmationHandler() {} }; extensions = { setConfirmationHandler() {} }; storage = { setConfirmationHandler() {} }; async initialize() {} async dispose() {} onEnvironmentApplicationChange() { return () => {} } onChange() { return () => {} } } }))
 vi.mock('../src/main/native-overlay-windows', () => ({ NativeOverlayWindows: class { resourceProcessIds() { return [] } dispose() {} } }))
 vi.mock('../../../packages/capsule/src/storage', async original => {
   const actual = await original<typeof import('../../../packages/capsule/src/storage')>()
@@ -50,6 +52,7 @@ vi.mock('../../../packages/capsule/src/storage', async original => {
 })
 
 import { AgentMuxError } from '@agentmux/core'
+import { formatHostAddress } from '@agentmux/core/sharing'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { AgentMuxRpcLines } from '../../../packages/core/src/public-rpc-wire'
@@ -121,7 +124,7 @@ async function fixture(options: { nodeLocation?: boolean } = {}) {
     initialConfig: config, configStore: { get: async () => config, validate: (value: unknown) => value, save: async (value: unknown) => value } as never,
     runtime, scratchTopics: new ScratchTopics(), progressLoops: { subscribe: () => () => {} } as never,
     ...(nodeOwner ? { spatialLinks: { ready: spatialReady, unavailable() {} } as never } : {}),
-    workbenchWindows: { setNativeOwner: () => () => {} } as never, workspaceFiles: { listFiles: async () => [], dispose: async () => {} } as never })
+    workbenchWindows: { setNativeOwner: () => () => {} } as never, workspaceFiles: { listFiles: async () => [], readDirectory: async () => [], dispose: async () => {} } as never })
   closes.push(disposeMain)
   const registered = bridge.options.find(value => value.capsuleInput && value.capsules)
   expect(registered).toBeDefined()
@@ -183,6 +186,28 @@ it('actual Main link readiness locates a published Node through its configured s
   const bare = await links.locate({ alias: 'actual-main-node' }, signal)
   expect(bare).toMatchObject({ status: 'unconfirmed', issues: [{ hostId: 'local' }] })
   expect(h.submit).not.toHaveBeenCalled()
+})
+
+it('creates a qualified bookmark in the requested Browser using the original remote Capsule instead of the local page', async () => {
+  const h = await fixture({ nodeLocation: true })
+  const { capsuleId } = h.page.record, runtimeId = h.nodeRuntime!
+  const uri = formatHostAddress({ alias: 'actual-main-node', runtimeId, resource: { kind: 'capsule', capsuleId } })
+  const source = { hostId: 'exact-node-carrier', runtimeId }
+  const acquire = vi.spyOn(h.runtime, 'capsuleHost').mockResolvedValue({ call: (method, params) => h.rpc.call(method, params) } as never)
+  bridge.createBrowser.mockReset().mockImplementation(async (id, url) => ({ id, url }))
+  const create = bridge.handlers.get('browser:create')
+  expect(create).toBeTypeOf('function')
+  const browser = await create!({ sender: h.app, senderFrame: h.app.mainFrame }, 'bookmark-browser', uri, 'workspace', undefined, undefined, undefined, capsuleId)
+  expect(browser).toMatchObject({ id: 'bookmark-browser' })
+  const [id, url, workspaceId, profile, mode, viewport, document] = bridge.createBrowser.mock.calls[0]!
+  expect([id, workspaceId, profile, mode, viewport]).toEqual(['bookmark-browser', 'workspace', undefined, 'normal', undefined])
+  expect(document).toMatchObject({ capsule: { record: { capsuleId } }, capsuleRemote: source,
+    capsuleObjectLink: uri, capsuleOrigin: new URL(url).origin })
+  expect(acquire).toHaveBeenCalledExactlyOnceWith(source, undefined)
+  const status = await new Promise<number | undefined>((resolve, reject) => {
+    get(url, response => { response.resume(); response.once('end', () => resolve(response.statusCode)) }).once('error', reject)
+  })
+  expect(status).toBe(200)
 })
 
 
@@ -459,7 +484,9 @@ it('keeps a recorded Browser association unknown until the same native document 
   const ensure = vi.fn(async () => ({ id: 'original-browser', url, capsuleId: h.page.record.capsuleId }) as never)
   const recordOpen = vi.fn(() => ({}) as never)
   h.usePresentation(capsulePresentation({ inspect: id => h.rpc.call('capsule.inspect', { capsuleId: id }), graph: async () => graph,
-    current: () => ({ url }), ensure, recordOpen, execute: focus, observe: async () => { throw new Error('Existing Browser cannot need placement discovery') },
+    current: () => ({ url, capsuleId: h.page.record.capsuleId, capsuleOrigin: new URL(url).origin }),
+    ensure, recordOpen, execute: focus, hasOccurrence: () => false,
+    observe: async () => { throw new Error('Existing Browser cannot need placement discovery') },
     original: h.runtime.callOriginalCore.bind(h.runtime) }))
   await expect(h.rpc.call('capsule.open', { capsuleId: h.page.record.capsuleId, operationId })).rejects.toMatchObject({ code: 'CAPSULE_OPERATION_UNKNOWN' })
   expect(recordOpen).toHaveBeenCalledExactlyOnceWith('original-browser', h.page.record.capsuleId, operationId)

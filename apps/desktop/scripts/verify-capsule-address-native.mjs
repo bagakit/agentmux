@@ -25,6 +25,10 @@ const evidence = resolve(root, output), hash = bytes => createHash('sha256').upd
 const ownedSources = [
   'apps/desktop/src/main/browser-view-manager.ts', 'apps/desktop/src/main/browser-cold-descriptor.ts',
   'apps/desktop/src/main/capsule-presentation.ts', 'apps/desktop/src/main/spatial-link-ingress.ts',
+  'apps/desktop/src/main/desktop-object-link.ts', 'apps/desktop/src/shared/object-link-source.ts',
+  'apps/desktop/src/main/workbench-user-state.ts',
+  'apps/desktop/src/renderer/src/components/InlineObjectLink.tsx',
+  'apps/desktop/src/renderer/src/lib/control.ts', 'packages/core/src/control-codec.ts', 'packages/core/src/control.ts',
   'apps/desktop/src/main/control-ipc-bridge.ts',
   'packages/core/src/spatial-state.ts',
   'apps/desktop/src/main/workspace-files.ts', 'apps/desktop/src/main/bookmark-file.ts',
@@ -60,7 +64,14 @@ for (const name of ['capsule', 'relay', 'git', 'diagnostic-evidence', 'native-de
     nativeWorkspaceAliases.set('@agentmux/' + name + (key === '.' ? '' : key.slice(1)), join(root, 'packages', name, target.replace('./dist/src/', './src/').replace('./dist/', './src/').replace(/\.js$/u, '.ts')))
   }
 }
-const resolveAlias = path => { const alias = aliases.find(alias => alias.find.test(path)); return alias ? path.replace(alias.find, alias.replacement) : nativeWorkspaceAliases.get(path) ?? null }
+const resolveAlias = specifier => {
+  const exact = nativeWorkspaceAliases.get(specifier)
+  if (exact) return exact
+  const alias = aliases.find(alias => alias.find.test(specifier))
+  if (!alias) return null
+  const target = specifier.replace(alias.find, alias.replacement)
+  return alias.customResolver ? alias.customResolver(target) : target
+}
 const capsuleRendererAliases = [...nativeWorkspaceAliases].filter(([name]) => name === '@agentmux/capsule' || name.startsWith('@agentmux/capsule/'))
   .map(([name, replacement]) => ({ find: new RegExp('^' + name + '$'), replacement }))
 if (preflight) {

@@ -5,11 +5,13 @@ import { WorkspaceWorkbench } from '../../../src/renderer/src/components/Workspa
 import { FileExplorer } from '../../../src/renderer/src/components/FileExplorer'
 import { WindowOverlayHost } from '../../../src/renderer/src/components/WindowOverlayHost'
 import { GlobalSystemNotices } from '../../../src/renderer/src/components/GlobalSystemNotices'
+import { InlineObjectLink } from '../../../src/renderer/src/components/InlineObjectLink'
 import { useAppStore, prepareRendererUpdate } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
 import { projectPersistedWorkbench } from '../../../src/renderer/src/lib/workbench-persistence'
 import { useNativeOverlayChrome } from '../../../src/renderer/src/hooks/useNativeOverlayChrome'
 import { installDesktopPresentationOwner, desktopPresentationCommitted } from '../../../src/renderer/src/lib/desktop-presentation'
+import { WorkbenchPresentationContext } from '../../../src/renderer/src/lib/workbench-presentation'
 import { mountThemeRuntime, updateThemeSelection } from '../../../../../packages/client-ui/src/theme/runtime'
 import '../../../src/renderer/src/styles/index.css'
 
@@ -38,7 +40,16 @@ function Shell() {
   useLayoutEffect(() => installDesktopPresentationOwner(() => ({ loading: useAppStore.getState().loading,
     overlays: { settings: false, quickSwitcher: false }, floating: { state: 'closed', topicId: null, tabId: null } })), [])
   useLayoutEffect(() => desktopPresentationCommitted(), [loading, tabs, layouts])
-  return <><aside id="fixture-tree"><FileExplorer /></aside><div id="fixture-center"><div id="fixture-workbench" data-desktop-surface="space"><WorkspaceWorkbench workspaceId={workspaceId} /></div></div>
+  const layout = layouts[workspaceId]
+  const group = layout?.groups.find(candidate => candidate.id === layout.activeGroupId)
+  const tab = group?.activeTabId ? tabs[group.activeTabId] : undefined
+  const page = boot.objects.secondary
+  return <><aside id="fixture-tree">
+    {group && tab ? <WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null,
+      reference: { displayWorkspaceId: workspaceId, groupId: group.id, tabId: tab.id, regionId: tab.layout.activeRegionId } }}>
+      <InlineObjectLink uri={page.uri} target={{ kind: 'capsule', capsuleId: page.id }} label="Secondary Capsule" />
+    </WorkbenchPresentationContext.Provider> : null}
+    <FileExplorer /></aside><div id="fixture-center"><div id="fixture-workbench" data-desktop-surface="space"><WorkspaceWorkbench workspaceId={workspaceId} /></div></div>
     <footer className="window-status-bar" style={{ position: 'fixed', left: 0, right: 0, bottom: 0 }}><GlobalSystemNotices nativeOverlayWarning={warning} /></footer><WindowOverlayHost /></>
 }
 const root = createClientUiRoot(document.getElementById('root')!)

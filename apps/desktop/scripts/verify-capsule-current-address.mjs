@@ -12,26 +12,31 @@ const pane = 'apps/desktop/src/renderer/src/components/BrowserPane.tsx'
 const suites = [
   { name: 'owner', file: 'apps/desktop/test/capsule-browser.test.ts', pattern: 'keeps exact current Capsule URI navigation' },
   { name: 'reader', file: 'apps/desktop/test/capsule-address-consumer.test.tsx' },
-  { name: 'ipc', file: 'apps/desktop/test/bookmark-owner-ipc.test.ts', pattern: 'forwards the exact current Capsule address' }
+  { name: 'ingress', file: 'apps/desktop/test/spatial-link-ingress.test.ts' }
 ]
 const mutations = [
   { id: 'foreign-capsule-accepted', file: owner, suite: suites[0],
-    from: 'target.capsuleId !== storage.capsule.record.capsuleId', to: 'false' },
+    from: "target.kind === 'capsule' && target.capsuleId === page.capsuleId", to: "target.kind === 'capsule'" },
   { id: 'external-document-accepted', file: owner, suite: suites[0],
-    from: 'if (new URL(entry.view.webContents.getURL()).origin !== storage.capsuleOrigin)', to: 'if (false)' },
+    from: 'if (!page?.capsuleId || URL.parse(page.url)?.origin !== page.capsuleOrigin)', to: 'if (!page?.capsuleId)' },
   { id: 'exact-browser-context-lost', file: pane, suite: suites[1],
-    from: 'if (target === tab.objectLink) {', to: 'if (false) {',
-    pattern: 'shows the original object address without requiring a handshake' }
+    from: 'await api.ui.openObjectLink(target, { browserId: tab.browserId, occurrence })', to: 'await api.ui.openObjectLink(target)',
+    pattern: 'opens a different Capsule with the source occurrence' },
+  { id: 'source-placement-dropped', file: 'apps/desktop/src/main/spatial-link-ingress.ts', suite: suites[2],
+    from: 'const placement = nearbyCapsulePlacement(opening.occurrence)', to: 'const placement = nearbyCapsulePlacement(undefined)',
+    pattern: 'hands the original placement to Capsule' }
 ]
 const files = [owner, pane, 'apps/desktop/src/main/ipc.ts', 'apps/desktop/src/preload/index.ts',
   'apps/desktop/src/main/capsule-presentation.ts', 'apps/desktop/src/main/browser-cold-descriptor.ts',
+  'apps/desktop/src/main/spatial-link-ingress.ts', 'apps/desktop/src/main/desktop-object-link.ts',
+  'apps/desktop/src/shared/object-link-source.ts',
   'apps/desktop/src/shared/browser-object-link.ts', 'packages/core/guides/modules/browser.md',
   'packages/core/src/agentmux-cli-module-skills.ts', 'packages/core/src/generated/agentmux-guides.ts',
   'apps/desktop/scripts/verify-capsule-current-address.mjs', ...suites.map(suite => suite.file)]
 await mkdir(join(root, '.tmp/capsule-current-address-proof'), { recursive: true })
 const output = await mkdtemp(join(root, '.tmp/capsule-current-address-proof/run-'))
 const receipt = { schema: 'agentmux.capsule-current-address-proof.v1', passed: false, output,
-  boundary: 'Original Node Capsule HTTP, BrowserViewManager and global Capsule presentation owner through controlled native ports; production BrowserPane and exact preload-to-registered-Main-IPC dispatch. Native pixels and real process restart belong to the integration proof.',
+  boundary: 'Original Node Capsule HTTP and BrowserViewManager through controlled native ports, production BrowserPane, and the spatial link ingress through its original Capsule port. Exact preload and native restart belong to the Electron proof.',
   inputs: Object.fromEntries(await Promise.all(files.map(async file => [file, hash(await readFile(join(root, file)))]))),
   baseline: [], mutations: [], consumers: [] }
 const publish = () => writeFile(join(output, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
@@ -79,7 +84,7 @@ test:{...base.test,include:[${JSON.stringify(suite.file)}],maxWorkers:1,passWith
     reportSha256: hash(await readFile(report)), consumed: captured.consumed, loaded: captured.loaded }
 }
 try {
-  const callers = execFileSync('rg', ['-n', 'browser:navigate', 'apps/desktop/src/main/ipc.ts', 'apps/desktop/src/preload/index.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n')
+  const callers = execFileSync('rg', ['-n', 'ui:openObjectLink', 'apps/desktop/src/main/ipc.ts', 'apps/desktop/src/preload/index.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n')
   assert.ok(callers.some(line => line.startsWith('apps/desktop/src/main/ipc.ts:')))
   assert.ok(callers.some(line => line.startsWith('apps/desktop/src/preload/index.ts:')))
   receipt.consumers = callers

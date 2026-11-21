@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises'
 import { workbenchRegionBounds } from '@agentmux/layout'
 import type { AgentMuxControlRequest } from '@agentmux/core/control'
 import type { CapsuleInspection } from '@agentmux/core/capsule'
+import { formatHostAddress } from '@agentmux/core/sharing'
 import type { BrowserViewManager } from '../src/main/browser-view-manager'
 import { createCapsuleBrowserDocument } from '../src/main/capsule-presentation'
 import { api } from '../src/renderer/src/lib/api'
@@ -92,6 +93,18 @@ it('opens a background Capsule bookmark with its original identity and same-call
   for (const [id, tab] of Object.entries(tabs)) expect(useAppStore.getState().tabs[id]).toBe(tab)
   expect(useAppStore.getState().layouts.resource!.groups[0]!.activeTabId).toBe(layouts.resource!.groups[0]!.activeTabId)
   assertCapsuleDocument(result.placement.regionId!)
+})
+
+it('passes a qualified Capsule bookmark and its identity to Main without changing the File placement', async () => {
+  const link = formatHostAddress({ alias: 'studio', runtimeId: 'original-node', resource: { kind: 'capsule', capsuleId } })
+  vi.mocked(api.files.readBookmark).mockResolvedValue({ url: link, binary: true })
+  create.mockImplementationOnce(async (id: string, url: string, workspaceId: string) =>
+    ({ ...await nativeCreate(id, endpoint, workspaceId), objectLink: url, capsuleId }))
+  const before = selection(), result = await open('Remote.webloc')
+  expect(result).toMatchObject({ data: { kind: 'not-file', reason: null }, navigation: 'background', outcome: 'opened' })
+  expect(create).toHaveBeenCalledExactlyOnceWith(result.placement.regionId, link, 'resource', undefined, undefined, undefined, capsuleId)
+  expect(api.ui.openObjectLink).not.toHaveBeenCalled()
+  expect(selection()).toEqual(before)
 })
 
 it('opens a Capsule bookmark in the exact background split and preserves every original sibling and selection', async () => {
