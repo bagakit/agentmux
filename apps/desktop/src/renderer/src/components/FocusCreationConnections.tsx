@@ -1,15 +1,16 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { FocusCreationEdge } from '../lib/focus-agent-creations'
-import { focusCardLinkPath } from '../lib/focus-card-link-path'
+import { FOCUS_CREATION_RING_RADIUS, focusCardLinkPath } from '../lib/focus-card-link-path'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 
 const CreatedByIcon = semanticIconComponent('object.agent-created-by')
 const CreatedOthersIcon = semanticIconComponent('object.agent-created-others')
 const linkObstacles = '[data-focus-card-key], .focus-context-group__bucket, .focus-context-group__count, .focus-context-group__pending, .focus-project-lanes__axis, .focus-project-frame__title > :is(button, span), .focus-topic-section'
-const linkContent = '[data-focus-scan-card] .focus-context__copy, .focus-context-group__bucket, .focus-project-lanes__axis, .focus-topic-section'
+const linkContent = '[data-focus-scan-card] .focus-context__copy, [data-focus-card-footer] .focus-creation-mark, .focus-context-group__bucket, .focus-project-lanes__axis, .focus-topic-section'
 
-type Connection = FocusCreationEdge & { path: string }
+type RingCenter = { x: number; y: number }
+type Connection = FocusCreationEdge & { path: string; outgoing: RingCenter; incoming: RingCenter }
 type ConnectionPreview = { index: number; x: number; y: number; placement: 'right-start' | 'top' }
 
 export function FocusCreationMarks({ createdBy, createdAgents }: {
@@ -38,7 +39,6 @@ export function FocusCreationConnections({ edges }: {
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const arrow = useId()
-  const dot = useId()
   const [paths, setPaths] = useState<readonly Connection[]>([])
   const [pointer, setPointer] = useState<ConnectionPreview | null>(null)
   const [keyboard, setKeyboard] = useState<ConnectionPreview | null>(null)
@@ -70,8 +70,12 @@ export function FocusCreationConnections({ edges }: {
         const rect = box(node)
         const mark = node.querySelector(`[data-focus-card-footer] [data-focus-creation-port="${direction}"]`)
         if (!mark || !intersecting(rect, view)) return []
-        const badge = box(mark)
-        return intersecting(badge, view) ? [{ rect, badge, lastMark: !mark.nextElementSibling }] : []
+        const markBox = box(mark)
+        const badge = { x: markBox.left + markBox.width / 2, y: markBox.top + markBox.height / 2 }
+        const clearance = FOCUS_CREATION_RING_RADIUS + 1
+        const fits = badge.x - clearance >= view.left && badge.x + clearance <= view.right &&
+          badge.y - clearance >= view.top && badge.y + clearance <= view.bottom
+        return fits && markBox.width > 0 && markBox.height > 0 ? [{ rect, badge, lastMark: !mark.nextElementSibling }] : []
       })
       const visible = edges.flatMap(pair => {
         const from = endpoint(pair.from, 'outgoing'), to = endpoint(pair.to, 'incoming')
@@ -91,17 +95,20 @@ export function FocusCreationConnections({ edges }: {
           if (intersecting(bounds, view)) content.push(bounds)
         }
       }
+      const relativeCenter = ({ x, y }: RingCenter) => ({ x: x - origin.left, y: y - origin.top })
       const next = visible.flatMap(({ pair, from, to }) => {
         const path = focusCardLinkPath(from.rect, to.rect, origin, view, obstacles, content, {
           outgoing: from.badge, incoming: to.badge, outgoingAtRight: from.lastMark
         })
-        return path ? [{ ...pair, path }] : []
+        return path ? [{ ...pair, path, outgoing: relativeCenter(from.badge), incoming: relativeCenter(to.badge) }] : []
       })
       setPaths(previous => previous.length === next.length &&
         previous.every((item, index) => {
           const current = next[index]
           return current && item.from === current.from && item.to === current.to && item.path === current.path &&
-            item.creator === current.creator && item.child === current.child
+            item.creator === current.creator && item.child === current.child &&
+            item.outgoing.x === current.outgoing.x && item.outgoing.y === current.outgoing.y &&
+            item.incoming.x === current.incoming.x && item.incoming.y === current.incoming.y
         }) ? previous : next)
     }
     function schedule() { if (!frame) frame = window.requestAnimationFrame(measure) }
@@ -186,12 +193,16 @@ export function FocusCreationConnections({ edges }: {
 
   const preview = pointer ?? keyboard
   const active = preview && paths[preview.index]
+  const rings = new Map<string, { card: string; direction: 'incoming' | 'outgoing'; center: RingCenter; emphasized: boolean }>()
+  for (const edge of paths) for (const [direction, card, center] of [
+    ['outgoing', edge.from, edge.outgoing], ['incoming', edge.to, edge.incoming]
+  ] as const) {
+    const key = JSON.stringify([card, direction])
+    rings.set(key, { card, direction, center, emphasized: active === edge || rings.get(key)?.emphasized === true })
+  }
   return <svg ref={svg} className="focus-creation-connections" data-preview={Boolean(active) || undefined}
     aria-label="Agent creation relationships" aria-hidden={paths.length ? undefined : true}>
     <defs>
-      <marker id={dot} viewBox="0 0 8 8" refX="4" refY="4" markerWidth="7" markerHeight="7" markerUnits="userSpaceOnUse">
-        <circle className="focus-creation-dot" cx="4" cy="4" r="2.5" />
-      </marker>
       <marker id={arrow} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto" markerUnits="userSpaceOnUse">
         <path className="focus-creation-arrow" d="M 1 1 L 7 4 L 1 7 Z" />
       </marker>
@@ -211,10 +222,13 @@ export function FocusCreationConnections({ edges }: {
         onBlur={() => setKeyboard(null)}>
         <path className="focus-creation-hit" d={path} />
         <path data-focus-creation-from={from} data-focus-creation-to={to} className="focus-creation-line" d={path}
-          markerStart={`url(#${dot})`} markerEnd={`url(#${arrow})`} />
+          markerEnd={`url(#${arrow})`} />
         {preview?.index === index ? <path className="focus-creation-pulse" d={path} pathLength="100" /> : null}
       </g>
     })}
+    {[...rings].map(([key, { card, direction, center, emphasized }]) => <circle key={key} className="focus-creation-ring"
+      data-focus-creation-ring={direction} data-focus-creation-ring-card={card} data-preview={emphasized || undefined}
+      cx={center.x} cy={center.y} r={FOCUS_CREATION_RING_RADIUS} aria-hidden="true" />)}
     {active && preview ? <CreationConnectionHint key={JSON.stringify([active.from, active.to])} edge={active}
       x={preview.x} y={preview.y} placement={preview.placement} /> : null}
   </svg>

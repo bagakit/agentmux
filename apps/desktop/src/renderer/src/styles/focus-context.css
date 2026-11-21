@@ -524,7 +524,11 @@
 
 .focus-project-board__live { position: relative; }
 .focus-creation-marks { display: inline-flex; align-items: center; align-self: center; flex: none; gap: 4px; }
-[data-focus-card-footer] > .focus-creation-marks { margin-inline-start: auto; }
+[data-focus-card-footer] > .focus-creation-marks {
+  margin-inline-start: auto;
+  /* Keep the circle's right edge clear of the board's thin overlay scrollbar. */
+  margin-inline-end: 6px;
+}
 .focus-creation-mark { display: inline-flex; flex: none; color: var(--text-2); }
 .focus-creation-connections {
   position: absolute;
@@ -545,9 +549,9 @@
 .focus-creation-hit { stroke: transparent; stroke-width: 10px; }
 .focus-creation-underlay { stroke: var(--surface-0); stroke-width: 3.25px; }
 .focus-creation-line { stroke: currentColor; stroke-width: 1.5px; }
-.focus-creation-dot { fill: var(--surface-0); stroke: context-stroke; stroke-width: 1.5px; }
+.focus-creation-ring { fill: none; stroke: currentColor; stroke-width: 1.25px; stroke-dasharray: 2 1.65; stroke-linecap: round; }
 .focus-creation-arrow { fill: context-stroke; }
-.focus-creation-connections[data-preview] .focus-creation-edge:not([data-preview]) { opacity: .38; }
+.focus-creation-connections[data-preview] :is(.focus-creation-edge, .focus-creation-ring):not([data-preview]) { opacity: .38; }
 .focus-creation-edge[data-preview] .focus-creation-line { stroke-width: 2px; }
 .focus-creation-pulse {
   stroke: color-mix(in srgb, var(--text) 76%, var(--green));

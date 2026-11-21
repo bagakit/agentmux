@@ -3,9 +3,10 @@ type Box = Pick<DOMRectReadOnly, 'left' | 'top' | 'right' | 'bottom'>
 type Segment = { end: Point; controls?: [Point, Point] }
 type Port = { tip: Point; normal: Point }
 type Arrival = Port & { approach: Point; approachLength: number; approachCost: number; control(reach: number): Point }
-type CreationAnchors = { outgoing: Box; incoming: Box; outgoingAtRight: boolean }
+type CreationAnchors = { outgoing: Point; incoming: Point; outgoingAtRight: boolean }
 
 const arrowClearance = 9
+export const FOCUS_CREATION_RING_RADIUS = 7.5
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 const contains = (box: Box, point: Point) => point.x >= box.left && point.x <= box.right && point.y >= box.top && point.y <= box.bottom
@@ -35,10 +36,10 @@ function arrowFits({ tip, normal }: Port, view: Box) {
     contains(view, { x: tail.x + 2.5 * normal.y, y: tail.y + 2.5 * normal.x })
 }
 
-function badgePort(box: Box, badge: Box, side: 'bottom' | 'right'): Port {
+function badgePort(badge: Point, side: 'bottom' | 'right'): Port {
   return side === 'bottom'
-    ? { tip: { x: (badge.left + badge.right) / 2, y: box.bottom }, normal: { x: 0, y: 1 } }
-    : { tip: { x: box.right, y: (badge.top + badge.bottom) / 2 }, normal: { x: 1, y: 0 } }
+    ? { tip: { x: badge.x, y: badge.y + FOCUS_CREATION_RING_RADIUS }, normal: { x: 0, y: 1 } }
+    : { tip: { x: badge.x + FOCUS_CREATION_RING_RADIUS, y: badge.y }, normal: { x: 1, y: 0 } }
 }
 
 // Score the painted curve rather than giving a straight corner a clear route it never paints.
@@ -111,7 +112,7 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
     y: clamp(point.y, view.top + 1, view.bottom - 1)
   })
   const starts = anchors
-    ? [badgePort(from, anchors.outgoing, 'bottom'), ...(anchors.outgoingAtRight ? [badgePort(from, anchors.outgoing, 'right')] : [])]
+    ? [badgePort(anchors.outgoing, 'bottom'), ...(anchors.outgoingAtRight ? [badgePort(anchors.outgoing, 'right')] : [])]
       .filter(port => contains(view, outward(port, 1)))
     : connectionPorts(from, to, view)
   const surfaces = [...new Set([from, to, ...obstacles])]
@@ -124,8 +125,8 @@ export function focusCardLinkPath(from: Box, to: Box, origin: Box, view: Box, ob
       control: reach => inView(outward(port, reach)) }
   }
   const centered = anchors ? [] : connectionPorts(to, to, view)
-  const destinations = anchors ? [badgePort(to, anchors.incoming, 'right'), badgePort(to, anchors.incoming, 'bottom')]
-    .filter(port => arrowFits(port, view)).slice(0, 1) : connectionPorts(to, from, view).filter(port => arrowFits(port, view))
+  const destinations = (anchors ? [badgePort(anchors.incoming, 'right'), badgePort(anchors.incoming, 'bottom')]
+    : connectionPorts(to, from, view)).filter(port => arrowFits(port, view))
   const ends = destinations.flatMap(port => {
     const projected = arrival(port)
     // Keep the same edge available when its nearest landing point sits behind a heading.
