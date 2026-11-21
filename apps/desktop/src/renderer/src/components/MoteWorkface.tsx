@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { useAppStore } from '../store'
 import { requestDesktopFocusWorkfaceReveal } from '../lib/desktop-presentation'
 import { MoteWorkfaceContext, useMoteWorkfaceScope, type MoteWorkfaceScope, type MoteRolloverStart } from '../lib/mote-workface'
-import { moteMainServicePolicy, moteMainServicePresentation } from '../lib/mote-main-service'
+import { moteMainServicePresentation } from '../lib/mote-main-service'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 import { showMoteConversation } from '../lib/mote-conversation-mode'
 import { confirmedMoteReference } from '../lib/mote-materials-actions'
@@ -279,7 +279,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     serviceSession.control.hostId === currentMain?.hostId && serviceSession.control.agentSessionId === currentMain?.sessionId &&
     (entryRecovery.status === 'unavailable' || entryRecovery.status === 'unconfirmed') ? entryRecovery.status : null
   const service = recovery && scope && main && entryRecovery.issue
-    ? moteMainServicePresentation(recovery, moteMainServicePolicy(scope, main), pendingCreation, entryRecovery.issue) : null
+    ? moteMainServicePresentation(recovery, pendingCreation, entryRecovery.issue) : null
   const mainService = service && serviceSession?.kind === 'agent' ? { hostId: serviceSession.control.hostId, agentSessionId: serviceSession.control.agentSessionId,
     runId: serviceSession.control.run.runId, composerHint: service.hint } : undefined
   const context = useMemo(() => scope ? { ...scope, floating, defaultConversation: defaults.conversation, presentation, section, memberIntent, entryToken, bodyVisible: showOriginal && !calendarOpen, mainService,
@@ -335,7 +335,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
       {selectedMain && currentMain && readingMain?.sessionId !== currentMain.sessionId ? <div className="mote-workface__handoff" role="status">主 Agent 已更换，原对话和草稿保留。<button type="button" onClick={showDiscussion}>返回当前主对话</button></div> : null}
       {service ? <div className="mote-main-service" data-mote-main-service>
         <ServiceWindowNotice notice={{ kind: 'indeterminate', notice: { step: service.title, mode: service.mode, restore: service.restore } }}
-          actions={service.action ? <Button type="button" onClick={service.action === 'settings' ? event => openSettings(event.currentTarget) : showNewRound}>{service.label}</Button> : undefined} />
+          actions={service.action ? <Button type="button" onClick={showNewRound}>{service.label}</Button> : undefined} />
       </div> : null}
       {scope && (floating ? floatingActionsHost : sharedFrame?.actionsHost) ? createPortal(<>
         {!floating && visible && !standaloneFile ? conversations : null}

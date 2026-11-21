@@ -2633,7 +2633,16 @@ export class AgentMuxRpcService {
             const routed=main?.identity?await journal.readMoteMainInputRoute(main.identity,key.submissionId):null
             if(routed||original.input||original.record)throw new AgentMuxError('This Query already belongs to its original input producer. No new Main was created.','MOTE_MAIN_INPUT_PREEXISTING')
             const decision=main&&await this.evaluateMoteRollover(main,key,journal,context)
-            const frozen=(value:import('./mote/main-period.js').MoteMainRolloverDecision)=>{const {evaluatedAt:_now,...original}=value;return original}
+            const enteredWithoutReceipt = 'continuity' in intent.rollover && intent.rollover.continuity.operationId === undefined
+            const frozen = (value: import('./mote/main-period.js').MoteMainRolloverDecision) => {
+              const { evaluatedAt: _now, ...original } = value
+              if (enteredWithoutReceipt && 'continuity' in original) {
+                // The original observation may be joined by a recovery receipt before Start.
+                const { previousRun, evidence } = original.continuity
+                return { ...original, continuity: { previousRun, state: evidence.state } }
+              }
+              return original
+            }
             if(decision?.status!=='due'||!decision.decision||request.requestId!==intent.rollover.creationOperationId||intent.deferredInput?.operationId!==intent.rollover.queryOperationId||!isDeepStrictEqual(frozen(decision.decision),frozen(intent.rollover)))throw new AgentMuxError('The original rollover policy, role or activity changed. Keep this Query and inspect its original source.','MOTE_MAIN_CHANGED')
           }
         }
@@ -5251,10 +5260,13 @@ export class AgentMuxRpcService {
           if (concurrent.intentDigest !== digest || concurrent.roleRevision !== expectedRoleRevision || !isDeepStrictEqual(concurrent.key,key)) throw new AgentMuxError('This logical main input already names another original role, target or content. Keep its original input key.', 'AGENT_PROMPT_OPERATION_CONFLICT')
           route = concurrent
         } else {
-          // Only a new logical Query can change its Main. A pre-existing input
-          // producer or retained route keeps its original Session and operation.
-          rollover=await this.evaluateMoteRollover(main,key,journal,context)
-          if(rollover.status==='due')return {route:null,record:null,input:null,disposition:'rollover-required',rollover}
+          // A new logical Query may move. Exact turn conditions and captures
+          // belong to the original Session and cannot be carried by Main setup.
+          if (!submit.afterSubmissionId && !submit.preparationRetry && submit.admissionIntent?.kind !== 'native-conversation' &&
+            !submit.capturedContext && !submit.inputContext && !submit.moteSource) {
+            rollover = await this.evaluateMoteRollover(main, key, journal, context)
+            if (rollover.status === 'due') return { route: null, record: null, input: null, disposition: 'rollover-required', rollover }
+          }
           // Validate an existing Host capture before freezing a new role route. This read grants no input authority.
           if (submit.capturedContext) await resolveAgentInputContextCapture({reference:submit.capturedContext.reference,
             agentSessionId:submit.agentSessionId,expectedRun:submit.expectedRun,operationId:submit.operationId,prompt:submit.prompt,
@@ -5369,31 +5381,51 @@ export class AgentMuxRpcService {
               queryInputKey,policyRevision,policy:choice,evaluatedAt:Date.now(),queryOperationId:operationId,creationOperationId},issue:null}
           }
         }
-        if(policy?.kind==='idle') {
-          rollover={status:'unconfirmed',decision:null,issue:'The original Main dialogue idle source is unconfirmed. Its existing input remains available.'}
-          const original=originalMain?.session,continuity=original?.continuity
-          // A stored failure is not a live death detector. Only this exact ended
-          // Run's still-current Core receipt may qualify a separately new Query.
-          if(originalMain&&original&&continuity?.kind==='unavailable'&&continuity.reason==='native-handle-unavailable'&&
-            continuity.agentSessionId===original.agentSessionId&&continuity.previousRun.runId===queryInputKey.expectedRun.runId&&
-            !continuity.newRun&&continuity.evidence.kind==='run-ended'&&
-            isDeepStrictEqual(original.continuityOperations?.[continuity.operationId],continuity)&&
-            (!continuity.moteMainEntry||continuity.moteMainEntry.expectedRoleRevision===main.roleRevision&&sameMoteMainEntrySource(continuity.moteMainEntry,{target:main.target,expectedRoleRevision:main.roleRevision,reference:main.current}))) {
-            const observed=await originalMain.scope.client.statusAgent(original.agentSessionId),current=observed.session
-            if(observed.run.runId===queryInputKey.expectedRun.runId&&['exited','interrupted'].includes(observed.run.state)&&
-              current.agentSessionId===original.agentSessionId&&current.run.runId===queryInputKey.expectedRun.runId&&
-              !current.nativeHandle&&!current.observedNativeHandle&&!current.nativeSourceObservation&&
-              isDeepStrictEqual(current.continuity,continuity)&&isDeepStrictEqual(current.continuityOperations?.[continuity.operationId],continuity)&&
-              !Object.values(current.continuityOperations??{}).some(operation=>operation.previousRun.runId===queryInputKey.expectedRun.runId&&unconfirmedMoteMainEntryOperation(operation))) {
-              const source={operationId:continuity.operationId,previousRun:continuity.previousRun,reason:'native-handle-unavailable' as const,evidence:continuity.evidence}
-              const choice={kind:'continuity-unavailable' as const,idleMs:policy.idleMs}
-              const policyRevision=createHash('sha256').update(JSON.stringify([main.identity,choice,source])).digest('hex')
-              const creationOperationId='mote-rollover:'+createHash('sha256').update(JSON.stringify([main.identity,main.roleRevision,policyRevision,operationId])).digest('hex')
-              await this.ports.moteDialogue?.mainInput?.assertCurrent(main,context.signal)
-              return {status:'due',decision:{target:main.target,expectedRoleRevision:main.roleRevision,reference:main.current,
-                queryInputKey,policyRevision,policy:choice,continuity:source,evaluatedAt:Date.now(),queryOperationId:operationId,creationOperationId},issue:null}
+        const original = originalMain?.session
+        const continuity = original?.continuity
+        const unavailableReceipt = original && continuity?.kind === 'unavailable' &&
+          (continuity.reason === 'native-handle-unavailable' || continuity.reason === 'native-conversation-absent') &&
+          continuity.agentSessionId === original.agentSessionId && continuity.previousRun.runId === queryInputKey.expectedRun.runId &&
+          !continuity.newRun && continuity.evidence.kind === 'run-ended' &&
+          isDeepStrictEqual(original.continuityOperations?.[continuity.operationId], continuity) &&
+          (!continuity.moteMainEntry || continuity.moteMainEntry.expectedRoleRevision === main.roleRevision &&
+            sameMoteMainEntrySource(continuity.moteMainEntry, { target: main.target, expectedRoleRevision: main.roleRevision, reference: main.current }))
+          ? { operationId: continuity.operationId, previousRun: continuity.previousRun, reason: continuity.reason, evidence: continuity.evidence } as const
+          : undefined
+
+        // Resolve the exact source before freezing the route. A cold first send
+        // can observe native-source absence without creating a recovery attempt.
+        const canObserveNewFailure = !continuity || continuity.kind === 'reattachable'
+        if (originalMain && original && (unavailableReceipt ||
+          canObserveNewFailure && !original.nativeHandle && !original.observedNativeHandle && !original.nativeSourceObservation)) {
+          const observed = await originalMain.scope.client.statusAgent(original.agentSessionId,
+            { inspectNativeRecoverySource: true })
+          const { session: current, run } = observed
+          if (observed.nativeRecoverySourceUnavailable && run.runId === queryInputKey.expectedRun.runId && (run.state === 'exited' || run.state === 'interrupted') &&
+            current.agentSessionId === original.agentSessionId && current.run.runId === run.runId &&
+            !current.nativeHandle && !current.observedNativeHandle && !current.nativeSourceObservation &&
+            !Object.values(current.continuityOperations ?? {}).some(operation =>
+              operation.previousRun.runId === run.runId && unconfirmedMoteMainEntryOperation(operation))) {
+            const retained = unavailableReceipt && isDeepStrictEqual(current.continuity, continuity) &&
+              isDeepStrictEqual(current.continuityOperations?.[unavailableReceipt.operationId], continuity) ? unavailableReceipt : undefined
+            const firstObservation = canObserveNewFailure && isDeepStrictEqual(current.continuity, continuity)
+              ? { previousRun: { runId: run.runId }, reason: 'native-handle-unavailable' as const,
+                  evidence: { kind: 'run-ended' as const, state: run.state, observedAt: run.observedAt } }
+              : undefined
+            const source = retained ?? firstObservation
+            if (source) {
+              const choice = { kind: 'continuity-unavailable' as const }
+              const policyRevision = createHash('sha256').update(JSON.stringify([main.identity, choice,
+                source.previousRun, source.evidence.state])).digest('hex')
+              const creationOperationId = 'mote-rollover:' + createHash('sha256').update(JSON.stringify([main.identity, main.roleRevision, policyRevision, operationId])).digest('hex')
+              await this.ports.moteDialogue?.mainInput?.assertCurrent(main, context.signal)
+              return { status: 'due', decision: { target: main.target, expectedRoleRevision: main.roleRevision, reference: main.current,
+                queryInputKey, policyRevision, policy: choice, continuity: source, evaluatedAt: Date.now(), queryOperationId: operationId, creationOperationId }, issue: null }
             }
           }
+        }
+        if(policy?.kind==='idle') {
+          rollover={status:'unconfirmed',decision:null,issue:'The original Main dialogue idle source is unconfirmed. Its existing input remains available.'}
           const latest=await journal.latestMoteMainInputRoute(main.identity,main.roleRevision)
           if(latest) {
             const scopes=(await this.clients()).filter(scope=>scope.hostId===latest.reference.hostId),scope=scopes.length===1?scopes[0]:undefined

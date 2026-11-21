@@ -5169,7 +5169,7 @@ export class AgentMuxClient {
     return subject
   }
 
-  async statusAgent(agentSessionId: string): Promise<AgentMuxAgentRuntimeStatus> {
+  async statusAgent(agentSessionId: string, options?: { inspectNativeRecoverySource: true }): Promise<AgentMuxAgentRuntimeStatus> {
     this.requireConnected()
     await this.resolveRawAgentSession(agentSessionId)
     const durable = await this.currentStoredAgentSession(agentSessionId)
@@ -5211,7 +5211,10 @@ export class AgentMuxClient {
       terminalCapabilityUnverified: session.terminalCapability !== undefined || session.terminalFrontend !== undefined && session.terminalFrontend.state !== 'attached'
     }, Date.now())
     const interactionResponseUnavailableReason = session.pendingInteraction && agentInteractionResponseUnavailableReason(session.pendingInteraction)
+    const nativeRecoverySourceUnavailable = options?.inspectNativeRecoverySource &&
+      await this.recovery.observeNativeRecoverySourceUnavailable(session, projectedRun)
     return {
+      ...(nativeRecoverySourceUnavailable ? { nativeRecoverySourceUnavailable: true as const } : {}),
       session: structuredClone(session),
       run: projectedRun,
       capabilities,

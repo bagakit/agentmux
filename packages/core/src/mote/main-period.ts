@@ -19,8 +19,8 @@ export type MoteMainRolloverDecision = { target:MotePreferencesTarget; expectedR
   policyRevision:string; evaluatedAt:number; queryOperationId:string; creationOperationId:string } & (
   { policy:Extract<MoteMainRolloverPolicy,{kind:'idle'}>; activity:{inputKey:AgentPromptInputKey;run:AgentMuxRunRef;sourceId:string;sequence:number;idleSince:number} }
   | { policy:{kind:'executor-change';previousExecutorId:string;executorId:string}; queryInputKey:Extract<AgentPromptInputKey,{kind:'prompt'}>; activity?:never }
-  | { policy:{kind:'continuity-unavailable';idleMs:number}; queryInputKey:Extract<AgentPromptInputKey,{kind:'prompt'}>; activity?:never;
-      continuity:{operationId:string;previousRun:AgentMuxRunRef;reason:'native-handle-unavailable';evidence:{kind:'run-ended';state:'exited'|'interrupted';observedAt:number}} })
+  | { policy:{kind:'continuity-unavailable'; /** Retained only on already persisted periods. */ idleMs?:number}; queryInputKey:Extract<AgentPromptInputKey,{kind:'prompt'}>; activity?:never;
+      continuity:{operationId?:string;previousRun:AgentMuxRunRef;reason:'native-handle-unavailable'|'native-conversation-absent';evidence:{kind:'run-ended';state:'exited'|'interrupted';observedAt:number}} })
 export type MoteMainRolloverReading = {status:'keep-current'|'not-due'|'due'|'unconfirmed';decision:MoteMainRolloverDecision|null;issue:string|null}
 export function parseMoteMainPeriod(value: unknown): MoteMainPeriod {
  const p=rpcRecord(value,['id','roleRevision','reference','startedAt','endedAt','start','end','range'],'CONTROL_PROTOCOL_ERROR')
@@ -57,10 +57,10 @@ export function parseMoteMainRolloverDecision(value:unknown,code:'INVALID_CONTRO
  if(p.policy && typeof p.policy==='object' && 'kind' in p.policy && p.policy.kind==='continuity-unavailable') {
   const policy=rpcRecord(p.policy,['kind','idleMs'],code),source=rpcRecord(p.continuity,['operationId','previousRun','reason','evidence'],code)
   const run=rpcRecord(source.previousRun,['runId'],code),evidence=rpcRecord(source.evidence,['kind','state','observedAt'],code)
-  if(!Number.isSafeInteger(policy.idleMs)||Number(policy.idleMs)<=0||p.activity!==undefined||p.queryInputKey===undefined||
-    typeof source.operationId!=='string'||!source.operationId.trim()||/[\0\r\n]/u.test(source.operationId)||
+  if((policy.idleMs!==undefined&&(!Number.isSafeInteger(policy.idleMs)||Number(policy.idleMs)<=0))||p.activity!==undefined||p.queryInputKey===undefined||
+    (source.operationId!==undefined&&(typeof source.operationId!=='string'||!source.operationId.trim()||/[\0\r\n]/u.test(source.operationId)))||
     typeof run.runId!=='string'||!run.runId||run.runId!==(p.queryInputKey as Extract<AgentPromptInputKey,{kind:'prompt'}>).expectedRun.runId||
-    source.reason!=='native-handle-unavailable'||evidence.kind!=='run-ended'||!['exited','interrupted'].includes(evidence.state as string)||
+    (source.reason!=='native-handle-unavailable'&&source.reason!=='native-conversation-absent')||evidence.kind!=='run-ended'||!['exited','interrupted'].includes(evidence.state as string)||
     !Number.isSafeInteger(evidence.observedAt)||Number(evidence.observedAt)<0)throw new AgentMuxError('The original unavailable continuity source is invalid.',code)
   return p as MoteMainRolloverDecision
  }

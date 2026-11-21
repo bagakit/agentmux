@@ -21,7 +21,7 @@ import { type AgentMuxLifecycleReservation } from '../agent-session-store.js';
 import { agentLifecycleOperationIdentity } from "../agent-session-identity.js";
 import { normalizeAgentContinuityPolicy, parseAgentContinuityTrigger, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult } from './continuity-contract.js'
 import { parseAgentContinuityControlInput, sameAgentContinuityControlInput, type AgentMuxContinuityControlInput, type AgentMuxContinuityControlReceipt, type AgentMuxContinuityControlResult } from './control-contract.js'
-import type { AgentMuxAgentSession, AgentMuxRunRef, AgentMuxStoredAgentSession } from '../types.js'
+import type { AgentMuxAgentSession, AgentMuxRun, AgentMuxRunRef, AgentMuxStoredAgentSession } from '../types.js'
 import type { AgentMuxAgentResumeInput, AgentMuxAgentReopenInput } from './resume-contract.js'
 import { safeId } from '../agent-runtime-helpers.js'
 import type { AgentSessionRecoveryPorts } from './ports.js'
@@ -110,6 +110,19 @@ export class AgentSessionRecoveryService {
     this.continuityInputsUnsubscribe = this.ports.events.publisher.onStatusEvent(event => {
       if (event.type === 'agent-session') this.continuityInputs.observe(this.ports.sessions.registry.get(event.session.agentSessionId))
     })
+  }
+
+  /** Report what the exact ended Run can resume now, without creating a recovery attempt. */
+  async observeNativeRecoverySourceUnavailable(session: AgentMuxAgentSession, run: AgentMuxRun): Promise<boolean> {
+    if (!sameRun(session.run, run) || (run.state !== 'exited' && run.state !== 'interrupted') ||
+        session.nativeHandle || session.observedNativeHandle || session.nativeSourceObservation ||
+        this.ports.providers.providers.get(session.providerId).catalog.resumeStrategy.kind !== 'provider-native') return false
+    const store = this.ports.sessions.store
+    if (await store.readLifecycleReservation(session.agentSessionId)) return false
+    const current = await store.readMetadata(session.agentSessionId)
+    return Boolean(current && sameRun(current.run, run) && isDeepStrictEqual(current.continuity, session.continuity) &&
+      !current.nativeHandle && !current.observedNativeHandle && !current.nativeSourceObservation &&
+      !this.ports.sessions.registry.isDurabilityUnconfirmed(session.agentSessionId))
   }
 
   async ensureAgentContinuity(
