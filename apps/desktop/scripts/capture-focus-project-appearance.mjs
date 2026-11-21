@@ -33,6 +33,7 @@ const receipt = { schema: 'agentmux.focus-project-appearance-capture.v1', captur
   boundary: 'Private Electron Renderer with actual App, GlobalFocusSurface, FocusFilters, Store and Workbench; maintained typed preview API. Only PTY/Agent and unused Monaco painting leaves isolated. No live Runtime, native Run proof, installation, user navigation or restart.' }
 try {
   assert.ok(!process.env.AGENTMUX_FOCUS_APPEARANCE_STYLE_MUTANT || ['oversized-menu', 'unbounded-menu', 'search-overflow', 'wrapped-footer', 'starved-search', 'preferences-scale', 'selected-frame'].includes(process.env.AGENTMUX_FOCUS_APPEARANCE_STYLE_MUTANT), 'Known actual style inverse')
+  assert.ok(!process.env.AGENTMUX_FOCUS_PROMPT_MUTATION || process.env.AGENTMUX_FOCUS_PROMPT_MUTATION === 'leave-preview', 'Known prompt mutation')
   receipt.sourceResolution = { loadedDist: false, resolution: 'Current workspace public export source aliases; no Desktop build or unrelated dist scan.' }
   const workspaceSource = { name: 'current-workspace-public-sources', setup(builder) {
     // Preserve Vite's asset URL contract for the unused PDF leaf; emit the real
@@ -67,6 +68,13 @@ try {
     builder.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async ({ path }) => {
       if (!path.startsWith(root + '/') || path.includes('/node_modules/')) return
       const source = await readFile(path, 'utf8'); inputs.set(path, hash(source)); const component = path.slice(path.lastIndexOf('/') + 1)
+      if (component === 'MoteTaskAction.tsx' && process.env.AGENTMUX_FOCUS_PROMPT_MUTATION === 'leave-preview') {
+        const anchor = 'changePreview(null); setEditing(key)'
+        assert.equal(source.split(anchor).length, 2, 'Unique original entry to the prompt editor')
+        const contents = source.replace(anchor, 'changePreview(null)')
+        transformations.push({ path: relative(root, path), mutant: 'leave-preview', before: hash(source), compiledSource: hash(contents) })
+        return { contents, loader: 'tsx' }
+      }
       if (component === 'SessionPane.tsx') {
         const code = `import{createElement as h,useEffect}from'react';import{useAppStore}from${JSON.stringify(join(desktop, 'src/renderer/src/store.ts'))};export function SessionPane({sessionId,linkOrigin}){const key=linkOrigin.tabId+'/'+linkOrigin.regionId;useEffect(()=>{window.presentationLeaves.mounts.push(key);return()=>window.presentationLeaves.unmounts.push(key)},[key]);const draft=useAppStore(s=>s.agentComposerDrafts[sessionId]??'');return h('section',{'data-fixture-session':sessionId,'data-owner-tab':linkOrigin.tabId,'data-owner-region':linkOrigin.regionId,style:{display:'flex',flexDirection:'column',height:'100%',minHeight:0,padding:'16px',gap:'12px'}},h('small',{style:{color:'var(--text-muted)'}},'Isolated PTY painting · '+linkOrigin.regionId),h('strong',null,'Original Agent work surface'),h('textarea',{'aria-label':'Original draft '+key,value:draft,readOnly:true,style:{width:'100%',flex:1,minHeight:'80px',resize:'none'}}))}`
         transformations.push({ path: relative(root, path), isolated: 'PTY/Agent painting only', sourceSHA256: hash(source), loadedSHA256: hash(code) }); return { contents: code, loader: 'js' }
@@ -101,8 +109,8 @@ try {
       }
       if (['oversized-menu', 'unbounded-menu'].includes(mutant) && path.endsWith('/styles/focus-project-menu.css')) {
         assert.ok(['oversized-menu', 'unbounded-menu'].includes(mutant), 'Known original style inverse')
-        const before = mutant === 'oversized-menu' ? 'width: min(248px, calc(100vw - 16px));' : 'max-height: calc(100vh - 16px);'
-        const after = mutant === 'oversized-menu' ? 'width: min(500px, calc(100vw - 16px));' : 'max-height: none;'
+        const before = mutant === 'oversized-menu' ? 'inline-size: max-content;' : 'max-height: calc(100vh - 16px);'
+        const after = mutant === 'oversized-menu' ? 'inline-size: 410px;' : 'max-height: none;'
         assert.equal(source.split(before).length, 2, 'Unique actual style source anchor')
         contents = source.replace(before, after)
         transformations.push({ path: relative(root, path), mutant, before: hash(source), compiledSource: hash(contents) })

@@ -44,10 +44,10 @@ app.whenReady().then(async () => { try {
     if (!await read("(()=>{const e=document.querySelector('.global-focus-surface');return !!e&&!e.hidden&&!e.closest('[inert]')&&getComputedStyle(e).display!=='none'})()")) await click('button.surface-navigation__focus')
     await until('actual visible Focus surface', () => read("(()=>{const e=document.querySelector('.global-focus-surface');return window.appearanceProof.facts().mainSurface==='agents'&&!!e&&!e.hidden&&!e.closest('[inert]')&&e.getBoundingClientRect().height>0})()"))
   }
-  const frame = async (file, label, target = 'group') => {
+  const frame = async (file, label, target = 'group', keepPointer = false) => {
     const settingsTarget = ['settings', 'preview'].includes(target)
     if (!settingsTarget && target !== 'local' && target !== 'launcher' && target !== 'workface') await ensureFocus(); await settle()
-    if(groupDiscussion){const viewport=await read('({width:innerWidth,height:innerHeight})');await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:viewport.width-3,y:viewport.height/2});await settle()}
+    if(groupDiscussion&&!keepPointer){const viewport=await read('({width:innerWidth,height:innerHeight})');await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:viewport.width-3,y:viewport.height/2});await settle()}
     const before=await geometry(target)
     if(groupDiscussion||neutralSurfaces||selectionSettings||savedInProject||takeoverRecipients) assert.equal(before.appearance,file.startsWith('light-')?'light':'dark','Actual theme matches the captured scene')
     assert.equal(before.mainSurface,['launcher','workface'].includes(target) ? 'workbench' : 'agents');assert.equal(before.focusView,'list');if(!settingsTarget&&!['launcher','workface'].includes(target))assert.ok(before.visible&&before.focus.width>0&&before.focus.height>0,'Actual Focus or its saved-input modal '+file)

@@ -2,11 +2,27 @@ const assert = require('node:assert/strict')
 
 module.exports = async function captureCompactDiscussion({win,read,click,frame,until,settle,result,key}) {
   const menu = '[data-focus-project-preferences]'
+  const preview = '[data-prompt-preview="analyze"]'
+  const editor = '[data-prompt-editor="analyze"] textarea'
+  const analyze = '[data-mote-task-action-id="analyze"]'
+  const previewLayout = () => read(`(()=>{
+    const panel = document.querySelector('${preview}')
+    if (!panel) return null
+    const row = panel.parentElement, sheet = panel.firstElementChild
+    const rect = e => { const r = e.getBoundingClientRect(); return { top:r.top,bottom:r.bottom,height:r.height,width:r.width } }
+    return { panel:rect(panel), row:rect(row), sheet:rect(sheet), next:rect(row.nextElementSibling.firstElementChild),
+      activeTransitions:panel.getAnimations().length, styles:[panel,row,sheet].map(e=>[getComputedStyle(e).blockSize,getComputedStyle(e).contain]) }
+  })()`)
+  const bounds = selector => read(`(()=>{const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return{width:r.width,x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+  const move = async selector => {
+    const {x,y} = await bounds(selector)
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x,y})
+  }
   let openedAt
   const close = async () => { await key('Escape'); await until('original menu closes',()=>read(`!document.querySelector('${menu}')`)) }
   const open = async (collection=false) => {
     openedAt=Date.now()
-    await click(`[aria-label="${collection?'Container preferences · Research':'Project preferences · AgentMux'}"]`)
+    await click(`[aria-label="${collection?'Collection preferences · Research':'Project preferences · AgentMux'}"]`)
     await until('one original discussion owner',()=>read(`document.querySelectorAll('${menu} [data-mote-task-action]').length===1`))
     assert.equal(await read(`document.querySelectorAll('${menu} [data-mote-task-action-id]').length`),3)
   }
@@ -18,13 +34,42 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   const selected = '.focus-context[data-session-id="alpha-working"]'
   await click(selected)
   await until('original card becomes selected',()=>read(`document.querySelector('${selected}')?.classList.contains('is-selected')`))
-  const selection = await read(`(()=>{const e=document.querySelector('${selected}'),s=getComputedStyle(e),other=[...document.querySelectorAll('.focus-context[data-session-id]')].find(n=>n!==e&&!n.classList.contains('is-selected'));return{selected:e.dataset.sessionId,shadow:s.boxShadow,border:s.borderColor,neighbor:other?.dataset.sessionId,neighborShadow:other?getComputedStyle(other).boxShadow:null}})()`)
-  assert.ok(selection.neighbor);assert.notEqual(selection.shadow,selection.neighborShadow,'Selected card has a distinct original style')
+  const selection = await read(`(()=>{const e=document.querySelector('${selected}'),other=[...document.querySelectorAll('.focus-context[data-session-id]')].find(n=>n!==e&&!n.classList.contains('is-selected'));return{selected:e.dataset.sessionId,neighbor:other?.dataset.sessionId}})()`)
+  assert.ok(selection.neighbor)
   result.scenarios.push({label:'Actual selected card beside an unselected original card',...selection})
   await open()
   assert.equal(await read(`document.querySelectorAll('${menu} input,${menu} [data-focus-project-appearance],${menu} .focus-project-preferences__actions').length`),0,'Default actions are not a settings form')
   assert.equal(await read(`document.querySelector('${menu} [aria-label="Project appearance"]').getAttribute('aria-expanded')`),'false')
   await frame('dark-compact-default-1440.png','Compact original actions beside the actual selected card','menu')
+  const compactWidth = (await bounds(menu)).width
+  assert.ok(compactWidth < 230, 'Collapsed menu follows its actual item labels')
+  assert.equal(await read(`document.querySelector('${analyze}').title`),'','Full prompt replaces the native tooltip')
+  await move(analyze)
+  await until('full prompt expands in the same menu', () => read(`Boolean(document.querySelector('${menu} ${preview}'))`))
+  const mixedWidth = await read(`(async()=>{
+    const e=document.querySelector('${menu}'), panel=e.querySelector('${preview}')
+    const motion=[...e.getAnimations(),...panel.getAnimations()]
+    if (!motion.length) return null
+    for (const item of motion) { item.pause(); item.currentTime=item.effect.getTiming().duration*.32 }
+    await new Promise(requestAnimationFrame);window.focusPromptFixtureMotion=motion
+    return e.getBoundingClientRect().width
+  })()`)
+  assert.ok(mixedWidth > compactWidth && mixedWidth < 410, 'Actual width animates between collapsed and open')
+  await frame('dark-prompt-opening-1440.png','Expanded in the same popover, measured during width and reveal motion','menu',true)
+  await read('window.focusPromptFixtureMotion.forEach(animation=>animation.play())')
+  await until('wide preview width settles',async()=> (await bounds(menu)).width >= 400)
+  await until('reveal motion settles', async()=>{const layout=await previewLayout();return layout&&!layout.activeTransitions})
+  const wideLayout = await previewLayout()
+  assert.ok(wideLayout.next.top - wideLayout.sheet.bottom < 10, 'The next action directly follows the preview: ' + JSON.stringify(wideLayout))
+  await move(`${preview} .mote-task-prompt__body`)
+  await frame('dark-prompt-hover-1440.png','The pointer moves from the action into the complete prompt','menu',true)
+  const hoveredText = await read(`document.querySelector('${preview} .mote-task-prompt__body').textContent`)
+  assert.ok(hoveredText.length > 45,'The same menu contains the full production prompt rather than the short action description')
+  await click(`${preview} button`)
+  await until('original prompt opens the exact task editor',()=>read(`document.activeElement.matches('${editor}')`))
+  assert.equal(await read(`document.querySelector('${editor}').value`),hoveredText)
+  assert.ok(Object.values((await read('window.appearanceProof.discussionFacts()')).controls).every(value=>value===0),'Reading and editing produce no Runtime operations')
+  await frame('dark-prompt-editor-1440.png','Clicking the prompt enters a focused editor without sending','menu',true)
   await close();win.setContentSize(420,900);await read("window.appearanceProof.theme('light')");await settle()
   await click(selected)
   await until('narrow selected original card is reachable',()=>read(`(()=>{const e=document.querySelector('${selected}'),r=e.getBoundingClientRect();return e.classList.contains('is-selected')&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()`))
@@ -49,7 +94,7 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await until('honest preview unavailable receipt',()=>read(`Boolean(document.querySelector('${menu} .mote-task-action__result'))`))
   await click('.mote-task-action__result summary')
   const task = await read(`(()=>{const e=document.querySelector('${menu} .mote-task-action__result');return{prompt:e.querySelector('pre').textContent,status:e.querySelector('[role=status]').textContent}})()`)
-  assert.ok(task.prompt.startsWith('从旁分析这个组'));assert.ok(task.status.includes('preview'))
+  assert.equal(task.prompt,hoveredText,'The full preview is the exact body supplied by the original action');assert.ok(task.status.includes('preview'))
   assert.ok(!task.prompt.includes('Group reference data (JSON):')&&!task.prompt.includes('alpha-working'),'Task body contains intent rather than card facts')
   result.scenarios.push({label:'Reference-first task details with original unavailable reply',...task})
   await frame('dark-compact-task-details-420.png','Task details retain the consultation body without a card snapshot','menu')
@@ -57,15 +102,38 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   assert.equal(await read(`document.querySelector('${menu} [aria-label="Project appearance"]')===null`),true,'Collection has no Project editor')
   const projectChoice='[aria-label="Project for new Agent"]'
   assert.equal(await read(`document.querySelector(${JSON.stringify(projectChoice)}).dataset.value`),'','Collection does not infer an active Project')
-  await click('[aria-label="Project for new Agent"]');await choice('[role="menuitemradio"]','Design Systems')
+  await click('[aria-label="Project for new Agent"]');await choice('[role="option"]','Design Systems')
   const target = await read(`document.querySelector(${JSON.stringify(projectChoice)}).dataset.value`)
   assert.deepEqual(JSON.parse(target).slice(0,2),['local','beta'])
-  win.setContentSize(1440,900);await read("window.appearanceProof.theme('light')");await settle();await click('[data-mote-task-action-id="analyze"]')
-  await until('exact original Launcher owns the reference note',()=>read("window.appearanceProof.discussionFacts().launchers.some(e=>e.workspaceId==='beta'&&e.note.includes('focus read --input -'))"))
-  const facts=await read('window.appearanceProof.discussionFacts()'),prepared=facts.launchers.filter(e=>e.workspaceId==='beta'&&e.note.includes('focus read --input -'))
-  assert.equal(prepared.length,1);assert.ok(prepared[0].prompt.startsWith('从旁分析这个组'))
+  await read("window.appearanceProof.theme('light')");await settle()
+  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
+  await key('Tab')
+  await read(`document.querySelector('${analyze}').focus()`)
+  await until('keyboard opens the exact narrow prompt',()=>read(`!!document.querySelector('${preview}')`))
+  assert.equal(await read(`document.querySelector('${preview}').getAnimations().length`),0)
+  const narrowLayout = await previewLayout()
+  assert.ok(narrowLayout.next.top - narrowLayout.sheet.bottom < 10, 'The narrow prompt does not reserve extra height: ' + JSON.stringify(narrowLayout))
+  await frame('light-prompt-reduced-420.png','The same menu keeps the whole prompt accessible at narrow width with reduced motion','menu',true)
+  await click(`${preview} button`)
+  await until('Project prompt editor opens without a Launcher',()=>read(`document.activeElement.matches('${editor}')`))
+  const edited = '从旁分析这个组\n\n优先梳理链接关系的验收证据。'
+  await read(`document.querySelector('${editor}').select()`)
+  await win.webContents.debugger.sendCommand('Input.insertText',{text:edited});await settle()
+  assert.equal(await read(`document.querySelector('${editor}').value`),edited)
+  await read(`(()=>{const button=[...document.querySelectorAll('[data-prompt-editor] button')].find(e=>e.textContent==='Back');button.dataset.backToPrompt=''})()`)
+  await click('[data-back-to-prompt]')
+  await until('leaving the editor returns to its original action',()=>read(`document.activeElement.matches('${analyze}')`))
+  await click(analyze)
+  await until('a saved edit reopens rather than sending the default prompt',()=>read(`document.activeElement.matches('${editor}')`))
+  assert.equal(await read(`document.querySelector('${editor}').value`),edited)
+  await read(`(()=>{const button=[...document.querySelectorAll('[data-prompt-editor] button')].find(e=>e.textContent==='Prepare task');button.dataset.prepareEditedTask=''})()`)
+  assert.ok(Object.values((await read('window.appearanceProof.discussionFacts()')).controls).every(value=>value===0),'Typing still performs no Runtime operation')
+  win.setContentSize(1440,900);await settle();await click('[data-prepare-edited-task]')
+  await until('exact original Launcher owns the reference note',()=>read(`window.appearanceProof.discussionFacts().launchers.some(e=>e.workspaceId==='beta'&&e.note.includes('read-via="focus read --help"'))`))
+  const facts=await read('window.appearanceProof.discussionFacts()'),prepared=facts.launchers.filter(e=>e.workspaceId==='beta'&&e.note.includes('read-via="focus read --help"'))
+  assert.equal(prepared.length,1);assert.equal(prepared[0].prompt,edited,'The exact edited prompt reaches the original Launcher')
   assert.ok(!prepared[0].prompt.includes('Group reference data (JSON):')&&!prepared[0].prompt.includes('organization-second-task'))
-  assert.ok(prepared[0].note.includes('focus --skill')&&prepared[0].note.includes('organization-second-task'),'Original separate note retains exact displayed references')
+  assert.ok(prepared[0].note.includes('local/organization-second-task'),'Original separate note retains exact displayed references')
   assert.equal(await read(`document.querySelectorAll('${menu}').length`),0,'Leaving Focus closes the original menu')
   const screenshotSource='[aria-label="Choose screenshot source"][aria-expanded=true]'
   if(await read(`Boolean(document.querySelector(${JSON.stringify(screenshotSource)}))`))await key('Escape')
