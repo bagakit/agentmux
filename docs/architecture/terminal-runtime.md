@@ -223,6 +223,8 @@ Tab 切换不卸载工作面。[WorkspaceWorkbench](../../apps/desktop/src/rende
 
 隐藏终端保留同一个 xterm、Attachment 和读位，继续按序消费原 Run 的字节。[TerminalView](../../apps/desktop/src/renderer/src/components/TerminalView.tsx) 在隐藏时释放 WebGL，重新显示时装回，切换不触发终端重放。搜索资源的生命周期见[《Terminal 连续向上阅读历史》](../design/behavior/terminal-reading.md#terminal-连续向上阅读历史)。有界回放能恢复的内容见本页 [Attachment 回放](#5-attachment-回放历史只读与尺寸同步)。
 
+终端字节、尺寸变化、续接快照和 Attachment 状态只发给正在观察原 Host 和 Run 的窗口。窗口内第一个视图在请求初始回放前登记观察，最后一个视图离开时撤销。Main 每个窗口只发送一次，Renderer 再交给相关视图。重载清除旧窗口文档的观察。读取登记随视图存活，Attachment 控制 lease 的撤销不会提前关闭健康 Run 的输出。
+
 [Surface memory budget](../../apps/desktop/src/renderer/src/lib/surface-memory-budget.ts) 只管理 Monaco 与 Browser 各自可重建的资源。两者各自计额，释放时保留 Region 及其内容身份。
 
 | 策略 | 释放延迟 | 热保留 | 资格条件 |
