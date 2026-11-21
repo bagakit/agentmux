@@ -520,7 +520,8 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
     (row.kind === 'journal' ? row.group.messages.length > 0 || inputMailboxPresentation(row.item).text?.includes(query)
       : row.kind === 'local' ? row.item.text.includes(query) : true))
   const { journalRows } = inputProjection
-  const selectedQueueHistory = selectedQueue ? rows.find(row => row.kind === 'local' && row.item.id === selectedQueue.id)?.history : undefined
+  const selectedQueueRow = selectedQueue ? rows.find(row => row.kind === 'local' && row.item.id === selectedQueue.id) : undefined
+  const selectedQueueHistory = selectedQueueRow?.kind === 'local' ? selectedQueueRow.history : undefined
   const groupedMailbox = { ...inputMailbox, items: journalRows.map(row => row.item),
     failures: inputMailbox.failures.filter(item => journalRows.some(row => row.key === inputMailboxItemKey(inputMailboxHost, item))) }
   const journalFailures = new Map(groupedMailbox.failures.map(item => [inputMailboxItemKey(inputMailboxHost, item), item]))
@@ -561,7 +562,7 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
       ...(selectedQueueHistory ? { onHistory: () => setSelection({ scope, folder: 'user', key: messageKey({ message: selectedQueueHistory }), original: selectedQueueHistory }) } : {}),
       ...(inputHistory && inputHistory.canFill !== false ? { onFill: inputHistory.fillText } : {}) }
   }
-  function renderPending(records = pending) {
+  function renderPending(records: readonly ComposerQueuedMessage[] = pending) {
     const query = inputHistory?.history.query ?? ''
     return <ComposerOutbox {...queueRecordProps()} queued={records} query={query} hideHeading
       onCancelPreparation={onCancelQueuedPreparation} {...(onMoveQueued ? { onMove: onMoveQueued } : {})} onMoveToDraft={onMoveQueuedToDraft}
@@ -873,8 +874,8 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
             {selectedNotice.action ? <button type="button" className="composer-notice__action" onClick={selectedNotice.action.run}><span>{selectedNotice.action.label}</span><span aria-hidden="true">→</span></button> : null}</>}
           </div>
         </article> : notices.length ? <ol className="composer-mailbox__messages" aria-label="Current service notices">
-          {notices.map(item => <li key={item.id} className="composer-notice" data-kind={item.notice.kind} data-unread={system.unread.includes(item.id) || undefined}>
-            <ServiceNoticeRow item={item} unread={system.unread.includes(item.id)} onOpen={selectRecord} /></li>)}
+          {notices.map(item => <li key={item.id} className="composer-notice" data-kind={item.notice.kind} data-unread={system.unread.includes(item) || undefined}>
+            <ServiceNoticeRow item={item} unread={system.unread.includes(item)} onOpen={selectRecord} /></li>)}
         </ol> : <MailboxEmpty title={system.available ? 'No current notices' : 'Waiting for Session status'} /> : null}
       </div>
       {hasProgress ? <div id={`${id}-progress`} className="composer-mailbox__automation-page" role="region" aria-label="Automation settings" hidden={folder !== 'progress'}>
