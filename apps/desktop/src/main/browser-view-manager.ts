@@ -842,6 +842,12 @@ export class BrowserViewManager {
   private presentationWindow: ((document: WorkbenchWindowDocument | undefined, occurrence: BrowserPresentationOccurrence['location'], surface?: BrowserPresentationOccurrence['surface']) => BrowserWindow) | undefined
   setPresentationWindowOwner(resolve: (document: WorkbenchWindowDocument | undefined, occurrence: BrowserPresentationOccurrence['location'], surface?: BrowserPresentationOccurrence['surface']) => BrowserWindow): void { this.presentationWindow = resolve }
   windowForView(view: WebContentsView): BrowserWindow { return this.viewWindows.get(view) ?? this.window }
+  private nativeParentForView(view: WebContentsView): BaseWindow {
+    const id = this.browserIdsByView.get(view), entry = id ? this.entries.get(id) : undefined
+    const capture = entry?.captureId ? this.presentationCaptures.get(entry.captureId) : undefined
+    const parent = capture?.source === view ? capture.preparationWindow : null
+    return parent && !parent.isDestroyed() && parent.contentView.children.includes(view) ? parent : this.windowForView(view)
+  }
   private placeView(view: WebContentsView, window: BrowserWindow, index = 1): void {
     const previous = this.viewWindows.get(view)
     if (previous && previous !== window && !previous.isDestroyed()) previous.contentView.removeChildView(view)
@@ -1116,13 +1122,17 @@ export class BrowserViewManager {
       source: lease.entry.view, profileId: lease.entry.storage.profileId,
       granted: false, preparingSource: false, preparationWindow: null, revoked: false, trackIds: null
     }
-    // BrowserWindow's Renderer is outside contentView: even child index 0 paints above it.
-    // Give a never-shown source an unclipped native viewport in a hidden shell instead.
-    // BaseWindow creates no WebContents; the original page and logical host stay unchanged.
-    if (!lease.entry.visible) {
-      lease.entry.bounds ??= { ...lease.geometry.bounds }
-      capture.preparingSource = true
-      try {
+    // Publish the same capture before native bounds callbacks can run. Its
+    // actual preparation parent is distinct from the logical return workface.
+    this.presentationCaptures.set(capture.id, capture)
+    lease.entry.captureId = capture.id
+    this.pendingPresentationCapture = capture
+    try {
+      // A native child paints above the App Renderer even at index zero. Use
+      // an unfocusable shell for this original source, never another page.
+      if (!lease.entry.visible) {
+        lease.entry.bounds ??= { ...lease.geometry.bounds }
+        capture.preparingSource = true
         const { width, height } = lease.entry.bounds
         capture.preparationWindow = new BaseWindow({ show: false, focusable: false, frame: false,
           skipTaskbar: true, useContentSize: true, width, height })
@@ -1130,15 +1140,19 @@ export class BrowserViewManager {
         capture.preparationWindow.contentView.addChildView(capture.source)
         capture.source.setBounds({ x: 0, y: 0, width, height })
         capture.source.setVisible(true)
-      } catch (error) {
-        try { this.finishPresentationCapturePreparation(capture) }
-        catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Browser preview preparation and cleanup failed') }
-        throw error
+        this.synchronizeInputShield(lease.entry)
+        this.synchronizeDrawablePage(lease.entry, capture.source)
       }
+    } catch (error) {
+      try { this.finishPresentationCapturePreparation(capture) }
+      catch (cleanupError) { throw new AggregateError([error, cleanupError], 'Browser preview preparation and cleanup failed') }
+      finally {
+        this.presentationCaptures.delete(capture.id)
+        if (lease.entry.captureId === capture.id) lease.entry.captureId = null
+        if (this.pendingPresentationCapture === capture) this.pendingPresentationCapture = null
+      }
+      throw error
     }
-    this.presentationCaptures.set(capture.id, capture)
-    lease.entry.captureId = capture.id
-    this.pendingPresentationCapture = capture
     return { captureId: capture.id, browserId: lease.entry.id }
   }
 
@@ -1151,11 +1165,13 @@ export class BrowserViewManager {
       if (typeof ack.message !== 'string' || !ack.message.trim()) throw new Error('Capture failure requires a message')
       // This holder reports that no stream was obtained; no invented source/visibility reason.
       capture.revoked = true
-      if (capture.entry.captureId === capture.id) capture.entry.captureId = null
-      if (this.pendingPresentationCapture === capture) this.pendingPresentationCapture = null
-      this.presentationCaptures.delete(capture.id)
       try { this.finishPresentationCapturePreparation(capture) }
-      finally { this.publishNativeCoverage(capture.entry) }
+      finally {
+        if (capture.entry.captureId === capture.id) capture.entry.captureId = null
+        if (this.pendingPresentationCapture === capture) this.pendingPresentationCapture = null
+        this.presentationCaptures.delete(capture.id)
+        this.publishNativeCoverage(capture.entry)
+      }
       return
     }
     if (!['ready', 'presented', 'stopped'].includes(ack.outcome) || !Array.isArray(ack.trackIds) ||
@@ -1171,14 +1187,18 @@ export class BrowserViewManager {
       capture.trackIds = [...ack.trackIds]
     } else {
       capture.revoked = true
-      if (capture.entry.captureId === capture.id) capture.entry.captureId = null
-      this.presentationCaptures.delete(capture.id)
     }
     if (this.pendingPresentationCapture === capture) this.pendingPresentationCapture = null
     // Track admission releases the shared device turn. Keep this same source
     // drawable until an original receiver actually has pixels, or it is retired.
     try { if (ack.outcome !== 'ready') this.finishPresentationCapturePreparation(capture) }
-    finally { this.publishNativeCoverage(capture.entry) }
+    finally {
+      if (ack.outcome === 'stopped') {
+        if (capture.entry.captureId === capture.id) capture.entry.captureId = null
+        this.presentationCaptures.delete(capture.id)
+      }
+      this.publishNativeCoverage(capture.entry)
+    }
   }
 
   async activatePresentation(sender: WebContents, frame: WebFrameMain | null,
@@ -1492,7 +1512,6 @@ export class BrowserViewManager {
     if (!capture.preparingSource) return
     capture.preparingSource = false
     const staging = capture.preparationWindow
-    capture.preparationWindow = null
     const errors: unknown[] = []
     try {
       // A real selection may already have moved this same source into its chosen host.
@@ -1516,6 +1535,7 @@ export class BrowserViewManager {
         // a hidden native shell alive after this capture ends; the Browser owner retains the page.
         try { staging.destroy() } catch (error) { errors.push(error) }
       }
+      capture.preparationWindow = null
     }
     if (errors.length) throw new AggregateError(errors, 'Browser preview preparation cleanup failed')
   }
@@ -2587,7 +2607,7 @@ export class BrowserViewManager {
         try { this.emit(entry) } catch (noticeError) { console.warn('Browser ownership update was not delivered:', noticeError) }
         throw error
       }
-      this.synchronizeVisiblePage(entry, candidate)
+      this.synchronizeDrawablePage(entry, candidate)
       this.updateFavicon(entry, candidate)
       if (previousPreviewScope) void this.recoveryPreviews?.remove(previousPreviewScope)
       this.sampleRecoveryPreview(entry, candidate)
@@ -2742,7 +2762,7 @@ export class BrowserViewManager {
     // drawing synchronization fails; the original failure still reaches the caller.
     try {
       this.followLayoutHost(entry)
-      this.synchronizeVisiblePage(entry, entry.view)
+      this.synchronizeDrawablePage(entry, entry.view)
     }
     catch (error) {
       try { this.emit(entry) }
@@ -4729,20 +4749,21 @@ export class BrowserViewManager {
       entry.view.setBounds(entry.bounds)
       if (sizeChanged && entry.viewport !== 'responsive') this.applyViewport(entry)
       entry.view.setVisible(true)
-      if (becomingVisible) { this.synchronizeVisiblePage(entry, entry.view); this.sampleRecoveryPreview(entry, entry.view); this.emit(entry) }
+      if (becomingVisible) { this.synchronizeDrawablePage(entry, entry.view); this.sampleRecoveryPreview(entry, entry.view); this.emit(entry) }
       if (hostChanged) this.notifyNativeVisibility(previousWindow)
       if (becomingVisible || boundsChanged || hostChanged) this.notifyNativeVisibility(nativeWindow)
     } finally { this.synchronizeInputShield(entry); this.publishNativeCoverage(entry) }
   }
 
   /**
-   * Synchronize the loaded, visible embedded page without changing its policy or geometry.
+   * Synchronize the loaded drawable source without changing its policy or geometry.
+   * A capture source can be visible in its hidden shell without a native input lease.
    * Electron's setter also synchronizes its owner and platform view; reapplying bounds alone
    * does not guarantee a drawable surface. Run at load/show/promotion edges, not every layout.
    * Actual same-policy recovery evidence: browser-main-retained-policy-native-diagnostic.md.
    */
-  private synchronizeVisiblePage(entry: BrowserEntry, view: WebContentsView): void {
-    if (!this.owns(entry, view) || !entry.visible || !entry.bounds || view.webContents.isLoading() || !view.webContents.getURL()) return
+  private synchronizeDrawablePage(entry: BrowserEntry, view: WebContentsView): void {
+    if (!this.owns(entry, view) || !view.getVisible() || !entry.bounds || view.webContents.isLoading() || !view.webContents.getURL()) return
     view.webContents.setBackgroundThrottling(view.webContents.getBackgroundThrottling())
   }
 
@@ -5338,7 +5359,7 @@ export class BrowserViewManager {
       entry.certificateDecision?.settle(false)
       // did-finish-load can still report isLoading() === true; synchronize only once
       // Electron's public loading state has settled, retaining the current page policy.
-      this.synchronizeVisiblePage(entry, view)
+      this.synchronizeDrawablePage(entry, view)
       this.sampleRecoveryPreview(entry, view)
       const request = entry.pageAppearanceNavigation
       if (this.onPageAppearance && request && request.navigationId === entry.committedNavigationId && request.committedUrl === contents.getURL() && !entry.error) request.title = contents.getTitle().slice(0, BROWSER_PAGE_MEMORY_MAX_TITLE_LENGTH)
@@ -6063,7 +6084,7 @@ export class BrowserViewManager {
     const source = page.webContents
     const presentations = new Map<object, () => void>()
     const surface: NativeBrowserInputSurface = { entry, page, presentations, shield: undefined! }
-    const shield: BrowserNativeInputShield = new BrowserNativeInputShield(page, () => this.windowForView(page), () =>
+    const shield: BrowserNativeInputShield = new BrowserNativeInputShield(page, () => this.nativeParentForView(page), () =>
       this.owns(entry, page) && (presentations.size > 0 || entry.inputShield === shield && this.agentOwnsInput(entry)),
       () => this.inputSurfaceFailed(surface), () => this.agentOwnsInput(entry) ? this.feedbackPreferences() : null,
       () => {

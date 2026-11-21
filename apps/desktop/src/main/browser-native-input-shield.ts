@@ -1,4 +1,4 @@
-import { WebContentsView, type BrowserWindow, type WebContents } from 'electron'
+import { WebContentsView, type BaseWindow, type WebContents } from 'electron'
 import { browserAgentBoundaryAppearance, type BrowserAgentControlPreferences } from '../shared/browser-agent-control.js'
 
 function documentFor(preferences: BrowserAgentControlPreferences | null): string {
@@ -16,7 +16,7 @@ export class BrowserNativeInputShield {
   private readonly source: WebContents
   private disposed = false
   private closeRequested = false
-  private host: BrowserWindow | undefined
+  private host: BaseWindow | undefined
   private readonly focused = (): void => {
     try {
       if (!this.current() || !this.source.isFocused()) return
@@ -29,7 +29,7 @@ export class BrowserNativeInputShield {
     try { this.synchronize() } catch { this.failed() }
   }
 
-  constructor(private readonly page: WebContentsView, private readonly window: () => BrowserWindow,
+  constructor(private readonly page: WebContentsView, private readonly window: () => BaseWindow,
     private readonly isCurrent: () => boolean, private readonly onFailure: () => void,
     private readonly preferences: () => BrowserAgentControlPreferences | null,
     private readonly redirectFocus?: () => void) {
@@ -86,12 +86,15 @@ export class BrowserNativeInputShield {
   synchronize(): void {
     if (!this.current() || this.contents.isDestroyed()) return
     const host = this.window()
-    if (this.host !== host || host.contentView.children.indexOf(this.view) !== host.contentView.children.indexOf(this.page) + 1) {
+    const pageIndex = host.contentView.children.indexOf(this.page)
+    if (pageIndex < 0) throw new Error('The original Browser native parent is not attached')
+    if (this.host !== host || host.contentView.children.indexOf(this.view) !== pageIndex + 1) {
       if (this.host && !this.host.isDestroyed() && this.host.contentView.children.includes(this.view)) {
         this.host.contentView.removeChildView(this.view)
         if (this.host.contentView.children.includes(this.view)) throw new Error('The native input surface remains attached to its earlier host')
       }
       this.host = host
+      // Removing a shield that preceded the page changes the page's index.
       const index = host.contentView.children.indexOf(this.page)
       if (index < 0) throw new Error('The original Browser native parent is not attached')
       host.contentView.addChildView(this.view, index + 1)
