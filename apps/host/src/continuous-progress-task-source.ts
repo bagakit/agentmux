@@ -1,7 +1,7 @@
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { Demand } from '@agentmux/demand/types'
 import { currentGoalGrounding } from '@agentmux/demand/goal-grounding'
-import { goalPlanReviewState } from '@agentmux/demand/goals'
+import { goalPlanReviewState, goalWorkEnded } from '@agentmux/demand/goals'
 import { currentGoalWorkStatus } from '@agentmux/demand/responsibility'
 import { execFile } from 'node:child_process'
 import { isAbsolute } from 'node:path'
@@ -15,7 +15,7 @@ export function validateContinuousProgressTaskSource(value: unknown): asserts va
   if (!value || typeof value !== 'object') throw new Error('Choose an exact task source root, Feature ID and public script.')
   const source = value as ContinuousProgressTaskSource
   if (source.kind === 'goal') {
-    if (Object.keys(source).some(key => !['kind', 'goalId', 'alignmentRevision'].includes(key)) || !source.goalId?.trim() || !Number.isSafeInteger(source.alignmentRevision) || source.alignmentRevision < 1) throw new Error('Choose an exact Goal and confirmed alignment revision.')
+    if (Object.keys(source).some(key => !['kind', 'goalId', 'alignmentRevision', 'workRound'].includes(key)) || !source.goalId?.trim() || !Number.isSafeInteger(source.alignmentRevision) || source.alignmentRevision < 1 || source.workRound !== undefined && (!Number.isSafeInteger(source.workRound) || source.workRound < 0)) throw new Error('Choose an exact Goal and confirmed alignment revision.')
     return
   }
   if (!['root', 'ownerId', 'readerPath'].every(key => typeof source[key as keyof typeof source] === 'string' && String(source[key as keyof typeof source]).trim()) ||
@@ -55,15 +55,15 @@ export async function readContinuousProgressTaskSource(source: ContinuousProgres
 }
 
 export type GoalProgressRecord = Pick<Demand, 'id' | 'title' | 'description' | 'status' | 'sessionIds' | 'assigneeSessionIds' | 'supervisorSessionId' |
-  'alignment' | 'plan' | 'delegations' | 'dispatches' | 'progressUpdates' | 'patrols' | 'grounding' | 'acceptedGroundingSource'>
+  'alignment' | 'workRound' | 'plan' | 'delegations' | 'dispatches' | 'progressUpdates' | 'patrols' | 'grounding' | 'acceptedGroundingSource'>
 export type GoalProgressReader = (goalId: string) => Promise<GoalProgressRecord | null>
-export type GoalProgressDecision = { action: 'continue' | 'pause' | 'stop'; reason: string; continuation?: string }
+export type GoalProgressDecision = { action: 'continue' | 'pause' | 'stop'; reason: string; continuation?: string; pauseReason?: 'goal-wait' }
 
 /** Main interprets the original Goal snapshot; this does not live in Core's scheduler. */
 export function decideGoalProgressSource(source: Extract<ContinuousProgressTaskSource, { kind: 'goal' }>, goal: GoalProgressRecord | null | undefined): GoalProgressDecision {
   if (!goal || goal.id !== source.goalId) return { action: 'pause', reason: 'The original Goal is unavailable; its loop and Agent are retained.' }
   const prefix = `Goal ${source.goalId}: `
-  if (goal.status === 'done' || goal.status === 'cancelled') return { action: 'stop', reason: prefix + goal.status + '; the Agent Run is kept.' }
+  if (goalWorkEnded(goal.status) || (goal.workRound ?? 0) !== (source.workRound ?? 0)) return { action: 'stop', reason: prefix + 'the original work round ended; the Agent Run is kept.' }
   if (goal.status === 'blocked') return { action: 'pause', reason: prefix + 'blocked; review the original Goal.' }
   if (goal.alignment?.revision !== source.alignmentRevision || goal.alignment.confirmedAt === null) return { action: 'pause', reason: prefix + 'the original confirmed scope changed. Stop this loop before explicitly starting the new scope.' }
   if (goal.plan) {
@@ -92,9 +92,9 @@ function decideGoalPlanProgress(prefix: string, goal: GoalProgressRecord, projec
     const reason = state === 'awaiting-acceptance' ? 'Waiting for a person to accept the Goal results.'
       : state === 'accepted' ? 'The current results have been accepted.'
       : state === 'awaiting-report' ? 'Awaiting a Goal result report.' : 'The Goal result still needs evidence review.'
-    return { action: 'pause', reason: `${prefix}${progress}; ${reason}` }
+    return { action: 'pause', pauseReason: 'goal-wait', reason: `${prefix}${progress}; ${reason}` }
   }
-  return { action: 'pause', reason: `${prefix}${progress}; remaining nodes wait on cancelled dependencies (${named(['waiting']).join(', ')}). Revise the plan to move them.` }
+  return { action: 'pause', pauseReason: 'goal-wait', reason: `${prefix}${progress}; remaining nodes wait on cancelled dependencies (${named(['waiting']).join(', ')}). Revise the plan to move them.` }
 }
 
 /** Freeze identifiers from the same owner snapshot that qualified this occurrence. Node bodies stay in goal plan. */

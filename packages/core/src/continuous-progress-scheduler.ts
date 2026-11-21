@@ -23,11 +23,11 @@ export type ContinuousProgressTarget = {
 }
 
 /** Host-selected read-only source locator; Core does not interpret its business lifecycle. */
-export type ContinuousProgressGoalSource = { kind: 'goal'; goalId: string; alignmentRevision: number }
+export type ContinuousProgressGoalSource = { kind: 'goal'; goalId: string; alignmentRevision: number; workRound?: number }
 export type ContinuousProgressTaskSource = { kind?: 'feature'; root: string; ownerId: string; readerPath: string } | ContinuousProgressGoalSource
 
 /** Facts recorded by the original arrangement owner, never inferred from its explanation. */
-export type ContinuousProgressPauseReason = 'manual' | 'source-disabled' | 'source-changed' | 'execution-ended' |
+export type ContinuousProgressPauseReason = 'manual' | 'source-disabled' | 'source-changed' | 'goal-wait' | 'execution-ended' |
   'preparation' | 'input-unconfirmed' | 'persistence-unconfirmed' | 'timing-unrepresentable'
 export type ContinuousProgressPause = {
   reason: ContinuousProgressPauseReason
@@ -39,7 +39,7 @@ export function validateContinuousProgressPause(value: unknown): asserts value i
   const p = value as ContinuousProgressPause | null
   if (!p || typeof p !== 'object' || Array.isArray(p) ||
     Object.keys(p).some(key => !['reason', 'episodeId', 'pausedAt'].includes(key)) ||
-    !['manual', 'source-disabled', 'source-changed', 'execution-ended', 'preparation', 'input-unconfirmed', 'persistence-unconfirmed', 'timing-unrepresentable'].includes(p.reason) ||
+    !['manual', 'source-disabled', 'source-changed', 'goal-wait', 'execution-ended', 'preparation', 'input-unconfirmed', 'persistence-unconfirmed', 'timing-unrepresentable'].includes(p.reason) ||
     (p.episodeId === undefined) !== (p.pausedAt === undefined) ||
     p.episodeId !== undefined && (typeof p.episodeId !== 'string' || !p.episodeId.trim() || /[\0\r\n]/u.test(p.episodeId)) ||
     p.pausedAt !== undefined && (!Number.isSafeInteger(p.pausedAt) || p.pausedAt < 0 || p.episodeId === undefined)) {
@@ -278,6 +278,7 @@ export function parseGoalContinuationLoop(value: unknown): ContinuousProgressLoo
       !Number.isSafeInteger(loop.revision) || loop.revision! < 1 || !Number.isFinite(loop.intervalMs) || loop.intervalMs <= 0 ||
       !Number.isFinite(loop.nextCheckAt) || typeof loop.prompt !== 'string' || !loop.prompt.trim() || !['active', 'paused', 'stopped'].includes(loop.status) ||
       loop.taskSource?.kind !== 'goal' || !validId(loop.taskSource.goalId) || !Number.isSafeInteger(loop.taskSource.alignmentRevision) || loop.taskSource.alignmentRevision < 1 ||
+      loop.taskSource.workRound !== undefined && (!Number.isSafeInteger(loop.taskSource.workRound) || loop.taskSource.workRound < 0) ||
       !loop.initialDelivery || loop.initialDelivery.operationId !== loop.creationOperationId || typeof loop.initialDelivery.prompt !== 'string' || !loop.initialDelivery.prompt.trim() ||
       !Number.isFinite(loop.initialDelivery.startedAt) || !['prepared', 'unknown', 'confirmed'].includes(loop.initialDelivery.state) ||
       !validId(loop.initialDelivery.condition?.expectedRun?.runId) || !Object.hasOwn(loop.initialDelivery.condition, 'afterSubmissionId') ||

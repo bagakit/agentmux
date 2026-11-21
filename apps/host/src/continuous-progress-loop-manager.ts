@@ -121,17 +121,26 @@ export class ContinuousProgressLoopManager {
       this.goalRevision = revision
       for (const [goalId, goal] of records) for (const loopId of this.goalLoops.get(goalId) ?? []) {
         const loop = this.require(loopId)
-        if (loop.status === 'stopped' || loop.taskSource?.kind !== 'goal') continue
-        const source = this.goalDecision(loop, goal)
-        if (source.action === 'continue' && goal?.sessionIds.includes(loop.agentSessionId)) continue
-        // Confirmed original owner updates cancel any in-flight input synchronously.
-        const reason = source.action === 'continue' ? 'The original Session association changed; inspect this Goal.' : source.reason
-        this.cancelDelivery(loop.loopId, new Error(reason))
-        if (source.action !== 'stop') this.pauseWithReason(loop.loopId, 'source-changed')
-        this.patch(loop.loopId, { status: source.action === 'stop' ? 'stopped' : 'paused', lastDecision: reason })
-        void this.persist(loop.loopId).catch(() => {})
+        if (loop.status === 'stopped') continue
+        void this.applyGoalSource(loop, this.goalDecision(loop, goal)).catch(() => {})
       }
     })
+  }
+  private async applyGoalSource(loop: ContinuousProgressLoop, source: GoalProgressDecision | { action: 'defer'; reason: string }): Promise<void> {
+    if (loop.status === 'stopped' || source.action === 'defer') return
+    if (source.action === 'continue') {
+      if (loop.status !== 'paused' || loop.pause?.reason !== 'goal-wait' ||
+          loop.initialDelivery?.state !== 'confirmed' || loop.pendingCompletion || loop.lastOutcome === 'unknown') return
+      this.patch(loop.loopId, { status: 'active', nextCheckAt: this.now() + loop.intervalMs, lastDecision: source.reason })
+      await this.persist(loop.loopId)
+    } else if (loop.status === 'active' || source.action === 'stop' || this.initialDeliveries.has(loop.loopId) ||
+        loop.pause?.reason === 'goal-wait' && source.pauseReason !== 'goal-wait' ||
+        loop.initialDelivery?.state !== 'confirmed' && loop.pause?.reason === 'preparation') {
+      await this.pauseForSource(loop, source)
+    } else if (loop.pause?.reason === 'goal-wait' && loop.lastDecision !== source.reason) {
+      this.patch(loop.loopId, { lastDecision: source.reason })
+      await this.persist(loop.loopId)
+    }
   }
   start(): Promise<void> {
     if (this.started) return this.started
@@ -151,6 +160,10 @@ export class ContinuousProgressLoopManager {
     this.goalLoops.clear()
     for (const loop of loops) this.indexGoalLoop(loop)
     this.running = true
+    void Promise.allSettled(loops.filter(loop => loop.pause?.reason === 'goal-wait').map(async loop => {
+      const source = await this.goalSource(loop)
+      if (this.running && isDeepStrictEqual(this.scheduler.get(loop.loopId), loop)) await this.applyGoalSource(loop, source)
+    }))
     if (!this.timer) this.timer = setInterval(() => { void this.check().catch(() => {}) }, 1000)
   }
   async stop(): Promise<void> {
@@ -337,7 +350,7 @@ export class ContinuousProgressLoopManager {
       const goal = await this.goals?.read(input.goalId)
       if (!goal || goal.id !== input.goalId || !goal.assigneeSessionIds.includes(input.agentSessionId) || goal.supervisorSessionId !== input.agentSessionId) throw new AgentMuxError('Choose and save this exact responsible Session as the Goal Supervisor before starting Continue.', 'INVALID_CONTROL_REQUEST')
       if (this.list().some(loop => loop.taskSource?.kind === 'goal' && loop.taskSource.goalId === input.goalId && loop.status !== 'stopped')) throw new AgentMuxError('A continuation already exists for this Goal. Inspect and explicitly stop the original loop before starting a new Supervisor.', 'CONTROL_REQUEST_CONFLICT')
-      const source: ContinuousProgressTaskSource = { kind: 'goal', goalId: input.goalId, alignmentRevision: input.alignmentRevision }
+      const source: ContinuousProgressTaskSource = { kind: 'goal', goalId: input.goalId, alignmentRevision: input.alignmentRevision, ...(goal.workRound ? { workRound: goal.workRound } : {}) }
       const decision = await readContinuousProgressTaskSource(source, new AbortController().signal, this.goals?.read)
       if (decision.action !== 'continue') throw new AgentMuxError(decision.reason, 'CONTROL_REQUEST_CONFLICT')
       if (input.prompt !== (goal.description.trim() || goal.title)) throw new AgentMuxError('The Goal content changed before its start was saved. Inspect and explicitly start its current scope.', 'CONTROL_REQUEST_CONFLICT')
@@ -399,7 +412,9 @@ export class ContinuousProgressLoopManager {
         const activate = !stopped && decision.action === 'continue' && !latest.lastMutation &&
           (latest.pause === undefined || latest.pause.reason === 'preparation' || latest.pause.reason === 'input-unconfirmed')
         this.patch(loopId, { initialDelivery: { ...initial, state: 'confirmed' }, status: stopped ? 'stopped' : activate ? 'active' : 'paused',
-          ...(activate ? { nextCheckAt: this.now() + loop.intervalMs } : {}), lastDecision: decision.reason })
+          ...(activate ? { nextCheckAt: this.now() + loop.intervalMs } :
+            decision.action === 'pause' && decision.pauseReason === 'goal-wait' && latest.pause?.reason === 'preparation'
+              ? { pause: { ...latest.pause, reason: decision.pauseReason } } : {}), lastDecision: decision.reason })
         await this.persist(loopId)
         return this.require(loopId)
       }
@@ -535,14 +550,15 @@ export class ContinuousProgressLoopManager {
       if (!this.goals) throw new Error('The original Goal owner is unavailable.')
       goal = await this.goals.read(loop.taskSource.goalId)
     } catch (error) { return { action: 'defer', reason: 'Reading the original Goal is unconfirmed. This occurrence is skipped; the original arrangement and manual input are kept for the next source check. ' + (error instanceof Error ? error.message : String(error)) } }
-    if (goal && !goal.sessionIds.includes(loop.agentSessionId)) return { action: 'pause', reason: 'The exact Session is no longer associated with this Goal. Original input and Agent are retained.' }
     return this.goalDecision(loop, goal)
   }
   private goalDecision(loop: ContinuousProgressLoop, goal: GoalProgressRecord | null | undefined): GoalProgressDecision {
     if (loop.taskSource?.kind !== 'goal') return { action: 'continue', reason: '' }
     const source = decideGoalProgressSource(loop.taskSource, goal)
+    if (source.action === 'stop') return source
+    if (goal && !goal.sessionIds.includes(loop.agentSessionId)) return { action: 'pause', reason: 'The exact Session is no longer associated with this Goal. Original input and Agent are retained.' }
     const readingOriginal = loop.initialDelivery?.state === 'confirmed' && loop.pendingCompletion && loop.lastOutcome === 'unknown'
-    if (source.action === 'continue' && !readingOriginal &&
+    if ((source.action === 'continue' || source.pauseReason === 'goal-wait') && !readingOriginal &&
         (!goal || goal.supervisorSessionId !== loop.agentSessionId || !goal.assigneeSessionIds.includes(loop.agentSessionId)))
       return { action: 'pause', reason: loop.initialDelivery?.state !== 'confirmed'
         ? 'The original Goal start no longer names its currently assigned Supervisor. The saved request and Agent remain available.'
@@ -582,7 +598,7 @@ export class ContinuousProgressLoopManager {
     if (this.require(loop.loopId).status === 'stopped' || source.action === 'stop') this.patch(loop.loopId, { status: 'stopped' })
     else this.pauseWithReason(loop.loopId, source.pauseReason ?? 'source-changed')
     this.patch(loop.loopId, { lastDecision: source.reason })
-    this.cancelDelivery(loop.loopId)
+    this.cancelDelivery(loop.loopId, new Error(source.reason))
     await this.persist(loop.loopId)
   }
   // The reason is a Host-owner argument, never a public caller assertion about its actor.
@@ -1514,7 +1530,7 @@ export class ContinuousProgressLoopManager {
   /** Only a real owner transition creates an onset. An old already-paused record has no invented history. */
   private pauseFacts(loop: ContinuousProgressLoop, reason: ContinuousProgressPauseReason): ContinuousProgressPause {
     if (loop.status === 'active') return { reason, episodeId: mintObjectId(), pausedAt: this.now() }
-    if (loop.pause) return reason === 'manual' || loop.taskSource?.kind === 'goal' &&
+    if (loop.pause) return reason === 'manual' || loop.pause.reason === 'goal-wait' || loop.taskSource?.kind === 'goal' &&
       loop.initialDelivery?.state !== 'confirmed' && loop.pause.reason === 'preparation' ? { ...loop.pause, reason } : loop.pause
     return { reason }
   }

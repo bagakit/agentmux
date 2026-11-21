@@ -1,7 +1,9 @@
+import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError, type AgentMuxClient, type AgentMuxRpcCallContext, type AgentMuxSpatialStateStore } from '@agentmux/core'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { GoalCloseout, GoalCloseoutResult, GoalDelegationAuthority } from '@agentmux/core/goal-delegation'
 import { runBoundDemandDispatch, type Demand, type DemandStore } from '@agentmux/demand'
+import { goalWorkEnded } from '@agentmux/demand/goals'
 import { delegationWorkerHostId, type DemandDelegation, type GoalCloseoutContext } from '@agentmux/demand/delegations'
 import { hostGoalPlan } from './goal-projection.js'
 import { isGoalSupervisor } from './goal-supervisor-identity.js'
@@ -26,7 +28,7 @@ function capturedCloseout(attempt: DemandDelegation | undefined, input: GoalClos
 
 function otherGoalWork(goals: readonly Demand[], input: GoalCloseout, sourceRuns: readonly string[], runtimeId: string | undefined): boolean {
   return goals.some(goal => {
-    if (goal.status === 'done' || goal.status === 'cancelled') return false
+    if (goalWorkEnded(goal.status)) return false
     const matches = (reference: Demand['supervisorSessionId']) => typeof reference === 'string'
       ? reference === input.agentSessionId
       : reference?.execution.runtimeId === runtimeId && reference?.execution.agentSessionId === input.agentSessionId
@@ -139,6 +141,16 @@ export function createGoalWorkerCloseout(options: {
     }
     if (authority.runId !== input.runId)
       throw new AgentMuxError('A worker can close only its own original Run.', 'CONTROL_PERMISSION_DENIED')
+    const collectedBySupervisor = (goal: Demand, attempt: DemandDelegation) => {
+      const collector = attempt.collection?.collector, supervisor = goal.supervisorSessionId
+      if (collector?.kind !== 'agent' || !supervisor) return false
+      if (typeof supervisor === 'string') return collector.id === supervisor
+      return collector.id === supervisor.execution.agentSessionId && collector.id === attempt.ownerAgentSessionId &&
+        attempt.runtimeIdentity?.ownerRuntimeId === supervisor.execution.runtimeId
+    }
+    const targetRegions = async () => (await options.spatial?.readForLayout())?.graph.regions
+      .filter(region => region.agentSessionId === input.agentSessionId)
+      .sort((a, b) => a.regionId.localeCompare(b.regionId))
     const inspect = (goals: readonly Demand[]) => {
       const goal = goals.find(item => item.id === input.goalId)
       const attempt = goal?.delegations?.find(item => item.operationId === input.attempt)
@@ -150,7 +162,7 @@ export function createGoalWorkerCloseout(options: {
           attempt.workerAgentSessionId !== input.agentSessionId || delegationWorkerHostId(attempt) !== 'local' ||
           !attempt.report?.delivery || attempt.report.delivery.authorRuntimeId !== authority.runtimeId ||
           !attempt.collection || attempt.collection.replyMessageId !== attempt.report.replyMessageId ||
-          attempt.collection.collector.kind !== 'agent' || attempt.collection.collector.id !== goal.supervisorSessionId ||
+          !collectedBySupervisor(goal, attempt) ||
           goal.alignment?.revision !== attempt.alignmentRevision)
         return { reason: 'handoff' as const }
       if (otherGoalWork(goals, input, sourceRuns, authority.runtimeId)) return { reason: 'other-work' as const }
@@ -162,10 +174,8 @@ export function createGoalWorkerCloseout(options: {
       if (first.reason) return retain(first.reason)
       const stop = await client.inspectAgentStop({ agentSessionId: input.agentSessionId, expectedRun: run, operationId: input.operationId })
       if (stop.phase !== 'not-requested') return retain('unknown')
-      const originalSpace = await options.spatial?.readForLayout()
-      if (!originalSpace) return retain('unknown')
-      const regions = originalSpace.graph.regions.filter(region => region.agentSessionId === input.agentSessionId)
-      if (regions.some(region => region.kind !== 'agent' || region.runId !== input.runId || region.execution?.hostId !== 'local' ||
+      const regions = await targetRegions()
+      if (!regions || regions.some(region => region.kind !== 'agent' || region.runId !== input.runId || region.execution?.hostId !== 'local' ||
           region.execution.runtimeId !== undefined && region.execution.runtimeId !== authority.runtimeId)) return retain('unknown')
       // Detached presentations can retain original Desktop drafts by Session.
       const desktop = await options.desktopOccupation?.(input.agentSessionId, input.runId, desktopContext)
@@ -173,7 +183,7 @@ export function createGoalWorkerCloseout(options: {
       core = await client.readAgentCloseoutInput(input.agentSessionId, run, first.attempt.sourceMessageId)
       if (core.state !== 'clear') return retain(core.state)
       collectionOperationId = first.attempt.collection?.operationId
-      if ((await options.spatial?.readForLayout())?.revision !== originalSpace.revision) return retain('unknown')
+      if (!isDeepStrictEqual(await targetRegions(), regions)) return retain('unknown')
     } catch {
       context.signal?.throwIfAborted()
       return retain('unknown')
