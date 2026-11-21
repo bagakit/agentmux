@@ -1,10 +1,12 @@
 import { demandAgentReferenceLabel, type DemandAgentReference } from '@agentmux/demand/relations'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { TextInput } from '@agentmux/client-ui/input'
+import { ComposerTextarea, Switch, TextInput } from '@agentmux/client-ui/input'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ContinuousProgressLoop } from '@agentmux/core'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
+import { DEFAULT_GOAL_LOOP, isGoalLoopDefaults, type GoalLoopDefaults } from '@agentmux/host/goals-preferences'
+import { goalConclusion } from '@agentmux/demand/goals'
 import { goalSupervisorHostWitnesses } from '@agentmux/demand/relations'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { DemandRecord } from '../lib/global-demand-board'
@@ -12,6 +14,7 @@ import { agentSessionPresentationIndex, createFirstPromptSelector } from '../lib
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { goalAgentPresentation } from '../lib/goal-agent-selection'
 import { AgentAvatar } from './AgentAvatar'
+import { GoalLoopIcon } from './GoalLoopPresentation'
 import { useAppStore } from '../store'
 
 /** A thin original Goal caller, shared by Goal details and the Mote current-work surface. */
@@ -19,33 +22,33 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
   demand: DemandRecord; onRefresh?: () => void; onChooseSupervisor?: () => void; active?: boolean
 }) {
   const execute = useAppStore(state => state.executeControl)
+  const defaults = useAppStore(state => state.config?.goals?.loop) ?? DEFAULT_GOAL_LOOP
   const [loops, setLoops] = useState<ContinuousProgressLoop[]>([])
-  const [minutes, setMinutes] = useState('30')
+  const [draft, setDraft] = useState<{ value: GoalLoopDefaults; revision?: number | undefined }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
   const [observedGoal, setObservedGoal] = useState<string>()
   const occurrence = useMemo(() => ({ goalId: demand.id }), [demand.id])
   const scope = useRef(occurrence); scope.current = occurrence
-  const inspected = useRef<object | null>(null)
+  const readSequence = useRef(0)
   const flight = useRef<object | undefined>(undefined)
-  const mutation = useRef<{ goalId: string; loopId: string; action: 'pause' | 'resume' | 'stop' | 'check'; expectedRevision: number; operationId: string } | undefined>(undefined)
-  const attempt = useRef<{ goalId: string; sessionId: string; intervalMs: number; alignmentRevision: number; operationId: string } | undefined>(undefined)
+  const mutation = useRef<{ goalId: string; loopId: string; action: 'pause' | 'resume' | 'stop' | 'check' | 'update'; expectedRevision: number; operationId: string; definition?: GoalLoopDefaults } | undefined>(undefined)
+  const attempt = useRef<{ goalId: string; sessionId: string; continuation: NonNullable<import('@agentmux/core/control').AgentMuxControlDemandStartRequest['continuation']>; operationId: string } | undefined>(undefined)
   async function inspect(goalId = demand.id, owner = scope.current) {
-    inspected.current = owner
+    const reading = ++readSequence.current
     const result = await execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: mintObjectId(), operation: 'demand.show', demandId: goalId })
-    if (scope.current !== owner || result.operation !== 'demand.show') return
+    if (scope.current !== owner || reading !== readSequence.current || result.operation !== 'demand.show') return
     setLoops(result.goalContinuations); setObservedGoal(goalId)
   }
   useEffect(() => {
-    setLoops([]); setObservedGoal(undefined); setError(undefined); setBusy(false)
+    setLoops([]); setObservedGoal(undefined); setError(undefined); setBusy(false); setDraft(undefined)
     attempt.current = undefined; mutation.current = undefined; flight.current = undefined
-    inspected.current = null
   }, [demand.id])
   useEffect(() => {
-    if (!active || inspected.current === occurrence) return
+    if (!active) return
     const owner = occurrence
     void inspect(demand.id, owner).catch(failure => { if (scope.current === owner) setError(failure instanceof Error ? failure.message : String(failure)) })
-  }, [active, demand.id])
+  }, [active, demand.id, demand.goalLoop?.loopId, demand.goalLoop?.revision, demand.goalLoop?.state])
   async function run(action: () => Promise<unknown>) {
     if (flight.current) return
     const goalId = demand.id, owner = occurrence, token = {}
@@ -62,69 +65,95 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
     if (!retry) {
       if (supervisorId && typeof supervisorId !== 'string') { setError('Ongoing progress is not available for this Source-qualified Supervisor. Its relation and existing Agent remain retained; finite Start has its own explicit action.'); return }
       if (attempt.current || alignment?.confirmedAt == null || !supervisorId || !assigneeSessionIds.includes(supervisorId)) return
-      attempt.current = { goalId: demand.id, sessionId: supervisorId, intervalMs: Number(minutes) * 60_000, alignmentRevision: alignment.revision, operationId: mintObjectId() }
+      attempt.current = { goalId: demand.id, sessionId: supervisorId, continuation: { alignmentRevision: alignment.revision, ...draft?.value }, operationId: mintObjectId() }
     }
     const saved = attempt.current
     if (!saved || saved.goalId !== demand.id) return
     const owner = occurrence
     void run(async () => {
-      const result = await execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: saved.operationId, operation: 'demand.start', demandId: saved.goalId, sessionId: saved.sessionId, continuation: { intervalMs: saved.intervalMs, alignmentRevision: saved.alignmentRevision } })
-      if (scope.current === owner && result.operation === 'demand.start' && result.continuation?.initialDelivery?.state === 'confirmed' && attempt.current === saved) attempt.current = undefined
+      const result = await execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: saved.operationId, operation: 'demand.start', demandId: saved.goalId, sessionId: saved.sessionId, continuation: saved.continuation })
+      if (scope.current === owner && result.operation === 'demand.start' && result.continuation && attempt.current === saved) { attempt.current = undefined; setDraft(undefined) }
     })
   }
   function checkSavedStart(loop: ContinuousProgressLoop) {
     if (flight.current || mutation.current || loop.taskSource?.kind !== 'goal' || loop.taskSource.goalId !== demand.id ||
         !loop.creationOperationId || loop.initialDelivery?.operationId !== loop.creationOperationId || loop.initialDelivery.state === 'confirmed') return
-    attempt.current = { goalId: demand.id, sessionId: loop.agentSessionId, intervalMs: loop.intervalMs,
-      alignmentRevision: loop.taskSource.alignmentRevision, operationId: loop.creationOperationId }
-    start(true)
+    void run(() => execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: mintObjectId(),
+      operation: 'demand.show', demandId: demand.id, dispatchOperationId: loop.creationOperationId! }))
   }
-  function mutate(loop: ContinuousProgressLoop, action: 'pause' | 'resume' | 'stop' | 'check', retry = false) {
+  function mutate(loop: ContinuousProgressLoop, action: 'pause' | 'resume' | 'stop' | 'check' | 'update', retry = false) {
     if (flight.current) return
     if (!retry) {
       if (mutation.current || !Number.isSafeInteger(loop.revision) || !loop.revision || loop.revision < 1) return
-      mutation.current = { goalId: demand.id, loopId: loop.loopId, action, expectedRevision: loop.revision, operationId: mintObjectId() }
+      if (action === 'update' && (draft?.revision !== loop.revision || !isGoalLoopDefaults(draft?.value))) return
+      mutation.current = { goalId: demand.id, loopId: loop.loopId, action, expectedRevision: loop.revision, operationId: mintObjectId(),
+        ...(action === 'update' && draft ? { definition: draft.value } : {}) }
     }
     const saved = mutation.current
     if (!saved || saved.goalId !== demand.id || saved.loopId !== loop.loopId || saved.action !== action) return
     const owner = occurrence
     void run(async () => {
-      await execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: saved.operationId, operation: 'demand.continuation-action', demandId: saved.goalId, loopId: saved.loopId, action: saved.action, expectedRevision: saved.expectedRevision })
-      if (scope.current === owner && mutation.current === saved) mutation.current = undefined
+      const base = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: saved.operationId, operation: 'demand.continuation-action', demandId: saved.goalId, loopId: saved.loopId, expectedRevision: saved.expectedRevision } as const
+      if (saved.action === 'update' && saved.definition) await execute({ ...base, action: 'update', definition: saved.definition })
+      else if (saved.action !== 'update') await execute({ ...base, action: saved.action })
+      if (scope.current === owner && mutation.current === saved) { mutation.current = undefined; if (saved.action === 'update') setDraft(undefined) }
     })
   }
   const currentLoops = observedGoal === demand.id ? loops : []
+  const loop = currentLoops.find(value => value.status !== 'stopped')
   const supervisorId = demand.supervisorSessionId ?? null
   const supervisorHosts = goalSupervisorHostWitnesses(demand)
   const supervisorHost = supervisorHosts.length === 1 ? supervisorHosts[0] : undefined
   const assigneeSessionIds = demand.assigneeSessionIds ?? []
+  const ended = goalConclusion(demand).closed
+  const eligible = !ended && demand.alignment?.confirmedAt != null && typeof supervisorId === 'string' && assigneeSessionIds.includes(supervisorId)
+  const enabled = Boolean(loop && loop.pause?.reason !== 'manual')
+  const basis: GoalLoopDefaults = loop ? { intervalMs: loop.intervalMs, instruction: loop.goalInstruction ?? '' } : defaults
+  const value = draft?.value ?? basis
+  const staleDraft = Boolean(draft && loop && draft.revision !== loop.revision)
+  const editable = observedGoal === demand.id && (loop !== undefined || eligible)
+  function edit(patch: Partial<GoalLoopDefaults>) {
+    setDraft(previous => ({ value: { ...previous?.value ?? basis, ...patch }, revision: previous ? previous.revision : loop?.revision }))
+  }
   const openSupervisor = () => {
     if (onChooseSupervisor) onChooseSupervisor()
     else void run(() => execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: mintObjectId(), operation: 'focus', target: { kind: 'goal', goalId: demand.id }, inputPolicy: 'preserve' }))
   }
   return <section className="goals-continuation" aria-label="Goal continuous progress">
-    <div className="goals-continuation__heading"><span>Ongoing progress</span><Button type="button" disabled={busy} onClick={() => void run(() => inspect())}>Check</Button></div>
+    <div className="goals-continuation__heading">
+      <label className="goal-loop-mark"><GoalLoopIcon size={16} aria-hidden="true" />Loop
+        <Switch aria-label="Loop" checked={enabled} disabled={busy || observedGoal !== demand.id || Boolean(mutation.current || attempt.current)
+          || (loop ? !enabled && (loop.agentSessionId !== supervisorId || loop.initialDelivery?.state !== 'confirmed') : !eligible || !isGoalLoopDefaults(value))}
+          onChange={() => { if (loop) mutate(loop, enabled ? 'pause' : 'resume'); else start() }} />
+      </label>
+      <Button type="button" disabled={busy} onClick={() => void run(() => inspect())}>Check</Button>
+    </div>
     {error ? <p className="goals-service" role="status">{error}</p> : null}
     {observedGoal !== demand.id && !error ? <p className="goals-service">Checking the original continuation…</p> : null}
     {currentLoops.map(loop => <div className="goals-continuation__saved" key={loop.loopId}>
-      <div><strong>{loop.status === 'active' ? 'Continuing' : loop.status === 'paused' ? 'Paused' : 'Stopped'}</strong><span>Scope r{loop.taskSource?.kind === 'goal' ? loop.taskSource.alignmentRevision : '?'}</span></div>
+      <div><strong>{loop.status === 'active' ? 'Active' : loop.status === 'stopped' ? 'Stopped' : loop.pause?.reason === 'manual' ? 'Paused' : 'Waiting'}</strong></div>
       <div className="goals-continuation__original-agent"><GoalContinuationAgent agentSessionId={loop.agentSessionId} hostId={loop.hostId} active={active} size={18} /></div>
       {loop.status !== 'stopped' && loop.agentSessionId !== supervisorId ? <p className="goals-service">This loop keeps its original Agent. Stop it explicitly before starting with the new Supervisor.</p> : null}
-      <p>{loop.lastDecision ?? (loop.initialDelivery?.state !== 'confirmed' ? 'The original start receipt is unconfirmed. Your Agent and input are retained.' : 'Uses the same executing Agent. Host acceptance does not mean work is complete.')}</p>
+      {loop.lastDecision || loop.initialDelivery?.state !== 'confirmed' ? <p>{loop.lastDecision ?? 'Original start receipt unconfirmed.'}</p> : null}
       {loop.status === 'active' ? <small>Next check {new Date(loop.nextCheckAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small> : null}
       {loop.status !== 'stopped' && loop.initialDelivery && loop.initialDelivery.state !== 'confirmed' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => checkSavedStart(loop)}>Check original start</Button> : null}
-      <div className="goals-continuation__actions">{(['pause', 'resume', 'check', 'stop'] as const).filter(action => action === 'stop' ? loop.status !== 'stopped' : action === 'resume' ? loop.status === 'paused' && loop.initialDelivery?.state === 'confirmed' : loop.status === 'active').map(action => <Button type="button" key={action} disabled={busy || Boolean(mutation.current) || !Number.isSafeInteger(loop.revision) || !loop.revision} onClick={() => mutate(loop, action)}>{action === 'check' ? 'Check now' : action.charAt(0).toUpperCase() + action.slice(1)}</Button>)}</div>
+      <div className="goals-continuation__actions">
+        {loop.status === 'active' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => mutate(loop, 'check')}>Check now</Button> : null}
+        {loop.status !== 'stopped' ? <Button type="button" disabled={busy || Boolean(mutation.current)} onClick={() => mutate(loop, 'stop')}>End Loop</Button> : null}
+      </div>
     </div>)}
-    {!currentLoops.some(loop => loop.status !== 'stopped') && observedGoal === demand.id ? <details className="goals-continuation__configure"><summary>Configure ongoing progress</summary>
-      <div className="goals-supervisor-identity"><div><span>Supervisor</span>{typeof supervisorId === 'string' && supervisorHost ? <GoalContinuationAgent agentSessionId={supervisorId} hostId={supervisorHost} active={active} size={20} />
-        : <span>{supervisorId ? `Reference ${demandAgentReferenceLabel(supervisorId)} · current access unconfirmed` : 'Choose an execution Agent to supervise.'}</span>}</div>
-        <Button type="button" disabled={busy} onClick={openSupervisor}>{supervisorId ? 'Edit Supervisor' : 'Choose Supervisor'}</Button></div>
-      {supervisorId && typeof supervisorId !== 'string' ? <p className="goals-service">Ongoing progress is not available for this Source-qualified Supervisor. The relation, existing Agent and original loops remain retained.</p> : null}
-      {typeof supervisorId === 'string' ? <form className="goals-continuation__start" onSubmit={event => { event.preventDefault(); start() }}>
-      <label className="goals-continuation__interval">Check every<TextInput aria-label="Goal continuation minutes" type="number" min="1" value={minutes} disabled={busy || Boolean(attempt.current)} onChange={event => setMinutes(event.target.value)} /> minutes</label>
-      <Button type="submit" disabled={busy || Boolean(mutation.current) || Boolean(attempt.current) || demand.alignment?.confirmedAt == null || !assigneeSessionIds.includes(supervisorId) || !Number.isFinite(Number(minutes)) || Number(minutes) < 1}>Start and continue</Button>
-      {demand.alignment?.confirmedAt == null ? <p className="goals-service">Confirm this Goal’s scope before enabling automatic work.</p> : null}
-    </form> : null}</details> : null}
+    {!loop && observedGoal === demand.id && !eligible && !ended ? <div className="goals-supervisor-identity">
+      {typeof supervisorId !== 'string' ? <Button type="button" onClick={openSupervisor}>{supervisorId ? 'Read Supervisor' : 'Choose Supervisor'}</Button>
+        : <p>Confirm the current Goal scope to enable Loop.</p>}
+    </div> : null}
+    {editable ? <details className="goals-continuation__configure"><summary>{loop ? `Every ${loop.intervalMs / 60_000} min · Loop settings` : 'Loop settings'}</summary>
+      <form className="goal-loop-fields" onSubmit={event => { event.preventDefault(); if (loop) mutate(loop, 'update'); else start() }}>
+        <label>Minutes between checks<TextInput aria-label="Goal continuation minutes" type="number" min="1" value={Number.isNaN(value.intervalMs) ? '' : value.intervalMs / 60_000}
+          disabled={busy || Boolean(attempt.current)} onChange={event => edit({ intervalMs: event.currentTarget.valueAsNumber * 60_000 })} /></label>
+        <label>Additional instruction<ComposerTextarea syntax="markdown" value={value.instruction} onValueChange={instruction => edit({ instruction })} /></label>
+        {staleDraft ? <p role="status">The original Loop changed. <button type="button" onClick={() => setDraft(undefined)}>Use saved settings</button></p> : null}
+        <Button type="submit" disabled={busy || Boolean(mutation.current || attempt.current) || staleDraft || !isGoalLoopDefaults(value) || Boolean(loop && !draft)}>{loop ? 'Save future checks' : 'Enable Loop'}</Button>
+      </form></details> : null}
     {error && mutation.current?.goalId === demand.id ? <Button type="button" disabled={busy} onClick={() => { const saved = mutation.current, loop = currentLoops.find(item => item.loopId === saved?.loopId); if (saved && loop) mutate(loop, saved.action, true) }}>Inspect and retry original {mutation.current.action}</Button> : null}
     {error && attempt.current?.goalId === demand.id && !currentLoops.some(loop => loop.creationOperationId === attempt.current?.operationId && loop.status !== 'stopped') ? <Button type="button" disabled={busy} onClick={() => start(true)}>Inspect and retry original start</Button> : null}
   </section>

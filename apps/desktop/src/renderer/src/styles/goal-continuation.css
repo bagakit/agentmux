@@ -12,9 +12,6 @@
 .goals-supervisor-identity > button { flex-shrink: 0; }
 .goals-continuation__original-agent { display: flex; justify-content: flex-start; align-items: center; gap: var(--sp-2); }
 .goals-continuation__original-agent > strong { min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-meta); font-weight: 500; }
-.goals-continuation form.goals-continuation__start { align-items: center; }
-.goals-continuation .goals-continuation__interval { display: flex; align-items: center; gap: var(--sp-3); }
-.goals-continuation__start > .goals-service { flex-basis: 100%; padding: 0; }
 @container (max-width: 360px) {
   .goals-supervisor-guide { flex-wrap: wrap; }
   .goals-supervisor-guide > button { margin-left: 42px; }

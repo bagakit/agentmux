@@ -181,6 +181,10 @@ export const AUTHORED_ICON_DEFINITIONS = {
     shapes: [["path", {"d": "M6 4h12v5 M18 15v5H6v-5"}], ["path", {"d": "M3 9h6v6H3Z M15 9h6v6h-6Z"}]],
     design: { rest: "A repeatable route connects explicit work stages without a live animation.", motion: { kind: "still", animation: "none", description: "Complete static identity; no inferred activity.", trigger: "The original object or settings group is displayed; this drawing grants no permission and reports no operation result." } }
   },
+  "automation-continuous": {
+    shapes: [["path", {"d": "M12 12 8.35 8.35Q7.5 7.5 6.35 7.5H5.1Q3 7.5 3 9.6v4.8Q3 16.5 5.1 16.5h1.25q1.15 0 2-.85L12 12l3.1-3.1a4.4 4.4 0 1 1 0 6.2Z"}]],
+    design: { rest: "A continuous figure combines the Automation node with a rounded return path.", motion: { kind: "still", animation: "none", description: "The outline is steady while the original state is read beside it.", trigger: "A Continuous automation record or its control is visible." } }
+  },
   "library-tools": {
     shapes: [["path", {"d": "M3 8h18v12H3Z M8 8V5h8v3 M3 13h18"}], ["path", {"d": "M10 12v3h4v-3"}]],
     design: { rest: "A carried toolkit with a distinct handle and clasp; separate from the Mods extension group.", motion: { kind: "still", animation: "none", description: "Complete static identity; no inferred activity.", trigger: "The original object or settings group is displayed; this drawing grants no permission and reports no operation result." } }

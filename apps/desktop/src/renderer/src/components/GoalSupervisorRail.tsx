@@ -103,7 +103,6 @@ export function GoalSupervisorRail({ demand, onChooseSupervisor, onAddAssignee, 
   onReturnToTimeline?: (() => void) | undefined
 }) {
   const active = useWorkbenchPresentationActive()
-  const [progressOpened, setProgressOpened] = useState(false)
   const [all, setAll] = useState(false)
   const entries = useMemo(() => coordinationEntries(demand), [demand.plan, demand.delegations, demand.patrols, demand.decisions])
   const supervisor = demand.supervisorSessionId, hosts = goalSupervisorPresentationHosts(demand)
@@ -153,11 +152,8 @@ export function GoalSupervisorRail({ demand, onChooseSupervisor, onAddAssignee, 
     </div> : !currentDelivery && (rows.length || demand.dispatches?.length || demand.delegations?.length) ? <p className="goal-supervisor-rail__empty">{demand.responsibility ? 'No open execution responsibility recorded.' : 'Current execution responsibility is unconfirmed.'}</p> : null}
     <GoalPatrolControl demand={demand} embedded primary={inspectionIsCurrent} />
     {planning}
-    <details className="goal-supervisor-rail__progress" onToggle={event => { if (event.target === event.currentTarget && event.currentTarget.open) setProgressOpened(true) }}>
-      <summary>Progress settings</summary>
-      {progressOpened ? <GoalContinuationControl demand={demand} active={active}
-        {...(editProgressSupervisor ? { onChooseSupervisor: editProgressSupervisor } : {})} /> : null}
-    </details>
+    <GoalContinuationControl demand={demand} active={active}
+      {...(editProgressSupervisor ? { onChooseSupervisor: editProgressSupervisor } : {})} />
     {demand.delegationObservationIssue ? <p className="goal-supervisor-rail__issue" role="status">{demand.delegationObservationIssue}</p> : null}
     {typeof supervisor === 'string' || diagnostic ? <details className="goal-supervisor-rail__detail" data-goal-supervisor-source>
       <summary>Supervisor source</summary>

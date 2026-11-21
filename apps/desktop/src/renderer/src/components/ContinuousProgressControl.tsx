@@ -6,6 +6,7 @@ import { continuousProgressRequestDigest, isAgentSchedule, type ContinuousProgre
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import { ContinuousProgressPanel } from './ContinuousProgressPanel'
+import { GoalAutomationCard } from './GoalLoopPresentation'
 import { ComposerTextarea, TextInput } from '@agentmux/client-ui/input'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { CalendarScheduleControl, type CalendarScheduleStatus } from './CalendarScheduleControl'
@@ -138,8 +139,11 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
     } catch (failure) { onFailure?.(failure); if (current.current === captured) { updates.current++; setError(presentError(failure)) } }
     finally { if (current.current === captured) setBusy(false) }
   }
-  const loop = observedTarget === target ? loops.find(loop => loop.status !== 'stopped') : undefined
-  const displayed = loop ?? (observedTarget === target ? loops.at(-1) : undefined)
+  const scopedLoops = observedTarget === target ? loops : []
+  const goalLoops = scopedLoops.filter(loop => loop.taskSource?.kind === 'goal' && loop.status !== 'stopped')
+  const independent = scopedLoops.filter(loop => loop.taskSource?.kind !== 'goal')
+  const loop = independent.find(loop => loop.status !== 'stopped')
+  const displayed = loop ?? independent.at(-1)
   useEffect(() => {
     if (!loop) return
     // A late observation may provide the target but must not replace an edited draft or IME preview.
@@ -377,6 +381,7 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
           : pendingRequest ? null : <button ref={submitButton} type="submit" className="automation-button automation-button--primary automation-submit" disabled={busy || (!pendingUpdate && (!prompt.trim() || (!loop && bindSource && (!sourceRoot.trim() || !sourceId.trim() || !readerPath.trim()))))}>{busy ? 'Saving…' : pendingUpdate ? 'Retry save' : loop ? 'Save changes' : 'Enable continuous progress'}</button>}
       </form>
   return <div className="continuous-progress-control" data-progress-state={status}>
+    {presented ? goalLoops.map(goalLoop => <GoalAutomationCard key={goalLoop.loopId} loop={goalLoop} />) : null}
     {presented && pendingRequest ? <section className="continuous-progress-control__notice" aria-label="Original progress request" role="status">
       <p>{pendingRequest.dispatch === 'prepared' ? 'The original request was not dispatched. Your input is kept.' : `The original ${pendingRequest.kind === 'create' ? 'creation' : pendingRequest.input.action} operation is unconfirmed. Your input is kept.`}</p>
       <button ref={requestAction} type="button" className="automation-button automation-button--primary" disabled={busy}

@@ -58,6 +58,7 @@ export type DemandRecord = {
   planState?: import('@agentmux/demand/goal-plan').GoalPlanState
   /** Transient reading issue; the original plan and operations remain available. */
   planStateIssue?: string
+  goalLoop?: AgentMuxDemand['goalLoop']
   patrolObservations?: import('@agentmux/core/goal-patrol').GoalPatrolObservation[]
   responsibility?: import('@agentmux/core/goal-responsibility').GoalResponsibilityObservation
   activities?: DemandActivity[]

@@ -56,7 +56,7 @@ import { USER_PROFILE_NAME_LIMIT, USER_PROFILE_ABOUT_LIMIT, USER_PROFILE_AVATAR_
 import { FOCUS_RECENT_ACTIVITY_HOURS, FOCUS_TOPIC_PRESENTATIONS, FOCUS_REPLY_LINES, FOCUS_PREVIEW_TRIGGERS, FOCUS_RECENT_INPUTS, FOCUS_MAP_MOTION, FOCUS_SELECTION_FILL_PERCENT, FOCUS_SELECTION_BORDER_PERCENT, FOCUS_SELECTION_ACCENTS } from '../shared/focus-preferences.js'
 import { NOTE_CONTENT_WIDTHS, validNoteFontSize } from '../shared/notes-preferences.js'
 import { MARKDOWN_READING_TYPEFACES, MARKDOWN_READING_WIDTHS, validMarkdownReadingFontSize } from '../shared/markdown-preferences.js'
-import { GOALS_VIEW_IDS, GOAL_WORKFLOW_TEMPLATE_IDS, isGoalFreshnessPreferences, isGoalWorkflowAddressPart, type GoalFreshnessPreferences } from '@agentmux/host/goals-preferences'
+import { GOALS_VIEW_IDS, GOAL_WORKFLOW_TEMPLATE_IDS, isGoalFreshnessPreferences, isGoalLoopDefaults, isGoalWorkflowAddressPart, type GoalFreshnessPreferences, type GoalLoopDefaults } from '@agentmux/host/goals-preferences'
 import { validateAutomationPreferences } from '../shared/automation-preferences.js'
 import { BROWSER_START_PAGE_TITLE_LIMIT, BROWSER_START_PAGE_SUBTITLE_LIMIT, validBrowserStartPageText, validBrowserStartPageImage, validBrowserStartPageHistoryLimit } from '../shared/browser-start-page.js'
 import { BROWSER_AGENT_CONTROL_LIMITS as EFFECT_LIMITS, BROWSER_AGENT_GLOW_BLENDS, BROWSER_AGENT_GLOW_ANIMATIONS, validBrowserAgentGlowColor } from '../shared/browser-agent-control.js'
@@ -347,6 +347,7 @@ const configSchema = z
     goals: z.object({
       defaultView: z.enum(GOALS_VIEW_IDS).optional(), showFinished: z.boolean().optional(), requesterAsSupervisor: z.boolean().optional(),
       freshness: z.custom<GoalFreshnessPreferences>(isGoalFreshnessPreferences, 'Invalid Goal freshness thresholds').optional(),
+      loop: z.custom<GoalLoopDefaults>(isGoalLoopDefaults, 'Invalid Goal Loop defaults').optional(),
       workflow: z.object({
         template: z.enum(GOAL_WORKFLOW_TEMPLATE_IDS).optional(),
         reviewerHostId: z.string().refine(isGoalWorkflowAddressPart).optional(),

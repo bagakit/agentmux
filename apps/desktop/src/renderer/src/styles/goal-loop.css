@@ -1,0 +1,20 @@
+.goal-loop-mark {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.goal-loop-mark > svg { flex: none; }
+.goal-loop-mark[data-goal-loop-state="running"] { color: var(--green-text); }
+.goal-loop-fields {
+  display: grid;
+  gap: var(--sp-3);
+  max-width: 44ch;
+  padding-block: var(--sp-2);
+}
+.goals-continuation form.goal-loop-fields { display: grid; align-items: start; }
+.goal-loop-fields label { display: grid; gap: var(--sp-1); }
+.goal-loop-fields input[type="number"] { width: min(12ch, 100%); }
+.goal-loop-fields textarea { min-height: 4rem; }
+.goal-loop-fields button { justify-self: start; }
+.goal-loop-protocol { white-space: pre-wrap; overflow-wrap: anywhere; }

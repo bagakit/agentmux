@@ -1,4 +1,4 @@
-import { DEFAULT_GOALS_COMMON_ACTIONS, GOALS_VIEW_IDS, GOAL_WORKFLOW_TEMPLATE_IDS, isGoalWorkflowAddressPart, resolveGoalWorkflowPreferences,
+import { DEFAULT_GOALS_COMMON_ACTIONS, DEFAULT_GOAL_LOOP, GOALS_VIEW_IDS, GOAL_WORKFLOW_TEMPLATE_IDS, isGoalLoopDefaults, isGoalWorkflowAddressPart, resolveGoalWorkflowPreferences,
   resolveGoalWorkflowReviewer, resolveGoalsCommonActions, resolveGoalsPreferences, isGoalFreshnessPreferences, resolveGoalFreshness, type GoalWorkflowPreferences, type GoalWorkflowReviewer } from '@agentmux/host/goals-preferences'
 import type { AppConfig } from '../../../shared/contracts.js'
 import { booleanSetting, enumSetting, invalid, parseIntegerSettingValue, type ScalarSetting } from '../scalar-setting.js'
@@ -63,6 +63,16 @@ const freshnessSetting: ScalarSetting = {
 
 export const goalsSettings = [
   freshnessSetting,
+  {
+    key: 'goals.loop',
+    entry: config => ({ key: 'goals.loop', kind: 'string', value: JSON.stringify(config.goals?.loop ?? DEFAULT_GOAL_LOOP), default: JSON.stringify(DEFAULT_GOAL_LOOP) }),
+    apply(config, text) {
+      let value: unknown
+      try { value = JSON.parse(text) } catch { throw invalid('goals.loop', text) }
+      if (!isGoalLoopDefaults(value)) throw invalid('goals.loop', text)
+      return { ...config, goals: { ...config.goals, loop: value } }
+    }
+  },
   enumSetting('goals.defaultView', GOALS_VIEW_IDS, resolveGoalsPreferences(undefined).defaultView,
     config => resolveGoalsPreferences(config.goals).defaultView,
     (config, defaultView) => ({ ...config, goals: { ...config.goals, defaultView } })),

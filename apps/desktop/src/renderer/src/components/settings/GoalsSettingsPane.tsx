@@ -1,6 +1,7 @@
-import { Switch } from '@agentmux/client-ui/input'
+import { ComposerTextarea, Switch, TextInput } from '@agentmux/client-ui/input'
 import { useId, useRef } from 'react'
-import { GOALS_VIEW_IDS, isGoalFreshnessPreferences, resolveGoalFreshness, resolveGoalsPreferences, type GoalFreshnessPreferences, type GoalsPreferences, type ResolvedGoalsPreferences } from '@agentmux/host/goals-preferences'
+import { DEFAULT_GOAL_LOOP, GOALS_VIEW_IDS, isGoalFreshnessPreferences, isGoalLoopDefaults, resolveGoalFreshness, resolveGoalsPreferences, type GoalFreshnessPreferences, type GoalLoopDefaults, type GoalsPreferences, type ResolvedGoalsPreferences } from '@agentmux/host/goals-preferences'
+import { GoalLoopIcon } from '../GoalLoopPresentation'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
 import { useSettingDraft, useSettingDraftRecord } from './use-setting-draft'
 import { GoalsIntroduction } from './SettingsConceptIntro'
@@ -43,11 +44,32 @@ function FreshnessSettings({ preferences, onSave }: {
   </section>
 }
 
-export function GoalsSettingsPane({ config, preferences, onSave, onSaveFreshness, onOpenPrompts }: {
+function LoopDefaultsSettings({ preferences, onSave }: { preferences?: GoalLoopDefaults | undefined; onSave(value: GoalLoopDefaults, expected: GoalLoopDefaults): Promise<void> }) {
+  const draft = useSettingDraftRecord(preferences ?? DEFAULT_GOAL_LOOP), save = useSettingsSave()
+  const valid = isGoalLoopDefaults(draft.value)
+  async function submit() {
+    if (!valid) return
+    const submitted = draft.beginSave()
+    submitted.finish(await save.run(() => onSave(submitted.value, submitted.expected)))
+  }
+  return <section className="settings-group" data-settings-field="goal-loop">
+    <header><span className="goal-loop-mark"><GoalLoopIcon size={16} aria-hidden="true" />Goal Loop defaults</span></header>
+    <p className="settings-workflows__note">Applies when a new Goal Loop is enabled.</p>
+    <div className="goal-loop-fields">
+      <label>Minutes between checks<TextInput type="number" min="1" value={Number.isNaN(draft.value.intervalMs) ? '' : draft.value.intervalMs / 60_000}
+        onChange={event => draft.setField('intervalMs', event.currentTarget.valueAsNumber * 60_000)} /></label>
+      <label>Additional instruction<ComposerTextarea syntax="markdown" value={draft.value.instruction} onValueChange={value => draft.setField('instruction', value)} /></label>
+    </div>
+    <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} label="Save Loop defaults" blocked={valid ? undefined : 'Enter a positive interval.'} onSave={() => void submit()} />
+  </section>
+}
+
+export function GoalsSettingsPane({ config, preferences, onSave, onSaveFreshness, onSaveLoopDefaults, onOpenPrompts }: {
   config: AppConfig
   preferences?: GoalsPreferences | undefined
   onSave(preferences: ResolvedGoalsPreferences, expectedPreferences: ResolvedGoalsPreferences): Promise<void>
   onSaveFreshness(value: GoalFreshnessPreferences, expected: GoalFreshnessPreferences): Promise<void>
+  onSaveLoopDefaults(value: GoalLoopDefaults, expected: GoalLoopDefaults): Promise<void>
   onOpenPrompts(): void
 }) {
   const owner = useGoalsPrompts(), disclosure = useRef<HTMLDetailsElement>(null)
@@ -100,5 +122,6 @@ export function GoalsSettingsPane({ config, preferences, onSave, onSaveFreshness
     </section>
     <SettingsSaveBar scopeLabel="Goals preferences" label="Save Goals preferences" save={saveState} dirty={view.dirty || finished.dirty || supervisor.dirty} resolution={{ useSaved: () => { for (const field of [view, finished, supervisor]) field.useSaved() }, keepMine: () => { for (const field of [view, finished, supervisor]) field.keepMine() } }} onSave={() => void save()} />
     <FreshnessSettings preferences={preferences?.freshness} onSave={onSaveFreshness} />
+    <LoopDefaultsSettings preferences={preferences?.loop} onSave={onSaveLoopDefaults} />
   </div>
 }

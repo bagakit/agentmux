@@ -31,6 +31,7 @@ export const SEMANTIC_ICON_CATALOG = {
   'object.collaboration': { label: 'Recorded Agent collaboration', glyph: 'message-history' },
   'object.agent-creation': { label: 'Agent creation relation', glyph: 'plus' },
   'object.automation': { label: 'Automation', glyph: 'automation-route' },
+  'object.automation-continuous': { label: 'Continuous automation', glyph: 'automation-continuous' },
   'action.move-to-draft': { label: 'Move queued message to draft', glyph: 'draft-return' },
   'navigation.space': { label: 'Space workbench', glyph: 'space-workchamber' },
   'navigation.focus': { label: 'Focus workface', glyph: 'focus-workframe' },

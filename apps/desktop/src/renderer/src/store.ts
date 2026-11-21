@@ -2170,7 +2170,7 @@ function isGoalBusinessRequest(request: AgentMuxControlRequest): request is Extr
   return request.operation.startsWith('demand.')
 }
 
-function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord, 'planState' | 'planStateIssue' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis' | 'closeoutHandoff'>, retained?: DemandRecord): DemandRecord {
+function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord, 'planState' | 'planStateIssue' | 'goalLoop' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis' | 'closeoutHandoff'>, retained?: DemandRecord): DemandRecord {
   const sameOwner = !demand.address || !retained?.address || demand.address.runtimeId === retained.address.runtimeId && demand.address.namespace === retained.address.namespace
   if (retained && sameOwner && demand.updatedAt < Math.max(retained.updatedAt, retained.delegationReadCut?.goalUpdatedAt ?? 0)) return retained
   const approvalObservations = demand.approvalObservations ?? (sameOwner ? retained?.approvalObservations : undefined)
@@ -2205,6 +2205,7 @@ function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord
     ...(demand.patrols ? { patrols: demand.patrols } : {}),
     ...(demand.plan ? { plan: demand.plan, ...(demand.planState ? { planState: demand.planState } : {}) } : {}),
     ...(demand.planStateIssue ? { planStateIssue: demand.planStateIssue } : {}),
+    ...(demand.goalLoop ? { goalLoop: demand.goalLoop } : {}),
     ...(retained?.patrolObservations ? { patrolObservations: retained.patrolObservations } : {}),
     dispatches: [...(demand.dispatches ?? [])],
     ...(approvalObservations ? { approvalObservations } : {}),

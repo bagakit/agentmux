@@ -19,6 +19,7 @@ import { GoalResponsibilitySummary } from './GoalResponsibilitySummary'
 import { GoalPlanRing } from './GoalPlanGraph'
 import { GoalPlanThumbnail } from './GoalPlanThumbnail'
 import { GoalFreshnessStamp } from './GoalFreshness'
+import { GoalLoopMark } from './GoalLoopPresentation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { GoalAgentGroup } from './GoalAgentGroup'
@@ -131,6 +132,7 @@ export function GoalRow({ demand, fact, nextAction, freshness, selected, selecte
       <div className="goals-row__footer">
         <div className="goals-row__facts">
           {freshness ? <GoalFreshnessStamp freshness={freshness} id={freshnessId} /> : null}
+          {board && demand.goalLoop ? <GoalLoopMark state={demand.goalLoop.state} /> : null}
           {responsibility ? <BoardNextOwner row={responsibility} demand={demand} /> : null}
           <GoalPlanRing demand={demand} />
           {demand.projectName ? <span className="goals-row__project" title={demand.projectName}>{demand.projectName}</span> : null}

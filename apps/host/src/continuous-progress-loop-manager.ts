@@ -497,7 +497,6 @@ export class ContinuousProgressLoopManager {
       const loop = this.require(loopId)
       if (loop.taskSource?.kind !== 'goal' || loop.taskSource.goalId !== goalId) throw new AgentMuxError('This loop does not belong to the exact Goal.', 'CONTROL_REQUEST_CONFLICT')
       await this.authorizeCaller(loop, context)
-      if (this.require(loopId).status === 'stopped' && action !== 'stop') throw new AgentMuxError('This original Goal loop was stopped. Its operation and Agent are retained; inspect it before explicitly starting new work.', 'CONTROL_REQUEST_CONFLICT')
       const retry = loop.lastMutation?.operationId === operationId
       if (action === 'update' && definition) {
         const digest = continuousProgressRequestDigest(definition)
@@ -522,9 +521,11 @@ export class ContinuousProgressLoopManager {
       if (action === 'update') throw new AgentMuxError('Read the original Loop and supply the new interval or instruction.', 'INVALID_CONTROL_REQUEST')
       if (retry) {
         if (loop.lastMutation?.action !== action || loop.lastMutation?.expectedRevision !== expectedRevision) throw new AgentMuxError('This original loop operation has different content.', 'CONTROL_REQUEST_CONFLICT')
-        if (action === 'check') { await this.persist(loopId); return this.require(loopId) }
+        await this.persist(loopId)
+        return this.require(loopId)
       }
-      if (!retry && loop.revision !== expectedRevision) throw new AgentMuxError('The original loop revision changed. Inspect before another action.', 'CONTROL_REQUEST_CONFLICT')
+      if (loop.status === 'stopped' && action !== 'stop') throw new AgentMuxError('This original Goal loop was stopped. Its operation and Agent are retained; inspect it before explicitly starting new work.', 'CONTROL_REQUEST_CONFLICT')
+      if (loop.revision !== expectedRevision) throw new AgentMuxError('The original loop revision changed. Inspect before another action.', 'CONTROL_REQUEST_CONFLICT')
       if (action === 'resume' || action === 'check') {
         const source = await this.goalSource(loop)
         if (source.action !== 'continue') { await this.pauseForSource(loop, source); throw new AgentMuxError(source.reason, 'CONTROL_REQUEST_CONFLICT') }
@@ -539,8 +540,9 @@ export class ContinuousProgressLoopManager {
       }
       if (this.require(loopId).status === 'stopped' && action !== 'stop') throw new AgentMuxError('This original Goal loop was stopped. Its operation and Agent are retained; inspect it before explicitly starting new work.', 'CONTROL_REQUEST_CONFLICT')
       if (action === 'pause') this.pauseWithReason(loopId, 'manual')
-      this.patch(loopId, { ...(!retry ? { revision: expectedRevision + 1, lastMutation: { operationId, action, expectedRevision } } : {}),
-        ...(action === 'pause' ? { lastDecision: 'Explicitly paused.' } : action === 'stop' ? { status: 'stopped' as const } : action === 'resume' ? { status: 'active' as const, nextCheckAt: this.now() + loop.intervalMs } : {}) })
+      this.patch(loopId, { revision: expectedRevision + 1, lastMutation: { operationId, action, expectedRevision },
+        ...(action === 'pause' ? { lastDecision: 'Explicitly paused.' } : action === 'stop' ? { status: 'stopped' as const }
+          : action === 'resume' ? { status: 'active' as const, nextCheckAt: this.now() + loop.intervalMs, lastDecision: 'Resumed.' } : {}) })
       if (action === 'pause' || action === 'stop') this.cancelDelivery(loopId)
       // Pure state changes and the operation are one durable write. A retry repeats that same state;
       // a check persists its operation before the original scheduler can cross the input boundary.

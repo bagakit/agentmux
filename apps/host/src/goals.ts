@@ -172,7 +172,7 @@ export function createHostGoals(options: {
       const current = JSON.stringify(summary)
       if (current === previous) return
       loopSummaries.set(loop.loopId, current)
-    } else if (!loopSummaries.delete(loop.loopId)) return
+    } else loopSummaries.delete(loop.loopId)
     changed([source.goalId])
   })
   const core: GoalDelegationCorePort = { call: options.coreCall, observeRun: (hostId, runId) => runtime.observeOriginalRun(hostId, runId),
@@ -299,7 +299,11 @@ export function createHostGoals(options: {
           finally { await port.dispose().catch(error => { console.warn('Closing this exact Goal input reader was unconfirmed.', error) }) }
         } else {
           const loop = original.loopId ? (await progress.listGoals(req.demandId)).find(value => value.loopId === original.loopId) : undefined
-          if (loop?.creationOperationId !== original.operationId || !waitingGoalInitial(loop)) await dispatch.reconcile(reference, () => current(context))
+          if (loop?.creationOperationId !== original.operationId || !waitingGoalInitial(loop)) {
+            await dispatch.reconcile(reference, () => current(context))
+            if (loop?.creationOperationId === original.operationId && loop.initialDelivery?.state !== 'confirmed')
+              await progress.initialGoalInput(loop, loop.loopId, original.operationId, 'confirm')
+          }
         }
       }
       const goal = await demands.get(req.demandId)

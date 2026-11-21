@@ -45,5 +45,3 @@
 .goals-detail__side .goal-supervisor-rail :is([data-goal-work-operation], .goal-supervisor-rail__planning):focus { outline: 2px solid var(--focus-line); outline-offset: -2px; border-radius: var(--radius-sm); }
 .goal-supervisor-rail__planning { min-width: 0; padding: var(--sp-2) var(--sp-3); margin-inline: calc(-1 * var(--sp-3)); }
 .goal-supervisor-rail__planning button { max-width: 100%; white-space: normal; text-align: start; }
-.goal-supervisor-rail__progress { min-width: 0; font-size: var(--fs-body); }
-.goal-supervisor-rail__progress > summary { color: var(--text-2); cursor: pointer; }

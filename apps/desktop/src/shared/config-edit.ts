@@ -11,7 +11,7 @@ import { DEFAULT_PERFORMANCE_PREFERENCES, DEFAULT_MOBILE_CONNECTION_PREFERENCES 
 import { resolveUserProfile, type UserProfile } from '@agentmux/host/mote-model'
 import { resolveFocusRecentActivityHours, resolveFocusTopicPresentation, resolveFocusLinkDestination, resolveFocusReplyLines, resolveFocusPreviewTrigger, resolveFocusRecentInputs, resolveFocusMapMotion, resolveFocusSelectionFillPercent, resolveFocusSelectionBorderPercent, resolveFocusSelectionAccent } from './focus-preferences'
 import { resolveFocusMapPreferences, type FocusMapPreferences } from './focus-map-preferences'
-import { resolveGoalsCommonActions, resolveGoalsPreferences, resolveGoalWorkflowPreferences, resolveGoalFreshness, type GoalsPreferences, type GoalWorkflowPreferences, type GoalFreshnessPreferences } from '@agentmux/host/goals-preferences'
+import { DEFAULT_GOAL_LOOP, resolveGoalsCommonActions, resolveGoalsPreferences, resolveGoalWorkflowPreferences, resolveGoalFreshness, type GoalsPreferences, type GoalWorkflowPreferences, type GoalFreshnessPreferences } from '@agentmux/host/goals-preferences'
 import { resolveNotesPreferences, type NotesPreferences } from './notes-preferences'
 import { resolveMarkdownPreferences, type MarkdownPreferences } from './markdown-preferences'
 import { resolveBrowserStartPage, type BrowserStartPageConfig } from './browser-start-page'
@@ -63,10 +63,11 @@ const preferenceDomains = new Map<string, PreferenceDomain>(Object.entries({
   markdown: { resolve: value => resolveMarkdownPreferences(value as MarkdownPreferences | undefined), merge: 'authored' },
   goals: { resolve: value => {
     const goals = value as GoalsPreferences | undefined
-    return { ...resolveGoalsPreferences(goals), workflow: resolveGoalWorkflowPreferences(goals?.workflow), freshness: resolveGoalFreshness(goals?.freshness) }
+    return { ...resolveGoalsPreferences(goals), workflow: resolveGoalWorkflowPreferences(goals?.workflow), freshness: resolveGoalFreshness(goals?.freshness), loop: goals?.loop ?? DEFAULT_GOAL_LOOP }
   }, merge: 'authored' },
   'goals.workflow': { resolve: value => resolveGoalWorkflowPreferences(value as GoalWorkflowPreferences | undefined) },
   'goals.freshness': { resolve: value => resolveGoalFreshness(value as GoalFreshnessPreferences | undefined), merge: 'resolved' },
+  'goals.loop': { resolve: value => value ?? DEFAULT_GOAL_LOOP, merge: 'resolved' },
   promotion: { resolve: value => value ?? { enabled: true }, merge: 'authored' },
   messageToolCompletion: { resolve: value => resolveComposerInputConfig(value as ComposerInputConfig | undefined), merge: 'resolved',
     // null is an authored disabled prefix, not a missing preference.
