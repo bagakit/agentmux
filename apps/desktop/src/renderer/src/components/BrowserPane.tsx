@@ -46,7 +46,7 @@ import type { BrowserStartPageConfig } from '../../../shared/browser-start-page'
 import type { BrowserRecoveryPreviewReadResult } from '../../../shared/browser-recovery-preview'
 import { BrowserAddressInput, type BrowserAddressInputHandle } from './BrowserAddressInput'
 import { BrowserViewportOptions, BrowserViewportSizeDialog } from './BrowserViewportControls'
-import { selectedBrowserPresentationId } from '../lib/browser-presentation-selection'
+import { browserPresentationConsumed, selectedBrowserPresentationId } from '../lib/browser-presentation-selection'
 import { BrowserDemonstrationSurface } from './BrowserDemonstrationSurface'
 import { BrowserTaskAssetEditor } from './BrowserTaskAssetEditor'
 import { BrowserTaskParallel } from './BrowserTaskParallel'
@@ -195,7 +195,7 @@ export function BrowserPane(props: BrowserPaneProps) {
 
 // Main connection state must survive a failed child tree and its local view retry.
 function useBrowserOwnerConnection({ tab, visible, presentations = [], released = false, onControlConfirmation }: BrowserPaneProps) {
-  const consumed = visible || presentations.some(presentation => presentation.visible)
+  const consumed = browserPresentationConsumed(visible, presentations)
   const applyBrowserEvent = useAppStore(state => state.applyBrowserEvent)
   const reportError = useAppStore(state => state.reportError)
   const [restoring, setRestoring] = useState(false)

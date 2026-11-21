@@ -9,6 +9,10 @@ type SelectionState = {
   surveyZoneSelection: SurveySelection | null
 }
 
+export function browserPresentationConsumed(visible: boolean, presentations?: readonly Pick<WorkbenchBrowserPresentation, 'visible'>[]): boolean {
+  return visible || (presentations?.some(presentation => presentation.visible) ?? false)
+}
+
 /** A Tab projection displays its Browser siblings independently of the focused Region. */
 export function selectedBrowserPresentationId(presentations: readonly WorkbenchBrowserPresentation[], state: SelectionState): string | null {
   const selected = presentations.filter(({ target, occurrence, visible, active }) => {

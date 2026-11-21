@@ -113,6 +113,9 @@ function primaryRegion(selection: AgentMuxDesktopSelection['space'], tabs: Reado
   })
   return matches.length === 1 ? matches[0]! : null
 }
+function browserModulePending(region: HTMLElement | null): boolean {
+  return Boolean(region?.hasAttribute('data-workbench-region-id') && region.querySelector('[data-browser-module-pending]'))
+}
 const unknownInput = (): AgentMuxDesktopInput => ({ provenance: 'unknown', scope: 'unknown', ownerKind: null,
   tabId: null, regionId: null, sessionId: null, connected: null, visible: null, inert: null })
 const unknownOverlays = (): AgentMuxDesktopOverlays => ({ provenance: 'unknown', settings: null, quickSwitcher: null })
@@ -186,7 +189,7 @@ export function readDesktopPresentation(selection: AgentMuxDesktopSelection, tab
   let presentation: AgentMuxDesktopPresentation = { ...base, provenance: 'unknown', state: 'unknown' }
   if (owner) {
     if (owner.loading) presentation = { ...base, provenance: 'observed', state: 'pending' }
-    else if (windowIdentity && desktopElementVisible(windowTarget)) presentation = { ...base, ...windowIdentity, provenance: 'observed', state: 'window' }
+    else if (windowIdentity && desktopElementVisible(windowTarget)) presentation = { ...base, ...windowIdentity, provenance: 'observed', state: browserModulePending(windowTarget) ? 'pending' : 'window' }
     else if (blockers.length || surface === 'space' && owner.contentExpanded) presentation = { ...base, provenance: 'observed', state: 'covered' }
     else {
       const main = independent ? currentWindow && workbenchDocumentVisible(independent.doc)
@@ -208,7 +211,7 @@ export function readDesktopPresentation(selection: AgentMuxDesktopSelection, tab
       const borrowed = surface === 'space' && target?.closest('[data-pmo-teams-topic-floating]')
       const exactGoal = surface !== 'goals' || !selection.goalId ||
         Boolean(mountedSurface?.querySelector(`[data-goal-detail-id="${CSS.escape(selection.goalId)}"]`))
-      presentation = { ...base, provenance: 'observed', state: borrowed && desktopElementVisible(target) ? 'floating'
+      presentation = { ...base, provenance: 'observed', state: browserModulePending(target) ? 'pending' : borrowed && desktopElementVisible(target) ? 'floating'
         : desktopElementVisible(main) && desktopElementVisible(target) && Boolean(target && main?.contains(target)) && exactGoal ? independent ? 'window' : 'main-visible' : 'pending' }
     }
   }

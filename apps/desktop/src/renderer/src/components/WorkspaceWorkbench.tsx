@@ -51,7 +51,7 @@ import { effectiveSessionViewMode, sessionPresentationById } from '../lib/sessio
 import { useWorkbenchActivityPresentation, useWorkbenchRegionLabels, useWorkbenchTabRecord, useWorkbenchTabNameMetadata, useWorkbenchTabSessions } from '../lib/workbench-session-subscriptions'
 import { Panel, PanelGroup, type ImperativePanelGroupHandle } from 'react-resizable-panels'
 import { WorkbenchSplitHandle } from './WorkbenchSplitHandle'
-import { BrowserPane } from './BrowserPane'
+import { BrowserRegionContent } from './BrowserRegionContent'
 import { ConfirmationDialog } from './ConfirmationDialog'
 import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { NewTabSurface } from './NewTabSurface'
@@ -617,7 +617,7 @@ const SurfaceContentBody = memo(function SurfaceContentBody({
       yieldToFocusRing: focus.nativeViewYieldsToRing, target: primaryTarget
     } : undefined
     return (
-      <BrowserPane key={surface.browserId}
+      <BrowserRegionContent key={surface.browserId}
         tab={surface}
         onRegionSplit={onBrowserRegionSplit}
         regionSplitSurface={browserPresentation.surface ?? (browserPresentation.survey ? 'survey' : undefined)}
