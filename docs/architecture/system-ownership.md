@@ -73,7 +73,7 @@ Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](
 
 ## Automation
 
-[Automation 包](../../packages/automation/README.md)持有通用的到期选择、认领时序和冲突范围内的排队。Host 在[Automation owner](../../apps/host/src/automation-owner.ts)装配原持久安排和 Core 输入端口，Goal 与 Mote 提供自己的授权和稳定目标。Mote Schedule 的 Thread 与执行者流转归[原 Thread owner](../../apps/host/src/mote-schedule-threads.ts)。Core 保存单次输入的准确 Run 和回执。产品合同见[Automation 目标与单次投递](../design/behavior/conversation-input.md#automation-目标与单次投递)。
+[Cadence](../../packages/cadence/README.md)（`@agentmux/cadence`）持有通用的到期选择、认领时序和冲突范围内的排队。Host 在[Automation owner](../../apps/host/src/automation-owner.ts)装配原持久安排和 Core 输入端口，Goal 与 Mote 提供自己的授权和稳定目标。Mote Schedule 的 Thread 与执行者流转归[原 Thread owner](../../apps/host/src/mote-schedule-threads.ts)。Core 保存单次输入的准确 Run 和回执。产品合同见[Automation 目标与单次投递](../design/behavior/conversation-input.md#automation-目标与单次投递)。
 
 ## Goal 工作流
 
