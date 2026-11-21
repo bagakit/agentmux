@@ -71,12 +71,19 @@ function trial(receipt, scene) {
   }
   const latestReply = completedThrough(latest), liveReply = completedThrough(live), olderReply = completedThrough(older)
   const firstReadAt = Math.min(...reads.map(read => read.started))
+  const entries = actual.events.filter(event => event.type === 'activity-reading-start')
+  assert.equal(entries.length, 1)
+  assert.deepEqual(entries[0].detail, { sessionId: actual.ids.sessionId, regionId: 'reading-region' })
+  const readingStartedAt = entries[0].at
+  assert.ok(Number.isFinite(readingStartedAt) && readingStartedAt <= firstReadAt)
   const liveIngestAt = live.epochAt - live.at + liveReply
   assert.ok(written.completedAt >= written.startedAt)
   const { frames, longTasks, longTaskEntries } = actual.readingMetrics
   assert.ok(frames.length)
   assert.deepEqual(longTasks, longTaskEntries.map(entry => entry.duration))
   const costs = {
+    latestEntryFrameMs: latestReply - readingStartedAt,
+    latestEntryDomMs: latest.at - readingStartedAt,
     latestFrameMs: latestReply - firstReadAt,
     latestDomMs: latest.at - firstReadAt,
     liveFrameMs: liveIngestAt - written.startedAt,
@@ -131,7 +138,7 @@ async function compare(input) {
     return { scene, trials, metrics, regressions: Object.keys(metrics).filter(metric => metrics[metric].sustainedRegression) }
   })
   return { schema: 'agentmux.conversation-continuity-costs.v1', passed: summary.every(scene => !scene.regressions.length),
-    scenes: summary, restored, boundary: 'Nearest-rank percentiles over local controlled trials. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision.' }
+    scenes: summary, restored, boundary: 'Nearest-rank percentiles over local controlled trials. Latest entry timing starts at the exact App rendering intent for the prepared Activity. Latest read timing also reports the original request-to-reply and request-to-visible intervals. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision.' }
 }
 
 if (import.meta.main) {
