@@ -160,7 +160,7 @@ export class ContinuousProgressLoopManager {
     this.goalLoops.clear()
     for (const loop of loops) this.indexGoalLoop(loop)
     this.running = true
-    void Promise.allSettled(loops.filter(loop => loop.pause?.reason === 'goal-wait').map(async loop => {
+    void Promise.allSettled(loops.filter(loop => loop.status !== 'stopped' && loop.taskSource?.kind === 'goal').map(async loop => {
       const source = await this.goalSource(loop)
       if (this.running && isDeepStrictEqual(this.scheduler.get(loop.loopId), loop)) await this.applyGoalSource(loop, source)
     }))
@@ -349,7 +349,14 @@ export class ContinuousProgressLoopManager {
       // consumes today's Supervisor selection; changing it never retargets the old loop.
       const goal = await this.goals?.read(input.goalId)
       if (!goal || goal.id !== input.goalId || !goal.assigneeSessionIds.includes(input.agentSessionId) || goal.supervisorSessionId !== input.agentSessionId) throw new AgentMuxError('Choose and save this exact responsible Session as the Goal Supervisor before starting Continue.', 'INVALID_CONTROL_REQUEST')
-      if (this.list().some(loop => loop.taskSource?.kind === 'goal' && loop.taskSource.goalId === input.goalId && loop.status !== 'stopped')) throw new AgentMuxError('A continuation already exists for this Goal. Inspect and explicitly stop the original loop before starting a new Supervisor.', 'CONTROL_REQUEST_CONFLICT')
+      const originalLoops = [...this.goalLoops.get(input.goalId) ?? []]
+      for (const id of originalLoops) {
+        const loop = this.require(id)
+        if (loop.status === 'stopped') continue
+        const decision = this.goalDecision(loop, goal)
+        if (decision.action === 'stop') await this.applyGoalSource(loop, decision)
+      }
+      if (originalLoops.some(id => this.require(id).status !== 'stopped')) throw new AgentMuxError('A continuation already exists for this Goal. Inspect and explicitly stop the original loop before starting a new Supervisor.', 'CONTROL_REQUEST_CONFLICT')
       const source: ContinuousProgressTaskSource = { kind: 'goal', goalId: input.goalId, alignmentRevision: input.alignmentRevision, ...(goal.workRound ? { workRound: goal.workRound } : {}) }
       const decision = await readContinuousProgressTaskSource(source, new AbortController().signal, this.goals?.read)
       if (decision.action !== 'continue') throw new AgentMuxError(decision.reason, 'CONTROL_REQUEST_CONFLICT')
