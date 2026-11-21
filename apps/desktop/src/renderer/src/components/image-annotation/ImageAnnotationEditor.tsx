@@ -146,7 +146,11 @@ type WindowPresentation = {
   initialTool?: AnnotationTool
   onCopyContext?: AnnotationOutput
   onSaveOriginal?: AnnotationOutput
-  onOpenOriginal?(): void
+  onOpenOriginal?(returnFocus: HTMLElement | null): void
+  originalBusy?: boolean
+  originalSaved?: boolean
+  originalHandoff?: { path: string; returnFocus: HTMLElement | null
+    keep(): void; discard(): void; save: AnnotationOutput }
   onSavePng?: AnnotationOutput
   onPin?: AnnotationOutput
   onCheckPin?(): void
@@ -183,13 +187,13 @@ type CapturePresentation = {
   onSelect(): void
   /** Another display owns the request's selection: this frame keeps only its dimmed freeze and Cancel, and anything begun here is dropped. */
   locked?: boolean
-  initialTool?: never; onCopyContext?: never; onSaveOriginal?: never; onOpenOriginal?: never; onCheckPin?: never; onRetake?: never
+  initialTool?: never; onCopyContext?: never; onSaveOriginal?: never; onOpenOriginal?: never; originalBusy?: never; originalSaved?: never; originalHandoff?: never; onCheckPin?: never; onRetake?: never
 }
 export type ImageAnnotationEditorProps = EditorBase & (WindowPresentation | CapturePresentation)
 
 export function ImageAnnotationEditor({ image, textTools, captureControls, busy, copied, active = true, initialState, initialStateKept = true, initialTool, documentStatus,
   ownerDocument, title = 'Screenshot', completeLabel, busyLabel = 'Copying…', presentation = 'window', pixelRatio = 1, origin = { x: 0, y: 0 }, windows = NO_WINDOWS, safeTop = 0, backgroundHint,
-  locked = false, onCancel, onComplete, onCopyContext, onSaveOriginal, onOpenOriginal, onSavePng, onPin, onCheckPin, onRetake, onExpand, onCopyColor, onSelect: claimSelection, onEdited, onPresented, onError }: ImageAnnotationEditorProps) {
+  locked = false, onCancel, onComplete, onCopyContext, onSaveOriginal, onOpenOriginal, originalBusy = false, originalSaved, originalHandoff, onSavePng, onPin, onCheckPin, onRetake, onExpand, onCopyColor, onSelect: claimSelection, onEdited, onPresented, onError }: ImageAnnotationEditorProps) {
   const workbenchDocument = useWorkbenchDocument()
   const document = ownerDocument ?? workbenchDocument
   const ownerWindow = document.defaultView!
@@ -219,9 +223,9 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
   // A capture opens on adjusting its selection; a window on the requested or remembered tool.
   const openingTool = useRef<AnnotationTool>(capture ? 'select' : initialTool ?? lastStyle.tool).current
   // A kept opening document needs no confirmation until it changes; handed-over marks are unkept from the start.
-  // What the in-place discard confirmation would do: close the editor, or retake the capture.
   const [exported, setExported] = useState<ScreenshotDocument | null>(initialStateKept ? documentState : null)
   const [discarding, setDiscarding] = useState<false | 'close' | 'retake'>(false)
+  const confirmationFocus = useRef<HTMLButtonElement>(null), returnFocus = useRef<HTMLElement | null>(null)
   const [tool, setTool] = useState<AnnotationTool>(openingTool), [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(NO_SELECTION)
   const [color, setColor] = useState(lastStyle.color), [width, setWidth] = useState(lastStyle.width)
   const [fontSize, setFontSize] = useState(lastStyle.fontSize), [blockSize, setBlockSize] = useState(lastStyle.blockSize)
@@ -248,8 +252,12 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
   const selectedNote = selected?.kind === 'note' ? selected : null
   const notes = documentState.shapes.filter(shape => shape.kind === 'note')
   // A capture selection alone is not an edit to lose; its marks are.
-  const unexported = (documentState.shapes.length > 0 || (!capture && Boolean(documentState.crop))) && documentState !== exported
-  const confirmingDiscard = unexported ? discarding : false
+  const unexported = !originalSaved && documentState !== exported && (documentState.shapes.length > 0 || Boolean(exported?.shapes.length) ||
+    (!capture && Boolean(documentState.crop || exported?.crop)))
+  const confirmingDiscard = originalHandoff ? 'open' : unexported ? discarding : false
+  useLayoutEffect(() => {
+    if (active && confirmingDiscard) confirmationFocus.current?.focus({ preventScroll: true })
+  }, [active, confirmingDiscard])
   const originalBounds = { x: 0, y: 0, width: image.width, height: image.height }
   // The selection a capture shows now: the moving gesture's, else the document crop.
   const selection = shownSelection(cropRef.current, documentState.crop, originalBounds)
@@ -564,10 +572,28 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
     if (panRef.current) { requestView(panRef.current.view); setFitted(panRef.current.fitted) }
     resetGesture(); schedulePaint()
   }
-  function requestClose() { if (unexported) setDiscarding('close'); else onCancel() }
-  function requestRetake() { if (!onRetake || busy) return; if (unexported) setDiscarding('retake'); else onRetake() }
-  // The confirmed discard: the marks go only once the person confirms, and a retake keeps this editor until the new capture completes.
-  function discard() { if (confirmingDiscard === 'retake') { setDiscarding(false); onRetake?.() } else onCancel() }
+  function confirmDiscard(action: 'close' | 'retake') {
+    returnFocus.current = document.activeElement as HTMLElement | null
+    setDiscarding(action)
+  }
+  function requestClose() { if (unexported) confirmDiscard('close'); else onCancel() }
+  function requestRetake() { if (!onRetake || busy) return; if (unexported) confirmDiscard('retake'); else onRetake() }
+  function keepEditing() {
+    const origin = originalHandoff?.returnFocus ?? returnFocus.current
+    const from = document.activeElement
+    originalHandoff?.keep()
+    setDiscarding(false)
+    ownerWindow.requestAnimationFrame(() => {
+      const activeElement = document.activeElement
+      if (activeElement === from || activeElement === document.body)
+        (origin?.isConnected ? origin : canvasRef.current)?.focus({ preventScroll: true })
+    })
+  }
+  function discard() {
+    if (originalHandoff) originalHandoff.discard()
+    else if (confirmingDiscard === 'retake') { setDiscarding(false); onRetake?.() }
+    else onCancel()
+  }
   function removeSelected() { if (groupIds.size) { edit(doc => removeShapes(doc, groupIds)); selectOnly(null) } }
   // One command over the marks is one Undo step; a command that changes nothing records none.
   function editShapes(next: ScreenshotShape[]) { if (next !== documentState.shapes) edit(doc => setShapes(doc, next)) }
@@ -605,14 +631,19 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target && 'nodeType' in event.target && event.target !== document.body ? event.target as Node : document.activeElement
       if (event.defaultPrevented || !target || !editorRef.current?.contains(target) || isImeOwnedKeyboardEvent(event)) return
+      if (confirmingDiscard) {
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); keepEditing() }
+        else if ((event.key === 'Enter' || event.key === ' ') &&
+          !(target.parentElement?.closest('.image-annotation-editor__discard') && 'tagName' in target && target.tagName === 'BUTTON'))
+          event.preventDefault()
+        return
+      }
       if (event.key === 'Escape') {
         event.preventDefault()
         // Each Escape undoes one layer of editing state before the editor itself closes.
         if (textDraftRef.current) finishText('', true)
         else if (noteEditorRef.current) closeNoteEditor(false)
         else if (gestureActive() || panRef.current) cancelGesture()
-        else if (confirmingDiscard === 'retake') setDiscarding(false)
-        else if (confirmingDiscard) onCancel()
         else if (groupIds.size) selectOnly(null)
         else if (adjusting) setAdjusting(null)
         else if (wand) setWand(null)
@@ -621,8 +652,6 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
         return
       }
       if (event.target && 'tagName' in event.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(String(event.target.tagName))) return
-      // A focused button activates itself on Enter, so only the canvas or editor surface confirms.
-      if (confirmingDiscard && event.key === 'Enter' && !('tagName' in target && target.tagName === 'BUTTON')) { event.preventDefault(); discard(); return }
       if (event.key === ' ' && target === canvasRef.current && !capture) { event.preventDefault(); spaceHeld.current = true; setPanHeld(true); return }
       if (capture && ['0', '1', '+', '=', '-'].includes(event.key)) return
       if (event.key === '0') { event.preventDefault(); fitImage(); return }
@@ -675,7 +704,7 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
     const onKeyUp = (event: KeyboardEvent) => { if (event.key === ' ') releaseSpace() }
     ownerWindow.addEventListener('keydown', onKeyDown); ownerWindow.addEventListener('keyup', onKeyUp); ownerWindow.addEventListener('blur', releaseSpace)
     return () => { ownerWindow.removeEventListener('keydown', onKeyDown); ownerWindow.removeEventListener('keyup', onKeyUp); ownerWindow.removeEventListener('blur', releaseSpace) }
-  }, [active, busy, selected, selectedIds, tool, pendingText, confirmingDiscard, unexported, documentState, loaded, noteDraft, onCancel, onComplete, onSavePng, onPin, onRetake, onExpand, onCopyColor, redo, undo, edit, resetGesture, requestView, size, fitted, adjusting, wand])
+  }, [active, busy, selected, selectedIds, tool, pendingText, confirmingDiscard, originalHandoff, unexported, documentState, loaded, noteDraft, onCancel, onComplete, onSavePng, onPin, onRetake, onExpand, onCopyColor, redo, undo, edit, resetGesture, requestView, size, fitted, adjusting, wand])
 
   function localPoint(event: { clientX: number; clientY: number }): ScreenshotPoint {
     const rect = canvasRef.current?.getBoundingClientRect()
@@ -704,7 +733,8 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
   const bubblePlacement = () => ({ bounds: documentState.crop ?? originalBounds, gap: CALLOUT_GAP / viewRef.current.scale })
   function beginGesture(event: ReactPointerEvent<HTMLCanvasElement>) {
     if (!active || locked || (event.button !== 0 && event.button !== 1) || (capture && event.button !== 0)) return
-    event.currentTarget.focus({ preventScroll: true }); setDiscarding(false)
+    event.currentTarget.focus({ preventScroll: true })
+    if (confirmingDiscard) return
     if (tool === 'pan' || (!capture && (spaceHeld.current || event.button === 1))) {
       event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId)
       panRef.current = { start: localPoint(event), view: viewRef.current, fitted }; setFitted(false); return
@@ -958,13 +988,14 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
     }
     return shapes
   }
-  function complete(action: 'png' | 'context' | 'save' | 'save-png' | 'pin' = 'png') {
+  function complete(action: 'png' | 'context' | 'save' | 'save-png' | 'pin' | 'save-and-open' = 'png') {
     const base = imageRef.current
     if (!base || !loaded) return
     // A capture delivers only its selection; the whole frozen display is never an output.
     if (capture && !documentState.crop) return
     const input = { image: base, shapes: currentShapes(), crop: documentState.crop, displayWidth: image.width, displayHeight: image.height }
-    const output = { context: onCopyContext, save: onSaveOriginal, 'save-png': onSavePng, pin: onPin, png: onComplete }[action]
+    const output = { context: onCopyContext, save: onSaveOriginal, 'save-png': onSavePng, pin: onPin,
+      png: onComplete, 'save-and-open': originalHandoff?.save }[action]
     const kept = documentState, result = output?.(input)
     if (result instanceof Promise) void result.then(confirmed => { if (confirmed === true) { setExported(kept); setDiscarding(false) } })
   }
@@ -1091,15 +1122,21 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
     {selectedShapes.length > 2 ? DISTRIBUTIONS.map(({ id, label, Icon }) => <button key={id} type="button" aria-label={label} title={label} disabled={busy}
       onClick={() => editShapes(distributeShapes(documentState.shapes, groupIds, id, measureText))}><Icon size={14} /></button>) : null}
   </div> : null
-  // The in-place discard confirmation; both presentations show it in place of Cancel.
-  const discardControl = confirmingDiscard ? <span className="image-annotation-editor__discard" role="alert">
-          <span>{(documentState.shapes.length ? 'Discard ' + documentState.shapes.length + ' annotation' + (documentState.shapes.length === 1 ? '' : 's') : 'Discard the crop') + (confirmingDiscard === 'retake' ? ' and retake?' : '?')}</span>
-          <button type="button" onClick={() => setDiscarding(false)}>Keep editing</button>
-          <Button type="button" variant="danger" onClick={discard}>{confirmingDiscard === 'retake' ? 'Discard & retake' : 'Discard'}</Button>
-        </span> : null
+  const discardControl = confirmingDiscard ? <span className="image-annotation-editor__discard" role="group" aria-label="Unsaved screenshot edits">
+    <span role="status">{originalHandoff ? <>Open <strong title={originalHandoff.path}>{originalHandoff.path.split('/').at(-1)}</strong>? This image has unsaved edits.</>
+      : (documentState.shapes.length ? 'Discard ' + documentState.shapes.length + ' annotation' + (documentState.shapes.length === 1 ? '' : 's')
+        : 'Discard changes') + (confirmingDiscard === 'retake' ? ' and retake?' : '?')}</span>
+    <span className="image-annotation-editor__discard-actions">
+      <button ref={confirmationFocus} type="button" onClick={keepEditing}>Keep editing</button>
+      {originalHandoff ? <button type="button" disabled={originalBusy || !loaded} onClick={() => complete('save-and-open')}>Save original &amp; open</button> : null}
+      <Button type="button" variant="danger" disabled={originalHandoff ? originalBusy : undefined} onClick={discard}>
+        {originalHandoff ? 'Discard & open' : confirmingDiscard === 'retake' ? 'Discard & retake' : 'Discard'}
+      </Button>
+    </span>
+  </span> : null
   const outputControls = <>
         <span className="image-annotation-toolbar__output" role="group" aria-label="Screenshot output">
-          <AnnotationOriginalMenu active={active} busy={busy} loaded={loaded} onOpen={onOpenOriginal} onSave={onSaveOriginal ? () => complete('save') : undefined} />
+          <AnnotationOriginalMenu active={active} busy={busy || originalBusy} loaded={loaded} onOpen={onOpenOriginal} onSave={onSaveOriginal ? () => complete('save') : undefined} />
           {onSavePng ? <button type="button" aria-label="Save PNG" title="Save the processed image as PNG" disabled={busy || !loaded} onClick={() => complete('save-png')}><SaveIcon size={13} /><span>Save PNG</span></button> : null}
           {onPin ? <button type="button" className={onCheckPin ? 'image-annotation-editor__pin--uncertain' : undefined} aria-label="Pin image" title={onCheckPin ? 'Create a separate reference. Check pin cycles through unconfirmed original operations.' : 'Keep the processed image in a floating window'} disabled={busy || !loaded} onClick={() => complete('pin')}><PinIcon size={13} /><span>{onCheckPin ? 'Pin another' : 'Pin'}</span></button> : null}
           {onCheckPin ? <button type="button" title="Cycle through unconfirmed original operations without creating another pin" disabled={busy} onClick={onCheckPin}>Check pin</button> : null}
@@ -1181,12 +1218,13 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
       <span className="image-annotation-editor__title"><strong>{title}</strong><small>{image.width} × {image.height}</small>
         <span className={'image-annotation-editor__status' + (copied ? ' image-annotation-editor__status--success' : '')} role="status" title={copied ?? documentStatus ?? undefined}>{copied ? <><CheckIcon size={13} />{copied}</> : documentStatus}</span>
       </span>
-      <div className="image-annotation-toolbar__actions">
-        {discardControl ?? <button type="button" className="image-annotation-editor__cancel" onClick={requestClose}><CancelIcon size={13} /> Cancel</button>}
-        {onRetake && !discardControl ? <button type="button" aria-label="Retake" title="Capture a new region for the same destination (⇧⌘R)" aria-keyshortcuts="Shift+Meta+R"
+      <div className="image-annotation-toolbar__actions" inert={Boolean(discardControl)}>
+        <button type="button" className="image-annotation-editor__cancel" onClick={requestClose}><CancelIcon size={13} /> Cancel</button>
+        {onRetake ? <button type="button" aria-label="Retake" title="Capture a new region for the same destination (⇧⌘R)" aria-keyshortcuts="Shift+Meta+R"
           disabled={busy} onClick={requestRetake}><RetakeIcon size={13} /><span>Retake</span></button> : null}
         {outputControls}
       </div>
+      {discardControl}
     </header>
     {toolbar}
     {textTools ? <ImageTextTools port={textTools} loaded={loaded} busy={busy} revision={documentState} image={async () => {

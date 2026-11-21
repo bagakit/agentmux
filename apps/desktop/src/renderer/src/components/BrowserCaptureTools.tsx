@@ -202,9 +202,9 @@ export function useBrowserCaptureTools(
   const screenshotDisabled = tab.url === 'about:blank' || busy || screenshotBusy || screenshot !== null || selectionBusy || elementSelection !== null
   const selectElement = () => selectionBusy ? cancelElementSelection() : void beginElementSelection()
 
-  function openOriginal(): void {
+  function openOriginal(returnFocus: HTMLElement | null): void {
     if (screenshot) {
-      screenshotEditor.current?.openOriginal()
+      screenshotEditor.current?.openOriginal(returnFocus)
       return
     }
     const key = ++screenshotToken.current
@@ -288,7 +288,7 @@ export function useBrowserCaptureTools(
         </button>
       ) : null}
     </>,
-    menuActions: (toolbar: CapturePreferences | undefined) => <>
+    menuActions: (toolbar: CapturePreferences | undefined, moreTrigger: { current: HTMLButtonElement | null }) => <>
       {toolbar?.selectElement ? <DropdownMenu.Item className="browser-menu__item" aria-label={selectionBusy ? 'Cancel element selection' : 'Select element'} disabled={selectElementDisabled} onSelect={selectElement}>
         <ThemeActionInspectIcon size={12} /><span>{selectionBusy ? 'Cancel element selection' : 'Select element'}</span>
       </DropdownMenu.Item> : null}
@@ -296,7 +296,7 @@ export function useBrowserCaptureTools(
         <ThemeActionCaptureIcon size={12} /><span>Screenshot</span>
       </DropdownMenu.Item> : null}
       {toolbar?.screenshot ? <DropdownMenu.Item className="browser-menu__item" aria-label="Open annotation original" disabled={openOriginalDisabled}
-        onSelect={openOriginal}>
+        onSelect={() => openOriginal(moreTrigger.current)}>
         <ThemeActionOpenExternalIcon size={12} /><span>Open annotation original…</span>
       </DropdownMenu.Item> : null}
     </>

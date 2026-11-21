@@ -24,8 +24,9 @@ export function SystemScreenshotEditorView({ input, api }: { input: SystemScreen
       save: (document, operationId) => api.saveOriginal(input.requestId, operationId ?? mintObjectId(), document),
       inspect: grantId => api.inspectOriginal(input.requestId, grantId),
       reconcile: operationId => api.inspectOriginalOperation(input.requestId, operationId)
-    }, onError: message => setError(message), onStatus: setStatus, onEdited: () => { editVersion.current++ } })
+    }, initiallyUnsaved: Boolean(input.initialState?.shapes.length), onError: message => setError(message), onStatus: setStatus, onEdited: () => { editVersion.current++ } })
   async function cancel() {
+    original.cancelOpen()
     active.current = false
     try { await api.cancel(input.requestId) }
     catch (cause) { active.current = true; setBusy(pending.current); setError(presentError(cause)) }
@@ -33,6 +34,7 @@ export function SystemScreenshotEditorView({ input, api }: { input: SystemScreen
   // A cancelled retake brings this editor back with its marks; a completed one closes it from Main.
   async function retake() {
     if (pending.current) return
+    original.cancelOpen()
     pending.current = true; setBusy(true); setError(null)
     try {
       const result = await api.retake(input.requestId)
@@ -101,7 +103,12 @@ export function SystemScreenshotEditorView({ input, api }: { input: SystemScreen
       documentStatus={status ?? (input.theme.status === 'unavailable' ? input.theme.message : null)}
       {...(pin.uncertain ? { onCheckPin: () => void checkPin() } : {})} {...(input.retakable ? { onRetake: () => void retake() } : {})}
       onSavePng={edit => output(edit, 'save')} onPin={edit => output(edit, 'pin')} onCopyContext={edit => output(edit, 'context')}
-      onOpenOriginal={() => void original.openOriginal()} onSaveOriginal={edit => void original.saveOriginal(edit)} onEdited={original.edited}
+      originalBusy={original.busy} originalSaved={original.isSaved}
+      onOpenOriginal={focus => { setError(null); void original.openOriginal(focus) }}
+      onSaveOriginal={edit => { setError(null); void original.saveOriginal(edit) }} onEdited={original.edited}
+      {...(original.replacement ? { originalHandoff: { path: original.replacement.path, returnFocus: original.replacement.returnFocus,
+        keep: original.dismiss, discard: () => original.replace(original.replacement!),
+        save: edit => { setError(null); void original.saveOriginal(edit, original.replacement!) } } } : {})}
       onComplete={complete} onCancel={() => void cancel()} onError={cause => setError(presentError(cause))} />
     {error ? <div className="system-screenshot-editor__error" role="alert">{error} <span>Your image is kept. You can continue editing or cancel.</span></div> : null}
     {original.uncertain ? <div className="system-screenshot-editor__recovery"><span>Original save unconfirmed · current edits kept</span><button disabled={original.busy} onClick={() => void original.checkOriginal()}>Check original</button></div> : null}

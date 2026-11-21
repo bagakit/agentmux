@@ -4,10 +4,11 @@ import type { ScreenshotOriginalApi, ScreenshotOriginalGrant } from '../../share
 import { createEditableAnnotationDocument, encodeEditableAnnotationDocument, parseEditableAnnotationDocument,
   type EditableAnnotationDocument } from '../src/components/image-annotation/document'
 import { ANNOTATION_DOCUMENT_LIMITS } from '../src/components/browser-screenshot/document-files'
+import { useOriginalHandoff, type PendingOriginal } from '../src/components/image-annotation/use-original-handoff'
 import type { AnnotationImage, ImageAnnotationInput } from '../src/components/image-annotation/types'
 
-type Attempt = { file?: ScreenshotOriginalGrant; operationId: string; content: string; edit: number; generation: number }
-type Options = { image: AnnotationImage; api: ScreenshotOriginalApi; onError(message: string): void;
+type Attempt = { file?: ScreenshotOriginalGrant; operationId: string; content: string; edit: number; generation: number; afterSave?: PendingOriginal }
+type Options = { image: AnnotationImage; api: ScreenshotOriginalApi; initiallyUnsaved?: boolean; onError(message: string): void;
   onStatus(message: string): void; onEdited?(): void }
 
 /** Original-file IO stays with this host. The shared image editor only emits a snapshot. */
@@ -15,22 +16,28 @@ export function useSystemScreenshotOriginal(options: Options) {
   const [opened, setOpened] = useState<EditableAnnotationDocument | null>(null), [generation, setGeneration] = useState(0)
   const [file, setFile] = useState<ScreenshotOriginalGrant | null>(null), [busy, setBusy] = useState(false)
   const [, setUncertainVersion] = useState(0)
-  const lifetime = useRef(0), edits = useRef(0), pending = useRef(false), alive = useRef(true)
+  const lifetime = useRef(0), pending = useRef(false), alive = useRef(true)
   const documentGeneration = useRef(0)
+  const { edits, replacement, isSaved, edited: markEdited, offer, replace, dismiss, saved } = useOriginalHandoff(options.initiallyUnsaved)
+  function cancelOpen() { lifetime.current += 1; dismiss() }
   const originalFile = useRef(file), uncertain = useRef(new Map<string, Attempt>())
   useEffect(() => { alive.current = true; return () => { alive.current = false; lifetime.current += 1 } }, [])
   const image = opened?.image ?? options.image, source = opened?.source ?? null
   function keepFile(value: ScreenshotOriginalGrant) { originalFile.current = value; setFile(value) }
-  function edited() { edits.current += 1; options.onEdited?.(); options.onStatus('Unsaved changes') }
+  function edited() { markEdited(); options.onEdited?.(); options.onStatus('Unsaved changes') }
 
-  async function openOriginal() {
+  async function openOriginal(returnFocus: HTMLElement | null = null) {
     if (pending.current) return
+    dismiss()
     const token = ++lifetime.current, startEdit = edits.current
+    let offered = false
     pending.current = true; setBusy(true)
     try {
       const result = await options.api.open()
       if (!alive.current || lifetime.current !== token || result.status === 'cancelled') return
       if (result.status !== 'read') { options.onError(result.message); return }
+      if (!result.file.grantId || !result.file.path || !result.file.revision)
+        throw new Error('The original file read could not confirm its grant and revision. Current edits are kept.')
       const document = parseEditableAnnotationDocument(result.content, ANNOTATION_DOCUMENT_LIMITS)
       const decoded = new Image()
       await new Promise<void>((resolve, reject) => {
@@ -41,13 +48,24 @@ export function useSystemScreenshotOriginal(options: Options) {
       if (decoded.naturalWidth !== document.image.width || decoded.naturalHeight !== document.image.height)
         throw new Error('The original image dimensions do not match its PNG. Current edits are kept.')
       if (edits.current !== startEdit) { options.onStatus('Newer edits kept · Open the original again when ready'); return }
-      edits.current += 1; documentGeneration.current += 1; keepFile(result.file); setOpened(document); setGeneration(documentGeneration.current)
-      options.onEdited?.(); options.onStatus('Opened original · ' + result.file.path)
+      offer({ path: result.file.path, returnFocus, install() {
+        documentGeneration.current += 1; keepFile(result.file); setOpened(document); setGeneration(documentGeneration.current)
+        options.onEdited?.(); options.onStatus('Opened original · ' + result.file.path)
+      } })
+      offered = true
     } catch (error) { if (alive.current && lifetime.current === token) options.onError(message(error)) }
-    finally { pending.current = false; if (alive.current) setBusy(false) }
+    finally {
+      pending.current = false
+      if (alive.current) setBusy(false)
+      if (!offered && returnFocus) returnFocus.ownerDocument.defaultView?.requestAnimationFrame(() => {
+        const document = returnFocus.ownerDocument
+        if (alive.current && lifetime.current === token && returnFocus.isConnected && document.activeElement === document.body)
+          returnFocus.focus({ preventScroll: true })
+      })
+    }
   }
 
-  async function saveOriginal(input: ImageAnnotationInput) {
+  async function saveOriginal(input: ImageAnnotationInput, afterSave?: PendingOriginal) {
     if (pending.current) return
     const selectedFile = originalFile.current
     if ([...uncertain.current.values()].some(attempt => !attempt.file || attempt.file.grantId === selectedFile?.grantId)) {
@@ -59,7 +77,7 @@ export function useSystemScreenshotOriginal(options: Options) {
         height: input.displayHeight }, shapes: input.shapes, crop: input.crop, source }, ANNOTATION_DOCUMENT_LIMITS), ANNOTATION_DOCUMENT_LIMITS)
     } catch (error) { options.onError(message(error)); return }
     const token = ++lifetime.current, edit = edits.current, operationId = mintObjectId()
-    const attempt: Attempt = { ...(selectedFile ? { file: selectedFile } : {}), operationId, content, edit, generation: documentGeneration.current }
+    const attempt: Attempt = { ...(selectedFile ? { file: selectedFile } : {}), operationId, content, edit, generation: documentGeneration.current, ...(afterSave ? { afterSave } : {}) }
     pending.current = true; setBusy(true)
     options.onEdited?.(); options.onStatus('Saving original…')
     try {
@@ -70,8 +88,12 @@ export function useSystemScreenshotOriginal(options: Options) {
       }
       if (!alive.current || lifetime.current !== token || result.status === 'cancelled') return
       if (result.status === 'saved') {
+        if (!result.file.revision || !result.file.grantId || !result.file.path ||
+            (selectedFile && (selectedFile.grantId !== result.file.grantId || selectedFile.path !== result.file.path)))
+          throw new Error('The save reply refers to another file or does not confirm a revision.')
         keepFile(result.file)
         options.onStatus(edits.current === edit ? 'Original saved' : 'Earlier edits saved · Newer edits unsaved')
+        saved(edit, result.file.path, afterSave)
       } else {
         if (result.status === 'unknown' && result.file && !selectedFile) keepFile(result.file)
         options.onError(result.message)
@@ -103,28 +125,35 @@ export function useSystemScreenshotOriginal(options: Options) {
         }
         uncertain.current.delete(attempt.operationId); setUncertainVersion(value => value + 1)
         if (receipt.status === 'saved') {
-          if (documentGeneration.current === attempt.generation) keepFile(receipt.file)
+          const current = documentGeneration.current === attempt.generation
+          if (current) keepFile(receipt.file)
           options.onStatus(edits.current === attempt.edit ? 'Original save receipt confirmed' : 'Earlier save confirmed · Newer edits unsaved')
+          if (current) saved(attempt.edit, receipt.file.path, attempt.afterSave)
         } else if (receipt.status !== 'cancelled') options.onError(receipt.message)
         else options.onStatus('Earlier save was cancelled · Current edits kept')
         return
       }
       const result = await options.api.inspect(attempt.file.grantId)
       if (!alive.current || lifetime.current !== token) return
-      if (result.status === 'read' && result.content === attempt.content || result.status === 'absent' || result.status === 'read' && result.verification === 'unchanged') {
+      if ((result.status === 'read' || result.status === 'absent') &&
+          (result.file.grantId !== attempt.file.grantId || result.file.path !== attempt.file.path)) {
+        options.onError('The original check returned another file. Current edits are kept.'); return
+      }
+      const confirmed = result.status === 'read' && Boolean(result.file.revision) && result.content === attempt.content
+      if (confirmed || result.status === 'absent' || result.status === 'read' && result.verification === 'unchanged') {
         uncertain.current.delete(attempt.operationId); setUncertainVersion(value => value + 1)
         if (originalFile.current?.grantId === attempt.file.grantId) keepFile(result.file)
-        options.onStatus(result.status === 'read' && result.content === attempt.content
-          ? edits.current === attempt.edit ? 'Original verified on disk' : 'Earlier original verified · Newer edits unsaved'
+        options.onStatus(confirmed ? edits.current === attempt.edit ? 'Original verified on disk' : 'Earlier original verified · Newer edits unsaved'
           : 'Earlier file checked · Current edits kept · Save again when ready')
+        if (confirmed && documentGeneration.current === attempt.generation) saved(attempt.edit, result.file.path, attempt.afterSave)
       } else if (result.status === 'read') options.onError('The file differs from the earlier save. Open its current version or choose another file. Current edits are kept.')
       else if (result.status !== 'cancelled') options.onError(result.message)
     } catch (error) { if (alive.current && lifetime.current === token) options.onError(message(error)) }
     finally { pending.current = false; if (alive.current) setBusy(false) }
   }
 
-  return { image, initialState: opened, generation, source, file, busy, uncertain: uncertain.current.size > 0,
-    edited, openOriginal, saveOriginal, checkOriginal }
+  return { image, initialState: opened, generation, source, file, busy, isSaved, uncertain: uncertain.current.size > 0,
+    edited, openOriginal, saveOriginal, checkOriginal, cancelOpen, replacement, replace, dismiss }
 }
 
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error) }

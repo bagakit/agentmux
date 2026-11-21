@@ -27,6 +27,14 @@
 .image-annotation-toolbar__actions .primary-button { color: var(--bg); background: var(--green); border-color: transparent; font-weight: 600; }
 .image-annotation-toolbar__actions .primary-button:hover:not(:disabled) { color: var(--bg); background: var(--green-text); }
 .image-annotation-editor__discard { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--text); font-weight: 600; }
+.image-annotation-editor__header > .image-annotation-editor__discard { flex: 1 0 100%; grid-column: 1 / -1; grid-row: 3; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 12px; padding: 5px 0 1px; border-top: 1px solid var(--line-soft); }
+.image-annotation-editor__discard > [role="status"] { min-width: 0; overflow-wrap: anywhere; }
+.image-annotation-editor__discard-actions { display: inline-flex; flex-wrap: wrap; gap: 3px; }
+.image-annotation-editor__header .image-annotation-editor__discard-actions button { border-color: var(--line); background: var(--surface-2); }
+.image-annotation-toolbar__actions[inert] > * { opacity: .42; }
+.image-annotation-editor .image-annotation-editor__discard-actions button:first-child:focus { outline: 2px solid var(--green); outline-offset: 1px; }
+.image-annotation-editor__header .image-annotation-editor__discard-actions .danger-button { color: var(--red-text); }
+.image-annotation-editor__header .image-annotation-editor__discard-actions .danger-button:hover:not(:disabled) { color: var(--bg); background: var(--red); }
 .image-annotation-toolbar__actions .danger-button { color: var(--bg); background: var(--red); border-color: transparent; font-weight: 600; }
 .image-annotation-toolbar__actions .danger-button:hover:not(:disabled) { color: var(--bg); background: var(--red-text); }
 .image-annotation-editor__properties { flex: none; display: flex; align-items: center; flex-wrap: wrap; min-height: 33px; gap: 9px; padding: 3px 10px; border-bottom: 1px solid var(--line-soft); color: var(--text-2); }

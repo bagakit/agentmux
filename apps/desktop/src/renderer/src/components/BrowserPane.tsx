@@ -1045,6 +1045,7 @@ function BrowserPaneContent({
     onSelect={viewport => void run(() => api.browser.setViewport(tab.browserId, viewport))}
     onCustom={() => setCustomViewport(presentationId)} />
   const openExternally = () => void runCommand(() => api.ui.openExternal(tab.url))
+  const moreTrigger = useRef<HTMLButtonElement>(null)
   const moreOpeningPointer = useRef<number | null>(null)
 
   const defaultPresentationVisible = visible
@@ -1293,7 +1294,7 @@ function BrowserPaneContent({
         {tab.capsuleId ? <span className="capsule-toolbar" ref={setCapsuleToolbarHost} /> : null}
           <DropdownMenu.Root modal={false} onOpenChange={setMenuOpen}>
             <DropdownMenu.Trigger asChild>
-              <button type="button" className={toolbar?.more || regionSplitItems ? undefined : 'browser-toolbar__more--optional'} aria-label="More browser tools" title="More browser tools"
+              <button ref={moreTrigger} type="button" className={toolbar?.more || regionSplitItems ? undefined : 'browser-toolbar__more--optional'} aria-label="More browser tools" title="More browser tools"
                 onPointerDown={event => { moreOpeningPointer.current = event.pointerId; event.stopPropagation() }}><ThemeActionMoreIcon size={14} /></button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
@@ -1333,7 +1334,7 @@ function BrowserPaneContent({
                 <DropdownMenu.Item className="browser-menu__item" aria-label="Open human demonstration draft" onSelect={() => openOperationTimeline(key)}>
                   <ThemeObjectHistoryIcon size={12} /><span>Demonstration</span>
                 </DropdownMenu.Item>
-                {capture.menuActions(toolbar)}
+                {capture.menuActions(toolbar, moreTrigger)}
                 {toolbar?.devTools ? <DropdownMenu.Item className="browser-menu__item" aria-label="Open DevTools" disabled={pageToolDisabled} onSelect={openDevTools}>
                   <ThemeObjectToolsIcon size={12} /><span>Open DevTools</span>
                 </DropdownMenu.Item> : null}

@@ -1,8 +1,9 @@
-import { forwardRef, useImperativeHandle, useEffect, useRef, useState } from 'react'
+import { forwardRef, useImperativeHandle, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import type { BrowserScreenshotCapture } from '../../../../shared/contracts'
 import { api } from '../../lib/api'
 import { ImageAnnotationEditor } from '../image-annotation/ImageAnnotationEditor'
+import { useOriginalHandoff, type PendingOriginal } from '../image-annotation/use-original-handoff'
 import type { ImageAnnotationInput, ImageAnnotationOutputResult } from '../image-annotation/types'
 import { createEditableAnnotationDocument, encodeEditableAnnotationDocument, type EditableAnnotationDocument, type AnnotationHistoricalSource } from '../image-annotation/document'
 import { ANNOTATION_DOCUMENT_LIMITS, readEditableAnnotationFile, saveEditableAnnotationFile } from './document-files'
@@ -12,9 +13,11 @@ export type ScreenshotCompleteInput = ImageAnnotationInput & {
   capture: BrowserScreenshotCapture | null
   source: AnnotationHistoricalSource
 }
-type SaveAttempt = { path: string; document: EditableAnnotationDocument; expectedRevision: string | null; edit: number }
+type SaveAttempt = { workspaceId: string; path: string; document: EditableAnnotationDocument; expectedRevision: string | null
+  edit: number; generation: number; afterSave?: PendingOriginal }
+const fileKey = (workspaceId: string, path: string) => JSON.stringify([workspaceId, path])
 
-export type ScreenshotEditorHandle = { openOriginal(): void }
+export type ScreenshotEditorHandle = { openOriginal(returnFocus?: HTMLElement | null): void }
 
 /** Browser capture, provenance, focus and user-file IO stay outside the image editor. */
 export const ScreenshotEditor = forwardRef<ScreenshotEditorHandle, {
@@ -33,17 +36,37 @@ export const ScreenshotEditor = forwardRef<ScreenshotEditorHandle, {
   onOriginalOpened?(): void
   onError?(error: unknown): void
 }>(function ScreenshotEditor(props, handle) {
-  const host = useRef<HTMLDivElement>(null), operation = useRef(0), edits = useRef(0), hasImage = useRef(!!props.capture)
+  const host = useRef<HTMLDivElement>(null), operation = useRef(0), hasImage = useRef(!!props.capture)
   const [opened, setOpened] = useState<EditableAnnotationDocument | null>(null), [generation, setGeneration] = useState(0)
-  const [file, setFile] = useState<{ path: string; revision: string } | null>(null)
+  const [file, setFile] = useState<{ workspaceId: string; path: string; revision: string } | null>(null)
   const [dialog, setDialog] = useState<'open' | 'save' | null>(props.capture ? null : 'open')
   const [status, setStatus] = useState<string | null>(null)
   const saveDraft = useRef<SaveAttempt | null>(null), uncertain = useRef(new Map<string, SaveAttempt>())
-  useImperativeHandle(handle, () => ({ openOriginal() { operation.current += 1; setDialog('open') } }), [])
+  const dialogOrigin = useRef<HTMLElement | null>(null)
+  const workspace = useRef(props.workspaceId)
+  const { edits, replacement, isSaved, edited: markEdited, offer, replace, dismiss, saved } = useOriginalHandoff()
+  const currentFile = file?.workspaceId === props.workspaceId ? file : null
+  function chooseOriginal(returnFocus: HTMLElement | null = null) {
+    operation.current += 1
+    dismiss()
+    dialogOrigin.current = isSaved && returnFocus && !host.current?.contains(returnFocus)
+      ? host.current?.querySelector('canvas') ?? returnFocus : returnFocus
+    setDialog('open')
+  }
+  useImperativeHandle(handle, () => ({ openOriginal: chooseOriginal }))
   const image = opened ? opened.image : props.capture?.image
   const source = opened ? opened.source : props.capture?.source ?? null
   useEffect(() => () => { operation.current += 1 }, [])
-  useEffect(() => { if (props.active === false) operation.current += 1 }, [props.active])
+  useLayoutEffect(() => {
+    operation.current += 1
+    dismiss()
+    if (workspace.current !== props.workspaceId) {
+      workspace.current = props.workspaceId
+      setDialog(null)
+      if (!hasImage.current) props.onCancel()
+    }
+    // The currently chosen file is scoped to the original Workspace and view.
+  }, [props.active, props.workspaceId, dismiss])
   useEffect(() => {
     if (props.active === false) return
     const transferFocus = () => {
@@ -53,14 +76,14 @@ export const ScreenshotEditor = forwardRef<ScreenshotEditorHandle, {
     }
     transferFocus(); const frame = requestAnimationFrame(transferFocus)
     return () => cancelAnimationFrame(frame)
-  }, [props.active, generation, dialog])
-  function edited() { edits.current += 1; setStatus('Unsaved changes'); props.onEdited?.() }
+  }, [props.active, generation])
+  function edited() { markEdited(); setStatus('Unsaved changes'); props.onEdited?.() }
   function cancel() { operation.current += 1; props.onCancel() }
   function closeDialog() { operation.current += 1; setDialog(null); if (!hasImage.current) props.onCancel() }
   function output(input: ImageAnnotationInput): ScreenshotCompleteInput {
     return { ...input, capture: opened ? null : props.capture ?? null, source }
   }
-  function saveOriginal(input: ImageAnnotationInput) {
+  function saveOriginal(input: ImageAnnotationInput, afterSave?: PendingOriginal) {
     if (!image) return
     // Clear previous copy feedback without creating an edit or changing its revision.
     props.onEdited?.()
@@ -70,13 +93,16 @@ export const ScreenshotEditor = forwardRef<ScreenshotEditorHandle, {
       } : null
       const document = createEditableAnnotationDocument({ image: { dataUrl: image.dataUrl, width: image.width, height: image.height },
         shapes: input.shapes, crop: input.crop, source: historical }, ANNOTATION_DOCUMENT_LIMITS)
-      saveDraft.current = { path: file?.path ?? 'screenshot.agentmux-annotation.json', expectedRevision: file?.revision ?? null, document, edit: edits.current }
+      saveDraft.current = { workspaceId: props.workspaceId, path: currentFile?.path ?? 'screenshot.agentmux-annotation.json',
+        expectedRevision: currentFile?.revision ?? null, document, edit: edits.current, generation, ...(afterSave ? { afterSave } : {}) }
+      dialogOrigin.current = afterSave?.returnFocus ?? null
       operation.current += 1; setDialog('save')
     } catch (error) { setStatus(presentError(error)); props.onError?.(error) }
   }
   async function openOriginal(path: string): Promise<AnnotationFileActionResult> {
-    const token = ++operation.current, startEdit = edits.current
-    const result = await readEditableAnnotationFile(api.files, { workspaceId: props.workspaceId, path })
+    const token = ++operation.current, startEdit = edits.current, workspaceId = props.workspaceId
+    const returnFocus = dialogOrigin.current
+    const result = await readEditableAnnotationFile(api.files, { workspaceId, path })
     if (operation.current !== token) return { status: 'error', message: 'Opening was cancelled. Your current image is kept.' }
     if (result.status !== 'read') return { status: 'error', message: result.message }
     try {
@@ -88,22 +114,27 @@ export const ScreenshotEditor = forwardRef<ScreenshotEditorHandle, {
       if (operation.current !== token || edits.current !== startEdit) return { status: 'error', message: 'Newer edits are kept. Open the original again when ready.' }
       if (decoded.naturalWidth !== result.document.image.width || decoded.naturalHeight !== result.document.image.height)
         return { status: 'error', message: 'The saved image dimensions do not match its pixels. Your current edits are kept.' }
-      edits.current += 1; hasImage.current = true
-      setOpened(result.document); setFile({ path, revision: result.revision }); setGeneration(value => value + 1)
-      setStatus('Opened original'); props.onOriginalOpened?.(); props.onEdited?.()
+      offer({ path, returnFocus, install() {
+        hasImage.current = true
+        setDialog(null)
+        setOpened(result.document); setFile({ workspaceId, path, revision: result.revision }); setGeneration(value => value + 1)
+        setStatus('Opened original'); props.onOriginalOpened?.(); props.onEdited?.()
+      } })
       return { status: 'done' }
     } catch (error) { return { status: 'error', message: presentError(error) } }
   }
   async function saveToFile(path: string): Promise<AnnotationFileActionResult> {
     const prepared = saveDraft.current
-    if (!prepared) return { status: 'error', message: 'Choose Save original again to capture your current edits.' }
-    if (uncertain.current.has(path)) return { status: 'unknown', message: 'The earlier save is unconfirmed. Check this file before writing again, or choose a new file.' }
-    const attempt = { ...prepared, path, expectedRevision: file?.path === path ? file.revision : null }
+    if (!prepared || prepared.workspaceId !== props.workspaceId || prepared.generation !== generation)
+      return { status: 'error', message: 'Choose Save original again to capture your current edits.' }
+    const key = fileKey(prepared.workspaceId, path)
+    if (uncertain.current.has(key)) return { status: 'unknown', message: 'The earlier save is unconfirmed. Check this file before writing again, or choose a new file.' }
+    const attempt = { ...prepared, path, expectedRevision: currentFile?.path === path ? currentFile.revision : null }
     const token = ++operation.current
     setStatus('Saving original…')
-    const result = await saveEditableAnnotationFile(api.files, { workspaceId: props.workspaceId, ...attempt })
+    const result = await saveEditableAnnotationFile(api.files, attempt)
     // A submitted write may finish after Cancel; it is never retried or claimed rolled back.
-    if (result.status === 'unknown' || (result.status === 'written' && operation.current !== token)) uncertain.current.set(path, attempt)
+    if (result.status === 'unknown' || (result.status === 'written' && operation.current !== token)) uncertain.current.set(key, attempt)
     if (operation.current !== token) {
       if (host.current?.isConnected && edits.current === attempt.edit)
         setStatus(result.status === 'written' ? 'Earlier save confirmed · Check file before saving again' :
@@ -111,8 +142,9 @@ export const ScreenshotEditor = forwardRef<ScreenshotEditorHandle, {
       return { status: 'error', message: 'The save reply arrived after closing. Read the original file to check its result.' }
     }
     if (result.status === 'written') {
-      setFile({ path, revision: result.revision })
+      setFile({ workspaceId: attempt.workspaceId, path, revision: result.revision })
       setStatus(edits.current === attempt.edit ? 'Original saved' : 'Earlier edits saved · Newer edits unsaved')
+      saved(attempt.edit, path, attempt.afterSave)
       return { status: 'done' }
     }
     if (result.status === 'conflict') {
@@ -120,23 +152,30 @@ export const ScreenshotEditor = forwardRef<ScreenshotEditorHandle, {
       return { status: 'conflict', message: 'This file already exists or changed. Your edits are kept. Open that version before replacing it, or choose a new filename.' }
     }
     setStatus(result.status === 'unknown' ? 'Save unconfirmed · Edits kept' : 'Save failed · Edits kept')
-    return { status: result.status, message: result.message }
+    return { status: result.status, message: result.status === 'unknown' ? 'Save not confirmed. Current edits are kept. ' + result.message : result.message }
   }
   async function checkFile(path: string): Promise<AnnotationFileActionResult> {
-    const token = ++operation.current, attempt = uncertain.current.get(path)
+    const key = fileKey(props.workspaceId, path)
+    const token = ++operation.current, attempt = uncertain.current.get(key)
     let result: Awaited<ReturnType<typeof api.files.read>>
     try { result = await api.files.read(props.workspaceId, path) }
     catch (error) { return { status: 'unknown', message: presentError(error) } }
     if (operation.current !== token) return { status: 'error', message: 'Checking was cancelled.' }
     if (!attempt) return { status: 'conflict', message: 'Open the existing version before replacing it, or choose a new filename.' }
+    if (result.status === 'read' && (result.document.path !== path || !result.document.revision))
+      return { status: 'unknown', message: 'The check returned a different file or no revision. Current edits are kept.' }
     if (result.status === 'read' && result.document.content === encodeEditableAnnotationDocument(attempt.document, ANNOTATION_DOCUMENT_LIMITS)) {
-      uncertain.current.delete(path); setFile({ path, revision: result.document.revision })
-      setStatus(edits.current === attempt.edit ? 'Original verified on disk' : 'Earlier original verified · Newer edits unsaved')
+      uncertain.current.delete(key)
+      if (generation === attempt.generation) {
+        setFile({ workspaceId: attempt.workspaceId, path, revision: result.document.revision })
+        setStatus(edits.current === attempt.edit ? 'Original verified on disk' : 'Earlier original verified · Newer edits unsaved')
+        saved(attempt.edit, path, attempt.afterSave)
+      } else setStatus('Earlier original verified · Current image kept')
       return { status: 'done' }
     }
     if ((result.status === 'deleted' && attempt.expectedRevision === null) ||
       (result.status === 'read' && result.document.revision === attempt.expectedRevision)) {
-      uncertain.current.delete(path)
+      uncertain.current.delete(key)
       setStatus((result.status === 'deleted' ? 'File absent' : 'Opened version still on disk') + ' · Edits kept · Save again when ready')
       return { status: 'done' }
     }
@@ -145,16 +184,18 @@ export const ScreenshotEditor = forwardRef<ScreenshotEditorHandle, {
   }
   return <div ref={host} style={{ display: 'contents' }}>
     {image ? <ImageAnnotationEditor key={generation} image={image} {...(opened ? { initialState: opened } : {})}
-      busy={props.busy} copied={props.copied ?? null} active={props.active ?? true} documentStatus={status}
+      busy={props.busy} originalSaved={isSaved} copied={props.copied ?? null} active={props.active ?? true} documentStatus={status}
       onCancel={cancel} onComplete={input => props.onComplete(output(input))}
       {...(props.onCopyContext ? { onCopyContext: (input: ImageAnnotationInput) => props.onCopyContext!(output(input)) } : {})}
       {...(props.onSavePng ? { onSavePng: (input: ImageAnnotationInput) => props.onSavePng!(output(input)) } : {})}
       {...(props.onPin ? { onPin: (input: ImageAnnotationInput) => props.onPin!(output(input)) } : {})}
       {...(props.onCheckPin ? { onCheckPin: props.onCheckPin } : {})}
-      onSaveOriginal={saveOriginal} onOpenOriginal={() => { operation.current += 1; setDialog('open') }} onEdited={edited}
+      onSaveOriginal={saveOriginal} onOpenOriginal={chooseOriginal} onEdited={edited}
+      {...(!dialog && replacement ? { originalHandoff: { path: replacement.path, returnFocus: replacement.returnFocus,
+        keep: dismiss, discard: () => replace(replacement), save: (input: ImageAnnotationInput) => saveOriginal(input, replacement) } } : {})}
       {...(props.onError ? { onError: props.onError } : {})} /> : null}
     {dialog && props.active !== false ? <AnnotationFileDialog key={dialog + ':' + generation} mode={dialog}
-      initialPath={dialog === 'save' ? saveDraft.current?.path ?? '' : file?.path ?? ''}
+      initialPath={dialog === 'save' ? saveDraft.current?.path ?? '' : currentFile?.path ?? ''} returnFocusTo={dialogOrigin.current}
       onSubmit={dialog === 'open' ? openOriginal : saveToFile} {...(dialog === 'save' ? { onCheck: checkFile } : {})} onClose={closeDialog} /> : null}
   </div>
 })

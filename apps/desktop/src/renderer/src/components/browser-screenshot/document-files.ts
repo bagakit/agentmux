@@ -25,6 +25,8 @@ export async function readEditableAnnotationFile(files: AnnotationFiles,
     if (result.status !== 'read') return { status: 'error', code: 'ANNOTATION_FILE_' + result.status.toUpperCase(),
       message: result.status === 'deleted' ? 'The editable annotation file no longer exists.' :
         result.status === 'directory' ? 'Choose an editable annotation file, not a directory.' : 'The editable annotation file must contain its JSON document.' }
+    if (result.document.path !== input.path || !result.document.revision)
+      return { status: 'error', code: 'ANNOTATION_FILE_READ_IDENTITY', message: 'The original file read could not confirm this path and revision. Current edits are kept.' }
     return { status: 'read', document: parseEditableAnnotationDocument(result.document.content, ANNOTATION_DOCUMENT_LIMITS),
       revision: result.document.revision, content: result.document.content }
   } catch (error) {

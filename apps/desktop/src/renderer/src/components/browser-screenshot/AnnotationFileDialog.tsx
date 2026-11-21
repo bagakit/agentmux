@@ -12,9 +12,10 @@ export type AnnotationFileActionResult = { status: 'done' } |
 type Feedback = Exclude<AnnotationFileActionResult, { status: 'done' }> | { status: 'checked'; message: string }
 
 /** The host owns file revisions, IO and document replacement; this dialog holds only the request UI. */
-export function AnnotationFileDialog({ mode, initialPath, onSubmit, onCheck, onClose }: {
+export function AnnotationFileDialog({ mode, initialPath, onSubmit, onCheck, onClose, returnFocusTo }: {
   mode: 'open' | 'save'
   initialPath: string
+  returnFocusTo?: HTMLElement | null
   onSubmit(path: string): Promise<AnnotationFileActionResult>
   onCheck?(path: string): Promise<AnnotationFileActionResult>
   onClose(): void
@@ -71,7 +72,7 @@ export function AnnotationFileDialog({ mode, initialPath, onSubmit, onCheck, onC
         onOpenAutoFocus={event => {
           event.preventDefault()
           const active = document.activeElement
-          previousFocus.current = active?.nodeType === 1 ? active as HTMLElement : null
+          previousFocus.current = returnFocusTo ?? (active?.nodeType === 1 ? active as HTMLElement : null)
           openedContent.current = (event.target as Node | null)?.nodeType === 1 ? event.target as Element : null
           input.current?.focus(); input.current?.select()
         }}
@@ -96,9 +97,9 @@ export function AnnotationFileDialog({ mode, initialPath, onSubmit, onCheck, onC
             {feedback?.message ?? 'Check this file before submitting the same path again.'}</p> : null}
           <footer>
             <Button type="button" onClick={close}>Cancel</Button>
-            {blocked && onCheck ? <Button type="button" disabled={busy !== null} onClick={() => void run('check')}>
+            {blocked && onCheck ? <Button type="button" variant={feedback?.status === 'unknown' ? 'primary' : 'secondary'} disabled={busy !== null} onClick={() => void run('check')}>
               {busy === 'check' ? 'Checking…' : 'Check file'}</Button> : null}
-            <Button type="submit" variant="primary" disabled={busy !== null || !path.length || blocked}>
+            <Button type="submit" variant={blocked ? 'secondary' : 'primary'} disabled={busy !== null || !path.length || blocked}>
               {busy === 'submit' ? mode === 'save' ? 'Saving…' : 'Opening…' : mode === 'save' ? 'Save original' : 'Open original'}</Button>
           </footer>
         </form>
