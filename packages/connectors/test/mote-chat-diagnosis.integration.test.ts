@@ -42,7 +42,7 @@ it('diagnoses the exact recovery carrier of a creator input after a crash', asyn
 }, 20_000)
 
 it('reads frozen runtime and one bounded generation publication window through the real CLI without exposing private history', async () => {
-  const f = await fixture(1, 60_000, 'headless')
+  const f = await fixture(1, 60_000, 'headless', false, 'grok')
   const status = f.inner.kernel.status as (id: string) => Promise<ReturnType<typeof f.run>>
   f.inner.kernel.status = async (id: string) => ({ ...await status(id), acceptedInputBytes: f.run(id).acceptedInputBytes })
   expect(await f.wire.post(f.message('first'))).toBe(202); const first = await f.claimed('first')
@@ -82,11 +82,13 @@ it('reads frozen runtime and one bounded generation publication window through t
   for (const row of report.incoming.rows) expect(row.input).toMatchObject({ status: 'terminal-confirmed', runtime: { target: 'original', state: 'running', exitCode: null } })
   expect(report.publications).toHaveLength(1)
   expect(report.readiness).toEqual({ state: 'unavailable', code: 'MOTE_CHAT_EXECUTOR_UNAVAILABLE' })
-  expect(report.publications[0]).toMatchObject({ preparedProviderId: 'claude', intakeKeys: report.incoming.rows.map((row: { key: string }) => row.key), reading: 'observed', effects: [], more: false })
+  expect(report.publications[0]).toMatchObject({ preparedProviderId: 'grok', intakeKeys: report.incoming.rows.map((row: { key: string }) => row.key), reading: 'observed', more: false })
+  expect(report.publications[0].effects?.filter((effect: { kind: string }) => effect.kind !== 'query-feedback')).toEqual([])
   mode = 'source-failure'
   const failed = await f.sdk.call('space.mote.chat.diagnose', { target: f.target })
   expect(failed.publications[0]).toMatchObject({ reading: 'observed', sourceObservation: { state: 'unavailable', code: 'AGENT_SESSION_HISTORY_LOCATOR_UNAVAILABLE' },
-    coverage: { state: 'incomplete', more: true, gaps: [{ reason: 'source-gap', code: null, codeRecorded: true }] }, effects: [] })
+    coverage: { state: 'incomplete', more: true, gaps: [{ reason: 'source-gap', code: null, codeRecorded: true }] } })
+  expect(failed.publications[0]!.effects).toEqual(report.publications[0].effects)
   mode = 'effects'
   const effects = await f.cli('diagnose', { target: f.target }, f.credentials(0))
   expect(effects.publications[0].effects).toEqual([
@@ -115,7 +117,7 @@ it('reads frozen runtime and one bounded generation publication window through t
 }, 20_000)
 
 it('diagnoses retained private preparation through authenticated CLI without granting management and recovers the same admission', async () => {
-  const f = await fixture(1, 60_000, 'headless')
+  const f = await fixture(1, 60_000, 'headless', false, 'grok')
   expect(await f.wire.post(f.message('owner'))).toBe(202)
   await f.claimed('owner')
   await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
@@ -164,7 +166,7 @@ it('diagnoses retained private preparation through authenticated CLI without gra
 }, 20_000)
 
 it('distinguishes an unconfirmed creation response from present readiness and preserves one dispatched creation', async () => {
-  const f = await fixture(1, 60_000, 'headless')
+  const f = await fixture(1, 60_000, 'headless', false, 'grok')
   const original = f.client.createHostAgentWithDelivery.bind(f.client)
   const create = vi.spyOn(f.client, 'createHostAgentWithDelivery').mockImplementationOnce(async (...args) => {
     await original(...args)
