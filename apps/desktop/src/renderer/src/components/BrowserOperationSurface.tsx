@@ -202,7 +202,7 @@ export function BrowserOperationStatus({
   const latestRun = taskAssets?.runs.find(run => run.browserId === browserId && run.id === taskAssets.selectedRunId)
   const taskAsset = taskAssets?.assets.find(asset => asset.id === latestRun?.assetId && asset.browserId === browserId)
   const taskVersion = taskAsset?.versions.find(version => version.version === latestRun?.version)
-  const taskRun = latestRun && taskVersion && (latestRun.status === 'waiting-human' || latestRun.status === 'ready') &&
+  const taskRun = currentDetails && latestRun && taskVersion && (latestRun.status === 'waiting-human' || latestRun.status === 'ready') &&
     (operation ? terminal && operation.browserId === browserId &&
       (latestRun.operationIds.at(-1) === operation.id || (latestRun.operationIds.length === 0 && operation.startedAt < latestRun.startedAt))
       : control?.owner === 'human') ? latestRun : null
@@ -219,8 +219,10 @@ export function BrowserOperationStatus({
     : phase === 'unknown' ? control?.owner === 'agent' ? 'Agent control active · Activity details are loading' : 'Browser control is unconfirmed · Activity details are loading'
     : phase === 'idle' ? control?.owner === 'agent' ? 'Agent has control' : 'You have control' : action?.label ?? phaseLabel(phase)
   const checkpoint = taskVersion?.steps.find(step => step.id === taskRun?.pendingCheckpointId)
-  const target = !currentDetails ? null : taskRun ? [taskVersion!.name, `v${taskRun.version}`, checkpoint?.label,
-    taskRun.nextStep < taskVersion!.steps.length ? `Next step ${taskRun.nextStep + 1}` : 'Review final checkpoint'].filter(Boolean).join(' · ')
+  const taskTitle = taskRun && taskVersion ? [taskVersion.name, `v${taskRun.version}`].filter(Boolean).join(' · ') : null
+  const taskProgress = taskRun && taskVersion ? [checkpoint?.label,
+    taskRun.nextStep < taskVersion.steps.length ? `Next step ${taskRun.nextStep + 1}` : 'Review final checkpoint'].filter(Boolean).join(' · ') : null
+  const target = !currentDetails ? null : taskTitle ? [taskTitle, taskProgress].filter(Boolean).join(' · ')
     : operation ? currentTarget(operation) ?? operation.summary : null
   const identity = currentDetails ? operation?.operator.name : undefined
   const description = [identity, label, terminal ? control?.owner === 'human' ? 'You have control'
@@ -261,7 +263,8 @@ export function BrowserOperationStatus({
     : action ? <SemanticIcon name={action.icon} size={13} /> : <PhaseGlyph phase={phase} current={Boolean(controlled && !terminal)} />
   return (
     <span className="browser-operation-status" data-phase={phase} data-control={control?.owner ?? 'unknown'} data-operation-id={operation?.id}
-      data-task-run-id={taskRun?.id} data-task-version={taskRun?.version}>
+      data-task-run-id={taskRun?.id} data-task-version={taskRun?.version}
+      data-human-checkpoint={taskRun?.status === 'waiting-human' ? '' : undefined}>
       {hasIdentity ? <span className="browser-operation-status__face browser-operation-status__face--identity">
         <AgentAvatar label={presenceName} providerId={presenceProviderId} executorId={executorId} appearance={presenceAppearance} state={presenceState} />
       </span> : null}
@@ -280,12 +283,13 @@ export function BrowserOperationStatus({
         <DropdownMenu.Portal>
           <DropdownMenu.Content className="browser-menu browser-operation-menu" align="end" sideOffset={5} collisionPadding={8}>
             <DropdownMenu.Label className="browser-operation-menu__identity">
-              <strong>{showsOperation ? identity : linked ? linkedName ?? 'Linked Agent' : 'Browser activity'}</strong><span>{label}</span>
+              <strong>{taskTitle ?? (showsOperation ? identity : linked ? linkedName ?? 'Linked Agent' : 'Browser activity')}</strong><span>{label}</span>
+              {taskProgress ? <span>{taskProgress}</span> : null}
               {linked ? <small>Linked to {linkedName ?? linked.agentSessionId} · {associatedAgent?.status ?? 'Current Session observation unconfirmed'} · {linked.hostId}</small> : null}
               {associationUnknown ? <small>Agent association unconfirmed. Choose who should use this page; existing opinions keep their original recipient.</small> : null}
               {candidatesUnconfirmed ? <small>Some Agents in this Tab are still being observed. Check their original Core connection; their Sessions are kept.</small> : null}
-              {identity && linked && (!linkedName || operation?.operator.id !== linked.agentSessionId) ? <small>Operation by {identity}</small> : null}
-              {target ? <small>{target}</small> : null}
+              {identity && (linked ? !linkedName || operation?.operator.id !== linked.agentSessionId : taskTitle) ? <small>Operation by {identity}</small> : null}
+              {target && !taskTitle ? <small>{target}</small> : null}
               {canCreateAgent && creationDescription ? <small>New Agent: {creationDescription}</small> : null}
               <small>{canTakeControl ? 'Take control pauses Agent input. Stop ends the current operation.' : canReturnControl || canGiveControl ? 'Giving control sends no task. Use Message to give instructions.' : null}</small>
             </DropdownMenu.Label>
@@ -420,10 +424,11 @@ function BrowserOperationNotice({ message, className, onDismiss }: { message: st
   // without filling both the page rail and its timeline before the person asks for diagnostics.
   const summary = message.split('\n')[0] ?? message
   const hasDetails = summary !== message
+  const detailsLabel = open ? 'Hide details' : 'Show details'
   return <div className={`${className} browser-rsi-notice`} role="status">
     <span className="browser-rsi-notice__line"><ThemeStatusWarningIcon size={12} aria-hidden="true" /><span>{summary}</span>
       {hasDetails ? <button type="button" className="browser-rsi-button browser-rsi-button--quiet"
-        aria-label="Show browser warning details" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}>Details</button> : null}
+        aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(!open)}>{detailsLabel}</button> : null}
       {onDismiss ? <button type="button" className="browser-rsi-button browser-rsi-button--quiet browser-rsi-notice__dismiss"
         aria-label="Dismiss this Browser notice" title="Dismiss this notice." onClick={onDismiss}><ThemeActionCloseIcon size={11} aria-hidden="true" /></button> : null}
     </span>

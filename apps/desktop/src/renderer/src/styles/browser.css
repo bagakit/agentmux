@@ -138,7 +138,7 @@
   .browser-toolbar > .browser-toolbar__secondary { display: none; }
 }
 @container browser-pane (max-width: 620px) {
-  .browser-toolbar .browser-operation-status__cue { display: none; }
+  .browser-toolbar .browser-operation-status:not([data-human-checkpoint]) .browser-operation-status__cue { display: none; }
   .browser-toolbar > label:has(> .browser-zoom) { min-width: 128px; gap: var(--sp-2); padding-inline: var(--sp-3); }
 }
 @container browser-pane (320px < width <= 620px) {

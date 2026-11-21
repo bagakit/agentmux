@@ -57,6 +57,13 @@
 .browser-rsi-notice__line > .browser-rsi-notice__dismiss { padding-inline: var(--sp-1); color: var(--text-3); }
 .browser-rsi-notice__line > .browser-rsi-notice__dismiss:hover { color: var(--text); }
 .browser-rsi-notice pre { max-height: 200px; overflow: auto; margin: var(--sp-2) 0 0; color: inherit; font: var(--fs-micro)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (pointer: coarse) {
+  .browser-toolbar .browser-operation-status__trigger,
+  .browser-rsi-notice__line > button { min-width: 44px; min-height: 44px; }
+  .browser-operation-menu .browser-menu__item { min-height: 44px; }
+  .browser-rsi-notice__line { gap: var(--sp-4); }
+}
 .browser-rsi-timeline__list, .browser-rsi-replay__steps { list-style: none; margin: 0; padding: var(--sp-1) var(--sp-2); }
 .browser-rsi-timeline__step { min-width: 0; margin-block: 1px; }
 .browser-rsi-timeline__step-button { min-width: 0; width: 100%; min-height: 30px; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2); border: 0; border-radius: var(--radius-sm); color: inherit; background: transparent; text-align: left; font: inherit; font-size: var(--fs-micro); cursor: pointer; }
