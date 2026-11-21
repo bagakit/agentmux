@@ -184,7 +184,7 @@ export function createHostContent(options: {
     return matches.length === 1 ? matches[0] : undefined
   }
   const moteTargets = new MoteConnectionTargetOwner({ workspace,
-    catalog: async () => { const state = await options.spatial.read(); return state ? spatialCatalog(state.graph) : null },
+    topology: async () => (await options.spatial.read())?.graph ?? null,
     topicForDirectory: (owner, directory) => scratch.readForDirectory(owner, directory) })
   return { files: publicFiles, moteTargets,
     moteGroupFiles: createHostMoteGroupFiles({ spatial: options.spatial, workspace, topics: scratch, files: ordinary }), notebookStore, notebookObservation, agentPromotions, topics: {

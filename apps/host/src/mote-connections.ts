@@ -13,9 +13,10 @@ export function createHostMoteConnections(options: {
   connections: Pick<ConnectionServices, 'openDatabase' | 'connections'>
 }) {
   const topics = new ScratchTopics()
+  const topology = async () => (await options.spatial.read())?.graph ?? null
   const catalog = async () => {
-    const original = await options.spatial.read()
-    return original ? spatialCatalog(original.graph) : null
+    const graph = await topology()
+    return graph ? spatialCatalog(graph) : null
   }
   const workspace = async (id: string) => {
     const original = (await readMoteResourceConfiguration(options.configurationPath, { workspaceId: id })).workspace
@@ -31,7 +32,7 @@ export function createHostMoteConnections(options: {
   const files = new FileResourceOwner({ catalog, workspace, topicForDirectory, files: new OrdinaryWorkspaceFiles() })
   const preferences = new MoteConnectionPreferences({ files, catalog,
     connections: () => options.connections.connections.list() })
-  const targets = new MoteConnectionTargetOwner({ catalog, workspace, topicForDirectory })
+  const targets = new MoteConnectionTargetOwner({ topology, workspace, topicForDirectory })
   const parent = new MoteConnectionOperations({ connections: options.connections, preferences,
     assertTarget: target => targets.assertTarget(target) })
   return { moteConnections: parent, motePreferences: preferences, close: () => parent.close() }

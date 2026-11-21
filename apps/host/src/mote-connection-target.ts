@@ -1,6 +1,5 @@
-import { AgentMuxError } from '@agentmux/core'
+import { AgentMuxError, type AgentMuxSpatialGraph } from '@agentmux/core'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import type { FileWorkspace } from './file-resource.js'
 import { directoryIdentity, homeZoneId } from './mote-model.js'
 import { SCRATCH_WORKSPACE_ID, type ScratchDirectoryFact } from './mote-topic-model.js'
@@ -14,7 +13,7 @@ const unconfirmed = () =>
 export class MoteConnectionTargetOwner<W extends FileWorkspace = FileWorkspace> {
   constructor(
     private readonly ports: {
-      catalog(): Promise<AgentMuxSpaceCatalog | null>
+      topology(): Promise<Pick<AgentMuxSpatialGraph, 'spaces' | 'zones' | 'bindings'> | null>
       workspace(id: string): W | undefined | Promise<W | undefined>
       topicForDirectory(workspace: W, directory: string): Promise<ScratchDirectoryFact | null>
     }
@@ -25,9 +24,9 @@ export class MoteConnectionTargetOwner<W extends FileWorkspace = FileWorkspace> 
 
   async readTarget(target: MotePreferencesTarget): Promise<{ moteId: string; directoryPaths: string[] }> {
     try {
-      const catalog = await this.ports.catalog()
-      const spaces = catalog?.spaces.filter((s) => s.spaceId === target.spaceId),
-        zones = catalog?.zones.filter((z) => z.zoneId === target.zoneId)
+      const topology = await this.ports.topology()
+      const spaces = topology?.spaces.filter((s) => s.spaceId === target.spaceId),
+        zones = topology?.zones.filter((z) => z.zoneId === target.zoneId)
       const mote = spaces?.length === 1 ? spaces[0] : null,
         zone = zones?.length === 1 ? zones[0] : null
       const workspace = await this.ports.workspace(target.expectedResource.workspaceId)
@@ -45,7 +44,7 @@ export class MoteConnectionTargetOwner<W extends FileWorkspace = FileWorkspace> 
         zone.hostId !== workspace.hostId ||
         zone.workspaceId !== workspace.id ||
         !mote.directoryPath ||
-        !catalog?.bindings.some((b) => b.spaceId === mote.spaceId && b.zoneId === zone.zoneId)
+        !topology?.bindings.some((b) => b.spaceId === mote.spaceId && b.zoneId === zone.zoneId)
       )
         throw unconfirmed()
       const fact = await this.ports.topicForDirectory(workspace, mote.directoryPath)
