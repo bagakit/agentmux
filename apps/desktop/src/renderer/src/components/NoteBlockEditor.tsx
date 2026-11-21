@@ -399,13 +399,18 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
   }, [editor, handleRef])
   const actionEditor = shared?.focusedEditor && !shared.focusedEditor.isDestroyed ? shared.focusedEditor : editor
   const actionAttachments = actionEditor === editor ? attachments : shared?.focusedAttachments
+  const [copiedBlock, setCopiedBlock] = useState<{ source: string; blockId: string } | null>(null)
   const formatting = useEditorState({ editor: actionEditor, selector: () => {
     // The focused original is already authoritative when this render switches
     // editors, before the new editor's next subscribed transaction.
     const editor = actionEditor
     let listItem: 'listItem' | 'taskItem' = 'listItem'
+    let blockId: string | undefined
     if (editor && !editor.isDestroyed) {
-      const { $from } = editor.state.selection
+      const selection = editor.state.selection
+      const { $from } = selection
+      const selected = 'node' in selection ? editor.state.doc.nodeAt(selection.from)?.attrs.blockId : $from.parent.attrs.blockId
+      if (typeof selected === 'string') blockId = selected
       for (let depth = $from.depth; depth > 0; depth--) {
         const type = $from.node(depth).type.name
         if (type === 'listItem' || type === 'taskItem') { listItem = type; break }
@@ -418,9 +423,11 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
       listItem,
       indent: editor && !editor.isDestroyed ? editor.can().sinkListItem(listItem) : false,
       outdent: editor && !editor.isDestroyed ? editor.can().liftListItem(listItem) : false,
-      from: editor?.state.selection.from, to: editor?.state.selection.to
+      blockId, from: editor?.state.selection.from, to: editor?.state.selection.to
     }
   } })
+  const blockIdToCopy = actionEditor === editor ? formatting?.blockId : undefined
+  const copyBlockLabel = copiedBlock?.source === sourceIdentity && copiedBlock.blockId === blockIdToCopy ? 'Block link copied' : 'Copy block link'
   const backlinks = selected ? noteBacklinks(knowledge, { noteId: note.noteId, blockId: selected }) : []
   const foldTarget = () => {
     if (!editor || editor.isDestroyed) return null
@@ -476,6 +483,11 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
           editor.view.dispatch(editor.state.tr.setMeta('noteFold', true)); setFoldRevision(value => value + 1)
         }}><ThemeNavigationDownIcon size={15} /></RovingToolbarButton>
       </div>
+      {cardResource && <RovingToolbarButton type="button" className="note-tool" title={copyBlockLabel} aria-label={copyBlockLabel}
+        disabled={!blockIdToCopy} onClick={() => {
+          if (blockIdToCopy) void copyRecallLink(note.noteId, blockIdToCopy, cardResource)
+            .then(copied => setCopiedBlock(copied ? { source: sourceIdentity, blockId: blockIdToCopy } : null))
+        }}><ThemeObjectLinkIcon size={15} /></RovingToolbarButton>}
       <NoteInsertMenu editor={actionEditor} {...(actionAttachments ? { onImportFiles: actionAttachments.importFiles, importing: actionAttachments.pending } : {})} />
       {actionEditor && <NoteTableTools editor={actionEditor} />}
     </RovingToolbar>
