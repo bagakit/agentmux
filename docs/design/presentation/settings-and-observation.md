@@ -399,6 +399,8 @@ Agent 摘要以 Saved／Running saved／Retired 三个具名读数呈现，不�
 
 Cluster 同组内的 **Mesh** 显示网络总览，**Node** 管理本机或准确远端配置，**Quick** 引导接入和跨设备工作，Mobile 在 Preferences 承接个人设备接入；各页保持可独立直达的统一模块图标、页头、搜索和窄窗入口。页面是双端执行工作的入口与观察面；对象、操作资格和恢复只见[独立执行工作台](../behavior/remote-management.md#独立-remote-execution-工作台)。以下是目标呈现，不能用文档或示意代签新页面已实现。
 
+Mesh、Node 和 Quick 沿 Settings 页头与正文的同一版心对齐。超宽保留正文阅读宽度，窄窗允许标题说明自然换行，关闭动作始终可达。Mesh 从拓扑到机器资源由原正文连续滚动；指针在图上时，普通滚轮仍滚动正文。图保留明确的平移、缩放和 Fit 控件。
+
 双端执行使用独立语义图标表达 Agent 运行端与项目／工具端可分离的关系；两端不固定为本机与远端，不能借单个 Host、Terminal 或 Provider 标志代指。图形在小尺寸、单色与浅深主题中保持可辨，默认静止；结构连线不表示已连接、获准或执行成功。几何与主题覆盖沿原共享图标 owner，具体创建模式与业务入口仍服从原交互复核。
 
 质量参照 [Mote 的用途故事与设置](motes-and-coordination.md#伙伴从哪里来用户故事板与教程-banner)及[搭档工作面](motes-and-coordination.md#mote-快捷入口与当前协调上下文)：一眼认出对象，理解用途，找到下一步，再按需读细节。复用 Settings 原控件、Surface、主题与反馈语言，以及原 Agent 身份、Host／Workspace 选择和服务提醒组件；可共享的是任务与状态合同，不强求用同一个巨型组件包住 Host、Mote 与执行绑定。
