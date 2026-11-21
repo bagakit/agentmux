@@ -63,6 +63,11 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
    await verifyOriginalThread()
    press('Left')
    await until(timeline + '?.scrollTop === 0 && ' + panel + '.querySelector(".mote-group__latest")?.checkVisibility()', 'Returning to the public view restores the earlier reading position')
+   await click(named('群资料'))
+   await click('js:' + panel + '.querySelector(".mote-group-settings__member button")')
+   await verifyOriginalThread()
+   await until('document.activeElement?.matches("[role=tab][aria-selected=true]") && document.activeElement.textContent === "研究搭档"', 'The roster returns focus to the selected member tab')
+   await click(publicTab)
    win.setContentSize(1180, 850); await theme(false)
    const publicOnly = panel + '.querySelector("[data-group-message-id=public-only] details.mote-group__progress")'
    await until(publicOnly + '?.querySelector("summary")?.innerText.includes("设计搭档")', 'Private discussion appears even when this public message had no delivery')
