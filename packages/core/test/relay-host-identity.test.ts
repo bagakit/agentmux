@@ -143,7 +143,7 @@ it('the mobile client skips the wrong Runtime and reconnects the original consum
     consumerId: restoredWatch.frame.params?.consumerId, originalRun: 'run-caller', unknownReplayCount: 0 })
 })
 
-it('the same mobile client reconnects from the direct listener to the configured gateway', async () => {
+it.each(['pin', 'saved single route', 'saved route with a foreign description', 'saved route with a legacy description'] as const)('the same mobile client reconnects from the direct listener to the configured gateway (%s)', async mode => {
   const reservation = createServer()
   await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))
   const { port } = reservation.address() as { port: number }
@@ -157,14 +157,25 @@ it('the same mobile client reconnects from the direct listener to the configured
   const link = await f.local.call('device.link', {})
   const input = parseConnectionLinkUrl(link.url)
   if (input?.kind !== 'pin') throw new Error('The original direct link requires its key pin')
-  const offer = await readPinnedConnectionOffer(link.url, input.pin)
-  expect(offer.alternateRelays).toContainEqual(relay)
+  const described = await readPinnedConnectionOffer(link.url, input.pin)
+  expect(described.alternateRelays).toContainEqual(relay)
   const legacy = await fetch(new URL(CONNECTION_METADATA_PATH, link.url))
-  expect(await legacy.json()).toEqual({ v: 2, serverId: offer.serverId, relay: offer.relay, daemonPublicKeyB64: offer.daemonPublicKeyB64 })
+  const saved = { v: 2 as const, serverId: described.serverId, relay: described.relay, daemonPublicKeyB64: described.daemonPublicKeyB64 }
+  expect(await legacy.json()).toEqual(saved)
+  const offer = mode === 'saved single route' ? saved : described
   const sockets = new Set<WebSocket>(), gatewaySockets = new Set<WebSocket>()
   let lost = false
+  const releaseDescription = held(), readDescription = vi.fn(async (signal: AbortSignal) => {
+    expect(f.requests.map(request => request.frame.method)).toEqual(expect.arrayContaining(['device.hello', 'runtime.owner.identity']))
+    const value = await readPinnedConnectionOffer(link.url, input.pin, signal)
+    await releaseDescription.promise
+    if (mode === 'saved route with a foreign description') return { ...value, serverId: 'foreign-host', alternateRelays: [] }
+    return mode === 'saved route with a legacy description' ? saved : value
+  })
+  f.cleanup(() => releaseDescription.resolve())
   const controller = new AbortController()
   const client = await connectRelayHostedClient({ offer, keyPair, name: 'private mobile gateway', signal: controller.signal,
+    ...(mode === 'pin' ? {} : { readSameOriginDescription: readDescription }),
     sessions: 'summary', waitForReady: false, createWebSocket: address => {
       const url = new URL(address), throughGateway = url.host === relay.endpoint
       if (lost && !throughGateway) { url.host = offer.relay.endpoint; url.pathname = '/disabled-interface' }
@@ -178,9 +189,13 @@ it('the same mobile client reconnects from the direct listener to the configured
   expect(gatewaySockets.size).toBe(0)
   const originalDevices = f.authority.devices().map(device => device.deviceId)
   const originalOwner = await client.readRuntimeOwnerIdentity()
+  expect((await client.readAgentSessions()).map(session => session.agentSessionId)).toContain('caller')
+  expect(readDescription).toHaveBeenCalledTimes(mode === 'pin' ? 0 : 1)
   lost = true
   for (const socket of sockets) socket.close(4001, 'Private direct listener disconnected')
-  await expect.poll(() => f.requests.filter(request => request.frame.method === 'runtime.events').length).toBe(2)
+  releaseDescription.resolve()
+  await expect.poll(() => f.requests.filter(request => request.frame.method === 'runtime.events').length,
+    { timeout: 5000, message: 'the original authorized gateway must still recover the same consumer' }).toBe(2)
   expect(gatewaySockets.size).toBeGreaterThan(0)
   const [original, restored] = f.requests.filter(request => request.frame.method === 'runtime.events')
   expect(restored!.frame.params?.consumerId).toBe(original!.frame.params?.consumerId)

@@ -9,7 +9,8 @@ const mutation = process.env.SHORT_LINK_HELLO_MUTATION
 const variants = {
   'skip-hello-host': { path: 'packages/core/src/relay-hosted.ts', from: 'if (result.hostId !== this.hostId) throw protocol()', to: 'void result; void this.hostId', pattern: 'foreign encrypted hello Host' },
   'skip-rpc-hello-host': { path: 'packages/core/src/public-rpc-client.ts', from: "if (method === 'device.hello' && this.endpoint.transport === 'relay' &&", to: "if (false && method === 'device.hello' && this.endpoint.transport === 'relay' &&", pattern: 'raw RPC hello refuses a foreign Host' },
-  'skip-route-runtime': { path: 'packages/core/src/relay-hosted-routes.ts', from: 'return owner.runtimeId === runtimeId', to: 'return Boolean(owner.runtimeId)', pattern: 'skips the wrong Runtime' }
+  'skip-route-runtime': { path: 'packages/core/src/relay-hosted-routes.ts', from: 'return owner.runtimeId === runtimeId', to: 'return Boolean(owner.runtimeId)', pattern: 'skips the wrong Runtime' },
+  'skip-description-host': { path: 'packages/core/src/relay-hosted-routes.ts', from: 'description.serverId !== offer.serverId || ', to: '', pattern: 'saved route with a foreign description' }
 } as const
 if (mutation && !(mutation in variants)) throw Error('Unknown hello subject mutant')
 export default defineConfig({ ...base,

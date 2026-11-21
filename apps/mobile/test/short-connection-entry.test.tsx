@@ -118,10 +118,27 @@ it('a storage read failure after the real connection leaf resolves releases that
   vi.restoreAllMocks(); expect(localStorage.getItem(OFFER)).toBe(saved); expect(f.submit).not.toHaveBeenCalled()
 })
 
-it('saved full-offer startup performs no public discovery request', async () => {
-  const original = offer(), f = client(), read = vi.fn(); localStorage.setItem(OFFER, JSON.stringify(original)); vi.stubGlobal('fetch', read); ports.connect.mockResolvedValue(f.client)
+it('a saved same-origin connection gives Core the pinned description reader and keeps the saved offer', async () => {
+  const original = offer(), f = client()
+  const description = { ...original, alternateRelays: [{ endpoint: 'relay.example.test', useTls: true }] }
+  const read = vi.fn(async () => response(description)), saved = JSON.stringify(original)
+  localStorage.setItem(OFFER, saved); vi.stubGlobal('fetch', read); ports.connect.mockResolvedValue(f.client)
+  await entry(location.origin + '/')
+  await wait(() => expect(ports.connect).toHaveBeenCalledOnce())
+  const options = ports.connect.mock.calls[0]![0]
+  expect(options.offer).toEqual(original)
+  expect(read).not.toHaveBeenCalled()
+  await expect(options.readSameOriginDescription(new AbortController().signal)).resolves.toEqual(description)
+  expect(read).toHaveBeenCalledOnce()
+  expect(localStorage.getItem(OFFER)).toBe(saved)
+})
+
+it('a saved independent Relay startup performs no public discovery request', async () => {
+  const original = { ...offer(), relay: { endpoint: 'relay.example.test', useTls: true } }, f = client(), read = vi.fn()
+  localStorage.setItem(OFFER, JSON.stringify(original)); vi.stubGlobal('fetch', read); ports.connect.mockResolvedValue(f.client)
   await entry(location.origin + '/')
   await wait(() => expect(ports.connect).toHaveBeenCalledOnce()); expect(read).not.toHaveBeenCalled(); expect(ports.connect.mock.calls[0]![0].offer).toEqual(original)
+  expect(ports.connect.mock.calls[0]![0].readSameOriginDescription).toBeUndefined()
 })
 
 it('a late metadata read cannot adopt a replaced original device record or its saved offer', async () => {
