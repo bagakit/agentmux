@@ -57,6 +57,9 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
   const protectionReason = useRef<ReadingDiagnosticReason>('unknown')
   const view = useConversationView(reading?.port ?? api.conversation, reading?.reference, reading?.enabled === true, {
     ...(reading ? { identity: reading.identity } : {}),
+    // The local bridge and Core ship together. Pinned and routed readers keep
+    // their existing input policy until their own Core advertises support.
+    ...(reading?.reference.hostId === 'local' && !reading.port ? { inputProjection: 'committed' as const } : {}),
     diagnostics: desktopConversationDiagnostics('conversation-pane', reading?.consumer?.runId),
     heldReason: () => protectionReason.current,
     beforeCommit: (snapshot, operation, _displayedFrame, replayingHeldIntent) => {

@@ -39,7 +39,7 @@ export function originalRelativeConversationView(view: string | undefined): stri
   return view?.startsWith(RELATIVE_VIEW_PREFIX) ? view.slice(RELATIVE_VIEW_PREFIX.length) : undefined
 }
 export type ConversationScope = { sources: readonly ConversationSourceRef[] }
-export type ConversationFrontier = ConversationRef & { scope: ConversationScope; cuts: readonly (
+export type ConversationFrontier = ConversationRef & { scope: ConversationScope; inputProjection?: 'committed'; cuts: readonly (
   | { kind: 'native'; checkpoint: NativeConversationCheckpoint }
   | { kind: 'captured'; epoch: string; sequence: number; inputJournal?: import('./agent-input-conversation.js').AgentInputJournalCut }
 )[] }
@@ -47,7 +47,7 @@ export type ConversationCheckpoint = ConversationRef & { sourceHostId: string; f
 export type ConversationVersionedAnchor = { record: ConversationItemRef; revision: string; frontier: ConversationCheckpoint }
 export type ConversationTimelineReadInput = ConversationRef & { limit?: number; cursor?: string; maxBytes?: number; record?: ConversationItemRef; anchor?: ConversationVersionedAnchor; view?: string; nativeSource?: { providerId: string; nativeSessionId: string };
   /** Older expansion must retain every accepted contribution or leave the original view unchanged. */
-  preserveCurrent?: boolean; processDetails?: 'deferred' }
+  preserveCurrent?: boolean; processDetails?: 'deferred'; inputProjection?: 'committed' }
 export type ConversationUnit = { event: ConversationEvent; records: readonly ConversationReadRecord[] }
 export type ConversationBaseRange = { kind: 'base'; from: number; count: number }
 export type ConversationUnitEntry = JsonReadEntry<ConversationUnit> | ConversationBaseRange
@@ -64,9 +64,9 @@ export type AgentConversationReadPage = ConversationRef & { sourceHostId: string
 export type ConversationCheckpointPage = ConversationRef & { sourceHostId: string; scope: ConversationScope; checkpoint: ConversationCheckpoint; coverage: readonly ConversationSourceCoverage[] }
 /** Native position only; captured sources retain their current independent cut. Reading grants no sharing authority. */
 export type ConversationCheckpointInput = ConversationRef & { nativePosition?: 'beginning'; nativeSnapshot?: 'scope' | 'range'; nativeSource?: { providerId: string; nativeSessionId: string } }
-export type ConversationChangesInput = ConversationRef & { checkpoint: ConversationCheckpoint; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; limit?: number; maxBytes?: number; cursor?: string; view?: string; processDetails?: 'deferred' }
+export type ConversationChangesInput = ConversationRef & { checkpoint: ConversationCheckpoint; through?: ConversationCheckpoint; recover?: ConversationCheckpoint; limit?: number; maxBytes?: number; cursor?: string; view?: string; processDetails?: 'deferred'; inputProjection?: 'committed' }
 export type ConversationChangesPage = AgentConversationReadPage & { checkpoint: ConversationCheckpoint; more: boolean; nativeRecoveryRange?: { from: NativeConversationCheckpoint; through: NativeConversationCheckpoint } }
-export type ConversationWatchInput = ConversationRef & { view?: string }
+export type ConversationWatchInput = ConversationRef & { view?: string; inputProjection?: 'committed' }
 export type ConversationViewReleaseInput = ConversationRef & { view: string }
 export type ConversationViewReleaseResult = ConversationRef & { sourceHostId: string; viewId: string; released: boolean }
 export type ConversationWatchOpening = ConversationRef & { sourceHostId: string; scope: ConversationScope; coverage: readonly ConversationSourceCoverage[] }
@@ -227,9 +227,10 @@ export function parseConversationCheckpointInput(value: unknown): ConversationCh
   return { ...ref, ...(source ? { nativeSource: { providerId: text(source.providerId), nativeSessionId: text(source.nativeSessionId) } } : {}), ...(p.nativePosition === undefined ? {} : { nativePosition: 'beginning' as const }), ...(p.nativeSnapshot === undefined ? {} : { nativeSnapshot: p.nativeSnapshot as 'scope' | 'range' }) }
 }
 export function parseConversationFrontier(value: unknown, expected?: ConversationRef): ConversationFrontier {
-  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'scope', 'cuts'], 'CONTROL_PROTOCOL_ERROR')
+  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'scope', 'cuts', 'inputProjection'], 'CONTROL_PROTOCOL_ERROR')
   const ref = parseConversationRef({ hostId: p.hostId, agentSessionId: p.agentSessionId }), accepted = scope(p.scope)
   if (expected && (ref.hostId !== expected.hostId || ref.agentSessionId !== expected.agentSessionId) || !Array.isArray(p.cuts) || p.cuts.length > accepted.sources.length) return bad()
+  if (p.inputProjection !== undefined && p.inputProjection !== 'committed') return bad()
   const seen = new Set<string>()
   const cuts = p.cuts.map(value => {
     const cut = rpcRecord(value, ['kind', 'checkpoint', 'epoch', 'sequence', 'inputJournal'], 'CONTROL_PROTOCOL_ERROR')
@@ -240,7 +241,7 @@ export function parseConversationFrontier(value: unknown, expected?: Conversatio
       if (checkpoint.agentSessionId !== ref.agentSessionId) return bad()
       source = { kind: 'native', ...checkpoint.source }; result = { kind: 'native', checkpoint }
     } else {
-      if (cut.kind !== 'captured' || cut.checkpoint !== undefined) return bad()
+      if (cut.kind !== 'captured' || cut.checkpoint !== undefined || p.inputProjection === 'committed' && cut.inputJournal !== undefined) return bad()
       const epoch = text(cut.epoch), sequence = integer(cut.sequence)
       source = { kind: 'captured', epoch }; result = { kind: 'captured', epoch, sequence, ...(cut.inputJournal === undefined ? {} : { inputJournal: parseAgentInputJournalCut(cut.inputJournal) }) }
     }
@@ -248,7 +249,7 @@ export function parseConversationFrontier(value: unknown, expected?: Conversatio
     if (seen.has(key) || !accepted.sources.some(value => conversationSourceKey(value) === key)) return bad()
     seen.add(key); return result
   })
-  return { ...ref, scope: accepted, cuts }
+  return { ...ref, scope: accepted, cuts, ...(p.inputProjection === 'committed' ? { inputProjection: p.inputProjection } : {}) }
 }
 /** Route context wraps the original source frontier; it never rewrites source references. */
 export function parseConversationCheckpoint(value: unknown, expected?: ConversationRef): ConversationCheckpoint {
@@ -288,37 +289,49 @@ function optionValues(value: Record<string, unknown>) {
     ...(value.view === undefined ? {} : { view: text(value.view, 131_072) }) }
 }
 export function parseConversationTimelineReadInput(value: unknown): ConversationTimelineReadInput {
-  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'limit', 'cursor', 'maxBytes', 'record', 'anchor', 'view', 'nativeSource', 'preserveCurrent', 'processDetails'])
+  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'limit', 'cursor', 'maxBytes', 'record', 'anchor', 'view', 'nativeSource', 'preserveCurrent', 'processDetails', 'inputProjection'])
   const ref = parseConversationRef({ hostId: p.hostId, agentSessionId: p.agentSessionId })
   const relative = typeof p.cursor === 'string' ? originalRelativeConversationView(p.cursor) : undefined
   if (relative !== undefined && (conversationViewUpdatePrefix(relative) !== CONVERSATION_VIEW_RANGE_PREFIX ||
       p.record !== undefined || p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined))
     return bad('Relative navigation requires an advertised original adjacent cursor.', 'INVALID_CONTROL_REQUEST')
   if (p.processDetails !== undefined && (p.record !== undefined || p.anchor !== undefined)) return bad('Exact original detail reads require complete records.')
+  if (p.inputProjection !== undefined && (p.inputProjection !== 'committed' || p.record !== undefined || p.anchor !== undefined))
+    return bad('Committed input projection is available only to ordinary reading views.', 'INVALID_CONTROL_REQUEST')
   if (p.record !== undefined && (p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined)) return bad('An exact current record cannot be combined with another read mode.')
   if (p.preserveCurrent !== undefined && typeof p.preserveCurrent !== 'boolean') return bad('Window preservation must be a boolean.')
   if (p.preserveCurrent && (p.cursor === undefined || p.record !== undefined || p.anchor !== undefined || p.view !== undefined || p.nativeSource !== undefined)) return bad('Window preservation requires the original older cursor and its wire continuations.')
   const record = p.record === undefined ? undefined : itemRef(p.record, { hostId: text(rpcRecord(p.record).hostId), agentSessionId: ref.agentSessionId })
   const native = p.nativeSource === undefined ? undefined : rpcRecord(p.nativeSource, ['providerId', 'nativeSessionId'])
   return { ...ref, ...options(p), ...(p.preserveCurrent === undefined ? {} : { preserveCurrent: p.preserveCurrent as boolean }), ...(record ? { record } : {}), ...(native ? { nativeSource: { providerId: text(native.providerId), nativeSessionId: text(native.nativeSessionId) } } : {}),
-    ...(p.anchor === undefined ? {} : { anchor: parseConversationVersionedAnchor(p.anchor, ref) }) }
+    ...(p.anchor === undefined ? {} : { anchor: parseConversationVersionedAnchor(p.anchor, ref) }), ...(p.inputProjection === 'committed' ? { inputProjection: p.inputProjection } : {}) }
 }
 export function parseConversationChangesInput(value: unknown): ConversationChangesInput {
-  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'checkpoint', 'through', 'recover', 'limit', 'cursor', 'maxBytes', 'view', 'processDetails'])
+  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'checkpoint', 'through', 'recover', 'limit', 'cursor', 'maxBytes', 'view', 'processDetails', 'inputProjection'])
   const ref = parseConversationRef({ hostId: p.hostId, agentSessionId: p.agentSessionId })
   const checkpoint = parseConversationCheckpoint(p.checkpoint, ref)
   const originalView = typeof p.view === 'string' ? originalRelativeConversationView(p.view) : undefined
   if (originalView !== undefined && (!conversationViewSupportsUpdates(originalView) || p.through !== undefined || p.recover !== undefined))
     return bad('Relative updates require the advertised accepted view and an ordinary changes read.', 'INVALID_CONTROL_REQUEST')
-  return { ...ref, checkpoint, ...(p.recover === undefined ? {} : { recover: parseConversationCheckpoint(p.recover, ref) }), ...(p.through === undefined ? {} : { through: parseConversationCheckpoint(p.through, ref) }), ...options(p) }
+  if (p.inputProjection !== undefined && (p.inputProjection !== 'committed' || p.through !== undefined || p.recover !== undefined || p.view === undefined))
+    return bad('Committed input projection requires an existing ordinary reading view.', 'INVALID_CONTROL_REQUEST')
+  const recover = p.recover === undefined ? undefined : parseConversationCheckpoint(p.recover, ref)
+  const through = p.through === undefined ? undefined : parseConversationCheckpoint(p.through, ref)
+  if (recover?.frontier.inputProjection || through?.frontier.inputProjection || checkpoint.frontier.inputProjection && (!p.view || recover || through))
+    return bad('A committed reading cut requires its original view and cannot bound a frozen input range.', 'INVALID_CONTROL_REQUEST')
+  return { ...ref, checkpoint, ...(recover ? { recover } : {}), ...(through ? { through } : {}),
+    ...(p.inputProjection === 'committed' ? { inputProjection: p.inputProjection } : {}), ...options(p) }
 }
 export function parseConversationWatchInput(value: unknown): ConversationWatchInput {
-  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'view'])
-  return { ...parseConversationRef({ hostId: p.hostId, agentSessionId: p.agentSessionId }), ...(p.view === undefined ? {} : { view: text(p.view, 131_072) }) }
+  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'view', 'inputProjection'])
+  if (p.inputProjection !== undefined && (p.inputProjection !== 'committed' || p.view !== undefined))
+    return bad('A qualified watch inherits its original view input projection.', 'INVALID_CONTROL_REQUEST')
+  return { ...parseConversationRef({ hostId: p.hostId, agentSessionId: p.agentSessionId }), ...(p.view === undefined ? {} : { view: text(p.view, 131_072) }),
+    ...(p.inputProjection === 'committed' ? { inputProjection: p.inputProjection } : {}) }
 }
 export function parseConversationViewReleaseInput(value: unknown): ConversationViewReleaseInput {
-  const input = parseConversationWatchInput(value)
-  return { ...input, view: text(input.view, 131_072) }
+  const p = rpcRecord(value, ['hostId', 'agentSessionId', 'view'])
+  return { ...parseConversationRef({ hostId: p.hostId, agentSessionId: p.agentSessionId }), view: text(p.view, 131_072) }
 }
 export function parseConversationViewReleaseResult(value: unknown, input: ConversationRef): ConversationViewReleaseResult {
   const p = rpcRecord(value, ['hostId', 'agentSessionId', 'sourceHostId', 'viewId', 'released'])

@@ -21,6 +21,7 @@ export type ConversationReaderPort = {
   descriptor: AgentSessionHistoryDescriptor
   /** Already selected SDK route; changes only the result envelope, never source refs. */
   readHostId?: string
+  committedInput?: boolean
   captured(input: AgentCapturedTimelineRead): Promise<AgentCapturedTimelinePage>
   nativePage(cursor: string | undefined, limit: number): Promise<AgentSessionHistoryPage>
   nativeCheckpoint(position?: 'beginning', snapshot?: 'scope' | 'range'): Promise<NativeConversationCheckpoint>
@@ -34,7 +35,7 @@ type Position = { native?: string | null; capturedBefore?: number | null; captur
 type CapturedBodyGap = AgentCapturedTimelinePage['stream']['gaps'][number]
 type Batch = { index: number; offset: number;
   after: Position; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap; end?: ConversationFrontier; more: boolean; nativeRecoveryRange?: ConversationChangesPage['nativeRecoveryRange'] }
-type Cursor = ConversationRef & { processDetails?: 'deferred'; version: 1; mode: 'inspect' | 'changes'; scope: ConversationFrontier['scope']; position: Position;
+type Cursor = ConversationRef & { processDetails?: 'deferred'; inputProjection?: 'committed'; version: 1; mode: 'inspect' | 'changes'; scope: ConversationFrontier['scope']; position: Position;
   through?: ConversationCheckpoint; recover?: ConversationCheckpoint; batch?: Pick<Batch, 'index' | 'offset'>; checkpoint?: ConversationFrontier; anchor?: ConversationVersionedAnchor; record?: ConversationItemRef; viewId?: string; viewRevision?: number; snapshotId?: string; pageIndex?: number; direction?: 'newer'; preserveCurrent?: true; unchanged?: true; ranges?: true }
 type HistoryPosition = { position: Position; after: Position; checkpoint: ConversationFrontier; limit: number; more: boolean;
   native?: { witness: string; first: string; last: string; count: number; membership?: string };
@@ -68,13 +69,13 @@ export class ConversationReaderState {
     if (view.hostId !== ref.hostId || view.agentSessionId !== ref.agentSessionId || !same(view.scope, scope)) return fail('The original temporary reading window changed scope. Retain its displayed originals and exact anchor.')
     return view
   }
-  observation(token: string, ref: ConversationRef): Pick<ConversationCheckpointPage, 'scope' | 'coverage'> {
+  observation(token: string, ref: ConversationRef): Pick<ConversationCheckpointPage, 'scope' | 'coverage'> & Pick<Cursor, 'inputProjection'> {
     const cursor = decode(token, ref, 'inspect')
     if (!cursor.viewId) return fail('The observation does not name an original reading scope.')
     const view = this.get(cursor.viewId, ref, cursor.scope)
     const frame = [...view.snapshots.values()].find(snapshot => snapshot.acceptedWindow && snapshot.revision === view.revision)
     if (!frame) return fail('The original reading window no longer has an accepted frame.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
-    return { scope: view.scope, coverage: frame.coverage }
+    return { scope: view.scope, coverage: frame.coverage, ...(cursor.inputProjection ? { inputProjection: cursor.inputProjection } : {}) }
   }
   release(token: string, ref: ConversationRef): { viewId: string; released: boolean } {
     const cursor = decode(token, ref, 'inspect')
@@ -159,7 +160,7 @@ function decode(cursor: string, expected: ConversationRef, mode: Cursor['mode'])
 }
 /** Resolve only Core's signed continuation or an explicit original source intent.
  * Clients never inspect Provider cursors to select current/previous bindings. */
-export function conversationReadNativeSource(input: ConversationTimelineReadInput | ConversationChangesInput, ref: ConversationRef) {
+export function conversationReadIntent(input: ConversationTimelineReadInput | ConversationChangesInput, ref: ConversationRef) {
   const checkpoint = 'checkpoint' in input ? input.checkpoint.frontier : input.anchor?.frontier.frontier
   const continuation = input.cursor ? decode(originalRelativeConversationView(input.cursor) ?? input.cursor, ref, 'checkpoint' in input ? 'changes' : 'inspect') : undefined
   const view = input.view ? decode('checkpoint' in input ? originalRelativeConversationView(input.view) ?? input.view : input.view, ref, 'inspect') : undefined
@@ -171,7 +172,13 @@ export function conversationReadNativeSource(input: ConversationTimelineReadInpu
       return source?.kind === 'native' ? { providerId: source.providerId, nativeSessionId: source.nativeSessionId } : undefined
     })].filter(value => value !== undefined)
   if (selected.some(source => !same(source, selected[0]))) return fail('The read names different original native sources.')
-  return selected[0]
+  const accepted = continuation ?? view
+  if (continuation && view && continuation.inputProjection !== view.inputProjection || accepted && input.inputProjection && accepted.inputProjection !== input.inputProjection)
+    return fail('This request changed the original view input projection.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
+  const committed = (accepted ? accepted.inputProjection : input.inputProjection) === 'committed'
+  if (committed && 'checkpoint' in input && (input.through || input.recover))
+    return fail('A committed reading view cannot establish a frozen input range.', 'INVALID_CONTROL_REQUEST')
+  return { nativeSource: selected[0], committedInput: committed }
 }
 const nativeSource = (port: ConversationReaderPort): ConversationSourceRef => {
   const history = port.descriptor.history, providerId = history?.providerId
@@ -281,6 +288,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       if (state.position.native === undefined) delete after.native; else after.native = state.position.native
       const failure = unavailable(native, error, state.position.native ?? undefined)
       failure.gaps = failure.gaps.map(gap => ({ ...gap, continuation: encode({ ...ref, version: 1, mode: 'inspect', scope: { sources: [native] },
+        ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}),
         checkpoint: { ...ref, scope: { sources: [native] }, cuts: state.checkpoint?.cuts.filter(cut => cut.kind === 'native') ?? [] },
         position: { ...(state.position.native === undefined ? {} : { native: state.position.native }), capturedBefore: null } }) }))
       coverage[coverage.findIndex(c => c.source.kind === 'native')] = failure;
@@ -307,6 +315,7 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
       port.signal?.throwIfAborted()
       const failure = unavailable(captured, error)
       failure.gaps = failure.gaps.map(gap => ({ ...gap, continuation: encode({ ...ref, version: 1, mode: 'inspect', scope: { sources: [captured] },
+        ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}),
         checkpoint: { ...ref, scope: { sources: [captured] }, cuts: state.checkpoint?.cuts.filter(cut => cut.kind === 'captured') ?? [] },
         position: { native: null, ...(state.position.capturedCut ? { capturedCut: state.position.capturedCut } : {}), ...(state.position.capturedBefore === undefined ? {} : { capturedBefore: state.position.capturedBefore }) } }) }))
       coverage[coverage.findIndex(value => value.source.kind === 'captured')] = failure
@@ -405,7 +414,7 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
       } catch (error) { port.signal?.throwIfAborted(); coverage[at] = unavailable(source, error, String(cut.sequence)) }
     } else coverage[at] = unresolvedSourceCoverage(source)
   }
-  return { rows, ...(newCaptured?.length ? { newCaptured } : {}), batch: { index: 0, offset: 0, after: state.position, coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), end: { ...ref, scope: state.scope, cuts }, more, ...(nativeRecoveryRange ? { nativeRecoveryRange } : {}) } }
+  return { rows, ...(newCaptured?.length ? { newCaptured } : {}), batch: { index: 0, offset: 0, after: state.position, coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), end: { ...checkpoint, cuts }, more, ...(nativeRecoveryRange ? { nativeRecoveryRange } : {}) } }
 }
 type NativeCut = Extract<ConversationFrontier['cuts'][number], { kind: 'native' }>
 type CapturedCut = Extract<ConversationFrontier['cuts'][number], { kind: 'captured' }>
@@ -620,6 +629,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
   const relativeCursor = originalRelativeConversationView(input.cursor)
   const ranges = conversationViewUpdatePrefix(mode === 'changes' ? relativeView : relativeCursor) === CONVERSATION_VIEW_RANGE_PREFIX
   const inputView = relativeView ?? input.view
+  const committedInput = port.committedInput ?? conversationReadIntent(input, ref).committedInput
   let state: Cursor
   if (input.cursor) {
     state = decode(relativeCursor ?? input.cursor, ref, mode)
@@ -637,13 +647,14 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     state = { ...state, checkpoint: frame[1].checkpoint, snapshotId: frame[0], batch: { index: 0, offset: 0 } }
   } else if (mode === 'changes') {
     const checkpoint = (input as ConversationChangesInput).checkpoint.frontier
+    if (committedInput !== Boolean(checkpoint.inputProjection)) return fail('The cut does not match the original view input projection.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
     const through = (input as ConversationChangesInput).through
     if (through && !same(through.frontier.scope, checkpoint.scope)) return fail('The upper frontier belongs to another original source scope.')
     state = { ...ref, version: 1, mode, scope: checkpoint.scope, checkpoint, ...(through ? {through} : {}), ...('recover' in input && input.recover ? { recover: input.recover } : {}), position: {} }
   } else if ('anchor' in input && input.anchor) state = { ...ref, version: 1, mode, scope: input.anchor.frontier.frontier.scope, checkpoint: input.anchor.frontier.frontier, anchor: input.anchor, position: {} }
   else {
     const { scope, position } = await discover(ref, port)
-    const checkpoint: ConversationFrontier = { ...ref, scope, cuts: position.capturedCut ? [{ kind: 'captured', ...position.capturedCut }] : [] }
+    const checkpoint: ConversationFrontier = { ...ref, scope, cuts: position.capturedCut ? [{ kind: 'captured', ...position.capturedCut }] : [], ...(committedInput ? { inputProjection: 'committed' } : {}) }
     // The native page establishes its own boundary. A nearby tail probe
     // cannot qualify that page or consume records before it is read.
     state = { ...ref, version: 1, mode, scope, checkpoint, position }
@@ -653,6 +664,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     if (prior.processDetails !== input.processDetails) return fail('The continuation changed its original process detail representation.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
   }
   if (input.processDetails) state.processDetails = input.processDetails
+  if (committedInput) state.inputProjection = 'committed'
   if (ranges) state.ranges = true
   if (record) state.record = record
   const requestedPreservation = mode === 'inspect' && 'preserveCurrent' in input && input.preserveCurrent === true
@@ -874,7 +886,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       if (index === null) return null
       const position = snapshot.history[index], tail = snapshot.history.at(-1)
       if (!position && !tail) return null
-      return encode({ ...ref, ...(state.processDetails ? { processDetails: state.processDetails } : {}), version: 1, mode: 'inspect', scope: state.scope, position: position?.position ?? tail!.after,
+      return encode({ ...ref, ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}), version: 1, mode: 'inspect', scope: state.scope, position: position?.position ?? tail!.after,
         checkpoint: position?.checkpoint ?? tail!.checkpoint, viewId: view.id, viewRevision: snapshot.revision, pageIndex: index, ...(direction ? { direction } : {}) }, CONVERSATION_VIEW_RANGE_PREFIX)
     }
     const next = (index: number, offset: number): string | null => {
@@ -888,7 +900,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         ...(relative ? { update: relative.update } : {}),
         window: { id: view.id, revision: snapshot.revision, itemCount: snapshot.units.length, complete,
           ...(snapshot.anchor ? { anchor: { ...snapshot.anchor, frontier: checkpoint } } : {}),
-          view: complete ? encode({ ...ref, ...(state.processDetails ? { processDetails: state.processDetails } : {}), version: 1, mode: 'inspect', scope: state.scope, position: {}, viewId: view.id, viewRevision: snapshot.revision }, snapshot.anchor ? '' : CONVERSATION_VIEW_RANGE_PREFIX) : null,
+          view: complete ? encode({ ...ref, ...(state.processDetails ? { processDetails: state.processDetails } : {}), ...(state.inputProjection ? { inputProjection: state.inputProjection } : {}), version: 1, mode: 'inspect', scope: state.scope, position: {}, viewId: view.id, viewRevision: snapshot.revision }, snapshot.anchor ? '' : CONVERSATION_VIEW_RANGE_PREFIX) : null,
           replay: wireCursor({ ...state, position: {}, batch: state.batch! }), checkpoint, outside: snapshot.outside, navigation: { older: complete ? historyCursor(navigation.older) : null, newer: complete ? historyCursor(navigation.newer, 'newer') : null } },
         ...(mode === 'changes' ? { checkpoint, more: !complete || batch.more, ...(batch.nativeRecoveryRange ? { nativeRecoveryRange: batch.nativeRecoveryRange } : {}) } : {}) }
     }

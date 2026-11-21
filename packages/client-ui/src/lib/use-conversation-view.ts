@@ -106,9 +106,10 @@ function createViewCustody() {
 /** Presentation lifetime for the original public Reader. The client retains only
  * complete accepted frames and transport assembly; Core owns source pages/joins. */
 export function useConversationView(client: ConversationViewClient | null, reference: ConversationRef | undefined, active: boolean,
-  options: { identity?: string; limit?: number; diagnostics?: ConversationViewDiagnostics; heldReason?(): ReadingDiagnosticReason;
+  options: { identity?: string; limit?: number; inputProjection?: ConversationTimelineReadInput['inputProjection']; diagnostics?: ConversationViewDiagnostics; heldReason?(): ReadingDiagnosticReason;
     beforeCommit?(snapshot: ConversationWindowSnapshot, operation: Operation, displayed: ConversationWindowSnapshot | null, replayingHeldIntent: boolean): boolean } = {}) {
   const key = reference ? JSON.stringify([reference.hostId, reference.agentSessionId, options.identity]) : ''
+  const inputProjection = options.inputProjection
   const [state, setState] = useState<ViewState>(empty)
   const snapshot = state.snapshot && reference && state.snapshot.hostId === reference.hostId && state.snapshot.agentSessionId === reference.agentSessionId ? state.snapshot : null
   const custody = useMemo(createViewCustody, [])
@@ -412,6 +413,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       // Use the existing wire budget instead of fragmenting it into CLI-sized pages.
       const limit = options.limit ?? 100
       const request: ConversationTimelineReadInput = { ...ref, ...(!selection.record && !selection.anchor && !(kind === 'resume' && prior?.window.anchor) ? { processDetails: 'deferred' as const } : {}), limit, maxBytes: CONVERSATION_MAX_READ_BYTES,
+        ...((kind === 'latest' || kind === 'reopen') && inputProjection && !selection.record && !selection.anchor ? { inputProjection } : {}),
         ...selection, ...(kind === 'reopen' && originalNative?.kind === 'native' ? { nativeSource: { providerId: originalNative.providerId, nativeSessionId: originalNative.nativeSessionId } } : {}),
         ...(kind === 'resume' && prior?.window.view ? { view: prior.window.view } : {}),
         ...(kind === 'older' && prior?.window.navigation.older ? { cursor: requestRelativeConversationView(prior.window.navigation.older) } : {}),
@@ -452,7 +454,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             const detachFromRead = () => requestSignal.removeEventListener('abort', abortSource)
             let sourceHandle: ConversationObservationHandle | undefined
             requestSignal.addEventListener('abort', abortSource, { once: true })
-            const ready = awaitObservation(client.observeConversation(ref, observation => {
+            const ready = awaitObservation(client.observeConversation({ ...ref, ...(inputProjection ? { inputProjection } : {}) }, observation => {
               if (!isCurrent()) return
               if (observation.kind === 'unavailable') reportObservationError(Object.assign(new Error(observation.message), { code: observation.code }))
               else current.dirty = true
@@ -667,7 +669,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       current.handle?.dispose()
       if (owner.current === current) owner.current = null
     }
-  }, [client, key, active, custody, holdFrame, replaceRetained])
+  }, [client, key, active, custody, holdFrame, replaceRetained, inputProjection])
   useEffect(() => () => {
     const value = retained.current
     if (value && value.client === client && value.key === key) {

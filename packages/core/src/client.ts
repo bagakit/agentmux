@@ -87,7 +87,7 @@ import { parseNativeConversationCheckpoint, parseNativeConversationChangesPage, 
 import type { AgentSessionHistoryItem } from './types.js'
 import type { AgentConversationReadPage, ConversationRef } from './conversation.js'
 import { readAgentConversation as readUnifiedConversation, conversationCheckpoint as cutUnifiedConversation, readConversationChanges as readUnifiedChanges,
-  conversationReadNativeSource, ConversationReaderState, type ConversationReaderPort } from './conversation-reader.js'
+  conversationReadIntent, ConversationReaderState, type ConversationReaderPort } from './conversation-reader.js'
 import { parseConversationRef, parseConversationCheckpointInput, parseConversationChangesInput, parseConversationWatchInput, parseConversationViewReleaseInput, parseConversationWatchOpening, parseConversationObservation, parseConversationFrontier, parseConversationCheckpoint,
   type ConversationTimelineReadInput, type ConversationReadOptions, type ConversationCheckpointInput, type ConversationCheckpointPage, type ConversationChangesInput,
   type ConversationChangesPage, type ConversationObservation, type ConversationObservationHandle, type ConversationWatchInput, type ConversationViewReleaseInput, type ConversationViewReleaseResult } from './conversation-changes.js'
@@ -3672,7 +3672,7 @@ export class AgentMuxClient {
     // Source references stay in this original Core namespace. A client route is
     // external addressing context and never rewrites a source, cut or unit.
     const reference = parseConversationRef({ hostId: descriptor.hostId, agentSessionId: input.agentSessionId })
-    const selected = conversationReadNativeSource(input, reference)
+    const { nativeSource: selected, committedInput } = conversationReadIntent(input, reference)
     const active = this.activeNativeHistoryBinding(input.agentSessionId, selected)
     if (active && descriptor.history) descriptor = { ...descriptor, history: { ...descriptor.history, nativeHandle: active.handle } }
     const history = descriptor.history
@@ -3696,8 +3696,13 @@ export class AgentMuxClient {
       }
     }
     let captureInput: ReturnType<typeof captureInputCut> | undefined
-    return { reference, port: { state: this.conversationReadState, descriptor, nativeRecordAvailable: source ? typeof this.providers.list().find(provider => provider.id === source.providerId)?.readSessionHistoryRecord === 'function' : false, readHostId: input.hostId, ...(options.signal ? { signal: options.signal } : {}),
+    return { reference, port: { state: this.conversationReadState, descriptor, committedInput, nativeRecordAvailable: source ? typeof this.providers.list().find(provider => provider.id === source.providerId)?.readSessionHistoryRecord === 'function' : false, readHostId: input.hostId, ...(options.signal ? { signal: options.signal } : {}),
       captured: async query => {
+        if (committedInput) {
+          const page = await this.store.readCapturedHistory(input.agentSessionId, query)
+          const { inputJournal: _synchronizedJournal, ...stream } = page.stream
+          return { ...page, stream }
+        }
         // The opening cut and its bounded page use the same original input
         // journal observation, including any uncertainty at that cut.
         const { inputJournal, failure } = await (captureInput ??= captureInputCut())
@@ -3824,7 +3829,8 @@ export class AgentMuxClient {
       }
       // A qualified watch follows the read's signed scope and coverage. It
       // cannot acquire another current source or take a new cut on its behalf.
-      const { scope, coverage } = input.view ? this.conversationReadState.observation(input.view, ref) : await cutUnifiedConversation(ref, owner.port)
+      const original = input.view ? this.conversationReadState.observation(input.view, ref) : undefined
+      const { scope, coverage } = original ?? await cutUnifiedConversation(ref, owner.port)
       opening = parseConversationWatchOpening({ hostId: input.hostId, agentSessionId: input.agentSessionId, sourceHostId: ref.hostId, scope,
         coverage }, input)
       const source = opening.scope.sources.find(s => s.kind === 'native')
@@ -3871,6 +3877,23 @@ export class AgentMuxClient {
       }
       if (pendingCaptured) captured()
       controller.signal.throwIfAborted()
+      if (original?.inputProjection) {
+        const source = scope.sources.find(value => value.kind === 'captured')
+        if (source) void this.withSessionRecordRead(input.agentSessionId, async () => {
+          const running = this.inputConversationTails.get(input.agentSessionId)
+          if (running) {
+            try { await running; return }
+            catch (error) {
+              if (!(error instanceof Error && (error.name === 'AbortError' || 'code' in error && error.code === 'AGENT_SESSION_HISTORY_CANCELLED'))) throw error
+            }
+          }
+          controller.signal.throwIfAborted()
+          await this.syncInputConversation(input.agentSessionId, controller.signal)
+        }).catch(error => {
+          emit({ ...ref, sourceHostId: ref.hostId, source, kind: 'unavailable', code: 'AGENT_INPUT_CONVERSATION_UNCONFIRMED',
+            message: error instanceof Error ? error.message : 'Original saved inputs could not be synchronized. Committed records remain available.' })
+        })
+      }
       diagnostic?.recorder.record({ phase: 'source-watch-opened', sourceHostId: ref.hostId }); diagnostic?.recorder.flush('progress')
       return { ...opening, hostId: input.hostId, closed: controller.signal, dispose }
     } catch (error) { dispose(); throw error }
