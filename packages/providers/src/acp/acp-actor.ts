@@ -5,7 +5,7 @@ import { createConnection, createServer } from 'node:net'
 import { isAbsolute } from 'node:path'
 import { JSONRPCErrorException } from 'json-rpc-2.0'
 import { acpRecord, initializeAcp, launchAcp, type AcpWireServices } from './acp-process.js'
-import { readAcpHandshake } from './acp-probe.js'
+import { readAcpHandshake, type AcpV1VersionTwo } from './acp-probe.js'
 import { parseAcpConfiguration, readAcpContextWindow, readAcpPermission, readAcpUpdate } from './acp-events.js'
 
 export const ACP_ACTOR_TOKEN = 'AGENTMUX_ACP_ACTOR_TOKEN'
@@ -48,6 +48,10 @@ type Permission = {
 
 type ActorIdentity = { actorId: string; lifecycleOperationId: string; processId: number }
 export type AcpActorPlan = { command: string; args: string[]; cwd: string; resumeSessionId?: string }
+type AcpActorOptions = {
+  locateTranscript?: (sessionId: string) => string | undefined
+  acceptsV1VersionTwo?: AcpV1VersionTwo
+}
 type AcpActorSnapshot = { state: 'initializing' } |
   { state: 'ready'; sessionId: string; promptImages: boolean; transcriptPath?: string; activePromptId?: string } |
   { state: 'authentication-required' | 'initialization-unconfirmed'; stage: 'launch' | 'initialize' | 'session/new' | 'session/load' | 'session/resume' }
@@ -173,7 +177,7 @@ export function createAcpActor(services: AcpWireServices & {
     }
   }
 
-  async function runAcpActor(plan: AcpActorPlan, locateTranscript?: (sessionId: string) => string | undefined): Promise<number> {
+  async function runAcpActor(plan: AcpActorPlan, options: AcpActorOptions = {}): Promise<number> {
     const token = process.env[ACP_ACTOR_TOKEN], actorId = process.env[ACP_ACTOR_ID], lifecycleOperationId = process.env[ACP_ACTOR_LIFECYCLE]
     if (!token || !/^[a-f0-9]{64}$/u.test(token) || !actorId || !lifecycleOperationId) throw unavailable()
     const identity = { actorId, lifecycleOperationId, processId: process.pid }
@@ -441,10 +445,11 @@ export function createAcpActor(services: AcpWireServices & {
         try {
           await child.ready
           stage = 'initialize'
-          const handshake = readAcpHandshake(await initializeAcp(child, undefined, { session: { configOptions: { boolean: {} } } }))
+          const handshake = readAcpHandshake(await initializeAcp(child, undefined, { session: { configOptions: { boolean: {} } } }),
+            options.acceptsV1VersionTwo)
           const params = { cwd: plan.cwd, mcpServers: [] }
           const ready = (sessionId: string): AcpActorSnapshot => {
-            const transcriptPath = locateTranscript?.(sessionId)
+            const transcriptPath = options.locateTranscript?.(sessionId)
             return { state: 'ready', sessionId, promptImages: handshake.prompt.image, ...(transcriptPath === undefined ? {} : { transcriptPath }) }
           }
           if (plan.resumeSessionId !== undefined) {

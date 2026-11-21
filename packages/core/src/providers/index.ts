@@ -1,5 +1,5 @@
 import type { AgentProvider, AgentProviderDefinition } from '../agent-provider.js'
-import { antigravityProvider, antigravityAcp } from '@agentmux/providers/antigravity/provider'
+import { antigravityProvider, antigravityAcp, acceptsAntigravityV1VersionTwo } from '@agentmux/providers/antigravity/provider'
 import { formatHookToolOutput } from '../hook-tool-outcome.js'
 import { antigravityNativeHistory } from '@agentmux/providers/antigravity/native-history'
 import { antigravityNativeSession } from '@agentmux/providers/antigravity/native-session'
@@ -61,7 +61,7 @@ function createAntigravityProvider(defineAgentProvider: ProviderFactory): AgentP
     discoverNativeSession: discoverAntigravityNativeSession,
     readSessionHistoryPage: readAntigravitySessionHistoryPage,
     observeSessionHistory: observeAntigravitySessionHistory
-  }, { ...antigravityAcp, selectsAcp: choices => choices?.interaction === 'acp',
+  }, { ...antigravityAcp, selectsAcp: choices => choices?.interaction === 'acp', acceptsV1VersionTwo: acceptsAntigravityV1VersionTwo,
     ownerEntry: new URL('./antigravity-acp-owner.js', import.meta.url) }))
 }
 

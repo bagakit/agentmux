@@ -8,7 +8,8 @@ export type AgentProviderAcpProbeContext = {
 
 /** Initialize declarations and the result of one scoped session/list observation. */
 export type AgentProviderAcpHandshake = {
-  protocolVersion: 1
+  /** Exact number reported by the native process. The supported wire shape is ACP v1. */
+  protocolVersion: 1 | 2
   sessions: { list: boolean; load: boolean; resume: boolean; close: boolean; additionalDirectories: boolean }
   prompt: { image: boolean; audio: boolean; embeddedContext: boolean }
 }

@@ -1,7 +1,11 @@
 import { join } from 'node:path'
 import { ANTIGRAVITY_LAUNCH_OPTIONS } from './launch-options.js'
 
-import type { ProviderHookServices } from '../hook-services.js'
+export function acceptsAntigravityV1VersionTwo(result: Readonly<Record<string, unknown>>): boolean {
+  const identity = result.agentInfo
+  return typeof identity === 'object' && identity !== null && 'name' in identity && identity.name === 'antigravity-acp' &&
+    typeof result.agentCapabilities === 'object' && result.agentCapabilities !== null && !Array.isArray(result.agentCapabilities)
+}
 
 export const antigravityAcp = {
   protocolId: 'antigravity-acp.v1',

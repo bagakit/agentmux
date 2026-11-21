@@ -43,7 +43,7 @@ export function parseProviderProbeObservation(value: unknown, query: ProviderPro
   let lists = false
   if (p.handshake !== null) {
     const handshake = rpcRecord(p.handshake, ['protocolVersion', 'sessions', 'prompt'], 'CONTROL_PROTOCOL_ERROR')
-    if (handshake.protocolVersion !== 1) probeInvalid()
+    if (handshake.protocolVersion !== 1 && handshake.protocolVersion !== 2) probeInvalid()
     const sessions = requireFlags(handshake.sessions, ['list', 'load', 'resume', 'close', 'additionalDirectories'])
     requireFlags(handshake.prompt, ['image', 'audio', 'embeddedContext'])
     lists = sessions.list === true

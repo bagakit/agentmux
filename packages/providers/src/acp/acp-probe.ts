@@ -33,16 +33,20 @@ function capabilityFlag(value: unknown): boolean {
   return value
 }
 
-export function readAcpHandshake(value: unknown) {
+export type AcpV1VersionTwo = (result: Readonly<Record<string, unknown>>) => boolean
+
+export function readAcpHandshake(value: unknown, acceptsV1VersionTwo?: AcpV1VersionTwo) {
   const result = record(value)
   const version = result?.protocolVersion
   if (!result || typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) throw new AcpProbeFailure('invalid-response')
-  if (version !== 1) throw new AcpProbeFailure('incompatible-protocol')
+  if (version !== 1 && !(version === 2 && !Object.hasOwn(result, 'info') && acceptsV1VersionTwo?.(result))) {
+    throw new AcpProbeFailure('incompatible-protocol')
+  }
   const caps = capabilityRecord(result.agentCapabilities)
   const sessions = capabilityRecord(caps?.sessionCapabilities)
   const prompt = capabilityRecord(caps?.promptCapabilities)
   return {
-    protocolVersion: version as 1,
+    protocolVersion: version as 1 | 2,
     sessions: {
       list: capabilityRecord(sessions?.list) !== undefined,
       load: capabilityFlag(caps?.loadSession),
@@ -71,7 +75,7 @@ function failure(error: unknown, fallback: AcpProbeFailureReason) {
   }
 }
 
-export function createAcpProbe(services: AcpWireServices, launch: AcpLaunch) {
+export function createAcpProbe(services: AcpWireServices, launch: AcpLaunch, acceptsV1VersionTwo?: AcpV1VersionTwo) {
   return async function probeAcp(input: AcpProbeTarget) {
     input.signal?.throwIfAborted()
     let stage: 'launch' | 'initialize' = 'launch'
@@ -91,7 +95,7 @@ export function createAcpProbe(services: AcpWireServices, launch: AcpLaunch) {
       try {
         await observe(signal => services.observeRead(child.ready, signal))
         stage = 'initialize'
-        const handshake = readAcpHandshake(await observe(signal => initializeAcp(child, signal)))
+        const handshake = readAcpHandshake(await observe(signal => initializeAcp(child, signal)), acceptsV1VersionTwo)
         if (!handshake.sessions.list) return { handshake, service: { state: 'unsupported' as const, stage: 'session/list' as const } }
         try {
           readListResponse(await observe(signal => child.request('session/list', { cwd: input.workspacePath }, signal)))

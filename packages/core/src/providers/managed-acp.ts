@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { createAcpProbe, type AcpLaunch } from '@agentmux/providers/acp/acp-probe'
+import { createAcpProbe, type AcpLaunch, type AcpV1VersionTwo } from '@agentmux/providers/acp/acp-probe'
 import { ACP_ACTOR_ID, ACP_ACTOR_LIFECYCLE, ACP_ACTOR_TOKEN } from '@agentmux/providers/acp/acp-actor'
 import { acpActor, acpFraming } from './acp-owner.js'
 import { AgentMuxError } from '../errors.js'
@@ -12,6 +12,7 @@ export function withManagedAcp(definition: AgentProviderDefinition, options: {
   protocolId: string
   launch: AcpLaunch
   selectsAcp: AgentProviderManagedAcp['selects']
+  acceptsV1VersionTwo?: AcpV1VersionTwo
   /** A Provider-owned entry receives the original configured arguments. */
   ownerEntry?: URL
 }): AgentProviderDefinition {
@@ -19,7 +20,7 @@ export function withManagedAcp(definition: AgentProviderDefinition, options: {
   const { id: providerId } = definition.catalog
   return {
     ...definition,
-    probeAcp: createAcpProbe(acpFraming, launch),
+    probeAcp: createAcpProbe(acpFraming, launch, options.acceptsV1VersionTwo),
     async prepareManagedLaunch(plan, lifecycleOperationId, context) {
       const original = context.originalResume
       const acp = selectsAcp(context.launchOptions)
