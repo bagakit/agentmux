@@ -37,6 +37,7 @@ import { ServiceNoticeRow } from './ServiceNoticeRow'
 import { useSessionUserMessages } from '../lib/session-user-messages'
 import { useSessionMessages, type SessionMailReading } from '../lib/use-session-messages'
 import { MailboxA2A } from './MailboxA2A'
+import { MailboxReplies } from './MailboxReplies'
 import { useMailboxNotifications } from '../lib/use-mailbox-notifications'
 import { MailboxDirectionBar, MailboxWorkspaceNavigation, isMailboxDirection, type MailboxFolder as Folder, type MailboxDirection } from './MailboxWorkspaceNavigation'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
@@ -804,17 +805,25 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
       {(['inbox', 'outbox'] as const).map(name => {
         const window = name === 'inbox' ? incomingWindow : outgoingWindow
         const current = folder === name
+        const active = current && open && visible
         // Keep only an already opened detail mounted, so a return restores its real scroll extent.
         const saved = previousScope.current === scope ? directionReading.current[name]?.selection : null
         return <div key={name} id={`${id}-${name}`} role="tabpanel" aria-labelledby={`${id}-${name}-tab`} hidden={!current}>
           {readingMounted && (current || saved) ? canReadMessages ? <MailboxA2A reference={messageReference} readingIdentity={originalMail?.identity}
             direction={name === 'inbox' ? 'incoming' : 'outgoing'} items={name === 'inbox' ? incoming : outgoing}
-            selectedKey={current ? wanted : saved?.key ?? null} active={current && open && visible} loading={window.loading} error={window.error} observationError={window.observationError}
+            selectedKey={current ? wanted : saved?.key ?? null} active={active} loading={window.loading} error={window.error} observationError={window.observationError}
             nextCursor={window.nextCursor} refresh={window.refresh} loadEarlier={window.loadEarlier} readMessage={readMessage}
             onOpen={selectRecord} reading={messageReading} onCopy={onCopyQueued}
-            {...(originalMail ? {} : { renderNotification: (message: AgentMuxMessageMetadata | DurableAgentMuxMessage) => notifications.render(message, window.refresh, reading?.describeSpeaker?.({ role: 'agent', id: message.envelope.recipientSessionId! }, 18)?.name || message.envelope.recipientSessionId!), notificationAttempt: notifications.attempt })}
+            {...(originalMail ? {} : {
+              renderNotification: (message: AgentMuxMessageMetadata | DurableAgentMuxMessage, placement: 'list' | 'detail') => notifications.render(message,
+                window.refresh, reading?.describeSpeaker?.({ role: 'agent', id: message.envelope.recipientSessionId! }, 18)?.name || message.envelope.recipientSessionId!,
+                name === 'inbox' ? 'received' : placement === 'list' ? 'sent-list' : 'sent-detail'),
+              notificationAttempt: notifications.attempt, notificationSubmitted: notifications.submitted })}
             {...(inputHistory && inputHistory.canFill !== false ? { onFill: inputHistory.fillText } : {})}
-            {...(name === 'inbox' ? { renderNavigation: renderA2ANavigation } : {})} />
+            {...(name === 'inbox' ? { renderNavigation: renderA2ANavigation } : {
+              renderReplies: (message: DurableAgentMuxMessage) => <MailboxReplies key={JSON.stringify([scope, message.envelope.messageId])}
+                sourceMessageId={message.envelope.messageId} reference={messageReference} source={originalMail} active={active}
+                readMessage={readMessage} reading={messageReading} onCopy={onCopyQueued} /> })} />
             : <MailboxEmpty title="The original Agent and Host are not yet known" /> : null}
         </div>
       })}

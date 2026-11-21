@@ -41,7 +41,8 @@ function originalNotice(intent: MailboxNotificationIntent, result: { hostId: str
 function observe(intent: MailboxNotificationIntent, result: MailboxNotificationFeedback) {
   const previous = feedback(intent)
   const retained = previous && (previous.state === 'submitted' || previous.state === 'not-applied' && result.state !== 'submitted')
-  patchFeedback(intent, retained ? { ...result, state: previous.state, reason: previous.reason, sending: false, checking: undefined }
+  patchFeedback(intent, retained ? { ...result, state: previous.state, reason: previous.reason,
+    resultRecordedAt: previous.resultRecordedAt ?? (previous.state === result.state ? result.resultRecordedAt : undefined), sending: false, checking: undefined }
     : { ...result, ...(settled(result.state) ? { sending: false, checking: undefined } : {}) })
 }
 
@@ -67,8 +68,11 @@ export function useMailboxNotifications(reference: SessionHistoryReference, mess
     const metadata = message.notification?.notificationId === intent.operationId ? message.notification : undefined
     const confirmed = metadata?.state === 'submitted'
     // A missing association cannot establish this retained manual operation's outcome.
-    const metadataState = metadata?.state === 'unassociated' ? 'unconfirmed' : metadata?.state
-    return { ...intent, ...observation, state: confirmed ? 'submitted' : observation?.state ?? metadataState ?? 'unchecked',
+    const metadataState = !metadata || metadata.state === 'inbox-only' ? undefined : metadata.state === 'unassociated' ? 'unconfirmed' : metadata.state
+    const state = confirmed ? 'submitted' : observation?.state ?? metadataState ?? 'unchecked'
+    const observedTime = observation?.state === state ? observation.resultRecordedAt : undefined
+    const recordedTime = metadata?.state === state ? metadata.resultRecordedAt ?? undefined : undefined
+    return { ...intent, ...observation, state, resultRecordedAt: confirmed ? recordedTime ?? observedTime : observation ? observedTime : recordedTime,
       reason: observation ? observation.reason : metadata?.reason,
       ...(confirmed ? { sending: false, checking: undefined, reason: undefined } : {}),
       pending: !confirmed && Boolean(observation?.sending || observation?.checking) }
@@ -79,13 +83,27 @@ export function useMailboxNotifications(reference: SessionHistoryReference, mess
       const intent = matchingIntents(message.envelope.messageId).find(item => item.operationId === message.notification!.notificationId)
       if (!intent) continue
       const previous = feedback(intent)
-      if (previous?.state === 'submitted' && !previous.sending && !previous.checking) continue
-      observe(intent, { state: 'submitted', reason: undefined })
+      if (previous?.state === 'submitted' && !previous.sending && !previous.checking &&
+          (previous.resultRecordedAt !== undefined || message.notification.resultRecordedAt == null)) continue
+      observe(intent, { state: 'submitted', reason: undefined, resultRecordedAt: message.notification.resultRecordedAt ?? undefined })
     }
   }, [messages, intents, reference.hostId, reference.agentSessionId])
   const currentAttempt = (message: Message) => {
     const intent = matchingIntents(message.envelope.messageId)[0]
     return intent ? attemptFor(intent, message) : undefined
+  }
+  function submittedNotice(message: Message, attempts?: readonly Attempt[]) {
+    const notice = message.notification
+    if (notice?.state === 'submitted') {
+      const intent = notice.resultRecordedAt == null && matchingIntents(message.envelope.messageId).find(item => item.operationId === notice.notificationId)
+      return { operationId: notice.notificationId, resultRecordedAt: notice.resultRecordedAt ?? (intent ? attemptFor(intent, message).resultRecordedAt : undefined) }
+    }
+    if (attempts) return attempts.find(attempt => attempt.state === 'submitted')
+    for (const intent of matchingIntents(message.envelope.messageId)) {
+      const attempt = attemptFor(intent, message)
+      if (attempt.state === 'submitted') return attempt
+    }
+    return undefined
   }
   async function notify(message: Message, refresh: () => void | Promise<void>) {
     const messageId = message.envelope.messageId
@@ -102,7 +120,8 @@ export function useMailboxNotifications(reference: SessionHistoryReference, mess
       if (preserved.reason) patchFeedback(intent, { preservationIssue: `Saving this request locally is unconfirmed: ${preserved.reason}` })
       const result = await api.sessions.notifyMessage(reference, messageId, intent.operationId)
       const notice = originalNotice(intent, result)
-      observe(intent, { state: notice.state, key: notice.key, wire: notice.wire, sending: false, reason: notice.reason })
+      observe(intent, { state: notice.state, key: notice.key, wire: notice.wire, sending: false,
+        reason: notice.reason, resultRecordedAt: notice.resultRecordedAt })
     } catch (error) {
       observe(intent, { state: 'unconfirmed', sending: false, reason: error instanceof Error ? error.message : String(error) })
     }
@@ -141,7 +160,7 @@ export function useMailboxNotifications(reference: SessionHistoryReference, mess
       for (const event of page.events) {
         if (event.kind !== 'a2a-notification-result' || !event.notificationId || event.state !== 'submitted' && event.state !== 'not-applied' && event.state !== 'unconfirmed') continue
         const intent = originalIntents.get(event.notificationId)
-        if (intent) observe(intent, { state: event.state, reason: event.reason, sending: false })
+        if (intent) observe(intent, { state: event.state, reason: event.reason, sending: false, resultRecordedAt: event.at ?? undefined })
       }
       return page
     } catch (error) {
@@ -172,7 +191,8 @@ export function useMailboxNotifications(reference: SessionHistoryReference, mess
       if (!result.notification) throw new Error('No original notification record was found in this read. Nothing was replayed; the original outcome remains unconfirmed.')
       const notice = originalNotice(intent, result)
       observe(intent, { key: notice.key, wire: notice.wire, state: notice.state, sending: false,
-        reason: notice.reason ?? (settled(notice.state) ? undefined : eventIssue ?? 'The original input has no confirmed submission receipt. Check this same operation.') })
+        reason: notice.reason ?? (settled(notice.state) ? undefined : eventIssue ?? 'The original input has no confirmed submission receipt. Check this same operation.'),
+        resultRecordedAt: notice.resultRecordedAt })
     } catch (error) {
       observe(intent, { state: 'unconfirmed', sending: false, reason: error instanceof Error ? error.message : eventIssue ?? String(error) })
     } finally {
@@ -180,9 +200,16 @@ export function useMailboxNotifications(reference: SessionHistoryReference, mess
       void refresh()
     }
   }
-  const render = (message: Message, refresh: () => void | Promise<void>, recipientName = message.envelope.recipientSessionId!) => {
+  const render = (message: Message, refresh: () => void | Promise<void>, recipientName: string, placement: 'received' | 'sent-list' | 'sent-detail') => {
     if (message.deliveryMode !== 'reference' || !message.envelope.recipientSessionId) return null
-    const attempts = matchingIntents(message.envelope.messageId).map(intent => attemptFor(intent, message)), attempt = attempts[0]
+    const attempts = matchingIntents(message.envelope.messageId).map(intent => attemptFor(intent, message))
+    const submitted = Boolean(submittedNotice(message, attempts))
+    const canNotify = message.notification?.state !== 'inbox-only' && !(placement === 'sent-list' && submitted)
+    const showHistory = placement !== 'sent-list'
+    const recent = attempts[0]
+    const attempt = recent && (showHistory || !settled(recent.state)) ? recent : undefined
+    if (!canNotify && !attempt && !showHistory) return null
+    const notifyLabel = submitted || placement === 'received' && recent ? 'Notify again' : recent ? 'Send separate notification' : 'Notify now'
     const target = `${recipientName} (${message.envelope.recipientSessionId}) on ${reference.hostId}`
     const inspectButton = (item: Attempt, earlier = false) => <button key={`${item.operationId}:${earlier ? 'earlier' : 'inspect'}`} type="button" className="composer-tool" data-mailbox-notification-action={earlier ? 'earlier' : 'inspect'}
       aria-label={earlier ? 'Read earlier receipts' : item.state === 'unchecked' ? 'Check receipt' : 'Refresh receipt'}
@@ -222,11 +249,11 @@ export function useMailboxNotifications(reference: SessionHistoryReference, mess
     return <div className="composer-mailbox__notification-controls" data-notification-operation={attempt?.operationId}>
       <div className="composer-mailbox__notification-actions">
         {attempt && !settled(attempt.state) ? inspectButton(attempt) : null}
-        <button key="notify" type="button" className="composer-tool composer-mailbox__notify" data-mailbox-notification-action="notify"
-          aria-label={`${attempt ? 'Notify again' : 'Notify now'}: ${recipientName}`} title={`${attempt ? 'Send a separate notification to' : 'Notify'} ${target} using this saved message reference`}
+        {canNotify ? <button key="notify" type="button" className="composer-tool composer-mailbox__notify" data-mailbox-notification-action="notify"
+          aria-label={`${notifyLabel}: ${recipientName}`} title={`${notifyLabel === 'Notify now' ? 'Notify' : 'Send a separate notification to'} ${target} using this saved message reference`}
           aria-disabled={attempts.some(item => item.sending)} onClick={() => void notify(message, refresh)}>
-          <SendIcon size={14} aria-hidden="true" /><span>{attempt ? 'Notify again' : 'Notify now'}</span></button>
-        <span className="composer-mailbox__notification-target" title={target}>To {recipientName}</span>
+          <SendIcon size={14} aria-hidden="true" /><span>{notifyLabel}</span></button> : null}
+        {placement === 'received' && (canNotify || attempt && !settled(attempt.state)) ? <span className="composer-mailbox__notification-target" title={target}>To {recipientName}</span> : null}
       </div>
       {attempt ? <div className="composer-mailbox__action-feedback composer-mailbox__notification-feedback" role="status">
         {attempt.reason ? <p className="composer-mailbox__notification-reason" title={attempt.reason}>{attempt.reason}</p> : null}
@@ -235,11 +262,11 @@ export function useMailboxNotifications(reference: SessionHistoryReference, mess
             {attempts.slice(1).map(item => <section key={item.operationId} data-notification-operation={item.operationId}><p>Notification: {status(item)}</p>
               {attemptDetails(item)}{inspectButton(item)}</section>)}
           </details> : null}
-          {journalDetails}
+          {showHistory ? journalDetails : null}
         </details>
       </div> : null}
-      {!attempt ? journalDetails : null}
+      {!attempt && showHistory ? journalDetails : null}
     </div>
   }
-  return { render, attempt: currentAttempt }
+  return { render, attempt: currentAttempt, submitted: submittedNotice }
 }

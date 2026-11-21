@@ -86,6 +86,18 @@
 .composer-mailbox__metadata { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); color: var(--text-3); font-size: var(--fs-micro); }
 .composer-mailbox__detail { padding: var(--sp-3); font-size: var(--fs-body); overflow-wrap: anywhere; animation: composer-mailbox-detail-arrive 220ms var(--ease-enter); }
 .composer-mailbox__detail header { display: grid; gap: var(--sp-2); }
+.composer-mailbox__replies { margin-top: var(--sp-3); padding-top: var(--sp-2); border-top: 1px solid var(--line-soft); }
+.composer-mailbox__replies-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: var(--sp-7); }
+.composer-mailbox__replies-heading > h3 { margin: 0; color: var(--text); font-size: var(--fs-meta); font-weight: 620; }
+.composer-mailbox__replies-heading > .composer-tool { flex: none; display: grid; place-items: center; width: var(--sp-7); height: var(--sp-7); }
+.composer-mailbox__replies > .composer-mailbox__messages { padding-inline: 0; }
+.composer-mailbox__replies .composer-mailbox__row { padding: var(--sp-2); }
+.composer-mailbox__replies .composer-mailbox__metadata { align-items: center; gap: var(--sp-2); }
+.composer-mailbox__replies .composer-mailbox__row[aria-expanded='true'] .composer-mailbox__metadata > svg { transform: rotate(90deg); }
+.composer-mailbox__replies .composer-mailbox__row[aria-expanded='true'] .composer-mailbox__preview { display: none; }
+.composer-mailbox__reply-empty, .composer-mailbox__reply-body > p { margin: var(--sp-1) 0; color: var(--text-3); font-size: var(--fs-meta); }
+.composer-mailbox__reply-body { padding: 0 var(--sp-2) var(--sp-3); }
+.composer-mailbox__reply-body > .log-turn__body { padding: 0; }
 .composer-outbox > h3 { margin: var(--sp-2) var(--sp-3); color: var(--text-3); font-size: var(--fs-micro); font-weight: 600; }
 .composer-outbox ol { list-style: none; padding: 0; }
 .composer-outbox__send { margin-inline-end: auto; color: var(--blue); }

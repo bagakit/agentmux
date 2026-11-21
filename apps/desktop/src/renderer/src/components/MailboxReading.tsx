@@ -26,11 +26,12 @@ export function mailboxPreview(text: string | undefined) {
   return body?.trim() ? body : snippet || 'No text recorded.'
 }
 
-export function MailboxTime({ value, complete = false }: { value: number | undefined; complete?: boolean }) {
+export function MailboxTime({ value, complete = false, zoned = false }: { value: number | undefined; complete?: boolean; zoned?: boolean }) {
   const time = value !== undefined && Number.isFinite(value) && value >= 0 ? new Date(value) : undefined
-  return time && !Number.isNaN(time.getTime())
-    ? <time dateTime={time.toISOString()} title={time.toLocaleString()}>{complete ? time.toLocaleString() : time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
-    : <span>Time not recorded</span>
+  if (!time || Number.isNaN(time.getTime())) return <span>Time not recorded</span>
+  const full = time.toLocaleString(undefined, zoned ? { year: 'numeric', month: 'numeric', day: 'numeric',
+    hour: 'numeric', minute: 'numeric', second: 'numeric', timeZoneName: 'short' } : undefined)
+  return <time dateTime={time.toISOString()} title={full}>{complete ? full : time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>
 }
 
 export function MailboxRecordRow({ text, bodyPreview, ...props }: Omit<MailboxRecordRowProps, 'preview'> & {

@@ -19,6 +19,7 @@ export type MailboxNotificationFeedback = {
   checking?: string | undefined
   key?: AgentPromptInputKey | undefined
   wire?: string | undefined
+  resultRecordedAt?: number | undefined
   reason?: string | undefined
   preservationIssue?: string | undefined
   older?: { beforeSequence: number; throughSequence: number; incarnation: string } | undefined

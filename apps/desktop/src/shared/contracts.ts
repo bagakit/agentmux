@@ -947,7 +947,7 @@ export type BrowserControlHandoff = {
 /** Reading a retained conversation needs identity, never a live Run lease. */
 export type SessionHistoryReference = Pick<AgentSessionControl, 'hostId' | 'agentSessionId'>
 export type SessionDispatchPageOptions = Pick<AgentMuxRpcParams<'message.dispatch.ls'>, 'afterSourceMessageId' | 'limit'>
-export type SessionMessagePageOptions = Pick<AgentMuxRpcParams<'message.ls'>, 'direction' | 'beforeSequence' | 'limit'>
+export type SessionMessagePageOptions = Pick<AgentMuxRpcParams<'message.ls'>, 'direction' | 'beforeSequence' | 'limit' | 'replyTo'>
 export type SessionMessageEventsOptions = Omit<AgentMuxRpcParams<'message.events'>, 'hostId' | 'participantSessionId'>
 export type SessionSpawnPageOptions = Omit<AgentMuxRpcParams<'agent.spawn.ls'>, 'hostId' | 'participantSessionId'>
 
