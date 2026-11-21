@@ -11,7 +11,7 @@ const loadMap = () => import('./AgentCollaborationMap').then(module => module.Ag
 /** First-use module loading only. The original Map owns its state after opening. */
 export function AgentCollaborationMap(props: ComponentProps<typeof LoadedAgentCollaborationMap>) {
   const enabled = props.active !== false && props.request !== null
-  const entry = useDeferredSurface(enabled, loadMap)
+  const entry = useDeferredSurface('map', enabled, loadMap)
   useLayoutEffect(() => {
     if (entry?.status === 'loaded') desktopPresentationCommitted()
   }, [entry])

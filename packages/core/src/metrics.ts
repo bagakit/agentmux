@@ -23,7 +23,7 @@ import type { RendererTraceInput, RendererTraceResult } from './renderer-trace.j
 import type { RendererV8ProfileInput, RendererV8ProfileResult } from './renderer-v8-profile.js'
 import { readInputObservation, INPUT_PERFORMANCE_STAGES, INPUT_PERFORMANCE_WORK } from './performance-diagnostics.js'
 import type { ClientPerformanceDiagnostics, InputPerformanceSnapshot } from './performance-diagnostics.js'
-import { RENDERER_SESSION_EVENT_TYPES, RENDERER_TIMING_KINDS, type RendererPerformanceSnapshot } from './renderer-performance.js'
+import { RENDERER_SESSION_EVENT_TYPES, RENDERER_SURFACE_MODULES, RENDERER_TIMING_KINDS, type RendererPerformanceSnapshot } from './renderer-performance.js'
 export * from './renderer-performance.js'
 import { AgentMuxError } from './errors.js'
 import type { AgentMuxRuntimeResourceSnapshot } from './types.js'
@@ -141,15 +141,21 @@ const text: Parser = v => { if (typeof v !== 'string' || v.length > 4096) invali
 const identity: Parser = v => { text(v); if (!(v as string).trim() || /[\0\r\n]/u.test(v as string)) invalid() }
 const nullable = (p: Parser): Parser => v => { if (v !== null) p(v) }
 const literal = (expected: unknown): Parser => v => { if (v !== expected) invalid() }
-const record = (fields: Record<string, Parser>): Parser => v => {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) invalid()
-  const source = v as Record<string, unknown>
-  if ((Object.getPrototypeOf(source) !== Object.prototype && Object.getPrototypeOf(source) !== null) ||
-    Reflect.ownKeys(source).length !== Object.keys(fields).length) invalid()
-  for (const [key, parse] of Object.entries(fields)) {
-    const descriptor = Object.getOwnPropertyDescriptor(source, key)
-    if (!descriptor?.enumerable || !('value' in descriptor)) invalid()
-    parse(descriptor.value)
+const record = (fields: Record<string, Parser>, optional: readonly string[] = []): Parser => {
+  const entries = Object.entries(fields)
+  return v => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) invalid()
+    const prototype = Object.getPrototypeOf(v)
+    if (prototype !== Object.prototype && prototype !== null) invalid()
+    let remaining = Reflect.ownKeys(v).length
+    for (const [key, parse] of entries) {
+      const descriptor = Object.getOwnPropertyDescriptor(v, key)
+      if (!descriptor && optional.includes(key)) continue
+      if (!descriptor?.enumerable || !('value' in descriptor)) invalid()
+      parse(descriptor.value)
+      remaining--
+    }
+    if (remaining !== 0) invalid()
   }
 }
 const boundedArray = (max: number, parse: Parser): Parser => v => {
@@ -289,6 +295,9 @@ const slowEventsParser: Parser = value => {
 const performanceParser = record({ startedAt: number, observedAt: number, recording: literal('bounded-lifetime'),
   selectorTiming: literal('counts-only'), writeTiming: literal('parser-callback-wall'),
   consumers: record({ composer: visibilityParser, sessionPane: visibilityParser }),
+  surfaceModules: record(Object.fromEntries(RENDERER_SURFACE_MODULES.map(kind => [kind, record({
+    requested: count, abandoned: count, loaded: timingParser, failed: timingParser
+  })]))),
   sessionEvents: record({ count, totalMs: number, maxMs: number,
     byType: record(Object.fromEntries(Object.keys(RENDERER_SESSION_EVENT_TYPES).map(kind => [kind, timingParser]))) }),
   inputRequestDetails: inputPerformanceParser,
@@ -311,7 +320,7 @@ const performanceParser = record({ startedAt: number, observedAt: number, record
   timingEpochs: record({ durationMs: literal(10000), basis: literal('monotonic-occurrence-start'),
     recordingSinceMonoMs: number, observedMonoMs: number, current: timingEpochParser, previous: nullable(timingEpochParser),
     late: timingKindRecord(count), unknown: timingKindRecord(count) }),
-  observerCost: record({ snapshots: timingParser, performanceCallbacks: timingParser }) })
+  observerCost: record({ snapshots: timingParser, performanceCallbacks: timingParser }) }, ['surfaceModules'])
 export function parseRendererPerformanceSnapshot(value: unknown): RendererPerformanceSnapshot {
   performanceParser(value); return value as RendererPerformanceSnapshot
 }

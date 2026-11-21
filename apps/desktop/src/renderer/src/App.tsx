@@ -281,10 +281,10 @@ function DesktopApp() {
   }, [mainSurface, surveyDetached, recallDetached])
   const focusVisible = mainSurface === 'agents' && focusMode === 'list' && !settingsOpen
   const goalsVisible = mainSurface === 'board' && !settingsOpen
-  const focusEntry = useDeferredSurface(!loading && focusVisible, loadFocus)
-  const recallEntry = useDeferredSurface(!loading && recallVisible, loadRecall)
-  const surveyEntry = useDeferredSurface(!loading && surveyVisible, loadSurvey)
-  const goalsEntry = useDeferredSurface(!loading && goalsVisible, loadGoals)
+  const focusEntry = useDeferredSurface('focus', !loading && focusVisible, loadFocus)
+  const recallEntry = useDeferredSurface('recall', !loading && recallVisible, loadRecall)
+  const surveyEntry = useDeferredSurface('survey', !loading && surveyVisible, loadSurvey)
+  const goalsEntry = useDeferredSurface('goals', !loading && goalsVisible, loadGoals)
   const FocusSurface = focusEntry?.status === 'loaded' ? focusEntry.Component : null
   const RecallSurface = recallEntry?.status === 'loaded' ? recallEntry.Component : null
   const SurveySurface = surveyEntry?.status === 'loaded' ? surveyEntry.Component : null

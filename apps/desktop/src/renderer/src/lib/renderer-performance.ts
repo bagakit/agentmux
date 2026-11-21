@@ -1,5 +1,6 @@
 import { mintObjectId } from '@agentmux/core/object-id'
-import { createInputPerformanceRecorder, readInputObservation, RENDERER_SESSION_EVENT_TYPES, RENDERER_TIMING_KINDS } from '@agentmux/core/control'
+import { createInputPerformanceRecorder, readInputObservation, RENDERER_SESSION_EVENT_TYPES, RENDERER_SURFACE_MODULES, RENDERER_TIMING_KINDS } from '@agentmux/core/control'
+import type { RendererSurfaceModule, RendererSurfaceModuleCost } from '@agentmux/core/control'
 import type { RendererConsumerCost, RendererOverlayObservation, RendererPerformanceSnapshot, RendererSessionEventType, RendererSlowEvent, RendererTerminalCleanupContext, RendererTerminalCost, RendererTerminalWriteContext, RendererWorkSource, RendererWorkTiming } from '@agentmux/core/control'
 import type { DesktopRuntimeEvent } from '../../../shared/contracts'
 import { tabSwitchObservation } from './tab-switch-observation'
@@ -48,6 +49,8 @@ export function createRendererPerformance(now = () => performance.now(), wall = 
   const slowByKind = Object.fromEntries(timingKinds.map(kind => [kind, [] as RendererPerformanceSnapshot['slowEvents']])) as Record<TimingKind, RendererPerformanceSnapshot['slowEvents']>
   let eventSerial = 0, terminalSerial = 0
   const consumers = { composer: { visible: consumer(), hidden: consumer() }, sessionPane: { visible: consumer(), hidden: consumer() } }
+  const surfaceModules = Object.fromEntries(RENDERER_SURFACE_MODULES.map(kind =>
+    [kind, { requested: 0, abandoned: 0, loaded: timing(), failed: timing() }])) as Record<RendererSurfaceModule, RendererSurfaceModuleCost>
   const overlay: RendererPerformanceSnapshot['overlay'] = {
     triggers: { initial: 0, demand: 0, mutation: 0, resize: 0, scroll: 0, toggle: 0, font: 0, collect: 0 },
     scheduled: 0, coalesced: 0, candidates: 0, geometryReads: 0, nativeDemandCount: null,
@@ -91,6 +94,15 @@ export function createRendererPerformance(now = () => performance.now(), wall = 
     if (bucket && (!bucket[kind] || durationMs > bucket[kind]!.durationMs)) bucket[kind] = event
   }
   return {
+    beginSurfaceModule(kind: RendererSurfaceModule) {
+      const cost = surfaceModules[kind]
+      cost.requested++
+      const started = now()
+      return (outcome: 'loaded' | 'failed' | 'abandoned') => {
+        if (outcome === 'abandoned') cost.abandoned++
+        else add(cost[outcome], now() - started)
+      }
+    },
     check(kind: keyof typeof consumers, visible: boolean, changed: boolean) {
       const cost = consumers[kind][visible ? 'visible' : 'hidden']
       cost.checks++; if (changed) cost.changes++
@@ -241,6 +253,10 @@ export function createRendererPerformance(now = () => performance.now(), wall = 
         consumers: { composer: { visible: { ...consumers.composer.visible }, hidden: { ...consumers.composer.hidden } },
           sessionPane: { visible: { ...consumers.sessionPane.visible }, hidden: { ...consumers.sessionPane.hidden } } },
         inputRequests: { user: { ...inputRequests.user, wall: { ...inputRequests.user.wall } }, protocol: { ...inputRequests.protocol, wall: { ...inputRequests.protocol.wall } }, paste: { ...inputRequests.paste, wall: { ...inputRequests.paste.wall } } },
+        surfaceModules: Object.fromEntries(RENDERER_SURFACE_MODULES.map(kind => {
+          const { requested, abandoned, loaded, failed } = surfaceModules[kind]
+          return [kind, { requested, abandoned, loaded: { ...loaded }, failed: { ...failed } }]
+        })) as Record<RendererSurfaceModule, RendererSurfaceModuleCost>,
         inputRequestDetails: inputDetails.snapshot(),
         overlay: { ...overlay, triggers: { ...overlay.triggers }, collect: { ...overlay.collect } },
         sessionEvents: { ...sessionEvents, byType: Object.fromEntries(Object.entries(sessionEventTypes).map(([kind, value]) => [kind, { ...value }])) as Record<RendererSessionEventType, RendererWorkTiming> },
