@@ -36,6 +36,7 @@ import type { SpaceSnapshot } from '@agentmux/core'
 import { parseSpaceCloseReceipt, parseSpaceCloseResult, spaceCloseDecisions, type SpaceClosePrepare, type SpaceCloseReceipt, type SpaceCloseCommitResult } from '@agentmux/core/space-close'
 import { isWorkbenchCloseRendererRequest, type WorkbenchCloseRendererRequest, type WorkbenchCloseRendererResult } from '../../shared/workbench-close-control'
 import { captureWorkbenchClose, validateWorkbenchClose, reconcileWorkbenchClose, workbenchCloseBrowsersAlreadyApplied } from './lib/workbench-close-owner'
+import { requiresSourceWorkbenchClose } from './lib/source-workbench-close'
 import { refreshGoalDelegations } from './lib/goal-delegation-work'
 import { bindAgentConversationFloatingTarget, requestAgentConversationFloatingOpen } from './lib/pmo-teams-topic-floating'
 import { retainedSessionRecordDelete, sessionRecordDeleteKey, sameSessionRecordDelete } from './lib/session-record-delete'
@@ -5030,6 +5031,14 @@ function partializeAppState(state: AppState): PersistedAppState {
 let coreSpatialPersistence:DesktopSpatialPersistence|null=null
 export function currentCoreSpatialGraph() { return coreSpatialPersistence?.current?.graph ?? null }
 
+/** The saved Tab entity and absence of a real placement must agree with the local document. */
+export function unplacedWorkbenchCloseTarget(state: AppState, tabId: string): Extract<SpaceClosePrepare['target'], { kind: 'unplaced-tab' }> | null {
+  const tab = state.tabs[tabId], graph = currentCoreSpatialGraph()
+  if (!tab || !graph || !graph.tabs.some(original => original.tabId === tab.id && original.workspaceId === tab.workspaceId) ||
+    tabStillOpen(state.layouts, tabId) || tabStillOpen(graph.layouts, tabId) || requiresSourceWorkbenchClose(state, tabId)) return null
+  return { kind: 'unplaced-tab', workspaceId: tab.workspaceId, tabId }
+}
+
 /** Record the exact result of an admitted close/retirement before spatial capture.
  * Inventory absence and remote hydration never authorize entity removal here. */
 function recordClosedWorkbenchEntities(before: Record<string, WorkbenchTab>, after: Record<string, WorkbenchTab>): void {
@@ -9574,12 +9583,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     return true
   },
   async executeWorkbenchClose(request) {
+    const canClose = (target: SpaceClosePrepare['target']) => target.kind === 'unplaced-tab'
+      ? unplacedWorkbenchCloseTarget(get(), target.tabId)?.workspaceId === target.workspaceId
+      : get().checkTabClose(target.displayWorkspaceId, target.groupId, target.tabId, target.kind === 'region' ? target.regionId : undefined)
     if (request.operation === 'workbench.close.capture') {
       const { target } = request.input
-      if (!get().checkTabClose(target.displayWorkspaceId, target.groupId, target.tabId, target.kind === 'region' ? target.regionId : undefined)) throw new Error('The original workface close is pinned or its exact display scope is unconfirmed. Its resources and drafts are retained.')
+      if (!canClose(target)) throw new Error('The original workface close is pinned or its exact display scope is unconfirmed. Its resources and drafts are retained.')
       return { operation: request.operation, requestId: request.requestId, projection: captureWorkbenchClose(get(), request.input) }
     }
     const record = parseSpaceCloseReceipt(request.record), target = record.plan.target
+    const placement = target.kind === 'unplaced-tab' ? undefined : target
     const held = () => get().closingWorkbenchViews[target.tabId]?.operationId === record.operationId
     if (request.operation === 'workbench.close.release') {
       for (const resource of record.plan.projection.resources) {
@@ -9599,7 +9612,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     if (request.operation === 'workbench.close.reserve') {
       if (get().closingWorkbenchViews[target.tabId] && !held()) throw new Error('Another exact close still owns this workface observation. Its original operation and healthy input are retained.')
-      if (!get().checkTabClose(target.displayWorkspaceId, target.groupId, target.tabId, target.kind === 'region' ? target.regionId : undefined)) throw new Error('The original close target is pinned or unconfirmed.')
+      if (!canClose(target)) throw new Error('The original close target is pinned or unconfirmed.')
       validateWorkbenchClose(get(), record)
       set(current => ({ closingWorkbenchViews: { ...current.closingWorkbenchViews, [target.tabId]: {
         operationId: record.operationId, tabId: target.tabId, ...(target.kind === 'region' ? { regionId: target.regionId } : {}),
@@ -9616,6 +9629,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     if (!held()) throw new Error('The original close reservation is unavailable. The current workface and drafts are retained.')
     if (request.operation === 'workbench.close.validate') {
+      if (target.kind === 'unplaced-tab' && !canClose(target)) throw new Error('The original Tab is no longer confirmed unplaced. Its current positions and drafts are retained.')
       validateWorkbenchClose(get(), record, request.key)
       return { operation: request.operation, requestId: request.requestId }
     }
@@ -9625,26 +9639,27 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     // All final dirty/content/lifetime/consumer witnesses are checked within this exact state replacement.
     set(current => {
       if (current.closingWorkbenchViews[target.tabId]?.operationId !== record.operationId) return current
+      if (target.kind === 'unplaced-tab' && current.tabs[target.tabId] && !canClose(target)) return current
       const reconciled = reconcileWorkbenchClose(current, record)
       const topology = applyWorkbenchViewCloseTopology(current, reconciled.plan, reconciled.tab)
       const committed = { ...reconcileWorkbenchFileProjection(current, topology), ...surveyPresentationAfterClose(current, topology.tabs),
         workbenchSpaceSelection: desktopSpaceSelectionAfterClose(current.workbenchSpaceSelection, topology,
-          { workspaceId: target.displayWorkspaceId, tabId: target.tabId, groupId: target.groupId, ...(target.kind === 'region' ? { regionId: target.regionId } : {}) }) }
+          { workspaceId: record.plan.projection.workspaceId, tabId: target.tabId, ...(placement ? { groupId: placement.groupId } : {}), ...(target.kind === 'region' ? { regionId: target.regionId } : {}) }) }
       removedTab = current.tabs[target.tabId] && !committed.tabs[target.tabId] ? current.tabs[target.tabId] : undefined
-      removedTabOrder = current.layouts[target.displayWorkspaceId]?.groups.find(g => g.id === target.groupId)?.tabOrder ?? []
+      removedTabOrder = placement ? current.layouts[placement.displayWorkspaceId]?.groups.find(g => g.id === placement.groupId)?.tabOrder ?? [] : []
       collectionChanged = committed.surveyCollectedZones !== current.surveyCollectedZones
       if (!previousTabs[target.tabId]?.source) recordClosedWorkbenchEntities(current.tabs, committed.tabs)
       const closesView = record.plan.projection.closesView
       const removedOriginal = closesView && record.plan.projection.surfaces.some(s => current.tabs[target.tabId]?.regions[s.owner.regionId] && !committed.tabs[target.tabId]?.regions[s.owner.regionId])
-      const unlinkedOriginal = current.layouts[target.displayWorkspaceId]?.groups.some(g => g.id === target.groupId && g.tabOrder.includes(target.tabId)) &&
-        !committed.layouts[target.displayWorkspaceId]?.groups.some(g => g.id === target.groupId && g.tabOrder.includes(target.tabId))
+      const unlinkedOriginal = placement && current.layouts[placement.displayWorkspaceId]?.groups.some(g => g.id === placement.groupId && g.tabOrder.includes(target.tabId)) &&
+        !committed.layouts[placement.displayWorkspaceId]?.groups.some(g => g.id === placement.groupId && g.tabOrder.includes(target.tabId))
       projection = { ...projection, applied: Boolean(removedOriginal || unlinkedOriginal || workbenchCloseBrowsersAlreadyApplied(current, record)), removedRegions: closesView ? record.plan.projection.surfaces.filter(s => !committed.tabs[target.tabId]?.regions[s.owner.regionId]).map(s => s.owner.regionId) : [],
         retainedRegions: closesView ? record.plan.projection.surfaces.filter(s => committed.tabs[target.tabId]?.regions[s.owner.regionId]).map(s => s.owner.regionId) : [] }
       if (!removedTab) return committed
       return { ...committed, recentMoteAgents: Object.fromEntries(Object.entries(current.recentMoteAgents).filter(([, agent]) => agent.tabId !== removedTab!.id)) }
     })
-    if (removedTab && !get().tabs[removedTab.id]) publishWorkbenchTabRemoved(removedTab,
-      { displayWorkspaceId: target.displayWorkspaceId, groupId: target.groupId, tabOrder: removedTabOrder }, error => get().reportError(error))
+    if (removedTab && placement && !get().tabs[removedTab.id]) publishWorkbenchTabRemoved(removedTab,
+      { displayWorkspaceId: placement.displayWorkspaceId, groupId: placement.groupId, tabOrder: removedTabOrder }, error => get().reportError(error))
     if (target.kind === 'region' && projection.applied) reconcileMoteRegionClose(target)
     pruneEditorRegionState(get().tabs)
     await disposeClosedFileOwners(previousTabs, get().tabs).catch(error => get().reportError(error))
@@ -9908,7 +9923,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   async closeRegion(workspaceId, tabId, regionId, options) {
     try {
       const occurrences = Object.entries(get().layouts).flatMap(([displayWorkspaceId, layout]) => layout.groups.flatMap(g => g.tabOrder.includes(tabId) ? [{ displayWorkspaceId, groupId: g.id }] : []))
-      const location = options?.approved?.plan.target ?? (occurrences.length === 1 ? occurrences[0] : undefined)
+      const approvedTarget = options?.approved?.plan.target
+      const location = approvedTarget?.kind === 'region' ? approvedTarget : occurrences.length === 1 ? occurrences[0] : undefined
       if (!location) throw new Error('This Region has multiple or unconfirmed display occurrences. Choose its exact original close plan.')
       const record = options?.approved ?? await get().prepareWorkbenchClose({ target: { kind: 'region', ...location, tabId, regionId }, keepAgentSessions: options?.keepAgentSessions === true })
       if (record.plan.target.kind !== 'region' || record.plan.target.tabId !== tabId || record.plan.target.regionId !== regionId || record.plan.keepAgentSessions !== (options?.keepAgentSessions === true)) throw new Error('The original close approval belongs to another Region or Keep Session decision.')

@@ -37,8 +37,8 @@ export function sourceWorkbenchClosePort(runtime: Pick<RuntimeController, 'callO
     async call(input: SourceWorkbenchCloseCall, context: AgentMuxRpcCallContext) {
       const current = await source(input, context), request = parseSpaceCloseParams(input.method, input.request)
       if (input.method === 'space.close.prepare') {
-        const prepare = parseSpaceCloseParams('space.close.prepare', input.request), choices = await locations(input, input.member, current)
-        if (!prepare.keepAgentSessions || choices.kind !== prepare.target.kind || !choices.locations.some(location => location.displayWorkspaceId === prepare.target.displayWorkspaceId && location.groupId === prepare.target.groupId && location.tabId === prepare.target.tabId && (prepare.target.kind !== 'region' || location.regionId === prepare.target.regionId))) throw new AgentMuxError('Select the exact original display position and keep its Agent sessions for this view close. No workface was closed.', 'WORKBENCH_CLOSE_TARGET_REQUIRED')
+        const prepare = parseSpaceCloseParams('space.close.prepare', input.request), choices = await locations(input, input.member, current), target = prepare.target
+        if (!prepare.keepAgentSessions || target.kind === 'unplaced-tab' || choices.kind !== target.kind || !choices.locations.some(location => location.displayWorkspaceId === target.displayWorkspaceId && location.groupId === target.groupId && location.tabId === target.tabId && (target.kind !== 'region' || location.regionId === target.regionId))) throw new AgentMuxError('Select the exact original display position and keep its Agent sessions for this view close. No workface was closed.', 'WORKBENCH_CLOSE_TARGET_REQUIRED')
       }
       // A returned effect receipt survives carrier changes; only the original owner
       // interprets its operation. Never reselect an endpoint from receipt text.

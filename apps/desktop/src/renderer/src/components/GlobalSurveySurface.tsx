@@ -26,7 +26,7 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { surveyBrowserControl, surveyInitialZoneSelection, surveySelectReference, surveySelectedBrowser, surveyZoneItems, type ResolvedSurveyZoneSelection } from '../lib/survey-workface'
 import { workbenchProjectionSlotId, workbenchRegionProjectionSlotId, type WorkbenchProjection, type WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { workbenchSurfaces } from '../lib/workbench-tabs'
-import { currentDisplayNameRevision, useAppStore } from '../store'
+import { currentDisplayNameRevision, unplacedWorkbenchCloseTarget, useAppStore } from '../store'
 import { BrowserAddressInput, type BrowserAddressInputHandle } from './BrowserAddressInput'
 import { BrowserToolsPanel } from './BrowserToolsPanel'
 import { SurveyZoneItem, type SurveyItemNameDraft } from './SurveyZoneItem'
@@ -548,7 +548,7 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
 
   function closeItemTab(zoneId: string, tabId: string, subject: string, chosen?: WorkbenchProjectionSelection) {
     const state = useAppStore.getState(), tab = state.tabs[tabId]
-    // Zone composition can contain a synthetic unplaced Group. Only original placements authorize a close.
+    // The Zone can show unplaced Tabs. Close the saved entity itself in that case.
     const choices = (catalog?.locations ?? []).filter(location => location.zoneId === zoneId && location.tabId === tabId &&
       location.regionId === tab?.layout.activeRegionId && location.workspaceId === tab?.workspaceId &&
       state.layouts[location.displayWorkspaceId]?.groups.some(group => group.id === location.groupId && group.tabOrder.includes(tabId)) &&
@@ -560,7 +560,14 @@ export const GlobalSurveySurface = memo(function GlobalSurveySurface({ windowAct
       : (shown.length === 1 ? choices.find(choice => sameWorkbenchProjectionSelection(choice, shown[0]!)) : undefined) ?? (choices.length === 1 ? choices[0] : undefined)
     if (!reference && !chosen && choices.length > 1) { setLocationChoice({ kind: 'close', zoneId, subject, choices }); return }
     const group = reference && state.layouts[reference.displayWorkspaceId]?.groups.find(group => group.id === reference.groupId && group.tabOrder.includes(tabId))
-    if (!reference || !group) { setError('This original Tab is still restoring. Its content and reference are kept.'); return }
+    if (!reference || !group) {
+      if (!chosen && catalog && tabsByZone.get(zoneId)?.includes(tabId) && unplacedWorkbenchCloseTarget(state, tabId)) {
+        setLocationChoice(null)
+        intent.current += 1
+        void tabClose.requestUnplacedTab(tabId, subject)
+      } else setError('The original Tab position is unconfirmed. Its content is kept; choose its current location before closing.')
+      return
+    }
     setLocationChoice(null)
     intent.current += 1
     void tabClose.request({ workspaceId: reference.displayWorkspaceId, group, tabIds: [tabId], subject })

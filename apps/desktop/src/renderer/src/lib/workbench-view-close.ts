@@ -27,7 +27,7 @@ export type WorkbenchViewCloseResource =
 
 export type WorkbenchViewClosePlan = {
   workspaceId: string
-  tabGroupId: string
+  tabGroupId: string | null
   tabId: string
   closesView: boolean
   surfaces: ReadonlyArray<{
@@ -89,19 +89,17 @@ export function planWorkbenchViewClose(input: {
   layouts: Readonly<Record<string, WorkspaceLayout>>
   sessions: readonly SessionSnapshot[]
   workspaceId: string
-  tabGroupId: string
+  tabGroupId: string | null
   tabId: string
   keepAgentSessions: boolean
   /** Views other closes in progress are already removing. */
   closing?: WorkbenchViewClosing
 }): WorkbenchViewClosePlan | null {
   const tab = input.tabs[input.tabId]
-  const layout = input.layouts[input.workspaceId]
-  if (!tab || !layout) return null
-  const nextLayouts = {
-    ...input.layouts,
-    [input.workspaceId]: removeTab(layout, input.tabGroupId, input.tabId)
-  }
+  if (!tab) return null
+  const layout = input.layouts[input.workspaceId], group = input.tabGroupId
+  if (group === null ? tab.workspaceId !== input.workspaceId || tabStillOpen(input.layouts, input.tabId) : !layout) return null
+  const nextLayouts = group !== null && layout ? { ...input.layouts, [input.workspaceId]: removeTab(layout, group, input.tabId) } : input.layouts
   const closesView = !tabStillOpen(nextLayouts, input.tabId)
   const sessions = new Map(input.sessions.map((session) => [session.id, session]))
   if (!closesView) {
@@ -258,12 +256,13 @@ export function reconcileWorkbenchViewClose(input: {
 function closeTabWithinActiveTopic(
   layout: WorkspaceLayout,
   tabs: Readonly<Record<string, WorkbenchTab>>,
-  plan: WorkbenchViewClosePlan
+  groupId: string,
+  tabId: string
 ): WorkspaceLayout {
   return removeTab(
     layout,
-    plan.tabGroupId,
-    plan.tabId,
+    groupId,
+    tabId,
     tabEligibilityForActiveTopic(tabs, activeTopicIdFromLayout(layout, tabs))
   )
 }
@@ -273,13 +272,15 @@ export function applyWorkbenchViewCloseTopology(
   plan: WorkbenchViewClosePlan,
   tab: WorkbenchTab | null
 ): WorkbenchViewTopology {
-  const layout = state.layouts[plan.workspaceId]
-  if (!layout) return state
-  const closeTab = (): WorkspaceLayout => closeTabWithinActiveTopic(layout, state.tabs, plan)
+  const groupId = plan.tabGroupId, layout = state.layouts[plan.workspaceId]
+  if (groupId !== null && !layout) return state
+  const closePlacement = () => groupId !== null && layout
+    ? { ...state.layouts, [plan.workspaceId]: closeTabWithinActiveTopic(layout, state.tabs, groupId, plan.tabId) }
+    : state.layouts
   if (!plan.closesView) {
     return {
       tabs: state.tabs,
-      layouts: { ...state.layouts, [plan.workspaceId]: closeTab() }
+      layouts: closePlacement()
     }
   }
   if (tab) {
@@ -292,7 +293,7 @@ export function applyWorkbenchViewCloseTopology(
   delete tabs[plan.tabId]
   return {
     tabs,
-    layouts: { ...state.layouts, [plan.workspaceId]: closeTab() }
+    layouts: closePlacement()
   }
 }
 

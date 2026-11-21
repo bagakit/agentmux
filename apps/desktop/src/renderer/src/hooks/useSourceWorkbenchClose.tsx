@@ -36,7 +36,7 @@ export function useSourceWorkbenchClose() {
   }, [update])
   const accept = useCallback((value: Pending, record: SpaceCloseReceipt): void => {
     const target = value.request?.target, actual = record.plan.target
-    if (!target || record.operationId !== value.request?.operationId || !sourceWorkbenchCloseMemberMatches(record, value.member) ||
+    if (!target || target.kind === 'unplaced-tab' || actual.kind === 'unplaced-tab' || record.operationId !== value.request?.operationId || !sourceWorkbenchCloseMemberMatches(record, value.member) ||
       value.onlyMember && record.plan.projection.surfaces.length !== 1 ||
       target.kind !== actual.kind || target.displayWorkspaceId !== actual.displayWorkspaceId || target.groupId !== actual.groupId || target.tabId !== actual.tabId ||
       target.kind === 'region' && (actual.kind !== 'region' || target.regionId !== actual.regionId))

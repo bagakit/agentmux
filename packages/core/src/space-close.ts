@@ -9,6 +9,7 @@ import type { SpaceApply } from './space-authority.js'
 /** Client-owned workface close: these are frozen references, never a second layout or Runtime. */
 export type SpaceCloseTarget = { kind: 'tab-occurrence'; displayWorkspaceId: string; groupId: string; tabId: string }
   | { kind: 'region'; displayWorkspaceId: string; groupId: string; tabId: string; regionId: string }
+  | { kind: 'unplaced-tab'; workspaceId: string; tabId: string }
 export type SpaceCloseActor = { kind: 'user' | 'device'; id: string } | { kind: 'agent'; id: string; hostId: string }
 export type SpaceCloseControl = { kind: 'agent'; hostId: string; agentSessionId: string; run: { runId: string } }
   | { kind: 'terminal'; hostId: string; runId: string; run: { runId: string } }
@@ -22,7 +23,7 @@ export type SpaceCloseResource = { key: string; kind: 'session'; sessionId: stri
   | { key: string; kind: 'browser'; browserId: string }
 export type SpaceCloseDocument = { hostId: string; workspaceId: string; path: string; noteId: string | null }
 export type SpaceCloseDraft = { document: SpaceCloseDocument; witness: string; regionIds: string[] }
-export type SpaceCloseProjection = { workspaceId: string; tabGroupId: string; tabId: string; closesView: boolean;
+export type SpaceCloseProjection = { workspaceId: string; tabGroupId: string | null; tabId: string; closesView: boolean;
   /** Exact original spatial contribution; never authorizes stopping an execution. */
   source?: { hostId: string; edit: SpaceApply };
   surfaces: Array<{ owner: SpaceCloseSurfaceOwner; resourceKeys: string[]; witness: string; blocker: 'session-unconfirmed' | 'draft-busy' | null; binding: { hostId: string; agentSessionId: string } | null; bindingAvailability: 'known' | 'unconfirmed' | null }>;
@@ -72,7 +73,12 @@ export function parseSpaceCloseActor(value: unknown): SpaceCloseActor {
   return { kind, id: text(p.id) }
 }
 export function parseSpaceCloseTarget(value: unknown): SpaceCloseTarget {
-  const p = rpcRecord(value, ['kind', 'displayWorkspaceId', 'groupId', 'tabId', 'regionId'])
+  const p = rpcRecord(value)
+  if (p.kind === 'unplaced-tab') {
+    rpcRecord(p, ['kind', 'workspaceId', 'tabId'])
+    return { kind: 'unplaced-tab', workspaceId: text(p.workspaceId), tabId: text(p.tabId) }
+  }
+  rpcRecord(p, ['kind', 'displayWorkspaceId', 'groupId', 'tabId', 'regionId'])
   const common = { displayWorkspaceId: text(p.displayWorkspaceId), groupId: text(p.groupId), tabId: text(p.tabId) }
   if (p.kind === 'region') return { kind: 'region', ...common, regionId: text(p.regionId) }
   if (p.kind !== 'tab-occurrence' || p.regionId !== undefined) throw new AgentMuxError('Choose one exact Tab occurrence or Region; a Region close never expands to its Tab.', 'INVALID_CONTROL_REQUEST')
@@ -150,14 +156,17 @@ export function parseSpaceCloseProjection(value: unknown): SpaceCloseProjection 
   unique(resources.map(r => r.key)); unique(surfaces.map(s => s.owner.regionId))
   for (const s of surfaces) { unique(s.resourceKeys); if (s.resourceKeys.some(k => !resources.some(r => r.key === k))) invalid() }
   const drafts = list(p.drafts, value => { const d = rpcRecord(value, ['document', 'witness', 'regionIds']); const regionIds = strings(d.regionIds); unique(regionIds); if (regionIds.some(id => !surfaces.some(s => s.owner.regionId === id && s.owner.kind === 'file'))) invalid(); return { document: document(d.document), witness: text(d.witness), regionIds } })
-  return { workspaceId: text(p.workspaceId), tabGroupId: text(p.tabGroupId), tabId: text(p.tabId), closesView: bool(p.closesView),
+  return { workspaceId: text(p.workspaceId), tabGroupId: p.tabGroupId === null ? null : text(p.tabGroupId), tabId: text(p.tabId), closesView: bool(p.closesView),
     ...(source ? { source: { hostId: text(source.hostId), edit: parseSpaceAuthorityParams('space.apply', source.edit) } } : {}),
     surfaces, resources, reservedSessionIds: strings(p.reservedSessionIds), drafts, otherOccurrences: list(p.otherOccurrences, value => { const o = rpcRecord(value, ['displayWorkspaceId', 'groupId']); return { displayWorkspaceId: text(o.displayWorkspaceId), groupId: text(o.groupId) } }) }
 }
 export function parseSpaceClosePlan(value: unknown): SpaceClosePlan {
   const p = rpcRecord(value, ['authority', 'target', 'keepAgentSessions', 'projection', 'children']), a = rpcRecord(p.authority, ['ownerId', 'endpoint', 'documentGeneration'])
   const target = parseSpaceCloseTarget(p.target), projection = parseSpaceCloseProjection(p.projection)
-  if (projection.workspaceId !== target.displayWorkspaceId || projection.tabGroupId !== target.groupId || projection.tabId !== target.tabId ||
+  if (projection.tabId !== target.tabId) invalid()
+  if (target.kind === 'unplaced-tab') {
+    if (projection.workspaceId !== target.workspaceId || projection.tabGroupId !== null || !projection.closesView || projection.otherOccurrences.length || projection.source) invalid()
+  } else if (projection.workspaceId !== target.displayWorkspaceId || projection.tabGroupId !== target.groupId ||
     target.kind === 'region' && (projection.surfaces.length !== 1 || projection.surfaces[0]!.owner.regionId !== target.regionId || !projection.closesView)) invalid()
   const children = list(p.children, value => {
     const c = rpcRecord(value, ['key', 'operationId', 'terminal', 'issue']), resource = projection.resources.find(r => r.key === c.key)

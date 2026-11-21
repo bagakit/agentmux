@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { TabGroup } from '@agentmux/layout'
 import { type SpaceCloseReceipt } from '@agentmux/core'
-import { useAppStore } from '../store'
+import { unplacedWorkbenchCloseTarget, useAppStore } from '../store'
 import { preparedCloseConfirmation, lastViewCloseCopy, lastViewCloseStops, type LastViewCloseConfirmation } from '../lib/last-view-close-confirmation'
 import { samePreparedCloseReview } from '../lib/workbench-close-owner'
 import { ConfirmationDialog } from '../components/ConfirmationDialog'
@@ -14,7 +14,7 @@ import { observeWorkbenchDocumentReturn, workbenchDocumentHasPlacement, workbenc
 import type { WorkbenchWindowDocument } from '../../../shared/workbench-windows'
 
 export type WorkbenchTabsCloseRequest = { workspaceId: string; group: Pick<TabGroup, 'id' | 'tabOrder'>; tabIds: readonly string[]; subject: string; keepAgentSessions?: boolean }
-type CloseRequest = WorkbenchTabsCloseRequest & { regionId?: string }
+type CloseRequest = Omit<WorkbenchTabsCloseRequest, 'group'> & { group: WorkbenchTabsCloseRequest['group'] | null; regionId?: string }
 type Pending = { request: CloseRequest; remaining: string[]; record: SpaceCloseReceipt; keep: SpaceCloseReceipt | null; confirmation: LastViewCloseConfirmation }
 /** Each GUI confirmation applies exactly the same durable plan as the public CLI. */
 export function useWorkbenchTabsClose() {
@@ -24,15 +24,16 @@ export function useWorkbenchTabsClose() {
     const remaining = [...ids]
     while (remaining.length) {
       const tabId = remaining.shift()!, state = useAppStore.getState()
-      if (!state.tabs[tabId] || !state.checkTabClose(request.workspaceId, request.group.id, tabId, request.regionId)) continue
-      if (requiresSourceWorkbenchClose(state, tabId, request.regionId)) {
-        if (!await sourceClose.request({ displayWorkspaceId: request.workspaceId, groupId: request.group.id, tabId, regionId: request.regionId ?? state.tabs[tabId]!.layout.activeRegionId }, request.regionId ? 'region' : 'tab', request.subject)) return
+      const { group, workspaceId, regionId } = request
+      if (!state.tabs[tabId] || group && !state.checkTabClose(workspaceId, group.id, tabId, regionId)) continue
+      if (group && requiresSourceWorkbenchClose(state, tabId, regionId)) {
+        if (!await sourceClose.request({ displayWorkspaceId: workspaceId, groupId: group.id, tabId, regionId: regionId ?? state.tabs[tabId]!.layout.activeRegionId }, regionId ? 'region' : 'tab', request.subject)) return
         continue
       }
       try {
-        const target = request.regionId
-          ? { kind: 'region' as const, displayWorkspaceId: request.workspaceId, groupId: request.group.id, tabId, regionId: request.regionId }
-          : { kind: 'tab-occurrence' as const, displayWorkspaceId: request.workspaceId, groupId: request.group.id, tabId }
+        const target = !group ? { kind: 'unplaced-tab' as const, workspaceId, tabId }
+          : regionId ? { kind: 'region' as const, displayWorkspaceId: workspaceId, groupId: group.id, tabId, regionId }
+            : { kind: 'tab-occurrence' as const, displayWorkspaceId: workspaceId, groupId: group.id, tabId }
         const record = await state.prepareWorkbenchClose({ target, keepAgentSessions: request.keepAgentSessions === true })
         const confirmation = preparedCloseConfirmation(record, useAppStore.getState())
         if (confirmation) {
@@ -48,8 +49,17 @@ export function useWorkbenchTabsClose() {
   async function request(input: CloseRequest): Promise<void> {
     if (running.current || pending) return
     running.current = true; setClosing(true)
-    try { await advance(input, input.tabIds.filter(id => input.group.tabOrder.includes(id))) }
+    const { group, tabIds } = input
+    try { await advance(input, group ? tabIds.filter(id => group.tabOrder.includes(id)) : tabIds) }
     finally { running.current = false; setClosing(false) }
+  }
+  async function requestUnplacedTab(tabId: string, subject: string): Promise<void> {
+    const state = useAppStore.getState(), target = unplacedWorkbenchCloseTarget(state, tabId)
+    if (!target) {
+      state.reportError(new Error('This Tab is no longer confirmed unplaced. Review its current location before closing.'), { kind: 'indeterminate' })
+      return
+    }
+    await request({ workspaceId: target.workspaceId, group: null, tabIds: [tabId], subject })
   }
   async function requestRegion(reference: WorkbenchProjectionSelection, subject: string, options?: { keepAgentSessions?: boolean }): Promise<void> {
     const state = useAppStore.getState(), tab = state.tabs[reference.tabId]
@@ -75,7 +85,7 @@ export function useWorkbenchTabsClose() {
     subject={pending?.request.subject ?? ''} confirmLabel={copy?.confirmLabel ?? 'Close'}
     {...(copy?.secondaryLabel ? { secondaryLabel: copy.secondaryLabel, onSecondary: () => void confirm(true) } : {})}
     busy={closing} onCancel={() => !closing && setPending(null)} onConfirm={() => void confirm()} />
-  return { request, requestRegion, dialog: <>{dialog}{sourceClose.dialog}</>, closing, active: closing || pending !== null }
+  return { request, requestRegion, requestUnplacedTab, dialog: <>{dialog}{sourceClose.dialog}</>, closing, active: closing || pending !== null }
 }
 
 /** Window-level intent consumer: a target need not mount or become the current Work to close. */

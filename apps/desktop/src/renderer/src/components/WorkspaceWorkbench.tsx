@@ -132,7 +132,7 @@ import { handleTopicRenameKeyDown } from '../lib/topic-rename'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { fileActionLocation } from '../../../shared/source-files'
 import { fileViewAbsolutePath, fileViewHost, fileViewReadSource, revealFileInFileManager } from '../lib/file-view-path'
-import { useAppStore } from '../store'
+import { unplacedWorkbenchCloseTarget, useAppStore } from '../store'
 import type { SessionStopOutcome } from '../lib/session-stop-intent'
 import { useSessionStopElapsed } from '../lib/use-session-stop-elapsed'
 import { useSessionStop } from './SessionStop'
@@ -269,6 +269,7 @@ function SortableWorkbenchTab({
     move: moveSessionViewToWorkspace
   })
   const placed = useAppStore(state => workbenchDisplayReferenceMatches(state.layouts[workspaceId], { groupId: group.id, tabId: tab.id }))
+  const unplacedGroup = projection?.entity.kind === 'zone' && group.id === workbenchZoneUnplacedGroupId(projection.entity.zoneId)
   const dirty =
     surface.kind === 'file'
       ? Boolean(dirtyDocuments[documentKey(surface.workspaceId, surface.path)])
@@ -347,6 +348,10 @@ function SortableWorkbenchTab({
   }, [rename === null, bindingMenuOpen])
 
   async function requestTabsClose(tabIds: readonly string[]): Promise<void> {
+    if (unplacedGroup) {
+      await tabClose.requestUnplacedTab(tab.id, displayName)
+      return
+    }
     await tabClose.request({ workspaceId, group, tabIds, subject: displayName })
   }
 
@@ -361,9 +366,9 @@ function SortableWorkbenchTab({
   return (
     <>
       <WorkbenchTabContextMenu
-        canCloseOthers={tabIndex >= 0 && group.tabOrder.length > 1}
-        canCloseLeft={tabIndex > 0}
-        canCloseRight={tabIndex >= 0 && tabIndex < group.tabOrder.length - 1}
+        canCloseOthers={!unplacedGroup && tabIndex >= 0 && group.tabOrder.length > 1}
+        canCloseLeft={!unplacedGroup && tabIndex > 0}
+        canCloseRight={!unplacedGroup && tabIndex >= 0 && tabIndex < group.tabOrder.length - 1}
         canMoveToNewGroup={(!projection || placed) && group.tabOrder.length > 1}
         tabId={tab.id}
         onOpenWindow={() => void openWorkbenchWindow({ kind: 'tab', displayWorkspaceId: workspaceId, groupId: group.id, tabId: tab.id })}
@@ -1630,7 +1635,7 @@ function RetainedWorkbenchNotice({ workspaceId, targetTabId, available, visible,
   </div>
 }
 
-/** A retained resource choice has no synthetic Group or action address. */
+/** The retained resource choice can close its exact saved entity when it is unplaced. */
 function UnplacedWorkbenchTab({ tab, onSelect }: { tab: WorkbenchTab; onSelect(): void }) {
   const noteName = useTabNoteName(tab)
   const sessions = useWorkbenchTabSessions(tab)
@@ -1638,8 +1643,16 @@ function UnplacedWorkbenchTab({ tab, onSelect }: { tab: WorkbenchTab; onSelect()
   const names = useWorkbenchTabRecord('agentNames', tab)
   const timelines = useWorkbenchTabRecord('timelines', tab)
   const name = workbenchTabDisplayName(tab, sessions, names, timelines, metadata, noteName)
-  return <button type="button" className="workbench-tab" data-workbench-tab-id={tab.id}
-    title={`Choose location · ${name}`} onClick={onSelect}><span className="workbench-tab__label">{name}</span></button>
+  const layouts = useAppStore(state => state.layouts)
+  const closable = useMemo(() => unplacedWorkbenchCloseTarget(useAppStore.getState(), tab.id) !== null, [layouts, tab])
+  const close = useWorkbenchTabsClose()
+  return <><button type="button" className="workbench-tab" data-workbench-tab-id={tab.id}
+    title={`Choose location · ${name}`} onClick={onSelect}><span className="workbench-tab__label">{name}</span>
+    {closable ? <span role="button" tabIndex={0} className="workbench-tab__close" title={`Close ${name}`} aria-label={`Close ${name}`}
+      onClick={event => { event.stopPropagation(); void close.requestUnplacedTab(tab.id, name) }}
+      onKeyDown={event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); void close.requestUnplacedTab(tab.id, name) }
+      }}><ThemeActionCloseIcon size={11} /></span> : null}</button>{close.dialog}</>
 }
 
 /** The shared owner keeps an unplaced original View and every explicit navigation choice. */

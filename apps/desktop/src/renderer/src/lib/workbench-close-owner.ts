@@ -15,13 +15,15 @@ type State = Pick<AppState, 'tabs' | 'layouts' | 'sessions' | 'documents' | 'dir
   'documentObservationGenerations' | 'savingDocuments' | 'closingWorkbenchViews' | 'config'> & Partial<Pick<AppState, 'documentIssues' | 'mountedSpaceInputs' | 'mountedSpaceObservations'>>
 const stale = () => new AgentMuxError('The original close target, Run, last View or draft changed. Its current content and healthy work are retained; prepare its current plan.', 'WORKBENCH_CLOSE_STALE')
 function originalPlan(state: State, input: SpaceClosePrepare): WorkbenchViewClosePlan {
-  const t = input.target, tab = state.tabs[t.tabId], layout = state.layouts[t.displayWorkspaceId]
+  const t = input.target, tab = state.tabs[t.tabId]
+  const workspaceId = t.kind === 'unplaced-tab' ? t.workspaceId : t.displayWorkspaceId
+  const tabGroupId = t.kind === 'unplaced-tab' ? null : t.groupId
   if (requiresSourceWorkbenchClose(state, t.tabId, t.kind === 'region' ? t.regionId : undefined)) throw new AgentMuxError('This is a Source member projection. Choose its original Source display position and prepare space.close at that original Host; its member, Agent and inputs are retained.', 'WORKBENCH_CLOSE_TARGET_REQUIRED')
-  if (!tab || !layout?.groups.some(g => g.id === t.groupId && g.tabOrder.includes(t.tabId))) throw stale()
+  if (!tab || tabGroupId !== null && !state.layouts[workspaceId]?.groups.some(g => g.id === tabGroupId && g.tabOrder.includes(t.tabId))) throw stale()
   const sessions = tab.source ? [] : state.sessions
-  if (t.kind === 'tab-occurrence') {
+  if (t.kind !== 'region') {
     const plan = planWorkbenchViewClose({ tabs: state.tabs, layouts: state.layouts, sessions,
-      workspaceId: t.displayWorkspaceId, tabGroupId: t.groupId, tabId: t.tabId, keepAgentSessions: input.keepAgentSessions,
+      workspaceId, tabGroupId, tabId: t.tabId, keepAgentSessions: input.keepAgentSessions,
       closing: closingWorkbenchReservations(state.closingWorkbenchViews) })
     if (!plan) throw stale(); return plan
   }
