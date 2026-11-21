@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import ts from 'typescript'
@@ -86,6 +86,38 @@ it('detaches only the created image when an unrelated image path is offline', as
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
+it('mounts the verification image independently of the build volume', async () => {
+  const staging = await mkdtemp(join(tmpdir(), 'amx-build-volume-'))
+  let mountPoint: string | undefined
+  const run: Run = async (command, args) => {
+    if (command === 'hdiutil' && args[0] === 'attach') {
+      mountPoint = args[args.indexOf('-mountpoint') + 1]!
+      if (mountPoint.startsWith(staging + '/')) throw new Error('Verification cannot mount on the build volume')
+      await mkdir(join(mountPoint, 'AgentMux.app'))
+      await symlink('/Applications', join(mountPoint, 'Applications'))
+    }
+    if (command === 'hdiutil' && args[0] === 'detach') {
+      expect(args[1]).toBe(mountPoint)
+      await rmdir(join(mountPoint!, 'AgentMux.app'))
+      await rm(join(mountPoint!, 'Applications'))
+    }
+    return { stdout: '', stderr: '' }
+  }
+  const noop = async () => {}
+  const assert = (condition: unknown, message: string) => { if (!condition) throw new Error(message) }
+  const ports = { join, mkdir, mkdtemp, readdir, rmdir, run, assert, process, PRODUCT_NAME: 'AgentMux',
+    verifyIdentity: noop, auditBundle: noop, verifyPackagedRuntime: noop, verifyLaunchServices: noop }
+  try {
+    const verify = new Function(...Object.keys(ports), 'return (' + bodies.verifyDmg + ')')(...Object.values(ports))
+    await verify(join(staging, 'AgentMux.dmg'), staging, {}, 'test-digest', {})
+    expect(mountPoint).toBeDefined()
+    expect(await exists(mountPoint!)).toBe(false)
+    expect(await exists(join(staging, 'verification', 'Applications'))).toBe(true)
+  } finally {
+    await rm(staging, { recursive: true, force: true })
+  }
+})
+
 async function consumeOriginalMain(scenario: Scenario) {
   const root = await mkdtemp(join(tmpdir(), 'amx-package-dmg-stage-'))
   const sourceApp = join(root, 'source/AgentMux.app'), repositoryRoot = join(root, 'repository')
@@ -144,7 +176,7 @@ async function consumeOriginalMain(scenario: Scenario) {
     assert: (condition: unknown, message: string) => { if (!condition) throw new Error(message) },
     process: { argv: [], platform: 'darwin', arch: 'arm64', execPath: process.execPath, stderr: { write: () => {} }, stdout: { write: () => {} } },
     preflightMacosSigning: async () => ({ kind: 'ad-hoc' }), sourceIdentity: async () => ({ commit: 'private-source', tree: 'private-tree', status: '' }),
-    inspectElectronApplication: async () => ({ application: sourceApp }), dirname, basename, join, mkdir, mkdtemp, stat, realpath, readdir, rename, symlink,
+    inspectElectronApplication: async () => ({ application: sourceApp }), dirname, basename, isAbsolute, join, mkdir, mkdtemp, stat, realpath, readdir, rename, rmdir, symlink,
     tmpdir: () => root, run, repositoryRoot, desktopRoot: join(repositoryRoot, 'apps/desktop'), releaseRoot, outputApp, outputDmg,
     PRODUCT_NAME: 'AgentMux', manifest: { version: '0.1.0' }, appOnly: false, installRequested: false,
     brandApplication: noop, copyRuntimeApplication: noop, verifyIdentity: noop, verifyThirdPartyNotices: noop, verifyNativeDesktopCopy: noop,
