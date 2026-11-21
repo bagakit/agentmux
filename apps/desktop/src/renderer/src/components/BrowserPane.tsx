@@ -518,6 +518,7 @@ function BrowserPaneContent({
   const openFind = (key: string) => setFind(current => ({ key, request: (current?.request ?? 0) + 1 }))
   const [capsuleToolbarHost, setCapsuleToolbarHost] = useState<HTMLSpanElement | null>(null)
   const [profileNoticeHost, setProfileNoticeHost] = useState<HTMLDivElement | null>(null)
+  const [previewNoticeHost, setPreviewNoticeHost] = useState<HTMLDivElement | null>(null)
   const [customViewport, setCustomViewport] = useState<string | null>(null)
   const [managementOpen, setManagementOpen] = useState(false)
   const [trafficOpen, setTrafficOpen] = useState(false)
@@ -945,7 +946,7 @@ function BrowserPaneContent({
   const browserActivity = tab.activity ?? { operation: null, control: tab.driving ? 'agent' as const : 'human' as const }
   const timelineSelectedStep = selectedStep?.operationId === timelineOperation?.id
     ? timelineOperation?.steps.find(step => step.sequence === selectedStep?.sequence) : undefined
-  // A persistence warning belongs to the current live projection. Do not attach it to a historical
+  // A current operation warning belongs to the live projection. Do not attach it to a historical
   // operation after the user selects another record; the timeline and warning must share one identity.
   const timelineWarning = timelineOperation?.id === tab.activity?.operation?.id ? tab.activity?.warning : undefined
 
@@ -1356,6 +1357,7 @@ function BrowserPaneContent({
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
+        <div className="browser-toolbar__preview-status" ref={setPreviewNoticeHost} />
         {onRegionClose ? <button type="button" className="browser-toolbar__close" title="Close split" aria-label="Close split"
           onPointerDown={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); onRegionClose(stagePresentation?.target) }}
         ><ThemeActionCloseIcon size={12} /></button> : null}
@@ -1419,7 +1421,8 @@ function BrowserPaneContent({
         inputSelected={stagePresentation.occurrence.presentationId === selectedPresentationId}
         onInputSelected={() => onPresentationInputSelected?.(stagePresentation.target)}
         onPageKey={action => runPageAction(key, action)}
-        blocked={blocked} media={media} stageRef={!presentation || presentation.stageHostId === presentations[0]?.stageHostId ? stageRef : undefined}>{stageContent}</BrowserPresentationStage>
+        blocked={blocked} media={media} noticeHost={previewNoticeHost}
+        stageRef={!presentation || presentation.stageHostId === presentations[0]?.stageHostId ? stageRef : undefined}>{stageContent}</BrowserPresentationStage>
         : <div className="browser-stage" data-native-browser-stage={tab.browserId} ref={stageRef}>{stageContent}</div>}
 
       {trafficOpen ? <BrowserTrafficPanel browserId={tab.browserId} visible={visible} onClose={() => setTrafficOpen(false)} /> : null}

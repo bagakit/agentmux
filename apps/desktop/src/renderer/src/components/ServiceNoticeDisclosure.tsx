@@ -54,11 +54,12 @@ export function ServiceNoticeDisclosure({ scope, notices, available = true, comp
       button?.closest<HTMLElement>('.agent-surface, .browser-surface, .terminal-view, .pane-group, .workspace-workbench') ?? document.documentElement
     if (!button || !details) return
     const bounds = surface.getBoundingClientRect()
+    const anchor = button.getBoundingClientRect()
     const content = surface.querySelector<HTMLElement>('.agent-body, .browser-body, .terminal-view__xterm, .pane-body')
     const composer = surface.querySelector<HTMLElement>('.agent-input-stack')
     const terminal = surface.querySelector<HTMLElement>('.terminal-view__xterm')
     let top = Math.max(bounds.top + 32, content?.getBoundingClientRect().top ?? bounds.top + 32,
-      button.getBoundingClientRect().bottom + 8)
+      anchor.bottom + 8)
     let bottom = Math.min(bounds.top + bounds.height * 0.6, composer?.getBoundingClientRect().top ?? bounds.bottom,
       (terminal?.getBoundingClientRect().bottom ?? bounds.bottom) - 32)
     let bottomAnchor: number | null = null
@@ -66,7 +67,7 @@ export function ServiceNoticeDisclosure({ scope, notices, available = true, comp
     // heading and readable content, use the original surface for the details
     // explicitly opened by the user; keep them scrollable and dismissible.
     if (bottom - top < 128) {
-      const aboveBottom = Math.min(bounds.bottom - 8, button.getBoundingClientRect().top - 8)
+      const aboveBottom = Math.min(bounds.bottom - 8, anchor.top - 8)
       const aboveTop = Math.max(8, bounds.top + 8)
       if (aboveBottom - aboveTop >= 128) {
         bottom = aboveBottom
@@ -78,9 +79,9 @@ export function ServiceNoticeDisclosure({ scope, notices, available = true, comp
       }
     }
     const width = Math.max(0, Math.min(440, bounds.width - 16))
-    // Window-level readers stay beside their original chrome control.
-    details.style.left = `${surface === document.documentElement
-      ? Math.max(bounds.left + 8, Math.min(button.getBoundingClientRect().left, bounds.right - width - 8))
+    // Icon-only and window-level readers stay beside their chrome control.
+    details.style.left = `${compact || surface === document.documentElement
+      ? Math.max(bounds.left + 8, Math.min(compact ? anchor.right - width : anchor.left, bounds.right - width - 8))
       : bounds.left + 8}px`
     details.style.top = bottomAnchor === null ? `${top}px` : 'auto'
     details.style.bottom = bottomAnchor === null ? 'auto' : `${(document.documentElement.clientHeight || window.innerHeight) - bottomAnchor}px`

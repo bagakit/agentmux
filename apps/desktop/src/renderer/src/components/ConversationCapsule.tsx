@@ -48,6 +48,7 @@ function CapsulePage({ uri, capsuleId, title, visible, browserId, owner }: Capsu
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(false)
   const [toolbar, setToolbar] = useState<HTMLSpanElement | null>(null)
+  const [previewNoticeHost, setPreviewNoticeHost] = useState<HTMLDivElement | null>(null)
   const [waiting, setWaiting] = useState(0)
   const [answerRequest, setAnswerRequest] = useState(0)
   const attention = useCallback((state: CapsuleAttention, pending: number | undefined) => setWaiting(state === 'pending' ? pending ?? 0 : 0), [])
@@ -120,18 +121,19 @@ function CapsulePage({ uri, capsuleId, title, visible, browserId, owner }: Capsu
   const open = () => { void api.ui.openObjectLink(uri).catch(error => setNotice(presentError(error))) }
   return <section className={`conversation-capsule${expanded ? ' conversation-capsule--expanded' : ''}`} aria-label={title || 'Capsule page'} data-capsule-id={capsuleId} data-conversation-keyframe={browser?.navigationId}>
     <header className="conversation-capsule__header"><span className="conversation-capsule__identity"><PageIcon size={15} aria-hidden="true" /><strong>{title || page?.record.title || 'Saved page'}</strong></span>
-      <span className="conversation-capsule__actions">
+      <div className="conversation-capsule__actions">
+        <div className="browser-toolbar__preview-status" ref={setPreviewNoticeHost} />
         {/* Also shown while the page is hidden: the header is then the only place that says a person is awaited. */}
         {waiting > 0 ? <button type="button" className="conversation-capsule__waiting" aria-label="Needs your answer" title="Needs your answer"
           onClick={() => { setCollapsed(false); setAnswerRequest(value => value + 1) }}><AnswerIcon size={13} aria-hidden="true" /><span>{waiting}</span></button> : null}
         <CardTool label={collapsed ? 'Show page' : 'Hide page'} onClick={() => setCollapsed(value => !value)} expanded={!collapsed}>{collapsed ? <ShowIcon size={14} aria-hidden="true" /> : <HideIcon size={14} aria-hidden="true" />}</CardTool>
         {!collapsed ? <CardTool label={expanded ? 'Compact page' : 'Expand page'} onClick={() => setExpanded(value => !value)} pressed={expanded}>{expanded ? <CompactIcon size={14} aria-hidden="true" /> : <ExpandIcon size={14} aria-hidden="true" />}</CardTool> : null}
         <CardTool label="Open in Browser" onClick={open}><OpenIcon size={14} aria-hidden="true" /></CardTool>
-      </span>
+      </div>
     </header>
     {!collapsed ? <>
       {notice ? <div className="conversation-capsule__notice" role="status"><span>{notice}</span><Button type="button" onClick={() => setRetry(value => value + 1)}>Retry original page</Button></div> : null}
-      {active && browser ? <CapsuleNativePage browser={browser} presentation={presentation} release={release} />
+      {active && browser ? <CapsuleNativePage browser={browser} presentation={presentation} release={release} noticeHost={previewNoticeHost} />
         : <div className="conversation-capsule__placeholder" role={loading ? 'status' : undefined} data-loading={loading ? '' : undefined}>{loading ? 'Connecting saved page…' : !visible ? 'Page preview paused while outside the reading window' : 'The original page reference is kept below.'}</div>}
     </> : null}
     {browser?.capsuleId === capsuleId ? <div hidden={!active} inert={!active}><span className="conversation-capsule__questions" ref={setToolbar} /><CapsuleInteractionChrome embedded browserId={browser.id} capsuleId={browser.capsuleId} active={browser.capsuleActive === true} visible={active} toolbarHost={toolbar}
@@ -147,9 +149,9 @@ function CardTool({ label, onClick, expanded, pressed, children }: { label: stri
     {...(expanded === undefined ? {} : { 'aria-expanded': expanded })} {...(pressed === undefined ? {} : { 'aria-pressed': pressed })}>{children}</button>
 }
 
-function CapsuleNativePage({ browser, presentation, release }: { browser: BrowserSnapshot; presentation: BrowserStagePresentation; release(): void }) {
+function CapsuleNativePage({ browser, presentation, release, noticeHost }: { browser: BrowserSnapshot; presentation: BrowserStagePresentation; release(): void; noticeHost: HTMLElement | null }) {
   const media = useBrowserPresentationCapture(browser.id)
   const [selected, setSelected] = useState(false)
   return <BrowserPresentationStage browserId={browser.id} navigationId={browser.navigationId} presentation={presentation}
-    inputSelected={selected} blocked={false} media={media} onInputSelected={() => setSelected(true)} onPresentationRemoved={release} />
+    inputSelected={selected} blocked={false} media={media} noticeHost={noticeHost} onInputSelected={() => setSelected(true)} onPresentationRemoved={release} />
 }

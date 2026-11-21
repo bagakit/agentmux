@@ -191,7 +191,7 @@
 .browser-viewport-layout legend { margin-bottom: var(--sp-2); color: var(--text-3); }
 .browser-viewport-layout label { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .browser-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
-.browser-presentation { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.browser-presentation { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 .browser-stage { flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden; background: var(--surface-0); }
 .browser-empty, .browser-preview { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap:var(--sp-3); padding: var(--sp-8); color: var(--text-3); text-align: center; }
 .browser-empty > svg, .browser-preview > svg { color: var(--green); }
@@ -318,9 +318,11 @@
 .browser-management-rail > header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-meta); }
 .browser-management-rail[hidden] { display: none; }
 
-.browser-presentation-notice { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; padding-inline: var(--sp-2); flex: none; }
-.browser-presentation-notice > .service-disclosure { flex: 1; padding-inline: 0; }
-.browser-presentation-notice > .small-button { flex: none; min-height: 26px; margin-block: var(--sp-1); padding: 0 var(--sp-3); white-space: nowrap; }
+.browser-toolbar__preview-status { flex: none; }
+.browser-toolbar__preview-status:empty { display: none; }
+.browser-presentation-notice.service-disclosure { padding-inline: 0; }
+.browser-presentation-notice .service-disclosure__content > p { margin: var(--sp-2) 0 var(--sp-3); }
+.browser-presentation > .browser-presentation-notice { position: absolute; inset-block-start: var(--sp-1); inset-inline-end: var(--sp-2); z-index: 1; }
 
 /* One Browser Profile identity mark, shared by Settings, the toolbar chip and the switcher.
    Hue comes from the Profile (chosen, or derived from its id) and always clears the status colors;

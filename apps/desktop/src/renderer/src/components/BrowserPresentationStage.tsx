@@ -1,11 +1,12 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { useWorkbenchWindowDocument } from '../lib/workbench-document'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type PointerEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { BrowserPresentationOccurrence, BrowserPresentationLease, BrowserPresentationCapture, BrowserPresentationGeometry, BrowserPresentationActivationReceipt, BrowserPresentationMouseModifier, BrowserPresentationEvent, BrowserBounds } from '../../../shared/contracts'
 import { api } from '../lib/api'
 import { LatestBrowserBoundsSynchronizer, focusRingYieldOf, hasPositiveBrowserStageGeometry, nativeBoundsClearOfFocusRing, regionAncestorOf, rendererCssBoundsToWindowDip } from '../lib/browser-bounds-sync'
 import { browserStageInputVisible, observeBrowserStageGeometry } from '../lib/browser-stage-geometry'
-import { ServiceWindowNotice } from './ServiceWindowNotice'
+import { ServiceNoticeDisclosure } from './ServiceNoticeDisclosure'
 import type { WorkbenchViewTarget } from '../lib/workbench-presentation'
 import type { AgentMuxBrowserControl } from '@agentmux/core'
 import type { BrowserAgentControlPreferences } from '../../../shared/browser-agent-control'
@@ -118,7 +119,7 @@ export function useBrowserPresentationCapture(browserId: string) {
         const ended = () => {
           if (current !== generation.current || media.current !== held) return
           const trackIds = captureTrackIds(held.stream)
-          retireCapture('Live preview media ended. Retry the preview to reconnect it.')
+          retireCapture('The live preview ended.')
           void api.browser.ackPresentationCapture(held.capture.captureId, { outcome: 'stopped', trackIds }).catch(() => {})
         }
         media.current = held
@@ -195,8 +196,8 @@ export function useBrowserPresentationCapture(browserId: string) {
       if (held?.capture.captureId !== event.captureId && captureRequest.current?.captureId !== event.captureId) return
       const trackIds = held ? captureTrackIds(held.stream) : null
       retireCapture(event.reason === 'no-visible-presentations' ? null : event.reason === 'source-replaced'
-        ? 'Live preview source changed. Retry the preview to reconnect the original page.'
-        : `Live preview stopped (${event.reason}). Retry the preview to reconnect it.`)
+        ? 'The live preview source changed.'
+        : `Live preview stopped (${event.reason}).`)
       if (held && trackIds) void api.browser.ackPresentationCapture(held.capture.captureId, { outcome: 'stopped', trackIds }).catch(() => {})
     })
     return () => {
@@ -216,10 +217,11 @@ export function useBrowserPresentationCapture(browserId: string) {
 
 type MediaOwner = ReturnType<typeof useBrowserPresentationCapture>
 /** A presentation owns geometry/lease/gesture only; page and Browser UI state stay in BrowserPane. */
-export function BrowserPresentationStage({ browserId, navigationId, presentation, inputSelected, blocked, media, stageRef, onInputSelected, onPresentationRemoved, onPageKey, control, preferences, children }: {
+export function BrowserPresentationStage({ browserId, navigationId, presentation, inputSelected, blocked, media, stageRef, noticeHost, onInputSelected, onPresentationRemoved, onPageKey, control, preferences, children }: {
   browserId: string; navigationId: string; presentation: BrowserStagePresentation; inputSelected: boolean; blocked: boolean
   control?: AgentMuxBrowserControl | undefined; preferences?: BrowserAgentControlPreferences | undefined
   media: MediaOwner; stageRef?: Ref<HTMLDivElement> | undefined; onInputSelected?: (() => void) | undefined; children?: ReactNode
+  noticeHost?: HTMLElement | null
   onPresentationRemoved?: (() => void) | undefined
   /** A reserved chord pressed in the page while this presentation's lease holds it. */
   onPageKey?: ((action: BrowserPageShortcutAction) => void) | undefined
@@ -504,21 +506,24 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     : media.capturePhase === 'acquiring' ? 'Waiting for live preview' : media.capturePhase === 'confirming' ? 'Confirming live preview'
       : playbackCurrent?.phase === 'starting' ? 'Starting preview playback' : playbackCurrent?.phase === 'first-frame' ? 'Waiting for the first preview frame' : null
   const playbackError = playbackCurrent?.phase === 'failed' ? playbackCurrent.message : null
-  const presentationNotice = notice?.message ?? media.notice ?? playbackError ?? waiting
+  const failure = notice?.message ?? media.notice ?? playbackError
+  const presentationNotice = failure ?? waiting
+  const previewTitle = failure ? notice?.source === 'registration' ? 'Page connection needs attention' : 'Page preview needs attention' : waiting
   const retryPending = retrying || registrationPending || capturePending || playbackCurrent?.phase === 'starting'
-  return <div className="browser-presentation">
-    <div className="browser-presentation-notice">
-      <ServiceWindowNotice notice={presentationNotice ? { kind: 'indeterminate', notice: {
-        step: notice || media.notice || playbackError ? notice?.source === 'registration' ? 'Page connection needs attention' : 'Page preview needs attention' : waiting!,
-        mode: `The original page is kept. ${presentationNotice}`,
-        restore: waiting && !notice && !media.notice && !playbackError ? 'You can keep using the address and original page while the preview waits.' : 'Retry here. The address, page and other open presentations are preserved.'
-      } } : null}
-        disclosure={{ scope: `browser-presentation:${presentation.occurrence.presentationId}`, id: 'live-preview',
-          occurrence: navigationId, cause: presentationNotice ?? '', visible: presentation.visible }} />
-      {presentationNotice ? <Button type="button" disabled={retryPending || !presentation.visible || blocked} title={!presentation.visible || blocked ? 'Return to this preview to retry' : undefined} onClick={() => void retry()}>
+  const previewNotice = presentationNotice && previewTitle ?
+    <ServiceNoticeDisclosure compact className="browser-presentation-notice" scope={`browser-presentation:${presentation.occurrence.presentationId}`}
+      visible={presentation.visible} detailsTitle={previewTitle}
+      notices={[{ id: 'live-preview', occurrence: navigationId, cause: presentationNotice, notice: {
+        kind: failure ? 'process-degraded' : 'indeterminate',
+        notice: { step: previewTitle, mode: presentationNotice, restore: 'The original page is kept.' }
+      } }]}
+      actions={<Button type="button" disabled={retryPending || !presentation.visible || blocked} title={!presentation.visible || blocked ? 'Return to this preview to retry' : undefined} onClick={() => void retry()}>
         {retryPending ? 'Waiting…' : notice?.source === 'registration' ? 'Retry connection' : playbackError || playbackCurrent?.phase === 'first-frame' ? 'Retry playback' : 'Retry preview'}
-      </Button> : null}
-    </div>
+      </Button>}>
+      <p role="status">{failure ? `${failure} The original page is kept.` : 'The original page remains available.'}</p>
+    </ServiceNoticeDisclosure> : null
+  return <div className="browser-presentation">
+    {noticeHost && previewNotice ? createPortal(previewNotice, noticeHost) : previewNotice}
     <div className="browser-stage" data-native-browser-stage={browserId} data-browser-presentation-id={presentation.occurrence.presentationId}
       ref={node => { element.current = node; if (typeof stageRef === 'function') stageRef(node); else if (stageRef) stageRef.current = node }}
       onPointerDown={down} onPointerUp={event => void up(event)} onPointerCancel={event => void up(event, true)}>
