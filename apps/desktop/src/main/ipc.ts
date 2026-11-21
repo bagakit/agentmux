@@ -921,9 +921,35 @@ export async function registerIpc(args: {
       ? await externalBrowsers.readStepResult(operationId, sequence, options)
       : await browsers.readStepResult(operationId, sequence, options)
   }
+  async function readBrowserTargets(workspaceId?: string): Promise<import('@agentmux/core').AgentMuxBrowserTargetsResult> {
+    if (workspaceId !== undefined) workspace(config, workspaceId)
+    let identities: Map<number, number> | null = null
+    try { identities = new Map(app.getAppMetrics().map(process => [process.pid, process.creationTime])) } catch { /* Process ownership remains unknown; catalog membership is separate. */ }
+    const live = [...browsers.resourceTargets(identities), ...externalBridge.list()]
+    const warnings: string[] = []
+    if (externalBridge.membershipCoverage === 'partial') warnings.push('Shared Browser membership is unconfirmed. Previously observed entries remain; retry discovery.')
+    let coverage: import('@agentmux/core').AgentMuxBrowserTargetsResult['coverage'] = 'partial'
+    let cold: import('@agentmux/core').AgentMuxBrowserTarget[] = []
+    let graph: import('@agentmux/core/spatial-graph').AgentMuxSpatialGraph | null = null
+    try {
+      const saved = await spatialState.read()
+      if (saved) {
+        graph = saved.graph
+        cold = coldBrowserTargets(graph, live, profileId => browsers.profileLabel(profileId))
+          .map(target => ({ ...target, resource: { state: 'cold', locations: [], processes: [] } }))
+        coverage = externalBridge.membershipCoverage
+      } else warnings.push('Saved Browser ownership is unconfirmed. Existing live targets remain usable; retry discovery.')
+    }
+    catch { warnings.push('Saved Browser discovery is unconfirmed. Existing live targets remain usable; retry discovery.') }
+    const targets = browserResourceLocations([...live, ...cold], graph).filter(row => workspaceId === undefined || row.workspaceId === workspaceId)
+    return { targets, coverage, ...(warnings.length ? { warning: warnings.join(' ') } : {}) }
+  }
   const executeControlOwner = async (
     request: AgentMuxControlRequest, signal?: AbortSignal
   ): Promise<AgentMuxControlResult> => {
+    if (request.operation === 'browser.targets') return { operation: request.operation, ...await readBrowserTargets(request.workspaceId) }
+    if (request.operation === 'browser.history') return projectBrowserControlResult({ operation: request.operation,
+      operations: await browsers.listOperationHistory(request.browserId) })
     if (request.operation === 'browser.operation' && request.resultRead) return projectBrowserControlResult({ operation: request.operation,
       ...await readBrowserOperationResult(request.operationId, request.resultRead, { getOperation: id => browsers.getOperation(id), readStepResult: readRetainedStepResult }) })
     if (request.operation === 'browser.release') return { operation: request.operation,
@@ -2365,29 +2391,7 @@ export async function registerIpc(args: {
       return !parent.isDestroyed() && answer.response === 1
     })
   })
-  handleWithEvent('browser:listTargets', async (event, workspaceId?: string) => {
-    if (workspaceId !== undefined) workspace(config, workspaceId)
-    let identities: Map<number, number> | null = null
-    try { identities = new Map(app.getAppMetrics().map(process => [process.pid, process.creationTime])) } catch { /* Process ownership remains unknown; catalog membership is separate. */ }
-    const live = [...browsers.resourceTargets(identities), ...externalBridge.list()]
-    const warnings: string[] = []
-    if (externalBridge.membershipCoverage === 'partial') warnings.push('Shared Browser membership is unconfirmed. Previously observed entries remain; retry discovery.')
-    let coverage: import('@agentmux/core').AgentMuxBrowserTargetsResult['coverage'] = 'partial'
-    let cold: import('@agentmux/core').AgentMuxBrowserTarget[] = []
-    let graph: import('@agentmux/core/spatial-graph').AgentMuxSpatialGraph | null = null
-    try {
-      const saved = await spatialState.read()
-      if (saved) {
-        graph = saved.graph
-        cold = coldBrowserTargets(graph, live, profileId => browsers.profileLabel(profileId))
-          .map(target => ({ ...target, resource: { state: 'cold', locations: [], processes: [] } }))
-        coverage = externalBridge.membershipCoverage
-      } else warnings.push('Saved Browser ownership is unconfirmed. Existing live targets remain usable; retry discovery.')
-    }
-    catch { warnings.push('Saved Browser discovery is unconfirmed. Existing live targets remain usable; retry discovery.') }
-    const targets = browserResourceLocations([...live, ...cold], graph).filter(row => workspaceId === undefined || row.workspaceId === workspaceId)
-    return { targets, coverage, ...(warnings.length ? { warning: warnings.join(' ') } : {}) }
-  })
+  handle('browser:listTargets', readBrowserTargets)
   handleWithEvent('browser:createExternalPairing', async (event, workspaceId: string) => {
     workspace(config, workspaceId)
     return await externalBridge.createPairing(workspaceId)
