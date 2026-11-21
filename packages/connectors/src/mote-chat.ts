@@ -276,7 +276,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     }
     const scope = ['history', input.target, input.actor ?? null, lane ?? null, ...(input.conversationKind ? [input.conversationKind] : [])], before = position(scope, input.cursor, Number.MAX_SAFE_INTEGER) as number
     const rows = this.store.generations(input.target.spaceId, before, (input.limit ?? 20) + 1, lane, input.actor, input.conversationKind), page = rows.slice(0, input.limit)
-    const generations = input.conversationKind === 'group' ? await Promise.all(page.map(async row => {
+    const generations = input.conversationKind === 'group' && !input.group ? await Promise.all(page.map(async row => {
       const generation = row.generation
       const name = await this.options.connections.metadata.get({ connectionId: row.connectionId, subject: { kind: 'conversation', externalConversationId: generation.externalConversationId } })
         .then(result => displayName(result.entry.observation.profile?.name), () => undefined)

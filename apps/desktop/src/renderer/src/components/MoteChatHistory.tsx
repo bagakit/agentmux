@@ -121,8 +121,9 @@ function ExternalGroupConversation({ head, target, hostingTarget, configure, act
     if (active) void read()
     return () => { lifetime.current++ }
   }, [active, head.generationId, read])
-  const available = [head, ...generations.filter(row => row.generationId !== head.generationId)]
-  const generation = available.find(row => row.generationId === selected) ?? head
+  const current = generations[0] ?? head
+  const available = generations.length ? generations : [head]
+  const generation = available.find(row => row.generationId === selected) ?? current
   return <>
     {configure ? <MoteGroupReplySettings scope={{ target, application, externalConversationId }} hostingTarget={hostingTarget} active={active} /> : null}
     <div className="mote-chat-actions mote-chat-generation-picker">
