@@ -4,7 +4,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { parseScheduleRpcParams, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
-import type { ContinuousProgressLoop, ScheduleCatalogEntry } from '@agentmux/core'
+import type { ContinuousProgressLoop, ScheduleCatalogEntry, ScheduleCategory } from '@agentmux/core'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../lib/api'
@@ -23,7 +23,12 @@ const Chevron = semanticIconComponent('navigation.down')
 const Check = semanticIconComponent('status.completed')
 const Schedule = semanticIconComponent('object.schedule')
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
-const sources = [{ value: 'all', label: 'All' }, { value: 'official', label: 'Official' }, { value: 'third-party', label: 'Third-party' }] as const
+const categories = [
+  { value: 'general', label: 'General' },
+  { value: 'agentmux', label: 'AgentMux' },
+  { value: 'scenario', label: 'Scenarios' }
+] as const satisfies readonly { value: ScheduleCategory; label: string }[]
+const categoryOf = (entry: ScheduleCatalogEntry) => entry.category ?? (entry.source === 'official' ? 'general' : 'scenario')
 const definitionKey = ({ pluginId, scheduleId, version, digest }: ScheduleCatalogEntry['reference']) =>
   JSON.stringify([pluginId, scheduleId, version, digest])
 
@@ -88,7 +93,7 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
   const [formError, setFormError] = useState<{ key: string; message: string }>()
   const [refresh, setRefresh] = useState(0)
   const [search, setSearch] = useState('')
-  const [sourceFilter, setSourceFilter] = useState<(typeof sources)[number]['value']>('all')
+  const [category, setCategory] = useState<ScheduleCategory | 'all'>('all')
   const [announcement, setAnnouncement] = useState('')
   const saved = useLauncherState(state => state.drafts[draftKey]?.schedule?.subscriptionForm)
   const defaults: ScheduleSubscriptionDraft = { thread: 'reuse', cadence: 'default', clock: '09:00', weekday: 1, minutes: '60', zone: timezone }
@@ -125,8 +130,13 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
     return confirmed
   }, [records, target])
   const normalized = search.trim().toLocaleLowerCase()
-  const definitions = (catalog?.definitions ?? []).filter(entry => (sourceFilter === 'all' || sourceFilter === entry.source) &&
-    (!normalized || [entry.title, entry.description, entry.reference.pluginId].some(value => value.toLocaleLowerCase().includes(normalized))))
+  const definitions = catalog?.definitions ?? []
+  const available = categories.filter(({ value }) => definitions.some(entry => categoryOf(entry) === value))
+  const selected = available.some(({ value }) => value === category) ? category : 'all'
+  const groups = available.filter(({ value }) => selected === 'all' || value === selected).map(({ value, label }) => ({
+    value, label, entries: definitions.filter(entry => categoryOf(entry) === value &&
+      (!normalized || [entry.title, entry.description, entry.reference.pluginId].some(text => text.toLocaleLowerCase().includes(normalized))))
+  })).filter(group => group.entries.length)
   const locked = operation.busy || !!operation.pending
   const blocked = !target || locked
   const pendingDefinition = operation.pending?.action === 'subscribe' ? operation.pending.params.definition : undefined
@@ -166,10 +176,11 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
             <input ref={searchField} type="search" aria-label="Search schedules" placeholder="Search schedules" value={search}
               onChange={event => setSearch(event.currentTarget.value)} />
           </label>
-          <div className="schedule-subscription-dialog__sources" role="group" aria-label="Schedule source">
-            {sources.map(source => <button key={source.value} type="button" aria-pressed={sourceFilter === source.value}
-              onClick={() => setSourceFilter(source.value)}>{source.label}</button>)}
-          </div>
+          {available.length > 1 ? <div className="schedule-subscription-dialog__categories" role="group" aria-label="Schedule category">
+            <button type="button" aria-pressed={selected === 'all'} onClick={() => setCategory('all')}>All</button>
+            {available.map(({ value, label }) => <button key={value} type="button" aria-pressed={selected === value}
+              onClick={() => setCategory(value)}>{label}</button>)}
+          </div> : null}
         </div>
 
         <div className="schedule-subscription-dialog__body">
@@ -181,12 +192,10 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
             <Button type="button" onClick={() => setRefresh(value => value + 1)}>Refresh catalog</Button>
           </div> : null}
           {!catalog && !catalogError ? <p className="schedule-subscription-dialog__message" role="status">Loading schedules…</p> : null}
-          {catalog && !definitions.length ? <p className="schedule-subscription-dialog__message">No matching schedules.</p> : null}
-          {(['official', 'third-party'] as const).map(source => {
-            const entries = definitions.filter(entry => entry.source === source)
-            if (!entries.length) return null
-            return <section key={source} className="schedule-subscription-dialog__group">
-              {sourceFilter === 'all' ? <h3>{source === 'official' ? 'Official' : 'Third-party'}</h3> : null}
+          {catalog && !groups.length ? <p className="schedule-subscription-dialog__message">No matching schedules.</p> : null}
+          {groups.map(({ value, label, entries }) => (
+            <section key={value} className="schedule-subscription-dialog__group">
+              {selected === 'all' ? <h3>{label}</h3> : null}
               <ul>
                 {entries.map(entry => {
                   const key = definitionKey(entry.reference)
@@ -207,7 +216,7 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
                       </div>
                       <div className="schedule-subscription-dialog__meta">
                         <span><Schedule size={13} aria-hidden />{scheduleRuleLabel(original ?? entry.defaultTiming)}</span>
-                        {source === 'third-party' ? <span>{entry.reference.pluginId} · v{entry.reference.version}</span> : null}
+                        {entry.source === 'third-party' ? <span>{entry.reference.pluginId} · v{entry.reference.version}</span> : null}
                       </div>
                       <div className="schedule-subscription-dialog__actions">
                         <Button type="button" className="schedule-subscription-dialog__options-button" aria-expanded={Boolean(expanded)}
@@ -228,7 +237,7 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
                 })}
               </ul>
             </section>
-          })}
+          ))}
         </div>
       </Dialog.Content>
     </DocumentOverlayPortal>

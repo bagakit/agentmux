@@ -100,7 +100,7 @@
   font: inherit;
   font-size: var(--fs-meta);
 }
-.schedule-subscription-dialog__sources {
+.schedule-subscription-dialog__categories {
   display: flex;
   gap: 2px;
   flex: none;
@@ -108,7 +108,7 @@
   border-radius: var(--radius-sm);
   background: var(--surface-2);
 }
-.schedule-subscription-dialog__sources button {
+.schedule-subscription-dialog__categories button {
   padding: 5px 9px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -119,9 +119,9 @@
   font-weight: 550;
   cursor: pointer;
 }
-.schedule-subscription-dialog__sources button:hover { color: var(--text); }
-.schedule-subscription-dialog__sources button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
-.schedule-subscription-dialog__sources button[aria-pressed="true"] { color: var(--text); background: var(--surface-1); border-color: var(--line-soft); }
+.schedule-subscription-dialog__categories button:hover { color: var(--text); }
+.schedule-subscription-dialog__categories button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
+.schedule-subscription-dialog__categories button[aria-pressed="true"] { color: var(--text); background: var(--surface-1); border-color: var(--line-soft); }
 
 .schedule-subscription-dialog__body { min-block-size: 0; overflow: auto; overscroll-behavior: contain; padding: 5px 22px 16px; }
 .schedule-subscription-dialog__announcement { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -203,7 +203,7 @@
   .schedule-subscription-dialog__heading { padding: 14px 14px 12px; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 9px; }
   .schedule-subscription-dialog__symbol { block-size: 34px; }
   .schedule-subscription-dialog__toolbar { align-items: stretch; flex-direction: column; gap: 8px; padding: 0 14px 8px; }
-  .schedule-subscription-dialog__sources { align-self: flex-start; }
+  .schedule-subscription-dialog__categories { align-self: flex-start; }
   .schedule-subscription-dialog__body { padding: 3px 14px 12px; }
   .schedule-subscription-dialog__row { grid-template-areas: "summary summary" "meta actions"; gap: 4px 8px; padding: 10px 8px; }
   .schedule-subscription-dialog__actions { margin-block-start: -1px; }
@@ -211,5 +211,5 @@
   .schedule-subscription-dialog__weekday, .schedule-subscription-dialog__time { grid-column: 1 / -1; }
 }
 @media (pointer: coarse) {
-  .schedule-subscription-dialog__actions > button, .schedule-subscription-dialog__sources button { min-block-size: 44px; }
+  .schedule-subscription-dialog__actions > button, .schedule-subscription-dialog__categories button { min-block-size: 44px; }
 }
