@@ -183,7 +183,8 @@ export class GoalPatrolOwner {
     const work = purpose === 'plan' ? undefined : await this.read(goalId, context)
     let target: DemandPatrolTarget | undefined
     if (goal.supervisorSessionId && (purpose !== 'plan' || planningHost !== undefined)) { try {
-      const resolved = await this.runtime.resolveGoalAgent(goal.supervisorSessionId, expectedSupervisor?.hostId ?? planningHost), session = resolved.status.session
+      // The caller's expected identity qualifies the original route; it does not pick a Host.
+      const resolved = await this.runtime.resolveGoalAgent(goal.supervisorSessionId, planningHost), session = resolved.status.session
       target = { hostId: resolved.hostId, agentSessionId: session.agentSessionId, runId: session.run.runId, providerId: session.providerId, workspacePath: session.workspacePath }
     } catch (e) { this.issues.set(key(goalId, operationId), describe(e)) } }
     if (expectedSupervisor && !matchesSupervisor(target, expectedSupervisor))
