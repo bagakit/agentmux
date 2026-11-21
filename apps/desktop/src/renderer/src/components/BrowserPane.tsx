@@ -142,7 +142,7 @@ function BrowserFrameSlot({ frame, publish, children }: {
 /** A local presentation keeps its content while its thin frame changes role or physical slot. */
 function BrowserPresentationView({ presentation, primary, primaryHomeId, slotId, renderPane, renderFrame }: {
   presentation: WorkbenchBrowserPresentation; primary: boolean; primaryHomeId: string; slotId: string
-  renderPane(presentation: WorkbenchBrowserPresentation): ReactNode
+  renderPane: RenderBrowserOccurrence
   renderFrame?: ((content: ReactNode, target: WorkbenchViewTarget) => ReactNode) | undefined
 }) {
   const [placement, setPlacement] = useState<BrowserFramePlacement | null>(null)
@@ -163,10 +163,28 @@ function BrowserPresentationView({ presentation, primary, primaryHomeId, slotId,
       retainedRegionId={presentation.occurrence.location.regionId} surface={presentation.target.surface}
       moteContextKey={presentation.target.moteContextKey} moteInputIntent={presentation.target.moteInputIntent}
       survey={presentation.target.surface === 'survey'} controlsOpen={presentation.target.controlsOpen} projection={presentation.target.projection}>
-      <WorkbenchPresentationContext.Consumer>{({ tabHostId }) => renderPane({ ...presentation,
-        visible: presentation.visible && frameVisible && tabHostId === targetId })}</WorkbenchPresentationContext.Consumer>
+      <WorkbenchPresentationContext.Consumer>{({ tabHostId }) => <BrowserPaneOccurrence render={renderPane} presentation={{ ...presentation,
+        visible: presentation.visible && frameVisible && tabHostId === targetId }} />}</WorkbenchPresentationContext.Consumer>
     </StableWorkbenchView>
   </>
+}
+
+type BrowserOccurrenceChrome = {
+  capsuleToolbarHost: HTMLSpanElement | null
+  setCapsuleToolbarHost(node: HTMLSpanElement | null): void
+  profileNoticeHost: HTMLDivElement | null
+  setProfileNoticeHost(node: HTMLDivElement | null): void
+  previewNoticeHost: HTMLDivElement | null
+  setPreviewNoticeHost(node: HTMLDivElement | null): void
+}
+type RenderBrowserOccurrence = (presentation: WorkbenchBrowserPresentation | undefined, chrome: BrowserOccurrenceChrome) => ReactNode
+
+/** Chrome targets belong to the mounted workface, including while its frame moves. */
+function BrowserPaneOccurrence({ presentation, render }: { presentation?: WorkbenchBrowserPresentation; render: RenderBrowserOccurrence }) {
+  const [capsuleToolbarHost, setCapsuleToolbarHost] = useState<HTMLSpanElement | null>(null)
+  const [profileNoticeHost, setProfileNoticeHost] = useState<HTMLDivElement | null>(null)
+  const [previewNoticeHost, setPreviewNoticeHost] = useState<HTMLDivElement | null>(null)
+  return render(presentation, { capsuleToolbarHost, setCapsuleToolbarHost, profileNoticeHost, setProfileNoticeHost, previewNoticeHost, setPreviewNoticeHost })
 }
 
 type BrowserPaneProps = Omit<Parameters<typeof BrowserPaneContent>[0], 'addressDraft' | 'connection'>
@@ -516,9 +534,6 @@ function BrowserPaneContent({
   /** One find row per Browser, in the presentation that asked: Chromium keeps one find session per page. */
   const [find, setFind] = useState<{ key: string; request: number } | null>(null)
   const openFind = (key: string) => setFind(current => ({ key, request: (current?.request ?? 0) + 1 }))
-  const [capsuleToolbarHost, setCapsuleToolbarHost] = useState<HTMLSpanElement | null>(null)
-  const [profileNoticeHost, setProfileNoticeHost] = useState<HTMLDivElement | null>(null)
-  const [previewNoticeHost, setPreviewNoticeHost] = useState<HTMLDivElement | null>(null)
   const [customViewport, setCustomViewport] = useState<string | null>(null)
   const [managementOpen, setManagementOpen] = useState(false)
   const [trafficOpen, setTrafficOpen] = useState(false)
@@ -1033,7 +1048,9 @@ function BrowserPaneContent({
   const moreOpeningPointer = useRef<number | null>(null)
 
   const defaultPresentationVisible = visible
-  const renderPane = (presentation?: WorkbenchBrowserPresentation): ReactNode => {
+  const renderPane: RenderBrowserOccurrence = (presentation, {
+    capsuleToolbarHost, setCapsuleToolbarHost, profileNoticeHost, setProfileNoticeHost, previewNoticeHost, setPreviewNoticeHost
+  }) => {
     const stagePresentation = presentation ?? primaryStage
     const key = presentation?.occurrence.presentationId ?? tab.browserId
     let addressInput = addressInputs.current.get(key)
@@ -1602,7 +1619,7 @@ function BrowserPaneContent({
   const contentSlot = (presentation: WorkbenchBrowserPresentation) => `browser-pane-content:${JSON.stringify([tab.regionId, tab.browserId, browserPresentationContentKey(presentation)])}`
   const panePresentations = renderPresentationFrame ? presentations : primary ? [primary] : []
   return <>
-    {primary ? <div id={primaryHomeId} className="workbench-region-slot" /> : panePresentations.length === 0 ? renderPane() : null}
+    {primary ? <div id={primaryHomeId} className="workbench-region-slot" /> : panePresentations.length === 0 ? <BrowserPaneOccurrence render={renderPane} /> : null}
     {discussion.dialog}
     {creationOptions ? <BrowserAgentCreationOptionsDialog browserId={tab.browserId} context={creationOptions.context} hostLabel={creationOptions.hostLabel}
       ownerDocument={creationOptions.document} preparationIssue={creationOptions.preparationIssue} onClose={() => setCreationOptions(null)} onCreate={options => startBrowserAgent(creationOptions.target,

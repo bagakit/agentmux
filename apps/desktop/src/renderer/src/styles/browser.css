@@ -321,6 +321,7 @@
 .browser-toolbar__preview-status { flex: none; }
 .browser-toolbar__preview-status:empty { display: none; }
 .browser-presentation-notice.service-disclosure { padding-inline: 0; }
+.browser-toolbar .browser-presentation-notice > .service-disclosure__trigger { width: 27px; height: 27px; justify-content: center; }
 .browser-presentation-notice .service-disclosure__content > p { margin: var(--sp-2) 0 var(--sp-3); }
 .browser-presentation > .browser-presentation-notice { position: absolute; inset-block-start: var(--sp-1); inset-inline-end: var(--sp-2); z-index: 1; }
 
