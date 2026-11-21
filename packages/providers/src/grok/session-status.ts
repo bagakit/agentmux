@@ -238,7 +238,7 @@ export function grokNativeStatus(services: GrokProcessServices & {
         const assertCurrent = async (): Promise<void> => {
           await witness.assertCurrent()
           const current = await lstat(original.path, { bigint: true })
-          if (!current.isFile() || current.dev !== original.stat.dev || current.ino !== original.stat.ino ||
+          if (!current.isFile() || current.dev !== original.stat.dev || current.ino !== original.stat.ino || current.size !== BigInt(extent) ||
               await services.nativeProcessBirth(processId, signal) !== birth) throw new AgentMuxError(
             'The original native startup source changed.', 'AGENT_NATIVE_STATUS_SOURCE_CHANGED')
         }

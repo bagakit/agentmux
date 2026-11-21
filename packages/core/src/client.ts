@@ -493,6 +493,7 @@ type InputStartupRead = {
   target: string
   controller: AbortController
   result: Promise<import('./agent-input-wait.js').AgentInputWaitReason | null | undefined>
+  retry?: ReturnType<typeof setTimeout>
 }
 
 type InputWaitingContext = {
@@ -8365,8 +8366,27 @@ export class AgentMuxClient {
   }
 
   private clearInputStartupRead(recipient: string): void {
-    this.inputStartupReads.get(recipient)?.controller.abort()
+    const read = this.inputStartupReads.get(recipient)
+    read?.controller.abort()
+    clearTimeout(read?.retry)
     this.inputStartupReads.delete(recipient)
+  }
+
+  /** A cold read can precede the native startup append. Recheck only while the
+   * same retained Run has pending input. Diagnostic records and input stay untouched. */
+  private retryResumedTerminalStartup(read: InputStartupRead, session: AgentMuxAgentSession, attempts = 0): void {
+    if (read.controller.signal.aborted) return
+    read.retry = setTimeout(async () => {
+      if (read.controller.signal.aborted || !this.connected) return
+      const current = this.registry.findByRun(session.run)
+      if (!current || current.agentSessionId !== session.agentSessionId || this.inputWaitingTarget(current) !== read.target) return
+      const signal = AbortSignal.any([read.controller.signal, AbortSignal.timeout(5_000)])
+      try {
+        const live = await observePromptInput(signal, () => this.kernel.status(session.run.runId))
+        if (live.state.type !== 'running' || await observePromptInput(signal, () => this.confirmResumedTerminalStartup(current, live, signal))) return
+      } catch { /* A missed observation does not settle the saved input. */ }
+      this.retryResumedTerminalStartup(read, session, attempts + 1)
+    }, Math.min(30_000, 1_000 * 4 ** Math.min(attempts, 3))).unref()
   }
 
   private observeWaitingInputStartup(context: InputWaitingContext, session: AgentMuxAgentSession,
@@ -8386,6 +8406,10 @@ export class AgentMuxClient {
         }) }
       this.inputStartupReads.set(recipient, next)
       read = next
+      if (session.hostId === 'local' && session.nativeBinding?.source === 'semantic-resume-target' &&
+          this.providers.get(session.providerId).readTerminalStartup) {
+        void next.result.then(reason => { if (reason) this.retryResumedTerminalStartup(next, session) })
+      }
     }
     const observed = read
     void observed.result.then(async reason => {
