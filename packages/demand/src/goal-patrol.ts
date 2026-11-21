@@ -6,6 +6,9 @@ import { demandExecutionReferences, parseDemandExecutionReference, parseDemandPr
   demandExecutionKey, demandProgressBusinessCurrent, demandResponsibilityScope, latestDemandProgress, type DemandExecutionReference, type DemandProgressInput } from './responsibility.js'
 
 export type DemandPatrolTarget = { agentSessionId: string; hostId: string; runId: string; providerId: string; workspacePath: string; runtimeId?: string }
+export type DemandPatrolBinding = Pick<DemandPatrolTarget, 'agentSessionId' | 'hostId' | 'runId'>
+export const matchesDemandPatrolBinding = (target: DemandPatrolTarget | undefined, expected: DemandPatrolBinding): boolean =>
+  target?.hostId === expected.hostId && target.agentSessionId === expected.agentSessionId && target.runId === expected.runId
 export type GoalConfirmationRecipient = Pick<DemandPatrolTarget, 'agentSessionId' | 'hostId'>
 type DemandPatrolPurpose = 'plan' | 'confirmation' | 'advance'
 export type DemandPatrolAttempt = { operationId: string; actionOperationId: string; intentId: string; target: DemandPatrolTarget; agentMuxNote: string;
@@ -20,6 +23,20 @@ export type DemandPatrol = { purpose?: DemandPatrolPurpose; planRevision?: numbe
   requestedAt: number; attempts: DemandPatrolAttempt[]; report?: DemandPatrolReport }
 export type DemandPatrolPreparation = Omit<DemandPatrol, 'requestedAt' | 'attempts' | 'report' | 'alignment' | 'purpose'> & {
   purpose?: 'plan' | 'advance'; attempt?: Omit<DemandPatrolAttempt, 'preparedAt' | 'attemptedAt' | 'supersededAt'>
+  expectedSupervisor?: DemandPatrolBinding; assignAtUpdatedAt?: number; coalesceWith?: string
+}
+
+export function demandPatrolByRequest(patrols: readonly DemandPatrol[] | undefined, operationId: string) {
+  return patrols?.find(patrol => patrol.operationId === operationId || patrol.requestOperationIds?.includes(operationId))
+}
+
+export function pendingDemandPatrol(goal: Demand, purpose: DemandPatrol['purpose'], expectedScope: string) {
+  const patrols = goal.patrols ?? []
+  for (let index = patrols.length - 1; index >= 0; index--) {
+    const patrol = patrols[index]!
+    if (patrol.purpose === purpose && patrol.expectedScope === expectedScope &&
+        !patrol.report && !completedGoalPlanRequest(goal, patrol)) return patrol
+  }
 }
 
 function obj(value: unknown, keys: readonly string[]): Record<string, unknown> {
@@ -69,16 +86,17 @@ export function parseDemandPatrols(value: unknown): DemandPatrol[] {
     if (recipientHostId ? !supervisor || !alignment?.confirmedAt || p.report !== undefined || p.executions.length
       : p.recipientHostId !== undefined) throw new Error('Goal confirmation notice requires its confirmed revision and original recipient')
     const requestOperationIds = p.requestOperationIds === undefined ? undefined : (() => {
-      if (!Array.isArray(p.requestOperationIds) || p.purpose !== 'plan') throw new Error('Planning request aliases must be original operation IDs')
-      const ids = p.requestOperationIds.map(text)
-      if (new Set(ids).size !== ids.length) throw new Error('Duplicate planning operation alias')
-      return ids
+      if (!Array.isArray(p.requestOperationIds) || p.purpose === 'confirmation' || p.purpose === 'advance') throw new Error('Patrol request aliases must be original operation IDs')
+      return p.requestOperationIds.map(text)
     })()
     const requested = obj(p.requestedBy, ['kind', 'id'])
     if (!['agent', 'user', 'device'].includes(String(requested.kind))) throw new Error('Patrol requester is invalid')
     if (p.purpose === 'confirmation' && requested.kind === 'agent') throw new Error('A Goal confirmation notice requires its original person or device')
     const operationId = text(p.operationId)
-    if (seen.has(operationId)) throw new Error('Duplicate original patrol'); seen.add(operationId)
+    for (const requestId of [operationId, ...requestOperationIds ?? []]) {
+      if (seen.has(requestId)) throw new Error('Duplicate original patrol request')
+      seen.add(requestId)
+    }
     const report = p.report === undefined ? undefined : (() => {
       const r = obj(p.report, ['operationId', 'summary', 'grounding', 'progress', 'status', 'nextOwner', 'authorAgentSessionId', 'reportingRunId', 'reportedAt', 'applied', 'reason'])
       if (typeof r.applied !== 'boolean') throw new Error('Patrol report application is invalid')
@@ -90,16 +108,17 @@ export function parseDemandPatrols(value: unknown): DemandPatrol[] {
     if (recipientHostId && attempts.some(entry => entry.target.hostId !== recipientHostId || entry.target.agentSessionId !== supervisor) ||
         p.purpose === 'advance' && (attempts.length !== 1 || !attempts[0]!.target.runtimeId || attempts[0]!.supersededAt))
       throw new Error('The confirmation input must use its original recipient')
-    return { ...(p.purpose === 'plan' ? { purpose: 'plan' as const, planRevision: p.planRevision as number, ...(requestOperationIds ? { requestOperationIds } : {}) }
+    return { ...(p.purpose === 'plan' ? { purpose: 'plan' as const, planRevision: p.planRevision as number }
       : recipientHostId ? { purpose: p.purpose === 'advance' ? 'advance' as const : 'confirmation' as const, recipientHostId } : {}), operationId, expectedScope: text(p.expectedScope),
+      ...(requestOperationIds ? { requestOperationIds } : {}),
       executions: p.executions.map(parseDemandExecutionReference), ...(alignment ? { alignment } : {}),
       supervisorAgentSessionId: supervisor, context: text(p.context),
       requestedBy: { kind: requested.kind as DemandPatrol['requestedBy']['kind'], id: text(requested.id) }, requestedAt: time(p.requestedAt), attempts, ...(report ? { report } : {}) }
   })
 }
-export function assertPatrolExecutions(goal: Pick<Demand, 'dispatches' | 'delegations'>, patrol: Pick<DemandPatrol, 'executions'>): void {
+export function assertPatrolExecutions(goal: Pick<Demand, 'dispatches' | 'delegations'>, patrol: Pick<DemandPatrol, 'executions'>, allowEmpty: boolean): void {
   const refs = demandExecutionReferences(goal)
-  if (!patrol.executions.length || patrol.executions.some(ref => !refs.some(original => sameDemandExecution(original, ref))) ||
+  if ((!patrol.executions.length && (!allowEmpty || refs.length > 0)) || patrol.executions.some(ref => !refs.some(original => sameDemandExecution(original, ref))) ||
     new Set(patrol.executions.map(ref => JSON.stringify([ref.kind, ref.operationId]))).size !== patrol.executions.length) throw new Error('Patrol must retain original executions from this Goal')
 }
 

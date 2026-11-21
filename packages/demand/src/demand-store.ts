@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { parseDemandAgentReference, parseDemandAgentReferences, demandAgentReferenceKey, mergeDemandAgentReferences, type DemandAgentReference } from './agent-reference.js'
 import { currentGoalCloseoutInput, discussionInputBinding, nextGoalCloseoutWorkRound, parseDemandDiscussionInput, parseDemandDiscussionInputs, parseDemandDiscussionIntent, revokeGoalCloseoutInput, type DemandDiscussionInput, type DemandDiscussionIntent, type DiscussionInputBinding } from './discussion.js'
-import { demandPatrolScope, goalAdvancement, completedGoalPlanRequest, currentGoalConfirmationNotice, assertPatrolExecutions, parseDemandPatrols, parseDemandPatrolAttempt, parseDemandPatrolReportInput, type DemandPatrolPreparation, type DemandPatrolAttempt, type DemandPatrolReportInput, type GoalConfirmationRecipient } from './goal-patrol.js'
+import { demandPatrolScope, demandPatrolByRequest, matchesDemandPatrolBinding, pendingDemandPatrol, goalAdvancement, completedGoalPlanRequest, currentGoalConfirmationNotice, assertPatrolExecutions, parseDemandPatrols, parseDemandPatrolAttempt, parseDemandPatrolReportInput, type DemandPatrolPreparation, type DemandPatrolAttempt, type DemandPatrolReportInput, type GoalConfirmationRecipient } from './goal-patrol.js'
 import { parseDemandDispatch, parseDemandDispatchIntent, parseDemandDispatchRequest, parseDemandDispatches, qualifiedDemandDispatch, runBoundDemandDispatch, sameDemandDispatchIntent, type DemandDispatch, type DemandDispatchIntent, type DemandDispatchRequest, type DemandDispatchRequestOrigin, type DemandDispatchRejection } from './dispatch.js'
 import { parseDemandDelegationRuntimeIdentity, type DemandDelegationRuntimeIdentity, parseDemandDelegationIntent, parseDemandDelegations, parseDemandDelegationReportInput, parseDemandDelegationCollectionInput, parseDemandDelegationCollector, sameDemandDelegationIntent, validateDemandDelegationReport,
   parseDemandDelegationAttentionInput, sameDemandDelegationAttention, delegationWorkerHostId, goalAllowsDelegation, sameGoalPlanPredecessors,
@@ -290,6 +290,18 @@ function replaceGoalGrounding(goal: Demand, next: NonNullable<Demand['grounding'
       !goal.acceptedResults?.some(item => item.submissionId === previous.submissionId))
     goal.acceptedResults = [...goal.acceptedResults ?? [], previous]
   goal.grounding = next
+}
+
+function applyGoalTeam(goal: Demand, patch: Pick<UpdateDemandInput, 'sessionIds' | 'assigneeSessionIds' | 'supervisorSessionId'>) {
+  if (patch.sessionIds !== undefined) goal.sessionIds = [...patch.sessionIds]
+  if (patch.assigneeSessionIds !== undefined) {
+    goal.assigneeSessionIds = [...patch.assigneeSessionIds]
+    goal.sessionIds = mergeDemandAgentReferences(goal.sessionIds, patch.assigneeSessionIds)
+  }
+  if (Object.hasOwn(patch, 'supervisorSessionId')) {
+    goal.supervisorSessionId = patch.supervisorSessionId ?? null
+    if (goal.creationOrigin) goal.creationOrigin.supervisorDefaultPending = false
+  }
 }
 
 function changeGoalWorkStatus(goal: Demand, next: DemandStatus) {
@@ -671,16 +683,32 @@ export class DemandStore {
   async preparePatrol(id: string, input: DemandPatrolPreparation): Promise<DemandReceipt> {
     return this.mutate('patrol.prepare', snapshot => {
       const goal = findDemand(snapshot, id, this.storePath)
-      const priorGoal = snapshot.demands.find(item => item.patrols?.some(p => (p.operationId === input.operationId || p.requestOperationIds?.includes(input.operationId))))
-      if (priorGoal) {
-        if (priorGoal.id !== id || priorGoal.patrols!.find(p => (p.operationId === input.operationId || p.requestOperationIds?.includes(input.operationId)))!.purpose !== input.purpose) this.rejectDelegation('This patrol operation belongs to another original Goal.')
+      const { expectedSupervisor, assignAtUpdatedAt, coalesceWith, attempt, ...request } = input
+      const original = demandPatrolByRequest(goal.patrols, input.operationId)
+      if (original) {
+        if (original.purpose !== input.purpose || expectedSupervisor && !matchesDemandPatrolBinding(original.attempts[0]?.target, expectedSupervisor))
+          this.rejectDelegation('This original operation belongs to another patrol purpose or Supervisor.')
         return { unchanged: goal }
+      }
+      if (snapshot.demands.some(other => other.id !== id && demandPatrolByRequest(other.patrols, input.operationId)))
+        this.rejectDelegation('This patrol operation belongs to another original Goal.')
+      if (assignAtUpdatedAt !== undefined) {
+        if (input.purpose !== undefined || input.requestedBy.kind === 'agent' || !expectedSupervisor || !matchesDemandPatrolBinding(attempt?.target, expectedSupervisor) ||
+            goal.updatedAt !== assignAtUpdatedAt || goal.status === 'done' || goal.status === 'cancelled')
+          this.rejectDelegation('The Goal assignment or original Supervisor binding changed before saving. Read the current Goal.')
+        const supervisorSessionId = expectedSupervisor.agentSessionId
+        applyGoalTeam(goal, { supervisorSessionId, assigneeSessionIds: mergeDemandAgentReferences(goal.assigneeSessionIds, [supervisorSessionId]) })
       }
       if (demandPatrolScope(goal, input.purpose) !== input.expectedScope || goal.supervisorSessionId !== input.supervisorAgentSessionId)
         this.rejectDelegation('The frozen Goal responsibility changed before inspection preparation.')
-      const retained = [...goal.patrols ?? []].reverse().find(p => !p.report && p.purpose === input.purpose && !completedGoalPlanRequest(goal, p) && p.expectedScope === input.expectedScope)
+      const retained = coalesceWith
+        ? goal.patrols?.find(p => p.operationId === coalesceWith && p.purpose === input.purpose && p.expectedScope === input.expectedScope)
+        : pendingDemandPatrol(goal, input.purpose, input.expectedScope)
+      if (coalesceWith && !retained) this.rejectDelegation('The original patrol changed before coalescing. Read its original request.')
       if (retained) {
-        if (input.purpose !== 'plan') return { unchanged: goal }
+        if (input.purpose === 'advance') return { unchanged: goal }
+        if (expectedSupervisor && !matchesDemandPatrolBinding(retained.attempts[0]?.target, expectedSupervisor))
+          this.rejectDelegation('The original patrol is retained for another Supervisor binding.')
         retained.requestOperationIds = [...retained.requestOperationIds ?? [], input.operationId]
         goal.updatedAt = Math.max(Date.now(), goal.updatedAt + 1)
         return goal
@@ -691,9 +719,9 @@ export class DemandStore {
             scope.author.kind !== input.requestedBy.kind || !input.attempt ||
             scope.author.kind === 'agent' && scope.author.runtimeId !== input.attempt.target.runtimeId)
           this.rejectDelegation('The authenticated Goal advancement scope or exact Supervisor changed before reminder preparation.')
-      } else if (input.purpose !== 'plan') assertPatrolExecutions(goal, input)
+      } else if (input.purpose !== 'plan') assertPatrolExecutions(goal, input, assignAtUpdatedAt !== undefined)
       if (input.attempt && input.attempt.target.agentSessionId !== goal.supervisorSessionId) this.rejectDelegation('The original patrol target is not this Goal Supervisor.')
-      const now = Date.now(), { attempt, ...request } = input
+      const now = Date.now()
       const patrol = parseDemandPatrols([{ ...request, ...(goal.alignment ? { alignment: goal.alignment } : {}), requestedAt: now, attempts: attempt ? [{ ...attempt, preparedAt: now }] : [] }])[0]!
       goal.patrols = [...goal.patrols ?? [], patrol]; goal.updatedAt = Math.max(now, goal.updatedAt + 1)
       return goal
@@ -1495,15 +1523,7 @@ export class DemandStore {
       if (patch.priority !== undefined) demand.priority = ensurePriority(patch.priority, 'priority') ?? demand.priority
       if (patch.projectId !== undefined) demand.projectId = patch.projectId
       if (patch.projectName !== undefined) demand.projectName = patch.projectName
-      if (patch.sessionIds !== undefined) demand.sessionIds = [...patch.sessionIds]
-      if (patch.assigneeSessionIds !== undefined) {
-        demand.assigneeSessionIds = [...patch.assigneeSessionIds]
-        demand.sessionIds = mergeDemandAgentReferences(demand.sessionIds, patch.assigneeSessionIds)
-      }
-      if (Object.hasOwn(patch, 'supervisorSessionId')) {
-        demand.supervisorSessionId = patch.supervisorSessionId ?? null
-        if (demand.creationOrigin) demand.creationOrigin.supervisorDefaultPending = false
-      }
+      applyGoalTeam(demand, patch)
       if (patch.tags !== undefined) demand.tags = [...patch.tags]
       if (patch.plannedStartAt !== undefined) demand.plannedStartAt = patch.plannedStartAt
       if (patch.targetAt !== undefined) demand.targetAt = patch.targetAt

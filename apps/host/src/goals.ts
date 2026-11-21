@@ -211,7 +211,7 @@ export function createHostGoals(options: {
     if (failures.length) throw new AggregateError(failures, 'Some original Goal observers could not start; healthy domains and Agents remain available.')
   })()
   const discussions = createHostGoalDiscussions({ configurationPath: options.configurationPath, demands, ...(options.spatial ? { spatial: options.spatial } : {}), runtime,
-    requestPlan: (id, op, context, authority) => patrol.request(id, op, context, authority, 'plan'),
+    requestPlan: (id, op, context, authority) => patrol.request(id, op, context, authority, { purpose: 'plan' }),
     confirmParticipation: (input, context) => participation.confirm(input, context),
     call: (method, params, context, hostId = 'local') => options.coreCall(hostId, method, params, context) })
   const participation = createGoalParticipationOwner({ demands, client: exact,

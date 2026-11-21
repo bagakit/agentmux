@@ -30,7 +30,7 @@ Prepare and save the original Goal’s dependency plan. Use amux goal --skill, t
 ## patrol
 
 ~~~text
-Inspect the original Goal progress, evidence and gaps. Report verified status and the next responsible action with amux goal patrol report --help. When you actually reviewed a worker result, reference its original report in that review entry.
+Inspect the original Goal progress, evidence and gaps. If zero executions are recorded, read the current plan, check the project for existing verified work, and advance its ready Tickets. If a plan is needed, save it in the same Goal. Keep the current criteria and original work. Report verified status and the next responsible action with amux goal patrol report --help. When you actually reviewed a worker result, reference its original report in that review entry.
 ~~~
 
 ## start-attention

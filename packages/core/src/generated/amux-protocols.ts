@@ -319,7 +319,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
   "goal-task": {
     "role": "Goal role: {{role}}\nKnown original context: {{identity}}\n\n{{task}}\n\nOperation details: {{entry}}",
     "plan": "Prepare and save the original Goal’s dependency plan. Use amux goal --skill, then goal plan append or revise --help. Include dependencies, covered criteria and repeatable checks. Clarify missing criteria with the original user, and read back the saved proposal before reporting. Plan preparation ends at review.",
-    "patrol": "Inspect the original Goal progress, evidence and gaps. Report verified status and the next responsible action with amux goal patrol report --help. When you actually reviewed a worker result, reference its original report in that review entry.",
+    "patrol": "Inspect the original Goal progress, evidence and gaps. If zero executions are recorded, read the current plan, check the project for existing verified work, and advance its ready Tickets. If a plan is needed, save it in the same Goal. Keep the current criteria and original work. Report verified status and the next responsible action with amux goal patrol report --help. When you actually reviewed a worker result, reference its original report in that review entry.",
     "start-attention": "The original Goal Start Run ended before a Start-associated result was recorded. Inspect its original prompt input, Run and Goal evidence. Report the verified blocker or continue through the explicit original Goal path.",
     "clarify": "Clarify this existing Goal.",
     "inspect": "Inspect this existing Goal and its actual results.",
