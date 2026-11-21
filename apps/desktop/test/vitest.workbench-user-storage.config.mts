@@ -28,6 +28,11 @@ export default defineConfig({ ...base,
       }
       return { code: source, map: null }
     }
+    if (mutation === 'checkpoint-waits-for-drain' && file === 'apps/desktop/src/renderer/src/lib/persisted-ui-writer.ts') {
+      const anchor = '      return receipt'
+      if (source.split(anchor).length !== 2) throw Error('Missing exact checkpoint receipt mutation anchor')
+      return { code: source.replace(anchor, '      return receipt.then(() => flush())'), map: null }
+    }
     if (mutation === 'drop-newer-input' && file === 'apps/desktop/src/renderer/src/lib/persisted-ui-writer.ts') {
       const anchor = 'pending.get(name) === value'
       if (source.split(anchor).length !== 2) throw Error('Missing late ACK mutation anchor')
@@ -50,9 +55,9 @@ export default defineConfig({ ...base,
       return { code: source.replace(anchor, 'await port.writeWorkbenchState(held)\n      const imported = held'), map: null }
     }
     if (mutation === 'drop-clear-barrier' && file === 'apps/desktop/src/renderer/src/lib/persisted-ui-writer.ts') {
-      const anchor = 'if (removals.has(name)) continue'
+      const anchor = 'if (!removals.has(entry[0]))'
       if (source.split(anchor).length !== 2) throw Error('Missing per-key clear barrier mutation anchor')
-      return { code: source.replace(anchor, 'if (false) continue'), map: null }
+      return { code: source.replace(anchor, 'if (true)'), map: null }
     }
   } }],
   test: { ...base.test, include: ['apps/desktop/test/workbench-user-storage.test.ts', 'apps/desktop/test/workbench-user-state-consumer.test.ts'],

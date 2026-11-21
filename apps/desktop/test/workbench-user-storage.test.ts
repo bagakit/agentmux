@@ -168,6 +168,7 @@ it.each([false, true])('uses exact archive ACK references without another save o
     expect(observed).toHaveBeenCalledOnce()
     expect(commit).toHaveBeenCalledExactlyOnceWith(new Set(['same-owner']))
     expect(latest).toEqual(laterEdit ? [later] : [])
+    await doc.persistent.flush()
     expect(write).toHaveBeenCalledTimes(laterEdit ? 2 : 1)
     if (laterEdit) expect(JSON.parse(write.mock.calls[1]![0]).inputQueueDelta.changes).toEqual([
       { ownerKey: 'same-owner', order: [later.operationId], upsert: [{ operationId: later.operationId, entry: later }], remove: [] }
@@ -321,4 +322,97 @@ it('overlapping clears retain their individual barriers before saving the latest
   await Promise.all([saving, first, second])
   await writer.flush()
   expect(events).toEqual(['write:Original', 'remove', 'remove', 'write:After both clears'])
+})
+
+it('an exact checkpoint completes while a later unrelated projection is still waiting for storage', async () => {
+  const original = Promise.withResolvers<void>()
+  const later = Promise.withResolvers<void>()
+  const unrelated = Promise.withResolvers<void>()
+  const writes: string[] = []
+  const writer = createBatchedPersistentStorage<{ draft: string }>({
+    getItem: async () => null,
+    removeItem: async () => {},
+    async writeProjection(name, { state }) {
+      writes.push(state.draft)
+      if (state.draft === 'in flight') await original.promise
+      if (state.draft === 'later request') await later.promise
+      if (name === 'unrelated') await unrelated.promise
+    }
+  })
+  writer.storage.setItem('current', { state: { draft: 'in flight' } })
+  const flush = writer.flush()
+  let confirmed = false
+  const first = Promise.resolve(writer.checkpoint('launcher', { state: { draft: 'first request' } })).then(() => { confirmed = true })
+  const second = Promise.resolve(writer.checkpoint('launcher', { state: { draft: 'later request' } }))
+  writer.storage.setItem('unrelated', { state: { draft: 'background edit' } })
+  try {
+    original.resolve()
+    await vi.waitFor(() => expect(writes).toContain('later request'))
+    expect(confirmed).toBe(true)
+    later.resolve()
+    await vi.waitFor(() => expect(writes).toContain('background edit'))
+    expect(writes).toEqual(['in flight', 'first request', 'later request', 'background edit'])
+    expect(writer.pending()).toBe(true)
+  } finally {
+    original.resolve()
+    later.resolve()
+    unrelated.resolve()
+    await Promise.all([first, second, flush])
+  }
+  expect(writer.pending()).toBe(false)
+})
+
+it('a later explicit checkpoint observes its own storage reply window', async () => {
+  vi.useFakeTimers()
+  const first = Promise.withResolvers<void>()
+  const second = Promise.withResolvers<void>()
+  const writes: string[] = []
+  const writer = createBatchedPersistentStorage<{ draft: string }>({
+    getItem: () => null,
+    removeItem: () => {},
+    writeProjection(_name, { state }) {
+      writes.push(state.draft)
+      return state.draft === 'earlier' ? first.promise : second.promise
+    }
+  })
+  const earlier = writer.checkpoint('workbench', { state: { draft: 'earlier' } })
+  const later = writer.checkpoint('launcher', { state: { draft: 'later' } })
+  const completion = Promise.all([earlier, later])
+  void completion.catch(() => {})
+  try {
+    await vi.advanceTimersByTimeAsync(USER_SAVE_REPLY_MS - 1)
+    first.resolve()
+    await vi.advanceTimersByTimeAsync(2)
+    expect(writes).toEqual(['earlier', 'later'])
+    second.resolve()
+    await completion
+  } finally {
+    first.resolve()
+    second.resolve()
+    await completion.catch(() => {})
+    vi.useRealTimers()
+  }
+})
+
+it('a checkpoint requested from a rejected receipt survives the previous observation ending', async () => {
+  vi.useFakeTimers()
+  const writes: string[] = []
+  const writer = createBatchedPersistentStorage<{ draft: string }>({
+    getItem: () => null,
+    removeItem: () => {},
+    async writeProjection(_name, { state }) {
+      writes.push(state.draft)
+      if (writes.length === 1) throw new Error('No original storage acknowledgement')
+    }
+  })
+  let confirmed = false
+  const retry = Promise.resolve(writer.checkpoint('launcher', { state: { draft: 'captured request' } }))
+    .catch(() => writer.checkpoint('launcher', { state: { draft: 'captured request' } }))
+    .then(() => { confirmed = true })
+  try {
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(confirmed).toBe(true)
+    expect(writes).toEqual(['captured request', 'captured request'])
+    await retry
+  } finally { vi.useRealTimers() }
 })
