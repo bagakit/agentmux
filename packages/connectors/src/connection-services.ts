@@ -8,7 +8,7 @@ import { ConnectionHost, type ConnectionAdapter } from './connection-host.js'
 import { ConnectionApiHost } from './connection-api.js'
 import { RoomBindingHost, type RoomBindingHostOptions } from './room-binding.js'
 import { RoomProvisioningHost } from './room-provisioning.js'
-import { PublicationHost, type PublicationConversationPort } from './publication-host.js'
+import { PublicationHost, type PublicationBindingsPort, type PublicationConversationPort } from './publication-host.js'
 import { PublicationStore } from './publication-store.js'
 import { DurableIngressHost, type DurableIngressOptions } from './durable-ingress.js'
 import { ConnectionReceivers } from './connection-receivers.js'
@@ -71,7 +71,7 @@ export async function createConnectionServices(options: { directory: string | un
         const moteChat = options.moteChat ? new MoteChatHost({ connections, sharedAudience: reference => { if (!bindings) throw new Error('Original publication owner unavailable'); return bindings.listCurrent(reference) }, ...(bindings ? { ordinaryAudience: reference => bindings.audience(reference) } : {}), ...(options.bindings?.executionRuntimeId ? { executionRuntimeId: options.bindings.executionRuntimeId } : {}), publication: () => publication, ...(options.moteChat.replyAtOriginalOwner ? { replyAtOriginalOwner: options.moteChat.replyAtOriginalOwner } : {}), ...(options.moteChat.main ? { main: options.moteChat.main } : {}),
           session: async (hostId, sessionId, executionRuntimeId) => options.ingress?.core(hostId, executionRuntimeId)?.readAgentSession(sessionId, executionRuntimeId) ?? null, agents: options.moteChat.agents, assertTarget: options.moteChat.assertTarget,
           ...(options.moteChat.assertReady ? { assertReady: options.moteChat.assertReady } : {}), ...(options.moteChat.member ? { member: options.moteChat.member } : {}), ingress: () => ingress }) : undefined
-        const routing = bindings && moteChat ? composeMoteChatBindings(bindings, moteChat) : bindings
+        const routing: PublicationBindingsPort | undefined = bindings && moteChat ? composeMoteChatBindings(bindings, moteChat) : bindings
         if (bindings) connections.bindings = moteChat ? {
           bind: (input, context) => bindings.bind(input, context),
           pause: (input, context) => bindings.pause(input, context),
