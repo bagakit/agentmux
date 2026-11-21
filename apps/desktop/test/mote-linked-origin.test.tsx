@@ -279,7 +279,9 @@ it('reads linked Group Threads at their original Runtime', async () => {
   const group = groupBase([{ moteId: linkedMoteGroupMemberId(b.link.target), reference: b.link.target, name: '彼方 Thread',
     role: 'member', state: 'active', thread: { runtimeId: b.link.target.runtimeId, agentSessionId: sharedThread } }])
   const { app } = await exposeGroup(group, transport, b)
-  await moteClick(button('彼方 Thread', app.panel()))
+  await moteClick(button('Club 成员', app.panel()))
+  const views = app.panel().querySelector('.mote-group__conversation-views')!
+  await moteClick(button('彼方 Thread', views))
   const thread = app.panel().querySelector('.mote-group__original-thread')!
   expect(thread).not.toBeNull()
   await vi.waitFor(() => expect(a.readConversation.mock.calls.length + b.readConversation.mock.calls.length).toBeGreaterThan(0))
@@ -300,7 +302,7 @@ it('reads linked Group Threads at their original Runtime', async () => {
   expect(thread.textContent).toContain('Original Group Thread on peer-b')
   expect(a.readConversation).not.toHaveBeenCalled()
   transport.routes.set(b.id, originalCarrier)
-  await moteClick(button('群聊', app.panel()))
+  await moteClick(button('群聊', views))
   await vi.waitFor(() => expect(b.releaseView).toHaveBeenCalledWith(expect.objectContaining({ hostId: 'local', agentSessionId: sharedThread })))
   expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
 })
