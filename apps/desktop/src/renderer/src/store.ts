@@ -14179,10 +14179,18 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               // can reach that owner even when its separate receipt reader is unavailable.
               const firstLocalIntake = entry.freshComposerIntent && !entry.inputIntakeStarted &&
                 !entry.inputReceipt && !entry.recoveredSourceInput && !entry.originalMember
-              const observed = firstLocalIntake ? null : await api.sessions.inspectInput(route, {
-                kind: 'prompt', agentSessionId: expectedAgentSessionId,
+              const inputKey = {
+                kind: 'prompt' as const, agentSessionId: expectedAgentSessionId,
                 expectedRun: entry.directInputBinding.expectedRun, submissionId: entry.operationId
-              })
+              }
+              const saved = entry.inputReceipt
+              const savedKey = saved?.ref.key
+              // Rejoin on the retained typed reference. Core rechecks the original key,
+              // current generation and authority without sending through the intake path.
+              const savedContinuation = saved && savedKey?.kind === 'prompt' && savedKey.submissionId === inputKey.submissionId &&
+                savedKey.agentSessionId === inputKey.agentSessionId && savedKey.expectedRun.runId === inputKey.expectedRun.runId &&
+                originalInputCanRejoin(saved) ? saved : undefined
+              const observed = firstLocalIntake ? null : savedContinuation ?? await api.sessions.inspectInput(route, inputKey)
               if (!observed && entry.recoveredSourceInput !== undefined && entry.inputIntakeStarted) throw controlFailure(
                 'AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original saved request may already have been submitted. Its receipt is still unconfirmed; no input was sent again. Keep this request and check its original Core.')
               // An observation attempt is not intake. Freeze effect custody only after

@@ -6,7 +6,7 @@ import { ConversationMessage, type ConversationContentBoundary, type Conversatio
 import { ChannelProfileAvatar } from './ChannelProfileAvatar.js'
 import { InputChannelSummary } from './InputChannelSummary.js'
 import { MailboxRecordRow } from './MailboxRecordRow.js'
-import { MessageDeliveryFailure } from './MessageDeliveryFailure.js'
+import { MessageDeliveryDisclosure, MessageDeliveryFailure } from './MessageDeliveryFailure.js'
 import { presentMessageDeliveryFailure } from '../lib/message-delivery-presentation.js'
 import { useClientUiPlatform } from '../platform.js'
 import { inputMailboxItemKey, type useAgentInputMailbox } from '../lib/use-agent-input-mailbox.js'
@@ -46,6 +46,13 @@ export type InputMailboxRecordProps = {
   onExpand?(expanded: boolean): void
 }
 
+function OriginalInputFacts({ item, failed }: Pick<InputMailboxRecordProps, 'item' | 'failed'>) {
+  return <>
+    {failed ? <details><summary>本次读取未确认</summary><pre>{JSON.stringify(failed, null, 2)}</pre></details> : null}
+    <details><summary>原输入身份与回执</summary><pre>{JSON.stringify(item, null, 2)}</pre></details>
+  </>
+}
+
 /** One original journal row or its detail; source reads and selection stay with the containing surface. */
 export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, compact = false, expanded = false,
   externalSelection = false, detailOnly = false, group, local, related, onOpen, onExpand }: InputMailboxRecordProps) {
@@ -65,23 +72,22 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
     : item.kind === 'controlled' ? item.receipt?.status === 'admitted' ? null : view.state
     : item.failure ? '原提交读取未确认' : !item.record ? view.state : null
   const unconfirmed = Boolean(failed || (item.kind === 'controlled' ? !item.receipt || item.receipt.status === 'unknown' : item.failure || !item.record))
-  const originalFacts = expanded ? <>
-    {failed ? <details><summary>本次读取未确认</summary><pre>{JSON.stringify(failed,null,2)}</pre></details> : null}
-    <details><summary>原输入身份与回执</summary><pre>{JSON.stringify(item,null,2)}</pre></details>
-  </> : null
+  const originalFacts = <OriginalInputFacts item={item} failed={failed} />
   const detail = expanded ? <>
     {view.text !== null ? <ConversationMessage {...reading} compact recordedIdentity detailsOnlyMetadata
       messageId={key} speaker={view.speaker} content={view.text} contentBoundary={view.contentBoundary} a2aNotificationId={view.a2aNotificationId} createdAt={item.recordedAt}
       inputContext={view.inputContext} inputContextSource={view.inputContextSource} {...(view.copyText === undefined ? {} : { copyText: view.copyText })} {...(onCopy ? { onCopy } : {})}
       {...(compact ? { name: label, messageDetails: <><dl className="composer-mailbox__record-facts">
-        <dt>Source</dt><dd>{view.source}{channelContext}</dd><dt>Recorded state</dt><dd>{view.state}</dd><dt>Time</dt><dd>{observed.toLocaleString()}</dd>
-      </dl>{originalFacts}</> } : {})} /> : null}
-    {item.kind === 'controlled' ? <MessageDeliveryFailure compact error={item.failure ?? null}
-      {...(item.receipt ? { inputReceipt: item.receipt } : {})} copyText={onCopy ?? (text => platform.copyText(text, () => {}))} /> : null}
+        <dt>Source</dt><dd>{view.source}{channelContext}</dd>{item.kind === 'submission' ? <><dt>Recorded state</dt><dd>{view.state}</dd></> : null}<dt>Time</dt><dd>{observed.toLocaleString()}</dd>
+      </dl>{item.kind === 'submission' ? originalFacts : null}</> } : {})} /> : null}
+    {item.kind === 'controlled' ? compact
+      ? <MessageDeliveryDisclosure label={state ?? view.state}><MessageDeliveryFailure embedded error={item.failure ?? null} inputReceipt={item.receipt ?? undefined}
+          originalRecord={originalFacts} copyText={onCopy ?? (text => platform.copyText(text, () => {}))} /></MessageDeliveryDisclosure>
+      : <MessageDeliveryFailure compact error={item.failure ?? null} inputReceipt={item.receipt ?? undefined} copyText={onCopy ?? (text => platform.copyText(text, () => {}))} /> : null}
     {item.kind === 'submission' && item.failure ? <p role="status">{item.failure.message}</p> : null}
     {local ? <details><summary>此设备的保留操作</summary>{local}</details> : null}
     {related}
-    {!compact || view.text === null ? originalFacts : null}
+    {!compact || view.text === null && item.kind === 'submission' ? originalFacts : null}
   </> : null
   if (detailOnly) return <article className="composer-mailbox__detail" data-record-key={key}>{detail}</article>
   return <li data-input-mailbox-key={key} data-input-mailbox-kind={item.kind}>

@@ -1,7 +1,8 @@
 import type { PromptPreparationRetryProgress } from '../lib/prompt-preparation-retry'
 import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt } from '@agentmux/core'
-import { isOriginalInputWaitStopped, type MessageDeliveryDiagnostic } from '@agentmux/client-ui/message-delivery-presentation'
-import { MessageDeliveryFailure } from '@agentmux/client-ui/components/MessageDeliveryFailure'
+import { isOriginalInputWaitStopped, presentMessageDeliveryFailure, type MessageDeliveryDiagnostic } from '@agentmux/client-ui/message-delivery-presentation'
+import { originalInputCanRejoin } from '@agentmux/client-ui/input-receipt-projection'
+import { MessageDeliveryDisclosure, MessageDeliveryFailure } from '@agentmux/client-ui/components/MessageDeliveryFailure'
 import { messageDeliveryDiagnostics } from '../lib/message-delivery-diagnostics'
 import { MailboxLocationContext } from './MailboxLocationContext'
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
@@ -18,6 +19,7 @@ const ThemeStatusWarningIcon = semanticIconComponent('status.warning')
 const ThemeActionCopyIcon = semanticIconComponent('action.copy')
 const ThemeActionMoveUpIcon = semanticIconComponent('action.move-up')
 const ThemeActionSubmitIcon = semanticIconComponent('action.submit')
+const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
 const ThemeActionEditIcon = semanticIconComponent('action.edit')
 const ThemeActionMoveDownIcon = semanticIconComponent('action.move-down')
 const ThemeActionRestoreIcon = semanticIconComponent('action.restore')
@@ -60,10 +62,9 @@ export type ComposerQueuedMessage = {
 
 export function queuedInputContinuationLabel(entry: ComposerQueuedMessage): string | undefined {
   if (entry.recoveryNotSent) return '核对原对话的接续'
-  if (entry.inputReceipt?.persistence !== 'confirmed') return undefined
+  if (!entry.inputReceipt || !originalInputCanRejoin(entry.inputReceipt)) return undefined
   if (entry.inputReceipt.continuation === 'continue-handoff') return '继续原投递'
-  if (entry.inputReceipt.continuation === 'rejoin-wait') return '接回原等待'
-  return undefined
+  return '接回原等待'
 }
 
 /** Labels describe the queue owner's facts, not native CLI rendering or model progress. */
@@ -192,8 +193,9 @@ export function QueuedDeliveryFailure({ entry, copy, embedded, originalActions }
     log={log?.record.logId === logId ? log : undefined} copyText={copy ?? (async () => false)} />
 }
 
-export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive, onMoveToDraft, onHistory, onMove, onSend, onCancelPreparation, onEdit, sendImmediately = false, reading, sessionId, pendingInteraction = false, onFill, hideHeading = false, rowsOnly = false, query = '', editingId: controlledEditingId, onEditingIdChange, historyConfirmed = false }: {
+export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive, onMoveToDraft, onHistory, onMove, onSend, onCancelPreparation, onEdit, sendImmediately = false, reading, sessionId, pendingInteraction = false, onFill, retainedActionsOnly = false, hideHeading = false, rowsOnly = false, query = '', editingId: controlledEditingId, onEditingIdChange, historyConfirmed = false }: {
   pendingInteraction?: boolean
+  retainedActionsOnly?: boolean
   hideHeading?: boolean
   rowsOnly?: boolean
   /** Filter presentation without changing the original queue adjacency. */
@@ -231,17 +233,28 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
         const continuation = queuedInputContinuationLabel(entry)
         const confirmed = entry.confirmed || launchCarried || historyConfirmed
         const canSend = !moveToDraft && !launchCarried && !entry.archived && !state.busy && editingId !== entry.id
+        const diagnostic = selected ? queuedMessageDiagnostic(entry) : undefined
+        const deliveryLabel = diagnostic ? presentMessageDeliveryFailure(diagnostic).title : state.label
         const ownFailure = failure?.id === entry.id && failure.text === entry.text ? failure.message : null
+        const canStop = !isOriginalInputWaitStopped(entry.inputReceipt, entry.inputStopReceipt) &&
+          (entry.storageWait === 'waiting' && !state.busy || entry.preparationWait?.state === 'waiting' || entry.inputReceipt?.status === 'waiting')
+        const moveWaitingActions = selected && !retainedActionsOnly && Boolean(diagnostic) && entry.inputReceipt?.status === 'waiting'
+        const waitingActions = moveWaitingActions ? <>
+          {continuation && onSend ? <button type="button" disabled={!canSend} onClick={() => onSend(entry.id)}>
+            <ThemeActionRefreshIcon size={13} aria-hidden="true" />{continuation}
+          </button> : null}
+          {canStop && onCancelPreparation ? <button type="button" onClick={() => onCancelPreparation(entry.id)}>停止等待</button> : null}
+        </> : undefined
         const actions = <>
-            {!moveToDraft && !launchCarried && !entry.archived && onSend ? <button key="send" type="button" className="composer-tool composer-outbox__send" disabled={!canSend}
+            {!moveWaitingActions && !moveToDraft && !launchCarried && !entry.archived && onSend ? <button key="send" type="button" className="composer-tool composer-outbox__send" disabled={!canSend}
               aria-label={continuation ?? ((entry.immediateSend ?? sendImmediately) ? 'Send queued message immediately' : 'Send queued message')} title={canSend ? continuation ?? '只发送这条原消息' : state.detail}
-              onClick={() => onSend(entry.id)}><ThemeActionSubmitIcon size={14} /></button> : null}
+              onClick={() => onSend(entry.id)}>{continuation ? <ThemeActionRefreshIcon size={14} aria-hidden="true" /> : <ThemeActionSubmitIcon size={14} aria-hidden="true" />}</button> : null}
             {onFill ? <MailboxDraftAction key={`fill:${entry.id}`} value={entry.text} onFill={() => onFill(entry.text)} /> : null}
             {moveToDraft && !entry.archived && onMoveToDraft ? <button type="button" className="composer-tool" disabled={state.busy || Boolean(editingId)} aria-label="移至草稿" title="退出待发队列并追加正文到草稿；保留原投递记录，不会发送" onClick={async () => {
               setFailure(null)
               try { await onMoveToDraft(entry.id, entry.text) } catch (error) { setFailure({ id: entry.id, text: entry.text, message: presentError(error) }) }
             }}><DraftIcon size={14} aria-hidden="true" /></button> : null}
-            {(entry.storageWait === 'waiting' && !state.busy || entry.preparationWait?.state === 'waiting' || entry.inputReceipt?.status === 'waiting') && onCancelPreparation ? <button type="button" className="composer-tool" aria-label="停止等待" title="停止这一代等待，保留原消息与投递记录" onClick={() => onCancelPreparation(entry.id)}><StopIcon size={14} aria-hidden="true" /></button> : null}
+            {!moveWaitingActions && canStop && onCancelPreparation ? <button type="button" className="composer-tool" aria-label="停止等待" title="停止这一代等待，保留原消息与投递记录" onClick={() => onCancelPreparation(entry.id)}><StopIcon size={14} aria-hidden="true" /></button> : null}
             {onCopy && !selected ? <CopyQueuedMessage key="copy" entry={entry} onCopy={onCopy} /> : null}
             {!entry.archived && onEdit ? <button key="edit" type="button" className="composer-tool" aria-label="编辑这条待发消息" title="编辑原消息，保存不会发送"
               disabled={!entry.editable || Boolean(editingId)} onClick={event => { onSelect(entry.id,event); setEditingId(entry.id) }}><ThemeActionEditIcon size={14} /></button> : null}
@@ -261,11 +274,15 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
           data-queue-editing={editingId === entry.id || undefined}>
           {selected ? <MailboxLocationContext sessionId={sessionId} pending>{(_summary,executionDetails) => <article className="composer-outbox__inline composer-mailbox__detail" data-record-key={`queue:${entry.id}`}>
             {editingId === entry.id && onEdit ? <ComposerQueuedMessageEditor key={entry.id} entry={entry} onSave={onEdit} onCancel={() => setEditingId(null)} /> : null}
-            {queuedInputFailure(entry) || entry.error || entry.logId || entry.unconfirmed ? <QueuedDeliveryFailure entry={entry} copy={onCopy} /> : !entry.preparationWait && !entry.inputReceipt && (state.busy || !entry.deliverable || entry.archived) ? <p className={entry.archived && (entry.confirmed || !entry.unconfirmed) ? 'composer-mailbox__record-note' : 'composer-mailbox__risk'} data-kind={state.busy ? 'working' : 'attention'}>{state.detail}</p> : null}
-            {entry.storageWait === 'waiting' || entry.preparationWait || entry.inputReceipt ? <p className="composer-pending__retry" role="status">{state.detail}</p> : null}
-            <ConversationMessage {...reading} compact recordedIdentity detailsOnlyMetadata messageId={`queue:${entry.id}`} speaker={{role:'unknown',id:UNKNOWN_SPEAKER_ID}} content={entry.text} recordTitle={state.label} messageActions={actions}
-              {...(entry.enqueuedAt === undefined ? {} : {createdAt:entry.enqueuedAt})} {...(onCopy ? {onCopy} : {})}
-              messageDetails={<><dl className="composer-mailbox__record-facts"><dt>Record</dt><dd>{entry.archived ? 'Archived original message' : 'Pending original message'}</dd><dt>Enqueued</dt><dd><MailboxTime value={entry.enqueuedAt} complete /></dd><dt>Delivery</dt><dd>{state.detail}</dd>{entry.errorCode ? <><dt>Code</dt><dd>{entry.errorCode}</dd></> : null}</dl>{executionDetails}</>} />
+            {retainedActionsOnly ? <div className="composer-outbox__actions">{actions}{onCopy ? <CopyQueuedMessage entry={entry} onCopy={onCopy} /> : null}</div>
+              : <>
+                <ConversationMessage {...reading} compact recordedIdentity detailsOnlyMetadata messageId={`queue:${entry.id}`} speaker={{role:'unknown',id:UNKNOWN_SPEAKER_ID}} content={entry.text} messageActions={actions}
+                  {...(entry.enqueuedAt === undefined ? {} : {createdAt:entry.enqueuedAt})} {...(onCopy ? {onCopy} : {})}
+                  messageDetails={<><dl className="composer-mailbox__record-facts"><dt>Record</dt><dd>{entry.archived ? 'Archived original message' : 'Pending original message'}</dd><dt>Enqueued</dt><dd><MailboxTime value={entry.enqueuedAt} complete /></dd></dl>{executionDetails}</>} />
+                <MessageDeliveryDisclosure label={deliveryLabel}>
+                  {diagnostic ? <QueuedDeliveryFailure entry={entry} copy={onCopy} embedded originalActions={waitingActions} /> : <p>{state.detail}</p>}
+                </MessageDeliveryDisclosure>
+              </>}
           </article>}</MailboxLocationContext> : <MailboxRecordRow recordKey={`queue:${entry.id}`} label={state.label}
             avatar={<ConversationSpeakerAvatar speaker={{role:'unknown',id:UNKNOWN_SPEAKER_ID}} name="Author unknown" size={18} />}
             text={entry.text} metadata={<MailboxTime value={entry.enqueuedAt} />} source={entry.archived ? 'Archived original message' : 'Pending original message'}

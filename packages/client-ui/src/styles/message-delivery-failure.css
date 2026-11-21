@@ -39,3 +39,18 @@
 .message-delivery-failure__original > summary { cursor: pointer; margin-bottom: 6px; }
 .message-delivery-failure__original > [role='status'] { margin-left: 8px; overflow-wrap: anywhere; }
 .message-delivery-failure__original > [data-full-copy-state='failed'] { color: var(--amber); }
+
+.message-delivery-disclosure { min-width: 0; margin: var(--sp-2) 0; color: var(--text-2); font: var(--fs-meta, 12px)/1.5 var(--font-ui, sans-serif); }
+.message-delivery-disclosure > summary { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 24px; padding: 0 var(--sp-1); border-radius: var(--radius-sm); cursor: pointer; list-style: none; }
+.message-delivery-disclosure > summary::-webkit-details-marker { display: none; }
+.message-delivery-disclosure > summary > svg { flex: none; transition: transform var(--dur-fast, 120ms) var(--ease-enter, ease-out); }
+.message-delivery-disclosure[open] > summary > svg { transform: rotate(90deg); }
+.message-delivery-disclosure > summary:hover { background: var(--surface-2); color: var(--text); }
+.message-delivery-disclosure > summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.message-delivery-disclosure__body { min-width: 0; margin-top: var(--sp-1); padding: var(--sp-2) 0 var(--sp-2) var(--sp-2); border-inline-start: 1px solid var(--line); }
+.message-delivery-disclosure__body > p { margin: 0; overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .message-delivery-disclosure > summary, .message-delivery-disclosure .message-delivery-failure__actions > button { min-height: 44px; }
+  .message-delivery-disclosure .message-delivery-failure summary { min-height: 44px; align-content: center; }
+}
+@media (prefers-reduced-motion: reduce) { .message-delivery-disclosure > summary > svg { transition: none; } }
