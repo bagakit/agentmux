@@ -716,6 +716,10 @@ export function SessionPane({
   // Which of Core's reasons this is decides the title, the body and whether retry can work.
   // The conflict class comes along too: its two values ask for opposite actions.
   const pendingResume = session && session.processState !== 'running' ? currentUnconfirmedResumeOperation(session) : undefined
+  const originalRecovery = session?.kind === 'agent' ? session.continuity : undefined
+  const recoveryStorage = agentControl && originalRecovery?.kind === 'pending' && !originalRecovery.action &&
+    originalRecovery.agentSessionId === agentControl.agentSessionId && originalRecovery.previousRun.runId === agentControl.run.runId
+    ? storageCapacityNotice(originalRecovery.storageCapacity, agentControl.hostId) : undefined
   const continuityNotice = pendingResume ? {
     title: 'Recovery is not confirmed', reason: pendingResume.error || pendingResume.errorCode
       ? agentContinuityDetail(pendingResume)
@@ -1342,8 +1346,10 @@ export function SessionPane({
   const restoreSurface = <FullPageLoadingSurface scope="region" phase={pendingResume ? restorePresentation!.phase : frontendSurface ? frontendNotice.phase ?? 'parked' : restorePresentation?.phase ?? 'parked'} eyebrow="Session retained"
                 {...(frontendSurface && frontendNotice.kind === 'detached' && frontendNotice.phase === 'failed' ? { className: 'session-frontend-exit' } : {})}
                 visible={visible && !historyOpen}
-                title={pendingResume ? restorePresentation!.title : frontendSurface ? frontendNotice.title : restorePresentation?.title ?? 'Session state unconfirmed'}
-                description={startNew ? continuityNotice!.reason : !pendingResume && frontendSurface ? frontendNotice.description : undefined}
+                title={!recovering && recoveryStorage ? recoveryStorage.title
+                  : pendingResume ? restorePresentation!.title : frontendSurface ? frontendNotice.title : restorePresentation?.title ?? 'Session state unconfirmed'}
+                description={recoveryStorage ? `${recoveryStorage.instruction}${pendingResume && projectionPolicy.allowsRecovery ? ' Then choose Continue original.' : ''}`
+                  : startNew ? continuityNotice!.reason : !pendingResume && frontendSurface ? frontendNotice.description : undefined}
                 detail={startNew ? '' : pendingResume ? restorePresentation!.detail : frontendSurface ? frontendNotice.surfaceDetail ?? frontendNotice.detail : restorePresentation?.detail ?? 'The saved Session is retained. Its process state is not yet confirmed.'}
                 actions={!historyOpen ? agentRecoveryAction : null}
                 supplement={<>{frontendDiagnostic}{identityNotice}{originalReadNotice}{session.kind === 'agent' && !frontendSurface ? <SessionRecap session={session.control} visible={visible && !historyOpen} context /> : null}</>}

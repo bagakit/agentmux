@@ -16,7 +16,7 @@ import { type ResolvedAgentInputContextCapture } from '../agent-input-context-ca
 import { AGENT_TERMINAL_HANDSHAKE_FAILED } from '../agent-terminal-handshake-outcome.js'
 import { assertAgentInputEpoch, optionalInputEpoch, agentPromptNotApplied } from '../agent-prompt-condition.js'
 import { sameRun } from '../agent-session-identity.js'
-import { AgentMuxError } from '../errors.js'
+import { AgentMuxError, storageCapacityFailure } from '../errors.js'
 import { executorUnavailableError } from '../executable-probe.js'
 import { agentLifecycleOperationIdentity } from "../agent-session-identity.js";
 import { normalizeAgentContinuityMessageInput, normalizeAgentContinuityPolicy, DEFAULT_AGENT_CONTINUITY_CONTINUATION, type AgentMuxContinuityOperation, type AgentMuxAgentContinuityInput, type AgentMuxAgentContinuityResult } from './continuity-contract.js'
@@ -260,6 +260,18 @@ export async function performAgentContinuity(
     previousRun: { ...input.expectedRun }, admittedAt: now, observedAt: now, rechecks: 0,
     kind: 'pending', reason: 'runtime-unverified', evidence: { kind: 'run-unknown', observedAt: now, message: 'Not yet observed.' }
   }
+  const clearFailure = () => {
+    delete receipt.error
+    delete receipt.errorCode
+    delete receipt.storageCapacity
+  }
+  const recordFailure = (error: unknown, code = error instanceof AgentMuxError ? error.code : undefined) => {
+    clearFailure()
+    receipt.error = error instanceof Error ? error.message : String(error)
+    const capacity = storageCapacityFailure(error)
+    if (capacity) receipt.storageCapacity = capacity
+    if (code) receipt.errorCode = code
+  }
   if (!prior && standing && current) {
     const original = await ports.sessions.store.readFuturePromptIntent(input.agentSessionId, standing.intentId)
     assertStanding(original, current)
@@ -330,6 +342,7 @@ export async function performAgentContinuity(
     let absenceChanged = false
     let reusedObservation: AgentMuxContinuityOperation | undefined
     receipt.kind = result.kind
+    if (result.kind === 'resumed' || result.kind === 'reattachable') delete receipt.storageCapacity
     receipt.reason = reason ?? ('reason' in result ? result.reason : result.kind)
     receipt.evidence = result.evidence.kind === 'provider-native' ? result.evidence.previousRun : result.evidence
     if (result.kind === 'conflict' && receipt.launchInput?.state === 'prepared' &&
@@ -538,8 +551,7 @@ export async function performAgentContinuity(
         startUnconfirmed = true
         const known = await recordKnownSupervisedStart(error)
         if (known) return known
-        receipt.error = error instanceof Error ? error.message : String(error)
-        receipt.errorCode = error instanceof AgentMuxError ? error.code : 'AGENT_CONTINUITY_UNCONFIRMED'
+        recordFailure(error, error instanceof AgentMuxError ? error.code : 'AGENT_CONTINUITY_UNCONFIRMED')
       }
       if (startUnconfirmed) {
         receipt.rechecks++
@@ -615,11 +627,9 @@ export async function performAgentContinuity(
       capability = await ports.providers.probeAgent(current.providerId, plan.command, capabilityContext)
       // This fresh observation replaces the previous preflight failure for this attempt.
       // Other operation receipts and failures after an admitted Start remain intact.
-      delete receipt.error; delete receipt.errorCode
+      clearFailure()
     } catch (error) {
-      receipt.error = error instanceof Error ? error.message : String(error)
-      delete receipt.errorCode
-      if (error instanceof AgentMuxError) receipt.errorCode = error.code
+      recordFailure(error)
       if (prior) receipt.rechecks++
       return pending('provider-unverified', evidence, receipt.rechecks < policy.recheckMaxAttempts ? now + policy.recheckIntervalMs : undefined)
     }
@@ -630,7 +640,7 @@ export async function performAgentContinuity(
     run, catalog, capability, ...(launchExecutable === undefined ? {} : { launchExecutable }), nativeConversationAbsent })
   if (decision.kind === 'reattachable' && current) {
     if (prior && (prior.errorCode === 'AGENT_NOT_FOUND' || ['provider-unavailable', 'provider-unverified'].includes(prior.reason))) {
-      delete receipt.error; delete receipt.errorCode
+      clearFailure()
     }
     const provider = ports.providers.providers.get(current.providerId)
     await ports.terminal.ensureTerminalFrontendObservation(current)
@@ -676,6 +686,7 @@ export async function performAgentContinuity(
         if (next.initialization?.phase !== 'ready' || next.initialization.native.state !== 'confirmed') {
           receipt.rechecks++
           if (next.initialization?.failure) {
+            clearFailure()
             receipt.error = next.initialization.failure.message
             if (next.initialization.failure.code !== undefined) receipt.errorCode = String(next.initialization.failure.code)
           }
@@ -696,7 +707,7 @@ export async function performAgentContinuity(
           operation.launchInput.delivery === 'post-launch') current = await reconciler.settleContinuityPostLaunchInput(current, operation.operationId)
         if (next.state === 'attached' || receipt.supervision?.attemptCount === 0) {
           if (next.state === 'attached') current = await reconciler.acceptRecoveredFrontend(current, runtime, next, receipt.initializationRecovery.outputAfterByte)
-          delete receipt.error; delete receipt.errorCode
+          clearFailure()
           return record({ ...decision, session: ports.events.projectSession(current) }, 'initialization-ready')
         }
         if (next.state !== 'detached' || next.backendState !== 'running') return pending('operation-unconfirmed', evidence,
@@ -709,8 +720,7 @@ export async function performAgentContinuity(
         const frontendAdmission = await pending('operation-unconfirmed', evidence)
         if (frontendAdmission.kind === 'pending' && frontendAdmission.reason === 'intent-cancelled') return frontendAdmission
       } catch (error) {
-        receipt.error = error instanceof Error ? error.message : String(error)
-        receipt.errorCode = error instanceof AgentMuxError ? error.code : 'AGENT_TERMINAL_FRONTEND_UNCONFIRMED'
+        recordFailure(error, error instanceof AgentMuxError ? error.code : 'AGENT_TERMINAL_FRONTEND_UNCONFIRMED')
         receipt.rechecks++
         return pending('operation-unconfirmed', evidence,
           receipt.rechecks < policy.recheckMaxAttempts ? now + policy.recheckIntervalMs : undefined)
@@ -748,8 +758,7 @@ export async function performAgentContinuity(
         current = await reconciler.acceptRecoveredFrontend(current, await ports.runtime.requireCurrentAgentRun(current), next, receipt.frontendReconnect.outputAfterByte)
         return record({ ...decision, session: ports.events.projectSession(current) }, 'frontend-reconnected')
       } catch (error) {
-        receipt.error = error instanceof Error ? error.message : String(error)
-        receipt.errorCode = error instanceof AgentMuxError ? error.code : 'AGENT_TERMINAL_FRONTEND_UNCONFIRMED'
+        recordFailure(error, error instanceof AgentMuxError ? error.code : 'AGENT_TERMINAL_FRONTEND_UNCONFIRMED')
         if (prior) receipt.rechecks++
         return pending('operation-unconfirmed', evidence, receipt.rechecks < policy.recheckMaxAttempts ? now + policy.recheckIntervalMs : undefined)
       }
@@ -769,8 +778,7 @@ export async function performAgentContinuity(
       capability.providerId === current?.providerId && capability.executable === launchExecutable &&
       capability.executableObservation.executable === launchExecutable) {
     const failure = executorUnavailableError(catalog!.label, capability)
-    receipt.error = failure.message
-    receipt.errorCode = failure.code
+    recordFailure(failure)
   }
   if (decision.kind !== 'resume') return record(decision)
   if (reservationObservationUnknown) return pending('operation-unconfirmed', evidence)
@@ -856,9 +864,7 @@ export async function performAgentContinuity(
       return record({ kind: 'conflict', agentSessionId: input.agentSessionId, previousRun: { ...input.expectedRun },
         reason: 'lifecycle-busy', evidence: { kind: 'agent-session-store' } })
     }
-    receipt.error = error instanceof Error ? error.message : String(error)
-    if (error instanceof AgentMuxError) receipt.errorCode = error.code
-    else delete receipt.errorCode
+    recordFailure(error)
     if (receipt.launchInput?.state === 'prepared') receipt.launchInput.state = error instanceof AgentMuxError &&
       error.creationFailure?.operationId === agentLifecycleOperationIdentity('resume', input.agentSessionId, input.operationId) &&
       error.creationFailure.disposition === 'not_applied' ? 'not-applied' : 'unknown'

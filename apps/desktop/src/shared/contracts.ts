@@ -1066,7 +1066,7 @@ export const DESKTOP_CONTINUITY_OPERATION_FIELDS = [
   'inputEpoch', 'workspaceTrust', 'moteMainEntry', 'standingIntent', 'operationId', 'agentSessionId', 'trigger', 'timingOverride',
   'policy', 'intentOperationId', 'supervision', 'previousRun', 'newRun', 'nativeTarget', 'admittedAt', 'observedAt', 'rechecks',
   'interruptedWorking', 'interruption', 'resumedInterruption', 'resumedInputBoundary', 'kind', 'reason', 'evidence', 'nextActionAt',
-  'error', 'requestDigest', 'resolution', 'action', 'restartLaunch', 'errorCode', 'recoveryInputs', 'previousInput', 'launchInput',
+  'error', 'requestDigest', 'resolution', 'action', 'restartLaunch', 'errorCode', 'storageCapacity', 'recoveryInputs', 'previousInput', 'launchInput',
   'recoveryDelivery', 'frontendReconnect', 'initializationRecovery'
 ] as const satisfies readonly Exclude<keyof AgentMuxContinuityOperation, 'messageInput'>[]
 type DesktopContinuityOperationField = typeof DESKTOP_CONTINUITY_OPERATION_FIELDS[number]

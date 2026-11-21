@@ -275,6 +275,8 @@ export type AgentMuxContinuityOperation = {
   restartLaunch?: { program: string; argsDigest: string }
   /** Original typed fatal result; text is diagnostic content, never a classifier. */
   errorCode?: string
+  /** Confirmed capacity cause of the last failure. It carries no recovery disposition. */
+  storageCapacity?: import('../errors.js').StorageCapacityFailure
   /** New inputs, independent of old drafts and unknown earlier input; actual delivery has its own owner. */
   recoveryInputs?: { reminder: string; continuation: string }
   previousInput?: AgentMuxContinuityPreviousInput
