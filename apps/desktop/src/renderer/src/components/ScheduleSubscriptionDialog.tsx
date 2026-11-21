@@ -1,12 +1,11 @@
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { MoteScheduleThreadChoice } from './MoteScheduleThreadChoice'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { parseScheduleRpcParams, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
 import type { ContinuousProgressLoop, ScheduleCatalogEntry } from '@agentmux/core'
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../lib/api'
 import { useScheduleOperation } from '../lib/schedule-controller'
@@ -14,145 +13,223 @@ import { useLauncherState } from '../lib/launcher-state'
 import type { ScheduleSubscriptionDraft } from '../lib/schedule-draft'
 import { ScheduleOperationNotice } from './ScheduleOperationNotice'
 import { scheduleRuleLabel } from './ScheduleArrangementRow'
+import { MoteScheduleThreadChoice } from './MoteScheduleThreadChoice'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import '../styles/mote-calendar-subscriptions.css'
 
 const Close = semanticIconComponent('action.close')
-const Schedule = semanticIconComponent('object.schedule')
 const Search = semanticIconComponent('action.search')
+const Chevron = semanticIconComponent('navigation.down')
+const Check = semanticIconComponent('status.completed')
+const Schedule = semanticIconComponent('object.schedule')
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
-const sourceOptions = [{ value: 'all', text: 'All schedules' }, { value: 'official', text: 'Official' }, { value: 'third-party', text: 'Third-party' }] as const
-const key = (value: ScheduleCatalogEntry['reference']) => JSON.stringify([value.pluginId, value.scheduleId, value.version, value.digest])
-export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, trigger, onClose, onReceipt }: {
+const sources = [{ value: 'all', label: 'All' }, { value: 'official', label: 'Official' }, { value: 'third-party', label: 'Third-party' }] as const
+const definitionKey = ({ pluginId, scheduleId, version, digest }: ScheduleCatalogEntry['reference']) =>
+  JSON.stringify([pluginId, scheduleId, version, digest])
+
+function subscriptionTiming(draft?: ScheduleSubscriptionDraft) {
+  if (!draft || draft.cadence === 'default') return undefined
+  const { cadence, clock, zone, weekday, minutes } = draft
+  return cadence === 'every' ? { everyMs: Number(minutes) * 60_000 } : {
+    calendar: { kind: cadence, time: clock, timezone: zone, ...(cadence === 'weekly' ? { weekday } : {}),
+      policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } }
+  }
+}
+
+function SubscriptionOptions({ entry, draft, locked, busy, canSubscribe, error, onChange, onSubmit }: {
+  entry: ScheduleCatalogEntry; draft: ScheduleSubscriptionDraft; locked: boolean; busy: boolean; canSubscribe: boolean; error?: string | undefined
+  onChange(patch: Partial<ScheduleSubscriptionDraft>): void
+  onSubmit(): void
+}) {
+  const { cadence, thread = 'reuse', weekday, clock, zone, minutes } = draft
+  return <form className="schedule-subscription-dialog__options" aria-label={`Customize ${entry.title}`}
+    onSubmit={event => { event.preventDefault(); onSubmit() }}>
+    <fieldset disabled={locked}>
+      <div className="schedule-subscription-dialog__fields">
+        <label>Repeat
+          <select aria-label="Repeat frequency" value={cadence} onChange={event => onChange({ cadence: event.currentTarget.value as typeof cadence })}>
+            <option value="default">{scheduleRuleLabel(entry.defaultTiming)} (default)</option>
+            <option value="daily">Daily at a set time</option><option value="weekly">Weekly at a set time</option>
+            <option value="every">Fixed interval</option>
+          </select>
+        </label>
+        <MoteScheduleThreadChoice value={thread} onChange={thread => onChange({ thread })} />
+        {cadence === 'weekly' ? <label className="schedule-subscription-dialog__weekday">Day of week<select value={weekday}
+          onChange={event => onChange({ weekday: Number(event.currentTarget.value) })}>
+          {weekdays.map((day, index) => <option key={day} value={index + 1}>{day}</option>)}
+        </select></label> : null}
+        {cadence === 'every' ? <label>Interval (minutes)<input type="number" min="1" step="1" required value={minutes}
+          onChange={event => onChange({ minutes: event.currentTarget.value })} /></label> : null}
+        {cadence === 'daily' || cadence === 'weekly' ? <div className="schedule-subscription-dialog__time">
+          <label>Time<input type="time" required value={clock} onChange={event => onChange({ clock: event.currentTarget.value })} /></label>
+          <label>Time zone<input required value={zone} onChange={event => onChange({ zone: event.currentTarget.value })} /></label>
+        </div> : null}
+      </div>
+      {error ? <p className="schedule-subscription-dialog__field-error" role="alert">{error}</p> : null}
+      <Button type="submit" variant="primary" disabled={!canSubscribe}>{busy ? 'Saving…' : 'Subscribe with these settings'}</Button>
+    </fieldset>
+  </form>
+}
+
+export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, trigger, onClose, onReceipt, onView }: {
   draftKey: string
   records: readonly ContinuousProgressLoop[]
-  mote: { target: MotePreferencesTarget | null; title: string; path?: string | undefined }
+  mote: { target: MotePreferencesTarget | null; title: string }
   timezone: string
   trigger: RefObject<HTMLButtonElement | null>
   onClose(): void
   onReceipt(schedule: ContinuousProgressLoop): void
+  onView(schedule: ContinuousProgressLoop): void
 }) {
-  const dialog = useRef<HTMLDivElement>(null)
-  const operation = useScheduleOperation(draftKey, onReceipt, () => {
-    useLauncherState.getState().setScheduleDraft(draftKey, { subscriptionForm: undefined })
-    if (dialog.current?.isConnected) onClose()
-  })
+  const searchField = useRef<HTMLInputElement>(null)
+  const viewing = useRef(false)
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof api.schedule.catalog>>>()
-  const [error, setError] = useState<string>()
-  const [formError, setFormError] = useState<string>()
+  const [catalogError, setCatalogError] = useState<string>()
+  const [formError, setFormError] = useState<{ key: string; message: string }>()
   const [refresh, setRefresh] = useState(0)
   const [search, setSearch] = useState('')
-  const [sourceFilter, setSourceFilter] = useState<(typeof sourceOptions)[number]['value']>('all')
+  const [sourceFilter, setSourceFilter] = useState<(typeof sources)[number]['value']>('all')
+  const [announcement, setAnnouncement] = useState('')
   const saved = useLauncherState(state => state.drafts[draftKey]?.schedule?.subscriptionForm)
-  const [fallback] = useState<ScheduleSubscriptionDraft>(() => ({ thread: 'reuse', cadence: 'default', clock: '09:00', weekday: 1, minutes: '60', zone: timezone }))
-  const form = saved ?? fallback
-  const { selected, thread = 'reuse', cadence, clock, weekday, minutes, zone } = form
-  const update = (patch: Partial<ScheduleSubscriptionDraft>) => useLauncherState.getState().setScheduleDraft(draftKey, { subscriptionForm: { ...form, ...patch } })
-  const searchField = useRef<HTMLInputElement>(null)
-  const confirmationHeading = useRef<HTMLHeadingElement>(null)
+  const defaults: ScheduleSubscriptionDraft = { thread: 'reuse', cadence: 'default', clock: '09:00', weekday: 1, minutes: '60', zone: timezone }
+  const saveDraft = (draft: ScheduleSubscriptionDraft | undefined) =>
+    useLauncherState.getState().setScheduleDraft(draftKey, { subscriptionForm: draft })
+  const operation = useScheduleOperation(draftKey, onReceipt, (schedule, request) => {
+    if (request.action !== 'subscribe') return
+    const held = useLauncherState.getState().drafts[draftKey]?.schedule?.subscriptionForm
+    if (held?.selected && definitionKey(held.selected.reference) === definitionKey(request.params.definition)) saveDraft(undefined)
+    setAnnouncement(`${schedule.subscription?.definition.title ?? 'Schedule'} subscribed.`)
+  })
+
   useEffect(() => {
     let current = true
-    setError(undefined)
+    setCatalogError(undefined)
     void api.schedule.catalog().then(result => {
       if (current) setCatalog(validateScheduleRpcResult('schedule.catalog', result, {}))
-    }).catch(failure => { if (current) setError(presentError(failure)) })
+    }).catch(failure => { if (current) setCatalogError(presentError(failure)) })
     return () => { current = false }
   }, [refresh])
-  useEffect(() => {
-    if (selected) confirmationHeading.current?.focus()
-    else searchField.current?.focus()
-  }, [selected])
 
   const target = mote.target
+  const subscriptions = useMemo(() => {
+    const confirmed = new Map<string, ContinuousProgressLoop[]>()
+    if (!target) return confirmed
+    for (const record of records) {
+      if (record.status === 'stopped' || !record.subscription || record.moteWork?.kind !== 'internal' ||
+          !sameMotePreferencesTarget(record.moteWork.mote, target)) continue
+      const key = definitionKey(record.subscription.definition.reference)
+      const held = confirmed.get(key)
+      if (held) held.push(record)
+      else confirmed.set(key, [record])
+    }
+    return confirmed
+  }, [records, target])
   const normalized = search.trim().toLocaleLowerCase()
   const definitions = (catalog?.definitions ?? []).filter(entry => (sourceFilter === 'all' || sourceFilter === entry.source) &&
     (!normalized || [entry.title, entry.description, entry.reference.pluginId].some(value => value.toLocaleLowerCase().includes(normalized))))
-  const subscribed = (entry: ScheduleCatalogEntry) => records.some(schedule => schedule.status !== 'stopped' &&
-    schedule.subscription && key(schedule.subscription.definition.reference) === key(entry.reference) &&
-    target && schedule.moteWork?.kind === 'internal' && sameMotePreferencesTarget(schedule.moteWork.mote, target))
+  const locked = operation.busy || !!operation.pending
+  const blocked = !target || locked
+  const pendingDefinition = operation.pending?.action === 'subscribe' ? operation.pending.params.definition : undefined
 
-  async function subscribe() {
-    if (!target || !selected) return
-    const timing = cadence === 'default' ? undefined : cadence === 'every' ? { everyMs: Number(minutes) * 60_000 } :
-      { calendar: { kind: cadence, time: clock, timezone: zone, ...(cadence === 'weekly' ? { weekday } : {}),
-        policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } } }
+  async function subscribe(entry: ScheduleCatalogEntry, draft?: ScheduleSubscriptionDraft) {
+    if (!target || blocked) return
+    const timing = subscriptionTiming(draft)
     try {
-      const params = parseScheduleRpcParams('schedule.subscribe', { mote: { target, thread }, definition: selected.reference, operationId: mintObjectId(), ...(timing ? { timing } : {}) })
+      const params = parseScheduleRpcParams('schedule.subscribe', { mote: { target, thread: draft?.thread ?? 'reuse' },
+        definition: entry.reference, operationId: mintObjectId(), ...(timing ? { timing } : {}) })
+      setAnnouncement('')
       setFormError(undefined)
       await operation.perform({ action: 'subscribe', params })
     } catch (failure) {
-      setFormError(presentError(failure))
+      setFormError({ key: definitionKey(entry.reference), message: presentError(failure) })
     }
   }
+
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}>
     <DocumentOverlayPortal component={Dialog.Portal}>
       <Dialog.Overlay className="dialog-scrim schedule-subscription-dialog__overlay" />
-      <Dialog.Content ref={dialog} className="dialog-surface schedule-subscription-dialog" aria-busy={operation.busy}
-        onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus({ preventScroll: true }) }}>
+      <Dialog.Content className="dialog-surface schedule-subscription-dialog" aria-busy={operation.busy}
+        onOpenAutoFocus={event => { event.preventDefault(); searchField.current?.focus() }}
+        onCloseAutoFocus={event => { event.preventDefault(); if (!viewing.current) trigger.current?.focus({ preventScroll: true }) }}>
         <header className="schedule-subscription-dialog__heading">
-          <Dialog.Title>{selected && !operation.pending ? 'Configure subscription' : 'Subscribe to a schedule'}</Dialog.Title>
-          <Dialog.Close className="icon-button" aria-label="Close schedule subscriptions"><Close size={16} aria-hidden /></Dialog.Close>
-        </header>
-        <Dialog.Description className="schedule-subscription-dialog__description">Choose a schedule and how this Mote will organize its work.</Dialog.Description>
-        <ScheduleOperationNotice operation={operation} />
-        {selected && !operation.pending ? <form className="schedule-subscription-dialog__form" onSubmit={event => { event.preventDefault(); void subscribe() }}>
-          <div className="schedule-subscription-dialog__setup">
-          <aside className="schedule-subscription-dialog__preview">
-            <span className="schedule-subscription-dialog__mark" data-source={selected.source}><Schedule size={19} aria-hidden /></span>
-            <h3 ref={confirmationHeading} tabIndex={-1}>{selected.title}</h3>
-            <p>{selected.description}</p>
-            <small>{selected.source === 'official' ? 'AgentMux' : selected.reference.pluginId} · {selected.reference.version}</small>
-            {mote.path ? <details className="schedule-subscription-dialog__scope">
-              <summary>Execution directory</summary><code>{mote.path}</code>
-            </details> : null}
-          </aside>
-          <div className="schedule-subscription-dialog__fields">
-          <div className="schedule-subscription-dialog__mote"><small>Mote</small><strong>{mote.title}</strong></div>
-          {!target ? <p role="status">The original Mote is unconfirmed. You can still browse the catalog.</p> : null}
-          <MoteScheduleThreadChoice value={thread} onChange={thread => update({ thread })} />
-          <label>Timing<select value={cadence} onChange={event => update({ cadence: event.target.value as typeof cadence })}>
-            <option value="default">Default · {scheduleRuleLabel(selected.defaultTiming)}</option>
-            <option value="daily">Every day</option><option value="weekly">Every week</option><option value="every">Repeat by interval</option>
-          </select></label>
-          {cadence === 'every' ? <label>Interval in minutes<input type="number" min="1" step="1" required value={minutes} onChange={event => update({ minutes: event.target.value })} /></label> : null}
-          {cadence === 'weekly' ? <label>Weekday<select value={weekday} onChange={event => update({ weekday: Number(event.target.value) })}>
-            {weekdays.map((day, index) => <option key={day} value={index + 1}>{day}</option>)}
-          </select></label> : null}
-          {cadence === 'daily' || cadence === 'weekly' ? <div className="schedule-subscription-dialog__time">
-            <label>Time<input type="time" required value={clock} onChange={event => update({ clock: event.target.value })} /></label>
-            <label>Time zone<input required value={zone} onChange={event => update({ zone: event.target.value })} /></label>
-          </div> : null}
-          {formError ? <p role="alert">{formError}</p> : null}
-          </div></div>
-          <footer><Button type="button" onClick={() => { update({ selected: undefined }); setFormError(undefined) }}>Back</Button>
-            <Button type="submit" variant="primary" disabled={!target || operation.busy}>{subscribed(selected) ? 'Add another schedule' : 'Confirm subscription'}</Button>
-          </footer>
-        </form> : !operation.pending ? <div className="schedule-subscription-dialog__list">
-          <div className="schedule-subscription-dialog__search"><Search size={16} aria-hidden />
-          <input ref={searchField} type="search" aria-label="Search schedule definitions" placeholder="Search schedules or publishers" value={search} onChange={event => setSearch(event.target.value)} /></div>
-          <div className="schedule-subscription-dialog__sources" role="group" aria-label="Schedule sources">
-            {sourceOptions.map(source => <button key={source.value} type="button" aria-pressed={sourceFilter === source.value}
-              onClick={() => setSourceFilter(source.value)}>{source.text}</button>)}
+          <span className="schedule-subscription-dialog__symbol"><Schedule size={21} aria-hidden /></span>
+          <div>
+            <Dialog.Title>Subscribe to schedules</Dialog.Title>
+            <Dialog.Description>For <strong>{mote.title}</strong> · Each schedule reuses a dedicated thread by default.</Dialog.Description>
           </div>
-          {error || catalog?.issues.length ? <div role="status">
-            {error ? <p>{error}</p> : catalog?.issues.map((issue, index) => <p key={index}>{issue}</p>)}
+          <Dialog.Close className="icon-button" aria-label="Close schedule subscriptions"><Close size={17} aria-hidden /></Dialog.Close>
+        </header>
+
+        <div className="schedule-subscription-dialog__toolbar">
+          <label className="schedule-subscription-dialog__search">
+            <Search size={16} aria-hidden />
+            <input ref={searchField} type="search" aria-label="Search schedules" placeholder="Search schedules" value={search}
+              onChange={event => setSearch(event.currentTarget.value)} />
+          </label>
+          <div className="schedule-subscription-dialog__sources" role="group" aria-label="Schedule source">
+            {sources.map(source => <button key={source.value} type="button" aria-pressed={sourceFilter === source.value}
+              onClick={() => setSourceFilter(source.value)}>{source.label}</button>)}
+          </div>
+        </div>
+
+        <div className="schedule-subscription-dialog__body">
+          <span className="schedule-subscription-dialog__announcement" role="status">{announcement}</span>
+          {!target ? <p className="schedule-subscription-dialog__message" role="status">This Mote could not be confirmed. Reopen its Calendar to subscribe.</p> : null}
+          {!operation.busy ? <ScheduleOperationNotice operation={operation} /> : null}
+          {catalogError || catalog?.issues.length ? <div className="schedule-subscription-dialog__message" role="status">
+            {catalogError ? <p>{catalogError}</p> : catalog?.issues.map(issue => <p key={issue}>{issue}</p>)}
             <Button type="button" onClick={() => setRefresh(value => value + 1)}>Refresh catalog</Button>
           </div> : null}
-          {!catalog && !error ? <p role="status">Reading the schedule catalog…</p> : null}
-          {catalog && !definitions.length ? <p>No matching schedules.</p> : null}
+          {!catalog && !catalogError ? <p className="schedule-subscription-dialog__message" role="status">Loading schedules…</p> : null}
+          {catalog && !definitions.length ? <p className="schedule-subscription-dialog__message">No matching schedules.</p> : null}
           {(['official', 'third-party'] as const).map(source => {
             const entries = definitions.filter(entry => entry.source === source)
-            return entries.length ? <section key={source}>
+            if (!entries.length) return null
+            return <section key={source} className="schedule-subscription-dialog__group">
               {sourceFilter === 'all' ? <h3>{source === 'official' ? 'Official' : 'Third-party'}</h3> : null}
-              <ul>{entries.map(entry => <li key={key(entry.reference)}>
-                <span className="schedule-subscription-dialog__mark" data-source={entry.source}><Schedule size={17} aria-hidden /></span>
-                <div><strong>{entry.title}</strong><p>{entry.description}</p>
-                  {source === 'third-party' ? <small>{entry.reference.pluginId} · {entry.reference.version}</small> : null}</div>
-                <Button type="button" onClick={() => update({ selected: entry, cadence: 'default' })} aria-label={`Subscribe to ${entry.title}`}>{subscribed(entry) ? 'Subscribed' : 'Subscribe'}</Button>
-              </li>)}</ul>
-            </section> : null
+              <ul>
+                {entries.map(entry => {
+                  const key = definitionKey(entry.reference)
+                  const subscribed = subscriptions.get(key)
+                  const original = subscribed?.at(-1)
+                  const count = subscribed?.length ?? 0
+                  const expanded = saved?.selected && definitionKey(saved.selected.reference) === key
+                  const error = formError?.key === key ? formError.message : undefined
+                  const saving = operation.busy && pendingDefinition && definitionKey(pendingDefinition) === key
+                  return <li key={key} data-expanded={expanded || undefined} className="schedule-subscription-dialog__entry">
+                    <div className="schedule-subscription-dialog__row">
+                      <div className="schedule-subscription-dialog__summary">
+                        <div className="schedule-subscription-dialog__name">
+                          <h4>{entry.title}</h4>
+                          {original ? <span className="schedule-subscription-dialog__subscribed"><Check size={13} aria-hidden />{count > 1 ? `${count} subscriptions` : original.status === 'paused' ? 'Paused' : 'Subscribed'}</span> : null}
+                        </div>
+                        <p>{entry.description}</p>
+                      </div>
+                      <div className="schedule-subscription-dialog__meta">
+                        <span><Schedule size={13} aria-hidden />{scheduleRuleLabel(original ?? entry.defaultTiming)}</span>
+                        {source === 'third-party' ? <span>{entry.reference.pluginId} · v{entry.reference.version}</span> : null}
+                      </div>
+                      <div className="schedule-subscription-dialog__actions">
+                        <Button type="button" className="schedule-subscription-dialog__options-button" aria-expanded={Boolean(expanded)}
+                          aria-label={original ? `Add another ${entry.title} subscription` : `Options for ${entry.title}`} disabled={locked} onClick={() => {
+                            setFormError(undefined)
+                            saveDraft(expanded ? undefined : { ...defaults, selected: entry })
+                          }}>{original ? 'Add another' : 'Options'}<Chevron size={13} aria-hidden /></Button>
+                        {original ? <Button type="button" className="schedule-subscription-dialog__view" aria-label={`View ${entry.title} subscription`} title={count > 1 ? 'View the latest subscription' : undefined}
+                          onClick={() => { viewing.current = true; onView(original) }}>View</Button> : !expanded ?
+                          <Button type="button" className="schedule-subscription-dialog__subscribe" disabled={blocked} aria-label={`Subscribe to ${entry.title}`}
+                            onClick={() => void subscribe(entry)}>{saving ? 'Saving…' : 'Subscribe'}</Button> : null}
+                      </div>
+                    </div>
+                    {expanded && saved ? <SubscriptionOptions entry={entry} draft={saved} locked={locked} busy={operation.busy} canSubscribe={!blocked} error={error}
+                      onChange={patch => saveDraft({ ...saved, ...patch })} onSubmit={() => void subscribe(entry, saved)} /> : null}
+                    {error && !expanded ? <p className="schedule-subscription-dialog__field-error" role="alert">{error}</p> : null}
+                  </li>
+                })}
+              </ul>
+            </section>
           })}
-        </div> : null}
+        </div>
       </Dialog.Content>
     </DocumentOverlayPortal>
   </Dialog.Root>

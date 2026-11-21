@@ -485,7 +485,8 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     </div></div></div>
     {active && catalogScope === scheduleScopeKey ? <ScheduleSubscriptionDialog key={scheduleScopeKey} draftKey={'mote-schedule-subscribe:' + scheduleScopeKey}
       records={source.records} mote={mote} timezone={timezone} trigger={subscribeTrigger}
-      onClose={() => setCatalogScope(undefined)} onReceipt={record => { source.accept(record); setSubscriptionsOpen(true); showSaved(record) }} /> : null}
+      onClose={() => setCatalogScope(undefined)} onReceipt={source.accept}
+      onView={record => { setCatalogScope(undefined); setSubscriptionsOpen(true); showSaved(record) }} /> : null}
     <ScheduleCreateForm draftKey={'mote-schedule-create:' + scheduleScopeKey}
       mote={mote} onReceipt={source.accept} records={source.records} initialDate={selected} defaultKind="once" calendarEditor={{ active, selection: createRequest, trigger: createTrigger }} onShowSaved={showSaved} />
   </div>

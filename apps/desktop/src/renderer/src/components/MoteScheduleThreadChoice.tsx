@@ -5,7 +5,7 @@ export function MoteScheduleThreadChoice({ value, onChange, disabled }: {
 }) {
   return <label>Thread<select aria-label="Schedule Thread" value={value} disabled={disabled}
     onChange={event => onChange(event.currentTarget.value as MoteScheduleThreadPolicy)}>
-    <option value="reuse">Reuse this schedule’s Thread</option>
-    <option value="per-occurrence">New Thread for each occurrence</option>
+    <option value="reuse">Reuse one thread</option>
+    <option value="per-occurrence">New thread each time</option>
   </select></label>
 }
