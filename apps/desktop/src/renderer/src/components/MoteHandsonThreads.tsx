@@ -102,10 +102,10 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
     else void read()
   }
 
-  return <section className="mote-handson-threads" aria-label="Handson Threads" data-handson-detail={selection !== null}>
+  return <section className="mote-handson-threads" aria-label="Handson Threads">
     {selection ? <>
       <header className="mote-handson-threads__bar">
-        <Button type="button" onClick={goBack}>返回 Threads</Button>
+        <Button type="button" onClick={goBack}>返回 Handson 列表</Button>
         {selected ? <Button type="button" onClick={() => void copyMoteAddress({ spaceId: target.spaceId, eventId: handsonEvent(selected.operationId) }, useAppStore.getState().reportError)}>复制链接</Button> : null}
       </header>
       {selected ? <article className="mote-handson-thread" data-mote-work-thread={handsonEvent(selected.operationId)}>

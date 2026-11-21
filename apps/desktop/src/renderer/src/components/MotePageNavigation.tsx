@@ -1,12 +1,11 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
-import type { MoteThreadView } from '@agentmux/client-ui/components/MoteConversationThreads'
 import type { MoteWorkfaceScope } from '../lib/mote-workface'
 import { MoteConversationIdentity } from './MoteConversationIdentity'
-import { MoteExternalKindSwitch, moteThreadOptions, type MoteExternalKind, type MoteThreadCounts } from './MoteThreadNavigation'
+import { MoteExternalKindSwitch, moteThreadOptions, type MoteExternalKind, type MoteThreadCounts, type MoteThreadPage } from './MoteThreadNavigation'
 import { SurfaceModeSwitch } from './SurfaceModeSwitch'
 import '../styles/mote-page-navigation.css'
 
-type CommonPage = 'discussion' | 'calendar' | MoteThreadView
+type CommonPage = 'discussion' | 'calendar' | MoteThreadPage
 type SpacePage = CommonPage | 'ideas' | 'profile'
 
 type Props = {

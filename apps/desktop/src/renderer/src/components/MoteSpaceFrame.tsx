@@ -8,7 +8,8 @@ import { SidebarToggleChrome, WindowSidebarLayoutContext } from './TopRowChrome'
 import { useAppStore } from '../store'
 import { MotePageNavigation } from './MotePageNavigation'
 import type { MoteThreadView } from '@agentmux/client-ui/components/MoteConversationThreads'
-import { emptyMoteThreadCounts, type MoteExternalKind, type MoteThreadCount } from './MoteThreadNavigation'
+import { emptyMoteThreadCounts, type MoteExternalKind, type MoteThreadCount, type MoteThreadPage } from './MoteThreadNavigation'
+import { handsonOperation } from '../lib/mote-handson'
 
 export type MoteContentSection = 'profile' | 'ideas' | 'calendar'
 export type MoteSpaceSection = MoteContentSection | 'discussion' | 'threads'
@@ -20,10 +21,10 @@ const MoteSpaceContext = createContext<{
   threadReference?: WorkbenchProjectionSelection | undefined
   threadEvent?: { eventId: string; token: string } | undefined
   navigationRevision: number
-  threadView: MoteThreadView
+  threadView: MoteThreadPage
   externalKind: MoteExternalKind
   selectExternalKind(kind: MoteExternalKind): void
-  selectThreads(view: MoteThreadView, event?: { eventId: string; token: string }): void
+  selectThreads(view: MoteThreadPage, event?: { eventId: string; token: string }): void
   reportCount(view: MoteThreadView, count: MoteThreadCount): void
   select(section: MoteSpaceSection, reference?: WorkbenchProjectionSelection): void
 } | null>(null)
@@ -43,10 +44,10 @@ export function MoteSpaceFrame({ workspaceId, active, children }: {
   const projectRailOpen = sidebars?.projectRailOpen ?? preferredProjects
   const owner = scope ? JSON.stringify([scope.workspace.hostId, scope.workspace.id, scope.workspace.path, scope.topic.id, scope.rootPath]) : ''
   const [content, setContent] = useState<{ owner: string; section: MoteSpaceSection; revision: number; entryToken?: string; threadReference?: WorkbenchProjectionSelection; threadEvent?: { eventId: string; token: string } }>({ owner, section: 'discussion', revision: 0 })
-  const [threads, setThreads] = useState({ owner, view: 'work' as MoteThreadView, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts() })
-  const currentThreads = threads.owner === owner ? threads : { owner, view: 'work' as MoteThreadView, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts() }
+  const [threads, setThreads] = useState({ owner, view: 'work' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts() })
+  const currentThreads = threads.owner === owner ? threads : { owner, view: 'work' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts() }
   const reportCount = useCallback((view: MoteThreadView, count: MoteThreadCount) => setThreads(previous => {
-    const current = previous.owner === owner ? previous : { owner, view: 'work' as MoteThreadView, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts() }
+    const current = previous.owner === owner ? previous : { owner, view: 'work' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts() }
     const retained = count.value === null && count.unavailable && current.counts[view].value !== null ? { ...current.counts[view], unavailable: true } : count
     return JSON.stringify(current.counts[view]) === JSON.stringify(retained) ? current : { ...current, counts: { ...current.counts, [view]: retained } }
   }), [owner])
@@ -55,7 +56,10 @@ export function MoteSpaceFrame({ workspaceId, active, children }: {
   useEffect(() => {
     if (!active || !scope || explicitEntry?.workspaceId !== scope.workspace.id || explicitEntry.topicId !== scope.topic.id || consumedEntry.current === explicitEntry.token) return
     consumedEntry.current = explicitEntry.token
-    if (explicitEntry.eventId !== undefined) setThreads(previous => ({ ...(previous.owner === owner ? previous : { owner, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts() }), view: 'work' }))
+    if (explicitEntry.eventId !== undefined) {
+      const view = handsonOperation(explicitEntry.eventId) === undefined ? 'work' : 'handson'
+      setThreads(previous => ({ ...(previous.owner === owner ? previous : { owner, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts() }), view }))
+    }
     setContent(previous => ({ owner, section: explicitEntry.memberReference || explicitEntry.eventId !== undefined ? 'threads' : 'discussion', revision: previous.revision + 1,
       ...(explicitEntry.memberReference ? { threadReference: explicitEntry.memberReference } : explicitEntry.eventId !== undefined ? { threadEvent: { eventId: explicitEntry.eventId, token: explicitEntry.token } } : { entryToken: explicitEntry.token }) }))
     presentation?.collapse()
@@ -69,7 +73,7 @@ export function MoteSpaceFrame({ workspaceId, active, children }: {
     else presentation?.expand()
   }
   const visible = active && scope !== null && presentation !== null
-  const selectThreads = (view: MoteThreadView, event?: { eventId: string; token: string }) => {
+  const selectThreads = (view: MoteThreadPage, event?: { eventId: string; token: string }) => {
     setThreads(previous => ({ ...(previous.owner === owner ? previous : { owner, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts() }), view }))
     setContent(previous => ({ owner, section: 'threads', revision: previous.revision + 1, ...(event ? { threadEvent: event } : {}) }))
     presentation?.collapse()
@@ -81,7 +85,7 @@ export function MoteSpaceFrame({ workspaceId, active, children }: {
       {scope && presentation ? <MotePageNavigation surface="space" scope={scope} active={visible}
         value={section === 'threads' ? currentThreads.view : section} counts={currentThreads.counts}
         externalKind={currentThreads.externalKind} onExternalKindChange={selectExternalKind}
-        onChange={next => next === 'work' || next === 'private' || next === 'group' || next === 'members' ? selectThreads(next) : select(next)}
+        onChange={next => next === 'discussion' || next === 'calendar' || next === 'ideas' || next === 'profile' ? select(next) : selectThreads(next)}
         leading={!projectRailOpen ? <SidebarToggleChrome /> : null}
         actions={<span className="mote-main-slot" hidden={section !== 'discussion'} ref={setActionsHost} />} /> : null}
       {children}

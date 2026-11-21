@@ -32,7 +32,7 @@ import type { MoteDialogueLink } from '@agentmux/core/mote-dialogue'
 import { api } from '../lib/api'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { motePresentationContextKey, usePublishMotePresentation } from '../lib/mote-presentation-context'
-import { emptyMoteThreadCounts, type MoteExternalKind, type MoteThreadCount, type MoteWorkingMember } from './MoteThreadNavigation'
+import { emptyMoteThreadCounts, type MoteExternalKind, type MoteThreadCount, type MoteThreadPage, type MoteWorkingMember } from './MoteThreadNavigation'
 import type { MoteThreadView } from '@agentmux/client-ui/components/MoteConversationThreads'
 import { MoteActiveWorkShortcut } from './MoteActiveWorkShortcut'
 import { MoteDirectThreads } from '@agentmux/client-ui/components/MoteDirectThreads'
@@ -90,15 +90,15 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const calendarOpen = floating && currentLocal.calendarVisit === 'open'
   const visible = surfaceVisible && !calendarOpen
   const sharedFrame = !floating && frame?.topicId === scope?.topic.id ? frame : null
-  const [threads, setThreads] = useState({ owner, view: 'work' as MoteThreadView, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined as { eventId: string; token: string } | undefined })
-  const currentThreads = threads.owner === owner ? threads : { owner, view: 'work' as MoteThreadView, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined }
+  const [threads, setThreads] = useState({ owner, view: 'work' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined as { eventId: string; token: string } | undefined })
+  const currentThreads = threads.owner === owner ? threads : { owner, view: 'work' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined }
   const threadView = sharedFrame?.threadView ?? currentThreads.view
   const externalKind = sharedFrame?.externalKind ?? currentThreads.externalKind
   const frameReportCount = sharedFrame?.reportCount
   const reportCount = useCallback((view: MoteThreadView, count: MoteThreadCount) => {
     frameReportCount?.(view, count)
     setThreads(previous => {
-      const current = previous.owner === owner ? previous : { owner, view: 'work' as MoteThreadView, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [], event: undefined }
+      const current = previous.owner === owner ? previous : { owner, view: 'work' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [], event: undefined }
       const retained = count.value === null && count.unavailable && current.counts[view].value !== null ? { ...current.counts[view], unavailable: true } : count
       return JSON.stringify(current.counts[view]) === JSON.stringify(retained) ? current : { ...current, counts: { ...current.counts, [view]: retained } }
     })
@@ -120,7 +120,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     setLocal({ owner, section: 'discussion', member: false, original: false, token: crypto.randomUUID() })
     sharedFrame?.select('discussion')
   }
-  function showThreads(view: MoteThreadView = 'work', event?: { eventId: string; token: string }) {
+  function showThreads(view: MoteThreadPage = 'work', event?: { eventId: string; token: string }) {
     setLocal({ owner, section: 'threads', member: false, original: false })
     setThreads(previous => ({ ...(previous.owner === owner ? previous : currentThreads), owner, view, event }))
     sharedFrame?.selectThreads(view, event)

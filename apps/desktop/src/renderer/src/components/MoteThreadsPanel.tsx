@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { useMoteDialogue } from '@agentmux/client-ui/use-mote-dialogue'
 import type { MoteDialogueLink } from '@agentmux/core/mote-dialogue'
 import { MoteWorkThreads, moteWorkEvents, type MoteWorkReader, type MoteThreadView } from '@agentmux/client-ui/components/MoteConversationThreads'
-import type { MoteExternalKind, MoteThreadCount } from './MoteThreadNavigation'
+import type { MoteExternalKind, MoteThreadCount, MoteThreadPage } from './MoteThreadNavigation'
 import { useMoteDialogueView } from '../lib/mote-dialogue-view'
 import type { MoteWorkfaceScope } from '../lib/mote-workface'
 import { moteMembers } from '../lib/mote-team'
@@ -29,7 +29,7 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
   scope: MoteWorkfaceScope; active: boolean; requestedEvent?: { eventId: string; token: string } | undefined; onSelect(reference: WorkbenchProjectionSelection): boolean
   onOpenOriginal(reference: WorkbenchProjectionSelection): boolean
   onOpenProject?(reference: WorkbenchProjectionSelection): boolean
-  observe?: boolean; view?: MoteThreadView | undefined; onViewChange?: ((view: MoteThreadView) => void) | undefined
+  observe?: boolean; view?: MoteThreadPage | undefined; onViewChange?: ((view: MoteThreadPage) => void) | undefined
   externalKind: MoteExternalKind
   onCount?: ((view: MoteThreadView, count: MoteThreadCount) => void) | undefined
 }) {
@@ -38,9 +38,10 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
   useEffect(() => { if (observe) onCount?.('work', { value: workCount, more: Boolean(dialogue?.page?.next), unavailable: Boolean(dialogue?.issue) }) }, [observe, workCount, dialogue?.page?.next, dialogue?.issue, onCount])
   const privateCount = useCallback((count: MoteThreadCount) => onCount?.('private', count), [onCount])
   const groupCount = useCallback((count: MoteThreadCount) => onCount?.('group', count), [onCount])
+  const handsonPage = view === 'handson'
   const handson = handsonOperation(requestedEvent?.eventId)
   const workEvent = handson === undefined ? requestedEvent : undefined
-  const direct = useMoteDialogue(api.moteDialogue.read, dialogue?.target ?? undefined, active && workEvent !== undefined,
+  const direct = useMoteDialogue(api.moteDialogue.read, dialogue?.target ?? undefined, active && !handsonPage && workEvent !== undefined,
     workEvent?.token, workEvent ? { kind: 'work', eventId: workEvent.eventId } : undefined)
   const work = workEvent ? direct : dialogue
   const requestedIssue = workEvent && direct.page && !direct.loading && !direct.page.links.some(link => link.kind === 'work' && link.eventId === workEvent.eventId)
@@ -84,11 +85,11 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
     else setIssue('这个原执行成员的位置暂未确认。原工作仍可读；请重读原空间位置。')
   }
   if (!dialogue) return null
-  return <div className="mote-threads-panel" hidden={!active}>
-    {active && (view === undefined || view === 'work') && dialogue.target ? <MoteHandsonThreads key={JSON.stringify(dialogue.target)}
-      scope={scope} target={dialogue.target} active={active} onOpenProject={onOpenProject} onLeaveRequested={() => onViewChange?.('work')}
+  return <div className="mote-threads-panel" data-handson-page={handsonPage || undefined} hidden={!active}>
+    {active && handsonPage && dialogue.target ? <MoteHandsonThreads key={JSON.stringify(dialogue.target)}
+      scope={scope} target={dialogue.target} active={active} onOpenProject={onOpenProject} onLeaveRequested={() => onViewChange?.('handson')}
       requested={requestedEvent && handson !== undefined ? { ...requestedEvent, operationId: handson } : undefined} /> : null}
-    <MoteWorkThreads page={work?.page ?? null} issue={work?.issue ?? requestedIssue} loading={work?.loading ?? false} visible={active} readWork={readWork} requestedEvent={workEvent} view={view} onViewChange={onViewChange} showViews={view === undefined}
+    <MoteWorkThreads page={work?.page ?? null} issue={work?.issue ?? requestedIssue} loading={work?.loading ?? false} visible={active && !handsonPage} readWork={readWork} requestedEvent={workEvent} view={handsonPage ? 'work' : view} onViewChange={onViewChange} showViews={view === undefined}
       listPresentation={{
         event: ({ title, detail, time, expanded }) => <FocusListLine identity={<SemanticIcon name="object.link" size={16} />}
           mark={<SemanticIcon name={expanded ? 'navigation.down' : 'navigation.forward'} size={13} />} title={title}
@@ -105,8 +106,8 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
         active={visible} observe={observe} kind={externalKind} onCount={privateCount} />}
       groupThreads={visible => <DesktopMoteThreadGroups moteId={dialogue.target?.spaceId} active={visible} observe={observe} onCount={groupCount} />}
       members={{ count: null, content: visible => <MoteCooperation scope={scope} active={visible} presentation="threads" onSelect={onSelect} /> }} onOpenWork={source => openOriginal(source)} />
-    {issue ? <p role="status" className="mote-conversation__issue">{issue}</p> : null}
-    {locations ? <div className="mote-threads-panel__locations" role="group" aria-label="选择原工作位置">
+    {!handsonPage && issue ? <p role="status" className="mote-conversation__issue">{issue}</p> : null}
+    {!handsonPage && locations ? <div className="mote-threads-panel__locations" role="group" aria-label="选择原工作位置">
       {locations.references.map((reference, index) => <button type="button" key={JSON.stringify(reference)} onClick={() => openOriginal(locations.source, reference)}>
         位置 {index + 1} · {facts.config?.workspaces.find(workspace => workspace.id === reference.displayWorkspaceId)?.name ?? '项目未确认'}</button>)}
       <button type="button" onClick={() => setLocations(null)}>取消</button>
