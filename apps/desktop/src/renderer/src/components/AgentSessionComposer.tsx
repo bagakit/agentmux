@@ -43,6 +43,7 @@ import { moteComposerSessionKey } from './MoteComposer'
 import { useLauncherState } from '../lib/launcher-state'
 import { AgentIdentity } from './AgentIdentity'
 import { ComposerFollowUps, latestFollowUpPrompts, type ComposerFollowUpSource } from './ComposerFollowUps'
+import { clientIncidentDispatcher, createClientIncidentRecorder } from '../lib/client-incident-recorder'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { ComposerFeedback, useComposerFeedback } from './ComposerFeedback'
@@ -118,7 +119,7 @@ function followUpTarget(session: FollowUpSession | undefined) {
   const activity = session.mainSessionActivity
   const { hostId, agentSessionId, run } = session.control
   return {
-    hostId, agentSessionId,
+    hostId, agentSessionId, runId: run.runId,
     nativeSource: { providerId: handle.providerId, nativeSessionId: handle.sessionId },
     key: JSON.stringify([hostId, agentSessionId, run.runId, nativeBindingKey(session), activity?.nativeTurnId ?? activity?.observedAt]),
     turnId: activity?.nativeTurnId
@@ -381,12 +382,22 @@ export function AgentSessionComposer({
     async read(signal) {
       const options = { source: 'native' as const, limit: 12 }
       const reference = originalHistory?.reference ?? { hostId: followUp.hostId, agentSessionId: followUp.agentSessionId }
-      const page = await (originalHistory ? originalHistory.readHistory(options, signal) :
-        api.sessions.readHistory(reference, options, { signal }))
-      if (page.hostId !== reference.hostId || page.agentSessionId !== followUp.agentSessionId ||
-        page.nativeSource?.providerId !== followUp.nativeSource.providerId ||
-        page.nativeSource.nativeSessionId !== followUp.nativeSource.nativeSessionId) return []
-      return latestFollowUpPrompts(page, followUp.turnId)
+      const diagnostics = createClientIncidentRecorder({
+        hostId: reference.hostId, agentSessionId: followUp.agentSessionId, runId: followUp.runId,
+        regionId: () => null, read: () => ({}), send: report => clientIncidentDispatcher().send(report)
+      })
+      const unavailable = (error: unknown) => {
+        if (!signal.aborted) diagnostics.capture('follow-up-read-failed', 'follow-up-read', error)
+        return []
+      }
+      try {
+        const page = await (originalHistory ? originalHistory.readHistory(options, signal) :
+          api.sessions.readHistory(reference, options, { signal }))
+        if (page.hostId !== reference.hostId || page.agentSessionId !== followUp.agentSessionId ||
+          page.nativeSource?.providerId !== followUp.nativeSource.providerId ||
+          page.nativeSource.nativeSessionId !== followUp.nativeSource.nativeSessionId) return unavailable({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+        return latestFollowUpPrompts(page, followUp.turnId)
+      } catch (error) { return unavailable(error) }
     },
     async insert(prompt) {
       const editor = insertionRef.current
@@ -625,9 +636,7 @@ export function AgentSessionComposer({
       onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) inputHistory.setFocused(false) }} active={visible} aboveInput={<>
         {!moteComposer ? aboveInput : null}{pending}
         {rollovers.length > 0 && moteWorkface?.startRollover ? <details ref={rolloverSurface} className="mote-conversation__muted" open={rollovers.length === 1}><summary>待承接到新对话的输入</summary>{rollovers.map(entry => <div className="mote-conversation__handoff" data-mote-rollover={entry.operationId} key={entry.operationId}><p style={{ margin: 0, flex: '1 1 12rem' }}>{entry.text.slice(0, 80)}</p><button className="small-button" style={{ flexShrink: 0 }} type="button" onClick={() => openRollover(entry)}>接到新对话</button></div>)}</details> : null}
-        {followUps ? <ComposerFollowUps key={followUps.scope} source={followUps} onEmptyRetry={() => {
-          composerRef.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus({ preventScroll: true })
-        }} /> : null}
+        {followUps ? <ComposerFollowUps key={followUps.scope} source={followUps} /> : null}
       </>} mailbox={mailbox}
       readPastedImage={api.ui.readPastedImage}
       insertionRef={insertionRef}

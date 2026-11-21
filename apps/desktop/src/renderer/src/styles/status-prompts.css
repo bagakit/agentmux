@@ -41,7 +41,7 @@
 .agent-state-face__provider { color: var(--text-3); font-size: var(--fs-micro); text-align: right; }
 .agent-state-face__input-notice { flex-basis: 100%; }
 .composer-follow-ups__anchor { position: relative; flex: none; block-size: 0; z-index: var(--layer-popover); pointer-events: none; }
-.composer-follow-ups, .composer-follow-ups__retry {
+.composer-follow-ups {
   position: absolute; inset-block-end: var(--sp-2); inset-inline-start: 0;
   inline-size: max-content; max-inline-size: min(100%, 26rem);
 }
@@ -52,7 +52,7 @@
   display: grid; gap: var(--sp-1); list-style: none; margin: 0; padding: 0;
   max-block-size: min(12rem, 40vh); overflow: auto; overscroll-behavior: contain;
 }
-.composer-follow-ups button, .composer-follow-ups__retry {
+.composer-follow-ups button {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
   min-height: var(--sp-8); padding: var(--sp-1) var(--sp-2);
   color: var(--text-2); background: var(--surface-1); border: 1px solid var(--line-soft);
@@ -61,11 +61,11 @@
 .composer-follow-ups__choice { flex: 1; min-width: 0; width: 100%; }
 .composer-follow-ups__more { flex: none; }
 .composer-follow-ups__more[aria-expanded='true'] svg { transform: rotate(-90deg); }
-.composer-follow-ups button:hover, .composer-follow-ups button:focus-visible, .composer-follow-ups__retry:hover { background: var(--surface-3); }
-.composer-follow-ups button:focus-visible, .composer-follow-ups__retry:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+.composer-follow-ups button:hover, .composer-follow-ups button:focus-visible { background: var(--surface-3); }
+.composer-follow-ups button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 .composer-follow-ups button span { min-width: 0; overflow-wrap: anywhere; }
 .composer-follow-ups button svg { flex: none; color: var(--text-3); }
-@media (pointer: coarse) { .composer-follow-ups button, .composer-follow-ups__retry { min-height: 44px; } }
+@media (pointer: coarse) { .composer-follow-ups button { min-height: 44px; } }
 .agent-identity-popover--actions .agent-state-face__facts dl { display: grid; grid-template-columns: minmax(70px, 30%) minmax(0, 1fr); gap: var(--sp-2) var(--sp-3); }
 .agent-state-face__facts dt { color: var(--text-3); }
 .agent-state-face__facts dd { margin: 0; overflow-wrap: anywhere; }

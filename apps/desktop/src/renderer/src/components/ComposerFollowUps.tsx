@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentSessionHistoryReadPage } from '@agentmux/core'
 
@@ -26,51 +26,24 @@ export function latestFollowUpPrompts(page: AgentSessionHistoryReadPage, expecte
   return []
 }
 
-export function ComposerFollowUps({ source, onEmptyRetry }: {
-  source: ComposerFollowUpSource
-  onEmptyRetry(): void
-}) {
-  const [result, setResult] = useState<{ kind: 'idle' | 'failed' | 'retrying' } | { kind: 'ready'; prompts: readonly string[] }>({ kind: 'idle' })
-  const [retry, setRetry] = useState(0)
+export function ComposerFollowUps({ source }: { source: ComposerFollowUpSource }) {
+  const [prompts, setPrompts] = useState<readonly string[]>([])
   const [expanded, setExpanded] = useState(false)
   const extraId = useId()
   const moreButton = useRef<HTMLButtonElement>(null)
-  const retryButton = useRef<HTMLButtonElement>(null)
-  const firstSuggestion = useRef<HTMLButtonElement>(null)
-  const retryFocusOwner = useRef<Document | null>(null)
   const read = useEffectEvent((signal: AbortSignal) => source.read(signal))
   useEffect(() => {
     const controller = new AbortController()
     void read(controller.signal).then(prompts => {
-      if (controller.signal.aborted) return
-      const button = retryButton.current
-      if (button && button.ownerDocument.activeElement === button) retryFocusOwner.current = button.ownerDocument
-      setResult({ kind: 'ready', prompts })
-    }, () => {
-      if (!controller.signal.aborted) setResult({ kind: 'failed' })
+      if (!controller.signal.aborted) setPrompts(prompts)
     })
     return () => controller.abort()
-  }, [source.scope, retry])
-  useLayoutEffect(() => {
-    const document = retryFocusOwner.current
-    retryFocusOwner.current = null
-    if (!document || document.activeElement !== document.body) return
-    if (firstSuggestion.current) firstSuggestion.current.focus()
-    else onEmptyRetry()
-  }, [result, onEmptyRetry])
+  }, [source.scope])
 
-  if (result.kind === 'failed' || result.kind === 'retrying') return <div className="composer-follow-ups__anchor">
-    <button ref={retryButton} type="button" className="composer-follow-ups__retry" aria-disabled={result.kind === 'retrying'} onClick={() => {
-      if (result.kind === 'retrying') return
-      setResult({ kind: 'retrying' })
-      setRetry(value => value + 1)
-    }}>{result.kind === 'retrying' ? 'Checking follow-ups…' : 'Follow-ups unavailable · Retry'}</button>
-  </div>
-  if (result.kind !== 'ready') return null
-  const [first, ...extra] = result.prompts
+  const [first, ...extra] = prompts
   if (first === undefined) return null
-  const choice = (text: string, primary = false) => <button type="button" className="composer-follow-ups__choice"
-    ref={primary ? firstSuggestion : undefined} aria-label={`Add to draft: ${text}`} title="Add to draft" onClick={() => {
+  const choice = (text: string) => <button type="button" className="composer-follow-ups__choice"
+    aria-label={`Add to draft: ${text}`} title="Add to draft" onClick={() => {
       void source.insert(text).then(inserted => { if (inserted) setExpanded(false) })
     }}><span dir="auto">{text}</span><InsertIcon size={14} aria-hidden="true" /></button>
   return <div className="composer-follow-ups__anchor">
@@ -82,7 +55,7 @@ export function ComposerFollowUps({ source, onEmptyRetry }: {
       moreButton.current?.focus()
     }}>
       <div className="composer-follow-ups__row">
-        {choice(first, true)}
+        {choice(first)}
         {extra.length ? <button ref={moreButton} type="button" className="composer-follow-ups__more" aria-label="More follow-up suggestions"
           aria-expanded={expanded} aria-controls={extraId} onClick={() => setExpanded(value => !value)}>
           <span>More</span><MoreIcon size={12} aria-hidden="true" />
