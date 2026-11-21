@@ -15,7 +15,7 @@ import type { AgentAvatarAppearance, AgentSessionControl, BrowserScriptRunReport
 import type { BrowserTaskAssetState } from '../../../shared/browser-task-assets'
 import { SemanticIcon } from './semantic-icons'
 import * as DropdownMenu from './HoverDropdownMenu'
-import { ResolvedAgentAvatar } from './AgentAvatar'
+import { AgentAvatar, ResolvedAgentAvatar } from './AgentAvatar'
 import { useAppStore } from '../store'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { browserOperatorSession } from '../lib/browser-operator-identity'
@@ -50,6 +50,7 @@ export type BrowserAgentChoice = {
   status: string
   providerId?: AgentProviderId | undefined
   appearance?: AgentAvatarAppearance | undefined
+  executorId?: string | undefined
   state?: AgentDisplayState | undefined
   processState?: AgentMuxRunState | undefined
   runUnobserved?: boolean | undefined
@@ -62,6 +63,8 @@ type BrowserOperationStatusProps = {
   control?: AgentMuxBrowserControl | undefined
   operatorProviderId?: AgentProviderId | undefined
   operatorAppearance?: AgentAvatarAppearance | undefined
+  operatorExecutorId?: string | undefined
+  operatorState?: AgentDisplayState | undefined
   taskAssets?: BrowserTaskAssetState
   onOpenTaskRun?: (assetId: string, version: number) => void
   onTakeControl?: () => void
@@ -94,7 +97,7 @@ function controlsOperation(operation: BrowserOperation | null, control: AgentMux
 }
 
 /** The actual BrowserPane consumer starts cosmetic work only after Main publishes its operation. */
-export function BrowserOperatorPresence(props: Omit<BrowserOperationStatusProps, 'operatorProviderId' | 'operatorAppearance'> & { browserId: string }) {
+export function BrowserOperatorPresence(props: Omit<BrowserOperationStatusProps, 'operatorProviderId' | 'operatorAppearance' | 'operatorExecutorId' | 'operatorState'> & { browserId: string }) {
   const stop = useSessionStop()
   const document = useWorkbenchDocument()
   const operation = props.activity.operation
@@ -113,7 +116,7 @@ export function BrowserOperatorPresence(props: Omit<BrowserOperationStatusProps,
   const choices = candidates.map((candidate, index): BrowserAgentChoice => ({ control: candidate.control, name: names[index] ?? candidate.label,
     status: sessionStatusLabel(candidate), providerId: candidate.providerId, appearance: appearances[index] }))
   const associatedChoice: BrowserAgentChoice | undefined = associated ? { control: associated.control, name: names[candidates.length] ?? associated.label,
-    status: sessionStatusLabel(associated), providerId: associated.providerId, appearance: appearances[candidates.length],
+    status: sessionStatusLabel(associated), providerId: associated.providerId, appearance: appearances[candidates.length], executorId: associated.executorId,
     state: associated.runUnobserved ? undefined : agentPresentationState(associated, observeAgentSession(associated, Date.now()), false).state,
     processState: associated.processState, runUnobserved: associated.runUnobserved } : undefined
   const control = props.control
@@ -148,7 +151,8 @@ export function BrowserOperatorPresence(props: Omit<BrowserOperationStatusProps,
     onStopAgent={(agent, origin) => {
       if (associated && sameBrowserAgent(agent.control, associated.control)) stop.requestStop(
         { id: associated.id, hostId: associated.control.hostId, control: agent.control }, agent.name, origin)
-    }} operatorProviderId={session?.providerId} operatorAppearance={appearance} />
+    }} operatorProviderId={session?.providerId} operatorAppearance={appearance} operatorExecutorId={session?.executorId}
+    operatorState={session && !session.runUnobserved ? agentPresentationState(session, observeAgentSession(session, Date.now()), false).state : undefined} />
     {props.control?.agent ? <AgentOperationFeedback compact subject={props.control.agent} /> : null}{stop.dialog}</>
 }
 
@@ -159,6 +163,8 @@ export function BrowserOperationStatus({
   control: currentControl,
   operatorProviderId,
   operatorAppearance,
+  operatorExecutorId,
+  operatorState,
   taskAssets,
   onOpenTaskRun,
   onTakeControl,
@@ -244,6 +250,9 @@ export function BrowserOperationStatus({
   const presenceProviderId = showsOperation ? providerId : associatedAgent?.providerId
   const presenceName = showsOperation ? operation?.operator.name : linkedName
   const presenceAppearance = showsOperation ? operatorAppearance : associatedAgent?.appearance
+  const executorId = showsOperation ? operatorExecutorId : associatedAgent?.executorId
+  const presenceState = showsOperation ? operatorState : associatedAgent?.state
+  const hasIdentity = Boolean(presenceName && presenceProviderId && executorId)
   const cue = phaseCue ?? (associationUnknown || linkedObservationUnknown ? 'Unconfirmed' : null)
   const presenceDescription = [description, linkedName ? `Linked Agent: ${linkedName} · ${associatedAgent?.status}` : associationUnknown ? 'Agent association unconfirmed' : null,
     linkedObservationUnknown ? 'Linked Agent observation unconfirmed' : null].filter(Boolean).join(' · ')
@@ -253,10 +262,13 @@ export function BrowserOperationStatus({
   return (
     <span className="browser-operation-status" data-phase={phase} data-control={control?.owner ?? 'unknown'} data-operation-id={operation?.id}
       data-task-run-id={taskRun?.id} data-task-version={taskRun?.version}>
+      {hasIdentity ? <span className="browser-operation-status__face browser-operation-status__face--identity">
+        <AgentAvatar label={presenceName} providerId={presenceProviderId} executorId={executorId} appearance={presenceAppearance} state={presenceState} />
+      </span> : null}
       <DropdownMenu.Root open={menuOpen} onOpenChange={open => { setMenuOpen(open); if (!open) setAgentLocations([]); onOpenChange?.(open) }}>
         <DropdownMenu.Trigger asChild>
           <button ref={trigger} type="button" className={`browser-operation-status__trigger${cue || linkedName ? ' browser-operation-status__trigger--presence' : ''}`} aria-label={`Browser activity: ${presenceDescription}`} title={presenceDescription}>
-            {presenceName && presenceProviderId ? <span className="browser-operation-status__face">
+            {!hasIdentity && presenceName && presenceProviderId ? <span className="browser-operation-status__face">
               <ResolvedAgentAvatar label={presenceName} providerId={presenceProviderId} appearance={presenceAppearance} state={showsOperation ? undefined : associatedAgent?.state} />
               {showsOperation ? <span className="browser-operation-status__phase">{phaseGlyph}</span> : null}
             </span>
