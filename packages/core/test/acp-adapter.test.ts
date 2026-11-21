@@ -7,9 +7,39 @@ import {
 import { agentTimelineMutationFromAcpEvent } from '../src/session-timeline.js'
 import type {
   AgentMuxAcpEvent,
+  AgentMuxInteractionRequest,
   AgentMuxPermissionDecision,
   AgentMuxPermissionRequest
 } from '../src/types.js'
+
+it('does not promote a native question timeout to an original reply write', async () => {
+  const binding = Object.assign(new FakeBinding(), {
+    nativeProtocolId: 'pi-rpc',
+    respondQuestion: vi.fn(async () => await write.promise)
+  })
+  const write = Promise.withResolvers<void>()
+  const interactions: AgentMuxInteractionRequest[] = []
+  const settled = vi.fn()
+  const bridge = new AgentMuxAcpBridge(callbacks({
+    onInteraction(request) { interactions.push(request) },
+    onInteractionSettled: settled
+  }))
+  await bridge.bind('original', binding, { runId: 'original-run' }, { providerId: 'pi', actorId: 'original-actor' })
+  try {
+    binding.emit({ type: 'question', requestId: 'exact-question',
+      questions: [{ id: 'write', prompt: 'What text?', options: [], acceptsText: true }] })
+    await vi.waitFor(() => expect(interactions).toHaveLength(1))
+    const request = interactions[0]!
+    const result = bridge.prepareInteractionResponse(request, { kind: 'question', requestId: request.id,
+      outcome: 'answered', answers: [{ questionId: 'write', text: 'original answer' }] })()
+    const outcome = result.then(() => 'written', () => 'unconfirmed')
+    await vi.waitFor(() => expect(binding.respondQuestion).toHaveBeenCalledOnce())
+    binding.emit({ type: 'question-settled', requestId: 'exact-question' })
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledOnce())
+    write.reject(new Error('The native request timed out before writing.'))
+    await expect(outcome).resolves.toBe('unconfirmed')
+  } finally { await bridge.dispose() }
+})
 
 function respondPermission(bridge: AgentMuxAcpBridge, request: AgentMuxPermissionRequest, decision: AgentMuxPermissionDecision) {
   return bridge.prepareInteractionResponse(request, { kind: 'permission', requestId: request.id, decision })()

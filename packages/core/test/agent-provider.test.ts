@@ -81,7 +81,7 @@ describe('built-in agent providers', () => {
       {
         id: 'grok', executable: 'grok', expectedProcess: 'grok',
         promptDelivery: 'positional-argv', readySignal: 'foreground-process',
-        hook: 'native', permission: 'observe', resume: 'provider-native', acp: 'none',
+        hook: 'native', permission: 'observe', resume: 'provider-native', acp: 'adapter',
         replyCorrelation: 'none'
       },
       {
@@ -93,7 +93,7 @@ describe('built-in agent providers', () => {
       {
         id: 'antigravity', executable: 'agy', expectedProcess: 'agy',
         promptDelivery: 'flag-prompt-interactive', readySignal: 'foreground-process',
-        hook: 'native', permission: 'observe', resume: 'provider-native', acp: 'none',
+        hook: 'native', permission: 'observe', resume: 'provider-native', acp: 'adapter',
         replyCorrelation: 'none'
       },
       {
@@ -128,7 +128,12 @@ describe('built-in agent providers', () => {
         promptDelivery: 'positional-argv', readySignal: 'foreground-process',
         hook: 'native', permission: 'observe', resume: 'provider-native', acp: 'none',
         replyCorrelation: 'none'
-      }
+      },
+      ...[['dsh', 'dsh'], ['kiro', 'kiro-cli'], ['omp', 'omp']].map(([id, executable]) => ({
+        id, executable, expectedProcess: executable, promptDelivery: 'post-launch-only',
+        readySignal: 'foreground-process', hook: 'none', permission: 'none',
+        resume: 'provider-native', acp: 'adapter', replyCorrelation: 'none'
+      }))
     ])
   })
 
@@ -775,21 +780,18 @@ describe('built-in agent providers', () => {
 
   it('projects launch options only for providers that declare them (absence hides the control)', () => {
     const catalog = new Map(providers.catalog().map((provider) => [provider.id, provider.launchOptions]))
-    // Each option id, per provider, matches the verified flag it declares. pi declares none — its
-    // executable exposes no such flag we chose to declare — so the renderer draws no launch control
-    // for it (absence hides, never a disabled affordance).
+    // Each option comes from the Provider's native flag or interaction path.
     expect(catalog.get('codex')?.map((option) => option.id)).toEqual(['sandbox', 'approval'])
     // claude declares model + effort ahead of permission-mode; both --model and --effort are enumerated by
     // `claude --help`, so they are honestly declared (declaration order is what resolveLaunchArgv locks).
     expect(catalog.get('claude')?.map((option) => option.id)).toEqual(['model', 'effort', 'permission-mode'])
     expect(catalog.get('gemini')?.map((option) => option.id)).toEqual(['approval-mode'])
-    expect(catalog.get('grok')?.map((option) => option.id)).toEqual(['permission-mode'])
+    expect(catalog.get('grok')?.map((option) => option.id)).toEqual(['interaction', 'permission-mode'])
     expect(catalog.get('traex')?.map((option) => option.id)).toEqual(['sandbox', 'permission-mode'])
     expect(catalog.get('hermes')?.map((option) => option.id)).toEqual(['yolo'])
-    expect(catalog.get('antigravity')?.map((option) => option.id)).toEqual(['sandbox'])
+    expect(catalog.get('antigravity')?.map((option) => option.id)).toEqual(['interaction', 'sandbox'])
     expect(catalog.get('cursor')?.map((option) => option.id)).toEqual(['mode', 'sandbox', 'approvals'])
-    // pi is the one built-in that declares nothing, so the control has nothing to render for it.
-    expect(catalog.get('pi')).toEqual([])
+    expect(catalog.get('pi')?.map(option => option.id)).toEqual(['interaction'])
   })
 
   it('LAUNCH_OPTIONS_BY_PROVIDER_ID answers for every Provider exactly what its catalog entry declares', () => {

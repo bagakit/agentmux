@@ -115,7 +115,8 @@ it('qualifies a terminal-only Executor without removing Antigravity ACP from the
 it.each([
   { providerId: 'dsh', argv: ['--profile', 'acp'], selectedMode: false },
   { providerId: 'kiro', argv: ['acp'], selectedMode: true },
-  { providerId: 'omp', argv: ['--mode', 'acp'], selectedMode: true }
+  { providerId: 'omp', argv: ['--mode', 'acp'], selectedMode: true },
+  { providerId: 'grok', argv: ['--permission-mode', 'default', 'agent', 'stdio'], selectedMode: true }
 ])('uses the exact $providerId invocation for creation, input and resume', async ({ providerId, argv, selectedMode }) => {
   const scope = await headlessFixture({ ownerEntry: entry('./fixtures/acp-spatial-host.mjs'),
     ownerNodeArgs: ['--experimental-transform-types', '--import', entry('./fixtures/acp-spatial-host-loader.mjs')] })
@@ -137,7 +138,7 @@ it.each([
     const { spaceId, zoneId } = state!.graph.bindings[0]!
     const cli = [entry('../bin/amux'), '--endpoint', `unix:${scope.socketPath}`]
     const launchOptions = join(scope.root, 'launch-options.json')
-    await writeFile(launchOptions, JSON.stringify({ interaction: 'acp' }))
+    await writeFile(launchOptions, JSON.stringify({ interaction: 'acp', ...(providerId === 'grok' ? { 'permission-mode': 'default' } : {}) }))
     const operationId = `open-${providerId}-fixture`
     const opened = await exec(process.execPath, [...cli, 'agent', 'open', '--space', spaceId, '--zone', zoneId,
       '--new-tab', '--executor', providerId, '--operation-id', operationId,

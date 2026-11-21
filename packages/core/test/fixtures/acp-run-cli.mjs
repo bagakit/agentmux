@@ -13,6 +13,8 @@ if (invocation !== JSON.stringify(expectedArgs) || !process.env.ACP_RUN_TRACE ||
 if (process.env.AGENTMUX_ACP_ACTOR_TOKEN || process.env.AGENTMUX_HOOK_TOKEN) process.exit(3)
 const sessionId = process.env.ACP_RUN_NATIVE_HISTORY_ID ?? 'fixture-original-acp-session'
 const background = process.env.ACP_RUN_BACKGROUND
+const form = process.env.ACP_RUN_REQUEST_FORM
+const grok = process.env.ACP_RUN_GROK_INTERACTION
 const options = [
   { optionId: 'native-allow-exact', name: 'Allow once', kind: 'allow_once' },
   { optionId: 'native-deny-exact', name: 'Reject once', kind: 'reject_once' }
@@ -36,8 +38,8 @@ const configuration = [
 
 let pendingPrompt, cancelNotified = false
 for await (const line of createInterface({ input: process.stdin })) {
-  const { id, method, params, result } = JSON.parse(line)
-  appendFileSync(process.env.ACP_RUN_TRACE, JSON.stringify({ pid: process.pid, id, method: method ?? 'client-response', params, result }) + '\n')
+  const { id, method, params, result, error } = JSON.parse(line)
+  appendFileSync(process.env.ACP_RUN_TRACE, JSON.stringify({ pid: process.pid, id, method: method ?? 'client-response', params, result, error }) + '\n')
   const reply = result => send({ id, result })
   if (method === 'initialize') reply({ protocolVersion: background ? 2 : 1,
     ...(background ? { agentInfo: { name: 'antigravity-acp', version: 'agy_acp_server_1.1.1' } } : {}),
@@ -89,6 +91,40 @@ for await (const line of createInterface({ input: process.stdin })) {
     } else process.stdout.write([result, ...later].map(encodeFrame).join(''))
   } else if (method === undefined && background && id === 49) {
     if (result?.outcome?.outcome !== 'selected' || result.outcome.optionId !== '2') process.exit(6)
+  } else if (method === 'session/prompt' && params.sessionId === sessionId && typeof id === 'string' && grok && !pendingPrompt) {
+    pendingPrompt = id
+    update({ sessionUpdate: 'tool_call', toolCallId: 'grok-active-tool', title: 'Grok working tool', status: 'in_progress' })
+  } else if (method === '_x.ai/interject' && params.sessionId === sessionId && grok && pendingPrompt) {
+    if (params.text === 'Native rejection') {
+      reply({ status: 'rejected' })
+      continue
+    }
+    reply({ status: 'queued' })
+    send({ id: 71, method: '_x.ai/ask_user_question', params: { sessionId, mode: 'default',
+      toolCallId: 'grok-original-question', questions: [{ id: 'route', question: 'Which route?',
+        options: [{ id: 'native-option', label: 'Balanced' }] }] } })
+  } else if (method === undefined && grok && id === 71 && pendingPrompt) {
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'grok-active-tool', status: 'completed' })
+    send({ id: pendingPrompt, result: { stopReason: 'end_turn' } })
+    pendingPrompt = undefined
+  } else if (method === 'session/prompt' && params.sessionId === sessionId && typeof id === 'string' && form && !pendingPrompt) {
+    pendingPrompt = id
+    const paramsForForm = {
+      sessionId, mode: 'form', message: 'Answer two questions',
+      requestedSchema: { type: 'object', properties: {
+        q0: { type: 'string', title: 'Which release?', oneOf: [{ const: 'stable-id', title: 'Stable' }, { const: 'canary-id', title: 'Canary' }] },
+        q0__other: { type: 'string', title: 'Custom value' },
+        q1: { type: 'string', title: 'What label?', oneOf: [{ const: 'default-label', title: 'Normal' }] },
+        q1__other: { type: 'string', title: 'Custom value' }
+      } }
+    }
+    send({ id: 81, method: 'elicitation/create', params: { ...paramsForForm, sessionId: 'different-native-session' } })
+    send({ id: 82, method: 'elicitation/create', params: paramsForForm })
+  } else if (method === undefined && form && pendingPrompt && id === 81 && error?.code === -32601) {
+    continue
+  } else if (method === undefined && form && pendingPrompt && id === 82) {
+    send({ id: pendingPrompt, result: { stopReason: 'end_turn' } })
+    pendingPrompt = undefined
   } else if (method === 'session/prompt' && params.sessionId === sessionId && typeof id === 'string' && !pendingPrompt) {
     const draft = params.prompt?.[0]?.text
     if (draft?.endsWith('Original creation draft') || draft?.endsWith('Original resumed draft') || draft?.startsWith('Read the original ')) {
