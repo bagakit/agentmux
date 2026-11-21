@@ -491,6 +491,7 @@ const mockApi: AgentMuxDesktopApi = {
     content: async () => { throw new Error('The original Host Note reader is unavailable in web preview. Original content is retained; reconnect the Host before retrying.') },
     actor: async () => ({ kind: 'user', id: 'web-preview-user' }),
     read: async () => structuredClone(mockNotebookState),
+    readLibrary: async () => ({ libraryId: null, state: structuredClone(mockNotebookState) }),
     apply: async input => {
       mockNotebookState = applyNotebookChange(mockNotebookState, input, { kind: 'user', id: 'web-preview-user' }, Date.now())
       for (const listener of mockNotebookListeners) listener({ state: structuredClone(mockNotebookState) })

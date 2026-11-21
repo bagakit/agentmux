@@ -8692,7 +8692,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const independent = desktopSurfaceWindow(knowledgeSurface)
       const readSelection = () => desktopSelection(get(), catalog, independent?.surface === 'survey')
       const beforeSelection = readSelection()
-      const previouslyShownRecall = recallTarget && readRecallLinkPresentation(recallTarget, currentFacts.recallZoneSelection)
+      const previouslyShownRecall = recallTarget && recallPage && readRecallLinkPresentation(recallTarget, recallPage.resource, currentFacts.recallZoneSelection)
       const settingsBefore = request.target.kind === 'settings' ? readDesktopOverlays() : undefined
       const expectedAgentMatches = (regionId: string | null): boolean => {
         const original = spatialCatalog(get(), topics).regions.find(region => region.regionId === regionId)
@@ -8786,7 +8786,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (!recallTarget || !recallPage || recallSelection !== fileNavigationSelection(current, recallContext)) return null
         const { workspaceId, path } = recallPage.resource
         if (recallTarget.blockId !== undefined && current.documentRevealTargets[documentKey(workspaceId, path)]?.noteBlock) return null
-        return readRecallLinkPresentation(recallTarget, current.recallZoneSelection)
+        return readRecallLinkPresentation(recallTarget, recallPage.resource, current.recallZoneSelection)
       }
       let caretIntentNonce: number | undefined
       const revealRequestId = request.target.kind === 'focus-agent' ? get().focusAgentReveal?.requestId : undefined

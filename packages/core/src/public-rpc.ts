@@ -289,8 +289,8 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
   'goal.participation.confirm': import('./goal-participation.js').GoalParticipationConfirm
   'goal.watch': Record<string, never>
   'settings.appearance.watch': Record<string, never>
-  'notebook.ls': Record<string, never>
-  'notebook.inspect': { notebookId?: string; noteId?: string; operationId?: string; content?: boolean; maxBytes?: number }
+  'notebook.ls': { withLibrary?: true }
+  'notebook.inspect': { notebookId?: string; noteId?: string; operationId?: string; content?: boolean; maxBytes?: number; libraryId?: string }
   'notebook.scan': import('./note-corpus.js').NoteCorpusParams
   'notebook.graph': import('./notebook-observation.js').NotebookGraphParams
   'notebook.resolve': import('./note-links.js').NotebookResolveParams
@@ -432,8 +432,8 @@ type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & 
   'goal.participation.confirm': import('./goal-participation.js').GoalParticipationReceipt
   'goal.watch': never
   'settings.appearance.watch': never
-  'notebook.ls': { state: import('./notebook-catalog.js').NotebookState }
-  'notebook.inspect': { state: import('./notebook-catalog.js').NotebookState; notebook: import('./notebook-catalog.js').Notebook | null; pages: import('./notebook-catalog.js').NotebookPage[]; trail: import('./notebook-catalog.js').NoteTrailEvent[]; recordedOperation: import('./notebook-catalog.js').NotebookState['operations'][string] | null; storageOperation?: import('./public-rpc-notes-storage.js').NotesStorageOperationInspection | null; resourceChanges?: import('./notes-storage.js').NotesResourceChange[]; conversionIssues?: import('./notes-storage.js').NotesConversionIssue[]; titleOperation?: import('./note-title.js').NoteTitleInspection; content?: import('./notebook-observation.js').NoteContentObservation }
+  'notebook.ls': { state: import('./notebook-catalog.js').NotebookState; libraryId?: string | null }
+  'notebook.inspect': { state: import('./notebook-catalog.js').NotebookState; libraryId?: string; notebook: import('./notebook-catalog.js').Notebook | null; pages: import('./notebook-catalog.js').NotebookPage[]; trail: import('./notebook-catalog.js').NoteTrailEvent[]; recordedOperation: import('./notebook-catalog.js').NotebookState['operations'][string] | null; storageOperation?: import('./public-rpc-notes-storage.js').NotesStorageOperationInspection | null; resourceChanges?: import('./notes-storage.js').NotesResourceChange[]; conversionIssues?: import('./notes-storage.js').NotesConversionIssue[]; titleOperation?: import('./note-title.js').NoteTitleInspection; content?: import('./notebook-observation.js').NoteContentObservation }
   'notebook.scan': import('./note-corpus.js').NoteCorpusResult
   'notebook.graph': import('./notebook-observation.js').NotebookGraph
   'notebook.resolve': import('./note-links.js').NotebookResolveResult

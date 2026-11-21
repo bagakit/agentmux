@@ -344,7 +344,8 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
   command('notebook.scan', '--workspace ID --path DIR [--max-files N] [--max-directories N] [--max-bytes N] [--query TEXT [--limit N]]', 'Read outlines, references and full text from original Note Markdown. Matches inside a Recall card name its original block ID. Reports partial coverage without writing source, catalog, authors or history.',
     { '--workspace':'data','--path':'data','--max-files':'value','--max-directories':'value','--max-bytes':'value','--query':'data','--limit':'value' }, f => parseNoteCorpusParams({ workspaceId:id(f,'--workspace'),path:value(f,'--path',true),
       ...Object.fromEntries([['--max-files','maxFiles'],['--max-directories','maxDirectories'],['--max-bytes','maxBytes'],['--limit','limit']].filter(([flag])=>f.values.has(flag!)).map(([flag,key])=>[key,Number(value(f,flag!))])),...(f.values.has('--query')?{query:value(f,'--query',true)}:{}) })),
-  empty('notebook.ls', 'Read the durable Notebook and Note directory without opening an App or a page.'),
+  command('notebook.ls', '[--with-library]', 'Read the durable directory. Use --with-library to include its original Notes library ID.',
+    { '--with-library': 'boolean' }, f => f.booleans.has('--with-library') ? { withLibrary: true } : {}),
   command('notebook.resolve', '(--query TEXT [--limit N]|--link "[[Page #heading-or-block]]" [--note ID] [--block ID] [--max-bytes N])', 'Search page candidates without reading bodies, or confirm one wiki query through its exact original file. This observation never saves or creates a Note.',
     { '--query': 'data', '--limit': 'value', '--link': 'data', '--note': 'data', '--block': 'data', '--max-bytes': 'value' }, f => {
       const selected = one(f, ['--query', '--link'], 'Resolve')
@@ -358,8 +359,8 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
       if (f.values.has('--block') && !f.values.has('--note')) invalid('An exact block selection requires its Note ID.')
       return parseNotebookResolveParams({ mode: 'resolve', text: token!.text, ...(f.values.has('--note') ? { select: { noteId: id(f, '--note'), ...(f.values.has('--block') ? { blockId: id(f, '--block') } : {}) } } : {}), ...(value(f, '--max-bytes') === undefined ? {} : { maxBytes: Number(value(f, '--max-bytes')) }) })
     }),
-  command('notebook.inspect', '(--notebook ID|--note ID|--operation-id ID) [--content] [--max-bytes N]', 'Read the original directory/history and resource changes; --note ID --content reads saved Markdown, revision and trusted block metadata.',
-    { '--notebook':'data','--note':'data','--content':'boolean','--max-bytes':'value',...OP }, f => { const selected=one(f,['--notebook','--note','--operation-id'],'Inspect'); return parseNotebookObservationParams({[selected==='--notebook'?'notebookId':selected==='--note'?'noteId':'operationId']:id(f,selected), ...(f.booleans.has('--content') ? {content:true} : {}), ...(value(f,'--max-bytes') !== undefined ? {maxBytes:Number(value(f,'--max-bytes',true))} : {})}, true) }),
+  command('notebook.inspect', '(--notebook ID|--note ID|--operation-id ID) [--library ID] [--content] [--max-bytes N]', 'Inspect the original directory/history or saved Markdown. Use --library to require the original Notes library before reading.',
+    { '--notebook':'data','--note':'data','--library':'data','--content':'boolean','--max-bytes':'value',...OP }, f => { const selected=one(f,['--notebook','--note','--operation-id'],'Inspect'); return parseNotebookObservationParams({[selected==='--notebook'?'notebookId':selected==='--note'?'noteId':'operationId']:id(f,selected), ...fields(f, { '--library': 'libraryId' }), ...(f.booleans.has('--content') ? {content:true} : {}), ...(value(f,'--max-bytes') !== undefined ? {maxBytes:Number(value(f,'--max-bytes',true))} : {})}, true) }),
   command('notebook.graph', '(--all|--notebook ID|--note ID) [--max-bytes N]', 'Observe hierarchy, references, embeds, incoming links and Recall cards in original files; query marks a saved-text lookup, never a file binding. Report unread or ambiguous sources.',
     { '--all':'boolean','--notebook':'data','--note':'data','--max-bytes':'value' }, f => { const selections=['--all','--notebook','--note'].filter(name=>f.values.has(name)||f.booleans.has(name));if(selections.length!==1)invalid('Graph requires exactly one of --all, --notebook or --note.');const selected=selections[0]!;return parseNotebookObservationParams({ ...(selected==='--all'?{}:selected==='--notebook'?{notebookId:id(f,selected)}:{noteId:id(f,selected)}), ...(value(f,'--max-bytes') !== undefined ? {maxBytes:Number(value(f,'--max-bytes',true))} : {})}) }),
   command('notebook.apply', '--revision N --operation-id ID --change-json JSON', 'Apply one typed knowledge change, including self follow/unfollow with only kind and noteId, archive/restore and Notebook deletion; preserve original Note bodies and reconcile the same operation after a lost response.',
@@ -1482,7 +1483,7 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
       if ([surface, sectionId, hostId, agentSessionId, view, mote, eventId, moteGroup, browserId, zoneId, regionId].some(value => value !== undefined) ||
           occurrence || f.booleans.has('--close-settings')) invalid('Use --recall with one exact Note or block URI and no other navigation target.')
       const target = parseAmuxObjectLink(recall)
-      if (target.kind !== 'recall') invalid('Use an exact amux://recall/NOTE_ID or amux://recall/NOTE_ID/block/BLOCK_ID link.')
+      if (target.kind !== 'recall') invalid('Use a Recall Note or block link with its original ?library=LIBRARY_ID.')
       return { ...operation(f), target, inputPolicy: value(f, '--input') ?? 'preserve' }
     }
     if (moteGroup !== undefined) {

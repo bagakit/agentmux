@@ -51,7 +51,7 @@ export type AgentMuxDesktopPresentation = {
   goal?: { goalId: string; runtimeId: string | null; namespace: string | null; section: 'overview' | 'plan' | 'activity'; nodeId?: string }
   mote?: { spaceId: string; page: 'discussion' | 'threads'; eventId: string | null }
   moteGroup?: { groupId: string }
-  recall?: { noteId: string; blockId?: string }
+  recall?: { libraryId?: string; noteId: string; blockId?: string }
 }
 export type AgentMuxDesktopFloating = {
   provenance: AgentMuxDesktopProvenance

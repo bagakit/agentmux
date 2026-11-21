@@ -1610,6 +1610,7 @@ export async function registerIpc(args: {
   })
   handleWithEvent('notebook:actor', async event => { return notebookActor })
   handleWithEvent('notebook:read', async event => { await notesStorageReady; return notebookStore.read() })
+  handleWithEvent('notebook:readLibrary', async () => { await notesStorageReady; return notebookStore.readLibrary() })
   handleWithEvent('notebook:apply', async (event, input: NotebookWrite) => {
     return notebookStore.apply(input, notebookActor)
   })

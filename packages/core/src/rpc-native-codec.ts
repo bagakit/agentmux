@@ -115,7 +115,7 @@ import { parseNotebookGraph, parseNoteContentObservation, parseNotebookObservati
 import { parseNoteTitleInspection } from './note-title.js'
 import { parseNoteCorpusParams, parseNoteCorpusResult } from './note-corpus.js'
 import { parseNotebookResolveParams, parseNotebookResolveResult } from './note-links.js'
-import { inspectNotebook, notebookFingerprint, parseNotebookState } from './notebook-catalog.js'
+import { inspectNotebook, isNotebookAddressId, notebookFingerprint, parseNotebookState } from './notebook-catalog.js'
 import { isTopicMethod, parseTopicParams, parseTopicResult } from './public-rpc-topics.js'
 import { isFileMethod, parseFileHistoryParams, parseFileHistoryResult, parseFileCreateParams, parseFileCreateResult, parseFileWriteParams, parseFileWriteResult, parseFileRestoreParams, parseFileRestoreResult, parseFileUndoParams, parseFileUndoResult, parseFileReadParams, parseFileReadResult, parseFileListParams, parseFileListResult } from './public-rpc-files.js'
 import { isGitMethod, parseGitParams, parseGitResult } from './public-rpc-git.js'
@@ -1165,7 +1165,8 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
         array(p.topics, topic); array(p.motes, topic); break
       }
       case 'notebook.ls': case 'notebook.apply': {
-        record(p, ['state'])
+        record(p, method === 'notebook.ls' ? ['state', 'libraryId'] : ['state'])
+        if (method === 'notebook.ls' && (input.withLibrary === true ? p.libraryId !== null && !isNotebookAddressId(p.libraryId) : p.libraryId !== undefined)) fail()
         const state = parseNotebookState(p.state)
         if (method === 'notebook.apply') {
           string(input.operationId)
@@ -1176,12 +1177,13 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
         break
       }
       case 'notebook.inspect': {
-        record(p, ['state', 'notebook', 'pages', 'trail', 'recordedOperation', 'storageOperation', 'resourceChanges', 'conversionIssues', 'content', 'titleOperation'])
+        record(p, ['state', 'libraryId', 'notebook', 'pages', 'trail', 'recordedOperation', 'storageOperation', 'resourceChanges', 'conversionIssues', 'content', 'titleOperation'])
         const state = parseNotebookState(p.state)
-        const { storageOperation, resourceChanges, conversionIssues, content, titleOperation, ...knowledge } = p
+        const { storageOperation, resourceChanges, conversionIssues, content, titleOperation, libraryId, ...knowledge } = p
         const observationInput = parseNotebookObservationParams(input, true)
+        if (libraryId !== observationInput.libraryId) fail()
         if (titleOperation !== undefined) { if (!observationInput.operationId) fail(); try { parseNoteTitleInspection(titleOperation, observationInput.operationId!) } catch { fail() } }
-        if (observationInput.content === true) { const body = parseNoteContentObservation(content); if (body.noteId !== observationInput.noteId || !noteContentInCatalogScope(state, body)) fail() }
+        if (observationInput.content === true) { const body = parseNoteContentObservation(content); if (body.noteId !== observationInput.noteId || body.libraryId !== libraryId || !noteContentInCatalogScope(state, body)) fail() }
         else if (content !== undefined) fail()
         if (notebookFingerprint(knowledge) !== notebookFingerprint(inspectNotebook(state, input))) fail()
         if (storageOperation !== undefined && storageOperation !== null) { const original = parseNotesStorageOperationInspection(storageOperation); if (input.operationId !== undefined && original.operationId !== input.operationId) fail() }

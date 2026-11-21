@@ -174,6 +174,7 @@ const api: AgentMuxPreloadApi = {
     ...createPreloadNotebookObservation((channel, ...values) => ipcRenderer.invoke(channel, ...values)),
     actor: () => ipcRenderer.invoke('notebook:actor'),
     read: () => ipcRenderer.invoke('notebook:read'),
+    readLibrary: () => ipcRenderer.invoke('notebook:readLibrary'),
     apply: input => ipcRenderer.invoke('notebook:apply', input),
     onChange: listener => {
       const receive = (_event: unknown, event: import('@agentmux/core/notebook-catalog').NotebookObservation) => listener(event)

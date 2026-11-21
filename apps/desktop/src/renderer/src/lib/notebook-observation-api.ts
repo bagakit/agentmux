@@ -27,9 +27,12 @@ export function createRendererNotebookObservation(preload: NotebookObservationPr
       return parseNotebookGraphSnapshot(await read(requestId => preload.graph({ requestId, params: input }), options?.signal), input)
     },
     content: async (noteId, options) => {
-      parseNotebookObservationParams({ noteId, content: true, ...(options?.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }) }, true)
-      const result = parseNoteContentObservation(await read(requestId => preload.content({ requestId, noteId, ...(options?.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }) }), options?.signal))
-      if (result.noteId !== noteId) throw new AgentMuxError('The original Note reader returned another Note.', 'CONTROL_PROTOCOL_ERROR')
+      const scope = { noteId, ...(options?.maxBytes === undefined ? {} : { maxBytes: options.maxBytes }),
+        ...(options?.libraryId === undefined ? {} : { libraryId: options.libraryId }) }
+      parseNotebookObservationParams({ ...scope, content: true }, true)
+      const result = parseNoteContentObservation(await read(requestId => preload.content({ requestId, ...scope }), options?.signal))
+      if (result.noteId !== noteId || scope.libraryId !== undefined && result.libraryId !== scope.libraryId)
+        throw new AgentMuxError('The original Note reader returned another library or Note.', 'CONTROL_PROTOCOL_ERROR')
       return result
     }
   }

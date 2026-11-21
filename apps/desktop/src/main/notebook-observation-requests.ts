@@ -1,11 +1,11 @@
-import { AgentMuxError, parseNoteContentObservation, parseNotebookObservationParams, type NotebookObservationPort } from '@agentmux/core'
+import { AgentMuxError, parseNotebookObservationParams, type NotebookObservationPort } from '@agentmux/core'
 import { notebookFingerprint } from '@agentmux/core/notebook-catalog'
 import type { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
 import type { WebContentsDidStartNavigationEventParams } from 'electron'
 import { parseNotebookGraphSnapshot, type NotebookGraphSnapshot } from '../shared/notebook-observation.js'
 import { NotebookObservationOwner } from '@agentmux/host/notebook-observation-owner'
 import { parseNotebookResolveParams, parseNotebookResolveResult, type NotebookResolveResult } from '@agentmux/core/note-links'
-import { noteContentInCatalogScope } from '@agentmux/core/notebook-observation'
+import { observeNotebookLibraryContent } from '@agentmux/core/notebook-observation'
 
 export type NotebookObservationSender = {
   isDestroyed(): boolean
@@ -28,7 +28,7 @@ function requestId(value: unknown): string {
 /** Only pending read resources live here. Cancel never writes Note, catalog, layout or Agent state. */
 export class NotebookObservationRequests {
   private readonly senders = new Map<NotebookObservationSender, SenderJobs>()
-  constructor(private readonly store: Pick<AgentMuxNotebookStore, 'read'>, private readonly owner: NotebookObservationPort,
+  constructor(private readonly store: Pick<AgentMuxNotebookStore, 'read' | 'readLibrary'>, private readonly owner: NotebookObservationPort,
     private readonly ready: () => Promise<unknown> = async () => {}) {}
   resolve(sender: NotebookObservationSender, input: unknown): Promise<NotebookResolveResult> {
     const original = request(input, ['requestId', 'params']), params = parseNotebookResolveParams(original.params)
@@ -53,15 +53,13 @@ export class NotebookObservationRequests {
     })
   }
   content(sender: NotebookObservationSender, input: unknown): Promise<import('@agentmux/core').NoteContentObservation> {
-    const original = request(input, ['requestId', 'noteId', 'maxBytes'])
-    const params = parseNotebookObservationParams({ noteId: original.noteId, content: true, ...(original.maxBytes === undefined ? {} : { maxBytes: original.maxBytes }) }, true)
+    const { requestId: originalId, ...scope } = request(input, ['requestId', 'noteId', 'maxBytes', 'libraryId'])
+    const params = parseNotebookObservationParams({ ...scope, content: true }, true)
     if (!params.noteId) invalid('An exact Note ID is required for content observation.')
-    return this.read(sender, requestId(original.requestId), async signal => {
-      const catalog = await this.store.read()
-      signal.throwIfAborted()
-      const result = parseNoteContentObservation(await this.owner.content(catalog, params.noteId!, { signal, ...(params.maxBytes === undefined ? {} : { maxBytes: params.maxBytes }) }))
-      if (result.noteId !== params.noteId || !noteContentInCatalogScope(catalog, result)) throw new AgentMuxError('The original reader returned another Note or resource.', 'CONTROL_PROTOCOL_ERROR')
-      return result
+    return this.read(sender, requestId(originalId), async signal => {
+      const scoped = await this.store.readLibrary()
+      return observeNotebookLibraryContent(scoped, this.owner, params.noteId!, { signal,
+        ...(params.maxBytes === undefined ? {} : { maxBytes: params.maxBytes }), ...(params.libraryId === undefined ? {} : { libraryId: params.libraryId }) })
     })
   }
   cancel(sender: NotebookObservationSender, id: unknown): void {
@@ -104,7 +102,7 @@ export class NotebookObservationRequests {
 }
 
 /** Production creates exactly one semantic file reader for public RPC and GUI readers. */
-export function createNotebookObservationServices(store: Pick<AgentMuxNotebookStore, 'read'> & Partial<Pick<AgentMuxNotebookStore, 'readProvenance'>>,
+export function createNotebookObservationServices(store: Pick<AgentMuxNotebookStore, 'read' | 'readLibrary'> & Partial<Pick<AgentMuxNotebookStore, 'readProvenance'>>,
   ports: ConstructorParameters<typeof NotebookObservationOwner>[0], ready?: () => Promise<unknown>) {
   const owner = new NotebookObservationOwner({ ...ports, ...(store.readProvenance ? { metadata: { readProvenance: store.readProvenance.bind(store) } } : {}) })
   return { owner, requests: new NotebookObservationRequests(store, owner, ready) }

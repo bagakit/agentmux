@@ -2,7 +2,7 @@ import { readRecallCard, recallCardHref, type RecallCard } from './recall-card.j
 export { readRecallCard, recallCardHref, recallCardParagraph, recallOriginInCard, recallCardBlocks, recallCardSourceHref, recallDailyDate, RECALL_SOURCE_LINK_TITLE, type RecallCard } from './recall-card.js'
 import { AgentMuxError } from './errors.js'
 export { AgentMuxError } from './errors.js'
-import type { NotebookState, NoteResource } from './notebook-catalog.js'
+import { isNotebookAddressId, type NotebookLibrarySnapshot, type NotebookState, type NoteResource } from './notebook-catalog.js'
 import type { NotebookResolveParams, NotebookResolveResult } from './note-links.js'
 import { parseNoteWikiQuery } from './note-links.js'
 import { parseNoteProvenanceSnapshot, noteProvenanceResourceKey, type NoteProvenanceSnapshot } from './note-provenance.js'
@@ -10,10 +10,10 @@ import { fileUploadRevision } from './public-rpc-files.js'
 export type NoteBlockForwarding = { blockId: string; includeBlockId: string; noteId: string }
 
 /** Original file observations, never another Note body or relationship store. */
-export type NoteContentObservation = { noteId: string; resource: NoteResource; kind?: 'shared-block'; fileIdentity?: 'confirmed' | 'unknown' | 'ambiguous' } & (
+export type NoteContentObservation = { noteId: string; resource: NoteResource; libraryId?: string | null; kind?: 'shared-block'; fileIdentity?: 'confirmed' | 'unknown' | 'ambiguous' } & (
   | { status: 'read'; revision: string; content: string; actualNoteId: string; blockIds: string[]; blockForwardings?: NoteBlockForwarding[]; unanchoredBlockCount?: number; noteProvenance?: NoteProvenanceSnapshot }
   | { status: 'missing' | 'unknown' | 'invalid' | 'identity-mismatch'; message: string; revision?: string; actualNoteId?: string })
-export type NoteContentMetadata = NoteContentObservation extends infer O ? O extends NoteContentObservation ? Omit<O, 'content' | 'noteProvenance'> : never : never
+export type NoteContentMetadata = NoteContentObservation extends infer O ? O extends NoteContentObservation ? Omit<O, 'content' | 'noteProvenance' | 'libraryId'> : never : never
 export type NotebookGraphParams = { notebookId?: string; noteId?: string; maxBytes?: number }
 export type NotebookGraphScope = { kind: 'catalog' } | { kind: 'notebook'; notebookId: string } | { kind: 'note'; noteId: string }
 export type NoteGraphEndpoint = { noteId: string; blockId: string }
@@ -72,6 +72,23 @@ export function noteContentInCatalogScope(state: NotebookState, observation: Not
   if (page) return noteProvenanceResourceKey(page.resource) === noteProvenanceResourceKey(observation.resource)
   return observation.status === 'read' ? observation.kind === 'shared-block' : true
 }
+export function requireNotebookLibrary(snapshot: NotebookLibrarySnapshot, expectedLibraryId?: string): void {
+  if (expectedLibraryId !== undefined && snapshot.libraryId !== expectedLibraryId)
+    throw new AgentMuxError('The linked Notes library is unavailable on this owner. Use the device or authorized Host serving the original library and retry.', 'NOTEBOOK_READ_UNCONFIRMED')
+}
+
+/** Use the same original catalog and library for the scope check, body read and result. */
+export async function observeNotebookLibraryContent(snapshot: NotebookLibrarySnapshot, owner: NotebookObservationPort,
+  noteId: string, options?: { libraryId?: string; maxBytes?: number; signal?: AbortSignal }): Promise<NoteContentObservation> {
+  requireNotebookLibrary(snapshot, options?.libraryId)
+  options?.signal?.throwIfAborted()
+  const body = parseNoteContentObservation(await owner.content(snapshot.state, noteId, options))
+  if (body.noteId !== noteId || !noteContentInCatalogScope(snapshot.state, body) ||
+      body.libraryId !== undefined && body.libraryId !== snapshot.libraryId)
+    throw new AgentMuxError('The original reader returned another Notes library, Note or resource.', 'CONTROL_PROTOCOL_ERROR')
+  return { ...body, libraryId: snapshot.libraryId }
+}
+
 const bad = (message: string): never => { throw new AgentMuxError(message, 'INVALID_CONTROL_REQUEST') }
 const object = (value: unknown, fields: readonly string[]): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !fields.includes(key))) bad('Unexpected Note observation fields.')
@@ -82,9 +99,10 @@ const list = (value: unknown): unknown[] => Array.isArray(value) ? value : bad('
 const member = (value: unknown, values: readonly string[]) => { if (!values.includes(value as string)) bad('Unknown Note observation state.') }
 const count = (value: unknown) => { if (!Number.isSafeInteger(value) || (value as number) < 0) bad('Invalid Note observation revision.') }
 const resource = (value: unknown): NoteResource => { const r = object(value, ['hostId', 'workspaceId', 'workspacePath', 'path']); for (const key of ['hostId', 'workspaceId', 'workspacePath', 'path']) id(r[key]); if ((r.path as string).startsWith('/') || (r.path as string).split(/[\\/]/).includes('..')) bad('A Note requires its original relative resource.'); return r as NoteResource }
-export function parseNotebookObservationParams(value: unknown, inspect = false): NotebookGraphParams & { operationId?: string; content?: boolean } {
-  const p = object(value, inspect ? ['notebookId', 'noteId', 'operationId', 'content', 'maxBytes'] : ['notebookId', 'noteId', 'maxBytes'])
+export function parseNotebookObservationParams(value: unknown, inspect = false): NotebookGraphParams & { operationId?: string; content?: boolean; libraryId?: string } {
+  const p = object(value, inspect ? ['notebookId', 'noteId', 'operationId', 'content', 'maxBytes', 'libraryId'] : ['notebookId', 'noteId', 'maxBytes'])
   for (const key of ['notebookId', 'noteId', 'operationId']) if (p[key] !== undefined) id(p[key])
+  if (p.libraryId !== undefined && !isNotebookAddressId(p.libraryId)) bad('An exact original Notes library ID is required.')
   if ([p.notebookId, p.noteId, p.operationId].filter(v => v !== undefined).length > 1) bad('Choose exactly one original Notebook, Note or operation.')
   if (p.content !== undefined && typeof p.content !== 'boolean') bad('Note content observation must be explicit.')
   if (p.content === true && p.noteId === undefined) bad('Content requires an exact Note ID.')
@@ -105,8 +123,9 @@ export function parseNoteContentObservation(value: unknown, includeContent = tru
   return protocolResult(() => validateNoteContentObservation(value, includeContent))
 }
 function validateNoteContentObservation(value: unknown, includeContent: boolean): NoteContentObservation | NoteContentMetadata {
-  const p = object(value, ['noteId', 'resource', 'kind', 'fileIdentity', 'status', 'revision', 'content', 'actualNoteId', 'blockIds', 'blockForwardings', 'unanchoredBlockCount', 'noteProvenance', 'message'])
+  const p = object(value, ['noteId', 'resource', 'libraryId', 'kind', 'fileIdentity', 'status', 'revision', 'content', 'actualNoteId', 'blockIds', 'blockForwardings', 'unanchoredBlockCount', 'noteProvenance', 'message'])
   id(p.noteId); resource(p.resource); if (p.kind !== undefined && p.kind !== 'shared-block') bad('The original Note content kind is invalid.')
+  if (p.libraryId !== undefined && (!includeContent || p.libraryId !== null && !isNotebookAddressId(p.libraryId))) bad('The original Notes library observation is invalid.')
   if (p.fileIdentity !== undefined && (p.kind !== 'shared-block' || p.status !== 'read' || typeof p.fileIdentity !== 'string' || !['confirmed','unknown','ambiguous'].includes(p.fileIdentity))) bad('The shared file identity observation is invalid.')
   if (p.status === 'read') {
     if (p.unanchoredBlockCount !== undefined) count(p.unanchoredBlockCount)

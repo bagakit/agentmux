@@ -152,7 +152,7 @@ import { parseAgentContextParams, readAgentContext, forwardAgentContextParams, f
 import { parseAgentDiscoveryFilters, readAgentDiscovery } from './agent-discovery.js'
 
 import { parseNoteCorpusParams, parseNoteCorpusResult } from './note-corpus.js'
-import { parseNotebookObservationParams, type NotebookObservationPort } from './notebook-observation.js'
+import { observeNotebookLibraryContent, parseNotebookObservationParams, requireNotebookLibrary, type NotebookObservationPort } from './notebook-observation.js'
 import { parseNotebookResolveParams } from './note-links.js'
 import { inspectNotebook } from './notebook-catalog.js'
 import { NOTE_FILE_EXTENSION, readNoteMarkdownHeader } from './note-format.js'
@@ -508,7 +508,7 @@ const NATIVE_FIELDS = {
   'goal.watch': [],
   'settings.appearance.watch': [],
   'notebook.scan': ['workspaceId','path','maxFiles','maxDirectories','maxBytes','query','limit'],
-  'notebook.ls': [], 'notebook.inspect': ['notebookId','noteId','operationId','content','maxBytes'], 'notebook.graph': ['notebookId','noteId','maxBytes'], 'notebook.resolve': ['mode','query','limit','text','select','maxBytes'], 'notebook.apply': ['expectedRevision','operationId','change'],
+  'notebook.ls': ['withLibrary'], 'notebook.inspect': ['notebookId','noteId','operationId','content','maxBytes','libraryId'], 'notebook.graph': ['notebookId','noteId','maxBytes'], 'notebook.resolve': ['mode','query','limit','text','select','maxBytes'], 'notebook.apply': ['expectedRevision','operationId','change'],
   'space.folder.register': ['runtimeId','workspaceId','expectedResource','directory'],
   'space.folder.inspect': ['runtimeId','path','expectedResource'],
   'goal.input.epoch': ['agentReference','access'],
@@ -3738,16 +3738,23 @@ export class AgentMuxRpcService {
         if (!this.ports.notebookObservation?.scan) throw new AgentMuxError('The original Host corpus reader is unavailable. Catalog, editing and Agents remain available; reconnect this same Host to retry this read.', 'CONTROL_UNAVAILABLE')
         result = parseNoteCorpusResult(await this.ports.notebookObservation.scan(input, context.signal ? { signal: context.signal } : undefined), input); break
       }
-      case 'notebook.ls': result = {state:await this.notebooks.read()}; break
+      case 'notebook.ls': {
+        if (p.withLibrary !== undefined && p.withLibrary !== true) throw new AgentMuxError('Use withLibrary: true to observe the selected Notes library identity.', 'INVALID_CONTROL_REQUEST')
+        result = p.withLibrary ? await this.notebooks.readLibrary() : { state: await this.notebooks.read() }; break
+      }
       case 'notebook.inspect': {
-        const input = parseNotebookObservationParams(p, true), state = await this.notebooks.read()
+        const input = parseNotebookObservationParams(p, true), library = await this.notebooks.readLibrary()
+        requireNotebookLibrary(library, input.libraryId)
         const storage = this.notebooks.storage ? await this.notebooks.storage.inspect(input.operationId) : undefined
-        result = { ...inspectNotebook(state, input), ...(storage ? { storageOperation: storage.operation ? notesStorageOperationInspection(storage.operation) : null, resourceChanges: storage.resourceChanges, conversionIssues: storage.conversionIssues } : {}),
+        const observation = input.content ? this.ports.notebookObservation
+          ? await observeNotebookLibraryContent(library, this.ports.notebookObservation, input.noteId!, { ...(input.maxBytes === undefined ? {} : { maxBytes: input.maxBytes }), ...(context.signal ? { signal: context.signal } : {}) })
+          : (() => { throw new AgentMuxError('The original Host Note reader is unavailable. Directory and Agent capabilities remain available; retry this observation when the Host reconnects.', 'CONTROL_UNAVAILABLE') })() : undefined
+        const { libraryId: _bodyLibrary, ...body } = observation ?? {}
+        result = { ...inspectNotebook(library.state, input), ...(input.libraryId === undefined ? {} : { libraryId: input.libraryId }),
+          ...(storage ? { storageOperation: storage.operation ? notesStorageOperationInspection(storage.operation) : null, resourceChanges: storage.resourceChanges, conversionIssues: storage.conversionIssues } : {}),
           ...(input.operationId ? { titleOperation: unavailableTitleObservation === undefined ? await this.notebooks.inspectTitleOperation(input.operationId)
             : { operation: { status: 'unavailable', operationId: input.operationId, reason: unavailableTitleObservation }, file: null, projection: null } } : {}),
-          ...(input.content ? { content: this.ports.notebookObservation
-            ? await this.ports.notebookObservation.content(state, input.noteId!, { ...(input.maxBytes === undefined ? {} : { maxBytes: input.maxBytes }), ...(context.signal ? { signal: context.signal } : {}) })
-            : (() => { throw new AgentMuxError('The original Host Note reader is unavailable. Directory and Agent capabilities remain available; retry this observation when the Host reconnects.', 'CONTROL_UNAVAILABLE') })() } : {}) }; break
+          ...(observation ? { content: input.libraryId === undefined ? body : observation } : {}) }; break
       }
       case 'notebook.graph': {
         const input = parseNotebookObservationParams(p)

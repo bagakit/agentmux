@@ -1,5 +1,8 @@
 /** Durable knowledge references. Note bodies remain with their original filesystem owner. */
 export const DEFAULT_NOTEBOOK_ID = 'quick-notes'
+export type NotebookLibrarySnapshot = { libraryId: string | null; state: NotebookState }
+export const isNotebookAddressId = (value: unknown): value is string => typeof value === 'string' && Boolean(value.trim()) &&
+  !/[\u0000-\u001f\u007f]/u.test(value) && value !== '.' && value !== '..'
 export const DEFAULT_NOTEBOOK_NAME = '随手记'
 export type NotebookActor = { kind: 'user' | 'agent' | 'device'; id: string }
 export type NotebookFollower = { actor: NotebookActor; followedAt: number }
@@ -34,7 +37,7 @@ export type NotebookState = { schemaVersion: 1; revision: number; notebooks: Rec
   pages: Record<string, NotebookPage>; trail: NoteTrailEvent[];
   operations: Record<string, { fingerprint: string; actor: NotebookActor }> }
 export type NotebookObservation = { state: NotebookState } | { issue: string }
-export type NotebookApi = { actor(): Promise<NotebookActor>; read(): Promise<NotebookState>; apply(input: NotebookWrite): Promise<NotebookState>;
+export type NotebookApi = { actor(): Promise<NotebookActor>; read(): Promise<NotebookState>; readLibrary(): Promise<NotebookLibrarySnapshot>; apply(input: NotebookWrite): Promise<NotebookState>;
   onChange(listener: (event: NotebookObservation) => void): () => void }
 export function emptyNotebookState(): NotebookState {
   return { schemaVersion: 1, revision: 0, notebooks: { [DEFAULT_NOTEBOOK_ID]: { notebookId: DEFAULT_NOTEBOOK_ID,

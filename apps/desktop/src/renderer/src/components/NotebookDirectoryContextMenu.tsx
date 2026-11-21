@@ -57,7 +57,7 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
         </ContextMenu.Item>}
         <ContextMenu.Item className="tab-context-menu__item" onSelect={() => {
           const page = target.current?.page
-          if (page) void copyRecallLink(page.noteId)
+          if (page) void copyRecallLink(page.noteId, undefined, page.resource)
         }}><LinkIcon size={14} /><span>Copy Note link</span></ContextMenu.Item>
       </ContextMenu.Content>
     </DocumentOverlayPortal>

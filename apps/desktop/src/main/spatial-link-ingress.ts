@@ -162,7 +162,8 @@ export class SpatialLinkIngress {
       const visible = target.kind === 'host'
         ? result.overlays.settingsPage?.visible === true && result.overlays.settingsPage.sectionId === 'hosts' && result.overlays.settingsPage.hostId === node?.hostId
         : target.kind === 'mote-group' ? result.presentation.state === 'floating' && result.presentation.moteGroup?.groupId === target.groupId
-        : target.kind === 'recall' ? result.presentation.recall?.noteId === target.noteId && result.presentation.recall.blockId === target.blockId
+        : target.kind === 'recall' ? target.libraryId !== undefined && result.presentation.recall?.libraryId === target.libraryId &&
+          result.presentation.recall.noteId === target.noteId && result.presentation.recall.blockId === target.blockId
           && (result.presentation.state === 'main-visible' || result.presentation.state === 'window')
         : result.presentation.state === 'main-visible' || result.presentation.state === 'floating'
       if (result.navigation.state === 'rejected' || result.navigation.state === 'unconfirmed' || !visible) {

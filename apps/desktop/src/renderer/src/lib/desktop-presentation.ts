@@ -1,4 +1,6 @@
 import type { FocusAgentTarget } from './focus-agent-navigation'
+import type { NoteResource } from '@agentmux/core/notebook-catalog'
+import { noteProvenanceResourceKey } from '@agentmux/core/note-provenance'
 import { workbenchDocuments, workbenchDocumentIdentity, originalWorkbenchHost, workbenchDocumentVisible, isWorkbenchSurfaceDetached, workbenchSurfaceDocument, type WorkbenchSurface } from './workbench-window-registry'
 import type { AgentMuxDesktopFocusTarget, AgentMuxDesktopFloating, AgentMuxDesktopInput, AgentMuxDesktopObservation,
   AgentMuxDesktopOverlays, AgentMuxDesktopPresentation, AgentMuxDesktopSelection, AgentMuxDesktopSpaceSelection } from '@agentmux/core'
@@ -219,18 +221,20 @@ export function readDesktopPresentation(selection: AgentMuxDesktopSelection, tab
 }
 
 /** Only the visible original Note editor in the selected Recall Region can confirm a link. */
-export function readRecallLinkPresentation(target: { noteId: string; blockId?: string },
+export function readRecallLinkPresentation(target: { libraryId?: string; noteId: string; blockId?: string }, resource: NoteResource,
   selection: { active?: { regionId: string } | null } | null | undefined): AgentMuxDesktopPresentation['recall'] | null {
-  if (typeof document === 'undefined' || !selection?.active) return null
+  if (typeof document === 'undefined' || !selection?.active || target.libraryId === undefined) return null
   const doc = workbenchSurfaceDocument('recall')
   const pages = [...doc.querySelectorAll<HTMLElement>('[data-knowledge-surface="recall"] [data-recall-note-id]')]
+  const resourceKey = noteProvenanceResourceKey(resource)
   const matches = pages.filter(element => element.dataset.recallNoteId === target.noteId &&
+    element.dataset.recallResource === resourceKey &&
     element.closest<HTMLElement>('[data-workbench-region-id]')?.dataset.workbenchRegionId === selection.active!.regionId &&
     desktopElementVisible(element))
   if (matches.length !== 1) return null
   const page = matches[0]!
   if (target.blockId !== undefined && page.dataset.recallRevealedBlock !== target.blockId) return null
-  return { noteId: target.noteId, ...(target.blockId === undefined ? {} : { blockId: target.blockId }) }
+  return { libraryId: target.libraryId, noteId: target.noteId, ...(target.blockId === undefined ? {} : { blockId: target.blockId }) }
 }
 
 /** Presentation confirmation only; object/role qualification stays with the original Mote owners. */

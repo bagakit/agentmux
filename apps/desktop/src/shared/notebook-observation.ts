@@ -7,11 +7,11 @@ export type NotebookGraphSnapshot = { catalog: NotebookState; graph: NotebookGra
 export type NotebookObservationApi = {
   resolve(params: NotebookResolveParams, options?: { signal?: AbortSignal }): Promise<NotebookResolveResult>
   graph(params: NotebookGraphParams, options?: { signal?: AbortSignal }): Promise<NotebookGraphSnapshot>
-  content(noteId: string, options?: { signal?: AbortSignal; maxBytes?: number }): Promise<NoteContentObservation>
+  content(noteId: string, options?: { signal?: AbortSignal; maxBytes?: number; libraryId?: string }): Promise<NoteContentObservation>
 }
 export type NotebookGraphRequest = { requestId: string; params: NotebookGraphParams }
 export type NotebookResolveRequest = { requestId: string; params: NotebookResolveParams }
-export type NotebookContentRequest = { requestId: string; noteId: string; maxBytes?: number }
+export type NotebookContentRequest = { requestId: string; noteId: string; maxBytes?: number; libraryId?: string }
 /** AbortSignal stays in Renderer; only exact request identities cross contextBridge/IPC. */
 export type NotebookObservationPreloadApi = {
   resolve(input: NotebookResolveRequest): Promise<NotebookResolveResult>

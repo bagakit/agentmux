@@ -6,6 +6,7 @@ import { isObjectId } from '@agentmux/identity'
 import { deriveBoundGoalId } from '@agentmux/demand/goals'
 export { deriveBoundGoalId } from '@agentmux/demand/goals'
 import { isGoalTicketHash } from '@agentmux/demand/goal-plan'
+import { isNotebookAddressId } from './notebook-catalog.js'
 
 /** Plain-text sharing. Identity fields describe objects; they never authenticate a sender. */
 export type AmuxSharingKind = 'File' | 'Browser'
@@ -51,12 +52,19 @@ export type AmuxObjectLinkTarget =
   | { kind: 'mote'; spaceId: string; eventId?: string; address?: never }
   | { kind: 'mote'; address: SpaceLinkAddress; spaceId?: never; eventId?: never }
 
-export type AmuxRecallLinkTarget = { kind: 'recall'; noteId: string; blockId?: string }
+/** Missing libraryId identifies a previously issued, unscoped link. */
+export type AmuxRecallLinkTarget = { kind: 'recall'; libraryId?: string; noteId: string; blockId?: string }
 
 function recallLinkSegment(value: string): string {
-  if (typeof value !== 'string' || !value.trim() || /[\u0000-\u001f\u007f]/u.test(value) || value === '.' || value === '..')
-    throw new TypeError('A Recall link requires a valid original Note or block identity.')
+  if (!isNotebookAddressId(value))
+    throw new TypeError('A Recall link requires a valid original library, Note or block identity.')
   return encodeURIComponent(value)
+}
+
+function recallLinkPath(noteId: string, blockId: string | undefined, legacy = false): string {
+  // Earlier unsuffixed card links own the literal recall/card/block/... prefix.
+  const note = legacy && noteId === 'card' && blockId !== undefined ? '%63ard' : recallLinkSegment(noteId)
+  return `recall/${note}${blockId === undefined ? '' : `/block/${recallLinkSegment(blockId)}`}`
 }
 
 export type AmuxGoalLinkTarget = { goalId: string } & (
@@ -103,9 +111,8 @@ function protocolLink(target: string): string {
 export function formatAmuxObjectLink(target: AmuxObjectLinkTarget): string {
   if (target.kind === 'mote' && target.address) return formatSpaceLink(target.address)
   if (target.kind === 'recall') {
-    // The issued card form owns the literal recall/card/block/... prefix.
-    const note = target.noteId === 'card' && target.blockId !== undefined ? '%63ard' : recallLinkSegment(target.noteId)
-    return protocolLink(`recall/${note}${target.blockId === undefined ? '' : `/block/${recallLinkSegment(target.blockId)}`}`)
+    if (target.libraryId === undefined) throw new TypeError('A new Recall link requires its original Notes library.')
+    return protocolLink(`${recallLinkPath(target.noteId, target.blockId)}?library=${recallLinkSegment(target.libraryId)}`)
   }
   if (target.kind === 'goal') {
     if (typeof target.goalId !== 'string' || !target.goalId || target.nodeId !== undefined && !isGoalTicketHash(target.nodeId) ||
@@ -146,17 +153,20 @@ export function formatAmuxObjectLink(target: AmuxObjectLinkTarget): string {
 /** A Mote thread carries its original event within that exact Mote's stable Space. */
 export function parseAmuxObjectLink(raw: string): AmuxObjectLinkTarget {
   if (typeof raw !== 'string') throw new TypeError('An object link must be text.')
+  const scopedRecall = /^amux:\/\/recall\/([^/?#]+)(?:\/block\/([^/?#]+))?\?library=([^&#?]+)$/u.exec(raw)
   const recall = /^amux:\/\/recall\/([^/?#]+)(?:\/block\/([^/?#]+))?$/u.exec(raw)
   const oldNote = /^amux:\/\/recall\/note\/([^/?#]+)$/u.exec(raw)
   const oldCard = /^amux:\/\/recall\/card\/([^/?#]+)\/([^/?#]+)$/u.exec(raw)
-  const address = oldNote ?? oldCard ?? recall
+  const address = scopedRecall ?? oldNote ?? oldCard ?? recall
   if (address) {
     const noteId = decodeURIComponent(address[1]!)
     const blockId = address[2] === undefined ? undefined : decodeURIComponent(address[2])
-    const target: AmuxRecallLinkTarget = { kind: 'recall', noteId, ...(blockId === undefined ? {} : { blockId }) }
-    const canonical = oldNote ? protocolLink(`recall/note/${recallLinkSegment(noteId)}`)
+    const target: AmuxRecallLinkTarget = { kind: 'recall', noteId, ...(blockId === undefined ? {} : { blockId }),
+      ...(scopedRecall ? { libraryId: decodeURIComponent(scopedRecall[3]!) } : {}) }
+    const canonical = scopedRecall ? formatAmuxObjectLink(target)
+      : oldNote ? protocolLink(`recall/note/${recallLinkSegment(noteId)}`)
       : oldCard ? protocolLink(`recall/card/${recallLinkSegment(noteId)}/${recallLinkSegment(blockId!)}`)
-      : formatAmuxObjectLink(target)
+      : protocolLink(recallLinkPath(noteId, blockId, true))
     if (canonical !== raw) throw new TypeError('The Recall link encoding is not canonical.')
     return target
   }

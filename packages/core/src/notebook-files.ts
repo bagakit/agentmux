@@ -6,7 +6,7 @@ import { mintObjectId } from './object-id.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { durableWriteFile } from './durable-write.js'
-import { emptyNotebookState, notebookFingerprint, parseNotebookState, type NotebookState, type NoteResource, type NotebookActor } from './notebook-catalog.js'
+import { emptyNotebookState, notebookFingerprint, parseNotebookState, type NotebookLibrarySnapshot, type NotebookState, type NoteResource, type NotebookActor } from './notebook-catalog.js'
 import { noteProvenanceResourceKey, parseNoteProvenanceWrite, type NoteAuthorship, type NoteProvenanceQuery, type NoteProvenanceSnapshot, type NoteProvenanceWrite } from './note-provenance.js'
 import { noteHistoryRevision, noteHistorySnapshot, parseNoteHistoryRecord, parseNoteHistoryQuery, parseNoteHistorySource, parseNoteFileWitness, noteFileDeleteEventId, noteFileDeleteFingerprint,
   type NoteHistoryRecord, type NoteHistoryEntry, type NoteHistoryQuery, type NoteHistorySnapshot } from './note-history.js'
@@ -70,7 +70,7 @@ function parseRoot(value: unknown): Root {
   }
   return root
 }
-async function readRoot(path: string): Promise<Root | null> {
+async function observeRoot(path: string): Promise<{ root: Root; acknowledged: boolean } | null> {
   const bytes = await optional(path), acknowledged = await optional(path + '.identity')
   if (!bytes) {
     if (acknowledged || await exists(path + '.files') && !await exists(path + '.importing.json')) throw failure('The established original Notebook root is missing; no older input was substituted.')
@@ -78,7 +78,10 @@ async function readRoot(path: string): Promise<Root | null> {
   }
   const root = parseRoot(decoded(bytes))
   if (acknowledged && acknowledged.toString('utf8') !== root.incarnation) throw failure('The acknowledged Notebook file identity changed.')
-  return root
+  return { root, acknowledged: acknowledged !== null }
+}
+async function readRoot(path: string): Promise<Root | null> {
+  return (await observeRoot(path))?.root ?? null
 }
 export async function notebookFilesLocated(path: string): Promise<boolean> {
   const root = await readRoot(path)
@@ -163,6 +166,12 @@ export async function readNotebookFiles(path: string, includeMetadata = true): P
   const root = await readRoot(path)
   if (!root) return null
   return snapshotAt(path, root, includeMetadata)
+}
+export async function readNotebookLibrary(path: string): Promise<NotebookLibrarySnapshot> {
+  const observation = await observeRoot(path)
+  if (!observation) return { libraryId: null, state: emptyNotebookState() }
+  const { root, acknowledged } = observation
+  return { libraryId: acknowledged && root.libraryDirectory === dirname(path) ? root.incarnation : null, state: await catalog(path, root) }
 }
 async function snapshotAt(path: string, root: Root, includeMetadata = true): Promise<NotebookFileSnapshot> {
   const state = await catalog(path, root), provenance: NoteProvenanceWrite[] = [], history: NoteHistoryRecord[] = []

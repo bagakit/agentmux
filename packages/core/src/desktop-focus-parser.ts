@@ -2,6 +2,7 @@ import { isGoalTicketHash } from '@agentmux/demand/goal-plan'
 import { parseSpaceLinkAddress, parseSpaceLinkTarget } from './space-link.js'
 import { AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, type AgentMuxControlFocusRequest, type AgentMuxControlSuccessReceipt } from './control.js'
 import { formatAmuxObjectLink } from './sharing.js'
+import { isNotebookAddressId } from './notebook-catalog.js'
 import { AgentMuxError } from './errors.js'
 import { settingsResourceEnvelope } from './settings-resource-json.js'
 import { parseSpaceControlSelector, spaceControlId } from './space-control-parser.js'
@@ -55,15 +56,18 @@ function budget(value: unknown, code: Code): void {
 
 function recallAddress(source: Record<string, unknown>, code: Code) {
   const noteId = text(source.noteId, 'Recall Note', code)
-  const blockId = source.blockId === undefined ? undefined : text(source.blockId, 'Recall card block', code)
-  const address = { noteId, ...(blockId === undefined ? {} : { blockId }) }
-  try { formatAmuxObjectLink({ kind: 'recall', ...address }) }
-  catch { return fail('A Recall link needs an exact original Note and card address.', code) }
+  const blockId = source.blockId === undefined ? undefined : text(source.blockId, 'Recall block', code)
+  const libraryId = source.libraryId === undefined ? undefined : text(source.libraryId, 'Recall Notes library', code)
+  const address = { noteId, ...(blockId === undefined ? {} : { blockId }), ...(libraryId === undefined ? {} : { libraryId }) }
+  try {
+    if (!isNotebookAddressId(noteId) || blockId !== undefined && !isNotebookAddressId(blockId)) throw new TypeError()
+    if (libraryId !== undefined) formatAmuxObjectLink({ kind: 'recall', ...address })
+  } catch { return fail('A Recall link needs an exact original library, Note or block address.', code) }
   return address
 }
 
 function parseDesktopFocusTarget(value: unknown, code: Code): AgentMuxDesktopFocusTarget {
-  const source = fields(value, ['kind', 'spaceId', 'zoneId', 'tabId', 'regionId', 'displayWorkspaceId', 'groupId', 'goalId', 'surface', 'view', 'hostId', 'agentSessionId', 'sectionId', 'eventId', 'runtimeId', 'namespace', 'section', 'nodeId', 'bound', 'selection', 'reference', 'address', 'noteId', 'blockId'], code)
+  const source = fields(value, ['kind', 'spaceId', 'zoneId', 'tabId', 'regionId', 'displayWorkspaceId', 'groupId', 'goalId', 'surface', 'view', 'hostId', 'agentSessionId', 'sectionId', 'eventId', 'runtimeId', 'namespace', 'section', 'nodeId', 'bound', 'selection', 'reference', 'address', 'libraryId', 'noteId', 'blockId'], code)
   if (source.kind === 'survey') {
     fields(source, ['kind', 'selection', 'reference'], code)
     const selection = parseSurveyPinReference(source.selection, code)
@@ -100,7 +104,7 @@ function parseDesktopFocusTarget(value: unknown, code: Code): AgentMuxDesktopFoc
       ...(source.hostId === undefined ? {} : { hostId: spaceControlId(source.hostId, 'Settings Host ID', code) }) }
   }
   if (source.kind === 'recall') {
-    fields(source, ['kind', 'noteId', 'blockId'], code)
+    fields(source, ['kind', 'libraryId', 'noteId', 'blockId'], code)
     return { kind: 'recall', ...recallAddress(source, code) }
   }
   if (source.kind === 'goal') {
@@ -210,7 +214,7 @@ function presentation(value: unknown, code: Code): AgentMuxDesktopPresentation {
   const moteGroup = source.moteGroup === undefined ? undefined : {
     groupId: spaceControlId(fields(source.moteGroup, ['groupId'], code).groupId, 'Presented Mote Group', code, true)
   }
-  const recall = source.recall === undefined ? undefined : recallAddress(fields(source.recall, ['noteId', 'blockId'], code), code)
+  const recall = source.recall === undefined ? undefined : recallAddress(fields(source.recall, ['libraryId', 'noteId', 'blockId'], code), code)
   const result = { ...(recall ? { recall } : {}), ...(moteGroup ? { moteGroup } : {}), ...(goal ? { goal } : {}), ...(mote ? { mote } : {}), provenance: provenance(source.provenance, code), state: member(source.state, ['main-visible', 'floating', 'window', 'covered', 'pending', 'unknown'], 'Presentation', code),
     ...documentIdentity(source, source.state === 'window' || surface !== undefined, code), ...(surface ? { surface } : {}),
     tabId: nullableId(source.tabId, 'Presented Tab', code), regionId: nullableId(source.regionId, 'Presented Region', code),
@@ -293,7 +297,8 @@ export function parseDesktopFocusSuccessReceipt(value: unknown): AgentMuxControl
   const presentedSurface = independent ?? navigation.selection.surface
   if ((navigation.state === 'applied' || navigation.state === 'unchanged')) {
     const requested = navigation.requested, actual = navigation.selection
-    if (requested.kind === 'recall' && (presentedSurface !== 'recall' || !['main-visible', 'window'].includes(result.presentation.state) ||
+    if (requested.kind === 'recall' && (requested.libraryId === undefined || result.presentation.recall?.libraryId !== requested.libraryId ||
+      presentedSurface !== 'recall' || !['main-visible', 'window'].includes(result.presentation.state) ||
       result.presentation.recall?.noteId !== requested.noteId || result.presentation.recall.blockId !== requested.blockId))
       fail('Recall receipt does not confirm the exact saved reading target.', code)
     if (requested.kind === 'survey') {
@@ -331,7 +336,7 @@ export function parseDesktopFocusSuccessReceipt(value: unknown): AgentMuxControl
     }
   }
   const shownRecall = result.presentation.recall, requestedRecall = navigation.requested
-  if (shownRecall && (requestedRecall.kind !== 'recall' || shownRecall.noteId !== requestedRecall.noteId ||
+  if (shownRecall && (requestedRecall.kind !== 'recall' || shownRecall.libraryId === undefined || shownRecall.libraryId !== requestedRecall.libraryId || shownRecall.noteId !== requestedRecall.noteId ||
     shownRecall.blockId !== requestedRecall.blockId || !['main-visible', 'window'].includes(result.presentation.state)))
     fail('Invalid Recall reading presentation.', code)
   const groupView = result.presentation.moteGroup

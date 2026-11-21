@@ -1,3 +1,4 @@
+import { noteProvenanceResourceKey } from '@agentmux/core/note-provenance'
 import { useRecallSourceNavigation } from './RecallOriginalRecord'
 import { presentKnowledgeSurface } from '../lib/knowledge-surface-navigation'
 import { useWorkbenchDocument } from '../lib/workbench-document'
@@ -165,6 +166,7 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
     <p>{read.message}</p><p>The original source is preserved. Use Source to inspect it; no block identities have been repaired.</p></div>{footer}</div>
   const identityIcon = <NoteFileIdentity key={sourceIdentity} scope={sourceIdentity} document={document} resource={resource} dirty={dirty} active={presentation.active} />
   return <NoteFileLinkContext.Provider value={openAttachment}><NoteFileContext.Provider value={resource ?? parentResource}><div className="note-file-view" data-recall-note-id={read.note.noteId}
+    data-recall-resource={resource ? noteProvenanceResourceKey(resource) : undefined}
     data-recall-revealed-block={revealedBlock?.source === sourceIdentity ? revealedBlock.blockId : undefined}>
     {restoreIssue || issue || recall.issue ? <div className="note-knowledge-notice" role="status">{restoreIssue || issue || recall.issue}</div> : null}
     {resource && catalog?.pages[read.note.noteId] && sameNoteResource(catalog.pages[read.note.noteId]!.resource, resource) ? <NotebookPageDetails key={read.note.noteId} page={catalog.pages[read.note.noteId]!} savedEditors={savedEditors}
