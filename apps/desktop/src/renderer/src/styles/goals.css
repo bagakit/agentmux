@@ -141,7 +141,7 @@
 .goals-row__facts { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-4); min-width: 0; color: var(--text-3); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .goals-row__project { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .goals-row__next { color: var(--text-2); font-size: var(--fs-body); line-height: 1.5; overflow-wrap: anywhere; }
-.goals-row > .goal-stage-mark[data-goal-stage='you'] + .goals-row__copy > .goals-row__next { color: var(--text); font-weight: 550; }
+.goals-row[data-goal-row-stage='you'] .goals-row__next { color: var(--text); font-weight: 550; }
 @container (min-width: 641px) {
   .goals-surface:not(.goals-surface--detail-open) .goals-list .goals-row { padding-block: var(--sp-3); }
   .goals-surface:not(.goals-surface--detail-open) .goals-collection--list .goals-row__copy { grid-template-columns: minmax(0, 1fr) minmax(170px, 34%); column-gap: var(--sp-7); }
