@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import path from 'node:path'
+
+const scenes = ['dense', 'longbody']
+const harnessFiles = ['apps/desktop/scripts/verify-conversation-progressive-reading.mjs',
+  ...['entry.tsx', 'main.ts', 'scene.mjs'].map(file => `apps/desktop/scripts/fixtures/conversation-progressive-reading/${file}`)]
+
+function quantile(samples, p) {
+  const ordered = [...samples].sort((a, b) => a - b)
+  return ordered[Math.ceil(p * ordered.length) - 1] ?? null
+}
+
+function trial(receipt, scene) {
+  assert.equal(receipt.schema, 'agentmux.conversation-progressive-reading.v1')
+  assert.ok(receipt.continuity && receipt.passed && receipt.sourceBound && !receipt.preparation)
+  assert.match(receipt.candidate, /^[0-9a-f]{40}$/)
+  assert.ok(receipt.completedAt > receipt.startedAt)
+  for (const file of harnessFiles) assert.match(receipt.inputs?.[file] ?? '', /^[0-9a-f]{64}$/)
+  assert.deepEqual(receipt.phases.map(phase => [phase.scene, phase.phase, phase.exit.exitCode]), scenes.map(name => [name, 'seed', 0]))
+  const { actual } = receipt.phases.find(phase => phase.scene === scene)
+  assert.ok(actual.passed && actual.ids.sessionId && actual.ids.runId && actual.ids.nativeSessionId)
+  const { latest, live, written, older, wheelAt, olderReservePx, electron } = actual.continuity
+  assert.equal(latest.recordId, `${scene}-answer-96`)
+  assert.equal(live.recordId, `${scene}-continuity-appended-answer`)
+  assert.match(older.recordId, new RegExp(`^${scene}-answer-[0-9]+$`))
+  assert.notEqual(older.recordId, latest.recordId)
+  assert.notEqual(live.cut, latest.cut)
+  assert.equal(older.cut, live.cut)
+  assert.equal(older.windowId, live.windowId)
+  assert.ok(older.revision > live.revision)
+  const reads = actual.reads
+  assert.ok(reads.every(read => read.input.agentSessionId === actual.ids.sessionId && read.input.hostId === 'local'))
+  const completedThrough = witness => {
+    const original = reads.find(read => read.window.complete && read.window.id === witness.windowId && read.window.revision === witness.revision)
+    assert.ok(original && original.ended <= witness.at, `Missing original complete read for ${witness.recordId}`)
+    return original.ended
+  }
+  const latestReply = completedThrough(latest), liveReply = completedThrough(live), olderReply = completedThrough(older)
+  const firstReadAt = Math.min(...reads.map(read => read.started))
+  const liveIngestAt = live.epochAt - live.at + liveReply
+  assert.ok(written.completedAt >= written.startedAt)
+  const { frames, longTasks, longTaskEntries } = actual.readingMetrics
+  assert.ok(frames.length)
+  assert.deepEqual(longTasks, longTaskEntries.map(entry => entry.duration))
+  const costs = {
+    latestFrameMs: latestReply - firstReadAt,
+    latestDomMs: latest.at - firstReadAt,
+    liveFrameMs: liveIngestAt - written.startedAt,
+    liveDomMs: live.epochAt - written.startedAt,
+    earlierFrameMs: olderReply - wheelAt,
+    earlierDomMs: older.at - wheelAt,
+    frameP95: quantile(frames, 0.95), frameP99: quantile(frames, 0.99),
+    blockingMs: longTasks.reduce((total, duration) => total + Math.max(0, duration - 50), 0),
+    wireItems: reads.filter(read => read.ended <= older.at).reduce((total, read) => total + read.records, 0),
+    reads: reads.filter(read => read.ended <= older.at).length,
+  }
+  assert.ok(Object.values(costs).every(value => Number.isFinite(value) && value >= 0))
+  assert.ok(Number.isFinite(olderReservePx) && olderReservePx >= 0)
+  return { candidate: receipt.candidate, startedAt: receipt.startedAt, completedAt: receipt.completedAt,
+    harness: harnessFiles.map(file => receipt.inputs[file]), electron, pid: actual.pid,
+    costs, olderReservePx, longTasks, records: [latest.recordId, live.recordId, older.recordId] }
+}
+
+function distributions(pairs) {
+  return Object.fromEntries(Object.keys(pairs[0].candidate.costs).map(metric => {
+    const baseline = pairs.map(pair => pair.baseline.costs[metric]), candidate = pairs.map(pair => pair.candidate.costs[metric])
+    const variation = Math.max(...baseline) - Math.min(...baseline)
+    return [metric, { baseline, candidate, variation, baselineP95: quantile(baseline, 0.95), baselineP99: quantile(baseline, 0.99),
+      candidateP95: quantile(candidate, 0.95), candidateP99: quantile(candidate, 0.99),
+      sustainedRegression: candidate.every((value, index) => value - baseline[index] > variation) }]
+  }))
+}
+
+// The manifest binds paths to executed receipts. It cannot supply the measurements or verdict.
+async function compare(input) {
+  const { pairs } = JSON.parse(await readFile(input, 'utf8'))
+  assert.ok(pairs.length >= 3, 'At least three paired runs are required')
+  const filenames = pairs.flatMap(pair => [pair.baseline, pair.candidate]).map(file => path.resolve(path.dirname(input), file))
+  assert.equal(new Set(filenames).size, filenames.length, 'Each side must have its own executed trial')
+  const receipts = await Promise.all(pairs.map(pair => Promise.all([pair.baseline, pair.candidate].map(async file =>
+    JSON.parse(await readFile(path.resolve(path.dirname(input), file), 'utf8'))))))
+  assert.equal(new Set(receipts.map(([baseline]) => baseline.candidate)).size, 1)
+  assert.equal(new Set(receipts.map(([, candidate]) => candidate.candidate)).size, 1)
+  const summary = scenes.map(scene => {
+    const trials = receipts.map(([original, revised]) => {
+      const baseline = trial(original, scene), candidate = trial(revised, scene)
+      assert.notEqual(candidate.candidate, baseline.candidate)
+      assert.deepEqual(candidate.harness, baseline.harness)
+      assert.equal(candidate.electron, baseline.electron)
+      assert.notEqual(candidate.pid, baseline.pid)
+      assert.ok(candidate.completedAt <= baseline.startedAt || baseline.completedAt <= candidate.startedAt, 'Paired trial workloads must not overlap')
+      return { baseline, candidate }
+    })
+    assert.ok(trials.some(pair => pair.baseline.startedAt < pair.candidate.startedAt) &&
+      trials.some(pair => pair.candidate.startedAt < pair.baseline.startedAt), 'Use repeated trials in both execution orders')
+    const metrics = distributions(trials)
+    return { scene, trials, metrics, regressions: Object.keys(metrics).filter(metric => metrics[metric].sustainedRegression) }
+  })
+  return { schema: 'agentmux.conversation-continuity-costs.v1', passed: summary.every(scene => !scene.regressions.length),
+    scenes: summary, boundary: 'Nearest-rank percentiles over local controlled trials. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision. These paired samples complement the structural cost gates and the separate restart proof.' }
+}
+
+assert.equal(process.argv[2], '--input')
+const result = await compare(path.resolve(process.argv[3]))
+console.log(JSON.stringify(result, null, 2))
+assert.ok(result.passed, 'Conversation cost regressed consistently beyond the observed baseline range')

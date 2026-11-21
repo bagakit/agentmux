@@ -94,14 +94,16 @@ const append = async (rows: unknown[]) => {
   const original = await ids(), stored = await store.readMetadata(original.sessionId)
   assert.equal(stored?.nativeHandle?.kind, 'provider')
   assert.equal(stored.nativeHandle.sessionId, original.nativeSessionId)
+  const startedAt = Date.now()
   await fs.appendFile(stored.nativeHandle.transcriptPath!, rows.map(row => JSON.stringify(row)).join('\n') + '\n')
+  return { startedAt, completedAt: Date.now() }
 }
 ipcMain.handle('reading-proof:request', async (event, operation, ...args) => {
   assert.equal(event.sender.id, win.webContents.id, 'Only the private proof renderer owns these operations')
   const started = performance.now()
   try {
     switch (operation) {
-      case 'setup': return { config, phase, scene, terminalNeighbor, ids: phase === 'restore' ? await ids() : null }
+      case 'setup': return { config, phase, scene, terminalNeighbor, continuity: proofMode === 'continuity', ids: phase === 'restore' ? await ids() : null }
       case 'spatial-read': return await spatial.read()
       case 'spatial-commit': return await spatial.commit(args[0])
       case 'providers': return await runtime.providerCatalog(args[0])
@@ -382,6 +384,35 @@ app.whenReady().then(async () => {
       assert.equal(calls.filter(call => call.operation === 'seed').length, 0, 'Restart never reseeds the original workface')
     }
     await sample('first-readable'); await shot('current')
+    if (proofMode === 'continuity') {
+      const latest = await ready('readingProof.latestWitness()')
+      const cut = await ready(`(() => { const owner=readingProof.consumer(); return owner?.watch.bound && !owner.inFlight && readingProof.nativeCut() })()`)
+      const appended = appendRow(scene, 'continuity')
+      const written = await append([appended])
+      const live = await ready(`readingProof.nativeReadingWitness(${JSON.stringify(appended.payload.id)},true)`)
+      assert.notEqual(live.cut, cut, 'A real native append must advance the accepted cut')
+      await shot('ordinary-append')
+      const earlier = await read(`(() => {
+        const feed=document.querySelector('.activity-feed'), bounds=feed.getBoundingClientRect();
+        return {point:{x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2}, top:feed.scrollTop,
+          original:[...feed.querySelectorAll('[data-native-record-id]')].map(row=>row.dataset.nativeRecordId),
+          wheelCount:readingProof.events.filter(event=>event.type==='wheel').length};
+      })()`)
+      assert.ok(earlier.top > 0 && earlier.original.includes(latest.recordId))
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...earlier.point, deltaX: 0, deltaY: -earlier.top - 100 })
+      const wheel = await ready(`readingProof.events.filter(event=>event.type==='wheel').slice(${earlier.wheelCount}).find(event=>event.detail.trusted&&event.detail.deltaY<0)`)
+      const older = await ready(`readingProof.earlierWitness(${JSON.stringify(earlier.original)})`)
+      assert.equal(older.windowId, live.windowId, 'Earlier uses the accepted original view')
+      assert.ok(older.revision > live.revision && older.at >= wheel.at)
+      await shot('earlier')
+      result.reads = await read('readingProof.reads')
+      result.readingMetrics = await read('readingProof.snapshotMetrics()')
+      result.taskMetrics = await taskMetrics()
+      result.continuity = { latest, live, written, older, wheelAt: wheel.at, electron: process.versions.electron,
+        olderReservePx: await read('document.querySelector(".activity-feed").scrollTop') }
+      result.passed = true
+      return
+    }
     if (terminalNeighbor) {
       assert.ok(privateTerminal)
       result.nativeTerminal = await exerciseTerminalNeighbor({ win, read, ready, until, click, shot, taskMetrics, calls: terminalCalls,

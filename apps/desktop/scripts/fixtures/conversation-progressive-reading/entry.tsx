@@ -217,6 +217,9 @@ const frame = (now: number) => {
         .filter(source => heavyIds.has(JSON.parse(source).at(-1)))).size,
       nodes: viewport?.querySelectorAll('*').length }
   }
+  if (setup.continuity && !latestWitness) {
+    latestWitness = nativeReadingWitness(`${setup.scene}-answer-96`, true)
+  }
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
@@ -233,6 +236,24 @@ const feed = () => document.querySelector<HTMLElement>('[data-workbench-region-i
 const rows = () => Array.from(feed()?.querySelectorAll<HTMLElement>('[data-conversation-layout-key], [data-message-source-key]') ?? [])
 const readingConsumer = () => inspectConversationConsumers({ hostId: 'local', agentSessionId: ids.sessionId, expectedRunId: ids.runId })
   .consumers.find(item => item.location.regionId === 'reading-region')
+let latestWitness: ReturnType<typeof nativeReadingWitness> = null
+function nativeReadingWitness(recordId: string, inViewport: boolean) {
+  const viewport = feed()
+  const body = viewport?.querySelector<HTMLElement>(`[data-native-record-id="${CSS.escape(recordId)}"] .log-turn__body`)
+  if (!viewport || !body?.textContent?.trim() || body.querySelector('.conversation-progressive-body__placeholder')) return null
+  const bounds = viewport.getBoundingClientRect(), rect = body.getBoundingClientRect()
+  if (!rect.height || inViewport && (rect.bottom <= bounds.top || rect.top >= bounds.bottom)) return null
+  const query = { hostId: 'local', agentSessionId: ids.sessionId, expectedRunId: ids.runId,
+    records: [{ hostId: 'local', agentSessionId: ids.sessionId, source: { kind: 'native' as const,
+      providerId: 'codex', nativeSessionId: ids.nativeSessionId, recordId } }] }
+  const result = inspectConversationConsumers(query).consumers.find(item => item.location.regionId === 'reading-region')
+  const accepted = result?.accepted
+  if (!result?.matchesExpectedRun || !accepted?.membership[0]?.present || !result.rendered[0]?.messageExposed) return null
+  const cut = accepted.checkpoint.frontier.cuts.find(cut => cut.kind === 'native')
+  if (!cut || cut.kind !== 'native') return null
+  const at = performance.now()
+  return { at, epochAt: performance.timeOrigin + at, recordId, windowId: accepted.id, revision: accepted.revision, cut: cut.checkpoint.cursor }
+}
 ;(window as any).readingProof = {
   ids, reads, metrics, errors, events, mark,
   snapshotMetrics() {
@@ -257,6 +278,18 @@ const readingConsumer = () => inspectConversationConsumers({ hostId: 'local', ag
       key: mailboxMessageKey({ message }), sourceKey: conversationMessageSourceKey(ids.sessionId, message.source) } : null
   },
   nativeCut() { return nativeCut },
+  latestWitness: () => latestWitness,
+  nativeReadingWitness,
+  earlierWitness(previous: readonly string[]) {
+    const original = new Set(previous)
+    for (const row of feed()?.querySelectorAll<HTMLElement>('[data-native-record-id]') ?? []) {
+      const id = row.dataset.nativeRecordId
+      if (!id || original.has(id) || !id.startsWith(`${setup.scene}-answer-`)) continue
+      const witness = nativeReadingWitness(id, false)
+      if (witness) return witness
+    }
+    return null
+  },
   appendDisposition(priorCut: string, recordId: string, allowHeld = true) {
     const consumer = inspectConversationConsumers({ hostId: 'local', agentSessionId: ids.sessionId, expectedRunId: ids.runId,
       records: [{ hostId: 'local', agentSessionId: ids.sessionId, source: { kind: 'native', providerId: 'codex', nativeSessionId: ids.nativeSessionId, recordId } }]
