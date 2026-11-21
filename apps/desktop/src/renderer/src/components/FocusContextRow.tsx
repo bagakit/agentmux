@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent } fr
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusAgentPinGroup } from '../lib/focus-agent-pins'
 import { FocusContextMenu } from './FocusContextMenu'
-import { FocusCreationMark } from './FocusCreationConnections'
+import { FocusCreationMarks } from './FocusCreationConnections'
 import { FocusCardAge } from './FocusInteractionAge'
 import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListContent'
 import { useAgentInformationPreview } from './AgentInformationPreview'
@@ -42,7 +42,7 @@ function moveTaskFocus(button: HTMLButtonElement, forward: boolean) {
   next?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 }
 
-export const FocusContextRow = memo(function FocusContextRow({ context, identity, goalLinks, selected, compact = false, list = false, visible = true, pinGroup, resolvePreview, disclosure, onSelect, onOpenWorkface, topic, activity, interactionAt, creationLabel, creationMark }: { creationLabel?: string | undefined; creationMark?: boolean; interactionAt?: number | undefined; context: FocusContext; identity?: FocusContextIdentity | undefined; goalLinks?: GoalLinks | undefined; selected: boolean; compact?: boolean; list?: boolean; visible?: boolean; pinGroup?: FocusAgentPinGroup | undefined; resolvePreview?: (() => FocusContext) | undefined; disclosure?: { status: number; summary: number } | undefined; onSelect(id: string): void; onOpenWorkface?: ((id: string) => void) | undefined; topic?: FocusTopicHeading | undefined; activity?: FocusListActivity | undefined }) {
+export const FocusContextRow = memo(function FocusContextRow({ context, identity, goalLinks, selected, compact = false, list = false, visible = true, pinGroup, resolvePreview, disclosure, onSelect, onOpenWorkface, topic, activity, interactionAt, createdBy, createdAgents, listCreationMark }: { createdBy?: string | undefined; createdAgents?: string | undefined; listCreationMark?: boolean; interactionAt?: number | undefined; context: FocusContext; identity?: FocusContextIdentity | undefined; goalLinks?: GoalLinks | undefined; selected: boolean; compact?: boolean; list?: boolean; visible?: boolean; pinGroup?: FocusAgentPinGroup | undefined; resolvePreview?: (() => FocusContext) | undefined; disclosure?: { status: number; summary: number } | undefined; onSelect(id: string): void; onOpenWorkface?: ((id: string) => void) | undefined; topic?: FocusTopicHeading | undefined; activity?: FocusListActivity | undefined }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [rename, setRename] = useState<ReturnType<typeof focusAgentRenameDraft>>(null)
   const [goalOpen, setGoalOpen] = useState(false)
@@ -97,18 +97,18 @@ export const FocusContextRow = memo(function FocusContextRow({ context, identity
     <button type="button" className="focus-context__recovery-route" aria-label={`Open session to view recovery options for ${context.name}`} title={context.detail} onClick={openSession}>
       {context.stateLabel}<OpenSessionIcon size={11} />
     </button> : shortIssue ? <span className="focus-context__footer-status" title={context.detail}>{shortIssue}</span> : null
-  const card = <button ref={hover.anchor} type="button" className={className} data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined} data-focus-list-goal={list && Boolean(goalLinks) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}${list ? '' : ` · ${description}`}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, creationLabel, workfaceStatus, device?.description].filter(Boolean).join(' · ') || undefined} aria-describedby={hover.describedBy} {...hover.triggerEvents}
+  const card = <button ref={hover.anchor} type="button" className={className} data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined} data-focus-list-goal={list && Boolean(goalLinks) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}${list ? '' : ` · ${description}`}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, createdBy, createdAgents, workfaceStatus, device?.description].filter(Boolean).join(' · ') || undefined} aria-describedby={hover.describedBy} {...hover.triggerEvents}
     onFocus={list ? undefined : hover.triggerEvents.onFocus}
     onKeyDown={list ? listKey : hover.triggerEvents.onKeyDown}
     aria-keyshortcuts={list ? 'ArrowUp ArrowDown Space Enter' : hover.triggerEvents['aria-keyshortcuts']} onClick={openSession} onContextMenu={hover.close}>
-    {list ? <FocusTaskListContent context={context} identity={hover.position} device={deviceLabel} interactionAt={interactionAt} creationLabel={creationMark ? creationLabel : undefined} /> :
+    {list ? <FocusTaskListContent context={context} identity={hover.position} device={deviceLabel} interactionAt={interactionAt} creationLabel={listCreationMark ? createdBy : undefined} /> :
       <AgentContextContent context={context} identity={hover.position} presentation="card" scanCard animate={active && visible} disclosure={disclosure} metadata={<FocusCardAge activityAt={context.lastActivityAt} interactionAt={interactionAt} />}
         headingAccessory={goalLinks ? <span className="focus-goal__space" aria-hidden="true"><FocusGoalMark links={goalLinks} /></span> : undefined} />}
   </button>
   const main = context.kind === 'agent' ? <FocusContextMenu open={active && menuOpen} context={context} onOpenChange={setMenuOpen} onRestoreFocus={hover.suppressRestoredFocus} onRename={beginRename} pinGroup={pinGroup}>{card}</FocusContextMenu> : card
   return <><div className="focus-context-card">{main}{!list ? <FocusZoneFooter zone={topic} card metadata={<>{recovery}{deviceLabel}
     {context.kind === 'agent' && !context.access ? <AgentWorkModeBadge source={context} embedded /> : null}
-    {creationMark && creationLabel ? <FocusCreationMark label={creationLabel} /> : null}</>} /> : null}{activity ? <FocusCommunicationFeedback activity={activity} /> : null}{context.kind === 'agent' && (context.access || context.control) ? <FocusTakeoverFeedback context={context} active={active} onOpen={hover.close} onCardDismiss={() => {
+    <FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} /></>} /> : null}{activity ? <FocusCommunicationFeedback activity={activity} /> : null}{context.kind === 'agent' && (context.access || context.control) ? <FocusTakeoverFeedback context={context} active={active} onOpen={hover.close} onCardDismiss={() => {
     hover.suppressRestoredFocus()
     hover.anchor.current?.focus({ preventScroll: true })
   }} /> : null}{goalLinks ? <FocusGoalLinks links={goalLinks} onOpenChange={goalDisclosure} /> : null}</div></>

@@ -19,7 +19,7 @@ import { FocusPlacementCard } from './FocusPlacementCard'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { FocusAgentCreations, FocusCreationRow } from '../lib/focus-agent-creations'
 import { FOCUS_BUCKET_PRESENTATION } from './FocusContextState'
-import { FocusCreationMark } from './FocusCreationConnections'
+import { FocusCreationMarks } from './FocusCreationConnections'
 import { FocusInteractionAge } from './FocusInteractionAge'
 import { FocusTaskListContent, focusTaskListDescription } from './FocusTaskListContent'
 
@@ -254,7 +254,9 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
     const interactionAt = interactionTimes?.get(sourceKey)
     const branch = creationRows?.get(key)
     const parent = creation?.parents.get(key), created = creation?.children.get(key)?.length
-    const creationLabel = [parent && `Created by ${parent.creatorName}`, created && `Created ${created} ${created === 1 ? 'Agent' : 'Agents'}`].filter(Boolean).join(' · ') || undefined
+    const createdBy = parent && `Created by ${parent.creatorName}`
+    const createdAgents = created ? `Created ${created} ${created === 1 ? 'Agent' : 'Agents'}` : undefined
+    const listCreationMark = Boolean(createdBy && !branch?.depth && !branch?.childCount)
     const branchStyle = list ? { minHeight: cardHeight, '--focus-creation-depth': Math.min(branch?.depth ?? 0, 4) } as CSSProperties
       : { display: 'flex', flexDirection: 'column', minHeight: cardHeight } as const
     return <Fragment key={key}>{section ? <div className="focus-topic-section" data-focus-topic-section={section.kind === 'worktree' ? undefined : section.id} aria-label={`${section.kind === 'worktree' ? 'Zone' : 'Topic'} · ${section.name}`} data-focus-zone-section={section.kind === 'worktree' ? section.id : undefined}>{section.content ?? <FocusTopicLabel topic={section} />}</div> : null}
@@ -264,10 +266,10 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       data-focus-agent-host={context.control?.hostId ?? context.hostId} data-focus-agent-session={context.control?.agentSessionId ?? context.id}
       data-focus-presentation-session={context.id} data-focus-agent-selected={selected ? 'true' : undefined}>
       {full ? <FocusContextCardBody context={context} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
-        identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} activity={activity?.get(focusListActivityKey(context))} interactionAt={interactionAt} creationLabel={creationLabel} creationMark={Boolean(creationLabel && (!list || parent && !branch?.depth && !branch?.childCount))} onSelect={onSelect} />
+        identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} activity={activity?.get(focusListActivityKey(context))} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} onSelect={onSelect} />
         : <button type="button" className={`focus-context focus-context--card${list ? ' focus-context--list' : ''}${selected ? ' is-selected' : ''}`}
           data-session-id={context.id} data-state={context.state} data-bucket={context.bucket} data-activity={context.activitySemantic} data-focus-scan-card={!list || undefined}
-          data-focus-list-goal={list && Boolean(goals) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${!list && context.detailKind === 'service' ? ` · ${context.detail}` : ''}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, creationLabel].filter(Boolean).join(' · ') || undefined}
+          data-focus-list-goal={list && Boolean(goals) || undefined} aria-pressed={selected} aria-label={`${context.name} · ${context.stateLabel}${!list && context.detailKind === 'service' ? ` · ${context.detail}` : ''}${topic ? ` · ${topic.kind === 'worktree' ? 'Zone' : 'Topic'} · ${topic.name}` : ''}`} aria-description={[list ? focusTaskListDescription(context) : context.originAddress, createdBy, createdAgents].filter(Boolean).join(' · ') || undefined}
           onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
           onClick={() => onSelect(context.id)}
           onFocus={event => { reveal(context, event.currentTarget.parentElement as HTMLDivElement) }}
@@ -277,7 +279,7 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
             button?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: event.clientX, clientY: event.clientY }))
           }}>
             {list ? <FocusTaskListContent context={context} interactionAt={interactionAt} placeholder
-              creationLabel={parent && !branch?.depth && !branch?.childCount ? creationLabel : undefined} /> : <span className="focus-context__copy"><strong>{context.name}</strong>{creationLabel ? <FocusCreationMark label={creationLabel} /> : null}{interactionAt ? <FocusInteractionAge at={interactionAt} /> : null}{context.kind === 'agent' ? <AgentWorkModeBadge source={context} embedded /> : null}<span className="focus-context__detail">{context.stateLabel}</span></span>}
+              creationLabel={listCreationMark ? createdBy : undefined} /> : <span className="focus-context__copy"><strong>{context.name}</strong><FocusCreationMarks createdBy={createdBy} createdAgents={createdAgents} />{interactionAt ? <FocusInteractionAge at={interactionAt} /> : null}{context.kind === 'agent' ? <AgentWorkModeBadge source={context} embedded /> : null}<span className="focus-context__detail">{context.stateLabel}</span></span>}
           </button>}
       {branch?.childCount && onToggleCreation ? <button type="button" className="focus-creation-disclosure"
         aria-expanded={branch.expanded} aria-label={`${branch.expanded ? 'Collapse' : 'Expand'} agents created by ${context.name}`}

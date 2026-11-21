@@ -30,6 +30,8 @@ export const SEMANTIC_ICON_CATALOG = {
   'object.subagent': { label: 'Native Subagent report', glyph: 'subagent-report' },
   'object.collaboration': { label: 'Recorded Agent collaboration', glyph: 'message-history' },
   'object.agent-creation': { label: 'Agent creation relation', glyph: 'plus' },
+  'object.agent-created-by': { label: 'Created by an Agent', glyph: 'agent-created-by' },
+  'object.agent-created-others': { label: 'Created other Agents', glyph: 'agent-created-others' },
   'object.automation': { label: 'Automation', glyph: 'automation-route' },
   'object.automation-continuous': { label: 'Continuous automation', glyph: 'automation-continuous' },
   'action.move-to-draft': { label: 'Move queued message to draft', glyph: 'draft-return' },

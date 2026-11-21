@@ -514,6 +514,8 @@
 .focus-topic-section .focus-zone-notice__name { display: none; }
 
 .focus-project-board__live { position: relative; }
+.focus-creation-marks { display: inline-flex; align-items: center; align-self: center; flex: none; gap: 4px; }
+.focus-context__copy > .focus-creation-marks { align-self: flex-start; }
 .focus-creation-mark { display: inline-flex; flex: none; color: var(--text-2); }
 .focus-creation-connections {
   position: absolute;

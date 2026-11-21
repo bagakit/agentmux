@@ -26,6 +26,26 @@ export const MOTE_COMPANION_PARTS = {
 /** AgentMux drawings on the original 24-unit grid. Keep the theme pen, complete
  * still silhouette and negative space at 12–14px. Only declared parts can move. */
 export const AUTHORED_ICON_DEFINITIONS = {
+  "agent-created-by": {
+    shapes: [
+      ["path", {"d":"M5 5h8q4 0 4 4v10m-5-5 5 5 5-5"}],
+      ["circle", {"cx":"5", "cy":"5", "r":"2.75", "fill":"currentColor", "stroke":"none"}]
+    ],
+    design: {
+      rest: "起点和折下的箭头对应创建关系连线，指向当前卡片。",
+      motion: { kind: "still", animation: "none", description: "静态关系标记。", trigger: "显示已确认的创建者。" }
+    }
+  },
+  "agent-created-others": {
+    shapes: [
+      ["path", {"d":"M5 19V6m0 9h3q3 0 5-3l6-7m-7 0h7v7"}],
+      ["circle", {"cx":"5", "cy":"19", "r":"2.75", "fill":"currentColor", "stroke":"none"}]
+    ],
+    design: {
+      rest: "从当前卡片的起点沿主干向外派生一支。",
+      motion: { kind: "still", animation: "none", description: "静态关系标记。", trigger: "显示已确认的直接派生。" }
+    }
+  },
   "mote-heartbeat": {
     shapes: [
       ["path", {"d":"M19.2 17.25A9 9 0 1 1 17.25 4.8L15.3 7.45A5.73 5.73 0 1 0 16.55 15.3Z", "fill":"currentColor", "stroke":"none"}],

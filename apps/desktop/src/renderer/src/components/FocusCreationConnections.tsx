@@ -5,15 +5,23 @@ import { focusCardLinkPath } from '../lib/focus-card-link-path'
 import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 
-const CreationIcon = semanticIconComponent('object.agent-creation')
+const CreatedByIcon = semanticIconComponent('object.agent-created-by')
+const CreatedOthersIcon = semanticIconComponent('object.agent-created-others')
 const linkObstacles = '[data-focus-card-key], .focus-context-group__bucket, .focus-context-group__count, .focus-context-group__pending, .focus-project-lanes__axis, .focus-project-frame__title > :is(button, span), .focus-topic-section'
 const linkContent = '[data-focus-scan-card] .focus-context__copy, .focus-context-group__bucket, .focus-project-lanes__axis, .focus-topic-section'
 
 type Connection = { from: string; to: string; creator: string; child: string; path: string }
 type ConnectionPreview = { index: number; x: number; y: number; placement: 'right-start' | 'top' }
 
-export function FocusCreationMark({ label }: { label: string }) {
-  return <span className="focus-creation-mark" role="img" aria-label={label} title={label}><CreationIcon size={12} /></span>
+export function FocusCreationMarks({ createdBy, createdAgents }: {
+  createdBy?: string | undefined
+  createdAgents?: string | undefined
+}) {
+  if (!createdBy && !createdAgents) return null
+  return <span className="focus-creation-marks" aria-hidden="true">
+    {createdBy ? <span className="focus-creation-mark" title={createdBy}><CreatedByIcon size={12} strokeWidth={2} /></span> : null}
+    {createdAgents ? <span className="focus-creation-mark" title={createdAgents}><CreatedOthersIcon size={12} strokeWidth={2} /></span> : null}
+  </span>
 }
 
 function CreationConnectionHint({ edge, x, y, placement }: Omit<ConnectionPreview, 'index'> & { edge: Connection }) {

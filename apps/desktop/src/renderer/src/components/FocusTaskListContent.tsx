@@ -3,7 +3,7 @@ import type { FocusContext } from '../lib/focus-context'
 import { createFocusTimeFormatters } from '../lib/focus-timeline-ruler'
 import { useAppStore } from '../store'
 import { AgentContextAvatar, mandatoryAgentContextDetails } from './AgentContextContent'
-import { FocusCreationMark } from './FocusCreationConnections'
+import { FocusCreationMarks } from './FocusCreationConnections'
 import { FocusInteractionAge } from './FocusInteractionAge'
 import { FocusContextStateMark } from './FocusContextState'
 import { FocusListLine } from './FocusListLine'
@@ -71,7 +71,7 @@ export function FocusTaskListContent({ context, identity, device, placeholder = 
           : work ? <span className="focus-task-list__summary focus-task-list__summary--excerpt">{work}</span> : null}
       </>}
       trailing={<>
-        {creationLabel ? <FocusCreationMark label={creationLabel} /> : null}
+        <FocusCreationMarks createdBy={creationLabel} />
         {subagents ? <span className="focus-task-list__subagents" title={`Subagents · ${subagents.summary}`} aria-hidden="true">
           <TeamIcon size={13} /><span className="focus-task-list__subagent-count">{subagents.rows.length || '?'}{subagents.rows.length && subagents.coverageUnknown ? '+' : ''}</span>
           <span className="focus-task-list__subagent-states">{subagents.summary}</span>
