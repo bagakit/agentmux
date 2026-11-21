@@ -28,14 +28,14 @@ async function packageFixture(root, name, manifest = {}, value = '') {
 }
 async function graphFixture(root, cycle = false) {
   const core = join(root, 'packages/core'), modules = join(root, 'node_modules')
-  const workspaces = ['automation', 'capsule', 'demand', 'diagnostic-evidence', 'git', 'identity', 'providers', 'relay']
+  const workspaces = ['cadence', 'capsule', 'demand', 'diagnostic-evidence', 'git', 'identity', 'providers', 'relay']
   for (const name of workspaces) {
     const workspace = join(root, 'packages', name)
     await packageFixture(workspace, '@agentmux/' + name, { files: ['index.cjs'] })
     await put(join(workspace, 'private-source.txt'), 'must not ship')
   }
   await packageFixture(core, '@agentmux/core', { type: 'commonjs', main: 'dist/index.cjs',
-    dependencies: { ordinary: '*', first: 'npm:plugin@1', second: 'npm:plugin@1', '@agentmux/capsule': 'workspace:*', '@agentmux/automation': 'workspace:*' },
+    dependencies: { ordinary: '*', first: 'npm:plugin@1', second: 'npm:plugin@1', '@agentmux/cadence': 'workspace:*', '@agentmux/capsule': 'workspace:*' },
     optionalDependencies: { 'present-optional': '*', 'absent-optional': '*', 'foreign-installed-optional': '*' },
     peerDependencies: { 'root-peer': '*', 'absent-peer': '*' }, peerDependenciesMeta: { 'absent-peer': { optional: true } } })
   await put(join(core, 'dist/index.cjs'), `module.exports={ordinary:require('ordinary').value,optional:require('present-optional').value,rootPeer:require('root-peer').value,first:require('first'),second:require('second')}\n`)
@@ -76,6 +76,8 @@ async function materializeAppCore(source, temporary) {
   const payload = await inspectRuntimeApplicationPayload(source), prefix = 'node_modules/@agentmux/core'
   const resources = join(temporary, 'app'), selected = payload.copies.filter(value => value.target.startsWith(prefix + '/'))
   assert.ok(selected.length > 10, 'The real App Core payload must select actual dependency files')
+  assert.ok(payload.copies.some(value => value.target === 'node_modules/@agentmux/cadence/package.json'), 'The App must stage Cadence for its Host runtime')
+  assert.ok(selected.some(value => value.target === `${prefix}/node_modules/@agentmux/cadence/package.json`), 'The portable Core must carry its own Cadence dependency')
   await copyRuntimeFiles(selected, resources)
   for (const item of payload.generated.filter(value => value.target.startsWith(prefix + '/'))) {
     const target = join(resources, item.target)
