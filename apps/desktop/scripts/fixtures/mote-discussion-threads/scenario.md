@@ -8,3 +8,7 @@
 4. 通过窗口握柄扩大浮窗，核对列表与同一原对话同时可见。
 
 Electron 使用隔离的本地资料目录、实际 Desktop App 组件和受控的原会话读入。截图与回执用于评审界面和导航，CLI 投递、真实 Provider 恢复及跨设备验证各有单独证据。正式评审打开回执同目录的完整截图。
+
+## 收件箱分组与重启
+
+运行 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --inbox-organization`。在原 Mote 浮窗用键盘打开本机 Mote 和群聊的行菜单，建立自定义分组，移动两条现有会话并置顶群。宽面深色核对分组选择与会话顺序，窄面亮色收起分组后，置顶群继续可见。退出隔离的 Electron 进程，再用同一份私有用户资料目录启动，核对分组、置顶、折叠、原布局和原草稿。操作与呈现见[会话列表组织](../../../../../docs/design/behavior/motes-and-coordination.md#会话列表组织与彼方-mote)和[快捷入口呈现](../../../../../docs/design/presentation/motes-and-coordination.md#mote-快捷入口与当前协调上下文)。
