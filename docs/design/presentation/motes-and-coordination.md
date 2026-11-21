@@ -299,7 +299,7 @@ Change Avatar 沿原局部编辑面，以一处稳定的中心角色舞台（中
 
 ## 普通 Agent Promotion 与设置
 
-准确 Agent 的原菜单提供 Promotion…，进入后首先呈现可选的已有 Motes，使用原头像、名称及必要的准确归属辨认目标；用户明确选择后「在 Mote 接手，建立 Thread」。列表读取与选择不创建对象，不从首项猜目标。「新建 Mote 并接手」与已有 Mote 的接手选项分开呈现，所选 Executor 在提交前可见、可改。选定已有 Mote 后，当前选择区只呈现该目标的接手 Executor。动作的团队、接手和主对话结果见[伙伴从哪里来](../behavior/companions-from-work.md#从普通-agent-建立长期伙伴)。Topic 的入口表达「Promote to Mote…」，延续其原名称和资料。
+准确 Agent 的原菜单提供 Promotion…，进入后首先呈现可选的已有 Motes，使用原头像、名称及必要的准确归属辨认目标；用户明确选择后「在 Mote 接手，建立 Thread」。列表读取与选择不创建对象，不从首项猜目标。「新建 Mote 并接手」与已有 Mote 的接手选项分开呈现，所选 Executor 在提交前可见、可改。选定已有 Mote 后，当前选择区只呈现该目标的接手 Executor。动作的团队、接手和主对话结果见[伙伴从哪里来](../behavior/companions-from-work.md#普通-agent-进入-mote)。Topic 的入口表达「Promote to Mote…」，延续其原名称和资料。
 
 晋升目标使用原 Mote 的持久头像与双角复古未来角色语言；Thread 使用实际 Agent 的身份与方头成员语言，不把每个成员画成团队。全局名册使用 Motes，具体对象显示原 Mote 名称。晋升动作继续消费共享语义图标，不借演示候选图形声称已更换产品默认，也不由图形推断身份、权限或在线状态。
 

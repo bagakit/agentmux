@@ -8,9 +8,7 @@
 
 Topic 晋升到 Mote 层级，确立原团队的持久合作。Mote、全局伙伴名册、逻辑 Main 与成员 Thread 的身份分层唯一见[Mote 合同](motes-and-coordination.md#主对话工作-thread-与事件历史)；晋升不把承接者变成团队身份。
 
-Agent 晋升优先在用户明确选择的已有 Mote，通过原 Takeover 建立承接原工作的 Mote Thread，保留原 Agent 与准确来源。成员对话与原 Dispatch 工作通信仍按前述身份分层分别保留。
-
-Agent 晋升时另建 Mote 是两级结果：先建立团队身份，再沿原 Takeover 建立由新 Agent 承接的工作 Thread。界面应把它和加入已有 Mote 清楚区分，由用户明确选择，不默认给每个 Agent 新建团队，也不要求先假加入再转出。两级结果沿同一原操作确认和恢复，不增加多轮组织设置或重复批准。
+普通 Agent 通过 Promotion 进入一个 Mote。Mote 是选择的目标，Thread 记录该 Mote 对具体工作的承接及后续对话。Club 是多个 Mote 参加的[内置协作群](motes-and-coordination.md#内置群聊与-mote-群内视角)。已有和新建 Mote 的操作与结果见[普通 Agent 进入 Mote](#普通-agent-进入-mote)。
 
 用户有时已经知道需要怎样的伙伴，可以按专家画像建立 Mote，例如具有明确协调职责的 PMO；也有时只知道有一件新事情值得做，希望先让 Agent 从具体任务开始。产品应同时支持这两条路径，让长期伙伴既可有明确的初始职责，也可随着共同工作逐渐形成。
 
@@ -90,15 +88,15 @@ GUI、Agent 与 CLI 应能发现准确 Topic 及其成员与资料，发起同�
 
 首版的完成标准是用户晋升一个已有工作的 Topic 后，能从 Mote 和原入口接回同一批工作、知识与成员，并在中断或重启后继续；「设置了一个新头像」或「新建了一个空 Mote」不满足该结果。
 
-## 从普通 Agent 建立长期伙伴
+## 普通 Agent 进入 Mote
 
-用户从准确 Agent 的 Promotion 入口，优先选择一个已有 Mote，通过原 Takeover 建立目标 Mote 的工作 Thread，由新位置的 Agent 承接原工作。新旧 Agent 是独立会话，原 Agent、Run、项目位置、输入草稿与未完成工作保留。选择、打开与只读检查均不创建团队或启动 Agent；明确选择接手者并提交后，创建、上下文读取、首条输入及未知结果恢复沿同一个 Takeover owner。
+用户从准确的普通 Agent 发起 Promotion，并选择进入哪个 Mote。已有 Mote 优先呈现。用户确认接手者后，通过原 Takeover 在目标 Mote 内建立工作 Thread，由新位置的 Agent 承接原工作。成员对话与原 Dispatch 工作通信按各自身份继续保留。新旧 Agent 是独立会话，原 Agent、Run、项目位置、输入草稿与未完成工作保留。选择、打开与只读检查均不创建团队或启动 Agent；明确选择接手者并提交后，创建、上下文读取、首条输入及未知结果恢复沿同一个 Takeover owner。
 
-「新建 Mote 并承接」的一次确认同时授权建立团队，以及在新 Mote 启动接手 Agent 并绑定为初始 Main。默认选中原会话实际使用且能在目标 Host 选择的 Executor，用户可以改选。新 Mote 尚未配置默认 Executor 时保存本次所选项。Main 沿原设置与主角色 owner 确认，保全并发保存的用户资料。团队建立后尚未接手或 Main 绑定未确认时，显示部分结果，继续同一原操作和已建 Mote。加入已有 Mote 保留其人格、资料、Main、维护和其他成员。
+「新建 Mote 并承接」的一次确认同时授权建立团队，以及在新 Mote 启动接手 Agent 并绑定为初始 Main。用户可以直接选择新建，不必先进入一个已有 Mote。组织建立与工作接手沿同一原操作确认和恢复。默认选中原会话实际使用且能在目标 Host 选择的 Executor，用户可以改选。新 Mote 尚未配置默认 Executor 时保存本次所选项。Main 沿原设置与主角色 owner 确认，保全并发保存的用户资料。团队建立后尚未接手或 Main 绑定未确认时，显示部分结果，继续同一原操作和已建 Mote。加入已有 Mote 保留其人格、资料、Main、维护和其他成员。
 
 新 Mote 接手 Agent 的首条 AMUX 任务同时引导它读取准确原会话及目标 Mote 文件 Base，整理已确认的职责、决定、开放事项和证据引用，使以后进入 Mote 时能续接工作。沿[原文件加载和维护合同](motes-and-coordination.md#会话入口与原文件记忆)写入并读回，保留用户原文及权限边界。首条任务送达与文件整理完成分别核对。
 
-只有 Club 准备记录时，反馈以已确认的准备进度为准，原 Agent 的 Promotion 继续同次操作。Focus 卡片的提示可独立关闭，关闭偏好跨重启保留，原记录、Mote 与续接入口仍可用。
+只有 Mote 创建准备记录时，反馈以已确认的准备进度为准，原 Agent 的 Promotion 继续同次操作。Focus 卡片的提示可独立关闭，关闭偏好跨重启保留，原记录、Mote 与续接入口仍可用。
 
 晋升取消沿原 Takeover 的取消受理，携带本次完整 Main 请求。先受理的取消阻止尚未派发的 Main 绑定；已创建的接手 Agent 和已保存的角色保留。公共 Main setup 核对同一写入回执，接手任务和上下文继续留在原创建记录。
 

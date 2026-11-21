@@ -77,12 +77,13 @@ After an unknown write, read the same original Topic/knowledge/migration owner b
 explicit retry. Preserve original files and working surfaces until actual saved results
 are confirmed, and report gaps rather than guessing that absent observations mean deletion.
 
-## Promote an original Topic into a Mote Club
+## Promote an original Topic into a Mote
 
 Use `amux topic inspect --topic ID` to retain its exact content and Zone. After the
 user authorizes promotion, call `amux topic promote apply --topic ID --operation-id OPERATION`.
 Promotion retains the original Agents, conversations, files, category entry and knowledge.
-It adds a persistent Mote Club identity; it does not send messages or start Agents.
+It adds a persistent Mote identity. Promotion leaves message delivery and Agent
+startup to separate actions.
 
 Read `amux topic promote inspect --topic ID` to discover its original operation.
 After a partial or unknown result, inspect with the original `--operation-id`;
@@ -93,9 +94,6 @@ and spatial registration together. Knowledge commands keep using the original To
 New Topic promotions also honor the original `promotion.enabled` setting. Disabled
 admission refuses only the new promotion; existing Agents, Motes and original
 partial-operation inspection/explicit continuation remain available. Promotion
-configuration is in Settings → Promotion. For starting from an ordinary Agent,
-read `agent open --help` and use the shared Takeover workflow at an explicitly chosen
-Club. Prefer an existing Club; creating a new Club is a separate first step before
-choosing its new Agent. The original Agent and project/Topic remain. `agent promote`
-only reads or explicitly continues previously accepted records and creates no new
-Agent promotion.
+configuration is in Settings → Promotion. An ordinary Agent's work enters a
+chosen Mote through Takeover. Read `agent --skill` and `agent open --help` for
+that path and its original Agent and Main boundaries.
