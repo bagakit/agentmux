@@ -11,6 +11,7 @@ import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client
 import { FileReadOwner } from '../../host/src/file-read-owner'
 import { remoteWorkspaceFiles } from './helpers/remote-workspace-file-fixture'
 import { WorkspaceFiles } from '../src/main/workspace-files'
+import { createWorkspaceFileOperations } from '../src/main/workspace-file-operations'
 import { runProcess } from '../../../packages/core/src/process-runner'
 import { prepareSourceCoreCli } from './helpers/source-core-cli.mjs'
 
@@ -109,6 +110,26 @@ it('rejects a completed read from a route replaced during its original SSH comma
   })
   await expect(files.read(first.workspace, path)).resolves.toMatchObject({ status: 'error', code: 'WORKSPACE_FILE_HOST_CHANGED' })
   expect(second.transport).not.toHaveBeenCalled()
+})
+
+it('rejects an original SSH write at the Desktop IPC owner after the same Workspace ID is rebound to a local folder', async () => {
+  const f = await fixture()
+  const original = { id: f.workspace.hostId, kind: 'ssh' as const, label: 'Original', hostname: 'original' }
+  const alternate = { id: 'local' as const, kind: 'local' as const, label: 'Local' }
+  const target = { host: original, workspacePath: f.workspace.path }
+  const destination = { ...f.workspace, hostId: alternate.id }
+  const read = vi.fn(f.files.read.bind(f.files))
+  const write = vi.fn(f.files.write.bind(f.files))
+  const admitted = vi.fn(() => f.host)
+  const operations = createWorkspaceFileOperations({
+    workspace: () => destination, host: () => alternate, executionHost: admitted, read, write
+  })
+  const input = { path: 'same.txt', content: 'original draft', expectedRevision: 'original revision' }
+  await expect(operations.read(destination.id, input.path, target)).resolves.toMatchObject({ status: 'error', code: 'WORKSPACE_FILE_HOST_CHANGED' })
+  await expect(operations.write(destination.id, input, target)).resolves.toMatchObject({ status: 'error', code: 'WORKSPACE_FILE_HOST_CHANGED' })
+  expect(admitted).not.toHaveBeenCalled()
+  expect(read).not.toHaveBeenCalled()
+  expect(write).not.toHaveBeenCalled()
 })
 
 it('returns the same exact remote File read, revision and limits through public RPC and the compiled CLI', async () => {

@@ -65,6 +65,9 @@ const probe = {
     const state = useAppStore.getState(), tabId = fileTabId(workspaceId, path), tab = state.tabs[tabId]!
     state.updateDocument(tabId, content, tab.layout.activeRegionId)
   },
+  async save(tabId: string, regionId: string) {
+    await useAppStore.getState().saveDocument(tabId, regionId)
+  },
   theme(theme: 'dark' | 'light') {
     updateThemeSelection({ ...useAppStore.getState().config?.appearance, appAppearance: theme })
     useAppStore.setState(state => ({ config: state.config ? { ...state.config, appearance: { ...state.config.appearance, appAppearance: theme } } : null }))

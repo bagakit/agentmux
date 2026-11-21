@@ -710,6 +710,59 @@ describe('remote original file', () => {
     } }
   }
 
+  it.each(['same-id', 'same-label', 'local'] as const)('retains the restored SSH file before reading or saving through a %s replacement', async replacement => {
+    const f = await attachRemote('restored.txt')
+    try {
+      const host = { id: f.workspace.hostId, kind: 'ssh' as const, label: 'SSH folder', hostname: 'original-fixture' }
+      const original = { ...composerConfig, hosts: [...composerConfig.hosts, host], workspaces: [f.workspace] }
+      const other = { ...host, id: replacement === 'same-id' ? host.id : 'other-ssh', hostname: 'replacement-fixture' }
+      const changed = { ...original, hosts: [...composerConfig.hosts, other],
+        workspaces: [{ ...f.workspace, hostId: replacement === 'local' ? 'local' : other.id }] }
+      const target = { host, workspacePath: f.workspace.path }
+      const surface = { ...f.file }
+      await writeFile(join(f.workspace.path, f.file.path), 'original body')
+      useAppStore.setState({ config: changed, sshFileTargets: { [f.key]: target } })
+      await render(<FileSurfaceView tabId={f.id} surface={surface} />)
+      expect(container.textContent).toContain('The original SSH connection changed')
+      expect(f.observe).not.toHaveBeenCalled()
+      expect(f.read).not.toHaveBeenCalled()
+      await click(' Retry')
+      expect(f.read).not.toHaveBeenCalled()
+      await act(async () => useAppStore.setState(state => ({
+        documents: { ...state.documents, [f.key]: { path: surface.path, content: 'Retained draft', revision: 'original' } },
+        dirtyDocuments: { ...state.dirtyDocuments, [f.key]: true }
+      })))
+      await click('Check original file')
+      await act(async () => { await useAppStore.getState().saveDocument(f.id, surface.regionId) })
+      expect(f.read).not.toHaveBeenCalled()
+      expect(f.write).not.toHaveBeenCalled()
+      expect(useAppStore.getState().documents[f.key]?.content).toBe('Retained draft')
+      await act(async () => useAppStore.setState({ config: original }))
+      await click('Check original file')
+      await vi.waitFor(() => expect(f.read).toHaveBeenCalledExactlyOnceWith(f.workspace.id, surface.path, target))
+      expect(useAppStore.getState().documents[f.key]?.content).toBe('Retained draft')
+    } finally { await f.dispose() }
+  })
+
+  it('waits for explicit reading of the current connection when an older clean file has no saved SSH target', async () => {
+    const f = await attachRemote('older.txt')
+    try {
+      const host = { id: f.workspace.hostId, kind: 'ssh' as const, label: 'Original SSH', hostname: 'original-fixture' }
+      useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, host], workspaces: [f.workspace] } })
+      await writeFile(join(f.workspace.path, f.file.path), 'Original saved text')
+      await render(<FileSurfaceView tabId={f.id} surface={f.file} />)
+      expect(container.textContent).toContain('no saved record of its original SSH connection')
+      expect(f.read).not.toHaveBeenCalled()
+      await click(' Read current connection')
+      expect(f.read).toHaveBeenCalledExactlyOnceWith(f.workspace.id, f.file.path, { host, workspacePath: f.workspace.path })
+      await vi.waitFor(() => expect(useAppStore.getState().sshFileTargets[f.key]?.host).toEqual(host))
+      const persisted = useAppStore.persist.getOptions().partialize?.(useAppStore.getState())
+      expect(persisted?.sshFileTargets?.[f.key]).toEqual({ host, workspacePath: f.workspace.path })
+      expect(persisted?.documents?.[f.key]).toBeUndefined()
+      expect(f.write).not.toHaveBeenCalled()
+    } finally { await f.dispose() }
+  })
+
   it('opens editable SSH text after the original observation response, with the original line and manual check', async () => {
     const f = await attachRemote('original.txt')
     try {
