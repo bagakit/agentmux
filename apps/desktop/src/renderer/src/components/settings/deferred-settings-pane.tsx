@@ -23,7 +23,10 @@ export function deferredSettingsPane(kind: RendererSurfaceModule, title: string,
         title={failed ? `Could not open ${title} settings` : `Opening ${title} settings`}
         detail={failed ? 'Other settings remain available.' : 'Saved settings are kept.'}
         {...(failed ? { details: { summary: 'Load details', content: presentError(entry.error) } } : {})}
-        actions={<Button type="button" onClick={() => props.onNavigate('overview')}>Back to Overview</Button>} />
+        actions={<>
+          {failed ? <Button variant="primary" onClick={entry.retry}>Try Again</Button> : null}
+          <Button onClick={() => props.onNavigate('overview')}>Back to Overview</Button>
+        </>} />
     </section>
   }
 }

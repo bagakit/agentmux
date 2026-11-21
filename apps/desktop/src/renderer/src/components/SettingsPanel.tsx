@@ -224,15 +224,20 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
     const pane = originalScroll(active)
     if (!pane) return // The visited editor mounts on the following render.
     const fieldId = destination.target
+    const pendingEditor = '[data-settings-editor-state]'
     let cleanupTarget: (() => void) | undefined
     let observer: MutationObserver | undefined, disposed = false
-    const changedFocus = () => { laterEditorFocus.current = destination }
+    const changedFocus = (event: FocusEvent) => {
+      // Controls in the placeholder act on this same destination, including Retry.
+      if (event.target instanceof Element && pane.contains(event.target) && event.target.closest(pendingEditor)) return
+      laterEditorFocus.current = destination
+    }
     const reveal = () => {
-      if (pane.querySelector('[data-settings-editor-state="loading"]')) return
+      if (pane.querySelector(pendingEditor)) return
       observer?.disconnect()
       observer = undefined
       document.removeEventListener('focusin', changedFocus)
-      if (laterEditorFocus.current === destination || pane.querySelector('[data-settings-editor-state="failed"]')) return
+      if (laterEditorFocus.current === destination) return
       const target = Array.from(pane.querySelectorAll<HTMLElement>('[data-settings-field]')).find(node => node.dataset.settingsField === fieldId)
       if (!target || !target.isConnected || target.closest('[hidden], [inert]')) {
         setTargetIssue('This setting is not shown in the current view. Your edits are kept.')
@@ -258,7 +263,7 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
         if (temporaryTabIndex) focusTarget.removeAttribute('tabindex')
       }
     }
-    if (pane.querySelector('[data-settings-editor-state="loading"]')) {
+    if (pane.querySelector(pendingEditor)) {
       observer = new MutationObserver(reveal)
       observer.observe(pane, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-settings-editor-state'] })
       // The shell's initial search focus commits first; subsequent input wins over a late editor.
