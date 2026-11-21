@@ -19,6 +19,7 @@ import { AgentAvatar } from './AgentAvatar'
 import { SelectionField } from './SelectionField'
 import { agentNewTabDestinations } from '../lib/agent-new-tab-destination'
 import { spatialCatalog } from '../lib/space-agent-control'
+import { useScratchTopics } from '../hooks/useScratchTopics'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { originalTopicAddress } from '../../../shared/space-addresses'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -33,6 +34,7 @@ const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
 const ThemeDerivedActionIcon = semanticIconComponent('action.derived-action')
 const ThemePromotionIcon = semanticIconComponent('object.promotion')
 
+const takeoverBoundary = (trigger: HTMLButtonElement) => trigger.closest<HTMLElement>('.session-takeover')
 
 /** A local workface transition. The underlying Session and editor stay mounted. */
 export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSubmitted, returnTrigger }: {
@@ -53,11 +55,10 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     operation.kind === 'takeover' && operation.phase !== 'succeeded' && operation.phase !== 'cancelled' &&
     Boolean(operation.takeoverSource.clubPreparation || operation.takeoverSource.coreRequest)), [originals])
   const facts = useAppStore(useShallow(state => ({ tabs: state.tabs, layouts: state.layouts, spaceZoneBindings: state.spaceZoneBindings,
-    scratchTopicSnapshots: state.scratchTopicSnapshots, topicCategories: state.topicCategories, projectGroups: state.projectGroups })))
-  const catalog = useMemo(() => {
-    const state = useAppStore.getState()
-    return spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? [])
-  }, [config, facts])
+    topicCategories: state.topicCategories, projectGroups: state.projectGroups })))
+  const { topics, error: moteDirectoryIssue, reading: readingMotes } = useScratchTopics(SCRATCH_WORKSPACE_ID, promotion && active)
+  const topicsById = useMemo(() => new Map(topics?.map(topic => [topic.id, topic])), [topics])
+  const catalog = useMemo(() => spatialCatalog(useAppStore.getState(), topics ?? []), [config, facts, topics])
   const placements = useMemo(() => Object.entries(facts.layouts).flatMap(([displayWorkspaceId, layout]) => layout.groups.map((group, index) => ({
     value: JSON.stringify([displayWorkspaceId, group.id]), displayWorkspaceId, groupId: group.id,
     label: `${config?.workspaces.find(workspace => workspace.id === displayWorkspaceId)?.name ?? 'Workspace'} · Group ${index + 1}`
@@ -70,19 +71,41 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const chooseDisplayFirst = !placement && !hasInitialPlacement
   // Resource and display choices remain independent: mounting a menu never creates
   // every Zone × display Group combination in this window.
-  const destinations = useMemo(() => (placement ? agentNewTabDestinations(catalog, facts.layouts, undefined, placement) : [])
-    .filter(item => source.destinationKind !== 'club' || catalog.spaces.some(space => space.spaceId === item.destination.spaceId && space.kind === 'mote'))
-    .sort((a, b) => Number(catalog.spaces.find(space => space.spaceId === b.destination.spaceId)?.kind === 'mote') -
-      Number(catalog.spaces.find(space => space.spaceId === a.destination.spaceId)?.kind === 'mote'))
-    .map(item => {
-      const space = catalog.spaces.find(space => space.spaceId === item.destination.spaceId)
-      const workspace = config?.workspaces.find(workspace => workspace.id === item.destination.displayWorkspaceId)
-      const group = facts.layouts[item.destination.displayWorkspaceId]?.groups.findIndex(group => group.id === item.destination.groupId)
-      const home = space ? catalog.zones.find(zone => zone.zoneId === homeZoneId(space.spaceId)) : undefined
-      return { ...item, label: `${space?.name ?? 'Unbound Zone'} · ${workspace?.name ?? 'Workspace'}${group === undefined ? '' : ` · Group ${group + 1}`}`,
-        ...(space?.kind === 'mote' ? { icon: <SpaceObjectIcon kind="mote" name={space.name} manualIcon={icons[space.spaceId] ?? null}
-          avatarObjectKey={space.spaceId} avatarWorkspaceId={home?.workspaceId ?? undefined} avatarTopicId={space.topicId ?? undefined} visible={false} /> } : {}) }
-    }), [catalog, facts.layouts, config?.workspaces, source.destinationKind, icons, placement])
+  const destinations = useMemo(() => {
+    if (!placement) return []
+    const spaces = new Map(catalog.spaces.map(space => [space.spaceId, space]))
+    const zones = new Map(catalog.zones.map(zone => [zone.zoneId, zone]))
+    const choices = agentNewTabDestinations(catalog, facts.layouts, undefined, placement)
+      .flatMap(item => {
+        const space = spaces.get(item.destination.spaceId ?? '')
+        const topic = space?.topicId ? topicsById.get(space.topicId) : undefined
+        if (promotion && (space?.kind !== 'mote' || topic?.moteArchive?.state === 'archived')) return []
+        return [{ item, space, topic }]
+      })
+    const titles = new Map<string, number>()
+    if (promotion) for (const { space } of choices) {
+      if (space) titles.set(space.name, (titles.get(space.name) ?? 0) + 1)
+    }
+    return choices.sort((a, b) => Number(b.space?.kind === 'mote') - Number(a.space?.kind === 'mote'))
+      .map(({ item, space, topic }) => {
+        const home = space ? zones.get(homeZoneId(space.spaceId)) : undefined
+        const icon = space?.kind === 'mote' ? <SpaceObjectIcon kind="mote" name={space.name} manualIcon={icons[space.spaceId] ?? null}
+          avatarObjectKey={space.spaceId} avatarWorkspaceId={home?.workspaceId ?? undefined} avatarTopicId={space.topicId ?? undefined} visible={false} /> : null
+        if (promotion && space) {
+          const zone = zones.get(item.destination.zoneId)
+          const location = (titles.get(space.name) ?? 0) > 1 || zone?.zoneId !== home?.zoneId
+            ? zone?.directoryPath ?? zone?.zoneId : undefined
+          const device = zone?.hostId && zone.hostId !== 'local'
+            ? config?.hosts.find(host => host.id === zone.hostId)?.label ?? zone.hostId : undefined
+          const archive = topic?.moteArchive?.state === 'unknown' ? 'Archive status unconfirmed' : undefined
+          const description = [archive, device, location ?? topic?.summary?.trim()].filter(Boolean).join(' · ')
+          return { ...item, label: space.name, description, icon }
+        }
+        const workspace = config?.workspaces.find(workspace => workspace.id === item.destination.displayWorkspaceId)
+        const group = facts.layouts[item.destination.displayWorkspaceId]?.groups.findIndex(group => group.id === item.destination.groupId)
+        return { ...item, label: `${space?.name ?? 'Unbound Zone'} · ${workspace?.name ?? 'Workspace'}${group === undefined ? '' : ` · Group ${group + 1}`}`, icon }
+      })
+  }, [catalog, facts.layouts, config?.workspaces, config?.hosts, promotion, icons, placement, topicsById])
   const initialDestination = source.destination ?? (source.destinationKind !== 'club' && placement ? (() => {
     const locations = catalog.locations.filter(item => item.tabId === source.origin.tabId && item.regionId === source.origin.regionId &&
       item.displayWorkspaceId === source.origin.workspaceId && item.groupId === source.origin.tabGroupId)
@@ -95,10 +118,12 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const [chosenResource, setChosenResource] = useState<string | null>(null)
   const selectedResource = chosenResource ?? (initialDestination ? resourceKey(initialDestination) : '')
   const destination = destinations.find(item => resourceKey(item.destination) === selectedResource)?.destination
-  const destinationKey = destination ? JSON.stringify(destination) : selectedResource && placement ? (() => {
-    const [zoneId, spaceId] = JSON.parse(selectedResource) as [string, string | null]
-    return JSON.stringify({ zoneId, ...(spaceId ? { spaceId } : {}), displayWorkspaceId: placement.displayWorkspaceId, groupId: placement.groupId, newTab: true })
-  })() : ''
+  const [selectedZoneId, selectedSpaceId] = selectedResource ? JSON.parse(selectedResource) as [string, string | null] : [null, null]
+  const selectedMoteId = promotion && selectedSpaceId ? catalog.spaces.find(space => space.spaceId === selectedSpaceId)?.topicId : undefined
+  const selectedMoteArchived = Boolean(selectedMoteId && topicsById.get(selectedMoteId)?.moteArchive?.state === 'archived')
+  const destinationKey = destination ? JSON.stringify(destination) : selectedZoneId && placement
+    ? JSON.stringify({ zoneId: selectedZoneId, ...(selectedSpaceId ? { spaceId: selectedSpaceId } : {}),
+      displayWorkspaceId: placement.displayWorkspaceId, groupId: placement.groupId, newTab: true }) : ''
   function setDestinationKey(value: string) {
     if (!value) { setChosenResource(''); return }
     const next = JSON.parse(value) as NonNullable<typeof destination>
@@ -378,7 +403,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     if (!prepared) return 'Original work'
     const workspace = config?.workspaces.find(workspace => workspace.id === prepared.expectedResource.workspaceId &&
       workspace.hostId === prepared.expectedResource.hostId && workspace.path === prepared.expectedResource.workspacePath)
-    const topic = workspace ? scratchTopicsForConfig(config, facts.scratchTopicSnapshots)?.find(topic => topic.id === prepared.topicId) : undefined
+    const topic = workspace ? topicsById.get(prepared.topicId) : undefined
     return topic?.title ?? prepared.topicId
   }
   const hasUnfinishedClub = operations.some(operation => operation.takeoverSource.clubPreparation && !operation.takeoverSource.coreRequest)
@@ -409,8 +434,15 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     </div>
   </Notice> : null
   const newMote = Boolean(workingSource.coreRequest?.moteMain)
-  const destinationField = !chooseDisplayFirst ? <SelectionField label="Takeover destination" value={destinationKey} missingOptionLabel="Selected destination unavailable" missingOptionDescription="The original resource choice is retained. Choose another destination or return after its observation recovers." onValueChange={value => { setDestinationKey(value); setSelected(null) }} disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
-    options={[{ value: '', label: promotion ? 'Choose an existing Mote' : 'Choose a destination' }, ...destinations]} /> : null
+  const destinationField = !chooseDisplayFirst ? <SelectionField label="Takeover destination"
+    value={promotion && (!destinationKey || selectedMoteArchived) ? null : destinationKey}
+    missingOptionLabel="Selected destination unavailable"
+    missingOptionDescription="The original resource choice is retained. Choose another destination or return after its observation recovers."
+    onValueChange={value => { setDestinationKey(value); setSelected(null) }} disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
+    {...(promotion ? { appearance: 'identity' as const, searchable: true, menuBoundary: takeoverBoundary,
+      placeholder: 'Choose an existing Mote', searchPlaceholder: 'Find a Mote…',
+      emptyMessage: destinations.length ? 'No Motes match your search.' : 'No existing Motes are available here.' } : {})}
+    options={promotion ? destinations : [{ value: '', label: 'Choose a destination' }, ...destinations]} /> : null
   const placementField = <details className="session-takeover__placement" open={chooseDisplayFirst || undefined}><summary>Show in · {placement?.label ?? 'Choose a display location'}</summary>
     <SelectionField label="Takeover display location" value={placementKey} missingOptionLabel="Selected display location unavailable" onValueChange={value => { setPlacementKey(value); setSelected(null) }}
       disabled={busy || creatingClub || unconfirmed || closedRequest !== null}
@@ -459,6 +491,13 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
               <h3>Join an existing Mote</h3>
               <p>Continue this work in a new Thread.</p>
               {destinationField}
+              {moteDirectoryIssue && !topics ? <p className="session-takeover__notice" role="status">
+                Mote directory unavailable. <Button type="button" disabled={readingMotes}
+                  onClick={() => { void useAppStore.getState().refreshScratchTopics(SCRATCH_WORKSPACE_ID, true) }}>Retry directory</Button>
+              </p> : null}
+              {selectedMoteArchived && !workingSource.coreRequest ? <p className="session-takeover__notice" role="status">
+                The selected Mote was archived. Choose another Mote or restore it from the Mote directory.
+              </p> : null}
               {destination && !workingSource.coreRequest && !busy && !creatingClub && !unconfirmed && !closedRequest
                 ? <p className="session-takeover__notice">Choose an Agent to start the Thread.</p> : null}
               {executorPicker}

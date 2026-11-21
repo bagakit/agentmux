@@ -31,6 +31,55 @@
 .selection-field__clear:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .selection-field__results { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .selection-field__empty { margin: 0; padding: var(--sp-3); color: var(--text-3); font-size: var(--fs-body); }
+
+.selection-field[data-appearance='identity'] { background: var(--surface-0); }
+.selection-field[data-appearance='identity']:is(:hover, [data-state='open']) { background: var(--surface-2); }
+.selection-field__menu[data-appearance='identity'] {
+  width: min(max(var(--choice-anchor-width), 20rem), 26rem, var(--choice-available-width));
+  padding: var(--sp-2);
+  background: var(--surface-1);
+}
+.selection-field__menu[data-appearance='identity'] .selection-field__search {
+  padding: var(--sp-1) var(--sp-2) var(--sp-2);
+  margin-block-end: var(--sp-1);
+}
+.selection-field__menu[data-appearance='identity'] .ui-search-field {
+  border-color: transparent;
+  background: transparent;
+  font-size: var(--fs-body);
+}
+.selection-field__menu[data-appearance='identity'] .ui-search-field:focus-within {
+  border-color: var(--line-soft);
+  box-shadow: none;
+  background: var(--surface-0);
+}
+.selection-field__menu[data-appearance='identity'] .selection-field__option {
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--text);
+}
+.selection-field__menu[data-appearance='identity'] .selection-field__option[aria-selected='true'] {
+  background: var(--wash-2);
+  font-weight: 600;
+}
+.selection-field__menu[data-appearance='identity'] .selection-field__mark { order: 1; color: var(--success); }
+.selection-field__menu[data-appearance='identity'] .selection-field__choice { flex: 1; gap: var(--sp-3); }
+.selection-field__menu[data-appearance='identity'] .selection-field__icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: var(--wash-1);
+}
+.selection-field__menu[data-appearance='identity'] .selection-field__choice > span:last-child,
+.selection-field__menu[data-appearance='identity'] .selection-field__description {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.selection-field__menu[data-appearance='identity'] .selection-field__description { margin-top: 0; }
+
 @media (pointer: coarse) {
   .selection-field__option, .selection-field__search > input, .selection-field__search > .ui-search-field { min-height: 44px; }
   .selection-field__search > .ui-search-field { --search-action-size: 44px; }

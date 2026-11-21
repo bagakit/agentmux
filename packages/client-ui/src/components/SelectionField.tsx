@@ -9,15 +9,18 @@ export type SelectionOption = { value: string; label: string; disabled?: boolean
 export type SelectionFieldProps = {
   id?: string | undefined; label: string; value: string | null; options: readonly SelectionOption[]
   onValueChange(value: string): void; disabled?: boolean; className?: string; menuClassName?: string
-  menuBoundary?: HTMLElement | null; menuContainer?: HTMLElement | null; triggerLabel?: string | undefined; searchable?: boolean
+  menuBoundary?: HTMLElement | ((trigger: HTMLButtonElement) => HTMLElement | null) | null; menuContainer?: HTMLElement | null
+  triggerLabel?: string | undefined; searchable?: boolean
   open?: boolean; onOpenChange?(open: boolean): void; footer?: ReactNode
   labelledBy?: string | undefined; describedBy?: string | undefined
+  appearance?: 'identity'; placeholder?: string; searchPlaceholder?: string; emptyMessage?: string
   missingOptionLabel?: string | undefined; missingOptionDescription?: string | undefined
 }
 
 /** A controlled value rendered through a single-select listbox. The host owns the value and available choices. */
 export function SelectionField({ id, label, value, options, onValueChange, disabled = false, className = '', menuClassName = '',
   menuBoundary, menuContainer, triggerLabel, searchable, open: controlled, onOpenChange, footer, labelledBy, describedBy,
+  appearance, placeholder, searchPlaceholder = 'Find options…', emptyMessage = 'No matching options.',
   missingOptionLabel = 'Not in current options', missingOptionDescription }: SelectionFieldProps) {
   const descriptionId = useId()
   const [localOpen, setLocalOpen] = useState(false), [query, setQuery] = useState(''), [searchSession, setSearchSession] = useState(options.length > 8)
@@ -31,8 +34,9 @@ export function SelectionField({ id, label, value, options, onValueChange, disab
   const needle = query.trim().toLocaleLowerCase()
   const selected = options.find(option => option.value === value)
   const visible = canSearch && needle ? options.filter(option => [option.label, option.description].join(' ').toLocaleLowerCase().includes(needle)) : options
-  const labelForValue = selected?.label ?? missingOptionLabel
-  const description = selected?.description ? selected.label + ' · ' + selected.description : selected?.label ?? missingOptionDescription ?? labelForValue
+  const labelForValue = selected?.label ?? (value === null ? placeholder : undefined) ?? missingOptionLabel
+  const description = selected?.description ? selected.label + ' · ' + selected.description
+    : selected?.label ?? (value === null && placeholder ? placeholder : missingOptionDescription) ?? labelForValue
   const title = selected || value === null ? description : labelForValue + (missingOptionDescription && missingOptionDescription !== labelForValue
     ? ' · ' + missingOptionDescription : '') + ': ' + value
   useEffect(() => {
@@ -72,7 +76,7 @@ export function SelectionField({ id, label, value, options, onValueChange, disab
 
   return <AnchoredChoice open={open} onOpenChange={change} label={label} placement="bottom-start" boundary={menuBoundary} container={menuContainer}
     onPlaced={() => { if (pendingFocus.current) focusInitial() }} trigger={<button ref={trigger} id={id} type="button"
-      className={'selection-field ' + className} aria-label={label} aria-haspopup={hasDialog ? 'dialog' : 'listbox'}
+      className={'selection-field ' + className} data-appearance={appearance} aria-label={label} aria-haspopup={hasDialog ? 'dialog' : 'listbox'}
       aria-describedby={[describedBy, descriptionId].filter(Boolean).join(' ')} aria-labelledby={labelledBy} data-value={value ?? undefined} title={title} disabled={disabled}
       onKeyDown={event => {
         if (isImeOwnedKeyboardEvent(event) || disabled) return
@@ -88,6 +92,7 @@ export function SelectionField({ id, label, value, options, onValueChange, disab
     </button>} surface={{
       role: hasDialog ? 'dialog' : 'listbox', 'aria-label': label, 'aria-orientation': hasDialog ? undefined : 'vertical',
       className: 'selection-field__menu ' + menuClassName,
+      'data-appearance': appearance,
       'data-searchable': canSearch || undefined,
       onOpenAutoFocus: event => { event.preventDefault(); focusInitial() },
       onCloseAutoFocus: event => {
@@ -121,19 +126,20 @@ export function SelectionField({ id, label, value, options, onValueChange, disab
     }}>
     {canSearch ? <div className="selection-field__search">
       <SearchInput ref={search} aria-label={'Find ' + label.toLocaleLowerCase()} clearLabel="Clear option search"
-        placeholder="Find options…" value={query} onValueChange={setQuery} />
+        placeholder={searchPlaceholder} value={query} onValueChange={setQuery} />
     </div> : null}
     <div ref={choices} className="selection-field__results" role={hasDialog ? 'listbox' : undefined} aria-label={hasDialog ? label : undefined}
       tabIndex={hasDialog ? 0 : undefined} onFocus={event => {
         if (event.target === event.currentTarget) available()[0]?.focus({ preventScroll: true })
       }}>
-      {open && value !== null && !selected && !needle ? row({ value, label: labelForValue, ...(missingOptionDescription ? { description: missingOptionDescription } : {}) }, true) : null}
+      {open && value !== null && !selected && !needle
+        ? row({ value, label: labelForValue, ...(missingOptionDescription ? { description: missingOptionDescription } : {}) }, true) : null}
       {open && visible.map((option, index) => <Fragment key={option.value}>
         {option.group && option.group.id !== visible[index - 1]?.group?.id ? <div className="selection-field__group" role="presentation">{option.group.label}</div> : null}
         {row(option)}
       </Fragment>)}
     </div>
-    {canSearch && !visible.length ? <p className="selection-field__empty" role="status">No matching options.</p> : null}
+    {canSearch && !visible.length ? <p className="selection-field__empty" role="status">{emptyMessage}</p> : null}
     {footer ? <div className="selection-field__footer">{footer}</div> : null}
   </AnchoredChoice>
 }

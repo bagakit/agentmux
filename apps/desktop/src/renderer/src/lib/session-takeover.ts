@@ -16,6 +16,7 @@ import { agentOperationKey, agentOperationsForSubject } from './agent-operation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { homeZoneId, originalTopicAddress, topicSpatialAddress } from '../../../shared/space-addresses'
 import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
+import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 
 type TakeoverSourceDetails = {
   hostId: string | undefined
@@ -425,6 +426,12 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
     } while (held)
     if (held?.kind === 'takeover' && held.takeoverSource.coreRequest) request = held.takeoverSource.coreRequest
     else {
+      if (source.destinationKind === 'club' && !originalClub && space?.kind === 'mote') {
+        const latest = useAppStore.getState()
+        const target = scratchTopicsForConfig(latest.config, latest.scratchTopicSnapshots)?.find(topic => topic.id === space.topicId)
+        if (target?.moteArchive?.state === 'archived')
+          throw new Error('The selected Mote was archived. Choose another Mote or restore it from the Mote directory.')
+      }
       request = { operationId, focus: false, destination, content: { kind: 'takeover-agent', executorId, source: original } }
       if (originalClub && destination.spaceId && !predecessor) {
         const target = { spaceId: destination.spaceId, zoneId: destination.zoneId, expectedResource: originalClub.expectedResource }
