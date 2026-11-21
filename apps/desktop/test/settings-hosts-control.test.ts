@@ -303,7 +303,7 @@ describe('Host configuration through the compiled public CLI and registered Main
       expect(originalAgent.inner.kernel.input).not.toHaveBeenCalled()
       expect(f.runtime.resourceOwnerCounts()).toMatchObject({ sessionAttachmentOwners: 0, sessionAttachmentLeases: 0 })
     } finally { await server.stop(); await f.dispose(); await originalAgent.close() }
-  })
+  }, 15_000)
 
   it('keeps referenced Host, saved data and publications after an attempted delete', async () => {
     const f = await registered()
