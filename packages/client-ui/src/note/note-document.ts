@@ -44,6 +44,11 @@ export function recallOriginsForNote(note: NoteDocument) {
   return origins
 }
 
+export function noteHasRecallCard(note: NoteDocument, blockId: string): boolean {
+  return Boolean(note.content.content?.some(block => block.type === 'noteCard' && block.attrs?.blockId === blockId) ||
+    recallOriginsForNote(note).has(blockId))
+}
+
 /** Capture uses the same top-level block a person can write directly in Markdown. */
 export function recallCardNoteBlock(card: RecallCard, blockId: string, blocks: readonly JSONContent[] = []): JSONContent {
   return { type: 'noteCard', attrs: { blockId }, content: [

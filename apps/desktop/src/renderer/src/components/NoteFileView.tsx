@@ -1,3 +1,4 @@
+import { noteHasRecallCard } from '@agentmux/client-ui/note/note-document'
 import { useRecallSourceNavigation } from './RecallOriginalRecord'
 import { presentKnowledgeSurface } from '../lib/knowledge-surface-navigation'
 import { useWorkbenchDocument } from '../lib/workbench-document'
@@ -54,6 +55,7 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
   const presentation = useWorkbenchBrowserPresentation()
   const openAttachment = useDesktopNoteLinkOpener()
   const toolbar = useContext(NoteViewToolbarContext)
+  const [revealedBlock, setRevealedBlock] = useState<{ source: string; blockId: string } | null>(null)
   const [pendingBlock, setPendingBlock] = useState<(NoteBlockTarget & { sourceIdentity: string }) | null>(null)
   const read = useMemo(() => parseNoteFile(document), [document])
   const parentResource = useNoteFileResource()
@@ -94,13 +96,17 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
     if (!presentation.active || !handle || handle.editor.isDestroyed) return
     const attempt = () => {
       if (handle.editor.isDestroyed) return false
-      if (handle.focusBlock(revealBlock.blockId, false, true)) { setIssue(null); onRevealed?.(); return true }
+      if (handle.focusBlock(revealBlock.blockId, false, true)) {
+        const shown = { ...read.note, content: handle.editor.getJSON() }
+        setRevealedBlock(noteHasRecallCard(shown, revealBlock.blockId) ? { source: sourceIdentity, blockId: revealBlock.blockId } : null)
+        setIssue(null); onRevealed?.(); return true
+      }
       setIssue('The requested original block has not been revealed yet. Its exact target is retained; keep this Note visible or check its current draft.')
       return false
     }
     if (attempt()) return
     return observeRevealDOM(handle, attempt)
-  }, [read, revealBlock, onRevealed, handle, presentation.active])
+  }, [read, revealBlock, onRevealed, handle, presentation.active, sourceIdentity])
   useEffect(() => {
     if (!handle || focusRequest === undefined) return
     const editor = handle.editor
@@ -160,7 +166,8 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
   if (read.status === 'invalid') return <div className="note-file-view"><div className="note-invalid" role="status"><strong>Note source needs attention</strong>
     <p>{read.message}</p><p>The original source is preserved. Use Source to inspect it; no block identities have been repaired.</p></div>{footer}</div>
   const identityIcon = <NoteFileIdentity key={sourceIdentity} scope={sourceIdentity} document={document} resource={resource} dirty={dirty} active={presentation.active} />
-  return <NoteFileLinkContext.Provider value={openAttachment}><NoteFileContext.Provider value={resource ?? parentResource}><div className="note-file-view">
+  return <NoteFileLinkContext.Provider value={openAttachment}><NoteFileContext.Provider value={resource ?? parentResource}><div className="note-file-view" data-recall-note-id={read.note.noteId}
+    data-recall-revealed-block={revealedBlock?.source === sourceIdentity ? revealedBlock.blockId : undefined}>
     {restoreIssue || issue || recall.issue ? <div className="note-knowledge-notice" role="status">{restoreIssue || issue || recall.issue}</div> : null}
     {resource && catalog?.pages[read.note.noteId] && sameNoteResource(catalog.pages[read.note.noteId]!.resource, resource) ? <NotebookPageDetails key={read.note.noteId} page={catalog.pages[read.note.noteId]!} savedEditors={savedEditors}
       {...(read.note.title === undefined ? {} : { sourceTitle: read.note.title })} {...(dirty === undefined ? {} : { sourceDirty: dirty })} {...(onCheckOriginal ? { onCheckOriginal } : {})} /> : null}

@@ -41,6 +41,7 @@ export type AmuxObjectLinkTarget =
   | ({ kind: 'host' } & AmuxHostAddress)
   | ({ kind: 'goal' } & AmuxGoalLinkTarget)
   | { kind: 'agent'; agentSessionId: string }
+  | AmuxRecallLinkTarget
   | { kind: 'region'; regionId: string }
   | { kind: 'tab'; tabId: string }
   | { kind: 'space'; spaceId: string }
@@ -49,6 +50,14 @@ export type AmuxObjectLinkTarget =
   | { kind: 'mote-group'; groupId: string }
   | { kind: 'mote'; spaceId: string; eventId?: string; address?: never }
   | { kind: 'mote'; address: SpaceLinkAddress; spaceId?: never; eventId?: never }
+
+export type AmuxRecallLinkTarget = { kind: 'recall'; noteId: string; blockId?: string }
+
+function recallLinkSegment(value: string): string {
+  if (typeof value !== 'string' || !value.trim() || /[\u0000-\u001f\u007f]/u.test(value) || value === '.' || value === '..')
+    throw new TypeError('A Recall link requires a valid original Note and card identity.')
+  return encodeURIComponent(value)
+}
 
 export type AmuxGoalLinkTarget = { goalId: string } & (
   | { runtimeId: string; namespace: string; section?: 'plan'; nodeId?: string; bound?: never }
@@ -93,6 +102,10 @@ function protocolLink(target: string): string {
 
 export function formatAmuxObjectLink(target: AmuxObjectLinkTarget): string {
   if (target.kind === 'mote' && target.address) return formatSpaceLink(target.address)
+  if (target.kind === 'recall') {
+    const note = recallLinkSegment(target.noteId)
+    return protocolLink(target.blockId === undefined ? `recall/note/${note}` : `recall/card/${note}/${recallLinkSegment(target.blockId)}`)
+  }
   if (target.kind === 'goal') {
     if (typeof target.goalId !== 'string' || !target.goalId || target.nodeId !== undefined && !isGoalTicketHash(target.nodeId) ||
         target.section !== undefined && (target.section !== 'plan' || target.nodeId !== undefined))
@@ -132,6 +145,13 @@ export function formatAmuxObjectLink(target: AmuxObjectLinkTarget): string {
 /** A Mote thread carries its original event within that exact Mote's stable Space. */
 export function parseAmuxObjectLink(raw: string): AmuxObjectLinkTarget {
   if (typeof raw !== 'string') throw new TypeError('An object link must be text.')
+  const recall = /^amux:\/\/recall\/(?:note\/([^/?#]+)|card\/([^/?#]+)\/([^/?#]+))$/u.exec(raw)
+  if (recall) {
+    const target: AmuxRecallLinkTarget = { kind: 'recall', noteId: decodeURIComponent((recall[1] ?? recall[2])!),
+      ...(recall[3] === undefined ? {} : { blockId: decodeURIComponent(recall[3]) }) }
+    if (formatAmuxObjectLink(target) !== raw) throw new TypeError('The Recall link encoding is not canonical.')
+    return target
+  }
   const mote = /^amux:\/\/mote\/([^/?#]+)\?runtime=([^&#?]+)$/u.exec(raw)
   if (mote) {
     const address = parseSpaceLinkAddress({linkId:mote[1],runtimeId:decodeURIComponent(mote[2]!)})

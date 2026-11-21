@@ -9,7 +9,7 @@ export type AgentMuxSearchInput = {
   limit?: number; scanLimit?: number; maxBytes?: number; cursor?: string
 }
 export type AgentMuxSearchTarget =
-  | (Exclude<AmuxObjectLinkTarget, { kind: 'mote' | 'host' | 'mote-group' }> & { hostId?: string; sourceHostId?: string })
+  | (Exclude<AmuxObjectLinkTarget, { kind: 'mote' | 'host' | 'mote-group' | 'recall' }> & { hostId?: string; sourceHostId?: string })
   | { kind: 'terminal'; hostId: string; terminalId: string }
   | { kind: 'project'; hostId: string; projectId: string }
   | { kind: 'workspace'; hostId: string; workspaceId: string }

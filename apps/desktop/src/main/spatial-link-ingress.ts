@@ -128,7 +128,7 @@ export class SpatialLinkIngress {
       const base = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: mintObjectId(), operation: 'focus' as const, inputPolicy: 'preserve' as const }
       if (target.kind === 'host') {
         request = { ...base, target: { kind: 'settings', sectionId: 'hosts', hostId: node!.hostId } }
-      } else if (target.kind === 'goal' || target.kind === 'mote' || target.kind === 'mote-group') {
+      } else if (target.kind === 'goal' || target.kind === 'mote' || target.kind === 'mote-group' || target.kind === 'recall') {
         request = { ...base, target }
       } else if (target.kind === 'agent') {
         const discovery = await execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: mintObjectId(), operation: 'space.ls', target: {} }, controller.signal)
@@ -162,6 +162,8 @@ export class SpatialLinkIngress {
       const visible = target.kind === 'host'
         ? result.overlays.settingsPage?.visible === true && result.overlays.settingsPage.sectionId === 'hosts' && result.overlays.settingsPage.hostId === node?.hostId
         : target.kind === 'mote-group' ? result.presentation.state === 'floating' && result.presentation.moteGroup?.groupId === target.groupId
+        : target.kind === 'recall' ? result.presentation.recall?.noteId === target.noteId && result.presentation.recall.blockId === target.blockId
+          && (result.presentation.state === 'main-visible' || result.presentation.state === 'window')
         : result.presentation.state === 'main-visible' || result.presentation.state === 'floating'
       if (result.navigation.state === 'rejected' || result.navigation.state === 'unconfirmed' || !visible) {
         const issue = result.issues.map(item => `${item.code}: ${item.message} ${item.recovery}${item.candidates ? ` Candidates: ${JSON.stringify(item.candidates)}` : ''}`).join('\n')

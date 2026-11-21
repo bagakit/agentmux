@@ -188,8 +188,9 @@ import type { WorkbenchProjectionSelection } from './lib/workbench-projection'
 import type { WorkbenchPresentation } from './lib/workbench-presentation'
 import { mainRegionReference, desktopMainSurface, desktopSelection, desktopSpaceSelectionAfterClose, resolveDesktopSpaceSelection, resolveDesktopMoteSelection, resolveWorkbenchOccurrenceSelection, reconcileWorkbenchSpaceSelection, workbenchSelectionCatalog, sessionWorkbenchReferences, type SessionLocationReference, projectWorkbenchSpaceSelection, workbenchObjectLayout, restoreWorkbenchSpaceSelection, DesktopFocusFailure } from './lib/desktop-focus-navigation'
 import type { FocusAgentReveal, FocusAgentTarget } from './lib/focus-agent-navigation'
+import { locateRecallLink, openLocatedRecallLink } from './lib/recall-object-links'
 import { presentKnowledgeSurface } from './lib/knowledge-surface-navigation'
-import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, readDesktopOverlays, requestDesktopSettingsNavigation, requestDesktopSurveyNavigation, requestDesktopFocusWorkfaceReveal, readGoalReadingPresentation, readFocusAgentPresentation, readMoteLinkPresentation, readMoteGroupPresentation, awaitDesktopPresentation, desktopInputPreserved } from './lib/desktop-presentation'
+import { captureDesktopInput, desktopSurfaceWindow, readDesktopPresentation, readDesktopOverlays, requestDesktopSettingsNavigation, requestDesktopSurveyNavigation, requestDesktopFocusWorkfaceReveal, readGoalReadingPresentation, readRecallLinkPresentation, readFocusAgentPresentation, readMoteLinkPresentation, readMoteGroupPresentation, awaitDesktopPresentation, desktopInputPreserved } from './lib/desktop-presentation'
 import { refreshNotebookLibrary, restoreNotebookRecoveries, useNotebookLibrary, type NotebookRecovery } from './lib/notebook-library'
 import type { AgentMuxDesktopSpaceSelection, AgentMuxDesktopFocusResult, AgentMuxSpatialSave, AgentMuxSpatialIssue } from '@agentmux/core/control'
 import type { SpaceZoneBindings, SpatialRequestBinding } from '../../shared/space-addresses'
@@ -8633,10 +8634,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       return result
     }
     if (request.operation === 'focus') {
-      const originalNavigation = fileNavigationSelection(get())
+      const recallTarget = request.target.kind === 'recall' ? request.target : undefined
+      const recallContext = recallTarget ? 'recall' as const : undefined
+      const originalNavigation = fileNavigationSelection(get(), recallContext)
       let navigationChanged = false
       const stopObservingNavigation = useAppStore.subscribe(state => {
-        if (fileNavigationSelection(state) !== originalNavigation) navigationChanged = true
+        if (fileNavigationSelection(state, recallContext) !== originalNavigation) navigationChanged = true
       })
       signal?.addEventListener('abort', stopObservingNavigation, { once: true })
       const issues: AgentMuxSpatialIssue[] = []
@@ -8647,6 +8650,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const needsGoalOwner = goalTarget && (goalTarget.runtimeId !== undefined || nodeId !== undefined || goalTarget.bound)
       let sourceGoal: AgentMuxDemand | undefined, sourceFailure: unknown, goalReadingToken: string | undefined
       let ticketNodeId: string | undefined
+      let recallPage: Awaited<ReturnType<typeof locateRecallLink>> | undefined
       if (needsGoalOwner) {
         goalReadingToken = mintObjectId()
         set({ goalReadingEntry: { goalId: goalTarget.goalId, ...(goalSection ? { section: goalSection } : {}), phase: 'pending', token: goalReadingToken } })
@@ -8669,6 +8673,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           }
           sourceGoal = demand
         } catch (error) { sourceFailure = error }
+        if (recallTarget) try { recallPage = await locateRecallLink(recallTarget, signal) } catch (error) { sourceFailure = error }
         if (groupTarget) try {
           const { group } = await api.moteGroup.call('space.mote.group.inspect',
             { groupId: groupTarget.groupId, limit: 1, receiptProjection: 'stored' })
@@ -8680,11 +8685,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const topics = scratchTopicsForConfig(currentFacts.config, currentFacts.scratchTopicSnapshots) ?? []
       const catalog = spatialCatalog(get(), topics)
       const before = captureDesktopInput(get().tabs)
-      const requestedSurface = request.target.kind === 'survey' ? 'survey' : request.target.kind === 'surface' ? request.target.surface : undefined
+      const requestedSurface = request.target.kind === 'survey' || request.target.kind === 'recall' ? request.target.kind : request.target.kind === 'surface' ? request.target.surface : undefined
       const knowledgeSurface = requestedSurface === 'survey' || requestedSurface === 'recall' ? requestedSurface : undefined
       const independent = desktopSurfaceWindow(knowledgeSurface)
       const readSelection = () => desktopSelection(get(), catalog, independent?.surface === 'survey')
       const beforeSelection = readSelection()
+      const previouslyShownRecall = recallTarget && readRecallLinkPresentation(recallTarget, currentFacts.recallZoneSelection)
       const settingsBefore = request.target.kind === 'settings' ? readDesktopOverlays() : undefined
       const expectedAgentMatches = (regionId: string | null): boolean => {
         const original = spatialCatalog(get(), topics).regions.find(region => region.regionId === regionId)
@@ -8696,7 +8702,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       let groupSelection: ReturnType<typeof readPmoTeamsTopicFloatingState> = null
       try {
         requireActive()
-        if (navigationChanged || fileNavigationSelection(get()) !== originalNavigation || goalReadingToken !== undefined && get().goalReadingEntry?.token !== goalReadingToken) throw new DesktopFocusFailure({ step: 'navigation', code: 'NAVIGATION_CHANGED',
+        if (navigationChanged || fileNavigationSelection(get(), recallContext) !== originalNavigation || goalReadingToken !== undefined && get().goalReadingEntry?.token !== goalReadingToken) throw new DesktopFocusFailure({ step: 'navigation', code: 'NAVIGATION_CHANGED',
           message: 'A newer navigation happened while the original target was being observed.', recovery: 'The later workface is kept. Inspect the client before explicitly retrying this target.' })
         if (sourceFailure) throw sourceFailure
         if (request.target.kind === 'settings') {
@@ -8734,6 +8740,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             workbenchSpaceSelection: resolved, regionCaretFocus: null, workbenchNavigationInputPolicy: request.inputPolicy,
             moteDiscussionEntry: { workspaceId: resolved.workspaceId, topicId: resolved.topicId!, token: moteEntryToken,
               ...(request.target.eventId === undefined ? {} : { eventId: request.target.eventId }) } })
+        } else if (recallTarget && recallPage) {
+          await openLocatedRecallLink(recallTarget, recallPage, signal)
+          set({ workbenchNavigationInputPolicy: request.inputPolicy })
+        } else if (request.target.kind === 'recall') {
+          throw new Error('The original Recall target was not confirmed.')
         } else if (request.target.kind === 'survey') {
           requestDesktopSurveyNavigation(request.target)
           await presentKnowledgeSurface('survey', get().setMainSurface)
@@ -8767,9 +8778,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           message: presentError(error), recovery: 'The original workface is kept. Inspect the client before another navigation.' })
       }
       const expected = readSelection()
+      const recallSelection = recallTarget ? fileNavigationSelection(get(), recallContext) : undefined
+      const readRecall = () => {
+        const current = get()
+        if (!recallTarget || !recallPage || recallSelection !== fileNavigationSelection(current, recallContext)) return null
+        const { workspaceId, path } = recallPage.resource
+        if (recallTarget.blockId !== undefined && current.documentRevealTargets[documentKey(workspaceId, path)]?.noteBlock) return null
+        return readRecallLinkPresentation(recallTarget, current.recallZoneSelection)
+      }
       let caretIntentNonce: number | undefined
       const revealRequestId = request.target.kind === 'focus-agent' ? get().focusAgentReveal?.requestId : undefined
-      if (navigationState !== 'rejected' && request.target.kind !== 'focus-agent' && request.target.kind !== 'settings' && !groupTarget && JSON.stringify(expected) === JSON.stringify(beforeSelection)) navigationState = 'unchanged'
+      if (navigationState !== 'rejected' && request.target.kind !== 'focus-agent' && request.target.kind !== 'settings' && !groupTarget && (!recallTarget || previouslyShownRecall) && JSON.stringify(expected) === JSON.stringify(beforeSelection)) navigationState = 'unchanged'
       if (navigationState !== 'rejected' && request.inputPolicy === 'target' && expected.space?.tabId && expected.space.regionId) {
         const observed = readDesktopPresentation(expected, get().tabs, independent)
         if (observed.overlays.provenance === 'observed' && !observed.presentation.blockers.length) {
@@ -8790,6 +8809,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (goalPresentationTarget && requiresGoalPresentation) return (goalSection !== undefined && get().goalReadingEntry?.token !== goalReadingToken) ||
           Boolean(readGoalReadingPresentation(goalPresentationTarget))
         const observed = readDesktopPresentation(actual, get().tabs, independent)
+        if (recallTarget) return recallSelection !== fileNavigationSelection(get(), recallContext) || observed.presentation.state === 'covered' ||
+          ((observed.presentation.state === 'main-visible' || observed.presentation.state === 'window') && Boolean(readRecall()))
         if (request.target.kind === 'settings') return request.target.sectionId === null ? observed.overlays.settings === false :
           observed.overlays.settingsPage?.sectionId === request.target.sectionId && observed.overlays.settingsPage.visible === true && (request.target.hostId === undefined || observed.overlays.settingsPage.hostId === request.target.hostId)
         if (request.target.kind === 'focus-agent') return get().focusAgentReveal?.requestId !== revealRequestId ||
@@ -8821,6 +8842,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         navigationState = 'unconfirmed'
         issues.push({ step: 'presentation', code: 'SURFACE_WINDOW_CHANGED', message: 'The original surface window changed during this navigation.',
           recovery: 'Inspect the current window and the saved selection before navigating again.' })
+      }
+      if (recallTarget && navigationState !== 'rejected') {
+        const shown = readRecall()
+        if (shown && (observed.presentation.state === 'main-visible' || observed.presentation.state === 'window'))
+          observed.presentation = { ...observed.presentation, recall: shown }
+        else {
+          navigationState = 'unconfirmed'
+          issues.push({ step: 'presentation', code: 'RECALL_READING_UNCONFIRMED', message: 'The exact original Note or card is not visibly confirmed.',
+            recovery: 'Keep the original link and reopen it when its original workface is available.' })
+        }
       }
       const goalPresentation = goalPresentationTarget ? readGoalReadingPresentation(goalPresentationTarget) : null
       if (goalPresentation) observed.presentation = { ...observed.presentation, goal: goalPresentation }

@@ -1,3 +1,4 @@
+import { parseAmuxObjectLink } from '@agentmux/core/sharing'
 import { NoteRawBlock } from './NoteRawBlock.js'
 import { Extension } from '@tiptap/core'
 import { DOMSerializer } from '@tiptap/pm/model'
@@ -31,6 +32,13 @@ const provenanceContainers = Extension.create({
 
 /** Client-only node views share the canonical schema used by files and public writes. */
 export function noteRichContentExtensions() {
-  return [...noteContentExtensions().map(extension => extension.name === 'starterKit' ? extension.configure({ codeBlock: false, link: { openOnClick: false } })
+  return [...noteContentExtensions().map(extension => extension.name === 'starterKit' ? extension.configure({ codeBlock: false, link: {
+    openOnClick: false,
+    protocols: ['amux'],
+    isAllowedUri: (href: string, { defaultValidate }: { defaultValidate: (href: string) => boolean }) => {
+      if (!/^amux:/iu.test(href)) return defaultValidate(href)
+      try { return parseAmuxObjectLink(href).kind === 'recall' } catch { return false }
+    }
+  } })
     : extension.name === 'noteRawBlock' ? NoteRawBlock : extension.name === 'image' ? NoteImage : extension.name === 'noteMathInline' ? NoteMathInline : extension.name === 'noteMathBlock' ? NoteMathBlock : extension), NoteCodeBlock, provenanceContainers]
 }

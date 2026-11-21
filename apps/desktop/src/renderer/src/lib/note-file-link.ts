@@ -1,3 +1,4 @@
+import { parseAmuxObjectLink } from '@agentmux/core/sharing'
 import type { NoteResource } from '@agentmux/core/notebook-catalog'
 import { useCallback, useContext } from 'react'
 import { NoteFileLinkContext } from '@agentmux/client-ui/components/NoteFileContext'
@@ -15,11 +16,16 @@ export function useDesktopNoteLinkOpener() {
   const presentation = useWorkbenchBrowserPresentation()
   const inherited = useContext(NoteFileLinkContext)
   return useCallback((resource: NoteResource | null, href: string) =>
-    !presentation.reference && inherited ? inherited(resource, href) : openDesktopNoteLink(resource, href, presentation), [presentation, inherited])
+    !href.startsWith('amux://recall/') && !presentation.reference && inherited ? inherited(resource, href) : openDesktopNoteLink(resource, href, presentation), [presentation, inherited])
 }
 
 /** Opening a reference never adopts the display occurrence's Workspace. */
 export async function openDesktopNoteLink(resource: NoteResource | null, href: string, presentation?: WorkbenchPresentation): Promise<boolean> {
+  if (href.startsWith('amux://recall/')) {
+    parseAmuxObjectLink(href)
+    await api.ui.openObjectLink(href, presentation?.reference ? { occurrence: presentation.reference } : undefined)
+    return true
+  }
   const url = parseHttpLinkUrl(href)
   if (url) { await api.ui.openExternal(url); return true }
   const target = resolveDesktopNoteFileLink(resource, href), state = useAppStore.getState()

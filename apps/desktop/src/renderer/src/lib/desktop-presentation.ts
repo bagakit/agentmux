@@ -215,6 +215,23 @@ export function readDesktopPresentation(selection: AgentMuxDesktopSelection, tab
   return { presentation, floating: observeFloating(owner, tabs), overlays, input: captureDesktopInput(tabs).fact }
 }
 
+/** Only the visible original Note editor in the selected Recall Region can confirm a link. */
+export function readRecallLinkPresentation(target: { noteId: string; blockId?: string },
+  selection: { active?: { regionId: string } | null } | null | undefined): AgentMuxDesktopPresentation['recall'] | null {
+  if (typeof document === 'undefined' || !selection?.active) return null
+  const doc = workbenchSurfaceDocument('recall')
+  const pages = [...doc.querySelectorAll<HTMLElement>('[data-knowledge-surface="recall"] [data-recall-note-id]')]
+  const matches = pages.filter(element => element.dataset.recallNoteId === target.noteId &&
+    element.closest<HTMLElement>('[data-workbench-region-id]')?.dataset.workbenchRegionId === selection.active!.regionId &&
+    desktopElementVisible(element))
+  if (matches.length !== 1) return null
+  const page = matches[0]!
+  if (target.blockId !== undefined && (page.dataset.recallRevealedBlock !== target.blockId ||
+      !Array.from(page.querySelectorAll<HTMLElement>('.note-block-content [data-block-id]')).some(el => el.dataset.blockId === target.blockId &&
+        el.closest('.ProseMirror')?.classList.contains('note-block-content') && desktopElementVisible(el)))) return null
+  return { noteId: target.noteId, ...(target.blockId === undefined ? {} : { blockId: target.blockId }) }
+}
+
 /** Presentation confirmation only; object/role qualification stays with the original Mote owners. */
 export function readMoteGroupPresentation(groupId: string): AgentMuxDesktopPresentation['moteGroup'] | null {
   if (typeof document === 'undefined' || appReader?.().overlays.settings || appReader?.().overlays.quickSwitcher) return null

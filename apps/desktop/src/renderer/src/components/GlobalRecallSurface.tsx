@@ -4,7 +4,7 @@ import { DEFAULT_NOTEBOOK_ID, notebookPageArchiveRoot, type Notebook, type Noteb
 import { NoteFileLinkContext, type NoteFileLinkOpener } from '@agentmux/client-ui/components/NoteFileContext'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { parseHttpLinkUrl } from '@agentmux/client-ui/link-url'
-import { resolveDesktopNoteFileLink } from '../lib/note-file-link'
+import { openDesktopNoteLink, resolveDesktopNoteFileLink } from '../lib/note-file-link'
 import { openNoteAgentLauncher } from '../lib/note-agent-context'
 import type { AgentMuxSpaceCatalog, TopicKnowledgeSource } from '@agentmux/core/control'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -145,6 +145,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   function openGraph() { setDirectoryView('graph'); setView('directory') }
   function openDaily() { intent.current += 1; setView('daily'); setError(null) }
   const openAttachmentFromNotebook = useCallback(async (notebook: Notebook | undefined, resource: Parameters<NoteFileLinkOpener>[0], href: string) => {
+    if (href.startsWith('amux://recall/')) return openDesktopNoteLink(resource, href)
     const url = parseHttpLinkUrl(href)
     if (url) { await api.ui.openExternal(url); return true }
     const target = resolveDesktopNoteFileLink(resource, href)
