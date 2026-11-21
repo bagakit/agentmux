@@ -101,7 +101,7 @@ it('selects an exact active recipient from a typed group mention and sends by ke
 })
 
 it('uses the saved group identity and retains it against an older observation', async () => {
-  const { root, container } = mount()
+  const { root, container, button } = mount()
   const member = group.members[0]!
   const topic = { ...member.target, zoneId: 'files-origin' }
   const saved = { ...group, revision: 4, avatarMoteIds: [member.moteId], topic,
@@ -114,7 +114,15 @@ it('uses the saved group identity and retains it against an older observation', 
   expect(container.querySelector('[aria-label="群文件"]')?.textContent).toBe('Research sources')
   expect(container.querySelector('.mote-group__current-announcement summary')?.textContent).toContain('Publish the original scope')
   expect(container.querySelector('[aria-label="本次受众"] [data-original-face="member"]')).not.toBeNull()
+  expect(container.querySelector('[role="tablist"]')).toBeNull()
+  expect(button('Club 成员')?.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => button('Club 成员')!.click())
+  expect(button('Club 成员')?.getAttribute('aria-expanded')).toBe('true')
   expect(container.querySelector('[role="tablist"] [role="tab"]:last-child')?.textContent).toBe('Original member')
+  await act(async () => container.querySelector('[role="tablist"] [role="tab"]:last-child')!
+    .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  expect(container.querySelector('[role="tablist"]')).toBeNull()
+  expect(document.activeElement).toBe(button('Club 成员'))
 })
 
 it('opens the original Group Thread on selection and restores the public draft', async () => {
@@ -130,6 +138,7 @@ it('opens the original Group Thread on selection and restores the public draft',
   await act(async () => root.render(<MoteGroupConversation initialGroup={room} call={rpc as MoteGroupCall} groupId={room.id} candidates={[]}
     renderThread={renderThread} draft={{ read: () => ({ body: 'Keep this draft', recipientIds: [] }), write }} onOpen={() => {}} onClose={() => {}} />))
   expect(renderThread).not.toHaveBeenCalled()
+  await act(async () => button('Club 成员')!.click())
   await act(async () => button('群聊')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
   expect(renderThread).toHaveBeenLastCalledWith(original)
   expect(document.activeElement).toBe(button(member.name))
@@ -162,7 +171,7 @@ it.each([
 })
 
 it('uses the precise original reply and shows each member’s delivery milestone', async () => {
-  const { root, container } = mount()
+  const { root, container, button } = mount()
   const member = group.members[0]!
   const other = { ...member, moteId: 'other', name: 'Other member' }
   const sent: MoteGroupMessage = { id: 'original', groupId: group.id, sequence: 1, createdAt: 1, body: 'Check this',
@@ -193,6 +202,7 @@ it('uses the precise original reply and shows each member’s delivery milestone
   await act(async () => container.querySelector<HTMLButtonElement>('[data-group-message-id="known-reply"] .mote-group__quote-action')!.click())
   expect(document.activeElement?.getAttribute('aria-label')).toBe('群消息')
   expect(container.querySelector('.mote-group__quote-preview')?.textContent).toContain('Original result')
+  await act(async () => button('Club 成员')!.click())
   const tab = container.querySelector<HTMLButtonElement>('[role="tab"]')!
   await act(async () => tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
   expect(document.activeElement?.textContent).toBe(member.name)

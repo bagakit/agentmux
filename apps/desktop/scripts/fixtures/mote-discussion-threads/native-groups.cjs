@@ -5,6 +5,12 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
  const named = label => 'js:' + findButton(label)
  const groupViews = panel + '.querySelector(".mote-group__conversation-views")'
  const publicTab = 'js:' + groupViews + '.querySelector("button")'
+ const memberViewToggle = panel + '.querySelector(".mote-group__member-view-toggle")'
+ const openMemberViews = async () => {
+   await until(memberViewToggle + '?.checkVisibility()', 'Club members are disclosed from the original Group header')
+   if (await read(memberViewToggle + '.getAttribute("aria-expanded")') !== 'true') await click('js:' + memberViewToggle)
+   await until(groupViews + '?.checkVisibility()', 'The original public and member Thread tabs expand on demand')
+ }
  const groupThread = panel + '.querySelector(".mote-group__original-thread [data-mote-session-conversation]")'
  const press = (keyCode, modifiers = []) => win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
  const verifyOriginalThread = async () => {
@@ -23,7 +29,7 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
    assert.equal(await read('!!' + declaredSender + '?.querySelector(".log-turn__node .mote-group__avatar")'), false, 'A text declaration cannot borrow the Mote avatar')
  }
  const verifyReadingChrome = async () => {
-   const geometry = await read(`(() => { const root=${panel},timeline=root.querySelector('.mote-group__timeline'),nav=root.querySelector('.mote-group__conversation-views'),header=root.querySelector('.mote-group__conversation-header'),announcement=root.querySelector('.mote-group__current-announcement');if(!timeline||!nav||!header)return null;const t=timeline.getBoundingClientRect(),n=nav.getBoundingClientRect(),h=header.getBoundingClientRect(),a=announcement?.getBoundingClientRect(),style=getComputedStyle(timeline);const x=h.left+Math.min(24,h.width/2),y=h.top+h.height/2;return{timelineTop:t.top,chromeBottom:Math.max(n.bottom,a?.bottom??0),overflowX:style.overflowX,overflowY:style.overflowY,messageInHeader:document.elementsFromPoint(x,y).some(node=>node.closest?.('.mote-group__message'))}})()`)
+   const geometry = await read(`(() => { const root=${panel},timeline=root.querySelector('.mote-group__timeline'),nav=root.querySelector('.mote-group__conversation-views'),header=root.querySelector('.mote-group__conversation-header'),announcement=root.querySelector('.mote-group__current-announcement');if(!timeline||!header)return null;const t=timeline.getBoundingClientRect(),n=nav?.getBoundingClientRect(),h=header.getBoundingClientRect(),a=announcement?.getBoundingClientRect(),style=getComputedStyle(timeline);const x=h.left+Math.min(24,h.width/2),y=h.top+h.height/2;return{timelineTop:t.top,chromeBottom:Math.max(h.bottom,n?.bottom??0,a?.bottom??0),overflowX:style.overflowX,overflowY:style.overflowY,messageInHeader:document.elementsFromPoint(x,y).some(node=>node.closest?.('.mote-group__message'))}})()`)
    assert.ok(geometry, 'The original Group chrome and reading viewport are mounted')
    assert.ok(geometry.timelineTop >= geometry.chromeBottom - 1, 'The reading viewport starts after the complete fixed chrome')
    assert.equal(geometry.overflowX, 'hidden')
@@ -64,6 +70,7 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
    await capture('group-configured-identity')
    await click('[aria-label="群消息"]')
    await win.webContents.insertText('切换会话时保留这份群草稿')
+   await openMemberViews()
    await click(publicTab)
    press('Right')
    await verifyOriginalThread()
@@ -87,6 +94,7 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
    await click('js:' + panel + '.querySelector(".mote-group-settings__member button")')
    await verifyOriginalThread()
    await until('document.activeElement?.matches("[role=tab][aria-selected=true]") && document.activeElement.textContent === "研究搭档"', 'The roster returns focus to the selected member tab')
+   await openMemberViews()
    await click(publicTab)
    win.setContentSize(1180, 850); await theme(false)
    const publicOnly = panel + '.querySelector("[data-group-message-id=public-only] details.mote-group__progress")'
@@ -146,6 +154,16 @@ const groupRow = rail('协作体验研究').slice(3)
  assert.equal(await read(panel + '.querySelector(".mote-group__message[data-own] strong").textContent'), '我')
  await until(panel + '.querySelector(".mote-group__identity .mote-group-avatar")?.dataset.faces === "1"', 'Saved Group avatar')
  await until(panel + '.querySelector(".mote-group__current-announcement")?.innerText.includes("比较新成员")', 'Current announcement in the header')
+ assert.equal(await read('!!' + groupViews), false, 'Member Thread tabs stay out of the default Group header')
+ assert.equal(await read(memberViewToggle + '.getAttribute("aria-expanded")'), 'false')
+ const quietChrome = await read(`(() => {const root=${panel},announcement=root.querySelector('.mote-group__current-announcement'),style=getComputedStyle(announcement);return{background:style.backgroundColor,border:style.borderWidth}})()`)
+ assert.deepEqual(quietChrome, { background: 'rgba(0, 0, 0, 0)', border: '0px' }, 'The announcement uses typography rather than a card or border')
+ await verifyReadingChrome()
+ await read(panel + '.querySelector(".mote-group__timeline").scrollTop=0')
+ await capture('group-public-collapsed-wide-dark', panel, false)
+ await openMemberViews()
+ assert.equal(await read('getComputedStyle(' + groupViews + ').borderBottomWidth'), '0px')
+ await capture('group-member-navigation-wide-dark', panel, false)
  const progress = panel + '.querySelector("[data-group-message-id=initial] .mote-group__receipts")'
  await until(panel + '.querySelector("[data-group-message-id=public-reply] li")?.innerText.includes("群聊和私聊")', 'The shared renderer formats a structured reply')
  const progressDetails = panel + '.querySelector("[data-group-message-id=initial] .mote-group__progress")'
@@ -165,9 +183,6 @@ const groupRow = rail('协作体验研究').slice(3)
  assert.equal(await read('!!' + panel + '.querySelector(".mote-chooser__preview[title^=\\"最近确认消息 · \\"]")'), true, 'The retained Mote rail also localizes its unknown-state tooltip')
  assert.equal(await read(panel + '.querySelector(".mote-chooser__preview[title^=\\"最近确认消息 · \\"]")?.getAttribute("title")'), '最近确认消息 · 我会留在这里接住新的方向。实现与校验正在原成员讨论里推进；需要你选择的事项可以从团队入口查看。')
  assert.equal(await read('getComputedStyle(' + panel + '.querySelector(".mote-group__exchange-summary"), "::before").content'), 'none')
- await verifyReadingChrome()
- await read(panel + '.querySelector(".mote-group__timeline").scrollTop=0')
- await capture('group-public-collapsed-wide-dark', panel, false)
  await click('js:' + panel + '.querySelector("[data-group-message-id=initial] .mote-group__progress > summary")')
  await until(progress + '?.querySelector("[data-status=reported]")?.innerText.includes("看过了")', 'Progress includes the exact original reply')
  assert.equal(await read(progress + '?.querySelector(".mote-group__progress-preview")?.textContent'), '看过了。公开讨论可以先集中在两个可验证的动作。')
@@ -210,6 +225,7 @@ const groupRow = rail('协作体验研究').slice(3)
  await click(rail('协作体验研究 · 群成员'))
  await click('js:' + panel + '.querySelector(".mote-group-settings__member button")')
  await verifyOriginalThread()
+ await openMemberViews()
  await click(publicTab)
  await until(panel + '.querySelector("[data-group-message-id=public-reply]")?.checkVisibility()', 'Returns to the original public reply in the Group history')
  await click('[aria-label="群消息"]')
@@ -243,6 +259,8 @@ const groupRow = rail('协作体验研究').slice(3)
  assert.equal(sends[0].input.recipientIds.length, 1)
  assert.equal(sends[0].input.receiptProjection, 'stored')
  win.setContentSize(720, 700); await theme(true)
+ if (await read(memberViewToggle + '.getAttribute("aria-expanded")') === 'true') await click('js:' + memberViewToggle)
+ await until('!' + groupViews, 'Narrow public reading returns to the quiet collapsed header')
  await verifyReadingChrome()
  await read(panel + '.querySelector("[data-group-message-id=public-reply]").scrollIntoView({block:"start"})')
  await capture('group-structured-reply-narrow-light', panel, false)
