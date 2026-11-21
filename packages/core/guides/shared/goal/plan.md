@@ -11,8 +11,7 @@
    criteria. A ready node or a node with changes requested can go to its named executor.
    Independent ready nodes can run in parallel. For rework, preserve the node and original
    thread. Use `intent.workerHostId` for the exact worker route on another Host.
-3. **Review.** In Desktop choose **View delivery → Record review**, or use
-   `goal plan review --input FILE`. Judge the current reported attempt. The reviewer
+3. **Review.** Use `goal plan review --input FILE` for the current reported attempt. The reviewer
    runs the declared check independently. A pass records the actual check, result and
    evidence. A dependent task becomes ready once all its dependencies pass.
    A changes verdict records what to fix. An executor cannot approve its work through a Host alias.
@@ -44,8 +43,7 @@ plan for history and retry the active query.
 
 ### Use a system workflow
 
-In Desktop, open **Settings → Goals → Workflows** to view and configure
-the system workflows. **Execution and review** (`execution-review`) pairs
+**Execution and review** (`execution-review`) pairs
 work with independent review. **Evidence synthesis** (`evidence-synthesis`)
 organizes evidence gathering, independent challenges and a synthesis.
 Use the current Goal criteria to specify the work, checks and exact roles.
@@ -102,8 +100,8 @@ The previous attempt and its thread remain readable. For input and revision rule
 `goal plan revise --help`.
 
 Read `goal plan` for `plan.nodes` and `ticketLinks`. Each link carries the original
-node ID in its `#T-<nodeId>` fragment. Use `goal focus --link URL` to open the exact
-Ticket. If your workflow uses Git, use the published URL as the `Goal-Node` trailer.
+node ID in its `#T-<nodeId>` fragment. Use `goal inspect --link URL` to read the exact
+Ticket in the background. If your workflow uses Git, use the published URL as the `Goal-Node` trailer.
 
 The owner signs a stable proof during claim or direct dispatch, then signs the
 completion when independent review passes. Its referenced hashes identify exact

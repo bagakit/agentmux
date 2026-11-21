@@ -149,6 +149,9 @@ are separate results. A failed naming step never stops healthy work or replaces 
 
 ## Observe and adjust the display
 
+Read a Goal, plan or Ticket in the current conversation with `goal inspect --link URL`.
+Use the following navigation commands when asked to show the target.
+
 [Current command:agent.output](../../dist/agentmux-cli-commands.js "amux:generated command:agent.output")
 [Current command:space.inspect](../../dist/agentmux-cli-commands.js "amux:generated command:space.inspect")
 [Current command:space.mv](../../dist/agentmux-cli-commands.js "amux:generated command:space.mv")

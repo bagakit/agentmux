@@ -16,13 +16,5 @@ Use `--content-refs JSON` on create or update to record exact
 `{hostId,workspaceId,zoneId}` content sources. To append sources to an existing
 Goal, use `goal update --expected-updated-at MS` from the original read. Read that
 Goal again after a conflict or uncertain update.
-goal discuss --mode open opens the dedicated main Mote Tab without another Prompt; grill, grounding and plan
-admit real requests through the original queue. Tab/Session navigation does not mean Prompt acceptance.
-plan asks the Supervisor to save a dependency plan to this same Goal. Use goal plan append for new
-Tickets and goal plan revise for changes to existing nodes. A current
-proposal allows planning before confirmation; a missing proposal requires real clarification first.
-Only the actual Supervisor or a person can revise the plan. Discussion does not grant that role, start
-work, confirm the Goal or accept results. A request receipt is not a saved plan: read goal plan afterwards.
-Keep the original --operation-id and exact recipient after an unknown discussion result; inspect that
-same input rather than minting a replacement request.
-See goal confirm and goal accept for the exact revision, authority and result identities.
+Read the saved Goal using its returned link and `goal inspect --link URL`. For subsequent
+edits and plans use `goal --skill`. To request a dedicated discussion, read `goal discuss --help`.
