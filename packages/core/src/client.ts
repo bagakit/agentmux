@@ -1013,10 +1013,12 @@ export class AgentMuxClient {
 
   /** The original target Executor owns its Provider and environment; no secrets leave this owner. */
   async listHostNativeAgentSessions(input: { executorId: string; workspacePath?: string }): Promise<AgentNativeSessionCatalog> {
-    if (!this.hostExecutorOwner) throw new AgentMuxError('Target Host Executor registry is unavailable.', 'CONTROL_UNAVAILABLE')
-    const { config } = await this.hostExecutorOwner.resolve(input.executorId)
-    return await this.listNativeAgentSessions({ providerId: config.providerId, env: config.env,
+    const owner = this.hostExecutorOwner
+    if (!owner) throw new AgentMuxError('Target Host Executor registry is unavailable.', 'CONTROL_UNAVAILABLE')
+    const { config, descriptor } = await owner.readConfiguration(input.executorId)
+    const catalog = await this.listNativeAgentSessions({ providerId: config.providerId, env: config.env,
       ...(input.workspacePath === undefined ? {} : { workspacePath: input.workspacePath }) })
+    return { ...catalog, executorSource: { runtimeId: owner.runtimeId, configRevision: descriptor.configRevision } }
   }
 
   /** The executing Host supplies private Executor configuration; no Session or Runtime connection is required. */

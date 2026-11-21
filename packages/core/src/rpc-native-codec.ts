@@ -521,8 +521,13 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
         break
       }
       case 'agent.native.ls': {
-        record(p, ['hostId', 'executorId', 'providerId', 'capabilities', 'availability', 'sessions', 'issues'])
+        record(p, ['hostId', 'executorId', 'providerId', 'executorSource', 'capabilities', 'availability', 'sessions', 'issues'])
         string(p.hostId); string(p.executorId); string(p.providerId)
+        if (p.executorSource !== undefined) {
+          const source = record(p.executorSource, ['runtimeId', 'configRevision'])
+          if (source.runtimeId !== undefined) string(source.runtimeId)
+          if (typeof source.configRevision !== 'string' || !/^[a-f0-9]{64}$/u.test(source.configRevision)) fail()
+        }
         parseAgentCapabilities(p.capabilities)
         if (p.hostId !== input.hostId || p.executorId !== input.executorId) fail()
         member(p.availability, ['available', 'unsupported'])

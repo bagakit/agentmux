@@ -970,6 +970,8 @@ export type AgentNativeSessionCandidate = {
 
 export type AgentNativeSessionCatalog = {
   providerId: AgentProviderId
+  /** Configuration that the execution owner actually used for this read. */
+  executorSource?: { runtimeId?: string; configRevision: string }
   capabilities: AgentCapabilities
   availability: 'available' | 'unsupported'
   sessions: AgentNativeSessionCandidate[]

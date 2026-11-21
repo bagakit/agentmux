@@ -56,7 +56,7 @@ function parseConfig(value: unknown): AgentExecutorConfig {
     args: [...input.args] as string[], env: { ...environment } as Record<string, string>, injectAgentMuxGuide: input.injectAgentMuxGuide,
     ...(input.terminalOnly ? { terminalOnly: true } : {}) }
 }
-function revision(config: AgentExecutorConfig): string {
+export function executorConfigurationRevision(config: AgentExecutorConfig): string {
   return createHash('sha256').update(JSON.stringify({ ...config,
     env: Object.fromEntries(Object.entries(config.env).sort(([a], [b]) => a.localeCompare(b))) })).digest('hex')
 }
@@ -105,6 +105,7 @@ async function probeCommand(config: AgentExecutorConfig, environment: NodeJS.Pro
 /** Durable Executor configurations belong to the semantic Host that will run them. */
 /** The semantic Host owner injects one instance per registry; its write tail is the sole writer. */
 export class AgentMuxHostExecutorOwner {
+  get runtimeId(): string { return this.options.runtimeId }
   private tail: Promise<void> = Promise.resolve()
   private readonly launches = new Map<string, number>()
 
@@ -188,7 +189,7 @@ export class AgentMuxHostExecutorOwner {
 
   private descriptor(executorId: string, config: AgentExecutorConfig, source: AgentMuxHostExecutorDescriptor['source'], registrationRevision?: string): AgentMuxHostExecutorDescriptor {
     return { executorId, label: config.label, providerId: config.providerId, command: config.command,
-      source, configRevision: revision(config), ...(registrationRevision ? { registrationRevision } : {}),
+      source, configRevision: executorConfigurationRevision(config), ...(registrationRevision ? { registrationRevision } : {}),
       ...(config.terminalOnly ? { terminalOnly: true } : {}), availability: 'unknown' }
   }
 
@@ -237,7 +238,7 @@ export class AgentMuxHostExecutorOwner {
     const read = async () => {
       const entries = await this.entries((await this.read()).executors)
       const executors = [...entries].filter(([, { config }]) => providerId === undefined || config.providerId === providerId)
-        .map(([executorId, { config }]) => ({ executorId, config, configRevision: revision(config) }))
+        .map(([executorId, { config }]) => ({ executorId, config, configRevision: executorConfigurationRevision(config) }))
       return await use({ runtimeId: this.options.runtimeId, executors })
     }
     return write ? await this.serialized(read) : await read()
@@ -271,13 +272,13 @@ export class AgentMuxHostExecutorOwner {
       if (selected && selected.config.providerId !== config.providerId) {
         throw new AgentMuxError('Executor Provider identity is immutable. Register another Executor ID for a different Provider.', 'EXECUTOR_IDENTITY_IMMUTABLE')
       }
-      const currentRevision = selected ? revision(selected.config) : undefined
+      const currentRevision = selected ? executorConfigurationRevision(selected.config) : undefined
       if (expectedRevision !== undefined && expectedRevision !== currentRevision ||
-        expectedRevision === undefined && Object.hasOwn(current, executorId) && currentRevision !== revision(config)) {
+        expectedRevision === undefined && Object.hasOwn(current, executorId) && currentRevision !== executorConfigurationRevision(config)) {
         throw new AgentMuxError('Executor configuration changed. Read its current revision before replacing it.', 'EXECUTOR_CONFIGURATION_CONFLICT')
       }
       let registrationRevision = state.registrationRevisions[executorId]
-      if (!Object.hasOwn(current, executorId) || currentRevision !== revision(config)) {
+      if (!Object.hasOwn(current, executorId) || currentRevision !== executorConfigurationRevision(config)) {
         registrationRevision = mintObjectId()
         const executors = { ...current, [executorId]: config }
         const contents = JSON.stringify({ schema: SCHEMA, runtimeId: this.options.runtimeId, executors, registrationRevisions: { ...state.registrationRevisions, [executorId]: registrationRevision } }) + '\n'

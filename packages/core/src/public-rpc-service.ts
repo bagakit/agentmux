@@ -3735,12 +3735,13 @@ export class AgentMuxRpcService {
         context.signal?.throwIfAborted()
         if (this.ports.nativeAgentSessions) result = await this.ports.nativeAgentSessions(input)
         else {
-          const targets = (await this.clients()).filter(entry => entry.hostId === hostId)
+          const targets = (await this.clients(hostId, { signal: context.signal })).filter(entry => entry.hostId === hostId)
           if (targets.length !== 1) throw new AgentMuxError('The exact native Session Host is unavailable or ambiguous.', 'UNKNOWN_HOST')
           const client = targets[0]!.client
           result = { hostId, executorId, ...await client.listHostNativeAgentSessions({ executorId,
             ...(input.workspacePath === undefined ? {} : { workspacePath: input.workspacePath }) }) }
         }
+        context.signal?.throwIfAborted()
         result = parseRpcNativeResult('agent.native.ls', result, input)
         break
       }
@@ -3750,7 +3751,7 @@ export class AgentMuxRpcService {
         if (this.ports.nativeAgentHistory) result = await this.ports.nativeAgentHistory(input,
           context.signal ? { signal: context.signal } : {})
         else {
-          const targets = (await this.clients()).filter(entry => entry.hostId === input.hostId)
+          const targets = (await this.clients(input.hostId, { signal: context.signal })).filter(entry => entry.hostId === input.hostId)
           if (targets.length !== 1) throw new AgentMuxError('The exact native history Host is unavailable or ambiguous.', 'UNKNOWN_HOST')
           const { hostId, ...request } = input
           result = { hostId, executorId: input.executorId, nativeSource: input.source,
@@ -3767,7 +3768,7 @@ export class AgentMuxRpcService {
         if (this.ports.nativeAgentHistoryResource) result = await this.ports.nativeAgentHistoryResource(input,
           context.signal ? { signal: context.signal } : {})
         else {
-          const targets = (await this.clients()).filter(entry => entry.hostId === input.hostId)
+          const targets = (await this.clients(input.hostId, { signal: context.signal })).filter(entry => entry.hostId === input.hostId)
           if (targets.length !== 1) throw new AgentMuxError('The exact native resource Host is unavailable or ambiguous.', 'UNKNOWN_HOST')
           const { hostId, ...request } = input
           result = { hostId, executorId: input.executorId, nativeSource: input.nativeSource,
