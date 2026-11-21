@@ -426,8 +426,10 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
         const categories = p.categoryId ? await this.listCategories() : []
         const category = categories.find(item => item.categoryId === p.categoryId)
         if (p.categoryId && (!category || category.readError)) throw new AgentMuxError('The exact Topic Category is unavailable. Existing Topics remain available through topic ls.', 'TOPIC_CATEGORY_UNAVAILABLE')
-        const topics: KnowledgeTopic[] = [], unavailable = []
-        for (const snapshot of await this.listTopicSnapshots()) {
+        const snapshots = await this.listTopicSnapshots()
+        const topics: KnowledgeTopic[] = []
+        const unavailable = (snapshots.issues ?? []).map(message => issue(new AgentMuxError(message, 'TOPIC_SCOPE_UNCONFIRMED')))
+        for (const snapshot of snapshots) {
           if (p.topicId && snapshot.id !== p.topicId) continue
           try {
             const topic = this.topicFact(snapshot, await this.spatialPort().inspect(snapshot))

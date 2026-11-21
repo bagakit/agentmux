@@ -69,6 +69,10 @@
 .mobile-topics-service { margin: 4px 6px; font-size: var(--fs-meta); color: var(--amber); }
 .mobile-topics-service > summary { cursor: pointer; padding: 8px 0; }
 .mobile-topics-service .mobile-topics-issue { margin: 4px 0; }
+.mobile-topics-search-service { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 0 var(--sp-4); }
+.mobile-topics-search-service > .mobile-topics-issue { grid-column: 1 / -1; }
+.mobile-topics-search-service summary { min-height: 44px; box-sizing: border-box; padding: 13px 6px; cursor: pointer; }
+.mobile-topics-search-service summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
 @media (prefers-reduced-motion: reduce) { .mobile-topics-category > svg { transition: none; } }
 
 /* Grouped tree: categories and Topics on one surface, matching the directory list. */
