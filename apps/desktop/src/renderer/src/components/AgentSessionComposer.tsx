@@ -42,7 +42,7 @@ import { ComposerSource, type ComposerConnection } from '@agentmux/client-ui/com
 import { moteComposerSessionKey } from './MoteComposer'
 import { useLauncherState } from '../lib/launcher-state'
 import { AgentIdentity } from './AgentIdentity'
-import { latestFollowUpPrompts, type ComposerFollowUpSource } from './ComposerFollowUps'
+import { ComposerFollowUps, latestFollowUpPrompts, type ComposerFollowUpSource } from './ComposerFollowUps'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { ComposerFeedback, useComposerFeedback } from './ComposerFeedback'
@@ -120,7 +120,7 @@ function followUpTarget(session: FollowUpSession | undefined) {
   return {
     hostId, agentSessionId,
     nativeSource: { providerId: handle.providerId, nativeSessionId: handle.sessionId },
-    key: JSON.stringify([hostId, agentSessionId, run.runId, nativeBindingKey(session), activity?.nativeTurnId, activity?.observedAt]),
+    key: JSON.stringify([hostId, agentSessionId, run.runId, nativeBindingKey(session), activity?.nativeTurnId ?? activity?.observedAt]),
     turnId: activity?.nativeTurnId
   }
 }
@@ -620,7 +620,13 @@ export function AgentSessionComposer({
         }
       } } : {})}
       onFocusCapture={event => { inputHistory.setFocused(true); attachments.claimScreenshotTarget(event) }}
-      onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) inputHistory.setFocused(false) }} active={visible} aboveInput={<>{!moteComposer ? aboveInput : null}{pending}{rollovers.length > 0 && moteWorkface?.startRollover ? <details ref={rolloverSurface} className="mote-conversation__muted" open={rollovers.length === 1}><summary>待承接到新对话的输入</summary>{rollovers.map(entry => <div className="mote-conversation__handoff" data-mote-rollover={entry.operationId} key={entry.operationId}><p style={{ margin: 0, flex: '1 1 12rem' }}>{entry.text.slice(0, 80)}</p><button className="small-button" style={{ flexShrink: 0 }} type="button" onClick={() => openRollover(entry)}>接到新对话</button></div>)}</details> : null}</>} mailbox={mailbox}
+      onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) inputHistory.setFocused(false) }} active={visible} aboveInput={<>
+        {!moteComposer ? aboveInput : null}{pending}
+        {rollovers.length > 0 && moteWorkface?.startRollover ? <details ref={rolloverSurface} className="mote-conversation__muted" open={rollovers.length === 1}><summary>待承接到新对话的输入</summary>{rollovers.map(entry => <div className="mote-conversation__handoff" data-mote-rollover={entry.operationId} key={entry.operationId}><p style={{ margin: 0, flex: '1 1 12rem' }}>{entry.text.slice(0, 80)}</p><button className="small-button" style={{ flexShrink: 0 }} type="button" onClick={() => openRollover(entry)}>接到新对话</button></div>)}</details> : null}
+        {followUps ? <ComposerFollowUps key={followUps.scope} source={followUps} onEmptyRetry={() => {
+          composerRef.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus({ preventScroll: true })
+        }} /> : null}
+      </>} mailbox={mailbox}
       readPastedImage={api.ui.readPastedImage}
       insertionRef={insertionRef}
       identity={session?.kind === 'agent' && displayName ? <AgentIdentity session={session} name={displayName}
@@ -636,7 +642,7 @@ export function AgentSessionComposer({
           ? nativeQueuePending ? 'Send to the Agent’s message queue. The request remains open.' : `${SEND_AFTER_REQUEST_ENDS}.` : !submitMode.canSubmit ? submitMode.placeholder
             : session.processState !== 'running' || session.status.state === 'disconnected'
               ? 'Send to restore this Session.' : 'Send a message to this Session.'}
-        onSelect={sendStatusPrompt} resultReview={resultReview} followUps={followUps} /> : null}
+        onSelect={sendStatusPrompt} resultReview={resultReview} /> : null}
       contextUsage={<AgentContextUsage visible={visible} source={session?.kind === 'agent' ? JSON.stringify([session.hostId, session.id, session.providerId, session.control.run.runId]) : sessionId} usage={session?.kind === 'agent' ? session.turnUsage : undefined} contextWindowUsage={session?.kind === 'agent' ? session.contextWindowUsage : undefined} />}
       {...(workspace || runtimeWorkspace ? { onActivateSemanticReference: (reference: ComposerSemanticReference) => {
         if (reference.kind === 'agent') { void api.ui.openObjectLink(reference.reference).catch(reportError); return }
