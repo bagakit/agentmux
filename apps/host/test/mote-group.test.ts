@@ -816,7 +816,7 @@ it('reads saved Group history while a live Core receipt is still pending', async
   expect((await live).messages[0]?.deliveries[0]?.status).toBe('accepted')
 })
 
-it('returns early Group publication through CLI while the original member is still preparing', async () => {
+it('publishes a Group message before preparation and distinguishes delivery from confirmed reading', async () => {
   const f = await fixture(), { rpc } = await f.start()
   const a = f.target('mote-a')
   const { group } = await rpc.call('space.mote.group.create', { name: 'Quick publication', operationId: 'quick-room', members: [a] })
@@ -860,7 +860,24 @@ it('returns early Group publication through CLI while the original member is sti
   })
   expect((await rpc.call('space.mote.group.inspect', query)).messages[0]?.deliveries[0]).not.toHaveProperty('turn')
   nativeTurnId = 'original-native-turn'
-  expect((await rpc.call('space.mote.group.inspect', query)).messages[0]?.deliveries[0]).toMatchObject({ turn: 'working' })
+  const working = (await rpc.call('space.mote.group.inspect', query)).messages[0]?.deliveries[0]
+  expect(working).toMatchObject({ status: 'accepted', turn: 'working' })
+  expect(working).not.toHaveProperty('read')
+  const original = (await f.store.readMetadata(thread.agentSessionId))!
+  expect(original.nativeHandle?.kind).toBe('provider')
+  const addEnd = async (turnId: string) => {
+    const current = (await f.store.readMetadata(thread.agentSessionId))!
+    await f.store.compareAndSwap(current, { ...current,
+      nativeTurnEnds: { run: current.run, nativeHandle: original.nativeHandle!, providerId: current.providerId,
+        turns: { [turnId]: { recordId: 'observed-' + turnId, observedAt: Date.now(), endReason: 'completed' } } } })
+  }
+  await addEnd('unrelated-native-turn')
+  expect((await rpc.call('space.mote.group.inspect', query)).messages[0]?.deliveries[0]).not.toHaveProperty('read')
+  await addEnd('original-native-turn')
+  const inspected = await f.cli('inspect', query)
+  expect(inspected.code, inspected.stderr).toBe(0)
+  expect(JSON.parse(inspected.stdout).result.messages[0].deliveries[0]).toMatchObject({ status: 'accepted', turn: 'completed', read: true })
+  expect(f.send.mock.calls.filter(([body]) => body.includes(input.body))).toHaveLength(1)
 })
 
 it('freezes a contextual Group discussion audience and publishes replies without another invitation', async () => {

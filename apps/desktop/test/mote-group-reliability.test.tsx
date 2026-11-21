@@ -315,13 +315,13 @@ it('keeps fresh stored messages and original recipient milestones independent of
   const call = vi.fn(async (_method, input) => input.receiptProjection === 'stored' ? response(history) : live.promise)
   await act(async () => root.render(<MoteGroupConversation call={call as MoteGroupCall} groupId={group.id} candidates={[]} onOpen={() => {}} onClose={() => {}} />))
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
-  expect(container.querySelector('[data-group-message-id="asked"] .mote-group__progress')?.textContent).toBe('1 位成员已接收')
+  expect(container.querySelector('[data-group-message-id="asked"] .mote-group__progress')?.textContent).toBe('1 位成员已送达')
   history = [start, follow]
   await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
   expect(container.querySelector('[data-group-message-id="later-post"]')?.textContent).toContain(follow.body)
   expect(call.mock.calls.filter(([, input]) => input.receiptProjection !== 'stored')).toHaveLength(1)
-  await act(async () => { live.resolve(response([{ ...start, deliveries: [{ ...delivery, turn: 'working' }] }])) })
-  expect(container.querySelector('[data-group-message-id="asked"] .mote-group__progress')?.textContent).toBe('1 位成员处理中')
+  await act(async () => { live.resolve(response([{ ...start, deliveries: [{ ...delivery, turn: 'completed', read: true }] }])) })
+  expect(container.querySelector('[data-group-message-id="asked"] .mote-group__progress [data-status=read]')?.textContent).toBe('1 位成员已读')
   expect(container.querySelector('[data-group-message-id="later-post"]')?.textContent).toContain(follow.body)
 })
 

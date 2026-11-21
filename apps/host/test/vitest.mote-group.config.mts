@@ -16,6 +16,7 @@ const variants = {
   'wait-for-live-group-history': ['apps/host/src/mote-group.ts', "const stored = input.receiptProjection === 'stored'", 'const stored = false'],
   'block-fast-publication': ['apps/host/src/mote-group.ts', "if (participation || receiptProjection === 'stored') return { message }", "if (participation) return { message }"],
   'trust-other-turn': ['apps/host/src/mote-group.ts', 'activity.nativeTurnId === native.turnId &&', 'true &&'],
+  'hide-confirmed-group-read': ['apps/host/src/mote-group.ts', '...(read ? { read: true } : {})', '...(read ? {} : { read: true })'],
   'drop-contextual-audience': ['apps/host/src/mote-group-store.ts', "const audience = body.participation === 'contextual'", 'const audience = false'],
   'handoff-without-binding': ['apps/host/src/mote-group.ts',
     'membership = await actorMembership(input.groupId, actor)',
