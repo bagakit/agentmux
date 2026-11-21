@@ -1,3 +1,5 @@
+import type { WorkspaceFileObservation } from '../shared/contracts.js'
+
 type DisposeObservation = () => Promise<void>
 
 export class FileObservationRegistry {
@@ -16,7 +18,7 @@ export class FileObservationRegistry {
     return disposal
   }
 
-  async observe(key: string, start: () => Promise<DisposeObservation>): Promise<void> {
+  async observe(key: string, start: () => Promise<DisposeObservation>, reportUnsupported?: true): Promise<WorkspaceFileObservation | void> {
     if (this.disposed) throw new Error('File observation registry is disposed')
     let observation = this.observations.get(key)
     if (!observation) {
@@ -27,6 +29,10 @@ export class FileObservationRegistry {
       await observation
     } catch (error) {
       if (this.observations.get(key) === observation) this.observations.delete(key)
+      // Electron's rejection bridge leaves only the message. Keep the owner's
+      // explicit capability outcome as data before crossing that boundary.
+      if (reportUnsupported && typeof error === 'object' && error !== null && 'code' in error &&
+          error.code === 'REMOTE_WORKSPACE_FILE_OBSERVATION_UNSUPPORTED') return { status: 'unsupported' }
       throw error
     }
   }

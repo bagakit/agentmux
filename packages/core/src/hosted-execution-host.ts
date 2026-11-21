@@ -32,6 +32,10 @@ base64 <"$directory/stderr" | tr -d '\\r\\n'; printf '\\n'
 printf '%s:done\\n' "$token"
 `
 
+function validBase64(line: string): boolean {
+  return line.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/u.test(line)
+}
+
 type TerminalPort = Pick<AgentMuxHostedClient, 'prepareTerminal' | 'createPreparedTerminal' | 'attachTerminal' |
   'writeTerminal' | 'readRunReplay' | 'releaseRunAttachment' | 'removeTerminal' | 'stopTerminal' | 'listRuns' | 'runtimeIdentity' | 'onStatusEvent' | 'onRunEvent' | 'dispose'>
 
@@ -259,14 +263,17 @@ export class HostedExecutionHost implements ExecutionHost {
       const lines = text().split('\n')
       const match = new RegExp(`^${token}:result:([0-9]+)$`, 'u').exec(lines[1] ?? '')
       if (lines.length !== 6 || lines[0] !== `${token}:ready` || !match || lines[4] !== `${token}:done` ||
-        !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(lines[2]!) ||
-        !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(lines[3]!)) {
+        !validBase64(lines[2]!) ||
+        !validBase64(lines[3]!)) {
         throw new AgentMuxError('The original command result protocol is incomplete. No command was replayed.', 'COMMAND_UNCONFIRMED')
       }
       const stdout = Buffer.from(lines[2]!, 'base64'), stderr = Buffer.from(lines[3]!, 'base64')
       if (stdout.byteLength + stderr.byteLength > limit) throw new AgentMuxError('Command output exceeded its byte limit.', 'COMMAND_OUTPUT_LIMIT')
       confirmed = true
-      return { stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8'), exitCode: Number(match[1]) }
+      return {
+        stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8'), exitCode: Number(match[1]),
+        ...(options.captureStdoutBytes ? { stdoutBytes: stdout } : {})
+      }
     } catch (error) {
       failure(error)
       throw failedError ?? identityError(error)

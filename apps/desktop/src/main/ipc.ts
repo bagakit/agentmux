@@ -83,7 +83,8 @@ import type { WorkbenchWindows } from './workbench-windows.js'
 import { WORKBENCH_WINDOW_RESPONSE } from '../shared/workbench-windows.js'
 import { goalRoleInputNote } from '@agentmux/host/goal-role-input'
 import { registerConnectorIpc } from './connector-ipc.js'
-import { DESKTOP_GOAL_DELEGATION_METHODS, type DesktopGoalDelegationMethod } from '../shared/contracts.js'
+import { DESKTOP_GOAL_DELEGATION_METHODS, ORIGINAL_FILE_HOST_CHANGED, type DesktopGoalDelegationMethod, type WorkspaceSshFileTarget } from '../shared/contracts.js'
+import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
 import { parseGoalDelegationParams, parseGoalDelegationResult, type GoalDelegationParamsMap } from '@agentmux/core/goal-delegation'
 import { observeTerminalBrightness, terminalPaletteChanged, terminalPaletteForAppearance } from './terminal-theme.js'
 import { exportThemeFile, writeThemeFile } from './theme-file-export.js'
@@ -1428,7 +1429,25 @@ export async function registerIpc(args: {
     const params = parseFileUndoParams(input)
     return parseFileUndoResult(await publicFiles.undo(params, { actor: { kind: 'user', id: 'local-user:' + (process.getuid?.() ?? 'local') } }), params)
   })
-  handle('files:read', async (workspaceId: string, path: string) => await noteFileWriter.read(workspace(config, workspaceId), path))
+  handle('files:read', async (workspaceId: string, path: string, target?: WorkspaceSshFileTarget) => {
+    const original = workspace(config, workspaceId)
+    const host = config.hosts.find(host => host.id === original.hostId)
+    if (target && (target.workspacePath !== original.path || !sameHostConnectionConfiguration(host, target.host))) return ORIGINAL_FILE_HOST_CHANGED
+    // Runtime adoption can precede publication of its saved connection to Renderer.
+    const expected = target?.host ?? (host?.kind === 'ssh' ? host : undefined)
+    if (!expected) return await noteFileWriter.read(original, path)
+    const admitted = () => args.runtime.executionHost(original.hostId, expected)
+    try {
+      const execution = admitted()
+      const result = await noteFileWriter.read(original, path)
+      const current = config.workspaces.find(workspace => workspace.id === workspaceId)
+      if (current?.hostId !== original.hostId || current.path !== original.path || admitted() !== execution) return ORIGINAL_FILE_HOST_CHANGED
+      return result
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === ORIGINAL_FILE_HOST_CHANGED.code) return ORIGINAL_FILE_HOST_CHANGED
+      throw error
+    }
+  })
   handle('files:readPreview', async (workspaceId: string, path: string, options?: import('../shared/workspace-file-preview').WorkspaceFilePreviewReadOptions) =>
     await files.readPreview(workspace(config, workspaceId), path, options)
   )
@@ -1491,14 +1510,14 @@ export async function registerIpc(args: {
     notesStorageOwner.write(workspace(config, workspaceId), input, actual => noteFileWriter.write(actual, input,
       { actor: { kind: 'user', id: 'local-user:' + (process.getuid?.() ?? 'local') } }))
   )
-  handle('files:observe', async (workspaceId: string, path: string) => {
+  handle('files:observe', async (workspaceId: string, path: string, reportUnsupported?: true) => {
     const key = `${workspaceId}\0${path}`
-    await fileObservations.observe(key, async () => (
+    return await fileObservations.observe(key, async () => (
       await files.observe(workspace(config, workspaceId), path, () => {
         if (contents.isDestroyed()) return
         contents.send(WORKSPACE_FILE_INVALIDATED_CHANNEL, { workspaceId, path })
       })
-    ))
+    ), reportUnsupported === true ? true : undefined)
   })
   handle('files:unobserve', async (workspaceId: string, path: string) => {
     const key = `${workspaceId}\0${path}`

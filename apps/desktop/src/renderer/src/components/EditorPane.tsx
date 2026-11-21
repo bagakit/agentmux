@@ -285,6 +285,12 @@ export function EditorPane({
       </header>
       <div className="editor-file-notices">
         {comparison?.controls}
+        {workspace && document.manualObservation?.hostId === workspace.hostId && document.manualObservation.workspacePath === workspace.path
+          ? <div className="editor-file-notice" role="status">
+              <span>External file changes are not watched on this Host.</span>
+              <button className="small-button" onClick={() => void refresh(surface.workspaceId, surface.path)}>Check original file</button>
+            </div>
+          : null}
         {formatResult?.message ? <div className="editor-file-notice" role={formatResult.status === 'failed' ? 'alert' : 'status'}>{formatResult.message}</div> : null}
         {note ? <NoteRecoverySummary surface={surface} observation={observation} onView={element => openActivity('drafts', element)} /> : <>{recoveryNotices}<RetainedDocumentDraftNotice tabId={tabId} surface={surface} /></>}
       </div>

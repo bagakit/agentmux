@@ -362,7 +362,8 @@ const api: AgentMuxPreloadApi = {
     list: (workspaceId: string, path?: string, limit?: number) => ipcRenderer.invoke('files:list', workspaceId, path, limit),
     readDirectory: (workspaceId: string, path: string) =>
       ipcRenderer.invoke('files:readDirectory', workspaceId, path),
-    read: (workspaceId: string, path: string) => ipcRenderer.invoke('files:read', workspaceId, path),
+    read: (workspaceId: string, path: string, target?: import('../shared/contracts').WorkspaceSshFileTarget) =>
+      ipcRenderer.invoke('files:read', workspaceId, path, target),
     readPreview: (workspaceId: string, path: string, options?: import('../shared/workspace-file-preview').WorkspaceFilePreviewReadOptions) =>
       ipcRenderer.invoke('files:readPreview', workspaceId, path, options),
     readPreviewResource: request => ipcRenderer.invoke('files:readPreviewResource', request),
@@ -392,7 +393,7 @@ const api: AgentMuxPreloadApi = {
     readBookmark: (workspaceId: string, path: string) =>
       ipcRenderer.invoke('files:readBookmark', workspaceId, path),
     write: (workspaceId: string, input: WorkspaceFileWriteInput) => ipcRenderer.invoke('files:write', workspaceId, input),
-    observe: (workspaceId: string, path: string) => ipcRenderer.invoke('files:observe', workspaceId, path),
+    observe: (workspaceId: string, path: string, reportUnsupported?: true) => ipcRenderer.invoke('files:observe', workspaceId, path, reportUnsupported),
     unobserve: (workspaceId: string, path: string) => ipcRenderer.invoke('files:unobserve', workspaceId, path),
     onInvalidated(listener: (event: WorkspaceFileInvalidated) => void) {
       const wrapped = (_event: Electron.IpcRendererEvent, value: WorkspaceFileInvalidated): void => listener(value)

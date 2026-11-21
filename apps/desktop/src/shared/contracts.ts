@@ -118,7 +118,7 @@ export type AgentAttentionNotifyInput = {
   sound: boolean
 }
 
-import type { HostConfig } from '@agentmux/host/host-configuration'
+import type { HostConfig, SshHostConfig } from '@agentmux/host/host-configuration'
 export type { HostConfig, SshHostConfig } from '@agentmux/host/host-configuration'
 
 export type { AgentExecutorId, AgentTimelineItem, AgentTimelineSnapshot }
@@ -556,7 +556,20 @@ export type AppConfig = {
   messageToolCompletion?: ComposerInputConfig
 }
 
+/** A live observation response from Main for this Workspace path. */
+export type WorkspaceFileObservation = { status: 'unsupported' }
+
+/** The original SSH connection and root captured by the file consumer. */
+export type WorkspaceSshFileTarget = { host: SshHostConfig; workspacePath: string }
+export const ORIGINAL_FILE_HOST_CHANGED = {
+  status: 'error',
+  code: 'WORKSPACE_FILE_HOST_CHANGED',
+  message: 'The original SSH connection changed. Restore it in Settings to check this file.'
+} as const
+
 export type FileDocument = {
+  /** The attached Main file can be re-read but cannot receive external-change notifications. */
+  manualObservation?: { hostId: string; workspacePath: string; sshTarget?: WorkspaceSshFileTarget }
   /** Original Source binding acquired by a complete read; physical provenance is readIdentity. */
   readSource?: import('./source-files').SourceFileReadLocation
   /** Previously observed Main metadata, never merged into another Source's attribution. */
@@ -1902,7 +1915,7 @@ export type AgentMuxDesktopApi = {
     undoPublic(params: AgentMuxRpcParams<'file.undo'>): Promise<AgentMuxRpcResult<'file.undo'>>
     list(workspaceId: string, path?: string, limit?: number): Promise<import('@agentmux/core').FileNameListing>
     readDirectory(workspaceId: string, path: string): Promise<WorkspaceDirectoryEntry[]>
-    read(workspaceId: string, path: string): Promise<WorkspaceFileReadResult>
+    read(workspaceId: string, path: string, target?: WorkspaceSshFileTarget): Promise<WorkspaceFileReadResult>
     /** One complete, revision-verified bytes snapshot within the shared preview budget. */
     readPreview(workspaceId: string, path: string, options?: WorkspaceFilePreviewReadOptions): Promise<WorkspaceFilePreviewResult>
     readPreviewResource(request: import('./workspace-file-preview').WorkspacePreviewResourceRequest): Promise<import('./workspace-file-preview').WorkspacePreviewResourceResult>
@@ -1941,7 +1954,7 @@ export type AgentMuxDesktopApi = {
      */
     readBookmark(workspaceId: string, path: string): Promise<{ url: string | null; binary: boolean } | null>
     write(workspaceId: string, input: WorkspaceFileWriteInput): Promise<WorkspaceFileWriteResult>
-    observe(workspaceId: string, path: string): Promise<void>
+    observe(workspaceId: string, path: string, reportUnsupported?: true): Promise<WorkspaceFileObservation | void>
     unobserve(workspaceId: string, path: string): Promise<void>
     onInvalidated(listener: (event: WorkspaceFileInvalidated) => void): () => void
     /** Open a local Workspace path with the host operating system's default handler. */

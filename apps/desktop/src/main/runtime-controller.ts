@@ -37,7 +37,7 @@ import { AgentMuxError, readRoutedInputMailbox, createInputPerformanceRecorder, 
 import { type AgentMuxAgentResumeInput } from '@agentmux/core/agent-session-recovery'
 import { agentPromptSubmissionOutcome, type MoteDialogueInputReference } from '@agentmux/core/mote-dialogue'
 import { callOriginalDesktopHost, subscribeOriginalDesktopHost } from './desktop-host.js'
-import { parseHostConfigurations } from '@agentmux/host/host-configuration'
+import { parseHostConfigurations, sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
 import type { AgentMuxRpcMethod, AgentMuxRpcParams, AgentMuxRpcResult, AgentMuxRpcSubscriptionOptions, AgentMuxRpcSubscription } from '@agentmux/core'
 import { createNameControlClient } from '@agentmux/core/name-control-client'
 import type { NameControlParams } from '@agentmux/core/name-control'
@@ -89,7 +89,7 @@ import type {
   SessionQuestionReplyInput,
   TerminalLaunchInput
 } from '../shared/contracts.js'
-import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
+import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, ORIGINAL_FILE_HOST_CHANGED, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
 import { projectStorageRecoveryRead, type DesktopStorageRecoveryRead } from '../shared/storage-recovery.js'
 import { projectNativeSourceFacts } from '../shared/agent-native-source.js'
 import {
@@ -799,8 +799,11 @@ export class RuntimeController {
     })
   }
 
-  executionHost(hostId: string): ExecutionHost {
+  executionHost(hostId: string, expectedConnection?: HostConfig): ExecutionHost {
     const host = this.hosts.get(hostId)
+    if (expectedConnection && !sameHostConnectionConfiguration(host?.config, expectedConnection)) {
+      throw new AgentMuxError(ORIGINAL_FILE_HOST_CHANGED.message, ORIGINAL_FILE_HOST_CHANGED.code)
+    }
     if (!host) throw new Error(`Runtime host is not configured: ${hostId}`)
     return host.executionHost
   }

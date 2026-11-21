@@ -10,10 +10,13 @@ export type RunCommandOptions = {
   timeoutMs?: number
   signal?: AbortSignal
   maxOutputBytes?: number
+  /** Retain original stdout alongside its text projection for byte-sensitive consumers. */
+  captureStdoutBytes?: boolean
 }
 
 export type CommandResult = {
   stdout: string
+  stdoutBytes?: Uint8Array
   stderr: string
   exitCode: number
 }
@@ -110,8 +113,10 @@ export const runProcess: ProcessRunner = async (command, args, options = {}) => 
       settled = true
       if (timeout) clearTimeout(timeout)
       options.signal?.removeEventListener('abort', abort)
+      const capturedStdout = Buffer.concat(stdout)
       resolve({
-        stdout: Buffer.concat(stdout).toString('utf8'),
+        stdout: capturedStdout.toString('utf8'),
+        ...(options.captureStdoutBytes ? { stdoutBytes: capturedStdout } : {}),
         stderr: Buffer.concat(stderr).toString('utf8'),
         exitCode: code ?? 1
       })

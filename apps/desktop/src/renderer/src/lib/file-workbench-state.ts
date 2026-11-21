@@ -2,7 +2,7 @@ import { readNoteMarkdownHeader } from '@agentmux/core/note-format'
 import { fileDocumentConsumerKeys, hasFileDocumentConsumer } from './file-document-consumers'
 import { hasOriginalSourceFileSurface, type OriginalSpaceSelectionState } from './original-space-navigation'
 import { mintObjectId } from '@agentmux/core/object-id'
-import type { FileDocument, WorkspaceFileReadResult } from '../../../shared/contracts'
+import type { FileDocument, WorkspaceFileReadResult, WorkspaceSshFileTarget } from '../../../shared/contracts'
 import { activateTab, addTab, addTabOccurrence, groupIds, removeTab, type WorkspaceLayout } from '@agentmux/layout'
 import {
   createWorkbenchTab,
@@ -44,9 +44,9 @@ export type FileWorkbenchState = {
 
 export type FileDocumentIssue =
   | { kind: 'changed'; observed: FileDocument; noteMerge?: { baseContent: string; proposedContent: string; reason: string; observedIsDraft?: true; earlierInput?: true }; operationIssue?: { kind: 'write-unknown' | 'write-error' | 'read-error'; code: string; message: string } }
-  | { kind: 'binary'; revision: string; byteLength: number }
+  | { kind: 'binary'; revision: string; byteLength: number; sshTarget?: WorkspaceSshFileTarget }
   | { kind: 'deleted' }
-  | { kind: 'read-error'; code: string; message: string }
+  | { kind: 'read-error'; code: string; message: string; sshTarget?: WorkspaceSshFileTarget }
   | { kind: 'write-error'; code: string; message: string }
   | { kind: 'write-unknown'; code: string; message: string; attempted: { content: string; expectedRevision: string | null; generation: number; resource: { hostId: string; path: string }; source?: FileDocument['readSource'] }; checkMessage?: string }
 
@@ -513,7 +513,7 @@ export function reduceDocumentRead(
     documentObservationGenerations,
     documentIssues: { ...state.documentIssues, [key]: {
       kind: 'read-error', code: 'WORKSPACE_FILE_BECAME_BINARY',
-      message: 'The file on disk is binary. The existing text buffer is preserved; open it externally to inspect the new file.'
+      message: 'The file on disk is binary. The existing text buffer is preserved.'
     } }
   }
   // A recovered observation is not approval to discard a buffer whose prior

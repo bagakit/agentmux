@@ -14,8 +14,9 @@ import { constants, type BigIntStats } from 'node:fs'
 import { lstat, open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, relative, resolve, sep } from 'node:path'
 import { posix } from 'node:path'
+import { ORIGINAL_FILE_HOST_CHANGED } from '../shared/contracts.js'
 import type { Readable, Writable } from 'node:stream'
-import type { ExecutionHost } from '@agentmux/core'
+import type { CommandResult, ExecutionHost } from '@agentmux/core'
 import type { NoteFileWitness } from '@agentmux/core/note-history'
 import {
   WORKSPACE_FILE_MAX_BYTES, WORKSPACE_FILE_MAX_READ_BYTES,
@@ -493,11 +494,17 @@ async function runLocalObserver(
 }
 
 async function remoteRealPath(host: ExecutionHost, path: string, signal?: AbortSignal): Promise<string> {
-  const result = await host.run('realpath', ['--', path], { timeoutMs: 15_000, ...(signal ? { signal } : {}) })
+  const result = await host.run('realpath', ['--', path], { timeoutMs: 15_000, captureStdoutBytes: true, ...(signal ? { signal } : {}) })
   if (result.exitCode !== 0) {
     throw new Error(result.stderr.trim() || `Could not resolve ${basename(path)}`)
   }
-  return result.stdout.trim()
+  // Like the directory probe, remove only realpath's one record LF. The path
+  // itself may end with whitespace, CR, or one or more literal newlines.
+  const output = result.stdoutBytes && new TextDecoder('utf-8', { fatal: true }).decode(result.stdoutBytes)
+  if (!output || !output.startsWith('/') || !output.endsWith('\n') || output.includes('\0')) {
+    throw Object.assign(new Error('The original remote canonical path could not be confirmed.'), { code: 'REMOTE_WORKSPACE_FILE_PATH_UNCONFIRMED' })
+  }
+  return output.slice(0, -1)
 }
 
 // One connection plus a bounded directory observation, rather than one connection per ancestor.
@@ -534,6 +541,8 @@ const REMOTE_DIRECTORY_READ_SCRIPT = [
   "printf '%s\\0' \"$canonical\"",
   'exec find "$canonical/." ! -name . -prune -exec sh -c "$list_script" agentmux-list {} +'
 ].join('\n')
+
+const REMOTE_FILE_READ_MAX_BYTES = 4 * 1024 * 1024
 
 // A bounded read pins the parent and then the file. Path validation alone cannot
 // protect a later pathname open against a symlink/rename between SSH calls.
@@ -928,62 +937,53 @@ export class WorkspaceFiles {
     try {
       const host = this.hostFor(workspace.hostId)
       if (host.kind === 'local') return await this.ordinary.read(workspace, requestedPath, budget)
+      const assertOriginalHost = () => {
+        if (this.hostFor(workspace.hostId) !== host) throw Object.assign(new Error(ORIGINAL_FILE_HOST_CHANGED.message), { code: ORIGINAL_FILE_HOST_CHANGED.code })
+      }
+      const limit = Math.min(budget?.maxFileBytes ?? REMOTE_FILE_READ_MAX_BYTES, REMOTE_FILE_READ_MAX_BYTES)
+      const count = String(limit + 1)
+      const options = { timeoutMs: 15_000, maxOutputBytes: limit + 1, captureStdoutBytes: true, ...(budget?.signal ? { signal: budget.signal } : {}) }
+      let result: CommandResult
       if (budget) {
-        // Preserve remote text resources through the existing Host transport. Both the
-        // producer and receiving transport are bounded, including a file that grows.
         const resolved = await remoteExistingPathWithin(host, workspace.path, requestedPath, budget.signal)
-        const limit = Math.min(budget.maxFileBytes, 4 * 1024 * 1024)
-        const result = await host.run('sh', ['-c', REMOTE_BOUNDED_READ_SCRIPT,
-          'agentmux-bounded-read', resolved.root, posix.dirname(resolved.target), posix.basename(resolved.target), String(limit), String(limit + 1)],
-          { timeoutMs: 15_000, maxOutputBytes: limit + 1, ...(budget.signal ? { signal: budget.signal } : {}) })
-        budget.signal?.throwIfAborted()
-        if (result.exitCode === 3) return { status: 'directory' }
-        const bytes = Buffer.from(result.stdout)
-        if (result.exitCode === 4 || bytes.byteLength > limit)
-          throw Object.assign(new Error(`File content exceeds the ${limit / 1024 / 1024} MiB remote read budget. The original file was kept.`), { code: 'WORKSPACE_FILE_BYTE_LIMIT' })
-        if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'The original remote file could not be read.')
-        budget.onReadCost?.({ payloadBytes: bytes.byteLength })
-        if (fileBytesAreBinary(bytes)) return { status: 'binary', path: requestedPath, revision: revisionFor(bytes), byteLength: bytes.byteLength }
-        return { status: 'read', document: { path: requestedPath, content: result.stdout, revision: revisionFor(bytes) } }
+        assertOriginalHost()
+        result = await host.run('sh', ['-c', REMOTE_BOUNDED_READ_SCRIPT,
+          'agentmux-bounded-read', resolved.root, posix.dirname(resolved.target), posix.basename(resolved.target), String(limit), count], options)
+      } else {
+        // Explorer reads can follow links along the original route. Limit the producer
+        // and keep directory classification on the same command as the read.
+        const path = await remoteReadablePath(host, workspace.path, requestedPath)
+        assertOriginalHost()
+        result = await host.run('sh', ['-c', 'if [ -d "$1" ]; then exit 3; fi; exec head -c "$2" < "$1"', 'agentmux-read', path, count], options)
       }
-      const path = await remoteReadablePath(host, workspace.path, requestedPath)
-      // Ask once: if the target is a directory, exit 3 so the caller can reveal it; otherwise stream
-      // it. Folding the classification into the same round-trip avoids a locale-fragile "Is a
-      // directory" stderr parse and keeps directory a first-class answer, not a decoded error.
-      const result = await host.run(
-        'sh',
-        ['-c', 'if [ -d "$1" ]; then exit 3; fi; exec cat -- "$1"', 'agentmux-read', path],
-        {
-          timeoutMs: 15_000,
-          maxOutputBytes: 4 * 1024 * 1024
-        }
-      )
+      budget?.signal?.throwIfAborted()
+      assertOriginalHost()
       if (result.exitCode === 3) return { status: 'directory' }
-      if (result.exitCode !== 0) {
-        throw new Error(result.stderr.trim() || `Could not read ${basename(path)}`)
+      const bytes = result.stdoutBytes
+      if ((budget && result.exitCode === 4) || (result.exitCode === 0 && bytes && bytes.byteLength > limit)) {
+        throw Object.assign(new Error(`File content exceeds the ${limit}-byte remote read budget. The original file was kept.`), { code: 'WORKSPACE_FILE_BYTE_LIMIT' })
       }
-      const bytes = Buffer.from(result.stdout)
-      return {
-        status: 'read',
-        document: { path: requestedPath, content: result.stdout, revision: revisionFor(bytes) }
-      }
+      if (result.exitCode !== 0) throw new Error(result.stderr.trim() || 'The original remote file could not be read.')
+      if (!bytes) throw Object.assign(new Error('The original remote file bytes could not be confirmed.'), { code: 'REMOTE_WORKSPACE_FILE_BYTES_UNCONFIRMED' })
+      budget?.onReadCost?.({ payloadBytes: bytes.byteLength })
+      const revision = revisionFor(bytes)
+      if (fileBytesAreBinary(bytes)) return { status: 'binary', path: requestedPath, revision, byteLength: bytes.byteLength }
+      return { status: 'read', document: { path: requestedPath, content: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('utf8'), revision } }
     } catch (error) {
       if (budget) {
         const readCost = (error as { readCost?: WorkspaceFileByteRead['readCost'] }).readCost
         if (readCost) budget.onReadCost?.(readCost)
         budget.signal?.throwIfAborted()
       }
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
-        return { status: 'deleted' }
-      }
+      // Only the local filesystem owner can confirm absence. ENOENT here can
+      // be a failure to spawn SSH while the original remote file still exists.
       return resultError(error)
     }
   }
 
   /**
-   * 读一份文件的**原始字节**，给书签打开这条窄路径用。`read()` 把字节过 `toString('utf8')` 返回
-   * string——二进制 `.webloc`（`bplist00`）过这一步会被破坏，取不回 URL。这里不走那步，直接把 Buffer
-   * 交出去，让 `main/bookmark-file.ts` 拿真字节喂 `plutil`。
+   * 读一份文件的原始字节，供 `main/bookmark-file.ts` 交给 `plutil` 解析书签。
+   * 普通 `read()` 承载文本正文或二进制修订元数据，书签需要原始 `.webloc` 内容。
    *
    * **刻意不扩 `WorkspaceFileReadResult`**：那是全仓共用的读路径，为书签一个用例给它加一档字节返回会让
    * 每个消费者多分一次叉。这条只被 `files:readBookmark` 一个 handler 调，是一条窄路径。realpath
