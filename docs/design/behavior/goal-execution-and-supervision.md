@@ -141,6 +141,10 @@ New Goal 与已有 Goal 的讨论关系只定义于[显式新建与专属讨论]
 
 本节是 Goal 持续推进（loop）语义的唯一定义；Mote 中的入口与回访摘要只引用这里。
 
+**Loop** 是对当前 Goal 工作轮次的显式授权。开启后，现有 Continuous 按保存的间隔向准确 Supervisor 发出 Goal 接续协议。首轮和后续每轮先核对 Goal、Ticket、项目现状和原回执，推进可做的项并写回原 Goal。已无 Agent 可做的事时显示实际等待原因；原范围内出现新工作时按原授权接续。终局结束这轮 Loop。尚未开启 Loop 时，符合资格的工作仍可走一次性的 Supervisor 提醒。
+
+用户可以关闭 Loop，并在同一有效范围内恢复。间隔和附加指令可就地调整，作用于未来轮次，保留已经冻结或发出的原输入及其回执。附加指令是原样保留的用户文本，随后可见，不改变内置协议、Goal 许可或验收权。Settings → Goals 的初始间隔和默认指令只用于下一次开启新 Loop；保存默认值不会启动或改写已保存的 Loop。Linux CLI 和 Desktop 向同一 Host 提交原 Goal、Loop、版本及 operation；Supervisor 对话和看板读取同一调度记录。
+
 确认的 Goal 可以由明确指定的单一 Loop Supervisor 持续推进；该准确 Session 必须属于负责人。持续推进是有限开始之外的单独授权，默认不开启。未指定 Supervisor 时详情引导选择，Continue 的启动操作在准确 Supervisor 明确后可用；有多个候选时由用户明确选择，不借最后关联项、背景 Space、名称或当前目录猜测。原 loop 的检查和控制不被新的选择状态遮蔽。原 `goal.start` 通过可选 continuation 授权，绑定原 Goal ID、已确认 alignment revision、Supervisor 的准确 Host／Session／Provider／cwd 与同一业务 operationId；未提供 continuation 仍是原有限开始。一次开始的业务 operationId 与后续每次 tick 各自准确留存，丢失回执按原操作核对，未确认时不重复发送，也不创建替代 Session。原 `goal.inspect` 按该 Goal 投影原续跑 Manager 的准确目标、状态与原操作回执，读不创建调度或复制 Goal 账本。原 `goal.continuation-action` 以准确 Goal/loop、预期 revision 与业务 operationId 沿同一 Manager 执行暂停、恢复、停止或检查；普通日历 `schedule.*` 不承载 interval 续跑。Goal 续跑与日历消息共用同一个持久调度时钟和 Core 输入事务，各自保留业务语义；Goal 生命周期只由 Goal owner 解释，Core 的续跑来源与调度不新增 Mote、Demand 或 UI 依赖。RPC/CLI/GUI 与连接设备对同一操作、版本和结果使用一致语义。
 
 工作流可配置一次 Goal 持续推进的最大并行派工和新增尝试数。自动派工明确引用这次已授权的持续推进，原 Goal owner 在保存新尝试的同一事务核对额度与范围。总量计入同一轮已准备的派工，并行只计仍属当前节点且尚无报告的尝试。已准备但效果未知的原操作按原身份继续对账，当前已开始的工作正常推进。额度耗尽时从原计划查看已完成结果及尚待派工的工作，并按对应原因提高额度或等待执行回报。允许的执行者、Host 和项目资源沿原派工授权。
