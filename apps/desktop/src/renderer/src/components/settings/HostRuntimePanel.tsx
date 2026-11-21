@@ -1,3 +1,4 @@
+import { readSavedHostResources, sameNodeResourceRevision } from './saved-host-resource-reader'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { NodeOwnerTarget } from '../../../../shared/node-publishing'
 import type { NodeResources } from '@agentmux/core/node-publishing'
@@ -78,41 +79,27 @@ export function HostRuntimePanel({ host, committed, active, ownerTarget }: { hos
       }
     }
     const readNode = async () => {
-      let privateIssue: string | undefined
       try {
         if (!runtimeId) {
           const original = await api.nodePublishing.call('node.inspect', { hostId: host.id }, controller.signal)
           runtimeId = original.node.runtimeId
         }
-        let reply: NodeResources
-        try {
-          reply = await api.nodePublishing.owner(ownerTarget ?? { hostId: host.id, expectedRuntimeId: runtimeId }, 'settings.node.resources', {}, controller.signal)
-        } catch (error) {
-          controller.signal.throwIfAborted()
-          privateIssue = error instanceof Error ? error.message : String(error)
-          // Published observation is an existing independent capability. A denied
-          // private source cannot remove it or promote its original caller.
-          reply = await api.nodePublishing.call('node.resources', { hostId: host.id, expectedRuntimeId: runtimeId }, controller.signal)
-        }
+        const { reply, access, privateIssue } = await readSavedHostResources(api.nodePublishing,
+          ownerTarget ?? { hostId: host.id, expectedRuntimeId: runtimeId }, controller.signal)
         if (controller.signal.aborted) return
         setState(previous => {
           const next: State = { ...(previous.target === target ? previous : { target }) }
-          if (reply.node.runtimeId !== runtimeId) {
-            next.nodeError = 'Resource identity differs from this saved Runtime. The original connection is kept.'
-            next.frames = [...(next.frames ?? []), { at: Date.now(), sample: null }].slice(-120)
-          } else {
-            next.nodeReply = reply; next.nodeError = undefined
-            next.nodePrivate = privateIssue === undefined
-            next.nodeNotice = privateIssue ? `Private service read unavailable: ${privateIssue}. ${reply.status === 'withheld' ? 'Published resources are not shared by this node.' : 'Showing the node’s published measurements.'}` : undefined
-            if (previous.nodePrivate !== undefined && previous.nodePrivate !== next.nodePrivate) next.frames = []
-            if (reply.status === 'withheld') next.frames = []
-            else if (reply.status === 'available') next.frames = appendNodeSample(next.frames ?? [], reply.sample)
-            else next.frames = [...(next.frames ?? []), { at: Date.now(), sample: null }].slice(-120)
-          }
+          const isPrivate = access === 'private'
+          if (next.nodePrivate !== isPrivate || next.nodeReply && !sameNodeResourceRevision(next.nodeReply, reply)) next.frames = []
+          next.nodeReply = reply; next.nodeError = undefined; next.nodePrivate = isPrivate
+          next.nodeNotice = privateIssue ? `Private service read unavailable: ${privateIssue}. ${reply.status === 'withheld' ? 'Published resources are not shared by this node.' : 'Showing the node’s published measurements.'}` : undefined
+          if (reply.status === 'withheld') next.frames = []
+          else if (reply.status === 'available') next.frames = appendNodeSample(next.frames ?? [], reply.sample)
+          else next.frames = [...(next.frames ?? []), { at: Date.now(), sample: null }].slice(-120)
           return next
         })
       } catch (error) {
-        if (!controller.signal.aborted) setState(previous => ({ ...(previous.target === target ? previous : { target }), nodeError: privateIssue ? `Private service read unavailable: ${privateIssue}. Published resources unavailable: ${error instanceof Error ? error.message : String(error)}` : error instanceof Error ? error.message : String(error), frames: [...(previous.target === target ? previous.frames ?? [] : []), { at: Date.now(), sample: null }].slice(-120) }))
+        if (!controller.signal.aborted) setState(previous => ({ ...(previous.target === target ? previous : { target }), nodeError: error instanceof Error ? error.message : String(error), frames: [...(previous.target === target ? previous.frames ?? [] : []), { at: Date.now(), sample: null }].slice(-120) }))
       }
     }
     const readAgents = async (kind: 'records' | 'running') => {

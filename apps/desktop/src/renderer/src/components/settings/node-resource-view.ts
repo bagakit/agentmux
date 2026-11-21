@@ -1,9 +1,10 @@
+import { sameNodeResourceRevision } from './saved-host-resource-reader'
 import type { NodeResourceSample } from '@agentmux/core/node-publishing'
 export type NodeSampleFrame = { at: number; sample: NodeResourceSample | null }
 export type NodeTrendPoint = { at: number; hostCpu: number | null; coreCpu: number | null; memoryGiB: number | null; coreGiB: number | null; ioRead: number | null; ioWrite: number | null; ioReadTotal: number | null; ioWriteTotal: number | null }
 const total = (cpu: NodeResourceSample['cpu'] & { state: 'available' }) => cpu.value.userMs + cpu.value.niceMs + cpu.value.systemMs + cpu.value.idleMs + cpu.value.irqMs
 export function sameNodeProcess(a: NodeResourceSample, b: NodeResourceSample) {
-  return a.node.runtimeId === b.node.runtimeId && a.node.ownerInstanceId === b.node.ownerInstanceId && a.processId === b.processId
+  return sameNodeResourceRevision(a, b) && a.processId === b.processId
 }
 /** Only comparable cumulative producer samples form an interval. Missing points remain gaps. */
 export function nodeTrendPoints(frames: readonly NodeSampleFrame[]): NodeTrendPoint[] {

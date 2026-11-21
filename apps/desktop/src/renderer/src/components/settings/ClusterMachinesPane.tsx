@@ -1,3 +1,4 @@
+import { sameNodeResourceRevision } from './saved-host-resource-reader'
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { SemanticIcon, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { SearchInput } from '@agentmux/client-ui/input'
@@ -108,8 +109,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
           setRows(current => {
             const previous = current[id]?.key === key ? current[id] : undefined
             const same = previous?.read?.access === read.access && previous.read.carrier.kind === read.carrier.kind && previous.read.carrier.id === read.carrier.id
-              && previous.read.reply.policyRevision === read.reply.policyRevision
-              && previous.read.reply.node.runtimeId === read.reply.node.runtimeId && previous.read.reply.node.ownerInstanceId === read.reply.node.ownerInstanceId
+              && sameNodeResourceRevision(previous.read.reply, read.reply)
             const lastSample = read.reply.status === 'available' ? read.reply.sample : read.reply.status === 'unavailable' && same ? previous?.lastSample : undefined
             const frames = read.reply.status === 'available' ? appendNodeSample(same ? previous!.frames : [], read.reply.sample) : read.reply.status === 'unavailable' && same ? previous!.frames : []
             return { ...current, [id]: { key, phase: 'reading', read, lastSample, frames, completedAt: Date.now() } }

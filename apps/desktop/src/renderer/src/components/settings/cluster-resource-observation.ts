@@ -2,6 +2,7 @@ import type { NodeResources } from '@agentmux/core/node-publishing'
 import type { HostRouteEdge } from '@agentmux/core/host-route'
 import type { HostConfig } from '../../../../shared/contracts'
 import type { DesktopNodePublishingPort } from '../../../../shared/node-publishing'
+import { confirmNodeResources, readSavedHostResources, type HostResourceRead } from './saved-host-resource-reader'
 import type { SavedDevice } from './saved-mesh-devices'
 
 type RelaySource = Pick<HostRouteEdge, 'edgeId' | 'label'> & { runtimeId: string }
@@ -53,23 +54,10 @@ const interval = (signal: AbortSignal) => new Promise<void>((resolve, reject) =>
 async function readSavedHost(host: HostConfig, port: DesktopNodePublishingPort, signal: AbortSignal, originalRuntimeId?: string) {
   const runtimeId = (host.kind === 'ssh' ? host.runtimeId : undefined) ?? originalRuntimeId
     ?? (await port.call('node.inspect', { hostId: host.id }, signal)).node.runtimeId
-  let access: 'private' | 'published' = 'private', privateIssue: string | undefined
+  let previous: HostResourceRead | undefined
   return async (): Promise<ClusterResourceRead> => {
-    signal.throwIfAborted()
-    let reply: NodeResources
-    if (access === 'private') {
-      try { reply = await port.owner({ hostId: host.id, expectedRuntimeId: runtimeId }, 'settings.node.resources', {}, signal) }
-      catch (cause) { signal.throwIfAborted(); privateIssue = message(cause); access = 'published'; reply = await port.call('node.resources', { hostId: host.id, expectedRuntimeId: runtimeId }, signal) }
-    } else reply = await port.call('node.resources', { hostId: host.id, expectedRuntimeId: runtimeId }, signal)
-    signal.throwIfAborted()
-    checkSample(reply, runtimeId)
-    return { reply, access, carrier: { kind: 'host', id: host.id }, ...(privateIssue ? { privateIssue } : {}) }
-  }
-}
-
-function checkSample(reply: NodeResources, runtimeId: string) {
-  if (reply.node.runtimeId !== runtimeId || reply.status === 'available' && (reply.sample.node.runtimeId !== reply.node.runtimeId || reply.sample.node.ownerInstanceId !== reply.node.ownerInstanceId || reply.sample.policyRevision !== reply.policyRevision)) {
-    throw new Error('Measurements belong to another original Runtime or resource revision. This saved connection is retained.')
+    previous = await readSavedHostResources(port, { hostId: host.id, expectedRuntimeId: runtimeId }, signal, previous)
+    return { ...previous, carrier: { kind: 'host', id: host.id } }
   }
 }
 
@@ -90,7 +78,7 @@ export async function observeClusterResources(machine: ClusterMachine, port: Des
       const reply = await read()
       signal.throwIfAborted()
       if (!reply) throw new Error('This saved device link still needs pairing.')
-      checkSample(reply, runtimeId)
+      confirmNodeResources(reply, runtimeId)
       return { reply, access: 'published', carrier }
     }
   }
