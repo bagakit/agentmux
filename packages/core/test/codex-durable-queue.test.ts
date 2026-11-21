@@ -48,6 +48,7 @@ async function fixture() {
   closes.push(async () => await rm(root, { recursive: true }))
   const executable = join(root, 'native executable'), path = join(root, 'rollout-original.jsonl'), trace = join(root, 'rpc.jsonl'), control = join(root, 'control.json')
   await copyFile(fileURLToPath(new URL('./fixtures/codex-queue-rpc.mjs', import.meta.url)), executable); await chmod(executable, 0o700)
+  await writeFile(trace, '')
   await writeFile(path, JSON.stringify({ type: 'session_meta', payload: { id: source.nativeSessionId, source: 'cli' } }) + '\n')
   const file = async (path: string): Promise<NativeProcessFile> => { const value = await stat(path, { bigint: true })
     return { processId: 700002, processGroup: 700001, descriptor: '12', path, device: value.dev, inode: value.ino, access: 'u' } }
@@ -251,6 +252,52 @@ it.each(['admitted', 'unknown', 'retained'] as const)('keeps external conversati
   expect(calls[0].params.input[0].text).toContain(body)
   expect(calls[0].params.input[0].text).toContain(sender.actor.userId)
   expect(assertCurrent).toHaveBeenCalled()
+  expect(h.inner.kernel.input).not.toHaveBeenCalled()
+  expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+  expect((await h.client.readAgentSession(key.agentSessionId))!.run).toEqual(original.run)
+})
+
+it.each(['admitted', 'unknown', 'retained'] as const)('Browser task uses the original queue when its result is %s', async scenario => {
+  const h = await rpcOwnerFixture(['recipient']); closes.push(h.close)
+  const f = await fixture()
+  if (scenario === 'unknown') await f.update({ failure: 'lost-ack' })
+  if (scenario === 'retained') await f.update({ queueReadResult: null })
+  const original = (await h.store.readMetadata('recipient'))!
+  await h.store.compareAndSwapMetadata(original, { ...original, workspacePath: f.root, nativeHandle: f.context.nativeHandle, updatedAt: Date.now() })
+  await h.inner.registry.load('local')
+  h.inner.kernel.status = vi.fn(async id => ({ ...h.run(id), pid: 700001, workspacePath: f.root }))
+  const rpc = new AgentMuxRpcService({ coreClients: h.coreClients })
+  const actor = { principal: { kind: 'user' as const, id: 'private-browser-person' } }
+  const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: original.run, submissionId: 'original-browser-task' }
+  const input = { agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: key.submissionId,
+    execution: 'immediate' as const, admissionIntent: { kind: 'session-conversation' as const }, prompt: 'Original Browser handoff task' }
+  const submit = () => rpc.call('agent.input.submit', input, actor)
+  const inspect = () => rpc.call('agent.input.inspect', { key }, actor).then(result => result.input)
+  await submit()
+  if (scenario === 'retained') {
+    const waiting = await vi.waitFor(async () => {
+      const receipt = await inspect()
+      expect(receipt).toMatchObject({ key, status: 'waiting', admission: null,
+        control: { waiting: { phase: 'input-environment' } } })
+      return receipt!
+    }, { timeout: 5000 })
+    expect((await f.readTrace()).every(row => row.method !== 'thread/queue/add')).toBe(true)
+    await f.update({ queueReadResult: undefined })
+    await rpc.call('agent.input.rejoin', { ref: waiting.ref }, actor)
+  }
+  const outcome = scenario === 'unknown' ? 'unknown' : 'admitted'
+  const receipt = await vi.waitFor(async () => {
+    const result = await inspect()
+    expect(result).toMatchObject({ key, status: outcome, admission: { admission: { native: {
+      outcome, plan: { operation: 'queue-idle', threadId: source.nativeSessionId }
+    } } } })
+    return result
+  }, { timeout: 5000 })
+  await submit()
+  expect(await inspect()).toEqual(receipt)
+  const sends = (await f.readTrace()).filter(row => row.method === 'thread/queue/add')
+  expect(sends).toHaveLength(1)
+  expect(sends[0].params.input[0].text).toContain(input.prompt)
   expect(h.inner.kernel.input).not.toHaveBeenCalled()
   expect(h.inner.kernel.stop).not.toHaveBeenCalled()
   expect((await h.client.readAgentSession(key.agentSessionId))!.run).toEqual(original.run)

@@ -5,12 +5,13 @@ import { join } from 'node:path'
 
 // Establish isolation before test modules import Core. A fixture's vi.unstubAllEnvs()
 // can only restore this private baseline, never the launching user's journal.
-const objectCli = process.env.AGENTMUX_TEST_OBJECT_CLI
+const fixtureOverrides = Object.fromEntries(['AGENTMUX_TEST_OBJECT_CLI', 'AGENTMUX_TEST_CODEX_BINARY', 'AGENTMUX_TEST_CODEX_VERSION']
+  .flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]]]))
 function selectPrivate(root) {
   for (const key of Object.keys(process.env)) if (/^(AGENTMUX_|CTXMUX_)/.test(key)) delete process.env[key]
   Object.assign(process.env, { AGENTMUX_RUNTIME_DIRECTORY: join(root, 'runtime'), AGENTMUX_STATE_DIRECTORY: join(root, 'state'),
     AGENTMUX_AGENT_SESSION_STORE: join(root, 'sessions.json'), AGENTMUX_MESSAGE_QUEUE_PATH: join(root, 'messages.ndjson'),
-    ...(objectCli ? { AGENTMUX_TEST_OBJECT_CLI: objectCli } : {}) })
+    ...fixtureOverrides })
 }
 const baseline = await mkdtemp(join(tmpdir(), 'amux-schedule-baseline-'))
 selectPrivate(baseline)

@@ -32,7 +32,11 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs() })
 /** Real Codex, kernel identity, native writer and durable queue. Core's
  * Runtime status/byte port is the explicit fixture boundary; no real model or
  * user Run participates. A native protocol receipt is not model task adoption. */
-it.runIf(process.platform === 'darwin').each(['wrapper', 'direct'] as const)('public A2A reference reaches the original %s native thread and MID remains queryable', async carrier => {
+it.runIf(process.platform === 'darwin').each([
+  { carrier: 'wrapper', title: 'public A2A reference reaches the original wrapper native thread and MID remains queryable' },
+  { carrier: 'direct', title: 'public A2A reference reaches the original direct native thread and MID remains queryable' },
+  { carrier: 'browser', title: 'Browser task reaches the original native conversation and retains its input claim' }
+] as const)('$title', async ({ carrier }) => {
   const command = process.env.AGENTMUX_TEST_CODEX_BINARY ?? 'codex'
   const version = process.env.AGENTMUX_TEST_CODEX_VERSION ?? '0.169.0'
   const h = await rpcOwnerFixture(['sender', 'recipient']), root = h.root, home = join(root, 'native-home'), helper = join(root, 'native-process-proof')
@@ -97,6 +101,27 @@ it.runIf(process.platform === 'darwin').each(['wrapper', 'direct'] as const)('pu
     h.client.onEvent(event => coreEvents.push(event))
     await vi.waitFor(async () => expect((await h.client.statusAgent('recipient')).session.semanticStatus?.state).toBe('done'), { timeout: 10_000, interval: 50 })
     server = new AgentMuxControlServer({ socketPath: join(root, 'control.sock'), coreClients: h.coreClients }); await server.start()
+    if (carrier === 'browser') {
+      recipient = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+      const key = { kind: 'prompt' as const, agentSessionId: 'recipient', expectedRun: saved.run, submissionId: 'original-browser-handoff' }
+      const input = { agentSessionId: key.agentSessionId, expectedRun: key.expectedRun, operationId: key.submissionId,
+        admissionIntent: { kind: 'session-conversation' as const }, execution: 'immediate' as const, prompt: 'PRIVATE_QUEUE_BROWSER_TASK_ORIGINAL' }
+      await recipient.call('agent.input.submit', input)
+      const claim = await vi.waitFor(async () => {
+        const { input: receipt } = await recipient!.call('agent.input.inspect', { key })
+        expect(receipt).toMatchObject({ key, status: 'admitted', admission: { admission: { native: {
+          outcome: 'admitted', plan: { operation: 'queue-idle', threadId: nativeId }
+        } } } })
+        return receipt!.admission!.admission!
+      }, { timeout: 12_000 })
+      await recipient.call('agent.input.submit', input)
+      await vi.waitFor(() => expect(inputs.filter(text => text === claim.intent!.prompt)).toHaveLength(1), { timeout: 15_000 })
+      expect(claim.intent!.prompt).toContain(input.prompt)
+      expect((await h.client.statusAgent(key.agentSessionId)).run).toMatchObject({ runId: saved.run.runId, pid: child.pid!, state: 'running' })
+      expect(h.inner.kernel.input).not.toHaveBeenCalled()
+      expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+      return
+    }
     sender = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path }, credentials: h.credentials })
     recipient = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path }, credentials: { ...h.credentials, agentSessionId: 'recipient' } })
     const mid = 'native-queue-original-mid', body = 'PRIVATE_QUEUE_ORIGINAL_BODY stays in the Core Inbox'
