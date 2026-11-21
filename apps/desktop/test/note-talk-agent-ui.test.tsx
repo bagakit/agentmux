@@ -12,11 +12,18 @@ import type { AppConfig } from '../src/shared/contracts'
 
 
 // Menus remain a small UI boundary; the real Recall/Launcher consumer is covered by note-agent-context.test.ts.
-const fixture = vi.hoisted(() => ({ state: {} as ReturnType<typeof import('../src/renderer/src/store').useAppStore.getState> }))
-vi.mock('../src/renderer/src/store', () => ({ useAppStore: Object.assign(
+const fixture = vi.hoisted(() => ({ state: {} as ReturnType<typeof import('../src/renderer/src/store').useAppStore.getState>,
+  deleteNote: vi.fn(), library: {} as import('@agentmux/core/notebook-catalog').NotebookState, change: vi.fn() }))
+vi.mock('../src/renderer/src/store', () => ({ deleteRecallNoteFile: fixture.deleteNote, compareAndSwapCapsuleQuestionEditor: vi.fn(), flushCapsuleQuestionEditors: vi.fn(), useAppStore: Object.assign(
   (selector: (state: typeof fixture.state) => unknown) => selector(fixture.state),
   { getState: () => fixture.state, getInitialState: () => fixture.state, subscribe: () => () => {} }) }))
-vi.mock('../src/renderer/src/lib/notebook-library', () => ({ notebookPageResourceMatches: () => true, changeNotebook: vi.fn() }))
+vi.mock('../src/renderer/src/lib/notebook-library', async importOriginal => {
+  const original = await importOriginal<typeof import('../src/renderer/src/lib/notebook-library')>()
+  return { ...original, notebookPageResourceMatches: () => true, changeNotebook: fixture.change,
+    useNotebookLibrary: Object.assign(
+      (select: (value: { state: typeof fixture.library }) => unknown) => select({ state: fixture.library }),
+      { getState: () => ({ state: fixture.library }) }) }
+})
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { NotebookNavigation, NotebookHome } from '../src/renderer/src/components/NotebookNavigation'
 const book: Notebook = { notebookId: 'quick-notes', name: 'Notes', createdAt: 1 }
@@ -49,13 +56,70 @@ async function rightClickB() {
 async function escape() { await act(async () => (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))) }
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); opened.mockReset(); talked.mockReset()
+  fixture.change.mockReset().mockResolvedValue(undefined)
+  fixture.deleteNote.mockReset().mockResolvedValue(undefined)
   fixture.state = { config, documents: {}, sessions: [], executorDetections: {}, hostExecutorInventories: {}, spatialRequests: {},
-    noteCanvasLayouts: {}, noteCanvasSaveIssues: {}, saveNoteCanvasPresentation: vi.fn(async () => undefined), mainSurface: 'recall', recallNotebookId: book.notebookId, recallNoteId: 'A', recallZoneSelection: null } as unknown as typeof fixture.state
+    noteCanvasLayouts: {}, noteCanvasSaveIssues: {}, saveNoteCanvasPresentation: vi.fn(async () => undefined), mainSurface: 'recall', recallNotebookId: book.notebookId, recallNoteId: 'A', recallZoneSelection: null,
+    sourceFilesInputs: { selections: {}, pending: {}, creations: {}, folderRequests: {} } } as unknown as typeof fixture.state
   installNoteCanvasGeometry()
   const catalog = emptyNotebookState(); catalog.pages = { A:a, B:b }
+  fixture.library = catalog
   vi.spyOn(api.notebooks, 'graph').mockResolvedValue({ catalog, graph: { catalogRevision: catalog.revision, scope: { kind: 'catalog' }, scannedScope: 'catalog', completeness: 'unknown', observations: [a,b].map(page => ({ status: 'unknown', noteId: page.noteId, resource: page.resource, message: 'Original not read in this UI fixture' })), duplicateNoteIds: [], references: [], hierarchy: [] } })
   vi.spyOn(api.notebooks, 'onChange').mockImplementation(() => () => {})
   container = document.createElement('div'); document.body.appendChild(container); root = createClientUiRoot(container)
+})
+
+it('archives the right-clicked page independently of the selected page and restores the original ancestor', async () => {
+  await render()
+  await rightClickB()
+  const item = (text: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.trim() === text)!
+  await act(async () => item('Archive page').click())
+  expect(fixture.change).toHaveBeenCalledExactlyOnceWith({ kind: 'archive', noteId: 'B' }, expect.any(String))
+  expect(fixture.deleteNote).not.toHaveBeenCalled()
+  fixture.library.pages = { A: { ...a, archivedAt: 1 }, B: { ...b, parentNoteId: 'A' } }
+  await rightClickB()
+  expect(item('Restore parent page')).toBeDefined()
+  await act(async () => item('Restore parent page').click())
+  expect(fixture.change).toHaveBeenLastCalledWith({ kind: 'restore', noteId: 'A' }, expect.any(String))
+  expect(opened).not.toHaveBeenCalled()
+})
+
+it('offers separate delete confirmation for the original Note and cancellation sends no mutation', async () => {
+  await render('sidebar')
+  const openDelete = async () => {
+    await rightClickB()
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.trim() === 'Delete Note file…')!
+    await act(async () => item.click())
+    await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog')?.textContent).toContain(b.title))
+  }
+  await openDelete()
+  await act(async () => button('Cancel').click())
+  expect(fixture.deleteNote).not.toHaveBeenCalled()
+  await openDelete()
+  await act(async () => button('Delete file').click())
+  expect(fixture.deleteNote).toHaveBeenCalledExactlyOnceWith(b)
+  expect(fixture.change).not.toHaveBeenCalled()
+  expect(opened).not.toHaveBeenCalled()
+})
+
+it('moves the exact original page from the directory without changing the active Note', async () => {
+  fixture.library.notebooks['other-book'] = { ...book, notebookId: 'other-book', name: 'Research' }
+  await render()
+  await rightClickB()
+  const move = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.trim() === 'Move to Notebook…')!
+  await act(async () => move.click())
+  await vi.waitFor(() => expect(document.querySelector('select[aria-label="Destination Notebook"]')).not.toBeNull())
+  const destination = document.querySelector<HTMLSelectElement>('select[aria-label="Destination Notebook"]')!
+  await act(async () => {
+    destination.value = 'other-book'
+    destination.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await act(async () => button('Move').click())
+  expect(fixture.change).toHaveBeenCalledExactlyOnceWith({
+    kind: 'move', noteId: 'B', notebookId: 'other-book', parentNoteId: null
+  }, expect.any(String))
+  expect(opened).not.toHaveBeenCalled()
+  expect(fixture.state.recallNoteId).toBe('A')
 })
 afterEach(async () => { await act(async () => { root.unmount(); await new Promise(resolve => setTimeout(resolve, 20)) }); document.body.replaceChildren(); vi.restoreAllMocks() })
 

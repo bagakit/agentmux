@@ -38,6 +38,7 @@ const root = createClientUiRoot(document.getElementById('root')!)
 root.render(<App />)
 Object.assign(window, { recallQuality: {
   ready: true,
+  archiveExample: () => changeNotebook({ kind: 'archive', noteId: 'quality-note-5' }),
   theme: (appAppearance: 'dark' | 'light') => flushSync(() => useAppStore.setState(state => ({ config: { ...state.config!, appearance: { ...state.config!.appearance, appAppearance } } }))),
   notice: () => flushSync(() => useAppStore.setState({ workbenchSaveWarning: 'The storage folder is temporarily unavailable.' })),
   facts: () => { const s = useAppStore.getState(); return { book: s.recallNotebookId, note: s.recallNoteId, tabs: s.tabs, layouts: s.layouts, dirty: s.dirtyDocuments } },

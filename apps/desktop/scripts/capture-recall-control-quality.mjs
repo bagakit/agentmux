@@ -8,7 +8,8 @@ import { build } from 'vite'
 import { runProbeProcess, listProbeProcesses } from './probe-process.mjs'
 const root=resolve(import.meta.dirname,'../../..'), fixture=join(root,'apps/desktop/scripts/fixtures/recall-control-quality')
 const workfaces=process.argv[3]==='--workfaces'
-assert.ok(!process.argv[3]||workfaces,'Only the explicit workfaces assessment is supported')
+const pageActions=process.argv[3]==='--page-actions'
+assert.ok(!process.argv[3]||workfaces||pageActions,'Use --workfaces or --page-actions for a targeted assessment')
 const mutation=process.argv[4]==='--mutate-stacking'
 assert.ok(!process.argv[4]||(workfaces&&mutation),'Mutation requires the original workfaces assessment')
 const evidence=resolve(process.argv[2]??join(root,'.tmp/ui-design-cohesion/recall-renderer')), require=createRequire(import.meta.url)
@@ -20,7 +21,7 @@ const receipt={schema:'agentmux.recall-control-quality.v1',passed:false,captureO
     : 'Original App, Recall, shared SurfaceModeSwitch, NotebookSelector, graph and full CSS. Private preview notebook metadata and original note data; Chromium pointer/keyboard events. User App and Sessions untouched. Real filesystem/editor retention is covered separately by recall-notebook-views tests.'}
 await mkdir(evidence,{recursive:true})
 try {
-  receipt.scope=workfaces?'Focus and Launcher original App assessment':'Recall controls and service notice'
+  receipt.scope=workfaces?'Focus and Launcher original App assessment':pageActions?'Recall directory page actions':'Recall controls and service notice'
   const owned=['apps/desktop/src/renderer/src/styles/recall.css','apps/desktop/src/renderer/src/styles/tokens.css','packages/client-ui/src/styles/palette.css', 'apps/desktop/src/renderer/src/components/NotebookViews.tsx','apps/desktop/src/renderer/src/components/NotebookNavigation.tsx','apps/desktop/src/renderer/src/components/NotebookSelector.tsx']
   if(workfaces)owned.push('apps/desktop/src/renderer/src/styles/focus.css','apps/desktop/src/renderer/src/styles/launcher.css','apps/desktop/src/renderer/src/components/GlobalFocusSurface.tsx','apps/desktop/src/renderer/src/components/LaunchOptionControls.tsx')
   receipt.owned=Object.fromEntries(await Promise.all(owned.map(async file=>[file,hash(await readFile(join(root,file)))])))
@@ -32,7 +33,7 @@ try {
   if(workfaces)for(const name of ['GlobalFocusSurface.tsx','LaunchOptionControls.tsx','NewTabSurface.tsx'])assert.ok(Object.keys(inputs).some(file=>file.endsWith('/'+name)),'Original workface consumer '+name)
   receipt.mutation={requested:mutation,applied:mutations};if(mutation)assert.equal(mutations.length,1,'One original Focus CSS layout rule is mutated')
   receipt.compiled=Object.fromEntries(await Promise.all((await readdir(join(compiled,'assets'))).filter(file=>file.endsWith('.css')).map(async file=>[file,hash(await readFile(join(compiled,'assets',file)))])))
-  const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;const logs=[]
+  const env={...process.env,...(pageActions?{AGENTMUX_RECALL_PAGE_ACTIONS:'1'}:{})};delete env.ELECTRON_RUN_AS_NODE;const logs=[]
   receipt.process=await runProbeProcess(require('electron'),[join(fixture,workfaces?'workfaces.cjs':'main.cjs'),join(compiled,'index.html'),temporary,evidence],{temporaryRoot:temporary,cwd:root,env,timeoutMs:60000,onLine:line=>logs.push(line)})
   await writeFile(join(evidence,'process.log'),logs.join('\n'));receipt.actual=JSON.parse(await readFile(join(evidence,'actual.json'),'utf8'))
   assert.equal(receipt.process.exitCode,0,receipt.actual.failure?.message);assert.equal(receipt.actual.passed,true)
