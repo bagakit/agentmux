@@ -85,7 +85,8 @@ Agent's current original input, read `input.reference.futureIntent.occurrenceAt`
 `input.reference.inputKey.attemptId` when present or `submissionId` otherwise. The Host
 checks the authenticated Agent and Run against the original accepted input. Use leaf help for
 summary, method-candidate and no-candidate formats. Read the same report after an unknown
-save. The original Run can retry the identical immutable body. A saved report preserves its
+save. The original Run can retry the identical immutable body and confirm the saved receipt
+even if input history is temporarily unavailable. A saved report preserves its
 attribution and source references. Native completion, candidate adoption and independent
 validation need their own evidence.
 
