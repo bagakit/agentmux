@@ -12,23 +12,33 @@ import type { ConfigStore } from '../src/main/config-store'
 import type { ScratchTopics } from '../src/main/scratch-topics'
 import type { WorkspaceFiles } from '../src/main/workspace-files'
 const preload = vi.hoisted(() => ({ api: null as AgentMuxPreloadApi | null, root: '', invoke: vi.fn(), handlers: new Map<string, Function>() }))
-vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn() },
+vi.mock('electron', () => ({ nativeTheme: Object.assign(new EventEmitter(), { shouldUseDarkColors: true }),
   contextBridge: { exposeInMainWorld: (_name: string, api: AgentMuxPreloadApi) => { preload.api = api } },
   ipcRenderer: { invoke: preload.invoke, on: vi.fn(), removeListener: vi.fn(), off: vi.fn(), send: vi.fn() }, webFrame: { getZoomFactor: () => 1 },
-  app: { getPath: () => preload.root, getAppPath: () => resolve('apps/desktop'), isPackaged: false },
+  app: Object.assign(new EventEmitter(), { getPath: () => preload.root, getAppPath: () => resolve('apps/desktop'), isPackaged: false }),
   ipcMain: { handle: (channel: string, handler: Function) => preload.handlers.set(channel, handler),
     removeHandler: (channel: string) => preload.handlers.delete(channel), on: vi.fn(), removeListener: vi.fn() },
-  clipboard: {}, dialog: {}, nativeImage: {}, shell: {}, safeStorage: { isAsyncEncryptionAvailable: async () => false }
+  clipboard: {}, dialog: {}, nativeImage: {}, shell: {}, globalShortcut: { register: () => false, unregister() {} },
+  safeStorage: { isAsyncEncryptionAvailable: async () => false }
 }))
 vi.mock('@agentmux/core', async importOriginal => ({ ...await importOriginal<typeof import('@agentmux/core')>(),
   AgentMuxControlServer: class { async start() {} async stop() {} }
 }))
 vi.mock('@agentmux/demand', () => ({ openDemandStore: () => ({ subscribe: () => () => {} }) }))
 vi.mock('../src/preload/theme-bootstrap', () => ({ projectInitialTheme: () => () => {} }))
-vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { async initialize() {} async dispose() {} } }))
+vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class {
+  storage = { setConfirmationHandler() {} }
+  cookieFiles = { setFileOwner() {}, setConfirmationHandler() {} }
+  extensions = { setConfirmationHandler() {} }
+  onChange() { return () => {} }
+  onEnvironmentApplicationChange() { return () => {} }
+  async cleanupApprovedTrash() {}
+  async initialize() {}
+  async dispose() {}
+} }))
 vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private-journal.json', BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { setPresentationWindowOwner() {} release() {} dispose() {} } }))
+vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { setPresentationWindowOwner() {} release() {} async flushProfileActivity() {} dispose() {} } }))
 vi.mock('../src/main/native-overlay-windows', () => ({ NativeOverlayWindows: class { dispose() {} resourceProcessIds() { return [] } } }))
 vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 import '../src/preload/index'
@@ -39,9 +49,10 @@ afterEach(async () => {
   const errors: unknown[] = []
   for (const close of cleanups.splice(0).reverse()) try { await close() } catch (error) { errors.push(error) }
   vi.restoreAllMocks()
-  if (errors.length) throw new AggregateError(errors, 'Private reopen fixture cleanup failed: ' + errors.map(String).join('; '))
+  if (errors.length) throw new AggregateError(errors, 'Private reopen fixture cleanup failed: ' + errors.flatMap(error =>
+    error instanceof AggregateError ? error.errors.map(detail => `${detail}${detail?.cause ? ` (${detail.cause})` : ''}`) : [String(error)]).join('; '))
 })
-async function owner() {
+async function owner(withTemplate = true) {
   const f = await retiredReopenFixture(); cleanups.push(f.close); preload.root = f.root
   const controller = new RuntimeController(f.store, async () => f.client as never)
   cleanups.push(() => controller.dispose())
@@ -57,8 +68,8 @@ async function owner() {
   const host = { id: 'local', kind: 'local' as const, label: 'Local' }
   controller.commit({ hosts: [{ id: host.id, config: host, client: f.client as never, executionHost: { kind: 'local', dispose: vi.fn() } as never }],
     removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
-  const config: AppConfig = { ...structuredClone(DEFAULT_CONFIG), executors: { claude: { providerId: 'claude', label: 'Current Executor',
-    command: 'current-private-cli', args: ['--model', 'current-model'], env: { CURRENT_POSTURE: 'configured' }, injectAgentMuxGuide: false } } }
+  const config: AppConfig = { ...structuredClone(DEFAULT_CONFIG), executors: withTemplate ? { claude: { providerId: 'claude', label: 'Current Executor',
+    command: 'current-private-cli', args: ['--model', 'current-model'], env: { CURRENT_POSTURE: 'configured' }, injectAgentMuxGuide: false } } : {} }
   vi.spyOn(controller, 'prepare').mockResolvedValue({ hosts: [], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() })
   const sender = Object.assign(new EventEmitter(), { id: 77, isDestroyed: () => false, send: vi.fn() })
   const dispose = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, window: { setBackgroundColor: vi.fn(), isDestroyed: () => false, webContents: sender } as unknown as BrowserWindow, runtime: controller,
@@ -66,13 +77,13 @@ async function owner() {
     progressLoops: { subscribe: () => () => {} } as never, configStore: { get: async () => config,
       validate: (next: AppConfig) => next, save: async (next: AppConfig) => next } as unknown as ConfigStore,
     scratchTopics: { setNameAudit: vi.fn() } as unknown as ScratchTopics,
-    workspaceFiles: { read: vi.fn(), listFiles: vi.fn(), dispose: async () => {} } as unknown as WorkspaceFiles })
+    workspaceFiles: { read: vi.fn(), listFiles: vi.fn(), readDirectory: vi.fn(), dispose: async () => {} } as unknown as WorkspaceFiles })
   cleanups.push(dispose)
   preload.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
     const handler = preload.handlers.get(channel); expect(handler).toBeTypeOf('function')
     return structuredClone(await handler!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent, ...args))
   })
-  await preload.api!.notesStorage.inspect()
+  await preload.api!.notebooks.read()
   await messageObservation
   return { ...f, controller, config, reference: { hostId: 'local', agentSessionId: f.old.agentSessionId } }
 }
@@ -84,6 +95,19 @@ it('actual preload, registered IPC and RuntimeController pass current Executor c
   expect(next.nativeSessionId).toBe('native-main'); expect(f.starts).toHaveLength(1)
   expect(f.starts[0]!.program).toBe('current-private-cli'); expect(f.starts[0]!.args).toContain('current-model')
   expect(f.starts[0]!.env.CURRENT_POSTURE).toBe('configured'); expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.stops).toEqual([])
+})
+
+it('reads the exact retained transcript after the legacy Desktop Executor has been removed', async () => {
+  const f = await owner(false)
+  const read = vi.spyOn(f.client, 'sessionHistorySources')
+  const native = vi.spyOn(f.client, 'sessionHistoryPage')
+  const page = await preload.api!.sessions.historyPage(f.reference, { limit: 1 })
+  expect(page.agentSessionId).toBe(f.old.agentSessionId)
+  expect(page.source).toEqual({ providerId: 'claude', nativeSessionId: 'native-main' })
+  expect(page.items.map(item => item.contentParts)).toEqual([[expect.objectContaining({ kind: 'text', text: 'Original native conversation' })]])
+  expect(read).toHaveBeenCalledExactlyOnceWith({ agentSessionId: f.reference.agentSessionId })
+  expect(native).toHaveBeenCalledExactlyOnceWith(f.reference.agentSessionId, { limit: 1 })
+  expect(f.starts).toEqual([])
 })
 
 it.each(['rejected', 'pending'] as const)('reopens the original Session without reading an unrelated %s Host or scanning other Sessions', async failure => {

@@ -111,8 +111,8 @@ async function targetFixture(options: { providerId?: 'claude' | 'codex'; targetO
     catalog: () => [provider.catalog, f.client.providers.get('codex').catalog] })
   await executors.configure({ executorId: stored.executorId, config: { label: 'Private wrapper', providerId: options.providerId ?? 'claude', command: '/bin/sh',
     args: ['target-only'], env: { TARGET_SECRET: 'private-target-value' }, injectAgentMuxGuide: false } })
-  const resolveExecutor = executors.resolve.bind(executors)
-  const resolve = vi.spyOn(executors, 'resolve')
+  const readExecutorConfiguration = executors.readConfiguration.bind(executors)
+  const readConfiguration = vi.spyOn(executors, 'readConfiguration')
   const core = new AgentMuxClient({ store: f.store, hostExecutorOwner: executors,
     providers: [{ ...provider, readSessionHistoryPage: page, observeSessionHistory: observe,
       readSessionHistoryRecord: record, buildResumeLaunch: resume }] })
@@ -124,7 +124,7 @@ async function targetFixture(options: { providerId?: 'claude' | 'codex'; targetO
     program: '/bin/sh', args: [], pid: 99, state: { type: 'exited', code: 0 }, latestOutputBytes: 0, firstAvailableByte: 0,
     acceptedInputBytes: 0, nativeService: null, cols: 80, rows: 24 }), start, stop })
   vi.spyOn(core as unknown as { probePreparedAgent: typeof core.probeAgent }, 'probePreparedAgent').mockResolvedValue({ providerId: 'claude', installed: true, executable: '/bin/sh', capabilities: provider.catalog.capabilities })
-  return { ...f, stored, core, inner, executors, resolve, resolveExecutor, page, observe, record, resume, start, stop }
+  return { ...f, stored, core, inner, executors, readConfiguration, readExecutorConfiguration, page, observe, record, resume, start, stop }
 }
 function targetInvocation(value: unknown) {
   expect(value).toMatchObject({ command: '/bin/sh', args: ['target-only'], env: { TARGET_SECRET: 'private-target-value' } })
@@ -137,15 +137,15 @@ it('target Core resolves private wrapper configuration for actual retained pages
   expect(result.items.map(item => item.id)).toEqual(['original-record'])
   expect(JSON.stringify(result)).not.toContain('private-target-value')
   targetInvocation(f.page.mock.calls[0]![0])
-  expect(f.resolve).toHaveBeenCalledTimes(1)
+  expect(f.readConfiguration).toHaveBeenCalledTimes(1)
   const watch = await f.core.observeSessionHistory(id, () => {}); watch.dispose()
   targetInvocation(f.observe.mock.calls[0]![0])
-  expect(f.resolve).toHaveBeenCalledTimes(2)
+  expect(f.readConfiguration).toHaveBeenCalledTimes(2)
   await expect(f.core.sessionHistoryResource(id, resource)).rejects.toThrow('Exact resource reader reached')
   targetInvocation(f.record.mock.calls[0]![0])
-  expect(f.resolve).toHaveBeenCalledTimes(3)
+  expect(f.readConfiguration).toHaveBeenCalledTimes(3)
   await expect(f.core.replySessionQuestion({ ...question, agentSessionId: id, expectedRun: f.stored.run })).rejects.toMatchObject({ code: 'AGENT_QUESTION_REPLY_UNSUPPORTED' })
-  expect(f.resolve).toHaveBeenCalledTimes(3)
+  expect(f.readConfiguration).toHaveBeenCalledTimes(3)
   expect(f.start).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
   expect((await f.store.readMetadata(id))?.nativeHandle).toEqual(f.stored.nativeHandle)
 })
@@ -194,7 +194,7 @@ it('SDK history retains its explicit invocation configuration even when a Host o
   expect((await f.core.sessionHistoryPage(f.stored.agentSessionId, { commandOverride: local.command,
     args: local.args, env: local.env })).items[0]?.id).toBe('original-record')
   expect(f.page.mock.calls[0]![0]).toMatchObject({ command: local.command, args: local.args, env: local.env })
-  expect(f.resolve).not.toHaveBeenCalled(); expect(f.start).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
+  expect(f.readConfiguration).not.toHaveBeenCalled(); expect(f.start).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
 })
 
 it('a retired read-only locator retains its original Host creation authority over caller overrides', async () => {
@@ -206,13 +206,13 @@ it('a retired read-only locator retains its original Host creation authority ove
   await f.inner.registry.load('local')
   expect((await f.core.sessionHistoryPage(id, { commandOverride: local.command, args: local.args, env: local.env })).items[0]?.id).toBe('original-record')
   targetInvocation(f.page.mock.calls[0]![0])
-  expect(f.resolve).toHaveBeenCalledTimes(1); expect(f.start).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
+  expect(f.readConfiguration).toHaveBeenCalledTimes(1); expect(f.start).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled()
 })
 
 it('a source change while resolving the target configuration is rejected before the Provider read', async () => {
   const f = await targetFixture({ targetOwned: true }), id = f.stored.agentSessionId
-  f.resolve.mockImplementationOnce(async executorId => {
-    const configuration = await f.resolveExecutor(executorId)
+  f.readConfiguration.mockImplementationOnce(async executorId => {
+    const configuration = await f.readExecutorConfiguration(executorId)
     await f.store.compareAndSwap(f.stored, { ...f.stored,
       nativeHandle: { ...f.stored.nativeHandle!, sessionId: 'changed-during-configuration' } })
     return configuration
@@ -236,8 +236,8 @@ it('a temporary native observation released during configuration resolution cann
   const watch = await f.core.observeSessionHistory(id, () => {})
   expect(watch.source.nativeSessionId).toBe('native-main')
   expect((await f.store.readMetadata(id))?.nativeHandle?.sessionId).toBe('retained-old')
-  f.resolve.mockImplementationOnce(async executorId => {
-    const configuration = await f.resolveExecutor(executorId)
+  f.readConfiguration.mockImplementationOnce(async executorId => {
+    const configuration = await f.readExecutorConfiguration(executorId)
     watch.dispose()
     return configuration
   })

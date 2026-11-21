@@ -91,6 +91,7 @@ async function search(query: string) {
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
+  vi.spyOn(api.sessions, 'historySources').mockImplementation(async options => options ? { sources: [], warnings: [] } : [])
   vi.spyOn(api.sessions, 'historyPage').mockImplementation(async identity => page(identity.agentSessionId))
 })
 afterEach(async () => {
@@ -368,7 +369,8 @@ describe('Launcher native conversation resume', () => {
 
   it('shows running managed Sessions and removes their duplicate native history row', async () => {
     vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => nativeCatalog(input))
-    const live = running({ ...candidate('live'), nativeSessionId: 'native-original' })
+    const live: SessionSnapshot = { ...running({ ...candidate('live'), nativeSessionId: 'native-original' }),
+      nativeHandle: nativeCatalog({ hostId: 'local', executorId: 'codex' }).sessions[0]!.source.nativeHandle } as SessionSnapshot
     const recover = vi.fn(async () => live)
     await open([], { sessions: [live], recoverSession: recover })
     expect(options()).toHaveLength(1)

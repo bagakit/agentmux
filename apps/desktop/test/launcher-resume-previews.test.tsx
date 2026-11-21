@@ -41,7 +41,7 @@ function page(call: (typeof calls)[number], text: string, extra = {}): NativeAge
  source: { providerId: 'codex', nativeSessionId: call.input.source.nativeHandle.sessionId },
  items: [{ id: 'reply', kind: 'assistant-message', contentParts: [{ kind: 'text', text }] }], nextCursor: null, ...extra }
 }
-const row = (n: number) => document.querySelector<HTMLElement>(`[data-resume-key="native:local:codex:original-${n}"]`)!
+const row = (n: number) => document.querySelector(`code[title="original-${n}"]`)?.closest<HTMLElement>('[role="option"]') ?? null!
 async function open() {
  await act(async () => root.render(<NewTabSurface tabGroupId="group" />))
  await act(async () => document.querySelector<HTMLButtonElement>('.launcher-resume-trigger')!.click())
@@ -110,7 +110,7 @@ it('releases a settled loading entry when adoption temporarily removes the nativ
  await open(); await act(async () => observer.notify([1, 2]))
  const pending = calls[1]!
  await act(async () => useAppStore.setState({ recoveryCandidates: [{ agentSessionId: 'adopted-1', hostId: 'local',
-  workspacePath: _reshape_fixturePath("repo"), providerId: 'codex', executorId: 'codex', nativeSessionId: 'original-1', label: 'Adopted original',
+  workspacePath: _reshape_fixturePath("repo"), providerId: 'codex', executorId: 'codex', nativeSessionId: 'original-1', nativeHandle: sources[1]!.nativeHandle, label: 'Adopted original',
   createdAt: _reshape_fixtureEpoch(0, 0, 1), updatedAt: _reshape_fixtureEpoch(0, 0, 4000), run: { runId: 'retained-adopted-run' }, capabilities: { providerResume: true } as any }] }))
  expect(row(1)).toBeNull()
  await act(async () => pending.resolve(page(pending, 'Completed while candidate absent')))

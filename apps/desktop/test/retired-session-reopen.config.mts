@@ -14,6 +14,10 @@ const mutations = {
   'all-sessions': [
     'client.sessionHistorySources({ agentSessionId: reference.agentSessionId })',
     'client.sessionHistorySources()'
+  ],
+  'require-current-history-executor': [
+    "if (history.nativeHandle?.kind === 'provider' && history.nativeHandle.transcriptPath && executor?.providerId !== history.providerId)",
+    'if (false)'
   ]
 } as const
 

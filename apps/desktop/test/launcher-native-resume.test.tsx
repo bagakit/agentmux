@@ -30,7 +30,11 @@ function seed(extra = {}) {
   agentComposerDrafts: { 'launcher-region': 'UNSENT' }, ...extra })
 }
 let root: Root, container: HTMLDivElement
-beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); container = document.createElement('div'); document.body.append(container); root = createRoot(container); seed() })
+beforeEach(() => {
+ vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+ vi.spyOn(api.sessions, 'historySources').mockImplementation(async options => options ? { sources: [], warnings: [] } : [])
+ container = document.createElement('div'); document.body.append(container); root = createRoot(container); seed()
+})
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks() })
 function button(label: string | RegExp): HTMLButtonElement {
  const match = [...document.querySelectorAll<HTMLButtonElement>('button')].find(item => typeof label === 'string' ? item.textContent?.trim() === label : label.test(item.textContent || ''))
@@ -49,6 +53,89 @@ function nativePage(input: NativeAgentHistoryInput, text = 'The original saved a
   items: [{ id: 'saved-question', kind: 'user-message', contentParts: [{ kind: 'text', text: 'What did we decide previously?' }] },
    { id: 'saved-answer', kind: 'assistant-message', contentParts: [{ kind: 'text', text }] }], nextCursor: null }
 }
+
+it.each(['empty', 'unavailable', 'pending'] as const)('opens the original retired Session while native discovery is %s', async mode => {
+ const request = { hostId: 'local', executorId: 'codex' }
+ const original = catalog(request).sessions[0]!
+ const source = {
+  agentSessionId: 'retired-original', hostId: 'local', state: 'retired' as const, retiredAt: 500,
+  history: { providerId: 'codex' as const, executorId: 'codex', workspacePath: workspace.path,
+   createdAt: 100, nativeHandle: original.source.nativeHandle }
+ }
+ vi.spyOn(api.sessions, 'historySources').mockImplementation(async options => options ? { sources: [source], warnings: [] } : [source])
+ vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async () => {
+  if (mode === 'unavailable') throw new Error('Native catalogue unavailable')
+  if (mode === 'pending') return new Promise(() => {})
+  return { ...catalog(request), sessions: [] }
+ })
+ const start = vi.spyOn(api.sessions, 'launchAgent')
+ vi.spyOn(api.sessions, 'historyPage').mockResolvedValue({ agentSessionId: source.agentSessionId, ...nativePage({ ...request, source: original.source }) })
+ const reopen = vi.spyOn(api.sessions, 'reopen').mockResolvedValue(running(source.agentSessionId))
+ seed({ agentNames: { [source.agentSessionId]: 'Original retained task' } })
+ await open()
+ const option = document.querySelector('[role=option]')
+ expect(option).not.toBeNull()
+ expect(option!.textContent).toContain('Original retained task')
+ expect(document.querySelector('[aria-label="Selected Session details"]')?.textContent).toContain('Saved · Closed')
+ expect(document.querySelector('[aria-label="Selected Session details"]')?.textContent).toContain('The original saved answer')
+ await click(button('Resume Session'))
+ expect(reopen).toHaveBeenCalledExactlyOnceWith({ hostId: source.hostId, agentSessionId: source.agentSessionId }, source.retiredAt, expect.any(String))
+ expect(start).not.toHaveBeenCalled()
+ expect(useAppStore.getState().agentComposerDrafts['launcher-region']).toBe('UNSENT')
+})
+
+it('uses the persisted retirement operation for an already pending resume', async () => {
+ const input = { hostId: 'local', executorId: 'codex' }
+ const source = {
+  agentSessionId: 'retired-original', hostId: 'local', state: 'retired' as const, retiredAt: 500,
+  pendingReopen: { operationId: 'original-reopen' },
+  history: { providerId: 'codex' as const, executorId: 'codex', workspacePath: workspace.path,
+   createdAt: 100, nativeHandle: catalog(input).sessions[0]!.source.nativeHandle }
+ }
+ vi.spyOn(api.sessions, 'historySources').mockImplementation(async options => options ? { sources: [source], warnings: [] } : [source])
+ vi.spyOn(api.sessions, 'nativeSessions').mockResolvedValue({ ...catalog(input), sessions: [] })
+ const reopen = vi.spyOn(api.sessions, 'reopen')
+ const check = vi.spyOn(api.sessions, 'reconcileReopen').mockResolvedValue(running(source.agentSessionId))
+ await open()
+ await click(button('Check original resume'))
+ expect(check).toHaveBeenCalledExactlyOnceWith({ hostId: source.hostId, agentSessionId: source.agentSessionId }, source.retiredAt, 'original-reopen')
+ expect(reopen).not.toHaveBeenCalled()
+})
+
+it('shows a retained Session as soon as its own Host responds', async () => {
+ const remote = { id: 'remote', kind: 'ssh' as const, label: 'Build Host', hostname: 'private.invalid' }
+ const input = { hostId: 'local', executorId: 'codex' }
+ const source = { hostId: 'local', agentSessionId: 'local-retired', state: 'retired' as const, retiredAt: 500,
+  history: { providerId: 'codex', executorId: 'codex', workspacePath: workspace.path, createdAt: 100,
+   nativeHandle: catalog(input).sessions[0]!.source.nativeHandle } }
+ const sources = vi.spyOn(api.sessions, 'historySources').mockImplementation(async options => {
+  if (options?.hostId !== 'local') return new Promise(() => {})
+  return { sources: [source], warnings: [] }
+ })
+ vi.spyOn(api.sessions, 'nativeSessions').mockResolvedValue({ ...catalog(input), sessions: [] })
+ vi.spyOn(api.executors, 'discover').mockResolvedValue({ routeHostId: remote.id, runtimeId: 'private-runtime', executors: [] })
+ vi.spyOn(api.sessions, 'historyPage').mockResolvedValue({ agentSessionId: source.agentSessionId, ...nativePage({ ...input, source: catalog(input).sessions[0]!.source }) })
+ seed({ config: { ...config, hosts: [...config.hosts, remote] } })
+ await open()
+ expect(sources.mock.calls.map(([options]) => options?.hostId)).toEqual(['local', 'remote'])
+ expect(document.querySelector('[role=option]')?.textContent).toContain(source.agentSessionId)
+ expect(button('Resume Session').disabled).toBe(false)
+})
+
+it('uses Core deletion to remove the stale Session and its formerly managed native row', async () => {
+ const input = { hostId: 'local', executorId: 'codex' }
+ const original = catalog(input).sessions[0]!
+ original.managed = { agentSessionId: 'deleted-original', executorId: 'codex', run: { runId: 'deleted-run' }, state: 'retired', retiredAt: 500 }
+ const source = { hostId: 'local', agentSessionId: 'deleted-original', state: 'deleted' as const, retiredAt: 500 }
+ vi.spyOn(api.sessions, 'historySources').mockImplementation(async options => options ? { sources: [source], warnings: [] } : [source])
+ vi.spyOn(api.sessions, 'nativeSessions').mockResolvedValue({ ...catalog(input), sessions: [original] })
+ const reopen = vi.spyOn(api.sessions, 'reopen')
+ seed({ recoveryCandidates: [candidate(source.agentSessionId)] })
+ await open()
+ expect(document.querySelectorAll('[role=option]')).toHaveLength(0)
+ expect(button('Resume Session').disabled).toBe(true)
+ expect(reopen).not.toHaveBeenCalled()
+})
 
 it('filters live and closed Sessions by their original Executor and keeps shared native history selectable on either route', async () => {
  const shared = catalog({ hostId: 'local', executorId: 'codex' }).sessions[0]!
@@ -268,6 +355,57 @@ it('retains a previously listed native candidate when a fulfilled partial catalo
  await click(document.querySelector<HTMLButtonElement>('button[aria-label="Refresh discovery"]')!)
  expect(document.querySelectorAll('[role=option]'), 'partial observation failure cannot erase known candidate').toHaveLength(1)
  expect(document.querySelector('[role=dialog]')?.textContent).toContain('Original transcript is temporarily unreadable')
+})
+
+it('discovers and filters by an Executor registered only on the execution Host', async () => {
+ const remote = { id: 'remote', kind: 'ssh' as const, label: 'Build Host', hostname: 'private.invalid' }
+ const remoteWorkspace = { ...workspace, hostId: remote.id }
+ const inspect = vi.spyOn(api.executors, 'discover').mockResolvedValue({ routeHostId: remote.id, runtimeId: 'original-remote-runtime',
+  executors: [{ executorId: 'remote-profile', providerId: 'codex', label: 'Remote profile', command: 'codex',
+   source: 'registered', availability: 'unknown', configRevision: 'original-remote-config' }] })
+ const list = vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => catalog(input))
+ vi.spyOn(api.sessions, 'nativeHistoryPage').mockImplementation(async input => nativePage(input))
+ seed({ config: { ...config, hosts: [...config.hosts, remote], workspaces: [remoteWorkspace] }, hostExecutorInventories: {} })
+ await act(async () => root.render(<LauncherResumePicker workspace={remoteWorkspace} />))
+ await click(button('Resume'))
+ expect(inspect).toHaveBeenCalledExactlyOnceWith(remote.id)
+ expect(list).toHaveBeenCalledExactlyOnceWith({ hostId: remote.id, executorId: 'remote-profile' })
+ await filterExecutor('remote-profile')
+ expect(document.querySelectorAll('[role=option]')).toHaveLength(1)
+ expect(document.querySelector('[role=option]')?.textContent).toContain('Saved original')
+})
+
+it('does not retain the old profile in a partial result from the same Executor ID', async () => {
+ const list = vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => catalog(input))
+ vi.spyOn(api.sessions, 'nativeHistoryPage').mockImplementation(async input => nativePage(input))
+ await open()
+ expect(document.querySelector('[role=option]')?.textContent).toContain('Saved original')
+ list.mockImplementation(async input => {
+  const fresh = catalog(input)
+  fresh.sessions[0] = { ...fresh.sessions[0]!, title: 'New profile conversation', source: { ...fresh.sessions[0]!.source,
+   nativeHandle: { ...fresh.sessions[0]!.source.nativeHandle, sessionId: 'new-profile-id', transcriptPath: _tail_fixturePath('new-profile/thread.jsonl') } } }
+  return { ...fresh, issues: [{ code: 'PARTIAL', message: 'Another source within the new profile is unavailable' }] }
+ })
+ await act(async () => useAppStore.setState({ config: { ...config, executors: { codex: { ...config.executors.codex!, env: { PROFILE_HOME: '/new-profile' } } } } }))
+ const options = [...document.querySelectorAll('[role=option]')]
+ expect(options).toHaveLength(1)
+ expect(options[0]?.textContent).toContain('New profile conversation')
+})
+
+it('keeps equal native IDs at different transcript paths and dispatches the selected exact source', async () => {
+ const original = catalog({ hostId: 'local', executorId: 'codex' }).sessions[0]!
+ const other = { ...original, title: 'Other original source', source: { ...original.source,
+  nativeHandle: { ...original.source.nativeHandle, transcriptPath: _tail_fixturePath('other-profile/thread.jsonl') } } }
+ vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => ({ ...catalog(input), sessions: [original, other] }))
+ const history = vi.spyOn(api.sessions, 'nativeHistoryPage').mockImplementation(async input => nativePage(input))
+ const resume = vi.fn<typeof initial.resumeNativeSession>().mockResolvedValue(undefined)
+ seed({ resumeNativeSession: resume })
+ await open()
+ expect(document.querySelectorAll('[role=option]')).toHaveLength(2)
+ await click(button(/^Other original source/))
+ expect(history.mock.calls.at(-1)?.[0].source).toEqual(other.source)
+ await click(button('Resume Session'))
+ expect(resume).toHaveBeenCalledWith(expect.objectContaining({ nativeResumeSource: other.source }), other, expect.anything(), expect.any(Function), false)
 })
 
 it('observes the already-reopened canonical Session after a lost retirement resume ACK', async () => {
