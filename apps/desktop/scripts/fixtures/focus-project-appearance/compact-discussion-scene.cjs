@@ -18,6 +18,17 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
     const {x,y} = await bounds(selector)
     await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x,y})
   }
+  const holdPromptMotion = () => read(`(async()=>{
+    const panel = document.querySelector('${menu}')
+    const reveal = document.getElementById(document.querySelector('${analyze}').getAttribute('aria-controls'))
+    const transitions = [...panel.getAnimations(), ...reveal.getAnimations()].filter(item => item instanceof CSSTransition)
+    for (const item of transitions) { item.pause(); item.currentTime = item.effect.getTiming().duration * .32 }
+    await new Promise(requestAnimationFrame)
+    window.focusPromptFixtureMotion = transitions
+    return { width: panel.getBoundingClientRect().width, height: reveal.getBoundingClientRect().height,
+      opacity: Number(getComputedStyle(reveal).opacity), properties: transitions.map(item => item.transitionProperty).sort() }
+  })()`)
+  const resumePromptMotion = () => read('window.focusPromptFixtureMotion.forEach(animation => animation.play())')
   let openedAt
   const close = async () => { await key('Escape'); await until('original menu closes',()=>read(`!document.querySelector('${menu}')`)) }
   const open = async (collection=false) => {
@@ -46,17 +57,16 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   assert.equal(await read(`document.querySelector('${analyze}').title`),'','Full prompt replaces the native tooltip')
   await move(analyze)
   await until('full prompt expands in the same menu', () => read(`Boolean(document.querySelector('${menu} ${preview}'))`))
-  const mixedWidth = await read(`(async()=>{
-    const e=document.querySelector('${menu}'), panel=e.querySelector('${preview}')
-    const motion=[...e.getAnimations(),...panel.getAnimations()]
-    if (!motion.length) return null
-    for (const item of motion) { item.pause(); item.currentTime=item.effect.getTiming().duration*.32 }
-    await new Promise(requestAnimationFrame);window.focusPromptFixtureMotion=motion
-    return e.getBoundingClientRect().width
-  })()`)
-  assert.ok(mixedWidth > compactWidth && mixedWidth < 410, 'Actual width animates between collapsed and open')
-  await frame('dark-prompt-opening-1440.png','Expanded in the same popover, measured during width and reveal motion','menu',true)
-  await read('window.focusPromptFixtureMotion.forEach(animation=>animation.play())')
+  const capturePromptMotion = async (phase, file) => {
+    const motion = await holdPromptMotion()
+    assert.deepEqual(motion.properties, ['height', 'opacity', 'width'], 'Actual width and reveal transitions for ' + phase)
+    assert.ok(motion.width > compactWidth && motion.width < 410, 'Actual intermediate width for ' + phase)
+    assert.ok(motion.height > 0 && motion.opacity > 0 && motion.opacity < 1, 'Actual intermediate reveal for ' + phase)
+    result.scenarios.push({ label: 'Actual prompt ' + phase + ' motion', ...motion })
+    await frame(file, 'Actual painted prompt ' + phase + ' within the original menu', 'menu', true, { pausedMotion: true })
+    await resumePromptMotion()
+  }
+  await capturePromptMotion('opening', 'dark-prompt-opening-1440.png')
   await until('wide preview width settles',async()=> (await bounds(menu)).width >= 400)
   await until('reveal motion settles', async()=>{const layout=await previewLayout();return layout&&!layout.activeTransitions})
   const wideLayout = await previewLayout()
@@ -65,6 +75,16 @@ module.exports = async function captureCompactDiscussion({win,read,click,frame,u
   await frame('dark-prompt-hover-1440.png','The pointer moves from the action into the complete prompt','menu',true)
   const hoveredText = await read(`document.querySelector('${preview} .mote-task-prompt__body').textContent`)
   assert.ok(hoveredText.length > 45,'The same menu contains the full production prompt rather than the short action description')
+  await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1437, y: 450 })
+  await until('the pointer leaves the original prompt', () => read(`!document.querySelector('${preview}')`))
+  await capturePromptMotion('closing', 'dark-prompt-closing-1440.png')
+  await until('the menu reaches its original collapsed width', async () => (await bounds(menu)).width === compactWidth)
+  await move(analyze)
+  await until('the original prompt reopens for editing', async () => {
+    const layout = await previewLayout()
+    return layout && !layout.activeTransitions
+  })
+  await move(`${preview} .mote-task-prompt__body`)
   await click(`${preview} button`)
   await until('original prompt opens the exact task editor',()=>read(`document.activeElement.matches('${editor}')`))
   assert.equal(await read(`document.querySelector('${editor}').value`),hoveredText)

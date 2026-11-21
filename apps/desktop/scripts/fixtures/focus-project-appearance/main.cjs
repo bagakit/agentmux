@@ -44,7 +44,7 @@ app.whenReady().then(async () => { try {
     if (!await read("(()=>{const e=document.querySelector('.global-focus-surface');return !!e&&!e.hidden&&!e.closest('[inert]')&&getComputedStyle(e).display!=='none'})()")) await click('button.surface-navigation__focus')
     await until('actual visible Focus surface', () => read("(()=>{const e=document.querySelector('.global-focus-surface');return window.appearanceProof.facts().mainSurface==='agents'&&!!e&&!e.hidden&&!e.closest('[inert]')&&e.getBoundingClientRect().height>0})()"))
   }
-  const frame = async (file, label, target = 'group', keepPointer = false) => {
+  const frame = async (file, label, target = 'group', keepPointer = false, { pausedMotion = false } = {}) => {
     const settingsTarget = ['settings', 'preview'].includes(target)
     if (!settingsTarget && target !== 'local' && target !== 'launcher' && target !== 'workface') await ensureFocus(); await settle()
     if(groupDiscussion&&!keepPointer){const viewport=await read('({width:innerWidth,height:innerHeight})');await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',x:viewport.width-3,y:viewport.height/2});await settle()}
@@ -54,7 +54,10 @@ app.whenReady().then(async () => { try {
     if (target === 'local') assert.equal(before.targetRole, 'dialog', 'Actual saved-input modal owns its foreground')
     assert.ok(!before.inert || settingsTarget || target === 'local' || ['launcher','workface'].includes(target), 'Only the actual modal may make Focus inert')
     assert.ok(before.target?.width>0&&before.target.height>0&&before.targetHit,'Actual visible/hit target '+file)
-    await fs.writeFile(path.join(evidence,file),(await win.webContents.capturePage()).toPNG())
+    const png = pausedMotion
+      ? Buffer.from((await win.webContents.debugger.sendCommand('Page.captureScreenshot', { format: 'png', fromSurface: true })).data, 'base64')
+      : (await win.webContents.capturePage()).toPNG()
+    await fs.writeFile(path.join(evidence, file), png)
     const after=await geometry(target);if(neutralSurfaces){result.frameObservations??=[];result.frameObservations.push({file,before,after})}if(groupDiscussion||neutralSurfaces||selectionSettings)assert.equal(after.appearance,before.appearance,'Theme retained throughout capture');assert.equal(after.mainSurface,before.mainSurface);assert.ok((settingsTarget||['launcher','workface'].includes(target)||after.visible)&&after.targetHit,'Original surface kept throughout capture '+file)
     result.frames.push({file,label,before,after})
   }
