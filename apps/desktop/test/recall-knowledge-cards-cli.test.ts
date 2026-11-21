@@ -1,14 +1,16 @@
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { expect, it } from 'vitest'
-import { AgentMuxControlServer, type ExecutionHost } from '@agentmux/core'
+import { expect, it, vi } from 'vitest'
+import { AGENTMUX_CONTROL_SCHEMA_VERSION, AgentMuxControlServer, connectAgentMuxRpc, type AgentMuxRpcParams, type ExecutionHost } from '@agentmux/core'
 import { AgentMuxNotesStorage, AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
 import { recallCardBlocks, recallCardHref, type RecallCard } from '@agentmux/core/notebook-observation'
 import { newNoteDocument, readNoteDocument, recallCardNoteBlock, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { WorkspaceFiles } from '../src/main/workspace-files'
 import { NotebookObservationOwner } from '../../host/src/notebook-observation-owner'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc'
+import { focusFacts } from '../../../packages/core/test/fixtures/desktop-focus-facts'
+import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service'
 
 it('derives saved Recall occurrences from original files through the shipping Notebook CLI', async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-recall-cli-')))
@@ -183,12 +185,57 @@ it('opens Recall URIs through the existing public app.focus request without rewr
     expect(JSON.parse(result.stderr).error.code).toBe('CLI_ROUTE_PROBE')
     expect(probe.requests).toEqual([expect.objectContaining({ method: 'app.focus', params: expect.objectContaining({ target, inputPolicy: 'preserve' }) })])
     const previous = await probe.run(['app', 'focus', '--recall', legacy])
-    expect(JSON.parse(previous.stderr).error.code).toBe('CLI_ROUTE_PROBE')
-    expect(probe.requests[1]?.params).toMatchObject({ target: unscoped, inputPolicy: 'preserve' })
+    expect(previous.code).not.toBe(0)
+    expect(JSON.parse(previous.stderr).error).toMatchObject({
+      code: 'INVALID_CLI_ARGUMENT', message: expect.stringContaining('copy a new link')
+    })
     const mixed = await probe.run(['app', 'focus', '--recall', uri, '--surface', 'survey'])
     expect(JSON.parse(mixed.stderr).error.code).toBe('INVALID_CLI_ARGUMENT')
-    expect(probe.requests).toHaveLength(2)
+    expect(probe.requests).toHaveLength(1)
   } finally { await probe.stop() }
+})
+
+it('rejects an unscoped Recall request before the SDK connects or a relay forwards it', async () => {
+  const { ObjectCliProbe } = await import('../../../packages/core/test/helpers/object-cli-rpc')
+  const unscoped = { target: { kind: 'recall', noteId: 'same-note', blockId: 'same-block' },
+    inputPolicy: 'preserve' } as AgentMuxRpcParams<'app.focus'>
+  const target = { kind: 'recall' as const, libraryId: 'original-library', noteId: 'same-note', blockId: 'same-block' }
+  const scoped = { ...unscoped, target }
+  const rejection = { code: 'INVALID_CONTROL_REQUEST', message: expect.stringContaining('Notes library ID') }
+  const alternate = { ...target, libraryId: 'other-library' }
+  const { operation: _operation, ...facts } = focusFacts({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: 'original-focus',
+    operation: 'focus', target: alternate, inputPolicy: 'preserve' })
+  const receipt = {
+    ...facts,
+    navigation: { ...facts.navigation, selection: { ...facts.navigation.selection, surface: 'recall', mainSurface: 'recall' } },
+    presentation: { ...facts.presentation, provenance: 'observed', state: 'main-visible', tabId: null, regionId: null,
+      recall: { libraryId: alternate.libraryId, noteId: alternate.noteId, blockId: alternate.blockId } }
+  } satisfies Omit<ReturnType<typeof focusFacts>, 'operation'>
+  const forward = vi.fn(async (_method: string, _params: unknown) => receipt)
+  const relay = new AgentMuxRpcService({ forwardControl: async (method, params) => await forward(method, params) as never })
+  const probe = new ObjectCliProbe(() => receipt)
+  await probe.start()
+  const connect = vi.fn(async () => {})
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: probe.socketPath }, prepareUnixConnection: connect })
+  try {
+    await expect(client.call('app.focus', unscoped)).rejects.toMatchObject(rejection)
+    expect(connect).not.toHaveBeenCalled()
+    await expect(relay.call('app.focus', unscoped)).rejects.toMatchObject(rejection)
+    expect(forward).not.toHaveBeenCalled()
+    expect(probe.requests).toHaveLength(0)
+    const otherLibrary = {
+      code: 'CONTROL_PROTOCOL_ERROR', message: expect.stringContaining('Business result belongs to another target')
+    }
+    await expect(relay.call('app.focus', scoped)).rejects.toMatchObject(otherLibrary)
+    await expect(client.call('app.focus', scoped)).rejects.toMatchObject(otherLibrary)
+    expect(probe.requests).toEqual([expect.objectContaining({ params: scoped })])
+    expect(forward).toHaveBeenCalledExactlyOnceWith('app.focus', scoped)
+    forward.mockResolvedValueOnce({ ...receipt, navigation: { ...receipt.navigation, requested: target },
+      presentation: { ...receipt.presentation, recall: { ...receipt.presentation.recall, libraryId: target.libraryId } } })
+    await expect(relay.call('app.focus', scoped)).resolves.toMatchObject({
+      navigation: { state: 'applied', requested: target }, presentation: { recall: { libraryId: target.libraryId } }
+    })
+  } finally { await client.dispose(); await probe.stop(); await relay.dispose() }
 })
 
 it('reads only the original Daily library through CLI and confirms a complete adopted copy from another device', async () => {

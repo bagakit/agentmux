@@ -29,6 +29,18 @@ function ports() {
   return { requests, signals, execute, report: vi.fn() }
 }
 describe('the single native spatial link ingress', () => {
+  it('keeps a valid pending navigation when a legacy Recall link cannot name the original library', async () => {
+    const ingress = new SpatialLinkIngress(), p = ports()
+    const original = ingress.receive(zone('original-zone'))
+    const stale = ingress.receive('amux://recall/old-note/block/old-card')
+    expect(p.execute).not.toHaveBeenCalled()
+    ingress.ready(p.execute, p.report)
+    await expect(original).resolves.toBeNull()
+    await expect(stale).resolves.toContain('copy a new link')
+    expect(p.requests.map(request => request.target)).toEqual([{ kind: 'space', zoneId: 'original-zone' }])
+    expect(p.signals[0]?.aborted).toBe(false)
+    expect(p.report).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('copy a new link'))
+  })
   it('opens the exact cold Capsule once through its original owner without a parallel generic focus', async () => {
     const ingress = new SpatialLinkIngress(), p = ports()
     const open = vi.fn(async (id: string, operationId: string) => {
