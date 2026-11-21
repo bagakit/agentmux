@@ -6,11 +6,19 @@ import { expect, it } from 'vitest'
 const root = resolve(import.meta.dirname, '../../..')
 const run = promisify(execFile)
 
-it('opens the original workface through LAN and then the authorized Gateway when the LAN dial stalls', async () => {
-  const { stdout } = await run(process.execPath, [
+const verifyRemoteView = (scope?: string) => run(process.execPath, [
     '--experimental-transform-types',
     '--import', './apps/host/test/mobile-web-node-loader.mjs',
     'apps/desktop/scripts/verify-mesh-device-access.mjs',
-  ], { cwd: root, timeout: 210_000 })
+], { cwd: root, timeout: 210_000, env: { ...process.env, AGENTMUX_REMOTE_VIEW_SCOPE: scope } })
+
+it('opens through LAN or Gateway and retains the qualified original Remote View window', async () => {
+  const { stdout } = await verifyRemoteView()
   expect(stdout).toContain('Remote View proved direct LAN, a stalled primary, and authenticated Gateway on the same original Runtime')
+  expect(stdout).toContain('Remote View reused the original authorized window and retained its draft under reordered candidates and revoked access')
+}, 220_000)
+
+it('reuses an already authorized explicit Relay window', async () => {
+  const { stdout } = await verifyRemoteView('window-reuse')
+  expect(stdout).toContain('Remote View focused the existing authorized Gateway window')
 }, 220_000)

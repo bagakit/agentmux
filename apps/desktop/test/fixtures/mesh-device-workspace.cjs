@@ -31,6 +31,12 @@ async function exercise() {
     } while (Date.now() < deadline)
     throw Error('Missing ' + description + ': ' + (await ev('document.body.innerText')).slice(0, 650))
   }
+  const liveWorkface = endpoint => `(async () => {
+    try {
+      const live = await window.readOriginalDeviceWorkface(crypto.randomUUID())
+      return live?.relay?.endpoint === ${JSON.stringify(endpoint)}
+    } catch { return false }
+  })()`
   async function capture(name) {
     if (process.env.AGENTMUX_MESH_SCREEN_DIR) {
       await ev("document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))")
@@ -41,6 +47,7 @@ async function exercise() {
   assert.equal(await ev("document.body.innerText.includes('Original device agent')"), false)
   assert.equal(await ev("document.body.innerText.includes('Phone & Devices')"), false)
   await capture('device-pair')
+  await ev("Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } })")
   await clickText('复制访问公钥')
   const publicKey = await waitFor("document.querySelector('.mobile-startup-observation code')?.innerText", 'public key')
   await assert.rejects(openRemoteView({}, { deviceLinks: [url] }, join(work, 'mobile')))
@@ -48,9 +55,34 @@ async function exercise() {
   assert.equal(await ev("document.body.innerText.includes('Original device agent')"), false)
   const approval = once(process, 'message')
   process.send({ publicKey })
-  assert.equal((await approval)[0].approved, true)
+  const qualifications = (await approval)[0]
+  assert.equal(qualifications.approved, true)
   await clickText('重新连接')
-  await waitFor("document.body.innerText.includes('Original device agent')", 'authorized original Session')
+  await waitFor(liveWorkface(new URL(url).host), 'authorized original Gateway workface')
+  if (process.env.AGENTMUX_REMOTE_VIEW_SCOPE === 'window-reuse') {
+    const directOffer = JSON.parse(direct)
+    const pin = Buffer.concat([Buffer.from([4]), Buffer.from(directOffer.daemonPublicKeyB64, 'base64')]).toString('base64url')
+    const directLink = await resolvePinnedMeshDeviceLink('http://' + directOffer.relay.endpoint + '/#' + pin)
+    const partition = window.webContents.session
+    const ids = () => BrowserWindow.getAllWindows().filter(candidate => candidate.webContents.session === partition).map(candidate => candidate.id)
+    assert.deepEqual(ids(), [window.id])
+    let attemptedLan = false
+    partition.webRequest.onBeforeRequest({ urls: ['ws://' + directOffer.relay.endpoint + '/*'] }, () => { attemptedLan = true })
+    try {
+      const receipt = await openRemoteView({}, { expectedRuntimeId: qualifications.runtimeId, deviceLinks: [directLink, url] }, join(work, 'mobile'))
+      assert.deepEqual(receipt, { runtimeId: qualifications.runtimeId, link: url })
+      assert.deepEqual(ids(), [window.id], 'default opening must reuse the authorized explicit Gateway window')
+      assert.equal(attemptedLan, false)
+      console.log('Remote View focused the existing authorized Gateway window')
+    } finally { partition.webRequest.onBeforeRequest(null) }
+    return
+  }
+  await waitFor(`(() => {
+    if (document.body.innerText.includes('Original device agent')) return true
+    const retry = Array.from(document.querySelectorAll('button')).find(button => button.innerText === '重新读取 Focus')
+    if (retry && !window.fixtureRetriedFocus) { window.fixtureRetriedFocus = true; retry.click() }
+    return false
+  })()`, 'authorized original Session')
   await clickText('Original device agent')
   await waitFor("document.body.innerText.includes('Original mobile conversation context')", 'native conversation')
   const location = await ev("window.readOriginalNodeLocation('device-proof')")
@@ -133,6 +165,18 @@ async function exercise() {
     const originalPartition = window.webContents.session
     window.destroy()
 
+    // Keep the original explicit Gateway workface and its reader alive while
+    // opening the same device from the default path.
+    await open()
+    const explicitGateway = existingMeshDeviceWindow(url)
+    window = explicitGateway
+    await waitFor(liveWorkface(new URL(url).host), 'authorized explicit Gateway reader')
+    await waitFor("document.body.innerText.includes('Original device agent')", 'explicit Gateway workface')
+    if (!await ev(editor)) await clickText('Original device agent')
+    await waitFor(`${editor}?.innerText.includes('Retained mesh draft')`, 'original explicit draft')
+    const deviceWindows = () => BrowserWindow.getAllWindows().filter(candidate => candidate.webContents.session === originalPartition)
+    assert.deepEqual(deviceWindows(), [explicitGateway])
+
     // Hold only the LAN observer at its WebSocket dial. Keep the actual Host,
     // its original Device authority and the separate Gateway process running.
     let stalledDirect = false
@@ -140,22 +184,92 @@ async function exercise() {
       stalledDirect = true
     })
     try {
+      const reused = await openDefault(opening)
+      assert.deepEqual(reused, { runtimeId: owner.runtimeId, link: url })
+      assert.deepEqual(deviceWindows().map(value => value.id), [explicitGateway.id], 'default opening must reuse the authorized explicit Gateway window')
+      assert.equal(stalledDirect, false, 'reusing the original reader must not dial the unused LAN candidate')
+      const reordered = { ...opening, deviceLinks: [url, directLink] }
+      const reads = await Promise.all([openDefault(reordered), openDefault(opening)])
+      assert.deepEqual(reads, [reused, reused])
+      assert.deepEqual(deviceWindows().map(value => value.id), [explicitGateway.id], 'candidate reordering must keep the same workface')
+      const foreignLink = new URL(url)
+      const foreignOffer = Buffer.from(foreignLink.hash.slice(1), 'base64url')
+      foreignOffer[1] ^= 1 // Change the daemon key while preserving the original server ID and carrier.
+      foreignLink.hash = foreignOffer.toString('base64url')
+      await assert.rejects(openDefault({ ...opening, deviceLinks: [url, foreignLink.href] }), /same encrypted device endpoint/)
+      await assert.rejects(openDefault({ deviceLinks: [url], expectedRuntimeId: 'another-runtime' }), /another semantic Runtime/)
+      assert.equal(explicitGateway.isDestroyed(), false)
+      assert.equal(await ev(`${editor}?.innerText`), 'Retained mesh draft')
+
+      // Closing the qualified workface must allow the original scheduling path.
+      explicitGateway.destroy()
       const fallbackReceipt = await openDefault(opening)
       assert(stalledDirect, 'The primary must have attempted the actual LAN dial')
       assert.deepEqual(fallbackReceipt, { runtimeId: owner.runtimeId, link: url })
-      const windows = BrowserWindow.getAllWindows().filter(candidate => candidate.webContents.session === originalPartition)
-      const selected = windows.find(candidate => candidate.webContents.getURL().includes('opening='))
+      const selected = deviceWindows().find(candidate => candidate.webContents.getURL().includes('opening='))
       assert(selected && selected.isVisible(), 'A qualified workface was presented')
       window = selected
       await waitFor("document.body.innerText.includes('Original device agent')", 'authorized Gateway workface')
       if (!await ev(editor)) await clickText('Original device agent')
       await waitFor(`${editor}?.innerText.includes('Retained mesh draft')`, 'same device draft over Gateway')
-      await assert.rejects(openDefault({ ...opening, expectedRuntimeId: 'another-runtime' }), /different original Runtime/)
-      assert.equal(window.isDestroyed(), false, 'A mismatched open retains the existing workface')
+      assert.deepEqual(await openDefault(reordered), fallbackReceipt)
+      assert.deepEqual(deviceWindows().map(value => value.id), [selected.id], 'reordered default window is retained')
       assert.deepEqual((await rpc.call('device.ls', {})).devices.map(device => device.deviceId), originalDevices,
         'LAN and Gateway retained the same original device principal')
-      console.log('Remote View proved direct LAN, a stalled primary, and authenticated Gateway on the same original Runtime')
     } finally { originalPartition.webRequest.onBeforeRequest(null) }
+
+    let gatewayWindow = window
+    await openMeshDeviceWindow(directLink, join(work, 'mobile'))
+    window = existingMeshDeviceWindow(directLink)
+    assert.notEqual(window.id, gatewayWindow.id, 'explicit LAN must use its own window when the default uses Gateway')
+    await waitFor(liveWorkface(directOffer.relay.endpoint), 'authorized explicit LAN reader')
+    await waitFor("document.body.innerText.includes('Original device agent')", 'explicit LAN workface')
+    assert.deepEqual(await openDefault({ ...opening, deviceLinks: [directLink] }), { runtimeId: owner.runtimeId, link: directLink })
+    assert.deepEqual(deviceWindows().map(value => value.id).sort(), [window.id, gatewayWindow.id].sort(), 'only the requested current carrier may be reused')
+    window.destroy()
+    window = gatewayWindow
+
+    const pause = once(process, 'message')
+    process.send({ pauseGateway: true })
+    assert.deepEqual((await pause)[0], { gatewayPaused: true })
+    await waitFor(`(async () => {
+      try {
+        await window.readOriginalNodeLocation(crypto.randomUUID())
+        const live = await window.readOriginalDeviceWorkface(crypto.randomUUID())
+        return live?.relay?.endpoint === ${JSON.stringify(directOffer.relay.endpoint)}
+      } catch { return false }
+    })()`, 'current LAN carrier after ongoing window reconnect')
+    const current = await openDefault({ ...opening, deviceLinks: [directLink] })
+    assert.deepEqual(current, { runtimeId: owner.runtimeId, link: directLink })
+    assert.deepEqual(deviceWindows().map(value => value.id), [window.id], 'reuse must follow the carrier actually in use after reconnect')
+    await openMeshDeviceWindow(url, join(work, 'mobile'))
+    const explicitPausedGateway = existingMeshDeviceWindow(url)
+    assert.notEqual(explicitPausedGateway.id, window.id, 'an old default receipt must not redirect an explicit Gateway request to LAN')
+    explicitPausedGateway.destroy()
+    window.destroy()
+    const resume = once(process, 'message')
+    process.send({ resumeGateway: true })
+    assert.deepEqual((await resume)[0], { gatewayRestored: true })
+    await openDefault({ ...opening, deviceLinks: [url] })
+    window = gatewayWindow = existingMeshDeviceWindow(url)
+    await waitFor("document.body.innerText.includes('Original device agent')", 'restored authorized Gateway workface')
+
+    const settings = await rpc.call('settings.mesh.inspect', {})
+    const { settings: withdrawn } = await rpc.call('settings.mesh.configure', {
+      operationId: 'withdraw-reused-workface-access', expectedRevision: settings.revision,
+      configuration: { ...settings.configuration, endpointAccess: { allowedClientKeys: [] } },
+    })
+    const deadline = Date.now() + 15_000
+    while ((await rpc.call('mesh.inspect', {})).activeRevision !== withdrawn.revision) {
+      assert(Date.now() < deadline, 'original target must adopt the withdrawn permission')
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    await assert.rejects(openDefault({ deviceLinks: [url], expectedRuntimeId: owner.runtimeId }))
+    assert.equal(gatewayWindow.isDestroyed(), false, 'revoked access must retain the old window without reusing it')
+    assert.deepEqual(deviceWindows().map(value => value.id), [gatewayWindow.id])
+    assert.equal(await ev("Object.keys(localStorage).some(key => localStorage.getItem(key).includes('Retained mesh draft'))"), true)
+    console.log('Remote View proved direct LAN, a stalled primary, and authenticated Gateway on the same original Runtime')
+    console.log('Remote View reused the original authorized window and retained its draft under reordered candidates and revoked access')
   } finally { await rpc.dispose() }
 
 }

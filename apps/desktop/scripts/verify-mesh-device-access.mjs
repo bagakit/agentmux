@@ -20,6 +20,7 @@ const vite = mobileRequire.resolve('vite/package.json')
 const build = createRequire(vite)('esbuild').build
 const work = await mkdtemp(join(tmpdir(), 'mesh-device-'))
 const cleanups = []
+const scoped = process.env.AGENTMUX_REMOTE_VIEW_SCOPE === 'window-reuse'
 let failed
 try {
   await symlink(join(root, 'packages/core/node_modules'), join(work, 'node_modules'), 'dir')
@@ -28,17 +29,21 @@ try {
   const snapshot = await loadMobileSnapshot(join(work, 'mobile'))
   assert(!snapshot.files.has('device.html'), 'The private local document stays outside Web service')
   const mutant = process.env.AGENTMUX_REMOTE_VIEW_MUTANT
-  assert(!mutant || mutant === 'primary-only', 'Unknown Remote View mutant')
+  const mutations = {
+    'primary-only': ['links: links.map(link => link.url)', 'links: [links[0]!.url]'],
+    'no-window-reuse': ['const original = await findDeviceWorkface(device, opening)', 'const original = null'],
+  }
+  assert(!mutant || Object.hasOwn(mutations, mutant), 'Unknown Remote View mutant')
   let mutated = false
   await build({ entryPoints: [join(root, 'apps/desktop/src/main/mesh-device-window.ts'), join(root, 'apps/desktop/src/main/remote-host-view.ts'), join(root, 'packages/core/src/public-rpc-client.ts')], bundle: true, platform: 'node', format: 'esm',
     external: ['electron'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module'; const require = fixtureRequire(import.meta.url);" }, entryNames: '[name]', outExtension: { '.js': '.mjs' }, outdir: join(work, 'main'),
     plugins: mutant ? [{ name: 'remote-view-main-mutation', setup(builder) {
       builder.onLoad({ filter: /\/mesh-device-window\.ts$/ }, async ({ path }) => {
         const source = await readFile(path, 'utf8')
-        const anchor = 'links: links.map(link => link.url)'
+        const [anchor, replacement] = mutations[mutant]
         assert.equal(source.split(anchor).length, 2, 'The mutation must change one actual Main opening path')
         mutated = true
-        return { contents: source.replace(anchor, 'links: [links[0]!.url]'), loader: 'ts', resolveDir: dirname(path) }
+        return { contents: source.replace(anchor, replacement), loader: 'ts', resolveDir: dirname(path) }
       })
     } }] : [] })
   assert(!mutant || mutated, 'The actual Main opening path must load the mutation')
@@ -81,7 +86,7 @@ try {
     listen: { host: '127.0.0.1', port: 0 } }, 'listen')
   const gatewayState = await until(() => ingress.call('mesh.inspect', {}), value => value.gateway.state === 'listening', 'Private gateway listener')
   const address = { endpoint: '127.0.0.1:' + gatewayState.gateway.listener.port, useTls: false }
-  await configure(ingress, listening, { advertisedIngress: [address] }, 'advertise')
+  const advertised = await configure(ingress, listening, { advertisedIngress: [address] }, 'advertise')
   const joined = await configure(source, hostSettings, { ...network, role: 'participant', peers: [{ peerId: gatewaySettings.identity.peerId, endpoints: [address] }],
     endpointAccess: { allowedClientKeys: [] } }, 'join')
   const original = (await until(() => source.call('mesh.inspect', {}), value => value.endpoint.state === 'available', 'Target endpoint')).endpoint.offer
@@ -101,28 +106,47 @@ try {
   const exited = once(probe, 'exit')
   const approved = once(probe, 'message').then(async ([message]) => {
     assert.match(message.publicKey, /^[a-zA-Z0-9+/]{43}=$/)
-    await configure(source, joined, { endpointAccess: { allowedClientKeys: [message.publicKey] } }, 'approve-original-reader')
+    const approved = await configure(source, joined, { endpointAccess: { allowedClientKeys: [message.publicKey] } }, 'approve-original-reader')
+    await until(() => source.call('mesh.inspect', {}), value => value.activeRevision === approved.revision && value.apply.state === 'active',
+      'Original device approval active')
     console.log('Original endpoint approved the device key')
+    const { owner } = await source.call('runtime.owner.identity', {})
+    if (scoped) { probe.send({ approved: true, runtimeId: owner.runtimeId }); return }
     const submission = once(probe, 'message')
-    probe.send({ approved: true })
+    probe.send({ approved: true, runtimeId: owner.runtimeId })
     assert.equal((await submission)[0].submitted, true)
     const replay = await until(async () => (await device.client.readRunReplay(device.session.run, 0, 'raw')).replay.map(event => event.data).join(''),
       bytes => bytes.includes('codex-submit:Mesh private round trip:accepted'), 'Original PTY accepted the request')
     assert.equal(replay.split('codex-submit:Mesh private round trip:accepted').length - 1, 1)
+    const pause = once(probe, 'message')
     probe.send({ submitted: true })
+    assert.deepEqual((await pause)[0], { pauseGateway: true })
+    const paused = await configure(ingress, advertised, { role: 'disabled', listen: undefined, advertisedIngress: [] }, 'pause-original-ingress')
+    await until(() => ingress.call('mesh.inspect', {}), value => value.activeRevision === paused.revision && value.gateway.state !== 'listening',
+      'Original Gateway listener withdrawn')
+    const resume = once(probe, 'message')
+    probe.send({ gatewayPaused: true })
+    assert.deepEqual((await resume)[0], { resumeGateway: true })
+    const restored = await configure(ingress, paused, { ...advertised.configuration,
+      listen: { host: '127.0.0.1', port: gatewayState.gateway.listener.port } }, 'restore-original-ingress')
+    await until(() => ingress.call('mesh.inspect', {}), value => value.activeRevision === restored.revision &&
+      value.network?.routes.some(route => route.serverId === original.serverId), 'Original Gateway route restored')
+    probe.send({ gatewayRestored: true })
   })
-  await Promise.race([approved, exited.then(() => { throw Error('Device window exited before pairing') })])
+  await Promise.race([approved, exited.then(() => { throw Error('Device window exited before finishing its fixture checkpoints') })])
   assert.equal((await exited)[0], 0, 'Device window did not finish the original task and recovery')
-  console.log('Electron verified conversation, terminal and draft continuity')
-  const submitted = await until(async () => (await readFile(recording, 'utf8')).trim().split('\n').map(JSON.parse).filter(row =>
-    row.type === 'response_item' && row.payload.role === 'user' && row.payload.content.some(item => item.text?.includes('Mesh private round trip'))),
+  if (!scoped) {
+    console.log('Electron verified conversation, terminal and draft continuity')
+    const submitted = await until(async () => (await readFile(recording, 'utf8')).trim().split('\n').map(JSON.parse).filter(row =>
+      row.type === 'response_item' && row.payload.role === 'user' && row.payload.content.some(item => item.text?.includes('Mesh private round trip'))),
     rows => rows.length > 0, 'Native Provider record for the authored task')
-  assert.equal(submitted.length, 1, 'Exactly one input reached the original Provider process')
-  const inspection = await source.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: device.session.agentSessionId } })
-  assert.equal(inspection.status.run.runId, device.session.run.runId)
-  assert.equal(inspection.status.run.state, 'running')
-  console.log(JSON.stringify({ paired: true, hops: observation.route.hops, originalRunId: inspection.status.run.runId,
-    nativeInputs: submitted.length, draftRestored: true, terminalRead: true, sourceLocationRead: true, configuredHostRemoteView: true }))
+    assert.equal(submitted.length, 1, 'Exactly one input reached the original Provider process')
+    const inspection = await source.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: device.session.agentSessionId } })
+    assert.equal(inspection.status.run.runId, device.session.run.runId)
+    assert.equal(inspection.status.run.state, 'running')
+    console.log(JSON.stringify({ paired: true, hops: observation.route.hops, originalRunId: inspection.status.run.runId,
+      nativeInputs: submitted.length, draftRestored: true, terminalRead: true, sourceLocationRead: true, configuredHostRemoteView: true }))
+  }
 } catch (error) {
   failed = error
 } finally {
