@@ -70,6 +70,7 @@ import {
   DEFAULT_TERMINAL_SEARCH_TOGGLES,
   searchTerminalFromSurface,
   toggleTerminalSearch,
+  type TerminalSearchOwner,
   type TerminalSearchToggles
 } from '../lib/terminal-search'
 import {
@@ -344,7 +345,7 @@ function TerminalViewOwner({
   const acceptsInput = true
   const acceptsInputRef = useRef(acceptsInput)
   acceptsInputRef.current = acceptsInput
-  const searchOwnerRef = useRef<{ forQuery(query: string): SearchAddon | null; release(): void } | null>(null)
+  const searchOwnerRef = useRef<TerminalSearchOwner | null>(null)
   const pasteTargetRef = useRef<TerminalPasteTarget | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const rememberedSelectionRef = useRef('')
@@ -969,10 +970,9 @@ function TerminalViewOwner({
       releaseAddon: () => void
       releaseListener: () => void
     } | null = null
-    const searchOwner = {
-      forQuery(query: string): SearchAddon | null {
+    const searchOwner: TerminalSearchOwner = {
+      acquire() {
         if (search) return search.addon
-        if (!query) return null
         // SearchAddon subscribes to parsed output as soon as it is loaded.
         const addon = new SearchAddon({ highlightLimit: TERMINAL_SEARCH_HIGHLIGHT_LIMIT })
         terminal.loadAddon(addon)
@@ -2308,30 +2308,19 @@ function TerminalViewOwner({
     terminalRef.current?.focus()
   }
 
-  // 开关状态**永远显式传入**，没有"用当前 state"这个省事的重载。
-  //
-  // 原本这里有两个函数：searchWith(query, toggles) 和一个替你读 state 的 searchTerminal(query)。
-  // 后者是个陷阱：setState 是异步的，点开关那条路径必须传翻转后的新值，读 state 会拿到旧的，
-  // 于是第一次点不生效、第二次才生效。更糟的是它把「用哪份开关」变成了调用点的自由，
-  // 而这个自由在测试里够不着——把某一条路径的 toggles 换成默认值，30 条断言一条都不会红
-  // （第一轮 review 实测如此）。参数没有默认值，漏传就编译不过，于是"传错开关"这种事
-  // 从运行期缺陷降级成编译期错误。
-  //
-  // 函数体只剩转发。此前它自己取 addon、调 runTerminalSearch、接 notice——那三步长在组件里，
-  // 只有源码文本断言够得着，而文本断言看不见"这一行有没有被执行到"：在这里插一句早退，
-  // 搜索四条通路对用户全部失效而 40 条断言全绿（实测）。现在那三步在
-  // lib/terminal-search.ts 的 searchTerminalFromSurface 里，跑得到、断言得着。
+  // Toggle actions pass their next value before React commits the state change.
   function searchWith(
     query: string,
     toggles: TerminalSearchToggles,
     previous = false
   ): void {
     searchTerminalFromSurface({
-      addon: searchOwnerRef.current?.forQuery(query) ?? null,
+      owner: searchOwnerRef.current,
       query,
       toggles,
       direction: previous ? 'previous' : 'next',
-      showNotice: setSearchNotice
+      showNotice: setSearchNotice,
+      clearCount: () => setSearchCount(undefined)
     })
   }
 

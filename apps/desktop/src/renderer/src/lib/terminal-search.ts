@@ -45,6 +45,11 @@ export const DEFAULT_TERMINAL_SEARCH_TOGGLES: TerminalSearchToggles = Object.fre
  */
 type TerminalSearchOutcome = { notice?: string }
 
+export type TerminalSearchOwner = {
+  acquire(): Pick<SearchAddon, 'findNext' | 'findPrevious'>
+  release(): void
+}
+
 /**
  * 这个模式**在 addon 会真的编译的那个形态下**能不能用。
  *
@@ -90,24 +95,23 @@ function searchOptions(
 /**
  * 按当前开关跑一次搜索。
  *
- * 两种不发起：查询为空（什么都没输，顺手清掉上一轮高亮），开了正则但模式还不合法（正在打字，
- * **留着**上一轮高亮，只如实说明这次没搜——否则用户会以为是搜不到）。
+ * 空查询释放搜索资源。不完整的正则保留已有匹配，并推迟尚未建立的搜索资源。
  */
 export function runTerminalSearch(
-  addon: Pick<SearchAddon, 'findNext' | 'findPrevious' | 'clearDecorations'>,
+  owner: TerminalSearchOwner,
   query: string,
   toggles: TerminalSearchToggles,
   direction: 'next' | 'previous'
 ): TerminalSearchOutcome {
   if (!query) {
-    addon.clearDecorations()
+    owner.release()
     return {}
   }
   if (toggles.regex && !regexUsable(query, toggles.caseSensitive)) {
     return { notice: 'Incomplete regular expression' }
   }
   // 装饰色带在这里而不是让调用方拼：调用方漏掉它，匹配就会用 xterm 的默认色画在深底上。
-  safeTerminalFind(addon, query, direction, {
+  safeTerminalFind(owner.acquire(), query, direction, {
     ...searchOptions(toggles, direction),
     decorations: TERMINAL_SEARCH_DECORATIONS
   })
@@ -122,30 +126,18 @@ export function toggleTerminalSearch(
   return { ...toggles, [key]: !toggles[key] }
 }
 
-/**
- * 从 UI 那一侧发起一次搜索：取 addon、跑一步、把提示接回界面。
- *
- * `runTerminalSearch` 测得很足，但组件里那层薄壳此前无人守：它长在 TerminalView 内部，
- * 只能靠源码文本断言够得着。文本断言看得见"这一行写着 setSearchNotice(runTerminalSearch(...))"，
- * **看不见这行有没有被执行到**——在函数第一行插一句早退，搜索的四条通路（打字、Enter、
- * 上一个/下一个、点开关）对用户全部失效，而 40 条相关断言全绿（实测）。
- *
- * 所以这层也收进来，让它真跑得到。addon 取 null 时不是缺陷（面板还没挂上就按了快捷键），
- * 但那时一步都不许发生，也不许留下上一轮的提示。
- *
- * 但**搬进来只解决一半**：内容变可测了，"组件那层壳有没有被执行到"照旧没人守——实测过，
- * 搬完之后在 `searchWith` 第一行再插一次早退，仍然 37 条全绿。补上的那一半在测试侧：
- * 断言那层壳的函数体**恰好只有转发这一句**，插进任何一行都红。
- */
+/** Publish the current query result through the mounted search controls. */
 export function searchTerminalFromSurface(input: {
-  addon: Pick<SearchAddon, 'findNext' | 'findPrevious' | 'clearDecorations'> | null
+  owner: TerminalSearchOwner | null
   query: string
   toggles: TerminalSearchToggles
   direction: 'next' | 'previous'
   showNotice: (notice: string | undefined) => void
+  clearCount: () => void
 }): void {
-  if (!input.addon) return
+  if (!input.owner) return
   input.showNotice(
-    runTerminalSearch(input.addon, input.query, input.toggles, input.direction).notice
+    runTerminalSearch(input.owner, input.query, input.toggles, input.direction).notice
   )
+  if (!input.query) input.clearCount()
 }
