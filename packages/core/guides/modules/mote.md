@@ -246,8 +246,11 @@ When this Mote owns a work Thread whose Agent should run in a particular Project
 `space mote dialogue handson open --help`. Supply the exact Mote target, confirmed
 Project/Zone/display Group, Executor, title, first task and one operation ID. The Mote
 Thread and original project workface refer to the same AgentSession. Read `handson list`
-with that Mote and operation ID after an unknown reply. Explicit `continue` uses the
-retained intent. `handson origins` reads the Mote Thread relations for the exact Agent
+with that Mote and operation ID after an unknown reply. A `rejected` result is retained for
+that exact operation. Correct the project selection and start a new operation after this
+result. For a missing record keep the original request. Explicit `continue` uses the
+retained intent, including when `link-pending` confirms the Agent and its first task.
+`handson origins` reads the Mote Thread relations for the exact Agent
 from the original owner. Opening a Work Thread does not change the Mote Main role.
 
 Users may talk directly to members. For an existing member, an explicit human input from
