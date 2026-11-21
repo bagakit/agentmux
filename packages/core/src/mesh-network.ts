@@ -6,6 +6,7 @@ import { parseRelayGatewayConfiguration, parseRelayMeshEndpoint, parseRelayMeshR
 import { AgentMuxError } from './errors.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
 import { parseAgentMuxRelayInspection, type AgentMuxRelayGatewayObservation } from './public-rpc-relay-gateway.js'
+import type { MeshConnectionGuidance } from './mesh-connection-guidance.js'
 
 /** Network roles do not grant Node publication, Runtime or device permissions. */
 export type MeshNetworkConfiguration = Pick<RelayMeshConfiguration, 'networkId' | 'members' | 'peers' | 'advertisedIngress'> & {
@@ -25,10 +26,11 @@ export type MeshNetworkInspection = {
   owner: MeshOwner; identity: MeshPublicIdentity | null; desiredRevision: string | null; activeRevision: string | null
   source: 'none' | 'static' | 'managed'; apply: MeshApplyObservation; gateway: AgentMuxRelayGatewayObservation
   network: RelayMeshObservation | null; endpoint: MeshEndpointObservation; observedAt: number
-  peerDial?: { peerId: string; lastFailure: RelayMeshDialFailure | null }
+  peerDial?: MeshPeerDial
   /** Coverage is only the configured origin advertisements, never fleet/Native health. */
   coverage: { configuredOrigins: number; observedOrigins: number; complete: boolean }
 }
+export type MeshPeerDial = { peerId: string; lastFailure: RelayMeshDialFailure | null; guidance: MeshConnectionGuidance | null }
 export type MeshNetworkLink = { offer: ConnectionOffer; url: string; observation: {
   owner: MeshOwner; identity: MeshPublicIdentity; activeRevision: string; observedAt: number
   route: RelayMeshRoute; ingress: { endpoint: string; useTls: boolean }
@@ -145,10 +147,16 @@ export function parseMeshNetworkResult<M extends MeshNetworkMethod>(method: M, v
       const peerId = (input as MeshNetworkParams['mesh.inspect']).peerId, observedAt = count(p.observedAt)
       let peerDial: MeshNetworkInspection['peerDial']
       if (peerId) {
-        const dial = rpcRecord(p.peerDial, ['peerId', 'lastFailure'])
+        const dial = rpcRecord(p.peerDial, ['peerId', 'lastFailure', 'guidance'])
         if (dial.peerId !== peerId) invalid()
         const lastFailure = dial.lastFailure === null ? null : parseRelayMeshDialFailure(dial.lastFailure)
-        peerDial = { peerId, lastFailure }
+        const guidance = dial.guidance === null ? null : (() => {
+          const g = rpcRecord(dial.guidance, ['code', 'summary', 'recommendation'])
+          return { code: rpcString(g.code, 'Mesh diagnostic code'), summary: rpcString(g.summary, 'Mesh diagnostic summary'),
+            recommendation: rpcString(g.recommendation, 'Mesh diagnostic recommendation') }
+        })()
+        if (lastFailure && !guidance) invalid()
+        peerDial = { peerId, lastFailure, guidance }
       } else if (p.peerDial !== undefined) invalid()
       return { owner: originalOwner(p.owner), identity: identity(p.identity), desiredRevision: p.desiredRevision === null ? null : rpcString(p.desiredRevision, 'Desired Mesh revision'), activeRevision: p.activeRevision === null ? null : rpcString(p.activeRevision, 'Active Mesh revision'), source: p.source, apply: { state: a.state, ...(a.issue === undefined ? {} : { issue: issue(a.issue) }) }, gateway: parseAgentMuxRelayInspection({ gateway: p.gateway }).gateway, network: p.network === null ? null : parseRelayMeshObservation(p.network), endpoint, observedAt, coverage: { configuredOrigins, observedOrigins, complete: configuredOrigins === observedOrigins }, ...(peerDial ? { peerDial } : {}) } as MeshNetworkResults[M]
     }

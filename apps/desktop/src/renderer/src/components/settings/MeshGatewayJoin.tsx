@@ -3,14 +3,16 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { TextInput } from '@agentmux/client-ui/input'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import meshArt from '@agentmux/client-ui/brand/illustrations/concepts/mesh-relay.jpg'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { decodeMeshPeerCode, type MeshPeerCode } from '@agentmux/core/mesh-peer-code'
-import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/mesh-network'
+import type { MeshNetworkInspection, MeshNetworkSettings, MeshPeerDial } from '@agentmux/core/mesh-network'
 import { configValuesEqual } from '../../../../shared/config-edit'
 import { api } from '../../lib/api'
 import { meshForm, meshPeerFormPatch, type MeshForm, type MeshSettingsDraft } from '../../lib/mesh-settings-draft'
 import type { useLocalRuntimeRecovery } from '../../lib/use-local-runtime-recovery'
 import { setAuthoredWorkbench, useAppStore } from '../../store'
 import { ConfirmationDialog } from '../ConfirmationDialog'
+import { MoteTaskAction } from '../MoteTaskAction'
 
 type Props = {
   active: boolean
@@ -27,7 +29,7 @@ type Props = {
   onConnect(form: MeshForm, code: string): void
   onCheck(): void
   onCheckConnection(signal: AbortSignal): Promise<boolean>
-  onInspectDialFailure(peerId: string, signal: AbortSignal): Promise<DialFailure | null>
+  onInspectPeerDial(peerId: string, signal: AbortSignal): Promise<MeshPeerDial | null>
   onCheckSave(): void
   onCopy(code: string): void
   copyFeedback: string
@@ -42,34 +44,10 @@ type Props = {
   onOriginalIdentity(): void
 }
 
-type DialFailure = NonNullable<NonNullable<MeshNetworkInspection['peerDial']>['lastFailure']>
-type ConnectionCheck = { state: 'checking' | 'unavailable' } | { state: 'checked'; dialFailure: DialFailure | null; dialUnavailable: boolean }
-
-function dialFailureMessage(failure: DialFailure): string {
-  if (failure.stage === 'websocket-upgrade') {
-    const response = `The address refused the WebSocket upgrade (HTTP ${failure.httpStatus}).`
-    return failure.httpStatus === 403
-      ? `${response} Ask the gateway operator to verify this Mac’s connection code and check the gateway’s access rules.`
-      : `${response} Ask the gateway operator to check this Relay address and its proxy.`
-  }
-  if (failure.stage === 'mesh-authentication') {
-    const outcome = {
-      'invalid-protocol': 'The Mesh handshake response could not be verified.',
-      timeout: 'Mesh identity verification timed out.',
-      closed: 'The connection closed before Mesh identity verification completed.'
-    }[failure.reason]
-    return `WebSocket connected. ${outcome} Confirm the gateway code and this Mac’s identity with the gateway operator.`
-  }
-  if (failure.reason === 'timeout' || failure.systemCode === 'ETIMEDOUT') return 'The connection to the gateway address timed out. Check this Mac’s network or VPN access to that address.'
-  if (failure.systemCode === 'ENOTFOUND' || failure.systemCode === 'EAI_AGAIN') return 'This Mac could not resolve the gateway hostname. Check the gateway address and this Mac’s DNS or VPN.'
-  if (failure.systemCode?.includes('CERT') || failure.systemCode === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || failure.systemCode === 'ERR_SSL_WRONG_VERSION_NUMBER') return 'This Mac could not establish TLS to the gateway. Ask the operator to check the gateway address and TLS configuration.'
-  if (failure.systemCode === 'ECONNREFUSED') return 'The address refused the network connection. Check that the gateway is listening at that address.'
-  if (failure.systemCode === 'EACCES' || failure.systemCode === 'EPERM') return 'This Mac denied the network connection. Check AgentMux’s Local Network permission and network restrictions.'
-  return 'This Mac could not establish a connection to the gateway address. Check the network or VPN, then check the connection again.'
-}
+type ConnectionCheck = { state: 'checking' } | { state: 'checked' | 'unavailable'; dial: MeshPeerDial | null; dialUnavailable: boolean }
 
 export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peerCode, issue, draftIssue, notice, reading, saving, pending,
-  onConnect, onCheck, onCheckConnection, onInspectDialFailure, onCheckSave, onCopy, copyFeedback, onAccess, onManage, onDone, identityRecovery, separate, onPrepareIdentity, preparingIdentity, identitySetupIssue, onOriginalIdentity }: Props) {
+  onConnect, onCheck, onCheckConnection, onInspectPeerDial, onCheckSave, onCopy, copyFeedback, onAccess, onManage, onDone, identityRecovery, separate, onPrepareIdentity, preparingIdentity, identitySetupIssue, onOriginalIdentity }: Props) {
   const authored = useAppStore(state => state.meshGatewayCode)
   const [confirmIdentity, setConfirmIdentity] = useState<'import' | 'new'>()
   const [clipboardIssue, setClipboardIssue] = useState('')
@@ -95,11 +73,12 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
     setConnectionCheck({ state: 'checking' })
     try {
       const [observed, dial] = await Promise.allSettled([
-        onCheckConnection(controller.signal), onInspectDialFailure(gateway.peerId, controller.signal)
+        onCheckConnection(controller.signal), onInspectPeerDial(gateway.peerId, controller.signal)
       ])
-      if (!controller.signal.aborted) setConnectionCheck(observed.status === 'fulfilled' && observed.value
-        ? { state: 'checked', dialFailure: dial.status === 'fulfilled' ? dial.value : null, dialUnavailable: dial.status === 'rejected' }
-        : { state: 'unavailable' })
+      if (!controller.signal.aborted) setConnectionCheck({
+        state: observed.status === 'fulfilled' && observed.value ? 'checked' : 'unavailable',
+        dial: dial.status === 'fulfilled' ? dial.value : null, dialUnavailable: dial.status === 'rejected'
+      })
     } finally {
       if (connectionReader.current === controller) connectionReader.current = undefined
     }
@@ -151,8 +130,12 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
   useLayoutEffect(() => {
     if (connected && connectionCheck) setConnectionCheck(undefined)
   }, [connected, connectionCheck])
-  const observedFailure = connectionCheck?.state === 'checked' ? connectionCheck.dialFailure : null
-  const dialFailure = observedFailure && gateway?.endpoints.some(item => configValuesEqual(item, observedFailure.endpoint)) ? observedFailure : null
+  const completedCheck = connectionCheck?.state === 'checking' ? undefined : connectionCheck
+  const observedDial = completedCheck?.dial
+  const matchedDial = observedDial && (!observedDial.lastFailure ||
+    gateway?.endpoints.some(item => configValuesEqual(item, observedDial.lastFailure?.endpoint))) ? observedDial : null
+  const dialFailure = matchedDial?.lastFailure
+  const guidance = matchedDial?.guidance
   const recovery = identityRecovery.notice
   const unverifiedMesh = snapshot?.apply.issue?.code === 'MESH_IDENTITY_UNCONFIRMED'
   const identityIssue = Boolean(recovery || unverifiedMesh || separate && !settings)
@@ -170,6 +153,7 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
   const step = identityIssue || !settings ? 0 : configured || saving || pending ? 3 : gateway ? 2 : 1
   const phase = connected ? 'connected' : preparingIdentity || identityRecovery.restoring ? 'identity' : saving || applying && configured ? 'connecting'
     : identityIssue || !settings ? 'attention' : configured ? 'waiting' : gateway ? 'review' : 'ready'
+  const canHandOff = Boolean(completedCheck && !connected && !identityIssue && !pending && !saving)
   const codeField = <label className="mesh-form-field mesh-join-code" data-settings-field="mesh-join">
     {!configured ? <span>Gateway connection code</span> : null}
     <TextInput ref={field} aria-label="Gateway connection code" aria-labelledby={configured ? codeLabelId : undefined} placeholder="amux-mesh:…" spellCheck={false}
@@ -240,7 +224,8 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
       </div> : !identityIssue && configured ? <div className="mesh-join-result" role="status">
         <strong>{connected ? 'Connected to gateway' : checkUnavailable ? 'Connection check unavailable' : applyIssue ? 'Gateway settings could not be applied' : applying ? 'Applying your gateway settings…' : connectionCheck?.state === 'checked' ? 'Checked. Gateway connection is still unconfirmed' : 'Gateway connection not yet confirmed'}</strong>
         {connected ? <p>Open a device with its access link, or return to the Mesh map.</p>
-          : <p>{checkUnavailable ? 'The last saved connection is kept. Check again to see its current state.' : applyIssue ? 'Review the saved gateway settings or check the current state.' : applying ? 'Your settings were saved. The Mac is still preparing the connection.' : dialFailure ? dialFailureMessage(dialFailure) : 'Check that this Mac can reach the gateway address above. If the gateway needs to approve this Mac’s current identity, send its connection code to the operator.'}</p>}
+          : <p>{guidance ? <>{guidance.summary} {guidance.recommendation}</>
+            : checkUnavailable ? 'The last saved connection is kept. Check again to see its current state.' : applyIssue ? 'Review the saved gateway settings or check the current state.' : applying ? 'Your settings were saved. The Mac is still preparing the connection.' : 'Check that this Mac can reach the gateway address above. If the gateway needs to approve this Mac’s current identity, send its connection code to the operator.'}</p>}
         <div className="mesh-recovery-actions">
           {connected && onDone ? <Button type="button" variant="primary" onClick={onDone}><span className="mesh-join-action-label">Done</span></Button> :
             <Button type="button" variant="primary" className="mesh-join-check" onClick={() => void checkConnection()}
@@ -251,14 +236,24 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
           {applyIssue && onManage ? <Button type="button" onClick={onManage}>Review gateway settings</Button> : null}
           {connected && onAccess ? <Button type="button" onClick={onAccess}>Open a device</Button> : null}
         </div>
-        {networkIssue || applyIssue ? <details><summary>Technical details</summary>{networkIssue || applyIssue}</details> : null}
-        {!connected && !checkUnavailable && !applyIssue && !applying && dialFailure ? <details>
+        {!connected && (guidance || networkIssue || applyIssue || completedCheck?.dialUnavailable) ? <details>
           <summary>Technical details</summary>
-          <p>Last attempt at {new Date(dialFailure.observedAt).toLocaleString()} to <code>{dialFailure.endpoint.useTls ? 'wss' : 'ws'}://{dialFailure.endpoint.endpoint}/mesh</code>
+          {guidance ? <p><code>{guidance.code}</code></p> : null}
+          {dialFailure ? <p>Last attempt at {new Date(dialFailure.observedAt).toLocaleString()} to <code>{dialFailure.endpoint.useTls ? 'wss' : 'ws'}://{dialFailure.endpoint.endpoint}/mesh</code>
             {dialFailure.stage === 'transport' && dialFailure.systemCode ? <> · <code>{dialFailure.systemCode}</code></> : null}</p>
+            : null}
+          {networkIssue || (!guidance && applyIssue) || (completedCheck?.dialUnavailable ? 'The latest dial details couldn’t be read.' : null)}
         </details> : null}
-        {!connected && !checkUnavailable && !applyIssue && !applying && connectionCheck?.state === 'checked' && connectionCheck.dialUnavailable
-          ? <details><summary>Technical details</summary>The latest dial details couldn’t be read.</details> : null}
+      </div> : null}
+      {configured && settings && gateway && peerCode ? <div hidden={!canHandOff}>
+        <MoteTaskAction active={active && canHandOff} scopeKey={JSON.stringify([settings.owner, settings.revision, gateway.peerId])}
+          actions={[{ id: 'mesh-gateway-diagnosis', label: 'Send to Mote', createTask: async () => renderAmuxProtocol('mesh-gateway-help', 'diagnose', {
+            context: JSON.stringify({
+              dialer: { runtimeId: settings.owner.runtimeId, peerId: settings.identity?.peerId ?? null, connectionCode: peerCode },
+              gateway: { networkId: gateway.networkId, peerId: gateway.peerId, endpoints: gateway.endpoints },
+              observation: completedCheck?.state ?? 'unknown', guidance: guidance ?? null, lastFailure: dialFailure ?? null
+            }, null, 2)
+          }) }]} />
       </div> : null}
       {configured ? <details className="mesh-join-code-disclosure"><summary id={codeLabelId}>Gateway connection code</summary>{codeField}</details> : null}
       {!identityIssue && !settings ? <div className="mesh-join-result" role="status">

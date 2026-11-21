@@ -104,13 +104,13 @@ function MeshNetworkEditor({ active, onConnections, showTopology = true, join, o
     return promise
   }, [target?.hostId, target?.expectedRuntimeId, separateRuntimeId])
 
-  async function inspectDialFailure(peerId: string, signal: AbortSignal) {
+  async function inspectPeerDial(peerId: string, signal: AbortSignal) {
     const original = current.current
     const result = await api.mesh.call('mesh.inspect', { ...destination, peerId }, {
       signal, ...(original ? { expectedOwner: original.owner } : {}), ...(separateRuntimeId ? { separateRuntimeId } : {})
     })
-    return result.peerDial?.peerId === peerId && result.activeRevision === original?.revision &&
-      configValuesEqual(result.owner, original?.owner) ? result.peerDial.lastFailure : null
+    return result.peerDial?.peerId === peerId && result.desiredRevision === original?.revision &&
+      configValuesEqual(result.owner, original?.owner) ? result.peerDial : null
   }
 
   async function inspect(operationId?: string) {
@@ -245,7 +245,7 @@ function MeshNetworkEditor({ active, onConnections, showTopology = true, join, o
 
   if (join) return <MeshGatewayJoin active={active} settings={settings} snapshot={snapshot} networkIssue={networkIssue} peerCode={peerCode}
     issue={issue} draftIssue={editIssue} notice={notice} reading={reading} saving={saving} pending={pending}
-    onConnect={(form, gatewayCode) => void save({ form, gatewayCode })} onCheck={refresh} onCheckConnection={inspectNetwork} onInspectDialFailure={inspectDialFailure} onCopy={copy} copyFeedback={copyFeedback}
+    onConnect={(form, gatewayCode) => void save({ form, gatewayCode })} onCheck={refresh} onCheckConnection={inspectNetwork} onInspectPeerDial={inspectPeerDial} onCopy={copy} copyFeedback={copyFeedback}
     onAccess={onAccess} onManage={onManage} onDone={onDone} onCheckSave={() => { if (pending) void inspect(pending.operationId) }}
     identityRecovery={identityRecovery} separate={Boolean(separateRuntimeId)} onPrepareIdentity={() => void prepareIdentity()}
     preparingIdentity={preparingIdentity} identitySetupIssue={identitySetupIssue}

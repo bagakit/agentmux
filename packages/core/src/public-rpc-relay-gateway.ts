@@ -13,6 +13,7 @@ import { connectionOfferUrl, parseConnectionOffer } from '@agentmux/relay/offer'
 import { isDeepStrictEqual } from 'node:util'
 import { MeshNetworkState } from './mesh-network-state.js'
 import { parseMeshNetworkResult, type MeshNetworkConfiguration, type MeshNetworkInspection, type MeshNetworkMethod, type MeshNetworkParams, type MeshNetworkPort, type MeshNetworkResults, type MeshOwner, type MeshApplyObservation, type MeshEndpointObservation } from './mesh-network.js'
+import { explainMeshApplyIssue, explainMeshDialFailure, unobservedMeshDial } from './mesh-connection-guidance.js'
 
 export type AgentMuxMeshEndpointSource = (signal?: AbortSignal) => Promise<{ serverId: string; keyPair: KeyPair; authorize: AgentMuxRelayDeviceAuthorization }>
 
@@ -303,8 +304,15 @@ export class CoreRelayGateway implements MeshNetworkPort {
     if (!this.meshState) throw new AgentMuxError('This original Core has no durable Mesh settings owner.', 'MESH_OWNER_UNAVAILABLE')
     const network = this.runtime?.inspectMesh() ?? null, configuredOrigins = this.activeConfiguration?.role !== 'disabled' ? this.activeConfiguration?.members.length ?? 0 : 0
     const observedOrigins = network?.records.filter(record => this.activeConfiguration?.members.some(member => member.peerId === record.originPeerId)).length ?? 0
-    return { owner: this.meshState.owner, identity: this.settings?.publicIdentity() ?? null, desiredRevision: this.desiredRevision, activeRevision: this.activeRevision, source: this.sourceKind, apply: structuredClone(this.applyState), gateway: structuredClone(this.state), network, endpoint: structuredClone(this.endpointObservation), observedAt: Date.now(), coverage: { configuredOrigins, observedOrigins, complete: configuredOrigins === observedOrigins },
-      ...(peerId ? { peerDial: { peerId, lastFailure: this.runtime?.inspectMeshDialFailure(peerId) ?? null } } : {}) }
+    let peerDial: MeshNetworkInspection['peerDial']
+    if (peerId) {
+      const lastFailure = this.runtime?.inspectMeshDialFailure(peerId) ?? null
+      const connected = network?.peers.some(peer => peer.peerId === peerId && peer.state === 'connected')
+      const guidance = this.applyState.issue ? explainMeshApplyIssue(this.applyState.issue)
+        : connected ? null : lastFailure ? explainMeshDialFailure(lastFailure) : unobservedMeshDial
+      peerDial = { peerId, lastFailure, guidance }
+    }
+    return { owner: this.meshState.owner, identity: this.settings?.publicIdentity() ?? null, desiredRevision: this.desiredRevision, activeRevision: this.activeRevision, source: this.sourceKind, apply: structuredClone(this.applyState), gateway: structuredClone(this.state), network, endpoint: structuredClone(this.endpointObservation), observedAt: Date.now(), coverage: { configuredOrigins, observedOrigins, complete: configuredOrigins === observedOrigins }, ...(peerDial ? { peerDial } : {}) }
   }
   async call<M extends MeshNetworkMethod>(method: M, input: MeshNetworkParams[M], current: () => Promise<void> = async () => {}): Promise<MeshNetworkResults[M]> {
     if (!this.settings) throw new AgentMuxError('This original Core has no durable Mesh settings owner.', 'MESH_OWNER_UNAVAILABLE')
