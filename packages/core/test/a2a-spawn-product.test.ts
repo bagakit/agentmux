@@ -35,7 +35,9 @@ it('a signed remote no-body creation records the original source once and Hosted
   const sourceIdentity = await source.agentCreationAuthority(), targetIdentity = await h.client.agentCreationAuthority()
   await h.client.trustCreationSource({ sourceRuntimeId: sourceIdentity.runtimeId, publicKey: sourceIdentity.publicKey,
     targetRuntimeId: targetIdentity.runtimeId, targetKeyFingerprint: targetIdentity.fingerprint }, { kind: 'user', id: 'configured-user' })
-  const executor = (await h.client.listHostExecutors()).executors[0]!
+  const executor = (await h.client.listHostExecutors()).executors.find(entry => entry.executorId === 'private-executor')
+  if (!executor) throw new Error('Original private Host Executor is missing')
+  expect(executor.providerId).toBe('claude')
   const intent = { agentSessionId: 'remote-child', createOperationId: 'original-remote-spawn', executorId: executor.executorId,
     executorRevision: executor.configRevision, workspacePath: h.root }
   const remoteCaller = { agentSessionId: 'remote-creator', capability: h.capability }
