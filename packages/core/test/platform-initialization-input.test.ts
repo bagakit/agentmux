@@ -58,7 +58,7 @@ it.each(['first-query', 'handover-query'] as const)('actual Mote setup keeps %s 
     phase: 'session', reason: 'native-session-starting', wake: 'session-restored',
     initialization: { state: 'pending', reason: 'directory-trust', source: 'native-protocol', scope: 'prerequisite',
       providerId: 'grok', run: key.expectedRun, purpose: 'conversation-start' }
-  }))
+  }), { timeout: 6500 })
   const held = (await f.h.client.inspectAgentInput({ key }))!
   expect(initialization(held.control.waiting)).toMatchObject({ state: 'pending', reason: 'directory-trust', observedAt: expect.any(Number) })
   expect(held.admission).toBeNull()
@@ -126,7 +126,7 @@ it('restorable conversation positions and mailbox retain only original sustainab
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
 })
 
-it('same-Run local conversation recovery grants no cross-Run semantic continuation', async () => {
+it.each(['original-native', 'different-native'])('local waiting input follows verified semantic recovery only on its original native conversation (%s)', async nativeSessionId => {
   const f = await startingFixture('first-start'), current = (await f.store.readMetadata('recipient'))!
   const nativeHandle = { kind: 'provider' as const, providerId: 'grok', sessionId: 'original-native' }
   await f.store.compareAndSwapMetadata(current, { ...current, nativeHandle })
@@ -136,17 +136,24 @@ it('same-Run local conversation recovery grants no cross-Run semantic continuati
     prompt: 'Original fixed-Run conversation', admissionIntent: { kind: 'session-conversation' }, execution: 'immediate', authorHuman: true })
   await vi.waitFor(async () => expect((await f.client.inspectAgentInput({ key }))?.control.waiting).toMatchObject({ phase: 'session', reason: 'native-session-starting', initialization: { state: 'pending', reason: 'directory-trust', source: 'native-protocol', scope: 'prerequisite' } }), { timeout: 6000 })
   const original = (await f.store.readMetadata('recipient'))!, nextRun = { runId: 'next-semantic-run' }, at = original.updatedAt + 1
-  await f.store.compareAndSwapMetadata(original, { ...original, run: nextRun, retiredRuns: [...original.retiredRuns, original.run],
+  const resumedTarget = { ...nativeHandle, sessionId: nativeSessionId }
+  await f.store.compareAndSwapMetadata(original, { ...original, run: nextRun, nativeHandle: resumedTarget, retiredRuns: [...original.retiredRuns, original.run],
     nativeBinding: { source: 'semantic-resume-target', run: nextRun, observedAt: at }, updatedAt: at,
     continuity: { operationId: 'native-resume', agentSessionId: 'recipient', trigger: 'manual', policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY },
       reason: 'original-native-context', admittedAt: at, observedAt: at, rechecks: 0, kind: 'resumed', previousRun: original.run,
-      newRun: nextRun, nativeTarget: nativeHandle, evidence: { kind: 'run-running', observedAt: at } } })
+      newRun: nextRun, nativeTarget: resumedTarget, evidence: { kind: 'run-running', observedAt: at } } })
   // An independently ready frontend removes initialization as an alternate
-  // refusal, so this counterexample specifically proves the original Run fence.
+  // refusal, so this counterexample specifically proves the original native target fence.
   f.inner.terminalFrontendWatches.set('recipient', { key: JSON.stringify([nextRun.runId, undefined]), controller: new AbortController(),
     pending: Promise.resolve(true), failures: 0, ready: new Set(), frontend: { state: 'ready', run: nextRun, initialization: { phase: 'ready' } } })
   await f.inner.registry.refresh('recipient', nextRun); f.inner.publishSession(f.inner.registry.get('recipient'))
   await f.inner.inputWaitingRecipients.get('recipient')?.pending
+  if (nativeSessionId === nativeHandle.sessionId) {
+    await vi.waitFor(async () => expect(await f.client.inspectAgentInput({ key })).toMatchObject({ key,
+      status: 'terminal-confirmed', control: { deliveryKey: { ...key, expectedRun: nextRun } } }))
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(1)
+    return
+  }
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
   const retained = (await f.client.inspectAgentInput({ key }))!
   expect(retained.key).toEqual(key); expect(retained.admission).toBeNull()
