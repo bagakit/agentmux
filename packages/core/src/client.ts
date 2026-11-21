@@ -5188,7 +5188,7 @@ export class AgentMuxClient {
     const capabilities = { ...provider.catalog.capabilities }
     if (session.structuredPromptInput && this.acp.hasBinding(session.agentSessionId, session.run)) {
       capabilities.timeline = 'streaming'
-      if (provider.managedStructured?.source === 'acp') capabilities.permission = 'respond'
+      if (provider.catalog.structuredSession) capabilities.permission = provider.catalog.structuredSession.permission
     }
     // 三条轴的观察合同：语义活性优先取 Session 自己声明的 semanticStatus（它带 native-hook/acp 来源，
     // 以及那条声明的观察时刻）；缺席时如实退回进程投影这条中性事实（source `run-process`），绝不伪造一条

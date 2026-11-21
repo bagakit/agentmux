@@ -689,6 +689,8 @@ export type AgentCatalogEntry = {
   resumeStrategy: AgentResumeStrategy
   acpStrategy: AgentAcpStrategy
   capabilities: AgentCapabilities
+  /** Declared by the registered managed adapter. Live permissions depend on the original Run binding. */
+  structuredSession?: { transport: 'acp' | 'native-rpc'; permission: AgentCapabilities['permission'] }
   /**
    * The DESCRIBE half of the sealed launch-option contract: pure serializable controls the renderer can
    * draw with no knowledge of the provider. Empty for a provider that declares no option, so the UI

@@ -321,10 +321,10 @@ export type AgentProvider = {
   ): NormalizedHookEvent
 }
 
-export type AgentCatalogSeed = Omit<AgentCatalogEntry, 'readySignal' | 'launchOptions'>
+export type AgentCatalogSeed = Omit<AgentCatalogEntry, 'readySignal' | 'launchOptions' | 'structuredSession'>
 
 export type AgentProviderDefinition = {
-  catalog: Omit<AgentCatalogEntry, 'launchOptions'>
+  catalog: Omit<AgentCatalogEntry, 'launchOptions' | 'structuredSession'>
   buildArgs(prompt: string, args: readonly string[]): string[]
   hook: AgentNativeHookSpecification
   launchOptions?: readonly LaunchOptionDeclaration[]
@@ -484,8 +484,17 @@ function assertProviderContributions(contribution: AgentProviderDefinition | Age
   }
 }
 
+function describeStructuredSession(provider: AgentProvider | AgentProviderDefinition): AgentCatalogEntry['structuredSession'] {
+  const transport = provider.managedStructured?.source
+  return transport ? { transport, permission: transport === 'acp' ? 'respond' : provider.catalog.capabilities.permission } : undefined
+}
+
 function assertRegisteredProvider(provider: AgentProvider): void {
   assertProviderContributions(provider)
+  const structured = describeStructuredSession(provider)
+  if (structured?.transport !== provider.catalog.structuredSession?.transport || structured?.permission !== provider.catalog.structuredSession?.permission) {
+    throw new AgentMuxError('The structured Session declaration must match its registered adapter.', 'INVALID_AGENT_PROVIDER')
+  }
   if ((provider.catalog.capabilities.providerResume && typeof provider.buildResumeLaunch !== 'function') ||
       Boolean(provider.catalog.capabilities.providerFork?.current) !== Boolean(provider.buildForkLaunch)) {
     throw new AgentMuxError('Native lifecycle capabilities require their launch contributions.', 'INVALID_AGENT_PROVIDER')
@@ -573,12 +582,14 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
   const posture: AgentPostureProtocol | undefined = definition.posture
     ? createPostureControl(definition.posture)
     : undefined
+  const structuredSession = describeStructuredSession(definition)
   const catalog: AgentCatalogEntry = {
     ...catalogSeed,
     capabilities: { ...catalogSeed.capabilities,
       ...(definition.readSessionHistoryPage ? { followUpPrompts: 'assistant-reply' as const } : {}),
       promptExecution: catalogSeed.capabilities.promptExecution ?? { immediate: 'terminal-submit' } },
     launchOptions: describeLaunchOptions(launchOptionDeclarations),
+    ...(structuredSession ? { structuredSession } : {}),
     ...(posture ? { postureControl: posture.control } : {})
   }
   return {

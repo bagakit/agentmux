@@ -81,7 +81,7 @@ function probeInvalid(): never {
 
 /** Validate the DESCRIBE projection, never private launch/keystroke declarations. */
 function catalogEntry(value: unknown): AgentCatalogEntry {
-  const p = rpcRecord(value, ['id', 'label', 'executable', 'expectedProcess', 'promptDelivery', 'readySignal', 'hookStrategy', 'resumeStrategy', 'acpStrategy', 'capabilities', 'launchOptions', 'postureControl', 'composer'], 'CONTROL_PROTOCOL_ERROR')
+  const p = rpcRecord(value, ['id', 'label', 'executable', 'expectedProcess', 'promptDelivery', 'readySignal', 'hookStrategy', 'resumeStrategy', 'acpStrategy', 'capabilities', 'structuredSession', 'launchOptions', 'postureControl', 'composer'], 'CONTROL_PROTOCOL_ERROR')
   for (const key of ['id', 'label', 'executable', 'expectedProcess']) wireString(p[key])
   if (!['positional-argv', 'hermes-query', 'flag-prompt-interactive', 'post-launch-only'].includes(p.promptDelivery as string)) invalid()
   const ready = rpcRecord(p.readySignal, ['kind', 'expectedProcess'], 'CONTROL_PROTOCOL_ERROR')
@@ -95,7 +95,13 @@ function catalogEntry(value: unknown): AgentCatalogEntry {
     !['session-id', 'transcript-path'].includes(resume.locator as string)) invalid()
   const acp = rpcRecord(p.acpStrategy, ['kind'], 'CONTROL_PROTOCOL_ERROR')
   if (acp.kind !== 'none' && acp.kind !== 'adapter') invalid()
-  if (parseAgentCapabilities(p.capabilities).providerResume !== (resume.kind === 'provider-native')) invalid()
+  const capabilities = parseAgentCapabilities(p.capabilities)
+  if (capabilities.providerResume !== (resume.kind === 'provider-native')) invalid()
+  if (p.structuredSession !== undefined) {
+    const mode = rpcRecord(p.structuredSession, ['transport', 'permission'], 'CONTROL_PROTOCOL_ERROR')
+    if (mode.transport === 'acp' ? acp.kind !== 'adapter' || mode.permission !== 'respond'
+      : mode.transport !== 'native-rpc' || mode.permission !== capabilities.permission) invalid()
+  }
   parseProviderLaunchOptions(p.launchOptions)
   if (p.postureControl !== undefined) {
     const control = rpcRecord(p.postureControl, ['id', 'label', 'modes'], 'CONTROL_PROTOCOL_ERROR')
