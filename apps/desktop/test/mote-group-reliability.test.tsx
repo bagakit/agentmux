@@ -309,18 +309,29 @@ it('keeps the admin role and member participation in separate readable layers', 
 it('invites only selected Motes still available in the current group', async () => {
   const { root, container, button } = mount()
   const original = group.members[0]!
-  const newMember = { ...original, moteId: 'new-member', name: 'New member', target: { ...original.target, spaceId: 'new-member' } }
+  const longName = '跨端协作研究与可靠性验证：原上下文接续'
+  const otherLongName = '跨端协作研究与可靠性验证：跨客户端证据'
+  const newMember = { ...original, moteId: 'new-member', name: longName, target: { ...original.target, spaceId: 'new-member' } }
   const other = { ...newMember.target, spaceId: 'other-member' }
-  const candidates = [{ name: newMember.name, target: newMember.target }, { name: 'Other member', target: other }]
+  const candidates = [{ name: newMember.name, target: newMember.target }, { name: otherLongName, target: other }]
   const rpc = vi.fn(async () => ({ group }))
   const render = (summary: MoteGroupSummary) => root.render(<MoteGroupDetails group={summary} candidates={candidates} topicCandidates={[]}
     call={rpc as MoteGroupCall} onReload={() => {}} onUpdated={() => {}} onPerspective={() => {}}
     renderMoteAvatar={id => <span data-invite-avatar={id} />} />)
   await act(async () => render(group))
+  expect(container.querySelector('[data-invite-avatar="new-member"]')).toBeNull()
+  const details = container.querySelector<HTMLDetailsElement>('.mote-group-settings__invite')!
+  const setOpen = async (open: boolean) => act(async () => { details.open = open; details.dispatchEvent(new Event('toggle')) })
+  await setOpen(true)
   expect(container.querySelector('[data-invite-avatar="new-member"]')).not.toBeNull()
+  expect([...container.querySelectorAll('.mote-group-settings__invite-option label')].map(label => label.textContent)).toEqual([longName, otherLongName])
   await act(async () => { container.querySelector('input')!.click() })
   expect(container.querySelector('.mote-group-settings__invite-footer')?.textContent).toContain('已选 1 位')
-  expect(container.querySelector('label[data-selected="true"]')?.textContent).toBe('New member')
+  expect(container.querySelector('label[data-selected="true"]')?.textContent).toBe(longName)
+  await setOpen(false)
+  expect(container.querySelector('[data-invite-avatar="new-member"]')).toBeNull()
+  await setOpen(true)
+  expect(container.querySelector('label[data-selected="true"]')?.textContent).toBe(longName)
   expect(button('邀请成员')!.disabled).toBe(false)
   await act(async () => render({ ...group, revision: 2, members: [...group.members, newMember] }))
   expect(button('邀请成员')!.disabled).toBe(true)

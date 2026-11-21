@@ -65,7 +65,19 @@ Object.assign(window, { moteDiscussionCapture: { ready: true, captureAt, facts: 
  release() { delay = false; for (const release of releaseNative.splice(0)) release() },
  unbound() { unbound = true; seedTopics(); requestPmoTeamsTopicFloatingClose({ restoreFocus: false }); requestPmoTeamsTopicFloatingOpen({ targetTopicId: topic.id }) },
  unavailable() { unavailable = true; seedTopics() },
- longNames() { original.longNames() }, theme: original.theme,
+ longNames() { original.longNames() },
+ longInviteNames() {
+  const prefix = '跨端协作研究与可靠性验证：', snapshot = useAppStore.getState().scratchTopicSnapshots[workspace.id]
+  if (!snapshot?.topics) throw Error('Expected the original Topic candidates')
+  const topics = snapshot.topics.flatMap(item => {
+   if (item.id !== 'launcher:reviewer') return [item]
+   const peerId = 'launcher:reviewer-evidence-peer', directoryPath = workspace.path + '/' + scratchTopicDirectoryName(peerId)
+   return [{ ...item, title: prefix + '原上下文接续' }, { ...item, id: peerId, title: prefix + '跨客户端证据', directoryPath,
+    topicPath: directoryPath + '/topic.md', soul: { ...item.soul!, path: directoryPath + '/SOUL.md' } }]
+  })
+  useAppStore.setState(state => ({ scratchTopicSnapshots: { ...state.scratchTopicSnapshots,
+   [workspace.id]: { ...snapshot, revision: snapshot.revision + 1, topics } } }))
+ }, theme: original.theme,
  restore() { unbound = false; unavailable = false; original.restore(); seedTopics(); requestPmoTeamsTopicFloatingClose({ restoreFocus: false }); requestPmoTeamsTopicFloatingOpen({ targetTopicId: topic.id }) }
 } })
 

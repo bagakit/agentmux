@@ -11,7 +11,7 @@ const variant = process.env.AMUX_GROUP_RELIABILITY_MUTANT
 const mutations = {
   'overlap-poll': ['MoteGroupConversation.tsx', 'if (quiet && reading.current !== null) return', 'if (false && quiet && reading.current !== null) return'],
   'lock-conflict': ['MoteGroupSettings.tsx', "issue.code === 'MOTE_GROUP_REVISION_CONFLICT'", "issue.code === 'CONTROL_FAILED'"],
-  'invite-gone': ['MoteGroupSettings.tsx', 'disabled={changing || !selectedInvitees.length}', 'disabled={changing || !invite.length}'],
+  'invite-gone': ['MoteGroupInvitePicker.tsx', 'disabled={disabled || !members.length || members.length !== selected.length}', 'disabled={disabled || !Object.keys(value).length}'],
   'keep-inactive-avatar': ['MoteGroupSettings.tsx', 'const retained = changes.avatarMoteIds.filter(id => active.some(member => member.moteId === id))',
     'const retained = changes.avatarMoteIds'],
   'miss-exact-mention': ['MoteGroupMessageInput.tsx', 'if (completing.current) confirmed.add(completing.current)', 'if (false) confirmed.add("unconfirmed")'],
