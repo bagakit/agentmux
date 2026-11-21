@@ -1,3 +1,4 @@
+const { selectThreadCategory } = require('./thread-category.cjs')
 const assert = require('node:assert/strict')
 const { nativeRendererInput } = require('../settings-connections/native-input.cjs')
 module.exports = async ({ win, result, panel, findButton, read, until, click, capture, settle }) => {
@@ -10,6 +11,7 @@ module.exports = async ({ win, result, panel, findButton, read, until, click, ca
   await until(panel + '.querySelector(".mote-conversation__related")?.innerText.includes("主对话和 Threads 已分开")', 'Exact original work reply inline')
   await capture('13-main-inline-work-expanded-wide-dark')
   await click('js:' + findButton('查看全部 Threads'))
+  await selectThreadCategory({ root: panel, category: 'work', read, click, until })
   await until(panel + '.querySelector(".mote-threads-panel:not([hidden]) .mote-threads__search input")', 'Same Threads discovery consumer')
   const input = '[data-pmo-teams-topic-floating]:popover-open .mote-threads__search input'
   await type(input, '产品体验')

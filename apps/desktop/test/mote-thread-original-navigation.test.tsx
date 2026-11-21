@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createWorkspaceLayout, moveTabToNewGroup, splitWorkbenchRegion } from '@agentmux/layout'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createMoteApp, moteClick, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
+import { createMoteApp, moteClick, selectMoteThreadCategory, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
 import { customAgent, customTab, defaultAgent, defaultTab, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -53,7 +53,7 @@ async function openOriginalWork() {
   expect(app.container.querySelector('aside[aria-label="Focus workspace"]')).toBeNull()
   await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id }))
   await settleMoteApp()
-  await moteClick(button(app.panel(), '委派工作'))
+  await selectMoteThreadCategory(app.panel(), 'work')
   await vi.waitFor(() => expect(workPanel()?.querySelector('.mote-work-event > button[aria-expanded]')).not.toBeNull())
   await moteClick(workPanel().querySelector<HTMLButtonElement>('.mote-work-event > button[aria-expanded]')!)
   await vi.waitFor(() => expect(workPanel().querySelector('[data-focus-creation-tree] [aria-label^="继续原工作"]')).not.toBeNull())
@@ -146,7 +146,7 @@ it('actual Mote dispatch retains the original record when a displayed position d
       Object.values(tabs).filter(tab => tab.workspaceId === scratchWorkspace.id).map(tab => tab.id)) } }
   }))
   await moteClick(choices[1]!)
-  expect(workPanel().querySelector(':scope > .mote-conversation__issue[role="status"]')?.textContent).toContain('重读原空间位置')
+  expect(workPanel().querySelector('.mote-threads-panel__body > .mote-conversation__issue[role="status"]')?.textContent).toContain('重读原空间位置')
   const originalEvent = workPanel().querySelector('[data-mote-work-event="original-work"]')
   expect(originalEvent?.querySelector('[aria-expanded="true"]')).not.toBeNull()
   expect(workPanel().textContent).toContain('original-source / original-wire-thread')

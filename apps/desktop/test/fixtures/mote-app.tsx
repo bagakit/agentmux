@@ -34,6 +34,14 @@ export async function motePointer(element: HTMLElement, type: 'over' | 'out' | '
 export async function moteClick(element: HTMLElement): Promise<void> {
   await motePointer(element, 'down'); await act(async () => element.click()); await settleMoteApp()
 }
+export async function selectMoteThreadCategory(root: ParentNode, category: string) {
+  const tab = root.querySelector<HTMLButtonElement>('[role="tab"][data-surface-mode="threads"]')
+  if (tab?.getAttribute('aria-selected') !== 'true' || !root.querySelector('.mote-thread-directory')) await moteClick(tab!)
+  const row = [...root.querySelectorAll<HTMLButtonElement>('[data-thread-category]')].find(button => button.dataset.threadCategory === category)
+  if (!row) throw Error(`Missing Thread category: ${category}`)
+  await moteClick(row)
+}
+
 export async function moteType(input: HTMLElement, text: string): Promise<void> {
   await act(async () => {
     input.focus()

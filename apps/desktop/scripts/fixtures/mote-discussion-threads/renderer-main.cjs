@@ -1,6 +1,7 @@
 const { app, BrowserWindow, Menu } = require('electron')
 const fs = require('node:fs/promises'), path = require('node:path'), assert = require('node:assert/strict')
 const { nativeRendererInput } = require('../settings-connections/native-input.cjs')
+const { selectThreadCategory } = require('./thread-category.cjs')
 const [html, privateRoot, evidence] = process.argv.slice(2)
 const restoring = process.argv.includes('--restore')
 app.setPath('userData', path.join(privateRoot, 'userData')); app.setPath('sessionData', path.join(privateRoot, 'sessionData'))
@@ -36,7 +37,7 @@ app.whenReady().then(async () => {
    const choices = `${chooser}.querySelectorAll('.mote-threads-panel__location')`
    const original = `[...${panel}.querySelectorAll('[aria-label^="继续原工作"]')].find(node => node.checkVisibility())`
    await read('window.moteDiscussionCapture.seedOriginalLocations(false)')
-   await click('js:' + `${panel}.querySelector('button[aria-label="委派工作"]')`)
+   await selectThreadCategory({ root: panel, category: 'work', read, click, until })
    const dispatch = `${panel}.querySelector('.mote-threads-panel:not([hidden]) .mote-work-event > button[aria-expanded]')`
    await until(`Boolean(${dispatch})`, 'Original dispatch is visible')
    await click('js:' + dispatch)

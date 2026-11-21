@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createClientUiRoot } from './helpers/client-ui-render'
+import { emptyMoteThreadCounts } from '../src/renderer/src/components/MoteThreadNavigation'
 import { MoteThreadsPanel } from '../src/renderer/src/components/MoteThreadsPanel'
 import { MoteDialogueViewContext } from '../src/renderer/src/lib/mote-dialogue-view'
 import { useAppStore } from '../src/renderer/src/store'
@@ -34,10 +35,10 @@ it('names each original thread position from its Workspace while selection retai
     { ...moteConfig.workspaces[1]!, id: 'workspace-one', name: '设计项目' }] } })
   const select = vi.fn<(_: WorkbenchProjectionSelection) => boolean>(() => true)
   host = document.createElement('div'); document.body.append(host); root = createClientUiRoot(host)
-  await act(async () => root!.render(<MoteDialogueViewContext.Provider value={{ target: { spaceId: 'mote-original' }, page: null } as any}>
-    <MoteThreadsPanel scope={{} as any} active onSelect={() => false} onOpenOriginal={select} />
+  await act(async () => root!.render(<MoteDialogueViewContext.Provider value={{ target: { spaceId: 'mote-original', zoneId: 'mote-original-zone', expectedResource: { hostId: 'local', workspaceId: 'mote-test', workspacePath: '/original-mote' } }, page: null } as any}>
+    <MoteThreadsPanel scope={{} as any} active view="work" externalKind="group" counts={emptyMoteThreadCounts()} onSelectCategory={() => {}} onViewChange={() => {}} onOpenDiscussion={() => {}} onSelect={() => false} onOpenOriginal={select} />
   </MoteDialogueViewContext.Provider>))
-  await act(async () => host!.querySelector<HTMLButtonElement>('button')!.click())
+  await act(async () => [...host!.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '打开原工作')!.click())
   const positions = host.querySelector<HTMLElement>('[aria-label="选择原工作位置"]')!
   expect(positions).not.toBeNull()
   const buttons = positions.querySelectorAll<HTMLButtonElement>('button')

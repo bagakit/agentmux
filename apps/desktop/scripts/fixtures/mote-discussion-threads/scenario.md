@@ -4,9 +4,9 @@
 
 运行 `AMUX_DESKTOP_CAPTURE_ROOT="$PWD/.bagakit/mote-handson/desktop-ui" node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --handson`。从原 Mote 的一级 Handson 标签进入已确认空态，选择准确的 Project 及 Executor，核对目录与宽面深色、窄面亮色的创建表单。注入明确未受理的回执，核对可改选项目且首条任务保留。改选后走过已确认启动、关联待确认的状态，打开原会话正文与原稿。由 Thread 到达 Project 的准确 Region，再分别从项目 Agent 顶部和 Activity 的 Source 返回原 Mote Thread，核对两条路径的原布局、Session／Run 与草稿。启动与关联使用受控 Handson 端口，界面与导航由隔离 Electron 中的 Desktop 实现。参见 [Handson 的行为](../../../../../docs/design/behavior/motes-and-coordination.md#handson-的项目关系与接续)与[呈现](../../../../../docs/design/presentation/motes-and-coordination.md#threads-设置与-handson)。
 
-## 协作顶部导航与外部交互
+## Threads 目录与原会话
 
-运行 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --top-navigation`。在真实浮窗与完整 Space 中打开「外部交互」，核对「外部群聊／连接器私聊」紧邻所属一级页签，正文不再出现独立类型工具行。分别采集群聊深色、连接器私聊、窄面亮色和 Space 宽面，核对分段选中、横向可达和原记录阅读；离开再返回外部交互保原类型。随后沿原主对话、成员、Club、工作 Thread 和 Space 返回，核对原身份、Session／Run、草稿与阅读位置。最后以不同进程重启同一隔离 Electron，核对原工作面和持久草稿。采图只证明受控真实 Desktop 调用链，不代替真实厂商连接或独立审美评审。
+运行 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --top-navigation`。沿实际浮窗和完整 Space 的同一个 Threads 打开内部、外部群聊、连接器私聊及委派记录。核对窄窗分类选择器、宽窗目录、满宽列表实际行和原 Reader。返回保留分类并能继续浏览原列表。内部行从受控原创建回执显示晋升与来源项目。原工作快跳继续打开精确事件。同一个 Main 输入节点和未发送草稿在切换后仍可读，使用原桌面持久化入口写入并在另一个 Electron 进程中读取。内容、布局和原 RPC 读回均使用原消费者，执行、连接器和存储端口由隔离探针提供。交互要求见[原 Mote Thread 合同](../../../../../docs/design/behavior/motes-and-coordination.md#thread-类型与设置)。
 
 ## 群聊长文与投递状态
 
@@ -30,4 +30,4 @@ Electron 使用隔离的本地资料目录、实际 Desktop App 组件和受控�
 
 ### 从派工记录选择原工作位置
 
-用 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --original-work-locations`。从实际 Mote 的「委派工作」展开原派工并点击「继续原工作」，采集同名页签的不同组和同一页签的不同分区。明暗、宽窄截图均包含完整私有 App。实际选择第二分区后核对原 Workspace／Group／Tab／Region、Run 及未发送草稿。Renderer 使用受控原派工和空间引用，经原 App 与 Store 导航，参见 [Mote 协作行为](../../../../../docs/design/behavior/motes-and-coordination.md#mote-快捷入口与当前协调上下文)。
+用 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --original-work-locations`。从实际 Mote 的 Threads 中的「委派记录」展开原派工并点击「继续原工作」，采集同名页签的不同组和同一页签的不同分区。明暗、宽窄截图均包含完整私有 App。实际选择第二分区后核对原 Workspace／Group／Tab／Region、Run 及未发送草稿。Renderer 使用受控原派工和空间引用，经原 App 与 Store 导航，参见 [Mote 协作行为](../../../../../docs/design/behavior/motes-and-coordination.md#mote-快捷入口与当前协调上下文)。

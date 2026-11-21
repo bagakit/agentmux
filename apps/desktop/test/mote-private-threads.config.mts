@@ -4,8 +4,9 @@ import { relative } from 'node:path'
 import { defineConfig } from 'vitest/config'
 import base from './mote-object-navigation.config.mts'
 const variants = {
-  'drop-external-source-navigation': ['apps/desktop/src/renderer/src/components/MotePageNavigation.tsx', "adjacentAction: option.value === 'private' && props.value === 'private'\n        ? <MoteExternalKindSwitch kind={props.externalKind} active={props.active} onChange={props.onExternalKindChange} /> : undefined", 'adjacentAction: undefined'],
-  'drop-private-entry': ['apps/desktop/src/renderer/src/components/MoteThreadsPanel.tsx', "privateChats={visible => <MotePrivateThreads key={JSON.stringify(dialogue.target)} scope={scope} mote={dialogue.target}\n        active={visible} observe={observe} onCount={privateCount} />}", ''],
+  'drop-external-source-navigation': ['apps/desktop/src/renderer/src/components/MoteThreadNavigation.tsx', "onSelect(destination.view, 'kind' in destination ? destination.kind : undefined)", "onSelect(destination.view)"],
+  'drop-private-entry': ['apps/desktop/src/renderer/src/components/MoteThreadsPanel.tsx', 'privateChats={visible => <MoteExternalThreads key={JSON.stringify(dialogue.target)} scope={scope}', 'privateChats={visible => false && <MoteExternalThreads key={JSON.stringify(dialogue.target)} scope={scope}'],
+  'auto-open-thread': ['apps/desktop/src/renderer/src/components/MoteConversationBrowser.tsx', 'const showDetail = split || detailOpen', 'const showDetail = split || detailOpen || listFirst'],
   'wrong-hosting-owner': ['apps/desktop/src/renderer/src/components/MotePrivateConversations.tsx', "{ target }, owner)", "{ target }, undefined)"],
   'wrong-conversation': ['apps/desktop/src/renderer/src/components/MoteSessionConversation.tsx', '({ hostId, agentSessionId }),', "({ hostId, agentSessionId: 'default-agent' }),"],
   'drop-retained-auto': ['apps/desktop/src/renderer/src/components/MoteConversationBrowser.tsx', 'selected.explicit || !fallback ||', 'selected.explicit ||'],

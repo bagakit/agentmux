@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { MoteDialoguePage } from '@agentmux/core/mote-dialogue'
-import { createMoteApp, moteClick, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
+import { createMoteApp, moteClick, selectMoteThreadCategory, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
 import { customTab, defaultAgent, defaultTab, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -76,7 +76,8 @@ it('both actual navigation consumers share the saved original avatar, retaining 
   })
   expect(image.mock.calls.length).toBeGreaterThan(0)
   for (const call of image.mock.calls) expect(call).toEqual([scratchWorkspace.id, topic.id, { kind: 'image', fileName: 'original.png' }, targetKey()])
-  for (const label of ['委派工作', '主对话']) await moteClick(button(floatHeader(), label))
+  await selectMoteThreadCategory(app.panel(), 'work')
+  await moteClick(button(floatHeader(), '主对话'))
   for (const label of ['Profile', 'Discussion']) await moteClick(button(fullHeader(), label))
   expect(app.container.querySelector('.workbench-context-frame .pane-body')).toBe(body)
   expect(app.container.querySelector('.workbench-context-frame [data-activity-session="default-agent"]')).toBe(reader)

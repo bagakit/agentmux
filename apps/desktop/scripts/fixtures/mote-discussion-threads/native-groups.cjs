@@ -1,3 +1,4 @@
+const { selectThreadCategory } = require('./thread-category.cjs')
 const assert = require('node:assert/strict')
 
 module.exports = async ({ win, panel, findButton, read, until, click, type, capture, theme, threadReview }) => {
@@ -54,13 +55,18 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
  await until(panel + '.innerText.includes("协作体验研究")', 'Native group drives actual IM rail')
  await until(panel + '.querySelector(".mote-chooser__group-label")?.innerText === "群聊"', 'The Group shares the IM rail with a type label')
  const openOriginalThread = async () => {
-   await click(rail('Club'))
-   const branch = panel + '.querySelector(\'[role="tabpanel"][aria-label="Club"]:not([hidden]) .mote-conversation-browser__branch:has([data-mote-conversation-choice="visual-mote-group"])\')'
-   const row = branch + '.querySelector(\'[data-mote-conversation-choice="visual-mote-group"]\')'
-   await until(branch + '?.querySelector("summary")?.checkVisibility()', 'Group tab presents the exact available Group branch')
-   if (!await read(branch + '.open')) await click('js:' + branch + '.querySelector("summary")')
-   await until(row + '?.checkVisibility()', 'The current Mote Thread is a child of its Group')
-   if (threadReview) await capture('group-thread-tree-narrow-light')
+   await selectThreadCategory({ root: panel, category: 'group', read, click, until })
+   const row = panel + `.querySelector('[role="tabpanel"][aria-label="Club"]:not([hidden]) [data-mote-conversation-choice="visual-mote-group"]')`
+   await until(row + '?.checkVisibility()', 'The original Club and its Mote Thread share one named row')
+   if (threadReview) {
+     assert.ok(await read(`(() => {
+       const item = ${row};
+       const face = item.querySelector('.mote-group-avatar').getBoundingClientRect();
+       const text = item.querySelector('.focus-task-list__copy').getBoundingClientRect();
+       return text.left - face.right >= 8;
+     })()`), 'The original avatar and text have a readable gap')
+     await capture('club-thread-directory-narrow-light')
+   }
    await click('js:' + row)
    const thread = panel + '.querySelector(\'[data-mote-conversation-pane="visual-mote-group"]:not([hidden]) [data-mote-session-conversation]\')'
    await until(thread + '?.checkVisibility()', 'Opens the original member Thread without going through the public view')
@@ -75,8 +81,8 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
    win.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point })
    win.webContents.sendInputEvent({ type: 'mouseMove', x: point.x + 365, y: point.y })
    win.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x: point.x + 365, y: point.y })
-   await until(row + '?.checkVisibility()', 'Wide list and unchanged original conversation are visible together')
-   await capture('group-thread-split-wide-dark')
+   await until(thread + '?.checkVisibility() && !' + row + '?.checkVisibility()', 'The selected original Reader keeps the full content width')
+   await capture('group-thread-reader-wide-dark')
  }
  if (threadReview) {
    await click(rail('协作体验研究'))

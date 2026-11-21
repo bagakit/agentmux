@@ -6,7 +6,7 @@ import { MoteWorkThreads } from '@agentmux/client-ui/components/MoteConversation
 import { MobileMoteConversation } from '../../mobile/src/conversation/MobileMoteConversation'
 import { MobileMoteThreads } from '../../mobile/src/navigation/MobileMoteThreads'
 import type { MoteDialogueLink, MoteDialoguePage } from '@agentmux/core/mote-dialogue'
-import { createMoteApp, moteClick, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
+import { createMoteApp, moteClick, selectMoteThreadCategory, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
 import { defaultAgent, defaultTab, neighborAgent, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -212,8 +212,8 @@ it('real Desktop App Threads searches the same original dispatch records and ret
   const read = prepareDesktop()
   await app!.mount(); await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id })); await settleMoteApp()
   const body = app!.panel().querySelector('[data-activity-session="' + current.sessionId + '"]')
-  await moteClick(button(app!.panel(), '委派工作'))
-  expect(app!.panel().querySelector('.mote-threads-panel:not([hidden]) .mote-thread-intro h3')?.textContent).toBe('委派记录')
+  await selectMoteThreadCategory(app!.panel(), 'work')
+  expect(app!.panel().querySelector('.mote-threads-panel[data-thread-view="work"]:not([hidden]) .mote-threads-panel__body > .mote-thread-heading h2')?.textContent).toBe('委派记录')
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3))
   await search(app!.panel(), '缓存'); expect(shown(app!.panel())).toEqual(['cache'])
   await moteClick(button(app!.panel(), '主对话')); await settleMoteApp()
@@ -225,19 +225,18 @@ it('opens each requested settings destination for the original Mote without ente
   prepareDesktop()
   await app!.mount()
   const recover = vi.mocked(api.moteDialogue.ensureRecovery)
-  for (const [threadDestination, label, heading] of [
-    ['handson', 'Handson', '项目会话'], ['group', 'Club', 'Club 群聊'], ['private', '外部交互', '外部交互'], ['main-settings', '空间成员', '空间成员']
+  for (const [threadDestination, category] of [
+    ['handson', 'handson'], ['group', 'group'], ['private', 'external-group'], ['main-settings', 'members']
   ] as const) {
     await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id, threadDestination }))
     await settleMoteApp()
-    const tab = button(app!.panel(), label)
-    expect(tab.getAttribute('aria-selected')).toBe('true')
-    expect(app!.panel().querySelector('.mote-threads-panel:not([hidden]) .mote-thread-intro h3')?.textContent).toBe(heading)
+    expect(button(app!.panel(), 'Threads').getAttribute('aria-selected')).toBe('true')
+    expect(app!.panel().querySelector(`[data-thread-category="${category}"]`)?.getAttribute('aria-current')).toBe('page')
   }
   expect(recover).not.toHaveBeenCalled()
   await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id, threadDestination: 'private' }))
   await settleMoteApp()
-  await moteClick(button(app!.panel(), '返回主对话'))
+  await moteClick(button(app!.panel(), '主对话'))
   expect(button(app!.panel(), '主对话').getAttribute('aria-selected')).toBe('true')
   expect(app!.send).not.toHaveBeenCalled()
   expect(app!.launch).not.toHaveBeenCalled()

@@ -11,7 +11,7 @@ import { createConnectionServices } from '../../../packages/connectors/src/conne
 import { MoteChatStore } from '../../../packages/connectors/src/mote-chat-store'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
-import { createMoteApp, settleMoteApp } from './fixtures/mote-app'
+import { createMoteApp, selectMoteThreadCategory, settleMoteApp } from './fixtures/mote-app'
 import { defaultAgent, defaultTab, neighborAgent, moteAgent, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 import { moteConnectionTarget } from '../src/renderer/src/lib/mote-connection-default'
 import { api } from '../src/renderer/src/lib/api'
@@ -27,7 +27,7 @@ let app: ReturnType<typeof createMoteApp>, core: Awaited<ReturnType<typeof nativ
 let target: NonNullable<ReturnType<typeof moteConnectionTarget>>, history: MoteChatStore, chat: MockInstance<typeof api.moteChat.call>
 let forbidden: ReturnType<typeof vi.fn>, failRead = false
 const wait = (check: () => void) => vi.waitFor(async () => { await settleMoteApp(); check() }, { timeout: 10000 })
-const byText = (text: string, within: ParentNode = app.container) => [...within.querySelectorAll<HTMLButtonElement>('button')].find(b => b.getAttribute('aria-label') === text || b.textContent?.trim() === text)!
+const byText = (text: string, within: ParentNode = app.container) => [...within.querySelectorAll<HTMLButtonElement>('button')].find(b => !b.closest('[hidden]') && (b.getAttribute('aria-label') === text || b.textContent?.trim() === text))!
 async function click(text: string, within?: ParentNode) { const button = byText(text, within); expect(button, text).toBeDefined(); await act(async () => button.click()); await settleMoteApp() }
 function generation(id: string, sessionId = core.session.agentSessionId): MoteChatGeneration {
   return { generationId: id, target, application, actor, externalConversationId: 'original-private-room', executionHostId: 'local', agentSessionId: sessionId,
@@ -81,32 +81,23 @@ beforeEach(async () => {
 })
 afterEach(async () => { await app?.dispose(); for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 async function openPrivate() {
-  await click('外部交互'); await click('连接器私聊')
+  await selectMoteThreadCategory(app.container, 'external-direct')
   await wait(() => expect(app.container.querySelector('[data-mote-chat-generation="original-generation"]')).toBeTruthy())
 }
 function unchanged() { expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled(); expect(forbidden).not.toHaveBeenCalled(); expect(core.controls.map(c => c.mock.calls.length)).toEqual([0,0,0,0,0,0]) }
 
-it('integrates external source modes into the selected top-level navigation and retains their original choice', async () => {
-  await click('外部交互')
-  const primary = byText('外部交互'), group = byText('外部群聊'), direct = byText('连接器私聊')
-  const pages = primary.closest('.mote-page-bar__pages')
-  expect(pages).not.toBeNull()
-  expect(group.closest('.mote-page-bar__pages')).toBe(pages)
-  expect(group.closest('[role="tablist"]')).toBe(primary.parentElement)
-  expect(group.parentElement?.classList.contains('mote-external-kind')).toBe(true)
-  expect(group.getAttribute('aria-pressed')).toBe('true')
-  expect(direct.getAttribute('aria-pressed')).toBe('false')
-  expect(app.container.querySelector('.mote-private-source')).toBeNull()
-  await act(async () => direct.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
-  expect(primary.getAttribute('aria-selected')).toBe('true')
-  await click('连接器私聊')
+it('puts source categories inside one Threads tab and retains the original selection across top-level navigation', async () => {
+  await selectMoteThreadCategory(app.container, 'external-group')
+  const tab = byText('Threads'), directory = app.container.querySelector('.mote-thread-directory')!
+  const top = tab.closest('[role="tablist"]')!
+  expect(top.querySelectorAll('[data-surface-mode="threads"]')).toHaveLength(1)
+  expect(top.querySelector('[data-thread-category]')).toBeNull()
+  expect(directory.querySelector('[data-thread-category="external-group"]')?.getAttribute('aria-current')).toBe('page')
+  expect(directory.querySelectorAll('[data-thread-directory-group="external"] [data-thread-category]')).toHaveLength(2)
+  await selectMoteThreadCategory(app.container, 'external-direct')
   await wait(() => expect(app.container.querySelector('[data-mote-chat-generation="original-generation"]')).toBeTruthy())
-  expect(direct.getAttribute('aria-pressed')).toBe('true')
-  await click('委派工作')
-  expect(app.container.querySelector('.mote-external-kind')).toBeNull()
-  await click('外部交互')
-  expect(byText('连接器私聊').getAttribute('aria-pressed')).toBe('true')
-  await wait(() => expect(app.container.querySelector('[data-mote-chat-generation="original-generation"]')).toBeTruthy())
+  await click('Discussion'); await click('Threads')
+  expect(app.container.querySelector('[data-thread-category="external-direct"]')?.getAttribute('aria-current')).toBe('page')
   unchanged()
 })
 
@@ -117,7 +108,11 @@ it('opens old private conversations from actual Threads and renders both origina
   expect(chat.mock.calls.some(([method, input]) => method === 'space.mote.chat.history' && 'target' in input && JSON.stringify(input.target) === JSON.stringify(target) && !Object.hasOwn(input, 'actor'))).toBe(true)
   const row = app.container.querySelector('[data-mote-chat-generation="original-generation"]')!
   expect(row.textContent).toContain('飞书里的原来用户')
-  // Wide entry already reads the first original: no View messages step.
+  const browser = row.closest('.mote-conversation-browser')!
+  expect(browser.getAttribute('data-layout')).toBe('stack')
+  expect(browser.querySelector('.mote-conversation-browser__detail')?.hasAttribute('hidden')).toBe(true)
+  expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.some(([input]) => input.agentSessionId === core.session.agentSessionId)).toBe(false)
+  await act(async () => row.closest('button')!.click())
   await wait(() => expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
   expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('我在飞书里的原问题')
   await wait(() => expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.some(([input]) => input.agentSessionId !== defaultAgent.id)).toBe(true))
@@ -126,7 +121,7 @@ it('opens old private conversations from actual Threads and renders both origina
   expect(privateReads.every(([input]) => input.hostId === 'local' && input.agentSessionId === core.session.agentSessionId)).toBe(true)
   const privatePanel = app.container.querySelector('[role="tabpanel"][aria-label="外部交互"]')!
   expect(privatePanel.textContent).not.toContain('Original work provenance unavailable')
-  await click('委派工作'); await click('外部交互'); await wait(() => expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
+  await selectMoteThreadCategory(app.container, 'work'); await selectMoteThreadCategory(app.container, 'external-direct'); await wait(() => expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
   expect(useAppStore.getState().agentComposerDrafts).toBe(drafts); expect(useAppStore.getState().sessions).toBe(sessions)
   expect((await core.bytes()).native).toEqual(core.before.native)
   expect(await core.store.readMetadata(core.session.agentSessionId)).toEqual(originalMetadata); unchanged()
@@ -140,7 +135,7 @@ it('reads the original one-to-one Mote conversation from the main discussion', a
     if (method === 'space.mote.direct.inspect' && 'threadId' in input) return direct.inspect(input.threadId) as never
     throw Error('Private reading does not send or create work')
   })
-  await click('外部交互'); await click('Discussion')
+  await selectMoteThreadCategory(app.container, 'external-group'); await click('Discussion')
   const pane = app.container.querySelector('[data-mote-space-id]')!
   await wait(() => expect(pane.querySelector('.mote-direct-entry__summary .mote-direct-row__text strong')?.textContent).toBe('资料整理 · 历史对话'))
   const row = pane.querySelector<HTMLButtonElement>('.mote-direct-entry__summary')!
@@ -155,7 +150,7 @@ it('reads the original one-to-one Mote conversation from the main discussion', a
 it('keeps read originals when the hosting owner fails, refuses an unknown owner without borrowing local and keeps reading passive', async () => {
   await openPrivate(); const row = app.container.querySelector('[data-mote-chat-generation="original-generation"]')!
   await act(async () => row.closest<HTMLButtonElement>('button')!.click()); await wait(() => expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
-  expect([...app.container.querySelectorAll('button')].filter(button => button.textContent === '刷新私聊')).toHaveLength(1)
+  expect([...app.container.querySelectorAll('button')].filter(button => !button.closest('[hidden]') && button.textContent === '刷新私聊')).toHaveLength(1)
   failRead = true; await click('刷新私聊')
   await wait(() => expect(app.container.textContent).toContain('Original hosting read unavailable'))
   expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复')
@@ -168,18 +163,14 @@ it('keeps read originals when the hosting owner fails, refuses an unknown owner 
 
 it('paginates only the original Mote history and does not read unopened Agent conversations', async () => {
   for (const suffix of ['a', 'b', 'c', 'd']) seed(generation('other-' + suffix, 'unopened-' + suffix))
-  await click('外部交互'); await click('连接器私聊')
-  await wait(() => expect(app.container.querySelectorAll('[data-mote-chat-generation]')).toHaveLength(4))
-  expect(app.container.querySelector('[data-mote-chat-generation="original-generation"]')).not.toBeNull()
-  const selected = app.container.querySelector('.mote-conversation-browser__choice[aria-current="page"] [data-mote-chat-generation]')!.getAttribute('data-mote-chat-generation')
-  await wait(() => expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.some(([input]) => input.agentSessionId !== defaultAgent.id)).toBe(true))
-  const privateReads = vi.mocked(api.conversation.readAgentConversation).mock.calls.filter(([input]) => input.agentSessionId !== defaultAgent.id)
-  expect(privateReads.length).toBeGreaterThan(0)
-  expect(privateReads.every(([input]) => input.agentSessionId === (selected === 'original-generation' ? core.session.agentSessionId : 'unopened-' + selected!.slice(-1)))).toBe(true)
+  await selectMoteThreadCategory(app.container, 'external-direct')
+  await wait(() => expect(app.container.querySelectorAll('[data-mote-chat-generation]')).toHaveLength(3))
+  expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.some(([input]) => input.agentSessionId !== defaultAgent.id)).toBe(false)
   await click('更早的私聊')
   await wait(() => expect(app.container.querySelectorAll('[data-mote-chat-generation]')).toHaveLength(5))
+  expect(app.container.querySelector('[data-mote-chat-generation="original-generation"]')).not.toBeNull()
   const directHistories = chat.mock.calls.filter(([method, input]) => method === 'space.mote.chat.history' && 'target' in input && (!('conversationKind' in input) || input.conversationKind === undefined))
-  expect(directHistories.map(([,input]) => 'target' in input ? input.target : undefined)).toEqual([target, target, target])
+  expect(directHistories.map(([,input]) => 'target' in input ? input.target : undefined)).toEqual([target, target])
   expect(chat.mock.calls.find(([m,p]) => m === 'space.mote.chat.history' && 'cursor' in p && p.cursor)).toBeTruthy()
   unchanged()
 })
@@ -196,6 +187,17 @@ it('reads retained original history even when the current chat configuration is 
 
 it('members directly read their exact original Sessions without navigating and only the selected Reader observes', async () => {
   const otherId = 'second-member-agent', other = moteAgent(otherId, moteTopics[0]!.id)
+  const projectOrigin = { runtimeId: 'original-project-runtime', spaceId: 'original-project-space' }
+  const destination = { runtimeId: 'original-mote-runtime', spaceId: target.spaceId }
+  other.creation = { createOperationId: 'promoted-original-member', takeover: {
+    nature: 'promotion',
+    source: { hostId: 'original-project-host', runtimeId: projectOrigin.runtimeId, agentSessionId: 'original-project-agent', run: null,
+      organization: { kind: 'project', reference: projectOrigin, organizationId: 'project', title: '设计系统' } },
+    destination: { owner: { runtimeId: destination.runtimeId },
+      address: { spaceId: target.spaceId, zoneId: target.zoneId, workspaceId: scratchWorkspace.id, displayWorkspaceId: scratchWorkspace.id,
+        groupId: 'mote-group', tabId: 'second-member-tab', regionId: 'second-member-region' },
+      organization: { kind: 'mote', reference: destination, organizationId: 'original-mote', title: '原 Mote' } }
+  } }
   for (const id of [defaultAgent.id, neighborAgent.id, otherId]) {
     const transcriptPath = join(core.root, id + '.jsonl'), nativeId = 'native-' + id
     await writeFile(transcriptPath, jsonl([
@@ -207,11 +209,15 @@ it('members directly read their exact original Sessions without navigating and o
   const otherTab = { ...createWorkbenchTab('second-member-tab', { kind: 'agent', phase: 'attached', workspaceId: scratchWorkspace.id, regionId: 'second-member-region', sessionId: otherId }, 'Other goal'), topicId: moteTopics[0]!.id }
   await act(async () => useAppStore.setState(state => ({ sessions: [...state.sessions, other], tabs: { ...state.tabs, [otherTab.id]: otherTab }, layouts: { ...state.layouts, [scratchWorkspace.id]: addTab(state.layouts[scratchWorkspace.id]!, 'mote-group', otherTab.id) } })))
   const tabs = useAppStore.getState().tabs, drafts = useAppStore.getState().agentComposerDrafts
-  await click('委派工作')
+  await selectMoteThreadCategory(app.container, 'work')
   const readsBefore = vi.mocked(api.conversation.readAgentConversation).mock.calls.length
   await settleMoteApp()
   expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.slice(readsBefore).some(([input]) => input.agentSessionId === neighborAgent.id)).toBe(false)
-  await click('空间成员')
+  await selectMoteThreadCategory(app.container, 'members')
+  const promoted = app.container.querySelector(`.mote-cooperation--threads [data-mote-member="${otherId}"]`)!
+  expect(promoted.textContent).toContain('晋升接手 · 原项目 设计系统')
+  expect(promoted.textContent).not.toContain('执行项目')
+  await act(async () => app.container.querySelector<HTMLElement>(`.mote-cooperation--threads [data-mote-member="${neighborAgent.id}"]`)?.closest('button')?.click())
   await wait(() => expect(app.container.querySelector('.mote-cooperation--threads .mote-session-conversation')?.textContent).toContain('小脏手的原完整回复'))
   expect(useAppStore.getState().tabs).toBe(tabs)
   const originalReader = app.container.querySelector('.mote-cooperation--threads .mote-session-conversation')
@@ -223,6 +229,7 @@ it('members directly read their exact original Sessions without navigating and o
   await act(async () => useAppStore.setState({ tabs }))
   const selected = app.container.querySelector('.mote-cooperation--threads .mote-conversation-browser__choice[aria-current="page"] [data-mote-member]')!
   expect(selected.getAttribute('data-mote-member')).toBe(neighborAgent.id)
+  await click('返回对话列表')
   const next = app.container.querySelector(`[data-mote-member="${otherId}"]`)!
   await act(async () => next.closest<HTMLButtonElement>('button')!.click())
   await wait(() => expect(app.container.querySelector('.mote-cooperation--threads .mote-conversation-browser__pane:not([hidden]) [data-mote-session-conversation]')?.getAttribute('data-mote-session-conversation')).toBe(JSON.stringify({ hostId: 'local', agentSessionId: otherId })))
@@ -231,7 +238,7 @@ it('members directly read their exact original Sessions without navigating and o
   expect(observations.filter(handle => handle?.agentSessionId === neighborAgent.id).length).toBeGreaterThan(0)
   expect(observations.filter(handle => handle?.agentSessionId === neighborAgent.id).every(handle => handle!.closed.aborted)).toBe(true)
   expect(observations.some(handle => handle?.agentSessionId === otherId && !handle.closed.aborted)).toBe(true)
-  await click('委派工作')
+  await selectMoteThreadCategory(app.container, 'work')
   expect(observations.filter(handle => handle?.agentSessionId === otherId).every(handle => handle!.closed.aborted)).toBe(true)
   expect(useAppStore.getState().tabs).toBe(tabs); expect(useAppStore.getState().agentComposerDrafts).toBe(drafts); unchanged()
 })

@@ -3,7 +3,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { MoteDialoguePage } from '@agentmux/core/mote-dialogue'
 import { createWorkspaceLayout } from '@agentmux/layout'
-import { createMoteApp, moteClick, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
+import { createMoteApp, moteClick, selectMoteThreadCategory, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
 import { defaultAgent, defaultTab, neighborAgent, neighborTab, moteAgent, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
@@ -80,7 +80,7 @@ it('uses the floating member directory and keeps its Main/member intent separate
   expect(header.querySelector('[data-mote-conversation-identity]')).not.toBeNull()
   expect(header.querySelector('[data-mote-conversation-switcher]')).toBeNull()
   const selectMember = async (id: string) => {
-    await moteClick(header.querySelector<HTMLButtonElement>('[role="tab"][aria-label="空间成员"]')!)
+    await selectMoteThreadCategory(app.panel(), 'members')
     const member = app.panel().querySelector(`[data-mote-member="${id}"]`)!
     const row = member.closest<HTMLButtonElement>('button')!
     expect(row).not.toBeNull()

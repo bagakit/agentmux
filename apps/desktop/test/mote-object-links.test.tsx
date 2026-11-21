@@ -9,7 +9,7 @@ import { AgentMuxError } from '../../../packages/core/src/errors'
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service'
 import { parseAmuxObjectLink } from '../../../packages/core/src/sharing'
 import { parseRpcControlResult } from '../../../packages/core/src/rpc-business-codec'
-import { createMoteApp, moteClick, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
+import { createMoteApp, moteClick, selectMoteThreadCategory, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
 import { moteTopics, defaultAgent, defaultTab, neighborAgent, scratchWorkspace } from './fixtures/mote-workface'
 import { SpaceObjectContextMenu } from '../src/renderer/src/components/SpaceObjectContextMenu'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
@@ -53,7 +53,7 @@ it('both original mounted Copy controls publish exact root/thread tuples through
  await act(async()=>{trigger.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:20,clientY:20}))});await settleMoteApp()
  await moteClick(button(document,'Copy Mote link'));await vi.waitFor(()=>expect(f.clipboard).toHaveBeenCalledTimes(1))
  await act(async()=>requestPmoTeamsTopicFloatingOpen({targetTopicId:moteTopics[0]!.id}));await settleMoteApp()
- await moteClick(button(app!.panel(),'委派工作'))
+ await selectMoteThreadCategory(app!.panel(), 'work')
  const card=app!.panel().querySelector<HTMLElement>('[data-mote-work-event]')!;expect(card).not.toBeNull()
  const expand=card.querySelector<HTMLButtonElement>('button')!;await moteClick(expand)
  await vi.waitFor(()=>expect(button(app!.panel(),'复制 thread 链接')).toBeDefined())

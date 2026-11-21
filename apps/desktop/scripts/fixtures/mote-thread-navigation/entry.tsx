@@ -32,11 +32,25 @@ api.moteChat.call = async (method, input) => {
   throw Error('Read-only navigation fixture: ' + method)
 }
 function working() {
-  useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === 'mote-neighbor' && session.kind === 'agent' ? {
-    ...session, pendingInteraction: undefined, currentActivity: undefined,
-    status: { state: 'working', source: 'native-hook', observedAt: Date.now() },
-    semanticStatus: { state: 'working', source: 'native-hook', observedAt: Date.now(), stateEnteredAt: Date.now() }
-  } : session) }))
+  useAppStore.setState(state => {
+    const tab = state.tabs['mote-neighbor-tab']!
+    const origin = { runtimeId: 'fixture-original-project-runtime', spaceId: 'fixture-original-project-space' }
+    const destination = { runtimeId: 'fixture-mote-runtime', spaceId: tab.space!.spaceId }
+    return { sessions: state.sessions.map(session => session.id === 'mote-neighbor' && session.kind === 'agent' ? {
+      ...session, pendingInteraction: undefined, currentActivity: undefined,
+      creation: session.creation ?? { createOperationId: 'fixture-promoted-member', takeover: {
+        nature: 'promotion',
+        source: { hostId: 'local', runtimeId: origin.runtimeId, agentSessionId: 'fixture-project-origin', run: null,
+          organization: { kind: 'project', reference: origin, organizationId: 'fixture-project', title: '设计系统' } },
+        destination: { owner: { runtimeId: destination.runtimeId },
+          address: { spaceId: destination.spaceId, zoneId: tab.space!.zoneId, workspaceId: SCRATCH_WORKSPACE_ID, displayWorkspaceId: SCRATCH_WORKSPACE_ID,
+            groupId: 'original-mote-group', tabId: tab.id, regionId: tab.layout.activeRegionId },
+          organization: { kind: 'mote', reference: destination, organizationId: 'fixture-leader', title: 'Mote' } }
+      } },
+      status: { state: 'working', source: 'native-hook', observedAt: Date.now() },
+      semanticStatus: { state: 'working', source: 'native-hook', observedAt: Date.now(), stateEnteredAt: Date.now() }
+    } : session) }
+  })
 }
 working()
 const capture = (window as any).moteDiscussionCapture

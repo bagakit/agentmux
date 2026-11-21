@@ -1,3 +1,4 @@
+const { selectThreadCategory } = require('./thread-category.cjs')
 const assert = require('node:assert/strict')
 module.exports = async function reviewHandson({ win, panel, read, until, click, type, capture, theme }) {
  const dialog = 'document.querySelector(".mote-handson-create")'
@@ -6,8 +7,7 @@ module.exports = async function reviewHandson({ win, panel, read, until, click, 
  const exactButton = (root, name) => `js:[...${root}.querySelectorAll('button')].find(node=>node.checkVisibility()&&(node.getAttribute('aria-label')===${JSON.stringify(name)}||node.textContent.trim()===${JSON.stringify(name)}))`
  await until('window.moteHandsonCapture?.ready', 'Original Handson owner')
  win.setContentSize(740, 735); await theme(true)
- await click(exactButton(panel, 'Handson'))
- await until(panel + '.querySelector(\'[role="tab"][data-surface-mode=handson][aria-selected="true"]\')?.checkVisibility()', 'Visible dedicated Handson tab')
+ await selectThreadCategory({ root: panel, category: 'handson', read, click, until })
  await until(panel + '.innerText.includes("还没有项目会话")', 'Confirmed readable empty state')
  await capture('handson-navigation-narrow-light', panel)
  win.setContentSize(1180, 850); await theme(false)
@@ -66,7 +66,7 @@ module.exports = async function reviewHandson({ win, panel, read, until, click, 
  await click(exactButton(reader, 'Open Mote Thread'), { settleAfter: false })
  await until(`(()=>{const origin=window.moteHandsonCapture.original();const source=document.querySelector('[data-mote-page=threads] .mote-handson-thread');return source?.checkVisibility()&&source.dataset.moteWorkThread==='handson:'+origin.operationId&&window.moteDiscussionCapture.facts().selection?.spaceId===origin.spaceId})()`, 'Source opens the same Mote Thread')
  win.webContents.sendInputEvent({ type: 'mouseMove', x: 1100, y: 48 })
- await until(`(()=>{const page=${fullMote};const tab=page?.querySelector('[role="tab"][data-surface-mode=handson][aria-selected="true"]');const lens=tab?.parentElement.querySelector('.liquid-selection[data-liquid-selection=handson]');if(!tab?.checkVisibility()||!lens?.checkVisibility())return false;const a=tab.getBoundingClientRect(),b=lens.getBoundingClientRect();return Math.abs(a.left-b.left)<2&&Math.abs(a.right-b.right)<2})()`, 'Visible selection settles on the Handson tab')
+ await until(`${fullMote}?.querySelector('[data-thread-category=handson]')?.getAttribute('aria-current')==='page'`, 'Project backlink selects the Handson category inside Threads')
  await until('![...document.querySelectorAll(".project-activity-menu,.agent-information-reader")].some(menu=>menu.checkVisibility())', 'Original activity disclosure has closed')
  await capture('handson-source-return-full-mote', fullMote, false)
 }

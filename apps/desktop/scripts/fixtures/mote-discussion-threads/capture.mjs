@@ -127,7 +127,7 @@ try {
   for (const file of Object.keys({ ...built.metafile.inputs, ...workerInputs }).filter(file => !file.startsWith('original-worker:') && !file.startsWith('original-url:') && !file.startsWith('original-raw:'))) receipt.source[file] = sha(await fs.readFile(path.resolve(root, file)))
   if (mutant) assert.equal(receipt.mutant?.name, mutant, 'The actual Group product mutation must be loaded')
   if (chatMutant) assert.equal(receipt.mutant?.name, chatMutant, 'The actual product source mutation must be loaded')
-  for (const file of [import.meta.filename, path.join(fixture, 'renderer-main.cjs'), ...navigation ? [] : chatRefinement ? [path.join(fixture, 'chat-refinement.cjs')] : [path.join(fixture, 'thread-discovery.cjs'), ...(groups ? [path.join(fixture, 'native-groups.cjs')] : []), ...(advanced ? [path.join(fixture, 'group-management.cjs')] : [])]]) receipt.source[path.relative(root, file)] = sha(await fs.readFile(file))
+  for (const file of [import.meta.filename, path.join(import.meta.dirname, 'thread-category.cjs'), path.join(fixture, 'renderer-main.cjs'), ...navigation ? [] : chatRefinement ? [path.join(fixture, 'chat-refinement.cjs')] : [path.join(fixture, 'thread-discovery.cjs'), ...(groups ? [path.join(fixture, 'native-groups.cjs')] : []), ...(advanced ? [path.join(fixture, 'group-management.cjs')] : [])]]) receipt.source[path.relative(root, file)] = sha(await fs.readFile(file))
   if (inboxOrganization) {
     const scenario = path.join(fixture, 'inbox-organization.cjs')
     receipt.source[path.relative(root, scenario)] = sha(await fs.readFile(scenario))
@@ -147,7 +147,7 @@ try {
   await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
   receipt.renderer = JSON.parse(await fs.readFile(path.join(directory, 'renderer-result.json'), 'utf8'))
   assert.equal(receipt.process.exitCode, 0); assert.equal(receipt.renderer.passed, true)
-  assert.equal(receipt.renderer.images.length, originalWorkLocations ? 2 : handson ? 10 : linkedMote ? 7 : inboxOrganization ? 11 : chatRefinement ? 7 : direct ? 10 : externalHistory ? 3 : navigation ? 19 : advanced ? 16 : groupThreads ? 9 : groups ? 18 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
+  assert.equal(receipt.renderer.images.length, originalWorkLocations ? 2 : handson ? 10 : linkedMote ? 7 : inboxOrganization ? 11 : chatRefinement ? 7 : direct ? 10 : externalHistory ? 3 : navigation ? 20 : advanced ? 16 : groupThreads ? 9 : groups ? 18 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
   if (navigation && !externalHistory || inboxOrganization) {
     receipt.restartProcess = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, '--restore', ...inboxFlags], { cwd: root, env, timeoutMs: 45000, onLine: line => logs.push(line) })
     await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
