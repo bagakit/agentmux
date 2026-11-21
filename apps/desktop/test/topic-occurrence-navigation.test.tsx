@@ -48,13 +48,24 @@ async function mount(duplicate: boolean) {
   return { navigate, before: useAppStore.getState() }
 }
 
-it('opens the explicitly clicked second Group through the mounted Topic panel and original Store owner', async () => {
+it.each(['direct', 'touch preview'] as const)('opens the explicitly chosen second Group through the mounted Topic panel via %s', async (mode) => {
   const { navigate, before } = await mount(true)
   expect(before.workbenchSpaceSelection?.groupId).toBe(firstGroup)
   const chips = dom.container.querySelectorAll<HTMLButtonElement>('.workbench-topology__tab-chip')
   expect(chips).toHaveLength(2)
   expect(chips[1]!.getAttribute('aria-label')).toContain('Group 2')
-  await act(async () => chips[1]!.click())
+  if (mode === 'touch preview') {
+    await act(async () => chips[1]!.dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })))
+    expect(navigate, 'A touch preview must leave the original navigation owner idle').not.toHaveBeenCalled()
+    const preview = document.querySelector<HTMLElement>('[role="dialog"].workbench-topology__inspector--preview')!
+    expect(preview.textContent).toContain('Group 2')
+    expect(useAppStore.getState().workbenchSpaceSelection).toBe(before.workbenchSpaceSelection)
+    expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+    const open = [...preview.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Open Tab')!
+    await act(async () => open.click())
+  } else {
+    await act(async () => chips[1]!.click())
+  }
   const after = useAppStore.getState()
   expect(after.workbenchSpaceSelection).toMatchObject({ ...address, workspaceId: scratchWorkspace.id,
     groupId: secondGroup, tabId: tab.id, regionId: tab.layout.activeRegionId })

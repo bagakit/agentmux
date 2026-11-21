@@ -139,6 +139,26 @@ describe('original Topic row consumes shared workbench identity', () => {
     await act(async () => chips[0]!.focus())
     expect(document.querySelectorAll('.workbench-topology__inspector--portal [data-subject-region]')).toHaveLength(0)
     expect(document.querySelector('.workbench-topology__inspector-head > small')?.textContent).toBe(`${workspace.name} · Group 1`)
+
+    const tap = async () => {
+      await act(async () => chips[1]!.dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })))
+      return document.querySelector<HTMLElement>('[role="dialog"].workbench-topology__inspector--preview')!
+    }
+    let preview = await tap()
+    expect(preview.textContent).toContain(`${workspace.name} · Group 2`)
+    expect(preview.querySelector('[data-subject-region]')?.getAttribute('data-region-id')).toBe('subject-region')
+    expect(document.querySelector('.workbench-topology__inspector[role="tooltip"]')).toBeNull()
+    expect(onSelectTab).not.toHaveBeenCalled()
+    await act(async () => preview.querySelector<HTMLButtonElement>('[aria-label="Close Tab preview"]')!.click())
+    await vi.waitFor(() => expect(document.activeElement).toBe(chips[1]))
+    expect(document.querySelector('.workbench-topology__inspector')).toBeNull()
+    expect(onSelectTab).not.toHaveBeenCalled()
+
+    preview = await tap()
+    const open = [...preview.querySelectorAll('button')].find(button => button.textContent === 'Open Tab')!
+    await act(async () => open.click())
+    expect(onSelectTab).toHaveBeenCalledExactlyOnceWith(topic.id, tab.id, 'other-group')
+    expect(useAppStore.getState().agentFocus.execution.reference).toEqual({ ...reference, groupId: 'other-group' })
   })
 
   it('retains the original configured Executor appearance', async () => {
@@ -212,6 +232,10 @@ it('embeds readonly topology in the original button without another action or ke
   const identity = dom.container.querySelector<HTMLElement>('.workbench-topology')!
   await act(async () => identity.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })))
   expect(document.querySelectorAll('.workbench-topology__inspector-regions__region[data-subject-region="true"]')).toHaveLength(2)
+  await act(async () => dom.container.querySelector('.workbench-topology__tab-chip')!.dispatchEvent(new PointerEvent('click', { bubbles: true, pointerType: 'touch' })))
+  expect(document.querySelector('.workbench-topology__inspector[role="dialog"]')).toBeNull()
+  expect(open).toHaveBeenCalledOnce()
+  open.mockClear()
   await dom.click('button')
   expect(open).toHaveBeenCalledOnce()
   expect(nestedOpen).not.toHaveBeenCalled()
