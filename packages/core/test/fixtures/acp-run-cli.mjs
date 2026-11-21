@@ -62,6 +62,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     reply(readFileSync(process.env.ACP_RUN_RESUME_RELEASE, 'utf8') === 'mismatch' ? { sessionId: 'fixture-foreign-acp-session' } : {})
   } else if (method === 'session/set_config_option' && params.sessionId === sessionId && typeof id === 'string') {
     if (params.configId === 'native-model' && params.value === 'native-large') {
+      if (configuration[1].currentValue === 'native-active') configuration[1].options = []
       configuration[1].currentValue = params.value
       configuration[0].currentValue = 'native-plan'
       while (!existsSync(process.env.ACP_RUN_CONFIGURATION_RELEASE)) await setTimeout(20)
@@ -140,6 +141,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply({ stopReason: 'end_turn' })
     } else {
       pendingPrompt = id
+      if (draft === 'Original structured request') {
+        configuration[0].currentValue = 'native-ask'
+        configuration[1].currentValue = 'native-active'
+        configuration[1].options[0].options = [{ value: 'native-large', name: 'Large' }]
+        configuration[2].currentValue = false
+        update({ sessionUpdate: 'config_option_update', configOptions: configuration })
+      }
       update({ sessionUpdate: 'agent_message_chunk', messageId: 'original-msg', content: { type: 'text', text: 'ACP fixture ' } })
       update({ sessionUpdate: 'agent_message_chunk', messageId: 'original-msg', content: { type: 'text', text: 'assistant content' } })
       update({ sessionUpdate: 'tool_call', toolCallId: 'original-tool-call', title: 'Original tool activity', status: 'pending' })

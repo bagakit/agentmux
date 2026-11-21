@@ -400,13 +400,13 @@ it('opens and rejoins one ACP Session, then awaits an exact resume before bindin
     expect(await chooseConfiguration(configurationInput)).toEqual(changed)
     expect((await chooseConfiguration({ ...configurationInput, operationId: 'stale-revision-native-change', value: 'native-small' })).outcome).toBe('not-applied')
     expect(await configCalls()).toHaveLength(1)
-    const finalConfiguration = await chooseConfiguration({ ...configurationInput, operationId: 'original-boolean-native-selection',
+    const booleanConfiguration = await chooseConfiguration({ ...configurationInput, operationId: 'original-boolean-native-selection',
       configId: 'native-verbose', value: true, expectedRevision: changed.acknowledgement.revision })
-    expect(finalConfiguration).toMatchObject({ outcome: 'applied', acknowledgement: { options: [
+    expect(booleanConfiguration).toMatchObject({ outcome: 'applied', acknowledgement: { options: [
       { id: 'native-mode', currentValue: 'native-plan' }, { id: 'native-model', currentValue: 'native-large' },
       { id: 'native-verbose', type: 'boolean', currentValue: true }
     ] } })
-    expect((await configCalls())[1]).toMatchObject({ id: finalConfiguration.nativeOperationId,
+    expect((await configCalls())[1]).toMatchObject({ id: booleanConfiguration.nativeOperationId,
       params: { sessionId: 'fixture-original-acp-session', configId: 'native-verbose', value: true, type: 'boolean' } })
 
     const promptFile = join(scope.root, 'prompt.json')
@@ -425,6 +425,31 @@ it('opens and rejoins one ACP Session, then awaits an exact resume before bindin
     expect(originalPromptReceipt?.admission?.native).not.toHaveProperty('turnId')
     expect(JSON.parse((await submit()).stdout).result.record.admission.native).toEqual(originalPromptReceipt?.admission?.native)
     expect(await calls()).toEqual(promptCalls)
+    const updated = await until(() => core.readAgentSession(session.agentSessionId), value =>
+      value?.nativeConfiguration?.options.some(option => option.currentValue === 'native-active'),
+      'the original pushed configuration with a current model outside its choices', 4_000)
+    expect(updated?.run).toEqual(session.run)
+    expect(updated?.nativeConfiguration?.options).toMatchObject([
+      { id: 'native-mode', currentValue: 'native-ask' },
+      { id: 'native-model', currentValue: 'native-active', choices: [
+        { value: 'native-large', group: { id: 'available', name: 'Available models' } }
+      ] },
+      { id: 'native-verbose', currentValue: false }
+    ])
+    const updatedRead = await inspectConfiguration()
+    expect(updatedRead.snapshot).toEqual(updated?.nativeConfiguration)
+    const currentChoice = { ...configurationInput, expectedRevision: updatedRead.snapshot.revision }
+    const rejected = await chooseConfiguration({ ...currentChoice, operationId: 'unlisted-native-model', value: 'native-active' })
+    expect(rejected).toMatchObject({ outcome: 'not-applied', acknowledgement: null })
+    expect(await configCalls()).toHaveLength(2)
+    const selectedModel = await chooseConfiguration({ ...currentChoice, operationId: 'offered-native-model' })
+    expect(selectedModel).toMatchObject({ outcome: 'applied', acknowledgement: { options: [
+      { id: 'native-mode', currentValue: 'native-plan' },
+      { id: 'native-model', currentValue: 'native-large', choices: [] },
+      { id: 'native-verbose', currentValue: false }
+    ] } })
+    expect((await configCalls()).slice(2)).toEqual([{ pid: nativePid, id: selectedModel.nativeOperationId, method: 'session/set_config_option',
+      params: { sessionId: 'fixture-original-acp-session', configId: 'native-model', value: 'native-large' } }])
     const readPermission = async () => (await core.readAgentSession(session.agentSessionId))?.pendingInteraction?.request
     const permission = await until(readPermission, request => request?.kind === 'permission', 'first exact ACP permission')
     const usage = (await core.readAgentSession(session.agentSessionId))?.contextWindowUsage
@@ -448,14 +473,14 @@ it('opens and rejoins one ACP Session, then awaits an exact resume before bindin
     await core.dispose()
     await scope.restart()
     core = await scope.client()
-    expect((await inspectConfiguration()).snapshot).toEqual(finalConfiguration.acknowledgement)
+    expect((await inspectConfiguration()).snapshot).toEqual(selectedModel.acknowledgement)
     expect((await inspectConfiguration(configurationInput.operationId)).operation).toMatchObject({
       outcome: 'applied', nativeOperationId: changed.nativeOperationId, acknowledgement: changed.acknowledgement
     })
     const liveConfiguration = await until(() => core.readAgentSession(session.agentSessionId),
-      value => value?.nativeConfiguration?.revision === finalConfiguration.acknowledgement.revision, 'the same native configuration in the Core consumer projection')
-    expect(liveConfiguration?.nativeConfiguration).toEqual(finalConfiguration.acknowledgement)
-    expect(await configCalls()).toHaveLength(2)
+      value => value?.nativeConfiguration?.revision === selectedModel.acknowledgement.revision, 'the same native configuration in the Core consumer projection')
+    expect(liveConfiguration?.nativeConfiguration).toEqual(selectedModel.acknowledgement)
+    expect(await configCalls()).toHaveLength(3)
     const originalPermission = await until(readPermission, request => request?.id === permission?.id && !request?.responseUnavailableReason,
       'same unanswered ACP permission after Core restart')
     expect(originalPermission).toEqual(permission)
