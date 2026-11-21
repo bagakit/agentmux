@@ -1,4 +1,5 @@
 import { AGENT_PROVIDER_ACP_PROBE_FAILURES, type AgentProviderAcpProbe } from './agent-provider-acp-probe.js'
+import { parseAgentCapabilities } from './agent-capabilities-codec.js'
 import { RISK_TIERS } from './risk-tier.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord, rpcString } from './rpc-data.js'
@@ -83,12 +84,18 @@ function catalogEntry(value: unknown): AgentCatalogEntry {
   const p = rpcRecord(value, ['id', 'label', 'executable', 'expectedProcess', 'promptDelivery', 'readySignal', 'hookStrategy', 'resumeStrategy', 'acpStrategy', 'capabilities', 'launchOptions', 'postureControl', 'composer'], 'CONTROL_PROTOCOL_ERROR')
   for (const key of ['id', 'label', 'executable', 'expectedProcess']) wireString(p[key])
   if (!['positional-argv', 'hermes-query', 'flag-prompt-interactive', 'post-launch-only'].includes(p.promptDelivery as string)) invalid()
-  rpcRecord(p.readySignal, ['kind', 'expectedProcess'], 'CONTROL_PROTOCOL_ERROR')
-  rpcRecord(p.hookStrategy, ['kind', 'installation'], 'CONTROL_PROTOCOL_ERROR')
-  rpcRecord(p.resumeStrategy, ['kind', 'locator'], 'CONTROL_PROTOCOL_ERROR')
-  rpcRecord(p.acpStrategy, ['kind'], 'CONTROL_PROTOCOL_ERROR')
-  const capabilities = rpcRecord(p.capabilities, ['terminal', 'timeline', 'permission', 'providerResume', 'turnOutcomes', 'nativeInterruption', 'providerFork', 'replyCorrelation', 'asyncQuestionReply', 'followUpPrompts', 'promptExecution', 'nativeConversationInput', 'usage'], 'CONTROL_PROTOCOL_ERROR')
-  if (capabilities.followUpPrompts !== undefined && capabilities.followUpPrompts !== 'assistant-reply') invalid()
+  const ready = rpcRecord(p.readySignal, ['kind', 'expectedProcess'], 'CONTROL_PROTOCOL_ERROR')
+  if (ready.kind !== 'foreground-process') invalid()
+  wireString(ready.expectedProcess)
+  const hook = rpcRecord(p.hookStrategy, ['kind', 'installation'], 'CONTROL_PROTOCOL_ERROR')
+  if (hook.kind === 'none' ? hook.installation !== undefined : hook.kind !== 'native' ||
+    !['explicit-managed', 'launch-carried', 'unmanaged'].includes(hook.installation as string)) invalid()
+  const resume = rpcRecord(p.resumeStrategy, ['kind', 'locator'], 'CONTROL_PROTOCOL_ERROR')
+  if (resume.kind === 'none' ? resume.locator !== undefined : resume.kind !== 'provider-native' ||
+    !['session-id', 'transcript-path'].includes(resume.locator as string)) invalid()
+  const acp = rpcRecord(p.acpStrategy, ['kind'], 'CONTROL_PROTOCOL_ERROR')
+  if (acp.kind !== 'none' && acp.kind !== 'adapter') invalid()
+  if (parseAgentCapabilities(p.capabilities).providerResume !== (resume.kind === 'provider-native')) invalid()
   parseProviderLaunchOptions(p.launchOptions)
   if (p.postureControl !== undefined) {
     const control = rpcRecord(p.postureControl, ['id', 'label', 'modes'], 'CONTROL_PROTOCOL_ERROR')

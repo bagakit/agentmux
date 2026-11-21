@@ -145,6 +145,7 @@ import { isAgentMuxRpcDeviceMethod, parseAgentMuxRpcDeviceParams, parseAgentMuxR
 import { isHostSettingsMethod, parseHostSettingsParams, parseHostSettingsResult } from './public-rpc-host-settings.js'
 import { isTailcatKeyMethod, parseTailcatKeyParams, parseTailcatKeyResult } from './public-rpc-tailcat-key.js'
 import { isHostMaintenanceMethod, parseHostMaintenanceParams, parseHostMaintenanceResult } from './public-rpc-host-maintenance.js'
+import { parseAgentCapabilities, validateAgentPromptExecutionCapability } from './agent-capabilities-codec.js'
 
 const fail = (): never => { throw new AgentMuxError('Core RPC result is malformed or belongs to another object.', 'CONTROL_PROTOCOL_ERROR') }
 const record = (value: unknown, fields?: readonly string[]) => rpcRecord(value, fields, 'CONTROL_PROTOCOL_ERROR')
@@ -159,42 +160,6 @@ function bool(value: unknown): void { if (typeof value !== 'boolean') fail() }
 function member(value: unknown, values: readonly unknown[]): void { if (!values.includes(value)) fail() }
 function array(value: unknown, consume: (item: unknown) => void): void { if (!Array.isArray(value)) return fail(); for (const item of value) consume(item) }
 
-function promptExecution(value: unknown): void {
-  if (value === undefined) return
-  const capability = record(value, ['immediate'])
-  member(capability.immediate, ['terminal-submit', 'interrupt-before-input'])
-}
-function agentCapabilities(value: unknown): void {
-  const capabilities = record(value)
-  promptExecution(capabilities.promptExecution)
-  if (capabilities.turnOutcomes !== undefined) {
-    const outcomes = record(capabilities.turnOutcomes, ['observation', 'history'])
-    for (const categories of [outcomes.observation, outcomes.history]) if (categories !== undefined) {
-      array(categories, value => member(value, ['completed', 'failed', 'interrupted']))
-      if (new Set(categories as unknown[]).size !== (categories as unknown[]).length) fail()
-    }
-  }
-  if (capabilities.nativeConversationInput !== undefined) {
-    const input = record(capabilities.nativeConversationInput, ['managedRuns', 'interactionQueue', 'idleQueue'])
-    if (input.managedRuns !== true || input.interactionQueue !== undefined && input.interactionQueue !== true) fail()
-    if (input.idleQueue !== undefined) bool(input.idleQueue)
-  }
-  if (capabilities.nativeInterruption !== undefined && capabilities.nativeInterruption !== true) fail()
-  if (capabilities.asyncQuestionReply !== undefined) member(capabilities.asyncQuestionReply, ['native-input'])
-  if (capabilities.followUpPrompts !== undefined) member(capabilities.followUpPrompts, ['assistant-reply'])
-  if (capabilities.terminal !== true) fail()
-  member(capabilities.timeline, ['unavailable', 'complete-events', 'streaming'])
-  member(capabilities.permission, ['none', 'observe', 'respond']); bool(capabilities.providerResume)
-  if (capabilities.providerFork !== undefined) {
-    const fork = record(capabilities.providerFork, ['current'])
-    if (fork.current !== true) fail()
-  }
-  member(capabilities.replyCorrelation, ['none', 'native-turn-id', 'acp-turn-id'])
-  if (capabilities.usage !== undefined) {
-    const usage = record(capabilities.usage, ['kind', 'transcriptFormat'])
-    member(usage.kind, ['native-transcript']); text(usage.transcriptFormat)
-  }
-}
 function runRef(value: unknown): Record<string, unknown> { const run = record(value, ['runId']); string(run.runId); return run }
 function issues(value: unknown, source = false): void {
   array(value, item => { const issue = record(item, source ? ['source', 'code', 'message', 'recovery'] : ['code', 'message', 'recovery'])
@@ -213,7 +178,7 @@ export function parseRpcHostedBootstrap(value: unknown, input: {sessions?: unkno
   array(p.sessions, session => parseRpcAgentSession(session))
   array(p.catalog, item => { const entry = record(item)
     for (const key of ['id', 'label', 'executable', 'expectedProcess']) string(entry[key])
-    promptExecution(record(entry.capabilities).promptExecution); array(entry.launchOptions, option => record(option))
+    validateAgentPromptExecutionCapability(record(entry.capabilities).promptExecution); array(entry.launchOptions, option => record(option))
   })
   return p
 }
@@ -230,7 +195,7 @@ function status(value: unknown, expected?: ReturnType<typeof normalizeAgentSessi
   for (const key of ['pid', 'cols', 'rows']) count(run[key], true)
   for (const key of ['observedAt', 'latestOutputBytes']) count(run[key])
   count(run.acceptedInputBytes, true)
-  agentCapabilities(p.capabilities)
+  parseAgentCapabilities(p.capabilities)
   const observation = record(p.observation)
   if (observation.process !== run.state) fail()
   member(observation.semantic, ['active', 'idle', 'awaiting-input', 'unknown', 'unsupported'])
@@ -558,8 +523,7 @@ export function parseRpcNativeResult(method: AgentMuxRpcMethod, value: unknown, 
       case 'agent.native.ls': {
         record(p, ['hostId', 'executorId', 'providerId', 'capabilities', 'availability', 'sessions', 'issues'])
         string(p.hostId); string(p.executorId); string(p.providerId)
-        record(p.capabilities, ['terminal', 'timeline', 'permission', 'providerResume', 'turnOutcomes', 'nativeInterruption', 'providerFork', 'replyCorrelation', 'asyncQuestionReply', 'followUpPrompts', 'promptExecution', 'nativeConversationInput', 'usage'])
-        agentCapabilities(p.capabilities)
+        parseAgentCapabilities(p.capabilities)
         if (p.hostId !== input.hostId || p.executorId !== input.executorId) fail()
         member(p.availability, ['available', 'unsupported'])
         array(p.sessions, value => {
