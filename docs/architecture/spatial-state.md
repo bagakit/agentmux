@@ -79,6 +79,8 @@ Survey 的 [`createSurveyBrowser`](../../apps/desktop/src/renderer/src/lib/surve
 
 ## Topic／Mote 物理目录与目录身份
 
+Host 校验原 Mote 归属时，直接消费持久图的 Space、Home Zone 和绑定事实。日程归属校验只需这些事实和原执行目录凭据，展示位置投影由需要 Tab 或 Region 的读者生成。
+
 必须成立的结果归[Topic 与 Mote 的物理目录](../design/behavior/motes-and-coordination.md#topic-与-mote-的物理目录)；本节只说明当前机制。
 
 - **目录根**。[`scratchTopicStorageRoots`](../../apps/host/src/mote-topic-model.ts) 从 Scratch 根派生并列的 `topics/` 与 `motes/` 根；Desktop 的 Scratch 根是 `SCRATCH_BACKING_PATH`，即 `~/.agentmux/scratch`（[config-store.ts](../../apps/desktop/src/main/config-store.ts)）。
