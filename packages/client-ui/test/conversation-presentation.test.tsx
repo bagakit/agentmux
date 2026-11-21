@@ -108,6 +108,27 @@ it('admits ordinary appends without remeasuring a retained original reading fram
   expect(section.querySelector('[data-native-record-id="appended"]')).not.toBeNull()
 })
 
+it('shares a candidate projection while rechecking the actual Range before rendering', async () => {
+  const initial = frame(page(item('original', 'assistant-message', 'selected original')))
+  const next = frame(page(item('original', 'assistant-message', 'replacement body')))
+  const controller: { current: ConversationPresentationController | null } = { current: null }
+  const presentation = { controller, pending: false, onRelease: vi.fn() }
+  await draw(initial, { presentation })
+  const text = host.querySelector('.log-turn__body p')!.firstChild!
+  const projected = vi.spyOn(sequenceModule, 'projectConversationRecordSequence')
+  expect(controller.current!.canPresent(next)).toBe(true)
+  const range = select(text)
+  expect(controller.current!.canPresent(next)).toBe(false)
+  await draw(next, { presentation })
+  expect(range.startContainer).toBe(text)
+  expect(host.textContent).toContain('selected original')
+  expect(host.textContent).not.toContain('replacement body')
+  expect(projected).toHaveBeenCalledTimes(1)
+  await release()
+  expect(host.textContent).toContain('replacement body')
+  expect(projected).toHaveBeenCalledTimes(1)
+})
+
 it('retains the visible reading anchor without a selection when the candidate evicts it', async () => {
   const initial = frame(page(item('visible'), item('later')))
   await draw(initial)

@@ -17,7 +17,9 @@ export default defineConfig({ ...base, cacheDir: '.cache/conversation-reading-tr
       'resume-overwrites-intent': [owners[0]!, "(kind === 'resume' || kind === 'changes') && current.pending?.snapshot.window.id", "kind === 'changes' && current.pending?.snapshot.window.id"],
       'lose-version': [owners[1]!, 'prior.version === next.version', 'true'],
       'lose-parked-intent': [owners[0]!, 'pending: parked?.pending ?? null', 'pending: null as PendingFrame | null'],
-      'return-global-document': [owners[1]!, 'const ownerDocument = root.current?.ownerDocument', 'const ownerDocument = globalThis.document']
+      'return-global-document': [owners[1]!, 'const ownerDocument = root.current?.ownerDocument', 'const ownerDocument = globalThis.document'],
+      'rebuild-admitted-layout': [owners[1]!, 'if (candidate?.source === sourceKey', 'if (false && candidate?.source === sourceKey'],
+      'scan-same-placements': [owners[1]!, 'prior !== null && prior.placements !== incoming', 'prior !== null && prior.frame !== frame']
     }
     const edit = mutation ? edits[mutation] : undefined
     if (mutation && !edit) throw new Error('Unknown reading transaction mutation')

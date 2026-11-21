@@ -48,12 +48,14 @@ async function fixture() {
   closes.push(async () => { await act(async () => root.unmount()); host.remove() })
   let view!: ReturnType<typeof useConversationView>
   const admissions: Array<{ operation: string; anchor: unknown }> = []
-  function Consumer({ active = true }: { active?: boolean }) {
+  function Consumer({ active = true, slot }: { active?: boolean; slot?: string | undefined }) {
     view = useConversationView(api.conversation, reference, active, { beforeCommit(snapshot, operation) { admissions.push({ operation, anchor: snapshot.window.anchor }); return !hold } })
     const reading = view.reading
-    return reading ? <ConversationView sessionId={reference.agentSessionId} executionHostId="local" active page={reading.historyPage} timeline={reading.timeline} records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage} /> : null
+    return reading ? <ConversationView sessionId={reference.agentSessionId} executionHostId="local" active page={reading.historyPage} timeline={reading.timeline}
+      records={reading.records} originalRecords={reading.originalRecords} coverage={reading.timeline.coverage}
+      {...(slot === undefined ? {} : { insertions: [{ key: 'extra-control', content: <button>{slot}</button> }] })} /> : null
   }
-  const render = (active = true) => act(async () => root.render(<Consumer active={active} />))
+  const render = (active = true, slot?: string) => act(async () => root.render(<Consumer active={active} slot={slot} />))
   await render(); await wait(() => { expect(host.textContent).toContain(body); expect(view.loading).toBe(false); expect(view.inspect().dirty).toBe(false) })
   return { f, host, admissions, render, view: () => view, hold: (value: boolean) => { hold = value },
     body: async (value: string) => { await writeFile(f.path, transcript(value)); body = value } }
@@ -95,6 +97,24 @@ it('the shared real Core consumer retains a selected same-ID native body version
   expect(x.host.textContent).not.toContain('Changed version of the same original'); expect(node.isConnected).toBe(true); expect(selection.toString()).toBe(old)
   await act(async () => { selection.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
   await wait(() => expect(x.host.textContent).toContain('Changed version of the same original'))
+})
+
+it('changing the content of a fixed presentation slot does not recheck unchanged record placements', async () => {
+  const x = await fixture()
+  await wait(() => expect(x.view().inspect()).toMatchObject({ dirty: false, loading: false, watch: { bound: true, binding: false } }))
+  await x.render(true, 'First adjacent control')
+  const thread = x.host.querySelector('.conversation-native-thread')!, records = x.view().reading!.records
+  const text = thread.querySelector('.log-turn__body p')!.firstChild!, selection = window.getSelection()!, range = document.createRange()
+  range.selectNodeContents(text)
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const queries = vi.spyOn(thread, 'querySelectorAll')
+  await x.render(true, 'Updated adjacent control')
+  expect(x.view().reading!.records).toBe(records)
+  expect(thread.textContent).toContain('Updated adjacent control')
+  expect(selection.getRangeAt(0)).toBe(range)
+  expect(range.startContainer).toBe(text)
+  expect(queries.mock.calls.filter(([selector]) => selector === '[data-conversation-layout-key]')).toHaveLength(1)
 })
 
 it('a held source failure remains an operation service error while displayed coverage stays with its accepted body', async () => {
