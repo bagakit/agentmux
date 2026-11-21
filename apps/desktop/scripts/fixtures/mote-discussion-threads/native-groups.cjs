@@ -3,6 +3,15 @@ const assert = require('node:assert/strict')
 module.exports = async ({ win, panel, findButton, read, until, click, type, capture, theme, threadReview }) => {
  const rail = label => 'js:' + panel + '.querySelector(' + JSON.stringify('button[aria-label="' + label + '"]') + ')'
  const named = label => 'js:' + findButton(label)
+ const groupViews = panel + '.querySelector(".mote-group__conversation-views")'
+ const publicTab = 'js:' + groupViews + '.querySelector("button")'
+ const groupThread = panel + '.querySelector(".mote-group__original-thread [data-mote-session-conversation]")'
+ const press = (keyCode, modifiers = []) => win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+ const verifyOriginalThread = async () => {
+   await until(groupThread + '?.checkVisibility()', 'The member opens the original Thread on the first activation')
+   assert.deepEqual(await read('JSON.parse(' + groupThread + '.dataset.moteSessionConversation)'), { hostId: 'local', agentSessionId: 'mote-neighbor' })
+   assert.equal(await read('!!' + panel + '.querySelector(".mote-group__timeline, .mote-group__composer")'), false)
+ }
  await until(panel + '.innerText.includes("协作体验研究")', 'Native group drives actual IM rail')
  await until(panel + '.querySelector(".mote-chooser__group-label")?.innerText === "群聊"', 'The Group shares the IM rail with a type label')
  const openOriginalThread = async () => {
@@ -34,6 +43,27 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
    await until(panel + '.querySelector("[data-group-message-id=initial] .conversation-avatar--human img")?.naturalWidth === 64', 'Actual Desktop avatar resolver displays the configured local profile')
    assert.equal(await read(panel + '.querySelector(".mote-group__message[data-own] strong")?.textContent'), '我')
    await capture('group-configured-identity')
+   await click('[aria-label="群消息"]')
+   await win.webContents.insertText('切换会话时保留这份群草稿')
+   await click(publicTab)
+   press('Right')
+   await verifyOriginalThread()
+   await until(groupThread + '.innerText.includes("引用和原操作身份已经整理好")', 'The original record is visible immediately in the member panel')
+   await capture('group-member-thread-wide-dark')
+   win.setContentSize(720, 700); await theme(true)
+   await capture('group-member-thread-narrow-light')
+   press('Left')
+   await until(panel + '.querySelector(\'[aria-label="群消息"]\')?.innerText.includes("切换会话时保留这份群草稿")', 'The original public draft returns after keyboard navigation')
+   await capture('group-header-narrow-light')
+   const timeline = panel + '.querySelector(".mote-group__timeline")'
+   assert.ok(await read(`${timeline}.scrollHeight - ${timeline}.clientHeight > 48`), 'The public history can be read away from the tail')
+   await read(`${timeline}.scrollTop = 0`)
+   await until(panel + '.querySelector(".mote-group__latest")?.checkVisibility()', 'The public history records the earlier reading position')
+   press('Right')
+   await verifyOriginalThread()
+   press('Left')
+   await until(timeline + '?.scrollTop === 0 && ' + panel + '.querySelector(".mote-group__latest")?.checkVisibility()', 'Returning to the public view restores the earlier reading position')
+   win.setContentSize(1180, 850); await theme(false)
    const publicOnly = panel + '.querySelector("[data-group-message-id=public-only] details.mote-group__progress")'
    await until(publicOnly + '?.querySelector("summary")?.innerText.includes("设计搭档")', 'Private discussion appears even when this public message had no delivery')
    await win.webContents.debugger.attach('1.3')
@@ -54,7 +84,6 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
    await openOriginalThread()
    return
  }
- const press = (keyCode, modifiers = []) => win.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
  const railRows = panel + '.querySelectorAll(".mote-chooser__choice")'
  await until(`Array.from(${railRows}).filter(row => row.querySelector('time')).length >= 2`, 'One rail reads both Group and private recency')
  const railTimes = await read(`Array.from(${railRows}).slice(1).map(row => Date.parse(row.querySelector('time')?.dateTime) || 0)`)
@@ -125,21 +154,16 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
  await until(panel + '.querySelector(".mote-group__members")?.checkVisibility()', 'Group avatar opens membership')
  await capture('02-group-members-wide-dark')
  await click('js:' + panel + '.querySelector(".mote-group-settings__member button")')
- await until(panel + '.innerText.includes("正在查看 研究搭档 的群内视角")', 'Mote perspective opens on the same group')
- assert.equal(await read(panel + '.querySelector(".mote-group__timeline").innerText.includes("先用这条路径")'), false)
- assert.equal(await read(panel + '.querySelector(".mote-group__timeline").innerText.includes("第一次找到群聊")'), true)
- assert.equal(await read(panel + '.querySelector(".mote-group__composer")'), null)
- await capture('03-group-member-perspective-wide-dark')
- await click('js:' + panel + '.querySelector(".mote-group__thread summary")')
- await until(panel + '.querySelector("[data-mote-session-conversation]")?.checkVisibility()', 'The original dedicated Session work is readable')
+ await verifyOriginalThread()
  await capture('04-group-original-work-wide-dark')
  const reopened = await read('window.moteNativeGroupsCapture.openGroupLink(' + JSON.stringify(link) + ')')
  assert.equal(reopened.navigation.state, 'applied')
  assert.deepEqual(reopened.presentation.moteGroup, { groupId: 'visual-mote-group' })
  await click(rail('协作体验研究 · 群成员'))
  await click('js:' + panel + '.querySelector(".mote-group-settings__member button")')
- await click(named('群聊原文'))
- assert.equal(await read('document.activeElement.dataset.groupMessageId'), 'public-reply', 'Mote perspective links to the exact canonical public reply')
+ await verifyOriginalThread()
+ await click(publicTab)
+ await until(panel + '.querySelector("[data-group-message-id=public-reply]")?.checkVisibility()', 'Returns to the original public reply in the Group history')
  await click('[aria-label="群消息"]')
  await until('document.activeElement?.getAttribute("aria-label") === "群消息"')
  await win.webContents.insertText('@研究')

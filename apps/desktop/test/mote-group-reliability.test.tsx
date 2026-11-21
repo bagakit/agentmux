@@ -117,6 +117,32 @@ it('uses the saved group identity and retains it against an older observation', 
   expect(container.querySelector('[role="tablist"] [role="tab"]:last-child')?.textContent).toBe('Original member')
 })
 
+it('opens the original Group Thread on selection and restores the public draft', async () => {
+  const { root, container, button } = mount()
+  const member = group.members[0]!
+  const original = { hostId: 'local', agentSessionId: 'exact-group-thread' }
+  const room = { ...group, members: [{ ...member, thread: original }, { ...member, moteId: 'idle', name: 'Idle member' }] }
+  const messages = [{ id: 'original-public', sequence: 1, groupId: group.id, createdAt: 1, body: 'Original public record', deliveries: [],
+    author: { kind: 'human', id: 'viewer' } }]
+  const rpc = vi.fn(async () => ({ group: room, messages, nextBeforeSequence: null, viewerId: 'viewer' }))
+  const renderThread = vi.fn(() => <p>Original Thread record</p>)
+  const write = vi.fn()
+  await act(async () => root.render(<MoteGroupConversation initialGroup={room} call={rpc as MoteGroupCall} groupId={room.id} candidates={[]}
+    renderThread={renderThread} draft={{ read: () => ({ body: 'Keep this draft', recipientIds: [] }), write }} onOpen={() => {}} onClose={() => {}} />))
+  expect(renderThread).not.toHaveBeenCalled()
+  await act(async () => button('群聊')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
+  expect(renderThread).toHaveBeenLastCalledWith(original)
+  expect(document.activeElement).toBe(button(member.name))
+  expect(container.querySelector('[role="tabpanel"]')?.textContent).toBe('Original Thread record')
+  expect(container.querySelector('.mote-group__timeline, .mote-group__composer')).toBeNull()
+  await act(async () => button('Idle member')!.click())
+  expect(container.querySelector('[role="tabpanel"]')?.textContent).toContain('暂无群内会话')
+  await act(async () => button('群聊')!.click())
+  expect(container.querySelector('[data-group-message-id="original-public"]')).not.toBeNull()
+  expect(container.querySelector('[aria-label="群消息"]')?.textContent).toBe('Keep this draft')
+  expect(write).not.toHaveBeenCalled()
+})
+
 it.each([
   [[], undefined, 'contextual'],
   [[], 'original-frozen', undefined],

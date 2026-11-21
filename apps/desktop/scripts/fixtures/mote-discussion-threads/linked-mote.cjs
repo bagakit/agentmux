@@ -56,9 +56,9 @@ module.exports = async ({ win, panel, read, until, click, type, capture, theme }
   await capture('linked-group-offline-member-narrow')
   await read('window.moteLinkedRemoteCapture.baseState("connected")')
   await click('js:' + invited + '.querySelector("button")')
-  await click(select('.mote-group__thread summary'))
   await until(`(() => {
-    const thread = ${panel}.querySelector('.mote-group__thread');
+    const thread = ${panel}.querySelector('.mote-group__original-thread');
+    if (!thread) return false;
     const message = [...thread.querySelectorAll('.log-turn__body')].find(item => item.innerText.includes('引用和原操作身份已经整理好'));
     if (!message) return false;
     const reading = thread.querySelector('.mote-session-conversation__scroll').getBoundingClientRect();

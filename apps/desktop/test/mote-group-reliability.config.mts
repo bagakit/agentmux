@@ -9,6 +9,7 @@ const renderer = ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-
 }))
 const variant = process.env.AMUX_GROUP_RELIABILITY_MUTANT
 const mutations = {
+  'drop-original-group-thread': ['MoteGroupConversation.tsx', '{originalThread ?? <div', '{null ?? <div'],
   'overlap-poll': ['MoteGroupConversation.tsx', 'if (quiet && reading.current !== null) return', 'if (false && quiet && reading.current !== null) return'],
   'lock-conflict': ['MoteGroupSettings.tsx', "issue.code === 'MOTE_GROUP_REVISION_CONFLICT'", "issue.code === 'CONTROL_FAILED'"],
   'invite-gone': ['MoteGroupInvitePicker.tsx', 'disabled={disabled || !members.length || members.length !== selected.length}', 'disabled={disabled || !Object.keys(value).length}'],
