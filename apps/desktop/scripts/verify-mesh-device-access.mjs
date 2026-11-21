@@ -22,8 +22,8 @@ const build = createRequire(vite)('esbuild').build
 const work = await mkdtemp(join(tmpdir(), 'mesh-device-'))
 const cleanups = []
 const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
-assert(!scope || ['window-reuse', 'opening-budget', 'first-state-stall', 'live-continuity'].includes(scope), 'Unknown Remote View proof scope')
-const scoped = Boolean(scope)
+assert(!scope || ['window-reuse', 'opening-budget', 'first-state-stall', 'live-continuity', 'authority'].includes(scope), 'Unknown Remote View proof scope')
+const needsNativeRoundTrip = !scope || scope === 'authority'
 let failed
 try {
   await symlink(join(root, 'packages/core/node_modules'), join(work, 'node_modules'), 'dir')
@@ -198,7 +198,7 @@ try {
       probe.send({ validated: true })
       return
     }
-    if (scoped) { probe.send({ approved: true, runtimeId: owner.runtimeId }); return }
+    if (!needsNativeRoundTrip) { probe.send({ approved: true, runtimeId: owner.runtimeId }); return }
     const submission = once(probe, 'message')
     probe.send({ approved: true, runtimeId: owner.runtimeId })
     assert.equal((await submission)[0].submitted, true)
@@ -256,7 +256,7 @@ try {
     console.log('Remote View cold and warm first-state handover retained the original consumer and Native Run')
   }
   assert.equal(exitCode, 0, 'Device window did not finish the original task and recovery')
-  if (!scoped) {
+  if (needsNativeRoundTrip) {
     console.log('Electron verified conversation, terminal and draft continuity')
     const submitted = await until(async () => (await readFile(recording, 'utf8')).trim().split('\n').map(JSON.parse).filter(row =>
       row.type === 'response_item' && row.payload.role === 'user' && row.payload.content.some(item => item.text?.includes('Mesh private round trip'))),
@@ -266,7 +266,7 @@ try {
     assert.equal(inspection.status.run.runId, device.session.run.runId)
     assert.equal(inspection.status.run.state, 'running')
     console.log(JSON.stringify({ paired: true, hops: observation.route.hops, originalRunId: inspection.status.run.runId,
-      nativeInputs: submitted.length, draftRestored: true, terminalRead: true, sourceLocationRead: true, configuredHostRemoteView: true }))
+      nativeInputs: submitted.length, draftRestored: true, terminalRead: true, sourceLocationRead: true, configuredHostRemoteView: !scope }))
   }
 } catch (error) {
   failed = error

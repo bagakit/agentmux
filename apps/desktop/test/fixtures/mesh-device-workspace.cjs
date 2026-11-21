@@ -5,6 +5,7 @@ const { pathToFileURL } = require('node:url')
 const { once } = require('node:events')
 const { writeFile } = require('node:fs/promises')
 const [work, url, socketPath, direct, stateDirectory] = process.argv.slice(2)
+const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
 app.setPath('userData', join(work, 'profile'))
 app.on('window-all-closed', () => {})
 
@@ -59,7 +60,7 @@ async function exercise() {
   assert.equal(qualifications.approved, true)
   await clickText('重新连接')
   await waitFor(liveWorkface(new URL(url).host), 'authorized original Gateway workface')
-  if (process.env.AGENTMUX_REMOTE_VIEW_SCOPE) {
+  if (scope && scope !== 'authority') {
     const directOffer = JSON.parse(direct)
     const pin = Buffer.concat([Buffer.from([4]), Buffer.from(directOffer.daemonPublicKeyB64, 'base64')]).toString('base64url')
     const directLink = await resolvePinnedMeshDeviceLink('http://' + directOffer.relay.endpoint + '/#' + pin)
@@ -263,24 +264,26 @@ async function exercise() {
       }
     }
     const { owner } = await rpc.call('runtime.owner.identity', {})
-    await assert.rejects(openRemoteView(runtime, { hostId: 'fixture-host', expectedRuntimeId: 'wrong-runtime' }, join(work, 'mobile')))
-    const openHost = () => openRemoteView(runtime, { hostId: 'fixture-host', expectedRuntimeId: owner.runtimeId }, join(work, 'mobile'))
-    const hostWindow = () => existingMeshDeviceWindow('host:' + owner.runtimeId)
-    await openHost()
-    window = hostWindow()
-    await waitFor("document.body.innerText.includes('Original device agent')", 'configured Host original Session')
-    assert.equal(await ev("document.body.innerText.includes('复制访问公钥')"), false)
-    const blocked = await ev("window.amuxRemoteHostView.request(crypto.randomUUID(), 'runtime.owner.shutdown', {})")
-    assert.equal(blocked.error.code, 'CONTROL_PERMISSION_DENIED')
-    await clickText('Original device agent')
-    await waitFor("document.body.innerText.includes('Original mobile conversation context')", 'configured Host original conversation')
-    await ev(`(${editor}.focus(), document.execCommand('insertText', false, 'Retained configured Host draft'))`)
-    await waitFor("Object.keys(localStorage).some(key => localStorage.getItem(key).includes('Retained configured Host draft'))", 'configured Host durable draft')
-    window.destroy()
-    await openHost()
-    window = hostWindow()
-    await waitFor(`${editor}?.innerText.includes('Retained configured Host draft')`, 'configured Host draft after reopening')
-    await capture('configured-host-remote-view')
+    if (scope !== 'authority') {
+      await assert.rejects(openRemoteView(runtime, { hostId: 'fixture-host', expectedRuntimeId: 'wrong-runtime' }, join(work, 'mobile')))
+      const openHost = () => openRemoteView(runtime, { hostId: 'fixture-host', expectedRuntimeId: owner.runtimeId }, join(work, 'mobile'))
+      const hostWindow = () => existingMeshDeviceWindow('host:' + owner.runtimeId)
+      await openHost()
+      window = hostWindow()
+      await waitFor("document.body.innerText.includes('Original device agent')", 'configured Host original Session')
+      assert.equal(await ev("document.body.innerText.includes('复制访问公钥')"), false)
+      const blocked = await ev("window.amuxRemoteHostView.request(crypto.randomUUID(), 'runtime.owner.shutdown', {})")
+      assert.equal(blocked.error.code, 'CONTROL_PERMISSION_DENIED')
+      await clickText('Original device agent')
+      await waitFor("document.body.innerText.includes('Original mobile conversation context')", 'configured Host original conversation')
+      await ev(`(${editor}.focus(), document.execCommand('insertText', false, 'Retained configured Host draft'))`)
+      await waitFor("Object.keys(localStorage).some(key => localStorage.getItem(key).includes('Retained configured Host draft'))", 'configured Host durable draft')
+      window.destroy()
+      await openHost()
+      window = hostWindow()
+      await waitFor(`${editor}?.innerText.includes('Retained configured Host draft')`, 'configured Host draft after reopening')
+      await capture('configured-host-remote-view')
+    }
 
     // Recover the direct LAN address through the complete public-key pin supplied
     // by the original Device. The other link traverses the separately running Gateway.
