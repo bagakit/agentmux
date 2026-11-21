@@ -140,7 +140,10 @@
 .mote-inbox-organizer__groups:empty { display: none; }
 .mote-inbox-organizer__groups > li { display: flex; align-items: center; gap: var(--sp-1); min-height: 35px; padding-inline: var(--sp-1); }
 .mote-inbox-organizer__groups > li > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.mote-inbox-organizer__group-choice { width: 100%; justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; }
+.mote-inbox-organizer__group-choice { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); min-height: 36px; width: 100%; padding: 7px var(--sp-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); text-align: start; font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.mote-inbox-organizer__group-choice:hover { background: var(--surface-2); color: var(--text); }
 .mote-inbox-organizer__group-choice[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+.mote-inbox-organizer__group-choice:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
+.mote-inbox-organizer__group-choice > svg { flex: none; }
 .mote-inbox-organizer__editor { display: grid; gap: var(--sp-2); }
 .mote-inbox-organizer footer { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-3); }

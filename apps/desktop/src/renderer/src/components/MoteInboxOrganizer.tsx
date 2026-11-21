@@ -17,6 +17,7 @@ const Folder = semanticIconComponent('object.folder')
 const Close = semanticIconComponent('action.close')
 const Edit = semanticIconComponent('action.edit')
 const Remove = semanticIconComponent('action.remove')
+const Selected = semanticIconComponent('status.selected')
 
 export function MoteInboxMenuActions({ pinned, onPin, onMove }: { pinned: boolean; onPin(): void; onMove(): void }) {
   const PinIcon = pinned ? Unpin : Pin
@@ -24,6 +25,12 @@ export function MoteInboxMenuActions({ pinned, onPin, onMove }: { pinned: boolea
     <ContextMenu.Item className="tab-context-menu__item" onSelect={onPin}><PinIcon size={14} /><span>{pinned ? '取消置顶' : '置顶'}</span></ContextMenu.Item>
     <ContextMenu.Item className="tab-context-menu__item" onSelect={onMove}><Folder size={14} /><span>移到分组…</span></ContextMenu.Item>
   </>
+}
+
+function GroupChoice({ name, selected, onSelect }: { name: string; selected: boolean; onSelect(): void }) {
+  return <button type="button" className="mote-inbox-organizer__group-choice" aria-pressed={selected} onClick={onSelect}>
+    <span>{name}</span>{selected ? <Selected size={15} aria-hidden="true" /> : null}
+  </button>
 }
 
 export function MoteInboxOrganizer({ intent, preferences, container, onClose, onRestoreFocus }: {
@@ -87,9 +94,9 @@ export function MoteInboxOrganizer({ intent, preferences, container, onClose, on
           </Button></footer>
         </form> : <>
           <ul className="mote-inbox-organizer__groups">
-            {item ? <li><Button className="mote-inbox-organizer__group-choice" aria-pressed={!selectedGroup} onClick={() => place()}>未分组</Button></li> : null}
+            {item ? <li><GroupChoice name="未分组" selected={!selectedGroup} onSelect={() => place()} /></li> : null}
             {preferences.groups.map(group => <li key={group.id}>
-              {item ? <Button className="mote-inbox-organizer__group-choice" aria-pressed={selectedGroup === group.id} onClick={() => place(group.id)}>{group.name}</Button>
+              {item ? <GroupChoice name={group.name} selected={selectedGroup === group.id} onSelect={() => place(group.id)} />
                 : <><span>{group.name}</span><button type="button" className="icon-button" aria-label={'重命名 ' + group.name} onClick={() => setEditor({ id: group.id, value: group.name })}><Edit size={15} /></button>
                   <button type="button" className="icon-button" aria-label={'移除分组 ' + group.name} onClick={() => remove(group.id)}><Remove size={15} /></button></>}
             </li>)}
