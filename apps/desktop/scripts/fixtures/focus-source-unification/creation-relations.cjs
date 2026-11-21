@@ -33,6 +33,14 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
     await settle()
     assert.ok((await lines()).some(line => line.curve), 'The actual selected relationships use Bezier curves')
     assert.deepEqual(await routeCollisions(), [], 'These routes have space to leave card text and headings clear')
+    const approaches = await read(`[...document.querySelectorAll('.focus-creation-line')].map(line => {
+      const length = line.getTotalLength()
+      const tip = line.getPointAtLength(length), stem = line.getPointAtLength(length - 12)
+      const dx = Math.abs(tip.x - stem.x), dy = Math.abs(tip.y - stem.y)
+      return { to: line.dataset.focusCreationTo, straight: Math.min(dx, dy) < .1 && Math.max(dx, dy) >= 11.9 }
+    })`)
+    assert.ok(approaches.length > 0 && approaches.every(approach => approach.straight),
+      'Each visible arrow has a distinct readable approach before its tip: ' + JSON.stringify(approaches))
   }
   const key = async (value, code) => {
     for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {

@@ -16,7 +16,7 @@ const creationRelations=process.argv[4]==='--creation-relations', creationMutati
 const taskLayout=process.argv[4]==='--task-layout'||creationRelations,inlineRename=process.argv[4]==='--inline-rename'
 const agentPins=process.argv[4]==='--agent-pins', pinMutation=process.env.AGENTMUX_FOCUS_PIN_MUTATION
 assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu'].includes(pinMutation),'Known Focus Agent pin mutation')
-assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph'].includes(creationMutation), 'Known Focus creation mutation')
+assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph', 'omit-arrow-approach'].includes(creationMutation), 'Known Focus creation mutation')
 const layoutMutation=process.env.AGENTMUX_FOCUS_LAYOUT_MUTATION
 assert.ok(!taskLayout || !layoutMutation || ['omit-layout','hide-mandatory','repeat-result-idle','unqualified-subagents','omit-row-summary','expand-known-recovery','omit-detail-motion','ignore-interaction-range'].includes(layoutMutation),'Known Focus task layout mutation')
 const sourceConnection=process.argv[4]==='--source-connection'
@@ -110,6 +110,13 @@ try{
       const target='for (const box of content) overlap += step * insideFraction(previous, point, box) * 6'
       assert.equal(source.split(target).length,2,'One priority for protected text along the curve')
       const code=source.replace(target,'void content')
+      transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
+      return {contents:code,loader:'ts'}
+    }
+    if(creationRelations && creationMutation==='omit-arrow-approach' && component==='focus-card-link-path.ts'){
+      const target='const arrowApproach = 14'
+      assert.equal(source.split(target).length,2,'One product arrival reservation')
+      const code=source.replace(target,'const arrowApproach = 1')
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'ts'}
     }
