@@ -664,7 +664,8 @@ describe('Conversation reading state through current Core and presentation owner
     expect(original.getBoundingClientRect().top - feed.getBoundingClientRect().top).toBe(20)
   })
   it('Activity latest displays the original body while input projection waits', async () => {
-    const f = await fixture([native('readable-before-input-projection')])
+    const content = 'Original native answer while saved inputs are recovering'
+    const f = await fixture([native('readable-before-input-projection', [body(content)])])
     let release!: () => void
     let entered = false
     const held = new Promise<void>(resolve => { release = resolve })
@@ -681,7 +682,7 @@ describe('Conversation reading state through current Core and presentation owner
       await wait(() => {
         expect(entered).toBe(true)
         expect(sample().accepted).toMatchObject({ recordCount: 2, checkpoint: { frontier: { inputProjection: 'committed' } } })
-        expect(turn('readable-before-input-projection').querySelector('.log-turn__body p')?.textContent).toContain('Message readable-before-input-projection')
+        expect(turn('readable-before-input-projection').querySelector('.log-turn__body p')?.textContent).toBe(content)
         expect(host.textContent).toContain('Already committed original input')
       })
       expect(vi.mocked(api.conversation.readAgentConversation).mock.calls[0]?.[0]).toMatchObject({
