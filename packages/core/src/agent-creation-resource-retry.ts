@@ -1,17 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { AgentMuxError } from './errors.js'
-
-/** Capacity comes from machine facts, within a named read or the exact negative creation receipt. */
-function capacityFailure(error: unknown, seen = new Set<unknown>()): boolean {
-  if (!error || typeof error !== 'object' || seen.has(error)) return false
-  seen.add(error)
-  const failure = error as { code?: unknown; errcode?: unknown; storageFailure?: AgentMuxError['storageFailure']; cause?: unknown }
-  if (error instanceof AggregateError) return error.errors.length > 0 && error.errors.every(value => capacityFailure(value, new Set(seen)))
-  return failure.code === 'ENOSPC' || failure.code === 'EDQUOT' || failure.code === 'SQLITE_FULL' ||
-    failure.code === 'ERR_SQLITE_ERROR' && typeof failure.errcode === 'number' && (failure.errcode & 0xff) === 13 ||
-    failure.storageFailure?.sqlitePrimaryCode === 13 || failure.storageFailure?.systemErrno === 28 ||
-    capacityFailure(failure.cause, seen)
-}
+import { AgentMuxError, storageCapacityFailure } from './errors.js'
 
 type FailedCreation = AgentMuxError & { cleanup?: unknown[]; retryCreationCleanup?: () => Promise<void> }
 
@@ -71,7 +59,7 @@ export async function retryAgentCreationResources<T>(input: {
         input.signal.throwIfAborted()
         return result
       } catch (error) {
-        if (input.signal.aborted || hasCreationFailure(error) || !capacityFailure(error)) throw error
+        if (input.signal.aborted || hasCreationFailure(error) || !storageCapacityFailure(error)) throw error
         await wait(error)
       }
     }
@@ -83,7 +71,7 @@ export async function retryAgentCreationResources<T>(input: {
     catch (error) {
       const operationId = typeof input.operationId === 'function' ? input.operationId() : input.operationId
       if (!operationId || !(error instanceof AgentMuxError) || error.creationFailure?.operationId !== operationId ||
-        error.creationFailure.disposition !== 'not_applied' || hasCreationFailure(error, operationId) || !capacityFailure(error)) throw error
+        error.creationFailure.disposition !== 'not_applied' || hasCreationFailure(error, operationId) || !storageCapacityFailure(error)) throw error
       lastFailure = error
       const failure = error as FailedCreation
       for (;;) {
@@ -93,7 +81,7 @@ export async function retryAgentCreationResources<T>(input: {
         try { await failure.retryCreationCleanup!() }
         catch (cleanupError) {
           // Only this original owner's cleanup may be retried, without another Start.
-          if (!capacityFailure(cleanupError)) throw error
+          if (!storageCapacityFailure(cleanupError)) throw error
           continue
         }
         if (failure.cleanup?.length) throw error

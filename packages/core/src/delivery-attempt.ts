@@ -1,6 +1,6 @@
 import { mintObjectId } from './object-id.js'
 import { isDeliveryLogId } from './delivery-log-id.js'
-import { AgentMuxError, type AgentMuxControlFailure } from './errors.js'
+import { AgentMuxError, storageCapacityFailure, type AgentMuxControlFailure, type StorageCapacityFailure } from './errors.js'
 import { normalizeOperationDevice } from './operation-device.js'
 import type { AgentOperationDevice } from './types.js'
 import { rpcRecord } from './rpc-data.js'
@@ -13,6 +13,7 @@ export type DeliveryFailure = {
   detail?: string
   stack?: string
   controlFailure?: AgentMuxControlFailure
+  storageCapacity?: StorageCapacityFailure
   logId?: string
   cause?: DeliveryFailure
   truncated?: true
@@ -77,6 +78,7 @@ export function deliveryFailure(error: unknown, depth = 0): DeliveryFailure {
     return input.slice(0, limit)
   }
   const control = value?.controlFailure as AgentMuxControlFailure | undefined
+  const storageCapacity = isStorageCapacityFailure(value?.storageCapacity) ? value.storageCapacity : depth === 0 ? storageCapacityFailure(error) : undefined
   return {
     name: text(value?.name, 256) ?? 'Error', message: text(value?.message) ?? String(error).slice(0, 8192),
     ...(typeof value?.code === 'string' ? { code: text(value.code, 512)! } : {}),
@@ -86,9 +88,14 @@ export function deliveryFailure(error: unknown, depth = 0): DeliveryFailure {
       (control.confirmedInputBytes === null || Number.isSafeInteger(control.confirmedInputBytes) && control.confirmedInputBytes >= 0)
       ? { controlFailure: { disposition: control.disposition, confirmedInputBytes: control.confirmedInputBytes } } : {}),
     ...(value && isDeliveryLogId(value.logId) ? { logId: value.logId } : {}),
+    ...(storageCapacity ? { storageCapacity } : {}),
     ...(value?.cause !== undefined && depth < 2 && value.cause !== error ? { cause: deliveryFailure(value.cause, depth + 1) } : {}),
     ...(truncated || value?.cause !== undefined && depth >= 2 ? { truncated: true as const } : {})
   }
+}
+
+function isStorageCapacityFailure(value: unknown): value is StorageCapacityFailure {
+  return value === 'disk-full' || value === 'quota' || value === 'capacity'
 }
 
 const fail = (): never => { throw new AgentMuxError('Delivery diagnostic record is malformed.', 'DELIVERY_LOG_CORRUPT') }
@@ -98,10 +105,11 @@ const text = (value: unknown, nullable = false, limit = 8192): void => {
 }
 const count = (value: unknown): void => { if (!Number.isSafeInteger(value) || (value as number) < 0) fail() }
 function parseFailure(value: unknown, depth = 0): void {
-  const f = rpcRecord(value, ['name', 'message', 'code', 'detail', 'stack', 'controlFailure', 'logId', 'cause', 'truncated'])
+  const f = rpcRecord(value, ['name', 'message', 'code', 'detail', 'stack', 'controlFailure', 'storageCapacity', 'logId', 'cause', 'truncated'])
   text(f.name, false, 256); text(f.message)
   for (const key of ['code', 'detail', 'stack'] as const) if (f[key] !== undefined) text(f[key], false, key === 'stack' ? 12288 : key === 'code' ? 512 : 8192)
   if (f.logId !== undefined) validateDeliveryLogId(f.logId)
+  if (f.storageCapacity !== undefined && !isStorageCapacityFailure(f.storageCapacity)) fail()
   if (f.truncated !== undefined && f.truncated !== true) fail()
   if (f.controlFailure !== undefined) {
     const c = rpcRecord(f.controlFailure, ['disposition', 'confirmedInputBytes'])

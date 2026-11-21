@@ -36,6 +36,36 @@ export type AgentMuxStorageFailure = {
   transactionOutcome: 'not_started' | 'not_committed' | 'committed' | 'unknown'
 }
 
+export type StorageCapacityFailure = 'disk-full' | 'quota' | 'capacity'
+const SQLITE_FULL = 13
+
+/** Node's SQLite carrier reports an extended code without a transaction receipt. */
+export function sqliteFullFailure(error: unknown): AgentMuxStorageFailure | undefined {
+  if (!error || typeof error !== 'object') return
+  const { code, errcode } = error as { code?: unknown; errcode?: unknown }
+  if (code === 'ERR_SQLITE_ERROR' && typeof errcode === 'number' && Number.isSafeInteger(errcode) && errcode > 0 && (errcode & 0xff) === SQLITE_FULL)
+    return { stage: null, sqlitePrimaryCode: SQLITE_FULL, sqliteExtendedCode: errcode, systemErrno: null, transactionOutcome: 'unknown' }
+}
+
+/** Classify the original storage error. Neither free-space estimates nor error prose are evidence. */
+export function storageCapacityFailure(error: unknown, seen = new Set<unknown>()): StorageCapacityFailure | undefined {
+  if (!error || typeof error !== 'object' || seen.has(error)) return
+  seen.add(error)
+  if (error instanceof AggregateError) {
+    const failures = error.errors.map(value => storageCapacityFailure(value, new Set(seen)))
+    const first = failures[0]
+    if (first && failures.every(Boolean)) return failures.every(value => value === first) ? first : 'capacity'
+    return
+  }
+  const { code, storageFailure, cause } = error as {
+    code?: unknown; storageFailure?: AgentMuxStorageFailure; cause?: unknown
+  }
+  if (code === 'EDQUOT') return 'quota'
+  if (code === 'ENOSPC' || code === 'SQLITE_FULL' || storageFailure?.sqlitePrimaryCode === SQLITE_FULL ||
+      storageFailure?.systemErrno === 28 || sqliteFullFailure(error)) return 'disk-full'
+  return storageCapacityFailure(cause, seen)
+}
+
 export function parseAgentMuxCreationFailure(value: unknown): AgentMuxCreationFailure {
   const fields = failureRecord(value, ['operationId', 'disposition'])
   if (typeof fields.operationId !== 'string' || !fields.operationId ||

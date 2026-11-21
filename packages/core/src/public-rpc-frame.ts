@@ -1,7 +1,7 @@
 import { parseBrowserOpenMismatch } from './control-browser-targets.js'
 import { validateDeliveryLogId } from './delivery-attempt.js'
 import { JSONRPCErrorCode, createJSONRPCErrorResponse, type JSONRPCRequest, type JSONRPCResponse, type JSONRPCID } from 'json-rpc-2.0'
-import { AgentMuxError, parseAgentMuxCreationFailure, parseAgentMuxStorageFailure, parseAgentExecutionFailure,
+import { AgentMuxError, parseAgentMuxCreationFailure, parseAgentMuxStorageFailure, parseAgentExecutionFailure, sqliteFullFailure,
   type AgentMuxControlFailure, type AgentMuxCreationFailure, type AgentMuxStorageFailure } from './errors.js'
 import type { AgentExecutionFailure } from './agent-execution-contract.js'
 import { rpcRecord } from './rpc-data.js'
@@ -27,6 +27,7 @@ export function parseRpcControlFailure(value: unknown): AgentMuxControlFailure {
 export function rpcFailure(id: JSONRPCID, error: unknown): JSONRPCResponse {
   const source = error instanceof Error ? error as Error & { code?: string; detail?: string; details?: unknown; candidates?: unknown; controlFailure?: AgentMuxControlFailure; logId?: string; creationFailure?: AgentMuxCreationFailure; storageFailure?: AgentMuxStorageFailure; executionFailure?: AgentExecutionFailure } : null
   const code = source?.code ?? 'CONTROL_FAILED'
+  const storageFailure = source?.storageFailure ?? sqliteFullFailure(error)
   const numeric = code === 'INVALID_CONTROL_REQUEST' ? JSONRPCErrorCode.InvalidParams
     : code === 'RPC_METHOD_NOT_FOUND' ? JSONRPCErrorCode.MethodNotFound : -32000
   return createJSONRPCErrorResponse(id, numeric, source?.message ?? 'Public service failed.', {
@@ -34,7 +35,7 @@ export function rpcFailure(id: JSONRPCID, error: unknown): JSONRPCResponse {
     ...(source?.details === undefined ? {} : { details: source.details }),
     ...(source?.controlFailure === undefined ? {} : { controlFailure: parseRpcControlFailure(source.controlFailure) }),
     ...(source?.creationFailure === undefined ? {} : { creationFailure: parseAgentMuxCreationFailure(source.creationFailure) }),
-    ...(source?.storageFailure === undefined ? {} : { storageFailure: parseAgentMuxStorageFailure(source.storageFailure) }),
+    ...(storageFailure === undefined ? {} : { storageFailure: parseAgentMuxStorageFailure(storageFailure) }),
     ...(source?.executionFailure === undefined ? {} : { executionFailure: parseAgentExecutionFailure(source.executionFailure) }),
     ...(source?.candidates === undefined ? {} : { candidates: source.candidates })
   })

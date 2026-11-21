@@ -1,4 +1,4 @@
-import { AgentMuxError } from './errors.js'
+import { AgentMuxError, sqliteFullFailure } from './errors.js'
 
 /** Only the exclusive creation owner or its exact Runtime receipt can call this. */
 export function agentCreationNotAppliedError(error: unknown, operationId: string): AgentMuxError {
@@ -7,7 +7,7 @@ export function agentCreationNotAppliedError(error: unknown, operationId: string
     ? error.code : 'AGENT_CREATION_NOT_APPLIED')
   const failure = new AgentMuxError(error instanceof Error ? error.message : String(error), code,
     original?.detail, { disposition: 'not_applied', confirmedInputBytes: null }, original?.logId,
-    original?.creationFailure ?? { operationId, disposition: 'not_applied' }, original?.storageFailure)
+    original?.creationFailure ?? { operationId, disposition: 'not_applied' }, original?.storageFailure ?? sqliteFullFailure(error))
   Object.defineProperty(failure, 'cause', { value: error, configurable: true })
   // A Store's historical close/rollback errors remain in cause. Its pending lock
   // handle is settled by the exact releaseLifecycle action, not by an error array.

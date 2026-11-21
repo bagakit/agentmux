@@ -6414,7 +6414,7 @@ export class AgentMuxClient {
         waiting: (error, retryAfterMs) => { waiting = true; this.publisher.publish({ type: 'agent-error',
           ...(entry.agentSessionId ? { agentSessionId: entry.agentSessionId } : {}), code: 'AGENT_CREATION_WAITING_FOR_STORAGE',
           message: `Storage is unavailable while checking and preparing the original creation. Its request and input are retained; retrying in ${retryAfterMs / 1_000}s. ${error instanceof Error ? error.message : String(error)}`,
-          evidence: { source: 'agentmux', observedAt: Date.now() } }) }
+          failure: deliveryFailure(error), evidence: { source: 'agentmux', observedAt: Date.now() } }) }
       }) } finally { release?.() }
     })
     entry.pending = pending
@@ -6424,7 +6424,7 @@ export class AgentMuxClient {
       if (waiting) this.publisher.publish({ type: 'agent-error', ...(entry.agentSessionId ? { agentSessionId: entry.agentSessionId } : {}),
         code: 'AGENT_CREATION_RESOURCE_RETRY_STOPPED',
         message: `Automatic creation retry ended. ${error instanceof Error ? error.message : String(error)}`,
-        evidence: { source: 'agentmux', observedAt: Date.now() } })
+        failure: deliveryFailure(error), evidence: { source: 'agentmux', observedAt: Date.now() } })
       throw error
     } finally {
       if (this.activeCreations.get(cid) === entry) this.activeCreations.delete(cid)
