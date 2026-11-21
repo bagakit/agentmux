@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import * as core from '@agentmux/core'
 import { hashAgentCapability } from '../../../packages/core/src/agent-capability.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
@@ -1064,6 +1065,47 @@ it('delivers only the exact quoted message from this Group as content in the fro
 })
 
 const restartStage = process.env.MOTE_GROUP_RESTART_STAGE
+it('rejoins the exact parked Group input after replacing the Host and Core owners', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amux-group-waiting-'))
+  closes.push(() => rm(root, { recursive: true, force: true }))
+  const original = await fixture(root), first = await original.start()
+  const a = original.target('mote-a')
+  const { group } = await first.rpc.call('space.mote.group.create', { operationId: 'parked-group', name: 'Original Group', members: [a] })
+  const send = (operationId: string, body: string) => first.rpc.call('space.mote.group.send', {
+    groupId: group.id, operationId, body, recipientIds: [a.spaceId], receiptProjection: 'stored' })
+  const { message: primer } = await send('parked-primer', 'First verified Group input')
+  const view = (rpc: typeof first.rpc, messageId: string) => rpc.call('space.mote.group.inspect', { groupId: group.id, messageId })
+  await waitForDelivery(async () => expect((await view(first.rpc, primer.id)).messages[0]?.deliveries[0]?.status).toBe('accepted'))
+  const prepare = vi.mocked(original.client.providers.get('codex').prepareNativeInput!)
+  const held = Promise.withResolvers<never>()
+  prepare.mockImplementation(() => held.promise)
+  const body = 'Keep this original Group input'
+  const { message } = await send('parked-original', body)
+  const checkpoint = new MoteGroupStore(join(root, 'groups.sqlite'))
+  let key!: core.AgentPromptInputKey
+  try {
+    await waitForDelivery(async () => {
+      const saved = await checkpoint.delivery(group.id, message.id, a.spaceId)
+      expect(saved).toMatchObject({ recoverAt: null, delivery: { status: 'pending' } })
+      key = saved!.key!
+      expect(await original.client.inspectAgentInput({ key })).toMatchObject({ status: 'waiting', observation: 'owned', admission: null })
+    })
+  } finally { held.reject(new core.AgentMuxError('The original pre-dispatch observation ended.', 'AGENT_NATIVE_INPUT_UNAVAILABLE')) }
+  await first.port.dispose()
+  await first.rpc.dispose()
+  await first.server.stop()
+  await original.close()
+
+  const replacement = await fixture(root), restarted = await replacement.start()
+  await vi.waitFor(async () => expect(await replacement.client.inspectAgentInput({ key })).toMatchObject({ key, status: 'admitted' }), { timeout: 4000 })
+  const read = await view(restarted.rpc, message.id)
+  expect(read.messages[0]).toMatchObject({ id: message.id, body, deliveries: [{ operationId: core.agentPromptInputId(key), status: 'accepted' }] })
+  expect(replacement.send).toHaveBeenCalledTimes(1)
+  expect(replacement.send.mock.calls[0]![0]).toContain(body)
+  expect(replacement.created).not.toHaveBeenCalled()
+  expect((await replacement.client.inspectAgentInput({ key: { ...key, submissionId: primer.deliveries[0]!.operationId } }))?.status).toBe('admitted')
+})
+
 it.skipIf(!restartStage)('rejoins the exact frozen input in a new Host process after pre-Core termination', async () => {
   const root = process.env.MOTE_GROUP_RESTART_ROOT!
   const witnessPath = join(root, 'before-core.json'), invitationCut = process.env.MOTE_GROUP_RESTART_CUT === 'invitation'
