@@ -49,7 +49,7 @@ import {
   clampTerminalFontSize
 } from '../shared/contracts.js'
 import { DEFAULT_NOTIFICATION_MODE_ID, NOTIFICATION_TIERS } from '../shared/notification-presentation.js'
-import { PERFORMANCE_STATUS_BAR_IDS, TOOLKIT_ICON_IDS } from '../shared/toolkit-preferences.js'
+import { PERFORMANCE_STATUS_BAR_IDS, PERFORMANCE_STATUS_METRICS, TOOLKIT_ICON_IDS } from '../shared/toolkit-preferences.js'
 import { INITIAL_TOOLKIT_PACKAGES } from '../../resources/toolkit/initial-packages.js'
 import { bootstrapToolkitPackages } from './toolkit-package-bootstrap.js'
 import { USER_PROFILE_NAME_LIMIT, USER_PROFILE_ABOUT_LIMIT, USER_PROFILE_AVATAR_LIMIT, validProfileAvatar } from '@agentmux/host/mote-model'
@@ -398,8 +398,14 @@ const configSchema = z
       shareWithAgents: z.boolean()
     }).strict().optional(),
     toolkit: z.object({
-      performance: z.object({ enabled: z.boolean().optional(), statusBar: z.enum(PERFORMANCE_STATUS_BAR_IDS).optional() }).strict().optional(),
-      mobileConnection: z.object({ enabled: z.boolean().optional(), statusBar: z.enum(PERFORMANCE_STATUS_BAR_IDS).optional() }).strict().optional(),
+      performance: z.object({
+        enabled: z.boolean().optional(),
+        statusBar: z.enum(PERFORMANCE_STATUS_BAR_IDS).optional(),
+        statusMetrics: z.object(Object.fromEntries(PERFORMANCE_STATUS_METRICS.map(({ id }) => [id, z.boolean().optional()]))).strict().optional(),
+        networkInterface: z.string().max(64).regex(/^[a-zA-Z0-9_.:-]*$/u).optional()
+      }).strict().optional(),
+      mobileConnection: z.object({ enabled: z.boolean().optional(), statusBar: z.enum(PERFORMANCE_STATUS_BAR_IDS).optional(), showActiveDevices: z.boolean().optional() }).strict().optional(),
+      agentObservation: z.object({ enabled: z.boolean() }).strict().optional(),
       tools: z.array(toolkitToolSchema).max(TOOLKIT_MAX_USER_TOOLS).superRefine((tools, context) => {
         if (new Set(tools.map(tool => tool.id)).size !== tools.length) context.addIssue({ code: 'custom', message: 'Tool identities must be unique.' })
       }).optional()

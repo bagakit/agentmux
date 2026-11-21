@@ -44,6 +44,10 @@ export function BuiltinMobileConnectionSettings({ preferences, active, onSave, t
         <LiquidSelectionSurface selected={draft.value.statusBar} active={active} targetAttribute="data-settings-target" />
         {MOBILE_CONNECTION_STATUS_BAR_IDS.map(value => <label key={value} data-settings-target={value} data-selected={draft.value.statusBar === value}><input type="radio" name={`${id}-layout`} value={value} checked={draft.value.statusBar === value} onChange={() => draft.setField('statusBar', value)} /><ThemeObjectPhoneIcon size={16} />{value === 'icon' ? 'Icon' : 'Icon and label'}</label>)}
       </div></fieldset>
+      <label className="toolkit-settings__toggle">
+        <span><strong>Show connected device count</strong><small>Counts devices with a confirmed active connection.</small></span>
+        <Switch checked={draft.value.showActiveDevices ?? false} onChange={event => draft.setField('showActiveDevices', event.target.checked)} />
+      </label>
       <p className="toolkit-settings__locked"><ThemeStatusLockedIcon size={13} /><span>Official tool · Access is managed by this computer.</span></p>
     </section>
     <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} label="Save display preferences" onSave={() => void submit()} />

@@ -88,6 +88,7 @@ export async function captureToolkitPackage(record: ToolkitPackageConfiguration)
   const definition = parseToolkitToolDefinition({ id: record.id, revision,
     name: manifest.name, icon: icon.icon, enabled: record.enabled, statusBar: record.statusBar,
     ...(record.autoStart !== undefined ? { autoStart: record.autoStart } : {}),
+    ...(record.showStatusMetric !== undefined ? { showStatusMetric: record.showStatusMetric } : {}),
     workspacePath: record.workspacePath, script: script(entry), args: record.args,
     actions: (manifest.actions ?? []).map((action, i) => ({ id: action.id, label: action.label, script: script(actionEntries[i]!.entry), args: action.args ?? [] })),
     ...(displayEntry ? { display: { script: script(displayEntry), args: manifest.display!.args } } : {}),

@@ -6,11 +6,12 @@ import { useSettingsLibraryView } from './use-settings-library-view'
 import { useSettingsDetailHeading } from './use-settings-detail-heading'
 import { DEFAULT_TOOLKIT_WORKSPACE_PATH, type ToolkitToolConfiguration, type ToolkitConfigurationFields, type ToolkitToolFields } from '@agentmux/core/control'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { DEFAULT_MOBILE_CONNECTION_PREFERENCES, MOBILE_CONNECTION_TOOL_ID, type MobileConnectionPreferences, type PerformancePreferences } from '../../../../shared/toolkit-preferences'
+import { AGENT_OBSERVATION_TOOL_ID, DEFAULT_MOBILE_CONNECTION_PREFERENCES, MOBILE_CONNECTION_TOOL_ID, type MobileConnectionPreferences, type PerformancePreferences } from '../../../../shared/toolkit-preferences'
 import { ToolkitIcon } from '../toolkit/ToolkitIcon'
 import type { SettingsNavigationRequest } from '../SettingsNavigation'
 import { BuiltinMobileConnectionSettings } from './BuiltinMobileConnectionSettings'
 import { BuiltinPerformanceSettings } from './BuiltinPerformanceSettings'
+import { BuiltinAgentObservationSettings } from './BuiltinAgentObservationSettings'
 import { ToolkitPackageEditor } from './ToolkitPackageEditor'
 import { packageFact, toolkitIdentity, useToolkitPackages } from '../toolkit/use-toolkit-packages'
 import { ToolkitToolEditor } from './ToolkitToolEditor'
@@ -28,6 +29,7 @@ const ThemeStatusSelectedIcon = semanticIconComponent('status.selected')
 const ThemeObjectPerformanceIcon = semanticIconComponent('object.performance')
 const ThemeStatusLockedIcon = semanticIconComponent('status.locked')
 const ThemeObjectPhoneIcon = semanticIconComponent('object.phone')
+const ThemeObjectAgentIcon = semanticIconComponent('toolkit.agent')
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeActionCreateIcon = semanticIconComponent('action.create')
 
@@ -41,9 +43,11 @@ function shortDirectory(path: string) {
   return { parent: segments.length > 1 ? `${segments.length > 2 ? '…/' : path.startsWith('/') ? '/' : ''}${segments.at(-2)}/` : '', name: segments.at(-1) ?? path }
 }
 
-export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MOBILE_CONNECTION_PREFERENCES, tools, toolId, navigationRequest, active, writer, onSave, onSaveMobileConnection, onRemoveTool, onRunTool }: {
+export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MOBILE_CONNECTION_PREFERENCES, agentObservation = false, tools, toolId, navigationRequest, active, writer, onSave, onSaveMobileConnection, onSaveAgentObservation, onRemoveTool, onRunTool }: {
   mobileConnection?: MobileConnectionPreferences
   onSaveMobileConnection?(value: MobileConnectionPreferences, expected: MobileConnectionPreferences): Promise<void>
+  agentObservation?: boolean
+  onSaveAgentObservation?(value: boolean, expected: boolean): Promise<void>
   performance: PerformancePreferences; tools: readonly ToolkitToolConfiguration[]; toolId?: string | undefined
   navigationRequest?: SettingsNavigationRequest | undefined
   active: boolean; writer: ToolkitDraftWriter
@@ -68,11 +72,13 @@ export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MO
   const visible = entries.filter(([id,entry]) => `${identityFor(id, entry).name} ${entry.value.workspacePath} ${'kind' in entry.value ? entry.value.packagePath : ''}`.toLowerCase().includes(normalized))
   const showMobileConnection = !normalized || '手机连接 phone mobile connection device official built-in 手机 设备 在线 授权'.includes(normalized)
   const showPerformance = !normalized || 'performance official built-in resource use'.includes(normalized)
+  const showAgentObservation = Boolean(onSaveAgentObservation) && (!normalized || 'agent observation official built-in tps token throughput 智能体 观测'.includes(normalized))
+  const builtIn = selectedId === 'performance' || selectedId === MOBILE_CONNECTION_TOOL_ID || selectedId === AGENT_OBSERVATION_TOOL_ID
   useEffect(() => { if (toolId) { setSelectedId(toolId); openEditor(); setQuery('') } }, [toolId, navigationRequest])
   useEffect(() => {
     if (toolId === selectedId) return
-    if (selectedId !== null && selectedId !== 'performance' && selectedId !== MOBILE_CONNECTION_TOOL_ID && !Object.hasOwn(resource.entries, selectedId)) setSelectedId(null)
-  }, [resource.entries, selectedId, toolId])
+    if (selectedId !== null && !builtIn && !Object.hasOwn(resource.entries, selectedId)) setSelectedId(null)
+  }, [resource.entries, selectedId, toolId, builtIn])
   useLayoutEffect(() => {
     if (!focusNewName.current || !nameInput.current) return
     nameInput.current.focus(); focusNewName.current = false
@@ -96,6 +102,7 @@ export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MO
   }
   function back() { showLibrary(selectedId) }
   const title = selectedId === 'performance' ? 'Performance' : selectedId === MOBILE_CONNECTION_TOOL_ID ? 'Mobile connection'
+    : selectedId === AGENT_OBSERVATION_TOOL_ID ? 'Agent observation'
     : selected?.expected ? toolkitIdentity(selected.expected, metadata.packages).name
     : selected ? 'kind' in selected.value ? 'Install a local extension' : 'New tool' : null
   const displayedTool = useSettingsDetailHeading(active && narrow && view === 'editor' && title ? {
@@ -131,15 +138,20 @@ export function ToolkitSettingsPane({ performance, mobileConnection = DEFAULT_MO
             <ToolkitIcon icon={identity.icon} size={17} /><span><strong>{identity.name}</strong><small>{'kind' in entry.value ? 'Custom · local package' : entry.value.mode === 'tui' ? 'Custom · TUI' : 'Custom · script'} · {entry.saving || palettes.forTool(id).state === 'saving' ? 'Saving…' : toolkitDraftDirty(entry) || palettes.dirty(id) ? 'Unsaved' : 'Saved'}{entry.value.enabled ? '' : ' · Hidden'}{fact?.availability === 'unavailable' ? ' · Source unavailable' : ''}</small><code title={path}>{path ? <><span className="toolkit-library__parent">{directory.parent}</span><span className="toolkit-library__directory">{directory.name}</span></> : 'Choose a local directory'}</code></span>{selectedId === id ? <ThemeStatusSelectedIcon className="toolkit-library__selected" size={12} aria-label="Selected tool" /> : null}
           </button>})}
           {!visible.length ? <p className="settings-resource-empty">{entries.length ? 'No matching custom tools. Your drafts are kept.' : 'No custom tools yet.'}</p> : null}
-          {showPerformance || showMobileConnection ? <p className="toolkit-library__group">Built-in</p> : null}
+          {showPerformance || showMobileConnection || showAgentObservation ? <p className="toolkit-library__group">Built-in</p> : null}
           {showPerformance ? <><button type="button" className="toolkit-library__item" data-tool-id="performance" aria-pressed={selectedId === 'performance'} onClick={() => open('performance', true)}><ThemeObjectPerformanceIcon size={17} /><span><strong>Performance</strong><small>Official · read-only script</small></span><ThemeStatusLockedIcon className="toolkit-library__official" size={12} aria-label="Official tool" /></button></> : null}
           {showMobileConnection ? <button type="button" className="toolkit-library__item" data-tool-id={MOBILE_CONNECTION_TOOL_ID} aria-pressed={selectedId === MOBILE_CONNECTION_TOOL_ID} onClick={() => open(MOBILE_CONNECTION_TOOL_ID, true)}><ThemeObjectPhoneIcon size={17} /><span><strong>Mobile connection</strong><small>Official · Connections and devices</small></span><ThemeStatusLockedIcon className="toolkit-library__official" size={12} aria-label="Official tool" /></button> : null}
+          {showAgentObservation ? <button type="button" className="toolkit-library__item" data-tool-id={AGENT_OBSERVATION_TOOL_ID} aria-pressed={selectedId === AGENT_OBSERVATION_TOOL_ID} onClick={() => open(AGENT_OBSERVATION_TOOL_ID, true)}><ThemeObjectAgentIcon size={17} /><span><strong>Agent observation</strong><small>Official · Turn throughput</small></span><ThemeStatusLockedIcon className="toolkit-library__official" size={12} aria-label="Official tool" /></button> : null}
         </div>
       </section>
       <section ref={editor} className="toolkit-workbench__detail" aria-label="Tool details" tabIndex={-1} onFocusCapture={() => rememberFocus('editor')}>
         <div hidden={selectedId !== 'performance'} inert={selectedId !== 'performance'}>{displayedTool ? null : <Button type="button" className="toolkit-editor__back" onClick={back}><ThemeNavigationBackIcon size={13} /> Back to tools</Button>}<BuiltinPerformanceSettings titleInHeader={displayedTool} performance={performance} active={active && selectedId === 'performance' && (!narrow || view === 'editor')} onSave={onSave} /></div>
         <div hidden={selectedId !== MOBILE_CONNECTION_TOOL_ID} inert={selectedId !== MOBILE_CONNECTION_TOOL_ID}>{displayedTool ? null : <Button type="button" className="toolkit-editor__back" onClick={back}><ThemeNavigationBackIcon size={13} /> Back to tools</Button>}<BuiltinMobileConnectionSettings titleInHeader={displayedTool} preferences={mobileConnection} active={active && selectedId === MOBILE_CONNECTION_TOOL_ID && (!narrow || view === 'editor')} onSave={async (value, expected) => { if (!onSaveMobileConnection) throw new Error('Mobile connection preferences have not loaded. Your draft is kept.'); await onSaveMobileConnection(value, expected) }} /></div>
-        {selectedId === 'performance' || selectedId === MOBILE_CONNECTION_TOOL_ID ? null : selected && selectedId !== null ? isPackageDraft(selected) ? <ToolkitPackageEditor titleInHeader={displayedTool} key={selectedId} id={selectedId} entry={selected} fact={selected.expected ? packageFact(selected.expected, metadata.packages) : undefined} active={active && (!narrow || view === 'editor')} pathInput={nameInput} save={resource.saveFor(selectedId)} onEdit={patch => resource.edit(selectedId, patch)} onSave={() => void resource.save(selectedId, writer)} onRemove={remove} onRun={() => onRunTool(selectedId)} onBack={editorBack} onRefresh={metadata.refresh} /> : isInlineDraft(selected) ? <ToolkitToolEditor key={selectedId} id={selectedId} entry={selected} active={active && (!narrow || view === 'editor')} nameInput={nameInput} save={resource.saveFor(selectedId)} palette={palettes.forTool(selectedId)} onEdit={patch => resource.edit(selectedId, patch)} onSave={() => { const id = selectedId; void (async () => { if (toolkitDraftDirty(selected) && !await resource.save(id, writer)) return; await palettes.save(id) })() }} onRemove={remove} onRun={definition => onRunTool(definition.id)} onBack={editorBack} /> : null : toolId && toolId === selectedId ? <section className="toolkit-workbench__empty"><ThemeObjectToolsIcon size={28} /><h3>This saved tool is unavailable.</h3><p>The requested tool is not in the current configuration. No other tool has been substituted.</p></section> : <section className="settings-starting-points" aria-label="Tool starting points">
+        {selectedId === AGENT_OBSERVATION_TOOL_ID && onSaveAgentObservation ? <div>
+          {displayedTool ? null : <Button type="button" className="toolkit-editor__back" onClick={back}><ThemeNavigationBackIcon size={13} /> Back to tools</Button>}
+          <BuiltinAgentObservationSettings enabled={agentObservation} onSave={onSaveAgentObservation} />
+        </div> : null}
+        {builtIn ? null : selected && selectedId !== null ? isPackageDraft(selected) ? <ToolkitPackageEditor titleInHeader={displayedTool} key={selectedId} id={selectedId} entry={selected} fact={selected.expected ? packageFact(selected.expected, metadata.packages) : undefined} active={active && (!narrow || view === 'editor')} pathInput={nameInput} save={resource.saveFor(selectedId)} onEdit={patch => resource.edit(selectedId, patch)} onSave={() => void resource.save(selectedId, writer)} onRemove={remove} onRun={() => onRunTool(selectedId)} onBack={editorBack} onRefresh={metadata.refresh} /> : isInlineDraft(selected) ? <ToolkitToolEditor key={selectedId} id={selectedId} entry={selected} active={active && (!narrow || view === 'editor')} nameInput={nameInput} save={resource.saveFor(selectedId)} palette={palettes.forTool(selectedId)} onEdit={patch => resource.edit(selectedId, patch)} onSave={() => { const id = selectedId; void (async () => { if (toolkitDraftDirty(selected) && !await resource.save(id, writer)) return; await palettes.save(id) })() }} onRemove={remove} onRun={definition => onRunTool(definition.id)} onBack={editorBack} /> : null : toolId && toolId === selectedId ? <section className="toolkit-workbench__empty"><ThemeObjectToolsIcon size={28} /><h3>This saved tool is unavailable.</h3><p>The requested tool is not in the current configuration. No other tool has been substituted.</p></section> : <section className="settings-starting-points" aria-label="Tool starting points">
           <SettingsConceptSummary icon="object.tool-library" title="A small tool for your workflow"
             description="Combine a script, its results and optional actions. Built-in tools are ready in the library." />
           <button type="button" className="settings-starting-points__item" disabled={entries.length >= 128}

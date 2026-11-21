@@ -17,6 +17,10 @@ async function saveMobileConnection(mobileConnection: MobileConnectionPreference
   await saveConfigSlice((current, value: MobileConnectionPreferences) => ({ ...current, toolkit: { ...current.toolkit, mobileConnection: value } }), mobileConnection, expected)
 }
 
+async function saveAgentObservation(enabled: boolean, expected: boolean): Promise<void> {
+  await saveConfigSlice((current, value: boolean) => ({ ...current, toolkit: { ...current.toolkit, agentObservation: { enabled: value } } }), enabled, expected)
+}
+
 export const toolkitSettingsModule = {
   id: 'toolkit', archetype: 'library', group: 'toolkit', title: 'Toolkit Library', icon: ThemeObjectToolsIcon,
   wideContent: true,
@@ -29,7 +33,7 @@ export const toolkitSettingsModule = {
     return `${count} ${count === 1 ? 'user tool' : 'user tools'} · ${preferences.enabled ? 'Performance available' : 'Performance hidden'} · ${mobile.enabled ? 'Phone connection available' : 'Phone connection hidden'}`
   },
   Pane({ config, active, toolId, navigationRequest }) {
-    return <ToolkitSettingsPane mobileConnection={resolveMobileConnectionPreferences(config)} onSaveMobileConnection={saveMobileConnection} performance={resolvePerformancePreferences(config)} tools={config.toolkit?.tools ?? []} toolId={toolId} navigationRequest={navigationRequest} active={active} onSave={savePerformance}
+    return <ToolkitSettingsPane mobileConnection={resolveMobileConnectionPreferences(config)} onSaveMobileConnection={saveMobileConnection} performance={resolvePerformancePreferences(config)} agentObservation={config.toolkit?.agentObservation?.enabled ?? false} onSaveAgentObservation={saveAgentObservation} tools={config.toolkit?.tools ?? []} toolId={toolId} navigationRequest={navigationRequest} active={active} onSave={savePerformance}
       writer={{ add: async (id, value) => (await api.toolkit.add(id, value)).definition, update: async (id, changes, expected) => (await api.toolkit.update(id, changes, expected)).definition }}
       onRemoveTool={async (id, expected) => { await api.toolkit.remove(id, expected) }} onRunTool={runSavedTool} />
   }

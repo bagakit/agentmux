@@ -5,7 +5,7 @@ import { app } from 'electron'
 import { DEFAULT_TOOLKIT_WORKSPACE_PATH, resolveToolkitWorkspacePath, parseToolkitConfigurationFields, type ToolkitRequest, type ToolkitResult,
   type ToolkitToolConfiguration, type ToolkitConfigurationFields } from '@agentmux/core/control'
 import type { AppConfig } from '../shared/contracts.js'
-import { MOBILE_CONNECTION_TOOL_ID } from '../shared/toolkit-preferences.js'
+import { AGENT_OBSERVATION_TOOL_ID, MOBILE_CONNECTION_TOOL_ID } from '../shared/toolkit-preferences.js'
 import { ConfigConflict, configValuesEqual } from '../shared/config-edit.js'
 import { toolkitToolSchema } from './config-store.js'
 import type { ConfigOwner } from './config-owner.js'
@@ -43,7 +43,7 @@ export async function prepareToolkitConfig(current: AppConfig, next: AppConfig,
 
 export async function executeToolkitConfig(request: Extract<ToolkitRequest,
   { operation: 'toolkit.add' | 'toolkit.update' | 'toolkit.remove' }>, owner: ConfigOwner): Promise<ToolkitResult> {
-  if (request.toolId === 'performance' || request.toolId === MOBILE_CONNECTION_TOOL_ID) fail('SETTING_IDENTITY_IMMUTABLE', 'Official tools cannot be edited as user scripts.')
+  if (request.toolId === 'performance' || request.toolId === MOBILE_CONNECTION_TOOL_ID || request.toolId === AGENT_OBSERVATION_TOOL_ID) fail('SETTING_IDENTITY_IMMUTABLE', 'Official tools cannot be edited as user scripts.')
   let changed = false
   const saved = await owner.update(current => {
     const tools = toolkitTools(current), old = tools.find(tool => tool.id === request.toolId)
@@ -67,7 +67,8 @@ export async function executeToolkitConfig(request: Extract<ToolkitRequest,
         const expected = request.expected === undefined ? undefined : absoluteFields(parseToolkitConfigurationFields(request.expected, true, 'INVALID_SETTING_VALUE'))
         for (const key of Object.keys(changes)) {
           if (expected && !Object.hasOwn(expected, key)) fail('INVALID_SETTING_VALUE', 'Expected must cover every changed field.')
-          if (expected && !configValuesEqual(Reflect.get(fields, key), Reflect.get(changes, key)) && !configValuesEqual(Reflect.get(fields, key), Reflect.get(expected, key))) {
+          const savedValue = key === 'showStatusMetric' ? fields.showStatusMetric ?? false : Reflect.get(fields, key)
+          if (expected && !configValuesEqual(savedValue, Reflect.get(changes, key)) && !configValuesEqual(savedValue, Reflect.get(expected, key))) {
             throw new ConfigConflict(`toolkit.tools.${request.toolId}.${key}`)
           }
         }

@@ -1,6 +1,6 @@
 import { Tabs } from '@agentmux/client-ui/components/Tabs'
 import { PerformanceSourceNote } from './PerformanceSourceNote'
-import { useContext, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { ToolkitActions } from '../toolkit/ToolkitActions'
 import type { ToolkitMetricsSnapshot } from '../../../../shared/toolkit'
@@ -34,13 +34,14 @@ type Section = typeof sections[number][0]
 function Facts({ children }: { children: React.ReactNode }) { return <dl className="performance-facts">{children}</dl> }
 
 export function PerformanceOverview({ snapshot, close, paused = false, pending = false, error, onPause, onConfigure, onViewScript, onManageBrowsers,
-  scene, heap, singleCaptureBusy = false, onSingleCaptureBusyChange, recovering = false, startNewObservation }: {
+  scene, heap, singleCaptureBusy = false, onSingleCaptureBusyChange, recovering = false, startNewObservation, statusMetrics }: {
   snapshot: ToolkitMetricsSnapshot | null; close(): void
   paused?: boolean; pending?: boolean; error?: string | null; onPause?(): void; onConfigure(): void; onViewScript(): void
   onManageBrowsers?(): void
   scene?: PerformanceSceneState; singleCaptureBusy?: boolean; onSingleCaptureBusyChange?(busy: boolean): void
   heap?: PerformanceHeapSnapshotState
   recovering?: boolean; startNewObservation?(): void
+  statusMetrics?: ReactNode
 }) {
   const [section, setSection] = useState<Section>('overview')
   const [expanded, setExpanded] = useState(false)
@@ -79,6 +80,7 @@ export function PerformanceOverview({ snapshot, close, paused = false, pending =
         <button type="button" className="performance-inline-action" disabled={recovering} onClick={startNewObservation}>{recovering ? 'Starting new observation…' : 'Start new observation'}</button>
       </div> : null}
       <section role="tabpanel" id={navigationId + '-panel-overview'} aria-labelledby={navigationId + '-overview'} hidden={section !== 'overview'} data-performance-section="overview">
+        {statusMetrics}
         <PerformanceLiveOverview snapshot={snapshot} paused={paused} onInspectResources={() => setSection('resources')}
           onDiagnose={() => setSection('diagnostics')} onArtifacts={() => setSection('artifacts')} />
       </section>

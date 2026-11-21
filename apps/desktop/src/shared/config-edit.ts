@@ -78,7 +78,9 @@ const preferenceDomains = new Map<string, PreferenceDomain>(Object.entries({
   'agentDerivedActions.hidden': { resolve: value => value ?? [] },
   toolkit: { resolve: value => value ?? { performance: DEFAULT_PERFORMANCE_PREFERENCES, mobileConnection: DEFAULT_MOBILE_CONNECTION_PREFERENCES }, merge: 'resolved' },
   'toolkit.performance': { resolve: value => value ?? DEFAULT_PERFORMANCE_PREFERENCES, merge: 'resolved' },
+  'toolkit.performance.statusMetrics': { resolve: value => value ?? {}, merge: 'resolved' },
   'toolkit.mobileConnection': { resolve: value => value ?? DEFAULT_MOBILE_CONNECTION_PREFERENCES, merge: 'resolved' },
+  'toolkit.agentObservation': { resolve: value => value ?? { enabled: false }, merge: 'resolved' },
   'toolkit.tools': { resolve: value => value ?? [], merge: 'resolved' },
   'appearance.channelHeaderVisibility': { resolve: value => value ?? {}, merge: 'authored', field: (_key, value) => value ?? true }
 } satisfies Record<string, PreferenceDomain>))

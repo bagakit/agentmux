@@ -1,6 +1,7 @@
 import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
 import { markWindowOverlayDismissal, WindowOverlayPortal } from '../WindowOverlayHost'
+import { describeToolkitStatusMetrics, ToolkitStatusMetrics, type ToolkitStatusMetric } from '../toolkit/ToolkitStatusMetrics'
 
 export const ToolkitPopoverSurface = createContext<{
   panel: RefObject<HTMLDivElement | null>
@@ -10,10 +11,11 @@ export const ToolkitPopoverSurface = createContext<{
 /** 原生焦点顺序；只负责本浮窗的进入与退出，不持有资源观察事实。 */
 export type ToolkitPopoverSelection = { selectedToolId: string | symbol | null; onSelectTool(toolId: string | symbol | null, closingToolId?: string | symbol): void }
 
-export function ToolkitPopover({ children, label = false, onVisibleChange, focusKey, toolId, name, icon, selectedToolId, onSelectTool }: ToolkitPopoverSelection & {
+export function ToolkitPopover({ children, label = false, onVisibleChange, focusKey, toolId, name, icon, metrics = [], selectedToolId, onSelectTool }: ToolkitPopoverSelection & {
   toolId: string | symbol; name: string; icon: ReactNode
   children(close: () => void): ReactNode
   label?: boolean
+  metrics?: readonly ToolkitStatusMetric[] | undefined
   onVisibleChange?(visible: boolean): void
   focusKey?: string
 }) {
@@ -105,10 +107,11 @@ export function ToolkitPopover({ children, label = false, onVisibleChange, focus
       b.style.removeProperty('--toolkit-available-width'); b.style.removeProperty('--toolkit-available-height')
     }
   }, [open, visible, resizable])
+  const metricDescription = describeToolkitStatusMetrics(metrics)
   return <>
-    <button ref={trigger} type="button" className="performance-trigger" aria-label={name} title={name} aria-expanded={open} data-toolkit-id={typeof toolId === 'string' ? toolId : undefined}
+    <button ref={trigger} type="button" className="performance-trigger" aria-label={name} aria-description={metricDescription || undefined} title={metricDescription ? `${name}\n${metricDescription}` : name} aria-expanded={open} data-toolkit-id={typeof toolId === 'string' ? toolId : undefined}
       aria-haspopup="dialog" onPointerEnter={enter} onPointerLeave={leave} onClick={promote}>
-      {icon}{label ? <span>{name}</span> : null}
+      {icon}{label ? <span className="performance-trigger__name">{name}</span> : null}<ToolkitStatusMetrics metrics={metrics} />
     </button>
     {open && visible ? <WindowOverlayPortal><div ref={panel} className="performance-popover" role="dialog" aria-label={name}
       style={{ visibility: 'hidden' }} onPointerEnter={() => clearTimeout(closeTimer.current)} onPointerLeave={leave}

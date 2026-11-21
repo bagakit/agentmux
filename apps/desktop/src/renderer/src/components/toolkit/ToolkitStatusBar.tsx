@@ -2,7 +2,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ToolkitToolConfiguration } from '@agentmux/core/control'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { resolvePerformancePreferences, resolveMobileConnectionPreferences } from '../../../../shared/toolkit-preferences'
+import { AGENT_OBSERVATION_TOOL_ID, MOBILE_CONNECTION_TOOL_ID, resolvePerformancePreferences, resolveMobileConnectionPreferences } from '../../../../shared/toolkit-preferences'
 import { useAppStore } from '../../store'
 import { PerformancePanel } from '../performance/PerformancePanel'
 import { ToolkitPopover, type ToolkitPopoverSelection } from '../performance/PerformancePopover'
@@ -10,21 +10,35 @@ import { ToolkitIcon } from './ToolkitIcon'
 import { MobileConnectionToolkit } from './MobileConnectionToolkit'
 import { toolkitIdentity, useToolkitPackages, type ToolkitToolIdentity } from './use-toolkit-packages'
 import { UserToolkitResult } from './UserToolkitResult'
+import { performanceStatusMetrics } from '../performance/performance-status-metrics'
+import { ToolkitStatusMetrics } from './ToolkitStatusMetrics'
+import { useWorkbenchDocumentVisibility } from '../../lib/workbench-window-registry'
+import { useToolkitScriptObservation } from './use-toolkit-script-observation'
+import { retainedScriptStatusMetric } from './custom-status-metric'
+import { api } from '../../lib/api'
+import { AgentObservationToolkit } from './AgentObservationToolkit'
 
 const ThemeActionMoreIcon = semanticIconComponent('action.more')
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
 const ThemeObjectPerformanceIcon = semanticIconComponent('object.performance')
 const ThemeObjectPhoneIcon = semanticIconComponent('object.phone')
+const ThemeObjectAgentIcon = semanticIconComponent('toolkit.agent')
 
 
 const OVERFLOW_SELECTION = Symbol('toolkit-overflow')
 const NO_TOOLS: readonly ToolkitToolConfiguration[] = []
-const UserTool = memo(function UserTool({ definition, selection }: { definition: ToolkitToolIdentity; selection: ToolkitPopoverSelection }) {
+const canShowMetric = (tool: ToolkitToolIdentity) => tool.showStatusMetric && tool.mode !== 'tui'
+const CUSTOM_METRIC_PLACEHOLDER = [{ id: 'custom', label: 'Script metric', value: null }]
+const UserTool = memo(function UserTool({ definition, selection, showMetrics }: { definition: ToolkitToolIdentity; selection: ToolkitPopoverSelection; showMetrics: boolean }) {
   const [visible, setVisible] = useState(false)
   const changed = useCallback((value: boolean) => setVisible(value), [])
-  return <ToolkitPopover {...selection} toolId={definition.id} name={definition.name} icon={<ToolkitIcon icon={definition.icon} size={14} aria-hidden="true" />} label={definition.statusBar === 'label'} onVisibleChange={changed}>
-    {close => <UserToolkitResult definition={definition} active={visible && selection.selectedToolId === definition.id} close={close} />}
+  const documentVisible = useWorkbenchDocumentVisibility(document)
+  const open = visible && selection.selectedToolId === definition.id
+  const reading = useToolkitScriptObservation(api.toolkit, definition.id, showMetrics && documentVisible, open)
+  const metrics = showMetrics ? [retainedScriptStatusMetric(reading.snapshot, reading.error || reading.sourceReason)] : undefined
+  return <ToolkitPopover {...selection} toolId={definition.id} name={definition.name} icon={<ToolkitIcon icon={definition.icon} size={14} aria-hidden="true" />} label={definition.statusBar === 'label'} onVisibleChange={changed} metrics={metrics}>
+    {close => <UserToolkitResult definition={definition} active={open} close={close} observation={showMetrics ? reading : undefined} />}
   </ToolkitPopover>
 })
 const Overflow = memo(function Overflow({ tools, selection }: { tools: readonly ToolkitToolIdentity[]; selection: ToolkitPopoverSelection }) {
@@ -47,12 +61,15 @@ export const ToolkitStatusBar = memo(function ToolkitStatusBar() {
   const enabled = useMemo(() => tools.filter(tool => tool.enabled).map(tool => toolkitIdentity(tool, metadata.packages)), [tools, metadata.packages])
   const performance = resolvePerformancePreferences(preferences ? { toolkit: preferences } : {})
   const mobileConnection = resolveMobileConnectionPreferences(preferences ? { toolkit: preferences } : {})
+  const agentObservation = preferences?.agentObservation?.enabled ?? false
+  const performanceMetrics = useMemo(() => performanceStatusMetrics(resolvePerformancePreferences(preferences ? { toolkit: preferences } : {})), [preferences?.performance])
   const [selectedToolId, setSelectedToolId] = useState<string | symbol | null>(null)
   const select = useCallback((next: string | symbol | null, closing?: string | symbol) => setSelectedToolId(current => closing && current !== closing ? current : next), [])
   const selection = useMemo(() => ({ selectedToolId, onSelectTool: select }), [selectedToolId, select])
   const host = useRef<HTMLDivElement>(null)
   const measure = useRef<HTMLDivElement>(null)
   const [visibleCount, setVisibleCount] = useState(0)
+  const [visibleMetrics, setVisibleMetrics] = useState<readonly string[]>([])
   const overflow = useMemo(() => enabled.slice(visibleCount), [enabled, visibleCount])
   useLayoutEffect(() => {
     const node = host.current, metrics = measure.current
@@ -73,31 +90,52 @@ export const ToolkitStatusBar = memo(function ToolkitStatusBar() {
       const widths = Array.from(metrics.querySelectorAll<HTMLElement>('[data-measure-tool]')).map(item => item.getBoundingClientRect().width)
       const perfWidth = performance.enabled ? widths.shift() ?? 22 : 0
       const mobileWidth = mobileConnection.enabled ? widths.shift() ?? 22 : 0
-      const builtinWidth = perfWidth + mobileWidth + (performance.enabled && mobileConnection.enabled ? 2 : 0)
+      const agentWidth = agentObservation ? widths.shift() ?? 22 : 0
+      const builtinWidth = perfWidth + mobileWidth + agentWidth + Math.max(0, Number(performance.enabled) + Number(mobileConnection.enabled) + Number(agentObservation) - 1) * 2
       const all = builtinWidth + widths.reduce((sum, width) => sum + width + 2, 0)
-      if (all <= available) { setVisibleCount(enabled.length); return }
-      let used = builtinWidth + 24, count = 0
-      for (const width of widths) { if (used + width + 2 > available) break; used += width + 2; ++count }
+      let used = all, count = enabled.length
+      if (all > available && widths.length) {
+        used = builtinWidth + 24
+        count = 0
+        for (const width of widths) { if (used + width + 2 > available) break; used += width + 2; ++count }
+      }
       setVisibleCount(count)
+      const eligible = new Set(['performance', MOBILE_CONNECTION_TOOL_ID, AGENT_OBSERVATION_TOOL_ID, ...enabled.slice(0, count).map(tool => tool.id)])
+      const showing: string[] = []
+      for (const group of metrics.querySelectorAll<HTMLElement>('[data-measure-metrics]')) {
+        const id = group.dataset.measureMetrics!
+        const width = group.getBoundingClientRect().width + 6
+        if (!eligible.has(id) || used + width > available) continue
+        used += width
+        showing.push(id)
+      }
+      setVisibleMetrics(current => current.length === showing.length && current.every((id, index) => id === showing[index]) ? current : showing)
     }
     update()
     const observer = new ResizeObserver(update)
     observer.observe(footer)
+    observer.observe(metrics)
     const left = footer.querySelector('.window-status-bar__surface-switch')
     const notices = footer.querySelector('.global-system-notices__trigger')
     if (left) observer.observe(left)
     if (notices) observer.observe(notices)
     return () => observer.disconnect()
-  }, [enabled, performance.enabled, performance.statusBar, mobileConnection.enabled, mobileConnection.statusBar])
+  }, [enabled, performance.enabled, performance.statusBar, performanceMetrics, mobileConnection.enabled, mobileConnection.statusBar, mobileConnection.showActiveDevices, agentObservation])
   return <div ref={host} className="toolkit-statusbar">
-    <PerformancePanel {...selection} />
-    <MobileConnectionToolkit {...selection} />
-    {enabled.slice(0,visibleCount).map(tool => <UserTool key={tool.id} definition={tool} selection={selection} />)}
+    <PerformancePanel {...selection} showMetrics={visibleMetrics.includes('performance') && performanceMetrics.length > 0} />
+    <MobileConnectionToolkit {...selection} showMetrics={visibleMetrics.includes(MOBILE_CONNECTION_TOOL_ID) && mobileConnection.showActiveDevices === true} />
+    {agentObservation ? <AgentObservationToolkit {...selection} showMetrics={visibleMetrics.includes(AGENT_OBSERVATION_TOOL_ID)} /> : null}
+    {enabled.slice(0,visibleCount).map(tool => <UserTool key={tool.id} definition={tool} selection={selection} showMetrics={Boolean(canShowMetric(tool) && visibleMetrics.includes(tool.id))} />)}
     {visibleCount < enabled.length ? <Overflow tools={overflow} selection={selection} /> : null}
     <div ref={measure} className="toolkit-statusbar__measure" aria-hidden="true" inert>
       {performance.enabled ? <span className="performance-trigger" data-measure-tool><ThemeObjectPerformanceIcon size={14} />{performance.statusBar === 'label' ? <span>Performance</span> : null}</span> : null}
-      {mobileConnection.enabled ? <span className="performance-trigger" data-measure-tool><ThemeObjectPhoneIcon size={14} />{mobileConnection.statusBar === 'label' ? <span>手机连接</span> : null}</span> : null}
+      {mobileConnection.enabled ? <span className="performance-trigger" data-measure-tool><ThemeObjectPhoneIcon size={14} />{mobileConnection.statusBar === 'label' ? <span>Phone connection</span> : null}</span> : null}
+      {agentObservation ? <span className="performance-trigger" data-measure-tool><ThemeObjectAgentIcon size={14} /></span> : null}
       {enabled.map(tool => <span className="performance-trigger" data-measure-tool key={tool.id}><ToolkitIcon icon={tool.icon} size={14} />{tool.statusBar === 'label' ? <span>{tool.name}</span> : null}</span>)}
+      {performance.enabled && performanceMetrics.length ? <span data-measure-metrics="performance"><ToolkitStatusMetrics metrics={performanceMetrics} /></span> : null}
+      {mobileConnection.enabled && mobileConnection.showActiveDevices ? <span data-measure-metrics={MOBILE_CONNECTION_TOOL_ID}><ToolkitStatusMetrics metrics={[{ id: 'devices', label: '', value: null }]} /></span> : null}
+      {agentObservation ? <span data-measure-metrics={AGENT_OBSERVATION_TOOL_ID}><ToolkitStatusMetrics metrics={[{ id: 'throughput', label: '', value: null }]} /></span> : null}
+      {enabled.filter(canShowMetric).map(tool => <span data-measure-metrics={tool.id} key={tool.id}><ToolkitStatusMetrics metrics={CUSTOM_METRIC_PLACEHOLDER} /></span>)}
     </div>
   </div>
 })

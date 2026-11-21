@@ -27,19 +27,28 @@ export type ToolkitIconId = typeof TOOLKIT_ICON_OPTIONS[number]['value']
 export const TOOLKIT_ICON_IDS = TOOLKIT_ICON_OPTIONS.map(option => option.value)
 export function findToolkitIcon(icon: string) { return TOOLKIT_ICON_OPTIONS.find(option => option.value === icon) }
 export type PerformanceStatusBar = typeof PERFORMANCE_STATUS_BAR_IDS[number]
-export type PerformancePreferences = { enabled: boolean; statusBar: PerformanceStatusBar }
+export const PERFORMANCE_STATUS_METRICS = [
+  { id: 'cpu', label: 'System CPU', shortLabel: 'CPU' },
+  { id: 'memory', label: 'Physical memory used', shortLabel: 'MEM' },
+  { id: 'disk', label: 'Home volume free', shortLabel: 'Disk' },
+  { id: 'download', label: 'Network download', shortLabel: '↓' },
+  { id: 'upload', label: 'Network upload', shortLabel: '↑' }
+] as const
+export type PerformanceStatusMetric = typeof PERFORMANCE_STATUS_METRICS[number]['id']
+export type PerformancePreferences = { enabled: boolean; statusBar: PerformanceStatusBar; statusMetrics?: Partial<Record<PerformanceStatusMetric, boolean>>; networkInterface?: string }
 export const MOBILE_CONNECTION_TOOL_ID = 'builtin:mobile-connection'
+export const AGENT_OBSERVATION_TOOL_ID = 'builtin:agent-observation'
 export const MOBILE_CONNECTION_STATUS_BAR_IDS = PERFORMANCE_STATUS_BAR_IDS
-export type MobileConnectionPreferences = { enabled: boolean; statusBar: PerformanceStatusBar }
-export type ToolkitPreferences = { performance?: Partial<PerformancePreferences>; mobileConnection?: Partial<MobileConnectionPreferences>; tools?: ToolkitToolConfiguration[] }
+export type MobileConnectionPreferences = { enabled: boolean; statusBar: PerformanceStatusBar; showActiveDevices?: boolean }
+export type ToolkitPreferences = { performance?: Partial<PerformancePreferences>; mobileConnection?: Partial<MobileConnectionPreferences>; agentObservation?: { enabled: boolean }; tools?: ToolkitToolConfiguration[] }
 
 export const DEFAULT_PERFORMANCE_PREFERENCES: PerformancePreferences = Object.freeze({ enabled: true, statusBar: 'icon' })
 
 /** An absent preference is a default, not a reason to write the config. */
 export function resolvePerformancePreferences(config: { toolkit?: ToolkitPreferences }): PerformancePreferences {
   return {
-    enabled: config.toolkit?.performance?.enabled ?? DEFAULT_PERFORMANCE_PREFERENCES.enabled,
-    statusBar: config.toolkit?.performance?.statusBar ?? DEFAULT_PERFORMANCE_PREFERENCES.statusBar
+    ...DEFAULT_PERFORMANCE_PREFERENCES,
+    ...config.toolkit?.performance
   }
 }
 
@@ -48,7 +57,7 @@ export const DEFAULT_MOBILE_CONNECTION_PREFERENCES: MobileConnectionPreferences 
 /** Showing the entry is independent of device authorization or private-access availability. */
 export function resolveMobileConnectionPreferences(config: { toolkit?: ToolkitPreferences }): MobileConnectionPreferences {
   return {
-    enabled: config.toolkit?.mobileConnection?.enabled ?? DEFAULT_MOBILE_CONNECTION_PREFERENCES.enabled,
-    statusBar: config.toolkit?.mobileConnection?.statusBar ?? DEFAULT_MOBILE_CONNECTION_PREFERENCES.statusBar
+    ...DEFAULT_MOBILE_CONNECTION_PREFERENCES,
+    ...config.toolkit?.mobileConnection
   }
 }

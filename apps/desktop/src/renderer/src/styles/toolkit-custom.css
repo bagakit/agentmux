@@ -1,4 +1,4 @@
-.toolkit-statusbar { position: relative; display: flex; flex-direction: row-reverse; align-items: center; gap: 2px; min-width: 0; }
+.toolkit-statusbar { position: relative; display: flex; flex-direction: row-reverse; align-items: center; gap: 2px; min-width: 0; overflow: clip; }
 .toolkit-statusbar__measure { position: absolute; top: 0; left: 0; display: flex; visibility: hidden; pointer-events: none; width: max-content; }
 .toolkit-statusbar__measure .performance-trigger { flex: none; width: max-content; }
 .toolkit-result { padding-top: var(--sp-2); }

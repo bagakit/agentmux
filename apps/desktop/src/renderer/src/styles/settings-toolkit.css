@@ -13,6 +13,11 @@
 .toolkit-settings__toggle small { display: block; margin-top: var(--sp-2); max-width: 48ch; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.55; }
 .toolkit-settings__layout { padding: 0 var(--sp-7) var(--sp-6); border: 0; margin: 0; min-width: 0; }
 .toolkit-settings__layout legend { padding: 0 0 var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); }
+.toolkit-settings__metrics { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-6); }
+.toolkit-settings__metrics label, .toolkit-settings__network { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-body); }
+.toolkit-settings__metrics input { accent-color: var(--accent); }
+.toolkit-settings__network { flex-wrap: wrap; margin-top: var(--sp-4); }
+.toolkit-settings__network small { flex-basis: 100%; color: var(--text-3); }
 .toolkit-settings__choices { position: relative; display: flex; gap: var(--sp-2); isolation: isolate; padding: var(--sp-1); width: fit-content; max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-0); }
 .toolkit-settings__choices label { position: relative; z-index: 1; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-sm); color: var(--text-2); font-size: var(--fs-meta); cursor: pointer; }
 .toolkit-settings__choices label[data-selected='true'] { color: var(--text); }
