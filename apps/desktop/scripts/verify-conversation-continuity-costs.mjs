@@ -4,7 +4,7 @@ import path from 'node:path'
 
 const scenes = ['dense', 'longbody']
 const harnessFiles = ['apps/desktop/scripts/verify-conversation-progressive-reading.mjs',
-  ...['entry.tsx', 'main.ts', 'scene.mjs'].map(file => `apps/desktop/scripts/fixtures/conversation-progressive-reading/${file}`)]
+  ...['entry.tsx', 'main.ts', 'scene.mjs', 'directional-input.mjs'].map(file => `apps/desktop/scripts/fixtures/conversation-progressive-reading/${file}`)]
 
 function quantile(samples, p) {
   const ordered = [...samples].sort((a, b) => a - b)
@@ -19,6 +19,7 @@ function verifyCandidate(receipt) {
   assert.deepEqual(receipt.inputDrift, [])
   assert.deepEqual(receipt.transforms, [])
   assert.deepEqual(receipt.cleanup.remaining, [])
+  assert.deepEqual(receipt.cleanup.errors, [])
   assert.equal(receipt.cleanup.privateRootRemoved, true)
   assert.ok(receipt.loaded.some(module => module.path.endsWith('/ActivityView.tsx') && module.loadedSHA256 === module.fileSHA256))
   for (const file of harnessFiles) assert.match(receipt.inputs?.[file] ?? '', /^[0-9a-f]{64}$/)
@@ -37,8 +38,10 @@ export function verifyConversationRestart(receipt, candidate) {
     assert.deepEqual(restored.ids, seed.ids)
     assert.deepEqual(restored.initialState, seed.finalState)
     assert.deepEqual(restored.runs, seed.runs)
+    assert.ok([seed.ids.sessionId, seed.ids.runId, seed.ids.nativeSessionId].every(id => typeof id === 'string' && id.length > 0))
     assert.deepEqual(seed.runs.map(run => run.runId), [seed.ids.runId])
-    return { scene, ...seed.ids, rendererProcesses: [seed.pid, restored.pid], runs: seed.runs }
+    assert.ok(Number.isSafeInteger(seed.runs[0].pid) && seed.runs[0].pid > 0)
+    return { scene, ...seed.ids, desktopProcesses: [seed.pid, restored.pid], runs: seed.runs }
   })
 }
 
