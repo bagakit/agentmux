@@ -1,15 +1,16 @@
 import { useRef, useState, type ReactNode } from 'react'
-import type { AgentMuxRpcParams, AgentMuxRpcResult } from '@agentmux/core'
+import type { AgentMuxRpcParams, AgentMuxRpcResult, SpaceAuthorityRef } from '@agentmux/core'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { MoteGroupMember, MoteGroupSummary } from '@agentmux/core/mote/group'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { Button } from './Button.js'
 import { Notice } from './Notice.js'
+import { MoteGroupInvitePicker, type MoteGroupLinkedInvites } from './MoteGroupInvitePicker.js'
 import { SemanticIcon } from '../theme/semantic-icon.js'
 import type { MoteGroupCall, MoteGroupCandidate } from './MoteGroupConversation.js'
 
-export type RenderMoteGroupAvatar = (moteId: string, name: string, target?: MotePreferencesTarget) => ReactNode
-type GroupFace = Pick<MoteGroupMember, 'moteId' | 'name'> & Partial<Pick<MoteGroupMember, 'target'>>
+export type RenderMoteGroupAvatar = (moteId: string, name: string, target?: MotePreferencesTarget, reference?: SpaceAuthorityRef) => ReactNode
+type GroupFace = Pick<MoteGroupMember, 'moteId' | 'name'> & Partial<Pick<MoteGroupMember, 'target' | 'reference'>>
 
 export function MoteChatAvatar({ name, size, children }: { name: string; size?: 'small' | 'medium' | undefined; children?: ReactNode }) {
   return <span className="mote-group__avatar" data-size={size} data-initial={children == null ? Array.from(name.trim())[0] ?? '·' : undefined} aria-hidden="true">
@@ -20,7 +21,7 @@ export function MoteChatAvatar({ name, size, children }: { name: string; size?: 
 export function MoteGroupMemberAvatar({ member, render, size }: {
   member: GroupFace; render?: RenderMoteGroupAvatar | undefined; size?: 'small' | 'medium'
 }) {
-  return <MoteChatAvatar name={member.name} size={size}>{render?.(member.moteId, member.name, member.target)}</MoteChatAvatar>
+  return <MoteChatAvatar name={member.name} size={size}>{render?.(member.moteId, member.name, member.target, member.reference)}</MoteChatAvatar>
 }
 
 export function MoteGroupAvatar({ memberIds, members, renderMoteAvatar }: {
@@ -111,18 +112,20 @@ function memberStatus(member: MoteGroupMember) {
   return member.thread ? '查看群内会话' : '尚未参与发言'
 }
 
-export function MoteGroupDetails({ group, candidates, topicCandidates, call, onReload, onUpdated, onPerspective, renderMoteAvatar }: {
+export function MoteGroupDetails({ group, candidates, linkedInvites, topicCandidates, call, onReload, onUpdated, onPerspective, renderMoteAvatar, renderMemberPresence }: {
   group: MoteGroupSummary
   candidates: readonly MoteGroupCandidate[]
+  linkedInvites?: MoteGroupLinkedInvites | undefined
   topicCandidates: readonly MoteGroupCandidate[]
   call: MoteGroupCall
   onReload(): void
   onUpdated(group: MoteGroupSummary): void
   onPerspective(moteId: string): void
   renderMoteAvatar?: RenderMoteGroupAvatar | undefined
+  renderMemberPresence?: ((member: MoteGroupMember) => ReactNode) | undefined
 }) {
   const [page, setPage] = useState<'members' | 'settings'>('members')
-  const [invite, setInvite] = useState<string[]>([])
+  const [invite, setInvite] = useState<Readonly<Record<string, string>>>({})
   const [edit, setEdit] = useState<SettingsEdit | null>(null)
   const [conflictRevision, setConflictRevision] = useState<number | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
@@ -130,8 +133,6 @@ export function MoteGroupDetails({ group, candidates, topicCandidates, call, onR
   const inFlight = useRef(false)
   const [busy, setBusy] = useState(false)
   const active = group.members.filter(activeMember)
-  const available = candidates.filter(candidate => !active.some(member => member.moteId === candidate.target.spaceId))
-  const selectedInvitees = available.filter(candidate => invite.includes(candidate.target.spaceId))
   const ready = Boolean(group.revision)
   const current = { avatarMoteIds: group.avatarMoteIds ?? [], announcement: group.announcement?.body ?? '', topic: group.topic ?? null }
   const staleEdit = edit !== null && edit.revision !== group.revision
@@ -149,7 +150,7 @@ export function MoteGroupDetails({ group, candidates, topicCandidates, call, onR
       const result = await call(action.method, action.input) as AgentMuxRpcResult<'space.mote.group.update'>
       onUpdated(result.group)
       setPending(null)
-      if (action.method === 'space.mote.group.members.add') setInvite([])
+      if (action.method === 'space.mote.group.members.add') setInvite({})
       if (action.method === 'space.mote.group.update' && action.input.adminMoteIds === undefined) setEdit(null)
     } catch (issue) {
       if (issue instanceof Error && 'code' in issue && issue.code === 'MOTE_GROUP_REVISION_CONFLICT') {
@@ -187,7 +188,7 @@ export function MoteGroupDetails({ group, candidates, topicCandidates, call, onR
             <span className="mote-group-settings__member-name"><strong>{member.name}</strong>
               {member.role === 'admin' ? <span className="mote-group-settings__member-role">管理员</span> : null}</span>
             <span className="mote-group-settings__member-status" title={member.invitation?.issue}
-              aria-description={member.invitation ? invitationLabel[member.invitation.status] : undefined}>{memberStatus(member)}</span>
+              aria-description={member.invitation ? invitationLabel[member.invitation.status] : undefined}>{memberStatus(member)}{renderMemberPresence?.(member)}</span>
           </span>
         </button>
         {ready && activeMember(member) ? <div className="mote-group-settings__member-actions">
@@ -200,23 +201,9 @@ export function MoteGroupDetails({ group, candidates, topicCandidates, call, onR
             input: { ...base(), memberIds: [member.moteId] } })}>移出</Button>
         </div> : null}
       </div>)}</div>
-      {ready && available.length > 0 ? <details className="mote-group-settings__invite">
-        <summary><span>邀请 Mote</span><span className="mote-group-settings__invite-count">{available.length} 位可邀请</span></summary>
-        <div className="mote-group-settings__invite-options">{available.map(candidate => {
-          const selected = invite.includes(candidate.target.spaceId)
-          return <label key={candidate.target.spaceId} data-selected={selected || undefined}>
-            <input type="checkbox" disabled={changing} checked={selected} onChange={event => setInvite(
-              event.target.checked ? [...invite, candidate.target.spaceId] : invite.filter(id => id !== candidate.target.spaceId))} />
-            <MoteGroupMemberAvatar member={{ moteId: candidate.target.spaceId, name: candidate.name, target: candidate.target }} render={renderMoteAvatar} size="small" />
-            <span>{candidate.name}</span>
-          </label>
-        })}</div>
-        <div className="mote-group-settings__invite-footer">
-          <span aria-live="polite">{selectedInvitees.length ? `已选 ${selectedInvitees.length} 位` : '选择要邀请的 Mote'}</span>
-          <Button variant="primary" disabled={changing || !selectedInvitees.length} onClick={() => void submit({ method: 'space.mote.group.members.add',
-            input: { ...base(), members: selectedInvitees.map(candidate => candidate.target) } })}>邀请成员</Button>
-        </div>
-      </details> : null}
+      {ready ? <MoteGroupInvitePicker candidates={candidates} linked={linkedInvites} active={active} value={invite} onChange={setInvite} disabled={changing}
+        renderAvatar={member => <MoteGroupMemberAvatar member={member} render={renderMoteAvatar} size="small" />}
+        onInvite={members => void submit({ method: 'space.mote.group.members.add', input: { ...base(), members } })} /> : null}
     </> : <>
       {staleEdit && !changing ? <Notice tone="warning" density="compact" messageRole="status"
         actions={<Button onClick={() => {

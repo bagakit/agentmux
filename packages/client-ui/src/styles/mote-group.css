@@ -139,9 +139,11 @@
   .mote-group__milestone, .mote-group__receipts li:is([data-status="pending"], [data-status="working"]) i { animation: none; }
   .mote-group__progress-summary :is([data-status="working"], [data-status="pending"])::before { animation: none; }
 }
-.mote-group__thread { margin-block-start: 16px; padding: 11px; border-radius: 12px; background: var(--surface-1); }
+.mote-group__thread { box-sizing: border-box; align-self: center; flex: 0 1 auto; min-block-size: 38px; overflow: auto;
+  inline-size: min(calc(100% - 2 * var(--group-inset)), var(--group-reading-width)); margin-block: 6px; padding: 10px 12px; border-radius: 12px; background: var(--surface-1); }
 .mote-group__thread summary { font-weight: 600; cursor: pointer; }
-.mote-group__thread > :not(summary) { margin-top: 8px; min-height: 160px; max-height: 55vh; }
+.mote-group__thread > :not(summary) { margin-top: 8px; min-height: 160px; max-height: min(44vh, 340px); }
+.mote-group__thread-public-empty { max-inline-size: var(--group-reading-width); margin: 0 auto; color: var(--text-2); font-size: var(--fs-meta, 12px); }
 .mote-group__composer {
   position: relative; display: grid; gap: 4px; align-self: center; flex: none; box-sizing: border-box;
   inline-size: min(calc(100% - 2 * var(--group-inset)), var(--group-reading-width)); margin-block: 3px 12px;
@@ -360,10 +362,13 @@
 .mote-group-settings__invite > summary { display: flex; align-items: center; gap: 8px; padding: 12px 14px; cursor: pointer; font-weight: 600; }
 .mote-group-settings__invite-count { margin-inline-start: auto; color: var(--text-2); font-size: var(--fs-meta, 12px); font-weight: 400; }
 .mote-group-settings__invite-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0 12px; }
+.mote-group-settings__invite-option { display: grid; align-content: start; gap: 5px; min-inline-size: 0; }
 .mote-group-settings__invite-options label { display: flex; align-items: center; gap: 8px; min-inline-size: 0; padding: 8px; border: 1px solid var(--line-soft); border-radius: 9px; cursor: pointer; }
 .mote-group-settings__invite-options label[data-selected="true"] { border-color: var(--focus-line, var(--blue)); background: var(--group-wash); }
 .mote-group-settings__invite-options input { flex: none; margin: 0; accent-color: var(--accent, var(--blue)); }
-.mote-group-settings__invite-options label > :last-child { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mote-group-settings__invite-options label > :last-child, .mote-group-settings__invite-options label small { display: block; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mote-group-settings__invite-option small { color: var(--text-2); font-size: var(--fs-meta, 12px); }
+.mote-group-settings__invite-option > .selection-field { inline-size: 100%; min-inline-size: 0; }
 .mote-group-settings__invite-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-start: 12px; padding: 12px; border-block-start: 1px solid var(--line-soft); }
 .mote-group-settings__invite-footer > span { color: var(--text-2); font-size: var(--fs-meta, 12px); }
 .mote-group-settings__save { min-inline-size: 112px; }

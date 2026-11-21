@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
-import type { AgentMuxRpcParams, AgentMuxRpcResult } from '@agentmux/core'
-import { MOTE_GROUP_MAX_BODY_LENGTH, type MoteGroupDiscussion, type MoteGroupLocalThread, type MoteGroupMember, type MoteGroupMessage, type MoteGroupMethod, type MoteGroupSummary } from '@agentmux/core/mote/group'
+import type { AgentMuxRpcParams, AgentMuxRpcResult, SpaceAuthorityRef } from '@agentmux/core'
+import { MOTE_GROUP_MAX_BODY_LENGTH, type MoteGroupDiscussion, type MoteGroupLocalThread, type MoteGroupMember, type MoteGroupMessage, type MoteGroupMethod, type MoteGroupRemoteThread, type MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { formatAmuxObjectLink } from '@agentmux/core/sharing'
@@ -12,6 +12,7 @@ import { SearchInput } from '../input/SearchInput.js'
 import { Notice } from './Notice.js'
 import { MoteAssignmentButton } from './MoteAssignment.js'
 import { MoteChatAvatar, MoteGroupAvatar, MoteGroupDetails, MoteGroupMemberAvatar, MoteGroupSettingsFields, type MoteGroupSettingsValue, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
+import type { MoteGroupLinkedInvites } from './MoteGroupInvitePicker.js'
 export { MoteGroupAvatar, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 import { groupDraftBody, groupDraftRecipients, MoteGroupMessageInput, MoteGroupMessageText } from './MoteGroupMessageInput.js'
 import { MoteGroupProgress } from './MoteGroupProgress.js'
@@ -39,8 +40,10 @@ type CreationOwner = {
 type Props = {
   call: MoteGroupCall
   candidates: readonly MoteGroupCandidate[]
+  linkedInvites?: MoteGroupLinkedInvites
   topicCandidates?: readonly MoteGroupCandidate[]
   renderMoteAvatar?: RenderMoteGroupAvatar
+  renderMemberPresence?(member: MoteGroupMember): ReactNode
   initialGroup?: MoteGroupSummary | undefined
   onOpenTopicFiles?(target: MotePreferencesTarget, trigger: HTMLButtonElement): void
   groupId: string | null
@@ -57,6 +60,7 @@ type Props = {
   creation?: CreationOwner
   positions?: MoteGroupReadingPositions
   renderThread?(thread: MoteGroupLocalThread): ReactNode
+  renderLinkedThread?(thread: MoteGroupRemoteThread, reference: SpaceAuthorityRef): ReactNode
 }
 
 const EMPTY_DRAFT: MoteGroupDraft = { body: '', recipientIds: [] }
@@ -270,7 +274,7 @@ const GroupMessageBody = memo(function GroupMessageBody({ message, members }: { 
     : <div className="mote-group__input-text">{decorate(message.body)}</div>
 })
 
-function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, initialMembers, onChanged, onClose, onPerspectiveChange, draft, renderThread, positions, candidates, topicCandidates = [], renderMoteAvatar, onOpenTopicFiles }: Props & { groupId: string }) {
+function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, initialMembers, onChanged, onClose, onPerspectiveChange, draft, renderThread, renderLinkedThread, positions, candidates, linkedInvites, topicCandidates = [], renderMoteAvatar, renderMemberPresence, onOpenTopicFiles }: Props & { groupId: string }) {
   const { renderMessageAvatar } = useClientUiPlatform()
   const [group, setGroup] = useState<MoteGroupSummary | null>(initialGroup ?? null)
   const timelineId = useId()
@@ -555,10 +559,13 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       <summary><strong>群公告</strong><span>{group.announcement.body}</span></summary>
       <p>{group.announcement.body}</p>
     </details> : null}
-    {membersOpen && group ? <MoteGroupDetails group={group} candidates={candidates} topicCandidates={topicCandidates} call={call}
+    {membersOpen && group ? <MoteGroupDetails group={group} candidates={candidates} linkedInvites={linkedInvites} topicCandidates={topicCandidates} call={call}
       onReload={() => void read()} onUpdated={summary => { ++observing.current; setGroup(summary); onChanged?.(summary); void read() }}
-      onPerspective={selectView} renderMoteAvatar={renderMoteAvatar} /> : null}
+      onPerspective={selectView} renderMoteAvatar={renderMoteAvatar} renderMemberPresence={renderMemberPresence} /> : null}
     {issue ? <Notice tone="warning" density="compact" messageRole="status" actions={<Button onClick={() => void read()}>重读</Button>}>{issue}</Notice> : null}
+    {member?.thread ? member.reference
+      ? renderLinkedThread && <ThreadDetails key={member.moteId} hidden={membersOpen} render={() => renderLinkedThread(member.thread!, member.reference)} />
+      : renderThread && <ThreadDetails key={member.moteId} hidden={membersOpen} render={() => renderThread(member.thread!)} /> : null}
     <div className="mote-group__timeline" id={timelineId} hidden={membersOpen} ref={list} onScroll={event => {
       const viewport = event.currentTarget
       keepTail.current = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 48
@@ -566,8 +573,9 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       readingPositions.set(positionKey, { top: viewport.scrollTop, atTail: keepTail.current })
     }} role="tabpanel" tabIndex={0} aria-label={moteId ? '群内消息' : '公开群聊记录'}>
       {cursor !== null ? <Button type="button" disabled={loading} onClick={() => void read(cursor)}>更早的消息</Button> : null}
-      {!visibleMessages.length && !issue ? <div className="mote-group__empty">
-        <h3>{!loaded.current ? '正在读取消息' : member ? '尚无参与记录' : '开始群聊'}</h3>
+      {!visibleMessages.length && !issue ? member?.thread ? loaded.current && <p className="mote-group__thread-public-empty">暂无这位成员的公开群消息。</p>
+        : <div className="mote-group__empty">
+        <h3>{!loaded.current ? '正在读取消息' : member ? '暂无公开群消息' : '开始群聊'}</h3>
         {loaded.current ? <p>{member ? `发给 ${member.name} 的消息和它在群里的回复会显示在这里。` : '你可以直接发言，也可以选择希望回答的 Mote。'}</p> : null}
       </div> : null}
       {visibleMessages.map(message => {
@@ -611,7 +619,6 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
           </div>
         </article>
       })}
-      {member?.thread && !member.reference && renderThread ? <ThreadDetails key={member.moteId} thread={member.thread} renderThread={renderThread} /> : null}
     </div>
     {!membersOpen && (awayFromTail || newerAvailable) ? <div className="mote-group__latest"><Button onClick={jumpToLatest}>{newerAvailable ? '有新消息 · 回到最新' : '回到最新'}</Button></div> : null}
     {group && !moteId && !membersOpen ? <form className="mote-group__composer" data-completion-anchor ref={composer} onSubmit={send}>
@@ -645,11 +652,9 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   </section>
 }
 
-function ThreadDetails({ thread, renderThread }: {
-  thread: MoteGroupLocalThread; renderThread(thread: MoteGroupLocalThread): ReactNode
-}) {
+function ThreadDetails({ hidden, render }: { hidden: boolean; render(): ReactNode }) {
   const [open, setOpen] = useState(false)
-  return <details className="mote-group__thread" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>原群内会话</summary>{open ? renderThread(thread) : null}
+  return <details className="mote-group__thread" hidden={hidden} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>原群内会话</summary>{open ? render() : null}
   </details>
 }

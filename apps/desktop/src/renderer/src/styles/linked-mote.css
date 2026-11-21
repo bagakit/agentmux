@@ -3,6 +3,7 @@
 .linked-mote-avatar__face > svg { inline-size: 75%; block-size: 75%; max-inline-size: 24px; max-block-size: 24px; }
 .linked-mote-avatar__face > img { inline-size: 100%; block-size: 100%; object-fit: cover; border-radius: inherit; }
 .linked-mote-row__open .linked-mote-avatar__face { border-radius: var(--radius-sm); }
+.mote-group__avatar .linked-mote-avatar__face { border-radius: inherit; }
 .linked-mote-avatar[data-base-connection="disconnected"] .linked-mote-avatar__face { filter: grayscale(1); opacity: .5; }
 .linked-mote-avatar__base { position: absolute; inset: auto -2px -1px auto; display: grid; place-items: center; inline-size: 14px; block-size: 14px;
   border-radius: 50%; background: var(--surface-3); box-shadow: 0 0 0 1px var(--surface-2); color: var(--text-2); }

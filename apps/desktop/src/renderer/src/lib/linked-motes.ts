@@ -20,7 +20,7 @@ export function removeLinkedMote(entry: LinkedMote): void {
   updateMoteFloatingPreference(current => ({ linkedMotes: (current.linkedMotes ?? empty).filter(original => linkedMoteKey(original) !== key) }))
 }
 
-export function linkedMoteConnection(entry: LinkedMote, host: HostConfig | undefined, transport: HostTransportSnapshot | null | undefined):
+export function linkedMoteConnection(entry: { reference: LinkedMote['reference']; hostId?: string }, host: HostConfig | undefined, transport: HostTransportSnapshot | null | undefined):
   Exclude<HostTransportSnapshot['state'], 'unopened'> | 'unconfirmed' {
   const runtimeId = host?.kind === 'ssh' ? transport?.runtimeId ?? host.runtimeId : undefined
   const exact = host?.kind === 'ssh' && host.id === entry.hostId &&

@@ -29,21 +29,22 @@ function currentSelection() {
   return JSON.stringify([panel?.targetTopicId, panel?.targetTabId, panel?.groupSelection, useAppStore.getState().workbenchSpaceSelection])
 }
 
-function useLinkedMoteBase(entry: LinkedMote) {
+type LinkedMoteAppearance = Pick<LinkedMote, 'reference' | 'name'> & Partial<Pick<LinkedMote, 'hostId' | 'baseName' | 'workspaceName' | 'avatar'>>
+function useLinkedMoteBase(entry: LinkedMoteAppearance) {
   const host = useAppStore(state => state.config?.hosts.find(candidate => candidate.id === entry.hostId))
-  const transport = useAppStore(state => state.hostTransports?.[entry.hostId])
+  const transport = useAppStore(state => entry.hostId ? state.hostTransports?.[entry.hostId] : undefined)
   const state = linkedMoteConnection(entry, host, transport)
-  return { state, name: host?.kind === 'ssh' && (state !== 'unconfirmed' || host.runtimeId === entry.reference.runtimeId) ? host.label : entry.baseName }
+  return { state, name: host?.kind === 'ssh' && (state !== 'unconfirmed' || host.runtimeId === entry.reference.runtimeId) ? host.label : entry.baseName ?? entry.reference.runtimeId }
 }
 
 /** Source badge and confirmed connection tint stay consistent in the rail and Group faces. */
-export function LinkedMoteAvatar({ entry, children }: { entry: LinkedMote; children?: ReactNode }) {
+export function LinkedMoteAvatar({ entry, children }: { entry: LinkedMoteAppearance; children?: ReactNode }) {
   const base = useLinkedMoteBase(entry)
   const [artwork, setArtwork] = useState<{ key: string; url?: string }>()
   const { hostId, avatar, reference } = entry
   const key = JSON.stringify([hostId, reference.runtimeId, reference.spaceId, avatar?.workspaceId, avatar?.topicId])
   useEffect(() => {
-    if (!avatar || children || base.state !== 'connected') return
+    if (!hostId || !avatar || children || base.state !== 'connected') return
     const controller = new AbortController()
     void api.spaceMounts.call('linkedMoteAvatar', { hostId, reference, avatar }, controller.signal).then(image => {
       if (!controller.signal.aborted) setArtwork(image ? { key, url: image.dataUrl } : { key })
@@ -51,7 +52,7 @@ export function LinkedMoteAvatar({ entry, children }: { entry: LinkedMote; child
     return () => controller.abort()
   }, [key, base.state, Boolean(children)])
   const original = artwork?.key === key ? artwork.url : undefined
-  const detail = <>{entry.workspaceName}<br />{connectionText[base.state]}
+  const detail = <>{entry.workspaceName ? <>{entry.workspaceName}<br /></> : null}{connectionText[base.state]}
     {artwork?.key === key && !artwork.url ? <><br />头像来源待确认</> : null}</>
   const tooltip = useWorkbenchNameTooltip(`Base · ${base.name}`, detail, false, { pointerPassThrough: true })
   const face = useRef<HTMLSpanElement>(null)
@@ -61,6 +62,11 @@ export function LinkedMoteAvatar({ entry, children }: { entry: LinkedMote; child
     <span className="linked-mote-avatar__face">{children ?? (original ? <img src={original} alt="" draggable={false} /> : <MoteIcon size={22} />)}</span>
     <span className="linked-mote-avatar__base"><HostIcon kind="ssh" size={9} /></span>
   </span>{tooltip.content}</>
+}
+
+export function LinkedMotePresence({ entry }: { entry: LinkedMoteAppearance }) {
+  const base = useLinkedMoteBase(entry)
+  return base.state === 'disconnected' ? <> · {connectionText.disconnected}</> : null
 }
 
 export function DesktopLinkedMoteRow({ entry, avatars, container, inboxActions, onOpened }: {

@@ -1,7 +1,7 @@
 import { parseAdoptedHostRoute, type AdoptedHostRoute, type HostRouteParams, type HostRouteResults } from '@agentmux/core/host-route'
 import type { SessionInputOperationResult } from './contracts'
 
-export const DESKTOP_HOST_ROUTE_METHODS = ['route.identity', 'route.inspect', 'route.configure', 'route.edges', 'route.edge.inspect'] as const
+export const DESKTOP_HOST_ROUTE_METHODS = ['route.identity', 'route.inspect', 'route.configure', 'route.edges', 'route.edge.inspect', 'route.choices'] as const
 export type DesktopHostRouteMethod = typeof DESKTOP_HOST_ROUTE_METHODS[number]
 /** hostId selects the original configured carrier; a prefix never imports remote Hosts. */
 export type DesktopHostRouteTarget = { hostId: string; expectedRuntimeId?: string; via?: { routeId: string; adoptedRoute: AdoptedHostRoute } }
@@ -18,7 +18,8 @@ export function parseDesktopHostRouteTarget(value: unknown, method: DesktopHostR
   const input = value as Record<string, unknown>
   if (Object.keys(input).some(key => !['hostId', 'expectedRuntimeId', 'via'].includes(key))) invalid()
   const hostId = id(input.hostId), expectedRuntimeId = input.expectedRuntimeId === undefined ? undefined : id(input.expectedRuntimeId)
-  if (expectedRuntimeId === undefined && (method !== 'route.identity' || input.via !== undefined)) invalid()
+  const selectsLocalOwner = method === 'route.choices' && hostId === 'local'
+  if (expectedRuntimeId === undefined && (input.via !== undefined || !selectsLocalOwner && method !== 'route.identity')) invalid()
   if (input.via === undefined) return { hostId, ...(expectedRuntimeId === undefined ? {} : { expectedRuntimeId }) }
   if (expectedRuntimeId === undefined) invalid()
   if (method !== 'route.edges' && method !== 'route.edge.inspect' || !input.via || typeof input.via !== 'object' || Array.isArray(input.via)) invalid()

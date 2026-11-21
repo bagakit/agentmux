@@ -2,8 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { Notice } from '@agentmux/client-ui/components/Notice'
 import { MoteGroupAvatar, MoteGroupConversation, useMoteGroups, type MoteGroupDraft, type MoteGroupCreation, type MoteGroupCandidate, type MoteGroupReadingPositions, type RenderMoteGroupAvatar } from '@agentmux/client-ui/components/MoteGroupConversation'
-import type { MoteGroupSummary } from '@agentmux/core/mote/group'
+import type { SpaceAuthorityRef } from '@agentmux/core'
+import type { MoteGroupRemoteThread, MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { formatAmuxObjectLink } from '@agentmux/core/sharing'
 import { SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
@@ -14,8 +16,10 @@ import { topicSpaceIconTarget } from '../lib/space-object-appearance'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { api } from '../lib/api'
 import { checkpointLauncherState, useLauncherState } from '../lib/launcher-state'
-import { requestMoteGroupFloatingOpen, requestPmoTeamsTopicFloatingClose } from '../lib/pmo-teams-topic-floating'
+import { requestMoteGroupFloatingOpen, requestPmoTeamsTopicFloatingClose, useLinkedMotes } from '../lib/pmo-teams-topic-floating'
 import { MoteSessionConversation } from './MoteSessionConversation'
+import { LinkedMoteAvatar, LinkedMotePresence } from './DesktopLinkedMote'
+import { linkedMoteKey } from '../lib/linked-mote-contract'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { opensContextMenuFromKeyboard } from '../lib/context-menu-key'
@@ -68,19 +72,39 @@ type TopicCandidate = MoteGroupCandidate & { topicId: string }
 
 export function useDesktopGroupMotes(workspace: WorkspaceRecord | undefined, motes: readonly ScratchTopicSnapshot[], visible: boolean) {
   const bindings = useAppStore(state => state.spaceZoneBindings)
+  const linkedMotes = useLinkedMotes()
+  const linkedByKey = useMemo(() => new Map(visible ? linkedMotes.map(entry => [linkedMoteKey(entry), entry]) : []), [linkedMotes, visible])
   const identities = useMemo(() => visible && workspace ? motes.flatMap(topic => {
     const rootPath = scratchTopicLogicalPath(workspace, topic)
     if (rootPath === null) return []
     const target = moteConnectionTarget({ workspace, topic, rootPath }, bindings)
     return target ? [{ target, name: topic.title, topic }] : []
   }) : [], [visible, workspace, motes, bindings])
-  const renderAvatar: RenderMoteGroupAvatar = useCallback((moteId, _name, target) => {
+  const renderAvatar: RenderMoteGroupAvatar = useCallback((moteId, name, target, reference) => {
+    if (reference) return <LinkedMoteAvatar entry={linkedByKey.get(linkedMoteKey({ reference })) ?? { reference, name }} />
     const identity = identities.find(item => item.target.spaceId === moteId) ?? identities.find(item => target && item.target.zoneId === target.zoneId &&
       item.target.expectedResource.hostId === target.expectedResource.hostId && item.target.expectedResource.workspaceId === target.expectedResource.workspaceId &&
       item.target.expectedResource.workspacePath === target.expectedResource.workspacePath)
     return identity && workspace ? <DesktopGroupMoteAvatar workspace={workspace} topic={identity.topic} /> : null
-  }, [identities, workspace])
+  }, [identities, workspace, linkedByKey])
   return { identities, renderAvatar }
+}
+
+const readInvitationRoutes = async (signal: AbortSignal) => (await api.hostRoutes.call({ hostId: 'local' }, 'route.choices', {}, signal)).routes
+
+function LinkedGroupThread({ thread, reference, identity, active }: {
+  thread: MoteGroupRemoteThread; reference: SpaceAuthorityRef; identity: string; active: boolean
+}) {
+  const links = useLinkedMotes()
+  const host = useAppStore(state => {
+    const selected = links.find(entry => linkedMoteKey(entry) === linkedMoteKey({ reference }))
+    if (selected) return state.config?.hosts.find(entry => entry.id === selected.hostId && entry.kind === 'ssh')
+    const matching = state.config?.hosts.filter(entry => entry.kind === 'ssh' && entry.runtimeId === reference.runtimeId)
+    return matching?.length === 1 ? matching[0] : undefined
+  })
+  if (!host) return <Notice tone="warning" density="compact" messageRole="status">在 Mote 收件箱链接原 Base 后，即可读取这段群内会话。</Notice>
+  return <MoteSessionConversation hostId="local" agentSessionId={thread.agentSessionId} identity={identity} active={active}
+    source={{ hostId: host.id, expectedRuntimeId: thread.runtimeId }} />
 }
 export function DesktopGroupMoteAvatar({ workspace, topic }: { workspace: WorkspaceRecord; topic: ScratchTopicSnapshot }) {
   const bindings = useAppStore(state => state.spaceZoneBindings)
@@ -106,6 +130,8 @@ export function DesktopMoteGroup({ groupId, initialGroup, moteId, members, creat
   onPerspectiveChange(moteId: string | undefined): void
 }) {
   const [files, setFiles] = useState<{ groupId: string | null; target: MotePreferencesTarget } | null>(null)
+  const linkedMotes = useLinkedMotes()
+  const linkedInvites = useMemo(() => ({ candidates: linkedMotes, readRoutes: readInvitationRoutes }), [linkedMotes])
   const fileTrigger = useRef<HTMLButtonElement | null>(null)
   const activeFiles = !creating && groupId && files?.groupId === groupId ? files : null
   useLayoutEffect(() => {
@@ -116,11 +142,15 @@ export function DesktopMoteGroup({ groupId, initialGroup, moteId, members, creat
   const original = activeFiles && topicCandidates.find(candidate => candidate.target.spaceId === activeFiles.target.spaceId && candidate.target.zoneId === activeFiles.target.zoneId)
   return <>
     <MoteGroupConversation call={api.moteGroup.call} initialGroup={initialGroup} candidates={candidates} topicCandidates={topicCandidates} renderMoteAvatar={renderMoteAvatar}
+      linkedInvites={linkedInvites}
+      renderMemberPresence={({ reference, name }) => reference ? <LinkedMotePresence entry={linkedMotes.find(entry => linkedMoteKey(entry) === linkedMoteKey({ reference }))
+        ?? { reference, name }} /> : null}
       active={!activeFiles} onOpenTopicFiles={(target, trigger) => { fileTrigger.current = trigger; setFiles({ groupId, target }) }}
       groupId={groupId} creating={creating}
       {...(moteId === undefined ? {} : { initialMoteId: moteId })} {...(members === undefined ? {} : { initialMembers: members })}
       onOpen={onOpen} onClose={onClose} onChanged={onChanged} onPerspectiveChange={onPerspectiveChange} draft={draft} creation={creation} positions={positions}
-      renderThread={thread => <MoteSessionConversation {...thread} identity={'mote-group:' + groupId} active={!activeFiles} />} />
+      renderThread={thread => <MoteSessionConversation {...thread} identity={'mote-group:' + groupId} active={!activeFiles} />}
+      renderLinkedThread={(thread, reference) => <LinkedGroupThread thread={thread} reference={reference} identity={'mote-group:' + groupId} active={!activeFiles} />} />
     {activeFiles && groupId && <MoteGroupFiles key={groupId} call={api.moteGroup.call} groupId={groupId} target={activeFiles.target} name={original?.name} onBack={() => setFiles(null)}
       actions={original && <Button onClick={() => {
         void useAppStore.getState().openScratchTopic(original.topicId, activeFiles.target.expectedResource.workspaceId).then(opened => {

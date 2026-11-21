@@ -535,3 +535,9 @@ export function subscribePmoTeamsTopicFloatingState(listener: () => void): () =>
 export function usePmoTeamsTopicFloatingState(): [PmoTeamsTopicFloatingState, (next: Partial<PmoTeamsTopicFloatingState>) => void] {
   return [useSyncExternalStore(subscribePmoTeamsTopicFloatingState, snapshot, () => CLOSED), update]
 }
+
+const noLinkedMotes: readonly LinkedMote[] = []
+const linkedMotesSnapshot = () => snapshot().linkedMotes ?? noLinkedMotes
+export function useLinkedMotes(): readonly LinkedMote[] {
+  return useSyncExternalStore(subscribePmoTeamsTopicFloatingState, linkedMotesSnapshot, () => noLinkedMotes)
+}
