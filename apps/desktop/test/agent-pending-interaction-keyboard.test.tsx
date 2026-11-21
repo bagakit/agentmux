@@ -42,11 +42,11 @@ import { ComposerCompletionEditor } from '@agentmux/client-ui/components/Compose
 import { SessionMailbox } from '../src/renderer/src/components/SessionMailbox'
 
 /** Depth-first search of an already-built element tree; render-prop children are not invoked here. */
-function findElement<Props>(node: unknown, type: unknown): ReactElement<Props> | undefined {
-  if (Array.isArray(node)) { for (const child of node) { const found = findElement<Props>(child, type); if (found) return found } return undefined }
-  if (!isValidElement<{ children?: unknown }>(node)) return undefined
-  if (node.type === type) return node as ReactElement<Props>
-  return findElement<Props>(node.props.children, type)
+function findElement<Props>(node: unknown, matches: (element: ReactElement<{ children?: unknown; surfaceRef?: unknown }>) => boolean): ReactElement<Props> | undefined {
+  if (Array.isArray(node)) { for (const child of node) { const found = findElement<Props>(child, matches); if (found) return found } return undefined }
+  if (!isValidElement<{ children?: unknown; surfaceRef?: unknown }>(node)) return undefined
+  if (matches(node)) return node as ReactElement<Props>
+  return findElement<Props>(node.props.children, matches)
 }
 
 /**
@@ -59,8 +59,12 @@ function renderComponentBoundary(Component: typeof AgentSessionComposer, props: 
   if (mailbox.type !== SessionMailbox) throw new Error('Expected the actual SessionMailbox adapter boundary')
   const render = (mailbox.props as ComponentProps<typeof SessionMailbox>).children
   if (typeof render !== 'function') throw new Error('Expected SessionMailbox to receive the composer render prop')
-  const composer = findElement<AgentComposerProps>(render(null, null, { current: null } as never), AgentComposer)
-  if (!composer) throw new Error('Expected the render prop to contain the actual AgentComposer')
+  const composerRef = { current: null }
+  const bridge = findElement<AgentComposerProps>(render(null, null, composerRef as never),
+    candidate => candidate.props.surfaceRef === composerRef)
+  if (!bridge || typeof bridge.type !== 'function') throw new Error('Expected the actual surface to hold the mailbox composer ref')
+  const composer = captureComponentBoundary(bridge.type as (props: AgentComposerProps) => ReactElement, bridge.props)
+  if (composer.type !== AgentComposer) throw new Error('Expected the surface to render the actual AgentComposer')
   return composer
 }
 
@@ -81,7 +85,7 @@ function input(state: 'waiting' | 'blocked' | 'running', pending: boolean, suffi
   const surface = renderComponentBoundary(AgentSessionComposer, { sessionId: id })
   const composer = AgentComposer(surface.props as AgentComposerProps)
   // The rich editor's own key handler; suggestions are closed, so every key reaches the composer's intent.
-  const editor = findElement<ComposerCompletionEditorProps>(composer, ComposerCompletionEditor)
+  const editor = findElement<ComposerCompletionEditorProps>(composer, element => element.type === ComposerCompletionEditor)
   if (!editor) throw new Error('Expected AgentComposer to render the actual completion editor')
   expect(editor.props.disabled).toBe(false)
   return { id, keyDown: (event: KeyboardEvent, caret: number) => editor.props.onKeyDown(event, caret, true, false) }
