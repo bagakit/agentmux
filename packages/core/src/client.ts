@@ -3941,10 +3941,13 @@ export class AgentMuxClient {
     try {
       const managed = await this.managedNativeIndex()
       for (const entry of catalog.sessions) {
-        const matches = managed.get(JSON.stringify([entry.source.nativeHandle.providerId, entry.source.nativeHandle.sessionId])) ?? []
-        if (matches.length === 1) entry.managed = matches[0]!
-        else if (matches.length > 1) catalog.issues.push({ code: 'AGENT_NATIVE_SESSION_AMBIGUOUS',
-          message: `Native conversation ${entry.source.nativeHandle.sessionId} belongs to several Core Sessions: ${matches.map(match => match.agentSessionId).join(', ')}. Inspect their original identities before continuing.` })
+        const handle = entry.source.nativeHandle
+        const matches = managed.get(JSON.stringify([handle.providerId, handle.sessionId])) ?? []
+        const exact = matches.filter(match => match.workspacePath === entry.source.workspacePath && sameNativeHandle(match.handle, handle))
+        const owners = new Map(exact.map(match => [match.binding.agentSessionId, match.binding]))
+        if (owners.size === 1) entry.managed = owners.values().next().value!
+        else if (matches.length) catalog.issues.push({ code: 'AGENT_NATIVE_SESSION_AMBIGUOUS',
+          message: `Core could not confirm one original owner of native conversation ${handle.sessionId} at this source. Inspect the retained Sessions before continuing.` })
       }
     } catch (error) { catalog.issues.push(nativeCatalogIssue(error)) }
     return { ...catalog, capabilities }
@@ -4068,31 +4071,33 @@ export class AgentMuxClient {
     }
   }
 
-  private async managedNativeSessions(source: AgentNativeResumeSource): Promise<Array<NonNullable<AgentNativeSessionCandidate['managed']>>> {
-    return (await this.managedNativeIndex()).get(JSON.stringify([source.nativeHandle.providerId, source.nativeHandle.sessionId])) ?? []
+  private async managedNativeSessions(source: AgentNativeResumeSource) {
+    const handle = source.nativeHandle
+    return (await this.managedNativeIndex()).get(JSON.stringify([handle.providerId, handle.sessionId])) ?? []
   }
 
-  private async managedNativeIndex(): Promise<Map<string, Array<NonNullable<AgentNativeSessionCandidate['managed']>>>> {
+  private async managedNativeIndex() {
     const [active, retired] = await Promise.all([loadAgentSessionMetadata(this.store), this.store.loadRetiredAgentSessions()])
-    const index = new Map<string, Array<NonNullable<AgentNativeSessionCandidate['managed']>>>()
-    const append = (handle: AgentNativeSessionHandle | undefined, managed: NonNullable<AgentNativeSessionCandidate['managed']>): void => {
+    type Binding = NonNullable<AgentNativeSessionCandidate['managed']>
+    const index = new Map<string, Array<{ handle: Extract<AgentNativeSessionHandle, { kind: 'provider' }>; workspacePath: string; binding: Binding }>>()
+    const append = (workspacePath: string, handle: AgentNativeSessionHandle | undefined, binding: Binding): void => {
       if (handle?.kind !== 'provider') return
       const key = JSON.stringify([handle.providerId, handle.sessionId]), bindings = index.get(key) ?? []
-      bindings.push(managed); index.set(key, bindings)
+      bindings.push({ handle, workspacePath, binding }); index.set(key, bindings)
     }
     for (const session of active) if (session.hostId === 'local') {
       const binding = { agentSessionId: session.agentSessionId, executorId: session.executorId, run: { ...session.run }, state: 'active' as const }
-      append(session.nativeHandle, binding)
+      append(session.workspacePath, session.nativeHandle, binding)
       // A witnessed source change still belongs to this original active Run.
       // Unconfirmed semantic rebinding never authorizes cloning that conversation.
       if (session.nativeSourceObservation?.state === 'changed' && !sameNativeHandle(session.nativeHandle, session.observedNativeHandle)) {
-        append(session.observedNativeHandle, binding)
+      append(session.workspacePath, session.observedNativeHandle, binding)
       }
       for (const candidate of session.nativeSourceObservation?.candidates ?? []) {
         if (!sameNativeHandle(candidate, session.nativeHandle)) append(candidate, binding)
       }
     }
-    for (const session of retired) if (session.hostId === 'local' && session.history && !session.recordDeletion) append(session.history.nativeHandle, { agentSessionId: session.agentSessionId,
+    for (const session of retired) if (session.hostId === 'local' && session.history && !session.recordDeletion) append(session.history.workspacePath, session.history.nativeHandle, { agentSessionId: session.agentSessionId,
       executorId: session.history.executorId, run: { ...session.run }, state: 'retired', retiredAt: session.observedAt })
     return index
   }
@@ -6533,9 +6538,16 @@ export class AgentMuxClient {
       assertAgentForkSource(forkSource, await preparation(() => this.currentStoredAgentSession(forkSource.agentSessionId)), input)
     }
     if (nativeResumeSource) {
-      const managed = await preparation(() => this.managedNativeSessions(nativeResumeSource))
-      if (managed.length) throw new AgentMuxError('This native conversation already has Core ownership. Continue its original Session; no Run was started.',
-        managed.length > 1 ? 'AGENT_NATIVE_SESSION_AMBIGUOUS' : 'AGENT_NATIVE_SESSION_ALREADY_MANAGED', JSON.stringify({ managed }))
+      const matches = await preparation(() => this.managedNativeSessions(nativeResumeSource))
+      if (matches.length) {
+        const exact = matches.filter(match => match.workspacePath === nativeResumeSource.workspacePath && sameNativeHandle(match.handle, nativeResumeSource.nativeHandle))
+        const managed = [...new Map(exact.map(match => [match.binding.agentSessionId, match.binding])).values()]
+        const notApplied = { disposition: 'not_applied' as const, confirmedInputBytes: null }
+        if (managed.length === 1) throw new AgentMuxError('This native conversation already has Core ownership. Continue its original Session; no Run was started.',
+          'AGENT_NATIVE_SESSION_ALREADY_MANAGED', JSON.stringify({ managed }), notApplied)
+        throw new AgentMuxError('Native ownership is ambiguous for this exact source. Inspect the matching original Sessions; no Run was started.',
+          'AGENT_NATIVE_SESSION_AMBIGUOUS', JSON.stringify({ candidates: [...new Set(matches.map(match => match.binding.agentSessionId))] }), notApplied)
+      }
     }
     let initialEnvelope: AgentMuxMessageEnvelope | undefined
     if (input.initialMessage || admitted?.origin && input.prompt?.trim()) {
