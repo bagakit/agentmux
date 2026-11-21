@@ -5,7 +5,6 @@ import type { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseTerminalFrontendObservation } from '../agent-terminal-frontend.js'
 import type { AgentSessionContinuitySupervisor } from './supervisor.js'
 import { inspectAgentSessionInterruption } from './interruption.js'
-import { agentContinuityLastActivityAt } from './continuity-activity.js'
 import { prepareContinuityLaunchInput } from './input.js'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
@@ -564,9 +563,6 @@ export async function performAgentContinuity(
           receipt.rechecks < policy.recheckMaxAttempts ? now + policy.recheckIntervalMs : undefined)
       }
     }
-    // Eligibility consumes the retained native fact. A missing live observer may make the public
-    // projection unknown after restart, but cannot erase this ended Run's original activity.
-    const lastActivityAt = agentContinuityLastActivityAt(current)
     if (receipt.intentOperationId) {
       const root = current.continuityOperations?.[receipt.intentOperationId]
       if (!root?.supervision || root.supervision.activeAttemptOperationId !== receipt.operationId ||
@@ -578,8 +574,7 @@ export async function performAgentContinuity(
       assertStanding(await ports.sessions.store.readFuturePromptIntent(current.agentSessionId, standing.intentId), current)
       admission = nativeConversationAbsent ? undefined : { kind: 'resume', reason: 'standing-intent', interruptedWorking: false }
     } else if (!nativeConversationAbsent) admission = agentContinuityAdmission({ session: current, trigger: receipt.trigger, policy,
-      admittedAt: receipt.admittedAt, now, ...(receipt.timingOverride ? { timingOverride: receipt.timingOverride } : {}),
-      ...(lastActivityAt === undefined ? {} : { lastActivityAt }) })
+      admittedAt: receipt.admittedAt, now, ...(receipt.timingOverride ? { timingOverride: receipt.timingOverride } : {}) })
     if (admission?.kind === 'pending') return pending(admission.reason, evidence, admission.nextActionAt)
   }
   const handle = current?.nativeHandle

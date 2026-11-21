@@ -1,6 +1,6 @@
-import { isAgentActivityStatusSource } from '../agent-status-freshness.js'
 import { unconfirmedExecutableObservation } from '../executable-observation.js'
-import type { AgentMuxAgentSession, AgentMuxRun, AgentMuxStoredAgentSession } from '../types.js'
+import type { AgentMuxRun, AgentMuxStoredAgentSession } from '../types.js'
+import { agentContinuityActivity } from './continuity-activity.js'
 import { DEFAULT_AGENT_CONTINUITY_REMINDER, type AgentMuxContinuityPolicy, type AgentMuxContinuityTrigger,
   type AgentMuxContinuityPendingReason, type AgentMuxAgentContinuityRunEvidence, type AgentMuxAgentContinuityFacts,
   type AgentMuxAgentContinuityDecision } from './continuity-contract.js'
@@ -17,27 +17,22 @@ export function resolveAgentContinuityReminder(policy: AgentMuxContinuityPolicy)
 
 /** Automatic eligibility consumes native semantic state; presentation never grants recovery. */
 export function agentContinuityAdmission(input: {
-  session: AgentMuxAgentSession; trigger: AgentMuxContinuityTrigger; policy: AgentMuxContinuityPolicy;
+  session: AgentMuxStoredAgentSession; trigger: AgentMuxContinuityTrigger; policy: AgentMuxContinuityPolicy;
   admittedAt: number; now: number; timingOverride?: 'startup' | 'on-open'
-  /** Last accepted durable main-native activity, supplied only by the original Core owner. */
-  lastActivityAt?: number
 }): { kind: 'resume'; reason: string; interruptedWorking: boolean } | { kind: 'pending'; reason: AgentMuxContinuityPendingReason; nextActionAt?: number } {
   const { session, policy, trigger, now } = input
-  const status = session.semanticStatus
-  const working = Boolean(status && isAgentActivityStatusSource(status.source) && status.state === 'working')
   if (trigger === 'manual' || trigger === 'input') return { kind: 'resume', reason: 'explicit-request', interruptedWorking: false }
   if (!policy.resumeAfterExit) return { kind: 'pending', reason: 'resume-disabled' }
-  if (!status || !isAgentActivityStatusSource(status.source)) return { kind: 'pending', reason: 'idle-unknown' }
-  if (status.state === 'done' && status.idleEvidenceConsumed) return { kind: 'pending', reason: 'idle-unknown' }
-  const activityAt = input.lastActivityAt ?? (status.state === 'done' ? status.stateEnteredAt : status.observedAt)
-  if (activityAt === undefined || !Number.isSafeInteger(activityAt) || activityAt < 0 || activityAt > now) return { kind: 'pending', reason: 'idle-unknown' }
+  const activity = agentContinuityActivity(session)
+  const activityAt = activity?.at
+  if (!activity || activityAt === undefined || !Number.isSafeInteger(activityAt) || activityAt < 0 || activityAt > now) return { kind: 'pending', reason: 'idle-unknown' }
   if (now - activityAt > policy.confirmedIdleWindowMs) return { kind: 'pending', reason: 'idle-window-expired' }
-  if (working) {
+  if (activity.state === 'working') {
     if (policy.activeRecovery === 'manual' && !input.timingOverride) return { kind: 'pending', reason: 'active-manual' }
     const nextActionAt = Math.min(Number.MAX_SAFE_INTEGER, input.admittedAt + policy.activeRecoveryDelayMs)
     return now < nextActionAt ? { kind: 'pending', reason: 'active-delay', nextActionAt } : { kind: 'resume', reason: 'recent-activity', interruptedWorking: false }
   }
-  if (status.state !== 'done') return { kind: 'pending', reason: 'not-active' }
+  if (activity.state !== 'done') return { kind: 'pending', reason: 'not-active' }
   return { kind: 'resume', reason: 'confirmed-idle', interruptedWorking: false }
 }
 
