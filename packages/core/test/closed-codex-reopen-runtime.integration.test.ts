@@ -31,8 +31,16 @@ it.runIf(process.platform === 'darwin')('public Hosted reopen restores the retir
   const original = await client.createAgent({ providerId: 'codex', executorId: 'codex', workspacePath: scope.root,
     commandOverride: command, env, createOperationId: 'private-closed-codex-create', injectAgentMuxGuide: false })
   scope.trackRun(original.run.runId)
-  const saved = await until(() => client.agentSession(original.agentSessionId), value => Boolean(value.nativeHandle),
-    'original Codex native conversation is bound', 30_000)
+  const saved = await until(async () => {
+    const session = client.agentSession(original.agentSessionId)
+    if (session.nativeHandle?.kind === 'provider' && !session.nativeHandle.transcriptPath) {
+      // The native identity can arrive before its archive locator. Refresh this precise source.
+      await client.sessionHistoryPage(original.agentSessionId, { refreshNativeSource: true }).catch(() => undefined)
+      return client.agentSession(original.agentSessionId)
+    }
+    return session
+  }, value => value.nativeHandle?.kind === 'provider' && Boolean(value.nativeHandle.transcriptPath),
+  'original Codex native transcript is bound', 30_000)
   if (saved.nativeHandle?.kind !== 'provider' || !saved.nativeHandle.transcriptPath) throw new Error('Original Codex transcript was not bound')
   expect(saved.creation?.initialPrompt).toBe('not-requested')
   const before = await client.statusAgent(original.agentSessionId)

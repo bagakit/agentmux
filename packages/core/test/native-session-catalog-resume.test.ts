@@ -301,13 +301,15 @@ it.each(['codex', 'claude'] as const)('durably commits a no-args no-Prompt %s re
   expect(f.start).toHaveBeenCalledOnce(); expect(f.input).not.toHaveBeenCalled()
 })
 
-it('keeps a witnessed active native source under its original Core owner while semantic rebinding is unconfirmed', async () => {
+it.each(['changed', 'ambiguous'] as const)('keeps a witnessed active native source under its original Core owner (%s selection)', async state => {
   const f = await fixture()
   const original: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'original-core-owner', providerId: 'codex', executorId: 'private', hostId: 'local',
     workspacePath: f.workspace, run: { runId: 'original-core-run' }, retiredRuns: [], createdAt: reshapeFixtureEpoch(0, 0, 1), updatedAt: reshapeFixtureEpoch(0, 0, 2),
     hookBindingId: 'o'.repeat(43), hookToken: 't'.repeat(43),
-    nativeHandle: { ...f.source.nativeHandle, sessionId: 'previous-native' }, observedNativeHandle: f.source.nativeHandle,
-    nativeSourceObservation: { state: 'changed', run: { runId: 'original-core-run' }, observedAt: reshapeFixtureEpoch(0, 0, 2), reason: 'current-main-differs' } }
+    nativeHandle: { ...f.source.nativeHandle, sessionId: 'previous-native' },
+    ...(state === 'changed' ? { observedNativeHandle: f.source.nativeHandle } : {}),
+    nativeSourceObservation: { state, run: { runId: 'original-core-run' }, observedAt: reshapeFixtureEpoch(0, 0, 2),
+      ...(state === 'changed' ? { reason: 'current-main-differs' } : { reason: 'frontend-selection-unconfirmed', candidates: [f.source.nativeHandle] }) } }
   await f.store.compareAndSwap(null, original)
   const catalog = await f.client.listNativeAgentSessions({ providerId: 'codex', env: f.create.env })
   expect(catalog.sessions).toHaveLength(1)
