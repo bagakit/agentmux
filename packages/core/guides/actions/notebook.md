@@ -36,7 +36,9 @@ and rules use a separate ^blockID line after the original block. A list item has
 use <!--amux-empty:blockID-->. IDs in markers and note: targets use URI component encoding;
 encode -- inside comment fields too, and decode once. Never derive identity from names or content.
 Ordinary new paragraphs may omit an anchor: reading does not mint IDs; the original writer
-allocates missing stable block IDs only when you explicitly save. Duplicated IDs are ambiguous,
+allocates required stable block IDs only when you explicitly save. Inside `:::card{#blockID}`
+the card is the default address. Keep ordinary Markdown unmarked and add a child anchor when
+that child needs its own address. Use a reference or embed for another card. Duplicated IDs are ambiguous,
 not permission to pick one copy. Inline links and note-ref/note-embed address existing content
 inside its original file. A shared note-include instead addresses one independent Markdown file.
 The readable title belongs in this original header; it is not derived from the filename.
@@ -170,8 +172,9 @@ cross-file snapshot. Occurrences are stored {kind:"stored",referenceId} or deriv
 not Markdown file byte positions, and are valid only at that exact saved revision.
 Raw wiki and saved unbound queries may be confirmed for one observation without being saved
 as bindings. Such edges retain query and their original occurrence. Existing targets stay by ID.
-Reading never rewrites a source or allocates persistent IDs. Unanchored blocks make paragraph
-coverage partial, while fileIdentity separately reports whole-file uniqueness. An empty edge
+Reading never rewrites a source or allocates persistent IDs. A missing required address makes
+coverage partial. Plain Markdown inside an addressed card is covered by the card, while
+fileIdentity separately reports whole-file uniqueness. An empty edge
 list with unread or unassigned sources does not prove no links.
 Graph/search indexes are derived from Markdown, never a second body or relationship authority.
 
