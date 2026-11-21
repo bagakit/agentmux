@@ -102,47 +102,32 @@ export class AgentTerminalScreen {
     this.nextByte = chunk.endByte
   }
 
-  composerText(marker: string, allowHardLineBreaks = false): string | null {
+  composerText(marker: string, maxHardLineBreaks = 0): string | null {
     const buffer = this.terminal.buffer.active
     const cursorLine = buffer.baseY + buffer.cursorY
     const firstTrackedLine = Math.max(0, cursorLine - AGENT_COMPOSER_SCAN_BACK_ROWS - 1)
+    let remainingHardLineBreaks = maxHardLineBreaks
     for (let row = cursorLine; row >= firstTrackedLine; row -= 1) {
       const line = buffer.getLine(row)
-      if (!line) continue
+      if (!line) return null
       const text = line.translateToString(false)
       const firstCell = text.search(/\S/u)
-      if (firstCell < 0 || !text.startsWith(marker, firstCell)) continue
-      if (row < cursorLine && !allowHardLineBreaks) {
-        let wrapsToCursor = true
+      const markerEnd = firstCell + marker.length
+      if (firstCell >= 0 && text.startsWith(marker, firstCell) && (row < cursorLine || buffer.cursorX >= markerEnd)) {
+        let result = line.translateToString(true, markerEnd, row === cursorLine ? buffer.cursorX : undefined).trimStart()
         for (let continuation = row + 1; continuation <= cursorLine; continuation += 1) {
-          if (!buffer.getLine(continuation)?.isWrapped) {
-            wrapsToCursor = false
-            break
-          }
+          const next = buffer.getLine(continuation)
+          if (!next) return null
+          const end = continuation === cursorLine ? buffer.cursorX : undefined
+          result += next.isWrapped ? next.translateToString(true, 0, end) : `\n${lineText(next, end)}`
         }
-        if (!wrapsToCursor) continue
+        return result
       }
-      if (row === cursorLine && buffer.cursorX < firstCell + marker.length) continue
-      let result = line.translateToString(
-        true,
-        firstCell + marker.length,
-        row === cursorLine ? buffer.cursorX : undefined
-      ).trimStart()
-      for (let continuation = row + 1; continuation <= cursorLine; continuation += 1) {
-        const wrapped = buffer.getLine(continuation)
-        if (!wrapped) return null
-        const continuationText = wrapped.translateToString(
-          true,
-          0,
-          continuation === cursorLine ? buffer.cursorX : undefined
-        )
-        if (wrapped.isWrapped) {
-          result += continuationText
-        } else {
-          result = `${result}\n${lineText(wrapped, continuation === cursorLine ? buffer.cursorX : undefined)}`
-        }
+      // The wrap flag describes the link to the preceding row, not the next one.
+      if (!line.isWrapped) {
+        if (remainingHardLineBreaks === 0) break
+        remainingHardLineBreaks -= 1
       }
-      return result
     }
     return null
   }

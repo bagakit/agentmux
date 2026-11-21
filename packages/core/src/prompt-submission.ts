@@ -2061,6 +2061,10 @@ export class AgentPromptSubmissionCoordinator {
         'INVALID_AGENT_PROVIDER'
       )
     }
+    let hardLineBreaks = 0
+    for (let offset = content.indexOf('\n'); offset !== -1; offset = content.indexOf('\n', offset + 1)) {
+      hardLineBreaks += 1
+    }
     const deadline = Date.now() + TERMINAL_PROMPT_RENDER_TIMEOUT_MS
     for (;;) {
       const remaining = deadline - Date.now()
@@ -2075,7 +2079,7 @@ export class AgentPromptSubmissionCoordinator {
           session,
           submission.outputCursorBytes,
           true,
-          (screen) => screen.composerText(matcher.activeComposer, content.includes('\n')) === content,
+          (screen) => screen.composerText(matcher.activeComposer, hardLineBreaks) === content,
           {
             timeoutMs: remaining,
             timeoutMessage: 'Timed out waiting for the Agent prompt to render.',
