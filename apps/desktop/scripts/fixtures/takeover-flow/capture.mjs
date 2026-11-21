@@ -70,7 +70,7 @@ try {
   // The compiled private candidate remains fixed while peers work. Only changes
   // to the exercised UI/selection and spatial-file owner invalidate this proof;
   // retain other source drift rather than rerunning for unrelated services.
-  const critical = ['SessionTakeoverSurface.tsx', 'MoteTaskAction.tsx', 'mote-task-handoff.ts', 'launcher.css', 'AgentExecutorPicker.tsx', 'SelectionField.tsx', 'WindowOverlayHost.tsx',
+  const critical = ['SessionTakeoverSurface.tsx', 'AgentOperationFeedback.tsx', 'MoteTaskAction.tsx', 'mote-task-handoff.ts', 'launcher.css', 'AgentExecutorPicker.tsx', 'SelectionField.tsx', 'WindowOverlayHost.tsx',
     'agent-new-tab-destination.ts', 'session-takeover.ts', 'session-takeover.css', 'agent-promotion-jade.jpg', 'spatial-state.ts', 'spatial-graph.ts', 'spatial-store-codec.ts']
   receipt.stableSourceScope = critical
   receipt.drift = receipt.sourceDrift.filter(path => critical.some(name => path.endsWith('/' + name)))

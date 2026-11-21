@@ -15,16 +15,18 @@ import * as floating from '../src/renderer/src/lib/pmo-teams-topic-floating'
 const dom = composerDOM()
 const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === text)!
 
-it('Promotion explains Club and Thread separately and its Clubs action uses the original directory entry', async () => {
+it('Promotion presents Mote as the destination and uses the original directory entry', async () => {
   const open = vi.spyOn(floating, 'requestPmoTeamsTopicFloatingOpen').mockImplementation(() => {}), close = vi.fn()
   await dom.render(<TopicDirectorySettingsPane config={useAppStore.getState().config!} onClose={close} promotion />)
-  expect(dom.container.textContent).toContain('Agent → Mote Thread')
-  expect(dom.container.textContent).toContain('Topic → Mote Club')
+  expect(dom.container.querySelector('[data-settings-field=agent-promotion] header')?.textContent).toBe('Agent → Mote')
+  expect(dom.container.textContent).toContain('take over the original work in a Thread')
+  expect(dom.container.querySelector('[data-settings-field=topic-directory] header')?.textContent).toBe('Topic → Mote')
   expect(dom.container.textContent).toContain('Continue work through Takeover')
-  expect(dom.container.textContent).toContain('A new Agent continues the work; the original location, membership and Main remain.')
+  expect(dom.container.textContent).toContain('A new Agent continues the work. Your original location, membership and Main remain.')
   expect(dom.container.textContent).not.toContain('same Agent and conversation continue in a Mote with its own space')
-  await act(async () => button('Open Clubs').click())
+  await act(async () => button('Open Motes').click())
   expect(close).toHaveBeenCalledOnce(); expect(open).toHaveBeenCalledOnce()
+  expect(motePromotionSettingsModule.searchTargets.find(target => target.id === 'agent-promotion')?.title).toBe('Agent → Mote')
   expect(motePromotionSettingsModule.searchTargets.some(target => target.id === 'agent-transfer')).toBe(true)
 })
 

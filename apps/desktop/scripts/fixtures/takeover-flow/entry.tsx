@@ -42,7 +42,7 @@ const bridge = window.takeoverFlowNative, boot = await bridge.boot()
 
 const runtimeId = 'private-flow-core', reference = { displayWorkspaceId: 'project', groupId: 'project-group', tabId: 'original-tab', regionId: 'original-region' }
 const sourcePath = fixturePath('fixture/project'), scratchPath = fixturePath('fixture/clubs')
-const scratch = { id: '__scratch__', hostId: 'local', name: 'Clubs', path: scratchPath, kind: 'folder' as const }
+const scratch = { id: '__scratch__', hostId: 'local', name: 'Motes', path: scratchPath, kind: 'folder' as const }
 const config: AppConfig = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'This Mac' }],
   executors: Object.fromEntries(['codex', 'claude', 'gemini'].map(providerId => [providerId, { label: providerId[0]!.toUpperCase() + providerId.slice(1), providerId, command: providerId, args: [], env: {}, injectAgentMuxGuide: false }])),
   workspaces: [{ id: 'project', hostId: 'local', name: 'Design workspace', path: sourcePath, kind: 'folder' }, scratch],
@@ -55,7 +55,7 @@ const original: Extract<SessionSnapshot, { kind: 'agent' }> = { id: 'original-ag
   processState: 'running', promptSubmissionPredecessor: null, status: { state: 'running', source: 'run-process', observedAt: 1 },
   capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' } }
 // This file contains only controlled content inputs, never a second spatial or admission store.
-const topics: ScratchTopicSnapshot[] = boot.topics ?? ['Design Club', 'Build Club · tools and infrastructure'].map(title => {
+const topics: ScratchTopicSnapshot[] = boot.topics ?? ['Design Mote', 'Build Mote · tools and infrastructure'].map(title => {
   const id = 'launcher:' + mintObjectId(), name = scratchTopicDirectoryName(id), path = scratchPath + '/' + name
   return { id, title, summary: '', kind: 'mote', directoryPath: name, physicalDirectoryPath: path,
     identityDirectoryPath: path, topicPath: name + '/topic.md', collaborators: [],

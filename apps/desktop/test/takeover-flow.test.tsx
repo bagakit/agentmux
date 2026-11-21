@@ -172,10 +172,10 @@ it.each(['confirmed', 'interrupted', 'before-writer', 'unknown-write', 'lost-wri
     })
   }
   await dom.render(<SessionTakeoverSurface source={{ ...source, destinationKind: 'club' }} active onClose={() => {}} />)
-  const executor = document.querySelector<HTMLButtonElement>('[aria-label="New Club Executor"]')
+  const executor = document.querySelector<HTMLButtonElement>('[aria-label="New Mote Executor"]')
   expect(executor?.textContent).toContain(config.executors.codex!.label)
   expect(f.started).toHaveLength(0)
-  await stageButton('Create Club and take over')
+  await stageButton('Create Mote and take over')
   if (mode !== 'confirmed') {
     await vi.waitFor(() => expect(retained().report?.issues).toContainEqual(expect.objectContaining({ step: 'mote-main' })))
     const operation = retained(), request = operation.takeoverSource.coreRequest!
@@ -333,13 +333,14 @@ it('takes over a saved source without a Region and follows the exact Core result
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
   expect(dom.draft(original.id)).toBe('Keep the unsent original.')
 })
-it('Promotion uses the same stage, never picks the first Club, and the original owner creates a new Thread', async () => {
+it('Promotion uses the same stage, never picks the first Mote, and the original owner creates a new Thread', async () => {
   await makeClub()
   useAppStore.setState({ spaceObjectIcons: { [f.b.spaceId]: { ...DEFAULT_MOTE_FACE, palette: 'rose' } } })
   await dom.render(<SessionTakeoverSurface source={{ ...source, destinationKind: 'club' }} active onClose={() => {}} />)
   const promotion = document.querySelector('section[aria-label="Agent Promotion"]')!
+  expect(promotion.querySelector('h2')?.textContent).toBe('Continue in a Mote.')
   expect(promotion.querySelector('img[alt=""]')?.getAttribute('src') ?? '').toContain('agent-promotion-jade.jpg')
-  expect(document.querySelector('[aria-label="Takeover destination"]')?.textContent).toContain('Choose an existing Club')
+  expect(document.querySelector('[aria-label="Takeover destination"]')?.textContent).toContain('Choose an existing Mote')
   expect(document.querySelector('button.agent-pick[data-executor-id]')).toBeNull()
   expect(f.started).toHaveLength(0)
   await chooseDestination(f.b.spaceId)
@@ -429,8 +430,8 @@ async function retainedClub() {
     expect(graph.spaces.some(space => space.spaceId === f.b.spaceId)).toBe(true)
   })
   await dom.render(<SessionTakeoverSurface source={{ ...source, destinationKind: 'club' }} active onClose={() => {}} />)
-  expect(document.querySelector('.session-takeover__club-blocked')?.textContent).toContain('unfinished Club preparation')
-  const resume = [...document.querySelectorAll<HTMLButtonElement>('.session-takeover__retained button')].find(button => button.textContent?.startsWith('Review Club preparation'))!
+  expect(document.querySelector('.session-takeover__club-blocked')?.textContent).toContain('unfinished Mote preparation')
+  const resume = [...document.querySelectorAll<HTMLButtonElement>('.session-takeover__retained button')].find(button => button.textContent?.startsWith('Review Mote preparation'))!
   await act(async () => resume.click())
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!.disabled).toBe(true)
   return { ...club, prepared, held }
@@ -446,7 +447,7 @@ it('dismisses the prepared Club card across restore and retains the original Pro
   expect(result.textContent).not.toContain('旧记录缺少完整请求')
   await act(async () => result.querySelector<HTMLButtonElement>('[data-operation-action="check"]')!.click())
   await vi.waitFor(() => expect(retained().phase).toBe('partial'), { timeout: 5000 })
-  expect(result.textContent).toContain('Club 已建立')
+  expect(result.textContent).toContain('Mote 已建立')
   expect(result.textContent).toContain('接手尚未提交')
   expect(result.textContent).not.toContain('接手部分完成')
   expect(api.spatial.openAgent).not.toHaveBeenCalled()
@@ -468,7 +469,7 @@ it('dismisses the prepared Club card across restore and retains the original Pro
 
 it('reopening and continuing a retained Club preparation unlocks the real second step without creating another Club', async () => {
   const { prepared } = await retainedClub()
-  await stageButton('Continue original Club preparation')
+  await stageButton('Continue original Mote preparation')
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!.disabled).toBe(false)
   expect(retained().takeoverSource.clubPreparation).toEqual(prepared)
   expect(api.scratch.ensureMote).not.toHaveBeenCalled(); expect(f.started).toHaveLength(0)
@@ -476,7 +477,7 @@ it('reopening and continuing a retained Club preparation unlocks the real second
   expect(document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.disabled).toBe(false)
 })
 it('Club preparation becoming an unconfirmed Core creation keeps Check and Continue on the exact frozen C', async () => {
-  await retainedClub(); await stageButton('Continue original Club preparation'); await chooseDestination(f.b.spaceId)
+  await retainedClub(); await stageButton('Continue original Mote preparation'); await chooseDestination(f.b.spaceId)
   vi.mocked(api.spatial.openAgent).mockRejectedValueOnce(Error('Original creation reply unavailable'))
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
   await vi.waitFor(() => expect(retained().phase, document.querySelector('.session-takeover__issue')?.textContent).toBe('unconfirmed'))
@@ -501,13 +502,13 @@ it('Club content cannot make an unfinished Core binding pass Check or enter the 
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!.disabled).toBe(true)
   expect(api.spatial.openAgent).not.toHaveBeenCalled(); expect(f.started).toHaveLength(0)
   vi.mocked(storeModule.checkpointSpatialWorkbench).mockRejectedValueOnce(Error('The original spatial checkpoint is unconfirmed.'))
-  await stageButton('Continue original Club preparation')
+  await stageButton('Continue original Mote preparation')
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!.disabled).toBe(true)
   expect(retained().takeoverSource.clubPreparation).toEqual(prepared)
   const current = (await f.spatial.read())!, restored = current.graph
   restored.bindings.push({ spaceId: f.b.spaceId, zoneId: f.b.zoneId })
   await f.spatial.commit({ expectedRevision: current.revision, graph: restored })
-  await stageButton('Continue original Club preparation')
+  await stageButton('Continue original Mote preparation')
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!.disabled).toBe(false)
   expect(retained().takeoverSource.clubPreparation).toEqual(prepared)
 })
