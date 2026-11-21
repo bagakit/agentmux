@@ -15,6 +15,10 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
       const target = /function historyNavigation\([^\n]+\) \{/
       if ((source.match(new RegExp(target.source,'g')) ?? []).length !== 1) throw Error('Missing unique actual navigation owner')
       code = source.replace(target, head => head + '\n  ' + counter('navigationCalls'))
+      const size = 'Buffer.byteLength(JSON.stringify(entry))'
+      if (code.split(size).length !== 2) throw Error('Missing unique wire entry measurement')
+      code = code.replace(size, 'measureWireEntry(entry)') +
+        '\nfunction measureWireEntry(entry: ConversationUnitEntry) { ' + counter('wireMeasurements') + ' return ' + size + ' }'
     }
     if (path.endsWith('conversation-stream.ts')) {
       const target = 'export function conversationRevision(value: unknown): string {'
@@ -24,9 +28,15 @@ export default defineConfig({ ...original, cacheDir: '.cache/conversation-readin
     const mutation = process.env.AGENTMUX_READING_COST_MUTATION
     const edits: Record<string, [string,string,string]> = {
       'repeat-navigation': ['packages/core/src/conversation-reader.ts', 'const navigation = snapshot.navigation', 'const navigation = historyNavigation(snapshot.rows, snapshot.history)'],
-      'restore-unused-locators': ['packages/core/src/conversation-reader.ts', 'const batch: Batch = { ...loaded.batch, index: 0, offset: 0, digests: [] }', "const batch: Batch = { ...loaded.batch, records: loaded.rows.map(r => ({ id: r.id, reference: r.reference!, revision: r.revision, order: r.order, source: r.original.kind })), index: 0, offset: 0, digests: [] }"]
+      'restore-unused-locators': ['packages/core/src/conversation-reader.ts', 'const batch: Batch = { ...loaded.batch, index: 0, offset: 0, digests: [] }', "const batch: Batch = { ...loaded.batch, records: loaded.rows.map(r => ({ id: r.id, reference: r.reference!, revision: r.revision, order: r.order, source: r.original.kind })), index: 0, offset: 0, digests: [] }"],
+      'repeat-unchanged-body': ['packages/core/src/conversation-reader.ts', 'if (relativeView && state.viewRevision === view.revision', 'if (false && relativeView && state.viewRevision === view.revision']
     }
-    const selected = mutation === 'legacy-all' ? Object.values(edits) : mutation && edits[mutation] ? [edits[mutation]!] : []
+    const selected = mutation === 'legacy-all' ? [edits['repeat-navigation']!, edits['restore-unused-locators']!] :
+      mutation === 'pin-unchanged-receipt' ? [
+        ['packages/core/src/conversation-reader.ts', 'const key = randomBytes(32)', 'const receipts = new Map<string, ConversationChangesPage>(); const key = randomBytes(32)'],
+        ['packages/core/src/conversation-reader.ts', 'if (!state.snapshotId) {', 'const cachedReceipt = receipts.get(requestKey); if (cachedReceipt) return cachedReceipt; if (!state.snapshotId) {'],
+        ['packages/core/src/conversation-reader.ts', 'return unchanged(prior[1], prior[0])', '{ const receipt = unchanged(prior[1], prior[0]); receipts.set(requestKey, receipt); return receipt }']
+      ] : mutation && edits[mutation] ? [edits[mutation]!] : []
     if (mutation && !selected.length) throw Error('Unknown work counter mutation')
     let changed = false
     for (const edit of selected) if (path === edit[0]) { if (code.split(edit[1]).length !== 2) throw Error('Missing unique work counter mutation'); code = code.replace(edit[1],edit[2]); changed = true }

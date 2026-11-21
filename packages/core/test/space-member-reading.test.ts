@@ -3,6 +3,7 @@ import { connectSpaceMember } from '../src/space-member-client.js'
 import { createSpaceSessionsFixture } from './helpers/space-session-fixture.js'
 import type { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
 import { parseSpaceMemberParams } from '../src/space-member-codec.js'
+import { consumeConversationWindowPage, requestRelativeConversationView } from '../src/conversation.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 
 const cleanup: Array<() => unknown | Promise<unknown>> = []
@@ -24,6 +25,12 @@ it('the original bounded conversation is readable without a current Run or Nativ
   const outcome = await (async () => {
     const client = await connectSpaceMember(f.b.rpc, target); cleanup.push(() => client.dispose())
     const page = await client.readAgentConversation({ hostId: 'local', agentSessionId: sid, limit: 3, maxBytes: 64 * 1024 })
+    const accepted = consumeConversationWindowPage(page)
+    if (accepted.kind !== 'complete' || !page.window.view) throw Error('The original member window is incomplete.')
+    const check = await client.readConversationChanges({ hostId: 'local', agentSessionId: sid, view: requestRelativeConversationView(page.window.view),
+      checkpoint: page.window.checkpoint, maxBytes: 64 * 1024 })
+    expect(check).toMatchObject({ update: 'unchanged', items: [], window: { view: page.window.view, revision: page.window.revision } })
+    expect(consumeConversationWindowPage(check, undefined, accepted.snapshot)).toEqual(accepted)
     if (page.window.view) await client.releaseConversationView({ hostId: 'local', agentSessionId: sid, view: page.window.view })
     return page
   })().then(value => ({ value }), error => ({ error }))

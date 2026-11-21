@@ -1,19 +1,21 @@
-import { fixtureEpoch as _followupFixtureEpoch } from "../../../test/fixture-values.mjs"
-// @vitest-environment happy-dom
+import { fixtureEpoch as _followupFixtureEpoch } from '../../../test/fixture-values.mjs'
 import { appendFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
-import { consumeConversationWindowPage, type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
+import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
+import { connectHostedAgentMux } from '../src/hosted-client.js'
+import { CONVERSATION_MAX_WINDOW_RECORDS, consumeConversationWindowPage, requestRelativeConversationView,
+  type ConversationWindowAssembly, type ConversationWindowSnapshot } from '../src/conversation.js'
 import type { AgentTimelineItem } from '../src/types.js'
+import { conversationReaderCli } from './helpers/conversation-reader-cli.js'
 const closes: Array<() => unknown | Promise<unknown>> = []
 const samples: unknown[] = []
-type Probe = { navigationCalls: number; locatorRecords: number; revisionCalls: number }
-const probe = (): Probe => ({ navigationCalls: 0, locatorRecords: 0, revisionCalls: 0 })
+type Probe = { navigationCalls: number; locatorRecords: number; revisionCalls: number; wireMeasurements: number }
+const probe = (): Probe => ({ navigationCalls: 0, locatorRecords: 0, revisionCalls: 0, wireMeasurements: 0 })
 afterEach(async () => {
-  window.getSelection()?.removeAllRanges()
   for (const close of closes.splice(0).reverse()) await close()
   vi.restoreAllMocks(); Reflect.deleteProperty(globalThis, '__amuxConversationCost')
   if (process.env.AGENTMUX_READING_COST_SAMPLES) await writeFile(process.env.AGENTMUX_READING_COST_SAMPLES, JSON.stringify(samples, null, 2) + '\n')
@@ -46,9 +48,29 @@ async function fixture(total: number, unrelated: number) {
   expect(snapshot!.units.flatMap(unit => unit.records)).toHaveLength(total)
   return { ...f, rpc, ref, snapshot: snapshot! }
 }
-it.each([[12, 0], [12, 32], [1198, 32]] as const)('a %i-record public window with %i unrelated Sessions derives navigation once and admits only related source work', async (total, unrelated) => {
+it.each([[16, 0], [16, 32], [104, 32], [CONVERSATION_MAX_WINDOW_RECORDS, 32]] as const)('a %i-record public window with %i unrelated Sessions reuses the accepted body and reads a later append', async (total, unrelated) => {
   const f = await fixture(total, unrelated), cost = probe()
   Reflect.set(globalThis, '__amuxConversationCost', cost)
+  const input = { ...f.ref, view: requestRelativeConversationView(f.snapshot.window.view!), checkpoint: f.snapshot.window.checkpoint,
+    limit: 100, maxBytes: 64 * 1024 }
+  expect(input.view).not.toBe(f.snapshot.window.view)
+  const receipts: number[] = []
+  let replay: string | undefined
+  for (let n = 0; n < 2; n++) {
+    const receipt = await f.rpc.call('agent.conversation.changes', input)
+    expect(receipt.update, 'An unchanged read must not re-send the original bodies').toBe('unchanged')
+    expect(receipt.items).toEqual([])
+    expect(receipt.window.view).toBe(f.snapshot.window.view)
+    expect(receipt.window.checkpoint).toEqual(f.snapshot.window.checkpoint)
+    const result = consumeConversationWindowPage(receipt, undefined, f.snapshot)
+    expect(result.kind === 'complete' && result.snapshot).toBe(f.snapshot)
+    receipts.push(Buffer.byteLength(JSON.stringify(receipt)))
+    replay = receipt.window.replay
+  }
+  expect(cost.revisionCalls, 'An unchanged read must not rebuild original event revisions').toBe(0)
+  expect(cost.navigationCalls, 'An unchanged read must preserve accepted navigation without deriving it again').toBe(0)
+  expect(cost.wireMeasurements, 'An unchanged read must measure zero original wire entries').toBe(0)
+  const unchangedWork = { ...cost }
   const map = Array.prototype.map
   vi.spyOn(Array.prototype, 'map').mockImplementation(function (this: unknown[], callback: any, context?: unknown) {
     const result = map.call(this, callback, context) as any[], value = result[0]
@@ -63,8 +85,8 @@ it.each([[12, 0], [12, 32], [1198, 32]] as const)('a %i-record public window wit
   await appendFile(f.path, jsonl([native('related-native-delta', 'Original delta body '.repeat(6000))]))
   const started = performance.now(); let assembly: ConversationWindowAssembly | undefined, cursor: string | undefined, accepted: ConversationWindowSnapshot | undefined, bytes = 0, pages = 0
   for (let fragment = 0; fragment < 200; fragment++) {
-    const page = await f.rpc.call('agent.conversation.changes', { ...f.ref, view: f.snapshot.window.view!, checkpoint: f.snapshot.window.checkpoint,
-      limit: 100, maxBytes: 64 * 1024, ...(cursor ? { cursor } : {}) })
+    const page = await f.rpc.call('agent.conversation.changes', { ...input, ...(cursor ? { cursor } : {}) })
+    expect(page.update, 'The next read of the same cut must discover a newly appended original').toBeUndefined()
     bytes += Buffer.byteLength(JSON.stringify(page)); pages++
     const result = consumeConversationWindowPage(page, assembly)
     if (result.kind === 'complete') { accepted = result.snapshot; break }
@@ -72,11 +94,11 @@ it.each([[12, 0], [12, 32], [1198, 32]] as const)('a %i-record public window wit
   }
   const elapsedMs = performance.now() - started
   expect(accepted).toBeTruthy(); expect(pages).toBeGreaterThan(1)
-  samples.push({ total, unrelated, retainedAfter: accepted!.units.flatMap(unit => unit.records).length, wirePages: pages, wireBytes: bytes, elapsedMs,
+  samples.push({ total, unrelated, unchangedReceiptBytes: receipts, unchangedWork, retainedAfter: accepted!.units.flatMap(unit => unit.records).length, wirePages: pages, wireBytes: bytes, elapsedMs,
     ...cost, sourceCalls: { nativePage: pageRead.mock.calls.length, nativeChanges: changes.mock.calls.length, captured: capturedRead.mock.calls.length }, metadataTargets: [...new Set(targets.mock.calls.map(call => call[0]))], enumerations: all.mock.calls.length })
   const originalRecords = new Map(f.snapshot.units.flatMap(unit => unit.records).map(record => [record.id, record]))
   const afterRecords = accepted!.units.flatMap(unit => unit.records)
-  expect(afterRecords).toHaveLength(total + 1)
+  expect(afterRecords).toHaveLength(Math.min(total + 1, CONVERSATION_MAX_WINDOW_RECORDS))
   const delta = afterRecords.find(record => record.original.item.id === 'related-native-delta')!
   expect(delta).toBeTruthy()
   expect(delta.original.kind === 'native' && delta.original.item.contentParts).toEqual([{ kind: 'text', text: 'Original delta body '.repeat(6000), contentEligibility: 'unconfirmed' }])
@@ -87,4 +109,62 @@ it.each([[12, 0], [12, 32], [1198, 32]] as const)('a %i-record public window wit
   expect(cost.navigationCalls, 'An immutable Snapshot needs one adjacency derivation across all wire fragments').toBe(1)
   expect(cost.locatorRecords, 'Discarded Batch locator copies are not consumed by the public frame').toBe(0)
   expect(f.controls.map(control => control.mock.calls.length)).toEqual([0, 0, 0, 0, 0, 0])
+  const replayed = await f.rpc.call('agent.conversation.changes', { ...input, cursor: replay })
+  expect(replayed).toMatchObject({ update: 'unchanged', items: [], checkpoint: input.checkpoint,
+    window: { view: f.snapshot.window.view, revision: f.snapshot.window.revision, replay } })
+  expect(() => consumeConversationWindowPage(replayed)).toThrow()
+  expect(() => consumeConversationWindowPage(replayed, undefined, accepted)).toThrow()
+  await expect(f.rpc.call('agent.conversation.changes', { ...input, view: f.snapshot.window.view!, cursor: replay })).rejects.toThrow()
+  await expect(f.rpc.call('agent.conversation.changes', { ...input, agentSessionId: 'other-session', cursor: replay })).rejects.toThrow()
+})
+
+it('keeps a captured-only original readable across a Hosted connection and a later real captured append', async () => {
+  const f = await nativeHistoryFixture('claude', ''); closes.push(f.close)
+  const session = await f.store.readMetadata(f.session.agentSessionId)
+  await f.store.compareAndSwap(session!, { ...session!, nativeHandle: undefined })
+  const ref = { hostId: 'local', agentSessionId: f.session.agentSessionId }
+  const append = (id: string) => f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: captured(ref.agentSessionId, id) })
+  await append('original-captured')
+  const owner = new AgentMuxHostedRuntimeService(f.client, f.storePath, () => ({ runtimeId: 'captured-runtime', ownerInstanceId: 'captured-owner',
+    protocolVersion: 2, processId: process.pid, availability: 'connected', ctxmux: null }))
+  closes.push(() => owner.dispose())
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), hostedRuntime: () => owner,
+    http: { host: '127.0.0.1', port: 0, token: 'captured-test-token' }, coreClients: () => [{ hostId: 'local', client: f.client }] })
+  await server.start(); closes.push(() => server.stop())
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'http', url: `http://127.0.0.1:${server.httpAddress!.port}/`, token: 'captured-test-token' } })
+  closes.push(() => rpc.dispose())
+  const hosted = await connectHostedAgentMux({ rpc, connectOnDemand: true, expectedRuntimeId: 'captured-runtime' })
+  closes.push(() => hosted.dispose())
+  const original = consumeConversationWindowPage(await hosted.readAgentConversation(ref))
+  if (original.kind !== 'complete') throw Error('The one captured original did not fit')
+  const base = original.snapshot, view = base.window.view!
+  expect(base.coverage).toContainEqual(expect.objectContaining({ source: expect.objectContaining({ kind: 'native-unavailable' }), current: 'unavailable' }))
+  const input = { ...ref, checkpoint: base.window.checkpoint, view: requestRelativeConversationView(view) }
+  const receipt = await hosted.readConversationChanges(input)
+  expect(receipt).toMatchObject({ update: 'unchanged', items: [], coverage: base.coverage, window: { view } })
+  expect(consumeConversationWindowPage(receipt, undefined, base)).toEqual({ kind: 'complete', snapshot: base })
+  await append('later-captured')
+  const changed = await hosted.readConversationChanges(input)
+  expect(changed.update).toBeUndefined()
+  const snapshot = consumeConversationWindowPage(changed)
+  expect(snapshot.kind === 'complete' && snapshot.snapshot.units.flatMap(unit => unit.records.map(record => record.original.item.id))).toEqual(['later-captured', 'original-captured'])
+  const legacy = await hosted.readConversationChanges({ ...ref, view: changed.window.view!, checkpoint: changed.checkpoint })
+  expect(legacy.update).toBeUndefined()
+  expect(legacy.items).toHaveLength(2)
+  await f.store.applyTimelineMutation({ type: 'update', agentSessionId: ref.agentSessionId, itemId: 'original-captured',
+    updatedAt: _followupFixtureEpoch(0, 0, 2), content: 'Original captured identity at its later revision' })
+  const revised = await hosted.readConversationChanges({ ...ref, view: requestRelativeConversationView(legacy.window.view!), checkpoint: legacy.checkpoint })
+  expect(revised.update).toBeUndefined()
+  expect(revised.items).toContainEqual(expect.objectContaining({ kind: 'item', item: expect.objectContaining({ records: [
+    expect.objectContaining({ original: expect.objectContaining({ item: expect.objectContaining({ id: 'original-captured', content: 'Original captured identity at its later revision' }) }) })
+  ] }) }))
+
+  const cut = revised.checkpoint
+  const fixedInput = { ...ref, checkpoint: cut, through: cut }
+  await expect(hosted.readConversationChanges({ ...fixedInput, view: requestRelativeConversationView(revised.window.view!) })).rejects.toThrow()
+  const cli = await conversationReaderCli(f.root); closes.push(cli.close)
+  const output = await cli.run(['agent', 'conversation', 'changes', '--input', '-'], JSON.stringify(fixedInput))
+  expect(output.code, output.stderr || output.stdout).toBe(0)
+  expect(JSON.parse(output.stdout).result).toMatchObject({ checkpoint: cut, items: [], more: false })
+  expect(JSON.parse(output.stdout).result.update).toBeUndefined()
 })
