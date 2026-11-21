@@ -256,6 +256,31 @@ describe('cold Browser ownership through the original Main owner', () => {
     manager.setBounds('page-0', { x: 0, y: 0, width: 600, height: 400 })
     expect(views[0]!.webContents.enableDeviceEmulation).toHaveBeenCalled()
   })
+  it.each(['untitled', 'redirect'] as const)('keeps a saved title until the original page confirms an %s document', async outcome => {
+    const { manager, views } = fixture(), ports = mainPorts(manager)
+    vi.spyOn(native.Contents.prototype, 'loadURL').mockImplementation(async function (this: InstanceType<typeof native.Contents>, url) {
+      this.getTitle = () => ''
+      this.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url })
+      this.url = url
+      this.mainFrame.url = url
+      this.emit('did-navigate', {}, url)
+    })
+    const restored = await ports.ensureBrowser('page-0')
+    expect(restored).toMatchObject({ url: 'https://fixture.invalid/page-0', title: 'Original page 0' })
+    const contents = views[0]!.webContents
+    if (outcome === 'untitled') {
+      contents.emit('did-stop-loading')
+    } else {
+      const url = 'https://fixture.invalid/other'
+      contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false, url })
+      contents.url = url
+      contents.mainFrame.url = url
+      contents.emit('did-navigate', {}, url)
+    }
+    const confirmed = await ports.ensureBrowser('page-0')
+    expect(confirmed).toMatchObject({ id: restored.id, title: '' })
+    expect(views).toHaveLength(1)
+  })
   it('returns a healthy original page before Core/profile observation and never reloads or closes its state', async () => {
     const { manager, views } = fixture(), original = await manager.create('page-0', 'https://fixture.invalid/live', 'workspace', 'original')
     const contents = views[0]!.webContents
