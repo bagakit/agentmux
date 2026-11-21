@@ -16,6 +16,7 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   stat,
   symlink,
   writeFile
@@ -615,20 +616,27 @@ async function detachCreatedImage(imagePath) {
 }
 
 async function verifyDmg(dmgPath, temporaryRoot, source, signedWorkspaceMoveHelperSha256, signingPlan) {
-  const mountPoint = join(temporaryRoot, 'mounted-dmg')
   const verificationRoot = join(temporaryRoot, 'verification')
   const applicationsRoot = join(verificationRoot, 'Applications')
   const installedApp = join(applicationsRoot, `${PRODUCT_NAME}.app`)
-  await mkdir(mountPoint)
   await mkdir(applicationsRoot, { recursive: true })
-  await run('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mountPoint, dmgPath], { capture: true })
+  // The build volume can be a disk image that disallows nested mounts.
+  const mountPoint = await mkdtemp('/private/tmp/agentmux-dmg-')
   try {
-    const entries = (await readdir(mountPoint)).sort()
-    assert(entries.includes(`${PRODUCT_NAME}.app`), 'DMG does not contain AgentMux.app.')
-    assert(entries.includes('Applications'), 'DMG does not contain the Applications link.')
-    await run('ditto', [join(mountPoint, `${PRODUCT_NAME}.app`), installedApp], { capture: true })
+    await run('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mountPoint, dmgPath], { capture: true })
+    try {
+      const entries = (await readdir(mountPoint)).sort()
+      assert(entries.includes(`${PRODUCT_NAME}.app`), 'DMG does not contain AgentMux.app.')
+      assert(entries.includes('Applications'), 'DMG does not contain the Applications link.')
+      await run('ditto', [join(mountPoint, `${PRODUCT_NAME}.app`), installedApp], { capture: true })
+    } finally {
+      await run('hdiutil', ['detach', mountPoint], { capture: true })
+    }
   } finally {
-    await run('hdiutil', ['detach', mountPoint], { capture: true })
+    // Only remove the empty directory, even if attachment or detachment was unconfirmed.
+    await rmdir(mountPoint).catch(error => {
+      process.stderr.write(`DMG mountpoint retained at ${mountPoint}: ${error.message}\n`)
+    })
   }
   await verifyIdentity(installedApp)
   await auditBundle(installedApp)
