@@ -143,7 +143,9 @@ async function scene(width,mode,readonly=false) {
     retained(before,await facts())
   }
   if(mode==='reveal') {
-    await evaluate('terminalNotice.releaseReveal()');await wait(`!${track}`);await typed('r')
+    await evaluate('terminalNotice.releaseReveal()')
+    await wait(`!(${track})?.textContent.includes(${JSON.stringify(expected)})`)
+    await typed('r')
   }
   if(readonly) {
     const writes=await evaluate('terminalNotice.facts().writes.length');await evaluate(`${textarea}.focus()`);await key('z','z');await paint()
