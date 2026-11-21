@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { draft } from './fixtures/conversation-progressive-reading/scene.mjs'
@@ -113,7 +114,7 @@ function distributions(pairs) {
 }
 
 // The manifest binds paths to executed receipts. It cannot supply the measurements or verdict.
-async function compare(input) {
+async function compare(input, expectedCandidate) {
   const { pairs, restart } = JSON.parse(await readFile(input, 'utf8'))
   assert.ok(Array.isArray(pairs) && pairs.length >= 3, 'At least three paired runs are required')
   const filenames = pairs.flatMap(pair => [pair.baseline, pair.candidate]).map(file => path.resolve(path.dirname(input), file))
@@ -122,7 +123,9 @@ async function compare(input) {
     JSON.parse(await readFile(path.resolve(path.dirname(input), file), 'utf8'))))))
   assert.equal(new Set(receipts.map(([baseline]) => baseline.candidate)).size, 1)
   assert.equal(new Set(receipts.map(([, candidate]) => candidate.candidate)).size, 1)
-  const restored = verifyConversationRestart(JSON.parse(await readFile(path.resolve(path.dirname(input), restart), 'utf8')), receipts[0][1].candidate)
+  const candidateCommit = receipts[0][1].candidate
+  if (expectedCandidate) assert.equal(candidateCommit, expectedCandidate, 'The candidate receipts must belong to the current checkout HEAD')
+  const restored = verifyConversationRestart(JSON.parse(await readFile(path.resolve(path.dirname(input), restart), 'utf8')), candidateCommit)
   const summary = scenes.map(scene => {
     const trials = receipts.map(([original, revised]) => {
       const baseline = trial(original, scene), candidate = trial(revised, scene)
@@ -142,8 +145,11 @@ async function compare(input) {
 }
 
 if (import.meta.main) {
-  assert.equal(process.argv[2], '--input')
-  const result = await compare(path.resolve(process.argv[3]))
+  const [option, input, binding, ...extra] = process.argv.slice(2)
+  assert.ok(option === '--input' && input && (binding === undefined || binding === '--require-current-head') && !extra.length,
+    'Usage: node verify-conversation-continuity-costs.mjs --input FILE [--require-current-head]')
+  const expectedCandidate = binding ? execFileSync('git', ['rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' }).trim() : undefined
+  const result = await compare(path.resolve(input), expectedCandidate)
   console.log(JSON.stringify(result, null, 2))
   assert.ok(result.passed, 'Conversation cost regressed consistently beyond the observed baseline range')
 }
