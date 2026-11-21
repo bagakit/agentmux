@@ -13,7 +13,7 @@ import { currentDemandIndex, currentDemandKey } from '../lib/goal-current-work'
 import { goalNextStepFact, type GoalNextStepSource, type GoalStage } from '../lib/goal-presentation'
 import type { GoalFreshness } from '../lib/goal-freshness'
 import { GOAL_GROUP_LABELS, GoalStageMark, type GoalGroup } from '../lib/goal-groups'
-import { DEMAND_STATUS_LABELS, type DemandProjection, type DemandStatus } from '../lib/global-demand-board'
+import type { DemandProjection, GoalBoardColumn } from '../lib/global-demand-board'
 import { useAppStore } from '../store'
 import { GoalResponsibilitySummary } from './GoalResponsibilitySummary'
 import { GoalPlanRing } from './GoalPlanGraph'
@@ -159,13 +159,13 @@ export function GoalRow({ demand, freshness, selected, selectedSessionId, acknow
 }
 
 /** The grouped list, the work-status board and the empty states of the same filtered collection. */
-export function GoalsCollectionBody({ view, groups, columns, visibleStatuses, hasGoals, hasMatches, hasHistory, query, filterCount, hideStart, onClearConditions, renderRow }: {
-  view: 'list' | 'board'; groups: readonly GoalGroup[]; columns: Record<DemandStatus, DemandProjection[]>; visibleStatuses: readonly DemandStatus[]
+export function GoalsCollectionBody({ view, groups, columns, hasGoals, hasMatches, hasHistory, query, filterCount, hideStart, onClearConditions, renderRow }: {
+  view: 'list' | 'board'; groups: readonly GoalGroup[]; columns: readonly GoalBoardColumn[]
   hasGoals: boolean; hasMatches: boolean; hasHistory: boolean; query: string; filterCount: number; hideStart: boolean
   onClearConditions(): void; renderRow(demand: DemandProjection): ReactNode
 }) {
-  const occupied = visibleStatuses.filter(status => columns[status].length > 0)
-  const empty = visibleStatuses.filter(status => columns[status].length === 0)
+  const occupied = columns.filter(column => column.goals.length > 0)
+  const empty = columns.filter(column => column.goals.length === 0)
   if (!hasMatches) {
     if (hasHistory) return null
     if (hasGoals) return <SurfaceState layout="inline" className="goals-empty" title="No goals match this view."
@@ -181,11 +181,11 @@ export function GoalsCollectionBody({ view, groups, columns, visibleStatuses, ha
         <header className="goals-board__heading"><h2>Work status</h2>
           {empty.length ? <details className="goals-board__empty-states" aria-label="Empty work statuses">
             <summary>{empty.length} empty {empty.length === 1 ? 'status' : 'statuses'}</summary>
-            <div>{empty.map(status => <span key={status} data-empty-status={status}>{DEMAND_STATUS_LABELS[status]} <strong>0</strong></span>)}</div>
+            <div>{empty.map(column => <span key={column.id} data-empty-status={column.id}>{column.label} <strong>0</strong></span>)}</div>
           </details> : null}
         </header>
-        <div className="goals-board__lanes">{occupied.map(status => <section className="goals-board-column" key={status} data-status={status} aria-label={`${DEMAND_STATUS_LABELS[status]} goals`}>
-          <header><strong>{DEMAND_STATUS_LABELS[status]}</strong><span>{columns[status].length}</span></header>{columns[status].map(renderRow)}
+        <div className="goals-board__lanes">{occupied.map(column => <section className="goals-board-column" key={column.id} data-status={column.id} aria-label={`${column.label} goals`}>
+          <header><strong>{column.label}</strong><span>{column.goals.length}</span></header>{column.goals.map(renderRow)}
         </section>)}</div>
       </div>
 }

@@ -3,7 +3,7 @@ import type { DemandContentReference } from '@agentmux/demand'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import type { AgentMuxDemand, AgentMuxDemandDecision } from '@agentmux/core/control'
 import type { DemandActivity, DemandDecision } from '@agentmux/demand'
-import type { DemandAlignment, DemandGrounding, GoalClosure } from '@agentmux/demand/goals'
+import { goalConclusion, type DemandAlignment, type DemandGrounding, type GoalClosure } from '@agentmux/demand/goals'
 
 export const DEMAND_STATUS_IDS = ['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled'] as const
 export type DemandStatus = (typeof DEMAND_STATUS_IDS)[number]
@@ -96,9 +96,24 @@ export function projectDemands(
     }))
 }
 
-export function demandColumns(demands: readonly DemandProjection[]): Record<DemandStatus, DemandProjection[]> {
-  return DEMAND_STATUS_IDS.reduce((columns, status) => {
-    columns[status] = demands.filter((demand) => demand.status === status)
-    return columns
-  }, {} as Record<DemandStatus, DemandProjection[]>)
+export type GoalBoardColumn = { id: DemandStatus | 'needs-closeout'; label: string; goals: DemandProjection[] }
+
+export function goalBoardColumns(demands: readonly DemandProjection[], filter: DemandStatus | 'all'): GoalBoardColumn[] {
+  const byStatus = new Map<DemandStatus, DemandProjection[]>()
+  for (const demand of demands) {
+    const group = byStatus.get(demand.status)
+    if (group) group.push(demand)
+    else byStatus.set(demand.status, [demand])
+  }
+  const statuses = filter === 'all' ? DEMAND_STATUS_IDS : [filter]
+  return statuses.flatMap((status): GoalBoardColumn[] => {
+    const goals = byStatus.get(status) ?? []
+    if (status !== 'done') return [{ id: status, label: DEMAND_STATUS_LABELS[status], goals }]
+    const pending: DemandProjection[] = [], finished: DemandProjection[] = []
+    for (const goal of goals) (goalConclusion(goal).closed ? finished : pending).push(goal)
+    return [
+      ...(pending.length ? [{ id: 'needs-closeout' as const, label: 'Needs closeout', goals: pending }] : []),
+      { id: 'done', label: 'Finished', goals: finished },
+    ]
+  })
 }

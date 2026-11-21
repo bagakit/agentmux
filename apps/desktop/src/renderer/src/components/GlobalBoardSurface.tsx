@@ -12,7 +12,7 @@ import { adjacentGoalId, createGoalRetainedStartsSelector, goalQueuePosition, st
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { useAppStore } from '../store'
 import { executionFocusSessionId } from '../lib/agent-focus'
-import { DEMAND_STATUS_IDS, DEMAND_STATUS_LABELS, demandColumns, projectDemands, type DemandProjection, type DemandStatus } from '../lib/global-demand-board'
+import { DEMAND_STATUS_IDS, DEMAND_STATUS_LABELS, goalBoardColumns, projectDemands, type DemandProjection, type DemandStatus } from '../lib/global-demand-board'
 import { useGoalFreshness } from '../lib/goal-freshness'
 import { requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
 import { DIRECT_GOAL_TITLE, directGoalRequest, retryDirectGoal, saveDirectGoal, startDirectGoal, subscribeDirectGoalRequest } from '../lib/goals-direct-pmo'
@@ -108,7 +108,7 @@ export function GlobalBoardSurface() {
     loadHistory()
     if (first) requestAnimationFrame(() => surfaceRef.current?.querySelector<HTMLElement>(`[data-demand-id="${CSS.escape(first.id)}"]`)?.focus())
   }
-  const columns = useMemo(() => demandColumns(visibleDemands), [visibleDemands])
+  const columns = useMemo(() => goalBoardColumns(visibleDemands, statusFilter), [visibleDemands, statusFilter])
   const summaryGroups = groups.filter(group => group.stage !== 'finished')
   // A Goal that was already shown and moved group because its facts changed gets one short cue.
   const shownStages = useRef(new Map<string, GoalStage>())
@@ -124,7 +124,6 @@ export function GlobalBoardSurface() {
     const id = adjacentGoalId(navigation, from.dataset.demandId ?? null, step)
     if (id) surfaceRef.current?.querySelector<HTMLElement>(`[data-demand-id="${CSS.escape(id)}"]`)?.focus()
   }
-  const visibleStatuses = statusFilter === 'all' ? DEMAND_STATUS_IDS : [statusFilter]
   const appliedFilters = [
     ...(!tickets && stageFilter ? [{ label: GOAL_GROUP_LABELS[stageFilter], clear: () => setStageFilter(null) }] : []),
     ...(!tickets && statusFilter !== 'all' ? [{ label: DEMAND_STATUS_LABELS[statusFilter], clear: () => setStatusFilter('all') }] : []),
@@ -217,7 +216,7 @@ export function GlobalBoardSurface() {
           const scroller = event.currentTarget
           if (scroller.scrollTop > 0 && shownHistory.length < history.length && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 100) loadHistory()
         }}>
-          <GoalsCollectionBody view={view} groups={groups} columns={columns} visibleStatuses={visibleStatuses} hasGoals={projectedDemands.length > 0} hasMatches={visibleDemands.length > 0} hasHistory={history.length > 0} query={query} filterCount={appliedFilters.length} hideStart={creation?.phase === 'save' && !creation.notSaved} onClearConditions={clearConditions} renderRow={renderRow} />
+          <GoalsCollectionBody view={view} groups={groups} columns={columns} hasGoals={projectedDemands.length > 0} hasMatches={visibleDemands.length > 0} hasHistory={history.length > 0} query={query} filterCount={appliedFilters.length} hideStart={creation?.phase === 'save' && !creation.notSaved} onClearConditions={clearConditions} renderRow={renderRow} />
           {history.length ? <section className="goals-history" aria-labelledby="goals-history-heading">
             <header><h2 id="goals-history-heading">History</h2><span>{shownHistory.length} of {history.length}</span></header>
             {shownHistory.map(renderRow)}
