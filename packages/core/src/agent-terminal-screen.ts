@@ -157,6 +157,7 @@ export class AgentTerminalScreen {
 }
 
 export type AgentTerminalFrameMarkers = { start: string; end: string }
+type FrameMarkerBytes = { start: Buffer; end: Buffer }
 
 export type AgentTerminalScreenEvidenceEvent =
   | { type: 'restore'; checkpoint: AgentMuxTerminalCheckpoint; restoreBytes: Uint8Array }
@@ -196,8 +197,7 @@ type AgentTerminalScreenFailure =
  */
 export class AgentTerminalScreenEvidence {
   private readonly screen: AgentTerminalScreen
-  private readonly startMarker: Buffer | null
-  private readonly endMarker: Buffer | null
+  private readonly frameMarkers: FrameMarkerBytes | null
   private readonly listeners = new Set<() => void>()
   private tail = Promise.resolve()
   private frameCarry = Buffer.alloc(0)
@@ -212,8 +212,7 @@ export class AgentTerminalScreenEvidence {
     authoritative = initialByte === 0, resizeRevision = 0) {
     this.screen = new AgentTerminalScreen(cols, rows, initialByte, authoritative, resizeRevision)
     this.geometryOutputBoundary = initialByte
-    this.startMarker = frame ? Buffer.from(frame.start) : null
-    this.endMarker = frame ? Buffer.from(frame.end) : null
+    this.frameMarkers = frame ? { start: Buffer.from(frame.start), end: Buffer.from(frame.end) } : null
   }
 
   get throughByte(): number {
@@ -331,7 +330,7 @@ export class AgentTerminalScreenEvidence {
           ? this.screen.throughByte > options.boundaryByte
           : this.screen.throughByte >= options.boundaryByte
         const frameObserved = !options.requireFrameAfterBoundary ||
-          this.startMarker === null ||
+          this.frameMarkers === null ||
           (this.completeFrame !== null && this.completeFrame.startByte >= options.boundaryByte &&
             this.completeFrame.startByte >= this.geometryOutputBoundary)
         if (crossedBoundary && frameObserved && (!options.requireCompleteFrame ||
@@ -389,8 +388,9 @@ export class AgentTerminalScreenEvidence {
   private get frameClosed(): boolean {
     if (!this.completeFrame || this.pendingFrameStartByte !== null) return false
     // A split start marker is still a pending update, including across resize.
-    if (this.startMarker) for (let length = 1; length < this.startMarker.byteLength; length++) {
-      if (this.frameCarry.byteLength >= length && this.frameCarry.subarray(-length).equals(this.startMarker.subarray(0, length))) return false
+    const start = this.frameMarkers?.start
+    if (start) for (let length = 1; length < start.byteLength; length++) {
+      if (this.frameCarry.byteLength >= length && this.frameCarry.subarray(-length).equals(start.subarray(0, length))) return false
     }
     return true
   }
@@ -400,15 +400,25 @@ export class AgentTerminalScreenEvidence {
    * 只记录游标：最近一个未闭合帧的起点和最近一个完整帧的起止字节，不留字节内容。
    */
   private scanFrames(event: { startByte: number; dataBytes: Uint8Array }): void {
-    if (!this.startMarker || !this.endMarker) return
+    const markers = this.frameMarkers
+    if (!markers) return
     const chunk = Buffer.from(event.dataBytes.buffer, event.dataBytes.byteOffset, event.dataBytes.byteLength)
-    const buffer = this.frameCarry.byteLength ? Buffer.concat([this.frameCarry, chunk]) : chunk
-    const baseByte = event.startByte - this.frameCarry.byteLength
-    let cursor = 0
+    const keep = Math.max(markers.start.byteLength, markers.end.byteLength) - 1
+    const carryLength = this.frameCarry.byteLength
+    // Only markers beginning before the chunk boundary can need both buffers.
+    const seam = carryLength ? Buffer.concat([this.frameCarry, chunk.subarray(0, keep)]) : null
+    const seamEnd = seam ? this.scanFrameMarkers(markers, seam, event.startByte - carryLength, 0, carryLength) : 0
+    const cursor = this.scanFrameMarkers(markers, chunk, event.startByte, Math.max(0, seamEnd - carryLength))
+    const tail = seam && chunk.byteLength <= keep && cursor === 0 ? seam.subarray(seamEnd) : chunk.subarray(cursor)
+    this.frameCarry = Buffer.from(tail.subarray(Math.max(0, tail.byteLength - keep)))
+  }
+
+  private scanFrameMarkers(markers: FrameMarkerBytes, buffer: Buffer, baseByte: number, cursor: number,
+    limit = buffer.byteLength): number {
     for (;;) {
-      const marker = this.pendingFrameStartByte === null ? this.startMarker : this.endMarker
+      const marker = this.pendingFrameStartByte === null ? markers.start : markers.end
       const index = buffer.indexOf(marker, cursor)
-      if (index < 0) break
+      if (index < 0 || index >= limit) return cursor
       if (this.pendingFrameStartByte === null) {
         this.pendingFrameStartByte = baseByte + index
       } else {
@@ -420,7 +430,5 @@ export class AgentTerminalScreenEvidence {
       }
       cursor = index + marker.byteLength
     }
-    const keep = Math.max(this.startMarker.byteLength, this.endMarker.byteLength) - 1
-    this.frameCarry = Buffer.from(buffer.subarray(Math.max(cursor, buffer.byteLength - keep)))
   }
 }
