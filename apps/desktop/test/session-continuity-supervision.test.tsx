@@ -145,6 +145,25 @@ it('does not ask to review absent input after an exact normal frontend exit and 
   expect(continuitySupervisionPresentation(session)!.title).toBe('Original recovery target is unconfirmed')
 })
 
+it('closes the stale input notice for a settled attachment to the original running Run', () => {
+  const session = fixture('settled'), running = session.control.run
+  const root = session.continuityOperations['original-intent']!
+  delete root.newRun
+  delete root.previousInput
+  root.previousRun = running
+  root.kind = 'reattachable'
+  root.reason = 'reattachable'
+  root.evidence = { kind: 'run-running', observedAt: root.observedAt }
+  root.supervision = { ...root.supervision!, activeAttemptOperationId: root.operationId, attemptCount: 0,
+    reason: 'original-run-reattached', process: { run: running, state: 'running', observedAt: root.observedAt } }
+  session.continuity = root
+  const notice = () => sessionServiceNotices(session).find(item => item.id === 'continuity-supervision')
+  expect(notice()).toBeUndefined()
+  root.previousInput = { scope: 'typed-prompt', outcome: 'unknown' }
+  expect(notice()).toBeDefined()
+  expect(continuitySupervisionPresentation(session)?.title).toBe('Original input needs review')
+})
+
 it('commits the original packet before dispatch and reuses it after an unknown reply and rehydration', async () => {
   const calls: AgentMuxContinuityControlInput[] = [], dispatchSnapshots: any[] = [], flush = vi.mocked(api.ui.requestStorageFlush)
   const control = vi.spyOn(api.sessions, 'controlContinuity').mockImplementation(async (_host, input) => {
