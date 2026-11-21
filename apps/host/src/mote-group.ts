@@ -113,10 +113,9 @@ export function createHostMoteGroups(options: {
   const discussion = createMoteGroupDiscussion(store, options.client, (groupId, moteId, generation) =>
     memberLane(groupId, moteId, async () => {
       const thread = await prepareMember(groupId, moteId, generation)
-      if (!('hostId' in thread)) return groupFailure('The peer needs its original remote Thread route.', 'CONTROL_PERMISSION_DENIED')
-      return thread
-    }),
-    async thread => (await groupSession(thread)).inputEpoch, digest)
+      const session = 'hostId' in thread ? await groupSession(thread) : await memberSession(groupId, await store.member(groupId, moteId), thread)
+      return { thread, runId: session.run.runId, ...(session.inputEpoch === undefined ? {} : { inputEpoch: session.inputEpoch }) }
+    }), digest, options.remote?.runtimeId)
   const lanes = new Map<string, Promise<unknown>>()
   const recoveryDelay = 5000
   let running = false
