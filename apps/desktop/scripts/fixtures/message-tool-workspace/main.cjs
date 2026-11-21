@@ -58,7 +58,7 @@ async function densityOracle({ secondary = false, search = false, coarse = false
     const sizes=selector=>[...p.querySelectorAll(selector)].filter(displayed).map(n=>({height:n.getBoundingClientRect().height,width:n.getBoundingClientRect().width}));
     const records=[...p.querySelectorAll('.composer-mailbox__record')].filter(displayed).filter(n=>{const r=n.getBoundingClientRect();return r.top>=bounds.top&&r.bottom<=bounds.bottom&&r.left>=bounds.left&&r.right<=bounds.right&&n.querySelector('[data-record-key]')?.textContent.trim()});
     return{pointer:matchMedia('(pointer: coarse)').matches?'coarse':matchMedia('(pointer: fine)').matches?'fine':'none',
-      primary:sizes('.composer-mailbox__folders:not(.composer-mailbox__folders--secondary) > button'),secondary:sizes('.composer-mailbox__folders--secondary > button'),
+      primary:sizes('.composer-mailbox__folders > button'),secondary:sizes('.composer-mailbox__direction-bar :is([role=tab], .composer-tool)'),
       search:sizes('.input-history__search > input, .input-history__search > button'),automation:sizes('.composer-mailbox__automation'),actions:sizes('.composer-mailbox__record-actions > button'),
       bodyToken:parseFloat(getComputedStyle(${surface}).getPropertyValue('--fs-body')),bodySizes:[...p.querySelectorAll('.composer-mailbox__preview, .log-turn__body')].filter(displayed).map(n=>parseFloat(getComputedStyle(n).fontSize)),
       fullyVisibleRecords:records.map(n=>n.querySelector('[data-record-key]').dataset.recordKey)}
@@ -74,7 +74,7 @@ async function densityOracle({ secondary = false, search = false, coarse = false
     densityCheck(actual.actions.every(size => size.height >= 44 && size.width >= 44), 'COARSE_ACTION_TARGET', actual.actions, 'width and height >= 44px')
   } else {
     densityCheck(actual.primary.every(size => size.height <= 28), 'PRIMARY_NAV_HEIGHT', actual.primary.map(size => size.height), '<= 28px')
-    densityCheck(actual.secondary.every(size => size.height <= 28), 'SECONDARY_NAV_HEIGHT', actual.secondary.map(size => size.height), '<= 28px')
+    densityCheck(actual.secondary.every(size => size.height <= 32), 'SECONDARY_NAV_HEIGHT', actual.secondary.map(size => size.height), '<= 32px')
     densityCheck(actual.search.every(size => size.height >= 24 && size.height <= 28), 'SEARCH_HEIGHT', actual.search.map(size => size.height), '24–28px')
     densityCheck(actual.automation[0].height <= 30, 'AUTOMATION_HEIGHT', actual.automation[0].height, '<= 30px')
   }

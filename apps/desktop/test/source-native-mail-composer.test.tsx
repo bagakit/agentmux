@@ -110,7 +110,7 @@ it('the actual mounted Source workface reads original mail and collaboration thr
   await dom.click('[data-record-key="a2a:same-sid-mail"]')
   await vi.waitFor(() => expect(dom.container.textContent).toContain('Same SID other Runtime original body'))
   expect(dom.container.textContent).not.toContain('Observer namesake')
-  await dom.click('[id$="-collaboration-tab"]')
+  await dom.click('[id$="-collaboration-entry"]')
   await vi.waitFor(() => expect(dom.container.querySelector('[data-source-message="same-mail"]')).not.toBeNull())
   expect(dom.container.querySelector('[data-source-message="namesake-mail"]')).toBeNull()
   await dom.click('[data-source-message="same-mail"]')
@@ -182,7 +182,7 @@ it('a changed original admission cannot publish an old mail detail as that newly
 it('the product Mailbox remounts collaboration for a new Source and rejects a late old Dispatch body', async () => {
   const f = await fixture()
   await dom.render(<SessionMailbox originalMail={f.d} control={null} system={system} queued={[]} />)
-  await openMailbox(); await dom.click('[id$="-agents-tab"]'); await dom.click('[id$="-collaboration-tab"]')
+  await openMailbox(); await dom.click('[id$="-agents-tab"]'); await dom.click('[id$="-collaboration-entry"]')
   await vi.waitFor(() => expect(dom.container.querySelector('[data-source-message="same-mail"]')).not.toBeNull())
   await dom.click('[data-source-message="same-mail"]')
   await vi.waitFor(() => expect(dom.container.querySelector('[data-dispatch-source="same-mail"]')).not.toBeNull())

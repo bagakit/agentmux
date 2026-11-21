@@ -134,10 +134,17 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
         sourceMutations.push({path:id.slice(repository.length+1),original:hash(source),mutated:hash(altered),productionWritten:false})
         return altered
       }
+      if(composerMutation==='restore-reading'&&id===join(desktop,'src/renderer/src/components/SessionMailbox.tsx')){
+        const anchor='setSelection(saved?.selection ?? null)'
+        assert.equal(source.split(anchor).length,2,'The original direction selection restore is unique')
+        const altered=source.replace(anchor,'setSelection(null)')
+        sourceMutations.push({path:id.slice(repository.length+1),original:hash(source),mutated:hash(altered),productionWritten:false})
+        return altered
+      }
       if(composerMutation==='compact'&&id===join(desktop,'src/renderer/src/components/SessionMailbox.tsx')){
-        const anchor=/<InputMailboxRecords\s+compact(?=\s)/g
+        const anchor=/<InputMailboxFrame\s+compact(?=\s)/g
         assert.equal([...source.matchAll(anchor)].length,1,'The actual Desktop journal compact consumer is unique')
-        const altered=source.replace(anchor,'<InputMailboxRecords ')
+        const altered=source.replace(anchor,'<InputMailboxFrame ')
         sourceMutations.push({path:id.slice(repository.length+1),original:hash(source),mutated:hash(altered),productionWritten:false})
         return altered
       }
@@ -178,13 +185,13 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
         return
       }
       if(composerMutation==='navigation'){
-        const owners=[]
-        sheet.walkRules('.composer-mailbox__folders',rule=>{if(rule.source?.input.file===cssPath)owners.push(rule)})
-        if(!owners.length)return
-        assert.equal(owners.length,1,'Actual imported Mailbox navigation rule is unique')
-        owners[0].append({prop:'display',value:'flex'},{prop:'flex-wrap',value:'wrap'})
-        sheet.append({selector:'.composer-mailbox__folders > button',nodes:[{prop:'flex',value:'1 1 calc(50% - var(--sp-1))'}]})
-        progressCssMutations.push({path:cssPath.slice(repository.length+1),restoredOriginalLayout:'two-column flex navigation',productionWritten:false})
+        const selector='.composer-mailbox__directions > button[aria-selected="true"]::after', declarations=[]
+        sheet.walkRules(selector,rule=>{if(rule.source?.input.file===cssPath)rule.walkDecls('height',declaration=>declarations.push(declaration))})
+        if(!declarations.length)return
+        assert.equal(declarations.length,1,'The original direction underline is unique')
+        assert.equal(declarations[0].value,'2px')
+        declarations[0].value='0px'
+        progressCssMutations.push({path:cssPath.slice(repository.length+1),selector,property:'height',from:'2px',to:'0px',productionWritten:false})
         return
       }
       if(composerMutation==='wide-trigger'){
@@ -223,7 +230,7 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
   assert.equal(importedStyleInputs[cssKey],hash(cssBefore),'The compiled renderer watches the exact owner CSS')
   assert.equal(hash(cssAfter),hash(cssBefore),'The owner CSS stays unchanged through compilation')
   assert.equal(progressCssMutations.length,unreadableProgressActions||composerMutation==='navigation'||composerMutation==='wide-trigger'||menuRhythmMutation?1:0,'Requested actual CSS mutation is applied exactly once')
-  assert.equal(sourceMutations.length,focusMutation||composerMutation==='compact'||composerMutation==='send-only'||menuMutation?1:0)
+  assert.equal(sourceMutations.length,focusMutation||composerMutation==='restore-reading'||composerMutation==='compact'||composerMutation==='send-only'||menuMutation?1:0)
   const harnessInputs={}
   if(mailboxLayoutOwning||agentMenuOwning||nativeGoalVisual)for(const name of nativeGoalVisual?['main.cjs','entry.tsx']:agentMenuOwning?['main.cjs','menu-product.cjs','entry.tsx']:['main.cjs','mailbox-layout.cjs']){
     const source=await readFile(join(fixture,name));harnessInputs[name]=hash(source)
@@ -323,10 +330,14 @@ try{
     }
     if(mailboxLayoutOwning){
       const navigationRed=await renderer('mailbox-navigation-red','mailbox-layout-owning',false,false,'navigation')
-      assert.equal(navigationRed.outcome.exitCode,1);assert.equal(navigationRed.rendered.failure.name,'AssertionError');assert.match(navigationRed.rendered.failure.message,/Mailbox navigation uses the original regular grid/)
+      assert.equal(navigationRed.outcome.exitCode,1);assert.equal(navigationRed.rendered.failure.name,'AssertionError');assert.match(navigationRed.rendered.failure.message,/The selected direction has its own thin underline/)
+      const restoreRed=await renderer('mailbox-reading-restore-red','mailbox-layout-owning',false,false,'restore-reading')
+      assert.equal(restoreRed.outcome.exitCode,1);assert.equal(restoreRed.rendered.failure.name,'AssertionError');assert.match(restoreRed.rendered.failure.message,/Returning restores the exact original message/)
       const compactRed=await renderer('mailbox-compact-red','mailbox-layout-owning',false,false,'compact')
       assert.equal(compactRed.outcome.exitCode,1);assert.equal(compactRed.rendered.failure.name,'AssertionError');assert.match(compactRed.rendered.failure.message,/Desktop input journal consumes the shared compact record frame/)
-      result.mutations.push({label:'mailbox-original-flex-navigation',red:navigationRed,productionWritten:false},{label:'mailbox-desktop-compact-consumer-removed',red:compactRed,productionWritten:false})
+      result.mutations.push({label:'mailbox-direction-underline-removed',red:navigationRed,productionWritten:false},
+        {label:'mailbox-reading-selection-restore-removed',red:restoreRed,productionWritten:false},
+        {label:'mailbox-desktop-compact-consumer-removed',red:compactRed,productionWritten:false})
     }
     if(composerDeliveryOwning){
       const mailboxRed=await renderer('mailbox-wide-trigger-red','composer-delivery-owning',false,false,'wide-trigger')

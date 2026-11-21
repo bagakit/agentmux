@@ -29,7 +29,7 @@ const page = (ids = ['source-one', 'source-two'], cursor: string | null = null) 
 beforeEach(() => { noticeActions.length = 0; vi.spyOn(api.sessions, 'dispatches').mockResolvedValue(page()); vi.spyOn(api.sessions, 'dispatch').mockImplementation(async (_ref, id) => observation(id)) })
 async function render(visible = true, current = control, reading?: ConversationReadingProps) { await dom.render(<SessionMailbox control={current} visible={visible} system={system} queued={[]} reading={reading} />) }
 async function toggle(newState: 'open' | 'closed') { const event = new Event('toggle'); Object.defineProperty(event, 'newState', { value: newState }); await act(async () => dom.container.querySelector('.composer-mailbox')!.dispatchEvent(event)) }
-async function start() { await render(); await toggle('open'); await dom.click('[role="tab"][id$="-collaboration-tab"]') }
+async function start() { await render(); await toggle('open'); await dom.click('button[id$="-collaboration-entry"]') }
 const textButton = (text: string) => [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.getAttribute('aria-label') === text || button.textContent === text)!
 async function clickText(text: string) { await act(async () => textButton(text).click()) }
 async function select(id = 'source-one') { await dom.click(`[data-source-message="${id}"]`) }
@@ -38,7 +38,7 @@ async function showOriginalInfo(id = 'source-one') { await dom.click(`[data-mess
 
 it('the original Mailbox reads only its visible collaboration folder and exact Host participant', async () => {
   await render(); expect(api.sessions.dispatches).not.toHaveBeenCalled(); await toggle('open'); expect(api.sessions.dispatches).not.toHaveBeenCalled()
-  await dom.click('[role="tab"][id$="-collaboration-tab"]')
+  await dom.click('button[id$="-collaboration-entry"]')
   expect(api.sessions.dispatches).toHaveBeenCalledExactlyOnceWith({ hostId: 'local', agentSessionId: 'owner-agent' }, { limit: 20 })
   await select(); expect(api.sessions.dispatch).toHaveBeenCalledWith({ hostId: 'local', agentSessionId: 'owner-agent' }, 'source-one')
   await expand(); await showOriginalInfo(); expect(document.body.textContent).toContain('original-run-owner-agent'); expect(document.body.textContent).toContain('operation-source-one')
@@ -58,7 +58,7 @@ it('same-source refresh and failure retain the original node, body selection and
 it('late reads after selection, hiding and Run changes cannot replace the current source', async () => {
   let resolve!: (value: Observation) => void
   vi.mocked(api.sessions.dispatch).mockImplementationOnce(() => new Promise(done => { resolve = done }))
-  await start(); await select(); await clickText('Back to collaboration'); await select('source-two')
+  await start(); await select(); await clickText('Back to records'); await select('source-two')
   await act(async () => resolve(observation())); expect(dom.container.querySelector('[data-dispatch-source]')?.getAttribute('data-dispatch-source')).toBe('source-two')
   await expand('source-two')
   vi.mocked(api.sessions.dispatch).mockImplementationOnce(() => new Promise(done => { resolve = done })); await clickText('Refresh records'); await render(false)
@@ -84,7 +84,7 @@ it('loads original participant pages without polling and restores the selected k
   await start(); await clickText('Load more collaboration records')
   expect(api.sessions.dispatches).toHaveBeenLastCalledWith({ hostId: 'local', agentSessionId: 'owner-agent' }, { limit: 20, afterSourceMessageId: 'source-one' })
   const row = dom.container.querySelector<HTMLButtonElement>('[data-source-message="source-two"]')!; row.focus(); await select('source-two')
-  expect(document.activeElement).toBe(textButton('Back to collaboration')); await clickText('Back to collaboration'); expect((document.activeElement as HTMLElement).dataset.sourceMessage).toBe('source-two')
+  expect(document.activeElement).toBe(textButton('Back to records')); await clickText('Back to records'); expect((document.activeElement as HTMLElement).dataset.sourceMessage).toBe('source-two')
   expect(api.sessions.dispatches).toHaveBeenCalledTimes(2)
 })
 it('refresh preserves the loaded window and failed pagination retries its original cursor', async () => {
@@ -101,7 +101,7 @@ it('refresh preserves the loaded window and failed pagination retries its origin
 it('an old record retry cannot cancel another selection or leave its read busy', async () => {
   vi.mocked(api.sessions.dispatch).mockRejectedValueOnce(new Error('First record unavailable')); await start(); await select()
   const retry = noticeActions.findLast(item => item.title === 'Original record read is unconfirmed')!.run
-  await clickText('Back to collaboration')
+  await clickText('Back to records')
   let resolve!: (value: Observation) => void; vi.mocked(api.sessions.dispatch).mockImplementationOnce(() => new Promise(done => { resolve = done })); await select('source-two')
   await act(async () => retry()); expect(api.sessions.dispatch).toHaveBeenCalledTimes(2)
   await act(async () => resolve(observation('source-two')))
@@ -111,7 +111,7 @@ it('an old record retry cannot cancel another selection or leave its read busy',
 it('old retry handlers stay expired after A-B-A selection and hide-show of the same record', async () => {
   vi.mocked(api.sessions.dispatch).mockRejectedValueOnce(new Error('Original A read unavailable')); await start(); await select()
   const originalRetry = noticeActions.findLast(item => item.title === 'Original record read is unconfirmed')!.run
-  await clickText('Back to collaboration'); await select('source-two'); await clickText('Back to collaboration'); await select()
+  await clickText('Back to records'); await select('source-two'); await clickText('Back to records'); await select()
   const before = vi.mocked(api.sessions.dispatch).mock.calls.length; await act(async () => originalRetry()); expect(api.sessions.dispatch).toHaveBeenCalledTimes(before)
   vi.mocked(api.sessions.dispatch).mockRejectedValueOnce(new Error('Next A read unavailable')); await clickText('Refresh records')
   const hiddenRetry = noticeActions.findLast(item => item.title === 'Original record read is unconfirmed')!.run
@@ -122,7 +122,7 @@ it('navigation failure belongs to its original selection and entering details re
   let reject!: (error: Error) => void; vi.spyOn(api.ui, 'openObjectLink').mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
   await start(); const viewport = dom.container.querySelector<HTMLElement>('.composer-mailbox__content')!; viewport.scrollTop = 280
   await select(); expect(viewport.scrollTop).toBe(0); await clickText('owner-agent')
-  await clickText('Back to collaboration'); expect(viewport.scrollTop).toBe(280); await select('source-two')
+  await clickText('Back to records'); expect(viewport.scrollTop).toBe(280); await select('source-two')
   await act(async () => reject(new Error('OLD NAVIGATION FAILURE'))); expect(dom.container.textContent).not.toContain('OLD NAVIGATION FAILURE')
 })
 it('empty supervision, unknown reads and worker reports do not claim that other messages or tasks are complete', async () => {
@@ -138,7 +138,7 @@ it('original message file references cannot inherit the current reader workspace
   const original = observation()
   vi.mocked(api.sessions.dispatch).mockResolvedValueOnce({ ...original, source: { ...original.source, envelope: { ...original.source.envelope,
     body: '[Original file](evidence.txt) ![Original image](resource.png) [Web evidence](https://example.test/evidence)' } } })
-  await render(true, control, { workspaceRoot: fixturePath('workspace/reader'), openWorkspaceFile, readPastedImage, openHttpLink }); await toggle('open'); await dom.click('[id$="-collaboration-tab"]'); await select(); await expand()
+  await render(true, control, { workspaceRoot: fixturePath('workspace/reader'), openWorkspaceFile, readPastedImage, openHttpLink }); await toggle('open'); await dom.click('[id$="-collaboration-entry"]'); await select(); await expand()
   expect(dom.container.querySelector('.md-link--file')).toBeNull(); expect(openWorkspaceFile).not.toHaveBeenCalled(); expect(readPastedImage).not.toHaveBeenCalled()
   const web = [...dom.container.querySelectorAll<HTMLElement>('button,a')].find(node => node.textContent === 'Web evidence')!; expect(web).toBeDefined(); await act(async () => web.click())
   expect(openHttpLink).toHaveBeenCalled(); await showOriginalInfo(); expect(document.body.textContent).toContain('Recorded Workspace')
@@ -150,8 +150,8 @@ async function findLoaded(value: string) {
 }
 async function communication(value: string) {
   const trigger = dom.container.querySelector<HTMLButtonElement>('[aria-label="Filter collaboration communication"]')!
-  await act(async () => { trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse', ctrlKey: false })) })
-  const option = document.querySelector<HTMLElement>(`[role="menuitemradio"][data-value="${value}"]`)!
+  await act(async () => { trigger.click() })
+  const option = document.querySelector<HTMLElement>(`[role="option"][data-value="${value}"]`)!
   expect(option).not.toBeNull(); await act(async () => option.click())
 }
 it('finds only loaded source and participant facts, never prefetches bodies, and keeps pagination on an empty match', async () => {
@@ -168,7 +168,7 @@ it('finds only loaded source and participant facts, never prefetches bodies, and
 it('current presentation names help find original identities without changing the exact detail source or author', async () => {
   const readDetails = vi.fn()
   await render(true, control, { describeSpeaker: speaker => ({ name: speaker.id === 'owner-agent' ? 'Review owner' : 'Implementation colleague', readDetails }) })
-  await toggle('open'); await dom.click('[id$="-collaboration-tab"]'); await findLoaded('COLLEAGUE')
+  await toggle('open'); await dom.click('[id$="-collaboration-entry"]'); await findLoaded('COLLEAGUE')
   expect(dom.container.querySelectorAll('[data-source-message]')).toHaveLength(2); expect(dom.container.textContent).toContain('Review owner → Implementation colleague')
   expect(dom.container.textContent).toContain('owner-agent → worker-agent'); expect(readDetails).not.toHaveBeenCalled()
   await select('source-two'); expect(api.sessions.dispatch).toHaveBeenLastCalledWith({ hostId: 'local', agentSessionId: 'owner-agent' }, 'source-two')
@@ -190,7 +190,7 @@ it('query and communication choice survive original detail reading, refresh, and
   const viewport = dom.container.querySelector<HTMLElement>('.composer-mailbox__content')!; viewport.scrollTop = 150
   await select('source-two'); const details = await expand('source-two'); await clickText('Refresh records')
   expect(dom.container.querySelector('[data-message-id="source-two"]')).toBe(details)
-  await clickText('Back to collaboration'); expect(viewport.scrollTop).toBe(150)
+  await clickText('Back to records'); expect(viewport.scrollTop).toBe(150)
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Find loaded collaboration records"]')!.value).toBe('source-two')
   expect(dom.container.querySelector('[aria-label="Filter collaboration communication"]')!.getAttribute('data-value')).toBe('waiting')
   expect(dom.container.querySelectorAll('[data-source-message]')).toHaveLength(1)
@@ -206,7 +206,7 @@ it('one Escape closes only the original communication menu, preserving Mailbox a
   await start(); const trigger = dom.container.querySelector<HTMLElement>('[aria-label="Filter collaboration communication"]')!
   const panel = dom.container.querySelector<HTMLElement>('.composer-mailbox')!, hide = vi.fn()
   Object.defineProperty(panel, 'hidePopover', { configurable: true, value: hide })
-  trigger.focus(); await act(async () => trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse', ctrlKey: false })))
+  trigger.focus(); await act(async () => trigger.click())
   const menu = document.querySelector<HTMLElement>('.selection-field__menu')!; expect(menu).not.toBeNull(); menu.focus()
   await act(async () => { menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await new Promise(done => setTimeout(done, 0)) })
   expect(hide).not.toHaveBeenCalled(); expect(document.querySelector('.selection-field__menu')).toBeNull(); await act(async () => { await new Promise(done => setTimeout(done, 0)) }); expect(document.activeElement).toBe(trigger)
@@ -251,9 +251,9 @@ it('old evidence actions and receipts cannot write across selection or hidden ep
   await start(); await select(); const old = capturedEvidenceAction(); await dom.click('[aria-label="Copy collaboration evidence"]')
   await render(false); await act(async () => old()); expect(copy).toHaveBeenCalledOnce(); await act(async () => resolve())
   expect(evidenceButton().textContent).not.toContain('Copied'); await render(true); await act(async () => old()); expect(copy).toHaveBeenCalledOnce()
-  await clickText('Back to collaboration'); await select('source-two'); await act(async () => old()); expect(copy).toHaveBeenCalledOnce()
+  await clickText('Back to records'); await select('source-two'); await act(async () => old()); expect(copy).toHaveBeenCalledOnce()
   await dom.click('[aria-label="Copy collaboration evidence"]'); expect(JSON.parse(copy.mock.calls.at(-1)![0]).record.dispatch.sourceMessageId).toBe('source-two')
-  await clickText('Back to collaboration'); await select(); await act(async () => old()); expect(copy).toHaveBeenCalledTimes(2)
+  await clickText('Back to records'); await select(); await act(async () => old()); expect(copy).toHaveBeenCalledTimes(2)
 })
 
 it('keeps collaboration help deliberate without reading, clearing filters or changing the selected record', async () => {

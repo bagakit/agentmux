@@ -1,3 +1,4 @@
+import { settingsWorkbenchWindows, settingsWorkspaceFiles } from './helpers/settings-ipc-fixture'
 import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
 // @vitest-environment happy-dom
 const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => await import("../../../test/fixture-values.mjs"))
@@ -15,19 +16,20 @@ import { RuntimeController } from '../src/main/runtime-controller'
 import { act } from 'react'
 
 const bridge = vi.hoisted(() => ({ api: null as AgentMuxPreloadApi | null, invoke: vi.fn(), handlers: new Map<string, Function>(), directory: '' }))
-vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn() },
+vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
   safeStorage: { isAsyncEncryptionAvailable: async () => false, encryptStringAsync: vi.fn(async () => {}), decryptStringAsync: vi.fn(async () => {}) },
   contextBridge: { exposeInMainWorld: (_name: string, api: AgentMuxPreloadApi) => { bridge.api = api; Object.defineProperty(window, 'agentmux', { configurable: true, value: api }) } },
   ipcRenderer: { invoke: bridge.invoke, on: vi.fn(), off: vi.fn(), send: vi.fn() }, webFrame: { getZoomFactor: () => 1 },
-  app: { getPath: () => bridge.directory, getAppPath: () => join(process.cwd(), 'apps/desktop'), isPackaged: false },
-  ipcMain: { handle: (channel: string, handler: Function) => bridge.handlers.set(channel, handler), removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), removeListener: vi.fn() },
+  app: { on: vi.fn(), off: vi.fn(), removeListener: vi.fn(), once: vi.fn(), getPath: () => bridge.directory, getAppPath: () => join(process.cwd(), 'apps/desktop'), isPackaged: false },
+  globalShortcut: { register: () => true, unregister: vi.fn(), isRegistered: () => false },
+  ipcMain: { off: vi.fn(), handle: (channel: string, handler: Function) => bridge.handlers.set(channel, handler), removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), removeListener: vi.fn() },
   clipboard: {}, dialog: {}, nativeImage: {}, shell: {}
 }))
 vi.mock('@agentmux/core', async importOriginal => ({ ...await importOriginal<typeof import('@agentmux/core')>(), AgentMuxControlServer: class { async start() {} async stop() {} } }))
-vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { async initialize() {} async dispose() {} } }))
+vi.mock('../src/main/browser-profile-manager', async () => ({ BrowserProfileManager: (await import('./helpers/settings-ipc-fixture')).SettingsBrowserProfiles }))
 vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private-retired-journal.json', BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { dispose() {} } }))
+vi.mock('../src/main/browser-view-manager', async () => ({ BrowserViewManager: (await import('./helpers/settings-ipc-fixture')).SettingsBrowserViews }))
 vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 import '../src/preload/index'
 import { registerIpc } from '../src/main/ipc'
@@ -53,10 +55,11 @@ it('the original Mailbox consumes actual Renderer, preload, IPC, configured Core
   const config = structuredClone(DEFAULT_CONFIG), sender = Object.assign(new EventEmitter(), { id: 97, isDestroyed: () => false, send: vi.fn() })
   let dispose: (() => Promise<void>) | undefined, unmount: (() => void) | undefined, container: HTMLDivElement | undefined
   try {
-    dispose = await registerIpc({ workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, window: { setBackgroundColor: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow, runtime: controller,
+    const window = { setBackgroundColor: vi.fn(), webContents: sender, isDestroyed: () => false } as unknown as BrowserWindow
+    dispose = await registerIpc({ workbenchWindows: settingsWorkbenchWindows(window), workbenchUserState: testWorkbenchUserState(), appDocumentSources: testAppDocumentSources(sender), initialConfig: config, window, runtime: controller,
       configStore: { get: async () => config, validate: (next: AppConfig) => next, save: async (next: AppConfig) => next } as never,
       progressLoops: { subscribe: () => () => {} } as never, scratchTopics: { setNameAudit: vi.fn() } as never,
-      workspaceFiles: { read: vi.fn(), listFiles: vi.fn(), dispose: async () => {} } as never })
+      workspaceFiles: settingsWorkspaceFiles() })
     bridge.invoke.mockImplementation((channel: string, ...args: unknown[]) => { const handler = bridge.handlers.get(channel); expect(handler).toBeTypeOf('function'); return handler!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent, ...args) })
     const reference: SessionHistoryReference = { hostId: 'private-host', agentSessionId: 'owner-agent' }
     const original = await client.listDispatches({ participantSessionId: reference.agentSessionId, limit: 1 })
@@ -75,7 +78,7 @@ it('the original Mailbox consumes actual Renderer, preload, IPC, configured Core
     container = document.createElement('div'); document.body.append(container); const renderRoot = createClientUiRoot(container); unmount = () => renderRoot.unmount()
     await act(async () => renderRoot.render(<SessionMailbox control={session.control} system={{ notices: [], unread: [], acknowledge() {}, available: true } as never} queued={[]} />))
     const event = new Event('toggle'); Object.defineProperty(event, 'newState', { value: 'open' }); await act(async () => container!.querySelector('.composer-mailbox')!.dispatchEvent(event))
-    await act(async () => container!.querySelector<HTMLButtonElement>('[id$="-collaboration-tab"]')!.click())
+    await act(async () => container!.querySelector<HTMLButtonElement>('[id$="-collaboration-entry"]')!.click())
     await vi.waitFor(() => expect(container!.querySelector('[data-source-message="source-one"]')).not.toBeNull())
     await act(async () => container!.querySelector<HTMLButtonElement>('[data-source-message="source-one"]')!.click())
     await vi.waitFor(() => expect(container!.querySelector('[data-dispatch-source="source-one"]')).not.toBeNull())

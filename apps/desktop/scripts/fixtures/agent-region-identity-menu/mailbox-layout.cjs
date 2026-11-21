@@ -5,7 +5,11 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
   const panel = `${composer}.querySelector('.composer-mailbox')`, trigger = `${composer}.querySelector('.composer__mailbox')`
   const content = `${panel}.querySelector('.composer-mailbox__content')`
   const tab = name => `${panel}.querySelector('[role="tab"][id$="-${name}-tab"]')`
-  const folder = name => `${panel}.querySelector('[role="tabpanel"][id$="-${name}"]')`
+  const folder = name => `${panel}.querySelector('[id$="-${name}"]')`
+  const control = label => `${panel}.querySelector('button[aria-label="${label}"]')`
+  const collaboration = `${panel}.querySelector('.composer-mailbox__collaboration-entry')`
+  const collaborationBack = control('Back to Agent messages')
+  const detail = name => `${folder(name)}.querySelector('[data-message-id]')`
   const rows = name => `${folder(name)}.querySelectorAll('button[data-record-key^="a2a:"]')`
   const opened = `${panel}.matches(':popover-open') && ${panel}.dataset.state==='open'`
   const draft = '保留这份原草稿。 Review the original message before acting.'
@@ -18,7 +22,13 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     await evaluate(`${target}.scrollIntoView({block:'nearest',container:'nearest'})`); await painted()
     assert.equal(await evaluate(`(() => {const n=${target},r=n.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return n===hit||n.contains(hit)})()`), true, 'The original mailbox action is visible and hit')
   }
-  async function choose(name) { await click(tab(name)); await waitFor(`${tab(name)}.getAttribute('aria-selected')==='true'`); await painted() }
+  async function choose(name) {
+    if (['inbox', 'outbox'].includes(name) && !await evaluate(`${tab(name)} !== null`)) await click(tab('agents'))
+    const target = name === 'progress' ? control('Automation') : name === 'collaboration' ? collaboration : tab(name)
+    await click(target)
+    await waitFor(name === 'progress' || name === 'collaboration' ? `!${folder(name)}.hidden` : `${tab(name)}.getAttribute('aria-selected')==='true'`)
+    await painted()
+  }
   async function frame(width, theme, state) {
     await painted(); const file = `${width}-mailbox-${theme}-${state}.png`, png = await capture(file.slice(0, -4))
     result.frames.push({ width, state: `${theme}-${state}`, file, png })
@@ -42,12 +52,21 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     const before = await evaluate(`({sessionId:${JSON.stringify(original.agentSessionId)},terminal:identityMenu.terminal(),queues:identityMenu.facts().queues})`)
     await evaluate(`${trigger}.focus()`); await enter(); await waitFor(opened); await painted(); await choose('inbox')
     await waitFor(`${rows('inbox')}.length===25`)
-    const nav = await evaluate(`(() => {const p=${panel},n=p.querySelector('[role="tablist"]'),r=p.getBoundingClientRect();return {display:getComputedStyle(n).display,panel:{left:r.left,right:r.right,top:r.top,bottom:r.bottom},tabs:[...n.querySelectorAll('[role="tab"]')].map(b=>{const l=b.querySelector('.composer-mailbox__folder-label'),r=b.getBoundingClientRect();return {label:l.textContent,width:r.width,left:r.left,top:r.top,right:r.right,bottom:r.bottom,complete:l.scrollWidth<=l.clientWidth+1}})}})()`)
-    assert.deepEqual(nav.tabs.map(item => item.label).sort(), ['A2A Inbox', 'A2A Outbox', 'User Messages', 'Notices', 'Collaboration', 'Progress'].sort())
-    assert.ok(nav.tabs.every(item => item.complete && item.left >= nav.panel.left && item.right <= nav.panel.right), 'All six full navigation labels fit their own cells')
-    assert.ok(Math.max(...nav.tabs.map(item => item.width)) - Math.min(...nav.tabs.map(item => item.width)) <= 1, 'Mailbox navigation cells have consistent columns')
-    const columns = new Set(nav.tabs.map(item => Math.round(item.left))).size
-    assert.equal(columns, width === 320 ? 2 : 3, 'Mailbox navigation uses the original regular grid geometry at the available width')
+    const nav = await evaluate(`(() => {
+      const p=${panel},r=p.getBoundingClientRect()
+      const measure=b=>({label:b.textContent.trim(),width:b.offsetWidth, left:b.getBoundingClientRect().left,right:b.getBoundingClientRect().right,top:b.getBoundingClientRect().top,selected:b.getAttribute('aria-selected')})
+      const directions=[...${panel}.querySelectorAll('.composer-mailbox__directions button')].map(measure)
+      const active=${tab('inbox')}
+      return {panel:r.toJSON(), tabs:[...p.querySelectorAll('.composer-mailbox__folders [role="tab"]')].map(b=>measure(b.querySelector('.composer-mailbox__folder-label'))),
+        directions, actions:[...p.querySelectorAll('.composer-mailbox__direction-actions button')].map(measure),
+        indicator:getComputedStyle(active,'::after').height, actionRole:${collaboration}.getAttribute('role')}
+    })()`)
+    assert.deepEqual(nav.tabs.map(item => item.label), ['Inputs', 'Agent messages', 'Notices'])
+    assert.deepEqual(nav.directions.map(item => item.label), ['Received', 'Sent'])
+    assert.equal(nav.actionRole, null, 'Collaboration is a separate action')
+    assert.equal(nav.indicator, '2px', 'The selected direction has its own thin underline')
+    assert.equal(new Set([...nav.directions, ...nav.actions].map(item => Math.round(item.top))).size, 1, 'Directions and actions fit in one row')
+    assert.ok([...nav.tabs, ...nav.directions, ...nav.actions].every(item => item.left >= nav.panel.left && item.right <= nav.panel.right + 1), 'Full navigation stays within the panel')
     const calls = await evaluate('identityMenu.mailboxLayoutFacts().calls')
     assert.equal(calls.filter(item => item.action === 'read').length, 0, 'Metadata lists never read a full body per row')
     const top = `${folder('inbox')}.querySelector('button[data-record-key=${JSON.stringify('a2a:' + original.incoming)}]')`
@@ -68,55 +87,89 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     if (width === 380 && theme === 'dark') await frame(width, theme, 'a2a-info')
     const copy = `${folder('inbox')}.querySelector('[aria-label="Copy message"]')`
     await reveal(copy); await click(copy); await waitFor(`identityMenu.facts().clipboard.at(-1)===${JSON.stringify(original.body)}`)
+    result.stage.phase = 'reading-return'
     const back = `${panel}.querySelector('.composer-mailbox__back button')`
+    await evaluate(`${content}.scrollTop=90; window.mailboxDetail=${detail('inbox')}`)
+    const detailScroll = await evaluate(`${content}.scrollTop`)
+    assert.ok(detailScroll > 0, 'The exact original message can scroll')
+    await evaluate(`${collaboration}.focus({preventScroll:true})`); await enter()
+    await waitFor(`document.activeElement===${collaborationBack}`)
+    await waitFor(`${folder('collaboration')}.querySelector('[data-source-message]') !== null`)
+    assert.equal(await evaluate(`${panel}.querySelector('[role="tablist"]')`), null, 'Collaboration owns one separate reading page')
+    const collaborationLayout = await evaluate(`(() => {
+      const row = ${folder('collaboration')}.querySelector('[data-source-message]')
+      return { rowWidth:row.offsetWidth, rowHeight:row.offsetHeight, columns:[...row.children].map(cell => cell.offsetWidth) }
+    })()`)
+    assert.ok(Math.min(...collaborationLayout.columns) >= collaborationLayout.rowWidth * .75 && collaborationLayout.rowHeight < 145,
+      'Long collaboration participants and metadata use the full row, without a squeezed side column')
+    assert.equal(await evaluate(`${panel}.getBoundingClientRect().top`), nav.panel.top, 'The collaboration page keeps the same viewport')
+    if ([320, 640].includes(width)) await frame(width, theme, 'collaboration')
+    await enter(); await waitFor(`document.activeElement===${collaboration}`)
+    assert.equal(await evaluate(`${detail('inbox')} != null && ${detail('inbox')}===window.mailboxDetail`), true, 'Returning restores the exact original message')
+    assert.equal(await evaluate(`${content}.scrollTop`), detailScroll, 'Returning restores the original message scroll')
+    await evaluate(`${tab('inbox')}.focus({preventScroll:true})`); await key('ArrowRight','ArrowRight',39)
+    await waitFor(`${tab('outbox')}.getAttribute('aria-selected')==='true'`)
+    await waitFor(`${rows('outbox')}.length===3`)
+    assert.equal(await evaluate(`${panel}.getBoundingClientRect().top`), nav.panel.top, 'Switching directions keeps the navigation at the same position')
+    if ([320, 640].includes(width)) await frame(width, theme, 'outbox')
+    const refresh = control('Refresh sent messages')
+    await waitFor(`!${refresh}.disabled`)
+    const beforeRefresh = (await evaluate('identityMenu.mailboxLayoutFacts().calls')).length
+    await click(refresh)
+    const refreshCalls = (await evaluate('identityMenu.mailboxLayoutFacts().calls')).slice(beforeRefresh).filter(item => item.action === 'list')
+    assert.ok(refreshCalls.length > 0 && refreshCalls.every(item => item.query.direction === 'outgoing'), 'Refresh reads only the current direction')
+    await choose('collaboration')
+    await evaluate(`${collaborationBack}.focus({preventScroll:true})`); await enter()
+    assert.equal(await evaluate(`${tab('outbox')}.getAttribute('aria-selected')`), 'true', 'Collaboration also returns to Sent')
+    await choose('inbox')
+    assert.equal(await evaluate(`${detail('inbox')}===window.mailboxDetail && ${content}.scrollTop===${detailScroll}`), true, 'Directions retain their separate reading positions')
     await evaluate(`${back}.focus()`); await enter(); await waitFor(`${rows('inbox')}.length===27`)
     await waitFor(`document.activeElement===${top}`)
     await preserve(before)
-    // Six pages are real consumers; keep Progress' first-mounted form and unsaved settings.
+    result.stage.phase = 'automation'
+    // The automation manager retains its form across mailbox navigation.
     await choose('progress')
-    const settings = `${folder('progress')}.querySelector('[data-progress-details="interval"]')`
-    await waitFor(visible(`${settings}.querySelector('summary')`))
-    if (!await evaluate(`${settings}.open`)) await click(`${settings}.querySelector('summary')`)
-    const minutes = `${folder('progress')}.querySelector('input[type="number"]')`
+    const newAutomation = `${folder('progress')}.querySelector('.calendar-schedules__heading button')`
+    await waitFor(visible(newAutomation)); await reveal(newAutomation); await click(newAutomation)
+    const continueWork = `${folder('progress')}.querySelector('input[type="radio"][value="progress"]').closest('label')`
+    await waitFor(visible(continueWork)); await reveal(continueWork); await click(continueWork)
+    const minutes = `${folder('progress')}.querySelector('[aria-label="Continuous progress setup"] input[type="number"]')`
     await waitFor(visible(minutes)); await reveal(minutes); await click(minutes); win.webContents.selectAll(); await key('Backspace', 'Backspace', 8); await win.webContents.insertText('23')
     await waitFor(`${minutes}.value==='23'`); await evaluate(`window.mailboxLayoutProgress=${minutes}`)
     const subscribers = await evaluate('identityMenu.progressFacts().subscribers')
-    for (const name of ['outbox', 'user', 'system', 'collaboration', 'progress']) {
+    await click(control('Back to messages'))
+    for (const name of ['user', 'system', 'progress']) {
       result.stage = { width, theme, phase: name }; await choose(name)
-      if (name === 'outbox') await waitFor(`${rows(name)}.length===3`)
       if (name === 'user') {
         await waitFor(`${folder(name)}.querySelectorAll('[data-input-mailbox-key]').length===2`)
-        assert.equal(await evaluate(`${folder(name)}.querySelectorAll('[data-input-mailbox-key] button[data-record-key][aria-expanded]').length`), 2, 'Desktop input journal consumes the shared compact record frame')
+        assert.ok(await evaluate(`${folder(name)}.querySelector('[data-input-mailbox-scope][data-compact]') && ${folder(name)}.querySelectorAll('[data-input-mailbox-key] button[data-record-key]').length===2`), 'Desktop input journal consumes the shared compact record frame')
       }
       if (name === 'system') await waitFor(`${folder(name)}.querySelector('.composer-notice')`)
-      if (name === 'collaboration') await waitFor(`${folder(name)}.querySelector('[data-source-message]')`)
       assert.equal(await evaluate(`${folder(name)}.hidden`), false)
       if (width === 380 && theme === 'dark') await frame(width, theme, name)
     }
     assert.equal(await evaluate(`window.mailboxLayoutProgress===${minutes} && ${minutes}.value==='23'`), true, 'Progress retains its original input node and unsaved value across all pages')
     assert.equal(await evaluate('identityMenu.progressFacts().subscribers'), subscribers, 'Page changes do not duplicate Progress observers')
-    // Roving native keyboard navigation retains exact selected tab and the original editor.
-    await evaluate(`${tab('progress')}.focus()`); await key('Home', 'Home', 36); await waitFor(`document.activeElement===${tab('inbox')}`)
-    await key('End', 'End', 35); await waitFor(`document.activeElement===${tab('progress')}`)
+    await click(control('Back to messages'))
+    await evaluate(`${tab('system')}.focus()`); await key('Home', 'Home', 36); await waitFor(`document.activeElement===${tab('user')}`)
+    await key('End', 'End', 35); await waitFor(`document.activeElement===${tab('system')}`)
     await preserve(before)
     if (width === 380 && theme === 'dark') {
       await choose('user')
-      const journal = `${folder('user')}.querySelector('[data-input-mailbox-key]')`, disclosure = `${journal}.querySelector('button[data-record-key]')`
-      await waitFor(visible(disclosure)); await reveal(disclosure); await click(disclosure)
-      await waitFor(`${journal}.querySelector('.log-turn__body')?.textContent.includes('作者自己写下的原始标记')`)
-      assert.equal(await evaluate(`${journal}.querySelector('.log-turn__body').textContent.includes('<amux>作者自己写下的原始标记，不能再次解包</amux>')`), true, 'Body-boundary authored tags remain literal text')
-      assert.equal(await evaluate(`${disclosure}.getAttribute('aria-expanded')`), 'true')
-      const journalCopy = `${journal}.querySelector('[aria-label="Copy message"]')`
+      const journal = `${folder('user')}.querySelectorAll('[data-input-mailbox-key] button[data-record-key]')`
+      const inputDetail = `${folder('user')}.querySelector('.composer-mailbox__detail[data-record-key]')`
+      await waitFor(visible(`${journal}[0]`)); await reveal(`${journal}[0]`); await click(`${journal}[0]`)
+      await waitFor(`${inputDetail}?.querySelector('.log-turn__body')?.textContent.includes('作者自己写下的原始标记')`)
+      assert.equal(await evaluate(`${inputDetail}.querySelector('.log-turn__body').textContent.includes('<amux>作者自己写下的原始标记，不能再次解包</amux>')`), true, 'Body-boundary authored tags remain literal text')
+      const journalCopy = `${inputDetail}.querySelector('[aria-label="Copy message"]')`
       await reveal(journalCopy); await click(journalCopy); await waitFor('identityMenu.facts().clipboard.at(-1)===identityMenu.mailboxLayoutFacts().inputCopies[0]')
       await frame(width, theme, 'journal-detail')
-      await reveal(disclosure); await click(disclosure); await waitFor(`!${journal}.querySelector('.log-turn__body')`)
-      const wireJournal = `${folder('user')}.querySelectorAll('[data-input-mailbox-key]')[1]`, wireDisclosure = `${wireJournal}.querySelector('button[data-record-key]')`
-      await reveal(wireDisclosure); await click(wireDisclosure)
-      await waitFor(`${wireJournal}.querySelector('.log-turn__body')?.textContent.includes('原文唯一尾段-dark-380-202-完整保留')`)
-      assert.equal(await evaluate(`${wireJournal}.querySelector('.log-turn__declared-context pre')?.textContent`), '<amux>原平台上下文-dark-380</amux>', 'Wire boundary retains its wrapper in the original context disclosure')
-      const wireCopy = `${wireJournal}.querySelector('[aria-label="Copy message"]')`
-      await reveal(wireCopy); await click(wireCopy); await waitFor('identityMenu.facts().clipboard.at(-1)===identityMenu.mailboxLayoutFacts().inputCopies[1]')
-      await reveal(wireDisclosure); await click(wireDisclosure); await waitFor(`!${wireJournal}.querySelector('.log-turn__body')`)
+      await click(back); await waitFor(`${journal}.length===2`)
+      await reveal(`${journal}[1]`); await click(`${journal}[1]`)
+      await waitFor(`${inputDetail}?.querySelector('.log-turn__body')?.textContent.includes('原文唯一尾段-dark-380-202-完整保留')`)
+      assert.equal(await evaluate(`${inputDetail}.querySelector('.log-turn__declared-context pre')?.textContent`), '<amux>原平台上下文-dark-380</amux>', 'Wire boundary retains its wrapper in the original context disclosure')
+      await reveal(journalCopy); await click(journalCopy); await waitFor('identityMenu.facts().clipboard.at(-1)===identityMenu.mailboxLayoutFacts().inputCopies[1]')
+      await click(back); await waitFor(`${journal}.length===2`)
       // Fill remains an explicit action on the same original MID, preserving existing draft text.
       await choose('inbox'); await reveal(top)
       const fill = `${top}.parentElement.querySelector('[aria-label="填入草稿"]')`

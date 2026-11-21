@@ -726,7 +726,8 @@ it('separates actual incoming Agent messages, sent user history and system facts
   useAppStore.setState({ timelines: { 'agent-1': { agentSessionId: 'agent-1', revision: 2, items } },
     agentSteerQueues: { 'agent-1': [{ operationId: 'sent', runId: 'run-agent-1', text: 'Body sent', status: 'queued' }] } })
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
-  expect([...mailbox().querySelectorAll('[role="tab"]')].map((el) => el.getAttribute('aria-label'))).toEqual(['Inputs: 0 pending', 'Agent messages: 1 unread in loaded messages', 'Notices: 1 need attention', 'Received Agent messages', 'Sent Agent messages', 'Supervised collaboration'])
+  expect([...mailbox().querySelectorAll('[role="tab"]')].map((el) => el.getAttribute('aria-label'))).toEqual(['Inputs: 0 pending', 'Agent messages: 1 unread in loaded messages', 'Notices: 1 need attention', 'Received Agent messages', 'Sent Agent messages'])
+  expect(mailbox().querySelector('button[aria-controls$="-collaboration"]')?.textContent?.trim()).toBe('Collaboration')
   expect(trigger().querySelector(':scope > span:not([class])')).toBeNull() // Durable sent item is never shown as pending again; unread is separate.
   await toggle('open')
   expect(mailbox().querySelector('[role="tablist"][aria-label="Agent message folders"] [aria-selected="true"]')?.textContent).toBe('Received')
