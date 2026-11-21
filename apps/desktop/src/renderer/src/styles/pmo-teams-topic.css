@@ -36,6 +36,11 @@
 .mote-chooser__time { flex: none; color: var(--text-3); font-size: var(--fs-micro); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mote-chooser__group-label { flex: none; padding: 1px 4px; border-radius: 4px; color: var(--text-2); background: var(--surface-3); font-size: var(--fs-micro); white-space: nowrap; }
 .mote-chooser__attention { display: inline-flex; flex: none; color: var(--amber); }
+.mote-chooser__item[data-mote-inbox-group-pin] { position: relative; }
+.mote-chooser__item[data-mote-inbox-group-pin] .mote-chooser__choice { padding-inline-end: 23px; }
+.mote-chooser__group-pin { position: absolute; inset-inline-end: 7px; inset-block-end: 7px; display: flex; color: var(--text-3); pointer-events: none; }
+.pmo-teams-topic-floating[data-mote-navigation="avatars"] .mote-chooser__item[data-mote-inbox-group-pin] .mote-chooser__choice { padding-inline-end: var(--sp-1); }
+.pmo-teams-topic-floating[data-mote-navigation="avatars"] .mote-chooser__group-pin { inset-inline-end: 3px; inset-block-end: 5px; }
 .mote-chooser__summary { display: grid; min-width: 0; }
 .mote-chooser__summary > span { grid-area: 1 / 1; }
 .mote-chooser__preview { color: var(--text-3); font-size: var(--fs-meta); line-height: 1.35; }

@@ -1,4 +1,4 @@
-export type MoteInboxGroup = { id: string; name: string; collapsed?: true }
+export type MoteInboxGroup = { id: string; name: string; collapsed?: true; pinned?: readonly string[] }
 export type MoteInboxGroups = {
   groups: readonly MoteInboxGroup[]
   membership: Readonly<Record<string, string>>
@@ -27,16 +27,30 @@ export function parseMoteInboxGroups(input: unknown): MoteInboxGroups | undefine
       !('membership' in input) || !input.membership || typeof input.membership !== 'object' || Array.isArray(input.membership)) {
     throw new Error('Invalid Mote inbox groups')
   }
-  const groups: MoteInboxGroup[] = []
   const ids = new Set<string>()
   for (const group of input.groups) {
     if (!group || typeof group.id !== 'string' || !group.id || ids.has(group.id) || typeof group.name !== 'string' ||
         !group.name.trim() || group.name.length > MOTE_INBOX_GROUP_NAME_LIMIT ||
         group.collapsed !== undefined && group.collapsed !== true) throw new Error('Invalid Mote inbox group')
     ids.add(group.id)
-    groups.push({ id: group.id, name: group.name, ...(group.collapsed ? { collapsed: true } : {}) })
   }
   const membership = Object.fromEntries(Object.entries(input.membership).filter(([, id]) => typeof id === 'string' && ids.has(id)))
+  const groups: MoteInboxGroup[] = input.groups.map(group => {
+    const pinned = Array.isArray(group.pinned) ? [...new Set<string>(group.pinned.filter((key: unknown): key is string =>
+      typeof key === 'string' && membership[key] === group.id))] : []
+    return { id: group.id, name: group.name, ...(group.collapsed ? { collapsed: true } : {}), ...(pinned.length ? { pinned } : {}) }
+  })
+  return { groups, membership }
+}
+
+export function moveMoteInboxItem(preferences: MoteInboxGroups, key: string, groupId?: string): MoteInboxGroups {
+  const previous = preferences.membership[key]
+  if (previous === groupId) return preferences
+  const membership = { ...preferences.membership }
+  if (groupId) membership[key] = groupId
+  else delete membership[key]
+  const groups = preferences.groups.map(group => group.id === previous && group.pinned?.includes(key)
+    ? { ...group, pinned: group.pinned.filter(id => id !== key) } : group)
   return { groups, membership }
 }
 
@@ -53,6 +67,10 @@ export function groupMoteInbox<Row extends InboxRow>(rows: readonly Row[], prefe
   for (const row of rows) {
     const placement = row.pinned ? pinned : byId.get(preferences.membership[row.key] ?? '') ?? ungrouped
     placement.push(row)
+  }
+  for (const section of sections) {
+    const keys = new Set(section.group.pinned)
+    if (keys.size) section.rows = [...section.rows.filter(row => keys.has(row.key)), ...section.rows.filter(row => !keys.has(row.key))]
   }
   return [...(pinned.length ? [{ kind: 'pinned' as const, rows: pinned }] : []), ...sections,
     ...(ungrouped.length ? [{ kind: 'ungrouped' as const, rows: ungrouped }] : [])]

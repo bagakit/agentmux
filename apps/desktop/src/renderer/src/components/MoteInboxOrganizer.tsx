@@ -6,7 +6,7 @@ import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { useId, useState } from 'react'
-import { MOTE_INBOX_GROUP_NAME_LIMIT, type MoteInboxGroups } from '../lib/mote-inbox-organization'
+import { MOTE_INBOX_GROUP_NAME_LIMIT, moveMoteInboxItem, type MoteInboxGroups } from '../lib/mote-inbox-organization'
 import { editMoteInboxGroups } from '../lib/pmo-teams-topic-floating'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
@@ -19,10 +19,15 @@ const Edit = semanticIconComponent('action.edit')
 const Remove = semanticIconComponent('action.remove')
 const Selected = semanticIconComponent('status.selected')
 
-export function MoteInboxMenuActions({ pinned, onPin, onMove }: { pinned: boolean; onPin(): void; onMove(): void }) {
+export function MoteInboxMenuActions({ pinned, groupPin, onPin, onMove }: {
+  pinned: boolean; groupPin?: { pinned: boolean; toggle(): void }; onPin(): void; onMove(): void
+}) {
   const PinIcon = pinned ? Unpin : Pin
+  const GroupPinIcon = groupPin?.pinned ? Unpin : Pin
   return <>
     <ContextMenu.Item className="tab-context-menu__item" onSelect={onPin}><PinIcon size={14} /><span>{pinned ? '取消置顶' : '置顶'}</span></ContextMenu.Item>
+    {groupPin ? <ContextMenu.Item className="tab-context-menu__item" onSelect={groupPin.toggle}>
+      <GroupPinIcon size={14} /><span>{groupPin.pinned ? '取消组内置顶' : '组内置顶'}</span></ContextMenu.Item> : null}
     <ContextMenu.Item className="tab-context-menu__item" onSelect={onMove}><Folder size={14} /><span>移到分组…</span></ContextMenu.Item>
   </>
 }
@@ -50,21 +55,18 @@ export function MoteInboxOrganizer({ intent, preferences, container, onClose, on
     if (!item) return
     editMoteInboxGroups(current => {
       if (groupId && !current.groups.some(group => group.id === groupId)) return current
-      const membership = { ...current.membership }
-      if (groupId) membership[item.key] = groupId
-      else delete membership[item.key]
-      return { ...current, membership }
+      return moveMoteInboxItem(current, item.key, groupId)
     })
     onClose()
   }
   function saveName() {
     if (!editor || !name || existing) return
     const id = editor.id ?? mintObjectId()
-    editMoteInboxGroups(current => ({
-      groups: editor.id ? current.groups.map(group => group.id === id ? { ...group, name } : group)
-        : [...current.groups, { id, name }],
-      membership: item && !editor.id ? { ...current.membership, [item.key]: id } : current.membership
-    }))
+    editMoteInboxGroups(current => {
+      const next = { ...current, groups: editor.id ? current.groups.map(group => group.id === id ? { ...group, name } : group)
+        : [...current.groups, { id, name }] }
+      return item && !editor.id ? moveMoteInboxItem(next, item.key, id) : next
+    })
     if (item) onClose()
     else setEditor(null)
   }
