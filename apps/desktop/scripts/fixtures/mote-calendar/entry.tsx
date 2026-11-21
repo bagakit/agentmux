@@ -359,9 +359,7 @@ api.files.readPublic = async params => {
 if (subscriptionProof) {
   const loop = make('current-mote-care', 0, 'Check current work and new events.', now + 45 * minute,
     { calendar: undefined, everyMs: 45 * minute, managedSource: { sourceId: motePresenceSourceId({ hostId: workspace.hostId, moteId: topic.id }), revision: 'care-role' } })
-  records.push(loop, make('personal-research-note', 1, 'Review the latest research notes.', now + 60 * minute, {
-    createdByAgent: { hostId: targets[0]!.hostId, agentSessionId: targets[0]!.agentSessionId }
-  }))
+  records.push(loop, make('personal-research-note', 1, 'Follow up on the original group notes.', now + 60 * minute))
   api.motePreferences.read = async input => {
     if (input.kind !== 'quick' || !sameMotePreferencesTarget(input.target, assignmentMote)) throw new Error('Expected the original Mote quick preferences')
     calls.push({ method: 'space.mote.preferences.read', params: input })

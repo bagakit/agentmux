@@ -230,15 +230,21 @@ describe('Mote calendar original schedule consumer', () => {
     }
   })
 
-  it('filters the original fixed calendar sources by their authenticated creator without mutations', async () => {
+  it('filters ordinary arrangements through a single Mote personal calendar', async () => {
     const author = { hostId: neighborAgent.hostId, agentSessionId: neighborAgent.control.agentSessionId }
-    const sameNameOtherHost = { hostId: 'second-host', agentSessionId: author.agentSessionId }
     const sourceId = 'mote-main:' + createHash('sha256').update(JSON.stringify({ hostId: scope.workspace.hostId, moteId: topic.id })).digest('hex')
+    const { futureIntentId: _groupIntent, ...group } = saved('original-group', {
+      workspacePath: scratchWorkspace.path + '/original-group-home',
+      moteWork: { kind: 'group', mote: moteTarget, groupId: 'original-group', recipients: [{ moteId: 'peer', generation: 'original' }] }
+    })
+    const { afterMs: _oneShot, ...recurring } = saved('plugin-subscription', { createdByAgent: author })
+    const definition = createDefaultAgentMuxPluginRegistry().scheduleCatalog().find(entry => entry.reference.scheduleId === 'dreaming-rsi')!
     await owner([
       saved('fixed-care', { managedSource: { sourceId, revision: 'original' } }),
-      saved('owned-by-neighbor', { createdByAgent: author }),
-      saved('another-host', { createdByAgent: sameNameOtherHost }),
-      saved('original-unknown')
+      saved('authored-by-neighbor', { createdByAgent: author }),
+      saved('original-directory'),
+      group,
+      { ...recurring, everyMs: 604_800_000, subscription: { definition, requestDigest: '0'.repeat(64) } }
     ])
     const quickRead = vi.spyOn(api.motePreferences, 'read').mockImplementation(async input => {
       if (input.kind !== 'quick') throw new Error('Expected quick preferences')
@@ -249,22 +255,27 @@ describe('Mote calendar original schedule consumer', () => {
       await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
       await button('Upcoming')
       const row = (id: string) => dom.container.querySelector('[data-schedule-id="' + id + '"]')
-      await vi.waitFor(() => expect(row('owned-by-neighbor')).toBeTruthy())
+      await vi.waitFor(() => expect(row('original-group')).toBeTruthy())
       expect(quickRead).not.toHaveBeenCalled()
       await button('Subscriptions')
       const pane = dom.container.querySelector('[aria-label="Subscribed schedules"]')!
-      const authorControl = pane.querySelector<HTMLInputElement>('[title="' + author.hostId + ' · ' + author.agentSessionId + '"]')!
+      const personalSources = pane.querySelectorAll<HTMLInputElement>('[aria-label^="Show Personal calendar"]')
+      expect(personalSources).toHaveLength(1)
+      const personal = personalSources[0]!
+      expect(personal.getAttribute('aria-label')).toBe('Show Personal calendar for ' + topic.title)
+      expect(personal.checked).toBe(true)
       const care = pane.querySelector<HTMLInputElement>('[aria-label="Show Automatic care on calendar"]')!
-      expect(authorControl.checked).toBe(true)
-      expect(care.checked).toBe(true)
-      await act(async () => { authorControl.click(); care.click() })
-      expect(row('owned-by-neighbor')).toBeNull()
-      expect(row('fixed-care')).toBeNull()
-      expect(row('another-host')).toBeTruthy()
-      expect(row('original-unknown')).toBeTruthy()
-      await dom.render(<MoteCalendar scope={scope} reference={reference} active openRequest={{ scheduleId: 'owned-by-neighbor' }} />)
-      await vi.waitFor(() => expect(row('owned-by-neighbor')?.querySelector('details')?.open).toBe(true))
-      expect(authorControl.checked).toBe(true)
+      await act(async () => personal.click())
+      expect(row('authored-by-neighbor')).toBeNull()
+      expect(row('original-directory')).toBeNull()
+      expect(row('original-group')).toBeNull()
+      expect(row('fixed-care')).toBeTruthy()
+      expect(row('plugin-subscription')).toBeTruthy()
+      await act(async () => care.click())
+      await dom.render(<MoteCalendar scope={scope} reference={reference} active openRequest={{ scheduleId: 'original-directory' }} />)
+      await vi.waitFor(() => expect(row('original-directory')?.querySelector('details')?.open).toBe(true))
+      expect(personal.checked).toBe(true)
+      expect(row('original-group')).toBeTruthy()
       expect(care.checked).toBe(false)
       expect(row('fixed-care')).toBeNull()
       await act(async () => care.click())

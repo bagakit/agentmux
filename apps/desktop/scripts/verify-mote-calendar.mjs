@@ -19,7 +19,7 @@ export async function verifyMoteCalendar(subject = 'all') {
   const config = join(root, 'apps/desktop/scripts/fixtures/mote-calendar/vitest.config.mts')
   const component = name => 'apps/desktop/src/renderer/src/components/' + name + '.tsx'
   const paths = [...['MoteCalendar', 'MoteCalendarTimes', 'MoteCalendarEvents', 'MoteDetailsPanel', 'MoteIdeaControls', 'CalendarScheduleControl', 'ScheduleArrangementRow', 'ScheduleCreateForm', 'ScheduleOperationNotice', 'ContinuousProgressControl', 'SessionMailbox'].map(component),
-    ...['mote-calendar-range', 'mote-calendar-receipts', 'schedule-controller', 'schedule-clock', 'schedule-draft', 'schedule-sources', 'launcher-state', 'api'].map(name => 'apps/desktop/src/renderer/src/lib/' + name + '.ts'),
+    ...['mote-calendar-range', 'mote-calendar-receipts', 'schedule-controller', 'schedule-clock', 'schedule-draft', 'launcher-state', 'api'].map(name => 'apps/desktop/src/renderer/src/lib/' + name + '.ts'),
     ...['mote-calendar', 'agent', 'automation'].map(name => 'apps/desktop/src/renderer/src/styles/' + name + '.css'), 'apps/desktop/src/preload/index.ts', 'apps/desktop/src/shared/contracts.ts',
     ...['mote-calendar', 'mote-calendar-related-cost', 'calendar-schedule-control', 'continuous-progress-panel'].map(name => 'apps/desktop/test/' + name + '.test.tsx'),
     'apps/desktop/test/helpers/schedule-rpc-fixture.ts', 'apps/desktop/scripts/fixtures/mote-calendar/vitest.config.mts',
@@ -39,7 +39,7 @@ export async function verifyMoteCalendar(subject = 'all') {
       ...(mutation ? { AGENT_SCHEDULE_MUTANT_OWNER: join(root, mutation.file), AGENT_SCHEDULE_MUTANT_COPY: mutation.copy } : {}) }
     let code = 0, output = ''
     const filter = mutation?.filter ?? (subscriptions ?
-      'subscribes from the real Calendar|filters the real Host schedule catalog by purpose|opens the original care settings from the official schedule catalog|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|retries the same one-click subscription|filters the original fixed calendar sources|lists all arrangements directly for the exact Agent|keeps a healthy Calendar scope updating' : '') : null)
+      'subscribes from the real Calendar|filters the real Host schedule catalog by purpose|opens the original care settings from the official schedule catalog|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|retries the same one-click subscription|filters ordinary arrangements through a single Mote personal calendar|lists all arrangements directly for the exact Agent|keeps a healthy Calendar scope updating' : '') : null)
     try { const result = await run(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config, '--reporter=json', '--outputFile', reportPath,
       'test/mote-calendar.test.tsx', ...(subscriptions ? moteThreads ? ['test/calendar-schedule-control.test.tsx'] : []
         : ['test/mote-calendar-related-cost.test.tsx', 'test/calendar-schedule-control.test.tsx', 'test/continuous-progress-panel.test.tsx']),
@@ -64,7 +64,7 @@ export async function verifyMoteCalendar(subject = 'all') {
   const runs = [await test('baseline')], mutations = []
   const subscriptionFilter = 'subscribes from the real Calendar'
   const changes = subscriptions ? [
-    { file: component('MoteCalendar'), name: 'ignore-subscription-visibility', from: 'if (record.subscription && hiddenSubscriptions.has(record.loopId)) return',
+    { file: component('MoteCalendar'), name: 'ignore-subscription-visibility', from: "if (kind === 'subscription' && hiddenSubscriptions.has(record.loopId)) return",
       to: 'if (false) return', filter: subscriptionFilter },
     { file: 'apps/desktop/src/renderer/src/lib/schedule-controller.ts', name: 'disconnect-subscription', from: 'await api.schedule.subscribe(request.params)',
       to: 'await Promise.reject(new Error("Subscription request disconnected"))', filter: subscriptionFilter }
@@ -90,9 +90,10 @@ export async function verifyMoteCalendar(subject = 'all') {
   if (subscriptions) changes.push({ file: component('ScheduleSubscriptionDialog'), name: 'disconnect-managed-care',
     from: 'onClick={event => onManageCare(event.currentTarget)}', to: 'onClick={() => {}}',
     filter: 'opens the original care settings from the official schedule catalog' })
-  if (moteThreads) changes.push({ file: component('MoteCalendar'), name: 'ignore-schedule-creator-filter',
-    from: 'if (hiddenPersonalCalendars.size && record.createdByAgent && hiddenPersonalCalendars.has(scheduleCreatorKey(record.createdByAgent))) return',
-    to: 'if (false) return', filter: 'filters the original fixed calendar sources' })
+  if (moteThreads) changes.push({ file: component('MoteCalendar'), name: 'personal-calendar-ignores-legacy-schedules',
+    from: "return record.subscription ? 'subscription' : 'personal'",
+    to: "return record.subscription || !record.createdByAgent ? 'subscription' : 'personal'",
+    filter: 'filters ordinary arrangements through a single Mote personal calendar' })
   if (moteThreads) changes.push({ file: 'apps/desktop/src/renderer/src/lib/schedule-controller.ts', name: 'stall-all-calendar-scopes',
     from: 'scope.forEach((query, index) => read(query, index, waitForPrevious))',
     to: 'reading.current.size || scope.forEach((query, index) => read(query, index, waitForPrevious))',
