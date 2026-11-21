@@ -8,7 +8,7 @@ import { usePathDisplay } from '../hooks/usePathDisplay'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { AgentLaunchInput, AgentTimelineSnapshot, NativeAgentSessionsInput, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
+import type { AgentLaunchInput, AgentTimelineSnapshot, NativeAgentSessionsInput, SessionHistoryDescriptor, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { useAppStore } from '../store'
 import { api } from '../lib/api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -27,7 +27,7 @@ import type { TakeoverSource } from '../lib/session-takeover'
 import type { OpenHttpLinkOrigin } from '../lib/open-destination'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { SettingsNavigation } from './SettingsNavigation'
-import { launcherCatalogWarnings, launcherDiscoveryKey, launcherNativeDiscovery, launcherNativeSourceKey, mergeLauncherNativeCatalog, type ObservedLauncherCatalog } from '../lib/launcher-native-discovery'
+import { launcherCatalogWarnings, launcherDiscoveryKey, launcherNativeDiscovery, launcherNativeSourceKey, mergeLauncherNativeCatalog, visibleLauncherCatalogs, type ObservedLauncherCatalog } from '../lib/launcher-native-discovery'
 import { launcherPreviewKey, useLauncherResumePreviews } from '../hooks/useLauncherResumePreviews'
 import { useFocusHistorySources } from '../lib/focus-history-sources'
 
@@ -47,6 +47,7 @@ const ThemeObjectScheduleIcon = semanticIconComponent('object.schedule')
 type RecapRead = { state: 'loading' | 'ready' | 'error'; recap: LauncherRecap | null; error?: string }
 type NativeRead = RecapRead & { page?: import('@agentmux/core').AgentProviderSessionHistoryPage; loadingMore?: boolean; sourceKey: string }
 type RecoveryFeedback = { id: string; name: string; outcome: 'failed' | 'restored' | 'unconfirmed'; text: string }
+const retirementKey = (source: SessionHistoryDescriptor) => JSON.stringify([source.hostId, source.agentSessionId, source.retiredAt])
 const EMPTY_CANDIDATES: ReturnType<typeof useAppStore.getState>['recoveryCandidates'] = []
 const EMPTY_INVENTORIES: ReturnType<typeof useAppStore.getState>['hostExecutorInventories'] = {}
 const EMPTY_ROWS: LauncherResumeRow[] = []
@@ -64,7 +65,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const reopenRetiredSession = useAppStore(state => state.reopenRetiredSession)
   const resumeNativeSession = useAppStore(state => state.resumeNativeSession)
   const retained = useFocusHistorySources(open, config?.hosts.map(host => host.id))
-  const reopenOperations = useRef(new Map<string, string>())
+  const reopenOperations = useRef(new Map<string, { source: SessionHistoryDescriptor; operationId: string }>())
   const [observedCatalogs, setCatalogs] = useState<ObservedLauncherCatalog[]>([])
   const [discovery, setDiscovery] = useState<{ pending: NativeAgentSessionsInput[]; total: number; errors: string[] }>({ pending: [], total: 0, errors: [] })
   const [discoveryPaused, setDiscoveryPaused] = useState(false)
@@ -77,17 +78,14 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const inventories = useAppStore(state => open ? state.hostExecutorInventories : EMPTY_INVENTORIES)
   const discoverHostExecutors = useAppStore(state => state.discoverHostExecutors)
   const discoveryPlan = launcherNativeDiscovery(config, workspace, scope, inventories)
-  const catalogs = useMemo(() => {
-    const scopes = new Set(discoveryPlan.routes.map(route => route.scope))
-    return observedCatalogs.flatMap(entry => scopes.has(entry.route.scope) ? [entry.catalog] : [])
-  }, [discoveryPlan.key, observedCatalogs])
+  const catalogs = useMemo(() => visibleLauncherCatalogs(discoveryPlan.routes, observedCatalogs), [discoveryPlan.key, observedCatalogs])
   const [executorFilter, setExecutorFilter] = useState('')
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [reads, setReads] = useState<Record<string, RecapRead>>({})
   const [nativeReads, setNativeReads] = useState<Record<string, NativeRead>>({})
   const [recapRetry, setRecapRetry] = useState(0)
-  const [busyId, setBusyId] = useState<string | null>(null)
+  const [busyAction, setBusyAction] = useState<'resume' | 'open' | null>(null)
   const [feedback, setFeedback] = useState<RecoveryFeedback | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const [list, setList] = useState<HTMLDivElement | null>(null)
@@ -172,11 +170,21 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   })[0] : savedSelection, [savedSelection, selectedSessionId, config, workspace, selectedTimeline, selectedName, selectedSession, savedSession, facts.timelines, facts.names, reads, previews, topics])
   const selectedRetirement = selected && 'retained' in selected.candidate && selected.candidate.retained?.state === 'retired'
     ? selected.candidate.retained : undefined
+  function savedReopen(row: LauncherResumeRow) {
+    const candidate = row.candidate
+    if ('native' in candidate) return undefined
+    const address = JSON.stringify([candidate.hostId, candidate.agentSessionId])
+    const attempted = reopenOperations.current.get(address)
+    const source = candidate.retained?.state === 'retired' ? candidate.retained : attempted?.source
+    if (!source) return undefined
+    return { address, source, operationId: attempted && retirementKey(attempted.source) === retirementKey(source)
+      ? attempted.operationId : source.pendingReopen?.operationId }
+  }
+  const selectedReopen = selected ? savedReopen(selected) : undefined
   const conversationKey = nativeSourceKey ?? (selectedRetirement ? JSON.stringify([
     selectedRetirement.hostId, selectedRetirement.agentSessionId, selectedRetirement.retiredAt, selectedRetirement.history?.nativeHandle
   ]) : undefined)
-  const checkingOriginalReopen = Boolean(selectedRetirement && (selectedRetirement.pendingReopen ||
-    reopenOperations.current.has(JSON.stringify([selectedRetirement.hostId, selectedRetirement.agentSessionId, selectedRetirement.retiredAt]))))
+  const checkingOriginalReopen = Boolean(selectedReopen && (selectedReopen.operationId || selectedReopen.source.pendingReopen))
   const recapTimeline = selectedSessionId ? selectedTimeline ?? facts.timelines[selectedSessionId] : undefined
   const selectedTimelineRecap = recapTimeline ? launcherTimelineRecap(projectConversationRecords({ agentSessionId: recapTimeline.agentSessionId, timeline: recapTimeline })) : null
   const projectCount = rows.filter(row => row.inProject).length
@@ -353,7 +361,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   }
 
   async function resume(row: LauncherResumeRow) {
-    if (busyId || disabled) return
+    if (busyAction || disabled) return
     const key = launcherCandidateKey(row.candidate)
     const id = launcherCandidateIdentity(row.candidate)
     const owner = presentationOwner.current
@@ -361,9 +369,8 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
     const fail = (text: string) => setFeedback({ id, name: row.name, outcome: 'failed', text })
     const unconfirmed = (text: string) => setFeedback({ id, name: row.name, outcome: 'unconfirmed', text })
     const retainedSource = 'retained' in row.candidate ? row.candidate.retained : undefined
-    const retirementKey = retainedSource?.state === 'retired'
-      ? JSON.stringify([retainedSource.hostId, retainedSource.agentSessionId, retainedSource.retiredAt]) : undefined
-    setBusyId(key); setFeedback(null)
+    const reopen = savedReopen(row)
+    setBusyAction('resume'); setFeedback(null)
     try {
       if (!row.workspace) {
         if (!useAppStore.getState().config?.hosts.some(host => host.id === row.candidate.hostId)) {
@@ -395,43 +402,26 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
           ?? 'Recovery did not confirm a current Session for the original conversation. Its saved history is kept; retry to check this same resume operation.')
         return
       }
-      if (retirementKey && retainedSource) {
-        const original = reopenOperations.current.get(retirementKey) ?? retainedSource.pendingReopen?.operationId
-        if (retainedSource.retiredAt === undefined || retainedSource.pendingReopen && !original) {
+      if (reopen) {
+        const { source, address, operationId: original } = reopen
+        if (source.retiredAt === undefined || source.pendingReopen && !original) {
           retained.refresh()
           unconfirmed('The saved Session and its history are kept. Check again to refresh its original record.')
           return
         }
         if (!stillSelected()) return
         const operationId = original ?? mintObjectId()
-        reopenOperations.current.set(retirementKey, operationId)
-        const recovered = await reopenRetiredSession(retainedSource, operationId, original !== undefined, stillSelected)
+        reopenOperations.current.set(address, { source, operationId })
+        const recovered = await reopenRetiredSession(source, operationId, original !== undefined, stillSelected)
         if (recovered) {
-          reopenOperations.current.delete(retirementKey)
+          reopenOperations.current.delete(address)
           retained.refresh()
           if (stillSelected()) changeOpen(false)
         } else if (stillSelected()) unconfirmed('Check original resume to read its receipt. This saved Session and its history are kept.')
         return
       }
       if (!row.candidate.run && retainedSource?.state === 'active') {
-        const canonical = await api.sessions.creation(retainedSource.hostId, id)
-        if (canonical.kind !== 'agent' || canonical.agentSessionId !== id || canonical.hostId !== retainedSource.hostId ||
-          canonical.providerId !== row.candidate.providerId || canonical.executorId !== row.candidate.executorId ||
-          canonical.workspacePath !== row.candidate.workspacePath) {
-          retained.refresh()
-          fail('The original Session state changed. Check its saved record again.')
-          return
-        }
-        const current = await api.sessions.refresh({ kind: 'agent', hostId: retainedSource.hostId, agentSessionId: id, run: canonical.run })
-        if (!stillSelected()) return
-        if (current.kind !== 'agent' || current.id !== id || current.hostId !== retainedSource.hostId ||
-          current.control.hostId !== retainedSource.hostId || current.control.agentSessionId !== id ||
-          current.control.run.runId !== canonical.run.runId || current.providerId !== canonical.providerId ||
-          current.executorId !== canonical.executorId || current.workspacePath !== canonical.workspacePath) {
-          fail('The original Session returned a different connection. Check its saved record again.')
-          return
-        }
-        useAppStore.setState(state => state.sessions.some(session => session.id === id) ? state : { sessions: [...state.sessions, current] })
+        if (!await useAppStore.getState().projectCurrentSavedSession(retainedSource, stillSelected)) return
       }
       const before = useAppStore.getState()
       const current = before.sessions.find(session => session.id === id)
@@ -455,17 +445,34 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
     } catch (cause) {
       const notApplied = cause && typeof cause === 'object' && 'controlFailure' in cause &&
         (cause.controlFailure as { disposition?: string } | undefined)?.disposition === 'not_applied'
-      if (retirementKey && reopenOperations.current.has(retirementKey)) {
+      if (reopen && reopenOperations.current.has(reopen.address)) {
         if (!notApplied) {
           unconfirmed(`${presentError(cause)}. Check original resume to read its receipt. This saved Session and its history are kept.`)
           return
         }
-        reopenOperations.current.delete(retirementKey)
+        reopenOperations.current.delete(reopen.address)
         retained.refresh()
       }
       if ('native' in row.candidate && notApplied) delete nativeOperations.current[key]
       fail(`${presentError(cause)}. The saved Session and its project are kept. Retry this same Session to check attachment or resume.`)
-    } finally { setBusyId(null) }
+    } finally { setBusyAction(null) }
+  }
+
+  async function openCurrent(source: SessionHistoryDescriptor) {
+    if (busyAction || !selectedKey || !selected) return
+    const owner = presentationOwner.current, name = selected.name
+    const stillSelected = () => presentationOwner.current === owner
+    setBusyAction('open')
+    try {
+      const session = await useAppStore.getState().projectCurrentSavedSession(source, stillSelected)
+      if (session && stillSelected()) {
+        useAppStore.getState().selectSession(session.id)
+        changeOpen(false)
+      }
+    } catch (error) {
+      if (stillSelected()) setFeedback({ id: source.agentSessionId, name, outcome: 'unconfirmed',
+        text: `${presentError(error)} The original resume receipt is still available to check.` })
+    } finally { setBusyAction(null) }
   }
 
   function moveSelection(step: number) {
@@ -485,7 +492,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
     </Dialog.Trigger>
     <DocumentOverlayPortal component={Dialog.Portal}>
       <Dialog.Overlay className="dialog-scrim launcher-resume__scrim" />
-      <Dialog.Content className="dialog-surface launcher-resume" aria-busy={busyId !== null}
+      <Dialog.Content className="dialog-surface launcher-resume" aria-busy={busyAction !== null}
         onCloseAutoFocus={event => { if (takeoverOpened.current) { event.preventDefault(); takeoverOpened.current = false } }}
         onOpenAutoFocus={event => { event.preventDefault(); searchRef.current?.focus() }}>
         <header className="launcher-resume__header">
@@ -565,7 +572,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
           {selected ? <section className="launcher-resume__detail" aria-label="Selected Session details">
             <div className="launcher-resume__detail-heading"><AgentAvatar label={selected.name} providerId={selected.candidate.providerId} size={24} />
               <div><strong>{selected.name}</strong><span>{selectedProviderLabel === selected.executorName ? selectedProviderLabel : `${selectedProviderLabel} · ${selected.executorName}`}</span></div></div>
-            <LauncherResumeActions row={selected} disabled={busyId !== null || disabled} {...(getTakeoverOrigin ? { onTakeOver: (row: LauncherResumeRow, trigger: HTMLButtonElement) => {
+            <LauncherResumeActions row={selected} disabled={busyAction !== null || disabled} {...(getTakeoverOrigin ? { onTakeOver: (row: LauncherResumeRow, trigger: HTMLButtonElement) => {
               try {
                 const origin = getTakeoverOrigin()
                 if (!origin) throw new Error('The Launcher location is still unconfirmed. Your saved conversation is kept; try Take over again.')
@@ -623,11 +630,16 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
         </div> : null}
         {feedback ? <div className="launcher-resume__feedback" role="status"><strong>{feedback.outcome === 'restored' ? 'Session restored' : feedback.outcome === 'unconfirmed' ? 'Original resume unconfirmed' : 'Restoring this Session did not complete'} · {feedback.name}</strong><code>{feedback.id}</code><p>{feedback.text}</p></div> : null}
         <footer className="launcher-resume__footer"><span>{filtered.length} {filtered.length === 1 ? 'Session' : 'Sessions'}{workspace && scope === 'project' ? ` · ${workspace.name}` : ' · all projects'}</span>
-          <Button type="button" variant="primary" disabled={!selected || busyId !== null || disabled}
-            onClick={() => selected && void resume(selected)}>
-            {busyId ? <ThemeStatusLoadingIcon size={13} animation="spin" /> : <ThemeActionResumeSessionIcon size={13} />}
-            {busyId ? 'Restoring…' : checkingOriginalRoute || checkingOriginalReopen ? 'Check original resume' : selectedSession?.status.continuityConflict === 'session-run-changed' ? 'Open current Session' : selected && !selected.workspace && selectedHostConfigured ? 'Open project & resume' : 'Resume Session'}
-          </Button></footer>
+          <div className="launcher-resume__footer-actions">
+            {selectedReopen?.operationId ? <Button type="button" disabled={busyAction !== null || disabled}
+              onClick={() => void openCurrent(selectedReopen.source)}>{busyAction === 'open' ? 'Opening…' : 'Open current Session'}</Button> : null}
+            <Button type="button" variant="primary" disabled={!selected || busyAction !== null || disabled}
+              onClick={() => selected && void resume(selected)}>
+              {busyAction === 'resume' ? <ThemeStatusLoadingIcon size={13} animation="spin" /> : <ThemeActionResumeSessionIcon size={13} />}
+              {busyAction === 'resume' ? 'Restoring…' : checkingOriginalRoute || checkingOriginalReopen ? 'Check original resume' : selectedSession?.status.continuityConflict === 'session-run-changed' ? 'Open current Session' : selected && !selected.workspace && selectedHostConfigured ? 'Open project & resume' : 'Resume Session'}
+            </Button>
+          </div>
+        </footer>
         {takeover ? <SessionTakeoverSurface source={takeover.source} active={open} returnTrigger={takeover.trigger}
           onClose={() => setTakeover(null)} onSubmitted={() => changeOpen(false)}
           onOpened={() => { takeoverOpened.current = true; changeOpen(false) }} /> : null}

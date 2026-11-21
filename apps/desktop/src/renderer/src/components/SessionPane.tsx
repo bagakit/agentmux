@@ -293,7 +293,8 @@ export function SessionPane({
   const observedSession = useObservedAppStore('sessionPane', observationVisible, consumerScope, selectSession)
   const pendingLaunch = useObservedAppStore('sessionPane', observationVisible, consumerScope, (state) => state.pendingAgentLaunches[sessionId])
   const historyHostId = useObservedAppStore('sessionPane', observationVisible, consumerScope, state => state.config?.workspaces.find(workspace => workspace.id === linkOrigin.workspaceId)?.hostId)
-  const historyCatalogue = useFocusHistorySources(!observedSession && !pendingLaunch && surfaceKind === 'agent' && visible)
+  const historyCatalogue = useFocusHistorySources(!observedSession && !pendingLaunch && surfaceKind === 'agent' && visible,
+    historyHostId === undefined ? undefined : [historyHostId])
   const originalHostId = observedSession?.kind === 'agent' ? observedSession.control.hostId : historyHostId
   const retainedHistory = historyCatalogue.sources.find(source => source.agentSessionId === sessionId && source.hostId === originalHostId)
   // One exact Core terminal fact outranks a stale presentation. The original
@@ -893,8 +894,8 @@ export function SessionPane({
     if (!projectionPolicy.allowsRecovery || !source || retainedReopenRef.current) return
     const attempt = {}
     const retainedOperationId = retainedUnconfirmedIntent.current ?? pendingReopen?.operationId
-    if ((pendingReopen && !retainedOperationId) || historyCatalogue.error) {
-      setRetainedReopenError(historyCatalogue.error ?? 'Core retains an original continue operation, but its correlation is unavailable. Its result remains unknown.')
+    if (pendingReopen && !retainedOperationId) {
+      setRetainedReopenError('Core retains an original continue operation, but its correlation is unavailable. Its result remains unknown.')
       setRetainedReopenUnconfirmed(true)
       historyCatalogue.refresh()
       return

@@ -4,79 +4,100 @@ import type { RuntimeEndpointWarning } from '../../../shared/contracts'
 import { api } from './api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 
-/** Metadata for this mounted reader, never a Session registry or body cache. */
+type Scope = string | undefined
+type Observation = { pending: boolean; loaded: boolean; warnings: readonly RuntimeEndpointWarning[]; error: string | null }
+const originalKey = ({ hostId, agentSessionId }: AgentSessionHistoryDescriptor) => JSON.stringify([hostId, agentSessionId])
+const emptyObservation: Observation = { pending: false, loaded: false, warnings: [], error: null }
+
+function keepHistorySource(previous: AgentSessionHistoryDescriptor | undefined, next: AgentSessionHistoryDescriptor): AgentSessionHistoryDescriptor {
+  if (previous?.state !== 'deleted') return next
+  if (next.state !== 'deleted' || previous.recordDeletion?.operationId !== next.recordDeletion?.operationId ||
+    previous.recordDeletion?.phase === 'complete' && next.recordDeletion?.phase !== 'complete') return previous
+  return next
+}
+
+/** Each mounted reader retains metadata. Core alone establishes identity and deletion. */
 export function useFocusHistorySources(enabled: boolean, hostIds?: readonly string[]) {
-  const hostKey = hostIds?.length ? JSON.stringify([...hostIds].sort()) : undefined
+  const hostKey = hostIds?.length ? JSON.stringify([...new Set(hostIds)].sort()) : undefined
+  const scopes = useMemo<Scope[]>(() => hostKey === undefined ? [undefined] : JSON.parse(hostKey), [hostKey])
+  const retained = useRef(new Map<string, AgentSessionHistoryDescriptor>())
   const [sources, setSources] = useState<readonly AgentSessionHistoryDescriptor[]>([])
-  const [loading, setLoading] = useState(false)
-  const [warnings, setWarnings] = useState<readonly RuntimeEndpointWarning[]>([])
+  const [observations, setObservations] = useState<ReadonlyMap<Scope, Observation>>(new Map())
   const [completedReads, finishRead] = useState(0)
-  const [error, setError] = useState<string | null>(null)
   const [documentVisible, setDocumentVisible] = useState(document.visibilityState !== 'hidden')
-  const [revision, retry] = useState(0)
-  const loaded = useRef(false)
-  const wanted = useRef(0), observed = useRef(-1), generation = useRef(0)
-  const active = useRef(false), reading = useRef(false)
-  const readLatest = useRef<() => void>(() => {})
-  // Invalidation bookkeeping only; the catalogue remains the source of lifecycle facts.
-  const known = useRef(new Map<string, { active: boolean; revision: number; deleted?: AgentSessionHistoryDescriptor }>())
-  const refresh = useCallback(() => { wanted.current++; retry(value => value + 1) }, [])
+  const visibleScopes = useRef<ReadonlySet<Scope>>(new Set())
+  const generation = useRef(0)
+  const eventRevision = useRef(0)
+  const inFlight = useRef(new Map<Scope, { refresh: boolean }>())
+  const known = useRef(new Map<string, { state: AgentSessionHistoryDescriptor['state']; event?: number }>())
+  const observationsFor = useCallback((scope: Scope, update: (previous: Observation) => Observation) => {
+    setObservations(previous => new Map(previous).set(scope, update(previous.get(scope) ?? emptyObservation)))
+  }, [])
+
   const acceptDeletion = useCallback((receipt: AgentSessionRecordDeletionReceipt): void => {
-    const key = JSON.stringify([receipt.hostId, receipt.agentSessionId]), current = known.current.get(key)?.deleted
-    if (current?.recordDeletion && (current.recordDeletion.operationId !== receipt.deletion.operationId ||
-      current.recordDeletion.phase === 'complete' && receipt.deletion.phase !== 'complete')) return
     const deleted: AgentSessionHistoryDescriptor = { hostId: receipt.hostId, agentSessionId: receipt.agentSessionId,
       state: 'deleted', retiredAt: receipt.retiredAt, recordDeletion: { ...receipt.deletion } }
-    known.current.set(key, { active: false, revision: ++wanted.current, deleted })
-    setSources(values => [...values.filter(value => value.hostId !== receipt.hostId || value.agentSessionId !== receipt.agentSessionId), deleted])
-  }, [])
-  const read = useCallback(() => {
-    if (!active.current || reading.current || observed.current >= wanted.current) return
-    const episode = generation.current, requested = wanted.current
-    const current = () => active.current && generation.current === episode
-    reading.current = true; setLoading(true)
-    const publish = (values: readonly AgentSessionHistoryDescriptor[], notices: readonly RuntimeEndpointWarning[], hostId?: string) => {
-      if (!current()) return
-      for (const source of values) {
-        const key = JSON.stringify([source.hostId, source.agentSessionId])
-        if ((known.current.get(key)?.revision ?? -1) < requested && !known.current.get(key)?.deleted)
-          known.current.set(key, { active: source.state === 'active', revision: requested })
-      }
-      const failed = new Set(notices.map(warning => warning.hostId))
-      setSources(previous => {
-        const observed = [...values, ...previous.filter(source =>
-          (hostId !== undefined && source.hostId !== hostId) || failed.has(source.hostId))]
-        // An older in-flight catalogue cannot republish a body after Core's confirmed terminal fact.
-        const terminals = [...known.current.values()].flatMap(value => value.deleted ? [value.deleted] : [])
-        if (!terminals.length) return observed
-        return [...observed.filter(source => !terminals.some(value => value.hostId === source.hostId && value.agentSessionId === source.agentSessionId)), ...terminals]
-      })
-      setWarnings(previous => hostId === undefined ? notices : [...previous.filter(warning => warning.hostId !== hostId && hosts.includes(warning.hostId)), ...notices])
+    const key = originalKey(deleted)
+    known.current.set(key, { state: 'deleted' })
+    const previous = retained.current.get(key)
+    const next = keepHistorySource(previous, deleted)
+    if (next !== previous) {
+      retained.current.set(key, next)
+      setSources([...retained.current.values()])
     }
-    const hosts: (string | undefined)[] = hostKey === undefined ? [undefined] : JSON.parse(hostKey)
-    const reads = hosts.map(async hostId => {
+  }, [])
+
+  const observe = useCallback(function read(scope: Scope): void {
+    if (!visibleScopes.current.has(scope)) return
+    const previousRequest = inFlight.current.get(scope)
+    if (previousRequest) { previousRequest.refresh = true; return }
+    const request = { refresh: false }
+    const episode = generation.current, started = eventRevision.current
+    const current = () => visibleScopes.current.has(scope) && generation.current === episode
+    inFlight.current.set(scope, request)
+    observationsFor(scope, previous => ({ ...previous, pending: true }))
+    void (async () => {
       try {
-        const result = await api.sessions.historySources({ observation: true, ...(hostId === undefined ? {} : { hostId }) })
-        publish(result.sources, result.warnings, hostId)
+        const result = await api.sessions.historySources({ observation: true, ...(scope === undefined ? {} : { hostId: scope }) })
+        if (!current()) return
+        if (scope !== undefined && result.sources.some(source => source.hostId !== scope)) throw new Error('Saved Sessions returned another History Host.')
+        for (const source of result.sources) {
+          const key = originalKey(source)
+          const previous = known.current.get(key)
+          if (source.state === 'deleted' || previous?.state !== 'deleted' && (previous?.event ?? -1) < started) {
+            known.current.set(key, { state: source.state })
+          }
+        }
+        const received = new Set(result.sources.map(originalKey))
+        const unavailable = new Set(result.warnings.map(warning => warning.hostId))
+        const missing = new Set([...retained.current].flatMap(([key, source]) =>
+          source.state !== 'deleted' && (scope === undefined || source.hostId === scope) &&
+          !received.has(key) && !unavailable.has(source.hostId) ? [source.hostId] : []))
+        let changed = false
+        for (const source of result.sources) {
+          const key = originalKey(source)
+          const previous = retained.current.get(key), next = keepHistorySource(previous, source)
+          if (next !== previous) { retained.current.set(key, next); changed = true }
+        }
+        if (changed) {
+          const next = [...retained.current.values()]
+          setSources(next.length === result.sources.length && next.every((source, index) => source === result.sources[index]) ? result.sources : next)
+        }
+        const warnings = [...result.warnings, ...[...missing].map(hostId => ({ hostId, step: 'Reading retained History sources',
+          code: 'HISTORY_COVERAGE_UNCONFIRMED', message: 'Some previously confirmed Sessions were absent from this read. Their saved records are still available to check.',
+          recovery: 'Retry saved Sessions on this Host.' }))]
+        observationsFor(scope, () => ({ pending: false, loaded: true, warnings, error: null }))
       } catch (cause) {
-        if (hostId === undefined) throw cause
-        publish([], [{ hostId, step: 'Reading retained History sources', code: 'HISTORY_SOURCE_UNAVAILABLE',
-          message: presentError(cause), recovery: 'Retry this original History Host.' }], hostId)
+        if (current()) observationsFor(scope, previous => ({ ...previous, pending: false, error: presentError(cause) }))
+      } finally {
+        inFlight.current.delete(scope)
+        if (current()) finishRead(value => value + 1)
+        if (request.refresh) read(scope)
       }
-    })
-    void Promise.all(reads).then(() => {
-      if (current()) { loaded.current = true; observed.current = requested; setError(null) }
-    }).catch(cause => {
-      if (!current()) return
-      observed.current = requested; setError(presentError(cause))
-    }).finally(() => {
-      reading.current = false
-      if (current()) { setLoading(false); finishRead(value => value + 1) }
-      // A lifecycle event during a read belongs to a later observation, never to this result.
-      readLatest.current()
-    })
-  }, [hostKey])
-  readLatest.current = read
+    })()
+  }, [observationsFor])
+  const refresh = useCallback(() => { for (const scope of visibleScopes.current) observe(scope) }, [observe])
+
   useEffect(() => {
     if (!enabled) return
     return api.sessions.onEvent(event => {
@@ -91,28 +112,37 @@ export function useFocusHistorySources(enabled: boolean, hostIds?: readonly stri
       const id = core.type === 'agent-session' ? core.session.agentSessionId : core.agentSessionId
       if (!id) return
       const key = JSON.stringify([event.hostId, id]), isActive = core.type === 'agent-session'
-      if (known.current.get(key)?.deleted || isActive && known.current.get(key)?.active) return
-      refresh(); known.current.set(key, { active: isActive, revision: wanted.current })
+      const state = known.current.get(key)?.state
+      if (state === 'deleted') return
+      if (isActive && state === 'active') return
+      const revision = ++eventRevision.current
+      known.current.set(key, { state: isActive ? 'active' : 'retired', event: revision })
+      observe(visibleScopes.current.has(undefined) ? undefined : event.hostId)
     })
-  }, [enabled, refresh, acceptDeletion])
+  }, [enabled, observe, acceptDeletion])
   useEffect(() => {
     if (!enabled) return
     const update = () => setDocumentVisible(document.visibilityState !== 'hidden')
-    update(); document.addEventListener('visibilitychange', update)
+    update()
+    document.addEventListener('visibilitychange', update)
     return () => document.removeEventListener('visibilitychange', update)
   }, [enabled])
   useEffect(() => {
-    active.current = enabled && documentVisible
-    if (active.current) {
-      wanted.current++
-      read()
-    }
-    else setLoading(false)
-    return () => { active.current = false; generation.current++ }
-  }, [enabled, documentVisible, read])
-  useEffect(() => { read() }, [revision, read])
-  const coverageError = error ?? (warnings.length ? warnings.map(warning => `${warning.hostId}: ${warning.message}`).join(' · ') : null)
-  const available = loaded.current && !loading && error === null && warnings.length === 0
-  return useMemo(() => ({ sources, loading, error: coverageError, readError: error, warnings, completedReads, refresh, acceptDeletion, available }), [sources, loading, coverageError, error, warnings, completedReads, refresh, acceptDeletion, available])
+    if (!enabled || !documentVisible) return
+    visibleScopes.current = new Set(scopes)
+    refresh()
+    return () => { visibleScopes.current = new Set(); generation.current++ }
+  }, [enabled, documentVisible, scopes, refresh])
+
+  return useMemo(() => {
+    const current = scopes.map(scope => observations.get(scope) ?? emptyObservation)
+    const loading = enabled && documentVisible && current.some(value => value.pending)
+    const warnings = current.flatMap(value => value.warnings)
+    const readError = current.flatMap((value, index) => value.error
+      ? [scopes[index] === undefined ? value.error : scopes[index] + ': ' + value.error] : []).join(' · ') || null
+    const error = [...(readError ? [readError] : []), ...warnings.map(warning => warning.hostId + ': ' + warning.message)].join(' · ') || null
+    return { sources, loading, error, readError, warnings, completedReads, refresh, acceptDeletion,
+      available: current.every(value => value.loaded) && !loading && error === null }
+  }, [sources, observations, scopes, enabled, documentVisible, completedReads, refresh, acceptDeletion])
 }
 export type FocusHistoryCatalogue = ReturnType<typeof useFocusHistorySources>

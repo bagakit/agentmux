@@ -18,7 +18,7 @@ import { callDesktopHostRoute } from './host-routes-client'
 import type { DesktopHostRouteMethod, DesktopHostRouteTarget } from '../shared/host-routes'
 import { configuredAgentFallbackLabel as agentFallbackLabel, workspacePresentationLabel as workspaceLabel } from '@agentmux/host/presentation-configuration'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { parseCreationContinueParams, parseCreationContinueResult, type AgentMuxCreationContinueParams } from '@agentmux/core'
+import { executorConfigurationRevision, parseCreationContinueParams, parseCreationContinueResult, type AgentMuxCreationContinueParams } from '@agentmux/core'
 import { executorEnvironmentRevision } from '../shared/executor-probe-context.js'
 import { readInputObservation, type InputObservationReference, type InputPerformanceSender, type InputPerformanceHandle } from '@agentmux/core/control'
 import { MainPerformanceDiagnostics } from './performance-diagnostics.js'
@@ -1107,15 +1107,25 @@ export class RuntimeController {
     }
     const host = config.hosts.find(host => host.id === input.hostId)
     if (!host) throw new AgentMuxError('The selected native Session Host is unknown.', 'UNKNOWN_HOST')
-    const client = this.hosts.get(input.hostId)?.client
-    if (!client) throw new AgentMuxError('The original native Session Host owner is unavailable. Existing work is retained; retry its connection.', 'RUNTIME_UNAVAILABLE')
+    const route = this.hosts.get(input.hostId)
+    if (!route) throw new AgentMuxError('The original native Session Host owner is unavailable. Existing work is retained; retry its connection.', 'RUNTIME_UNAVAILABLE')
+    const { client } = route
+    const runtimeId = runtimeOwner(client)?.runtimeId
     const workspace = input.workspacePath === undefined ? {} : { workspacePath: input.workspacePath }
-    if (host.kind === 'ssh') return { hostId: input.hostId, executorId: input.executorId,
-      ...await client.listHostNativeAgentSessions({ executorId: input.executorId, ...workspace }) }
-    const executor = Object.hasOwn(config.executors, input.executorId) ? config.executors[input.executorId] : undefined
-    if (!executor) throw new AgentMuxError(`Missing Executor on the selected Host: ${input.executorId}`, 'EXECUTOR_UNKNOWN')
-    return { hostId: input.hostId, executorId: input.executorId,
-      ...await client.listNativeAgentSessions({ providerId: executor.providerId, env: executor.env, ...workspace }) }
+    let catalog: Awaited<ReturnType<AgentMuxClient['listNativeAgentSessions']>>
+    if (host.kind === 'ssh') catalog = await client.listHostNativeAgentSessions({ executorId: input.executorId, ...workspace })
+    else {
+      const executor = Object.hasOwn(config.executors, input.executorId) ? config.executors[input.executorId] : undefined
+      if (!executor) throw new AgentMuxError(`Missing Executor on the selected Host: ${input.executorId}`, 'EXECUTOR_UNKNOWN')
+      const configRevision = executorConfigurationRevision(executor)
+      catalog = { ...await client.listNativeAgentSessions({ providerId: executor.providerId, env: executor.env, ...workspace }),
+        executorSource: { configRevision, ...(runtimeId === undefined ? {} : { runtimeId }) } }
+    }
+    if (this.hosts.get(input.hostId) !== route || runtimeId !== runtimeOwner(client)?.runtimeId ||
+      (runtimeId !== undefined && catalog.executorSource?.runtimeId !== undefined && catalog.executorSource.runtimeId !== runtimeId)) {
+      throw new AgentMuxError('The original native Session Host changed during discovery. Refresh its directory.', 'RUNTIME_OWNER_MISMATCH')
+    }
+    return { ...catalog, hostId: input.hostId, executorId: input.executorId }
   }
 
   /** Reads an exact discovered source; browsing never adopts a Session or starts its Run. */

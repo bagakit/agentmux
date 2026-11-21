@@ -2040,6 +2040,7 @@ export type AppState = GitReadingActions & {
   reconcileSessionContinuityControl(hostId: string, sessionId: string, operationId: string): Promise<DesktopContinuityControlResult>
   refreshSession(sessionId: string): Promise<SessionSnapshot | undefined>
   reopenRetiredSession(source: SessionHistoryDescriptor, operationId?: string, observeOnly?: boolean, reveal?: () => boolean): Promise<SessionSnapshot | undefined>
+  projectCurrentSavedSession(source: SessionHistoryDescriptor, stillCurrent: () => boolean): Promise<SessionSnapshot | undefined>
   resumeNativeSession(input: import('../../shared/contracts').AgentLaunchInput, source: import('@agentmux/core').AgentNativeSessionCandidate, capabilities: AgentCapabilities, reveal?: () => boolean, retry?: boolean): Promise<SessionSnapshot | undefined>
   recoverSession(sessionId: string, operationId?: string, options?: { inputEpoch?: string; moteMain?: MoteMainInputSelection; focusTask?: AgentMuxFocusTaskReference; inputImages?: readonly import('@agentmux/core').AgentInputImageReference[]; preserveView?: boolean; stillCurrent?: () => boolean; trigger?: import('@agentmux/core/agent-session-recovery').AgentMuxContinuityTrigger; timingOverride?: 'startup' | 'on-open'; input?: NonNullable<import('@agentmux/core/agent-session-recovery').AgentMuxAgentContinuityInput['input']>; inputControl?: Extract<SessionSnapshot, { kind: 'agent' }>['control'] }): Promise<SessionSnapshot | undefined>
   restartSession(control: AgentSessionControl, operationId: string, observeOnly?: boolean): Promise<import('../../shared/contracts').SessionRestartResult>
@@ -14629,6 +14630,26 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
     } finally { stopObservingView() }
   },
+  async projectCurrentSavedSession(source, stillCurrent) {
+    const { hostId, agentSessionId, history } = source
+    const canonical = await api.sessions.creation(hostId, agentSessionId)
+    if (canonical.kind !== 'agent' || canonical.hostId !== hostId || canonical.agentSessionId !== agentSessionId ||
+      history && (canonical.providerId !== history.providerId || canonical.executorId !== history.executorId || canonical.workspacePath !== history.workspacePath)) {
+      throw new Error('No current connection was confirmed for this original Session.')
+    }
+    const session = await api.sessions.refresh({ kind: 'agent', hostId, agentSessionId, run: canonical.run })
+    if (!stillCurrent()) return
+    if (session.kind !== 'agent' || session.id !== agentSessionId || session.hostId !== hostId ||
+      session.control.agentSessionId !== agentSessionId || session.control.hostId !== hostId || session.control.run.runId !== canonical.run.runId ||
+      session.providerId !== canonical.providerId || session.executorId !== canonical.executorId || session.workspacePath !== canonical.workspacePath) {
+      throw new Error('The current connection belongs to another Session.')
+    }
+    const existing = get().sessions.find(item => item.id === agentSessionId)
+    if (existing && existing.hostId !== hostId) throw new Error('The current workface belongs to another Host. The original Session is kept.')
+    set(state => projectRecoveredSession(state, agentSessionId, session))
+    reconcileRetainedQuestionReplies([agentSessionId])
+    return session
+  },
   async reopenRetiredSession(source, operationId = mintObjectId(), observeOnly = false, reveal) {
     if (source.state !== 'retired' || source.retiredAt === undefined) {
       throw new Error('This conversation has no confirmed closed Session identity. Read its current state before continuing.')
@@ -14645,41 +14666,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       (!source.history || session.providerId === source.history.providerId &&
         session.executorId === source.history.executorId && session.workspacePath === source.history.workspacePath) &&
       (!source.history?.nativeHandle || session.nativeSessionId === source.history.nativeHandle.sessionId)
-    let reopened: SessionSnapshot | undefined
-    let actionError: unknown
-    try {
-      // Explicit Check again may bind the original prepared Run without dispatching another start.
-      reopened = observeOnly
-        ? await api.sessions.reconcileReopen(reference, source.retiredAt, operationId)
-        : await api.sessions.reopen(reference, source.retiredAt, operationId)
-    } catch (error) {
-      actionError = error
-      const failure = error && typeof error === 'object' && 'controlFailure' in error ? error.controlFailure as { disposition?: string } | undefined : undefined
-      if (failure?.disposition === 'not_applied') throw error
-    }
-    if (reopened && !matches(reopened)) throw new Error('The continued Session returned another conversation identity.')
-    if (!reopened) {
-      // A missing reply or display read never authorizes another native launch. Read the original
-      // Core identity first, then use its actual Run for the existing projection reader.
-      try {
-        const canonical = await api.sessions.creation(reference.hostId, reference.agentSessionId)
-        if (canonical.kind === 'retired-agent') throw new Error('The original Session is still closed. Keep its recovery request and check the same operation; no replacement was started.')
-        if (canonical.kind !== 'agent') throw new Error('The original creation has no confirmed Session. Keep its recovery request and check the same operation; no replacement was started.')
-        if (canonical.agentSessionId !== reference.agentSessionId || canonical.hostId !== reference.hostId ||
-          canonical.reopenedFrom && canonical.reopenedFrom.observedAt !== source.retiredAt ||
-          (source.history && (canonical.providerId !== source.history.providerId ||
-            canonical.executorId !== source.history.executorId || canonical.workspacePath !== source.history.workspacePath)) ||
-          (source.history?.nativeHandle && canonical.nativeHandle?.sessionId !== source.history.nativeHandle.sessionId)) {
-          throw new Error('The current Core Session belongs to another conversation.')
-        }
-        reopened = await api.sessions.refresh({ kind: 'agent', hostId: reference.hostId,
-          agentSessionId: canonical.agentSessionId, run: canonical.run })
-        if (!matches(reopened)) throw new Error('The current Session display belongs to another conversation.')
-      } catch (error) {
-        throw actionError ?? error
-      }
-    }
-    const session = reopened
+    // A current Run proves attachment only. An exact Core operation can acknowledge this intent.
+    const session = observeOnly
+      ? await api.sessions.reconcileReopen(reference, source.retiredAt, operationId)
+      : await api.sessions.reopen(reference, source.retiredAt, operationId)
+    if (!matches(session)) throw new Error('The continued Session returned another conversation identity.')
     if (reveal) {
       set(state => ({ ...projectRecoveredSession(state, reference.agentSessionId, session),
         viewModes: { ...state.viewModes, [reference.agentSessionId]: 'terminal' as const } }))
