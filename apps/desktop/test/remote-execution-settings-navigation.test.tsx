@@ -3,13 +3,14 @@ import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentExecutionInspection } from '@agentmux/core'
 import type { AppConfig } from '../src/shared/contracts'
-import { RemoteExecutionSettingsPane } from '../src/renderer/src/components/settings/RemoteExecutionSettingsPane'
+import { ClusterQuickSettingsPane } from '../src/renderer/src/components/settings/quick/ClusterQuickSettingsPane'
 import { SettingsNavigation } from '../src/renderer/src/components/SettingsNavigation'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 
 const dom = composerDOM()
+const navigate = vi.fn()
 const navigation = { open: vi.fn(), openToolkit: vi.fn(), openHost: vi.fn(), openChannel: vi.fn(), channelEntries: [], channelPresentation: vi.fn(), openMoteConnection: vi.fn(), chooseAgent: vi.fn() }
 const sessions = Array.from({ length: 26 }, (_, index) => ({ ...composerSession(`retained-${index}`), hostId: index === 25 ? 'local' : 'remote', control: { ...composerSession(`retained-${index}`).control, hostId: index === 25 ? 'local' : 'remote' },
   workPlacement: { agentHostId: index === 25 ? 'local' : 'remote', resourceHostId: index === 25 ? 'remote' : 'local' },
@@ -18,7 +19,7 @@ let config: AppConfig
 let width = 600
 let resize: () => void
 beforeEach(() => {
-  navigation.open.mockClear(); navigation.openHost.mockClear()
+  navigate.mockClear(); navigation.open.mockClear(); navigation.openHost.mockClear()
   width = 600
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width } as DOMRect))
   vi.stubGlobal('ResizeObserver', class { constructor(private callback: ResizeObserverCallback) {} observe(target: Element) { if (target.classList.contains('remote-execution-settings')) resize = () => this.callback([{ target, contentRect: target.getBoundingClientRect() } as ResizeObserverEntry], this as unknown as ResizeObserver) } unobserve() {} disconnect() {} })
@@ -27,8 +28,10 @@ beforeEach(() => {
       { id: 'remote-project', name: 'Unique resource project', hostId: 'remote', path: '/original/project', kind: 'folder' }] }
   useAppStore.setState({ config, sessions, activeWorkspaceId: 'remote-project' })
 })
-async function pane(active = true) {
-  await dom.render(<SettingsNavigation.Provider value={navigation}><RemoteExecutionSettingsPane config={config} active={active} onClose={() => {}} onNavigate={() => {}} /></SettingsNavigation.Provider>)
+const workRequest = { section: 'remote-execution', field: 'bindings' } as const
+const prepareRequest = { section: 'remote-execution', field: 'prepare' } as const
+async function pane(active = true, request: typeof workRequest | typeof prepareRequest = workRequest) {
+  await dom.render(<SettingsNavigation.Provider value={navigation}><ClusterQuickSettingsPane config={config} active={active} onClose={() => {}} onNavigate={navigate} navigationRequest={request} /></SettingsNavigation.Provider>)
 }
 async function search(value: string) {
   const input = dom.container.querySelector<HTMLInputElement>('input[type="search"]')!
@@ -105,11 +108,11 @@ describe('Remote execution reading and navigation', () => {
   it('starts network setup from remote work with no connected device and retains the preparation page', async () => {
     config = { ...config, hosts: config.hosts.filter(host => host.id === 'local'), workspaces: config.workspaces.filter(project => project.hostId === 'local') }
     useAppStore.setState({ config, sessions: [], activeWorkspaceId: 'local-project' })
-    await pane()
+    await pane(true, prepareRequest)
     const setup = dom.container.querySelector('.agent-work-setup')
     expect(setup).not.toBeNull()
     await dom.click('.remote-execution-prepare > .remote-execution-feedback button')
-    expect(navigation.open).toHaveBeenCalledExactlyOnceWith('hosts', undefined, 'mesh-join')
+    expect(navigate).toHaveBeenCalledExactlyOnceWith('remote-execution', 'mesh-join')
     expect(dom.container.querySelector('.agent-work-setup')).toBe(setup)
   })
 
@@ -126,8 +129,8 @@ describe('Remote execution reading and navigation', () => {
   it('the shared mode field shows the full chosen Host and absolute path outside its selection menu', async () => {
     config = { ...config, workspaces: config.workspaces.map(project => project.id !== 'remote-project' ? project : { ...project,
       name: 'An exceptionally long project name for the resource workstation', path: '/original/project/with/a/long/unambiguous/resource/location' }) }
-    await pane()
-    await act(async () => dom.container.querySelector<HTMLButtonElement>('.remote-work-tasks [role=tab][aria-controls$="-start"]')!.click())
+    await pane(true, prepareRequest)
+    await act(async () => [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Choose a custom startup directory')!.click())
     await act(async () => dom.container.querySelector<HTMLInputElement>('input[value="remote-project"]')!.click())
     await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Working folder for this arrangement"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
     await act(async () => document.querySelector<HTMLElement>('[role=menuitemradio][data-value="remote-project"]')!.click())
@@ -137,7 +140,7 @@ describe('Remote execution reading and navigation', () => {
     expect(target.querySelector('code')!.textContent).toBe('/original/project/with/a/long/unambiguous/resource/location')
     expect(dom.container.querySelector<HTMLButtonElement>('.agent-work-setup__actions .primary-button')!.disabled).toBe(false)
     width = 1000; await act(async () => resize())
-    await act(async () => dom.container.querySelector<HTMLButtonElement>('.remote-work-tasks [role=tab][aria-controls$="-existing"]')!.click())
+    await pane()
     await dom.click('[data-resource-row="retained-25"]')
     expect(dom.container.querySelector<HTMLElement>('.remote-execution-library')!.hidden).toBe(false)
   })

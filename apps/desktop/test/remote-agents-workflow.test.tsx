@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div data-original-warm-terminal /> }))
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { AppConfig, HostConfig, WorkspaceRecord } from '../src/shared/contracts'
-import { RemoteExecutionSettingsPane } from '../src/renderer/src/components/settings/RemoteExecutionSettingsPane'
+import { ClusterQuickSettingsPane } from '../src/renderer/src/components/settings/quick/ClusterQuickSettingsPane'
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { api } from '../src/renderer/src/lib/api'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
@@ -27,7 +27,7 @@ beforeEach(() => {
   vi.spyOn(api.executors, 'discover').mockImplementation(async hostId => ({ routeHostId: hostId, runtimeId: 'runtime-' + hostId,
     executors: [{ executorId: 'codex', label: 'Original Core Agent', providerId: 'codex', command: '/original/codex', source: 'registered', configRevision: 'revision-' + hostId, availability: 'available' }] }))
 })
-const mount = () => dom.render(<RemoteExecutionSettingsPane config={config} active onClose={close} onNavigate={() => {}} />)
+const mount = () => dom.render(<ClusterQuickSettingsPane config={config} active onClose={close} onNavigate={() => {}} navigationRequest={{ section: 'remote-execution', field: 'prepare' }} />)
 async function select(label: string, value: string) { await act(async () => { const element = dom.container.querySelector<HTMLSelectElement>(`[aria-label="${label}"]`)!; expect(element).not.toBeNull(); element.value = value; element.dispatchEvent(new Event('change', { bubbles: true })) }) }
 const prepare = () => dom.click('[data-remote-prepare]')
 function deferred<T>() { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail }); return { promise, resolve, reject } }

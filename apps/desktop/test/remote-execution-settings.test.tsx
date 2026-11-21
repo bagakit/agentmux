@@ -33,13 +33,17 @@ beforeEach(async () => {
     layouts: { 'project-local': createWorkspaceLayout('group-local'), 'project-remote': createWorkspaceLayout('group-remote') },
     agentComposerDrafts: { retained: 'Do not change this authored draft' }, spaceZoneBindings: {}, workbenchSpaceSelection: null })
 })
-async function pane(active = true) {
+async function pane(active = true, field = 'bindings') {
   const Pane = remoteExecutionSettingsModule.Pane
-  await dom.render(<DocumentationTestOwner><Pane config={config} active={active} onClose={close} onNavigate={() => {}} /></DocumentationTestOwner>)
+  await dom.render(<DocumentationTestOwner><Pane config={config} active={active} navigationRequest={{ section: 'remote-execution', field }} onClose={close} onNavigate={() => {}} /></DocumentationTestOwner>)
+  await vi.waitFor(() => expect(dom.container.querySelector(`[data-quick-view="${field}"]`)).toBeTruthy(), { timeout: 5000 })
 }
 async function selectWork(selector: string) {
-  const tab = dom.container.querySelector<HTMLButtonElement>('.remote-work-tasks [role=tab][aria-controls$="-existing"]')!
-  await act(async () => tab.click())
+  if (!dom.container.querySelector('[data-quick-view="bindings"]')) {
+    await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-task="bindings"]')).toBeTruthy())
+    await dom.click('[data-quick-task="bindings"]')
+  }
+  await vi.waitFor(() => expect(dom.container.querySelector(selector)).toBeTruthy())
   const row = dom.container.querySelector<HTMLElement>(selector)!
   expect(row.closest('[hidden],[inert]')).toBeNull()
   await dom.click(selector)
@@ -58,7 +62,9 @@ async function chooseField(label: string, value: string) {
 }
 const chooseProject = (id: string) => chooseField('Working folder for this arrangement', id)
 async function startPreparation() {
-  await act(async () => dom.container.querySelector<HTMLButtonElement>('.remote-work-tasks [role=tab][aria-controls$="-start"]')!.click())
+  await pane(true, 'prepare')
+  await button('Choose a custom startup directory')
+  await vi.waitFor(() => expect(dom.container.querySelector('.agent-work-setup')).toBeTruthy())
 }
 function guideText(content: string) {
   return content.replace(/^```[^\n]*$/gmu, '').replace(/^#{1,6} /gmu, '').replace(/^\|(?:\s*:?-+:?\s*\|)+\s*$/gmu, '').replace(/\|/gu, '').replace(/^\d+\. /gmu, '').replace(/^\s*- /gmu, '')
@@ -71,15 +77,15 @@ describe('Remote execution Settings', () => {
     await pane()
     expect(dom.container.textContent?.match(/No remote work is visible here yet/gu)).toHaveLength(1)
     expect(dom.container.querySelector('.remote-execution-bindings__body')).toBeNull()
-    expect(dom.container.querySelector('[role=tab][aria-selected=true]')?.getAttribute('aria-controls')).toMatch(/-start$/u)
-    expect(dom.container.querySelector('.agent-work-setup')?.closest('[hidden]')).toBeNull()
+    expect(dom.container.querySelector('[data-quick-view="bindings"]')).toBeTruthy()
+    expect(dom.container.querySelector('.agent-work-setup')).toBeNull()
   })
   it('reveals the same guide after retained narrow binding detail without replacing original work', async () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: 600 } as DOMRect))
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
     const observe = vi.spyOn(api.sessions, 'observeExecutionBinding').mockReturnValue(vi.fn())
     const launch = vi.spyOn(api.sessions, 'launchAgent'), resume = vi.spyOn(api.sessions, 'resume'), stop = vi.spyOn(api.sessions, 'stop')
-    const first = { section: 'remote-execution' as const }
+    const first = { section: 'remote-execution', field: 'bindings' } as const
     await dom.render(<SettingsPanel initialSection="remote-execution" visible navigationRequest={first} onClose={close} />)
     await selectWork('[data-resource-row="original-one"]')
     expect(dom.container.querySelector<HTMLElement>('[data-settings-field="prepare"]')!.hidden).toBe(true)
@@ -88,11 +94,9 @@ describe('Remote execution Settings', () => {
     const sessions = useAppStore.getState().sessions
     await dom.render(<SettingsPanel initialSection="remote-execution" visible={false} navigationRequest={first} onClose={close} />)
     await dom.render(<SettingsPanel initialSection="remote-execution" visible navigationRequest={{ section: 'remote-execution', field: 'guide' }} onClose={close} />)
-    const guide = dom.container.querySelector<HTMLDetailsElement>('[data-settings-field="guide"]')!
-    await act(async () => guide.dispatchEvent(new Event('toggle')))
+    const guide = dom.container.querySelector<HTMLElement>('.remote-execution-guide')!
     expect(guide.closest('[hidden], [inert]')).toBeNull()
-    expect(guide.open).toBe(true)
-    expect(guide.querySelector('.remote-execution-guide__body')).not.toBeNull()
+    expect(guide.querySelector('button')?.textContent).toBe('Remote work guide')
     expect(dom.container.querySelector('[data-resource-row="original-one"][aria-selected="true"]')).not.toBeNull()
     expect(dom.container.querySelector('[data-remote-binding="binding-one"]')).not.toBeNull()
     expect(useAppStore.getState().agentComposerDrafts).toBe(drafts)
@@ -104,13 +108,14 @@ describe('Remote execution Settings', () => {
   it('opens the complete Core guide in the original document reader without creating, resuming or stopping work', async () => {
     const launch = vi.spyOn(api.sessions, 'launchAgent'), resume = vi.spyOn(api.sessions, 'resume'), stop = vi.spyOn(api.sessions, 'stop')
     const prepare = vi.spyOn(useAppStore.getState(), 'openLauncher'), before = useAppStore.getState()
-    await pane()
+    await pane(true, 'guide')
+    await vi.waitFor(() => expect(dom.container.querySelector('.remote-execution-guide')).toBeTruthy())
     expect(dom.container.querySelector('.remote-execution-guide__body')).toBeNull()
     await dom.click('[data-settings-field="guide"] button')
     const body = document.querySelector<HTMLElement>('.documentation-guide')
     expect(body).not.toBeNull()
     expect(AGENT_EXECUTION_GUIDE.length).toBeGreaterThan(1000)
-    expect(guideText(body!.textContent!)).toBe(guideText(AGENT_EXECUTION_GUIDE))
+    await vi.waitFor(() => expect(guideText(body!.textContent!)).toBe(guideText(AGENT_EXECUTION_GUIDE)))
     const sourceHeadings = [...AGENT_EXECUTION_GUIDE.matchAll(/^## (.+)$/gmu)].map(match => match[1])
     expect(sourceHeadings.length).toBeGreaterThan(0)
     expect([...body!.querySelectorAll('.md-heading[data-level="2"]')].map(heading => heading.textContent)).toEqual(sourceHeadings)
@@ -129,22 +134,22 @@ describe('Remote execution Settings', () => {
     await dom.render(<DocumentationTestOwner><SettingsPanel initialSection="remote-execution" navigationRequest={{ section: 'remote-execution', field: 'guide' }} onClose={close} /></DocumentationTestOwner>)
     const guide = dom.container.querySelector<HTMLElement>('[data-settings-pane="remote-execution"] [data-settings-field="guide"]')
     expect(guide).not.toBeNull()
-    expect(guide!.dataset.settingsSearchHighlight).toBe('')
+    await vi.waitFor(() => expect(guide!.dataset.settingsSearchHighlight).toBe(''))
     expect(document.querySelector('.documentation-dialog')).toBeNull()
     await act(async () => guide!.querySelector<HTMLButtonElement>('button')!.click())
     const documentBody = document.querySelector('.documentation-guide')
     expect(documentBody).not.toBeNull()
-    expect(guideText(documentBody!.textContent!)).toBe(guideText(AGENT_EXECUTION_GUIDE))
+    await vi.waitFor(() => expect(guideText(documentBody!.textContent!)).toBe(guideText(AGENT_EXECUTION_GUIDE)))
     expect(launch).not.toHaveBeenCalled(); expect(stop).not.toHaveBeenCalled()
   })
 
   it('is one compiled Remote navigation contribution and its real page is reachable', async () => {
-    expect(settingsNavGroups('').find(group => group.id === 'environment')?.items.map(item => item.id).filter(id => ['hosts', 'remote-execution', 'mobile'].includes(id))).toEqual(['hosts', 'remote-execution', 'mobile'])
+    expect(settingsNavGroups('').find(group => group.id === 'cluster')?.items.map(item => item.id).filter(id => ['hosts', 'remote-execution', 'mobile'].includes(id))).toEqual(['hosts', 'remote-execution'])
     expect(visibleSettingsSections('Remote execution').map(item => item.id)).toContain('remote-execution')
     await dom.render(<SettingsPanel initialSection="overview" onClose={close} />)
     await dom.click('nav [data-settings-target="remote-execution"]')
     expect(dom.container.querySelector('[data-settings-pane="remote-execution"] [aria-label="Working folder for this arrangement"]')).toBeNull()
-    expect(dom.container.querySelector('[role=tab][aria-selected=true]')?.textContent).toContain('Existing work')
+    await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-task=bindings]')?.textContent).toContain('Continue existing work'))
   })
 
   it('prepares the exact chosen Project through the real Store and retains drafts without starting an Agent', async () => {

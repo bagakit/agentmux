@@ -28,8 +28,12 @@ beforeEach(() => {
   vi.spyOn(api.hosts, 'network').mockRejectedValue(new Error('Controlled network observation unavailable'))
 })
 async function task(value: 'start' | 'existing') {
-  const tab = dom.container.querySelector<HTMLButtonElement>(`.remote-work-tasks [role=tab][aria-controls$="-${value}"]`)!
-  expect(tab).not.toBeNull(); await act(async () => tab.click())
+  const field = value === 'start' ? 'prepare' : 'bindings'
+  if (dom.container.querySelector(`[data-quick-view="${field}"]`)) return
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-view]')).toBeTruthy())
+  if (!dom.container.querySelector('[data-quick-view="home"]')) await dom.click('[aria-label="Back to All Quick tasks"]')
+  await dom.click(`[data-quick-task="${field}"]`)
+  await vi.waitFor(() => expect(dom.container.querySelector(`[data-quick-view="${field}"]`)).toBeTruthy())
 }
 async function pane(visible = true, initialTask: 'start' | 'existing' = 'existing') {
   await dom.render(<SettingsPanel initialSection="remote-execution" visible={visible} onClose={close} />)
@@ -49,12 +53,13 @@ async function choose(label: string, value: string) {
 it('visiting Remote without any projects keeps existing work available and does not prepare a directory', async () => {
   config = { ...config, workspaces: [] }; useAppStore.setState({ config, activeWorkspaceId: null })
   const home = vi.spyOn(api.hosts, 'home'), register = vi.spyOn(api.workspaces, 'add'), launch = vi.spyOn(api.sessions, 'launchAgent')
-  await dom.render(<SettingsPanel initialSection="remote-execution" onClose={close} />)
-  expect(dom.container.querySelector('[role=tab][aria-selected=true]')?.textContent).toContain('Existing work')
+  await pane()
+  expect(dom.container.querySelector('[data-quick-view="bindings"]')).toBeTruthy()
   expect(dom.container.querySelector('.agent-work-setup')).toBeNull()
   expect(dom.container.querySelector('[data-resource-row="ordinary-remote"]')).not.toBeNull()
   expect(home).not.toHaveBeenCalled(); expect(register).not.toHaveBeenCalled(); expect(launch).not.toHaveBeenCalled()
-  await dom.click('.remote-work-hosts')
+  await dom.click('[aria-label="Back to All Quick tasks"]')
+  await click('View network')
   expect(dom.container.querySelector('[data-settings-pane="hosts"]')).not.toBeNull()
 })
 
@@ -211,7 +216,7 @@ it('switching tasks releases the visible binding reader and returns to the same 
   identities.open = true
   expect(observe).toHaveBeenCalledOnce()
   await task('start'); expect(stop).toHaveBeenCalledOnce()
-  expect(detail.closest<HTMLElement>('[role=tabpanel]')!.hidden).toBe(true)
+  expect(detail.closest<HTMLElement>('.remote-execution-bindings')!.hidden).toBe(true)
   await task('existing')
   expect(observe).toHaveBeenCalledTimes(2)
   expect(dom.container.querySelector('[data-remote-session="split-project"]')).toBe(detail)
@@ -219,18 +224,15 @@ it('switching tasks releases the visible binding reader and returns to the same 
   expect(dom.container.querySelector('[data-resource-row="split-project"]')!.getAttribute('aria-selected')).toBe('true')
 })
 
-it('the task tabs support keyboard selection while precise field deep links reveal their original task', async () => {
-  await pane(true, 'start')
-  const start = dom.container.querySelector<HTMLButtonElement>('.remote-work-tasks [role=tab][aria-controls$="-start"]')!
-  await act(async () => start.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
-  const existing = dom.container.querySelector<HTMLButtonElement>('.remote-work-tasks [role=tab][aria-controls$="-existing"]')!
-  expect(existing.getAttribute('aria-selected')).toBe('true'); expect(document.activeElement).toBe(existing)
-  await act(async () => existing.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true })))
-  expect(start.getAttribute('aria-selected')).toBe('true'); expect(document.activeElement).toBe(start)
-  await act(async () => start.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })))
-  expect(existing.getAttribute('aria-selected')).toBe('true'); expect(document.activeElement).toBe(existing)
-  await dom.render(<SettingsPanel initialSection="remote-execution" navigationRequest={{ section: 'remote-execution', field: 'prepare' }} onClose={close} />)
-  expect(start.getAttribute('aria-selected')).toBe('true')
+it('Quick task controls support keyboard focus and deep links activate the exact same work', async () => {
+  await dom.render(<SettingsPanel initialSection="remote-execution" onClose={close} />)
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-task=prepare]')).toBeTruthy())
+  const start = dom.container.querySelector<HTMLButtonElement>('[data-quick-task=prepare]')!
+  start.focus()
+  expect(document.activeElement).toBe(start)
+  await act(async () => start.click())
+  expect(dom.container.querySelector('[data-quick-view=prepare]')).toBeTruthy()
   await dom.render(<SettingsPanel initialSection="remote-execution" navigationRequest={{ section: 'remote-execution', field: 'bindings' }} onClose={close} />)
-  expect(existing.getAttribute('aria-selected')).toBe('true')
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-view=bindings]')).toBeTruthy())
+  expect(dom.container.querySelector<HTMLElement>('[data-settings-field=bindings]')!.hidden).toBe(false)
 })

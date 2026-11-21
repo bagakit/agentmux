@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { RemoteExecutionSettingsPane } from '../src/renderer/src/components/settings/RemoteExecutionSettingsPane'
+import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
 import { api } from '../src/renderer/src/lib/api'
@@ -9,28 +9,36 @@ import { composerConfig, composerDOM, composerSession } from './helpers/composer
 import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 import type { AppConfig } from '../src/shared/contracts'
 
-const dom = composerDOM(), close = vi.fn(), navigate = vi.fn()
+const dom = composerDOM(), close = vi.fn()
 let config: AppConfig
 beforeEach(() => {
-  installNoteCanvasGeometry(); close.mockClear(); navigate.mockClear()
+  installNoteCanvasGeometry(); close.mockClear()
   config = { ...composerConfig, hosts: [...composerConfig.hosts, { id: 'worker', kind: 'ssh', label: 'Compute', hostname: 'compute.invalid' }], workspaces: [] }
   useAppStore.setState({ config, activeWorkspaceId: null })
   vi.spyOn(api.hostRoutes, 'call').mockRejectedValue(new Error('The saved device observation is unavailable.'))
 })
-const show = (active = true) => dom.render(<RemoteExecutionSettingsPane config={config} active={active} onClose={close} onNavigate={navigate} />)
-const task = async (name: 'routes' | 'start' | 'existing') => {
-  await act(async () => dom.container.querySelector<HTMLButtonElement>(`[role="tab"][id$="-${name}-tab"]`)!.click())
+const show = (active = true) => dom.render(<SettingsPanel initialSection="remote-execution" visible={active} onClose={close} />)
+const click = async (selector: string) => {
+  await vi.waitFor(() => expect(dom.container.querySelector(selector)).toBeTruthy())
+  await dom.click(selector)
+}
+const task = async (field: 'routes' | 'bindings') => {
+  if (!dom.container.querySelector('[data-quick-view="home"]')) await click('[aria-label="Back to All Quick tasks"]')
+  await click(`[data-quick-task="${field}"]`)
+  await vi.waitFor(() => expect(dom.container.querySelector(`[data-quick-view="${field}"]`)).toBeTruthy())
 }
 
 it('opens Routes without requiring a project or preparing or launching work, and retains access after a failed read', async () => {
   const home = vi.spyOn(api.hosts, 'home'), register = vi.spyOn(api.workspaces, 'add'), launch = vi.spyOn(api.sessions, 'launchAgent')
-  await show()
-  expect(dom.container.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain('Routes')
+  await show(); await task('routes')
+  expect(dom.container.querySelector('[data-quick-view="routes"]')).toBeTruthy()
   expect(dom.container.querySelector('[data-settings-field="prepare"]')?.hasAttribute('hidden')).toBe(true)
-  expect(dom.container.textContent).toContain('The saved device observation is unavailable.')
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('The saved device observation is unavailable.'))
   expect(home).not.toHaveBeenCalled(); expect(register).not.toHaveBeenCalled(); expect(launch).not.toHaveBeenCalled()
-  await act(async () => dom.container.querySelector<HTMLButtonElement>('.remote-work-hosts')!.click())
-  expect(navigate).toHaveBeenCalledWith('hosts')
+  await click('[aria-label="Back to All Quick tasks"]')
+  const mesh = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-quick-view=home] button')].find(button => button.textContent === 'View network')!
+  await act(async () => mesh.click())
+  expect(dom.container.querySelector('[data-settings-target=hosts]')?.getAttribute('aria-current')).toBe('page')
 })
 
 it('keeps the original work selection and private input across task and visibility changes, then opens that same workface', async () => {
@@ -41,10 +49,10 @@ it('keeps the original work selection and private input across task and visibili
   useLauncherState.setState({ drafts: { retained: draft } })
   const select = vi.spyOn(useAppStore.getState(), 'selectSession').mockReturnValue(true)
   try {
-    await show(); await task('existing')
+    await show(); await task('bindings')
     await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-resource-row="original-work"]')!.click())
     expect(dom.container.querySelector('[data-remote-session]')?.getAttribute('data-remote-session')).toBe('original-work')
-    await task('routes'); await show(false); await show(); await task('existing')
+    await task('routes'); await show(false); await show(); await task('bindings')
     expect(dom.container.querySelector('[data-remote-session]')?.getAttribute('data-remote-session')).toBe('original-work')
     expect(useAppStore.getState().agentComposerDrafts['original-region']).toBe('Original authored input')
     expect(useLauncherState.getState().drafts.retained).toBe(draft)

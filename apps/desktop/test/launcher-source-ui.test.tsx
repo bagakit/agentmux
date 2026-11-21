@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div data-original-warm-terminal /> }))
 import { NewTabSurface } from '../src/renderer/src/components/NewTabSurface'
 import { SourceAgentTargetSetup } from '../src/renderer/src/components/SourceAgentTargetSetup'
-import { RemoteExecutionSettingsPane } from '../src/renderer/src/components/settings/RemoteExecutionSettingsPane'
+import { ClusterQuickSettingsPane } from '../src/renderer/src/components/settings/quick/ClusterQuickSettingsPane'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { useAppStore } from '../src/renderer/src/store'
@@ -38,10 +38,8 @@ it('Remote preparation hands the original confirmed Source selection to its real
   useLauncherState.setState({ drafts: { 'region:prepared-slot': { browser: 'Retained browser draft', note: 'Retained note draft' } }, sections: {}, executors: {} })
   vi.spyOn(api.spaceMounts, 'call').mockImplementation((method, input, signal) => { calls.push(method); return f.api.call(method, input, signal) })
   vi.spyOn(storeModule, 'checkpointMountedSpaceInputs').mockResolvedValue(undefined)
-  await dom.render(<RemoteExecutionSettingsPane config={config} active onClose={closed} onNavigate={vi.fn()} />)
-  const prepareTab = dom.container.querySelector<HTMLButtonElement>('[role="tab"][id$="-start-tab"]')!
-  expect(prepareTab.closest('[hidden],[inert]')).toBeNull()
-  await act(async () => prepareTab.click())
+  await dom.render(<ClusterQuickSettingsPane config={config} active onClose={closed} onNavigate={vi.fn()}
+    navigationRequest={{ section: 'remote-execution', field: 'prepare' }} />)
   await vi.waitFor(async () => { await act(async () => {}); expect(button('Open in Launcher').disabled).toBe(false) })
   await act(async () => button('Open in Launcher').click())
   await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce())
