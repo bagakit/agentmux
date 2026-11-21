@@ -1,6 +1,6 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { MeshPathsPane } from './MeshPathsPane'
-import { savedDeviceSettingsField } from './saved-mesh-devices'
+import { savedDeviceSettingsField } from '../../lib/saved-mesh-devices'
 import type { SettingsPaneProps } from './settings-catalog'
 import { useAppStore } from '../../store'
 import './cluster-settings.css'

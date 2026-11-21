@@ -1,6 +1,6 @@
-import { meshDeviceMapId, readMeshDeviceLink } from '../../../../shared/mesh-device-link'
-import { api } from '../../lib/api'
-import { setAuthoredWorkbench, useAppStore } from '../../store'
+import { meshDeviceMapId, readMeshDeviceLink } from '../../../shared/mesh-device-link'
+import { api } from './api'
+import { setAuthoredWorkbench, useAppStore } from '../store'
 
 export type SavedDevice = { id: string; serverId: string; runtimeId?: string; alias?: string; routes: { url: string; gateway: string }[] }
 

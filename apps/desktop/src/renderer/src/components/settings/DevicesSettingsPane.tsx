@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { HostRouteEdge } from '@agentmux/core/host-route'
 import { api } from '../../lib/api'
 import { MeshDeviceAccess } from './MeshDeviceAccess'
-import { savedDeviceSettingsField, savedMeshDevices, verifySavedDeviceIdentity, visitSavedDeviceRoutes } from './saved-mesh-devices'
+import { savedMeshDevices, verifySavedDeviceIdentity, visitSavedDeviceRoutes } from '../../lib/saved-mesh-devices'
 import { ClusterMachinesPane } from './ClusterMachinesPane'
 import type { SettingsPaneProps } from './settings-catalog'
 import { useAppStore } from '../../store'
@@ -12,7 +12,6 @@ import './cluster-settings.css'
 export function DevicesSettingsPane({ config, active, onNavigate, navigationRequest }: SettingsPaneProps) {
   const links = useAppStore(state => state.meshDeviceLinks)
   const devices = useMemo(() => savedMeshDevices(links.saved, links.bindings), [links.saved, links.bindings])
-  const requestedDevice = devices.find(device => savedDeviceSettingsField(device.id) === navigationRequest?.field)
   const [adding, setAdding] = useState(false)
   const [relayLink, setRelayLink] = useState(false)
   const [relayEdges, setRelayEdges] = useState<HostRouteEdge[]>([])
@@ -44,7 +43,7 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
     return () => controller.abort()
   }, [active, links.saved, routeRefresh])
   return <div className="cluster-workspace cluster-devices" data-cluster-page="devices">
-    <ClusterMachinesPane hosts={config.hosts} devices={devices} active={active} reveal={requestedDevice ? navigationRequest : undefined} deviceId={requestedDevice?.id} relayEdges={relayEdges} pairedChecks={pairedChecks}
+    <ClusterMachinesPane hosts={config.hosts} devices={devices} active={active} reveal={navigationRequest} relayEdges={relayEdges} pairedChecks={pairedChecks}
       relayIssue={relayIssue} onRefreshRoutes={() => setRouteRefresh(refresh => refresh + 1)}
       onShareDevice={() => onNavigate('remote-execution', 'mesh-share')}
       onAddDevice={() => { setAdding(!adding); setRelayLink(false) }}

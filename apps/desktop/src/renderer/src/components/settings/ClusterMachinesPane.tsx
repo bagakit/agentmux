@@ -15,7 +15,7 @@ import { connectionFailureLabel, hostConnectionSummary, hostTransportLabel } fro
 import { HostIcon } from '../HostBadge'
 import { appendNodeSample, nodeTrendPoints, type NodeSampleFrame } from './node-resource-view'
 import { clusterMachineKey, clusterMachines, observeClusterResources, type ClusterMachine, type ClusterResourceRead } from './cluster-resource-observation'
-import { recordSavedDeviceIdentity, type SavedDevice } from './saved-mesh-devices'
+import { recordSavedDeviceIdentity, savedDeviceSettingsField, type SavedDevice } from '../../lib/saved-mesh-devices'
 import './cluster-machines.css'
 
 type Row = { key: string; phase: 'queued' | 'reading' | 'observed' | 'unavailable' | 'idle'; read?: ClusterResourceRead; lastSample?: NodeResourceSample | undefined; frames: NodeSampleFrame[]; issue?: string | undefined; completedAt?: number }
@@ -65,13 +65,12 @@ function ConnectionLabel({ icon, title, detail }: { icon: SemanticIconId; title:
   </span>
 }
 
-export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices = noDevices, relayIssue, active, pairedChecks, onAddDevice, onShareDevice, addDeviceContent, onConnections, onRefreshRoutes, reveal, deviceId }: {
+export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices = noDevices, relayIssue, active, pairedChecks, onAddDevice, onShareDevice, addDeviceContent, onConnections, onRefreshRoutes, reveal }: {
   hosts: HostConfig[]; active: boolean
   relayEdges?: readonly HostRouteEdge[]
   relayIssue?: string
   devices?: readonly SavedDevice[]
   reveal?: SettingsNavigationRequest | undefined
-  deviceId?: string | undefined
   pairedChecks?: ReadonlySet<string> | undefined
   addDeviceContent?: ReactNode
   onRefreshRoutes?: () => void
@@ -87,7 +86,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
   const section = useRef<HTMLElement>(null)
   const [reading, setReading] = useState(false)
   const machines = useMemo(() => clusterMachines(hosts, relayEdges, devices), [hosts, relayEdges, devices])
-  const requestedMachineId = deviceId ? machines.find(machine => machine.devices.some(device => device.id === deviceId))?.id : undefined
+  const requestedMachineId = reveal?.field ? machines.find(machine => machine.devices.some(device => savedDeviceSettingsField(device.id) === reveal.field))?.id : undefined
   useLayoutEffect(() => {
     if (active && requestedMachineId) setExpandedId(requestedMachineId)
   }, [active, requestedMachineId, reveal])

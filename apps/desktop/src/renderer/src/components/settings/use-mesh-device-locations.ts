@@ -6,7 +6,7 @@ import { useAppStore } from '../../store'
 import { api } from '../../lib/api'
 import { clusterHostKey } from './cluster-resource-observation'
 import { SAVED_CLIENT_ID, savedHostId } from './MeshSavedConnections'
-import { visitSavedDeviceRoutes } from './saved-mesh-devices'
+import { visitSavedDeviceRoutes } from '../../lib/saved-mesh-devices'
 
 type NodeRead = NodePublishingResults['node.location']
 

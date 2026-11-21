@@ -19,6 +19,7 @@ type DeviceOpening = { expectedRuntimeId?: string; links: string[] }
 type DeviceWindow = {
   window: BrowserWindow; loaded: Promise<RemoteViewOpeningReceipt | undefined>; documentUrl: string
   origins: string[]; explicitLink?: string; admitted?: RemoteViewOpeningReceipt
+  onDeviceConnected?: DeviceConnected
   hostedRuntimeId?: string
   currentSignedReader?: () => string | undefined
 }
@@ -321,6 +322,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
   { host, device, opening, selection, onDeviceConnected }: { host?: HostedWindow; device?: string; opening?: DefaultOpening; selection?: CarrierSelection; onDeviceConnected?: DeviceConnected | undefined }): Promise<RemoteViewOpeningReceipt | undefined> {
   const existing = url ? windows.get(url) : undefined
   if (existing && (!device || existing.explicitLink) && !existing.window.isDestroyed()) {
+    if (onDeviceConnected) existing.onDeviceConnected = onDeviceConnected
     const receipt = await observeRead(existing.loaded, selection?.signal)
     if (host?.signed && existing.currentSignedReader?.() !== host.originalOwnerInstanceId)
       throw new AgentMuxError('The original signed workface reader is reconnecting. Its window and draft are retained.', 'CONTROL_UNAVAILABLE')
@@ -360,7 +362,9 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
       contents.ipc.handle('remote-view:device-connected', (event) => {
         if (event.sender !== contents || event.senderFrame !== contents.mainFrame || event.senderFrame?.url.split('#', 1)[0] !== entryUrl) return
         contents.ipc.removeHandler('remote-view:device-connected')
-        onDeviceConnected(url)
+        const notify = record?.onDeviceConnected
+        if (record) delete record.onDeviceConnected
+        notify?.(url)
       })
     }
     const hostReady = host?.attach(window, entry, adoption)
@@ -370,7 +374,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
     const links = opening?.intent.links ?? (device && url ? [url] : [])
     record = { window, loaded, documentUrl: pathToFileURL(entry).href, origins: links.map(link => new URL(link).origin),
       ...(host ? { hostedRuntimeId: host.runtimeId, currentSignedReader: host.currentReader } : {}),
-      ...(device && url ? { explicitLink: url } : {}) }
+      ...(device && url ? { explicitLink: url } : {}), ...(onDeviceConnected ? { onDeviceConnected } : {}) }
     if (url && !selection) windows.set(url, record)
     if (device) {
       const entries = deviceWindows.get(device) ?? new Set<DeviceWindow>()

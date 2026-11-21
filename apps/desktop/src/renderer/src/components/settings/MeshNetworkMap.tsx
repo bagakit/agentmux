@@ -14,7 +14,7 @@ import { MeshPorts, MeshSavedClient, MeshSavedHost, SAVED_CLIENT_ID, SavedConnec
   type SavedClientNode, type SavedHostNode } from './MeshSavedConnections'
 
 import { SavedDeviceNode, SavedDeviceDetails, type DeviceNode } from './MeshSavedDevices'
-import type { SavedDevice } from './saved-mesh-devices'
+import type { SavedDevice } from '../../lib/saved-mesh-devices'
 
 type PeerNode = Node<{ locationHint?: string; peer: MeshTopologyPeer; sharedLocal: boolean; selected: boolean; onPath: boolean; dimmed: boolean; onSelect(id: string): void }, 'meshPeer'>
 type MapNode = PeerNode | SavedHostNode | SavedClientNode | DeviceNode
@@ -112,7 +112,7 @@ export function MeshNetworkMap({ snapshot, active = true, reading = false, stale
   return <MeshTopologyExplorer key={sourceBoundary.key} {...props} snapshot={snapshot} active={active}
     hosts={hosts} view={view} setView={setView} savedId={savedId} selectSaved={selectSaved} reading={reading} stale={stale} />
 }
-function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, localClient, view, setView, locations, peerLocations, observedLocations, onPeerLocation, onLocation, devices = NO_DEVICES, onEndpointLocation, savedId, selectSaved, onGateway, savedTargets, savedIssue, reading, stale }: MeshMapProps & {
+function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, localClient, view, setView, locations, peerLocations, observedLocations, onPeerLocation, onLocation, devices = NO_DEVICES, onSavedDevice, onEndpointLocation, savedId, selectSaved, onGateway, savedTargets, savedIssue, reading, stale }: MeshMapProps & {
   view: MeshMapView; setView: (view: MeshMapView) => void
   active: boolean; reading: boolean; stale: boolean; hosts: readonly HostConfig[]
   savedId: string | undefined; selectSaved: (id: string | undefined) => void
@@ -359,7 +359,7 @@ function MeshTopologyExplorer({ snapshot, active, actions, hosts, onDevice, loca
     }
   }
   const inspector = selectedDevice ? <SavedDeviceDetails key={selectedDevice.id} device={selectedDevice} location={locationDescription}
-    onView={props.onSavedDevice && (() => props.onSavedDevice?.(selectedDevice.id))} edit={onEndpointLocation && (() => onEndpointLocation(selectedDevice.id))} clear={() => selectSaved(undefined)} /> : selectedHost ? <SavedConnectionDetails host={selectedHost} onDevice={onDevice} onLocation={onLocation}
+    onView={onSavedDevice && (() => onSavedDevice(selectedDevice.id))} edit={onEndpointLocation && (() => onEndpointLocation(selectedDevice.id))} clear={() => selectSaved(undefined)} /> : selectedHost ? <SavedConnectionDetails host={selectedHost} onDevice={onDevice} onLocation={onLocation}
     location={locationDescription} onClear={() => selectSaved(undefined)} />
     : selected ? <aside className="mesh-explorer__detail" aria-label="Selected network object">
         <header><span className="mesh-explorer__eyebrow">{selected.kind === 'peer' ? 'NETWORK PEER' : selected.kind === 'route' ? 'AVAILABLE ROUTE' : 'ADOPTED CIRCUIT'}</span><Button type="button" onClick={() => select(undefined)}>Clear</Button></header>

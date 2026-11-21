@@ -4,7 +4,7 @@ import { workbenchDocuments, subscribeWorkbenchWindows, workbenchDocumentIdentit
 import { useWorkbenchWindows, WorkbenchWindowNotices, focusWorkbenchWindow } from './lib/workbench-windows'
 import { GitHistoryProvider } from './features/git/history/GitHistoryContext'
 import { workspaceZoneContext } from './lib/workspace-zone-context'
-import { verifySavedDeviceIdentity } from './components/settings/saved-mesh-devices'
+import { verifySavedDeviceIdentity } from './lib/saved-mesh-devices'
 import { observeNotebookLibrary } from './lib/notebook-library'
 import { observeLastSeenBrowserFavicons } from './lib/browser-last-seen-favicons'
 import { ExecutorIdentityContext } from './components/AgentAvatar'

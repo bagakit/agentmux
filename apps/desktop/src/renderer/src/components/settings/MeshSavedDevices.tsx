@@ -1,7 +1,7 @@
 import type { Node, NodeProps } from '@xyflow/react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { MeshPorts } from './MeshSavedConnections'
-import type { SavedDevice } from './saved-mesh-devices'
+import type { SavedDevice } from '../../lib/saved-mesh-devices'
 
 export type DeviceNode = Node<{ locationHint?: string; device: SavedDevice; selected: boolean; dimmed: boolean; choose(id: string): void }, 'device'>
 
