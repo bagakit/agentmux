@@ -225,7 +225,7 @@ Tab 切换不卸载工作面。[WorkspaceWorkbench](../../apps/desktop/src/rende
 - `inert` 让隐藏格退出可交互树：Tab 键走不到，页内搜索也不会命中。
 - 切换显示 Workspace 同样只隐藏不卸载：[App.tsx](../../apps/desktop/src/renderer/src/App.tsx) 给非当前的工作面槽加 `.workspace-workbench-slot--parked`（整个工作面区域不可见时给外层加 `.workspace-workbench-registry--parked`），并设 `aria-hidden` 与 `inert`；[workbench-tabs.css](../../apps/desktop/src/renderer/src/styles/workbench-tabs.css) 让它们 `visibility: hidden` 并绝对定位叠放。这些停放槽与非活动 Region 一起使用 `clip-path: inset(50%)` 与 `content-visibility: hidden`（workbench.css），保留 DOM 与可测量的盒子，浏览器可跳过其后代的布局与绘制，后代动画暂停。
 
-隐藏终端保留同一个 xterm、Attachment 和读位，继续按序消费原 Run 的字节。[TerminalView](../../apps/desktop/src/renderer/src/components/TerminalView.tsx) 在隐藏时释放 WebGL，重新显示时装回，切换不触发终端重放。搜索资源的生命周期见[《Terminal 连续向上阅读历史》](../design/behavior/terminal-reading.md#terminal-连续向上阅读历史)。有界回放能恢复的内容见本页 [Attachment 回放](#5-attachment-回放历史只读与尺寸同步)。
+隐藏终端保留同一个 xterm、Attachment 和读位，继续按序消费原 Run 的字节。[TerminalView](../../apps/desktop/src/renderer/src/components/TerminalView.tsx) 只为可见视图按需加载 WebGL。首次加载时原 DOM 渲染与输入可用，加载完成后由当前可见视图创建 GPU 实例。隐藏、关闭或移窗时，该视图撤销加载等待并释放原 GPU 实例。重新显示复用已加载的模块，切换不触发终端重放。搜索资源的生命周期见[《Terminal 连续向上阅读历史》](../design/behavior/terminal-reading.md#terminal-连续向上阅读历史)。有界回放能恢复的内容见本页 [Attachment 回放](#5-attachment-回放历史只读与尺寸同步)。
 
 终端字节、尺寸变化、续接快照和 Attachment 状态只发给正在观察原 Host 和 Run 的窗口。窗口内第一个视图在请求初始回放前登记观察，最后一个视图离开时撤销。Main 每个窗口只发送一次，Renderer 再交给相关视图。重载清除旧窗口文档的观察。读取登记随视图存活，Attachment 控制 lease 的撤销不会提前关闭健康 Run 的输出。
 
