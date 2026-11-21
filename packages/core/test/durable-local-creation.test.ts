@@ -3,12 +3,14 @@ import { once } from 'node:events'
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi, type MockInstance } from 'vitest'
 import { build } from 'esbuild'
 import * as Source from '../src/index.js'
 import type { AgentMuxAgentCreateInput } from "../src/client-contract.js";
 import type { AgentMuxAgentSession } from '../src/types.js'
 import { agentLifecycleOperationIdentity } from "../src/agent-session-identity.js";
+import { composeAgentLaunchPrompt } from '../src/agent-outbound-message.js'
+import type { CtxmuxRunAdapter } from '../src/ctxmux-run-adapter.js'
 
 const core: typeof Source = process.env.AGENTMUX_TEST_DURABLE_CREATE_ENTRY
   ? await import(/* @vite-ignore */ process.env.AGENTMUX_TEST_DURABLE_CREATE_ENTRY) : Source
@@ -39,13 +41,17 @@ async function fixture() {
     resumeStrategy: { kind: 'none' }, acpStrategy: { kind: 'none' },
     capabilities: { terminal: true, timeline: 'unavailable', permission: 'none', providerResume: false, replyCorrelation: 'none' } },
     buildArgs: (prompt, args) => [...args, prompt], hook: { rules: [] } })
-  const clients: Array<{ client: InstanceType<typeof core.AgentMuxClient>; inner: any; nativeList: () => Promise<any[]>; start: any; stop: any; input: any }> = []
+  const clients: Array<{ client: InstanceType<typeof core.AgentMuxClient>; inner: any; nativeList: () => Promise<any[]>;
+    start: any; startPrepared: MockInstance<CtxmuxRunAdapter['startPrepared']>; stop: any; input: any }> = []
   const storePath = join(root, 'sessions.sqlite')
   async function reader() {
     const store = new core.AgentMuxFileAgentSessionStore(storePath), client = new core.AgentMuxClient({ store, providers: [provider] }), inner = client as any
     Object.defineProperty(inner.hookServer, 'port', { value: 0 })
     await client.connect()
-    const value = { store, client, inner, nativeStart: inner.kernel.start.bind(inner.kernel), nativeList: inner.kernel.list.bind(inner.kernel), start: vi.spyOn(inner.kernel, 'start'), stop: vi.spyOn(inner.kernel, 'stop'), input: vi.spyOn(inner.kernel, 'input') }
+    const kernel: CtxmuxRunAdapter = inner.kernel
+    const value = { store, client, inner, nativeStart: kernel.start.bind(kernel), nativeStartPrepared: kernel.startPrepared.bind(kernel),
+      nativeList: kernel.list.bind(kernel), start: vi.spyOn(kernel, 'start'), startPrepared: vi.spyOn(kernel, 'startPrepared'),
+      stop: vi.spyOn(kernel, 'stop'), input: vi.spyOn(kernel, 'input') }
     clients.push(value); return value
   }
   const original = await reader()
@@ -66,39 +72,47 @@ async function fixture() {
   const create = (changes: Partial<AgentMuxAgentCreateInput> = {}, owner = original) => owner.client.createAgentWithDelivery({ ...request, ...changes })
   const replay = async (session: Pick<AgentMuxAgentSession, 'run'>, owner = original) =>
     (await owner.client.readRunReplay(session.run)).replay.map(chunk => chunk.data).join('')
-  const write = async (session: AgentMuxAgentSession, owner = original) => {
-    await vi.waitFor(async () => expect(await replay(session, owner)).toContain('LAUNCH:' + JSON.stringify(request.prompt)))
+  const write = async (session: AgentMuxAgentSession, owner = original, prompt = request.prompt) => {
+    await vi.waitFor(async () => expect(await replay(session, owner)).toContain('LAUNCH:' + JSON.stringify(prompt)))
     await owner.client.writeAgent({ agentSessionId: session.agentSessionId, expectedRun: session.run, source: 'user', data: 'still-working' })
     await vi.waitFor(async () => expect(await replay(session, owner)).toContain('INPUT:still-working'))
   }
-  const noReplay = () => { expect(clients.reduce((n, value) => n + value.start.mock.calls.length, 0)).toBe(1)
-    for (const value of clients) { expect(value.stop).not.toHaveBeenCalled(); expect(value.input).not.toHaveBeenCalled() } }
+  const noReplay = (dispatch: 'start' | 'startPrepared' = 'start') => {
+    expect(clients.reduce((n, value) => n + value[dispatch].mock.calls.length, 0)).toBe(1)
+    for (const value of clients) {
+      if (dispatch === 'startPrepared') expect(value.start).not.toHaveBeenCalled()
+      expect(value.stop).not.toHaveBeenCalled()
+      expect(value.input).not.toHaveBeenCalled()
+    }
+  }
   return { ...original, root, sid, request, reader, create, replay, write, noReplay, events, provider }
 }
 
 function errno(code: string) { return Object.assign(new Error(`Controlled storage ${code}`), { code }) }
 
 it('prepares the immutable ordinary creation before native Start and uses one original operation-derived SID', async () => {
-  const f = await fixture(), start = f.nativeStart
-  f.start.mockImplementation(async (input: any) => {
+  const f = await fixture()
+  f.startPrepared.mockImplementation(async (...args) => {
+    const [, operationId] = args
     const seed = await f.store.loadCreationCorrelation(f.sid)
     expect(seed?.preparedCreation?.creation).toMatchObject({ createOperationId: f.request.createOperationId, intentDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) })
-    expect(seed?.operationId).toBe(input.operationKey)
-    return await start(input)
+    expect(seed?.operationId).toBe(operationId)
+    expect(seed?.preparedCreation?.initialInput?.input.prompt).toBe(f.request.prompt)
+    return await f.nativeStartPrepared(...args)
   })
   const created = await f.create()
   expect(created.session.agentSessionId).toBe(f.sid); expect(created.promptConfirmed).toBe(true)
-  await vi.waitFor(async () => expect(await f.replay(created.session)).toContain('LAUNCH:' + JSON.stringify(f.request.prompt)))
+  await vi.waitFor(async () => expect(await f.replay(created.session)).toContain('LAUNCH:' + JSON.stringify(composeAgentLaunchPrompt(f.request.prompt, false).text)))
   expect((await f.store.readMetadata(f.sid))?.creation?.intentDigest).toBe(created.creation.intentDigest)
   expect((await f.create()).session.run).toEqual(created.session.run)
-  f.noReplay()
+  f.noReplay('startPrepared')
 })
 
 it('retains the exact spatial creation intent through native Start and a reopened original Session without replay', async () => {
   const f = await fixture(), spatialIntent = { tabId: 'original-tab', regionId: 'original-region', executionWorkspaceId: 'explicit-execution-workspace' }
-  f.start.mockImplementation(async (input: any) => {
+  f.startPrepared.mockImplementation(async (...args) => {
     expect((await f.store.loadCreationCorrelation(f.sid))?.preparedCreation?.creation?.spatialIntent).toEqual(spatialIntent)
-    return await f.nativeStart(input)
+    return await f.nativeStartPrepared(...args)
   })
   const creation = f.create({ spatialIntent })
   await expect(creation).resolves.toMatchObject({ creation: { spatialIntent } })
@@ -109,7 +123,7 @@ it('retains the exact spatial creation intent through native Start and a reopene
   await expect(f.create({ spatialIntent }, reopened)).resolves.toMatchObject({ session: { run: original.session.run }, creation: { spatialIntent } })
   await expect(f.create({ spatialIntent: { ...spatialIntent, regionId: 'another-region' } }, reopened)).rejects.toMatchObject({ code: 'AGENT_FORK_OPERATION_CONFLICT' })
   expect((await reopened.store.readMetadata(f.sid))?.creation?.spatialIntent).toEqual(spatialIntent)
-  f.noReplay()
+  f.noReplay('startPrepared')
 })
 
 it('keeps acknowledged native work and its original prepared seed when Session commit was not applied', async () => {
@@ -140,23 +154,23 @@ it('reads the same canonical Run after applied commit ACK loss without stopping 
 })
 
 it('reconciles an applied Start with lost ACK by original lifecycle after dispose without another Start or input', async () => {
-  const f = await fixture(), start = f.nativeStart
-  let run: any
-  f.start.mockImplementationOnce(async (input: any) => { run = await start(input); throw new core.AgentMuxError('Controlled Start ACK lost', 'CONTROL_UNAVAILABLE', undefined, { disposition: 'unknown', confirmedInputBytes: null }) })
+  const f = await fixture()
+  let run: Awaited<ReturnType<CtxmuxRunAdapter['startPrepared']>> | undefined
+  f.startPrepared.mockImplementationOnce(async (...args) => { run = await f.nativeStartPrepared(...args); throw new core.AgentMuxError('Controlled Start ACK lost', 'CONTROL_UNAVAILABLE', undefined, { disposition: 'unknown', confirmedInputBytes: null }) })
   await expect(f.create()).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED' })
   expect(await f.store.readMetadata(f.sid)).toBeNull()
   expect((await f.store.loadCreationCorrelation(f.sid))?.preparedCreation?.creation?.intentDigest).toEqual(expect.stringMatching(/^[a-f0-9]{64}$/u))
-  const observation = vi.spyOn(f.inner.kernel, 'inspectCreation').mockResolvedValueOnce(null)
+  const observation = vi.spyOn(f.inner.kernel, 'inspectPreparedStart').mockResolvedValueOnce(null)
   await expect(f.create()).rejects.toMatchObject({ code: 'AGENT_CREATION_UNCONFIRMED' })
-  observation.mockRestore(); f.noReplay()
+  observation.mockRestore(); f.noReplay('startPrepared')
   await f.client.dispose()
   const reader = await f.reader()
   const inventory = vi.spyOn(reader.inner.kernel, 'list').mockRejectedValue(new Error('Unrelated inventory unavailable'))
   const recovered = await f.create({}, reader)
   expect(inventory).not.toHaveBeenCalled()
-  expect(recovered.session.agentSessionId).toBe(f.sid); expect(recovered.session.run.runId).toBe(run.runId)
+  expect(recovered.session.agentSessionId).toBe(f.sid); expect(recovered.session.run.runId).toBe(run?.runId)
   expect((await reader.store.readMetadata(f.sid))?.run).toEqual(recovered.session.run)
-  f.noReplay(); await f.write(recovered.session, reader)
+  f.noReplay('startPrepared'); await f.write(recovered.session, reader, composeAgentLaunchPrompt(f.request.prompt, false).text)
 })
 
 it('does not replace or claim foreign lifecycle work while the original Start result is unknown', async () => {
