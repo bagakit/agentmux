@@ -750,7 +750,7 @@ it('copies exact Note and saved card URLs from their Recall controls', async () 
   const menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(row => row.textContent === 'Copy Note link')
   expect(menu).toBeDefined()
   await act(async () => menu!.click())
-  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/note/' + page.noteId)
+  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/' + page.noteId)
 
   const actual = read(path)
   if (actual.status !== 'read') throw new Error('Fixture Note is unavailable')
@@ -759,8 +759,13 @@ it('copies exact Note and saved card URLs from their Recall controls', async () 
   const copy = container!.querySelector<HTMLButtonElement>('[aria-label="Copy card link"]')
   expect(copy?.closest('[data-note-card]')).toBeTruthy()
   await act(async () => copy!.click())
-  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/card/' + page.noteId + '/' + saved.blockId)
+  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/' + page.noteId + '/block/' + saved.blockId)
   expect(copy?.getAttribute('aria-label')).toBe('Card link copied')
+  const blockCopy = container!.querySelector<HTMLButtonElement>('[aria-label="Copy block link"]')!
+  expect(blockCopy.disabled).toBe(false)
+  await act(async () => blockCopy.click())
+  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/' + page.noteId + '/block/source-block')
+  expect(blockCopy.getAttribute('aria-label')).toBe('Block link copied')
   expect(api.files.writePublic).toHaveBeenCalledTimes(1)
 })
 
@@ -808,11 +813,14 @@ it('opens the copied Recall link through Desktop and reveals the exact saved blo
       return response
     })
     ingress.ready(execute, vi.fn())
-    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/card/selected-note/my-card')).resolves.toBeUndefined()
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/selected-note/block/my-card')).resolves.toBeUndefined()
     expect(verified).toBe(true)
     expect(container!.querySelector('[data-recall-revealed-block="my-card"]')).toBeTruthy()
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/card/selected-note/my-card')).resolves.toBeUndefined()
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/selected-note/block/intro')).resolves.toBeUndefined()
+    expect(container!.querySelector('[data-recall-revealed-block="intro"]')).toBeTruthy()
     const before = workbench.useAppStore.getState().recallZoneSelection
-    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/card/selected-note/intro')).rejects.toThrow(/no card/u)
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/selected-note/block/missing')).rejects.toThrow(/no block/u)
     expect(workbench.useAppStore.getState().recallZoneSelection).toBe(before)
     await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/note/selected-note')).resolves.toBeUndefined()
     expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ target: { kind: 'recall', noteId: 'selected-note' } })
@@ -824,7 +832,7 @@ it('opens the copied Recall link through Desktop and reveals the exact saved blo
 })
 
 it('opens a Markdown Recall link from a Note through the desktop object-link adapter', async () => {
-  const uri = 'amux://recall/note/selected-note'
+  const uri = 'amux://recall/selected-note'
   const note = newNoteDocument('See the original Note', 'selected-note', 'source-block', 'Research Note')
   note.content.content![0]!.content![0]!.marks = [{ type: 'link', attrs: { href: uri } }]
   const content = serializeNoteDocument(note)
