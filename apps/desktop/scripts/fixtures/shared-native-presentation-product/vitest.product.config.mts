@@ -31,5 +31,5 @@ export default defineConfig({ ...original, root, define: { __AGENTMUX_WEB_PREVIE
     return code===source?undefined:{code,map:null}
   }}],
   cacheDir:resolve(root,'.tmp/native-product-vitest-cache'),
-  test:{...original.test,include:['apps/desktop/test/browser-presentation-product.test.tsx'],passWithNoTests:false,fileParallelism:false,maxWorkers:1,testTimeout:15000}
+  test:{...original.test,include:['apps/desktop/test/browser-presentation-product.test.tsx','apps/desktop/test/browser-occurrence-notice.case.tsx'],passWithNoTests:false,fileParallelism:false,maxWorkers:1,testTimeout:15000}
 })
