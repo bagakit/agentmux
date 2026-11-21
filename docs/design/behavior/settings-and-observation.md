@@ -509,7 +509,7 @@ Settings 的 Conversation Channels 提供 InApp、Lark 与 Discord；各项与 P
 
 - Activity 的 Zone／Tab 组织、共享 Agent 行、hover 预览、准确选择、窄面返回及未知位置处理统一见[Activity 活跃入口与空间级联](focus-context.md#activity-活跃入口与空间级联)；本页不另定义工作线聚合或组级 Agent 选择策略。状态持续时间沿[Agent 已经这样多久了](agent-capabilities-and-messaging.md#agent-已经这样多久了)，不把最近活动时间冒成状态起点。
 
-- 声明了无人值守（unrestricted）启动选项的 Provider（当前为 Claude 与 Codex，声明见 `packages/core/src/providers/launch-options.ts`），其 Executor 设置提供明确的「Enable YOLO」操作，以及对全部受支持 Executor 的批量操作；它写入该 Provider 声明的无人值守启动参数并立即保存。该操作只影响后续启动或恢复的 Run，不伪装成运行中进程的实时开关。
+- 声明了无人值守（unrestricted）启动选项的 Provider（当前为 Claude 与 Codex，声明见 `packages/core/src/providers/launch-options.ts`），其 Executor 设置提供明确的「Enable YOLO」操作，以及对全部受支持 Executor 的批量操作；单项动作从原已保存 Executor 的参数出发，只提交该对象的启动参数。批量动作只提交受支持的已保存 Executor 的启动参数。界面标明真实保存范围，保留本项其他草稿、未保存的参数编辑与其他对象的增删改。新建草稿可以添加无人值守参数，随用户明确保存后生效。原配置 owner 按本次提交所见的 Provider 与启动参数处理并发。同 ID 更换 Provider 时，即使参数仍相同也拒绝旧写入并保留草稿。成功以原对象的持久回执为准，在原设置行呈现。收到部分生效的回执时，同一操作行显示已确认的范围、保留的未提交编辑，以及需要复查的对象与动作。原冲突详情在 Launch actions 内完整可读，折起仍可辨识待复查状态，全页保存栏呈现独立的草稿状态。确认提示随原回执对应的已保存 Provider 与参数呈现；观察到目标消失或对应事实变化时，恢复当前操作说明，保留无关草稿和原错误细节。设置只影响后续启动或恢复的 Run。
 
 - 全局 transient `reportError` 不得固定在工作区底部遮挡内容。它应停靠在不覆盖主工作面的 notice 区，带清晰的关闭按钮和可访问名称；关闭只隐藏当前展示，不删除 Runtime/Session 事实，并保留从状态或诊断入口重新查看的路径。持久服务窗的事实保留、收起与复查统一沿[《我们的流程坏了，不等于 Agent 坏了》](session-recovery.md#我们的流程坏了不等于-agent-坏了)，不另设不可关闭的例外。
 
