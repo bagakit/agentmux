@@ -1,9 +1,10 @@
 import { NodePublicationIcon } from '../NodePublicationObservation'
-import { ClusterNodeSettingsPane } from '../ClusterNodeSettingsPane'
+import { deferredSettingsPane } from '../deferred-settings-pane'
 import type { SettingsModule } from '../settings-catalog'
 
+const title = 'Node'
 export const networkNodeSettingsModule = {
-  id: 'network-node', archetype: 'console', group: 'cluster', title: 'Node',
+  id: 'network-node', archetype: 'console', group: 'cluster', title,
   contentWidth: 1080,
   description: 'Manage identity, access and connection settings.',
   keywords: 'node publish identity alias shared resources directories paths access permissions listener relay gateway tailcat ssh host hostname user port key projects trust 节点 发布 权限',
@@ -20,5 +21,5 @@ export const networkNodeSettingsModule = {
     { id: 'add-ssh', title: 'Add an SSH connection', kind: 'action' },
     { id: 'add-tailcat', title: 'Add a Tailcat connection', kind: 'action' }
   ],
-  Pane: ClusterNodeSettingsPane
+  Pane: deferredSettingsPane('settings-node', title, () => import('../ClusterNodeSettingsPane').then(module => module.ClusterNodeSettingsPane))
 } as const satisfies SettingsModule

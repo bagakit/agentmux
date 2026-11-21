@@ -1,9 +1,10 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { ClusterQuickSettingsPane } from '../quick/ClusterQuickSettingsPane'
+import { deferredSettingsPane } from '../deferred-settings-pane'
 import type { SettingsModule } from '../settings-catalog'
 
+const title = 'Quick'
 export const remoteExecutionSettingsModule = {
-  id: 'remote-execution', archetype: 'console', group: 'cluster', title: 'Quick',
+  id: 'remote-execution', archetype: 'console', group: 'cluster', title,
   contentWidth: 1080,
   description: 'Get connected and work across devices, step by step.',
   keywords: 'onboarding setup relay gateway pair identity open device work agent remote execution prepare resume guide 接入 向导 远程',
@@ -18,5 +19,5 @@ export const remoteExecutionSettingsModule = {
     { id: 'bindings', title: 'Continue existing remote work', kind: 'info' },
     { id: 'routes', title: 'Direct and delegated work routes', kind: 'field' }
   ],
-  Pane: ClusterQuickSettingsPane
+  Pane: deferredSettingsPane('settings-quick', title, () => import('../quick/ClusterQuickSettingsPane').then(module => module.ClusterQuickSettingsPane))
 } as const satisfies SettingsModule

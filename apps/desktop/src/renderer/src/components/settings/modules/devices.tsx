@@ -1,9 +1,10 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { DevicesSettingsPane } from '../DevicesSettingsPane'
+import { deferredSettingsPane } from '../deferred-settings-pane'
 import type { SettingsModule } from '../settings-catalog'
 
+const title = 'Devices'
 export const devicesSettingsModule = {
-  id: 'devices', archetype: 'console', group: 'cluster', title: 'Devices',
+  id: 'devices', archetype: 'console', group: 'cluster', title,
   contentWidth: 1080,
   description: 'Manage saved devices, open Remote View and check machine resources.',
   icon: semanticIconComponent('object.hosts'),
@@ -12,5 +13,5 @@ export const devicesSettingsModule = {
     { id: 'mesh-machines', title: 'Cluster machine resources', description: 'CPU, memory, storage volume and sample coverage.', kind: 'info' }
   ],
   savedSummary: () => 'Saved connections and Remote View.',
-  Pane: DevicesSettingsPane
+  Pane: deferredSettingsPane('settings-devices', title, () => import('../DevicesSettingsPane').then(module => module.DevicesSettingsPane))
 } as const satisfies SettingsModule

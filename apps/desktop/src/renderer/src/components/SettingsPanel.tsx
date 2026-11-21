@@ -81,14 +81,17 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
   const restoreResultFocus = useRef(false)
   const [showResults, setShowResults] = useState(false)
   const [destination, setDestination] = useState<{ section: SettingsPageId; target?: string; route: object; request: SettingsNavigationRequest } | null>(null)
+  const laterEditorFocus = useRef<typeof destination>(null)
   const [targetIssue, setTargetIssue] = useState('')
   const searching = query.trim().length > 0
   const preserveInput = inputPolicy === 'preserve'
   const detail = visible && !showResults && presentedDetail?.section === active ? presentedDetail.heading : undefined
   const focusDetailTitle = detail?.focusTitle ? detail.title : undefined
   useLayoutEffect(() => {
-    if (focusDetailTitle && !preserveInput) titleRef.current?.focus({ preventScroll: true })
-  }, [focusDetailTitle, preserveInput])
+    if (focusDetailTitle && !preserveInput && (!destination || laterEditorFocus.current !== destination)) {
+      titleRef.current?.focus({ preventScroll: true })
+    }
+  }, [focusDetailTitle, preserveInput, destination])
   const preserveInputRef = useRef(preserveInput)
   preserveInputRef.current = preserveInput
   useLayoutEffect(() => {
@@ -221,14 +224,14 @@ function SettingsPanelView({ onClose, visible = true, initialSection = 'overview
     if (!pane) return // The visited editor mounts on the following render.
     const fieldId = destination.target
     let cleanupTarget: (() => void) | undefined
-    let observer: MutationObserver | undefined, disposed = false, laterFocus = false
-    const changedFocus = () => { laterFocus = true }
+    let observer: MutationObserver | undefined, disposed = false
+    const changedFocus = () => { laterEditorFocus.current = destination }
     const reveal = () => {
       if (pane.querySelector('[data-settings-editor-state="loading"]')) return
       observer?.disconnect()
       observer = undefined
       document.removeEventListener('focusin', changedFocus)
-      if (laterFocus || pane.querySelector('[data-settings-editor-state="failed"]')) return
+      if (laterEditorFocus.current === destination || pane.querySelector('[data-settings-editor-state="failed"]')) return
       const target = Array.from(pane.querySelectorAll<HTMLElement>('[data-settings-field]')).find(node => node.dataset.settingsField === fieldId)
       if (!target || !target.isConnected || target.closest('[hidden], [inert]')) {
         setTargetIssue('This setting is not shown in the current view. Your edits are kept.')
