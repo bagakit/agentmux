@@ -63,7 +63,7 @@ app.whenReady().then(async () => {
     const originalPane = node('[data-settings-pane="general"]')
     const destinationPane = node('[data-settings-pane="hosts"]')
     const heading = node('.settings-content__header h2')
-    const hostResult = node('[data-settings-search-section="hosts"]')
+    const meshResult = node('[data-settings-search-section="hosts"]')
     const focusedSearch = `({ exact: document.activeElement === window.__originalSettingsSearch, connected: window.__originalSettingsSearch.isConnected,
       visible: window.__originalSettingsSearch.getBoundingClientRect().width > 0, tag: document.activeElement.tagName })`
     const expectedFocus = { exact: true, connected: true, visible: true, tag: 'INPUT' }
@@ -159,10 +159,10 @@ app.whenReady().then(async () => {
           const pane = ${originalPane}; pane.scrollTop = 96; return pane.scrollTop
         })()`) : 0
         if (testCase === 'clear-focus') assert.ok(scrollTop >= 48, 'The original Settings pane was actually scrolled')
-        await fill(search, method === 'keyboard' ? 'host' : 'copy')
+        await fill(search, method === 'keyboard' ? 'mesh' : 'copy')
         if (testCase === 'clear-focus' && method === 'keyboard') {
-          await until(`Boolean(${hostResult})`)
-          await click(hostResult)
+          await until(`Boolean(${meshResult})`)
+          await click(meshResult)
           await until(`Boolean(${destinationPane}) && !(${destinationPane}).hidden`)
           await click(search)
         }
@@ -182,8 +182,8 @@ app.whenReady().then(async () => {
         assert.deepEqual(focus, expectedFocus, 'Clear returns focus to the original visible search input')
         if (testCase === 'clear-focus') await verifyOrigin(scrollTop)
         // No focus/click occurs between the Clear result and the next native characters.
-        await type('host'); await until(`(${search}).value==='host'`)
-        await until(`(${heading}).textContent === 'Search results' && Boolean(${hostResult})`)
+        await type('mesh'); await until(`(${search}).value==='mesh'`)
+        await until(`(${heading}).textContent === 'Search results' && Boolean(${meshResult})`)
         frame.clearMethods.push({ method, focus, scrollTop, nextQuery: await read(`(${search}).value`) })
         await click(clear); await until(`(${search}).value===''`)
       }
