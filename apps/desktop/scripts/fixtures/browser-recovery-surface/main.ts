@@ -5,11 +5,14 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, nativeImage, type WebContentsView } from 'electron'
 import { AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
+import { connectAgentMuxRpc } from '../../../../../packages/core/src/public-rpc-client'
 import { RuntimeController } from '../../../src/main/runtime-controller'
+import { desktopBusinessSocketPath } from '../../../src/main/desktop-host'
 import { ConfigStore, DEFAULT_CONFIG } from '../../../src/main/config-store'
 import { ScratchTopics } from '../../../src/main/scratch-topics'
 import { WorkbenchWindows } from '../../../src/main/workbench-windows'
 import { WorkbenchWindowStore } from '../../../src/main/workbench-window-store'
+import { WorkbenchUserStateStore } from '../../../src/main/workbench-user-state'
 import { createDesktopApplicationAccessOwner } from '../../../src/main/application-access-owner'
 import { ContinuousProgressLoopStore } from '../../../../host/src/continuous-progress-loop-store'
 import { ContinuousProgressLoopManager } from '../../../../host/src/continuous-progress-loop-manager'
@@ -39,6 +42,35 @@ async function until<T>(read: () => Promise<T | false> | T | false, name: string
 const evaluate = (expression: string) => win!.webContents.executeJavaScript(expression)
 const facts = () => evaluate('recoveryProof.facts()')
 const settle = () => evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))')
+async function inspectWithPausedRenderer() {
+  const debuggerOwner = win!.webContents.debugger
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: desktopBusinessSocketPath() } })
+  let pending: Promise<unknown> | undefined
+  let paused = false
+  const observePause = (_event: Electron.Event, name: string) => { if (name === 'Debugger.paused') paused = true }
+  try {
+    debuggerOwner.attach('1.3')
+    debuggerOwner.on('message', observePause)
+    await debuggerOwner.sendCommand('Debugger.enable')
+    await debuggerOwner.sendCommand('Debugger.pause')
+    pending = evaluate('globalThis.recoveryProof.facts()')
+    await until(() => paused || false, 'Workbench Renderer is actually paused')
+    const targets = await client.call('browser.targets', { workspaceId: 'recovery-workspace' })
+    assert.equal(targets.targets.find(target => target.id === 'recovery-original')?.status, 'ready',
+      'Public discovery reads the live Browser while Workbench JavaScript cannot execute')
+    const history = await client.call('browser.history', { browserId: 'recovery-original' })
+    assert.deepEqual(history.operations, [], 'Public history reaches the original Main journal while Workbench is paused')
+    receipt.cases.push({ name: 'browser-reads-with-paused-renderer', targets: targets.targets.map(target => target.id), operations: history.operations.length })
+  } finally {
+    debuggerOwner.removeListener('message', observePause)
+    if (debuggerOwner.isAttached()) {
+      if (paused) await debuggerOwner.sendCommand('Debugger.resume')
+      debuggerOwner.detach()
+    }
+    await pending
+    await client.dispose()
+  }
+}
 async function click(label: string, selector = 'button') {
   const point = await evaluate(`(()=>{const e=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>(e.getAttribute('aria-label')===${JSON.stringify(label)}||e.textContent.trim()===${JSON.stringify(label)})&&e.getBoundingClientRect().width>0);if(!e)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return{x,y,hit:e.contains(document.elementFromPoint(x,y))}})()`)
   assert.ok(point, 'The actual recovery control exists: ' + label)
@@ -154,6 +186,7 @@ app.whenReady().then(async () => {
   progress = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(home, 'progress.json')),
     async () => { throw new Error('No progress input is allowed') }, undefined, async () => { throw new Error('No Agent observation is allowed') })
   dispose = await registerIpc({ appDocumentSources: () => ({ current: { mode: 'prod', filePath: html }, loading: null }), window: win, workbenchWindows: windows, runtime, configStore, initialConfig: config,
+    workbenchUserState: new WorkbenchUserStateStore(join(home, 'workbench-user-state.json')),
     scratchTopics, applicationAccess: access, progressLoops: progress })
   await win.loadFile(html); rendererLoaded = true
   await until(() => evaluate('Boolean(globalThis.recoveryProof)') as Promise<boolean>, 'actual Renderer entry')
@@ -234,6 +267,7 @@ app.whenReady().then(async () => {
   const initial = { id: original.webContents.id, profileId: setup.original.profileId, siblingId: sibling.webContents.id,
     siblingNavigation: manager!.targets().find(target => target.id === 'recovery-sibling')!.navigationId, url }
   receipt.initial = initial
+  await inspectWithPausedRenderer()
   await close(pageServer)
   await evaluate('recoveryProof.reload()')
   await until(async () => (await facts()).recovery || false, 'actual failed HTTP recovery surface')

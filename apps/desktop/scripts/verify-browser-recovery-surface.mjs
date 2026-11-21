@@ -54,7 +54,8 @@ if (reuse) {
   assert.equal(reuse.mode ?? 'recovery', mode, 'Renderer reuse never crosses recovery proof modes')
   for (const file of ownerFiles.filter(file => !mainOnlyOwners.includes(file))) assert.equal(sha(await readFile(join(root, file))), reuse.overlays[file], 'Explicit reused Renderer retains the actual current recovery owner: ' + file)
 }
-const paths = ['package.json', 'apps/desktop/package.json', 'apps/desktop/src', 'apps/desktop/browser-extension', 'apps/desktop/resources']
+const paths = ['package.json', 'apps/desktop/package.json', 'apps/desktop/src', 'apps/desktop/browser-extension', 'apps/desktop/resources',
+  'apps/host/package.json', 'apps/host/src', 'packages/client-ui/brand']
 for (const name of await readdir(join(root, 'packages'))) for (const leaf of ['src', 'package.json']) {
   const file = 'packages/' + name + '/' + leaf
   try { execFileSync('git', ['cat-file', '-e', candidate + ':' + file], { cwd: root, stdio: 'pipe' }); paths.push(file) } catch { /* Only existing candidate packages. */ }
@@ -66,9 +67,9 @@ for (const file of [...ownerFiles, ...['main.ts', 'renderer.tsx', 'fixture.css',
   await mkdir(dirname(target), { recursive: true }); await writeFile(target, bytes); overlays[file] = sha(bytes)
 }
 const aliases = []
-for (const folder of ['', 'apps/desktop', ...paths.filter(file => file.startsWith('packages/') && file.endsWith('/package.json')).map(dirname)]) {
+for (const folder of ['', 'apps/desktop', 'apps/host', ...paths.filter(file => file.startsWith('packages/') && file.endsWith('/package.json')).map(dirname)]) {
   await symlink(join(root, folder, 'node_modules'), join(source, folder, 'node_modules')).catch(error => { if (error.code !== 'EEXIST') throw error })
-  if (!folder.startsWith('packages/')) continue
+  if (!folder.startsWith('packages/') && folder !== 'apps/host') continue
   const pkg = JSON.parse(await readFile(join(source, folder, 'package.json')))
   for (const [key, value] of Object.entries(pkg.exports ?? {})) {
     const target = typeof value === 'string' ? value : value.browser ?? value.import
@@ -101,6 +102,8 @@ const bind = async path => {
 const sourcePlugin = mutation => ({ name: 'actual-recovery-sources', enforce: 'pre',
   async resolveId(id, importer) {
     if (!importer || id.startsWith('.') || isAbsolute(id) || id.startsWith('\0') || isBuiltin(id) || id === 'electron' || id.startsWith('@agentmux/')) return
+    // Bundle this dependency's extensionless ESM imports for Electron Main.
+    if (id === 'tldts' || id === 'tldts-core') return
     const found = await this.resolve(id, importer, { skipSelf: true })
     if (found && isAbsolute(found.id) && found.id.includes('/node_modules/')) { await bind(found.id); return { id: found.id, external: true } }
   },
@@ -236,7 +239,11 @@ try {
       row.owningAssertion = 'AssertionRED'
     } else {
       assert.equal(processResult.exitCode, 0, JSON.stringify(actual.failure)); assert.equal(actual.passed, true)
-      assert.equal(actual.cases.length, label === 'preview-capture' ? 2 : label === 'preview-read' ? 3 : 4, 'Nonempty actual cases all ran')
+      if (label === 'baseline') assert.deepEqual(actual.cases.map(entry => entry.name), [
+        'browser-reads-with-paused-renderer', 'actual-http-failure', 'first-failure-without-cache',
+        'edit-and-diagnosis', 'same-identity-retry'
+      ], 'Each original recovery and independent discovery case ran')
+      else assert.equal(actual.cases.length, label === 'preview-capture' ? 2 : 3, 'Nonempty actual cases all ran')
       if (label === 'baseline' || label === 'preview-read') {
         assert.equal(actual.images.length, 4, 'Actual normal/narrow/short and light/dark Renderer images are nonempty')
         for (const image of actual.images) {
