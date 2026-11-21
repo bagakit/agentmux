@@ -79,8 +79,17 @@ it('recent activity preserves the typed event clock and does not promote metadat
   expect((await h.rpc.call('agent.ls', { semantic: 'active' })).sessions).toEqual([])
   expect((await h.rpc.call('agent.ls', {})).sessions[0]!.lastActivity).toEqual(first.sessions[0]!.lastActivity)
   expect(agentDiscoveryActivity({ ...first.sessions[0]!.session, semanticStatus: { state: 'running', source: 'run-process', observedAt: Date.now() } })).toBeNull()
-  expect(agentDiscoveryActivity({ ...first.sessions[0]!.session, semanticStatus: { state: 'done', source: 'native-hook', observedAt: _tailFixtureEpoch(0, 0, 7),
-    nativeTurnId: 'main-turn', aggregateActivityAt: _tailFixtureEpoch(0, 0, 9) } })).toEqual({ state: 'working', source: 'native-hook', observedAt: _tailFixtureEpoch(0, 0, 9), run: { runId: 'run-caller' } })
+  const session = first.sessions[0]!.session
+  const completed = { ...session, semanticStatus: { state: 'done' as const, source: 'native-hook' as const, observedAt: _tailFixtureEpoch(0, 0, 7),
+    nativeTurnId: 'main-turn', aggregateActivityAt: _tailFixtureEpoch(0, 0, 9) } }
+  expect(agentDiscoveryActivity(completed)).toEqual({ ...first.sessions[0]!.lastActivity, nativeTurnId: 'main-turn' })
+  const nativeSubagents = { run: session.run, providerId: session.providerId, nativeSessionId: 'original-native-session', unconfirmed: false,
+    sessions: [{ nativeAgentId: 'original-child', hookReceiptId: 'original-child-hook', state: 'working' as const,
+      phase: 'running' as const, observedAt: _tailFixtureEpoch(0, 0, 9) }] }
+  const scoped = { ...completed, nativeHandle: { kind: 'provider' as const, providerId: session.providerId, sessionId: nativeSubagents.nativeSessionId }, nativeSubagents }
+  expect(agentDiscoveryActivity(scoped)).toEqual({ state: 'working', source: 'native-hook', observedAt: _tailFixtureEpoch(0, 0, 9),
+    run: session.run, nativeAgentId: 'original-child' })
+  expect(agentDiscoveryActivity({ ...scoped, nativeSubagents: { ...nativeSubagents, run: { runId: 'retired-run' } } })).toEqual(agentDiscoveryActivity(completed))
   const altered = structuredClone(first); altered.sessions[0]!.lastActivity!.observedAt++
   expect(() => parseRpcNativeResult('agent.ls', altered, {})).toThrow()
 })
