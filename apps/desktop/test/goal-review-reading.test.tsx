@@ -113,6 +113,33 @@ it('the actual workspace reads each current criterion, reported check and origin
   expect(host.executed('demand.accept')).toEqual([])
 })
 
+it.each([['List', false], ['Board', false], ['Board', true]] as const)('opens the exact human review from %s and returns to the original row (unverified=%s)', async (view, unverified) => {
+  const grounding = report()
+  if (unverified) grounding.checks[1] = { criterionId: 'draft', outcome: 'unknown', evidence: [], note: 'The original draft could not be inspected.' }
+  await seed({ confirmed: true, grounding })
+  await useAppStore.getState().updateDemand('review-reading', { status: 'in_review' })
+  useAppStore.setState({ selectedDemandId: null })
+  host.clear()
+  await mount()
+  await act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="${view} view"]`)!.click())
+  const goalRow = () => container.querySelector<HTMLElement>('[data-demand-id="review-reading"]')!
+  expect(goalRow().textContent).toContain(unverified ? 'Your turn · Review 1 unverified result' : 'Your turn · Review results')
+  expect(goalRow().getAttribute('aria-label')).toContain('Review results for Read one current result')
+  if (view === 'Board') await act(async () => { goalRow().focus(); goalRow().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  else await act(async () => goalRow().click())
+  const focusedReport = body().querySelector<HTMLElement>('[data-goal-grounding-submission]')!
+  expect(document.activeElement).toBe(focusedReport)
+  expect(focusedReport.dataset.goalGroundingSubmission).toBe(current().grounding?.submissionId)
+  expect(focusedReport.textContent).toContain('Your decision needed')
+  if (unverified) {
+    expect(action('[data-goal-finish]')).toBeNull()
+    expect(focusedReport.textContent).toContain('Close with unverified results')
+  } else expect(action('[data-goal-finish]').textContent).toContain('Accept and finish')
+  expect(host.executed('demand.accept')).toEqual([])
+  await act(async () => action('[aria-label="Back to goals"]').click())
+  await vi.waitFor(() => expect(document.activeElement).toBe(goalRow()))
+})
+
 it('keeps unconfirmed current standards before Confirm and retains the same evidence tree after the real confirmation receipt', async () => {
   await seed({ grounding: report() }); await mount()
   const read = [...body().querySelectorAll('button')].find(button => button.textContent === 'Read success criteria')!

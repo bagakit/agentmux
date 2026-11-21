@@ -16,12 +16,19 @@ function sample() {
     { ...base, id: 'document-recovery', title: 'Restore the active document', status: 'done' },
     { ...base, id: 'navigation', title: 'Keep the navigation history', status: 'in_progress', dispatches: [start] },
     { ...base, id: 'draft', title: 'Preserve unsent changes', status: 'backlog' },
+    { ...base, id: 'review-recovery', title: 'Check the restored workspace', status: 'in_review', alignment: {
+      summary: 'Open the same workspace with its unsent changes.', revision: 1, confirmedAt: createdAt, openQuestions: [],
+      criteria: [{ id: 'restored', text: 'The original workspace and its drafts reopen.' }]
+    }, grounding: { alignmentRevision: 1, submissionId: 'original-recovery-report', acceptedAt: null,
+      summary: 'The workspace reopened on the original tab, with the unsent changes intact.', checks: [{
+        criterionId: 'restored', outcome: 'met', note: 'Reopened and compared the same work.', evidence: ['artifacts/workspace-check.txt:1']
+      }] } },
     { ...base, id: 'workspace-check', title: 'Verify the original workspace', status: 'done', alignment: {
       summary: 'Keep working in the same workspace.', revision: 1, confirmedAt: null, openQuestions: [], criteria: [{ id: 'workspace', text: 'Restore the same workspace.' }] } }
   ]
   const observations = Object.fromEntries(inventory.map(goal => [goal.id, { goalId: goal.id, goalUpdatedAt: createdAt,
     delegations: [], diskDurability: 'confirmed', dispatches: goal.dispatches ?? [] }]))
-  return { inventory, observations, startGoal: 'navigation', unverifiedGoal: 'document-recovery' }
+  return { inventory, observations, startGoal: 'navigation', unverifiedGoal: 'document-recovery', reviewGoal: 'review-recovery' }
 }
 
 const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')'
@@ -35,7 +42,7 @@ const pressEnter = async session => {
 module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result, debuggerSession }) => {
   const snapshot = process.env.AGENTMUX_BOARD_READING_SNAPSHOT
   const source = snapshot ? await readFile(snapshot) : Buffer.from(JSON.stringify(sample()))
-  const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal } = input
+  const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal, reviewGoal } = input
   const original = inventory.find(goal => goal.id === startGoal)?.dispatches.find(start => start.execution === 'finite' && typeof start.prompt === 'string')
   const done = inventory.find(goal => goal.id === unverifiedGoal)
   assert.ok(original && done?.status === 'done' && !done.grounding && !done.alignment)
@@ -72,6 +79,18 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     assert.ok(visible.includes(unverifiedGoal) && visible.includes(startGoal))
     assert.equal(new Set(visible).size, visible.length)
     await take(width + '-' + theme + '-board', width)
+    if (reviewGoal) {
+      await click(q('[data-goal-flow-stage="you"]'))
+      const row = q(goalRow(reviewGoal)), report = q('[data-goal-grounding-submission="original-recovery-report"]')
+      await waitFor(`${row}?.textContent.includes('Your turn · Review results')`)
+      await take(width + '-' + theme + '-review-card', width)
+      await open(reviewGoal)
+      await waitFor(`document.activeElement === ${report} && ${report}?.querySelector('[data-goal-finish]') !== null`)
+      await take(width + '-' + theme + '-review-result', width)
+      await back()
+      await waitFor(`document.activeElement === ${row}`)
+      await click(q(all))
+    }
     if (readyGoal) {
       const summary = await evaluate(q(goalRow(readyGoal) + ' .goals-row__next') + '.textContent')
       assert.match(summary, /Tickets? ready · No attempts recorded/)

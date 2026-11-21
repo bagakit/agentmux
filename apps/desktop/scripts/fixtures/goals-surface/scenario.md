@@ -8,6 +8,8 @@
 
 `--goal-board-reading-only` 可通过 `AGENTMUX_BOARD_READING_SNAPSHOT` 读取明确提供的私有原 Goal 快照。快照有 `readyGoal` 时，在宽窄看板与详情核对同一待分派文案，点击 View plan 后核对原计划取得焦点。快照只用于阅读，不向原 Supervisor 发输入。
 
+默认看板样例还覆盖待本人验收。按 Needs you 找到明确写出下一步的卡片，打开后核对当前报告取得焦点，阅读接受动作和标准入口，返回后焦点仍在原卡片。宽窄窗都不得触发实际验收写入。
+
 运行：`node apps/desktop/scripts/verify-goals-surface.mjs`。输出私有编译身份、截图、render.json、receipt.json和review.md。
 
 T3 adds actual App views of a current proposal, unresolved choice, confirmed target, complete report, explicit gap acceptance, unknown result, stale earlier accepted report, normal acceptance, accepted gaps, and an actual failed-confirmation service window. Wide + 620px key reading states are captured. Proposal/report/acknowledgement facts are deterministic fixture data; the receipt-failure transport intentionally rejects. These images do not prove native persistence or real Agent evidence contents; the mounted workflow suite uses the unique real durable owner for acknowledgements.

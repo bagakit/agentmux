@@ -249,7 +249,7 @@ app.whenReady().then(async()=>{
    await evaluate('goalsVisual.seedMaturity();goalsVisual.appearance("dark")');await size(1280)
    const mixed=await evaluate('goalsVisual.facts()');assert.equal(mixed.ids.length,6);assert.ok(mixed.criteria>0 && mixed.reports>0 && mixed.checks>0,'Mixed fixture includes nonempty actual target and result collections')
    result.observations.push({scene:'mixed',facts:mixed})
-   assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-goal-group]")].map(group=>[group.dataset.goalGroup,[...group.querySelectorAll(".goals-row__next")].map(node=>node.textContent)])'),[['you',['Goal ready for confirmation','Results ready for review']],['attention',['Results need checking']],['define',['Goal needs an outline','Decision needed']],['agents',['Goal agreed · No result report']]])
+   assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-goal-group]")].map(group=>[group.dataset.goalGroup,[...group.querySelectorAll(".goals-row__next")].map(node=>node.textContent)])'),[['you',['Goal ready for confirmation','Your turn · Review results']],['attention',['Results need checking']],['define',['Goal needs an outline','Decision needed']],['agents',['Goal agreed · No result report']]])
    await capture('1280-dark-mixed-list',1280)
    await click('document.querySelector("[data-demand-id=\\\"goal:visual-0\\\"]")')
    await waitFor('Boolean(document.querySelector(".goals-detail"))')

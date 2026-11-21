@@ -188,7 +188,7 @@ describe('Goals whole-page current facts, reading and return through mounted own
     useAppStore.setState({ demands: Object.fromEntries(entries.map(entry => [entry.id, entry])) }); await mount()
     const byGroup = [...dom.container.querySelectorAll<HTMLElement>('[data-goal-group]')].map(group => [group.dataset.goalGroup, [...group.querySelectorAll('.goals-row__next')].map(node => node.textContent)])
     expect(byGroup, 'Goal rows describe actual current target/result facts, grouped by whose turn it is').toEqual([
-      ['you', ['Goal ready for confirmation', 'Results ready for review']],
+      ['you', ['Goal ready for confirmation', 'Your turn · Review results']],
       ['attention', ['Results need checking', 'Results need updating']],
       ['define', ['Goal needs an outline', 'Decision needed']],
       ['agents', ['Goal agreed · No result report']]

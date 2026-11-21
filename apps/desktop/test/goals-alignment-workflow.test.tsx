@@ -103,7 +103,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     await act(async () => useAppStore.getState().updateDemand('goal', { grounding: report() }))
     const submission = (await owner.get('goal'))!.grounding!.submissionId
     expect([...container.querySelectorAll('[data-goal-outcome]')].map(node => node.getAttribute('data-goal-outcome'))).toEqual(['met', 'met'])
-    expect(container.textContent).toContain('Agent report · Not accepted yet'); expect(next()).toContain('Results ready for review')
+    expect(container.textContent).toContain('Agent report · Not accepted yet'); expect(next()).toContain('Your turn · Review results')
     expect((await owner.get('goal'))!.grounding!.acceptedAt).toBeNull()
     const accept = button('Accept results')
     expect(accept.querySelector('use')?.getAttribute('href')).toBe(semanticIconHref('action.accept-results'))
@@ -219,7 +219,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
 
   it('accepts a real reported gap only through the explicit action and keeps the gap and its evidence', async () => {
     await save(proposal, true, report('gap')); await mount()
-    expect(container.querySelector('[data-goal-accept]')).toBeNull(); expect(next()).toContain('Results have known gaps')
+    expect(container.querySelector('[data-goal-accept]')).toBeNull(); expect(next()).toContain('Your turn · Review reported gaps')
     expect(container.textContent).toContain('Reported gap'); expect((await owner.get('goal'))!.grounding!.acceptedAt).toBeNull()
     const submission = (await owner.get('goal'))!.grounding!.submissionId
     await click('Accept results, keep gaps'); await eventually(() => expect(next()).toBe('Accepted with gaps · Goal open'))
