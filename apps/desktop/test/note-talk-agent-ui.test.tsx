@@ -9,6 +9,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 import type { Notebook, NotebookPage } from '@agentmux/core/notebook-catalog'
 import type { AppConfig } from '../src/shared/contracts'
+import type { SourceFilesPending } from '../src/renderer/src/lib/source-files-workbench'
 
 
 // Menus remain a small UI boundary; the real Recall/Launcher consumer is covered by note-agent-context.test.ts.
@@ -100,6 +101,43 @@ it('offers separate delete confirmation for the original Note and cancellation s
   expect(fixture.deleteNote).toHaveBeenCalledExactlyOnceWith(b)
   expect(fixture.change).not.toHaveBeenCalled()
   expect(opened).not.toHaveBeenCalled()
+})
+
+it('lets the user leave a waiting deletion and check its original request while the first reply is pending', async () => {
+  await render()
+  const reply = Promise.withResolvers<void>()
+  const operationId = 'original-delete'
+  fixture.deleteNote.mockImplementation(() => {
+    fixture.state.sourceFilesInputs.pending[operationId] = {
+      action: 'delete', exactFile: true, request: { operationId, expectedResource: b.resource }
+    } as SourceFilesPending
+    return reply.promise
+  })
+  const check = vi.fn(async () => { delete fixture.state.sourceFilesInputs.pending[operationId] })
+  fixture.state.inspectFilesMutation = check
+  const choose = async (label: string) => {
+    const target = await rightClickB()
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.trim() === label)!
+    await act(async () => item.click())
+    await vi.waitFor(() => expect(document.querySelector('.confirmation-dialog')?.textContent).toContain(b.title))
+    return target
+  }
+
+  const target = await choose('Delete Note file…')
+  await act(async () => button('Delete file').click())
+  expect(button('Working…').disabled).toBe(true)
+  expect(button('Close').disabled).toBe(false)
+  await act(async () => button('Close').click())
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  await vi.waitFor(() => expect(document.activeElement).toBe(target))
+
+  await choose('Check deletion…')
+  await act(async () => reply.resolve())
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Check Note deletion')
+  await act(async () => button('Check deletion').click())
+  expect(check).toHaveBeenCalledExactlyOnceWith(operationId)
+  expect(fixture.deleteNote).toHaveBeenCalledExactlyOnceWith(b)
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
 })
 
 it('moves the exact original page from the directory without changing the active Note', async () => {

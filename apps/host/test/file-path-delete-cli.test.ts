@@ -68,15 +68,19 @@ it('compiled CLI deletes the exact original file through Host and Native, retain
   await writeFile(join(f.root, 'original.txt'), content)
   const input = await target(f, 'original.txt', 'original-file-delete', { expectedRevision: noteHistoryRevision(content) })
   const native = vi.spyOn(OrdinaryWorkspaceFiles.prototype, 'deletePath'), beforeStore = await readFile(f.original.store.path)
+  const scan = vi.fn(async () => ({ runs: [], nextCursor: null }))
+  const live = f.host.client as unknown as typeof f.original.inner
+  live.kernel.listPage = scan
   const deleted = await f.cli(['delete'], input)
   expect(deleted.code, deleted.stdout + deleted.stderr).toBe(0)
   expect(deleted.body.result.result, JSON.stringify(deleted.body)).toMatchObject({ action: 'delete', filesystem: 'deleted', durability: 'confirmed', noteHistory: { status: 'recorded' } })
   expect(native).toHaveBeenCalledTimes(1)
+  expect(scan).not.toHaveBeenCalled()
   await expect(readFile(join(f.root, input.path))).rejects.toMatchObject({ code: 'ENOENT' })
   const query = { operationId: input.operationId, zoneId: input.zoneId, path: input.path, expectedResource: input.expectedResource }
   const observed = await f.cli(['mutation', 'inspect'], query)
   expect(observed.code, observed.stdout + observed.stderr).toBe(0)
-  expect(observed.body.result.result).toMatchObject({ filesystem: 'deleted', durability: 'unconfirmed', original: input })
+  expect(observed.body.result.result).toMatchObject({ filesystem: 'deleted', durability: 'confirmed', original: input })
   expect((await f.cli(['delete'], input)).body.result.result).toMatchObject({ filesystem: 'deleted', durability: 'unconfirmed' })
   await unlink(operationRecord(f.original.root, input.operationId))
   await writeFile(join(f.root, input.path), 'Later unrelated input')
@@ -468,9 +472,10 @@ it('the original active, retired and prepared recovery metadata retain deletion 
   expect(await reopened.retainedExecutionDirectories('local')).toContain(bound.workspacePath)
   expect((await f.owner.delete(f.workspace, await f.request('source', 'delete-retired-cwd', true), agent)).result).toMatchObject({ filesystem: 'not-applied', code: 'EXECUTION_DIRECTORY_REFERENCED' })
   const { run, retiredRuns, ...seed } = bound
+  const pendingAgent = 'new-delete-cwd-agent', pendingCreation = 'prepare-delete-cwd'
   const creation = { reservationId: 'prepare-delete-cwd', ownerId: 'private-delete-cwd-owner', ownerPid: process.pid, kind: 'create' as const,
-    agentSessionId: 'new-delete-cwd-agent', operationId: 'prepare-delete-cwd', expiresAt: Date.now() + 60000,
-    preparedCreation: { ...seed, agentSessionId: 'new-delete-cwd-agent', workspacePath: join(f.root, 'pending'), creation: { createOperationId: 'prepare-delete-cwd', intentDigest: 'a'.repeat(64), initialPrompt: 'not-requested' as const } } }
+    agentSessionId: pendingAgent, operationId: core.agentLifecycleOperationIdentity('create', pendingAgent, pendingCreation), expiresAt: Date.now() + 60000,
+    preparedCreation: { ...seed, agentSessionId: pendingAgent, workspacePath: join(f.root, 'pending'), creation: { createOperationId: pendingCreation, intentDigest: 'a'.repeat(64), initialPrompt: 'not-requested' as const } } }
   await f.original.store.reserveLifecycle(creation)
   expect((await f.owner.delete(f.workspace, await f.request('pending', 'delete-prepared-cwd', true), agent)).result).toMatchObject({ filesystem: 'not-applied', code: 'EXECUTION_DIRECTORY_REFERENCED' })
   expect(native).not.toHaveBeenCalled(); expect(await readdir(join(f.root, 'source'))).toEqual(['child'])

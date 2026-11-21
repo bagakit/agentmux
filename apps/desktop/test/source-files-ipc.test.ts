@@ -48,7 +48,7 @@ async function fixture() {
   return { ...original, api, source, target, query, request, ipc, sender }
 }
 
-it('lets an exact Note delete through original Files without adopting the folder selection', async () => {
+it('checks an exact Note deletion through original Files before its first reply arrives', async () => {
   const f = await fixture(), path = 'original-note.note.md'
   await writeFile(join(f.source.project, path), serializeNoteDocument(newNoteDocument('Original body', 'note-original', 'original-block', 'Original')))
   const query = { ...f.query, path }
@@ -64,12 +64,34 @@ it('lets an exact Note delete through original Files without adopting the folder
     register: async () => { throw Error('Unexpected registration') }, prepareEffect: () => consumer
   })
   const location = { workspace, resource: { ...resource, path: '.' }, target: f.target, current: () => true }
-  const call = vi.spyOn(f.api, 'call')
+  const originalCall = f.api.call.bind(f.api)
+  const admitted = Promise.withResolvers<void>(), originalFinished = Promise.withResolvers<void>(), deliver = Promise.withResolvers<void>()
+  const call = vi.spyOn(f.api, 'call').mockImplementation(async (target, method, params, signal) => {
+    if (method === 'file.delete') await admitted.promise
+    const result = await originalCall(target, method, params, signal)
+    if (method === 'file.delete') { originalFinished.resolve(); await deliver.promise }
+    return result
+  })
+  cleanup.push(() => { admitted.resolve(); deliver.resolve() })
   await expect(owner.deleteConfirmedFile(location, query, resource, 'sha256:' + '0'.repeat(64))).rejects.toThrow('original Note changed')
   expect(call.mock.calls.map(args => args[1])).toEqual(['file.stat'])
   expect(await readdir(f.source.project)).toContain(path)
-  await owner.deleteConfirmedFile(location, query, resource, result.document.revision)
-  expect(call.mock.calls.map(args => args[1])).toEqual(['file.stat', 'file.stat', 'file.delete'])
+  const original = owner.deleteConfirmedFile(location, query, resource, result.document.revision)
+  const finished = vi.fn()
+  void original.then(finished, () => {})
+  await vi.waitFor(() => expect(call.mock.calls.map(args => args[1])).toEqual(['file.stat', 'file.stat', 'file.delete']))
+  const [operationId] = Object.keys(inputs.pending)
+  expect(operationId).toBeTruthy()
+  expect(await owner.inspect(operationId!)).toMatchObject({ result: { filesystem: 'unknown' } })
+  expect(inputs.pending[operationId!]?.issue).toBeTruthy()
+  admitted.resolve()
+  await originalFinished.promise
+  expect(await owner.inspect(operationId!)).toMatchObject({ operationId, result: { filesystem: 'deleted', durability: 'confirmed', noteHistory: { status: 'recorded' } } })
+  expect(inputs.pending).toEqual({})
+  await vi.waitFor(() => expect(finished).toHaveBeenCalledTimes(1))
+  await original
+  deliver.resolve()
+  expect(call.mock.calls.map(args => args[1])).toEqual(['file.stat', 'file.stat', 'file.delete', 'file.mutation.inspect', 'file.mutation.inspect'])
   expect(consumer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'delete', request: expect.objectContaining({
     expectedRevision: result.document.revision, expectedResource: resource
   }), receipt: expect.objectContaining({ result: expect.objectContaining({ filesystem: 'deleted' }) }) }))

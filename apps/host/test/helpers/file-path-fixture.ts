@@ -8,6 +8,7 @@ import { FilePathMutations } from '../../src/file-path-mutations.js'
 import { OrdinaryWorkspaceFiles } from '../../src/ordinary-files.js'
 import { rpcOwnerFixture } from '../../../../packages/core/test/helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../../packages/core/test/helpers/object-cli-rpc.js'
+import { semanticRuntimeAuthority, semanticRuntimeIdentityName } from '../../../../packages/core/src/semantic-runtime-identity.js'
 import type { FileMkdirParams, FileMutationInspectParams } from '@agentmux/core/files'
 
 export const cleanup: Array<() => unknown | Promise<unknown>> = []
@@ -17,7 +18,14 @@ export const operationDirectory = (root: string, operationId: string) => join(ro
 export const operationRecord = (root: string, operationId: string) => join(operationDirectory(root, operationId), 'request.json')
 
 export async function fixture(options: ConstructorParameters<typeof OrdinaryWorkspaceFiles>[0] = {}) {
-  const original = await rpcOwnerFixture([agent.actor.id, 'other-files-agent'], core); cleanup.push(original.close)
+  const original = await rpcOwnerFixture([agent.actor.id, 'other-files-agent'], core, undefined, undefined, async (store, root) => {
+    // The private Sessions below belong to a previously initialized Runtime.
+    await writeFile(join(root, semanticRuntimeIdentityName), JSON.stringify({
+      schema: 'agentmux.semantic-runtime.v1', runtimeId: 'original-files-runtime',
+      authority: semanticRuntimeAuthority(root, store.path)
+    }), { mode: 0o600, flag: 'wx' })
+  })
+  cleanup.push(original.close)
   const root = join(original.root, 'workspace'); await mkdir(root)
   const workspace = { id: 'original-files', hostId: 'local', path: root, name: 'Original files' }
   const ordinary = new OrdinaryWorkspaceFiles({ helperPath: helper, ...options })
