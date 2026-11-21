@@ -787,6 +787,9 @@ export function ActivityView({
   const emptyReadFailed = Boolean(readingWindow.error || readingWindow.automaticReadError)
   const readingServiceScope = JSON.stringify(['conversation-reading', executionHostId, sessionId, conversationReading?.identity])
   const fullReadFailure = Boolean(conversationReading && !hasReadContent && readingIssues.length)
+  const awaitingFirstFrame = !hasReadContent && !emptyReadFailed && !earlierReadPending && initialReadPending
+  const initialReading = awaitingFirstFrame && !fullReadFailure
+  const initialReadingInFeed = initialReading && (!moteConversation || !moteMainService)
   const emptyReadStatus = fullReadFailure ? <ConversationReadFailure scope={readingServiceScope} issues={readingIssues}
     hasContent={false} visible={readingEnabled} /> : !hasReadContent && !earlierReadPending && (initialReadPending || emptyReadFailed) ? (
     <FullPageLoadingSurface className="activity-feed__empty-reading" scope="region"
@@ -877,14 +880,15 @@ export function ActivityView({
   ) : null
 
   const renderReadingHeader = (tools: ReactNode, rulerContent?: ReactNode): JSX.Element => {
-    const moteInitialReading = moteConversation && !hasReadContent && !emptyReadFailed && !earlierReadPending && initialReadPending
-    const header = <div key="reading-header" className="activity-feed__reading-header" data-has-ruler={rulerContent ? 'true' : undefined}>
+    const moteInitialReading = moteConversation && awaitingFirstFrame
+    const header = <div key="reading-header" className="activity-feed__reading-header" data-has-ruler={rulerContent ? 'true' : undefined}
+      data-initial-reading={initialReading && !moteConversation || undefined}>
       {moteMainService ? originalReadNotice : null}
       {rulerContent ?? (moteInitialReading ? null : emptyReadStatus)}
       {readingEntry}
       {!rulerContent ? <div className="reading-find__floating-trigger">{tools}</div> : null}
     </div>
-    return moteConversation ? <>{readingAction && !moteMainService ? <div className="activity-feed__session-actions" aria-label="原 Agent 会话操作" data-original-session-actions><span>原 Agent 会话</span>{readingAction}</div> : null}{moteInitialReading && !moteMainService ? <div className="activity-feed__reading-header" data-mote-initial-reading>{emptyReadStatus}</div> : null}<details className="mote-conversation__reading-tools"><summary>{moteMainService ? '详情与原会话' : '阅读与来源'}</summary>{header}</details></> : header
+    return moteConversation ? <>{readingAction && !moteMainService ? <div className="activity-feed__session-actions" aria-label="原 Agent 会话操作" data-original-session-actions><span>原 Agent 会话</span>{readingAction}</div> : null}{moteInitialReading && !moteMainService ? <div className="activity-feed__reading-header" data-mote-initial-reading data-initial-reading={initialReading || undefined}>{emptyReadStatus}</div> : null}<details className="mote-conversation__reading-tools"><summary>{moteMainService ? '详情与原会话' : '阅读与来源'}</summary>{header}</details></> : header
   }
 
   const renderSurface = (content: (findTrigger: ReactNode) => JSX.Element): JSX.Element => {
@@ -925,7 +929,7 @@ export function ActivityView({
 
   if (capability === 'unavailable' && !hasUserMessages && !hasItems && !hasNativeRecords) {
     return renderSurface(findTrigger => (
-      <div className="activity-feed" data-workbench-reading-scroll onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
+      <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
         onWheel={handleReadingWheel}>
         {readNotice}
         <ConversationCoverage coverage={conversationCoverage} onLocate={revealLoadedRecord} />
@@ -939,7 +943,7 @@ export function ActivityView({
   }
   if (!hasItems && !hasUserMessages && !hasNativeRecords && showEmptyState(displayState, items)) {
     return renderSurface(findTrigger => (
-      <div className="activity-feed" data-workbench-reading-scroll onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
+      <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
         onWheel={handleReadingWheel}>
         {readNotice}
         <ConversationCoverage coverage={conversationCoverage} onLocate={revealLoadedRecord} />
@@ -955,7 +959,7 @@ export function ActivityView({
   // 比慢更糟——用户会以为自己没发出去，然后再发一遍。
   if (!hasUserMessages && !hasItems && !hasNativeRecords) {
     return renderSurface(findTrigger => (
-      <div className="activity-feed" data-workbench-reading-scroll onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
+      <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
         onWheel={handleReadingWheel}>
         {readNotice}
         <ConversationCoverage coverage={conversationCoverage} onLocate={revealLoadedRecord} />
@@ -1028,7 +1032,7 @@ export function ActivityView({
   }
 
   return renderSurface(findTrigger => (
-    <div className="activity-feed" data-workbench-reading-scroll onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
+    <div className="activity-feed" data-workbench-reading-scroll data-initial-reading={initialReadingInFeed || undefined} onKeyDown={handleReadingKey} data-mote-conversation={moteConversation ? 'true' : undefined} ref={setFeedEl}
         onWheel={handleReadingWheel}>
       {readNotice}
       {fileReferenceNotice}
