@@ -75,7 +75,10 @@
 .settings-agent-toolbar { flex: none; }
 .settings-agent-toolbar .settings-compact-field { gap: var(--sp-4); }
 .settings-agent-toolbar .settings-resource-count { margin-left: auto; }
-.settings-agent-body { flex: 1; min-height: 0; overflow: auto; }
+.settings-agent-body,
+.settings-agent-pane[data-editor-view='providers'] > :is(.provider-comparison, .provider-hooks) {
+  flex: 1; min-height: 0; overflow: auto;
+}
 .settings-agent-templates { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
 .settings-agent-pane [hidden] { display: none; }
 .settings-executor-detail-layout { flex: 1; display: flex; flex-direction: column; }
