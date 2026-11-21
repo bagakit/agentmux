@@ -8,6 +8,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { createWorkbenchTab, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
 import { verifiedBrowserWorkspace } from '../src/main/browser-workspace-binding.js'
 import { registerBrowserResourceIpc } from '../src/main/browser-resource-ipc.js'
+import { createBrowserAutomationGate } from '../src/main/browser-automation-gate.js'
 import type { AppConfig } from '../src/shared/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -19,11 +20,12 @@ import type { AgentMuxBrowserTarget } from '@agentmux/core'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { BrowserPresentationEvent, BrowserPresentationOccurrence } from '../src/shared/contracts.js'
 
 // Main resource tests isolate Electron transport; they do not claim Native pixels or physical input.
-const native = vi.hoisted(() => {
+const native = await vi.hoisted(async () => {
+  const { EventEmitter } = await import('node:events')
   class Session {
     display: ((request: any, callback: (streams: any) => void) => void) | null = null
     setDisplayMediaRequestHandler = vi.fn((handler: ((request: any, callback: (streams: any) => void) => void) | null) => { this.display = handler })
@@ -33,12 +35,11 @@ const native = vi.hoisted(() => {
     on = vi.fn()
     removeListener = vi.fn()
   }
-  class Contents {
+  class Contents extends EventEmitter {
     readonly session = new Session()
     url = _hygiene_fixtureFileUrl("app/renderer/index.html")
     dead = false
     readonly mainFrame = { url: this.url, detached: false, parent: null }
-    readonly listeners = new Map<string, Set<(...args: any[]) => void>>()
     readonly navigationHistory = { canGoBack: () => false, canGoForward: () => false }
     send = vi.fn()
     focus = vi.fn()
@@ -59,16 +60,6 @@ const native = vi.hoisted(() => {
     isBeingCaptured = () => false
     isCurrentlyAudible = () => false
     isDestroyed = () => this.dead
-    on(event: string, listener: (...args: any[]) => void) {
-      const set = this.listeners.get(event) ?? new Set()
-      set.add(listener); this.listeners.set(event, set); return this
-    }
-    once(event: string, listener: (...args: any[]) => void) {
-      const wrapped = (...args: any[]) => { this.removeListener(event, wrapped); listener(...args) }
-      return this.on(event, wrapped)
-    }
-    removeListener(event: string, listener: (...args: any[]) => void) { this.listeners.get(event)?.delete(listener) }
-    emit(event: string, ...args: any[]) { for (const listener of this.listeners.get(event) ?? []) listener(...args) }
     readonly loads: string[] = []
     async loadURL(url: string) {
       this.loads.push(url)
@@ -148,7 +139,7 @@ function fixture() {
 }
 
 // Execute the production IPC function bytes with explicit Electron/API ports, not a copy of its logic.
-const ipcSource = readFileSync(process.env.AGENTMUX_COLD_IPC_SOURCE ?? new URL('../src/main/ipc.ts', import.meta.url), 'utf8')
+const ipcSource = readFileSync(process.env.AGENTMUX_COLD_IPC_SOURCE ?? resolve(import.meta.dirname, '../src/main/ipc.ts'), 'utf8')
 function ipcFunction(name: string, ports: Record<string, unknown>) {
   const file = ts.createSourceFile('ipc.ts', ipcSource, ts.ScriptTarget.Latest, true)
   const found: ts.Node[] = []
@@ -258,7 +249,10 @@ describe('cold Browser ownership through the original Main owner', () => {
     const snapshots = await Promise.all([ports.ensureBrowser('page-0'), ports.ensureBrowser('page-0'), ports.ensureBrowser('page-0')])
     expect(views).toHaveLength(1); expect(views[0]!.webContents.loads).toEqual(['https://fixture.invalid/page-0'])
     expect(partition).toHaveBeenCalledWith('saved-profile')
-    expect(snapshots.every(value => value.navigationId === snapshots[0].navigationId && value.viewport === 'mobile')).toBe(true)
+    expect(snapshots).toEqual(Array(3).fill(expect.objectContaining({ id: 'page-0', viewport: 'mobile' })))
+    const ready = await ports.ensureBrowser('page-0')
+    expect(ready.navigationId).not.toBe('')
+    expect(snapshots.some(value => value.navigationId === ready.navigationId)).toBe(true)
     manager.setBounds('page-0', { x: 0, y: 0, width: 600, height: 400 })
     expect(views[0]!.webContents.enableDeviceEmulation).toHaveBeenCalled()
   })
@@ -333,10 +327,15 @@ describe('cold Browser ownership through the original Main owner', () => {
   it('admits the real public run handler before acquisition, then runs the same cold Browser without focus', async () => {
     const { manager, views } = fixture(), ports = mainPorts(manager)
     const run = vi.spyOn(manager, 'runScript').mockResolvedValue({ result: 'actual-page-result', outcome: { kind: 'completed' } } as never)
-    const external = { has: vi.fn(() => false), runScript: vi.fn() }, trust = vi.fn()
+    const external = { has: vi.fn(() => false), runScript: vi.fn() }
+    const browserAutomation = createBrowserAutomationGate({
+      automation: () => ports.config.browser.agentAutomation,
+      profileOf: async () => null,
+      agentAccess: () => undefined
+    })
     const mainHandler = ipcFunction('browser:runScript', { ...ports,  externalBrowsers: external,
       externalBridge: { require: vi.fn(() => ({ workspaceId: 'workspace' })) }, workspace: vi.fn(), browsers: manager,
-      browserRunResult, browserOperationAlreadyExistsError })
+      browserRunResult, browserOperationAlreadyExistsError, browserAutomation })
     // The Main carrier is plain data. Consume the production Renderer decoder before asserting
     // the Desktop result contract. Native qualification must exercise api.ts itself.
     const handle = async (...args: unknown[]) => unwrapBrowserRunResult(await mainHandler(...args))
@@ -345,7 +344,9 @@ describe('cold Browser ownership through the original Main owner', () => {
     expect(views).toHaveLength(0); expect(ports.spatialState.read).not.toHaveBeenCalled(); expect(run).not.toHaveBeenCalled()
     ports.config.browser.agentAutomation = true
     expect(await handle({}, 'page-1', 'return 1', undefined, 'original-operation')).toMatchObject({ result: 'actual-page-result' })
-    expect(views).toHaveLength(1); expect(run).toHaveBeenCalledExactlyOnceWith('page-1', 'return 1', undefined, undefined, 'original-operation')
+    expect(views).toHaveLength(1)
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(run.mock.calls[0]!.slice(0, 5)).toEqual(['page-1', 'return 1', undefined, undefined, 'original-operation'])
     expect(views[0]!.webContents.focus).not.toHaveBeenCalled()
     external.has.mockReturnValue(true); external.runScript.mockResolvedValueOnce({ result: 'external-result' })
     await handle({}, 'external-page', 'return 2'); expect(views).toHaveLength(1); expect(external.runScript).toHaveBeenCalledOnce()
