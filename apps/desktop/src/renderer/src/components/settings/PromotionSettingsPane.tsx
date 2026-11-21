@@ -10,7 +10,6 @@ import { TopicDirectoryAction } from './TopicDirectorySettingsPane'
 import './settings-concept-intro.css'
 import './settings-promotion.css'
 
-const Forward = semanticIconComponent('navigation.forward')
 const PromotionMark = semanticIconComponent('object.promotion')
 
 function PromotionSettings({ config }: Pick<SettingsPaneProps, 'config'>) {
@@ -35,7 +34,7 @@ function PromotionSettings({ config }: Pick<SettingsPaneProps, 'config'>) {
 
 function PromotionPath({ from, to, action, result }: { from: string; to: string; action: string; result: string }) {
   return <div className="promotion-path">
-    <dt><span className="promotion-path__route">{from} <Forward size={12} aria-hidden="true" /> <span className="promotion-path__spoken">to </span>{to}</span><strong>{action}</strong></dt>
+    <dt><span className="promotion-path__route">{from} → {to}</span><strong>{action}</strong></dt>
     <dd>{result}</dd>
   </div>
 }
@@ -52,7 +51,7 @@ export function PromotionSettingsPane({ config, onClose }: Pick<SettingsPaneProp
     </section>
     <PromotionSettings config={config} />
     <section className="settings-group promotion-settings__routes" aria-labelledby="promotion-routes-title">
-      <h3 id="promotion-routes-title">Ways work continues</h3>
+      <h3 id="promotion-routes-title">Paths into a Mote</h3>
       <section data-settings-field="topic-directory" aria-label="Topic → Mote">
         <dl>
           <PromotionPath from="Topic" to="Mote" action="Promote the Topic"
@@ -66,15 +65,7 @@ export function PromotionSettingsPane({ config, onClose }: Pick<SettingsPaneProp
           <PromotionPath from="Agent" to="New Mote" action="Create a Mote"
             result="Create a Mote and give it its first Main. The Agent receives an initial task to organize the Mote’s files and context." />
         </dl>
-      </section>
-      <section data-settings-field="agent-transfer" aria-label="Continue work through Takeover">
-        <dl>
-          <PromotionPath from="Mote" to="Project" action="Handson"
-            result="An Agent in the Project takes over the work. The original Mote and its Main remain available." />
-          <PromotionPath from="Project or Mote" to="Another of the same kind" action="Transfer"
-            result="Across two Projects or two Motes, a new Agent continues at the chosen destination." />
-        </dl>
-        <p className="promotion-settings__continuity">For Agent Takeover, the original session, location, membership and Main remain.</p>
+        <p className="promotion-settings__continuity">Your original Agent session and work stay available.</p>
       </section>
     </section>
     <section className="settings-group promotion-settings__links" data-settings-field="mote-configuration">

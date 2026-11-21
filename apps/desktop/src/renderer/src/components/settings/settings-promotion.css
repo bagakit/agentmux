@@ -24,9 +24,7 @@
 .promotion-path { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 16px; padding: 13px 0; border-block-start: 1px solid var(--line-soft); }
 .promotion-path dt { display: grid; align-content: start; gap: 4px; min-width: 0; }
 .promotion-path dt strong { color: var(--text); font-size: var(--fs-body); font-weight: 610; }
-.promotion-path__route { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; color: var(--text-2); font: var(--fs-meta)/1.35 var(--font-mono); }
-.promotion-path__route svg { color: var(--text-3); }
-.promotion-path__spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.promotion-path__route { color: var(--text-2); font: var(--fs-meta)/1.35 var(--font-mono); }
 .promotion-path dd, .promotion-settings__continuity { margin: 0; color: var(--text-2); font-size: var(--fs-body); line-height: 1.55; }
 .promotion-settings__continuity { padding: 10px 0 0; border-block-start: 1px solid var(--line-soft); font-size: var(--fs-meta); }
 .promotion-settings__links > div { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 12px 7px; }
