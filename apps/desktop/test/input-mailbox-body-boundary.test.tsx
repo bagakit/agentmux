@@ -75,8 +75,9 @@ it.each(([
     expect(text.querySelector('.log-turn__declared-context')).toBeNull()
     expect(turn.getAttribute('data-declared-source')).toBeNull()
   } else {
-    expect(text.querySelector<HTMLDetailsElement>('.log-turn__reminder')?.open).toBe(false)
-    expect(text.querySelector('.log-turn__reminder p')?.textContent).toBe('AUTHORED REMINDER SAMPLE')
+    expect(text.querySelector('.log-turn__reminder')).toBeNull()
+    await dom.click('[aria-label="Message details"]')
+    expect(turn.querySelector('.conversation-input-details__body .log-turn__reminder p')?.textContent).toBe('AUTHORED REMINDER SAMPLE')
     expect(text.querySelector('.log-turn__declared-context pre')?.textContent).toBe('<amux>AUTHORED CONTEXT SAMPLE</amux>')
     expect(turn.getAttribute('data-declared-source')).toBe('Agent authored-inner-sender')
   }

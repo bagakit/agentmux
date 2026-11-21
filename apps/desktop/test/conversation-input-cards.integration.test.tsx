@@ -112,7 +112,8 @@ it('uses that same parser in the actual History reader and keeps equal bodies as
     expect(el.querySelector('.log-turn__sender-id code')?.textContent).toBe('reviewer')
     expect(el.querySelector('.log-turn__sender-kind')?.textContent).toBe('Declared source')
     expect(el.querySelector('.log-turn__text [data-markdown-root]')?.textContent).toBe('Keep the original quote\nA second line.')
-    expect(el.querySelector('.conversation-protocol__original pre')?.textContent).toBe(wire)
+    await act(async () => el.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!.click())
+    expect(el.querySelector('.conversation-input-details__body .conversation-protocol__original pre')?.textContent).toBe(wire)
   }
   const answer = host.querySelector('[data-native-record-id="native-answer"] .log-turn')
   expect(answer).not.toBeNull(); expect(answer!.getAttribute('data-message-direction')).toBe('outgoing')

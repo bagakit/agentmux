@@ -45,24 +45,27 @@ it('shows original packet citations and a secondary reminder without changing re
   const packetParts = [...host.querySelectorAll('.log-turn__packet-text')]
   expect(packetParts.length).toBeGreaterThan(0)
   expect(packetParts.map(part => part.textContent).join('')).not.toContain('bagakit-msg')
-  const reminder = host.querySelector<HTMLDetailsElement>('.log-turn__reminder')!
-  expect(reminder).not.toBeNull(); expect(reminder.open).toBe(false)
+  expect(host.querySelector('.log-turn__reminder, .conversation-a2a-protocol-disclosure')).toBeNull()
+  await click('[aria-label="Message details"]')
+  const reminder = host.querySelector('.conversation-input-details__body .log-turn__reminder')!
   expect(reminder.querySelector('p')?.textContent).toBe(getAmuxProtocolTemplate('peer-messaging', 'reminder'))
-  expect(reminder.parentElement?.getAttribute('data-protocol-kind')).toBe('a2a')
+  expect(reminder.parentElement?.classList.contains('conversation-a2a-protocol-details')).toBe(true)
   expect(reminder.nextElementSibling?.matches('details.conversation-protocol__original')).toBe(true)
 })
 
 it('keeps leading contexts and reminder disclosure, body Range and full Copy across a status update', async () => {
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   await render(card())
+  await click('[aria-label="Message details"]')
   const selected = host.querySelector('.log-turn__text strong')!, range = document.createRange()
   range.selectNodeContents(selected); window.getSelection()!.addRange(range)
-  const context = host.querySelector<HTMLDetailsElement>('.log-turn__declared-context')!, reminder = host.querySelector<HTMLDetailsElement>('.log-turn__reminder')!
-  context.open = true; reminder.open = true
+  const context = host.querySelector<HTMLDetailsElement>('.log-turn__declared-context')!, original = host.querySelector<HTMLDetailsElement>('.conversation-input-details__body .conversation-protocol__original')!
+  context.open = true; original.open = true
   await render(card(complete, 'failed'))
   expect(host.querySelector('.log-turn__text strong')).toBe(selected)
   expect(window.getSelection()!.toString()).toBe('Original quote')
-  expect(context.open).toBe(true); expect(reminder.open).toBe(true)
+  expect(context.open).toBe(true); expect(original.open).toBe(true)
+  expect(host.querySelector('.conversation-input-details__body .conversation-protocol__original')).toBe(original)
   await click('[aria-label="Copy message"]')
   expect(copy).toHaveBeenCalledExactlyOnceWith(complete)
 })
@@ -90,7 +93,10 @@ it('only reads a complete leading resource on demand, shares citations/reminder,
   await click('.conversation-resource-text__controls button')
   expect(read).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source, recordId, partIndex: 0, expectedReference: reference, offsetBytes: 0, maxBytes: 128 * 1024 }))
   expect(host.querySelector('.conversation-resource-text .log-turn__citation-from')?.textContent).toBe('User')
-  expect(host.querySelector('.conversation-resource-text .log-turn__reminder')).not.toBeNull()
+  const protocol = host.querySelector<HTMLDetailsElement>('.conversation-resource-text .conversation-a2a-protocol-disclosure')!
+  expect(protocol.open).toBe(false)
+  expect(protocol.querySelector('.log-turn__reminder')).not.toBeNull()
+  expect(protocol.querySelector('.conversation-protocol__original pre')?.textContent).toBe(resourceWire)
   await click('[aria-label="Copy complete content"]')
   expect(copy).toHaveBeenCalledExactlyOnceWith(resourceWire)
   await click('[aria-label="Copy message"]')
@@ -138,7 +144,7 @@ it('actual Desktop reads nonempty new packets through its public Core conversati
   vi.spyOn(api.conversation, 'observeConversation').mockImplementation((...args) => f.client.observeConversation(...args))
   vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation((...args) => f.client.releaseConversationView(...args))
   await render(<ActivityView {...activityReadingProps({ control: { hostId: 'local', agentSessionId: 'reader' } })} />)
-  await vi.waitFor(() => expect(host.querySelectorAll('.log-turn__reminder')).toHaveLength(2))
+  await expectOriginalMessageDetails()
   expect(reads).toHaveBeenCalled(); expect(host.querySelector('.log-turn__citation-from')?.textContent).toBe('User')
   expect(f.controls.map(control => control.mock.calls.length)).toEqual(f.controls.map(() => 0))
   expect((await f.bytes()).native).toEqual(f.before.native)
@@ -155,9 +161,25 @@ it('actual Mobile reads the same public Core messages while the recorded native 
   } }) as unknown as AgentMuxHostedClient
   const read = vi.spyOn(f.client, 'readAgentConversation')
   await render(<MobileConversationSurface client={client} agentSessionId="reader" connection={{ state: 'connected', message: 'Private read-only Core' }} platform={createBrowserPlatform()} />)
-  await vi.waitFor(() => expect(host.querySelectorAll('.log-turn__reminder')).toHaveLength(2))
+  await expectOriginalMessageDetails()
   expect(read).toHaveBeenCalled(); expect(host.querySelector('.log-turn__citation-from')?.textContent).toBe('User')
   const page = await f.client.sessionHistoryPage('reader')
   expect(page.items[0]!.contentParts).toMatchObject([{ kind: 'text', text: complete }])
   expect(f.controls.map(control => control.mock.calls.length)).toEqual(f.controls.map(() => 0))
 })
+
+async function expectOriginalMessageDetails() {
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-protocol-kind="a2a"]')).toHaveLength(2))
+  const messages = [...host.querySelectorAll('[data-protocol-kind="a2a"]')]
+  for (const [index, message] of messages.entries()) {
+    expect(message.querySelector('.conversation-a2a-protocol-disclosure, .log-turn__reminder')).toBeNull()
+    const row = message.closest('.log-turn')!
+    const button = row.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!
+    expect(button.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => button.click())
+    const panel = row.querySelector('.conversation-a2a-panel-slot .conversation-input-details__body')!
+    expect(message.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(row.querySelector('.conversation-input-details__body .log-turn__reminder p')?.textContent).toBe(getAmuxProtocolTemplate('peer-messaging', 'reminder'))
+    expect(row.querySelector('.conversation-input-details__body .conversation-protocol__original pre')?.textContent).toBe([complete, plain][index])
+  }
+}

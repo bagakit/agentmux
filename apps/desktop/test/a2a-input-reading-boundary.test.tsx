@@ -53,12 +53,17 @@ async function readWindow(f: Awaited<ReturnType<typeof nativeHistoryFixture>>) {
 async function expectWireReading() {
   const card = host.querySelector<HTMLElement>('[data-protocol-kind="a2a"]')!
   expect(card).not.toBeNull(); expect(card.textContent).toContain('Keep the complete final paragraph.')
-  expect(card.querySelector('.log-turn__reminder > summary')?.textContent).toBe('Collaboration reminder')
-  expect(card.querySelector<HTMLDetailsElement>('.log-turn__reminder')?.open).toBe(false)
+  expect(card.querySelector('.log-turn__reminder, .conversation-protocol__original, .conversation-a2a-protocol-disclosure')).toBeNull()
   expect(host.querySelector('[data-original-author]')?.getAttribute('data-original-author')).toBe(sender)
   const row = card.closest<HTMLElement>('.log-turn')!
   expect(JSON.parse(row.dataset.conversationAuthor!)).toEqual({ kind: 'agent', agentSessionId: sender })
-  const original = card.querySelector<HTMLDetailsElement>('.conversation-protocol__original')!
+  const info = row.querySelector<HTMLButtonElement>('[aria-label="Message details"]')!
+  expect(info.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => info.click())
+  const protocol = row.querySelector('.conversation-input-details__body .conversation-a2a-protocol-details')!
+  expect(protocol.querySelector('.log-turn__reminder > h4')?.textContent).toBe('Collaboration reminder')
+  expect(protocol.querySelector('dd')?.textContent).toBe('declared-sender')
+  const original = protocol.querySelector<HTMLDetailsElement>('.conversation-protocol__original')!
   expect(original).not.toBeNull()
   await act(async () => { original.open = true; original.dispatchEvent(new Event('toggle')) })
   expect(original.querySelector('pre')?.textContent).toBe(wire)

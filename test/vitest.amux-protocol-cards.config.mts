@@ -15,10 +15,15 @@ const tests = {
     'apps/desktop/test/amux-protocol-consumers.test.tsx',
     'apps/desktop/test/conversation-message-wrapper.integration.test.tsx'],
   quotes: ['apps/desktop/test/channel-quote-input-consumer.test.tsx'],
+  inspector: ['apps/desktop/test/a2a-input-reading-boundary.test.tsx', 'apps/desktop/test/conversation-message-wrapper.integration.test.tsx',
+    'apps/desktop/test/input-mailbox-body-boundary.test.tsx', 'apps/desktop/test/conversation-sender-context.integration.test.tsx',
+    'apps/desktop/test/conversation-input-cards.integration.test.tsx', 'packages/client-ui/test/conversation-leading-context.test.tsx',
+    'packages/client-ui/test/a2a-reference-reading.test.tsx', 'packages/client-ui/test/a2a-original-reading.test.tsx'],
   settings: ['apps/desktop/test/amux-protocol-settings.test.tsx']
 }
 const mutations = {
-  'context-before-request': ['packages/client-ui/src/components/ConversationInputText.tsx', ': <>{reading}{reminder}</>}\n    {contexts}', ': <>{contexts}{reading}{reminder}</>}\n    {a2a || trigger ? contexts : null}'],
+  'repeat-a2a-protocol-in-body': ['packages/client-ui/src/components/ConversationMessage.tsx', 'a2aProtocolInMessageDetails={index === 0 && Boolean(inlineA2AProtocol)}', 'a2aProtocolInMessageDetails={false}'],
+  'context-before-request': ['packages/client-ui/src/components/ConversationInputText.tsx', ': reading}\n    {contexts}', ': <>{contexts}{reading}</>}\n    {a2a || trigger ? contexts : null}'],
   'drop-generic': ['packages/core/src/agent-message-render.ts', 'const protocol = parseStandaloneProtocol(text)', 'const protocol = null'],
   'allow-invalid-known': ['packages/core/src/agent-message-render.ts', 'if (Object.values(AMUX_PROTOCOL_DEFINITIONS).some(definition => definition.tag === tag)) return null', 'if (false) return null'],
   'lose-opaque-body': ['packages/core/src/agent-message-render.ts', 'const body = selfClosing ? null : text.slice(header[0].length, -closing.length)', 'const body = null'],

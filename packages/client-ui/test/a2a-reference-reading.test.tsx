@@ -192,11 +192,14 @@ const fullBody = 'Original authored body\n\n' + batch
 const fullShort = renderAgentMuxMessageEnvelope({ sender: { kind: 'agent-session', agentSessionId: 'declared-author' }, senderSessionId: 'declared-author', messageId: 'full-original', body: fullBody })
 const fullLong = '<amux>\n' + fullShort.replace(/^<amux:a2a/u, '<a2a').replace(/<\/amux:a2a>$/u, '</a2a>') + '\n</amux>'
 it.each([fullShort, fullLong])('uses the same opaque full-content reading for long and short envelopes', async wire => {
-  await render(message({ content: wire }))
+  await render(message({ content: wire, describeSpeaker: undefined }))
   expect(host.querySelector('.log-turn__references')).toBeNull()
   expect(markdownInputs).toContain(fullBody)
-  expect(host.querySelector('.log-turn__body')?.textContent).toContain(batch)
-  expect(host.querySelector('.log-turn__reminder')).not.toBeNull()
+  expect(host.querySelector('.log-turn__body')?.textContent).toContain('Original authored body')
+  expect(host.querySelector('.log-turn__reminder')).toBeNull()
+  await click('[aria-label="Message details"]')
+  expect(host.querySelector('.conversation-input-details__body .conversation-protocol__original pre')?.textContent).toBe(wire)
+  expect(host.querySelector('.conversation-input-details__body .log-turn__reminder')).not.toBeNull()
   await click('[aria-label="Copy message"]')
   expect(copy).toHaveBeenCalledExactlyOnceWith(wire, expect.any(Function))
 })

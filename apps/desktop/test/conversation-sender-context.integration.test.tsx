@@ -141,7 +141,11 @@ it('uses a real public Claude native page and the one projector, keeping equal b
   const turns = [...host.querySelectorAll<HTMLElement>('.log-turn')]
   expect(turns.map(turn => turn.dataset.messageId).sort()).toEqual(f.messages.map(message => message.id).sort())
   expect(f.messages.map(input => message(input.id).querySelector('.log-turn__text [data-markdown-root]')?.textContent)).toEqual(['One original passage\nSame body, separate original records.', 'One original passage\nSame body, separate original records.', 'The recorded author remains authoritative.', 'Unmatched declaration remains a declaration.'])
-  for (const input of f.messages) expect(message(input.id).querySelector('.conversation-protocol__original pre')?.textContent).toBe(input.content)
+  for (const input of f.messages) {
+    const turn = message(input.id)
+    await toggle(turn)
+    expect(turn.querySelector('.conversation-input-details__body .conversation-protocol__original pre')?.textContent).toBe(input.content)
+  }
   expect(message(f.messages[0]!.id).querySelector('.log-turn__who')?.textContent).toBe('Current declared sender')
   expect(message('captured:captured-trusted').querySelector('.log-turn__who')?.textContent).toBe('Current trusted sender')
   expect(message('captured:captured-trusted').querySelector('.log-turn__declared-source')?.textContent).toBe('Message header: Agent conflicting-declaration')
@@ -181,7 +185,7 @@ it('reads trusted Agent sender instead of a conflicting declaration or the recip
   expect(value(turn, 'Source')).toBe('AgentMux recorded message'); expect(value(turn, 'Record')).toBe('captured-trusted')
   expect(value(turn, 'Recorded author')).toBe('agent'); expect(value(turn, 'Session')).toBe(TRUSTED_ID)
   expect(read.mock.calls.map(([id]) => id)).toEqual([TRUSTED_ID]); expect(details(turn).textContent).toContain('Current trusted sender')
-  expect(details(turn).querySelector('h4')?.textContent).toBe('Current sender')
+  expect(details(turn).querySelector('.conversation-input-details__sender h4')?.textContent).toBe('Current sender')
   expect(details(turn).textContent).not.toContain('Recipient agent'); expect(details(turn).textContent).not.toContain('Current declared sender')
   expect(turn.querySelector('.log-turn__declared-source')?.textContent).toBe('Message header: Agent conflicting-declaration')
 })
