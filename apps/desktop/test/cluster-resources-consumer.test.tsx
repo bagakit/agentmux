@@ -64,7 +64,7 @@ const expand = async (id: string) => {
 }
 const refresh = async (id: string) => {
   await expand(id)
-  await act(async () => card(id).querySelector<HTMLButtonElement>('.cluster-machine-resource-heading button')!.click())
+  await act(async () => card(id).querySelector<HTMLButtonElement>('section[aria-label="Resources"] button[aria-label^="Refresh "]')!.click())
   await settled()
 }
 function measurements(f: Awaited<ReturnType<typeof fixture>>, hostId: string, method: string): Array<Extract<NodeResources, { status: 'available' }>> {
@@ -170,8 +170,17 @@ it('shows the observed opening on its original saved Devices row without probing
   ])
   expect(open).toHaveBeenCalledExactlyOnceWith({ expectedRuntimeId: device.runtimeId, deviceLinks: [primary, standby] })
   expect(read).not.toHaveBeenCalled()
-  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remote View via Gateway"]')!.click())
+  const openGateway = () => act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remote View via Gateway"]')!.click())
+  open.mockResolvedValueOnce({ unavailable: 'Gateway workface unavailable', failures: [{ candidate: 0, phase: 'subscription', outcome: 'unconfirmed' }] })
+  await openGateway()
   expect(open).toHaveBeenLastCalledWith({ expectedRuntimeId: device.runtimeId, deviceLinks: [standby] })
+  const failure = container.querySelector('[aria-label="Remote View connection stages"]')
+  expect(failure && [...failure.children].map(node => node.textContent)).toEqual(['Gateway', 'Workface subscription unconfirmed'])
+  expect(failure?.closest('[role="status"]')?.textContent).toContain('Gateway workface unavailable')
+
+  open.mockResolvedValueOnce({ runtimeId: device.runtimeId, link: standby })
+  await openGateway()
+  expect([...diagnostics()!.children].map(node => node.textContent)).toEqual(['Remote View used', 'Gateway'])
   await show([...device.routes].reverse())
   expect(diagnostics()).toBeNull()
   facts.push({ adopted: 'Gateway', failedCandidate: 'Direct LAN', phase: 'subscription', outcome: 'unconfirmed',
