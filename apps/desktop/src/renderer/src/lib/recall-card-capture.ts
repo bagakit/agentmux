@@ -18,7 +18,8 @@ type CaptureBlocks = NonNullable<Parameters<typeof recallCardNoteBlock>[2]>
 type SavedCard = { page: NotebookPage; blockId: string; text: 'saved' | 'partial' | 'link-only' }
 const pending = new Map<string, { selection: string | null; saving: Promise<SavedCard> }>()
 
-export function saveRecallCard(card: RecallCard, destination: NotebookPage | null, now = new Date()): Promise<SavedCard> {
+export function saveRecallCard(card: RecallCard, destination: NotebookPage | null, now = new Date(),
+  source?: Awaited<ReturnType<typeof readRecallSource>>): Promise<SavedCard> {
   const key = recallIntentKey(card)
   const selection = destination ? JSON.stringify([destination.noteId, destination.workface?.zoneId,
     destination.resource.hostId, destination.resource.workspaceId, destination.resource.workspacePath, destination.resource.path])
@@ -30,7 +31,7 @@ export function saveRecallCard(card: RecallCard, destination: NotebookPage | nul
   if (retained?.phase === 'checking') return Promise.reject(new Error('Check the original Recall save before starting another.'))
   return runCapture(key, selection, async () => {
     if (retained) await persistRecallCardIntent(retained, true)
-    return capture({ card, operationId: mintObjectId(), location: await selectTarget(destination, now), phase: 'ready' })
+    return capture({ card, operationId: mintObjectId(), location: await selectTarget(destination, now), phase: 'ready' }, true, source)
   })
 }
 
@@ -72,7 +73,7 @@ async function selectTarget(destination: NotebookPage | null, now: Date): Promis
   return { resource, noteId: null, zoneId: originalFileRead(resource).zoneId, journalDay: address.day }
 }
 
-async function capture(intent: RecallCardIntent, allowCreate = true): Promise<SavedCard> {
+async function capture(intent: RecallCardIntent, allowCreate = true, observedSource?: Awaited<ReturnType<typeof readRecallSource>>): Promise<SavedCard> {
   const { resource, zoneId, noteId, journalDay } = intent.location
   const scope = originalFileRead(resource, { zoneId, exact: true })
   const { resource: mapping, result } = await api.files.readPublic(scope)
@@ -108,7 +109,7 @@ async function capture(intent: RecallCardIntent, allowCreate = true): Promise<Sa
   let text: SavedCard['text'] = existing?.body ? intent.partialText ? 'partial' : 'saved' : 'link-only'
   if (!existing) {
     const card = intent.card, href = recallCardHref(card)
-    const source = await readRecallSource(card)
+    const source = observedSource === undefined ? await readRecallSource(card) : observedSource
     const note = journalDay && result.status === 'deleted'
       ? newRecallDailyNote(journalDay, targetId, blockId) : newNoteDocument('', targetId, blockId)
     const originalText = result.status === 'read' ? result.document.content : undefined
@@ -144,7 +145,10 @@ async function capture(intent: RecallCardIntent, allowCreate = true): Promise<Sa
       ...(result.status === 'read' ? { writeAttempt: mintObjectId() } : {}),
       ...(text === 'partial' ? { partialText: true } : {}) }
     try { await persistRecallCardIntent(intent) }
-    catch (error) { await persistRecallCardIntent(intent, true); throw error }
+    catch (error) {
+      await persistRecallCardIntent(intent, true).catch(() => {})
+      throw new Error('The Recall save could not start. Try saving again.', { cause: error })
+    }
     const query = { ...scope, expectedResource: mapping }
     const saved = result.status === 'read'
       ? await api.files.writePublic({ ...query, content, baseContent: result.document.content, expectedRevision: result.document.revision, operationId: intent.writeAttempt! })
@@ -158,7 +162,7 @@ async function capture(intent: RecallCardIntent, allowCreate = true): Promise<Sa
       const winner = findRecallDaily(await refreshNotebookLibrary(), journalDay)
       const location = winner ? { resource: winner.resource, noteId: winner.noteId, journalDay,
         zoneId: originalFileRead(winner.resource, winner.workface).zoneId } : { ...intent.location, noteId: null }
-      return capture({ ...originalIntent, location, phase: 'ready' }, false)
+      return capture({ ...originalIntent, location, phase: 'ready' }, false, source)
     }
     if (saved.result.status === 'conflict' || saved.result.status === 'error') {
       await persistRecallCardIntent(intent, true)
@@ -180,6 +184,8 @@ async function capture(intent: RecallCardIntent, allowCreate = true): Promise<Sa
   }
   const page = catalog.pages[targetId]
   if (!page || !sameNoteResource(page.resource, resource)) throw new Error('The card is in its original file. The Notebook entry still needs to be confirmed.')
-  await persistRecallCardIntent(intent, true)
+  // The Note and catalog already confirmed the card. An auxiliary cleanup
+  // failure must not replace that receipt with an apparent save failure.
+  await persistRecallCardIntent(intent, true).catch(() => {})
   return { page, blockId, text }
 }
