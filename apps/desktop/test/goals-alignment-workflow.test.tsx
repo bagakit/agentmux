@@ -124,12 +124,8 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
 
   it('shows the original intent and one clarification block without empty proposal or result sections', async () => {
     await save(); await mount()
-    const artwork = container.querySelector<HTMLImageElement>('button[aria-label="Open discussion for Restore my work"] img')!
-    expect(artwork?.src).toContain('demand-dialogue.png')
-    expect(artwork.alt).toBe('')
-    expect(artwork.closest('button')).toBe(button('Open discussion for Restore my work'))
-    await act(async () => artwork.dispatchEvent(new Event('error')))
-    expect(artwork.hidden).toBe(true)
+    const discussion = button('Open discussion for Restore my work')
+    expect(discussion.querySelector('[data-semantic-icon="object.agent-messaging"][aria-hidden="true"]')).not.toBeNull()
     expect(button('Clarify goal').disabled).toBe(false)
     expect(host.executed('demand.confirm')).toEqual([])
     expect(intentReading()).toContain('A healthy Agent must remain available.')
@@ -581,7 +577,14 @@ it('Goal freshness shows the original key times, keeps stale work visible and pa
   await owner.update('stale-active', { title: 'Old goal with a recent edit' })
   await owner.update('older-0', { title: 'An accepted delivery with a recent edit' })
   await seedStoredDemand(owner, { id: 'recent-done', title: 'Recently finished', status: 'done' })
-  const ids = ['stale-active', 'aging-active', 'recent-done', 'unverified', ...archived]
+  await seedStoredDemand(owner, { id: 'cancelled-without-time', title: 'Cancellation time unavailable', status: 'cancelled' })
+  await owner.mutate('update', snapshot => {
+    const stored = snapshot.demands.find(goal => goal.id === 'cancelled-without-time')!
+    delete stored.cancelledAt
+    return stored
+  })
+  const sameDay = (await seedStoredDemand(owner, { id: 'same-day', title: 'Finished the same day', status: 'cancelled' })).demand
+  const ids = ['stale-active', 'aging-active', 'recent-done', 'unverified', 'cancelled-without-time', 'same-day', ...archived]
   await Promise.all(ids.map(id => useAppStore.getState().refreshDemand(id)))
   await mount()
   await click('Board view', false)
@@ -591,15 +594,22 @@ it('Goal freshness shows the original key times, keeps stale work visible and pa
   const row = (id: string) => container.querySelector<HTMLElement>(`[data-demand-id="${id}"]`)!
   const stamp = (id: string) => row(id).querySelector('.goal-freshness-stamp')!
   const iso = (at: number) => new Date(at).toISOString()
+  const times = (element: Element) => [...element.querySelectorAll('time')].map(node => node.dateTime)
   expect(stamp('stale-active').textContent).toContain('Stale Created')
   expect(stamp('stale-active').querySelector('time')?.dateTime).toBe(iso(now - 40 * day))
   expect(stamp('recent-done').textContent).toContain('Fresh Created')
+  expect(stamp('cancelled-without-time').textContent).toContain('End unrecorded')
+  expect(times(stamp('cancelled-without-time'))).toHaveLength(1)
+  expect(times(stamp('same-day'))).toEqual([iso(sameDay.createdAt), iso(sameDay.cancelledAt!)])
   expect(row('aging-active').getAttribute('aria-describedby')).toContain(stamp('aging-active').id)
   await act(async () => row('aging-active').click())
   const banner = () => container.querySelector('.goal-freshness-banner')!
   expect(banner().getAttribute('data-goal-freshness')).toBe('aging')
-  expect([...banner().querySelectorAll('dt')].map(node => node.textContent)).toEqual(['Created', 'Stale on'])
-  expect([...banner().querySelectorAll('time')].map(node => node.dateTime)).toEqual([iso(now - 10 * day), iso(now + 20 * day)])
+  expect(times(banner().querySelector('summary')!)).toEqual([iso(now - 10 * day)])
+  await act(async () => banner().querySelector('summary')!.click())
+  expect((banner() as HTMLDetailsElement).open).toBe(true)
+  expect([...banner().querySelectorAll('dt')].map(node => node.textContent)).toEqual(['Stale on'])
+  expect(times(banner())).toEqual([iso(now - 10 * day), iso(now + 20 * day)])
   await click('Back to goals', false)
   expect(container.querySelector('.goals-board [data-demand-id="unverified"]')?.textContent).toContain('No verification report')
   expect(container.querySelectorAll('.goals-history [data-demand-id]')).toHaveLength(0)
@@ -614,11 +624,12 @@ it('Goal freshness shows the original key times, keeps stale work visible and pa
   expect(endedAt).toBeGreaterThan(acceptedGoal.createdAt)
   expect(acceptedGoal.updatedAt).toBeGreaterThan(endedAt)
   expect(stamp('older-0').textContent).toContain('Ended')
-  expect(stamp('older-0').querySelector('time')?.dateTime).toBe(iso(endedAt))
+  expect(times(stamp('older-0'))).toEqual([iso(acceptedGoal.createdAt), iso(endedAt)])
   await act(async () => row('older-0').click())
-  expect(banner().textContent).toContain('In history')
-  expect([...banner().querySelectorAll('dt')].map(node => node.textContent)).toEqual(['Ended', 'History since'])
-  expect([...banner().querySelectorAll('time')].map(node => node.dateTime)).toEqual([iso(endedAt), iso(endedAt + 30 * day)])
+  expect(banner().getAttribute('data-goal-freshness')).toBe('history')
+  expect(times(banner().querySelector('summary')!)).toEqual([iso(acceptedGoal.createdAt), iso(endedAt)])
+  expect([...banner().querySelectorAll('dt')].map(node => node.textContent)).toEqual(['History since'])
+  expect(times(banner())).toEqual([iso(acceptedGoal.createdAt), iso(endedAt), iso(endedAt + 30 * day)])
   expect(acceptedGoal.status).toBe('done')
   expect((await owner.get('stale-active'))?.status).toBe('in_progress')
   const complex = { status: 'in_progress' as const, createdAt: now - 32 * day, updatedAt: now,
@@ -631,5 +642,12 @@ it('Goal freshness shows the original key times, keeps stale work visible and pa
   })
   expect(goalFreshness({ ...complex, status: 'cancelled', updatedAt: now - 32 * day }, { ...fixed, historyDays: 60 }, now)).toMatchObject({
     stage: 'fresh', basis: { kind: 'last-saved' }, threshold: { stage: 'history', at: now + 28 * day, reached: false }
+  })
+  const referredClosure = { ...complex, status: 'done' as const, closures: [{
+    operationId: 'referenced-closeout', reason: 'Existing result verified', by: { kind: 'user' as const, id: 'reviewer' },
+    expectedUpdatedAt: now - day, recordedAt: now, originalAt: now - 60 * day
+  }] }
+  expect(goalFreshness(referredClosure, fixed, now)).toMatchObject({
+    stage: 'history', basis: { kind: 'closed', at: now - 60 * day }, lifetime: { createdAt: complex.createdAt, endedAt: now }
   })
 })

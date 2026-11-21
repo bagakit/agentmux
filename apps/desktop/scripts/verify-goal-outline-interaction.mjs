@@ -48,8 +48,8 @@ async function run(mutation) {
     assert.equal(report.numFailedTests, 1)
     assert.equal(originalTest.status, 'failed')
     assert.match(originalTest.failureMessages.join('\n'), mutation === 'orphaned-discussion'
-      ? /Goal discussion belongs beside the overview heading/
-      : mutation === 'missing-discussion-art' ? /The original discussion button carries its illustration/
+      ? /Goal discussion belongs with the overview/
+      : mutation === 'missing-discussion-icon' ? /The discussion entry has its decorative semantic icon/
       : /choosing Goal brief focuses the original brief/)
     console.log(phase + ': the mounted Goal workspace rejected the mutation.')
   } else {
@@ -63,7 +63,7 @@ try {
   await run('')
   await run('wrong-destination')
   await run('orphaned-discussion')
-  await run('missing-discussion-art')
+  await run('missing-discussion-icon')
 } finally {
   await rm(proof, { recursive: true, force: true })
 }

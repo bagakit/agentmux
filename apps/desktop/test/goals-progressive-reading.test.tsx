@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest'
 import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSurface'
 import { api } from '../src/renderer/src/lib/api'
 import type { DemandRecord } from '../src/renderer/src/lib/global-demand-board'
+import { goalNextStepFact } from '../src/renderer/src/lib/goal-presentation'
 import { useAppStore } from '../src/renderer/src/store'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { GoalRow } from '../src/renderer/src/components/GoalsCollection'
@@ -41,7 +42,8 @@ it('expanding uncertainty reads the retained error and original recovery control
   const originalBody = preview.querySelector('[aria-label="Execution responsibility"]')!
   expect(preview.tagName).toBe('DETAILS'); expect(preview.open).toBe(false)
   expect(summary.textContent).toContain('Observation unconfirmed')
-  expect(summary.textContent).toContain('Details & recovery')
+  expect(summary.querySelector('.goals-visually-hidden')?.textContent).toBe('Details & recovery')
+  expect(summary.querySelector('[data-semantic-icon="navigation.disclosure"][aria-hidden="true"]')).not.toBeNull()
   expect(summary.querySelector('[data-attention="true"]')).not.toBeNull()
   expect(summary.textContent).not.toContain(originalIssue)
   await act(async () => summary.click())
@@ -81,7 +83,7 @@ it('ordinary Agent links stay in detail and unrelated output does not redraw the
     ...Array.from({ length: 1000 }, (_, i) => composerSession(`unrelated-${i}`))] })
   let commits = 0
   await dom.render(<Profiler id="actual-goal-row" onRender={() => { commits++ }}><GoalRow demand={{ ...record, sessions: [], workspacePath: null }}
-    selected={false} selectedSessionId={null} acknowledgementFailed={false} stageChanged={false} onSelect={() => {}} /></Profiler>)
+    fact={goalNextStepFact(record)} selected={false} selectedSessionId={null} acknowledgementFailed={false} stageChanged={false} onSelect={() => {}} /></Profiler>)
   const facts = () => dom.container.querySelector('.goals-row__facts')!.textContent
   expect(facts()).toBe('')
   expect(dom.container.querySelector('[data-goal-responsibility-preview]')!.textContent).toContain(originalIssue)
@@ -100,7 +102,7 @@ it.each([false, true])('keeps a conflicting source visible and leaves matching a
   const record = goal('original', { sessionIds: ['canonical-actor', 'presentation-alias'], projectName: 'Client tools' })
   useAppStore.setState({ demands: { [record.id]: record }, sessions: [session, alias] })
   await dom.render(<GoalRow demand={{ ...record, sessions: [], workspacePath: null }} selected={false} selectedSessionId={null}
-    acknowledgementFailed={false} stageChanged={false} onSelect={() => {}} compact={compact} />)
+    fact={goalNextStepFact(record)} acknowledgementFailed={false} stageChanged={false} onSelect={() => {}} compact={compact} />)
   const facts = () => [...dom.container.querySelector('.goals-row__facts')!.children].map(node => node.textContent)
   expect(facts()).toEqual(['Client tools'])
   await act(async () => useAppStore.setState({ sessions: [session, { ...alias, control: { ...alias.control, hostId: 'remote' } }] }))

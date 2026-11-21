@@ -88,7 +88,9 @@ if(planOnly) {
 if(goalSourceOnly)ownedSources.push('../../packages/core/src/control.ts','../../packages/core/src/browser-profile-bookmarks.ts','scripts/fixtures/goals-surface/space.ts','scripts/fixtures/goals-surface/space.cjs','src/renderer/src/components/settings/GoalsSettingsPane.tsx','src/renderer/src/components/settings/GoalsCommonActionsSettings.tsx','src/renderer/src/components/settings/settings-goals-common-actions.css','src/renderer/src/components/settings/ShortcutSettingsPane.tsx','src/renderer/src/components/SettingsPanel.tsx')
 if(goalBoardReading) ownedSources.push('scripts/verify-goal-board-reading.mjs', 'scripts/fixtures/goals-surface/board-reading.cjs',
   'scripts/fixtures/goals-surface/real-work.ts', 'src/renderer/src/components/GoalStartWork.tsx',
-  'src/renderer/src/components/GoalExecutionTimeline.tsx', 'src/renderer/src/components/GoalWorkArea.tsx')
+  'src/renderer/src/components/GoalExecutionTimeline.tsx', 'src/renderer/src/components/GoalWorkArea.tsx',
+  'src/renderer/src/components/GoalAgentGroup.tsx', 'src/renderer/src/components/GoalFreshness.tsx',
+  'src/renderer/src/components/GoalReadingOutline.tsx', 'src/renderer/src/lib/goal-freshness.ts')
 if(goalTaskWorkbench)ownedSources.push('scripts/fixtures/goals-surface/task-workbench.cjs','scripts/fixtures/goals-surface/edge-geometry.cjs','src/renderer/src/components/useGoalPlanPath.ts',
   'src/renderer/src/components/GoalPlanAssignment.tsx','src/renderer/src/components/GoalPlanReadingPlacement.tsx',
   'src/renderer/src/lib/goal-plan-routing.ts','src/renderer/src/lib/move-reading-host.ts',
@@ -100,8 +102,7 @@ if(goalReadingOutline || goalBoardReading) ownedSources.push('src/renderer/src/c
   'src/renderer/src/components/GoalDelegationWork.tsx', 'src/renderer/src/components/GoalExecutionTimeline.tsx',
   'src/renderer/src/styles/goal-plan.css', 'src/renderer/src/styles/goal-reading.css',
   'src/renderer/src/styles/goal-agent-picker.css',
-  'src/renderer/src/lib/goal-start-presentation.ts',
-  '../../packages/client-ui/brand/illustrations/goals/demand-dialogue.png')
+  'src/renderer/src/lib/goal-start-presentation.ts')
 if (goalReadingOutline) ownedSources.push('../../packages/client-ui/src/input/SearchInput.tsx',
   '../../packages/client-ui/src/components/SegmentedControl.tsx', '../../packages/client-ui/src/components/SelectionField.tsx',
   '../../packages/client-ui/src/components/MoteIcon.tsx', '../../packages/client-ui/src/styles/segmented-control.css')

@@ -181,6 +181,10 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       assert.equal(await evaluate(`${pending}.closest('.goals-board-column').getAttribute('aria-label')`), 'Needs closeout goals')
       assert.equal(await evaluate(`${retained}.closest('.goals-board-column').getAttribute('aria-label')`), 'Finished goals')
       assert.ok(!visible.includes(archivedGoal), 'Expired closeout leaves the current board')
+      const goal = inventory.find(goal => goal.id === retainedGoal)
+      const dates = row => evaluate(`[...${row}.querySelectorAll('.goal-freshness-stamp time')].map(time => time.dateTime)`)
+      const retainedDates = [new Date(goal.createdAt).toISOString(), new Date(goal.closures[0].recordedAt).toISOString()]
+      assert.deepEqual(await dates(retained), retainedDates)
       await evaluate(`${retained}.scrollIntoView({block:'nearest', inline:'end'})`)
       await paint()
       await take(width + '-' + theme + '-closeout-lanes', width)
@@ -247,6 +251,25 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await evaluate(`${history}.scrollIntoView({block:'nearest', inline:'start'})`)
       await paint()
       await take(width + '-' + theme + '-finished-and-history', width)
+      await open(retainedGoal)
+      const closedDates = q(detail + ' .goal-freshness-banner')
+      assert.deepEqual(await evaluate(`[...${closedDates}.querySelectorAll('summary time')].map(time => time.dateTime)`), retainedDates)
+      if (!snapshot) assert.equal(await evaluate(`Boolean(${q(detail + ' [data-goal-reading-section="execution"]')})`), false,
+        'The closed Goal has no empty execution records section')
+      await take(width + '-' + theme + '-finished-detail', width)
+      await evaluate(`${closedDates}.querySelector('summary').focus()`)
+      await pressEnter(debuggerSession)
+      await waitFor(`${closedDates}?.open`)
+      await take(width + '-' + theme + '-finished-dates-expanded', width)
+      if (!snapshot) {
+        const outline = q('[data-goal-outline-trigger]')
+        await click(outline)
+        await waitFor(`Boolean(${q('[data-goal-destination="plan"]')})`)
+        assert.equal(await evaluate(`Boolean(${q('[data-goal-destination="execution"]')})`), false,
+          'The outline only offers execution when there is original work or recovery to read')
+        await click(outline)
+      }
+      await back()
       await click(q(all))
     }
     if (needsVerification) {
@@ -397,15 +420,8 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       assert.equal(await evaluate(q('.goal-plan__assignment-toggle') + ' === null'), true)
       const discussion = '[aria-label^="Open discussion for "]'
       assert.equal(await evaluate('document.querySelectorAll(' + JSON.stringify(discussion) + ').length'), 1)
-      const discussionPlacement = await evaluate(`(() => {
-        const header = ${q('.goals-detail__overview-heading')}, title = header.querySelector('h2').getBoundingClientRect(),
-          button = header.querySelector(${JSON.stringify(discussion)}).getBoundingClientRect();
-        return { gap: button.left - title.right, centers: Math.abs((title.top + title.bottom - button.top - button.bottom) / 2) };
-      })()`)
-      assert.ok(discussionPlacement.gap >= 0 && discussionPlacement.gap <= 28 && discussionPlacement.centers < 3,
-        'Discussion stays visually attached to the overview title: ' + JSON.stringify(discussionPlacement))
-      const artwork = '.goals-detail__discussion img'
-      await waitFor(`${q(artwork)}?.complete && ${q(artwork)}.naturalWidth > 0`)
+      assert.ok(await evaluate(`Boolean(${q('.goals-detail__overview-heading .goals-detail__discussion svg')})`))
+      assert.ok(await evaluate(`${q('.goals-detail__overview-heading h2')}.getBoundingClientRect().width <= 1`))
       await take(width + '-' + theme + '-goal-detail', width)
     }
     const originalInspection = '.goals-detail__current-work'
