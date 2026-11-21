@@ -131,7 +131,36 @@ it.each(['\x1b[1;1R', '\x1b[?1;2c'])('continues the same conversation input afte
   } finally { await h.close() }
 })
 
-it.each(['keyboard', 'mixed', 'truncated', 'invalid-coordinate', 'invalid-button', 'partial-ack', 'lost-ack', 'wrong-pid', 'foreign-gap'])(
+it.each(['manual-actor', 'session-conversation'] as const)(
+  'continues the same %s input after a mouse ACK on a retained raw channel', async kind => {
+    const h = await fixture()
+    const runId = h.key.expectedRun.runId
+    const write = h.rawInput.getMockImplementation()!
+    const request = { ...h.request, admissionIntent: { kind } }
+    try {
+      await write(runId, 'X'.repeat(1590))
+      const channel = await h.inner.kernel.openInput(runId)
+      // Like the Runtime adapter, reuse the channel's immutable opening snapshot.
+      vi.mocked(h.inner.kernel.openInput).mockResolvedValue(channel)
+      await write(runId, 'prior input')
+      expect(channel.run.acceptedInputBytes).toBe(1590)
+      await h.rpc.call('agent.input.submit', request, user)
+      await h.reading
+      const report = mouse + mouse + '\x1b[<0;1234;1234M'
+      expect((await h.raw(report)).appliedByteRange).toEqual({ startByte: 1601, endByte: 1638 })
+      h.release()
+      await expect.poll(async () => {
+        const receipt = await h.receipt()
+        return { key: receipt?.key, status: receipt?.status, failure: receipt?.control.waiting?.failure }
+      }).toEqual({ key: h.key, status: 'terminal-confirmed', failure: undefined })
+      const frames = h.frames()
+      expect(frames).toEqual(['\x1b[200~ORIGINAL_BODY\x1b[201~', '\r'])
+      await h.rpc.call('agent.input.submit', request, user)
+      expect(h.frames()).toEqual(frames)
+    } finally { await h.close() }
+  })
+
+it.each(['keyboard', 'mixed', 'truncated', 'invalid-coordinate', 'invalid-button', 'partial-ack', 'lost-ack', 'wrong-pid', 'ahead-of-cursor'])(
   'keeps the original unclaimed input waiting after %s instead of treating it as a mouse ACK', async fault => {
     const h = await fixture()
     const raw = h.rawInput.getMockImplementation()!
@@ -144,7 +173,10 @@ it.each(['keyboard', 'mixed', 'truncated', 'invalid-coordinate', 'invalid-button
     if (fault === 'wrong-pid') vi.mocked(h.inner.kernel.openInput as (...args: any[]) => Promise<any>).mockImplementation(async (...args) => {
       const value = await channel(...args); return { ...value, run: { ...value.run, pid: 1234 } }
     })
-    if (fault === 'foreign-gap') h.rawInput.mockImplementation(async (...args) => { await raw(args[0], 'FOREIGN_INPUT'); return raw(...args) })
+    if (fault === 'ahead-of-cursor') h.rawInput.mockImplementation(async (...args) => {
+      const { appliedByteRange: range } = await raw(...args)
+      return { appliedByteRange: { startByte: range.startByte + 1, endByte: range.endByte + 1 } }
+    })
     const data = fault === 'keyboard' ? 'HUMAN_EDIT' : fault === 'mixed' ? mouse + 'EDIT' : fault === 'truncated' ? mouse.slice(0, -1)
       : fault === 'invalid-coordinate' ? '\x1b[<0;0;34M' : fault === 'invalid-button' ? '\x1b[<999;12;34M' : mouse
     try {

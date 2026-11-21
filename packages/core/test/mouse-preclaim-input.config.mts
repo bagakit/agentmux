@@ -10,7 +10,7 @@ const mutations: Record<string, [string, string, string]> = {
   'freeze-ordinary-conversation': ['client.ts', 'requiresFrozenCursor: qualifyTransport, invalid: false',
     "requiresFrozenCursor: admissionIntent.kind !== 'manual-actor' || qualifyTransport, invalid: false"],
   'early-failure-ignored': ['client.ts', 'if (preempted) for (const protocol of protocolInputs) protocol.invalid = true', '/* Original raw failure is incorrectly ignored. */'],
-  'origin-gap-ignored': ['client.ts', 'acknowledged.endByte > origin.inputByte && acknowledged.startByte > origin.inputByte ||', 'false ||'],
+  'report-cursor-ignored': ['client.ts', ': acknowledged.endByte > cursor))', ': false))'],
   'dispatch-gate-reopened': ['prompt-submission.ts', '      beginClaim()\n      if (control?.authorizeDispatch && !inputDispatch)', '      if (control?.authorizeDispatch && !inputDispatch)'],
   'caller-wait-uncancellable': ['client.ts', '(preparationSignal === lifetime ? predecessor : observePromptInput(preparationSignal, () => predecessor)).then', 'predecessor.then'],
 }
