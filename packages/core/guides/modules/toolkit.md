@@ -54,6 +54,23 @@ Open uses the original Capsule owner and Copy uses its `amux://capsule/<ID>` obj
 Reading or copying a result never reruns the tool. Keep uncertain original opens and query
 their retained operation instead of opening a replacement.
 
+The same finite-script document can include one optional `statusMetric`, for example
+`{"label":"Quota remaining","value":42,"unit":"%"}`. Its value is a finite number or null
+for unavailable. The label is at most 24 characters and the optional unit at most 12.
+Inspect and watch return the original reading under its confirmed execution. Enable
+`showStatusMetric` in the Toolkit Library or with
+`toolkit update ID --input FILE` using
+`{"changes":{"showStatusMetric":true},"expected":{"showStatusMetric":false}}`.
+The status bar uses passive observation. A result without this field remains valid.
+
+Use `settings inspect toolkit.performance` to discover the host metric toggles and
+`toolkit.performance.networkInterface` for the chosen network link.
+Read `toolkit.mobileConnection.showActiveDevices` and `toolkit.agentObservation.enabled`
+with `settings inspect`. Change either with `settings set KEY true|false`.
+The Phone connection count comes from `device ls`. Agent observation uses
+`agent history --source native` for the selected Session's completed-turn output rate,
+with its native elapsed turn duration.
+
 A Custom TUI can wrap the same Capsule management CLI. Keep it a client: the tool's
 `toolId`, `executionId` and terminal Run differ from Capsule's independent service Run.
 Closing or stopping the tool does not stop that service. Core owns the service's saved
