@@ -75,6 +75,11 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     assert.equal(await evaluate('document.documentElement.scrollWidth > innerWidth'), false, 'Frame fits the actual workface')
     await capture(name, width)
   }
+  const assertFlatHandoff = async button => {
+    assert.ok(await evaluate(`(() => { const button = ${button}, style = getComputedStyle(button);
+      return button.classList.contains('small-button') && style.backgroundImage === 'none' && style.boxShadow === 'none' && button.getBoundingClientRect().height >= 28 })()`),
+      'The handoff uses the compact shared button without a gradient or elevation')
+  }
   const open = async id => {
     await click(q(goalRow(id) + ' .goals-row__copy > strong'))
     await waitFor(q(detail) + '?.dataset.goalDetailId === ' + JSON.stringify(id))
@@ -102,7 +107,23 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await paint()
       await take(width + '-' + theme + '-closeout-lanes', width)
       if (!snapshot) {
-        assert.equal(await evaluate(`${pending}.parentElement.querySelector('[data-goal-closeout-handoff] button')?.textContent`), 'Hand off to Mote')
+        const action = `${pending}.parentElement.querySelector('[data-goal-closeout-handoff] button')`
+        assert.equal(await evaluate(`${action}?.textContent`), 'Hand off to Mote')
+        await assertFlatHandoff(action)
+        if (width === 1600) {
+          assert.equal(await evaluate(`${action}.classList.replace('small-button', 'primary-button')`), true)
+          try { await assert.rejects(assertFlatHandoff(action), /compact shared button/) }
+          finally { await evaluate(`${action}.classList.replace('primary-button', 'small-button')`) }
+        }
+        if (width === 620) {
+          await evaluate(`${action}.focus({focusVisible:true})`)
+          await paint()
+          assert.ok(await evaluate(`(() => { const button = ${action}, style = getComputedStyle(button);
+            return document.activeElement === button && style.outlineStyle === 'solid' &&
+              button.getBoundingClientRect().top - ${pending}.getBoundingClientRect().bottom >= parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset) })()`),
+            'The compact action keeps its visible keyboard focus clear of the card body')
+          await take(width + '-' + theme + '-closeout-handoff-focus', width)
+        }
         const handedOff = q(goalRow('marked-with-report'))
         const receipt = `${handedOff}.parentElement.querySelector('[data-goal-closeout-handoff]')`
         assert.equal(await evaluate(`${receipt}?.dataset.goalCloseoutHandoff`), 'confirmed')
@@ -116,6 +137,7 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
         await paint()
         await open(unverifiedGoal)
         await waitFor(`${q(detail + ' [data-goal-closeout-handoff]')}?.dataset.goalCloseoutHandoff === 'available'`)
+        await assertFlatHandoff(q(detail + ' [data-goal-closeout-handoff] button'))
         await take(width + '-' + theme + '-closeout-handoff-detail', width)
         await back()
       }
