@@ -18,7 +18,7 @@
 | Survey 浏览起点与 Zone 工作面 | [Survey 的 Zone 工作面与液体玻璃](presentation/knowledge-workflows.md#survey-的-zone-工作面与液体玻璃) |
 | Recall 目录、书写、Note 图谱和来源层级 | [Recall 的目录、阅读与来源](presentation/knowledge-workflows.md#recall-的目录阅读与来源) |
 | Topics 分类与主题树、讨论和知识内容层级 | [Topics 知识库的导航与内容层级](presentation/spaces-and-layout.md#topics-知识库的导航与内容层级) |
-| Mote 身份、快捷面、浮窗及协调控件 | [Mote 与协调面的呈现](presentation/motes-and-coordination.md) |
+| Mote 身份、快捷面、浮窗、日历与协调控件 | [Mote 与协调面的呈现](presentation/motes-and-coordination.md) · [日程订阅的呈现](presentation/motes-and-coordination.md#日程订阅的呈现) |
 | 伙伴诞生的三幕用户故事板与设置教程 Banner | [伙伴故事板](presentation/motes-and-coordination.md#伙伴从哪里来用户故事板与教程-banner) |
 | 目标正文、需求卡片、详情和 Board 密度 | [Goals 的呈现](presentation/goals.md) |
 | 执行台、焦点历史、泳道和底部音轨 | [Focus 执行台的呈现](presentation/focus-context.md) |

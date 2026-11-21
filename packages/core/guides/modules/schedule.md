@@ -69,11 +69,8 @@ This system entry represents that Mote's standing arrangement and can be managed
 Its controls use the original Mote and schedule receipts.
 
 A new schedule authored by an authenticated Agent records `createdByAgent: {hostId, agentSessionId}`
-in its receipt. The field identifies the original author and is optional for historical or
-user-authored work. Mote Calendar groups ordinary arrangements under the original Mote's
-personal calendar using its exact Mote and confirmed directory queries. Automatic care and
-plugin subscriptions have their own visibility controls. The exact execution target and schedule
-control continue to come from their original receipts.
+in its receipt. The field records original authorship and is optional for historical or
+user-authored work. Read the original arrangement receipt for its execution target and controls.
 
 A subscription retains its complete original definition reference and input. A due subscription
 requires the exact definition. If a confirmed catalog change removes it, restore that version
@@ -96,7 +93,10 @@ and `yearly` requires `month` (1–12) and `day` (1–31). Each action's `--help
 complete input and parser-checked example. `schedule inspect` takes exactly one `{scheduleId}`
 or `{operationId}`. Pause/resume/cancel take `{scheduleId,expectedRevision,operationId}`.
 Read list/inspect for the current positive revision. The returned `schedule.loopId` is the
-`scheduleId` selector, not the original `creationOperationId` or mutation `operationId`.
+`scheduleId` selector, not the original `creationOperationId` or mutation `operationId`. The
+`creationRequestDigest` identifies the original create request. The last mutation
+reports its operation and phase in `lastMutation`. Use original operation inspection
+when the available schedule fields do not confirm settlement.
 
 An authenticated user or device can use `amux schedule history --data <FILE|->` at the
 original schedule Host to read retained input receipts in one short window. Use
