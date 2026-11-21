@@ -1,5 +1,6 @@
 import { fixtureEpoch } from './helpers/fixture-values.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ControlAccepted, StopReceipt } from '@ctxmux/sdk'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -225,11 +226,48 @@ describe('inspect reads only the exact rows and never guesses stopped', () => {
 })
 
 describe('the Runtime receipt reaches Core', () => {
-  it('kernel.stop returns the ctxmux StopReceipt disposition', async () => {
-    const adapter = new CtxmuxRunAdapter() as any
+  const operation = { daemonInstance: 'receipt-daemon', operationKey: 'kernel-stop', runId: 'receipt-run' }
+
+  function runtimeStopFixture(runId: string) {
+    const adapter = new CtxmuxRunAdapter()
     const close = vi.fn()
-    adapter.client = { attachRecoverableStop: vi.fn(async () => ({ attachment: { close }, stop: { run: {}, receipt: { type: 'stop', disposition: 'forced' } } })) }
-    await expect(adapter.stop({ daemonInstance: 'd', operationKey: 'k', runId: 'r' })).resolves.toEqual({ disposition: 'forced' })
+    const stop: ControlAccepted<StopReceipt> = {
+      run: {
+        id: runId,
+        spec: null,
+        lineage: null,
+        backend: { type: 'native' },
+        capabilities: { input: true, resize: true, signal: true, stop: true, fork_level_a: false, fork_level_b: false, replay: 'raw_from_start' },
+        pid: null,
+        state: { type: 'exited', code: 137, signal: 'SIGKILL' },
+        native_service: null,
+        latest_output_bytes: 0,
+        durable_output_bytes: 0,
+        first_available_byte: 0,
+        attachments: 1,
+        applied_input_bytes: null,
+        current_size: null
+      },
+      receipt: { type: 'stop', disposition: 'forced' }
+    }
+    const attachRecoverableStop = vi.fn(async () => ({ attachment: { close }, stop }))
+    Object.assign(adapter, { client: { attachRecoverableStop } })
+    return { adapter, attachRecoverableStop, close }
+  }
+
+  it('kernel.stop returns the original Run and the ctxmux StopReceipt disposition', async () => {
+    const { adapter, attachRecoverableStop, close } = runtimeStopFixture(operation.runId)
+    await expect(adapter.stop(operation)).resolves.toMatchObject({
+      disposition: 'forced',
+      run: { runId: operation.runId, state: { type: 'exited', code: 137, signal: 'SIGKILL' } }
+    })
+    expect(attachRecoverableStop).toHaveBeenCalledExactlyOnceWith(operation, 0)
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('kernel.stop rejects another Run receipt and releases the attachment', async () => {
+    const { adapter, close } = runtimeStopFixture('other-run')
+    await expect(adapter.stop(operation)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
     expect(close).toHaveBeenCalledTimes(1)
   })
 })
