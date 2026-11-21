@@ -97,9 +97,11 @@
 .composer-session-controls .composer-model-picker.selection-field { display: inline-flex; align-items: center; gap: var(--sp-1); width: auto; min-width: 0; min-height: 24px; max-width: 150px; padding: 0 var(--sp-2); border: 0; background: transparent; color: var(--text-2); }
 .composer-model-picker .selection-field__choice { min-width: 0; gap: 0; font-size: var(--fs-micro); }
 .composer-model-picker .selection-field__choice > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container composer (max-width: 420px) {
+  .composer-session-controls .composer-model-picker.selection-field { max-width: 96px; }
+}
 .composer-model-picker > svg { flex: none; width: 10px; height: 10px; }
-.composer-model-control__state { position: absolute; inset-inline-end: var(--sp-2); top: 50%; transform: translateY(-50%); width: 10px; color: var(--amber); font-size: var(--fs-micro); text-align: center; pointer-events: none; }
-.composer-model-control:has(.composer-model-control__state:not(:empty)) .composer-model-picker > svg { visibility: hidden; }
+.composer-model-control__state { flex: none; color: var(--amber); font-size: var(--fs-micro); }
 .model-picker.selection-field__menu { display: flex; flex-direction: column; overflow: hidden; width: min(280px, var(--choice-available-width)); max-height: min(320px, var(--choice-available-height)); font-size: var(--fs-body); }
 .model-picker.selection-field__menu[data-searchable] { width: min(280px, var(--choice-available-width)); }
 .model-picker .selection-field__results { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }

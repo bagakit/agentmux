@@ -145,6 +145,9 @@ export function NativeConfigurationPicker({ snapshot, information, disabled, loa
   const label = current?.name ?? current?.id ?? (uncertain && last ? `Last: ${last}` : 'Model')
   const feedback = operation?.issue ?? observationIssue ?? issue
   const notice = feedback ?? (unresolved.length ? 'An earlier setting operation has no confirmed result.' : undefined)
+  const pending = operation?.pending === 'checking' ? 'Checking the original setting operation…'
+    : operation?.pending === 'setting' ? 'Updating session setting…' : undefined
+  const changedHere = Boolean(operation?.issue || unresolved.length)
   return <>
     <span ref={anchor} className="composer-model-control">
       <SelectionField label="Model" value={current?.id ?? null} options={(model?.choices ?? []).map(choice => ({ value: choice.value, label: choice.name,
@@ -156,7 +159,7 @@ export function NativeConfigurationPicker({ snapshot, information, disabled, loa
         onValueChange={value => void select(value)} footer={<>
           {current?.scope === 'next-turn' ? <p className="model-picker__scope">Applies to the next turn.</p> : null}
           {!model?.choices.length ? <p className="model-picker__unavailable">{loading ? 'Reading native model choices…' : 'Native model choices are not available.'}</p> : null}
-          {operation?.pending ? <p className="model-picker__feedback" role="status">{operation.pending === 'checking' ? 'Checking the original setting operation…' : 'Updating session setting…'}</p> : null}
+          {pending ? <p className="model-picker__feedback" role="status">{pending}</p> : null}
           {feedback ? <p className="model-picker__feedback" role="status">{feedback}</p> : null}
           {unresolved.map(original => <div key={originalId(original)} className="model-picker__original">
             <p className="model-picker__feedback" role="status">{unresolved.length > 1 ? `${String(originalValue(original))}: ` : ''}{original.kind === 'receipt' ? message(original.receipt) : `No original operation receipt is available. ${original.error.message}`}</p>
@@ -164,8 +167,8 @@ export function NativeConfigurationPicker({ snapshot, information, disabled, loa
           </div>)}
           <button type="button" className="selection-field__option model-picker__refresh" disabled={loading} onClick={() => void onRefresh()}>{loading ? 'Reading model choices…' : 'Refresh model choices'}</button>
         </>} />
-      <span id={statusId} className="composer-model-control__state" role="status" title={operation?.pending ? operation.pending === 'checking' ? 'Checking original operation…' : 'Updating session setting…' : notice}
-        aria-label={operation?.pending ? operation.pending === 'checking' ? 'Original operation check pending' : 'Setting request pending' : notice}>{operation?.pending ? '…' : notice ? '!' : ''}</span>
+      <span id={statusId} className="composer-model-control__state" role="status" title={pending ?? notice}
+        aria-label={pending ?? notice}>{pending ? '…' : changedHere ? '!' : ''}</span>
     </span>
     {others.length && snapshot ? (
     <DropdownMenu.Root>
