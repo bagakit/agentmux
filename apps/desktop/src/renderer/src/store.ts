@@ -5791,25 +5791,37 @@ export async function persistRecallCardIntent(input: RecallCardIntent, settled =
   if (!workbenchWriteFence.isOpen() || !settled && useAppStore.getState().recallCardIntents[key]?.operationId !== input.operationId) {
     throw new Error('Recall could not retain this save request. Your original Note and reading point are kept.')
   }
-  await checkpointWorkbenchUserDocument()
+  try { await checkpointWorkbenchUserDocument() }
+  catch (error) { useAppStore.getState().reportWorkbenchSaveFailure(error, 'local-storage'); throw error }
 }
 
 /** Retain one unresolved exact reading-point input in the existing workbench draft writer. */
-export async function retainConversationLandmarkIntent(input: ConversationLandmarkWrite): Promise<AgentMuxSpatialSave> {
+export async function retainConversationLandmarkIntent(input: ConversationLandmarkWrite): Promise<string | null> {
   const parsed = parseConversationLandmarkWrite(input), key = conversationLandmarkIntentKey(parsed)
   const previous = useAppStore.getState().conversationLandmarkIntents?.[key]
   if (previous && JSON.stringify(previous) !== JSON.stringify(parsed)) throw new Error('The original reading-point intent is unresolved. Inspect it without replacing its source or operation.')
-  useAppStore.setState(state => ({ conversationLandmarkIntents: { ...state.conversationLandmarkIntents, [key]: parsed } }))
-  return await saveWorkbenchSelection(false)
+  setAuthoredWorkbench(state => ({ conversationLandmarkIntents: { ...state.conversationLandmarkIntents, [key]: parsed } }))
+  return checkpointConversationLandmarkIntents()
 }
 export async function clearConversationLandmarkIntent(input: ConversationLandmarkWrite): Promise<void> {
   const key = conversationLandmarkIntentKey(input)
-  useAppStore.setState(state => {
+  setAuthoredWorkbench(state => {
     if (state.conversationLandmarkIntents?.[key]?.operationId !== input.operationId) return state
     const conversationLandmarkIntents = { ...state.conversationLandmarkIntents }; delete conversationLandmarkIntents[key]
     return { conversationLandmarkIntents }
   })
-  await saveWorkbenchSelection(false)
+  await checkpointConversationLandmarkIntents()
+}
+
+async function checkpointConversationLandmarkIntents(): Promise<string | null> {
+  try {
+    if (!workbenchWriteFence.isOpen()) return 'The saved Workbench is still being restored.'
+    await checkpointWorkbenchUserDocument()
+    return null
+  } catch (error) {
+    useAppStore.getState().reportWorkbenchSaveFailure(error, 'local-storage')
+    return presentError(error)
+  }
 }
 /** Preserve the exact submitted connector operation before its original public effect. */
 export async function retainConnectorRoomIntent(intent: ConnectorRoomIntent): Promise<AgentMuxSpatialSave> {

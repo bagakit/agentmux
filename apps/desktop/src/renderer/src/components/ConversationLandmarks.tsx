@@ -5,17 +5,20 @@ import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { parseConversationLandmarkWrite, type ConversationItemRef, ConversationRef, ConversationLandmark, ConversationLandmarkChange, ConversationLandmarkPage, ConversationLandmarkWrite } from '@agentmux/core/conversation'
+import { conversationRecordId, parseConversationLandmarkWrite, type ConversationItemRef, ConversationRef, ConversationLandmark, ConversationLandmarkChange, ConversationLandmarkPage, ConversationLandmarkWrite } from '@agentmux/core/conversation'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { api } from '../lib/api'
 import { useAppStore, retainConversationLandmarkIntent, clearConversationLandmarkIntent } from '../store'
 import { conversationLandmarkIntentKey, conversationLandmarkRecordKey } from '../lib/conversation-landmark-intent'
+import { checkRecallCard, saveRecallCard } from '../lib/recall-card-capture'
+import { recallIntentKey } from '../lib/recall-card-intent'
+import { readRecallSource } from '../lib/recall-card-source'
 import type { RevealConversationItem } from '../lib/mailbox-message-navigation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 const BookmarkIcon = semanticIconComponent('object.bookmark'), CloseIcon = semanticIconComponent('action.close')
-const EditIcon = semanticIconComponent('action.edit'), RemoveIcon = semanticIconComponent('action.remove')
+const EditIcon = semanticIconComponent('action.edit'), RemoveIcon = semanticIconComponent('action.remove'), SavedIcon = semanticIconComponent('action.confirm')
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 const code = (error: unknown) => error && typeof error === 'object' && 'code' in error ? error.code : undefined
 
@@ -52,26 +55,26 @@ function useLandmarks(reference: ConversationRef, active: boolean, retainedKey?:
   function adopt(next: ConversationLandmarkPage) {
     setPage(previous => previous && previous.revision > next.revision ? previous : next)
   }
-  async function run(action: () => Promise<void>) {
+  async function run<T>(action: () => Promise<T>): Promise<T | undefined> {
     if (busyRef.current || !active) return
     busyRef.current = true; setBusy(true); setIssue(null)
-    try { await action() } catch (error) { if (valid()) setIssue(message(error)) }
+    try { return await action() } catch (error) { if (valid()) setIssue(message(error)) }
     finally { busyRef.current = false; if (valid()) setBusy(false) }
   }
   function accept(next: ConversationLandmarkPage, original: ConversationLandmarkWrite) {
     if (!valid()) return
     if (!next.recordedOperation || JSON.stringify(next.recordedOperation.input) !== JSON.stringify(original)) throw new Error('The original save receipt is unconfirmed. Keep this same operation and check again.')
-    adopt(next); setConfirmed(original.operationId); setIntent(null); setConflict(null); setObserved(false); onAccepted?.(next)
+    adopt(next); setConfirmed(original.operationId); setIntent(null); setIssue(null); setConflict(null); setObserved(false); onAccepted?.(next)
     publishLandmarkWrite(next)
     void clearConversationLandmarkIntent(original)
   }
-  function apply(change: ConversationLandmarkChange) { return run(async () => {
-    const original = intent ?? { hostId: reference.hostId, agentSessionId: reference.agentSessionId, operationId: mintObjectId(), expectedRevision: (await load()).revision, change }
+  function apply(change: ConversationLandmarkChange, observedPage?: ConversationLandmarkPage) { return run(async () => {
+    const original = intent ?? { hostId: reference.hostId, agentSessionId: reference.agentSessionId, operationId: mintObjectId(), expectedRevision: (observedPage ?? await load()).revision, change }
     if (!valid()) return
-    const retained = await retainConversationLandmarkIntent(original)
+    const persistenceIssue = await retainConversationLandmarkIntent(original)
     if (valid()) setIntent(original)
-    if (valid() && retained.diskDurability !== 'confirmed') setIssue(`Your original intent is kept in this app; workbench saving is unconfirmed. ${retained.reason ?? 'Check the workbench save warning before closing.'}`)
-    try { accept(await api.landmarks.apply(original), original) }
+    if (valid() && persistenceIssue) setIssue(`Your original intent is kept in this app. Saving it locally is unconfirmed. ${persistenceIssue}`)
+    try { const next = await api.landmarks.apply(original); accept(next, original); return next }
     catch (error) {
       if (valid()) setConflict(code(error) === 'CONVERSATION_LANDMARK_CONFLICT' ? 'revision' : code(error) === 'CONVERSATION_LANDMARK_NOT_FOUND' ? 'missing' : null)
       throw error
@@ -117,8 +120,9 @@ function useLandmarks(reference: ConversationRef, active: boolean, retainedKey?:
   return { page, intent, busy, issue, confirmed, observed, conflict, beginNewConfirmedIntent, restoreRetained, adopt, refresh: () => run(async () => { await load(intent?.operationId) }), apply, check, refreshAfterConflict }
 }
 
-function LandmarkPopover({ title, trigger, active, onOpen, onClose, children }: {
+function LandmarkPopover({ title, trigger, active, onOpen, onClose, primary, children }: {
   title: string; trigger: ReactNode; active: boolean; onOpen?: () => void; onClose?: () => void; children: ReactNode
+  primary?: { label: string; action: () => void; busy: boolean; saved: boolean }
 }) {
   const [open, setOpen] = useState(false), [anchor, setAnchor] = useState<HTMLButtonElement | null>(null), [content, setContent] = useState<HTMLDivElement | null>(null)
   const focusPending = useRef(false)
@@ -140,8 +144,17 @@ function LandmarkPopover({ title, trigger, active, onOpen, onClose, children }: 
     const release = autoUpdate(anchor, content, () => { void update() })
     return () => { current = false; release() }
   }, [open, active, anchor, content])
-  return <Dialog.Root modal={false} open={open && active} onOpenChange={next => { focusPending.current = next; setOpen(next); if (next) onOpen?.(); else onClose?.() }}>
-    <Dialog.Trigger asChild><button ref={setAnchor} type="button" className="conversation-landmark__trigger" aria-label={title} title={title}>{trigger}</button></Dialog.Trigger>
+  function changeOpen(next: boolean) { focusPending.current = next; setOpen(next); if (next) onOpen?.(); else onClose?.() }
+  return <Dialog.Root modal={false} open={open && active} onOpenChange={changeOpen}>
+    <Dialog.Trigger asChild><button ref={setAnchor} type="button" className="conversation-landmark__trigger"
+      aria-label={primary?.label ?? title} title={primary ? `${primary.label} · Right-click for reading point options` : title}
+      aria-busy={primary?.busy || undefined} data-saved={primary?.saved || undefined}
+      {...(primary ? { 'aria-haspopup': false as const, 'aria-keyshortcuts': 'Shift+F10',
+        onClick: (event: React.MouseEvent) => { event.preventDefault(); if (!primary.busy) { if (open) changeOpen(false); primary.action() } },
+        onContextMenu: (event: React.MouseEvent) => { event.preventDefault(); if (!primary.busy) changeOpen(true) },
+        onKeyDown: (event: React.KeyboardEvent) => {
+          if (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10') { event.preventDefault(); if (!primary.busy) changeOpen(true) }
+        } } : {})}>{trigger}</button></Dialog.Trigger>
     <DocumentOverlayPortal component={Dialog.Portal}><Dialog.Content ref={setContent} className="conversation-landmark" style={{ visibility: 'hidden' }} aria-describedby={undefined} onOpenAutoFocus={event => event.preventDefault()}>
       <header><Dialog.Title>{title}</Dialog.Title><Dialog.Close type="button" className="icon-button" aria-label={`Close ${title}`}><CloseIcon size={13}/></Dialog.Close></header>
       {children}
@@ -156,13 +169,60 @@ function Pending({ state }: { state: ReturnType<typeof useLandmarks> }) {
       {state.conflict ? <Button type="button" disabled={state.busy} onClick={() => { void state.refreshAfterConflict() }}>{state.conflict === 'missing' ? 'Review missing point' : 'Refresh after conflict'}</Button> : null}
     </div> : null}</>
 }
-function SaveConversationLandmarkInner({ reference, routeHostId, active = true }: { reference: ConversationItemRef; routeHostId?: string | undefined; active?: boolean }) {
+function SaveConversationLandmarkInner({ reference, routeHostId, active = true }: {
+  reference: ConversationItemRef; routeHostId?: string | undefined; active?: boolean
+}) {
   const catalog = { hostId: routeHostId ?? reference.hostId, agentSessionId: reference.agentSessionId }
   const newKey = conversationLandmarkRecordKey(reference, routeHostId), oldKey = conversationLandmarkRecordKey(reference), old = retainedInput(oldKey)
   const key = retainedInput(newKey) ? newKey : old?.hostId === catalog.hostId && old.agentSessionId === catalog.agentSessionId ? oldKey : newKey
   const state = useLandmarks(catalog, active, key), field = useId(), [name, setName] = useState(() => { const input = retainedInput(key); return input?.change.kind === 'create' ? input.change.point.name : '' }), pointId = useRef<string | null>(null)
+  const saving = useRef(false)
+  const [capture, setCapture] = useState<{ phase: 'saving' | 'saved' | 'issue'; message: string } | null>(null)
   const savedPoint = state.confirmed ? state.page?.points.find(point => point.id === pointId.current) : undefined
-  return <LandmarkPopover title="Name reading point" trigger={<BookmarkIcon size={12}/>} active={active} onOpen={() => { const retained = state.restoreRetained(); if (retained?.change.kind === 'create') { setName(retained.change.point.name); pointId.current = retained.change.point.id } else if (state.beginNewConfirmedIntent()) { setName(''); pointId.current = null } }}>
+  const toCard = (point: ConversationLandmark) => ({ id: point.id, title: point.name, reference: point.reference, routeHostId: point.routeHostId ?? catalog.hostId })
+  async function saveToday() {
+    if (saving.current || !active) return
+    saving.current = true
+    const now = new Date()
+    setCapture({ phase: 'saving', message: 'Saving to Daily…' })
+    try {
+      const retained = retainedInput(key)
+      const page = await api.landmarks.list({ ...catalog, ...(retained ? { operationId: retained.operationId } : {}) })
+      const recordId = conversationRecordId(reference)
+      let point = page.points.find(candidate => conversationRecordId(candidate.reference) === recordId)
+      let source: Awaited<ReturnType<typeof readRecallSource>> | undefined
+      if (retained) {
+        const retainedId = retained.change.kind === 'create' ? retained.change.point.id : null
+        point = page.points.find(candidate => candidate.id === retainedId && conversationRecordId(candidate.reference) === recordId)
+        if (JSON.stringify(page.recordedOperation?.input) !== JSON.stringify(retained) || !point) {
+          throw new Error('The original reading point save is still unconfirmed. Open bookmark options to check it.')
+        }
+      }
+      if (!point) {
+        const draft = { id: mintObjectId(), name: 'Conversation excerpt', reference, ...(routeHostId ? { routeHostId } : {}) }
+        source = await readRecallSource(toCard(draft))
+        const line = source?.text.split(/\r?\n/u).map(text => text.replace(/[\u0000-\u001f\u007f]/gu, ' ').trim().replace(/^#{1,6}\s+/u, '')).find(Boolean)
+        if (line) {
+          const excerpt = Array.from(line)
+          draft.name = excerpt.length > 72 ? excerpt.slice(0, 71).join('').trimEnd() + '…' : line
+        }
+        const receipt = await state.apply({ kind: 'create', point: draft }, page)
+        point = receipt?.points.find(candidate => candidate.id === draft.id)
+        if (!point) throw new Error('The reading point could not be confirmed. Open bookmark options for its status.')
+      }
+      const card = toCard(point)
+      const pending = useAppStore.getState().recallCardIntents[recallIntentKey(card)]
+      const destination = pending?.phase === 'checking' ? await checkRecallCard(card, pending.operationId) : await saveRecallCard(card, null, now, source)
+      const location = pending ? destination.page.title : 'Daily'
+      setCapture({ phase: 'saved', message: destination.text === 'link-only' ? `Saved the source link to ${location}.` : destination.text === 'partial'
+          ? `Saved the available message text to ${location}.` : `Saved to ${location}.` })
+    } catch (error) { setCapture({ phase: 'issue', message: message(error) }) }
+    finally { saving.current = false }
+  }
+  const captureLabel = capture?.phase === 'saving' ? 'Saving to Daily…' : capture?.phase === 'saved' ? 'Saved to Recall' : 'Save to Today’s Daily'
+  return <><LandmarkPopover title="Name reading point" trigger={capture?.phase === 'saved' ? <SavedIcon size={12}/> : <BookmarkIcon size={12}/>}
+    primary={{ label: captureLabel, action: () => { void saveToday() }, busy: state.busy || capture?.phase === 'saving', saved: capture?.phase === 'saved' }}
+    active={active} onOpen={() => { const retained = state.restoreRetained(); if (retained?.change.kind === 'create') { setName(retained.change.point.name); pointId.current = retained.change.point.id } else if (state.beginNewConfirmedIntent()) { setName(''); pointId.current = null } }}>
     <form onSubmit={event => { event.preventDefault(); if (!name.trim() || state.intent || state.confirmed) return; pointId.current ??= mintObjectId(); void state.apply({ kind: 'create', point: { id: pointId.current, name, reference, ...(routeHostId ? { routeHostId } : {}) } }) }}
       onKeyDown={event => { if (event.key === 'Enter' && isImeOwnedKeyboardEvent(event)) event.preventDefault() }}>
       <label htmlFor={field}>Name</label><input id={field} value={name} onChange={event => setName(event.target.value)} readOnly={state.busy || !!state.intent || !!state.confirmed} autoComplete="off" placeholder="A place to return to"/>
@@ -172,6 +232,7 @@ function SaveConversationLandmarkInner({ reference, routeHostId, active = true }
     </form>
     {savedPoint ? <ConversationRecallCard card={{ id: savedPoint.id, title: savedPoint.name, reference: savedPoint.reference, routeHostId: savedPoint.routeHostId ?? catalog.hostId }} inNamedRow /> : null}
   </LandmarkPopover>
+  {capture ? <span className={capture.phase === 'issue' ? 'conversation-landmark__issue' : undefined} role="status">{capture.message}</span> : null}</>
 }
 export const renderConversationLandmarkAction = (reference: ConversationItemRef, active: boolean, routeHostId?: string) => <SaveConversationLandmark key={JSON.stringify([routeHostId,reference])} reference={reference} routeHostId={routeHostId} active={active}/>
 
