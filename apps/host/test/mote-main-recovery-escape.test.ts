@@ -10,6 +10,7 @@ import { objectCliEnvironment } from '../../../packages/core/test/helpers/object
 import { moteMainBaseline, spatialAgentOpenRecord, moteMainHandoverInputId } from '../../../packages/core/src/spatial-agent-open-contract.js'
 import { moteQuickBaseline } from '../../../packages/core/src/mote/preferences.js'
 import { AgentMuxError } from '../../../packages/core/src/errors.js'
+import { readAmuxSourceReference } from '../../../packages/core/src/amux-protocol-definition.js'
 
 // A standalone listener is loaded from this source candidate, rather than a
 // concurrently rebuilt dist asset. Its actual OS socket/IPC behavior is intact.
@@ -95,8 +96,8 @@ async function assertPlatformInputs(f: Fixture, sessionId: string, from: number,
   expect(creation?.admission?.inputKey).toEqual(initial)
   expect(creation?.admission?.intent?.message.userContent).toBeUndefined()
   const records = [creation, handover].filter((value): value is NonNullable<typeof value> => !!value)
+  await vi.waitFor(() => expect(f.h.inner.kernel.input.mock.calls.slice(from)).toHaveLength(records.length), { timeout: 5000 })
   const delta = f.h.inner.kernel.input.mock.calls.slice(from)
-  expect(delta.length).toBe(records.length)
   for (const [runId, input] of delta) {
     const original = records.find(value => value.admission?.operationId === input.operationId)
     expect(original).toBeDefined(); expect(original!.agentSessionId).toBe(sessionId); expect(original!.run.runId).toBe(runId)
@@ -139,10 +140,15 @@ it('typed missing-handle unavailable starts nothing; explicit person source CLI 
   expect(bound.deferredInput ?? null).toBeNull()
   expect(bound.handoverInput?.route?.key).toMatchObject({ agentSessionId: created.agent.agentSessionId, submissionId: moteMainHandoverInputId(operationId) })
   expect(bound.handoverInput?.route?.key.submissionId).not.toBe(oldQuery.request.input.operationId)
-  expect(oldContext).toHaveBeenCalled()
-  expect(bound.issue).toBeTruthy()
+  expect(oldContext).not.toHaveBeenCalled()
+  const handover = await vi.waitFor(async () => {
+    const receipt = await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: moteMainHandoverInputId(operationId) })
+    const body = receipt.record?.admission?.intent?.message.userContent ?? ''
+    expect(readAmuxSourceReference(body)).toMatchObject({ kind: 'agent-context', raw: expect.stringContaining(f.session.agentSessionId) })
+    return receipt.record
+  }, { timeout: 5000 })
   expect(recover).not.toHaveBeenCalled(); expect(f.h.started).toHaveLength(starts + 1)
-  const permittedContext = await assertPlatformInputs(f, created.agent.agentSessionId, writes, bound.handoverInput?.record)
+  const permittedContext = await assertPlatformInputs(f, created.agent.agentSessionId, writes, handover)
   const afterHandoverWrites = f.h.inner.kernel.input.mock.calls.length
   expect(await f.rpc.call('space.mote.dialogue.input.inspect', { target: f.target, operationId: oldQuery.request.input.operationId })).toEqual(oldQuery.saved)
   await expect(f.rpc.call('space.mote.dialogue.input.submit', oldQuery.request)).resolves.toEqual(oldQuery.saved)
