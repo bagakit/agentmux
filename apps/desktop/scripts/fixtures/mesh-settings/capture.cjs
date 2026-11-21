@@ -272,9 +272,49 @@ app.whenReady().then(async()=>{try{
    const task = field => `[data-quick-task="${field}"]`
    const tab = field => `[role="tab"][aria-controls$="-${field}"]`
    const back = () => click('[aria-label="Back to All Quick tasks"]')
+   const verifyGeography = async name => {
+     const canvas = "document.querySelector('.mesh-explorer__canvas[data-geographic]')"
+     const target = `${canvas}.querySelector('[data-host-node=studio]')`
+     await until(`${canvas}?.querySelector('.mesh-unlocated-node')?.checkVisibility()`)
+     await click('[aria-label="Fit observed topology"]')
+     await evaluate(`${canvas}.scrollIntoView({ block: 'center' })`)
+     await frame(name)
+     const nodes = await evaluate(`(() => {
+       const canvas = ${canvas}
+       const bounds = canvas.getBoundingClientRect()
+       return Array.from(canvas.querySelectorAll('.mesh-unlocated-node'), node => {
+         const card = node.getBoundingClientRect()
+         const button = node.querySelector('button')
+         const hit = document.elementFromPoint(card.x + card.width / 2, card.y + card.height / 2)
+         return { insideCanvas: card.left >= bounds.left - 1 && card.right <= bounds.right + 1
+           && card.top >= bounds.top - 1 && card.bottom <= bounds.bottom + 1,
+           reachable: !button || button.contains(hit) }
+       })
+     })()`)
+     assert.equal(nodes.length, 4, 'the loaded geography contains the original four unlocated objects')
+     assert.ok(nodes.every(node => node.insideCanvas && node.reachable), `Fit frames the unlocated nodes and their original buttons: ${JSON.stringify(nodes)}`)
+     const point = await evaluate(`(() => {
+       const bounds = ${target}.getBoundingClientRect()
+       return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+     })()`)
+     const debuggerSession = window.webContents.debugger
+     debuggerSession.attach('1.3')
+     try {
+       for (const type of ['mousePressed', 'mouseReleased']) {
+         await debuggerSession.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+       }
+     } finally {
+       debuggerSession.detach()
+     }
+     await until(`${target}?.getAttribute('aria-pressed') === 'true'`)
+     await until("document.querySelector('[aria-label=\"Selected saved connection\"] h4')?.textContent === 'Studio Mac'")
+     return { nodes: nodes.length, selectedHost: 'studio' }
+   }
    await window.loadURL(url + '?scenario=cluster-settings')
    await until("document.querySelector('.mesh-explorer__canvas')?.checkVisibility()")
    await frame('cluster-mesh-dark')
+   receipt.geographyWide = await verifyGeography('cluster-mesh-geography-nodes-wide')
+   await evaluate('document.querySelector("[data-settings-pane=hosts]").scrollTop = 0')
    await click('.mesh-devices-action')
    await until("document.querySelector('.cluster-machines')?.checkVisibility()")
    await frame('cluster-devices-dark')
@@ -332,6 +372,7 @@ app.whenReady().then(async()=>{try{
    receipt.reducedMotion = await motion('mesh-share', task('mesh-share'))
    assert.deepEqual(receipt.reducedMotion, [])
    await frame('cluster-quick-share-light-narrow')
+   window.webContents.debugger.detach()
    await back()
    await evaluate("(() => { const picker = document.querySelector('.settings-section-picker'); picker.focus(); picker.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})); })()")
    await click('.settings-section-menu [data-settings-target="network-node"]')
@@ -341,6 +382,7 @@ app.whenReady().then(async()=>{try{
    await click('.settings-section-menu [data-settings-target="hosts"]')
    await evaluate('document.querySelector("[data-settings-pane=hosts]").scrollTop = 0')
    await frame('cluster-mesh-light-narrow')
+   receipt.geographyNarrow = await verifyGeography('cluster-mesh-geography-nodes-narrow')
    receipt.overflow = await evaluate('Array.from(document.querySelectorAll("[data-settings-pane]")).filter(el=>el.checkVisibility()).map(el=>el.scrollWidth-el.clientWidth)')
    assert.deepEqual(receipt.overflow, [0])
    window.setContentSize(1280, 980)
