@@ -11,12 +11,12 @@ export const CLIENT_READING_INCIDENT_KINDS = ['conversation-reading-progress', '
 export const CLIENT_INCIDENT_KINDS = ['terminal-attach-failed', 'terminal-replay-failed', 'terminal-output-gap', 'terminal-continuation-unavailable',
   'terminal-reveal-deadline', 'terminal-context-lost', 'terminal-refresh', 'terminal-recovered',
   'capability-probe', 'capability-probe-failed', 'capability-probe-recovered', 'connection-failed', 'connection-recovered', 'mobile-web-observation',
-  'workface-save-failed', 'workface-save-recovered', ...CLIENT_READING_INCIDENT_KINDS] as const
+  'workface-save-failed', 'workface-save-recovered', 'follow-up-read-failed', ...CLIENT_READING_INCIDENT_KINDS] as const
 export const CLIENT_INCIDENT_STAGES = ['attach-requested', 'attach-received', 'replay-started', 'replay-applied', 'replay-failed', 'output-gap',
   'live-ready', 'revealed', 'reveal-deadline', 'attach-failed', 'refresh-requested', 'refresh-completed',
   'refresh-failed', 'context-lost', 'visibility', 'resize', 'connection-state', 'probe-started',
   'probe-completed', 'probe-failed', 'observation-unavailable', 'observation-restored', 'reading-observed', 'mobile-observed',
-  'save-stalled', 'save-confirmed'] as const
+  'save-stalled', 'save-confirmed', 'follow-up-read'] as const
 export const CLIENT_INCIDENT_CODES = ['EIO', 'ENOSPC', 'EACCES', 'ENOENT', 'EDQUOT', 'EMFILE', 'ENFILE', 'EPIPE',
   'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EEXIST', 'ENOTDIR', 'EISDIR', 'EROFS', 'EINVAL', 'ABORT_ERR',
   'CONTROL_UNAVAILABLE', 'CONTROL_CONNECTION_FAILED', 'CONTROL_TIMEOUT', 'CONTROL_PROTOCOL_ERROR', 'CONTROL_CANCELLED', 'CONTROL_PERMISSION_DENIED',
@@ -25,7 +25,10 @@ export const CLIENT_INCIDENT_CODES = ['EIO', 'ENOSPC', 'EACCES', 'ENOENT', 'EDQU
   'SETTING_RESOURCE_NOT_FOUND', 'EXECUTABLE_SEARCH_UNAVAILABLE', 'EXECUTABLE_WORKSPACE_REQUIRED',
   'EXECUTABLE_NOT_FILE', 'EXECUTABLE_CHECK_FAILED', 'CTXMUX_CONNECTION_OBSERVATION_FAILED',
   'SPATIAL_SAVE_STALLED', 'SPATIAL_STATE_CONFLICT', 'SPATIAL_STATE_BUSY', 'SPATIAL_STATE_INVALID', 'SPATIAL_STATE_ABSENT', 'SPATIAL_STATE_READ_UNCONFIRMED',
-  'SPATIAL_ENTITY_REMOVAL_UNCONFIRMED', 'SPATIAL_RESOURCE_AUTHORITY_CONFLICT', 'SPATIAL_CREATION_AUTHORITY_CONFLICT', 'NAME_AUTHORITY_CONFLICT'] as const
+  'SPATIAL_ENTITY_REMOVAL_UNCONFIRMED', 'SPATIAL_RESOURCE_AUTHORITY_CONFLICT', 'SPATIAL_CREATION_AUTHORITY_CONFLICT', 'NAME_AUTHORITY_CONFLICT',
+  'AGENT_NATIVE_IDENTITY_UNCONFIRMED', 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE', 'AGENT_SESSION_HISTORY_UNSUPPORTED',
+  'AGENT_SESSION_HISTORY_SOURCE_CHANGED', 'AGENT_SESSION_HISTORY_BUSY', 'AGENT_SESSION_HISTORY_TIMEOUT', 'AGENT_SESSION_HISTORY_BUDGET',
+  'AGENT_SESSION_HISTORY_CANCELLED', 'INVALID_AGENT_SESSION_HISTORY_OPTIONS'] as const
 export type AgentMuxClientIncidentKind = typeof CLIENT_INCIDENT_KINDS[number]
 export type AgentMuxClientReadingIncidentKind = typeof CLIENT_READING_INCIDENT_KINDS[number]
 export type AgentMuxClientIncidentStage = typeof CLIENT_INCIDENT_STAGES[number]

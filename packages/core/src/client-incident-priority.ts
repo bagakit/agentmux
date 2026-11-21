@@ -7,7 +7,8 @@ export function clientIncidentPriority(report: Pick<AgentMuxClientIncidentReport
   reading?: { trigger: NonNullable<AgentMuxClientIncidentReport['reading']>['trigger'] }
 }): ClientIncidentPriority {
   switch (report.kind) {
-    case 'capability-probe': return 'progress'
+    case 'capability-probe':
+    case 'follow-up-read-failed': return 'progress'
     case 'conversation-reading-progress':
       // The durable index has kind only. An absent trigger cannot prove healthy progress
       // or justify reclaiming a retained release record; the whole reading group stays bounded.
