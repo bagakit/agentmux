@@ -5,7 +5,8 @@ import { useAppStore } from '../store'
 import type { FocusProjectOrder } from '../lib/use-focus-project-order'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import * as Menu from './HoverDropdownMenu'
-import { LocalRetainedInputsPanel } from './LocalRetainedInputs'
+import { InputHistoryPanel } from '../input-history/InputHistoryPanel'
+import type { InputHistoryFilter } from '../input-history/input-history-feed'
 
 const MoreIcon = semanticIconComponent('action.more')
 const RefreshIcon = semanticIconComponent('action.refresh')
@@ -23,6 +24,7 @@ export function FocusScanActions({ order, onOrderChange, onRefreshCards, onOpenL
   const hasDraft = useAppStore(state => Object.values(state.agentComposerDrafts).some(Boolean))
   const [menuOpen, setMenuOpen] = useState(false)
   const [inputsOpen, setInputsOpen] = useState(false)
+  const [inputFilter, setInputFilter] = useState<InputHistoryFilter>('all')
   const opening = useRef(false)
   const menuRef = useRef<HTMLButtonElement>(null)
   const returnTo = useRef<HTMLButtonElement | null>(null)
@@ -32,7 +34,8 @@ export function FocusScanActions({ order, onOrderChange, onRefreshCards, onOpenL
     setInputsOpen(false)
     opening.current = false
   }, [active])
-  function openInputs(origin: HTMLButtonElement | null) {
+  function openInputs(origin: HTMLButtonElement | null, filter: InputHistoryFilter = 'all') {
+    setInputFilter(filter)
     returnTo.current = origin
     opening.current = true
     setInputsOpen(true)
@@ -40,7 +43,7 @@ export function FocusScanActions({ order, onOrderChange, onRefreshCards, onOpenL
 
   return <div className="focus-scan-actions">
     {hasDraft ? <IconButton type="button" aria-label="Drafts" title="Continue an unsent draft" className="focus-scan-actions__draft"
-      onClick={event => openInputs(event.currentTarget)}><DraftIcon size={14} /></IconButton> : null}
+      onClick={event => openInputs(event.currentTarget, 'draft')}><DraftIcon size={14} /></IconButton> : null}
     <Menu.Root open={active && menuOpen} onOpenChange={setMenuOpen}>
       <Menu.Trigger asChild><IconButton ref={menuRef} type="button" aria-label="Focus actions" title={`Focus actions · ${orders[order]}`}><MoreIcon size={15} /></IconButton></Menu.Trigger>
       <Menu.Portal><Menu.Content className="tab-context-menu focus-scan-actions__menu" align="end" sideOffset={4} collisionPadding={8}
@@ -53,10 +56,10 @@ export function FocusScanActions({ order, onOrderChange, onRefreshCards, onOpenL
         </Menu.RadioGroup>
         <Menu.Separator className="tab-context-menu__separator" />
         {onRefreshCards ? <Menu.Item className="tab-context-menu__item" onSelect={onRefreshCards}><RefreshIcon size={13} />Refresh card order</Menu.Item> : null}
-        <Menu.Item className="tab-context-menu__item" onSelect={() => openInputs(menuRef.current)}><DraftIcon size={13} />Saved inputs</Menu.Item>
+        <Menu.Item className="tab-context-menu__item" onSelect={() => openInputs(menuRef.current)}><DraftIcon size={13} />Input history</Menu.Item>
       </Menu.Content></Menu.Portal>
     </Menu.Root>
-    <LocalRetainedInputsPanel open={active && inputsOpen} onOpenChange={setInputsOpen} onOpenLocation={onOpenLocation} onClose={restoreFocus => {
+    <InputHistoryPanel open={active && inputsOpen} initialFilter={inputFilter} onOpenChange={setInputsOpen} onOpenLocation={onOpenLocation} onClose={restoreFocus => {
       opening.current = false
       if (!active || !restoreFocus) return
       ;(returnTo.current?.isConnected ? returnTo.current : menuRef.current)?.focus({ preventScroll: true })

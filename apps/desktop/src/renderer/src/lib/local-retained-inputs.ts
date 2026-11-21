@@ -1,3 +1,5 @@
+import { parseComposerDraft, selectedImageReference } from '@agentmux/client-ui/composer-semantic-reference'
+import { splitPastedImageReferences } from '@agentmux/client-ui/pasted-image-reference'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { AgentSteerQueueEntry } from '../store'
 
@@ -31,4 +33,28 @@ export function localRetainedInputs(drafts: Readonly<Record<string, string>>, qu
   for (const [key, queue] of Object.entries(queues)) for (const entry of queue) inputs.push({ kind: 'queue', key,
     text: entry.text, entry, target: exactTarget([entry.directInputControl, entry.resumeInputIntent?.control, entry.browserRecipient]) })
   return inputs
+}
+
+export function localInputPresentation(text: string) {
+  const prose: string[] = [], attachments = new Set<string>()
+  const collectText = (value: string) => {
+    for (const segment of splitPastedImageReferences(value)) {
+      if (segment.kind === 'text') prose.push(segment.text)
+      else attachments.add(segment.path.split(/[\\/]/).at(-1) ?? segment.path)
+    }
+  }
+  for (const part of parseComposerDraft(text)) {
+    if ('text' in part) collectText(part.text)
+    else {
+      const image = selectedImageReference(part.reference)
+      attachments.add(image?.upload.name ?? part.reference.label)
+    }
+  }
+  const normalized = prose.join(' ').replace(/\s+/gu, ' ').trim()
+  const excerpt = normalized.length > 220 ? normalized.slice(0, 220) + '…' : normalized
+  return {
+    excerpt: excerpt || (attachments.size ? [...attachments].join(' · ') : 'Saved input'),
+    attachments: normalized ? [...attachments] : [],
+    searchText: `${text}\n${normalized}\n${[...attachments].join('\n')}`.toLocaleLowerCase(),
+  }
 }

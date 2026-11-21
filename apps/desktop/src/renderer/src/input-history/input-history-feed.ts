@@ -1,0 +1,144 @@
+import type { AgentInputImageReference, AgentInputSubmissionObservation, AgentPromptInputKey } from '@agentmux/core'
+import { conversationRecordId, type ConversationItemRef } from '@agentmux/core/conversation'
+import { agentPromptLogicalInputId } from '@agentmux/core/prompt-condition'
+import type { AgentMuxSearchHistoryHit } from '@agentmux/core/search'
+import { localInputPresentation, type LocalRetainedInput } from '../lib/local-retained-inputs'
+import type { WorkbenchInputArchiveEntry } from '../lib/workbench-input-archive'
+
+export type InputHistoryFilter = 'all' | 'draft' | 'pending' | 'confirmed' | 'other'
+type Status = { filter: Exclude<InputHistoryFilter, 'all'>; label: string }
+const submissionStatuses: Record<AgentInputSubmissionObservation['status'], Status> = {
+  waiting: { filter: 'pending', label: 'Waiting for Agent' },
+  stopped: { filter: 'other', label: 'Delivery stopped' },
+  'terminal-confirmed': { filter: 'other', label: 'Terminal only · Agent unknown' },
+  admitted: { filter: 'confirmed', label: 'Agent accepted' },
+  'launch-carried': { filter: 'other', label: 'Carried at launch' },
+  'not-applied': { filter: 'other', label: 'Not delivered' },
+  unknown: { filter: 'other', label: 'Delivery unknown' },
+}
+
+export type InputHistoryRecord = {
+  id: string
+  text: string
+  originalText: string
+  images?: readonly AgentInputImageReference[] | undefined
+  at?: number | undefined
+  status: Status
+  source: string
+  route?: { hostId: string; agentSessionId: string } | undefined
+  draftKey?: string
+  original?: ConversationItemRef
+  local?: LocalRetainedInput
+  observation?: AgentInputSubmissionObservation['observation'] | undefined
+  inputIdentity?: string | undefined
+  sameEvent?: string | undefined
+}
+
+const localId = (input: LocalRetainedInput) => JSON.stringify(['local', input.key, input.entry?.operationId])
+const recordId = (route: string, original: ConversationItemRef) => JSON.stringify([route, conversationRecordId(original)])
+const inputIdentity = (hostId: string, key: AgentPromptInputKey) =>
+  JSON.stringify([hostId, key.agentSessionId, key.expectedRun.runId, key.kind, agentPromptLogicalInputId(key), key.attemptId ?? null])
+
+function localStatus(input: LocalRetainedInput): Status {
+  const entry = input.entry
+  if (!entry) return { filter: 'draft', label: 'Draft' }
+  if (entry.movedToDraft) return { filter: 'other', label: 'Moved to draft' }
+  if (entry.inputIntakeStopped) return submissionStatuses.stopped
+  if (entry.inputReceipt) return entry.inputReceipt.persistence === 'confirmed'
+    ? submissionStatuses[entry.inputReceipt.status] : { filter: 'other', label: 'Receipt unconfirmed' }
+  switch (entry.resumeInputReceipt?.state) {
+    case 'launch-carried': return submissionStatuses['launch-carried']
+    case 'native-admitted': return submissionStatuses.admitted
+    case 'terminal-confirmed': return submissionStatuses['terminal-confirmed']
+    case 'not-applied': return submissionStatuses['not-applied']
+    case 'unknown': return submissionStatuses.unknown
+  }
+  if (entry.inputIntakeStarted) return submissionStatuses.unknown
+  if (entry.status === 'failed') return { filter: 'other', label: 'Send failed' }
+  if (entry.awaitingExplicitSend) return { filter: 'pending', label: 'Awaiting explicit send' }
+  if (entry.status === 'restoring') return { filter: 'pending', label: 'Recovering input' }
+  if (entry.status === 'deferred') return { filter: 'pending', label: 'Deferred' }
+  return { filter: 'pending', label: 'Queued' }
+}
+
+function fromLocal(input: LocalRetainedInput): InputHistoryRecord {
+  const entry = input.entry, receipt = entry?.inputReceipt
+  const key = receipt?.key, target = entry?.directInputControl
+  const identity = key?.kind === 'prompt' && target && !entry?.originalMember &&
+    key.agentSessionId === target.agentSessionId && key.expectedRun.runId === target.run.runId &&
+    key.submissionId === entry?.operationId ? inputIdentity(target.hostId, key) : undefined
+  return {
+    id: localId(input), text: input.text, originalText: input.text, images: entry?.inputImages, at: entry?.enqueuedAt,
+    status: localStatus(input), source: entry ? 'Desktop queue' : 'Desktop draft', route: input.target,
+    ...(entry ? {} : { draftKey: input.key }), local: input, observation: receipt?.observation, inputIdentity: identity,
+  }
+}
+
+export function observedInputHistory(hits: readonly AgentMuxSearchHistoryHit[]): InputHistoryRecord[] {
+  return hits.flatMap(({ reference, page }) => (page.userMessages ?? []).flatMap(message => {
+    if (message.author.kind === 'agent') return []
+    const source = message.source, native = source.kind === 'native'
+    const route = { hostId: reference.hostId, agentSessionId: reference.agentSessionId }
+    const original = message.sourceRecord?.record ?? { hostId: reference.sourceHostId, agentSessionId: reference.agentSessionId,
+      source: native ? { kind: 'native' as const, providerId: source.providerId, nativeSessionId: source.nativeSessionId, recordId: source.recordId }
+        : { kind: 'captured' as const, recordId: source.submissionId } }
+    const adopted = message.conversation?.adoptedInput?.key
+    const key = message.inputRef ?? adopted
+    const status = adopted ? submissionStatuses.admitted : message.inputSubmission ? submissionStatuses[message.inputSubmission.status]
+      : message.deliveryStatus === 'failed' ? { filter: 'other' as const, label: 'Record failed' }
+        : { filter: 'other' as const, label: 'Recorded · delivery unknown' }
+    return [{
+      id: recordId(route.hostId, original), text: message.content,
+      originalText: native ? message.contentParts.flatMap(part => part.kind === 'text' ? [part.text] : []).join('\n') : message.content,
+      images: message.inputImages, at: message.recordedAt, status, source: native ? `${source.providerId} history` : source.channel ?? 'Captured history',
+      route, original, observation: message.inputSubmission?.observation,
+      inputIdentity: key ? inputIdentity(route.hostId, key) : undefined,
+      sameEvent: message.conversation?.sameEvent ? recordId(route.hostId, message.conversation.sameEvent) : undefined,
+    }]
+  }))
+}
+
+/** Combine only exact original identities. Repeated text is an independent record. */
+export function inputHistoryFeed(local: readonly LocalRetainedInput[], archive: readonly WorkbenchInputArchiveEntry[],
+  history: readonly InputHistoryRecord[]): InputHistoryRecord[] {
+  const localRecords = new Map<string, InputHistoryRecord>()
+  for (const { ownerKey, entry } of archive) {
+    const control = entry.directInputControl
+    const record = fromLocal({ kind: 'queue', key: ownerKey, entry, text: entry.text,
+      ...(control ? { target: { hostId: control.hostId, agentSessionId: control.agentSessionId } } : {}) })
+    localRecords.set(record.id, record)
+  }
+  for (const input of local) {
+    const record = fromLocal(input)
+    localRecords.set(record.id, record)
+  }
+  const capturedByInput = new Map(history.flatMap(record =>
+    record.original?.source.kind === 'captured' && record.inputIdentity ? [[record.inputIdentity, record] as const] : []))
+  const capturedByEvent = new Map(history.flatMap(record =>
+    record.original?.source.kind === 'captured' && record.sameEvent ? [[record.sameEvent, record] as const] : []))
+  const adoptedRecords = new Set<string>(), duplicateEvents = new Set<string>()
+  for (const record of history) {
+    if (record.original?.source.kind !== 'native') continue
+    const captured = capturedByEvent.get(record.id) ?? (record.inputIdentity ? capturedByInput.get(record.inputIdentity) : undefined)
+    if (!captured) continue
+    duplicateEvents.add(record.id)
+    if (record.status.filter === 'confirmed') adoptedRecords.add(captured.id)
+  }
+  const indexedLocal = new Map([...localRecords.values()].flatMap(record =>
+    record.inputIdentity ? [[record.inputIdentity, record] as const] : []))
+  const originals = history.filter(record => !duplicateEvents.has(record.id)).map(record => {
+    const retained = record.inputIdentity ? indexedLocal.get(record.inputIdentity) : undefined
+    if (retained) localRecords.delete(retained.id)
+    return {
+      ...record,
+      ...(retained?.local ? { local: retained.local } : {}),
+      status: adoptedRecords.has(record.id) ? submissionStatuses.admitted : record.status,
+    }
+  })
+  return [...originals, ...localRecords.values()].sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity))
+}
+
+export function describeInputHistoryRecord(record: InputHistoryRecord) {
+  const presentation = localInputPresentation(record.text)
+  return { ...presentation, attachments: [...new Set([...presentation.attachments, ...(record.images ?? []).map(image => image.upload.name)])] }
+}
