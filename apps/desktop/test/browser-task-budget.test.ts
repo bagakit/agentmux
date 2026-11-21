@@ -11,7 +11,7 @@ afterEach(() => vi.restoreAllMocks())
 it('actual page dispatcher refuses a call whose preparation used the remaining deadline', async () => {
   let clock = 1000; vi.spyOn(performance, 'now').mockImplementation(() => clock)
   const operation = { id: 'original-op', browserId: 'original-browser', phase: 'running', steps: [] }
-  const entry = { id: 'original-browser', view: { webContents: { isDestroyed: () => false } }, navigationId: 'original-nav', activeRun: { operationId: operation.id }, activity: { control: 'agent' }, feedback: {
+  const entry = { id: 'original-browser', view: { webContents: { isDestroyed: () => false, getURL: () => 'https://fixture.invalid/current' } }, navigationId: 'original-nav', activeRun: { operationId: operation.id }, activity: { control: 'agent' }, feedback: {
     begin: vi.fn(async () => { clock = 1006; return 1 }), clear: vi.fn(), completeAction: vi.fn()
   } }
   const manager = Object.create(BrowserViewManager.prototype)
@@ -21,8 +21,9 @@ it('actual page dispatcher refuses a call whose preparation used the remaining d
   const sender = { sendCommand: vi.fn(), frames: new Map() }
   const cursor = { browserId: entry.id, runId: 'original-run', assetId: 'original-asset', version: 1, stepId: 'step', deadlineMillis: 1005 }
   const dispatch = (manager as any).pageCallHandler(entry, entry.view, sender, [], operation, false, new AbortController().signal, { cursor })
-  await expect(dispatch('gotoUrl', ['https://fixture.invalid/next'])).rejects.toThrow('budget reached before page dispatch')
+  const result = await dispatch('gotoUrl', ['https://fixture.invalid/next']).catch(error => error)
   expect(entry.feedback.begin).toHaveBeenCalledOnce(); expect(native).not.toHaveBeenCalled(); expect(sender.sendCommand).not.toHaveBeenCalled()
+  expect(result).toMatchObject({ message: 'Task execution budget reached before page dispatch.' })
 })
 it('actual BVM passes only remaining time after asynchronous preparation to the original script owner', async () => {
   let clock = 1000; vi.spyOn(performance, 'now').mockImplementation(() => clock)
