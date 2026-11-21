@@ -33,13 +33,13 @@ const mutations = [
   { name: 'cancel-reloads-mutant', file: sources.recovery, from: 'if (response === 0) {', to: 'if (response === 0 || response === 2) {' },
   { name: 'closed-window-getter-mutant', file: sources.recovery, from: 'contents.removeListener(', to: 'window.webContents.removeListener(' },
   { name: 'live-recovery-refused-mutant', file: sources.recovery, from: '!explicit && !contents.isCrashed()', to: '!contents.isCrashed()' },
-  { name: 'reload-checkpoint-skipped-mutant', file: sources.recovery, from: 'await prepareWindowWorkbench(window, "reload")', to: 'await Promise.resolve()' }
+  { name: 'reload-checkpoint-skipped-mutant', file: sources.recovery, from: "await prepareWindowWorkbench(window, 'reload')", to: 'await Promise.resolve()' }
 ]
 for (const mutation of mutations) {
   let hits = 0
   await build({
     configFile: false, logLevel: 'error',
-    plugins: mutation.file ? [{ name: mutation.name, transform(source, id) {
+    plugins: mutation.file ? [{ name: mutation.name, enforce: 'pre', transform(source, id) {
       if (id !== mutation.file) return
       assert.equal(source.split(mutation.from).length, 2, `${mutation.name}: mutation anchor must be unique`)
       hits++
@@ -185,7 +185,7 @@ app.whenReady().then(async () => {
     result.quitRequests++
     quitPreparation = prepareWindowWorkbenchForQuit(window).then(() => { quitting = true; result.quitPrepared = true })
   }, () => quitting)
-  const view = applicationMenuTemplate(true, undefined, () => { void recover() }).find(item => item.label === 'View')
+  const view = applicationMenuTemplate(true, { recoverInterface: () => { void recover() } }).find(item => item.label === 'View')
   const recoveryItem = view.submenu.find(item => item.label === 'Recover interface')
   assert.ok(recoveryItem)
   if (mode.startsWith('live')) {
