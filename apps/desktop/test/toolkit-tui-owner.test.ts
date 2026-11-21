@@ -75,7 +75,7 @@ function fixture(tools: ToolkitInlineToolConfiguration[] = [definition], env: Re
   const inspectTuiCreation = vi.fn(async (prepared: AgentMuxPreparedTerminal) => launchReceipt(prepared, null))
   const retireTuiCreation = vi.fn(async (prepared: AgentMuxPreparedTerminal, _runtimeId: string): Promise<TerminalCreationInspection> => launchReceipt(prepared, null, 'dispatched'))
   const makeOwner = () => new CustomToolkitOwner({ config: owner, receipts: storage, openRunPort, inspectTuiCreation, retireTuiCreation,
-    runner: process.execPath, env, bundled: () => bundled, now: () => fixtureEpoch(0, 0, 2) })
+    runner: process.execPath, env, bundled: { ids: bundled.map(tool => tool.id), get: (_current, id) => bundled.find(tool => tool.id === id) }, now: () => fixtureEpoch(0, 0, 2) })
   custom = makeOwner()
   async function snapshot(id = definition.id): Promise<ToolkitScriptSnapshot> {
     const value = await custom.get(id)

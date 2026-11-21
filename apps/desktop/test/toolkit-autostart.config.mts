@@ -10,7 +10,7 @@ const changes: Record<string, [string, string]> = {
   types: ['tool.enabled && tool.autoStart !== false', "!('kind' in tool) && tool.mode === 'tui' && tool.enabled && tool.autoStart !== false"],
   once: ['const added = [...enabled].filter(id => !this.autoStartingTools.has(id))', 'const added = [...enabled]'],
   terminal: ['if (tool.admission) return', 'return'],
-  bundled: ['toolkitTools(this.args.config.current).filter(tool => tool.enabled', 'this.configurations().filter(tool => tool.enabled'],
+  bundled: ['toolkitTools(this.args.config.current).filter(tool => tool.enabled', '[...(this.args.bundled?.ids.map(id => this.configuration(id)) ?? []), ...toolkitTools(this.args.config.current)].filter(tool => tool.enabled'],
   'seed-enabled': ['enabled: false', 'enabled: true']
 }
 assert.ok(!mutation || changes[mutation], 'Known startup mutation')
