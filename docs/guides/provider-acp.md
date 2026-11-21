@@ -37,7 +37,7 @@ Grok 的原生提问在同一个入口处理。Oh My Pi 的选项及自填表单
 
 重开 Desktop 或 Core 时接回健康 Run。原生进程已结束时，恢复沿保存的 Session 和原生 ID，等待 `session/resume` 或已声明的 `session/load` 确认再接入后续工作。取消的终局来自原 `session/prompt` 回包。原权限请求使用它自己提供的选项和对应的原生请求 ID。
 
-Antigravity 标准配置下，按原 ACP 返回的原生 ID 找到对话文件，沿既有 Conversation 历史读取。自定义原生数据目录缺少已核实的绑定时，历史来源仍待确认。原生提问、分支和压缩须各自验证；ACP 适配声明本身不表示可调用。
+Antigravity 的 ACP 历史按原回执中的原生 ID 和原启动 Profile 读取。`--gemini-dir`（或 `--gemini_dir`）可指定绝对路径，也可相对原进程 HOME；`--app-data-dir`（或 `--app_data_dir`）指定其下的应用数据子目录。`--cli_dir_name` 只影响设置与日志。无法确认目录时，历史来源保持待确认，原 ACP 会话仍可使用。原生提问、分支和压缩须各自验证；ACP 适配声明本身不表示可调用。
 
 Oh My Pi 的 ACP 运行与冷恢复沿原生句柄。磁盘历史仍待确认。原生会话响应不提供当前持久文件的定位符，扩展可以在维持同一个 ACP 句柄时替换或移动磁盘会话。
 
