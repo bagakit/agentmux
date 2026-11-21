@@ -2,6 +2,7 @@
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { iconShapes } from '@agentmux/client-ui/icons'
+import type { AgentPromotionReceipt } from '@agentmux/core/agent-promotion'
 import { AUTHORED_ICON_DEFINITIONS } from '../../../packages/client-ui/src/theme/icon-authored'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { useAppStore } from '../src/renderer/src/store'
@@ -9,6 +10,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { applyConfigEdit } from '../src/shared/config-edit'
 import { PromotionSettingsPane } from '../src/renderer/src/components/settings/PromotionSettingsPane'
 import { AgentRegionHeader } from '../src/renderer/src/components/AgentRegionHeader'
+import { AgentPromotionRecovery } from '../src/renderer/src/components/AgentPromotionRecovery'
 import { TopicActionsMenu } from '../src/renderer/src/components/TopicContextMenu'
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
@@ -16,6 +18,11 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 
 const dom = composerDOM(), original = composerSession('original-agent')
 const reference = { displayWorkspaceId: 'workspace', groupId: 'original-group', tabId: 'original-tab', regionId: 'original-region' }
+const target = { hostId: 'local', agentSessionId: original.id }
+const accepted = { target, source: { ...reference, hostId: target.hostId, sessionId: target.agentSessionId }, operationId: 'old-operation', title: 'Original title' }
+const partial: AgentPromotionReceipt = { ...accepted, topicId: 'original-topic', moteSpaceId: 'original-mote', zoneId: 'original-zone', directoryPath: '/original-mote',
+  conversation: accepted.source, state: 'partial', stage: 'spatial', diskDurability: 'confirmed', unavailable: [] }
+const complete: AgentPromotionReceipt = { ...partial, state: 'complete', stage: 'complete' }
 beforeEach(() => {
   const tab = createWorkbenchTab(reference.tabId, { kind: 'agent', phase: 'attached', workspaceId: 'workspace', sessionId: original.id, regionId: reference.regionId })
   useAppStore.setState({ config: composerConfig, sessions: [original], tabs: { [tab.id]: tab }, layouts: { workspace: createWorkspaceLayout(reference.groupId, [tab.id]) },
@@ -40,11 +47,12 @@ it('the actual Agent menu hands Promotion to the exact original Region and share
   </WorkbenchPresentationContext.Provider>)
   await act(async () => { const trigger = document.querySelector<HTMLButtonElement>('[aria-label^="More actions for"]')!
     trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })); trigger.click() })
-  const entry = document.querySelector<HTMLElement>('[data-agent-promotion]')!
-  expect(entry.textContent).toBe('Promotion…')
-  expect(entry.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('object.promotion')
+  const entry = document.querySelector<HTMLElement>('[data-agent-promotion]')
+  expect(entry).not.toBeNull()
+  expect(entry?.textContent).toBe('Promotion…')
+  expect(entry?.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('object.promotion')
   expect(iconShapes('object.promotion')).toBe(AUTHORED_ICON_DEFINITIONS['promotion-rise'].shapes)
-  await act(async () => entry.click())
+  await act(async () => entry!.click())
   expect(request).toHaveBeenCalledWith({ tabId: reference.tabId, regionId: reference.regionId, sessionId: original.id,
     runId: original.control.run.runId, actionId: 'mote-promotion' })
   expect(old).not.toHaveBeenCalled(); expect(document.querySelector('[role="dialog"]')).toBeNull()
@@ -60,4 +68,70 @@ it('the Topic menu uses the same Promotion symbol while retaining its original T
   expect(entry.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('object.promotion')
   await act(async () => entry.click())
   await vi.waitFor(() => expect(promote).toHaveBeenCalledOnce())
+})
+
+it('the collapsed original Promotion distinguishes a read failure, a retained partial result, and completion', async () => {
+  const call = vi.spyOn(api.agentPromotions, 'call').mockRejectedValueOnce(new Error('Old receipt unavailable'))
+    .mockResolvedValueOnce({ promotion: partial }).mockResolvedValueOnce({ promotion: complete }).mockResolvedValueOnce({ promotion: null })
+  const render = (key: number) => dom.render(<AgentPromotionRecovery key={key} target={target} />)
+  const state = () => dom.container.querySelector('summary')?.textContent
+  await render(1)
+  expect(state()).toBe('Could not read earlier Promotion')
+  expect(dom.container.querySelector('details')?.open).toBe(false)
+  expect(dom.container.textContent).toContain('Old receipt unavailable')
+  await render(2)
+  expect(state()).toBe('Earlier Promotion partially complete')
+  expect(dom.container.querySelector('details')?.open).toBe(false)
+  await render(3)
+  expect(state()).toBe('Earlier Promotion completed')
+  expect(dom.container.querySelector('button')).toBeNull()
+  await render(4)
+  expect(state()).toBeUndefined()
+  expect(call.mock.calls).toEqual(Array.from({ length: 4 }, () => ['agent.promote.inspect', { target }]))
+})
+
+it.each(['inside', 'outside'] as const)('continues the exact old Promotion once and preserves %s focus', async focus => {
+  const pending = Promise.withResolvers<{ promotion: AgentPromotionReceipt }>()
+  const call = vi.spyOn(api.agentPromotions, 'call').mockResolvedValueOnce({ promotion: partial }).mockReturnValueOnce(pending.promise)
+  await dom.render(<><AgentPromotionRecovery target={target} /><button data-other>Other action</button></>)
+  const details = dom.container.querySelector('details')!
+  details.open = true
+  const summary = details.querySelector('summary')!, button = details.querySelector('button')!, status = details.querySelector('[role="status"]')!
+  button.focus()
+  await act(async () => { button.click(); button.click() })
+  expect(details.querySelector('button')).toBe(button)
+  expect(button.textContent).toBe('Continuing Promotion…')
+  expect(button.getAttribute('aria-disabled')).toBe('true')
+  expect(document.activeElement).toBe(button)
+  expect(details.querySelector('[role="status"]')).toBe(status)
+  expect(status.textContent).toBe('Continuing Promotion…')
+  await act(async () => button.click())
+  expect(call.mock.calls).toEqual([['agent.promote.inspect', { target }], ['agent.promote.apply', accepted]])
+  const other = dom.container.querySelector<HTMLButtonElement>('[data-other]')!
+  if (focus === 'outside') other.focus()
+  await act(async () => pending.resolve({ promotion: complete }))
+  expect(details.querySelector('summary')).toBe(summary)
+  expect(summary.textContent).toBe('Earlier Promotion completed')
+  expect(details.querySelector('button')).toBeNull()
+  expect(document.activeElement).toBe(focus === 'inside' ? summary : other)
+})
+
+it('a new target does not inherit the previous original receipt or its late response', async () => {
+  const pending = Promise.withResolvers<{ promotion: AgentPromotionReceipt }>()
+  const read = Promise.withResolvers<{ promotion: AgentPromotionReceipt | null }>()
+  const otherTarget = { ...target, hostId: 'other-host' }
+  const call = vi.spyOn(api.agentPromotions, 'call').mockResolvedValueOnce({ promotion: partial })
+    .mockReturnValueOnce(pending.promise).mockReturnValueOnce(read.promise)
+  await dom.render(<AgentPromotionRecovery target={target} />)
+  const originalDetails = dom.container.querySelector('details')!
+  originalDetails.open = true
+  await act(async () => originalDetails.querySelector('button')!.click())
+  await dom.render(<AgentPromotionRecovery target={otherTarget} />)
+  expect(dom.container.querySelector('details')).toBeNull()
+  await act(async () => read.reject(new Error('Other original receipt unavailable')))
+  await act(async () => pending.resolve({ promotion: complete }))
+  expect(dom.container.querySelector('summary')?.textContent).toBe('Could not read earlier Promotion')
+  expect(dom.container.textContent).toContain('Other original receipt unavailable')
+  expect(dom.container.textContent).not.toContain('Original title')
+  expect(call.mock.calls).toEqual([['agent.promote.inspect', { target }], ['agent.promote.apply', accepted], ['agent.promote.inspect', { target: otherTarget }]])
 })

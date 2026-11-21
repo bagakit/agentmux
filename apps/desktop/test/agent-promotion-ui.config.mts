@@ -6,8 +6,11 @@ import { bundleIdentityRuntime } from '../../../packages/identity/scripts/runtim
 import { aliases, installedDependency, root } from '../scripts/fixtures/settings-resource-library/environment.mjs'
 const mutations = {
   'settings-save': ['components/settings/PromotionSettingsPane.tsx', 'promotion: { ...current.promotion, enabled }', 'promotion: { ...current.promotion, enabled: true }'],
-  'header-menu': ['components/AgentRegionHeader.tsx', 'onPromote={promotion.open ? () => { handoffFocus.current = true; promotion.open?.() } : undefined}', 'onPromote={undefined}'],
-  'shared-owner': ['lib/use-agent-promotion.tsx', "actionId: 'mote-promotion'", "actionId: 'take-over'"]
+  'header-menu': ['components/AgentRegionHeader.tsx', 'onPromote={promotion.open ? () => { handoffFocus.current = true; promotion.open?.(moreTrigger.current ?? undefined) } : undefined}', 'onPromote={undefined}'],
+  'shared-owner': ['lib/use-agent-promotion.tsx', "actionId: 'mote-promotion'", "actionId: 'take-over'"],
+  'retained-recovery': ['components/AgentPromotionRecovery.tsx',
+    "!receipt ? 'Could not read earlier Promotion'\n      : issue ? 'Earlier Promotion continuation unconfirmed' : 'Earlier Promotion partially complete'",
+    "'Earlier Promotion result'"]
 } as const
 const identityModule = '\0agent-promotion:identity-runtime-source'
 let identity: ReturnType<typeof bundleIdentityRuntime> | undefined
@@ -28,7 +31,8 @@ export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }
           console.log('AGENT_PROMOTION_UI_MUTATION_LOADED ' + mutation)
         }
       }
-      if (process.env.AGENT_PROMOTION_UI_LOADED) appendFileSync(process.env.AGENT_PROMOTION_UI_LOADED, JSON.stringify({ file, original: createHash('sha256').update(original).digest('hex'), loaded: createHash('sha256').update(loaded).digest('hex') }) + '\n')
+      if (process.env.AGENT_PROMOTION_UI_LOADED) appendFileSync(process.env.AGENT_PROMOTION_UI_LOADED, JSON.stringify({ file,
+        ...(loaded === original ? {} : { mutation }), original: createHash('sha256').update(original).digest('hex'), loaded: createHash('sha256').update(loaded).digest('hex') }) + '\n')
       return loaded === original ? undefined : { code: loaded, map: null }
     } }],
   test: { include: ['apps/desktop/test/agent-promotion-ui.test.tsx', 'apps/desktop/test/agent-promotion-settings.test.ts'], setupFiles: ['vitest.setup.ts'], passWithNoTests: false, fileParallelism: false, testTimeout: 20000 }

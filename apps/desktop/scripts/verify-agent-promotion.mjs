@@ -69,12 +69,21 @@ if (checks === 'host' || checks === 'all') {
 }
 // UI composition belongs to its current shared Takeover owner, not the retired dialog.
 if (checks === 'ui' || checks === 'all') {
-  for (const mutation of [undefined, 'settings-save', 'header-menu', 'shared-owner']) {
-    const name = 'ui-' + (mutation ?? 'baseline'), response = await run(['node_modules/vitest/vitest.mjs', 'run', '--config', 'apps/desktop/test/agent-promotion-ui.config.mts'], mutation ? { AGENT_PROMOTION_UI_MUTATION: mutation } : {})
+  for (const mutation of [undefined, 'settings-save', 'header-menu', 'shared-owner', 'retained-recovery']) {
+    const name = 'ui-' + (mutation ?? 'baseline'), loadedPath = join(output, name + '-loaded.jsonl')
+    const response = await run(['node_modules/vitest/vitest.mjs', 'run', '--config', 'apps/desktop/test/agent-promotion-ui.config.mts'],
+      { AGENT_PROMOTION_UI_LOADED: loadedPath, ...(mutation ? { AGENT_PROMOTION_UI_MUTATION: mutation } : {}) })
     await writeFile(join(output, name + '.log'), response.stdout + response.stderr)
+    const loaded = await trace(loadedPath)
+    assert.ok(loaded.some(row => row.file === 'apps/desktop/src/renderer/src/components/AgentPromotionRecovery.tsx'))
     if (!mutation) assert.equal(response.code, 0, response.stdout + response.stderr)
-    else { assert.equal(response.code, 1); assert.match(response.stdout + response.stderr, /AssertionError/u); assert.doesNotMatch(response.stdout + response.stderr, /Cannot find module|SyntaxError|No test files found/u) }
-    results.push({ name, code: response.code }); console.log(name + ': verified')
+    else {
+      assert.equal(response.code, 1)
+      assert.match(response.stdout + response.stderr, /AssertionError/u)
+      assert.doesNotMatch(response.stdout + response.stderr, /Cannot find module|SyntaxError|No test files found/u)
+      assert.ok(loaded.some(row => row.mutation === mutation && row.original !== row.loaded), 'The actual Renderer test must load the changed owner')
+    }
+    results.push({ name, code: response.code, loaded }); console.log(name + ': verified')
   }
 }
 for (const file of ['apps/desktop/scripts/verify-agent-promotion.mjs', 'apps/desktop/scripts/fixtures/agent-promotion/scenario.mjs', 'apps/desktop/scripts/fixtures/agent-promotion/host.ts', 'apps/desktop/scripts/fixtures/agent-promotion/source-loader.mjs', 'apps/desktop/scripts/fixtures/agent-promotion/owner-mutations.mjs', 'packages/core/test/agent-promotion.test.ts', 'packages/core/test/agent-promotion.config.mts', 'packages/core/package.json', 'apps/host/package.json', 'pnpm-lock.yaml']) sources.set(file, sha(await readFile(join(repository, file))))
