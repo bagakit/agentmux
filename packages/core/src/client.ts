@@ -10621,8 +10621,8 @@ export class AgentMuxClient {
   /** Public projections overlay live Core observations without writing them to the Session store. */
   private projectSession(session: AgentMuxStoredAgentSession): AgentMuxAgentSession {
     const projected = cloneSession(session)
-    const provider = this.providers.get(session.providerId)
-    if (session.nativeActor && provider.managedStructured?.protocolId === session.nativeActor.protocolId &&
+    const provider = this.providers.find(session.providerId)
+    if (session.nativeActor && provider?.managedStructured?.protocolId === session.nativeActor.protocolId &&
         provider.managedStructured.prepareInput && !this.endedRuns.has(session.run.runId) &&
         (provider.managedStructured.source === 'acp' || this.acp.hasBinding(session.agentSessionId, session.run))) projected.structuredPromptInput = true
     const contextWindow = this.contextWindows.get(session.run.runId)
@@ -10635,8 +10635,8 @@ export class AgentMuxClient {
     if (information && sameRun(information.run, session.run) && !this.endedRuns.has(session.run.runId) &&
         information.snapshot.nativeSessionId === session.nativeHandle?.sessionId && information.actorId === session.nativeActor?.actorId) projected.nativeInformation = structuredClone(information.snapshot)
     const watch = this.nativeStatusWatches.get(session.agentSessionId)
-    if (projected.semanticStatus?.source === 'native-transcript' && this.providers.get(session.providerId).observeSessionStatus &&
-        (!watch || watch.key !== JSON.stringify([session.run.runId, session.nativeHandle]) || watch.unconfirmed)) {
+    if (projected.semanticStatus?.source === 'native-transcript' && (!provider || provider.observeSessionStatus &&
+        (!watch || watch.key !== JSON.stringify([session.run.runId, session.nativeHandle]) || watch.unconfirmed))) {
       projected.semanticStatus = transitionAgentSemanticStatus(projected.semanticStatus, {
         state: 'running', source: 'native-transcript', observedAt: projected.semanticStatus.observedAt,
         ...(projected.semanticStatus.evidenceRevision === undefined ? {} : { evidenceRevision: projected.semanticStatus.evidenceRevision }) })

@@ -833,8 +833,12 @@ export class AgentProviderRegistry {
 
   unregister(id: AgentProviderId): void { this.providers.delete(id) }
 
+  find(id: AgentProviderId): AgentProvider | undefined {
+    return this.providers.get(id)
+  }
+
   get(id: AgentProviderId): AgentProvider {
-    const provider = this.providers.get(id)
+    const provider = this.find(id)
     if (!provider) throw new AgentMuxError(`Unknown agent provider: ${id}`, 'UNKNOWN_PROVIDER')
     return provider
   }
