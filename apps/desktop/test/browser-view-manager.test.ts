@@ -149,6 +149,7 @@ const fakeElectron = vi.hoisted(() => {
       this.loading = true
       this.emitDetails('did-start-navigation', { url: this.url, isSameDocument: false, isMainFrame: true })
       this.emit('did-start-loading')
+      this.emit('did-navigate', this.url)
       this.emit('did-finish-load')
       this.loading = false
       this.emit('did-stop-loading')
@@ -1857,7 +1858,7 @@ describe('BrowserViewManager', () => {
     manager.close('browser-paint')
   })
 
-  it('waits for loading to finish when the original page becomes visible first', async () => {
+  it('synchronizes a visible document only after its main frame commits', async () => {
     const fixture = fakeWindow()
     let finish!: () => void
     fakeElectron.FakeWebContentsView.nextLoadURLImpl = async (contents, url) => {
@@ -1877,7 +1878,7 @@ describe('BrowserViewManager', () => {
     manager.close('browser-loading')
   })
 
-  it('waits for did-stop-loading when did-finish-load still reports an in-flight page', async () => {
+  it('synchronizes the original main document once while its pending resources still load', async () => {
     const fixture = fakeWindow()
     const manager = browserManager(fixture.window)
     await manager.create('browser-load-stop', 'https://example.com/')
@@ -1886,11 +1887,19 @@ describe('BrowserViewManager', () => {
     manager.setBounds('browser-load-stop', bounds)
     view.webContents.setBackgroundThrottling.mockClear()
 
-    const loadingAtEvents: boolean[] = []
-    view.webContents.on('did-finish-load', () => loadingAtEvents.push(view.webContents.isLoading()))
-    view.webContents.on('did-stop-loading', () => loadingAtEvents.push(view.webContents.isLoading()))
-    await manager.reload('browser-load-stop')
-    expect(loadingAtEvents).toEqual([true, false])
+    const contents = view.webContents
+    const nextUrl = 'https://example.com/next'
+    contents.loading = true
+    contents.emitDetails('did-start-navigation', { url: nextUrl, isSameDocument: false, isMainFrame: true })
+    contents.emit('did-start-loading')
+    expect(contents.setBackgroundThrottling).not.toHaveBeenCalled()
+    contents.url = nextUrl
+    contents.emit('did-navigate', nextUrl)
+    expect(manager.target('browser-load-stop')?.navigation).toMatchObject({ documentUrl: nextUrl, loading: true, error: null })
+    expect(view.webContents.setBackgroundThrottling.mock.calls).toEqual([[true]])
+    contents.emit('did-finish-load')
+    contents.loading = false
+    contents.emit('did-stop-loading')
     expect(view.webContents.setBackgroundThrottling.mock.calls).toEqual([[true]])
     expect(view.boundsHistory).toEqual([fixture.window.getContentBounds(), bounds])
     manager.close('browser-load-stop')
@@ -1910,6 +1919,7 @@ describe('BrowserViewManager', () => {
     const candidate = fixture.children[1]!
     expect(candidate.visible).toBe(false)
     expect(candidate.webContents.setBackgroundThrottling.mock.calls).toEqual([])
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
     finish()
     expect(candidate.webContents.setBackgroundThrottling.mock.calls).toEqual([])
     await pending
@@ -1922,7 +1932,7 @@ describe('BrowserViewManager', () => {
   })
 
 
-  it('waits for an in-flight document with a nonempty previous URL before synchronizing its first show', async () => {
+  it('waits for the current commit on first show even when the previous URL is still readable', async () => {
     const fixture = fakeWindow()
     const manager = browserManager(fixture.window)
     await manager.create('browser-known-url-loading', 'https://example.com/old')

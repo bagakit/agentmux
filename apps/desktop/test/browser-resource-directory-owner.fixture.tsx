@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { afterEach, expect, it, vi } from 'vitest'
 import ts from 'typescript'
-import type { AgentMuxBrowserTargetsResult } from '@agentmux/core'
+import type { AgentMuxBrowserTargetsResult, AgentMuxControlRequest, AgentMuxControlResult } from '@agentmux/core'
 import type { AgentMuxPreloadApi } from '../src/shared/contracts'
 import type { AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 
@@ -19,7 +19,7 @@ vi.mock('electron', () => ({ BaseWindow: native.BaseWindow, WebContentsView: nat
   ipcRenderer: { invoke: wire.invoke, on: vi.fn(), off: vi.fn(), removeListener: vi.fn(), send: vi.fn() }, webFrame: {} }))
 import '../src/preload/index'
 import { api } from '../src/renderer/src/lib/api'
-import { useAppStore } from '../src/renderer/src/store'
+import { projectBrowserControlResult } from '../src/main/browser-completion-control'
 import { AgentMuxControlServer } from '../../../packages/core/src/control-host'
 import { objectCliReceipt } from '../../../packages/core/test/helpers/object-cli-receipt'
 import { BrowserViewManager } from '../src/main/browser-view-manager'
@@ -35,7 +35,7 @@ const previewListTargets = api.browser.listTargets
 const roots: string[] = [], managers: BrowserViewManager[] = [], bridges: ExternalBrowserBridge[] = []
 afterEach(async () => { for (const manager of managers.splice(0)) manager.dispose()
   for (const bridge of bridges.splice(0)) await bridge.dispose()
-  for (const path of roots.splice(0)) await rm(path, { recursive: true, force: true }); vi.restoreAllMocks() })
+  for (const path of roots.splice(0)) await rm(path, { recursive: true, force: true }); vi.restoreAllMocks(); wire.invoke.mockReset() })
 async function fixture(graph = savedGraph()) {
   const directory = await mkdtemp(join(tmpdir(), 'browser-directory-owner-')); roots.push(directory)
   const views: InstanceType<typeof native.View>[] = []
@@ -54,10 +54,8 @@ async function fixture(graph = savedGraph()) {
   const browserProfiles = { initialize: vi.fn() }, app = { getAppMetrics: vi.fn(() => views.map(view => ({ pid: view.webContents.id, creationTime: 100 }))) }
   const ports = { browsers: manager, spatialState, browserProfiles, app, externalBridge: bridge, coldBrowserTargets, browserResourceLocations,
     config: {}, workspace: vi.fn((_config, id) => { if (id !== 'workspace') throw new Error('Wrong original workspace') }) }
-  const list = handler('browser:listTargets', ports)
-  return { directory, manager, views, partition, bridge, spatialState, browserProfiles, app, list }
+  return { directory, manager, views, partition, bridge, spatialState, browserProfiles, app, ...mainReaders(ports) }
 }
-const trusted = { source: 'controlled original Renderer port' }
 function sourceText(path: string) {
   const overrides = process.env.AGENTMUX_PERFORMANCE_SOURCES ? JSON.parse(readFileSync(process.env.AGENTMUX_PERFORMANCE_SOURCES, 'utf8')) : {}
   const value = overrides[path] ?? readFileSync(new URL('../../../' + path, import.meta.url), 'utf8')
@@ -65,18 +63,32 @@ function sourceText(path: string) {
     JSON.stringify({ path, sha256: createHash('sha256').update(value).digest('hex'), consumer: 'actual registered Main callback AST', bytes: Buffer.byteLength(value) }) + '\n')
   return value as string
 }
-/** Only the original registered function bytes execute; native/App/graph ports are controlled Node inputs. */
-function handler(channel: string, ports: Record<string, unknown>) {
+/** Load the original directory and control dispatch together, with a failed Renderer bridge. */
+function mainReaders(ports: Record<string, unknown>) {
   const source = sourceText('apps/desktop/src/main/ipc.ts'), file = ts.createSourceFile('ipc.ts', source, ts.ScriptTarget.Latest, true)
-  const callbacks: ts.Expression[] = []
+  const declarations = new Map<string, ts.Node>()
+  const registrations: ts.Expression[] = []
   function walk(node: ts.Node) {
-    if (ts.isCallExpression(node) && node.expression.getText(file) === 'handleWithEvent' && node.arguments[0] &&
-      ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === channel) callbacks.push(node.arguments[1]!)
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'readBrowserTargets') declarations.set('list', node)
+    if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'executeControlOwner' && node.initializer) declarations.set('execute', node.initializer)
+    if (ts.isCallExpression(node) && node.expression.getText(file) === 'handle' && node.arguments[0] &&
+      ts.isStringLiteral(node.arguments[0]) && node.arguments[0].text === 'browser:listTargets') registrations.push(node.arguments[1]!)
     ts.forEachChild(node, walk)
   }
-  walk(file); expect(callbacks).toHaveLength(1)
-  const compiled = ts.transpileModule(`const callback = ${callbacks[0]!.getText(file)};`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
-  return new Function(...Object.keys(ports), compiled + ';return callback')(...Object.values(ports)) as (event: unknown, workspaceId?: string) => Promise<AgentMuxBrowserTargetsResult>
+  walk(file)
+  expect(declarations.size).toBe(2)
+  expect(registrations.map(node => node.getText(file))).toEqual(['readBrowserTargets'])
+  const compiled = ts.transpileModule(`${declarations.get('list')!.getText(file)}
+    const execute = ${declarations.get('execute')!.getText(file)};
+    return { list: readBrowserTargets, execute };`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const bridge = vi.fn(async () => { throw new Error('Unexpected Renderer read while the Renderer is unavailable') })
+  const dependencies = { ...ports, controlBridge: { execute: bridge }, projectBrowserControlResult,
+    isSettingsPreferenceMethod: () => false, isBrowserProfileControlRequest: () => false }
+  const readers = new Function(...Object.keys(dependencies), compiled)(...Object.values(dependencies)) as {
+    list(workspaceId?: string): Promise<AgentMuxBrowserTargetsResult>
+    execute(request: AgentMuxControlRequest, signal?: AbortSignal): Promise<AgentMuxControlResult>
+  }
+  return { ...readers, rendererBridge: bridge }
 }
 function savedGraph(count = 258): AgentMuxSpatialGraph {
   const ids = [...Array.from({ length: count }, (_, i) => 'cold-' + i), ...Array.from({ length: 257 }, () => 'live')]
@@ -87,6 +99,24 @@ function savedGraph(count = 258): AgentMuxSpatialGraph {
       title: 'Original ' + id, profileId: 'saved-profile', viewport: 'mobile' }])) } as unknown as AgentMuxSpatialGraph
 }
 
+it('reads each saved Browser occurrence and tab once, preserving ambiguous owners', () => {
+  for (const count of [128, 256]) {
+    const graph = savedGraph(count)
+    const reads = { regions: 0, tabs: 0 }
+    for (const key of ['regions', 'tabs'] as const) {
+      graph[key] = new Proxy(graph[key], { get(target, property, receiver) {
+        if (typeof property === 'string' && /^\d+$/u.test(property)) reads[key]++
+        return Reflect.get(target, property, receiver)
+      } }) as never
+    }
+    const targets = coldBrowserTargets(graph, [])
+    expect(targets).toHaveLength(count + 1)
+    expect(targets.at(-1)).toMatchObject({ id: 'live', status: 'unavailable', workspaceId: null,
+      warning: expect.stringContaining('ambiguous') })
+    expect(reads).toEqual({ regions: graph.regions.length, tabs: graph.tabs.length })
+  }
+})
+
 it('reads every original target and location beyond 256 through the registered Main owner and strict codec without acquisition', async () => {
   const f = await fixture(); await f.manager.create('live', 'https://fixture.invalid/live', 'workspace', 'original')
   const beforeRelease = await f.manager.create('released', 'https://fixture.invalid/released', 'workspace', 'original')
@@ -95,7 +125,7 @@ it('reads every original target and location beyond 256 through the registered M
   expect(released.status).toBe('released')
   const originalView = f.views[0]!, create = vi.spyOn(f.manager, 'create'), ensure = vi.spyOn(f.manager, 'ensure'), close = originalView.webContents.close
   const calls = f.partition.mock.calls.length
-  const raw = await f.list(trusted, 'workspace'), parsed = parseBrowserTargetsResult(raw)
+  const raw = await f.list('workspace'), parsed = parseBrowserTargetsResult(raw)
   expect(parsed.coverage).toBe('complete'); expect(parsed.targets).toHaveLength(260)
   expect(parsed.targets.some(row => row.id === 'cold-257')).toBe(true)
   const live = parsed.targets.find(row => row.id === 'live')!
@@ -107,26 +137,26 @@ it('reads every original target and location beyond 256 through the registered M
   expect(f.browserProfiles.initialize).not.toHaveBeenCalled(); expect(f.partition).toHaveBeenCalledTimes(calls)
   expect(f.app.getAppMetrics).toHaveBeenCalledOnce()
   fact('actual-main-directory', { coverage: parsed.coverage, ids: parsed.targets.map(row => row.id), live, released, nativeViews: f.views.length, initializeCalls: f.browserProfiles.initialize.mock.calls.length, acquisitionCalls: create.mock.calls.length + ensure.mock.calls.length })
-  await expect(f.list(trusted, 'another-workspace')).rejects.toThrow('Wrong original workspace')
+  await expect(f.list('another-workspace')).rejects.toThrow('Wrong original workspace')
 })
 
 it('separates membership coverage from graph or process observation failure while retaining live original owners', async () => {
   const f = await fixture(); await f.manager.create('live', 'https://fixture.invalid/live', 'workspace', 'original')
   const original = f.views[0]!, navigation = f.manager.targets().find(target => target.id === 'live')!.navigationId
   f.app.getAppMetrics.mockImplementationOnce(() => { throw new Error('metrics not observed') })
-  const metricsUnknown = parseBrowserTargetsResult(await f.list(trusted))
+  const metricsUnknown = parseBrowserTargetsResult(await f.list())
   expect(metricsUnknown.coverage).toBe('complete'); expect(metricsUnknown.targets.find(row => row.id === 'live')?.resource?.processes).toBeNull()
   f.app.getAppMetrics.mockReturnValueOnce([{ pid: original.webContents.id, creationTime: Number.NaN }])
-  expect(parseBrowserTargetsResult(await f.list(trusted)).targets.find(row => row.id === 'live')?.resource?.processes).toBeNull()
+  expect(parseBrowserTargetsResult(await f.list()).targets.find(row => row.id === 'live')?.resource?.processes).toBeNull()
   f.spatialState.read.mockRejectedValueOnce(new Error('graph unavailable'))
-  const partial = parseBrowserTargetsResult(await f.list(trusted))
+  const partial = parseBrowserTargetsResult(await f.list())
   expect(partial.coverage).toBe('partial'); expect(partial.targets.map(row => row.id)).toEqual(['live']); expect(partial.warning).toContain('unconfirmed')
   expect(original.webContents.dead).toBe(false); expect(f.manager.targets().find(target => target.id === 'live')!.navigationId).toBe(navigation)
   expect(original.webContents.loads).toEqual(['https://fixture.invalid/live'])
   f.spatialState.read.mockResolvedValueOnce(null)
-  expect(parseBrowserTargetsResult(await f.list(trusted)).coverage).toBe('partial')
+  expect(parseBrowserTargetsResult(await f.list()).coverage).toBe('partial')
   original.webContents.dead = true
-  const unavailable = parseBrowserTargetsResult(await f.list(trusted)).targets.find(row => row.id === 'live')!
+  const unavailable = parseBrowserTargetsResult(await f.list()).targets.find(row => row.id === 'live')!
   expect(unavailable.status).toBe('unavailable'); expect(unavailable.resource?.state).toBe('unknown'); expect(unavailable.resource?.processes).toBeNull()
   original.webContents.dead = false
   fact('unknown-observation-keeps-original', { partial, metricsUnknown: metricsUnknown.targets.find(row => row.id === 'live'), unavailable })
@@ -137,9 +167,9 @@ it('uses original external load membership rather than ready or mutable persiste
   await writeFile(path, '{invalid JSON')
   const failed = new ExternalBrowserBridge(path); bridges.push(failed); await failed.ready()
   expect(failed.list()).toEqual([]); expect(failed.warning).toBeDefined()
-  const list = handler('browser:listTargets', { browsers: f.manager, spatialState: f.spatialState, app: f.app, config: {},
-    externalBridge: failed, coldBrowserTargets, browserResourceLocations,  workspace: vi.fn() })
-  const result = parseBrowserTargetsResult(await list(trusted))
+  const list = mainReaders({ browsers: f.manager, spatialState: f.spatialState, app: f.app, config: {},
+    externalBridge: failed, coldBrowserTargets, browserResourceLocations, workspace: vi.fn() }).list
+  const result = parseBrowserTargetsResult(await list())
   expect(result.coverage).toBe('partial'); expect(failed.membershipCoverage).toBe('partial'); expect(result.targets).toHaveLength(2); expect(result.warning).toContain('Shared Browser membership')
   // Exercise the original save owner only, without adding grants or opening the loopback transport.
   await Reflect.get(failed, 'persist').call(failed)
@@ -151,7 +181,7 @@ it('uses original external load membership rather than ready or mutable persiste
 })
 
 it('rejects absent or invented required coverage without changing the original row validation', async () => {
-  const f = await fixture(savedGraph(1)), original = await f.list(trusted)
+  const f = await fixture(savedGraph(1)), original = await f.list()
   const { coverage: _coverage, ...missing } = original
   expect(() => parseBrowserTargetsResult(missing)).toThrow('coverage')
   expect(() => parseBrowserTargetsResult({ ...original, coverage: 'unknown' })).toThrow('coverage')
@@ -174,16 +204,16 @@ async function runDirectoryCli(socketPath: string, workspace?: string) {
   })
 }
 
-it('consumes real CLI leaf through private Unix RPC Store API preload and the original Main directory owner', async () => {
+it('reads the original Main directory through actual CLI while the Renderer bridge is unavailable', async () => {
   const f = await fixture(); await f.manager.create('live', 'https://fixture.invalid/live', 'workspace', 'original')
   const socketRoot = await mkdtemp('/tmp/amux-dir-'); roots.push(socketRoot)
   wire.invoke.mockImplementation(async (channel: string, workspaceId?: string) => {
-    expect(channel).toBe('browser:listTargets'); return await f.list(trusted, workspaceId)
+    expect(channel).toBe('browser:listTargets'); return await f.list(workspaceId)
   })
   vi.spyOn(api.browser, 'listTargets').mockImplementation(id => wire.api!.browser.listTargets(id))
-  const execute = vi.spyOn(useAppStore.getState(), 'executeControl')
+  const execute = vi.fn(f.execute)
   const server = new AgentMuxControlServer({ socketPath: join(socketRoot, 'control.sock'), coreClients: () => [],
-    execute: request => useAppStore.getState().executeControl(request) })
+    execute })
   const run = () => runDirectoryCli(server.path, 'workspace')
   try {
     await server.start()
@@ -197,7 +227,12 @@ it('consumes real CLI leaf through private Unix RPC Store API preload and the or
     const partial = await run(); fact('original-cli-partial', partial); expect(partial.exit, partial.stderr).toBe(0)
     const observed = objectCliReceipt(JSON.parse(partial.stdout)); expect(observed.ok).toBe(true)
     expect(observed.result.coverage).toBe('partial'); expect(observed.result.targets.map((row: { id: string }) => row.id)).toEqual(['live'])
-    expect(execute).toHaveBeenCalledTimes(2); expect(wire.invoke).toHaveBeenCalledTimes(2)
+    expect(execute).toHaveBeenCalledTimes(2)
+    expect(f.rendererBridge).not.toHaveBeenCalled()
+    expect(wire.invoke).not.toHaveBeenCalled()
+    const local = await wire.api!.browser.listTargets('workspace')
+    expect(parseBrowserTargetsResult(local)).toEqual(material)
+    expect(wire.invoke).toHaveBeenCalledExactlyOnceWith('browser:listTargets', 'workspace')
     expect(f.views).toHaveLength(1); expect(f.views[0]!.webContents.close).not.toHaveBeenCalled()
     fact('actual-public-consumers', { execute: execute.mock.calls.map(([request]) => request), preload: wire.invoke.mock.calls, nativeViews: f.views.length, closeCalls: f.views[0]!.webContents.close.mock.calls.length })
   } finally { await server.stop() }
@@ -214,11 +249,11 @@ it('keeps neighboring pages discoverable through Desktop CLI when a saved page t
   const f = await fixture(graph), socketRoot = await mkdtemp('/tmp/amux-long-'); roots.push(socketRoot)
   wire.invoke.mockImplementation(async (channel: string, workspaceId?: string) => {
     expect(channel).toBe('browser:listTargets')
-    return await f.list(trusted, workspaceId)
+    return await f.list(workspaceId)
   })
   vi.spyOn(api.browser, 'listTargets').mockImplementation(id => wire.api!.browser.listTargets(id))
   const server = new AgentMuxControlServer({ socketPath: join(socketRoot, 'control.sock'), coreClients: () => [],
-    execute: request => useAppStore.getState().executeControl(request) })
+    execute: f.execute })
   try {
     await server.start()
     for (const workspace of [undefined, 'workspace']) {
