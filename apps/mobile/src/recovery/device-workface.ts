@@ -17,10 +17,11 @@ import { parseMobileFileUpload, type MobileFileUpload } from '../conversation/at
 import { parsePresentationRoute, type MobilePresentationRoute } from './presentation-route'
 import { mobileGoalDraftKey, parseMobileGoalDraft, parseMobileGoalDrafts, parseMobileGoalDraftConflicts,
   MobileGoalDraftInvalidError, type MobileGoalDraft, type MobileGoalDraftCommit } from './goal-drafts'
-import { mobileKnowledgeDraftKey, parseMobileKnowledgeDraft, parseMobileKnowledgeDrafts, parseMobileKnowledgeDraftConflicts,
+import { knowledgeDraftIdentity, parseMobileKnowledgeDraft, parseMobileKnowledgeDrafts, parseMobileKnowledgeDraftConflicts,
   MobileKnowledgeDraftInvalidError, type MobileKnowledgeDraft, type MobileKnowledgeDraftCommit } from './knowledge-drafts'
 import { moteFileDraftKey, parseMoteFileDraft, parseMoteFileDrafts, parseMoteFileDraftConflicts,
   MoteFileDraftInvalidError, MoteFileDraftCapacityError, type MoteFileDraft, type MoteFileDraftCommit } from './mote-file-drafts'
+import { organizationDraftScopeKey, parseTopicOrganizationDraft, parseTopicOrganizationDrafts, type MobileTopicOrganizationDraft } from './topic-organization-drafts'
 
 export { DEVICE_WORKFACE_KEY } from './device-storage-lock'
 export type MobilePanel = 'conversation' | 'sessions' | 'terminal'
@@ -71,7 +72,8 @@ function sameGoalOperation(a: MobileGoalOperation, b: MobileGoalOperation): bool
 }
 export type DeviceWorkface = Navigation & { version: 1;
   agentCreates?: MobileAgentCreateIntent[]; agentResumes?: MobileAgentResumeIntent[]; recordId?: string; host: { origin: string; hostId: string } | null; conversation: DraftRecord; presentation?: MobilePresentationRoute; goalWork?: GoalWorkface; goalIntents?: GoalIntent[]; fileUploads?: MobileFileUpload[]; goalDrafts?: MobileGoalDraft[]; goalDraftConflicts?: MobileGoalDraft[]; knowledgeDrafts?: MobileKnowledgeDraft[]; knowledgeDraftConflicts?: MobileKnowledgeDraft[];
-  moteFileDrafts?: MoteFileDraft[]; moteFileDraftConflicts?: MoteFileDraft[]; moteQuickDrafts?: MoteQuickDraft[]; moteQuickDraftConflicts?: MoteQuickDraft[]; goalOperationRecords?: MobileGoalOperationRecord[] }
+  moteFileDrafts?: MoteFileDraft[]; moteFileDraftConflicts?: MoteFileDraft[]; moteQuickDrafts?: MoteQuickDraft[]; moteQuickDraftConflicts?: MoteQuickDraft[]; goalOperationRecords?: MobileGoalOperationRecord[];
+  topicOrganizationDrafts?: MobileTopicOrganizationDraft[] }
 type DeviceStorage = Pick<Storage, 'getItem' | 'setItem'>
 type StorageGetter = () => DeviceStorage
 const defaultStorage: StorageGetter = () => localStorage
@@ -245,6 +247,7 @@ export function parseDeviceWorkface(value: unknown): DeviceWorkface {
   if (value && typeof value === 'object' && Object.hasOwn(value, 'goalDraftConflicts')) keys.push('goalDraftConflicts')
   if (value && typeof value === 'object' && Object.hasOwn(value, 'knowledgeDrafts')) keys.push('knowledgeDrafts')
   if (value && typeof value === 'object' && Object.hasOwn(value, 'knowledgeDraftConflicts')) keys.push('knowledgeDraftConflicts')
+  if (value && typeof value === 'object' && Object.hasOwn(value, 'topicOrganizationDrafts')) keys.push('topicOrganizationDrafts')
   if (value && typeof value === 'object' && Object.hasOwn(value, 'moteFileDrafts')) keys.push('moteFileDrafts')
   if (value && typeof value === 'object' && Object.hasOwn(value, 'moteFileDraftConflicts')) keys.push('moteFileDraftConflicts')
   if (value && typeof value === 'object' && Object.hasOwn(value, 'moteQuickDrafts')) keys.push('moteQuickDrafts')
@@ -275,6 +278,7 @@ export function parseDeviceWorkface(value: unknown): DeviceWorkface {
   if (v.goalDraftConflicts !== undefined) parseMobileGoalDraftConflicts(v.goalDraftConflicts)
   if (v.knowledgeDrafts !== undefined) parseMobileKnowledgeDrafts(v.knowledgeDrafts)
   if (v.knowledgeDraftConflicts !== undefined) parseMobileKnowledgeDraftConflicts(v.knowledgeDraftConflicts)
+  if (v.topicOrganizationDrafts !== undefined) parseTopicOrganizationDrafts(v.topicOrganizationDrafts)
   if (v.moteFileDrafts !== undefined) parseMoteFileDrafts(v.moteFileDrafts)
   if (v.moteFileDraftConflicts !== undefined) parseMoteFileDraftConflicts(v.moteFileDraftConflicts)
   if (v.moteQuickDrafts !== undefined) parseMoteQuickDrafts(v.moteQuickDrafts)
@@ -523,18 +527,20 @@ export class DeviceWorkfaceStore {
     }, expectedRecordId, undefined, signal).finally(() => this.notifyGoalIntents())
   }
   private update<T = void>(change: (value: DeviceWorkface) => DeviceWorkface, expectedRecordId?: string | null,
-    acknowledge?: (committed: DeviceWorkface) => T, signal?: AbortSignal): Promise<T> {
+    acknowledge?: (committed: DeviceWorkface) => T, signal?: AbortSignal, publishOptimistic = true): Promise<T> {
     this.writeRevision++
     this.refresh()
     const recordId = expectedRecordId === undefined ? this.value.recordId ?? null : expectedRecordId
     if ((this.value.recordId ?? null) !== recordId) throw new DeviceWorkfaceRecordChangedError('这台手机上的工作面已被替换，这次结果没有写入。请核对这次操作。')
-    this.value = parseDeviceWorkface(change(this.value))
-    this.temporary = true
     const project = (value: DeviceWorkface) => {
       if ((value.recordId ?? null) !== recordId) throw new DeviceWorkfaceRecordChangedError('记录已被替换。')
       return change(value)
     }
-    this.pending.push(project)
+    if (publishOptimistic) {
+      this.value = parseDeviceWorkface(project(this.value))
+      this.temporary = true
+      this.pending.push(project)
+    }
     const releasePending = () => { const index = this.pending.indexOf(project); if (index >= 0) this.pending.splice(index, 1) }
     let domainFailure = false, failedLatest: DeviceWorkface | undefined, failedRaw: string | null | undefined
     const previous = this.tail
@@ -647,23 +653,41 @@ export class DeviceWorkfaceStore {
   /** One original Knowledge entry, preserving other fields under the existing transaction. */
   editKnowledgeDraft(expected: MobileKnowledgeDraft | null, next: MobileKnowledgeDraft, recordId: string | null): Promise<MobileKnowledgeDraftCommit> {
     const captured = parseMobileKnowledgeDraft(next), previous = expected === null ? null : parseMobileKnowledgeDraft(expected)
-    const key = mobileKnowledgeDraftKey(captured.topicId, captured.entryId, captured.scope)
-    if (previous && mobileKnowledgeDraftKey(previous.topicId, previous.entryId, previous.scope) !== key) throw new MobileKnowledgeDraftInvalidError('知识草稿属于另一个条目或另一台 Mac，这次没有保存。')
+    const key = knowledgeDraftIdentity(captured)
+    if (previous && knowledgeDraftIdentity(previous) !== key) throw new MobileKnowledgeDraftInvalidError('知识草稿属于另一个来源，这次没有保存。')
     return this.update(value => {
-      const drafts = value.knowledgeDrafts ?? [], current = drafts.find(item => mobileKnowledgeDraftKey(item.topicId, item.entryId, item.scope) === key) ?? null
+      const drafts = value.knowledgeDrafts ?? [], current = drafts.find(item => knowledgeDraftIdentity(item) === key) ?? null
       let result: DeviceWorkface
       if (!sameValue(current, previous) && !sameValue(current, captured)) {
         const conflicts = value.knowledgeDraftConflicts ?? []
         result = { ...value, knowledgeDraftConflicts: conflicts.some(item => sameValue(item, captured)) ? conflicts : [...conflicts, captured] }
-      } else result = { ...value, knowledgeDrafts: [...drafts.filter(item => mobileKnowledgeDraftKey(item.topicId, item.entryId, item.scope) !== key), captured] }
+      } else result = { ...value, knowledgeDrafts: [...drafts.filter(item => knowledgeDraftIdentity(item) !== key), captured] }
       if (new TextEncoder().encode(JSON.stringify(result)).byteLength > MAX_BYTES) throw new MobileKnowledgeDraftInvalidError('这台手机上的工作面已超出保存上限，这次请求没有发送。请先导出内容。')
       return result
     }, recordId, committed => {
-      const draft = committed.knowledgeDrafts?.find(item => mobileKnowledgeDraftKey(item.topicId, item.entryId, item.scope) === key) ?? null
+      const draft = committed.knowledgeDrafts?.find(item => knowledgeDraftIdentity(item) === key) ?? null
       const applied = sameValue(draft, captured)
       const conflict = applied ? null : committed.knowledgeDraftConflicts?.find(item => sameValue(item, captured)) ?? null
       return { recordId: committed.recordId ?? null, applied, draft: structuredClone(draft), conflict: structuredClone(conflict) }
     })
+  }
+  /** Publish only the acknowledged management row. A failed write must not
+   * leave an unsent attempt visible to a remounted editor on this page. */
+  editTopicOrganizationDraft(expected: MobileTopicOrganizationDraft | null, next: MobileTopicOrganizationDraft | null, recordId: string | null) {
+    const previous = expected && parseTopicOrganizationDraft(expected), captured = next && parseTopicOrganizationDraft(next)
+    const target = captured ?? previous
+    if (!target) return Promise.resolve({ applied: true, draft: null })
+    const key = organizationDraftScopeKey(target.scope)
+    if (previous && organizationDraftScopeKey(previous.scope) !== key) throw new DeviceWorkfaceRecordChangedError('管理草稿属于另一台 Mac。')
+    const find = (value: DeviceWorkface) => value.topicOrganizationDrafts?.find(draft => organizationDraftScopeKey(draft.scope) === key) ?? null
+    return this.update(value => {
+      if (!sameValue(find(value), previous)) return value
+      return { ...value, topicOrganizationDrafts: [...(value.topicOrganizationDrafts ?? []).filter(draft => organizationDraftScopeKey(draft.scope) !== key),
+        ...(captured ? [captured] : [])] }
+    }, recordId, value => {
+      const draft = structuredClone(find(value))
+      return { applied: sameValue(draft, captured), draft }
+    }, undefined, false)
   }
   /** One exact Mote file draft; business writes still belong to the public Files owner. */
   editMoteFileDraft(expected: MoteFileDraft | null, next: MoteFileDraft, recordId: string | null): Promise<MoteFileDraftCommit> {

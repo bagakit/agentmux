@@ -1,11 +1,12 @@
-import type { AgentMuxMotePresentation, AgentMuxSpaceAddress, TopicKnowledgeSource } from '@agentmux/core/control'
+import { parseTopicKnowledgeResource, sameTopicKnowledgeResource, type AgentMuxMotePresentation, type AgentMuxSpaceAddress,
+  type TopicKnowledgeResource, type TopicKnowledgeSource } from '@agentmux/core/control'
 import type { MobileObjectIdentity } from '../navigation/MobileIdentity'
 import { parseMobileMemberSelection, type MobileMemberSelection } from '../navigation/mobile-member-target'
 import type { MobilePrimaryWorkface } from '../navigation/home-preference'
 import type { MobileTopicsContext } from '../topics/topics-navigation'
 import type { MobileSurveyContext } from '../survey/MobileSurveySurface'
 import type { MobileSpatialContext } from '../navigation/MobileSpatialNavigation'
-import { parseMobileKnowledgeDraftKey } from './knowledge-drafts'
+import { parseMobileKnowledgeDraftKey, parseMobileKnowledgeDraftScope, sameMobileKnowledgeDraftScope, type MobileKnowledgeDraftScope } from './knowledge-drafts'
 import { parseMobileTopicSourceContentReference, type MobileTopicSourceContentReference } from '../topics/source-reference'
 
 /** Display references only: original content, appearance and Runtime facts stay with their owners. */
@@ -29,7 +30,7 @@ export type MobileGoalsContext = { goalId: string | null; mode: 'detail' | 'edit
   discussion: { goalId: string; tabId: string; agentSessionId: string | null; regionId?: string; hostId?: string | null } | null }
 export type MobileTopicSourceReference = Exclude<TopicKnowledgeSource, { kind: 'url' }>
 export type MobileKnowledgeReference = { topicId: string | null; entryId: string | null;
-  view: 'list' | 'read' | 'edit'; query?: string; draftKey?: string }
+  view: 'list' | 'read' | 'edit'; query?: string; draftKey?: string; expectedResource?: TopicKnowledgeResource; sourceScope?: MobileKnowledgeDraftScope }
 export type MobileTopicsRoute = { context: MobileTopicsContext;
   knowledge?: MobileKnowledgeReference;
   sources: Array<{ source: MobileTopicSourceReference; origin: MobileTopicsContext; originKnowledge?: MobileKnowledgeReference;
@@ -49,14 +50,18 @@ function parseTopicsContext(value: unknown): void {
   if (v.mode !== 'discussion' && v.mode !== 'knowledge') invalid()
 }
 function parseKnowledgeReference(value: unknown): void {
-  const v = object(value, ['topicId', 'entryId', 'view'], ['query', 'draftKey'])
+  const v = object(value, ['topicId', 'entryId', 'view'], ['query', 'draftKey', 'expectedResource', 'sourceScope'])
   if (!(v.topicId === null || text(v.topicId, 256)) || !(v.entryId === null || text(v.entryId, 256))
     || !['list', 'read', 'edit'].includes(String(v.view))
     || v.view === 'list' && v.entryId !== null || v.view !== 'list' && (v.topicId === null || v.entryId === null)) invalid()
   if (v.query !== undefined && (typeof v.query !== 'string' || v.query.length > 4096)) invalid()
+  const expected = v.expectedResource !== undefined ? parseTopicKnowledgeResource(v.expectedResource) : undefined
+  const scope = v.sourceScope !== undefined ? parseMobileKnowledgeDraftScope(v.sourceScope) : undefined
+  if ((expected || scope) && v.view === 'list') invalid()
   if (v.draftKey !== undefined) {
     const key = parseMobileKnowledgeDraftKey(v.draftKey)
-    if (key.topicId !== v.topicId || key.entryId !== v.entryId) invalid()
+    if (key.topicId !== v.topicId || key.entryId !== v.entryId || scope && !sameMobileKnowledgeDraftScope(scope, key.scope)
+      || expected && (!key.expectedResource || !sameTopicKnowledgeResource(expected, key.expectedResource))) invalid()
   }
 }
 function spatialId(value: unknown): value is string {

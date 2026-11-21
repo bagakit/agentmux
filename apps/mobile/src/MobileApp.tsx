@@ -175,9 +175,10 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   }, [topicsNavigation.observe, sourceFrame?.token])
   const leaveSource = useCallback(() => topicsNavigation.send({ type: 'source-leave' }), [topicsNavigation.send])
   const pageName = primary === 'topics' ? 'Topics' : primary === 'survey' ? 'Survey' : primary === 'goals' ? 'Goals' : primary === 'mote' ? 'Mote' : primary === 'space' ? 'Space' : 'Focus'
-  const rpc = useCallback<NonNullable<AgentMuxHostedClient['forwardRpc']>>((method, params) => {
+  const rpc = useCallback<NonNullable<AgentMuxHostedClient['forwardRpc']>>((method, params, context, expectedOwner) => {
     if (!client?.forwardRpc) return Promise.reject(new Error('连接暂不可用，连上 Mac 后可继续。'))
-    return client.forwardRpc(method, params)
+    return context === undefined && expectedOwner === undefined
+      ? client.forwardRpc(method, params) : client.forwardRpc(method, params, context, expectedOwner)
   }, [client])
   const readMoteConversation = useCallback<ReadMoteConversationWork>((method, params) => {
     if (!client?.forwardRpc || !connected) return Promise.reject(new Error('连接原 Mac 后可继续查看 Mote 会话。'))
@@ -185,7 +186,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     const fence = runtime?.ownerInstanceId ? { runtimeId: runtime.runtimeId, ownerInstanceId: runtime.ownerInstanceId } : undefined
     return client.forwardRpc(method, params, undefined, fence)
   }, [client, connected])
-  const [showSession, setShowSession] = useState(restoreWorkface ? initial.current.presentation?.showSession ?? true : true)
+  const [showSession, setShowSession] = useState(restoreWorkface || initialPrimary === 'topics' ? initial.current.presentation?.showSession ?? true : true)
   const [showGoalWork, setShowGoalWork] = useState(restoreWorkface && (initial.current.presentation?.showGoalWork ?? false))
   const [conversationToolsTarget, setConversationToolsTarget] = useState<HTMLDivElement | null>(null)
   const [conversationStatusTarget, setConversationStatusTarget] = useState<HTMLSpanElement | null>(null)
@@ -434,7 +435,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const setNotice = useCallback((message: string | null, technical?: string) => { setNoticeValue(message); setNoticeDetail(technical) }, [])
   const [chatStartIssue, setChatStartIssue] = useState<string | null>(restoreWorkface && !initial.current.workface.selectedSessionId ? '已回到上次的位置，可以选择 Mote 或已有对话。' : null)
   const [chatStartRevision, retryChatStart] = useState(0)
-  const chatStartDone = useRef(restoreWorkface || initial.current.workface.selectedSessionId !== null)
+  const chatStartDone = useRef(restoreWorkface || initial.current.workface.selectedSessionId !== null || initial.current.presentation?.primary === 'topics')
   const chatStartExpectedRevision = useRef(0)
   useEffect(() => {
     if (chatStartDone.current || !client?.forwardRpc || !connected || !canPersist || navigationRevision.current !== chatStartExpectedRevision.current) return

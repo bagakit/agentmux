@@ -19,3 +19,17 @@
   justify-items: start;
   gap: var(--sp-2);
 }
+
+.mobile-knowledge-source-choice,
+.mobile-knowledge-source-receipt {
+  display: grid;
+  gap: var(--sp-1);
+  max-width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.mobile-knowledge-source-choice small,
+.mobile-knowledge-source-receipt small {
+  color: var(--muted);
+}
