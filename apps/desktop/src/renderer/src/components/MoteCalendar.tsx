@@ -92,6 +92,12 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     avatarObjectKey={avatarTarget?.avatarTarget?.objectKey} visible={false} />
   const [hiddenSubscriptions, setHiddenSubscriptions] = useState<ReadonlySet<string>>(() => new Set())
   const [hidePersonalCalendar, setHidePersonalCalendar] = useState(false)
+  useLayoutEffect(() => {
+    if (active) return
+    setHideHeartbeat(false)
+    setHidePersonalCalendar(false)
+    setHiddenSubscriptions(previous => previous.size ? new Set() : previous)
+  }, [active])
   const subscribeTrigger = useRef<HTMLButtonElement>(null)
   const scheduleScopeKey = JSON.stringify([scope.workspace.hostId, scope.workspace.id, scope.workspace.path, scope.topic.id])
   const catalogOpen = active && catalogScope === scheduleScopeKey
