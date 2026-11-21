@@ -66,8 +66,10 @@ This system entry represents that Mote's standing arrangement and can be managed
 Its controls use the original Mote and schedule receipts.
 
 A new schedule authored by an authenticated Agent records `createdByAgent: {hostId, agentSessionId}`
-in its receipt. Use that original author in list or inspect results to identify its personal calendar.
-The field is optional for historical or user-authored work. The exact execution target and schedule
+in its receipt. The field identifies the original author and is optional for historical or
+user-authored work. Mote Calendar groups ordinary arrangements under the original Mote's
+personal calendar using its exact Mote and confirmed directory queries. Automatic care and
+plugin subscriptions have their own visibility controls. The exact execution target and schedule
 control continue to come from their original receipts.
 
 A subscription retains its complete original definition reference and input. A due subscription
