@@ -17,6 +17,9 @@ let state: 'refused' | 'unknown' = 'refused'
 const refusal: RoomBindingInspection = { binding: null, current: null, grants: [], operation: { operationId: input.operationId, action: 'bind', state: 'refused', code: 'ROOM_BINDING_MAPPING_CONFLICT' },
   mappingConflict: { status: 'checked', current: [{ binding: { bindingId: 'preview-existing-peer-binding', revision: 3, state: 'active', connectionId: connection.config.connectionId, application: connection.config.application,
     externalConversationId: input.externalConversationId, executionHostId: target.executionHostId, agentSessionId: 'preview-original-peer-agent' }, differences: ['target', 'source'] }] } }
+const peer = refusal.mappingConflict!.current[0]!.binding
+const peerSession = { ...session, id: 'preview-peer-presentation', label: 'Release Coordination Agent',
+  control: { ...session.control, agentSessionId: peer.agentSessionId, run: { runId: 'preview-peer-run' } } }
 const originalCall = api.connections.call
 api.connections.call = async (method, params, owner) => {
   if (method === 'connection.binding.inspect' && 'operationId' in params && params.operationId === input.operationId) {
@@ -28,7 +31,7 @@ api.connections.call = async (method, params, owner) => {
 }
 Object.assign(proof, { setRecovery(value: typeof state) {
   state = value; proof.setScenario('unbound')
-  useAppStore.setState({ connectorRoomDrafts: {}, connectorRoomIntents: { [input.operationId]: { target, hostingTarget, method: 'connection.bind', input, phase: 'may-have-dispatched' } } })
+  useAppStore.setState({ sessions: [session, peerSession], connectorRoomDrafts: {}, connectorRoomIntents: { [input.operationId]: { target, hostingTarget, method: 'connection.bind', input, phase: 'may-have-dispatched' } } })
 }, recovery: () => ({ state, operationId: input.operationId, groupId: input.externalConversationId, intents: useAppStore.getState().connectorRoomIntents }) })
 
 /** Original product dialog; only its external inspection leaf is the controlled typed original receipt. */

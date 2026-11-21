@@ -10,6 +10,7 @@ import { connectorJourneyFixture } from './fixtures/connector-journey'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { openConnectedGroup } from './helpers/connector-header-navigation'
+import { composerSession } from './helpers/composer-dom-fixture'
 
 const f = connectorJourneyFixture({ platform: async request => {
   if (request.url?.endsWith('/members')) return { code: 0, data: { items: [], has_more: false } }
@@ -51,12 +52,18 @@ async function unchangedOriginal(before: Buffer) {
   expect(f.original.create).not.toHaveBeenCalled(); expect(f.original.addMembers).not.toHaveBeenCalled()
 }
 
-it('Setup recovery presents a real original-owner refusal and exact conflict without claiming a pending result', async () => {
+it('Setup recovery shows the exact conflicting Agent card and opens its original conversation without changing the binding', async () => {
   const peer = await peerBinding(), before = await readFile(f.original.storePath)
+  const projected = composerSession('peer-presentation', 'claude')
+  const exact = { ...projected, label: 'Research Agent', control: { ...projected.control, agentSessionId: peer.agentSessionId } }
+  const decoy = { ...exact, id: 'other-host-presentation', label: 'Wrong Host Agent', hostId: 'other-host', control: { ...exact.control, hostId: 'other-host' } }
+  useAppStore.setState(state => ({ sessions: [...state.sessions, decoy, exact] }))
   const request = await submitOccupied()
   expect(request.result).toMatchObject({ state: 'refused', code: 'ROOM_BINDING_MAPPING_CONFLICT' })
   expect(recovery()?.textContent).toContain('Group connection was not saved')
-  await wait(() => expect(recovery()?.textContent).toContain('Another Agent'))
+  const conflictCard = () => recovery()?.querySelector('[data-toolkit-agent-card]')
+  await wait(() => expect(conflictCard()?.querySelector('[data-card-field="name"]')?.textContent).toBe('Research Agent'))
+  expect(recovery()?.textContent).not.toContain('Wrong Host Agent')
   expect(recovery()?.textContent).not.toContain('Connection result is not confirmed')
   expect(button('Review group selection')).toBeDefined()
   expect(button('Continue setup')).toBeUndefined()
@@ -68,6 +75,19 @@ it('Setup recovery presents a real original-owner refusal and exact conflict wit
   await wait(() => expect(dialog().getAttribute('aria-busy')).not.toBe('true'))
   expect(writes()).toHaveLength(count)
   expect((await f.forward('connection.binding.inspect', { bindingId: peer.bindingId }, f.hostingTarget)).current).toEqual(peer)
+  // A missing local presentation must not remove the original reference or navigate to the other Host.
+  await act(async () => useAppStore.setState(state => ({ sessions: state.sessions.filter(session => session.id !== exact.id) })))
+  expect(conflictCard()?.getAttribute('data-agent-card-state')).toBe('unavailable')
+  expect(conflictCard()?.textContent).toContain(peer.agentSessionId)
+  const operationId = (request.input as { operationId: string }).operationId
+  const draft = useAppStore.getState().connectorRoomDrafts
+  await f.button('Open conversation')
+  await wait(() => expect(document.querySelector('.agent-connector-dialog')).toBeNull())
+  expect(useAppStore.getState().focusAgentReveal).toMatchObject({ hostId: peer.executionHostId, agentSessionId: peer.agentSessionId })
+  expect(useAppStore.getState().mainSurface).toBe('agents')
+  expect(useAppStore.getState().connectorRoomDrafts).toEqual(draft)
+  expect(useAppStore.getState().connectorRoomIntents[operationId]?.input).toEqual(request.input)
+  expect(writes()).toHaveLength(count)
   await unchangedOriginal(before)
 }, 120_000)
 

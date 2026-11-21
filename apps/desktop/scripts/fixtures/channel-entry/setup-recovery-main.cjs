@@ -24,6 +24,7 @@ app.whenReady().then(async () => {
       await read('window.channelEntryProof.setTheme(' + JSON.stringify(theme) + ');window.channelEntryProof.setRecovery(' + JSON.stringify(state) + ')')
       win.setContentSize(width, 980); await until('innerWidth===' + width)
       await click('#recovery-fixture-open'); await until('document.querySelector("[data-binding-recovery]")?.dataset.state===' + JSON.stringify(state)); await settle()
+      if (state === 'refused') await until('document.querySelector(\'[data-binding-recovery] [data-card-field="name"]\')?.textContent === "Release Coordination Agent"')
     }
     async function capture(name, reference = false) {
       await settle()
