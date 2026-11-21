@@ -22,6 +22,9 @@ export function GoalPatrolControl({ demand, compact = false, embedded = false, p
   const flight = useRef(false), scope = useRef(demand.id); scope.current = demand.id
   const patrol = demand.patrols?.filter(item => item.purpose === undefined).at(-1), observed = patrol && demand.patrolObservations?.find(item => item.operationId === patrol.operationId)
   const pending = Boolean(patrol && !patrol.report && observed?.state !== 'stale')
+  const advancing = patrol?.executions.length === 0
+  const checkOriginal = advancing ? 'Check original request' : 'Check original inspection'
+  const readLabel = advancing ? 'Read request' : 'Read inspection'
   const manager = demand.responsibility?.supervisor, attempt = patrol?.attempts.at(-1)
   const targetSessionId = pending ? attempt?.target.agentSessionId ?? patrol?.supervisorAgentSessionId ?? null : typeof demand.supervisorSessionId === 'string' ? demand.supervisorSessionId : demand.supervisorSessionId ? null : manager?.agentSessionId ?? null
   const supervisorHosts = goalSupervisorHostWitnesses(demand)
@@ -106,19 +109,19 @@ export function GoalPatrolControl({ demand, compact = false, embedded = false, p
     targetHostId && manager.hostId === targetHostId && manager.state !== 'ended' && manager.state !== 'unknown' && !patrol.attempts.some(a => a.attemptedAt) && (!attempt || attempt.target.runId !== manager.runId)
   const openConversation = targetSessionId ? <Button type="button" onClick={() => requestAgentConversationFloatingOpen(targetHostId ? targetSessionId : null, targetHostId,
     targetHostId ? undefined : 'The original Supervisor destination is unconfirmed. Check the retained inspection to read its destination.', undefined, entryContext)}>{targetName ? `Open ${targetName} conversation` : 'Open owner conversation'}</Button> : null
-  const feedback = observed ? <p className="goal-patrol__feedback" role="status"><strong data-goal-current-conclusion={primary ? true : undefined} data-goal-current-source={primary ? 'patrol' : undefined}>{labels[observed.state]}</strong>{!compact || !['delivered', 'reported'].includes(observed.state) ? <span>{observed.reason}</span> : null}</p> : null
+  const feedback = observed ? <p className="goal-patrol__feedback" role="status"><strong data-goal-current-conclusion={primary ? true : undefined} data-goal-current-source={primary ? 'patrol' : undefined}>{advancing && observed.state === 'delivered' ? 'Delivered · Supervisor to advance' : labels[observed.state]}</strong>{!compact || !['delivered', 'reported'].includes(observed.state) ? <span>{observed.reason}</span> : null}</p> : null
   return <div className={`goal-patrol${compact ? ' goal-patrol--compact' : ''}`} aria-label="PMO 巡查"
     data-goal-work-kind={embedded && patrol ? 'patrol' : undefined} data-goal-work-operation={embedded ? patrol?.operationId : undefined}
     tabIndex={embedded && patrol ? -1 : undefined} onClick={event => event.stopPropagation()}>
     {embedded ? feedback : null}
     <div className="goal-patrol__actions">
       <button type="button" className={(primary ?? !pending) && !needsSupervisor && !firstDestination ? 'primary-button' : 'small-button'} aria-busy={busy}
-        aria-label={pending ? 'Check original inspection' : targetName ? `Request inspection from ${targetName}` : 'Request owner inspection'} onClick={() => {
+        aria-label={pending ? checkOriginal : targetName ? `Request inspection from ${targetName}` : 'Request owner inspection'} onClick={() => {
         const entry = requestAgentConversationFloatingOpen(targetHostId ? targetSessionId : null, targetHostId,
           pending ? observed?.reason ?? '原巡查请求已保存；正在读取原回执。' : '正在请求原 PMO 巡查；实际工作状态以原 Agent 为准。', undefined, entryContext)
         void run(pending ? () => readOriginal(entry) : () => request(entry), entry)
-      }}>{busy ? 'Checking original inspection…' : pending ? 'Check original inspection' : targetName ? `Request inspection from ${targetName}` : 'Request owner inspection'}</button>
-      {!compact && !embedded && patrol ? <Button type="button" disabled={busy} onClick={() => void run(() => refreshGoalDelegations(demand.id))}>Read inspection</Button> : null}
+      }}>{busy ? 'Checking original request…' : pending ? checkOriginal : targetName ? `Request inspection from ${targetName}` : 'Request owner inspection'}</button>
+      {!compact && !embedded && patrol ? <Button type="button" disabled={busy} onClick={() => void run(() => refreshGoalDelegations(demand.id))}>{readLabel}</Button> : null}
       {canContinue ? <Button type="button" disabled={busy} onClick={() => void run(continueOriginal)}>Continue original inspection</Button> : null}
       {!embedded && (!compact || needsSupervisor) ? openConversation : null}
       {needsSupervisor && !embedded ? <button type="button" className={primary && !firstDestination ? 'primary-button' : 'small-button'} onClick={() => setSupervisorGoalId(demand.id)}>Choose Supervisor</button> : null}
@@ -136,13 +139,13 @@ export function GoalPatrolControl({ demand, compact = false, embedded = false, p
     {patrol?.report ? <p className="goal-patrol__feedback"><span className="goal-patrol__report-summary">{patrol.report.summary}</span><span>Next: {patrol.report.nextOwner.agentSessionId ?? patrol.report.nextOwner.kind} · {patrol.report.nextOwner.action}</span></p> : null}
     {issue ? <p className="goal-patrol__feedback" role="status">{issue}</p> : null}
     {supervisorGoalId === demand.id ? <GoalAgentPicker key={demand.id} demand={demand} role="supervisor" onSave={saveSupervisor} onClose={() => setSupervisorGoalId(null)} /> : null}
-    {patrol || embedded || compact && targetSessionId && !needsSupervisor ? <details className="goal-patrol__source"><summary>{compact ? 'Inspection details' : 'Original inspection and input'}</summary>
+    {patrol || embedded || compact && targetSessionId && !needsSupervisor ? <details className="goal-patrol__source"><summary>{advancing ? compact ? 'Request details' : 'Original request and input' : compact ? 'Inspection details' : 'Original inspection and input'}</summary>
       {embedded ? <><div className="goal-patrol__secondary">{openConversation}</div>{manager ? <p>Supervisor: {manager.agentSessionId ?? 'Unassigned'} · {manager.state}. {manager.reason}</p> : null}{observed?.state === 'missing' ? <p>The original inspection has not started. Restore its original Supervisor or explicitly choose a Supervisor; selection never sends input.</p> : null}</> : null}
       {compact ? <div className="goal-patrol__secondary">
-        {patrol ? <Button type="button" disabled={busy} onClick={() => void run(() => refreshGoalDelegations(demand.id))}>Read inspection</Button> : null}
+        {patrol ? <Button type="button" disabled={busy} onClick={() => void run(() => refreshGoalDelegations(demand.id))}>{readLabel}</Button> : null}
         {!needsSupervisor ? openConversation : null}
       </div> : null}
-      {patrol ? <dl><dt>Inspection operation</dt><dd>{patrol.operationId}</dd>
+      {patrol ? <dl><dt>Request operation</dt><dd>{patrol.operationId}</dd>
       {patrol.attempts.map(a => <div key={a.operationId}><dt>Original input</dt><dd>{a.operationId}</dd><dt>PMO Host / Session / Run</dt><dd>{a.target.hostId} / {a.target.agentSessionId} / {a.target.runId}</dd><dt>Attempt</dt><dd>{a.attemptedAt ? 'Attempted · Inspect only' : a.supersededAt ? 'Explicit continuation · Original reference kept' : 'Not attempted'}</dd></div>)}
       {patrol.report ? <><dt>Reporting Run</dt><dd>{patrol.report.reportingRunId}</dd><dt>Business update</dt><dd>{patrol.report.applied ? 'Applied · Human acceptance is separate' : 'History only · Current work was not overwritten'}</dd></> : null}</dl> : null}
     </details> : null}

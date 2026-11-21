@@ -5,6 +5,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { delegationWorkerHostId } from '@agentmux/demand/delegations'
 import type { GoalPlanReviewer } from '@agentmux/demand/goal-plan'
 import type { DemandRecord } from '../lib/global-demand-board'
+import { goalPatrolRequestLabel } from '../lib/goal-presentation'
 import { api } from '../lib/api'
 import type { GoalPlanNodeView, GoalPlanReadingTarget, GoalPlanReveal } from './GoalPlanGraph'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
@@ -100,8 +101,7 @@ function goalParticipationEvents(demand: TimelineSource): TimelineEvent[] {
       addConfirmation(request.alignment, { key, operationId: request.operationId })
     const author = participantIdentity(request.requestedBy)
     if (!author) continue
-    requests.push({ id: key, at: request.requestedAt, label: request.purpose === 'confirmation' ? 'Continuation requested'
-      : request.purpose === 'plan' ? 'Plan requested' : 'Inspection requested',
+    requests.push({ id: key, at: request.requestedAt, label: goalPatrolRequestLabel(request),
       result: 'Original request recorded', ...author, reference: request.operationId, original })
   }
   addConfirmation(demand.alignment)

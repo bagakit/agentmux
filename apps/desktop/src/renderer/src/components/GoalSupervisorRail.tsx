@@ -6,6 +6,7 @@ import type { GoalPlanReviewer } from '@agentmux/demand/goal-plan'
 import { Button } from '@agentmux/client-ui/components/Button'
 import type { DemandProjection } from '../lib/global-demand-board'
 import { goalSupervisorPresentationHosts } from '../lib/goal-agent-selection'
+import { goalPatrolRequestLabel } from '../lib/goal-presentation'
 import { useGoalAgentName } from '../lib/goal-discussion-recipient'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { GoalPatrolControl } from './GoalPatrolControl'
@@ -74,11 +75,12 @@ function coordinationEntries(demand: DemandProjection): CoordinationEntry[] {
       label: 'Report collected', author: delegation.collection.collector, sourceKind: 'Operation', sourceId: delegation.collection.operationId, attempt })
   }
   for (const patrol of demand.patrols ?? []) {
-    entries.push({ key: `patrol:${patrol.operationId}`, at: patrol.requestedAt, label: patrol.purpose === 'plan' ? 'Plan requested' : patrol.purpose === 'confirmation' ? 'Continuation requested'
-      : patrol.purpose === 'advance' ? 'Supervisor reminder prepared' : 'Inspection requested',
+    entries.push({ key: `patrol:${patrol.operationId}`, at: patrol.requestedAt, label: goalPatrolRequestLabel(patrol),
       author: patrol.purpose === 'advance' ? { kind: 'system' } : patrol.requestedBy, sourceKind: 'Operation', sourceId: patrol.operationId })
     if (patrol.report) entries.push({ key: `patrol-report:${patrol.operationId}`, at: patrol.report.reportedAt,
-      label: patrol.report.applied ? 'Inspection recorded' : 'Inspection reported · not applied',
+      label: patrol.executions.length
+        ? patrol.report.applied ? 'Inspection recorded' : 'Inspection reported · not applied'
+        : patrol.report.applied ? 'Supervisor report recorded' : 'Supervisor report · not applied',
       author: { kind: 'agent', id: patrol.report.authorAgentSessionId }, sourceKind: 'Operation', sourceId: patrol.report.operationId,
       detail: patrol.report.summary })
   }

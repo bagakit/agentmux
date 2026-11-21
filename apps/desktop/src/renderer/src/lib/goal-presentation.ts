@@ -2,6 +2,7 @@ import { demandAgentReferenceKey } from '@agentmux/demand/relations'
 import type { DemandSpaceMemberReference } from '@agentmux/demand/relations'
 import { alignmentConfirmationIssue, goalConclusion, goalPlanReviewState, groundingAcceptanceIssue, isDemandEvidenceReference, isCurrentGroundingAccepted } from '@agentmux/demand/goals'
 import { delegationWorkerHostId } from '@agentmux/demand/delegations'
+import type { DemandPatrol } from '@agentmux/demand/goal-patrol'
 import type { DemandRecord } from './global-demand-board'
 import { goalDelegationNextRow, type GoalDelegationRow } from './goal-delegation-presentation'
 import { readGoalFiniteStartIntent } from './goal-finite-start'
@@ -19,6 +20,12 @@ import { goalStartNextRow, type GoalStartRow } from './goal-start-presentation'
  */
 export const GOAL_STAGES = ['you', 'attention', 'define', 'agents', 'unknown', 'finished'] as const
 export type GoalStage = (typeof GOAL_STAGES)[number]
+export function goalPatrolRequestLabel(patrol: DemandPatrol): string {
+  if (patrol.purpose === 'plan') return 'Plan requested'
+  if (patrol.purpose === 'confirmation') return 'Continuation requested'
+  if (patrol.purpose === 'advance') return 'Supervisor reminder prepared'
+  return patrol.executions.length ? 'Inspection requested' : 'Advancement requested'
+}
 export type GoalNextStepSource =
   | { kind: 'definition'; revision: number | null }
   | { kind: 'results'; submissionId: string | null; revision: number | null }
@@ -116,9 +123,10 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
       break
     }
     const observed = patrol && demand.patrolObservations?.find(item => item.operationId === patrol.operationId)
-    if (!planReview && patrol && !patrol.report && observed && observed.state !== 'stale' && observed.state !== 'reported' && observed.state !== 'planned') {
-      const text = { unknown: 'Original inspection input unconfirmed', missing: 'Inspection saved · Not delivered',
-        prepared: 'Inspection prepared · Awaiting input', delivered: 'Inspection delivered · Awaiting report' }[observed.state]
+    if (patrol && !patrol.report && observed && observed.state !== 'stale' && observed.state !== 'reported' && observed.state !== 'planned') {
+      const subject = patrol.executions.length ? 'Inspection' : 'Goal advance request'
+      const text = { unknown: `${subject} delivery unconfirmed`, missing: `${subject} saved · Not delivered`,
+        prepared: `${subject} prepared · Awaiting input`, delivered: patrol.executions.length ? 'Inspection delivered · Awaiting report' : 'Goal advance request delivered · Supervisor to proceed' }[observed.state]
       return { stage: observed.state === 'unknown' ? 'unknown' : observed.state === 'missing' ? 'attention' : 'agents', text,
         source: { kind: 'patrol', operationId: patrol.operationId } }
     }
@@ -157,7 +165,9 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   if (!grounding) {
     const needsReport = supervisorUnavailable && (demand.status === 'in_progress' || planReview === 'awaiting-report')
     return handoffVerification ?? { stage: needsReport ? 'attention' : 'agents',
-      text: planReview === 'awaiting-report' ? 'Plan complete · Awaiting result report' : needsReport ? 'Goal agreed · Needs verification' : 'Goal agreed · No result report',
+      text: planReview === 'awaiting-report' ? 'Plan complete · Awaiting result report' : needsReport
+        ? demand.supervisorSessionId ? 'Goal confirmed · Supervisor unconfirmed' : 'Goal confirmed · No Supervisor'
+        : 'Goal agreed · No result report',
       source: { kind: 'goal' }, ...(needsReport ? { action: 'handoff' as const } : {}) }
   }
   if (grounding.alignmentRevision !== alignment.revision) return handoffVerification ?? {
