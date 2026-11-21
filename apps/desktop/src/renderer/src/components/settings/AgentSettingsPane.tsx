@@ -1,6 +1,6 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ExecutorLaunchPreview } from './ExecutorLaunchPreview'
-import { configValuesEqual } from '../../../../shared/config-edit'
+import { ConfigConflict, configValuesEqual } from '../../../../shared/config-edit'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { AGENT_AVATAR_BADGE_IDS, AGENT_AVATAR_BADGE_LABELS } from '../../../../shared/contracts'
 import { AgentAvatar } from '../AgentAvatar'
@@ -57,6 +57,8 @@ type ExecutorDraft = {
   avatar?: AgentAvatarAppearance | undefined
 }
 
+type PermissionReceipt = Record<string, Pick<AgentExecutorConfig, 'providerId' | 'args'> | undefined>
+
 function toDraft(config: AgentExecutorConfig): ExecutorDraft {
   return {
     label: config.label,
@@ -68,6 +70,19 @@ function toDraft(config: AgentExecutorConfig): ExecutorDraft {
     ...(config.terminalOnly ? { terminalOnly: true } : {}),
     avatar: config.avatar
   }
+}
+
+function executorDrafts(executors: Record<string, AgentExecutorConfig>) {
+  return Object.fromEntries(Object.entries(executors).map(([id, executor]) => [id, toDraft(executor)]))
+}
+
+function decodeExecutorDrafts(records: Record<string, ExecutorDraft>): Record<string, AgentExecutorConfig> {
+  return Object.fromEntries(Object.entries(records).map(([id, draft]) => [id, {
+    label: draft.label.trim(), providerId: draft.providerId, command: draft.command.trim(),
+    args: parseExecutorArgs(draft.args), env: parseEnv(draft.env), injectAgentMuxGuide: draft.injectAgentMuxGuide,
+    ...(draft.terminalOnly ? { terminalOnly: draft.terminalOnly } : {}),
+    ...(draft.avatar ? { avatar: draft.avatar } : {})
+  }]))
 }
 
 function parseEnv(text: string): Record<string, string> {
@@ -110,7 +125,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
   onSubpageChange?: ((field: string | undefined) => void) | undefined
   config: AppConfig
   executorId?: string | undefined
-  onSave: (executors: Record<string, AgentExecutorConfig>, expected: Record<string, AgentExecutorConfig>) => Promise<void>
+  onSave: (executors: Record<string, AgentExecutorConfig>, expected: Record<string, AgentExecutorConfig>) => Promise<Record<string, AgentExecutorConfig> | void>
 }) {
   const providerCatalog = useAppStore((state) => state.providerCatalog)
   const detectExecutors = useAppStore((state) => state.detectExecutors)
@@ -151,8 +166,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
   useLayoutEffect(() => {
     onSubpageChange?.(scope === 'providers' ? 'providers' : 'executors')
   }, [onSubpageChange, scope])
-  const resource = useResourceDrafts(Object.fromEntries(Object.entries(config.executors).map(([id, executor]) =>
-    [id, toDraft(executor)])))
+  const resource = useResourceDrafts(executorDrafts(config.executors))
   const drafts = resource.value, setDrafts = resource.setValue
   const detectionKeys = useRef<string[]>([])
   const nextDetectionKeys = Object.keys(drafts).map(id => executorDetectionKey(hostId, id))
@@ -180,6 +194,23 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
   }, [active, scope, relevantDetectionKeys])
   const detections = useAppStore(selectDetections)
   const saveState = useSettingsSave()
+  const [permissionSave, setPermissionSave] = useState<{
+    executorId: string | undefined
+    receipt?: PermissionReceipt
+    partialFeedback?: string
+  } | null>(null)
+  const lastPermissionReceipt = permissionSave?.receipt
+  const matchesSavedPermissions = useMemo(() => lastPermissionReceipt &&
+    Object.entries(lastPermissionReceipt).every(([id, confirmed]) => {
+      const current = Object.hasOwn(config.executors, id) ? config.executors[id] : undefined
+      return current?.providerId === confirmed?.providerId && configValuesEqual(current?.args, confirmed?.args)
+    }), [config.executors, lastPermissionReceipt])
+  const savedPermissions = matchesSavedPermissions && saveState.state === 'saved' ? permissionSave : null
+  const partialPermissionFeedback = matchesSavedPermissions ? permissionSave?.partialFeedback : undefined
+  const bulkPermissionError = permissionSave?.partialFeedback ? saveState.error : ''
+  const footerSave = bulkPermissionError || (saveState.state === 'saved' && permissionSave && !savedPermissions)
+    ? { ...saveState, state: 'idle' as const, error: '' } : saveState
+  const supportsBulkPermissions = Object.values(config.executors).some(executor => withUnrestrictedLaunchArgs(executor.providerId, []) !== null)
   const { saving } = saveState
   const dirty = resource.dirty
   // Detection is a user-visible probe, not a subscription to every result update. Tying
@@ -334,47 +365,94 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
     setPendingEdit({ id: nextId, select: false, field: 'provider' })
   }
 
-  async function saveDrafts(makeDrafts: () => Record<string, ExecutorDraft>): Promise<void> {
+  async function saveDrafts(): Promise<void> {
     await saveState.run(async () => {
-      const next = makeDrafts()
-      const decode = (records: Record<string, ExecutorDraft>) => Object.fromEntries(Object.entries(records).map(([id, draft]) => {
-        return [id, {
-          label: draft.label.trim(), providerId: draft.providerId, command: draft.command.trim(),
-          args: parseExecutorArgs(draft.args),
-          env: parseEnv(draft.env), injectAgentMuxGuide: draft.injectAgentMuxGuide,
-          ...(draft.terminalOnly ? { terminalOnly: draft.terminalOnly } : {}),
-          ...(draft.avatar ? { avatar: draft.avatar } : {})
-        }]
-      }))
-      const expected = decode(resource.expected)
-      const executors = decode(next)
+      setPermissionSave(null)
+      const expected = decodeExecutorDrafts(resource.expected)
+      const executors = decodeExecutorDrafts(drafts)
       for (const [id, executor] of Object.entries(executors)) {
         assertExecutorProviderIdentity(id, Object.hasOwn(expected, id) ? expected[id] : undefined, executor.providerId)
         // Preserve unchanged environment from its authored baseline, never from fresher props.
-        if (next[id]!.env === resource.expected[id]?.env) executor.env = expected[id]!.env
+        if (drafts[id]!.env === resource.expected[id]?.env) executor.env = expected[id]!.env
       }
       if (Object.values(executors).some((executor) => !executor.label || !executor.command)) {
         throw new Error('Executor names and commands cannot be empty')
       }
-      const submitted = resource.beginSave(next)
+      const submitted = resource.beginSave()
       let committed = false
       try {
         await onSave(executors, expected)
         committed = true
       } finally {
-        submitted.finish(committed ? Object.fromEntries(Object.entries(executors).map(([id, executor]) => [id, toDraft(executor)])) : undefined)
+        submitted.finish(committed ? executorDrafts(executors) : undefined)
       }
     })
   }
 
   async function enableYolo(id?: string): Promise<void> {
-    await saveDrafts(() => {
-      const next = Object.fromEntries(Object.entries(drafts).map(([candidate, draft]) => {
-        const args = candidate === id || id === undefined ? withUnrestrictedLaunchArgs(draft.providerId, parseExecutorArgs(draft.args)) : null
-        return [candidate, args ? { ...draft, args: args.map(quote).join('\n') } : draft]
+    await saveState.run(async () => {
+      if (id !== undefined && !Object.hasOwn(config.executors, id)) {
+        setPermissionSave(null)
+        const draft = drafts[id]!
+        const args = withUnrestrictedLaunchArgs(draft.providerId, parseExecutorArgs(draft.args))!
+        update(id, { args: args.map(quote).join('\n') })
+        return
+      }
+
+      setPermissionSave({ executorId: id })
+      // Author a change only to the saved argument fields. Equal before/after fields
+      // pass through the ConfigOwner, including changes published during this save.
+      const next = Object.fromEntries(Object.entries(config.executors).flatMap(([candidate, executor]) => {
+        const args = id === undefined || candidate === id ? withUnrestrictedLaunchArgs(executor.providerId, executor.args) : null
+        return args ? [[candidate, { ...executor, args }] as const] : []
       }))
-      setDrafts(() => next)
-      return next
+      const ids = Object.keys(next)
+      const expected = Object.fromEntries(ids.map(id => [id, config.executors[id]!]))
+      // Reconcile just the saved targets against what was visible at submission.
+      // Unsubmitted edits (even invalid text or a deletion) belong to the draft.
+      const captured = Object.fromEntries(ids.map(id => [id,
+        Object.hasOwn(resource.expected, id) ? resource.expected[id]! : toDraft(expected[id]!)
+      ]))
+      const submitted = resource.beginSave(captured, ids)
+      let accepted: Record<string, ExecutorDraft> | undefined
+      try {
+        const committed = await onSave(next, expected)
+        if (!committed) throw new Error('Launch permissions are unconfirmed. Review the saved executors before retrying.')
+        // Only the arguments were submitted. Preserve the authored baselines of other
+        // fields so an unrelated change cannot silently rebase their pending edits.
+        const conflicts: Array<{ id: string; field: 'providerId' | 'args' }> = []
+        const confirmed: string[] = []
+        const receipt: PermissionReceipt = Object.fromEntries(ids.map(id => {
+          const executor = Object.hasOwn(committed, id) ? committed[id] : undefined
+          return [id, executor ? { providerId: executor.providerId, args: executor.args } : undefined]
+        }))
+        accepted = Object.fromEntries(ids.map(id => {
+          const executor = receipt[id]
+          const before = captured[id]!
+          const providerChanged = executor && executor.providerId !== expected[id]!.providerId
+          if (providerChanged || !executor || !configValuesEqual(executor.args, next[id]!.args)) {
+            conflicts.push({ id, field: providerChanged ? 'providerId' : 'args' })
+            return [id, before]
+          }
+          if (!configValuesEqual(expected[id]!.args, executor.args)) confirmed.push(id)
+          // A previously authored draft keeps its expectation if these arguments
+          // already changed before the permission action.
+          return [id, before.args === expected[id]!.args.map(quote).join('\n')
+            ? { ...before, args: executor.args.map(quote).join('\n') } : before]
+        }))
+        if (conflicts.length) {
+          if (confirmed.length) {
+            const scope = confirmed.length === 1 ? confirmed[0] : `${confirmed.length} executors`
+            const fields = conflicts.some(conflict => conflict.field === 'providerId') ? 'the saved Provider and launch arguments' : 'saved launch arguments'
+            setPermissionSave({ executorId: id, receipt, partialFeedback:
+              `Launch permissions confirmed for ${scope}. Conflict for ${conflicts.map(conflict => conflict.id).join(', ')}. Review ${fields} before retrying.` })
+          }
+          throw new ConfigConflict(conflicts.map(({ id, field }) => `executors.${id}.${field}`).join(', '))
+        }
+        setPermissionSave({ executorId: id, receipt })
+      } finally {
+        submitted.finish(accepted)
+      }
     })
   }
 
@@ -457,6 +535,7 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
           {selectedId && !visibleExecutors.some(({ id }) => id === selectedId) && drafts[selectedId] ? <p className="settings-filter-notice">This executor is outside your search. <button type="button" onClick={() => setFilter({ query: '', snapshot: new Set<string>() })}>Show in list</button></p> : null}
         {executors.filter(({ id }) => id === selectedId).map(({ id, draft, detection }) => {
           const status = statusCopy(detection)
+          const saved = Object.hasOwn(config.executors, id)
           // Effective appearance is a projection; the editable baseline remains the Executor DTO.
           const legacy = config.appearance.agentAvatars
           const avatar = draft.avatar ?? (legacy && Object.hasOwn(legacy, id) ? legacy[id] : undefined)
@@ -490,7 +569,12 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
                     {!config.executors[id] ? <p className="settings-group-note">Executor ID: <code>{id}</code>. Provider and ID are fixed after saving.</p> : null}
                         <label><span>Environment variables <small>JSON object · values stay literal</small></span><ComposerTextarea value={draft.env} onValueChange={(value) => update(id, { env: value })} placeholder={'{"API_BASE": "https://example.test"}'} rows={3} /></label>
                     <label className="agent-guide-toggle"><Switch checked={draft.injectAgentMuxGuide} onChange={(event) => update(id, { injectAgentMuxGuide: event.target.checked })} /><span><strong>AgentMux guide</strong><small>Help this agent use your views, tabs, and configured executors.</small></span></label>
-                    {withUnrestrictedLaunchArgs(draft.providerId, []) ? <div className="settings-launch-action"><span>Skip permission prompts on future launches.</span><Button type="button" disabled={saving} onClick={() => void enableYolo(id)}><ThemeStatusUnrestrictedIcon size={13} /> Enable YOLO</Button></div> : null}
+                    {withUnrestrictedLaunchArgs(draft.providerId, []) ? <div className="settings-launch-action">
+                      <span role="status">{saved && savedPermissions?.executorId === id ? 'Launch permissions saved for this executor.' : saved
+                        ? 'Skip permission prompts on future launches. Saves this executor’s launch permissions using its saved arguments.'
+                        : 'Add launch permissions to this draft. They take effect after saving the executor.'}</span>
+                      <Button type="button" disabled={saving} onClick={() => void enableYolo(id)}><ThemeStatusUnrestrictedIcon size={13} /> {saved ? 'Enable YOLO' : 'Add YOLO to draft'}</Button>
+                    </div> : null}
                   </div>
                 </details>
                 <div className="settings-executor-remove"><Button type="button" disabled={saving} onClick={() => removeExecutor(id)}><ThemeActionRemoveIcon size={13} /> Delete executor</Button></div>
@@ -499,13 +583,27 @@ export function AgentSettingsPane({ config, onSave, executorId, navigationReques
           )
         })}
           {!executors.some(({ id }) => id === selectedId) ? <div className="settings-resource-editor__empty" tabIndex={-1} role="status"><ThemeObjectAgentIcon size={28} aria-hidden="true" /><strong>{selectedId ? 'Executor unavailable' : scopedExecutors.length ? 'Choose an executor' : 'No executors for this provider'}</strong><p>{selectedId ? 'This executor is no longer in the configuration. Select another, or add a new one.' : 'Create a launch configuration with its own command, arguments and appearance.'}</p>{!selectedId ? <button className="small-button" disabled={saving} onClick={() => addExecutor()}>Add executor</button> : null}</div> : null}
-          {executors.some(({ draft }) => withUnrestrictedLaunchArgs(draft.providerId, []) !== null) ? <details className="settings-bulk-actions"><summary>Launch actions <ThemeNavigationDownIcon size={13} /></summary><div className="settings-launch-action"><span>Use unrestricted access for supported executors on future launches.</span><button className="small-button" disabled={saving} onClick={() => void enableYolo()}><ThemeStatusUnrestrictedIcon size={13} /> Enable YOLO for supported executors</button></div></details> : null}
+          {supportsBulkPermissions || bulkPermissionError ? <details className="settings-bulk-actions">
+            <summary>Launch actions {bulkPermissionError ? <small>Review conflict</small> : null}<ThemeNavigationDownIcon size={13} /></summary>
+            {supportsBulkPermissions ? <div className="settings-launch-action" data-bulk-partial={partialPermissionFeedback ? '' : undefined}>
+              <span role="status">{partialPermissionFeedback ? <>
+                {partialPermissionFeedback}{dirty ? ' Unsaved edits are kept.' : null}
+              </> : savedPermissions && savedPermissions.executorId === undefined
+                ? 'Launch permissions saved for supported executors.'
+                : 'Saves launch permissions for supported, saved executors. Other edits stay in the draft.'}</span>
+              <button className="small-button" disabled={saving} onClick={() => void enableYolo()}>Enable YOLO for supported executors</button>
+            </div> : null}
+            {bulkPermissionError ? <details className="settings-bulk-conflict">
+              <summary>Conflict details</summary>
+              <p>{bulkPermissionError}</p>
+            </details> : null}
+          </details> : null}
         </div>
           </div>
           </div>
         </div>
       <div className="settings-agent-save" hidden={scope !== 'templates'}>
-        <SettingsSaveBar save={saveState} dirty={dirty} resolution={resource} label="Save all executors" onSave={() => void saveDrafts(() => drafts)} />
+        <SettingsSaveBar save={footerSave} dirty={dirty} resolution={permissionSave ? undefined : resource} label="Save all executors" onSave={() => void saveDrafts()} />
       </div>
     </div>
   )

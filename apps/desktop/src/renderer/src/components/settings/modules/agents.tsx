@@ -11,8 +11,9 @@ const ThemeObjectAgentIcon = semanticIconComponent('object.agent')
 // Provider search terms follow the Core source of truth.
 const AGENT_PROVIDER_KEYWORDS = BUILT_IN_AGENT_PROVIDER_IDS.map((id) => id.toLowerCase()).join(' ')
 
-async function saveExecutors(executors: Record<string, AgentExecutorConfig>, expected: Record<string, AgentExecutorConfig>): Promise<void> {
-  await saveConfigSlice((current, value: Record<string, AgentExecutorConfig>) => ({ ...current, executors: value }), executors, expected)
+async function saveExecutors(executors: Record<string, AgentExecutorConfig>, expected: Record<string, AgentExecutorConfig>) {
+  const committed = await saveConfigSlice((current, value: Record<string, AgentExecutorConfig>) => ({ ...current, executors: value }), executors, expected)
+  return committed.executors
 }
 
 export const agentsSettingsModule = {

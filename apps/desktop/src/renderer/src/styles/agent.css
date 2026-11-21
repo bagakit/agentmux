@@ -192,9 +192,15 @@
 .settings-launch-config__fields input, .settings-launch-config__fields textarea { font-family: var(--font-mono); font-size: var(--fs-meta); }
 .settings-launch-action { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-3); padding-block: var(--sp-3); }
 .settings-launch-action > span { flex: 1; min-width: 16ch; color: var(--text-3); font-size: var(--fs-micro); line-height: 1.5; }
+.settings-launch-action[data-bulk-partial] > span { flex-basis: 100%; }
+.settings-launch-action[data-bulk-partial] > button { margin-inline-start: auto; }
 .settings-executor-remove { display: flex; justify-content: flex-end; }
 .settings-executor-remove button { color: var(--red-text); background: transparent; }
 .settings-bulk-actions { border-top: 1px solid var(--line-soft); }
+.settings-bulk-actions > summary small { margin-inline-start: auto; color: var(--text-3); font-size: var(--fs-micro); }
+.settings-bulk-conflict { padding-block-end: var(--sp-3); color: var(--text-2); font-size: var(--fs-micro); }
+.settings-bulk-conflict > summary { cursor: pointer; }
+.settings-bulk-conflict > p { margin: var(--sp-2) 0 0; line-height: 1.5; overflow-wrap: anywhere; }
 
 .agent-settings-list, .host-settings-list { display: grid; gap: 0; }
 .agent-settings-list { padding: 0; }
