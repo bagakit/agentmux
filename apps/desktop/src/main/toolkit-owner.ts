@@ -20,6 +20,7 @@ import { ToolkitReceiptStore } from './toolkit-receipt-store.js'
 import { PerformanceFailureStore } from './toolkit-performance-failure-store.js'
 import { readToolkitPackageMetadata } from './toolkit-package.js'
 
+type CleanupIntent = 'idle' | 'stop' | 'observe'
 type Lease = { includeFailureEvidence: boolean; snapshot(value: ToolkitSnapshot): void; end(error?: Error): void; release(): void }
 type Execution = { id: string; ref: AgentMuxRunRef | null; port: ToolkitRunPort | null; ended: boolean
   creationPending: boolean; admissionSaved: boolean; receiptUnconfirmed: boolean; cleanupConfirmed: boolean; terminalConfirmed: boolean
@@ -39,7 +40,7 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
   private manual = false
   private closed = false
   private starting: Promise<void> | null = null
-  private stopping: Promise<void> | null = null
+  private stopping: { intent: CleanupIntent; done: Promise<void> } | null = null
   private loaded: Promise<void> | null = null
   private execution: Execution | null = null
   private failure: ToolkitPerformanceFailure | null = null
@@ -214,7 +215,7 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
         await this.ensure(false, input, signal)
         return { operation: request.operation, snapshot: this.current }
       }
-      await this.reconcileUnknown()
+      await this.quiesce('observe')
       if (this.value.state === 'unknown') throw new AgentMuxError('Previous tool outcome is unconfirmed: ' + this.value.reason, 'CONTROL_UNAVAILABLE')
       // Admission is the explicit write. A lost receipt is unknown, not an implicit undo.
       this.manual = true
@@ -224,7 +225,7 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
     if (request.operation === 'toolkit.stop') {
       this.manual = false
       for (const lease of [...this.leases]) { lease.release(); lease.end() }
-      await this.quiesce(true)
+      await this.quiesce('stop')
       return { operation: request.operation, snapshot: this.current }
     }
     throw new AgentMuxError('Watch requires the Toolkit subscription port.', 'INVALID_CONTROL_REQUEST')
@@ -241,7 +242,7 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
     this.leases.add(lease); signal.addEventListener('abort', lease.release, { once: true })
     if (signal.aborted) lease.release()
     try {
-      await this.reconcileUnknown()
+      await this.quiesce('observe')
       if (!this.hasUnconfirmedAdmission()) {
         try { await this.ensure(options?.captureFailure === true) }
         catch (error) {
@@ -264,9 +265,8 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
     if (this.starting) {
       try { await this.starting } catch (error) { if (!recovery) throw error }
     }
-    if (this.stopping) await this.stopping
+    if (this.stopping) await this.stopping.done
     if (!this.wanted() && !recovery) return
-    await this.reconcileUnknown()
     if (this.starting) {
       if (!recovery) return await this.starting
       try { await this.starting } catch { /* Reconcile this invocation against the retained handoff below. */ }
@@ -564,41 +564,29 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
     for (const lease of [...this.leases]) { lease.release(); lease.end(new AgentMuxError(this.value.reason, 'CONTROL_FAILED')) }
     void this.quiesce()
   }
-  private async reconcileUnknown(): Promise<void> {
-    const execution = this.execution
-    if (this.value.state !== 'unknown' || !execution?.ref || execution.creationPending) return
-    const ref = execution.ref
-    try {
-      execution.port ??= await this.args.openRunPort()
-      let removed = false
-      let run: Awaited<ReturnType<ToolkitRunPort['status']>> = null
-      try { run = await execution.port.status(ref) }
-      catch (error) {
-        if (!(error instanceof AgentMuxError) || error.code !== 'CTXMUX_run_not_found') throw error
-        removed = await execution.port.confirmRemoved?.(ref, execution.id) ?? false
-        if (!removed) throw error
-      }
-      if (this.execution !== execution || this.value.state !== 'unknown') return
-      execution.cleanupConfirmed ||= removed
-      execution.terminalConfirmed ||= run?.state === 'exited' || run?.state === 'interrupted'
-      if (execution.cleanupConfirmed || execution.terminalConfirmed) await this.quiesce(true)
-    } catch (error) {
-      if (this.execution !== execution || this.value.state !== 'unknown') return
-      this.value.diagnostics.cleanupIssue = this.issue('stop', error)
-      this.value.reason = 'Previous Run status or cleanup is unconfirmed: ' + String(error instanceof Error ? error.message : error).slice(0,4000)
-      this.publish()
+  private async quiesce(intent: CleanupIntent = 'idle'): Promise<void> {
+    if (intent !== 'observe' && this.starting) {
+      try { await this.starting } catch { /* Clean up the exact partial creation below. */ }
     }
-  }
-  private async quiesce(explicit = false): Promise<void> {
-    if (this.starting) { try { await this.starting } catch { /* Cleanup the exact partial creation below. */ } }
-    if (this.wanted() && !this.execution?.ended) return
-    if (this.stopping) return await this.stopping
     const execution = this.execution
-    if (!execution) return
+    const pending = this.stopping
+    if (pending) {
+      await pending.done
+      if (intent === 'stop' && pending.intent === 'observe' && this.execution === execution) await this.quiesce(intent)
+      return
+    }
+    if (!execution || (this.wanted() && !execution.ended)) return
+    const wasUnknown = this.value.state === 'unknown'
+    if (intent === 'observe' && (!wasUnknown || !execution.ended || !execution.ref || execution.creationPending)) return
     if ((!execution.ref && execution.creationPending) ||
-      (!explicit && (execution.receiptUnconfirmed || this.value.state === 'unknown'))) {
-      execution.ready(); await execution.channel?.close(); execution.channel = null
-      this.value.state = 'unknown'; this.publish(); return
+      (intent === 'idle' && (execution.receiptUnconfirmed || wasUnknown))) {
+      execution.ready()
+      const channel = execution.channel
+      execution.channel = null
+      this.value.state = 'unknown'
+      this.publish()
+      await channel?.close()
+      return
     }
     if (!execution.ref && !execution.admissionSaved && !execution.receiptUnconfirmed) {
       execution.ended = true; this.execution = null; this.value.run = null; this.value.diagnostics.captureEnabled = false
@@ -609,61 +597,71 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
     if (execution.drainTimer) { clearTimeout(execution.drainTimer); execution.drainTimer = null }
     execution.ready()
     const failed = this.value.state === 'failed'
-    const wasUnknown = this.value.state === 'unknown'
-    this.value.state = 'stopping'; this.publish()
-    this.stopping = (async () => {
-      let operation: ToolkitPerformanceIssue['operation'] = 'close-result-channel'
+    const done = Promise.resolve().then(async () => {
+      if (intent !== 'observe') { this.value.state = 'stopping'; this.publish() }
+      let operation: ToolkitPerformanceIssue['operation'] = 'open-run-port'
       try {
+        const ref = execution.ref
+        if (ref && !execution.cleanupConfirmed) {
+          const port = execution.port ??= await this.args.openRunPort()
+          try {
+            if (execution.exit === null && !execution.terminalConfirmed) {
+              operation = 'stop'
+              if (wasUnknown) {
+                const run = await port.status(ref)
+                execution.terminalConfirmed = run?.state === 'exited' || run?.state === 'interrupted'
+                if (intent === 'observe' && !execution.terminalConfirmed) return
+              }
+              if (!execution.terminalConfirmed) {
+                try { await port.stop(ref) }
+                catch (error) {
+                  if (error instanceof AgentMuxError && error.code === 'CTXMUX_run_not_found') throw error
+                  const run = await port.status(ref).catch(statusError => {
+                    if (statusError instanceof AgentMuxError && statusError.code === 'CTXMUX_run_not_found') throw statusError
+                    throw error
+                  })
+                  if (run?.state !== 'exited' && run?.state !== 'interrupted') throw error
+                }
+                execution.terminalConfirmed = true
+              }
+            }
+            operation = 'release'
+            await port.release(ref)
+            operation = 'remove'
+            await port.remove(ref)
+          } catch (error) {
+            if (!await port.confirmRemoved?.(ref, execution.id, error)) throw error
+          }
+          execution.cleanupConfirmed = true
+        }
+        // Closing the result channel also tells the producer to exit. The
+        // original Native lifecycle operation must own that transition.
+        operation = 'close-result-channel'
         await execution.channel?.close()
         execution.channel = null
-        operation = 'open-run-port'
-        if (execution.ref) {
-          if (!execution.port) execution.port = await this.args.openRunPort()
-          if (!execution.cleanupConfirmed) {
-            operation = 'stop'
-            try {
-              if (execution.exit === null && !execution.terminalConfirmed) {
-                let run: Awaited<ReturnType<ToolkitRunPort['status']>> = null
-                try { run = await execution.port.status(execution.ref) }
-                catch (error) { if (wasUnknown) throw error }
-                if (run?.state === 'exited' || run?.state === 'interrupted') execution.terminalConfirmed = true
-                if (!execution.terminalConfirmed) {
-                  try { await execution.port.stop(execution.ref) }
-                  catch (error) {
-                    const afterStop = await execution.port.status(execution.ref).catch(() => null)
-                    if (afterStop?.state !== 'exited' && afterStop?.state !== 'interrupted') throw error
-                    execution.terminalConfirmed = true
-                  }
-                }
-              }
-            } finally {
-              const primaryOperation = operation
-              operation = 'release'
-              await execution.port.release(execution.ref)
-              operation = primaryOperation
-            }
-            operation = 'remove'
-            await execution.port.remove(execution.ref)
-            execution.cleanupConfirmed = true
-          }
-        }
         execution.receiptUnconfirmed = true
         operation = 'clear-admission'
         await this.args.receipts.save('performance', { schema: 'agentmux.performance.receipt.v1', admission: null,
           ...(this.recoveries.length ? { recoveries: this.recoveries } : {}) } satisfies PerformanceReceipt)
         execution.receiptUnconfirmed = false
-        if (this.execution === execution) { this.execution = null; this.value.run = null; this.value.diagnostics.captureEnabled = false; this.value.state = failed ? 'failed' : 'paused' }
+        this.execution = null
+        this.value.run = null
+        this.value.diagnostics.captureEnabled = false
+        this.value.diagnostics.cleanupIssue = null
+        if (!failed) this.value.reason = null
+        this.value.state = failed ? 'failed' : 'paused'
       } catch (error) {
         this.value.diagnostics.cleanupIssue = this.issue(operation, error)
         this.value.state = 'unknown'; this.value.reason = 'Tool cleanup is unconfirmed: ' + String(error instanceof Error ? error.message : error).slice(0,4000)
-        if (!execution.receiptUnconfirmed) {
+        if (intent !== 'observe' && !execution.receiptUnconfirmed) {
           try { await this.save(execution) }
           catch (saveError) { this.value.reason = (this.value.reason + '; receipt save is unconfirmed: ' +
             String(saveError instanceof Error ? saveError.message : saveError)).slice(0,4096) }
         }
       } finally { this.stopping = null; this.publish() }
-    })()
-    return await this.stopping
+    })
+    this.stopping = { intent, done }
+    await done
   }
   async dispose(): Promise<void> {
     this.closed = true; this.manual = false

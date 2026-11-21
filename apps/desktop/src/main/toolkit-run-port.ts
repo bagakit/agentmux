@@ -9,7 +9,7 @@ export interface ToolkitRunPort {
   replay(ref: AgentMuxRunRef, afterByte: number): Promise<AgentMuxRunAttachment>
   status(ref: AgentMuxRunRef): Promise<AgentMuxRun | null>
   /** Confirm absence of the previously published Run in its original persistent Runtime. */
-  confirmRemoved?(ref: AgentMuxRunRef, createOperationId: string): Promise<boolean>
+  confirmRemoved?(ref: AgentMuxRunRef, createOperationId: string, cause: unknown): Promise<boolean>
   release(ref: AgentMuxRunRef): Promise<void>
   stop(ref: AgentMuxRunRef): Promise<void>
   remove(ref: AgentMuxRunRef): Promise<void>
