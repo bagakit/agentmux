@@ -7,7 +7,23 @@ export { NoteRawBlockNode } from './note-raw-block.js'
 import { NoteMathInlineNode, NoteMathBlockNode } from './note-math.js'
 export { NoteMathInlineNode, NoteMathBlockNode } from './note-math.js'
 
-export const NOTE_BLOCK_TYPES = ['paragraph', 'heading', 'codeBlock', 'noteRawBlock', 'noteMathBlock', 'table', 'taskItem', 'listItem', 'blockquote', 'horizontalRule', 'blockReference', 'noteInclude'] as const
+export const NOTE_BLOCK_TYPES = ['paragraph', 'heading', 'codeBlock', 'noteRawBlock', 'noteMathBlock', 'table', 'taskItem', 'listItem', 'blockquote', 'horizontalRule', 'blockReference', 'noteInclude', 'noteCard'] as const
+
+const NoteDocumentNode = Node.create({
+  name: 'doc',
+  topNode: true,
+  content: '(block | noteCard)+'
+})
+
+const NoteCardNode = Node.create({
+  name: 'noteCard',
+  content: 'block+',
+  defining: true,
+  parseHTML() { return [{ tag: 'article[data-note-card]' }] },
+  renderHTML({ HTMLAttributes }) {
+    return ['article', { ...HTMLAttributes, 'data-note-card': '', class: 'recall-knowledge-card' }, 0]
+  }
+})
 
 const BlockIdentity = Extension.create({
   name: 'noteBlockIdentity',
@@ -68,6 +84,6 @@ const NoteWikiLiteral = Mark.create({ name: 'noteWikiLiteral', inclusive: false,
 
 /** The parser and rich editor share the installed TipTap node/mark schema. */
 export function noteContentExtensions() {
-  return [StarterKit.configure({ trailingNode: false, bulletList: false, orderedList: false }), BlockIdentity, NoteBlockReferenceNode, NoteIncludeNode, NoteInlineLinkNode, NoteWikiLiteral, NoteImageNode, NoteBulletListNode, NoteOrderedListNode, NoteTaskListNode, NoteTaskItemNode, NoteTableNode, NoteTableRowNode, NoteTableCellNode, NoteTableHeaderNode, NoteTableEnter, NoteRawBlockNode, NoteMathInlineNode, NoteMathBlockNode]
+  return [StarterKit.configure({ document: false, trailingNode: false, bulletList: false, orderedList: false }), NoteDocumentNode, NoteCardNode, BlockIdentity, NoteBlockReferenceNode, NoteIncludeNode, NoteInlineLinkNode, NoteWikiLiteral, NoteImageNode, NoteBulletListNode, NoteOrderedListNode, NoteTaskListNode, NoteTaskItemNode, NoteTableNode, NoteTableRowNode, NoteTableCellNode, NoteTableHeaderNode, NoteTableEnter, NoteRawBlockNode, NoteMathInlineNode, NoteMathBlockNode]
 }
 export const noteContentSchema: ReturnType<typeof getSchema> = getSchema(noteContentExtensions())

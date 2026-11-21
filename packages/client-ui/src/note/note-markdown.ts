@@ -10,6 +10,7 @@ import { noteRawFence } from './note-raw-block.js'
 import { decodeHTML, escapeAttribute } from 'entities'
 import { readNoteMarkdownHeader, NOTE_MARKDOWN_SCHEMA, isNoteWorkspaceRelativePath } from '@agentmux/core/note-format'
 import { parseNoteLinkTarget, scanNoteWikiLinks } from '@agentmux/core/note-links'
+import { markdownCardGroups, markdownCardMarker, markdownReadingGrammar } from '../lib/markdown-source.js'
 import { NOTE_SCHEMA } from './note-format.js'
 import { NOTE_BLOCK_TYPES, noteContentSchema } from './note-content-schema.js'
 import { noteInlineLinkContent, noteWikiQueryForLabel } from './note-wikilinks.js'
@@ -303,11 +304,30 @@ function blocks(nodes: readonly Md[], body: string, item = false, recover = true
   return result
 }
 
+function noteBodyBlocks(source: string): JSONContent[] {
+  const parse = (body: string) => blocks((parser.parse(body) as unknown as Md).children ?? [], body)
+  if (!source.includes(':::card{#')) return parse(source)
+  const tree = markdownReadingGrammar.parse(source)
+  const result: JSONContent[] = []
+  let from = 0
+  const { groups, duplicateIds } = markdownCardGroups(source, tree.children)
+  if (duplicateIds.length) return fail('A Recall card identity is duplicated.')
+  for (const { id, start, end } of groups) {
+    const opening = tree.children[start]!.position!
+    const closing = tree.children[end]!.position!
+    result.push(...parse(source.slice(from, opening.start.offset)))
+    const content = parse(source.slice(opening.end.offset, closing.start.offset))
+    result.push({ type: 'noteCard', attrs: { blockId: id }, content: content.length ? content : [{ type: 'paragraph' }] })
+    from = closing.end.offset!
+  }
+  result.push(...parse(source.slice(from)))
+  return result
+}
+
 export function parseNoteMarkdown(raw: string): NoteDocument {
   const header = readNoteMarkdownHeader(raw)
   if (header.status !== 'valid') throw new Error(header.message)
-  const tree = parser.parse(header.body) as unknown as Md
-  return { schema: NOTE_SCHEMA, noteId: header.noteId, ...(header.title === undefined ? {} : { title: header.title }), ...(header.kind ? { kind: header.kind } : {}), ...(header.origin ? { origin: header.origin } : {}), content: { type: 'doc', content: blocks(tree.children ?? [], header.body) } }
+  return { schema: NOTE_SCHEMA, noteId: header.noteId, ...(header.title === undefined ? {} : { title: header.title }), ...(header.kind ? { kind: header.kind } : {}), ...(header.origin ? { origin: header.origin } : {}), content: { type: 'doc', content: noteBodyBlocks(header.body) } }
 }
 
 const messageMarkdownTypes = new Set([
@@ -413,6 +433,7 @@ function blockMarkdown(nodes: readonly JSONContent[]): Md[] {
     } else if (node.type === 'noteRawBlock') block = { type: 'noteSource', value: noteRawFence(attrs.source, attrs.format) }
     else if (node.type === 'noteMathBlock') block = { type: 'math', value: attrs.latex }
     else if (node.type === 'horizontalRule') block = { type: 'thematicBreak' }
+    else if (node.type === 'noteCard') return [{ type: 'noteCard', value: own!, children: blockMarkdown(node.content ?? []) }]
     else if (node.type === 'blockquote') block = { type: 'blockquote', children: blockMarkdown(node.content ?? []) }
     else if (node.type === 'orderedList' || node.type === 'bulletList' || node.type === 'taskList') {
       if (node.type === 'orderedList' && (typeof attrs.start !== 'number' || !Number.isFinite(attrs.start) || attrs.type != null && typeof attrs.type !== 'string')) return fail('The original list attributes cannot be represented without loss.')
@@ -439,6 +460,10 @@ export function serializeNoteDocument(note: NoteDocument): string {
   const tree: Md = { type:'root', children: blockMarkdown(normalized.content ?? []) }
   const compiler = unified().use(remarkStringify, { bullet:'-', fences:true, emphasis:'*', strong:'*', rule:'-', handlers: {
     noteSource: (node: Md) => node.value!,
+    noteCard: (node: Md, _parent: unknown, state: { containerFlow(node: Md, info: unknown): string }, info: unknown) => {
+      const body = state.containerFlow(node, info)
+      return ':::card{#' + node.value + '}\n\n' + (body ? body + '\n\n' : '') + ':::'
+    },
     noteAnchor: (node: Md) => node.value!, noteRaw: (node: Md, _parent: unknown, state: { safe(value: string, info: unknown): string }, info: object) => '[[' + state.safe(node.value!.slice(2,-2), { ...info, before: '[[', after: ']]' }) + ']]',
     text: (node: Md, _parent: unknown, state: { safe(value: string, info: unknown): string }, info: {before:string;after:string}) => {
       const value = node.value ?? '', lines = value.split(/[\r\n]/u)
@@ -446,7 +471,9 @@ export function serializeNoteDocument(note: NoteDocument): string {
       // Escape before state.safe: its paragraph serialization can normalize edge line feeds.
       const breaks = [...value.matchAll(/[\r\n]/gu)].map((match,index) => match[0] === '\r' ? '&#13;' : !lines[index] || !lines[index + 1] ? '&#10;' : '\n')
       return lines.map((line,index) => {
+        const cardMarker = line.trimEnd() === ':::' || markdownCardMarker(line.trimEnd()) !== null
         line = state.safe(line, { ...info, before: index ? breaks[index - 1] : info.before, after: index < breaks.length ? breaks[index] : info.after }).replace(/\^/gu, '\\^')
+        if (cardMarker && (index > 0 || !info.before || /\n$/u.test(info.before))) line = line.replace(/^:::/u, '\\:::')
         if (index > 0 || !info.before || /\n$/u.test(info.before)) line = line.replace(/^[ \t]+/u, space => [...space].map(char => char === ' ' ? '&#32;' : '&#9;').join(''))
         if (index < lines.length - 1 || !info.after || /^\n/u.test(info.after)) line = line.replace(/[ \t]+$/u, space => [...space].map(char => char === ' ' ? '&#32;' : '&#9;').join(''))
         return line + (breaks[index] ?? '')

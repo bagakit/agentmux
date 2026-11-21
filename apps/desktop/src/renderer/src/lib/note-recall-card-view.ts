@@ -1,5 +1,5 @@
 import { Decoration, Extension } from '@tiptap/core'
-import { recallCardParagraph, recallCardHref, RECALL_SOURCE_LINK_TITLE, type RecallCard } from '@agentmux/core/notebook-observation'
+import { recallCardParagraph, recallOriginInCard, recallCardSourceHref, recallCardHref, RECALL_SOURCE_LINK_TITLE, type RecallCard } from '@agentmux/core/notebook-observation'
 import { createSemanticIconElement } from '@agentmux/client-ui/icons'
 
 /** Show the source action at its existing paragraph without changing the editable document. */
@@ -15,8 +15,15 @@ export function noteRecallCardView(open: (card: RecallCard) => void) {
         event.preventDefault()
         event.stopPropagation()
         const view = editor.view
-        const occurrence = recallCardParagraph(view.state.doc.resolve(view.posAtDOM(source, 0)).parent.toJSON())
-        if (occurrence?.sourceSeparated) open(occurrence.card)
+        const position = view.state.doc.resolve(view.posAtDOM(source, 0))
+        const container = position.depth > 1 ? position.node(position.depth - 1) : undefined
+        if (container?.type.name === 'noteCard') {
+          const occurrence = recallOriginInCard(container.toJSON())
+          if (occurrence) open(occurrence.card)
+        } else {
+          const occurrence = recallCardParagraph(position.parent.toJSON())
+          if (occurrence?.sourceSeparated) open(occurrence.card)
+        }
       }
       editor.on('mount', () => {
         root = editor.view.dom
@@ -30,6 +37,15 @@ export function noteRecallCardView(open: (card: RecallCard) => void) {
         create: ({ state }) => {
           const decorations: Decoration[] = []
           state.doc.descendants((node, pos, parent, index) => {
+            if (node.type.name === 'noteCard') {
+              if (recallOriginInCard(node.toJSON())) node.forEach((child, offset) => {
+                if (recallCardSourceHref(child.toJSON())) {
+                  const start = pos + 1 + offset
+                  decorations.push(Decoration.Node(start, start + child.nodeSize, { class: 'note-recall-heading--source-line' }))
+                }
+              })
+              return false
+            }
             if (node.type.name !== 'paragraph' || !node.attrs.blockId || !node.rangeHasMark(0, node.content.size, state.schema.marks.link!)) return
             const occurrence = recallCardParagraph(node.toJSON())
             if (!occurrence) return

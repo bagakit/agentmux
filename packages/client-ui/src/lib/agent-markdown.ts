@@ -1,7 +1,6 @@
 import type { Blockquote, Definition, FootnoteDefinition, Link, Root, RootContent, PhrasingContent } from 'mdast'
 import { htmlBlocks, htmlInlines, type HtmlProjection } from './markdown-html.js'
-import remarkMath from 'remark-math'
-import { markdownSourceGrammar } from './markdown-source.js'
+import { markdownCardGroups, markdownReadingGrammar } from './markdown-source.js'
 
 /** remark owns the grammar. This projection retains semantics as data, never executable HTML. */
 export type InlineNode =
@@ -48,7 +47,6 @@ export type BlockNode =
 export type MarkdownHeading = Extract<BlockNode, { kind: 'heading' }>
 export type MarkdownDocument = { blocks: BlockNode[]; headings: MarkdownHeading[] }
 
-const readingGrammar = markdownSourceGrammar().use(remarkMath)
 
 type ParseContext = {
   source: string
@@ -256,28 +254,10 @@ function blocksFrom(nodes: readonly RootContent[], context: ParseContext, projec
   return out
 }
 
-/** Group complete candidate cards after ordinary Markdown has identified code, HTML and nested blocks. */
 function cardPreviewBlocks(nodes: readonly RootContent[], context: ParseContext): BlockNode[] {
-  const groups: { id: string; start: number; end: number }[] = []
-  const counts = new Map<string, number>()
-  let open: { id: string; start: number } | undefined
-  let depth = 0, nested = false
-  for (const [index, node] of nodes.entries()) {
-    if (node.type !== 'paragraph') continue
-    const marker = context.source.slice(node.position?.start.offset, node.position?.end.offset).trimEnd()
-    const id = /^:::card\{#([\p{L}\p{N}][\p{L}\p{N}_.-]*)\}$/u.exec(marker)?.[1]
-    if (id) {
-      if (depth++ === 0) { open = { id, start: index }; nested = false }
-      else nested = true
-    } else if (marker === ':::' && depth > 0 && --depth === 0 && open && !nested) {
-      groups.push({ ...open, end: index })
-      counts.set(open.id, (counts.get(open.id) ?? 0) + 1)
-    }
-  }
   const result: BlockNode[][] = []
   let from = 0
-  for (const { id, start, end } of groups) {
-    if (counts.get(id) !== 1) continue
+  for (const { id, start, end } of markdownCardGroups(context.source, nodes).groups) {
     result.push(blocksFrom(nodes.slice(from, start), context),
       [{ kind: 'container', cardId: id, children: blocksFrom(nodes.slice(start + 1, end), context) }])
     from = end + 1
@@ -290,7 +270,7 @@ function cardPreviewBlocks(nodes: readonly RootContent[], context: ParseContext)
 function parseMarkdown(source: string, collectHeadings: boolean, previewCards = false): MarkdownDocument {
   const headings: MarkdownHeading[] = []
   try {
-    const tree = readingGrammar.parse(source)
+    const tree = markdownReadingGrammar.parse(source)
     const context: ParseContext = {
       source, definitions: new Map(), footnotes: new Map(), references: new Map(),
       anchors: new Set(), nextAnchorSuffix: new Map(), headings: collectHeadings ? headings : null, alertsAllowed: true, outline: true

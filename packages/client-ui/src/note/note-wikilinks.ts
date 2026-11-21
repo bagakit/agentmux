@@ -25,7 +25,7 @@ export function noteInlineQuery(text: string): string | null {
 export function noteSemanticText(node: ProseMirrorNode, blockSeparator = ''): string {
   if (node.type.name === 'noteRawBlock') return node.attrs.source
   if (node.type.name === 'noteMathInline' || node.type.name === 'noteMathBlock') return node.attrs.latex
-  return node.textBetween(0, node.content.size, blockSeparator, leaf => leaf.type.name === 'noteLink' ? `[[${String(leaf.attrs.text)}]]` : leaf.type.name === 'noteMathInline' ? String(leaf.attrs.latex) : leaf.type.name === 'image' ? String(leaf.attrs.alt ?? '') : leaf.type.name === 'hardBreak' ? '\n' : '')
+  return node.textBetween(0, node.content.size, blockSeparator, leaf => leaf.type.name === 'noteLink' ? `[[${String(leaf.attrs.text)}]]` : ['noteMathInline', 'noteMathBlock'].includes(leaf.type.name) ? String(leaf.attrs.latex) : leaf.type.name === 'noteRawBlock' ? String(leaf.attrs.source) : leaf.type.name === 'image' ? String(leaf.attrs.alt ?? '') : leaf.type.name === 'hardBreak' ? '\n' : '')
 }
 const eligible = (node: JSONContent) => node.type === 'text' && !node.marks?.some(mark => mark.type === 'code' || mark.type === 'link' || mark.type === 'noteWikiLiteral')
 /** One text-run adapter for the writer and saved-file index; marks never create another lexer. */
@@ -108,9 +108,13 @@ export function bindNoteWikiLink(note: NoteDocument, input: { referenceId: strin
 /** Read-only occurrence evidence. Raw text has positions, never fabricated persistent IDs. */
 export function indexNoteReferences(tree: ProseMirrorNode): readonly IndexedNoteReference[] {
   const references: IndexedNoteReference[] = []
-  function visit(node: ProseMirrorNode, absolute: number, owner?: { blockId: string; start: number }) {
-    if (NOTE_BLOCK_TYPES.some(type => type === node.type.name) && typeof node.attrs.blockId !== 'string') owner = undefined
-    if (typeof node.attrs.blockId === 'string') owner = { blockId: node.attrs.blockId, start: absolute + 1 }
+  type Owner = { blockId: string; start: number }
+  function visit(node: ProseMirrorNode, absolute: number, owner?: Owner, card?: Owner) {
+    if (NOTE_BLOCK_TYPES.some(type => type === node.type.name) && typeof node.attrs.blockId !== 'string') owner = card
+    if (typeof node.attrs.blockId === 'string') {
+      owner = { blockId: node.attrs.blockId, start: absolute + 1 }
+      if (node.type.name === 'noteCard') card = owner
+    }
     if (owner && node.type.name === 'blockReference') references.push({ blockId: owner.blockId, mode: node.attrs.mode, occurrence: { kind: 'stored', referenceId: node.attrs.referenceId }, target: { kind: 'block', ...node.attrs.target } })
     if (owner && node.type.name === 'noteInclude') references.push({ blockId: owner.blockId, mode: 'embed', occurrence: { kind: 'stored', referenceId: node.attrs.referenceId }, target: { kind: 'page', noteId: node.attrs.noteId } })
     if (node.type.name === 'noteLink') {
@@ -124,7 +128,7 @@ export function indexNoteReferences(tree: ProseMirrorNode): readonly IndexedNote
       const current = owner
       for (const token of noteWikiTextTokens(children)) references.push({ blockId: current.blockId, mode: 'link', target: { kind: 'unbound', text: token.text }, occurrence: { kind: 'text', from: absolute + 1 + token.from - current.start, to: absolute + 1 + token.to - current.start } })
     }
-    node.forEach((child, offset) => visit(child, absolute + (node.type.name === 'doc' ? 0 : 1) + offset, owner))
+    node.forEach((child, offset) => visit(child, absolute + (node.type.name === 'doc' ? 0 : 1) + offset, owner, card))
   }
   visit(tree, 0)
   return references

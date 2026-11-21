@@ -2,6 +2,7 @@ import type { NoteCorpusPage, NoteCorpusReference, NoteCorpusHit } from '@agentm
 import type { NoteResource } from '@agentmux/core/notebook-catalog'
 import { matchingNoteLinkBlocks, normalizeNoteLinkName, parseNoteWikiQuery } from '@agentmux/core/note-links'
 import { noteKnowledge, parseNoteFile, resolveNoteBlock, type NoteFileDocument } from './note-knowledge.js'
+import { recallOriginsForNote } from './note-document.js'
 import { noteContentSchema } from './note-content-schema.js'
 import { noteSemanticText } from './note-wikilinks.js'
 
@@ -81,18 +82,39 @@ export function deriveNoteCorpus(originals: readonly { resource: NoteResource; d
     const page = byPath.get(locationKey(source.location))!
     // External Markdown edits can introduce text without an anchor. Search the original parsed
     // textblocks rather than the stable-ID map; missing identity never makes read text disappear.
-    noteContentSchema.nodeFromJSON(source.note.content).descendants(node => {
-      if (!node.isTextblock && node.type.name !== 'noteRawBlock') return
+    const find = (node: ReturnType<typeof noteContentSchema.nodeFromJSON>) => {
+      if (!node.isTextblock && node.type.name !== 'noteRawBlock' && node.type.name !== 'noteMathBlock') return null
       const text = noteSemanticText(node), from = text.indexOf(query)
-      if (from < 0) return
-      total++
-      if (hits.length >= limit) return
-      const start = Math.max(0, from - 80), end = Math.min(text.length, from + query.length + 160)
-      hits.push({
-        resource: page.resource, noteId: source.note.noteId, title: source.note.title ?? null,
-        blockId: typeof node.attrs.blockId === 'string' ? node.attrs.blockId : null, revision: source.revision,
-        excerpt: text.slice(start, end), match: { from: from - start, to: from - start + query.length }
-      })
+      return from < 0 ? null : { text, from }
+    }
+    const legacyCards = new Map<string, string>()
+    for (const origin of recallOriginsForNote(source.note).values()) {
+      if (origin.legacyContainerId) legacyCards.set(origin.legacyContainerId, origin.blockId)
+    }
+    noteContentSchema.nodeFromJSON(source.note.content).descendants(node => {
+      let match = find(node)
+      const id = typeof node.attrs.blockId === 'string' ? node.attrs.blockId : null
+      const cardId = node.type.name === 'noteCard' ? id : node.type.name === 'blockquote' && id ? legacyCards.get(id) : undefined
+      if (cardId) {
+        node.descendants(child => {
+          if (match) return false
+          match = find(child)
+          return !match
+        })
+      }
+      if (match) {
+        total++
+        if (hits.length < limit) {
+          const { text, from } = match
+          const start = Math.max(0, from - 80), end = Math.min(text.length, from + query.length + 160)
+          hits.push({
+            resource: page.resource, noteId: source.note.noteId, title: source.note.title ?? null,
+            blockId: cardId ?? id, revision: source.revision,
+            excerpt: text.slice(start, end), match: { from: from - start, to: from - start + query.length }
+          })
+        }
+      }
+      return !cardId
     })
   }
   return { pages, duplicateNoteIds, references, search: { query: query ?? null, hits, total, truncated: total > hits.length }, invalid: knowledge.invalid }

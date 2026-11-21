@@ -1,4 +1,4 @@
-import { recallCardBlocks } from '@agentmux/core/notebook-observation'
+import { recallOriginsForNote } from '@agentmux/client-ui/note/note-document'
 import { AgentMuxError, type NotebookObservationPort, type NoteContentObservation, type NoteContentMetadata, type NotebookGraph, type NotebookGraphParams } from '@agentmux/core'
 import { notebookFingerprint, type NotebookPage, type NotebookState } from '@agentmux/core/notebook-catalog'
 import { noteKnowledge, parseNoteFile, resolveNoteBlock, type NoteFileDocument } from '@agentmux/client-ui/note/note-knowledge'
@@ -251,7 +251,7 @@ export class NotebookObservationOwner implements NotebookObservationPort {
     for (const item of observations) if (sharedIds.has(item.noteId)) { const list = sharedResources.get(item.noteId) ?? []; list.push(item); sharedResources.set(item.noteId, list) }
     const recallCards = knowledge.sources.flatMap(source =>
       selected.has(source.note.noteId) && !duplicateNoteIds.includes(source.note.noteId)
-        ? recallCardBlocks(source.note.content).map(({ blockId, card }) => ({ source: { noteId: source.note.noteId, blockId }, card }))
+        ? Array.from(recallOriginsForNote(source.note).values(), ({ blockId, card }) => ({ source: { noteId: source.note.noteId, blockId }, card }))
         : [])
     this.sharedResources = sharedResources
     this.incompleteSharedScopes = incompleteSharedScopes

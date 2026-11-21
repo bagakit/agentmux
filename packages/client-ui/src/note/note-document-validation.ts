@@ -1,3 +1,4 @@
+import { isMarkdownCardId } from '../lib/markdown-source.js'
 import { NOTE_SCHEMA } from './note-format.js'
 import { NOTE_BLOCK_TYPES, noteContentSchema } from './note-content-schema.js'
 import { readNoteBlockProvenance } from './note-provenance.js'
@@ -33,6 +34,7 @@ export function validateNoteDocument(value: unknown, allowUnanchored = false): n
         else { if (!record(node.attrs) || !identity(node.attrs.blockId) || blocks.has(node.attrs.blockId)) throw new Error('A semantic block identity is missing or duplicated.'); blocks.add(node.attrs.blockId) }
         readNoteBlockProvenance(record(node.attrs) ? node.attrs.provenance : undefined)
       }
+      if (node.type === 'noteCard' && (!record(node.attrs) || !isMarkdownCardId(node.attrs.blockId))) throw new Error('A Recall card needs a valid original block identity.')
       if (node.type === 'blockReference') {
         const attrs = node.attrs
         if (!record(attrs) || !identity(attrs.referenceId) || references.has(attrs.referenceId) || !record(attrs.target) || !identity(attrs.target.noteId) || !identity(attrs.target.blockId) || (attrs.mode !== 'reference' && attrs.mode !== 'embed')) throw new Error('A block reference identity or exact target is invalid.')

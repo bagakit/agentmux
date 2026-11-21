@@ -24,7 +24,7 @@ const provenanceContainers = Extension.create({
   addProseMirrorPlugins() {
     return [new Plugin({ props: { nodeViews: {
       paragraph: provenanceContainerView, heading: provenanceContainerView,
-      listItem: provenanceContainerView, blockquote: provenanceContainerView
+      listItem: provenanceContainerView, blockquote: provenanceContainerView, noteCard: provenanceContainerView
     } } })]
   }
 })

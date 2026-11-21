@@ -1,6 +1,6 @@
 import type { JSONContent } from '@tiptap/core'
 import { NOTE_SCHEMA } from './note-format.js'
-import { recallCardHref, RECALL_SOURCE_LINK_TITLE, type RecallCard } from '@agentmux/core/notebook-observation'
+import { recallCardBlocks, recallCardHref, RECALL_SOURCE_LINK_TITLE, type RecallCard } from '@agentmux/core/notebook-observation'
 import type { NoteSharedMetadata } from '@agentmux/core/note-format'
 export type { NoteLinkTarget, NoteInlineLinkAttributes } from '@agentmux/core/note-links'
 export type { NoteBlockAuthorship, NoteBlockProvenance } from './note-provenance.js'
@@ -32,12 +32,25 @@ export function newNoteDocument(draft: string, noteId: string, blockId: string, 
   return { schema: NOTE_SCHEMA, noteId, ...(title === undefined ? {} : { title }), content: { type: 'doc', content: [{ type: 'paragraph', attrs: { blockId }, ...(content.length ? { content } : {}) }] } }
 }
 
-/** Keep an existing source anchor when adding ordinary Note content to a card. */
-export function recallCardNoteBlock(card: RecallCard, sourceId: string, body?: { containerId: string; blocks: readonly JSONContent[] }): JSONContent {
-  const source: JSONContent = { type: 'paragraph', attrs: { blockId: sourceId },
-    content: [
-      { type: 'text', text: card.title }, { type: 'hardBreak' },
+/** Derived once per observed immutable Note revision. */
+const cardOrigins = new WeakMap<NoteDocument, ReadonlyMap<string, ReturnType<typeof recallCardBlocks<JSONContent>>[number]>>()
+
+export function recallOriginsForNote(note: NoteDocument) {
+  let origins = cardOrigins.get(note)
+  if (!origins) {
+    origins = new Map(recallCardBlocks(note.content).map(occurrence => [occurrence.blockId, occurrence]))
+    cardOrigins.set(note, origins)
+  }
+  return origins
+}
+
+/** Capture uses the same top-level block a person can write directly in Markdown. */
+export function recallCardNoteBlock(card: RecallCard, blockId: string, blocks: readonly JSONContent[] = []): JSONContent {
+  return { type: 'noteCard', attrs: { blockId }, content: [
+    { type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text: card.title }] },
+    ...blocks,
+    { type: 'paragraph', content: [
       { type: 'text', text: 'Original message', marks: [{ type: 'link', attrs: { href: recallCardHref(card), title: RECALL_SOURCE_LINK_TITLE } }] }
     ] }
-  return body?.blocks.length ? { type: 'blockquote', attrs: { blockId: body.containerId }, content: [source, ...body.blocks] } : source
+  ] }
 }

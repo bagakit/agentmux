@@ -59,12 +59,14 @@ export function noteKnowledge(documents: readonly { location: NoteLocation; docu
       tree.descendants((node, _position, parent, index) => {
         const blockId: unknown = node.attrs.blockId
         if (typeof blockId !== 'string') return
-        const position = tree.resolve(_position)
         let list: NoteBlock['list']
         if (['listItem', 'taskItem'].includes(node.type.name) && parent) list = { type: parent.type.name, attrs: { ...parent.attrs }, index, item: true }
-        else if (parent && ['listItem', 'taskItem'].includes(parent.type.name) && position.depth >= 2) {
-          const originalList = position.node(position.depth - 1)
-          list = { type: originalList.type.name, attrs: { ...originalList.attrs }, index: position.index(position.depth - 1), itemType: parent.type.name, itemAttrs: { ...parent.attrs } }
+        else if (parent && ['listItem', 'taskItem'].includes(parent.type.name)) {
+          const position = tree.resolve(_position)
+          if (position.depth >= 2) {
+            const originalList = position.node(position.depth - 1)
+            list = { type: originalList.type.name, attrs: { ...originalList.attrs }, index: position.index(position.depth - 1), itemType: parent.type.name, itemAttrs: { ...parent.attrs } }
+          }
         }
         if (node.type.name === 'noteInclude' && Array.isArray(node.attrs.forwardedBlockIds)) blockForwardings.push(...node.attrs.forwardedBlockIds.map((id: string) => ({ blockId: id, includeBlockId: blockId, noteId: String(node.attrs.noteId) })))
         blocks.set(blockId, { blockId, content: node.toJSON(), text: noteSemanticText(node), ...list ? { list } : {} })

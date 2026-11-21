@@ -11,9 +11,8 @@ import { useModalOverlayContainer } from './Modal.js'
 import { createSemanticIconElement } from '../theme/icons.js'
 
 type AgentNames = Readonly<Record<string, string>>
-type AuthorEntry = { blockId: string; provenance: NoteBlockProvenance | null; reference: boolean; item: boolean; quote: boolean; afterBlock: boolean; human: boolean; agent: boolean; unknown: boolean; label: string }
+type AuthorEntry = { blockId: string; provenance: NoteBlockProvenance | null; scope: 'Item' | 'Quote' | 'Card' | 'Reference' | 'Block'; afterBlock: boolean; human: boolean; agent: boolean; unknown: boolean; label: string }
 type OpenAuthor = { anchor: HTMLButtonElement; entries: AuthorEntry[] }
-const scopeName = (entry: AuthorEntry) => entry.item ? 'Item' : entry.quote ? 'Quote' : entry.reference ? 'Reference' : 'Block'
 const EMPTY_NAMES: AgentNames = {}
 const authorsKey = new PluginKey<DecorationSet>('noteBlockAuthors')
 const authorName = (entry: NoteBlockAuthorship | null | undefined, names: AgentNames) => !entry ? 'Author unconfirmed'
@@ -39,13 +38,17 @@ export function NoteBlockAuthors({ editor, agentNames = EMPTY_NAMES }: { editor:
         const human = !unknown && provenance?.created?.actor.kind !== 'agent' && provenance?.lastEdited?.actor.kind !== 'agent'
         const reference = node.type.name === 'noteInclude' || node.type.name === 'blockReference'
         const item = node.type.name === 'taskItem' || node.type.name === 'listItem'
-        const afterBlock = reference || ['codeBlock', 'table', 'noteRawBlock'].includes(node.type.name)
         const quote = node.type.name === 'blockquote'
-        // Container and paragraph keep separate records behind one nearby footnote.
-        const anchor = (item || quote) && node.firstChild?.type.name === 'paragraph' ? position + node.firstChild.nodeSize
+        const card = node.type.name === 'noteCard'
+        const first = node.firstChild
+        const inline = first && ((item || quote) && first.type.name === 'paragraph' || card && ['heading', 'paragraph'].includes(first.type.name))
+        const afterBlock = reference || card && !inline || ['codeBlock', 'table', 'noteRawBlock'].includes(node.type.name)
+        // Keep container and text attribution at one nearby, selectable footnote.
+        const anchor = inline ? position + first.nodeSize
           : position + node.nodeSize - (node.isLeaf || afterBlock ? 0 : 1)
         const entries = widgets.get(anchor) ?? []
-        entries.push({ blockId: node.attrs.blockId, provenance, reference, item, quote, afterBlock, human,
+        const scope = item ? 'Item' : quote ? 'Quote' : card ? 'Card' : reference ? 'Reference' : 'Block'
+        entries.push({ blockId: node.attrs.blockId, provenance, scope, afterBlock, human,
           agent: entry?.actor.kind === 'agent', unknown, label })
         widgets.set(anchor, entries)
       })
@@ -54,11 +57,11 @@ export function NoteBlockAuthors({ editor, agentNames = EMPTY_NAMES }: { editor:
         button.type = 'button'; button.contentEditable = 'false'; button.className = 'note-block-author nodrag nopan'
         button.dataset.authorBlock = entries[0]!.blockId
         button.dataset.authorBlocks = JSON.stringify(entries.map(entry => entry.blockId))
-        if (entries.some(entry => entry.item)) button.dataset.authorScope = 'item'
+        if (entries.some(entry => entry.scope === 'Item')) button.dataset.authorScope = 'item'
         if (entries.every(entry => entry.human)) button.dataset.humanOnly = ''
         const agent = entries.some(entry => entry.agent), unknown = entries.some(entry => entry.unknown)
         button.append(createSemanticIconElement(agent ? 'object.agent' : unknown ? 'status.unknown' : 'object.user', document, { size: 12 }))
-        const description = entries.map(entry => `${scopeName(entry)} authors: ${entry.label}${entry.unknown && entry.provenance && (entry.provenance.created || entry.provenance.lastEdited) ? ' · some attribution is unconfirmed' : ''}`).join('; ')
+        const description = entries.map(entry => `${entry.scope} authors: ${entry.label}${entry.unknown && entry.provenance && (entry.provenance.created || entry.provenance.lastEdited) ? ' · some attribution is unconfirmed' : ''}`).join('; ')
         button.setAttribute('aria-label', description); button.title = description
         button.setAttribute('aria-haspopup', 'dialog'); button.setAttribute('aria-expanded', 'false')
         button.addEventListener('mousedown', event => event.preventDefault())
@@ -97,10 +100,10 @@ export function NoteBlockAuthors({ editor, agentNames = EMPTY_NAMES }: { editor:
   const close = (restoreFocus = false) => { if (restoreFocus) opened?.anchor.focus({ preventScroll: true }); open(null) }
   return opened && container ? createPortal(<DismissableLayer asChild onEscapeKeyDown={event => { event.preventDefault(); close(true) }} onPointerDownOutside={() => close()} onFocusOutside={() => close()}>
     <div ref={panel} id={id} role="dialog" aria-label="Block authors" tabIndex={-1} className="note-authorship" style={{ visibility: 'hidden' }}>
-      <header><strong>{opened.entries.length > 1 ? 'Authors' : `${scopeName(opened.entries[0]!)} authors`}</strong><button type="button" aria-label="Close block authors" onClick={() => close(true)}>×</button></header>
+      <header><strong>{opened.entries.length > 1 ? 'Authors' : `${opened.entries[0]!.scope} authors`}</strong><button type="button" aria-label="Close block authors" onClick={() => close(true)}>×</button></header>
       {opened.entries.map(record => <section key={record.blockId} data-author-record={record.blockId}>
-        {opened.entries.length > 1 ? <h4>{scopeName(record)} authors</h4> : null}
-        <p>{record.item ? 'Recorded for this saved list item, including its structure and checked state.' : record.quote ? 'Recorded for this saved quotation structure.' : record.reference ? 'Recorded for this saved reference occurrence.' : 'Recorded for the saved content.'}</p>
+        {opened.entries.length > 1 ? <h4>{record.scope} authors</h4> : null}
+        <p>{record.scope === 'Item' ? 'Recorded for this saved list item, including its structure and checked state.' : record.scope === 'Quote' ? 'Recorded for this saved quotation structure.' : record.scope === 'Reference' ? 'Recorded for this saved reference occurrence.' : 'Recorded for the saved content.'}</p>
         <dl>{(['created', 'lastEdited'] as const).map(kind => {
           const entry = record.provenance?.[kind]
           return <div key={kind}><dt>{kind === 'created' ? 'Created by' : 'Last edited by'}</dt><dd>

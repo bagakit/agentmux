@@ -57,18 +57,55 @@ export function recallCardParagraph<Block extends CardBlock<Block>>(block: Block
   return card ? { blockId, card, sourceSeparated: explicit.length > 0 } : null
 }
 
-/** The first source paragraph of an anchored quote owns the card and its remaining Note blocks. */
-export function recallCardBlocks<Block extends CardBlock<Block>>(
-  node: Block
-): { blockId: string; card: RecallCard; body?: readonly Block[] }[] {
-  const cards: { blockId: string; card: RecallCard; body?: readonly Block[] }[] = []
-  function visit(block: Block, container?: readonly Block[]): void {
+/** An optional original conversation link is a dedicated paragraph inside a card. */
+export function recallCardSourceHref<Block extends CardBlock<Block>>(block: Block): string | undefined {
+  if (block.type !== 'paragraph' || !block.content?.length) return undefined
+  const source = sourceLink(block.content[0]!)
+  if (!source?.separate || !block.content.every(fragment => {
+    const link = sourceLink(fragment)
+    return link?.separate && link.href === source.href
+  })) return undefined
+  return source.href
+}
+
+type RecallCardBlock<Block> = { blockId: string; card: RecallCard; body?: readonly Block[]; legacyContainerId?: string }
+
+export function recallOriginInCard<Block extends CardBlock<Block>>(block: Block): RecallCardBlock<Block> | null {
+  const blockId = block.attrs?.blockId
+  if (block.type !== 'noteCard' || typeof blockId !== 'string') return null
+  const children = block.content ?? []
+  const sources = children.flatMap((child, index) => {
+    const href = recallCardSourceHref(child)
+    return href ? [{ href, index }] : []
+  })
+  if (sources.length !== 1) return null
+  const source = sources[0]!
+  const heading = children[0]?.type === 'heading' ? children[0] : undefined
+  const title = heading?.content?.map(node => node.text ?? ' ').join('').trim() || 'Reading point'
+  const card = readRecallCard(source.href, title)
+  if (!card) return null
+  const body = children.filter((child, index) => child !== heading && index !== source.index)
+  return { blockId, card, ...(body.length ? { body } : {}) }
+}
+
+/** Conversation origins projected from saved blocks. Older addresses retain their original source anchor. */
+export function recallCardBlocks<Block extends CardBlock<Block>>(node: Block): RecallCardBlock<Block>[] {
+  const cards: RecallCardBlock<Block>[] = []
+  function visit(block: Block, container?: Block): void {
+    if (block.type === 'noteCard') {
+      const occurrence = recallOriginInCard(block)
+      if (occurrence) cards.push(occurrence)
+      return
+    }
     const occurrence = recallCardParagraph(block)
+    const legacyContainerId = container?.attrs?.blockId
+    const body = container?.content?.slice(1)
     if (occurrence) cards.push({ blockId: occurrence.blockId, card: occurrence.card,
-      ...(container && container.length > 1 ? { body: container.slice(1) } : {}) })
-    const children = block.content
-    const quote = block.type === 'blockquote' && typeof block.attrs?.blockId === 'string' ? children : undefined
-    children?.forEach((child, index) => visit(child, index === 0 ? quote : undefined))
+      ...(typeof legacyContainerId === 'string' ? { legacyContainerId } : {}),
+      ...(body?.length ? { body } : {}) })
+    if (block.type === 'paragraph' || block.type === 'heading' || block.type === 'codeBlock') return
+    const quote = block.type === 'blockquote' && typeof block.attrs?.blockId === 'string' ? block : undefined
+    block.content?.forEach((child, index) => visit(child, index === 0 ? quote : undefined))
   }
   visit(node)
   return cards
