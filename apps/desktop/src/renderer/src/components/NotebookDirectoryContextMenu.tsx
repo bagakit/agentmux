@@ -2,8 +2,10 @@ import * as ContextMenu from '@radix-ui/react-context-menu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useRef, type ReactNode } from 'react'
 import type { NotebookPage } from '@agentmux/core/notebook-catalog'
+import { copyRecallLink } from '../lib/recall-object-links'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
+const LinkIcon = semanticIconComponent('object.link')
 const ThemeObjectConversationIcon = semanticIconComponent('object.conversation')
 
 
@@ -20,7 +22,7 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
     const button = node instanceof Element ? node.closest<HTMLButtonElement>('button[data-note-id]') : null
     return button && container.current?.contains(button) ? button : null
   }
-  if (!onTalk) return children
+  if (!pages.length) return children
   return <ContextMenu.Root>
     <ContextMenu.Trigger asChild ref={container} onContextMenu={event => {
       const button = noteButton(event.target), page = button && pages.find(page => page.noteId === button.dataset.noteId)
@@ -43,7 +45,7 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
           if (!handoff.current && !outside.current && target.current?.button.isConnected) target.current.button.focus()
         }}
         onPointerUpCapture={event => { if (event.button === 2) { event.preventDefault(); event.stopPropagation() } }}>
-        <ContextMenu.Item className="tab-context-menu__item" onSelect={() => {
+        {onTalk && <ContextMenu.Item className="tab-context-menu__item" onSelect={() => {
           const original = target.current
           if (!original) return
           handoff.current = true
@@ -52,7 +54,11 @@ export function NotebookDirectoryContextMenu({ pages, onTalk, children }: {
           })
         }}>
           <ThemeObjectConversationIcon size={14} /><span>Talk with Agent</span>
-        </ContextMenu.Item>
+        </ContextMenu.Item>}
+        <ContextMenu.Item className="tab-context-menu__item" onSelect={() => {
+          const page = target.current?.page
+          if (page) void copyRecallLink(page.noteId)
+        }}><LinkIcon size={14} /><span>Copy Note link</span></ContextMenu.Item>
       </ContextMenu.Content>
     </DocumentOverlayPortal>
   </ContextMenu.Root>

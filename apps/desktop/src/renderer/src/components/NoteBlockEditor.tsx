@@ -32,6 +32,7 @@ import { useNotebookLibrary } from '../lib/notebook-library'
 import { useSavedNote } from '../lib/saved-note-read'
 import { useNoteSourceTitle } from '../lib/note-source-name'
 import { MONACO_THEME_ID } from '../lib/monaco-theme'
+import { copyRecallLink } from '../lib/recall-object-links'
 import { noteRecallCardView } from '../lib/note-recall-card-view'
 import type { RecallCard } from '@agentmux/core/notebook-observation'
 import '../styles/recall-knowledge-card.css'
@@ -130,19 +131,25 @@ function NoteReferenceView({ node }: NodeViewProps) {
         {needsRead && !observed ? 'Reading original block…' : observed && needsRead && 'issue' in observed ? <>{observed.issue} <button type="button" onClick={retry}>Retry original block</button></> : resolution.message}
       </p>
       : reference.mode === 'embed' || resolution.block.content.type === 'noteInclude' || showDirectContent && resolution.block.content.type === 'noteCard' || legacyCard ? <ReferenceContext.Provider value={{ ...context, knowledge, trail: [...context.trail, key] }}>
-        <NoteFileContext.Provider value={resolveNoteSourceResource(parentResource, resolution.source.location)}><ReadOnlyBlock content={legacyCard?.content ?? resolution.block.content} /></NoteFileContext.Provider>
+        <NoteFileContext.Provider value={resolveNoteSourceResource(parentResource, resolution.source.location)}><ReadOnlyBlock content={legacyCard?.content ?? resolution.block.content} noteId={resolution.source.note.noteId} /></NoteFileContext.Provider>
       </ReferenceContext.Provider> : <p className="note-reference__excerpt">{resolution.block.text || 'Empty block'}</p>}
   </NodeViewWrapper>
 }
 
-export function ReadOnlyBlock({ content, label = 'Original block, read only' }: { content: JSONContent; label?: string }) {
+export function ReadOnlyBlock({ content, label = 'Original block, read only', noteId }: { content: JSONContent; label?: string; noteId?: string }) {
   const ownerDocument = useWorkbenchDocument()
   const agentNames = useAppStore(state => state.agentNames)
   // A list item requires its schema container even when its subtree is the requested projection.
   const doc = useMemo(() => content.type === 'doc' ? content : ({ type: 'doc', content: [content.type === 'listItem' ? { type: 'bulletList', content: [content] } : content.type === 'taskItem' ? { type: 'taskList', content: [content] } : content] }), [content])
   const context = useContext(ReferenceContext), openLink = useRef(context?.onOpenLink); openLink.current = context?.onOpenLink
   const openRecall = useRef(context?.onOpenRecall); openRecall.current = context?.onOpenRecall
-  const editor = useEditor({ extensions: [...noteRichContentExtensions().map(extension => extension.name === NoteIncludeNode.name ? includeExtension(true) : extension.name === NoteBlockReferenceNode.name ? referenceExtension() : extension.name === NoteInlineLinkNode.name ? inlineLinkExtension() : extension), noteWikiLiteralExtension(link => openLink.current?.(link)), ...(context?.onOpenRecall ? [noteRecallCardView(card => openRecall.current?.(card))] : [])], content: doc, editable: false,
+  const resource = useNoteFileResource()
+  const original = useRef({ resource, noteId }); original.current = { resource, noteId }
+  const editor = useEditor({ extensions: [...noteRichContentExtensions().map(extension => extension.name === NoteIncludeNode.name ? includeExtension(true) : extension.name === NoteBlockReferenceNode.name ? referenceExtension() : extension.name === NoteInlineLinkNode.name ? inlineLinkExtension() : extension), noteWikiLiteralExtension(link => openLink.current?.(link)), ...(context?.onOpenRecall || noteId && resource ? [noteRecallCardView(card => openRecall.current?.(card),
+    noteId && resource ? blockId => {
+      const held = original.current
+      return held.noteId && held.resource ? copyRecallLink(held.noteId, blockId, held.resource) : Promise.resolve(false)
+    } : undefined)] : [])], content: doc, editable: false,
     editorProps: { attributes: { class: 'note-embedded-content', 'aria-label': label } } }, [label])
   useLayoutEffect(() => { if (editor && !editor.isDestroyed) editor.view.updateRoot() }, [editor, ownerDocument])
   const [issue, setIssue] = useState<string | null>(null), snapshot = useRef<NoteSnapshotSync | null>(null)
@@ -187,7 +194,12 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
   const [, setFoldRevision] = useState(0)
   const folded = useRef(new Set<string>())
   const wikiHandlers = useRef<{ created(link: NoteInlineLinkAttributes, previousReferenceId?: string): void; keyDown(event: KeyboardEvent): boolean; open(link: NoteLinkOpenRequest): void }>({ created() {}, keyDown: () => false, open() {} })
-  const extensions = useMemo(() => [...noteEditorExtensions(() => folded.current), noteWikiInputExtension((link, previous) => wikiHandlers.current.created(link, previous)), noteWikiLiteralExtension(link => wikiHandlers.current.open(link)), ...(openRecall.current ? [noteRecallCardView(card => openRecall.current?.(card))] : [])], [])
+  const cardResource = useNoteFileResource()
+  const cardSource = useRef(cardResource); cardSource.current = cardResource
+  const extensions = useMemo(() => [...noteEditorExtensions(() => folded.current), noteWikiInputExtension((link, previous) => wikiHandlers.current.created(link, previous)), noteWikiLiteralExtension(link => wikiHandlers.current.open(link)), ...(openRecall.current || cardSource.current ? [noteRecallCardView(card => openRecall.current?.(card), cardSource.current ? blockId => {
+    const resource = cardSource.current
+    return resource ? copyRecallLink(props.current.note.noteId, blockId, resource) : Promise.resolve(false)
+  } : undefined)] : [])], [])
   const publishContent = (editor: Editor, before: JSONContent) => {
     // The IME owns its intermediate text. Wiki attributes are canonicalized only
     // after composition ends, before this original onChange publishes a draft.

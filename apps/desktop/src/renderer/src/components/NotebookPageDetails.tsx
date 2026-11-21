@@ -1,3 +1,4 @@
+import { copyRecallLink } from '../lib/recall-object-links'
 import { presentKnowledgeSurface, sameKnowledgeSelections } from '../lib/knowledge-surface-navigation'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { TextInput } from '@agentmux/client-ui/input'
@@ -134,6 +135,7 @@ export function NotebookPageDetails({ page, sourceTitle, sourceDirty = false, sa
           <Menu.Group aria-label="Page organization"><Menu.Item className="tab-context-menu__item" aria-label="Move page" onSelect={() => openPanel('move')}><ThemeActionMoveToFolderIcon size={14} /><span>Move page</span></Menu.Item></Menu.Group>
           <Menu.Separator className="tab-context-menu__separator" />
           <Menu.Group aria-label="Page information">
+            <Menu.Item className="tab-context-menu__item" onSelect={() => void copyRecallLink(page.noteId)}><ThemeObjectLinkIcon size={14} /><span>Copy Note link</span></Menu.Item>
             <Menu.Item className="tab-context-menu__item" aria-label="Page sources" onSelect={() => openPanel('sources')}><ThemeObjectLinkIcon size={14} /><span>Sources{page.sources.length ? ` · ${page.sources.length}` : ''}</span></Menu.Item>
             <Menu.Item className="tab-context-menu__item" aria-label="Page activity" onSelect={() => openPanel('history')}><ThemeObjectHistoryIcon size={14} /><span>Page activity</span></Menu.Item>
           </Menu.Group>

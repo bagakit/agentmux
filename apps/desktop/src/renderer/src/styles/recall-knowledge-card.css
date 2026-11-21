@@ -101,3 +101,21 @@
 .recall-original-record:has(.activity-feed--compact-unavailable) { height: auto; }
 .recall-original-record > p[role="status"] { font-size: var(--fs-meta); }
 .recall-original-record:has(.activity-feed--compact-unavailable) > p[role="status"] { display: none; }
+
+
+.recall-card-reference-actions { display: flex; align-items: center; gap: var(--sp-2); }
+.recall-card-link-copy {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  margin-inline-start: var(--sp-1);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-3);
+  vertical-align: middle;
+  cursor: pointer;
+}
+.recall-card-link-copy:is(:hover, :focus-visible) { color: var(--text); background: var(--wash-1); }

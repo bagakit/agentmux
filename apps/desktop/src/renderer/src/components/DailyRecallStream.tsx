@@ -67,7 +67,7 @@ function DailyPage({ page, active, estimatedHeight, sourceName, openLink, openSo
     <NoteReferenceScope active={active} knowledge={result.knowledge} sourceName={sourceName} onOpenLink={openLink} onOpenRecall={openSource}
       onOpenTarget={target => { void openLink({ text: target.noteId, target }) }}
       onOpen={(source, blockId) => { void openLink({ text: sourceName(source) ?? source.location.path, target: { noteId: source.note.noteId, blockId } }) }}>
-      <ReadOnlyBlock content={result.note.content} label="Daily Note, read only" />
+      <ReadOnlyBlock content={result.note.content} noteId={page.noteId} label="Daily Note, read only" />
     </NoteReferenceScope>
   </NoteFileContext.Provider>
 }

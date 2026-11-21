@@ -3,7 +3,7 @@ import { recallCardParagraph, recallOriginInCard, recallCardSourceHref, recallCa
 import { createSemanticIconElement } from '@agentmux/client-ui/icons'
 
 /** Show the source action at its existing paragraph without changing the editable document. */
-export function noteRecallCardView(open: (card: RecallCard) => void) {
+export function noteRecallCardView(open: (card: RecallCard) => void, copy?: (blockId: string) => Promise<boolean>) {
   return Extension.create({
     name: 'noteRecallCard',
     onBeforeCreate({ editor }) {
@@ -36,8 +36,28 @@ export function noteRecallCardView(open: (card: RecallCard) => void) {
         shouldUpdate: ({ tr }) => tr.docChanged,
         create: ({ state }) => {
           const decorations: Decoration[] = []
+          const copyAt = (position: number, blockId: string) => {
+            if (!copy) return
+            decorations.push(Decoration.Widget(position, view => {
+              const button = view.dom.ownerDocument.createElement('button')
+              button.type = 'button'
+              button.className = 'recall-card-link-copy'
+              button.contentEditable = 'false'
+              button.title = 'Copy card link'
+              button.setAttribute('aria-label', button.title)
+              button.append(createSemanticIconElement('object.link', view.dom.ownerDocument, { size: 14 }))
+              button.addEventListener('click', () => { void copy(blockId).then(copied => {
+                button.title = copied ? 'Card link copied' : 'Copy card link'
+                button.setAttribute('aria-label', button.title)
+              }) })
+              return button
+            }, { side: -1, marks: [], stopEvent: () => true, ignoreSelection: true, key: 'recall-copy:' + blockId }))
+          }
           state.doc.descendants((node, pos, parent, index) => {
             if (node.type.name === 'noteCard') {
+              const first = node.firstChild
+              if (typeof node.attrs.blockId === 'string') copyAt(first?.isTextblock && first.type.name !== 'codeBlock'
+                ? pos + 1 + first.nodeSize - 1 : pos + 1, node.attrs.blockId)
               if (recallOriginInCard(node.toJSON())) node.forEach((child, offset) => {
                 if (recallCardSourceHref(child.toJSON())) {
                   const start = pos + 1 + offset
@@ -54,6 +74,7 @@ export function noteRecallCardView(open: (card: RecallCard) => void) {
             if (index === 0 && parent?.type.name === 'blockquote' && parent.attrs.blockId) {
               decorations.push(Decoration.Node(pos - 1, pos - 1 + parent.nodeSize, { class: 'note-recall-card' }))
             }
+            copyAt(pos + node.nodeSize - 1, occurrence.blockId)
             if (occurrence.sourceSeparated) return
             decorations.push(Decoration.Widget(pos + node.nodeSize - 1, view => {
               const button = view.dom.ownerDocument.createElement('button')
