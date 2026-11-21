@@ -57,4 +57,57 @@ describe('File format integration keeps original current draft', () => {
     await click('Preview'); await check(() => expect(workers).toHaveLength(2)); await act(async () => root.render(<FileSurfaceView tabId={id} surface={file} visible={false} />)); await settle()
     expect(workers[1]?.terminate).toHaveBeenCalled(); expect(container.querySelector('.notebook-preview,.file-data-preview')).toBeNull(); expect(api.files.write).not.toHaveBeenCalled(); expect(api.files.readPreview).not.toHaveBeenCalled()
   })
+
+  it.each([
+    { path: 'sample.csv', draft: 'Name;Value\n"Ada";001\n"Bo";002', initial: 'auto', recovery: ';' },
+    { path: 'sample.tsv', draft: 'Name,Value\n"Ada",001\n"Bo",002', initial: '\t', recovery: ',' }
+  ])('recovers $path in the same table preview without writing the original draft', async ({ path, draft, initial, recovery }) => {
+    const id = fileTabId('workspace', path)
+    const file: FileWorkbenchSurface = { regionId: initialWorkbenchRegionId(id), workspaceId: 'workspace', path, kind: 'file' }
+    const key = documentKey('workspace', path)
+    useAppStore.setState({
+      config: composerConfig, tabs: { [id]: createWorkbenchTab(id, file) }, layouts: { workspace: createWorkspaceLayout('group', [id]) },
+      activeWorkspaceId: 'workspace', mainSurface: 'workbench', documents: { [key]: { path, content: 'saved source', revision: 'native-original' } },
+      dirtyDocuments: {}, documentIssues: {}, editorRegionModes: {}, documentGenerations: {}, savingDocuments: {}
+    })
+    await act(async () => root.render(<FileSurfaceView tabId={id} surface={file} />))
+    await check(() => expect(container.querySelector('textarea')).not.toBeNull())
+    await act(async () => useAppStore.getState().updateDocument(id, draft, file.regionId))
+    const original = useAppStore.getState().documents[key]
+    await click('Preview')
+
+    const selector = 'select[aria-label="Table separator"]'
+    await check(() => {
+      if (initial === 'auto') expect(container.querySelector('table')).not.toBeNull()
+      else expect(container.querySelector('[role="alert"]')?.textContent).toContain('Trailing quote')
+    })
+    const select = container.querySelector<HTMLSelectElement>(selector)!
+    expect(select?.value).toBe(initial)
+    select.focus()
+    const choose = async (value: string) => {
+      await act(async () => {
+        select.value = value
+        select.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    }
+    if (initial === 'auto') await choose(',')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Trailing quote')
+    expect(container.querySelector('table')).toBeNull()
+    expect(container.querySelector(selector)).toBe(select)
+    expect(select.value).toBe(initial === 'auto' ? ',' : initial)
+    expect(document.activeElement).toBe(select)
+
+    await choose(recovery)
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect([...container.querySelectorAll('td')].map(cell => cell.textContent)).toEqual(['Ada', '001', 'Bo', '002'])
+    expect(container.querySelector(selector)).toBe(select)
+    expect(document.activeElement).toBe(select)
+    expect(useAppStore.getState().documents[key]).toBe(original)
+    expect(useAppStore.getState().dirtyDocuments[key]).toBe(true)
+    expect(useAppStore.getState().tabs[id]?.regions[file.regionId]).toBe(file)
+    expect(api.files.write).not.toHaveBeenCalled()
+    expect(api.files.readPreview).not.toHaveBeenCalled()
+    await click('Source')
+    expect(container.querySelector('textarea')?.value).toBe(draft)
+  })
 })
