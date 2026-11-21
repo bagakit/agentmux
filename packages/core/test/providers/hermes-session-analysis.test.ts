@@ -12,6 +12,7 @@ import { CtxmuxRunAdapter } from '../../src/ctxmux-run-adapter.js'
 import { defaultAgentMuxHookPort } from '../../src/runtime-paths.js'
 import type { AgentMuxStoredAgentSession } from '../../src/types.js'
 import { HERMES_HOOKS } from '../../src/providers/hermes.js'
+import { renderAmuxProtocol } from '../../src/amux-protocol.js'
 
 describe('Hermes session analysis and native history', () => {
   let tempDir: string
@@ -107,8 +108,8 @@ describe('Hermes session analysis and native history', () => {
         INSERT INTO messages (session_id, role, content, tool_name, tool_call_id, timestamp)
         VALUES ('sess-main', 'tool', 'package.json' || char(10) || 'src' || char(10), 'terminal', 'call-1', ${String((upstreamFixtureEpoch(1, 4803, 300) / 1_000))});
 
-        INSERT INTO messages (session_id, role, content, timestamp)
-        VALUES ('sess-main', 'assistant', 'Directory contains package.json and src', ${String((upstreamFixtureEpoch(1, 4804, 400) / 1_000))});
+        INSERT INTO messages (session_id, role, content, timestamp, finish_reason)
+        VALUES ('sess-main', 'assistant', 'Directory contains package.json and src', ${String((upstreamFixtureEpoch(1, 4804, 400) / 1_000))}, 'stop');
 
         INSERT INTO messages (session_id, role, content, timestamp, active)
         VALUES ('sess-main', 'user', 'Rewound text', ${String((upstreamFixtureEpoch(1, 4806, 600) / 1_000))}, 0);
@@ -121,6 +122,15 @@ describe('Hermes session analysis and native history', () => {
         Buffer.from('\x00json:[{"type":"text","text":"Analyze chart"},{"type":"image_url","image_url":{"url":"https://example.com/chart.png"}}]'),
         (upstreamFixtureEpoch(1, 4805, 500) / 1_000)
       )
+      const answer = 'The chart has two series.'
+      const followUp = 'Which series grew faster?'
+      const savedAnswer = `${answer}\n\n${renderAmuxProtocol('follow-ups', 'wire', { json: JSON.stringify([followUp]) })}`
+      // Hermes could deliver this mixed row as the final answer and end the stored history at its tool result.
+      db.prepare('INSERT INTO messages (session_id, role, content, timestamp, finish_reason, tool_calls) VALUES (?, ?, ?, ?, ?, ?)')
+        .run('sess-main', 'assistant', savedAnswer, upstreamFixtureEpoch(1, 4806, 601) / 1_000, 'tool_calls',
+          JSON.stringify([{ id: 'call-2', type: 'function', function: { name: 'memory', arguments: '{}' } }]))
+      db.prepare('INSERT INTO messages (session_id, role, content, tool_name, tool_call_id, timestamp) VALUES (?, ?, ?, ?, ?, ?)')
+        .run('sess-main', 'tool', 'saved', 'memory', 'call-2', upstreamFixtureEpoch(1, 4806, 602) / 1_000)
       db.close()
       const dbBytesBefore = await readFile(dbPath)
 
@@ -158,7 +168,7 @@ describe('Hermes session analysis and native history', () => {
       expect(page.source).toEqual({ providerId: 'hermes', nativeSessionId: 'sess-main' })
       expect(page.nextCursor).toBeNull()
 
-      expect(page.items).toHaveLength(5)
+      expect(page.items).toHaveLength(7)
 
       // Item 0: user text
       expect(page.items[0]).toMatchObject({
@@ -188,12 +198,12 @@ describe('Hermes session analysis and native history', () => {
         startedAt: Math.round((upstreamFixtureEpoch(1, 4803, 300) / 1_000) * 1000)
       })
 
-      // Item 3: assistant final response
       expect(page.items[3]).toMatchObject({
         kind: 'assistant-message',
         contentParts: [{ kind: 'text', text: 'Directory contains package.json and src' }],
         startedAt: Math.round((upstreamFixtureEpoch(1, 4804, 400) / 1_000) * 1000)
       })
+      expect(page.items[3]).not.toHaveProperty('messagePhase')
 
       // Item 4: user multimodal message
       expect(page.items[4]).toMatchObject({
@@ -204,6 +214,20 @@ describe('Hermes session analysis and native history', () => {
         ],
         startedAt: Math.round((upstreamFixtureEpoch(1, 4805, 500) / 1_000) * 1000)
       })
+
+      const mixed = {
+        kind: 'assistant-message',
+        contentParts: [
+          { kind: 'tool-call', name: 'memory', callId: 'call-2' },
+          { kind: 'text', text: savedAnswer, readingRange: { start: 0, end: answer.length } }
+        ],
+        followUpPrompts: [followUp]
+      }
+      expect(page.items[5]).toMatchObject(mixed)
+      expect(page.items[5]).not.toHaveProperty('messagePhase')
+      expect(page.items[6]).toMatchObject({ kind: 'activity', contentParts: [{ kind: 'tool-result', callId: 'call-2', output: 'saved' }] })
+      const wire = await client.readAgentSessionHistory({ hostId: 'local', agentSessionId: 'hermes-session-1', source: 'native', limit: 10 })
+      expect(wire.items[5]).toEqual({ kind: 'item', item: page.items[5] })
 
       const dbBytesAfter = await readFile(dbPath)
       expect(dbBytesAfter.equals(dbBytesBefore)).toBe(true)
@@ -996,6 +1020,7 @@ describe('Hermes session analysis and native history', () => {
         kind: 'tool-call',
         name: 'run_tool',
         input: '{"flag":true,"count":42}',
+        contentEligibility: 'public',
         callId: 'call-obj-1'
       })
     })
@@ -1066,10 +1091,10 @@ describe('Hermes session analysis and native history', () => {
       const page = await client.sessionHistoryPage('hermes-interleaved-session', { limit: 1 })
       expect(page.items).toHaveLength(1)
       expect(page.items[0]!.contentParts).toEqual([
-        { kind: 'text', text: 'before image' },
-        { kind: 'resource', resourceType: 'image', reference: 'ordered-image' },
-        { kind: 'text', text: 'after image before file' },
-        { kind: 'resource', resourceType: 'file', reference: fixturePath("ordered-file"), label: fixturePath("ordered-file") }
+        { kind: 'text', text: 'before image', contentEligibility: 'unconfirmed' },
+        { kind: 'resource', resourceType: 'image', reference: 'ordered-image', contentEligibility: 'unconfirmed' },
+        { kind: 'text', text: 'after image before file', contentEligibility: 'unconfirmed' },
+        { kind: 'resource', resourceType: 'file', reference: fixturePath("ordered-file"), label: fixturePath("ordered-file"), contentEligibility: 'unconfirmed' }
       ])
     })
 
