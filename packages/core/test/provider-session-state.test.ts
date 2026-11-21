@@ -27,6 +27,8 @@ it('public inspection separates an ended main from confirmed child work despite 
   expect(result.status?.session.currentActivity?.state).toBe('unknown')
   expect(agentTurnCompletionIdentity(result.status!.session)).toBeUndefined()
   expect(parseRpcNativeResult('agent.inspect', result, params)).toEqual(result)
+  const malformed = { ...result, status: { ...result.status, capabilities: { ...result.status!.capabilities, unknownFlag: true } } }
+  expect(() => parseRpcNativeResult('agent.inspect', malformed, params)).toThrowError(expect.objectContaining({ code: 'CONTROL_PROTOCOL_ERROR' }))
 })
 
 it('child settlement preserves main identity and does not manufacture a successful main result', async () => {
