@@ -7,6 +7,16 @@ import { aliases, installedDependency, root } from '../scripts/fixtures/settings
 const evidence = process.env.AGENTMUX_SETTINGS_RUNTIME_TEST_RECEIPT
 const mutant = process.env.AGENTMUX_SETTINGS_RUNTIME_MUTANT
 const runtimeEdits = {
+  'provider-structured-choices': {
+    file: 'ProviderComparisonPane.tsx',
+    before: "choice => choice.id !== 'terminal'",
+    after: '() => true'
+  },
+  'provider-fixed-acp': {
+    file: 'ProviderComparisonPane.tsx',
+    before: "entry.acpStrategy.kind === 'adapter' ? 'ACP' : ''",
+    after: "''"
+  },
   'host-search': {
     file: 'HostProjectsPane.tsx',
     before: 'clearLabel="Clear project filter"',

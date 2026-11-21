@@ -68,6 +68,44 @@ it('compares the selected Host and hands off the exact Provider even when anothe
   expect(open).toHaveBeenCalledExactlyOnceWith('remote', 'grok')
 })
 
+it('shows declared structured choices and fixed ACP independently of base permissions and Executor inventory', async () => {
+  const terminal = { id: 'terminal', label: 'Terminal interface' }
+  const adapter = { kind: 'adapter' as const }
+  const interaction = (choices: AgentCatalogEntry['launchOptions'][number]['choices']) => ({
+    id: 'interaction', label: 'Choose interface', choices
+  })
+  const local = catalog('local',
+    { ...entry('native-example', 'Native Example', 'streaming', 'respond'),
+      launchOptions: [interaction([terminal, { id: 'rpc', label: 'Native RPC' }, { id: 'alternate', label: 'Alternate' }])] },
+    { ...entry('adapter-example', 'Adapter Example', 'streaming', 'observe'), acpStrategy: adapter },
+    { ...entry('terminal-example', 'Terminal Example', 'unavailable', 'none'),
+      acpStrategy: adapter, launchOptions: [interaction([terminal])] },
+    { ...entry('no-declaration', 'No Declaration', 'unavailable', 'none'), launchOptions: [{
+      id: 'permission-mode', label: 'Permission mode', choices: [{ id: 'structured', label: 'Unrelated capability' }]
+    }] })
+  const read = vi.spyOn(api.providers, 'forHost').mockResolvedValue(local)
+  const inventory = vi.spyOn(api.executors, 'discover').mockRejectedValue(new Error('Executor inventory unavailable'))
+  const detect = vi.spyOn(api.executors, 'detect')
+  await dom.render(<ProviderComparisonPane active hosts={hosts} onExecutors={vi.fn()} onHooks={vi.fn()} />)
+  const headers = [...dom.container.querySelectorAll('th[scope="col"]')].map(header => header.textContent)
+  const mode = headers.indexOf('Structured mode'), permission = headers.indexOf('Base permissions')
+  expect(mode).toBeGreaterThan(0)
+  expect(permission).toBeGreaterThan(0)
+  const cell = (id: string, index: number) =>
+    dom.container.querySelector<HTMLTableRowElement>(`tbody tr[data-provider-id="${id}"]`)!.cells[index]!
+  const fact = (id: string, index: number) => cell(id, index).querySelector('.provider-comparison__fact')?.textContent
+  expect(fact('native-example', mode)).toBe('Native RPC, Alternate')
+  expect(fact('adapter-example', mode)).toBe('ACP')
+  expect(fact('terminal-example', mode)).toBe('None declared')
+  expect(fact('no-declaration', mode)).toBe('None declared')
+  expect(cell('native-example', mode).querySelector('.provider-comparison__cell-title')?.textContent).toBe('Structured mode')
+  expect(fact('native-example', permission)).toBe('Respond')
+  expect(fact('native-example', headers.indexOf('Executors'))).toBe('Unconfirmed')
+  expect(read).toHaveBeenCalledExactlyOnceWith('local')
+  expect(inventory).toHaveBeenCalledExactlyOnceWith('local', { refresh: false })
+  expect(detect).not.toHaveBeenCalled()
+})
+
 it('filters names, identifiers and executable commands and preserves an arbitrary comparison selection', async () => {
   const local = catalog('local', entry('codex', 'Codex', 'streaming', 'respond'), entry('grok', 'Grok', 'complete-events', 'observe'),
     { ...entry('antigravity', 'Antigravity', 'complete-events', 'observe'), executable: 'agy' })
