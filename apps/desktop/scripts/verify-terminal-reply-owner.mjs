@@ -47,7 +47,7 @@ const dsr = `${ESC}[3;7R`
 const da = `${ESC}[?1;2c`
 const reply = Buffer.from(dsr + da)
 const ready = 'REPLY_FIXTURE_READY'
-const phases = Object.fromEntries(['A', 'C', 'D'].map(command => [command,
+const phases = Object.fromEntries(['A', 'C', 'D', 'E'].map(command => [command,
   `${ESC}[2J${ESC}[3;7H${ESC}[6n${ESC}[cREPLY_FIXTURE_${command}`
 ]))
 const grid = { rows: 24, cols: 80 }
@@ -168,6 +168,57 @@ async function live(command, presenting, label) {
   }
 }
 
+async function observeIndependentRun(child) {
+  const peerTranscript = join(root, 'peer-input')
+  const peerReady = 'REPLY_PEER_READY'
+  const prefix = `${ESC}[2J${ESC}[5;11H${ESC}[6`
+  const suffix = 'nREPLY_PEER_END'
+  const peerReply = `${ESC}[5;11R`
+  const peer = await start(process.execPath, [child, peerTranscript, peerReady, JSON.stringify({ B: prefix, E: suffix })],
+    grid, nativeReplies ? 'native_dsr_da' : undefined)
+  assert.notEqual(peer.id, original.id)
+  assert.notEqual(peer.pid, original.pid)
+  const from = Buffer.byteLength(peerReady)
+  const split = from + Buffer.byteLength(prefix)
+  const through = split + Buffer.byteLength(suffix)
+  await waitFor('second child ready', () => client.status(peer.id), run => run.latest_output_bytes === from)
+  await client.input(peer.id, 'B')
+  const incomplete = await waitFor('second child sent an incomplete query', () => client.status(peer.id), run => run.latest_output_bytes === split)
+  assert.equal(incomplete.attachments, 0)
+  if (nativeReplies) {
+    const { observation } = await client.observeTerminalReplies(peer.id, from)
+    assert.equal(observation.through_output_byte, split)
+    assert.deepEqual(observation.replies, [])
+  }
+  // Keep the second parser's incomplete sequence open while the first PTY queries and receives its replies.
+  await live('E', views, 'original terminal replies while a different Run has an incomplete query')
+  await client.input(peer.id, 'E')
+  const completed = await waitFor('second child completed the query', () => client.status(peer.id), run => run.latest_output_bytes === through)
+  assert.equal(completed.attachments, 0)
+  await client.input(peer.id, '#')
+  const actual = await waitFor('second child received its independent input fence', () => readFile(peerTranscript), bytes => bytes.includes('#'))
+  const expected = Buffer.from(`BE${peerReply}#`)
+  const passed = actual.equals(expected)
+  const label = 'real split query stays on the second, unattached Run'
+  receipt.cases.push({ label, presentations: 0, expectedHex: expected.toString('hex'), actualHex: actual.toString('hex'), passed })
+  if (!passed) receipt.failures.push(`${label}: second child input differs from the expected reply bytes`)
+  if (nativeReplies) {
+    const { observation } = await client.observeTerminalReplies(peer.id, from)
+    assert.equal(observation.run_id, peer.id)
+    assert.equal(observation.process_id, peer.pid)
+    assert.equal(observation.through_output_byte, through)
+    assert.equal(observation.applied_input_bytes, expected.length)
+    assert.deepEqual(observation.replies, [{ query_end_byte: split + 1,
+      outcome: { state: 'applied', applied_range: { start_byte: 2, end_byte: 2 + Buffer.byteLength(peerReply) } } }])
+    receipt.cases.at(-1).nativeReplyRangesVerified = true
+  }
+  await client.input(peer.id, 'q')
+  const ended = await waitFor('second child exited', () => client.status(peer.id), run => run.state.type === 'exited')
+  assert.equal(ended.pid, peer.pid)
+  assert.equal(ended.state.code, 0)
+  assert.deepEqual(await readFile(peerTranscript), Buffer.concat([actual, Buffer.from('q')]))
+}
+
 try {
   await mkdir(state, { mode: 0o700 })
   daemon = spawn(daemonPath, ['--socket', socket, '--state-dir', state], {
@@ -202,6 +253,7 @@ try {
   await observe('manual input shaped like a device reply', Buffer.from(dsr), async () => {
     await client.input(views[0].run.id, dsr)
   }, views)
+  await observeIndependentRun(child)
 
   await client.input(original.id, 'q')
   const ended = await waitFor('original child exited', () => client.status(original.id), run => run.state.type === 'exited')
