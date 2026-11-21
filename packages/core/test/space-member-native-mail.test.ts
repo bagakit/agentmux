@@ -49,6 +49,22 @@ it.each([false, true])('original member mail reads only its Runtime-qualified pa
     expect(await call('message.read', { ...participant, messageId, field: 'body', maxBytes: 4096 })).toMatchObject({ field: { envelope: { messageId } } })
     expect(await call('message.dispatch.read', { ...participant, sourceMessageId: messageId })).toMatchObject({ dispatch: { sourceMessageId: messageId } })
   }
+  const owner = await (foreign ? f.d.authority : f.b.authority).identity()
+  for (const [messageId, deliveryMode] of [['arrived-reply', 'reference'], ['signed-outbox-only', 'outbox']] as const) {
+    const envelope = { ...input(messageId, receiver.runtimeId, runtimeId), schema: 'agentmux.a2a.v1' as const,
+      sender: { kind: 'agent-session' as const, agentSessionId: 'caller' }, senderSessionId: 'caller', senderRunId: 'run-caller',
+      recipient: { kind: 'agent-session' as const, agentSessionId: 'recipient' }, recipientSessionId: 'recipient', recipientRunId: 'run-recipient',
+      threadId: 'original-mail', replyTo: 'original-mail' }
+    const packet = { envelope, execution: 'default' as const, sourceChannel: 'cli' as const }
+    const provenance = await recipient.attestMessage({ agentSessionId: 'caller', runId: 'run-caller' },
+      { runtimeId, agentSessionId: 'recipient', runId: 'run-recipient' }, messagePacketDigest(packet), owner.fingerprint)
+    await queue.append({ ...envelope, execution: packet.execution, sourceChannel: packet.sourceChannel },
+      { deliveryMode, provenance, ...(deliveryMode === 'reference' ? { inboxOnly: true } : {}) })
+  }
+  const replyPage = await call('message.ls', { ...participant, direction: 'incoming', replyTo: 'original-mail', limit: 1 })
+  expect(replyPage).toMatchObject({ replyTo: 'original-mail', nextBeforeSequence: null, messages: [{ envelope: { messageId: 'arrived-reply' } }] })
+  expect(await call('message.read', { ...participant, messageId: 'arrived-reply' })).toMatchObject({ message: { envelope: { body: 'Original body arrived-reply' } } })
+  await expect(call('message.ls', { ...participant, direction: 'incoming', replyTo: 'namesake-mirror' })).rejects.toMatchObject({ code: 'MESSAGE_NOT_FOUND' })
   for (const selector of [{ messageId: 'namesake-mirror' }, { messageId: 'namesake-mirror', field: 'body', maxBytes: 4096 }, { operationId: 'op-namesake-mirror', field: 'channelQuote', maxBytes: 4096 }])
     {
       await expect(call('message.read', { ...participant, ...selector })).rejects.toMatchObject({ code: 'MESSAGE_PARTICIPANT_MISMATCH' })
@@ -64,6 +80,8 @@ it.each([false, true])('original member mail reads only its Runtime-qualified pa
     credentials: { agentSessionId: 'recipient', capability: selected.owner.capability } })
   cleanup.push(() => managed.dispose())
   expect((await managed.call('message.ls', { direction: 'outgoing' })).messages.map(value => value.envelope.messageId)).toEqual(['local-legacy', 'original-mail'])
+  const direct = await managed.call('message.ls', { direction: 'incoming', replyTo: 'original-mail' })
+  expect(direct.messages.map(value => value.envelope.messageId)).toEqual(['arrived-reply'])
   expect((await managed.call('message.dispatch.ls', {})).dispatches.map(value => value.sourceMessageId).sort()).toEqual(['local-legacy', 'original-mail'])
   expect((await managed.call('message.read', { messageId: 'original-mail' })).message?.envelope.messageId).toBe('original-mail')
   expect((await managed.call('message.dispatch.read', { sourceMessageId: 'original-mail' })).dispatch.sourceMessageId).toBe('original-mail')
@@ -92,6 +110,7 @@ it.each([false, true])('original member mail reads only its Runtime-qualified pa
   if (foreign) {
     await f.configure(f.d, [], [])
     await expect(call('message.read', { ...participant, messageId: 'original-mail' })).rejects.toMatchObject({ code: 'HOST_ROUTE_NOT_DELEGATED' })
+    await expect(call('message.ls', { ...participant, direction: 'incoming', replyTo: 'original-mail' })).rejects.toMatchObject({ code: 'HOST_ROUTE_NOT_DELEGATED' })
   }
 })
 

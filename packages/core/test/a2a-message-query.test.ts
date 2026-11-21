@@ -27,7 +27,7 @@ async function owner() {
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path }, credentials: h.credentials })
   const env = objectCliEnvironment(h.root, { AGENTMUX_AGENT_SESSION_ID: 'caller', AGENTMUX_AGENT_CAPABILITY: h.capability })
   return { ...h, path, server, rpc, queue: new DurableAgentMuxMessageQueue(h.client.agentMessageQueuePath()),
-    cli: (args: string[]) => runCompiledObjectCli(['--endpoint', 'unix://' + path, ...args], env),
+    cli: (args: string[], sender = 'caller') => runCompiledObjectCli(['--endpoint', 'unix://' + path, ...args], { ...env, AGENTMUX_AGENT_SESSION_ID: sender }),
     close: async () => { await rpc.dispose(); await server.stop(); await h.close() } }
 }
 function input(id: string, from = 'caller', to = 'recipient', body = 'original\n正文'): AgentMuxMessageAppendInput & { messageId: string } {
@@ -40,6 +40,70 @@ function input(id: string, from = 'caller', to = 'recipient', body = 'original\n
 const outgoing = { direction: 'outgoing' as const }
 
 describe('original A2A bounded queries through the public product path', () => {
+  it('reads exact direct replies from ordinary CLI sends without opening bodies or touching the Inbox cursor', async () => {
+    const h = await owner()
+    try {
+      const send = (mid: string, from: string, to: string, replyTo?: string) => h.cli(['agent', 'send', '--to-session', to,
+        '--message-id', mid, '--operation-id', 'send-' + mid, '--thread', 'thread-original', '--text', '原回复 ' + mid,
+        ...(replyTo ? ['--reply-to', replyTo] : [])], from)
+      for (const result of [await send('source', 'caller', 'recipient'), await send('first', 'recipient', 'caller', 'source'),
+        await send('second', 'recipient', 'caller', 'source'), await send('grandchild', 'recipient', 'caller', 'first')])
+        expect(result.code, result.stderr).toBe(0)
+      const wrong = { ...input('wrong-thread', 'recipient', 'caller'), replyTo: 'source' }
+      await h.queue.append(wrong)
+      await h.queue.append({ ...input('wrong-peer', 'stranger', 'caller'), threadId: 'thread-original', replyTo: 'source' })
+      await h.queue.append({ ...input('wrong-runtime', 'recipient', 'caller'), threadId: 'thread-original', replyTo: 'source',
+        senderRuntimeId: 'namesake-runtime', recipientRuntimeId: 'namesake-runtime' })
+      const journal = await h.queue.readJournal()
+      const { DatabaseSync } = await import('node:sqlite')
+      await h.rpc.call('message.ls', { direction: 'outgoing' })
+      const db = new DatabaseSync(h.client.agentMessageQueuePath(), { readOnly: true })
+      try {
+        expect(db.prepare("SELECT name FROM sqlite_master WHERE name='message_reply_chain'").get()).toBeUndefined()
+      } finally { db.close() }
+      const observe = vi.spyOn(h.client as unknown as { observeMessageReads(): unknown }, 'observeMessageReads')
+      const listing = await h.cli(['message', 'ls', '--direction', 'incoming', '--reply-to', 'source', '--limit', '1'])
+      expect(listing.code, listing.stderr).toBe(0)
+      const first = JSON.parse(listing.stdout).result
+      expect(first).toMatchObject({ hostId: 'local', participantSessionId: 'caller', direction: 'incoming', replyTo: 'source',
+        messages: [{ envelope: { messageId: 'second', replyTo: 'source' }, bodyPreview: '原回复 second' }] })
+      expect(first.messages[0].envelope).not.toHaveProperty('body')
+      expect(first.nextBeforeSequence).toBe(first.messages[0].sequence)
+      const prepare = DatabaseSync.prototype.prepare
+      let replySQL: string | undefined
+      const sqlSpy = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: InstanceType<typeof DatabaseSync>, sql: string) {
+        if (sql.includes('AS metadata')) replySQL = sql
+        return prepare.call(this, sql)
+      })
+      const next = await h.rpc.call('message.ls', { direction: 'incoming', replyTo: 'source', beforeSequence: first.nextBeforeSequence, limit: 1 })
+      sqlSpy.mockRestore()
+      expect(next.messages.map(item => item.envelope.messageId)).toEqual(['first'])
+      expect(next.nextBeforeSequence).toBeNull()
+      expect(replySQL).toBeDefined()
+      const indexed = new DatabaseSync(h.client.agentMessageQueuePath(), { readOnly: true })
+      try {
+        const plan = indexed.prepare('EXPLAIN QUERY PLAN ' + replySQL).all('source', 'thread-original', 'recipient', 'caller',
+          null, null, null, null, 'caller', 'source', first.nextBeforeSequence, 2).map(row => String(row.detail)).join('\n')
+        expect(plan).toMatch(/SEARCH original USING INDEX message_reply_chain/u)
+        expect(plan).not.toMatch(/SCAN (?:original|m)\b|USE TEMP B-TREE/u)
+      } finally { indexed.close() }
+      const full = await h.cli(['message', 'read', '--message-id', next.messages[0]!.envelope.messageId])
+      expect(full.code, full.stderr).toBe(0)
+      expect(JSON.parse(full.stdout).result.message.envelope.body).toBe('原回复 first')
+      expect(await h.queue.readJournal()).toEqual(journal)
+      for (const replyTo of ['missing', 'first', wrong.messageId])
+        await expect(h.rpc.call('message.ls', { direction: 'incoming', replyTo })).rejects.toMatchObject({ code: 'MESSAGE_NOT_FOUND' })
+      await expect(h.rpc.call('message.ls', { direction: 'outgoing', replyTo: 'source' })).rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
+      const help = await h.cli(['message', 'ls', '--help'])
+      expect(help.stdout).toContain('--reply-to MID')
+      const skill = await h.cli(['message', '--skill'])
+      expect(skill.stdout).toContain('message ls --direction incoming --reply-to MID')
+      expect(observe).not.toHaveBeenCalled()
+      expect(h.inner.kernel.input).not.toHaveBeenCalled()
+      expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+    } finally { await h.close() }
+  }, 20_000)
+
   it('uses compiled CLI list and msg-id read for the same pre-input identity; operation reads remain intact', async () => {
     const h = await owner()
     try {
@@ -231,6 +295,7 @@ describe('original A2A bounded queries through the public product path', () => {
     let outer: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined, server: InstanceType<typeof AgentMuxControlServer> | undefined
     try {
       await h.queue.append(input('remote-old')); await h.queue.append(input('remote-new'))
+      await h.queue.append({ ...input('remote-reply', 'recipient', 'caller'), threadId: 'thread-remote-new', replyTo: 'msg-remote-new' })
       const forwarded: Array<{ method: string; params: unknown }> = []
       const remote = new Proxy(h.client, { get(target, property) {
         if (property === 'forwardRpc') return async (method: any, params: any) => { forwarded.push({ method, params }); return h.rpc.call(method, params) }
@@ -244,8 +309,12 @@ describe('original A2A bounded queries through the public product path', () => {
       const next = await outer.call('message.ls', { ...outgoing, beforeSequence: first.nextBeforeSequence!, limit: 1 })
       expect(next.messages[0]!.envelope.messageId).toBe('msg-remote-old')
       expect((await outer.call('message.read', { messageId: 'msg-remote-new' })).hostId).toBe('remote')
+      expect(await outer.call('message.ls', { direction: 'incoming', replyTo: 'msg-remote-new' })).toMatchObject({
+        hostId: 'remote', replyTo: 'msg-remote-new', messages: [{ envelope: { messageId: 'msg-remote-reply' } }]
+      })
       expect(forwarded).toContainEqual({ method: 'message.read', params: { messageId: 'msg-remote-new', hostId: 'local' } })
       expect(forwarded).toContainEqual({ method: 'message.ls', params: { ...outgoing, beforeSequence: first.nextBeforeSequence, limit: 1, hostId: 'local' } })
+      expect(forwarded).toContainEqual({ method: 'message.ls', params: { direction: 'incoming', replyTo: 'msg-remote-new', hostId: 'local' } })
     } finally { await outer?.dispose(); await server?.stop(); await h.close() }
   })
 
@@ -271,6 +340,23 @@ describe('original A2A bounded queries through the public product path', () => {
       ]) {
         wire = forged
         await expect(rpc.call('message.ls', params)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
+      }
+      await h.queue.append({ ...input('codec-reply', 'recipient', 'caller'), threadId: 'thread-codec-new', replyTo: 'msg-codec-new',
+        recipientInputEpoch: 'fixture-epoch' })
+      const replyParams = { direction: 'incoming' as const, replyTo: 'msg-codec-new', hostId: 'local' }
+      const validReplies = await h.rpc.call('message.ls', replyParams)
+      expect(validReplies.messages[0]?.envelope.recipientInputEpoch).toBe('fixture-epoch')
+      wire = validReplies
+      expect(await rpc.call('message.ls', replyParams)).toEqual(validReplies)
+      const reply = validReplies.messages[0]!
+      for (const forged of [
+        { ...validReplies, replyTo: 'other-source' },
+        { ...validReplies, replyTo: undefined },
+        { ...validReplies, messages: [{ ...reply, envelope: { ...reply.envelope, replyTo: 'other-source' } }] },
+        { ...validReplies, messages: [{ ...reply, envelope: { ...reply.envelope, messageId: replyParams.replyTo } }] }
+      ]) {
+        wire = forged
+        await expect(rpc.call('message.ls', replyParams)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })
       }
       wire = { ...valid, participantSessionId: 'stranger', messages: [], nextBeforeSequence: null }
       const cli = await runCompiledObjectCli(['--endpoint', 'unix://' + probe.socketPath, 'message', 'ls', '--direction', 'outgoing', '--host', 'local'],
