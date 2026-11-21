@@ -20,9 +20,13 @@ user's authorization and original target. A finite own-task check may support al
 work; it does not authorize recurring greetings, external actions or a background reflection loop.
 
 Use `schedule catalog` to read official and registered third-party definitions on the connected Host.
-Use `schedule subscribe --data FILE|-` with an exact Agent `target`, the complete returned
-`reference` as `definition`, and a new `operationId` for the authorized subscription. Freeze
-the original target input epoch where available. Optional `timing` overrides the definition's
+Use `schedule subscribe --data FILE|-` with the complete returned definition reference
+and a new operationId. For Mote work supply `mote: {target, thread?}`, where target is the
+original Mote preference address. The default `reuse` keeps a dedicated Thread under the
+Mote and `per-occurrence` opens a fresh Thread each time. The original Host selects the
+Executor when due. The same Mote destination works with schedule create, and
+`schedule list` accepts `{mote: target}` to read its arrangements.
+Direct Session scheduling accepts the complete Agent target and its original input epoch. Optional `timing` overrides the definition's
 default with a repeating `{calendar}` or `{everyMs}`. Save holds the definition version and
 digest. The schedule already contains its input and original identity. Inspect by the original
 operation after an unknown save. Use the saved schedule's original pause, resume and cancel.
