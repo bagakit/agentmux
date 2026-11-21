@@ -85,6 +85,13 @@ export class HostMoteQuickPreferences implements MoteQuickPreferencesPort {
       const document = read.source.result.status === 'read' ? read.source.result.document : null
       const sameResource = isDeepStrictEqual(read.source.resource, baseline.resource), sameControls = isDeepStrictEqual(read.defaults, baseline.defaults)
       const sameBaseline = sameResource && document?.revision === baseline.document?.revision && document?.content === baseline.document?.content && sameControls
+      // An exact same-primary preference retry can settle from the original File.
+      // A later change to controls keeps the original CAS conflict.
+      if (!sameBaseline && !input.action && sameResource && document &&
+        sameMoteDefaultConversation(values.conversation, baseline.defaults.conversation) &&
+        sameMoteQuickDefaults(read.defaults, values) &&
+        isDeepStrictEqual(read.defaults.conversationTransition, values.conversationTransition))
+        return result('unchanged', { resource: read.source.resource, document, defaults: read.defaults }, null)
       // A new adoption still needs the complete File CAS. An already-published
       // original operation may reconcile after a notes-only edit; its immutable
       // request, actor, role, definition and controlling preferences stay exact.

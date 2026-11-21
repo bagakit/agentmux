@@ -6,7 +6,7 @@ export type MoteQuickDraft = {
   minutes: string
   rolloverKind: 'keep-current' | 'idle'
   rolloverMinutes: string
-  pending?: { input: MoteQuickPreferencesSaveParams; phase: 'not-dispatched' | 'may-have-dispatched' }
+  pending?: { input: MoteQuickPreferencesSaveParams }
   resume?: { ownerHostId: string; scheduleId: string; expectedRevision: number; operationId: string }
 }
 export function restoredMoteQuickDraft(value: unknown): MoteQuickDraft | undefined {
@@ -19,7 +19,7 @@ export function restoredMoteQuickDraft(value: unknown): MoteQuickDraft | undefin
     const resume = p.resume
     if (resume && ([resume.ownerHostId, resume.scheduleId, resume.operationId].some(value => typeof value !== 'string' || !value.trim()) || !Number.isSafeInteger(resume.expectedRevision) || resume.expectedRevision < 1)) return
     return { draft, minutes: p.minutes, rolloverKind: p.rolloverKind, rolloverMinutes: p.rolloverMinutes,
-      ...(input ? { pending: { input: input as MoteQuickPreferencesSaveParams, phase: p.pending?.phase === 'not-dispatched' ? 'not-dispatched' : 'may-have-dispatched' } } : {}),
+      ...(input ? { pending: { input: input as MoteQuickPreferencesSaveParams } } : {}),
       ...(resume ? { resume: structuredClone(resume) } : {}) }
   } catch { return undefined }
 }

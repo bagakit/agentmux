@@ -43,21 +43,18 @@ export async function establishFirstMoteAgent(scope: MoteWorkfaceScope, referenc
   const retain = async (raw: MoteQuickPreferencesSaveParams) => {
     const input = parseMotePreferencesSaveParams(raw) as MoteQuickPreferencesSaveParams
     const key = 'mote-quick:' + JSON.stringify(input.target)
-    for (const phase of ['not-dispatched', 'may-have-dispatched'] as const) {
-      const current = useLauncherState.getState().drafts[key]?.moteQuick
-      if (current?.pending && JSON.stringify(current.pending.input) !== JSON.stringify(input) ||
-        phase === 'may-have-dispatched' && current?.pending?.input.operationId !== input.operationId)
-        throw new Error('The original Mote settings request changed. Check it in Profile; the created Agent and input are kept.')
-      const draft = current ?? { draft: input.values, minutes: String((input.values.presence ?? DEFAULT_MOTE_PRESENCE).intervalMs / 60000),
-        rolloverKind: input.values.conversationRollover?.kind ?? 'keep-current',
-        rolloverMinutes: input.values.conversationRollover?.kind === 'idle' ? String(input.values.conversationRollover.idleMs / 60000) : '' }
-      retention.original ??= { key, input, createdDraft: current ? null : JSON.stringify(draft) }
-      if (!useLauncherState.getState().setMoteQuickDraft(key, { ...draft, pending: { input, phase } }))
-        throw new Error('The original Main setup request could not be retained. The created Agent and input are kept.')
-      await checkpointLauncherState()
-      if (JSON.stringify(useLauncherState.getState().drafts[key]?.moteQuick?.pending?.input) !== JSON.stringify(input))
-        throw new Error('The original Main setup request changed before dispatch. The created Agent and later settings are kept.')
-    }
+    const current = useLauncherState.getState().drafts[key]?.moteQuick
+    if (current?.pending && JSON.stringify(current.pending.input) !== JSON.stringify(input))
+      throw new Error('The original Mote settings request changed. Check it in Profile; the created Agent and input are kept.')
+    const draft = current ?? { draft: input.values, minutes: String((input.values.presence ?? DEFAULT_MOTE_PRESENCE).intervalMs / 60000),
+      rolloverKind: input.values.conversationRollover?.kind ?? 'keep-current',
+      rolloverMinutes: input.values.conversationRollover?.kind === 'idle' ? String(input.values.conversationRollover.idleMs / 60000) : '' }
+    retention.original ??= { key, input, createdDraft: current ? null : JSON.stringify(draft) }
+    if (!useLauncherState.getState().setMoteQuickDraft(key, { ...draft, pending: { input } }))
+      throw new Error('The original Main setup request could not be retained. The created Agent and input are kept.')
+    await checkpointLauncherState()
+    if (JSON.stringify(useLauncherState.getState().drafts[key]?.moteQuick?.pending?.input) !== JSON.stringify(input))
+      throw new Error('The original Main setup request changed before dispatch. The created Agent and later settings are kept.')
   }
   try {
     await saveMoteQuickDefaults(scope, { ...saved.defaults, conversation }, saved,
@@ -76,7 +73,6 @@ export async function establishFirstMoteAgent(scope: MoteWorkfaceScope, referenc
     if (original && !saved.pending && current?.pending?.input.operationId === original.input.operationId) {
       const { pending: _pending, ...draft } = current
       useLauncherState.getState().setMoteQuickDraft(original.key, confirmed && original.createdDraft === JSON.stringify(draft) ? undefined : draft)
-      await checkpointLauncherState()
     }
   }
 }

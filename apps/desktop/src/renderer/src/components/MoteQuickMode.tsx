@@ -141,15 +141,14 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
   const edited = useRef(Boolean(restored.current)), lifetime = useRef<object>({}), content = useRef<HTMLDivElement>(null), id = useId()
   const latestDraft = useRef({ draft, minutes, rolloverKind, rolloverMinutes, saved, accepted: false })
   latestDraft.current = { ...latestDraft.current, draft, minutes, rolloverKind, rolloverMinutes, saved }
-  function retainDraft(input?: MoteQuickPreferencesSaveParams, phase: 'not-dispatched' | 'may-have-dispatched' = 'may-have-dispatched') {
+  function retainDraft(input?: MoteQuickPreferencesSaveParams) {
     if (originalHeartbeat || draftRestoreIssue) return
     const current = latestDraft.current
     const held = useLauncherState.getState().drafts[draftKey]?.moteQuick?.pending
     const requested = input && parseMotePreferencesSaveParams(input) as MoteQuickPreferencesSaveParams | undefined
-    if (requested && held && JSON.stringify(requested) !== JSON.stringify(held.input) ||
-      requested && phase === 'may-have-dispatched' && !held)
+    if (requested && held && JSON.stringify(requested) !== JSON.stringify(held.input))
       throw Error('The original settings request changed. Its complete input and your later draft are kept.')
-    const pending = requested ? { input: requested, phase } : held
+    const pending = requested ? { input: requested } : held
     if (!useLauncherState.getState().setMoteQuickDraft(draftKey, { draft: current.draft, minutes: current.minutes,
       rolloverKind: current.rolloverKind, rolloverMinutes: current.rolloverMinutes, ...(pending ? { pending } : {}),
       ...(resumeRequest.current ? { resume: resumeRequest.current } : {}) })) throw Error('Your original settings input could not be retained. No new request was sent.')
@@ -161,18 +160,16 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
     if (saved) { if (pending) saved.pending = pending; else delete saved.pending }
     return pending
   }
-  async function settleRequest(operationId: string | undefined, clearDraft = false) {
+  function settleRequest(operationId: string | undefined, clearDraft = false) {
     const held = useLauncherState.getState().drafts[draftKey]?.moteQuick
     if (!operationId || held?.pending?.input.operationId !== operationId) return
     const { pending: _pending, ...draft } = held
     useLauncherState.getState().setMoteQuickDraft(draftKey, clearDraft && !draft.resume ? undefined : draft)
-    await checkpointLauncherState()
   }
   async function retainRequest(input: MoteQuickPreferencesSaveParams, epoch: object) {
     if (lifetime.current !== epoch) throw Error('The original view changed. Its retained request and later draft are kept.')
-    retainDraft(input, 'not-dispatched'); await checkpointLauncherState()
-    if (lifetime.current !== epoch) throw Error('The original view changed. Its retained request and later draft are kept.')
-    retainDraft(input, 'may-have-dispatched'); await checkpointLauncherState()
+    retainDraft(input)
+    await checkpointLauncherState()
     if (lifetime.current !== epoch) throw Error('The original view changed. Its retained request and later draft are kept.')
   }
   useLayoutEffect(() => {
@@ -336,14 +333,14 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
         rolloverKind !== (pending.values.conversationRollover?.kind ?? 'keep-current') ||
         rolloverMinutes !== (pending.values.conversationRollover?.kind === 'idle' ? String(pending.values.conversationRollover.idleMs / 60000) : '')))
       const write = await saveMoteQuickDefaults(scope, pending?.values ?? submitted, saved, onOpenPath, current, reference, undefined, async input => { operationId = input.operationId; await retainRequest(input, epoch) })
-      await settleRequest(operationId, current() && !preserveDraft)
+      settleRequest(operationId, current() && !preserveDraft)
       if (current() && !preserveDraft) { latestDraft.current.accepted = true; onClose(); if (firstConversation) continueToConversation?.() }
       else if (lifetime.current === epoch) setSaved({ ...saved, document: write.source.document, defaults: write.source.defaults,
         source: { resource: write.source.resource, result: write.source.document ? { status: 'read', document: write.source.document } : { status: 'deleted' } } })
     }
     catch (cause) { if (!saved.pending) restored.current = undefined; if (lifetime.current === epoch) setIssue(presentError(cause)) }
     finally {
-      try { if (!saved.pending) await settleRequest(operationId) }
+      try { if (!saved.pending) settleRequest(operationId) }
       catch (cause) { if (lifetime.current === epoch) setIssue(presentError(cause)) }
       finally { if (lifetime.current === epoch) setBusy(false) }
     }
@@ -356,14 +353,14 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
     try {
       operationId = syncRequest()?.operationId
       await adoptMoteHeartbeatGuidance(scope, saved, () => lifetime.current === epoch, async input => { operationId = input.operationId; await retainRequest(input, epoch) })
-      await settleRequest(operationId)
+      settleRequest(operationId)
       if (lifetime.current !== epoch) return
       restored.current = undefined
-      retainDraft(); await checkpointLauncherState()
+      retainDraft()
       if (lifetime.current === epoch) { liveHeartbeat.refresh(); setAttempt(value => value + 1) }
     } catch (error) { if (lifetime.current === epoch) { if (!saved.pending) restored.current = undefined; retainDraft(); setIssue(presentError(error)) } }
     finally {
-      try { if (!saved.pending) await settleRequest(operationId) }
+      try { if (!saved.pending) settleRequest(operationId) }
       catch (cause) { if (lifetime.current === epoch) setIssue(presentError(cause)) }
       finally { if (lifetime.current === epoch) setBusy(false) }
     }

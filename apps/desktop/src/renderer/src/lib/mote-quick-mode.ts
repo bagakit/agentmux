@@ -61,7 +61,7 @@ export async function saveMoteQuickDefaults(scope: MoteWorkfaceScope, defaults: 
     confirmed = { status: result.status, source: result.source }
     delete saved.pending
     // Saved settings do not select/open a document or change a later workface.
-    await useAppStore.getState().refreshScratchTopics(scope.workspace.id, true, scope.topic.id)
+    void useAppStore.getState().refreshScratchTopics(scope.workspace.id, true, scope.topic.id)
     if (result.message) throw new Error(result.message)
     return confirmed
   } catch (cause) { throw new MoteQuickSaveError(cause, dispatched, confirmed) }
