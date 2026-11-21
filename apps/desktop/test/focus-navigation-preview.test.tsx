@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentTimelineSnapshot } from '@agentmux/core'
 import { agentActivityRemainingMs } from '@agentmux/core/agent-status'
+import { conversationRevision } from '@agentmux/core/conversation'
+import { applyAgentTimelineMutation } from '@agentmux/core/timeline'
 import { observeAgentSession } from '../src/renderer/src/lib/agent-observation'
 import { useAgentStatusDecay, nextAgentStatusDecayDelayMs } from '../src/renderer/src/lib/agent-status-decay'
 import type { SessionSnapshot } from '../src/shared/contracts'
@@ -109,10 +111,99 @@ it('uses the original confirmed PMO membership and preserves truthful empty navi
 })
 
 function OriginalStatusOwner() { useAgentStatusDecay(); return null }
+function activeAgent(id: string, observedAt: number) {
+  const original = agent(id, 'running')
+  return { ...original, updatedAt: observedAt, currentActivity: {
+    state: 'active' as const, source: 'native-hook' as const, run: original.control.run,
+    nativeSessionId: id, nativeTurnId: 'turn-current', sourceId: 'source-current',
+    sequence: 1, hookReceiptId: 'receipt-current', observedAt
+  } }
+}
+
+it('keeps the native activity deadline across accepted timeline updates with no new activity evidence', async () => {
+  const now = Date.now()
+  const target = activeAgent('clock-target', now)
+  const neighbors = Array.from({ length: 64 }, (_, index) => agent(`neighbor-${index}`, 'running'))
+  await act(async () => useAppStore.setState({ sessions: [target, ...neighbors], timelines: {} }))
+  const schedule = vi.spyOn(window, 'setTimeout')
+  const delay = agentActivityRemainingMs(observeAgentSession(target, now), now)
+  expect(delay).toBeGreaterThan(100)
+  await act(async () => root.render(<><OriginalStatusOwner /><SurfaceSwitch /></>))
+  expect(schedule.mock.calls.filter(([, wait]) => wait === delay)).toHaveLength(1)
+  schedule.mockClear()
+
+  for (let revision = 1; revision <= 32; revision++) {
+    await act(async () => {
+      vi.advanceTimersByTime(1)
+      const item = { ...timeline(target.id, 'assistant_message', `Result ${revision}`).items[0]!, id: `item-${revision}` }
+      const mutation = { type: 'append' as const, agentSessionId: target.id, item }
+      const [normalized] = applyAgentTimelineMutation([], mutation)
+      useAppStore.getState().applyEvent({ type: 'core', hostId: target.hostId, event: {
+        type: 'agent-timeline', agentSessionId: target.id, sourceHostId: target.hostId, revision, mutation,
+        stream: { epoch: 'clock-timeline', revision, sequence: revision, origin: 'beginning', gaps: [] },
+        position: { id: item.id, firstSequence: revision, sequence: revision, revision: conversationRevision(normalized!) },
+        evidence: { source: 'native-hook', observedAt: Date.now(), run: target.control.run }
+      } })
+    })
+  }
+  const latest = useAppStore.getState()
+  expect(latest.sessions[0]?.updatedAt).toBe(now + 32)
+  expect(latest.timelines[target.id]?.items).toHaveLength(32)
+  expect(schedule.mock.calls.filter(([, wait]) => Number(wait) >= delay - 32)).toHaveLength(0)
+  expect(focus().querySelector('[data-focus-count="working"]')?.textContent).toBe('1')
+
+  await act(async () => vi.advanceTimersByTime(delay - 32))
+  const expired = useAppStore.getState()
+  expect(focus().querySelector('[data-focus-count="working"]')).toBeNull()
+  expect(expired.sessions[0]).not.toBe(latest.sessions[0])
+  expect(expired.sessions[0]).toEqual(latest.sessions[0])
+  expect(expired.timelines).toBe(latest.timelines)
+  neighbors.forEach((neighbor, index) => expect(expired.sessions[index + 1]).toBe(neighbor))
+})
+
+it('expires successive native activities with the same original evidence references', async () => {
+  const now = Date.now(), offset = 30
+  const first = activeAgent('first-expiry', now - offset)
+  const second = activeAgent('second-expiry', now)
+  await act(async () => useAppStore.setState({ sessions: [first, second], timelines: {} }))
+  await act(async () => root.render(<><OriginalStatusOwner /><SurfaceSwitch /></>))
+  const delay = agentActivityRemainingMs(observeAgentSession(first, now), now)
+  expect(delay).toBeGreaterThan(0)
+  expect(focus().querySelector('[data-focus-count="working"]')?.textContent).toBe('2')
+  await act(async () => vi.advanceTimersByTime(delay))
+  expect(focus().querySelector('[data-focus-count="working"]')?.textContent).toBe('1')
+  expect(useAppStore.getState().sessions[1]).toBe(second)
+  await act(async () => vi.advanceTimersByTime(offset))
+  expect(focus().querySelector('[data-focus-count="working"]')).toBeNull()
+})
+
+it('expires every due native activity when a window timer wakes after both deadlines', async () => {
+  const now = Date.now(), offset = 30
+  const first = activeAgent('first-expiry', now - offset)
+  const second = activeAgent('second-expiry', now)
+  await act(async () => useAppStore.setState({ sessions: [first, second], timelines: {} }))
+  const schedule = vi.spyOn(window, 'setTimeout')
+  await act(async () => root.render(<><OriginalStatusOwner /><SurfaceSwitch /></>))
+  const delay = agentActivityRemainingMs(observeAgentSession(first, now), now)
+  const wake = schedule.mock.calls.find(([, wait]) => wait === delay)?.[0]
+  expect(wake).toBeTypeOf('function')
+  expect(focus().querySelector('[data-focus-count="working"]')?.textContent).toBe('2')
+
+  await act(async () => {
+    vi.setSystemTime(now + delay + offset)
+    if (typeof wake === 'function') wake()
+  })
+  expect(focus().querySelector('[data-focus-count="working"]')).toBeNull()
+  const [expiredFirst, expiredSecond] = useAppStore.getState().sessions
+  expect(expiredFirst).not.toBe(first)
+  expect(expiredFirst).toEqual(first)
+  expect(expiredSecond).not.toBe(second)
+  expect(expiredSecond).toEqual(second)
+})
+
 it('expires native activity through the original window owner without changing facts or polling after expiry', async () => {
-  const original = agent('native-current', 'running'), neighbor = agent('unchanged-neighbor', 'running'), observedAt = Date.now()
-  const session = { ...original, currentActivity: { state: 'active' as const, source: 'native-hook' as const, run: original.control.run,
-    nativeSessionId: 'native-current', nativeTurnId: 'turn-current', sourceId: 'source-current', sequence: 1, hookReceiptId: 'receipt-current', observedAt } }
+  const neighbor = agent('unchanged-neighbor', 'running'), observedAt = Date.now()
+  const session = activeAgent('native-current', observedAt)
   await act(async () => useAppStore.setState({ sessions: [session, neighbor], timelines: {} }))
   await act(async () => root.render(<Profiler id="navigation" onRender={commits}><OriginalStatusOwner /><SurfaceSwitch /></Profiler>))
   await act(async () => focus().focus())
