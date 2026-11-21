@@ -63,8 +63,9 @@ app.whenReady().then(async () => {
       assert.equal(await read('window.singletonProof.identity.react'), true)
       assert.equal(await read('window.singletonProof.identity.reactDom'), true)
       await read('document.querySelector("[aria-label=\\"Choose split direction\\"]").dispatchEvent(new PointerEvent("pointerover", {bubbles:true,pointerType:"mouse"}))')
-      await until('!!document.querySelector("[role=menu]")', 'original DropdownMenu opens')
-      await read('Array.from(document.querySelectorAll("[role=menuitem]")).find(item => /right/i.test(item.textContent)).click()')
+      const splitRight = 'document.querySelector(\'[role="menu"] [role="menuitem"][aria-label="Split Right"]\')'
+      await until(`!!${splitRight}`, 'original DropdownMenu exposes Split Right')
+      await read(`${splitRight}.click()`)
       await until('window.singletonProof.actions.split.length === 1 && !document.querySelector("[role=menu]")', 'original split executes once')
       await read('document.querySelector("#open-dialog").click()')
       await until('document.querySelector("[role=dialog]")?.textContent.includes("Shared React dialog")', 'original Dialog opens')
