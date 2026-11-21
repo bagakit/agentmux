@@ -92,7 +92,7 @@
   gap: 12px;
   min-height: 60px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   padding: 8px 12px;
   background: transparent;
   color: inherit;
@@ -117,7 +117,7 @@
 .mote-direct-message {
   margin: 8px 40px 12px 0;
   padding: 12px 14px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
   background: var(--surface-2);
 }
 .mote-direct-message[data-own="true"] { margin: 8px 0 12px 40px; }
