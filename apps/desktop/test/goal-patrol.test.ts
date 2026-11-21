@@ -67,8 +67,7 @@ it('one click admits real original PMO input once; delivery alone does not chang
     ] }, read: { method: 'goal.delegations', params: { goalId: 'goal' }, patrolOperationId: patrol.operationId } })
   expect(metadata).not.toHaveProperty('roleGuidance')
   expect(metadata.next).toContain('amux goal patrol report')
-  expect(metadata.next).toContain('exact original worker report')
-  expect(metadata.next).toContain('within the same review operation')
+  expect(metadata.next).toContain('reference its original report in that review entry')
   expect(attempt.agentMuxNote).toBe(JSON.stringify(metadata) + '\n\n' + goalRoleGuidance({ role: 'manager', goalId: 'goal',
     agentSessionId: 'manager', runId: 'manager-run', source: { kind: 'goal-patrol', operationId: patrol.operationId } }))
 })

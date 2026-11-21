@@ -357,3 +357,47 @@ it('rejects an unrepresentable update prompt before changing the original loop',
   for (const prompt of ['x\0y', 'x'.repeat(65537)]) expect(() => parseAgentProgressParams('agent.progress.update', { ...request, prompt })).toThrow()
   expect(parseAgentProgressParams('agent.progress.create', { target, intervalMs: 60_000, prompt: 'x'.repeat(65537), operationId: 'create' }).prompt).toHaveLength(65537)
 })
+
+it.each(['change', 'restart', 'manual'] as const)('only authorized Goal wait can re-arm the original loop (%s)', async route => {
+  const { openDemandStore } = await import('@agentmux/demand')
+  const dir = await mkdtemp(join(tmpdir(), 'goal-park-'))
+  const store = new ContinuousProgressLoopStore(join(dir, 'loops.json')), demands = openDemandStore({ root: join(dir, 'goals') })
+  const goalId = 'parked-goal'
+  await seedStoredDemand(demands, { id: goalId, title: 'Continue work', sessionIds: ['a'], assigneeSessionIds: ['a'], supervisorSessionId: 'a' })
+  await demands.proposeAlignment(goalId, { summary: 'Deliver the verified work', criteria: [{ id: 'work', text: 'Verify the output' }], openQuestions: [] })
+  await demands.confirmAlignment(goalId, 1)
+  const goal = (await demands.get(goalId))!
+  type Source = import('../../host/src/continuous-progress-loop-manager.js').GoalProgressOwner
+  type Listener = Parameters<NonNullable<Source['subscribe']>>[0]
+  let source = goal, listener: Listener | undefined, revision = 0, clock = 0
+  const owner: Source = {
+    read: async () => source, inspectInitial: async () => 'confirmed',
+    subscribe: receive => { listener = receive; return () => { listener = undefined } }
+  }
+  const send = vi.fn(async () => 'sent' as const)
+  const open = () => new ContinuousProgressLoopManager(store, send, () => clock, observedDone, undefined, owner)
+  let manager = open()
+  const target = { hostId: 'local', agentSessionId: 'a', providerId: 'codex', workspacePath: _hygiene_fixturePath('w') }
+  const retired = { id: 'retired', title: 'Withdrawn', outcome: 'Old work', executor: null, dependsOn: [], criterionIds: ['work'], check: 'Inspect evidence', cancelled: true }
+  const appended = { id: 'appended', title: 'Related follow-up', outcome: 'Verified output', executor: null, dependsOn: [], criterionIds: ['work'], check: 'Inspect current evidence' }
+  const plan = { alignmentRevision: 1, revision: 1, nodes: [retired], reviews: [], history: [] }
+  const publish = (next: typeof goal) => { source = next; listener?.(new Map([[goalId, next]]), ++revision, [next]) }
+  try {
+    const original = await manager.prepareGoal({ ...target, goalId, alignmentRevision: 1, prompt: goal.title, operationId: 'original-loop', intervalMs: 10 })
+    await manager.initialGoalInput(target, original.loopId, 'original-loop', 'confirm')
+    publish({ ...goal, plan })
+    await vi.waitFor(async () => expect((await store.load())[0]).toMatchObject({ loopId: original.loopId, status: 'paused', pause: { reason: 'goal-wait' } }))
+    if (route === 'manual') await manager.pause(original.loopId)
+    if (route === 'restart') await manager.stop()
+    publish({ ...goal, plan: { ...plan, revision: 2, nodes: [retired, appended] } })
+    if (route === 'restart') { manager = open(); await manager.start() }
+    await vi.waitFor(async () => expect((await store.load())[0]).toMatchObject({ loopId: original.loopId, status: route === 'manual' ? 'paused' : 'active',
+      initialDelivery: { operationId: 'original-loop', state: 'confirmed' } }))
+    expect(send).not.toHaveBeenCalled()
+    clock += 10
+    await manager.check()
+    expect(send).toHaveBeenCalledTimes(route === 'manual' ? 0 : 1)
+    publish({ ...source, workRound: 1 })
+    expect((await manager.listGoals(goalId))[0]?.status).toBe('stopped')
+  } finally { await manager.stop(); await rm(dir, { recursive: true, force: true }) }
+})
