@@ -49,8 +49,30 @@ export function useBrowserPresentationCapture(browserId: string) {
   const [nativeCoverage, setNativeCoverage] = useState<Extract<BrowserPresentationEvent, { type: 'native-coverage-changed' }>['coverage']>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [capturePhase, setCapturePhase] = useState<'idle' | 'arming' | 'acquiring' | 'confirming' | 'ready' | 'failed'>('idle')
-  const media = useRef<{ capture: BrowserPresentationCapture; stream: MediaStream; detach: () => void } | null>(null)
+  const media = useRef<{ capture: BrowserPresentationCapture; stream: MediaStream; detach: () => void;
+    received: boolean; presented: boolean; confirming: Promise<void> | null } | null>(null)
   const captureRequest = useRef<BrowserPresentationCapture | null>(null)
+  // An original Main revocation may arrive before its arm RPC response. Retain
+  // it only for that in-flight arm, then match the returned capture identity.
+  const armingRevocations = useRef<Map<string, Extract<BrowserPresentationEvent, { type: 'capture-revoked' }>['reason']> | null>(null)
+  const confirmReceivedFrame = useCallback((held: NonNullable<typeof media.current>): Promise<void> => {
+    if (media.current !== held || !held.received || held.presented) return Promise.resolve()
+    if (held.confirming) return held.confirming
+    const operation = api.browser.ackPresentationCapture(held.capture.captureId,
+      { outcome: 'presented', trackIds: captureTrackIds(held.stream) }).then(() => {
+      if (media.current === held) { held.presented = true; setNotice(null) }
+    }).catch(error => {
+      if (media.current === held) setNotice(`The preview frame could not be confirmed. ${error instanceof Error ? error.message : String(error)}`)
+    }).finally(() => { if (held.confirming === operation) held.confirming = null })
+    held.confirming = operation
+    return operation
+  }, [])
+  const receivedFrame = useCallback((captureId: string) => {
+    const held = media.current
+    if (held?.capture.captureId !== captureId) return
+    held.received = true
+    void confirmReceivedFrame(held)
+  }, [confirmReceivedFrame])
   const pending = useRef<Promise<void> | null>(null)
   const captureFailed = useRef(false)
   const generation = useRef(0)
@@ -82,6 +104,7 @@ export function useBrowserPresentationCapture(browserId: string) {
     }
     if (captureFailed.current) return Promise.resolve()
     const current = generation.current
+    let retryRevokedArm = false
     setCapturePhase('arming')
     const read = async () => {
       if (current !== generation.current || !visibleCurrent()) {
@@ -91,7 +114,19 @@ export function useBrowserPresentationCapture(browserId: string) {
       let capture: BrowserPresentationCapture | null = null
       let acquired: MediaStream | null = null
       try {
-        capture = await api.browser.armPresentationCapture(lease.leaseId)
+        const revoked = new Map<string, Extract<BrowserPresentationEvent, { type: 'capture-revoked' }>['reason']>()
+        armingRevocations.current = revoked
+        try { capture = await api.browser.armPresentationCapture(lease.leaseId) }
+        finally { if (armingRevocations.current === revoked) armingRevocations.current = null }
+        const revocation = revoked.get(capture.captureId)
+        if (revocation === 'no-visible-presentations' && current === generation.current) {
+          // This capture ended with its former reader, not with a page failure.
+          // Retire its exact receipt before starting a new visible acquisition.
+          await api.browser.ackPresentationCapture(capture.captureId, { outcome: 'failed', message: 'The original preview was hidden before its arm response arrived' }).catch(() => {})
+          retryRevokedArm = true
+          setCapturePhase('idle')
+          return
+        }
         if (current !== generation.current) {
           await api.browser.ackPresentationCapture(capture.captureId, { outcome: 'failed', message: 'The page preview request is no longer current' }).catch(() => {})
           return
@@ -106,6 +141,7 @@ export function useBrowserPresentationCapture(browserId: string) {
           return
         }
         setCapturePhase('confirming')
+        const tracks = acquired.getTracks()
         await api.browser.ackPresentationCapture(capture.captureId, { outcome: 'ready', trackIds: captureTrackIds(acquired) })
         // The owner may have unmounted while the acknowledgement was in flight.
         if (current !== generation.current) {
@@ -114,8 +150,7 @@ export function useBrowserPresentationCapture(browserId: string) {
           await api.browser.ackPresentationCapture(capture.captureId, { outcome: 'stopped', trackIds })
           return
         }
-        const tracks = acquired.getTracks()
-        const held = { capture, stream: acquired, detach: () => tracks.forEach(track => track.removeEventListener('ended', ended)) }
+        const held = { capture, stream: acquired, received: false, presented: false, confirming: null as Promise<void> | null, detach: () => tracks.forEach(track => track.removeEventListener('ended', ended)) }
         const ended = () => {
           if (current !== generation.current || media.current !== held) return
           const trackIds = captureTrackIds(held.stream)
@@ -130,21 +165,28 @@ export function useBrowserPresentationCapture(browserId: string) {
         acquired?.getTracks().forEach(track => track.stop())
         if (current === generation.current) {
           captureFailed.current = true
+          setStream(null); setCaptureId(null)
           setNotice(`Live page preview is unconfirmed. ${error instanceof Error ? error.message : String(error)}`)
           setCapturePhase('failed')
         }
         if (capture) await api.browser.ackPresentationCapture(capture.captureId, { outcome: 'failed', message: error instanceof Error ? error.message : String(error) }).catch(() => {})
       }
     }
-    const operation = scheduleCapture(read).finally(() => { if (pending.current === operation) pending.current = null })
+    const operation = scheduleCapture(read).finally(() => {
+      if (pending.current === operation) pending.current = null
+      // Queue after the former capture turn settles; never await a successor
+      // inside the same serialized media-admission turn.
+      if (retryRevokedArm && current === generation.current && visibleCurrent()) void requestCapture(lease, visibleCurrent)
+    })
     pending.current = operation
     return operation
   }, [retireCapture])
   const retryCapture = useCallback((lease: BrowserPresentationLease, visibleCurrent: () => boolean) => {
-    if (pending.current || media.current) return pending.current ?? Promise.resolve()
+    if (media.current) return confirmReceivedFrame(media.current)
+    if (pending.current) return pending.current
     captureFailed.current = false
     return ensureCapture(lease, visibleCurrent)
-  }, [ensureCapture])
+  }, [ensureCapture, confirmReceivedFrame])
   const registered = useCallback(async (lease: BrowserPresentationLease, initialInputOwner: boolean, visible: boolean,
     inputCurrent: () => boolean, intentRevision: number | null, visibleCurrent: () => boolean) => {
     const current = generation.current
@@ -192,6 +234,7 @@ export function useBrowserPresentationCapture(browserId: string) {
         return
       }
       if (event.type !== 'capture-revoked') return
+      armingRevocations.current?.set(event.captureId, event.reason)
       const held = media.current
       if (held?.capture.captureId !== event.captureId && captureRequest.current?.captureId !== event.captureId) return
       const trackIds = held ? captureTrackIds(held.stream) : null
@@ -202,7 +245,7 @@ export function useBrowserPresentationCapture(browserId: string) {
     })
     return () => {
       stop(); generation.current += 1; inputChosen.current = null; inputSelection.current = null; inputSelectionLease.current = null; captureFailed.current = false; captureRequest.current = null; pending.current = null
-      const held = media.current
+        const held = media.current
       media.current = null
       if (held) {
         const trackIds = captureTrackIds(held.stream)
@@ -212,7 +255,7 @@ export function useBrowserPresentationCapture(browserId: string) {
       }
     }
   }, [browserId, retireCapture])
-  return { stream, captureId, nativeCoverage, notice, capturePhase, registered, ensureCapture, retryCapture, ownerClearedRevision, readInputIntentRevision }
+  return { stream, captureId, nativeCoverage, notice, capturePhase, registered, ensureCapture, retryCapture, receivedFrame, ownerClearedRevision, readInputIntentRevision }
 }
 
 type MediaOwner = ReturnType<typeof useBrowserPresentationCapture>
@@ -366,6 +409,11 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       if (lease.current === current && latest.current.inputSelected) setNotice({ source: 'presentation', message: String(error) })
     })
   }, [inputSelected, control?.owner, media.ownerClearedRevision, media.registered, geometry, inputCurrent, visibleCurrent])
+  useLayoutEffect(() => {
+    const current = lease.current
+    if (media.capturePhase !== 'idle' || !current || !geometry().visible) return
+    void media.ensureCapture(current, () => visibleCurrent(current))
+  }, [media.capturePhase, media.ensureCapture, geometry, visibleCurrent])
   const [playbackRevision, setPlaybackRevision] = useState(0)
   const [playback, setPlayback] = useState<{ stream: MediaStream | null; phase: 'idle' | 'starting' | 'first-frame' | 'ready' | 'failed'; message?: string; retentionFailed?: true }>({ stream: null, phase: 'idle' })
   const nativeCovered = media.nativeCoverage !== null && media.nativeCoverage.captureId === media.captureId &&
@@ -416,6 +464,7 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
     const ready = () => {
       if (cancelled || node.srcObject !== stream || !playing) return
       sizeChanged()
+      if (media.captureId) media.receivedFrame(media.captureId)
       if (canvas) canvas.hidden = true
       retainedFrame.current = null
       setPlayback({ stream, phase: 'ready' })
@@ -435,7 +484,10 @@ export function BrowserPresentationStage({ browserId, navigationId, presentation
       if (cancelled || node.srcObject !== stream) return
       playing = true; setPlayback({ stream, phase: 'first-frame' }); frame()
     }).catch(error => {
-      if (!cancelled && node.srcObject === stream) setPlayback({ stream, phase: 'failed', message: error instanceof Error ? error.message : String(error) })
+      if (!cancelled && node.srcObject === stream) {
+        const message = error instanceof Error ? error.message : String(error)
+        setPlayback({ stream, phase: 'failed', message })
+      }
     })
     return () => { cancelled = true; node.removeEventListener('loadeddata', frame); node.removeEventListener('playing', frame); node.removeEventListener('resize', sizeChanged)
       if (frameRequest !== null) node.cancelVideoFrameCallback(frameRequest) }

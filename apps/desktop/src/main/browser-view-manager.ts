@@ -1158,15 +1158,16 @@ export class BrowserViewManager {
       finally { this.publishNativeCoverage(capture.entry) }
       return
     }
-    if (!['ready', 'stopped'].includes(ack.outcome) || !Array.isArray(ack.trackIds) ||
+    if (!['ready', 'presented', 'stopped'].includes(ack.outcome) || !Array.isArray(ack.trackIds) ||
       ack.trackIds.length === 0 || ack.trackIds.some(id => typeof id !== 'string' || !id.trim()) ||
       new Set(ack.trackIds).size !== ack.trackIds.length) throw new Error('Capture acknowledgement requires actual track ids')
     if (capture.trackIds && (capture.trackIds.length !== ack.trackIds.length ||
       !capture.trackIds.every(id => ack.trackIds.includes(id)))) throw new Error('Capture track ids changed')
-    if (ack.outcome === 'ready') {
+    if (ack.outcome === 'ready' || ack.outcome === 'presented') {
       if (capture.revoked || !capture.granted || !this.isPresentationCaptureCurrent(capture)) {
         throw new Error('Browser presentation capture is no longer authorized')
       }
+      if (ack.outcome === 'presented' && !capture.trackIds) throw new Error('The original capture tracks must be admitted before a page frame is confirmed')
       capture.trackIds = [...ack.trackIds]
     } else {
       capture.revoked = true
@@ -1174,7 +1175,9 @@ export class BrowserViewManager {
       this.presentationCaptures.delete(capture.id)
     }
     if (this.pendingPresentationCapture === capture) this.pendingPresentationCapture = null
-    try { this.finishPresentationCapturePreparation(capture) }
+    // Track admission releases the shared device turn. Keep this same source
+    // drawable until an original receiver actually has pixels, or it is retired.
+    try { if (ack.outcome !== 'ready') this.finishPresentationCapturePreparation(capture) }
     finally { this.publishNativeCoverage(capture.entry) }
   }
 
@@ -1278,6 +1281,8 @@ export class BrowserViewManager {
 
   private selectPresentation(lease: PresentationLease, claimFocus = true): void {
     if (!lease.geometry.visible || lease.geometry.inputVisible === false) return
+    const capture = lease.entry.captureId ? this.presentationCaptures.get(lease.entry.captureId) : undefined
+    if (capture?.preparingSource) this.finishPresentationCapturePreparation(capture)
     const previousLeaseId = lease.entry.inputLeaseId
     lease.entry.inputLeaseId = lease.id
     try { this.setBounds(lease.entry.id, lease.geometry.bounds) }

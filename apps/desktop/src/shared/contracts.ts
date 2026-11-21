@@ -1673,7 +1673,10 @@ export type BrowserPresentationActivationReceipt =
 export type BrowserPresentationLease = { leaseId: string }
 export type BrowserPresentationCapture = { captureId: string; browserId: string }
 export type BrowserPresentationCaptureAck =
+  /** Media admission is complete; it does not establish received page pixels. */
   | { outcome: 'ready'; trackIds: readonly [string, ...string[]] }
+  /** One original Stage received a playable frame from these admitted tracks. */
+  | { outcome: 'presented'; trackIds: readonly [string, ...string[]] }
   | { outcome: 'stopped'; trackIds: readonly [string, ...string[]] }
   | { outcome: 'failed'; message: string }
 export type BrowserPresentationRevocationReason =
