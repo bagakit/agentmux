@@ -226,9 +226,7 @@ export function readRecallLinkPresentation(target: { noteId: string; blockId?: s
     desktopElementVisible(element))
   if (matches.length !== 1) return null
   const page = matches[0]!
-  if (target.blockId !== undefined && (page.dataset.recallRevealedBlock !== target.blockId ||
-      !Array.from(page.querySelectorAll<HTMLElement>('.note-block-content [data-block-id]')).some(el => el.dataset.blockId === target.blockId &&
-        el.closest('.ProseMirror')?.classList.contains('note-block-content') && desktopElementVisible(el)))) return null
+  if (target.blockId !== undefined && page.dataset.recallRevealedBlock !== target.blockId) return null
   return { noteId: target.noteId, ...(target.blockId === undefined ? {} : { blockId: target.blockId }) }
 }
 

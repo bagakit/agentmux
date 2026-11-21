@@ -1472,7 +1472,7 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
     const recall = value(f, '--recall')
     if (recall !== undefined) {
       if ([surface, sectionId, hostId, agentSessionId, view, mote, eventId, moteGroup, browserId, zoneId, regionId].some(value => value !== undefined) ||
-          occurrence || f.booleans.has('--close-settings')) invalid('Use --recall with one exact Note or card URI and no other navigation target.')
+          occurrence || f.booleans.has('--close-settings')) invalid('Use --recall with one exact Note or block URI and no other navigation target.')
       const target = parseAmuxObjectLink(recall)
       if (target.kind !== 'recall') invalid('Use an exact amux://recall/NOTE_ID or amux://recall/NOTE_ID/block/BLOCK_ID link.')
       return { ...operation(f), target, inputPolicy: value(f, '--input') ?? 'preserve' }

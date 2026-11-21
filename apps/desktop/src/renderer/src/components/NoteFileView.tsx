@@ -1,4 +1,3 @@
-import { noteHasRecallCard } from '@agentmux/client-ui/note/note-document'
 import { useRecallSourceNavigation } from './RecallOriginalRecord'
 import { presentKnowledgeSurface } from '../lib/knowledge-surface-navigation'
 import { useWorkbenchDocument } from '../lib/workbench-document'
@@ -97,8 +96,7 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
     const attempt = () => {
       if (handle.editor.isDestroyed) return false
       if (handle.focusBlock(revealBlock.blockId, false, true)) {
-        const shown = { ...read.note, content: handle.editor.getJSON() }
-        setRevealedBlock(noteHasRecallCard(shown, revealBlock.blockId) ? { source: sourceIdentity, blockId: revealBlock.blockId } : null)
+        setRevealedBlock({ source: sourceIdentity, blockId: revealBlock.blockId })
         setIssue(null); onRevealed?.(); return true
       }
       setIssue('The requested original block has not been revealed yet. Its exact target is retained; keep this Note visible or check its current draft.')

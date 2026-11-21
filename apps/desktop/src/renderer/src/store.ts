@@ -8851,7 +8851,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           observed.presentation = { ...observed.presentation, recall: shown }
         else {
           navigationState = 'unconfirmed'
-          issues.push({ step: 'presentation', code: 'RECALL_READING_UNCONFIRMED', message: 'The exact original Note or card is not visibly confirmed.',
+          issues.push({ step: 'presentation', code: 'RECALL_READING_UNCONFIRMED', message: 'The exact original Note or block is not visibly confirmed.',
             recovery: 'Keep the original link and reopen it when its original workface is available.' })
         }
       }

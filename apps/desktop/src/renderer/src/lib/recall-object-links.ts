@@ -1,6 +1,5 @@
 import { formatAmuxObjectLink, type AmuxRecallLinkTarget } from '@agentmux/core/sharing'
 import { DEFAULT_NOTEBOOK_ID, type NoteResource } from '@agentmux/core/notebook-catalog'
-import { noteHasRecallCard, readNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { api } from './api'
 import { copyTextToClipboard } from './clipboard-copy'
 import { refreshNotebookLibrary, sameNoteResource } from './notebook-library'
@@ -12,11 +11,11 @@ async function readRecallLinkTarget(target: AmuxRecallLinkTarget, signal?: Abort
   const observed = await api.notebooks.content(target.noteId, signal ? { signal } : undefined)
   signal?.throwIfAborted()
   if (observed.status !== 'read') throw new Error(observed.message)
-  const read = readNoteDocument(observed.content)
-  if (read.status !== 'valid' || read.note.noteId !== target.noteId || observed.actualNoteId !== target.noteId)
+  if (observed.noteId !== target.noteId || observed.actualNoteId !== target.noteId)
     throw new Error('The original Note identity could not be confirmed.')
-  if (target.blockId !== undefined && !noteHasRecallCard(read.note, target.blockId))
-    throw new Error('This saved Note has no card at the linked address.')
+  if (target.blockId !== undefined && !observed.blockIds.includes(target.blockId) &&
+      !observed.blockForwardings?.some(entry => entry.blockId === target.blockId))
+    throw new Error('This saved Note has no block at the linked address.')
   return observed
 }
 
@@ -46,7 +45,7 @@ export async function copyRecallLink(noteId: string, blockId?: string, original?
     if (original) {
       const observed = await readRecallLinkTarget(target)
       if (!sameNoteResource(original, observed.resource))
-        throw new Error('The original card is saved at another location. Reopen its current Note before copying the link.')
+        throw new Error('The original block is saved at another location. Reopen its current Note before copying the link.')
     }
     return await copyTextToClipboard(formatAmuxObjectLink(target), report)
   } catch (error) {
