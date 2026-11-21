@@ -29,6 +29,8 @@ export type MoteGroupDelivery = {
   continuation?: 'rejoin-wait' | 'continue-handoff'
   /** Exact native turn evidence, independent of public replies. */
   turn?: 'working' | 'idle' | 'completed' | 'failed' | 'interrupted'
+  /** The original Core receipt confirms this delivered input was adopted in a native turn. */
+  read?: true
 }
 export type MoteGroupDiscussion = {
   messageId: string
@@ -338,12 +340,13 @@ export function parseMoteGroupParams<M extends MoteGroupMethod>(method: M, value
 }
 
 export function parseMoteGroupDelivery(value: unknown): MoteGroupDelivery {
-  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['moteId', 'operationId', 'status', 'issue', 'continuation', 'turn'], code)
+  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['moteId', 'operationId', 'status', 'issue', 'continuation', 'turn', 'read'], code)
   string(p.moteId, code); string(p.operationId, code)
   if (!['pending', 'accepted', 'failed', 'unknown'].includes(String(p.status))) return invalid(code)
   if (p.issue !== undefined) string(p.issue, code, 4096, true)
   if (p.continuation !== undefined && (p.status !== 'pending' || !['rejoin-wait', 'continue-handoff'].includes(String(p.continuation)))) return invalid(code)
   if (p.turn !== undefined && (p.status !== 'accepted' || !['working', 'idle', 'completed', 'failed', 'interrupted'].includes(String(p.turn)))) return invalid(code)
+  if (p.read !== undefined && (p.status !== 'accepted' || p.read !== true)) return invalid(code)
   return p as MoteGroupDelivery
 }
 export function parseMoteGroupMessage(value: unknown, scope?: 'group' | 'direct'): MoteGroupMessage {

@@ -1,5 +1,5 @@
 import type { MoteGroupDiscussion, MoteGroupMember, MoteGroupMessage } from '@agentmux/core/mote/group'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
 import { MoteGroupMemberAvatar, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 import { AnchoredChoice } from './AnchoredChoice.js'
@@ -10,7 +10,7 @@ import type { Placement } from '@floating-ui/dom'
 const milestones = {
   pending: ['等待接收', '原会话尚未确认接收'],
   continuation: ['待接续', '原消息已保存，可继续投递'],
-  accepted: ['已接收', '等待成员回报'],
+  accepted: ['已送达', '读取待确认'],
   failed: ['投递失败', '可重试这次投递'],
   unknown: ['投递待核对', '可查看原投递回执'],
   working: ['处理中', '该成员正在处理这条消息'],
@@ -52,10 +52,10 @@ function receiptGap(trigger: HTMLButtonElement, placement: Placement): number {
   return gap + Math.min(trigger.getBoundingClientRect().top - bubble.getBoundingClientRect().top, viewport.clientHeight / 3)
 }
 
-export function MoteGroupProgress({ deliveries, discussions = [], members, replies, contextual, renderAvatar, retrying, onRetry, onOpenReply, onObserve, active, own }: {
+export function MoteGroupProgress({ deliveries, discussions = [], members, replies, renderAvatar, retrying, onRetry, onOpenReply, onObserve, active, own }: {
   deliveries: MoteGroupMessage['deliveries']; members: ReadonlyMap<string, MoteGroupMember>;
   discussions?: readonly MoteGroupDiscussion[] | undefined;
-  contextual: boolean; replies?: ReadonlyMap<string, MoteGroupMessage> | undefined; renderAvatar?: RenderMoteGroupAvatar | undefined;
+  replies?: ReadonlyMap<string, MoteGroupMessage> | undefined; renderAvatar?: RenderMoteGroupAvatar | undefined;
   retrying: boolean; onRetry(memberId: string): void; onOpenReply(messageId: string): void; onObserve(): void
   active: boolean; own: boolean
 }) {
@@ -66,7 +66,12 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
   useEffect(() => { if (!active) setOpen(false) }, [active])
   const states = deliveries.map(delivery => ({ delivery, phase: milestone(delivery, Boolean(replies?.get(delivery.moteId))) }))
   const counts = new Map<keyof typeof milestones, number>()
-  for (const { phase } of states) counts.set(phase, (counts.get(phase) ?? 0) + 1)
+  let delivered = 0, read = 0
+  for (const { phase, delivery } of states) {
+    counts.set(phase, (counts.get(phase) ?? 0) + 1)
+    if (delivery.status === 'accepted') delivered++
+    if (delivery.read) read++
+  }
   const phases = ['failed', 'continuation', 'unknown', 'turnFailed', 'interrupted', 'working', 'reported', 'ended', 'accepted', 'pending'] as const
   const exchanges = [...new Map(discussions.map(entry => [JSON.stringify([entry.senderMoteId, entry.recipientMoteId]), entry])).values()]
   const latest = discussions.at(-1)
@@ -87,7 +92,14 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
       onInteractOutside: () => { restoreFocus.current = false },
       onKeyDown: event => { if (event.key === 'Escape' && !isImeOwnedKeyboardEvent(event)) event.stopPropagation() }
     }}
-    trigger={<button ref={trigger} type="button" className="mote-group__progress"><span className="mote-group__progress-summary">{phases.flatMap(phase => counts.has(phase)
+    trigger={<button ref={trigger} type="button" className="mote-group__progress">
+      {deliveries.length ? <span className="mote-group__receipt-ring" aria-hidden="true" style={{
+        '--receipt-read': `${read / deliveries.length * 100}%`,
+        '--receipt-delivered': `${delivered / deliveries.length * 100}%`,
+      } as CSSProperties} /> : null}
+      <span className="mote-group__progress-summary">
+      {read ? <span data-status="read"><span>{read} 位成员</span>已读</span> : null}
+      {phases.flatMap(phase => counts.has(phase)
       ? [<span key={phase} data-status={phase}><span>{counts.get(phase)} 位成员</span>{milestones[phase][0]}</span>] : [])}
       {latest ? <span className="mote-group__exchange-summary">
         <span className="mote-group__exchange-preview">
@@ -107,14 +119,18 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
     return <li key={delivery.moteId} data-status={phase} title={delivery.issue}>
       <MoteGroupMemberAvatar member={member ?? { moteId: delivery.moteId, name }} render={renderAvatar} size="small" />
       <div className="mote-group__progress-copy">
-        <span><strong>{name}</strong><span className="mote-group__milestone" key={phase}><i aria-hidden="true" />{title}</span></span>
+        <span><strong>{name}</strong><span className="mote-group__milestone" key={phase}><i aria-hidden="true" />{title}</span>
+          {delivery.status === 'accepted' && (delivery.read || phase !== 'accepted') ?
+            <span className="mote-group__member-read" data-confirmed={delivery.read}>{phase === 'accepted' ? '已读'
+              : delivery.read ? '已送达 · 已读' : '已送达 · 读取待确认'}</span> : null}
+        </span>
         {reply ? <GroupReplyPreview reply={reply} onOpenReply={messageId => {
           restoreFocus.current = false
           setOpen(false)
           onOpenReply(messageId)
         }} />
-          : <small className={delivery.issue ? 'mote-group__delivery-issue' : undefined}>
-            {delivery.issue ?? (contextual && phase === 'accepted' ? '可以按需回应' : fallback)}
+          : phase === 'accepted' && delivery.read ? null : <small className={delivery.issue ? 'mote-group__delivery-issue' : undefined}>
+            {delivery.issue ?? fallback}
           </small>}
       </div>
       {phase === 'failed' || phase === 'unknown' || phase === 'continuation' ? <Button className="mote-group__receipt-action" disabled={retrying} onClick={() => onRetry(delivery.moteId)}>

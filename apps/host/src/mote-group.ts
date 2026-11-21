@@ -319,20 +319,23 @@ export function createHostMoteGroups(options: {
     return result?.kind === 'discussion' ? result.state : 'unconfirmed'
   }
 
-  async function observeDeliveredTurn(groupId: string, moteId: string, receipt: AgentInputSubmissionReceipt): Promise<MoteGroupDelivery['turn']> {
+  async function observeDeliveredTurn(groupId: string, moteId: string, receipt: AgentInputSubmissionReceipt): Promise<Pick<MoteGroupDelivery, 'turn' | 'read'> | undefined> {
     const { key, admission } = receipt
     if (key.kind !== 'prompt' || !admission || admission.agentSessionId !== key.agentSessionId || admission.run.runId !== key.expectedRun.runId) return
     const { nativeResult, semanticIdle, nativeSource } = admission
     if ((nativeResult?.state === 'completed' || nativeResult?.state === 'failed' || nativeResult?.state === 'interrupted') &&
-        nativeResult.run.runId === key.expectedRun.runId && nativeResult.promptSubmissionId === key.submissionId) return nativeResult.state
-    if (semanticIdle?.run.runId === key.expectedRun.runId && semanticIdle.promptSubmissionId === key.submissionId) return 'idle'
+        nativeResult.run.runId === key.expectedRun.runId && nativeResult.promptSubmissionId === key.submissionId) {
+      const read = nativeResult.correlation.kind === 'native-adoption' || nativeResult.state === 'completed'
+      return { turn: nativeResult.state, ...(read ? { read: true } : {}) }
+    }
+    if (semanticIdle?.run.runId === key.expectedRun.runId && semanticIdle.promptSubmissionId === key.submissionId) return { turn: 'idle' }
     const native = admission.admission?.native
     if (!nativeSource || native?.outcome !== 'admitted' || !native.turnId) return
     const { member } = await store.member(groupId, moteId)
     if (member.reference || !member.thread || member.thread.agentSessionId !== key.agentSessionId) return
     const activity = (await options.client(member.thread.hostId).readAgentSession(key.agentSessionId))?.currentActivity
     if (activity?.run.runId === key.expectedRun.runId && activity.nativeTurnId === native.turnId &&
-        activity.nativeSessionId === nativeSource.nativeHandle.sessionId && activity.state === 'active') return 'working'
+        activity.nativeSessionId === nativeSource.nativeHandle.sessionId && activity.state === 'active') return { turn: 'working' }
   }
 
   function inputAuthority(groupId: string, moteId: string, generation: string) {
@@ -499,8 +502,8 @@ export function createHostMoteGroups(options: {
         const receipt = await readReceipt(message.groupId, record, true)
         if (!receipt) return delivery
         const observed = delivery.status === 'accepted' ? delivery : project(delivery, receipt)
-        const turn = observeTurn && store.kind === 'group' && accepted(receipt) ? await observeDeliveredTurn(message.groupId, delivery.moteId, receipt) : undefined
-        return turn ? { ...observed, turn } : observed
+        const progress = observeTurn && store.kind === 'group' && accepted(receipt) ? await observeDeliveredTurn(message.groupId, delivery.moteId, receipt) : undefined
+        return progress ? { ...observed, ...progress } : observed
       } catch { return delivery.status === 'accepted' ? delivery : project(delivery, null) }
     }))
     return { ...message, deliveries }

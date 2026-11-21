@@ -125,8 +125,15 @@
   border-inline-end: 1px solid currentColor; border-block-end: 1px solid currentColor; transform: rotate(45deg) translateY(-1px);
 }
 .mote-group__progress[aria-expanded="true"]::after, .mote-group__audience[open] > summary::after { transform: rotate(225deg) translate(-1px, -1px); }
-.mote-group__progress-summary { display: flex; flex-wrap: wrap; gap: 3px 10px; }
+.mote-group__progress-summary { display: flex; gap: 10px; min-inline-size: 0; overflow: hidden; white-space: nowrap; }
 .mote-group__progress-summary > [data-status] { display: inline-flex; align-items: baseline; gap: 4px; }
+.mote-group__receipt-ring {
+  flex: none; inline-size: 13px; block-size: 13px; border-radius: 50%;
+  background: conic-gradient(var(--accent-text) 0 var(--receipt-read), var(--text-3) var(--receipt-read) var(--receipt-delivered), var(--line) var(--receipt-delivered));
+  mask-image: radial-gradient(circle, transparent 0 48%, black 52%);
+}
+.mote-group__progress-summary [data-status="read"], .mote-group__member-read[data-confirmed] { color: var(--accent-text); }
+.mote-group__member-read { font-size: 11px; color: var(--text-3); }
 .mote-group__exchange-summary, .mote-group__exchange-preview { display: inline-flex; gap: 4px; align-items: center; }
 .mote-group__exchange-summary .mote-group-avatar { inline-size: 15px; block-size: 15px; font-size: 8px; }
 .mote-group__progress-summary :is([data-status="working"], [data-status="pending"])::before {
@@ -149,6 +156,7 @@
 .mote-group__receipt-heading { margin: 0 0 4px; font-size: var(--fs-meta, 12px); font-weight: 650; outline: none; }
 .mote-group__receipts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; list-style: none; color: var(--text-2); }
 .mote-group__receipts li { display: flex; gap: 7px; align-items: flex-start; min-inline-size: 0; padding: 5px 2px; background: transparent; }
+.mote-group__receipts .mote-group__avatar[data-size="small"], .mote-group__receipts .mote-group__avatar[data-size="small"] .space-object-icon { inline-size: 20px; block-size: 20px; }
 .mote-group__exchanges { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line-soft); }
 .mote-group__progress-copy { display: grid; flex: 1; gap: 3px; min-inline-size: 0; font-size: var(--fs-meta, 12px); }
 .mote-group__progress-copy > span { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 5px; row-gap: 1px; }

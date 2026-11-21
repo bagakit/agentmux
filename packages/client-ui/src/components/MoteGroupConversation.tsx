@@ -368,9 +368,15 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       const { messages: observed, discussions: entries } = await call('space.mote.group.inspect', { groupId, ...(messageId ? { messageId } : { limit: 12 }) })
       if (observingProgress.current.get(messageId) !== request) return
       setObservedProgress(previous => {
-        const changed = observed.filter(message => message.deliveries.length &&
-          JSON.stringify(previous.get(message.id)) !== JSON.stringify(message.deliveries))
-        return changed.length ? new Map([...previous, ...changed.map(message => [message.id, message.deliveries] as const)]) : previous
+        const changed = observed.flatMap(({ id, deliveries }) => {
+          if (!deliveries.length) return []
+          const retained = previous.get(id)
+          const read = new Set(retained?.filter(delivery => delivery.read).map(delivery => delivery.operationId))
+          const progress = read.size ? deliveries.map(delivery => delivery.status === 'accepted' && read.has(delivery.operationId)
+            ? { ...delivery, read: true as const } : delivery) : deliveries
+          return JSON.stringify(retained) === JSON.stringify(progress) ? [] : [[id, progress] as const]
+        })
+        return changed.length ? new Map([...previous, ...changed]) : previous
       })
       if (entries?.length) setDiscussions(previous => mergeDiscussions(previous, entries, false))
     } catch {
@@ -656,7 +662,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
               {message.replyToMessageId ? <p className="mote-group__quote">{reply ? `${author(reply)} · ${reply.body}` : '回复一条较早的消息'}</p> : null}
               <GroupMessageBody message={message} members={group?.members ?? noMembers} />
             </div>
-            {deliveries.length || discussions.has(message.id) ? <MoteGroupProgress deliveries={deliveries} discussions={discussions.get(message.id)} members={roster} replies={byReply.get(message.id)} contextual={message.participation === 'contextual'}
+            {deliveries.length || discussions.has(message.id) ? <MoteGroupProgress deliveries={deliveries} discussions={discussions.get(message.id)} members={roster} replies={byReply.get(message.id)}
               renderAvatar={renderMoteAvatar} retrying={retrying !== null} onRetry={id => void retry(message.id, id)} onOpenReply={revealReply}
               active={active} own={own} onObserve={() => void readProgress(message.id)} /> : null}
             {message.author.kind === 'mote' && message.deliveries.length > 0
