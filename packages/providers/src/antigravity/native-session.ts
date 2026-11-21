@@ -13,6 +13,9 @@ type NativeProcessFile = {
   inode: bigint
 }
 type HistoryTarget = { transcriptPath?: string; source: { providerId: string; nativeSessionId: string } }
+type HistoryObservation =
+  | { kind: 'invalidated'; source: HistoryTarget['source'] }
+  | { kind: 'unavailable'; source?: HistoryTarget['source']; code: string; message: string }
 type ObserverHandle = { dispose(): void }
 
 const conversationId = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
@@ -39,9 +42,9 @@ export function antigravityAcpTranscriptPath(home: string, args: readonly string
   return antigravityTranscriptPath(join(geminiRoot, appDirectory || 'antigravity-cli'), id)
 }
 
-export function antigravityNativeSession<Event extends { kind: string }, Context extends HistoryTarget & {
+export function antigravityNativeSession<Context extends HistoryTarget & {
   signal: AbortSignal
-  onChange(event: Event): void
+  onChange(event: HistoryObservation): void
 }>(services: {
   AgentMuxError: new (message: string, code: string) => Error & { code: string }
   nativeProcessBirth(processId: number, signal: AbortSignal): Promise<string>
@@ -125,15 +128,28 @@ export function antigravityNativeSession<Event extends { kind: string }, Context
       for (const handle of handles) handle.dispose()
       context.signal.removeEventListener('abort', dispose)
     }
-    const onChange = (event: Event) => {
-      if (disposed) return
-      if (event.kind === 'unavailable') dispose()
-      context.onChange(event)
+    const companionUnavailable = (reason: string) => {
+      context.onChange({ kind: 'unavailable', source: context.source, code: 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE',
+        message: `Antigravity full transcript observation failed. The bound compact transcript remains live. ${reason}` })
     }
     context.signal.addEventListener('abort', dispose, { once: true })
     try {
-      for (const path of paths) {
-        const handle = await observeNativeJsonlHistory({ ...context, transcriptPath: path, onChange })
+      for (const transcriptPath of paths) {
+        const primary = transcriptPath === path
+        let handle: ObserverHandle
+        try {
+          handle = await observeNativeJsonlHistory({ ...context, transcriptPath, onChange(event) {
+            if (disposed) return
+            if (!primary && event.kind === 'unavailable') return companionUnavailable(event.message)
+            if (event.kind === 'unavailable') dispose()
+            context.onChange(event)
+          } })
+        } catch (error) {
+          context.signal.throwIfAborted()
+          if (primary) throw error
+          if (!disposed) companionUnavailable(error instanceof Error ? error.message : String(error))
+          continue
+        }
         if (disposed) handle.dispose()
         else handles.push(handle)
         context.signal.throwIfAborted()

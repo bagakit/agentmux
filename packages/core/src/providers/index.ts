@@ -10,7 +10,7 @@ import { NativeJsonlHistoryReader, readNativeConversationChanges, readNativeHist
 import { isNativeText, nativeJsonStringify, nativeTextConcat, nativeTextHasSpeech, nativeTextJoin, nativeTextBase64, nativeTextTrim, type NativeText } from '../native-history-value.js'
 import { nativeTextBetween } from '../native-history-source.js'
 import type { ProviderConversationChangesContext, ProviderConversationChangesPage } from '../session-history-changes.js'
-import type { AgentProviderSessionHistoryContext, AgentProviderSessionHistoryObservation, AgentProviderSessionHistoryObservationContext, AgentSessionHistoryItem } from '../types.js'
+import type { AgentProviderSessionHistoryContext, AgentProviderSessionHistoryObservationContext, AgentSessionHistoryItem } from '../types.js'
 import { executionEnvironmentValue, executionHomeDirectory, executionPath, executionTemporaryDirectory } from './execution-environment.js'
 import { buildPromptInputPayload, catalog, hookCommandTimeout, hookToolFields, inspectHookDisableSetting, runScopedHookCommand } from './shared.js'
 import { createClaudeProvider } from './claude.js'
@@ -53,7 +53,7 @@ function createAntigravityProvider(defineAgentProvider: ProviderFactory): AgentP
       ...historyServices, nativeTextHasSpeech, nativeTextTrim, nativeTextBetween, readNativeConversationChanges
     })
   const { discoverAntigravityNativeSession, observeAntigravitySessionHistory } =
-    antigravityNativeSession<AgentProviderSessionHistoryObservation, AgentProviderSessionHistoryObservationContext>({
+    antigravityNativeSession<AgentProviderSessionHistoryObservationContext>({
       AgentMuxError, nativeProcessBirth, nativeProcessFiles, observeNativeJsonlHistory
     })
   return defineAgentProvider(withManagedAcp({

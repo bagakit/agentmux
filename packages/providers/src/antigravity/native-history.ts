@@ -26,11 +26,18 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
 
   function fullRecordKey(record: Record<string, unknown>): string | undefined {
     if (!Number.isSafeInteger(record.step_index)) return
-    return JSON.stringify([record.step_index, record.source, record.type, record.created_at, record.id, record.status])
+    return JSON.stringify([record.step_index, record.source, record.type])
+  }
+
+  function matchingFullVersion(compact: Record<string, unknown>, full: Record<string, unknown>): boolean {
+    // Older full rows may omit version fields. Compare fields the two rows actually report.
+    return ['created_at', 'id', 'status'].every(field =>
+      compact[field] === undefined || full[field] === undefined || compact[field] === full[field])
   }
 
   function truncatedRecordKey(record: Record<string, unknown>): string | undefined {
-    return Array.isArray(record.truncated_fields) && record.truncated_fields.length ? fullRecordKey(record) : undefined
+    return Array.isArray(record.truncated_fields) && record.truncated_fields.some(field => typeof field === 'string')
+      ? fullRecordKey(record) : undefined
   }
 
   async function extractAntigravityUserRequest(content: NativeHistoryText<Text>, signal: AbortSignal): Promise<NativeHistoryText<Text>> {
@@ -260,7 +267,7 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
     const primaryReader = await NativeJsonlHistoryReader.open(context, budget)
     try {
       const rawEntries: Array<{ record: Record<string, unknown>; start: number }> = []
-      const neededFullSteps = new Set<string>()
+      const neededFullSteps = new Map<string, Record<string, unknown>[]>()
 
       while (rawEntries.length < context.limit) {
         const entry = await primaryReader.readPrevious()
@@ -269,15 +276,20 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
         rawEntries.push({ record, start: entry.start })
 
         const key = fullPath && truncatedRecordKey(record)
-        if (key) neededFullSteps.add(key)
+        if (key) {
+          const versions = neededFullSteps.get(key) ?? []
+          versions.push(record)
+          neededFullSteps.set(key, versions)
+        }
       }
 
-      const resolvedFull = new Map<string, Record<string, unknown>>()
+      const needsFull = neededFullSteps.size > 0
+      const resolvedFull = new Map<Record<string, unknown>, Record<string, unknown>>()
       let fullUnavailable = false
       let fullBudgetExceeded = false
       let nextFullCursor: string | null | undefined
 
-      if (fullPath && neededFullSteps.size > 0) {
+      if (fullPath && needsFull) {
         const fullCursor = primaryReader.continuation
 
         // Explicitly strip outer cursor so compact cursor is never passed to fullReader
@@ -305,7 +317,7 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
 
         if (fullReader) {
           try {
-            while (resolvedFull.size < neededFullSteps.size) {
+            while (neededFullSteps.size) {
               let fullEntry: { value: Record<string, unknown>; start: number } | null
               try {
                 fullEntry = await fullReader.readPrevious()
@@ -320,7 +332,15 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
               if (!fullEntry) break
 
               const key = fullRecordKey(fullEntry.value)
-              if (key && neededFullSteps.has(key) && !resolvedFull.has(key)) resolvedFull.set(key, fullEntry.value)
+              if (key === undefined) continue
+              const versions = neededFullSteps.get(key)
+              if (!versions) continue
+              const full = fullEntry.value
+              const matches = versions.filter(record => matchingFullVersion(record, full))
+              const [match] = matches
+              if (matches.length !== 1 || !match || resolvedFull.has(match)) continue
+              resolvedFull.set(match, full)
+              if (versions.every(record => resolvedFull.has(record))) neededFullSteps.delete(key)
             }
 
             if (!fullBudgetExceeded) {
@@ -348,13 +368,11 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
 
       const items: NativeHistoryItem<Text>[] = []
       for (const { record, start } of rawEntries) {
-        const key = truncatedRecordKey(record)
-        const fullRecord = key === undefined ? undefined : resolvedFull.get(key)
-        items.push(await convert(record, start, context.source.nativeSessionId, fullRecord, fullState, context.signal))
+        items.push(await convert(record, start, context.source.nativeSessionId, resolvedFull.get(record), fullState, context.signal))
       }
 
       let continuationToSave = primaryReader.continuation
-      if (neededFullSteps.size > 0) {
+      if (needsFull) {
         if (fullBudgetExceeded) {
           continuationToSave = undefined
         } else if (nextFullCursor !== undefined) {
@@ -377,17 +395,19 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
 
   async function readAntigravityConversationChanges(context: Changes): Promise<ChangesPage> {
     const { companion } = antigravityTranscriptSource(context, AgentMuxError)
-    if (companion && (context.snapshot || context.recover || context.through)) {
-      throw new AgentMuxError('This Antigravity source does not establish an immutable two-file cut. Current conversation and Agent input remain available.', 'AGENT_CONVERSATION_CHANGES_UNSUPPORTED')
-    }
+    const pairedCutUnavailable = () => new AgentMuxError(
+      'This Antigravity read needs an exact cut of both transcript files. The original reading window remains available.',
+      'AGENT_CONVERSATION_CHANGES_UNSUPPORTED'
+    )
+    if (companion && (context.snapshot || context.recover)) throw pairedCutUnavailable()
     const reader = await NativeJsonlHistoryReader.open(context)
     try {
-      const complete = new Map<string, Record<string, unknown>>()
+      const complete = new Map<string, Record<string, unknown>[]>()
       const fullState: { unavailable?: boolean; budgetExceeded?: boolean } = {}
       const searchBudget: NativeHistoryReadBudget = { bytesRead: 0, startedAt: Date.now() }
       let fullReader: Reader | undefined
       let searched = false
-      async function companionRecord(path: string, key: string) {
+      async function companionRecord(path: string, key: string, compact: Record<string, unknown>) {
         if (!searched) {
           searched = true
           try {
@@ -398,8 +418,12 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
               const entry = await fullReader.readPrevious()
               if (!entry) break
               const id = fullRecordKey(entry.value)
-              if (id && !complete.has(id)) complete.set(id, entry.value)
-              if (id === key) break
+              if (id) {
+                const versions = complete.get(id) ?? []
+                versions.push(entry.value)
+                complete.set(id, versions)
+              }
+              if (id === key && matchingFullVersion(compact, entry.value)) break
             }
             fullState.budgetExceeded = searchBudget.bytesRead >= 16 * 1024 * 1024
             await fullReader.verifyUnchanged()
@@ -411,13 +435,14 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
             await fullReader?.close()
           }
         }
-        return complete.get(key)
+        return complete.get(key)?.find(full => matchingFullVersion(compact, full))
       }
       // Only the retained file owns append order and advances this cut.
       return await readNativeConversationChanges(reader, context,
         async (record, start) => {
-          const key = truncatedRecordKey(record)
-          const full = companion && key ? await companionRecord(companion, key) : undefined
+          const key = companion && truncatedRecordKey(record)
+          if (key && context.through) throw pairedCutUnavailable()
+          const full = key && companion ? await companionRecord(companion, key, record) : undefined
           return await convert(record, start, context.source.nativeSessionId, full, fullState, context.signal)
         })
     } finally { await reader.close() }
