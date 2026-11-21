@@ -5,6 +5,7 @@ import { relative } from 'node:path'
 import source from './agent-promotion-ui.config.mts'
 
 const variants = {
+  'promotion-includes-handson': ['components/settings/PromotionSettingsPane.tsx', 'action="Create a Mote"', 'action="Handson"'],
   'clubs-entry-disconnected': ['components/settings/PromotionSettingsPane.tsx', 'onClose(); requestPmoTeamsTopicFloatingOpen()', 'onClose()'],
   'topic-original-operation-replaced': ['components/TopicPromotionDialog.tsx', "setReceipt(result.promotion); setPhase('ready')", "operation.current = mintObjectId(); setReceipt(result.promotion); setPhase('ready')"],
   'topic-mote-action-misnamed': ['components/TopicContextMenu.tsx', "'Promote to Mote…'", "'Promote to Mote Club…'"]
