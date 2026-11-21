@@ -1,13 +1,21 @@
 import { BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { meshDevicePartition } from './mesh-device-partition.js'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { connectionOfferUrl, readPinnedConnectionOffer } from '@agentmux/relay/offer'
+import { observeRead } from '@agentmux/core/observation-read'
 import type { RuntimeController } from './runtime-controller.js'
 import { meshDeviceMapId, readMeshDeviceLink, readPinnedMeshDeviceLink, type RemoteViewOpeningReceipt } from '../shared/mesh-device-link.js'
 
-const windows = new Map<string, { window: BrowserWindow; loaded: Promise<RemoteViewOpeningReceipt | undefined> }>()
 type DeviceOpening = { expectedRuntimeId?: string; links: string[] }
+type DeviceWindow = {
+  window: BrowserWindow; loaded: Promise<RemoteViewOpeningReceipt | undefined>; documentUrl: string
+  explicitLink?: string; admitted?: RemoteViewOpeningReceipt
+}
+const windows = new Map<string, DeviceWindow>()
+const deviceWindows = new Map<string, Set<DeviceWindow>>()
+const deviceOpenings = new Map<string, Promise<RemoteViewOpeningReceipt | undefined>>()
 // Shared wait for the packaged document and its original workface admission.
 const WORKFACE_OPEN_WAIT_MS = 15_000
 
@@ -26,7 +34,66 @@ export function existingMeshDeviceWindow(url: string): BrowserWindow | undefined
 /** Each endpoint retains its original device credential and workface in this Desktop profile. */
 export async function openMeshDeviceWindow(input: string, directory = join(import.meta.dirname, '../mobile')): Promise<void> {
   const { url, offer } = readMeshDeviceLink(input)
-  await openDeviceWindow(url, offer.serverId, meshDevicePartition(offer), { link: url }, directory)
+  await openDeviceWindow(url, offer.serverId, meshDevicePartition(offer), { link: url }, directory,
+    { device: meshDeviceMapId(offer) })
+}
+
+async function readDeviceAdmission(record: DeviceWindow, signal: AbortSignal) {
+  const { window, documentUrl } = record
+  if (window.isDestroyed()) return null
+  const contents = window.webContents
+  const isOriginal = () => !contents.isDestroyed() && contents.mainFrame?.url.split('#', 1)[0] === documentUrl
+  const token = JSON.stringify(randomUUID())
+  try {
+    if (!isOriginal()) return null
+    const runtimeId: unknown = await observeRead(contents.executeJavaScript('window.readOriginalDeviceWorkface?.(' + token + ')'), signal)
+    return isOriginal() && typeof runtimeId === 'string' && runtimeId ? runtimeId : null
+  } catch { return null }
+  finally {
+    if (signal.aborted && isOriginal()) void contents.executeJavaScript('window.cancelDeviceWorkfaceRead?.(' + token + ')').catch(() => {})
+  }
+}
+
+async function findDeviceWorkface(device: string, opening: DeviceOpening) {
+  const links = new Set(opening.links)
+  const lifetime = new AbortController()
+  const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(6000)])
+  const candidates = [...deviceWindows.get(device) ?? []].flatMap(record => {
+    const link = record.admitted?.link ?? record.explicitLink
+    if (!link || !links.has(link) || opening.expectedRuntimeId && record.admitted && record.admitted.runtimeId !== opening.expectedRuntimeId) return []
+    return [{ record, link }]
+  })
+  try {
+    const checks = candidates.map(async ({ record, link }) => {
+      const runtimeId = await readDeviceAdmission(record, signal)
+      if (!runtimeId || opening.expectedRuntimeId && runtimeId !== opening.expectedRuntimeId ||
+          record.admitted && runtimeId !== record.admitted.runtimeId || record.window.isDestroyed()) return null
+      return { record, receipt: { runtimeId, link } }
+    })
+    // Keep the previously used default workface when there are also open explicit windows.
+    for (const [index, candidate] of candidates.entries()) if (candidate.record.admitted) {
+      const match = await checks[index]
+      if (match) return match
+    }
+    return (await Promise.all(checks)).find(match => match !== null) ?? null
+  } finally { lifetime.abort() }
+}
+
+function openDefaultDevice(device: string, opening: DeviceOpening, title: string, partition: string, directory: string) {
+  const key = JSON.stringify([device, opening.expectedRuntimeId, [...opening.links].sort()])
+  const pending = deviceOpenings.get(key)
+  if (pending) return pending
+  const operation = (async () => {
+    const original = await findDeviceWorkface(device, opening)
+    if (original && !original.record.window.isDestroyed()) {
+      original.record.admitted = original.receipt
+      original.record.window.show(); original.record.window.focus()
+      return original.receipt
+    }
+    return await openDeviceWindow(undefined, title, partition, { opening: JSON.stringify(opening) }, directory, { device, opening })
+  })().finally(() => deviceOpenings.delete(key))
+  deviceOpenings.set(key, operation)
+  return operation
 }
 
 export async function openRemoteView(runtime: Pick<RuntimeController, 'openRemoteHostView' | 'callHostRoute'>, input: unknown, directory = join(import.meta.dirname, '../mobile')): Promise<RemoteViewOpeningReceipt | undefined> {
@@ -44,15 +111,14 @@ export async function openRemoteView(runtime: Pick<RuntimeController, 'openRemot
       throw new Error('The saved links must identify the same encrypted device endpoint.')
     }
     const opening = { ...(expected ? { expectedRuntimeId: expected } : {}), links: links.map(link => link.url) }
-    return await openDeviceWindow(JSON.stringify([device, opening.links]), offer.serverId, meshDevicePartition(offer),
-      { opening: JSON.stringify(opening) }, directory, undefined, opening)
+    return await openDefaultDevice(device, opening, offer.serverId, meshDevicePartition(offer), directory)
   }
   if (typeof target.hostId === 'string' && Object.keys(target).every(key => key === 'hostId' || key === 'expectedRuntimeId') &&
     (target.expectedRuntimeId === undefined || expected)) {
     const view = await runtime.openRemoteHostView(target.hostId, expected)
     const id = 'host:' + view.runtimeId
     return openDeviceWindow(id, view.runtimeId, 'persist:amux-remote-host-' + encodeURIComponent(view.runtimeId),
-      { runtime: view.runtimeId }, directory, view)
+      { runtime: view.runtimeId }, directory, { host: view })
   }
   if (typeof target.relayEdgeId === 'string' && expected && Object.keys(target).every(key => key === 'relayEdgeId' || key === 'expectedRuntimeId')) {
     const local = await runtime.callHostRoute({ hostId: 'local' }, 'route.identity', {})
@@ -66,23 +132,26 @@ export async function openRemoteView(runtime: Pick<RuntimeController, 'openRemot
   throw new Error('Choose a verified device connection in Mesh.')
 }
 
-async function openDeviceWindow(url: string, title: string, partition: string, input: Record<string, string>, directory: string,
-  host?: Awaited<ReturnType<RuntimeController['openRemoteHostView']>>, opening?: DeviceOpening): Promise<RemoteViewOpeningReceipt | undefined> {
-  const existing = windows.get(url)
+async function openDeviceWindow(url: string | undefined, title: string, partition: string, input: Record<string, string>, directory: string,
+  { host, device, opening }: { host?: Awaited<ReturnType<RuntimeController['openRemoteHostView']>>; device?: string; opening?: DeviceOpening }): Promise<RemoteViewOpeningReceipt | undefined> {
+  const existing = url ? windows.get(url) : undefined
   if (existing && !existing.window.isDestroyed()) {
     const receipt = await existing.loaded
-    if (opening?.expectedRuntimeId && receipt?.runtimeId !== opening.expectedRuntimeId) {
-      throw new Error('The open workface belongs to a different original Runtime. Its window is retained.')
-    }
     existing.window.show(); existing.window.focus()
     return receipt
   }
   const window = new BrowserWindow({ title: 'Remote View · ' + title, width: 1060, height: 760, show: false,
     webPreferences: { partition, ...(host || opening ? { preload: join(import.meta.dirname, '../preload/remote-view.cjs') } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false } })
   let adoptedLink: string | undefined
+  let record: DeviceWindow | undefined
   window.once('closed', () => {
-    if (windows.get(url)?.window === window) windows.delete(url)
+    if (url && windows.get(url)?.window === window) windows.delete(url)
     if (adoptedLink && windows.get(adoptedLink)?.window === window) windows.delete(adoptedLink)
+    if (device && record) {
+      const entries = deviceWindows.get(device)
+      entries?.delete(record)
+      if (entries?.size === 0) deviceWindows.delete(device)
+    }
   })
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.webContents.on('will-redirect', event => event.preventDefault())
@@ -93,10 +162,17 @@ async function openDeviceWindow(url: string, title: string, partition: string, i
     const admitted = opening ? readDeviceOpening(window, entry, opening) : Promise.resolve(undefined)
     const document = window.loadFile(entry, { hash: new URLSearchParams(input).toString() })
     const loaded = Promise.all([document, admitted]).then(([, receipt]) => receipt)
-    windows.set(url, { window, loaded })
+    record = { window, loaded, documentUrl: pathToFileURL(entry).href, ...(device && url ? { explicitLink: url } : {}) }
+    if (url) windows.set(url, record)
+    if (device) {
+      const entries = deviceWindows.get(device) ?? new Set<DeviceWindow>()
+      entries.add(record)
+      deviceWindows.set(device, entries)
+    }
     const receipt = await loaded
+    if (receipt) record.admitted = receipt
     adoptedLink = receipt?.link
-    if (adoptedLink && !existingMeshDeviceWindow(adoptedLink)) windows.set(adoptedLink, { window, loaded })
+    if (adoptedLink && !existingMeshDeviceWindow(adoptedLink)) windows.set(adoptedLink, record)
     window.show()
     return receipt
   } catch (cause) {
