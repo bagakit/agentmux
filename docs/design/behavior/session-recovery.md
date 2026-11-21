@@ -439,12 +439,12 @@ Take over 是用户明确选择一位新 Agent，先理解原会话留下的工�
 
 #### Takeover 的流转性质与派生关系
 
-Takeover 是所有从原工作到新位置承接的基础机制。新 Agent 独立创建，原 Agent、Run、位置、归属、输出和未发送草稿保留。Promotion、Handson 与转岗复用其准确上下文、原创建、首条输入、检查和恢复，后续改进由同一能力承接，不为流转性质复制一套实现。
+Takeover 是所有从原工作到新位置承接的基础机制。新 Agent 独立创建，原 Agent、Run、位置、归属、输出和未发送草稿保留。Promotion 与其他接手共用准确上下文、原创建、首条输入、检查和恢复。Handson 作为 [Mote 的项目工作 Thread](motes-and-coordination.md#handson-的项目关系与接续) 按明确项目关联建立；已有 `handson` 接手记录保留原派生事实。
 
 | 准确来源 | 准确去向 | Takeover 性质 |
 | --- | --- | --- |
 | 一般 Project | Mote | Promotion：在 Mote 建立承接原工作的 Thread |
-| Mote | 一般 Project | Handson：由项目中的新 Agent 接手 Mote 的工作，直接在项目里推进，原 Mote 及 Main 保留 |
+| Mote | 一般 Project | 项目接手：在项目继续原工作，沿同一原操作记录来源与去向 |
 | 一个 Project | 另一个 Project | Transfer（转岗）：在另一个 Project 接手 |
 | 一个 Mote | 另一个 Mote | Transfer（转岗）：在另一个 Mote 接手 |
 | 同一原 Project 或 Mote | 其内部准确位置 | 普通 Takeover |

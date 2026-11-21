@@ -8,7 +8,7 @@
 
 - [伙伴从哪里来：用户故事板与教程 Banner](#伙伴从哪里来用户故事板与教程-banner)
 - [Topic 晋升交互](#topic-晋升交互)
-- [Mote 快捷入口与当前协调上下文](#mote-快捷入口与当前协调上下文)（含 [Profile 与完整 Space](#profile-与完整-space)、[Mote 心跳与合作状态](#mote-心跳与合作状态)、[Profile 中的外部私聊](#profile-中的外部私聊)）
+- [Mote 快捷入口与当前协调上下文](#mote-快捷入口与当前协调上下文)（含 [Threads 设置与 Handson](#threads-设置与-handson)、[Profile 与完整 Space](#profile-与完整-space)、[Mote 心跳与合作状态](#mote-心跳与合作状态)、[Profile 中的外部私聊](#profile-中的外部私聊)）
 - [Goals 与主 Mote 入口](#goals-与主-mote-入口)
 - [需求写入策略与决策记录](#需求写入策略与决策记录)
 - [Mote 归档与恢复](#mote-归档与恢复)
@@ -102,6 +102,12 @@ Profile 在原群记录的操作区显示当前[回复方式](../behavior/motes-
 自动流转策略从该 Mote 的 Profile 就近设置，与原快捷配置共用编辑、保存、冲突和未知恢复。先辨认当前生效策略，再编辑是否保持当前或按空闲条件在下一次输入流转及对应时长；保存不冒充已经切换，未保存值不充当到期依据。策略摘要与历史中的真实流转原因相邻可发现，技术身份和原操作仍按需查看，不在欢迎输入前铺设置向导。
 
 背景和骨骼动态沿[Mote 头像与主 Mote](#mote-头像与主-mote)的可见性、reduced-motion 与成本约束，在静态模式下仍保完整品牌、身份和输入层级。用户开始输入后背景与轮廓线退到更低存在感，把舞台让给输入；输入框位置、焦点与草稿不随之移动。语音控件按真实授权、采集、转写、响应及取消状态呈现，未采集时不用听取状态或嘴型宣称正在听；失败与文字入口同时可达。未来全双工可延展同一交流面，但视觉演示不能代称已经具备语音能力。
+
+### Threads 设置与 Handson
+
+Settings 的 Mote 分组在 Threads 页内并列展示内部、Club、外部与 Handson。各行说明创建或续接的触发条件、原对象与可访问的策略入口。Main 标为默认内部入口，外部子类型随实际连接器能力可辨。用户在相关工作面创建或关联具体 Thread，设置页聚焦原默认值和可追踪的配置入口。对象及操作合同见[Thread 类型与设置](../behavior/motes-and-coordination.md#thread-类型与设置)。
+
+浮窗与完整 Space 的工作 Threads 就近提供 Handson 发起入口。一次提交前看清目标 Project、实际 Agent 及首条任务，取消返回原 Threads。进度、已建 Agent 与关联待核对沿同次操作就地呈现。已有关联的行以工作题目为主，Project 名称、Agent 与真实短状态从属。Thread 能打开准确项目工作面，项目 Agent 的上下文就近提供返回原 Mote Thread 的入口。对端引用暂不可用时以安静的局部说明保已读内容和原关系。外部与 Handson 共用对端身份和导航的呈现方式，具体动作按[原关联及授权](../behavior/motes-and-coordination.md#handson-的项目关系与接续)可用。
 
 ### 共同框架与页面职责
 
@@ -309,6 +315,6 @@ Change Avatar 沿原局部编辑面，以一处稳定的中心角色舞台（中
 
 晋升目标使用原 Mote 的持久头像与双角复古未来角色语言；Thread 使用实际 Agent 的身份与方头成员语言，不把每个成员画成团队。全局名册使用 Motes，具体对象显示原 Mote 名称。晋升动作继续消费共享语义图标，不借演示候选图形声称已更换产品默认，也不由图形推断身份、权限或在线状态。
 
-同一流转入口通过原 Takeover 在新位置承接：先辨认准确来源与目标，显示 Promotion／Handson／转岗性质，沿共用 Agent 选择选择接手者。原位置、归属、对话和未完成工作保留；原 Main 与职责不因接手被撤销。原操作未完成或结果未知时固定其准确来源和目标，提供检查与继续；只有原 owner 确认实际结果才反馈完成。关闭、失败及迟到结果均保原工作面、输入草稿和后来导航。
+晋升复用[原 Takeover 的 Agent 选择与恢复呈现](session-recovery.md#接手的中央-agent-选择)，保原工作、状态和原操作的检查入口。Mote 的项目工作独立沿[Threads 设置与 Handson](#threads-设置与-handson)进入。
 
 Promotion 设置以紧凑工坊图和一句用途说明建立身份。保存开关和真实结果置于路径说明之前。以可直接阅读、复制的「起点 → 去向」并列说明 Topic → Mote、Agent → 已有 Mote、Agent → 新 Mote，区分工作 Thread 与初始 Main。其他工作的承接方式由 [Takeover](session-recovery.md#接手的中央-agent-选择) 说明。Topic 目录和每个 Mote 的配置沿原入口打开。窄面保持完整标签和读序，保存冲突、未知及恢复按原设置合同。

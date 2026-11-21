@@ -67,6 +67,10 @@ Agent 生命周期由 Host 的 Core owner 持有；Main 的 `RuntimeController` 
 
 Browser 包按能力提供 package exports。Desktop 和无窗口宿主依赖公开的领域入口。Renderer／preload 通过 `@agentmux/browser/model` 读取 Browser 契约和结果描述，宿主通过 `page` 与 `operations` 组合原页面能力。无窗口宿主从包根入口启动。包内文件随拥有该职责的模块调整。
 
+## Mote 的 Handson Thread
+
+Host 的 [Mote Dialogue](../../apps/host/src/mote-dialogue.ts) 装配 [Handson](../../apps/host/src/mote-handson.ts)。Mote 的原 [DialogueStore](../../packages/core/src/mote/dialogue-store.ts) 先保存明确的 Project、显示 Group、操作及归属，沿同一索引提供 Mote 列表和项目 Agent 的逆向入口。`agent.open` 仍负责原创建身份、首条输入及空间绑定；两侧导航读取该回执对应的同一个 AgentSession。只读检查按原创建身份观察已留存事实，明确继续才保存尚未确认的关系。同一操作 ID 保留原选择，即使观察或 Thread 关联失败也能从原项目工作面使用已确认的 Session。产品范围见 [Handson 的项目关系与接续](../design/behavior/motes-and-coordination.md#handson-的项目关系与接续)。
+
 ## Goal 工作流
 
 独立 Host 在 `createHostGoals` 装配规划、派工和评审输入，`@agentmux/demand` 持有目标、计划与 Ticket 的事实。工作流沿 [Goal 计划与 Ticket](../design/behavior/goal-plans-and-tickets.md#工作流模板与计划修订指引) 的原身份、授权和回执推进。见 [Host 组装](../../apps/host/src/goals.ts)与 [DemandStore](../../packages/demand/src/demand-store.ts)。

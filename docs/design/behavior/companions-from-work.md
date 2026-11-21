@@ -108,7 +108,7 @@ Mote 资料继续由原内容 owner 保存；Takeover 的来源、准确目标�
 
 ## Takeover 的流转性质
 
-Promotion、Handson 与转岗复用同一个 Takeover 机制，以准确原 Project／Mote 来源与去向区分性质。流转判定、持久派生事实、未知范围与 Agent 详情展示唯一见[Takeover 的流转性质与派生关系](session-recovery.md#takeover-的流转性质与派生关系)。
+Promotion 与转岗复用同一个 Takeover 机制，以准确原 Project／Mote 来源与去向区分性质。流转判定、持久派生事实、未知范围与 Agent 详情展示唯一见[Takeover 的流转性质与派生关系](session-recovery.md#takeover-的流转性质与派生关系)。
 
 这些流转均在新位置沿原 Takeover 承接，原位置和原归属可以保持不动，不要求先从原 Mote 离岗。原 Main、派工、Goal 责任、报告、消息受众与未确认输入仍沿各自原 owner；新 Agent 不因性质标签继承它们的授权或验收资格。用户可从新旧 Agent 详情辨认原始来源、准确去向与派生结果，并沿原操作检查部分或未知结果。
 
@@ -118,4 +118,4 @@ Settings 的 Promotion 承载晋升策略与原对象配置发现。`promotion.e
 
 关闭开关不停止 Agent、不删除或降级已有 Mote、不取消原晋升。原操作仍可检查及明确继续，部分结果和未知回执保原操作身份；新操作与原操作的继续不能靠调用方自称区分。配置读取失败只使本次新操作资格未知，不关闭健康 Agent 或原恢复入口。界面在开关关闭时保持可理解的配置状态与说明，原操作恢复不随新入口一起消失。
 
-Promotion 页说明 Topic 成为 Mote、Agent 进入已有 Mote 建立工作 Thread，以及 Agent 新建 Mote 并成为首个 Main。Handson 和转岗沿 [Takeover 的流转性质](session-recovery.md#takeover-的流转性质与派生关系) 发现和解释，其受理独立于晋升开关。每个 Mote 的人格、主 Agent、Executor、维护与连接继续由原 Profile/Quick 配置 owner 持有，Promotion 提供明确原入口，不复制成全局人格或维护设置。晋升不增加自动打分、使用次数阈值、全局团队表单或第二套 Mote 配置。
+Promotion 页说明 Topic 成为 Mote、Agent 进入已有 Mote 建立工作 Thread，以及 Agent 新建 Mote 并成为首个 Main。转岗和项目接手沿 [Takeover 的流转性质](session-recovery.md#takeover-的流转性质与派生关系) 发现和解释，其受理独立于晋升开关。Handson 的创建和配置位于 [Mote Threads](motes-and-coordination.md#thread-类型与设置)，独立于 Promotion 的准入。每个 Mote 的人格、主 Agent、Executor、维护与连接继续由原 Profile/Quick 配置 owner 持有，Promotion 提供明确原入口，不复制成全局人格或维护设置。晋升不增加自动打分、使用次数阈值、全局团队表单或第二套 Mote 配置。
