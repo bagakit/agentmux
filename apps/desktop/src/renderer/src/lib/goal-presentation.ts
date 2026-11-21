@@ -93,11 +93,11 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   const planReview = goalPlanReviewState(demand.status, alignment, grounding)
   const resultReady = planReview ? planReview === 'awaiting-acceptance' : Boolean(demand.status !== 'done' && grounding && groundingAcceptanceIssue(alignment, grounding, true) === null)
   const unknown = goalUnknownResultsForClosure(demand).length
-  const humanReview = demand.status === 'in_review' && (unknown > 0 || resultReady && (!handoff || hasGaps))
-  if (handoff?.delivery === 'unconfirmed' && !humanReview) return { stage: 'attention', text: 'Mote handoff unconfirmed', source: { kind: 'closeout', operationId: handoff.operationId }, action: 'handoff' }
+  const reportDecision = demand.status === 'in_review' && (unknown > 0 || resultReady && (!handoff || hasGaps))
+  if (handoff?.delivery === 'unconfirmed' && !reportDecision) return { stage: 'attention', text: 'Mote handoff unconfirmed', source: { kind: 'closeout', operationId: handoff.operationId }, action: 'handoff' }
   if (conclusion.kind === 'marked-done') return handoffVerification ??
     { stage: 'attention', text: grounding ? 'Marked done · Result not accepted' : 'Marked done · No verification report', source: resultSource, action: 'handoff' }
-  if (demand.status !== 'done' && !humanReview) {
+  if (demand.status !== 'done' && !reportDecision) {
     if (retained?.phase === 'selecting-access') return { stage: 'attention', text: 'Choose task connections · No task submitted', source: { kind: 'goal' } }
     if (retainedGoalInputHere(retainedInput, demand.id) && !retained) return { stage: 'unknown', text: 'Original task input unreadable · Retained', source: { kind: 'goal' } }
     const currentStart = goalStartNextRow(demand)
@@ -176,7 +176,7 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   if (resultReady) return handoff?.delivery === 'confirmed' && (!hasGaps || demand.status !== 'in_review')
     ? { stage: 'agents', text: hasGaps ? 'Mote to check the reported gaps' : 'Mote to finish the verified result', source: resultSource, action: 'handoff' }
     : { stage: 'you', text: hasGaps ? 'Your turn · Review reported gaps' : 'Your turn · Review results', source: resultSource, action: 'review-results' }
-  if (unknown) return { stage: 'you', mark: 'unknown', text: `Your turn · Review ${unknown} unverified ${unknown === 1 ? 'result' : 'results'}`, source: resultSource, action: 'review-results' }
+  if (unknown) return { stage: 'attention', mark: 'unknown', text: `${unknown} ${unknown === 1 ? 'result needs' : 'results need'} verification`, source: resultSource, action: 'review-results' }
   return handoffVerification ?? { stage: 'attention', text: 'Results need checking', source: resultSource,
     ...(supervisorUnavailable && demand.status === 'in_review' ? { action: 'handoff' as const } : {}) }
 }

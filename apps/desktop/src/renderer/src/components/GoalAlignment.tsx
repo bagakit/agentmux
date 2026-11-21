@@ -106,29 +106,44 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
   const useBrief = missingDoneReport && !alignment && Boolean(demand.description.trim())
   const goalRequestButton = conclusion.closed ? null : <button type="button" className={!closeoutFirst && !failure && needsDefinition && (!alignment || confirmIssue) ? 'primary-button' : 'small-button'} data-goal-grill disabled={Boolean(motePending)} onClick={onGrill}>{motePending === 'grill' ? 'Sending request…' : useBrief ? 'Draft criteria from brief' : recipient.requestLabel('grill')}</button>
   const goalRequestNote = conclusion.closed ? null : <span className="goals-request-action goals-caption">{recipient.description}</span>
-  const resultRequest = !conclusion.closed && alignment?.confirmedAt ? <button type="button" className={!closeoutFirst && !failure && focus === 'results' && demand.status === 'done' && !grounding ? 'primary-button' : 'small-button'} data-goal-grounding disabled={Boolean(motePending)} onClick={onGrounding}>{motePending === 'grounding' ? 'Sending request…' : recipient.requestLabel('grounding')}</button> : null
+  const prioritizeEvidence = canCloseWithUnknown && !failure
+  const resultRequest = !conclusion.closed && alignment?.confirmedAt ? <Button type="button"
+    variant={prioritizeEvidence || !closeoutFirst && !failure && focus === 'results' && demand.status === 'done' && !grounding ? 'primary' : 'secondary'}
+    data-goal-grounding disabled={Boolean(motePending)} onClick={onGrounding}>
+      {motePending === 'grounding' ? canCloseWithUnknown ? 'Requesting verification…' : 'Sending request…' : canCloseWithUnknown
+        ? recipient.name ? `Ask ${recipient.name} to verify` : 'Request evidence check'
+        : recipient.requestLabel('grounding')}
+    </Button> : null
   const unknownDecision = grounding?.unknownDecision
   const closingReasons = new Map(unknownDecision?.checks.map(check => [check.criterionId, check.reason]))
-  const needsDecision = demand.status === 'in_review' && (canCloseWithUnknown || gapIssue === null &&
-    (hasGaps || demand.closeoutHandoff?.delivery !== 'confirmed'))
+  const needsDecision = demand.status === 'in_review' && gapIssue === null &&
+    (hasGaps || demand.closeoutHandoff?.delivery !== 'confirmed')
   const delegatedResult = accepted && demand.closures?.some(closure => closure.by.kind === 'agent' &&
     closure.result?.submissionId === grounding?.submissionId && closure.result?.acceptedAt === grounding?.acceptedAt)
   const reportCaption = accepted ? unknownDecision ? 'Closed with unverified results' : hasGaps ? 'Accepted with gaps' :
     delegatedResult ? 'Verified by Mote' : 'Accepted by you'
-    : stale ? 'Report needs updating' : needsDecision ? 'Your decision needed' : 'Agent report · Not accepted yet'
+    : stale ? 'Report needs updating' : canCloseWithUnknown ? 'Evidence needed' : needsDecision ? 'Ready for your review' : 'Agent report · Not accepted yet'
   const reportState = accepted ? unknownDecision ? 'closed-unverified' : hasGaps ? 'accepted-with-gaps' : 'accepted' : stale ? 'stale' : 'reported'
-  const reportActions = grounding ? <>
-    {!accepted && !stale && resultExplanation ? <p className="goals-condition">{canCloseWithUnknown ? 'Request another check, or close the Goal if the missing evidence cannot be recovered.' : resultExplanation}</p> : null}
+  const reportActions = !grounding ? null : canCloseWithUnknown ? <div className="goal-review__next" data-goal-evidence-next>
+    <div className="goal-review__next-copy">
+      <strong>Verify the remaining evidence</strong>
+      <p>{recipient.name ? 'Ask the Agent to check the missing evidence and update this report.' : recipient.description}</p>
+    </div>
+    <div className="goals-inline-actions">
+      {resultRequest}
+      {!failure ? <Button type="button" disabled={pending} onClick={openCloseout}>Finish with unverified results</Button> : null}
+    </div>
+  </div> : <>
+    {!accepted && !stale && resultExplanation ? <p className="goals-condition">{resultExplanation}</p> : null}
     {accepted && hasGaps ? <p className="goals-condition">You accepted this result with the reported gaps. Those gaps remain part of the record.</p> : null}
     {accepted ? <p className="goals-caption" data-goal-completion-state>{demand.status === 'done' ? 'Goal finished · Results and original work are kept.' : 'Results accepted · Goal remains open.'}</p> : null}
     <div className="goals-inline-actions">
       {!failure && alignment && gapIssue === null && !conclusion.closed && demand.status !== 'done' ? <button type="button" className={focus === 'results' ? 'primary-button' : 'small-button'} data-goal-finish disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps, finish: true, workRound })}>{pending ? 'Saving…' : accepted ? 'Finish goal' : hasGaps ? 'Accept with gaps and finish' : 'Accept and finish'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
       {!failure && !accepted && alignment && gapIssue === null ? <button type="button" className={!closeoutFirst && focus === 'results' && demand.status === 'done' ? 'primary-button' : 'small-button'} {...(hasGaps ? { 'data-goal-accept-gaps': true } : { 'data-goal-accept': true })} disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps })}>{pending ? 'Saving…' : hasGaps ? 'Accept results, keep gaps' : 'Accept results'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
-      {!failure && canCloseWithUnknown ? <Button type="button" disabled={pending} onClick={openCloseout}>Close with unverified results</Button> : null}
       {resultRequest}
     </div>
     {!accepted && gapIssue === null && !conclusion.closed && demand.status !== 'done' ? <p className="goals-caption">Accept and finish also closes the goal.</p> : null}
-  </> : null
+  </>
   const definitionActions = <div className="goals-inline-actions">
     {!conclusion.closed && !failure && alignment && !alignment.confirmedAt && !confirmIssue ? <button type="button" className={!closeoutFirst && needsDefinition ? 'primary-button' : 'small-button'} data-goal-confirm disabled={pending}
       aria-label={pending || !supervisor ? undefined : `Confirm goal and let ${supervisor.name ?? supervisor.label} continue`}
@@ -180,9 +195,9 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
     {resultRequest ? <div className="goals-inline-actions">{resultRequest}</div> : null}
   </div>
   return <>
-    {closing && closeout ? <ConfirmationDialog open title="Close with unverified results?" intent="neutral" busy={pending}
-      description={closeout.gaps ? 'Explain why each unknown cannot be verified. Closing keeps the unknown results and the reported gaps.' : 'Explain why each unknown cannot be verified. Closing keeps these results marked unknown.'}
-      confirmLabel="Keep unknowns and close" confirmDisabled={!currentCloseout || Boolean(failure) || closeout.checks.some(check => !check.reason.trim())}
+    {closing && closeout ? <ConfirmationDialog open title="Finish with unverified results?" intent="neutral" busy={pending}
+      description={closeout.gaps ? 'This ends follow-up. The completed work, recorded gaps and unverified results stay in the Goal.' : 'This ends follow-up. The completed work and unverified results stay in the Goal.'}
+      confirmLabel="Finish and keep unverified results" confirmDisabled={!currentCloseout || Boolean(failure) || closeout.checks.some(check => !check.reason.trim())}
       onCancel={() => setClosing(false)} onConfirm={() => {
         if (!currentCloseout) return
         const unknownResults = closeout.checks.map(({ criterionId, reason }) => ({ criterionId, reason: reason.trim() }))
@@ -195,8 +210,8 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
         {!currentCloseout && !pending ? <p role="status">The report changed. Return to results to review the current version.</p> : null}
         {closeout.checks.map(check => <div key={check.criterionId}>
           <strong>{check.text}</strong>
-          {check.note ? <p>{check.note}</p> : null}
-          <label>Reason for closing<textarea aria-label={`Reason for closing: ${check.text}`} rows={2} disabled={pending || !currentCloseout}
+          {check.note ? <details className="goal-closeout__evidence"><summary>Recorded verification notes</summary><p>{check.note}</p></details> : null}
+          <label>Why can’t this be verified?<textarea aria-label={`Why this criterion cannot be verified: ${check.text}`} rows={2} disabled={pending || !currentCloseout}
             value={check.reason} onChange={event => {
               const reason = event.target.value
               setCloseout(draft => draft && { ...draft, checks: draft.checks.map(item => item.criterionId === check.criterionId ? { ...item, reason } : item) })
