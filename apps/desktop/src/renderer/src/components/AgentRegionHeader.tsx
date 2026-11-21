@@ -148,7 +148,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     {sessionKind === 'agent' ? <AgentWorkModeBadge source={connectorSession ?? (executionHost.id === null ? undefined : {
       hostId: executionHost.id, workspacePath: '', resourceUnobserved: true
     })} /> : <HostBadge host={executionHost} />}
-    {connectorSession?.kind === 'agent' ? <AgentOperationFeedback compact subject={{ hostId: connectorSession.control.hostId, agentSessionId: connectorSession.control.agentSessionId, regionId }} /> : null}
+    {connectorSession?.kind === 'agent' ? <AgentOperationFeedback compact="region" subject={{ hostId: connectorSession.control.hostId, agentSessionId: connectorSession.control.agentSessionId, regionId }} /> : null}
     {readOnly ? <span className="agent-region-header__mode">Read-only</span> : null}
     {promotion.feedback}
     {!readOnly && connectorSession?.control.hostId === 'local' && presentation.surface !== 'mote' ?

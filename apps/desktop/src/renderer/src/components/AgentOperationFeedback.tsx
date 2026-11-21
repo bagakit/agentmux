@@ -69,7 +69,7 @@ function label(operation: Operation) {
 }
 
 /** Both the real card and Region header read these exact original references. */
-type FeedbackProps = { subject: AgentOperationSubject; compact?: boolean; onCardDismiss?: (() => void) | undefined }
+type FeedbackProps = { subject: AgentOperationSubject; compact?: boolean | 'region'; onCardDismiss?: (() => void) | undefined }
 
 export function AgentOperationFeedback({ subject, compact = false, onCardDismiss }: FeedbackProps) {
   const operations = useAppStore(useShallow(state => agentOperationsForSubject(state.agentOperations, subject).filter(operation =>
@@ -81,7 +81,7 @@ export function AgentOperationFeedback({ subject, compact = false, onCardDismiss
   return <AgentOperationFeedbackBody operations={operations} compact={compact} active={active} onCardDismiss={onCardDismiss} />
 }
 
-type Presentation = { compact: boolean; active: boolean; onCardDismiss: FeedbackProps['onCardDismiss'] }
+type Presentation = { compact: NonNullable<FeedbackProps['compact']>; active: boolean; onCardDismiss: FeedbackProps['onCardDismiss'] }
 function AgentOperationFeedbackBody({ operations, compact, active, onCardDismiss }: Presentation & { operations: Operation[] }) {
   const { ref, visible } = useVisibleWork<HTMLDivElement>(active)
   const decoration = useMemo(() => operations.find(operation => operation.phase === 'pending' && operation.kind === 'stop') ??
@@ -104,6 +104,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
   const reader = useRef({}), latest = useRef(operation)
   latest.current = operation
   const key = agentOperationKey(operation)
+  const regionStatus = compact === 'region' && operation.kind !== 'takeover'
   const cancellation = operation.kind === 'takeover' ? operation.cancellation : undefined
   const created = cancellation?.result?.outcome === 'created'
   const phase = feedbackPhase(operation)
@@ -225,7 +226,8 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
         <div className="agent-operation-feedback__quick-actions">
           {showTakeoverRail ? quickActions : null}
           <CompactOperationDetail operation={operation} active={active} open={open} onOpenChange={changeOpen} status={status}
-            align={compact ? 'end' : 'start'} iconOnly={showTakeoverRail} retainedOnly={retainedOnly} clubPreparation={clubPreparation} onAnimationEnd={onAnimationEnd}>{detail}</CompactOperationDetail>
+            regionStatus={regionStatus ? statusText : undefined} align={compact ? 'end' : 'start'} iconOnly={showTakeoverRail}
+            retainedOnly={retainedOnly} clubPreparation={clubPreparation} onAnimationEnd={onAnimationEnd}>{detail}</CompactOperationDetail>
           {!compact && takeover && canDismissTakeoverCardFeedback(takeover) ? <button type="button" className="icon-button" aria-label={dismissLabel} title={dismissLabel}
             onClick={() => { dismissTakeoverCardFeedback(takeover); onCardDismiss?.() }}><CloseIcon size={14} /></button> : null}
         </div>
@@ -238,8 +240,9 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
   </>
 }
 
-function CompactOperationDetail({ operation, active, open, onOpenChange, status, align, iconOnly, retainedOnly, clubPreparation, onAnimationEnd, children }: {
+function CompactOperationDetail({ operation, active, open, onOpenChange, status, regionStatus, align, iconOnly, retainedOnly, clubPreparation, onAnimationEnd, children }: {
   operation: Operation; active: boolean; open: boolean; onOpenChange(open: boolean): void; status: ReactNode;
+  regionStatus: string | undefined;
   align: 'start' | 'end'; iconOnly: boolean; retainedOnly: boolean; clubPreparation: boolean; onAnimationEnd(event: { animationName: string }): void; children: ReactNode
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
@@ -271,8 +274,11 @@ function CompactOperationDetail({ operation, active, open, onOpenChange, status,
   const retainedLabel = clubPreparation ? '查看晋升进度' : '查看原接手记录'
   return <Dialog.Root modal={false} open={open && active} onOpenChange={next => { focusOnPlace.current = next; onOpenChange(next) }}>
       <Dialog.Trigger asChild><button ref={setAnchor} type="button" data-operation-action="details"
+        data-region-operation={regionStatus !== undefined ? '' : undefined}
         className={retainedOnly ? 'agent-button' : iconOnly ? 'icon-button agent-operation-feedback__more' : 'agent-operation-feedback__label'} onAnimationEnd={onAnimationEnd}
-        aria-label={retainedOnly ? retainedLabel : `${label(operation)}，查看操作详情`} title={iconOnly && !retainedOnly ? '操作详情' : undefined}>
+        aria-label={retainedOnly ? retainedLabel : `${label(operation)}，查看操作详情`} title={regionStatus ?? (iconOnly && !retainedOnly ? '操作详情' : undefined)}>
+        {regionStatus !== undefined ? <SemanticIcon name={operation.kind === 'stop' ? 'action.stop' : 'action.fork-conversation'}
+          size={12} className="agent-operation-feedback__region-glyph" /> : null}
         {retainedOnly ? retainedLabel : iconOnly ? <MoreIcon size={14} /> : status}
       </button></Dialog.Trigger>
       <DocumentOverlayPortal component={Dialog.Portal}>
@@ -284,7 +290,7 @@ function CompactOperationDetail({ operation, active, open, onOpenChange, status,
             if (focused && focused !== owner?.body && focused !== anchor && !surface.current?.contains(focused)) event.preventDefault()
           }}>
           <div className="agent-operation-feedback__popover-header">
-            <Dialog.Title className="agent-operation-feedback__popover-title">{retainedOnly ? clubPreparation ? '晋升进度' : '原接手记录' : `${titles[operation.kind]}操作详情`}</Dialog.Title>
+            <Dialog.Title className="agent-operation-feedback__popover-title">{regionStatus ?? (retainedOnly ? clubPreparation ? '晋升进度' : '原接手记录' : `${titles[operation.kind]}操作详情`)}</Dialog.Title>
             <Dialog.Close className="icon-button" aria-label="关闭操作详情"><CloseIcon size={14} /></Dialog.Close>
           </div>
           {retainedOnly && <p className="agent-operation-feedback__summary">{status}</p>}

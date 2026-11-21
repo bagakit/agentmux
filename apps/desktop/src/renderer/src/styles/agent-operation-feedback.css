@@ -28,8 +28,36 @@
 .agent-operation-feedback__actions button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 1px; }
 .agent-operation-feedback--compact { position: relative; align-items: center; padding: 0; pointer-events: auto; }
 .agent-operation-feedback--compact button.agent-operation-feedback__label { padding: var(--sp-1); border: 0; background: transparent; box-shadow: none; font: inherit; }
+/* The Region name can ellipsize. Keep its adjacent short operation status within the reading-safe glyph band. */
+.agent-region-header > .agent-operation-feedback--compact:has(> .agent-operation-feedback__item:is([data-kind='stop'], [data-kind='fork'])) {
+  flex: none;
+}
+.agent-region-header > .agent-operation-feedback--compact .agent-operation-feedback__item:is([data-kind='stop'], [data-kind='fork']) .agent-operation-feedback__label {
+  white-space: nowrap;
+}
+.agent-operation-feedback__region-glyph { display: none; }
+.workbench-session-region-host > .agent-surface { container: agent-operation-region / inline-size; }
+@container agent-operation-region (max-width: 250px) {
+  .agent-region-header > .agent-operation-feedback--compact [data-region-operation] {
+    justify-content: center;
+    width: 18px;
+  }
+  .agent-region-header > .agent-operation-feedback--compact [data-region-operation] > :is(.semantic-icon-motion, svg:not(.agent-operation-feedback__region-glyph)) {
+    display: none;
+  }
+  .agent-region-header > .agent-operation-feedback--compact [data-region-operation] > [role='status'] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .agent-region-header > .agent-operation-feedback--compact .agent-operation-feedback__region-glyph {
+    display: block;
+  }
+}
 .agent-operation-feedback__label:focus-visible { outline: 1px solid currentColor; outline-offset: 3px; border-radius: 2px; }
-.agent-operation-feedback__popover { position: fixed; z-index: var(--layer-popover); box-sizing: border-box; width: 320px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto; padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-1); box-shadow: var(--elev-3), var(--hl-strong); color: var(--text); font-size: var(--fs-meta); }
+.agent-operation-feedback__popover { position: fixed; z-index: var(--layer-popover); box-sizing: border-box; width: 320px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto; padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-1); box-shadow: var(--elev-3), var(--hl-strong); color: var(--text); font-size: var(--fs-meta); }
 .agent-operation-feedback__popover:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 .agent-operation-feedback__popover-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); background: var(--surface-1); }
 .agent-operation-feedback__popover-title { margin: 0; font: inherit; font-weight: 600; }
@@ -104,3 +132,20 @@
 .agent-operation-feedback__reference code { flex: 1; min-width: 0; font-size: var(--fs-meta); overflow-wrap: anywhere; user-select: text; }
 .agent-operation-feedback__reference .content-copy { flex: none; }
 .agent-operation-feedback__item:is([data-phase='cancelled'], [data-takeover-created='true']) { --operation-accent: var(--text-3); }
+
+@media (pointer: coarse) {
+  .agent-operation-feedback__popover:is([data-kind='stop'], [data-kind='fork']) :is(
+    .agent-operation-feedback__popover-header .icon-button,
+    .agent-operation-feedback__actions .agent-button,
+    .agent-operation-feedback__technical > summary,
+    .agent-operation-feedback__reference .content-copy
+  ) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .agent-operation-feedback__popover:is([data-kind='stop'], [data-kind='fork']) .agent-operation-feedback__technical > summary {
+    align-content: center;
+    padding-inline: var(--sp-2);
+    border-radius: var(--radius-sm);
+  }
+}
