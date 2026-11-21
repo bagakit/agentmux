@@ -116,7 +116,9 @@ describe('original schedule owner', () => {
       registry: createDefaultAgentMuxPluginRegistry([{ id: 'example.review', version, schedules: [definition] }]), issues: []
     }))
     const catalog = await h.manager.call('schedule.catalog', {})
-    expect(catalog.definitions.filter(entry => entry.source === 'official').map(entry => entry.title)).toEqual(['DreamingRSI', 'Daily work plan', 'Weekly work review'])
+    expect(catalog.definitions.filter(entry => entry.source === 'official').map(({ title, reference }) => [reference.scheduleId, title])).toEqual([
+      ['dreaming-rsi', 'DreamingRSI'], ['daily-work-plan', 'Daily work plan'], ['weekly-work-review', 'Weekly work review']
+    ])
     const entry = catalog.definitions.find(item => item.reference.pluginId === 'example.review')!
     expect(entry).not.toHaveProperty('prompt')
     const input = { target, definition: entry.reference, operationId: 'subscribe-original' }
