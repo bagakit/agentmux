@@ -81,12 +81,14 @@ export async function clusterResourceFixture() {
     const owner = registerNodePublishingIpc({ handle: (name, listener) => { handlers.set(name, (e, ...args) => {
       assertAppDocumentSender(e, sender, { current: { mode: 'prod', filePath: '/private/cluster/index.html' }, loading: null })
       return listener(e, ...args as never)
-    }) }, call: (method, params, context) => desktopRpc.call<NodePublishingMethod>(method, params as AgentMuxRpcParams<NodePublishingMethod>, context) as Promise<NodePublishingResults[NodePublishingMethod]>, owner: runtime.callNodeOwner.bind(runtime) })
+    }) }, readDevice: async () => null, call: (method, params, context) => desktopRpc.call<NodePublishingMethod>(method, params as AgentMuxRpcParams<NodePublishingMethod>, context) as Promise<NodePublishingResults[NodePublishingMethod]>, owner: runtime.callNodeOwner.bind(runtime) })
     releases.push(() => owner.dispose())
     let sequence = 0
     let rendererTransform: ((method: NodePublishingMethod, envelope: unknown) => unknown) | undefined
     const invoke = async (channel: string, ...args: unknown[]) => await handlers.get(channel)!(event, ...args)
     const preload: AgentMuxPreloadApi['nodePublishing'] = {
+      deviceLocation: async () => ({ ok: true, value: null }),
+      readDevice: async () => ({ ok: true, value: null }),
       call: async (method, params, context) => {
         const token = 'cluster-resource-' + (++sequence), pending = invoke('nodePublishing:call', token, method, params)
         const release = context?.onAbort?.(() => { void invoke('nodePublishing:cancel', token) })

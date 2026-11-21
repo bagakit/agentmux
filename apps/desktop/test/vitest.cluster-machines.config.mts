@@ -6,7 +6,7 @@ import { aliases, installedDependency, root } from '../scripts/fixtures/settings
 const directory=resolve(process.env.AGENTMUX_CLUSTER_EVIDENCE??'.local/state/mesh-cluster-overview/machines-tests');mkdirSync(directory,{recursive:true})
 const mode=process.env.AGENTMUX_CLUSTER_MUTANT
 const edits:Record<string,[string,string,string]>={
- 'no-public-source':['cluster-resource-observation.ts',"access = 'published'; reply = await port.call('node.resources', { hostId: host.id, expectedRuntimeId: runtimeId! }, signal)","throw cause"],
+ 'no-public-source':['cluster-resource-observation.ts',"access = 'published'; reply = await port.call('node.resources', { hostId: host.id, expectedRuntimeId: runtimeId }, signal)","throw cause"],
  'wrong-runtime':['cluster-resource-observation.ts','if (reply.node.runtimeId !== runtimeId ||','if (false && (reply.node.runtimeId !== runtimeId ||'],
  'eager-overview':['ClusterMachinesPane.tsx',"if (section.current && typeof IntersectionObserver !== 'undefined')","if (false && section.current && typeof IntersectionObserver !== 'undefined')"],
  'ignore-status-filter':['ClusterMachinesPane.tsx','onValueChange={setFilter}','onValueChange={() => {}}'],

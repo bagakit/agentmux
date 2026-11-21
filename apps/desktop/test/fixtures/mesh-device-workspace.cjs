@@ -13,9 +13,9 @@ async function exercise() {
   await app.whenReady()
   const { openMeshDeviceWindow, existingMeshDeviceWindow, openRemoteView, openRemoteViewForDevices, resolvePinnedMeshDeviceLink } = await import(pathToFileURL(join(work, 'main/mesh-device-window.mjs')).href)
   const pairedObservation = scope === 'paired-device-observation'
-  const readPaired = pairedObservation ? async () => {
-    const { readMeshDeviceLocation } = await import(pathToFileURL(join(work, 'main/mesh-device-location.mjs')).href)
-    return readMeshDeviceLocation(url, AbortSignal.timeout(6000), 'verify-pairing', join(work, 'mobile'))
+  const readPaired = pairedObservation ? async (request = { method: 'node.inspect' }) => {
+    const { readMeshDeviceNode } = await import(pathToFileURL(join(work, 'main/mesh-device-node.mjs')).href)
+    return readMeshDeviceNode({ link: url, ...request }, AbortSignal.timeout(6000), join(work, 'mobile'))
   } : undefined
   if (readPaired) {
     assert.equal(await readPaired(), null, 'Reading an unpaired profile does not create a key')
@@ -72,11 +72,19 @@ async function exercise() {
   await waitFor(liveWorkface(new URL(url).host), 'authorized original Gateway workface')
   if (readPaired) {
     const original = await ev('window.readOriginalDeviceWorkface(crypto.randomUUID())')
+    await assert.rejects(openRemoteView({}, { expectedRuntimeId: 'another-runtime', deviceLinks: [url] }, join(work, 'mobile')))
+    assert.equal(window.isDestroyed(), false, 'Refusing a foreign Runtime retains the existing workface')
     window.destroy()
     assert.equal(BrowserWindow.getAllWindows().length, 0)
     const observation = await readPaired()
     assert.equal(observation?.node.runtimeId, original.runtimeId, 'A closed workface does not hide an approved original Runtime')
     assert.equal(observation.node.alias, 'paired-device')
+    const resources = await readPaired({ method: 'node.resources', expectedRuntimeId: original.runtimeId })
+    assert.equal(resources?.node.runtimeId, original.runtimeId)
+    assert.equal(resources.status, 'withheld')
+    assert.equal(Object.hasOwn(resources, 'sample'), false, 'The enrolled device must observe the original publication boundary')
+    await assert.rejects(readPaired({ method: 'node.resources', expectedRuntimeId: 'another-runtime' }),
+      'The same approved key may not return resources for a different Runtime')
     assert.equal(BrowserWindow.getAllWindows().length, 0)
     console.log('Devices confirmed the paired Runtime without leaving a workface open')
     return

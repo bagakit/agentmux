@@ -123,8 +123,8 @@ async function mountInputReview() {
     api.hostRoutes.call = async () => ({ edges: [] }) as never
     api.nodePublishing.owner = async () => { throw Error('Resource connection unavailable') }
     api.nodePublishing.call = async () => { throw Error('Resource connection unavailable') }
-    api.nodePublishing.deviceLocation = async (url, _signal, intent) => url === link && intent === 'verify-pairing'
-      ? { node: { runtimeId: 'managed-gateway', ownerInstanceId: 'paired-original', alias: 'studio-mac' }, location: null } : null
+    api.nodePublishing.readDevice = async request => request.link === link && request.method === 'node.inspect'
+      ? { node: { runtimeId: 'managed-gateway', ownerInstanceId: 'paired-original', alias: 'studio-mac' } } as never : null
   } else if (state === 'mesh-device-directory') {
     const identity = { runtimeId: settings.owner.runtimeId, publicKey: 'fixture-route-key', fingerprint: 'fixture-route-fingerprint' }
     api.hostRoutes.call = async () => ({ identity, actor: { source: identity, kind: 'user', id: 'visual-review' }, observedAt: Date.now(),
@@ -168,9 +168,9 @@ async function mountInputReview() {
     useAppStore.setState(current => ({ config: { ...current.config!, hosts: [...hosts,
       { id: 'datacenter', kind: 'ssh', label: 'Compute host, Singapore', hostname: '', transport: 'tailcat', tailcat: { address: 'review-tailcat', keyFile: 'review-key' } }] },
       meshDeviceLinks: { draft: '', saved: [url] } }))
-    api.nodePublishing.deviceLocation = async () => ({
-      node: { runtimeId: 'relay-review-runtime', ownerInstanceId: 'relay-original', alias: 'Workshop Mac' }, location: null,
-    })
+    const relayNode = { runtimeId: 'relay-review-runtime', ownerInstanceId: 'relay-original', alias: 'Workshop Mac' }
+    api.nodePublishing.readDevice = async request => (request.method === 'node.inspect' ? { node: relayNode }
+      : { node: relayNode, policyRevision: policy.policyRevision, status: 'withheld' }) as never
     api.ui.openMeshDevice = async target => {
       if (typeof target === 'object' && 'candidates' in target && allDeviceCarriersUnavailable) return {
         unavailable: 'The saved connections could not confirm the original workface. Try an individual connection from Devices.',

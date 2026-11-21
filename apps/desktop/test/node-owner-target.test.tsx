@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fixtureFileUrl, fixturePath } from '../../../test/fixture-values.mjs'
 import {act} from 'react'
 import {chooseField} from './helpers/selection-field'
 import {beforeAll,afterAll,expect,it,vi} from 'vitest'
@@ -61,9 +62,9 @@ async function fixture(actor?: 'managed'){
  }
  const routes=new Map(cores.map(core=>[core.id,{client:core.carrier}] as const))
  const runtime=Object.assign(Object.create(RuntimeController.prototype),{hosts:routes,hostReconfigurationReservations:new Map()}) as RuntimeController
- class Sender extends EventEmitter{id=51;mainFrame={url:'file:///private/review/index.html',detached:false,isDestroyed:()=>false};isDestroyed(){return false}}
+ class Sender extends EventEmitter{id=51;mainFrame={url:fixtureFileUrl('review/index.html'),detached:false,isDestroyed:()=>false};isDestroyed(){return false}}
  const sender=new Sender(),event={sender,senderFrame:sender.mainFrame},handlers=new Map<string,(...args:any[])=>any>()
- const owner=registerNodePublishingIpc({handle:(name,listener)=>handlers.set(name,(e,...args)=>{assertAppDocumentSender(e,sender,{current:{mode:'prod',filePath:'/private/review/index.html'},loading:null});return listener(e,...args as never)}),call:(method,params,context)=>{const route=cores.find(core=>core.id===(params as {hostId:string}).hostId)!;return route.rpc.call(method,{...params,hostId:'local'},{...context,...(actor ? {credentials:route.issuer.credentials} : {})})},owner:runtime.callNodeOwner.bind(runtime)})
+ const owner=registerNodePublishingIpc({handle:(name,listener)=>handlers.set(name,(e,...args)=>{assertAppDocumentSender(e,sender,{current:{mode:'prod',filePath:fixturePath('review/index.html')},loading:null});return listener(e,...args as never)}),call:(method,params,context)=>{const route=cores.find(core=>core.id===(params as {hostId:string}).hostId)!;return route.rpc.call(method,{...params,hostId:'local'},{...context,...(actor ? {credentials:route.issuer.credentials} : {})})},readDevice:async()=>null,owner:runtime.callNodeOwner.bind(runtime)})
  const invoke=async(channel:string,...args:any[])=>handlers.get(channel)!(event,...args)
  preloadBridge.invoke.mockImplementation(invoke)
  const bridge=createRendererNodePublishing(preloadBridge.api!.nodePublishing)

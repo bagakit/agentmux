@@ -11,6 +11,7 @@ import { ClusterMachinesPane } from '../src/renderer/src/components/settings/Clu
 import { DevicesSettingsPane } from '../src/renderer/src/components/settings/DevicesSettingsPane.js'
 import { nodeTrendPoints } from '../src/renderer/src/components/settings/node-resource-view.js'
 import type { AppConfig } from '../src/shared/contracts.js'
+import { meshDeviceMapId } from '../src/shared/mesh-device-link.js'
 import { useAppStore } from '../src/renderer/src/store.js'
 import { clusterResourceFixture } from './helpers/cluster-resource-fixture.js'
 
@@ -32,7 +33,8 @@ afterEach(async ({ task }) => {
   const processes = pids.splice(0).map(pid => ({ pid, exited: !alive(pid) }))
   if (rootFacts.some(root => !root.absent) || processes.some(process => !process.exited)) errors.push(Error('Private Cluster resource processes remain'))
   await mkdir(directory, { recursive: true })
-  const receipt = task.name.startsWith('Devices verifies') ? 'device-identity-consumer.json'
+  const receipt = task.name.startsWith('Paired Relay') ? 'paired-resource-consumer.json'
+    : task.name.startsWith('Devices verifies') ? 'device-identity-consumer.json'
     : task.name.startsWith('shows') ? 'opening-diagnostics-consumer.json' : task.name.startsWith('rejects')
     ? 'foreign-consumer.json' : task.name.startsWith('Relay') ? 'relay-consumer.json' : 'resources-consumer.json'
   await writeFile(join(directory, receipt), JSON.stringify({ test: task.name, facts: facts.splice(0), cleanup: { roots: rootFacts, processes, errors: errors.map(String) } }, null, 2) + '\n')
@@ -168,6 +170,8 @@ it('shows the observed opening on its original saved Devices row without probing
   ])
   expect(open).toHaveBeenCalledExactlyOnceWith({ expectedRuntimeId: device.runtimeId, deviceLinks: [primary, standby] })
   expect(read).not.toHaveBeenCalled()
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remote View via Gateway"]')!.click())
+  expect(open).toHaveBeenLastCalledWith({ expectedRuntimeId: device.runtimeId, deviceLinks: [standby] })
   await show([...device.routes].reverse())
   expect(diagnostics()).toBeNull()
   facts.push({ adopted: 'Gateway', failedCandidate: 'Direct LAN', phase: 'subscription', outcome: 'unconfirmed',
@@ -175,7 +179,9 @@ it('shows the observed opening on its original saved Devices row without probing
 })
 
 it('confirms the original Runtime from a single saved device link without probing', async () => {
-  const link = 'https://gateway.example/'
+  const offer = { v: 2 as const, serverId: 'original-device', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=',
+    relay: { endpoint: 'gateway.example', useTls: true } }
+  const link = connectionOfferUrl('https://gateway.example', offer)
   const state = useAppStore.getState().meshDeviceLinks
   cleanup.push(() => useAppStore.setState({ meshDeviceLinks: state }))
   useAppStore.setState({ meshDeviceLinks: { draft: '', saved: [link] } })
@@ -186,7 +192,7 @@ it('confirms the original Runtime from a single saved device link without probin
   await act(async () => root.render(createElement(ClusterMachinesPane, { hosts: [], active: false, devices: [device] })))
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remote View for Paired device"]')!.click())
   expect(open).toHaveBeenCalledExactlyOnceWith({ deviceLinks: [link] })
-  expect(useAppStore.getState().meshDeviceLinks.bindings?.[device.id]).toMatchObject({ runtimeId: 'original-runtime' })
+  expect(Object.values(useAppStore.getState().meshDeviceLinks.bindings ?? {})).toEqual([{ runtimeId: 'original-runtime', alias: '' }])
   expect(read).not.toHaveBeenCalled()
 })
 
@@ -204,24 +210,29 @@ it('Devices verifies saved pairing before grouping with its unreachable SSH Host
   vi.spyOn(api.nodePublishing, 'call').mockRejectedValue(Error('SSH unavailable'))
   let release!: () => void
   const pending = new Promise<void>(resolve => { release = resolve })
-  const location = vi.spyOn(api.nodePublishing, 'deviceLocation').mockImplementation(async (_link, _signal, intent) => {
-    if (intent !== 'verify-pairing') return null
+  const inspect = vi.spyOn(api.nodePublishing, 'readDevice').mockImplementation(async request => {
+    if (request.method !== 'node.inspect') return null
     await pending
-    return { node, location: null }
+    return { node } as never
   })
+  const location = vi.spyOn(api.nodePublishing, 'deviceLocation')
   const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ runtimeId: node.runtimeId, link, candidate: 1 })
   const show = (active: boolean) => act(async () => root.render(createElement(DevicesSettingsPane, {
     config, active, onClose: vi.fn(), onNavigate: vi.fn(),
   })))
   await show(false)
-  expect(location).not.toHaveBeenCalled()
+  expect(inspect).not.toHaveBeenCalled()
   await show(true)
-  expect(location).toHaveBeenCalledExactlyOnceWith(link, expect.any(AbortSignal), 'verify-pairing')
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ link, method: 'node.inspect' }, expect.any(AbortSignal))
+  expect(location).not.toHaveBeenCalled()
   expect(container.querySelectorAll('article.cluster-machine')).toHaveLength(2)
   expect(container.textContent).toContain('Identity unconfirmed')
+  expect(container.querySelector('.cluster-machines-hero__content strong')?.textContent).toBe('1 device · 1 unconfirmed link')
+  expect(container.querySelector('.cluster-machines-coverage')?.textContent).toBe('0 / 1 sampled')
   expect(container.textContent).not.toContain(offer.serverId)
   await act(async () => release())
   expect(container.querySelectorAll('article.cluster-machine')).toHaveLength(1)
+  expect(container.querySelector('.cluster-machines-hero__content strong')?.textContent).toBe('1 device')
   expect(card('ssh-device').textContent).toContain('Relay verified')
   expect(card('ssh-device').textContent).toContain('Resources unavailable')
   await act(async () => card('ssh-device').querySelector<HTMLButtonElement>('[aria-label="Remote View for Saved Mac mini"]')!.click())
@@ -230,17 +241,52 @@ it('Devices verifies saved pairing before grouping with its unreachable SSH Host
   expect(Object.values(binding ?? {})).toEqual([{ runtimeId: node.runtimeId, alias: node.alias }])
   const refreshAll = () => act(async () => [...container.querySelectorAll<HTMLButtonElement>('.cluster-machines-actions button')]
     .find(button => button.textContent === 'Refresh resources')!.click())
-  location.mockResolvedValue({ node: { ...node, runtimeId: 'different-runtime' }, location: null })
+  inspect.mockImplementation(async request => request.method === 'node.inspect' ? { node: { ...node, runtimeId: 'different-runtime' } } as never : null)
   await refreshAll()
   expect(card('ssh-device').textContent).not.toContain('Relay verified')
   expect(useAppStore.getState().meshDeviceLinks.bindings).toEqual(binding)
-  location.mockResolvedValue(null)
+  inspect.mockResolvedValue(null)
   await refreshAll()
-  expect(location).toHaveBeenCalledTimes(3)
+  expect(inspect.mock.calls.filter(([request]) => request.method === 'node.inspect')).toHaveLength(3)
   expect(container.querySelectorAll('article.cluster-machine')).toHaveLength(1)
   expect(card('ssh-device').textContent).not.toContain('Relay verified')
   expect(useAppStore.getState().meshDeviceLinks.bindings).toEqual(binding)
   facts.push({ openedOriginal: node.runtimeId, foreignIdentityIgnored: true, savedBindingRetainedOffline: true })
+})
+
+it('Paired Relay reaches the same original resource policy after earlier saved paths fail', async () => {
+  const runtimeId = 'original-remote', node = { runtimeId, ownerInstanceId: 'original-process', alias: 'published-node' }
+  const offer = { v: 2 as const, serverId: 'saved-device', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=',
+    relay: { endpoint: 'direct.example', useTls: true } }
+  const direct = connectionOfferUrl('https://direct.example', offer)
+  const gateway = connectionOfferUrl('https://gateway.example', { ...offer, relay: { ...offer.relay, endpoint: 'gateway.example' } })
+  const saved = useAppStore.getState().meshDeviceLinks
+  cleanup.push(() => useAppStore.setState({ meshDeviceLinks: saved }))
+  useAppStore.setState({ meshDeviceLinks: { draft: '', saved: [direct, gateway], bindings: { [meshDeviceMapId(offer)]: { runtimeId, alias: node.alias } } } })
+  const config = { hosts: [{ id: 'original-host', kind: 'ssh', label: 'Original device', hostname: 'mini.local', runtimeId }] } as AppConfig
+  const edge = { kind: 'relay', edgeId: 'saved-edge', label: 'Signed path', runtimeId }
+  vi.spyOn(api.hostRoutes, 'call').mockResolvedValue({ edges: [edge] } as never)
+  vi.spyOn(api.nodePublishing, 'owner').mockRejectedValue(Error('SSH unavailable'))
+  const call = vi.spyOn(api.nodePublishing, 'call').mockImplementation(async (_method, input) => {
+    if ('relayEdgeId' in input) throw Error('Signed path unavailable')
+    throw Error('SSH unavailable')
+  })
+  const read = vi.spyOn(api.nodePublishing, 'readDevice').mockImplementation(async request => {
+    if (request.method === 'node.inspect' || request.link === direct) throw Error('Direct path unavailable')
+    return { node, policyRevision: 'publication', status: 'withheld' } as never
+  })
+  await act(async () => root.render(createElement(DevicesSettingsPane, { config, active: true, onClose: vi.fn(), onNavigate: vi.fn() })))
+  await settled()
+  expect(container.querySelectorAll('article.cluster-machine')).toHaveLength(1)
+  expect(state('original-host')).toBe('Not shared')
+  expect(card('original-host').querySelector('[aria-label="Remote View for Original device"]')).not.toBeNull()
+  await expand('original-host')
+  expect(card('original-host').textContent).toContain('gateway.example · Resources checked')
+  expect(call).toHaveBeenCalledWith('node.resources', { relayEdgeId: edge.edgeId, expectedRuntimeId: runtimeId }, expect.any(AbortSignal))
+  expect(read.mock.calls.filter(([request]) => request.method === 'node.resources').slice(-2).map(([request]) => request)).toEqual([
+    { link: direct, method: 'node.resources', expectedRuntimeId: runtimeId },
+    { link: gateway, method: 'node.resources', expectedRuntimeId: runtimeId },
+  ])
 })
 
 it('shows observed unavailable stages on the Devices failure and keeps unobserved stages unknown', async () => {

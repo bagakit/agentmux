@@ -566,10 +566,9 @@ it('the Devices page opens the exact Remote View across saved Relay, SSH and Tai
   const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue(undefined)
   config = { ...config, hosts: [...config.hosts, { id: 'tailcat-device', label: 'Tailcat Studio', kind: 'ssh', transport: 'tailcat', hostname: '', tailcat: { address: 'tailcat-test', keyFile: 'test-key' } }] }
   useAppStore.setState({ config, meshDeviceLinks: { draft: '', saved: [url] } })
-  vi.spyOn(api.nodePublishing, 'deviceLocation').mockResolvedValue({
+  vi.spyOn(api.nodePublishing, 'readDevice').mockResolvedValue({
     node: { runtimeId: 'neighbor-original-runtime', ownerInstanceId: 'endpoint-instance', alias: 'workstation' },
-    location: { source: 'node', label: 'Workshop', latitude: 0, longitude: 90 },
-  })
+  } as never)
   await dom.render(<SettingsPanel initialSection="devices" onClose={close} />)
   await vi.waitFor(() => expect(dom.container.querySelectorAll('.cluster-machine')).toHaveLength(4))
   expect(dom.container.querySelector('.cluster-machine[data-cluster-host^="device:"]')).toBeNull()

@@ -279,9 +279,9 @@ it('real persisted Core owner → Unix public client → Main bridge → Rendere
  await server.start();const rpc=await connectAgentMuxRpc({endpoint:{transport:'unix',path:server.path}})
  class Sender extends EventEmitter{id=52;isDestroyed(){return false}}
  const sender=new Sender(),handlers=new Map<string,(...args:any[])=>any>()
- const ipc=registerNodePublishingIpc({handle:(name,listener)=>handlers.set(name,listener),call:(method,params,context)=>rpc.call(method,params,context),owner:(target,method,params,context)=>{expect(target).toEqual({hostId:'local',expectedRuntimeId:'original-ui-runtime'});return rpc.call(method,params,context)}})
+ const ipc=registerNodePublishingIpc({handle:(name,listener)=>handlers.set(name,listener),readDevice:async()=>null,call:(method,params,context)=>rpc.call(method,params,context),owner:(target,method,params,context)=>{expect(target).toEqual({hostId:'local',expectedRuntimeId:'original-ui-runtime'});return rpc.call(method,params,context)}})
  let serial=0
- const bridge=createRendererNodePublishing({deviceLocation:async()=>({ok:true,value:null}),owner:async(target,method,params,context)=>{const token='owner-'+(++serial);return handlers.get('nodePublishing:owner')!({sender},token,target,method,params)},call:async(method,params,context)=>{const token='ui-'+(++serial),release=context?.onAbort?.(()=>handlers.get('nodePublishing:cancel')!({sender},token));try{return await handlers.get('nodePublishing:call')!({sender},token,method,params)}finally{release?.()}}})
+ const bridge=createRendererNodePublishing({deviceLocation:async()=>({ok:true,value:null}),readDevice:async()=>({ok:true,value:null}),owner:async(target,method,params,context)=>{const token='owner-'+(++serial);return handlers.get('nodePublishing:owner')!({sender},token,target,method,params)},call:async(method,params,context)=>{const token='ui-'+(++serial),release=context?.onAbort?.(()=>handlers.get('nodePublishing:cancel')!({sender},token));try{return await handlers.get('nodePublishing:call')!({sender},token,method,params)}finally{release?.()}}})
  vi.spyOn(nodeCall,'call').mockImplementation(bridge.call as never)
  vi.spyOn(api.nodePublishing,'owner').mockImplementation(bridge.owner)
  vi.spyOn(api.hosts,'inspect').mockResolvedValue({routeHostId:'local',owner:{state:'available',value:{runtimeId:'original-ui-runtime'}}} as never)

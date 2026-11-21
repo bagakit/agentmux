@@ -82,14 +82,14 @@ try {
     'merge-signed-input-scopes': ['return { promptInput, terminalInput }', 'return { promptInput, terminalInput: promptInput || terminalInput }'],
     'drop-unavailable-stages': ['failures: error.failures', 'failures: []'],
     'drop-deadline-stages': ['new RemoteViewOpeningUnavailable(openingTimeout, failures)', 'new RemoteViewOpeningUnavailable(openingTimeout, [])'],
-    'open-window-only-pairing-read': ["if (intent === 'verify-pairing')", 'if (false)'],
+    'skip-paired-device-read': ['signal.throwIfAborted()', 'return null'],
   }
   assert(!mutant || ignoreExplicitFirstState || Object.hasOwn(mutations, mutant), 'Unknown Remote View mutant')
-  await build({ entryPoints: [join(root, 'apps/desktop/src/main/mesh-device-window.ts'), join(root, 'apps/desktop/src/main/mesh-device-location.ts'), join(root, 'apps/desktop/src/main/remote-host-view.ts'), join(root, 'packages/core/src/public-rpc-client.ts')], bundle: true, platform: 'node', format: 'esm',
+  await build({ entryPoints: [join(root, 'apps/desktop/src/main/mesh-device-window.ts'), join(root, 'apps/desktop/src/main/mesh-device-node.ts'), join(root, 'apps/desktop/src/main/remote-host-view.ts'), join(root, 'packages/core/src/public-rpc-client.ts')], bundle: true, platform: 'node', format: 'esm',
     external: ['electron'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module'; const require = fixtureRequire(import.meta.url);" }, entryNames: '[name]', outExtension: { '.js': '.mjs' }, outdir: join(work, 'main'),
     plugins: mutant && !ignoreExplicitFirstState ? [{ name: 'remote-view-main-mutation', setup(builder) {
       const filter = mutant === 'ignore-signed-reader-scope' || mutant === 'merge-signed-input-scopes'
-        ? /\/remote-host-view\.ts$/ : mutant === 'open-window-only-pairing-read' ? /\/mesh-device-location\.ts$/ : /\/mesh-device-window\.ts$/
+        ? /\/remote-host-view\.ts$/ : mutant === 'skip-paired-device-read' ? /\/mesh-device-node\.ts$/ : /\/mesh-device-window\.ts$/
       builder.onLoad({ filter }, async ({ path }) => {
         const source = await readFile(path, 'utf8')
         const [anchor, replacement] = mutations[mutant]

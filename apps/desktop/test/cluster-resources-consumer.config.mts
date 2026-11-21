@@ -9,7 +9,9 @@ const mutant = process.env.AGENTMUX_CLUSTER_RESOURCE_MUTANT
 const edits: Record<string, [string, string, string]> = {
   'wrong-private-runtime': ['apps/desktop/src/renderer/src/lib/node-publishing-client.ts', 'preload.owner(target, method, params,', "preload.owner({ ...target, expectedRuntimeId: 'not-the-original-runtime' }, method, params,"],
   'skip-single-device-opening': ['apps/desktop/src/renderer/src/components/settings/ClusterMachinesPane.tsx', 'device && primaryLink\n', 'device && deviceLinks.length > 1\n'],
-  'drop-relay-carrier': ['apps/desktop/src/renderer/src/components/settings/cluster-resource-observation.ts', 'if (!relay) throw cause', 'throw cause'],
+  'drop-explicit-runtime-fence': ['apps/desktop/src/shared/mesh-device-link.ts', 'return runtimeId ? { deviceLinks: [link], expectedRuntimeId: runtimeId } : link', 'return link'],
+  'drop-relay-carrier': ['apps/desktop/src/renderer/src/components/settings/cluster-resource-observation.ts', 'for (const relay of machine.relays) {', 'for (const relay of machine.relays.slice(0, 0)) {'],
+  'drop-paired-resource-route': ['apps/desktop/src/renderer/src/components/settings/cluster-resource-observation.ts', 'if (runtimeId) for (const link of pairedLinks(machine))', 'if (false) for (const link of pairedLinks(machine))'],
   'drop-source-binding': ['apps/desktop/src/renderer/src/components/settings/cluster-resource-observation.ts', "if (reply.node.runtimeId !== runtimeId || reply.status === 'available' && (reply.sample.node.runtimeId !== reply.node.runtimeId || reply.sample.node.ownerInstanceId !== reply.node.ownerInstanceId || reply.sample.policyRevision !== reply.policyRevision))", 'if (false)']
 }
 if (mutant && !edits[mutant]) throw Error('Unknown actual Cluster resource mutant')
@@ -17,7 +19,7 @@ export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }
   cacheDir: resolve(directory, 'cache'), plugins: [{ name: 'actual-cluster-resource-consumer', enforce: 'pre', resolveId: installedDependency,
     transform(original, id) {
       const path = relative(root, id.split('?')[0]!)
-      if (!/^(?:apps\/desktop\/(?:src\/(?:main\/(?:runtime-controller|node-publishing-ipc|desktop-host|desktop-rpc-exposure|ipc-sender-trust)|renderer\/src\/(?:lib\/node-publishing-client|components\/settings\/(?:ClusterMachinesPane|cluster-resource-observation|node-resource-view)))\.tsx?|test\/(?:cluster-resources-consumer\.test\.tsx|helpers\/cluster-resource-fixture\.ts))|packages\/core\/src\/(?:public-rpc-service|public-rpc-server|node-publishing|node-publishing-owner)\.ts)$/u.test(path)) return
+      if (!/^(?:apps\/desktop\/(?:src\/(?:shared\/mesh-device-link|main\/(?:runtime-controller|node-publishing-ipc|desktop-host|desktop-rpc-exposure|ipc-sender-trust)|renderer\/src\/(?:lib\/node-publishing-client|components\/settings\/(?:ClusterMachinesPane|cluster-resource-observation|node-resource-view)))\.tsx?|test\/(?:cluster-resources-consumer\.test\.tsx|helpers\/cluster-resource-fixture\.ts))|packages\/core\/src\/(?:public-rpc-service|public-rpc-server|node-publishing|node-publishing-owner)\.ts)$/u.test(path)) return
       let source = original
       if (mutant && edits[mutant]![0] === path) {
         const [, anchor, replacement] = edits[mutant]!
