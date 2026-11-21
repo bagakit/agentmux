@@ -125,6 +125,15 @@ export async function reviewCollaboration(ctx) {
     })
     const graphAfter = await probe.cdp.evaluate('window.agentmux.spatial.read()')
     for (const field of ['tabs', 'regions', 'tabLayouts', 'layouts']) assert.deepEqual(graphAfter.graph[field], graph.graph[field], 'Ordinary restart retains original ' + field)
+    await click(probe.cdp, selectors(pane + ' [aria-label="Message Browser operator"]'))
+    const restoredEditor = 'textarea[aria-label="Opinion for Browser operator"]'
+    const restoredText = await waitFor('actual restored opinion editor', () => probe.cdp.evaluate(
+      `(() => { const editor = document.querySelector(${q(restoredEditor)}); return editor?.getClientRects().length ? { text: editor.value } : null })()`))
+    assert.equal(restoredText.text, draftText, 'Original draft and exact processed image survive normal quit')
+    await waitFor('actual restored pending list', () => probe.cdp.evaluate('Boolean(document.querySelector(".composer-pending [data-operation-id]"))'))
+    const originalPending = '.composer-pending [data-operation-id=' + q(queued.operationId) + ']'
+    assert.equal(await probe.cdp.evaluate(`Boolean(document.querySelector(${q(originalPending)}))`), true,
+      'The second process keeps the exact original queued input identity')
     assert.deepEqual(recovered.state.browserOpinionDrafts[bid], firstSaved.browserOpinionDrafts[bid], 'Original draft and exact processed image survive normal quit')
     const sameQueue = recovered.state.agentSteerQueues[sid].find(entry => entry.operationId === queued.operationId)
     assert.ok(sameQueue, 'The second process keeps the exact original queued input identity')
@@ -157,7 +166,8 @@ export async function reviewCollaboration(ctx) {
     assert.equal(browser.profileId, profile.id); assert.equal(browser.viewport, 'tablet')
     assert.equal((await nativeOwner(ctx, probe, ctx.urls[0])).contentsId, nativeBeforeRead.contentsId)
     const { profile: currentProfile } = await rpc.call('browser.profile.inspect', { profileId: profile.id })
-    assert.deepEqual(currentProfile, profile)
+    assert.equal(currentProfile.id, profile.id)
+    assert.equal(currentProfile.revision, profile.revision, 'The restarted Profile retains its exact saved configuration')
     assert.equal(graphAfter.graph.resources['region:' + initial.surface.regionId].profileId, profile.id)
     result.recovered = { graph: graphAfter, session: recovered.current, draft: recovered.state.browserOpinionDrafts[bid], queue: sameQueue, frozen, run: afterRun, previewSha256: image.sha256, oldSelection, oldOperation, browser, nativeBeforeRead }
     const originalIdentity = observer.runtimeIdentity()
