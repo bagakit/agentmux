@@ -129,14 +129,14 @@ async function makeClub(topicId = 'launcher:' + mintObjectId()) {
   return { contents, scratch, topic }
 }
 
-it.each(['confirmed', 'interrupted'] as const)('one new Club confirmation uses the original Executor and establishes Main (%s)', async mode => {
+it.each(['confirmed', 'interrupted', 'cancelled'] as const)('one new Club confirmation uses the original Executor and establishes Main (%s)', async mode => {
   const config = useAppStore.getState().config!
   const scratch = { ...config.workspaces[1]!, id: SCRATCH_WORKSPACE_ID, path: f.root, name: 'Clubs' }
   useAppStore.setState({ config: { ...config, workspaces: [config.workspaces[0]!, scratch] } })
   vi.spyOn(api.scratch, 'readTopic').mockResolvedValue(null)
   vi.spyOn(api.scratch, 'ensureMote').mockImplementation(async (_workspace, topicId) => (await makeClub(topicId)).topic)
   vi.spyOn(storeModule, 'checkpointSpatialWorkbench').mockResolvedValue(undefined)
-  if (mode === 'interrupted') {
+  if (mode !== 'confirmed') {
     vi.mocked(api.motePreferences.read).mockImplementationOnce(async input => {
       const baseline = await f.rpc.call('space.mote.preferences.read', input)
       vi.spyOn(preferences, 'read').mockRejectedValueOnce(Error('Original Main settings read interrupted after start'))
@@ -148,13 +148,30 @@ it.each(['confirmed', 'interrupted'] as const)('one new Club confirmation uses t
   expect(executor?.textContent).toContain(config.executors.codex!.label)
   expect(f.started).toHaveLength(0)
   await stageButton('Create Club and take over')
-  if (mode === 'interrupted') {
+  if (mode !== 'confirmed') {
     await vi.waitFor(() => expect(retained().report?.issues).toContainEqual(expect.objectContaining({ step: 'mote-main' })))
     const operation = retained(), request = operation.takeoverSource.coreRequest!
     expect(f.started).toHaveLength(1)
     expect((await f.rpc.call('space.inspect', { target: { operationId: operation.operationId } })).request?.report).toMatchObject({
       outcome: 'partial', agent: { agentSessionId: operation.report!.agent!.agentSessionId } })
-    expect((await f.rpc.call('space.mote.dialogue.read', { target: request.moteMain!.target })).main.current).toBeNull()
+    const setup = { target: request.moteMain!.target, creation: { hostId: 'local', operationId: request.operationId } }
+    expect(await f.rpc.call('space.mote.dialogue.setup.inspect', setup)).toMatchObject({ initialTakeover: true, binding: 'unconfirmed' })
+    expect((await f.rpc.call('space.mote.dialogue.read', { target: setup.target })).main.current).toBeNull()
+    if (mode === 'cancelled') {
+      const cancellation = { expectedRuntimeId: f.owner.runtimeId, operationId: 'cancel-prepared-promotion', request }
+      const inputPath = join(f.root, 'cancel-promotion.json')
+      await writeFile(inputPath, JSON.stringify(cancellation))
+      const cli = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpointPath, 'agent', 'takeover', 'cancel', '--input', inputPath], objectCliEnvironment(f.root))
+      expect(cli.code, cli.stderr || cli.stdout).toBe(0)
+      expect(JSON.parse(cli.stdout).result).toMatchObject({ cancellationAdmission: 'observed', outcome: 'created', diskDurability: 'confirmed' })
+      const resumed = await f.rpc.call('space.mote.dialogue.setup.advance', setup)
+      expect(resumed).toMatchObject({ initialTakeover: true, binding: 'unconfirmed', issue: expect.stringContaining('cancelled before the Main binding') })
+      expect((await f.rpc.call('space.mote.dialogue.read', { target: setup.target })).main.current).toBeNull()
+      expect(await f.client.readAgentSession(operation.report!.agent!.agentSessionId)).toMatchObject({ creation: { createOperationId: request.operationId } })
+      expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+      expect(f.started).toHaveLength(1)
+      return
+    }
     await stageButton('Continue original Takeover')
     expect(vi.mocked(api.spatial.openAgent).mock.lastCall?.[0]).toEqual(request)
   }
@@ -165,6 +182,10 @@ it.each(['confirmed', 'interrupted'] as const)('one new Club confirmation uses t
   expect(request.content).toMatchObject({ kind: 'takeover-agent', executorId: 'codex', source: { agentSessionId: f.source.agentSessionId } })
   const main = await f.rpc.call('space.mote.dialogue.read', { target: request.moteMain!.target })
   expect(main.main.current).toMatchObject({ sessionId: result.agent!.agentSessionId, tabId: result.to!.tabId, regionId: result.to!.regionId })
+  const setup = await f.rpc.call('space.mote.dialogue.setup.inspect', { target: request.moteMain!.target, creation: { hostId: 'local', operationId: request.operationId } })
+  expect(setup).toMatchObject({ initialTakeover: true, binding: 'confirmed', bindingReceipt: { status: 'saved' }, record: { requestId: request.operationId } })
+  expect(setup.record).not.toHaveProperty('takeoverContent')
+  expect(setup.record).not.toHaveProperty('takeoverSourceAgentMuxNote')
   expect(await readFile(join(f.directory, 'MOTE.md'), 'utf8')).toContain('executorId: codex')
   const renderedInput = JSON.stringify([f.started, f.inner.kernel.input.mock.calls])
   expect(renderedInput).toContain("Take over the original Agent's unfinished work")
