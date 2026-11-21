@@ -47,7 +47,9 @@ export function BrowserTaskParallelContinue({ review, assets, intent, onContinue
   }
   return <section className="browser-task-parallel__continue" aria-label="Continue original parallel target" data-continue-target={target.id}>
     <header><strong>Continue original target · v{group.version}</strong><small>Operation {group.operationId} · Target {target.id}</small><small>Browser {target.browserId} · Profile {target.profileId} · Run {target.run?.id}</small></header>
-    <p>Review this original Browser, then return control. Completed steps and call items stay completed; each unfinished call needs fresh values.</p>
+    {root?.warning
+      ? <div className="browser-rsi-timeline__warning" role="status">{version?.steps[root.nextStep] ? `Next step ${root.nextStep + 1}. ` : null}{root.warning}</div>
+      : <p>Review this original Browser, then return control. Completed steps and call items stay completed; each unfinished call needs fresh values.</p>}
     {!version || !root ? <p role="status">The original immutable version or run is unavailable. Read the original run again; the current editor version will not be substituted.</p> : <>
       {fields.map(field => <label className="browser-task-asset__field" key={field.key}><span>{field.label}{field.secret ? ' · fresh' : ''}</span><TextInput aria-label={`Continue ${target.id} parameter ${field.label}`} type={field.secret ? 'password' : 'text'} autoComplete="off" maxLength={16_384} disabled={locked} value={parameters[field.key] ?? ''} onChange={event => setParameters(previous => ({ ...previous, [field.key]: event.target.value }))} /></label>)}
       <BrowserTaskSubflowFields version={version} assets={definitions} run={root} runs={original.runs} calls={calls} busy={Boolean(locked)} prefix={`Continue ${target.id} / `} onChange={setCalls} />
