@@ -6,7 +6,9 @@ import type { Root } from 'react-dom/client'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
+import { createWorkspaceLayout } from '@agentmux/layout'
 import { useAppStore } from '../src/renderer/src/store'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { useAgentCurrentForkControls } from '../src/renderer/src/components/AgentCurrentForkControls'
 import { OpenDestinationBar } from '../src/renderer/src/components/OpenDestinationBar'
 import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
@@ -16,7 +18,6 @@ import { WorkbenchMenuSubmit } from '../src/renderer/src/components/WorkbenchMen
 import * as DropdownMenu from '../src/renderer/src/components/HoverDropdownMenu'
 import { currentForkRequest, currentForkUnavailableReason, reviewCurrentFork, type CurrentForkSession } from '../src/renderer/src/lib/agent-current-fork'
 import { parseSpaceControlRequest } from '../../../packages/core/src/space-control-parser'
-vi.mock('../src/renderer/src/store', async importOriginal => { const original = await importOriginal<typeof import('../src/renderer/src/store')>(); return { ...original, useAppStore: (await import('zustand')).create(() => original.useAppStore.getState()) } })
 const initialState=useAppStore.getState()
 const origin = { workspaceId: 'display-workspace', tabGroupId: 'original-group', tabId: 'original-tab', regionId: 'original-region', sessionId: 'original-session' }
 const handle = { kind: 'provider' as const, providerId: 'protocol-provider', sessionId: 'original-native', transcriptPath: _hygiene_fixturePath("private/current.jsonl") }
@@ -24,9 +25,28 @@ function session(extra = {}): CurrentForkSession { return { id:'original-session
 const location = { spaceId: null, zoneId:'original-zone', workspaceId:'resource-workspace', displayWorkspaceId:origin.workspaceId, groupId:origin.tabGroupId, tabId:origin.tabId, regionId:origin.regionId }
 function catalog(extra = {}): AgentMuxSpaceCatalog { return { spaces:[],zones:[],bindings:[],tabs:[],regions:[{regionId:origin.regionId,tabId:origin.tabId,kind:'agent',agentSessionId:origin.sessionId,runId:'original-run',execution:{hostId:'local',cwd:_hygiene_fixturePath("private")}}],locations:[location],...extra } }
 const opened = { operation:'agent.open',requestId:'original-operation',outcome:'opened',from:null,to:{...location,tabId:'new-tab',regionId:'new-region'},agent:{agentSessionId:'new-session',runId:'new-run'},resource:null,save:{layoutApplied:true,clientStateWritten:true,storageFlushRequested:true,diskDurability:'confirmed',reason:null},issues:[] }
+function originalAgentTab(sessionId = origin.sessionId) {
+  return createWorkbenchTab(origin.tabId, { kind: 'agent', sessionId, workspaceId: origin.workspaceId, regionId: origin.regionId })
+}
 let root:Root, host:HTMLDivElement, execute:ReturnType<typeof vi.fn>, setMenuOpen:(open:boolean)=>void
-beforeEach(()=>{ (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true;host=document.createElement('div');document.body.append(host);root=createRoot(host);execute=vi.fn(async(request:any)=>request.operation==='space.inspect'?{operation:'space.inspect',catalog:catalog()}:{...opened,requestId:request.requestId});useAppStore.setState({...initialState,agentOperations:{},spatialRequests:{},sessions:[session()],tabs:{[origin.tabId]:{regions:{[origin.regionId]:{kind:'agent',sessionId:origin.sessionId}},layout:{activeRegionId:origin.regionId}}},layouts:{[origin.workspaceId]:{activeGroupId:origin.tabGroupId,groups:[{id:origin.tabGroupId,activeTabId:origin.tabId}]}},activeWorkspaceId:origin.workspaceId,mainSurface:'workbench',executeControl:execute},true) })
-afterEach(async()=>{await act(async()=>root.unmount());host.remove();vi.restoreAllMocks()})
+beforeEach(() => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  execute = vi.fn(async request => request.operation === 'space.inspect'
+    ? { operation: 'space.inspect', catalog: catalog() }
+    : { ...opened, requestId: request.requestId })
+  useAppStore.setState({ ...initialState, agentOperations: {}, spatialRequests: {}, sessions: [session()],
+    tabs: { [origin.tabId]: originalAgentTab() }, layouts: { [origin.workspaceId]: createWorkspaceLayout(origin.tabGroupId, [origin.tabId]) },
+    activeWorkspaceId: origin.workspaceId, mainSurface: 'workbench', executeControl: execute }, true)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  useAppStore.setState(initialState, true)
+  vi.restoreAllMocks()
+})
 function Surface({ value=session(),readOnly=false,derived }: {value?:CurrentForkSession;readOnly?:boolean;derived?:{id:string;label:string;instruction:string}}) {
   const actions=useAgentCurrentForkControls({session:value,linkOrigin:origin,readOnly})
   const [open,setOpen]=useState(true)
@@ -39,15 +59,45 @@ async function choose(destination:string){const button=document.querySelector<HT
 async function reopenMenu(){await act(async()=>new Promise(resolve=>setTimeout(resolve,0)));await act(async()=>setMenuOpen(true));await act(async()=>new Promise(resolve=>setTimeout(resolve,25)))}
 const forkOperation=()=>Object.values(useAppStore.getState().agentOperations).find(operation=>operation.kind==='fork')
 const currentReport=(patch={})=>({...opened,requestId:execute.mock.calls.findLast(([request])=>request.operation==='agent.open')?.[0].requestId??'unobserved-operation',...patch})
+function latestForkFailure() {
+  const operation = Object.values(useAppStore.getState().agentOperations).at(-1)
+  expect(operation).toMatchObject({ kind: 'fork', phase: 'failed' })
+  const disclosure = document.querySelector<HTMLButtonElement>(`[data-operation-id="${operation!.operationId}"] [data-operation-action="details"]`)
+  expect(disclosure?.textContent).toContain('Fork失败')
+  return { operation: operation!, disclosure: disclosure! }
+}
+async function expectLatestForkFailureDetail(message: string) {
+  const { disclosure } = latestForkFailure()
+  await act(async () => disclosure.click())
+  const detail = document.querySelector<HTMLElement>('[role="dialog"]')
+  expect(detail?.textContent).toContain(message)
+  await act(async () => detail!.querySelector<HTMLButtonElement>('[aria-label="关闭操作详情"]')!.click())
+}
 it('reuses five destination buttons, browser defaults remain six, and cancel/Escape creates nothing',async()=>{
   await act(async()=>root.render(<OpenDestinationBar canSplit onSelect={()=>{}}/>));expect(host.querySelectorAll('[data-destination]')).toHaveLength(6)
-  await render();await click('Fork current conversation…');expect(document.querySelectorAll('[data-destination]')).toHaveLength(5);expect(document.querySelector('[data-destination=system]')).toBeNull();expect(document.querySelector('[role=toolbar]')?.getAttribute('aria-label')).toContain('fork');await click('Cancel fork');expect(execute).not.toHaveBeenCalled();await click('Fork current conversation…');await act(async()=>document.querySelector('[data-current-fork-review]')!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})));expect(document.querySelector('[data-current-fork-review]')).toBeNull();expect(execute).not.toHaveBeenCalled()
+  await render();await click('Fork current conversation…');expect(document.querySelectorAll('[data-destination]')).toHaveLength(5);expect(document.querySelector('[data-destination=system]')).toBeNull();expect(document.querySelector('[role=toolbar]')?.getAttribute('aria-label')).toContain('fork')
+  expect(document.activeElement).toBe(document.querySelector('[data-destination="tab"]'))
+  await click('Cancel fork');expect(execute).not.toHaveBeenCalled();await click('Fork current conversation…');await act(async()=>document.querySelector('[data-current-fork-review]')!.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})));expect(document.querySelector('[data-current-fork-review]')).toBeNull();expect(execute).not.toHaveBeenCalled()
 })
-it('exact source review fences changed native identity, Run and Region before any launch',async()=>{
-  for(const patch of [{nativeHandle:{...handle,sessionId:'new-native'}},{control:{...session().control,run:{runId:'new-run'}}},{nativeSourceObservation:{state:'unknown'}}]){
-    await render();await click('Fork current conversation…');useAppStore.setState({sessions:[session(patch)]});await choose('right');expect(execute).not.toHaveBeenCalled();expect(document.body.textContent).toContain('changed');useAppStore.setState({sessions:[session()]});await reopenMenu()
-  }
-  await render();await click('Fork current conversation…');useAppStore.setState({tabs:{[origin.tabId]:{regions:{[origin.regionId]:{kind:'agent',sessionId:'another-session'}}}}});await choose('right');expect(execute).not.toHaveBeenCalled();expect(document.body.textContent).toContain('no longer contains')
+it.each([
+  ['native identity', { nativeHandle: { ...handle, sessionId: 'new-native' } }],
+  ['Run identity', { control: { ...session().control, run: { runId: 'new-run' } } }],
+  ['native observation', { nativeSourceObservation: { state: 'unknown' } }],
+])('exact source review fences changed %s before any launch', async (_condition, patch) => {
+  await render()
+  await click('Fork current conversation…')
+  await act(async () => useAppStore.setState({ sessions: [session(patch)] }))
+  await choose('right')
+  expect(execute).not.toHaveBeenCalled()
+  expect(latestForkFailure().operation.message).toContain('changed')
+})
+it('exact source review fences a Region that now contains another Agent before any launch', async () => {
+  await render()
+  await click('Fork current conversation…')
+  await act(async () => useAppStore.setState({ tabs: { [origin.tabId]: originalAgentTab('another-session') } }))
+  await choose('right')
+  expect(execute).not.toHaveBeenCalled()
+  expect(latestForkFailure().operation.message).toContain('no longer contains')
 })
 it('cancels the reviewed intent before the native document Escape dismissal, and reopens with no side effects',async()=>{
   await render();await click('Fork current conversation…')
@@ -71,7 +121,7 @@ it('four splits use exact original Tab/Region and reject an unrelated location',
   expect(currentForkRequest(review,session(),catalog({locations:[{...location,spaceId:'exact-space'}]}),'tab',true).destination.spaceId).toBe('exact-space')
 })
 it('rechecks after location await and does not dispatch stale source or take moved focus',async()=>{
-  let resolve!:(value:any)=>void;execute.mockImplementationOnce(()=>new Promise(done=>resolve=done));await render();await click('Fork current conversation…');await act(async()=>document.querySelector<HTMLButtonElement>('[data-destination=right]')!.click());useAppStore.setState({sessions:[session({nativeHandle:{...handle,sessionId:'new-native'}})]});await act(async()=>resolve({operation:'space.inspect',catalog:catalog()}));expect(execute).toHaveBeenCalledOnce();expect(document.body.textContent).toContain('not dispatched');useAppStore.setState({sessions:[session()],activeWorkspaceId:'another-workspace'});await reopenMenu();await click('Fork current conversation…');await choose('right');expect(execute.mock.calls[2]?.[0]).toMatchObject({operation:'agent.open',focus:false})
+  let resolve!:(value:any)=>void;execute.mockImplementationOnce(()=>new Promise(done=>resolve=done));await render();await click('Fork current conversation…');await act(async()=>document.querySelector<HTMLButtonElement>('[data-destination=right]')!.click());useAppStore.setState({sessions:[session({nativeHandle:{...handle,sessionId:'new-native'}})]});await act(async()=>resolve({operation:'space.inspect',catalog:catalog()}));expect(execute).toHaveBeenCalledOnce();await expectLatestForkFailureDetail('not dispatched');useAppStore.setState({sessions:[session()],activeWorkspaceId:'another-workspace'});await reopenMenu();await click('Fork current conversation…');await choose('right');expect(execute.mock.calls[2]?.[0]).toMatchObject({operation:'agent.open',focus:false})
 })
 it('unknown receipt survives menu dismissal, inspect is read only and never repeats launch',async()=>{
   execute.mockImplementation(async request=>{if(request.operation==='agent.open')throw new Error('Response lost');if('requestId' in request.target)return{operation:'space.inspect',catalog:catalog(),request:{requestId:request.target.requestId,known:true,report:{...opened,requestId:request.target.requestId,outcome:'partial',issues:[{step:'identity-reminder',code:'UNKNOWN',message:'Reminder unconfirmed',recovery:'Inspect operation.'}]}}};return{operation:'space.inspect',catalog:catalog()}})
@@ -181,6 +231,84 @@ it('a fork-based derived action sends its instruction as the forked conversation
   expect(currentForkRequest(review, session(), catalog(), 'tab', true).content).toEqual({ kind: 'fork-agent', source: review.source, prompt: derived.instruction })
   const official = reviewCurrentFork(session(), origin, 'official-operation')
   expect(currentForkRequest(official, session(), catalog(), 'tab', true).content).not.toHaveProperty('prompt')
+})
+
+it('the real Region More review discloses the exact frozen instruction and keeps its original action and destination', async () => {
+  const source = session(), prefix = 'Read the source notes.\nKeep the current plan.\nPreserve the original files.'
+  const alpha = { id: 'private-fork-alpha', label: 'Fork Alpha', base: 'fork' as const, instruction: `  ${prefix}\n\n  Final scope ALPHA only.  \n` }
+  const beta = { ...alpha, id: 'private-fork-beta', label: 'Fork Beta', instruction: `  ${prefix}\n\n  Final scope BETA only.  \n` }
+  const originalDrafts = { [source.id]: 'Original private unsent draft.' }
+  const originalTab = useAppStore.getState().tabs[origin.tabId]
+  const { api } = await import('../src/renderer/src/lib/api')
+  const config = { ...await api.config.get(), agentDerivedActions: { actions: [alpha, beta] } }
+  await act(async () => useAppStore.setState({ config, agentComposerDrafts: originalDrafts }))
+  function Header() {
+    const fork = useAgentCurrentForkControls({ session: source, linkOrigin: origin, readOnly: false })
+    return <AgentRegionHeader name="Source Agent" executorLabel="Fixture" sessionId={source.id} sessionKind="agent"
+      executionHost={executionHostProjection(source.control.hostId, source.workspacePath)} regionId={origin.regionId} readOnly={false}
+      onHistory={undefined} nativeSession={source} currentConversationActions={fork()}
+      forkAction={action => fork(origin, { id: action.id, label: action.label, instruction: action.instruction })} />
+  }
+  const review = () => document.querySelector('[data-current-fork-review]')
+  const disclosure = () => review()?.querySelector<HTMLButtonElement>('[data-fork-instruction-toggle]')
+  const instruction = () => review()?.querySelector<HTMLElement>('.agent-current-fork__instruction')
+  const key = (name: string, shiftKey = false) => act(async () => {
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: name, shiftKey, bubbles: true, cancelable: true }))
+  })
+  await act(async () => root.render(<Header />))
+  const more = document.querySelector<HTMLButtonElement>('[aria-label^="More actions for Source Agent"]')!
+  expect(more).toBeTruthy()
+  await act(async () => more.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })))
+
+  await click('Fork Alpha…')
+  expect(disclosure()).toBeTruthy()
+  expect(document.activeElement).toBe(disclosure())
+  expect(disclosure()?.getAttribute('aria-expanded')).toBe('false')
+  expect(disclosure()?.getAttribute('aria-controls')).toBe(instruction()?.id)
+  await click('Show full instruction')
+  expect(instruction()?.textContent).toBe(alpha.instruction)
+  expect(disclosure()?.getAttribute('aria-expanded')).toBe('true')
+  await key('Tab')
+  expect(document.activeElement).toBe(instruction())
+  await key('Tab')
+  const destination = review()?.querySelector('[data-destination="tab"]')
+  expect(document.activeElement).toBe(destination)
+  await key('Tab')
+  const technical = review()?.querySelector('details')
+  expect(document.activeElement).toBe(technical?.querySelector('summary'))
+  expect(technical?.open).toBe(false)
+  expect(technical?.textContent).toContain(handle.sessionId)
+  expect(technical?.textContent).toContain(source.control.run.runId)
+  await key('Tab', true)
+  expect(document.activeElement).toBe(destination)
+  await key('Escape')
+  expect(review()).toBeNull()
+  expect(document.activeElement).toBe(document.querySelector('[data-derived-action="private-fork-alpha"]'))
+  expect(execute).not.toHaveBeenCalled()
+
+  await click('Fork Alpha…')
+  expect(disclosure()?.getAttribute('aria-expanded')).toBe('false')
+  await click('Cancel fork')
+  expect(document.activeElement).toBe(document.querySelector('[data-derived-action="private-fork-alpha"]'))
+  expect(execute).not.toHaveBeenCalled()
+
+  await click('Fork Beta…')
+  expect(disclosure()?.getAttribute('aria-expanded')).toBe('false')
+  await act(async () => useAppStore.setState({ config: { ...config, agentDerivedActions: { actions: [alpha, { ...beta, instruction: 'LATER DEFINITION ONLY' }] } } }))
+  expect(instruction()?.textContent).toBe(beta.instruction)
+  expect(disclosure()?.getAttribute('aria-expanded')).toBe('false')
+  expect(execute).not.toHaveBeenCalled()
+  await choose('tab')
+  expect(execute.mock.calls).toHaveLength(2)
+  expect(execute.mock.calls[0]![0]).toMatchObject({ operation: 'space.inspect', target: {
+    tabId: origin.tabId, regionId: origin.regionId, displayWorkspaceId: origin.workspaceId, groupId: origin.tabGroupId
+  } })
+  expect(execute.mock.calls[1]![0]).toMatchObject({ operation: 'agent.open', content: { kind: 'fork-agent', prompt: beta.instruction,
+    source: { agentSessionId: source.control.agentSessionId, expectedRun: source.control.run, expectedNativeHandle: source.nativeHandle }
+  }, destination: { zoneId: location.zoneId, displayWorkspaceId: origin.workspaceId, groupId: origin.tabGroupId, newTab: true } })
+  expect(useAppStore.getState().tabs[origin.tabId]).toBe(originalTab)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(originalDrafts)
+  expect(useAppStore.getState().sessions).toEqual([source])
 })
 
 
