@@ -163,20 +163,20 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     if (!client || !session || session.agentSessionId !== agentSessionId) return
     const owner = client.runtimeOwnerIdentity?.()
     if (!owner || owner.availability !== 'connected') {
-      setPreparationIssue({ client, sessionId: agentSessionId, message: '暂时无法确认 Mac 身份，自动任务没有暂停；你可以继续输入。' }); return
+      setPreparationIssue({ client, sessionId: agentSessionId, message: '暂时无法确认 Mac 身份和自动输入让路结果。你可以继续输入。' }); return
     }
     const prior = automaticPause.current
     if (prior?.client === client && prior.target.agentSessionId === session.agentSessionId && prior.target.expectedRun.runId === session.run.runId && prior.target.ownerInstanceId === owner.ownerInstanceId) return
     const target = { agentSessionId: session.agentSessionId, expectedRun: { runId: session.run.runId }, ownerInstanceId: owner.ownerInstanceId, operationId: randomClientRequestId() }
     automaticPause.current = { target, client }
     void Promise.resolve().then(() => {
-      if (!client.forwardRpc) throw new Error('Mac 暂时不能暂停自动任务。')
+      if (!client.forwardRpc) throw new Error('Mac 暂时无法处理自动输入让路请求。')
       return client.forwardRpc('agent.automation.pause', target)
     }).then(result => {
-      if (result.receipt?.status !== 'confirmed') throw new Error('还没确认自动任务已暂停。')
+      if (result.receipt?.status !== 'confirmed') throw new Error('还没确认当次自动输入是否让路。')
     }).catch(error => { if (mounted.current) setPreparationIssue({ client, sessionId: target.agentSessionId,
-      message: '自动任务未确认暂停 · 你可以继续输入',
-      detail: `为避免和你的输入冲突，手机请求 Mac 暂停这个 Agent 的自动任务，但没有收到确认；不会自动重试。\n操作 ${target.operationId} · Mac 实例 ${target.ownerInstanceId || '未记录'}\n核对：agent automation inspect\n${errorMessage(error)}` }) })
+      message: '自动输入让路未确认 · 你可以继续输入',
+      detail: `为避免同一会话的输入冲突，手机请求当次自动输入让路，但还没有收到确认。\n操作 ${target.operationId} · Mac 实例 ${target.ownerInstanceId || '未记录'}\n核对：agent automation inspect\n${errorMessage(error)}` }) })
   }
   const setDraft = (value: string, key = draftKey) => {
     const map = key === draftKey ? textDrafts : drafts.current, textKey = key === draftKey ? textDraftKey : key

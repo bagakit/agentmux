@@ -2193,13 +2193,8 @@ export async function registerIpc(args: {
   handleWithEvent('continuousProgress:goalAction', async (event, goalId: string, loopId: string, action: 'pause' | 'resume' | 'stop' | 'check', expectedRevision: number, operationId: string) => {
     return (await callUserRpc('goal.continuation-action', { goalId, loopId, action, expectedRevision, operationId })).continuation
   })
-  // Continuous terminal typing is one editing intent; the design forbids turning every key into
-  // another pause transaction (agent-capabilities-and-messaging: manual input cancelling automatic
-  // progress). Per exact Session/Run the first key of a burst starts the original cancel-only pause
-  // and later keys of the same burst join it whatever its outcome. Keys are always sent at once:
-  // this never gates or delays input. A gap of TYPING_BURST_GAP_MS ends the burst, and an explicit
-  // progress change made through this Main ends it at once, so the next key pauses afresh.
-  // Paste, prompts, interrupt, restart and stop stay discrete explicit pauses.
+  // One signal per typing burst lets an unclaimed automatic input yield without delaying a key.
+  // An explicit progress change ends the burst so the next key can yield its resulting check.
   const TYPING_BURST_GAP_MS = 2_000
   const typingBursts = new Map<string, number>()
   const endInputBursts = (target: { hostId: string; agentSessionId: string }): void => {
@@ -2224,33 +2219,33 @@ export async function registerIpc(args: {
       return { ok: false, error: { ...(error instanceof AgentMuxError ? { code: error.code } : {}), message: error instanceof Error ? error.message : String(error) } }
     }
   })
-  const pauseAutomaticInput = async (control: AgentSessionControl) => {
+  const signalManualInput = async (control: AgentSessionControl) => {
     const context = { principal: { kind: 'user' as const, id: 'local-user:' + (process.getuid?.() ?? 'current') } }
     const owner = (await args.runtime.callOriginalCore(control.hostId, 'runtime.owner.identity', {}, context)).owner
     const target = { agentSessionId: control.agentSessionId, expectedRun: control.run, ownerInstanceId: owner.ownerInstanceId, operationId: mintObjectId() }
     const outcome = await args.runtime.callOriginalCore(control.hostId, 'agent.automation.pause', target, context)
-    if (outcome.receipt?.status !== 'confirmed') throw new AgentMuxError('The original automatic pause is unconfirmed. Keep operation ' + target.operationId + ' on owner ' + target.ownerInstanceId + '; manual input remains available.', 'CONTROL_UNAVAILABLE')
+    if (outcome.receipt?.status !== 'confirmed') throw new AgentMuxError('The original automatic input yield is unconfirmed. Keep operation ' + target.operationId + ' on owner ' + target.ownerInstanceId + '; manual input remains available.', 'CONTROL_UNAVAILABLE')
   }
-  const pauseUserProgress = (session: SessionControl): void => {
-    if (session.kind === 'agent') void pauseAutomaticInput(session).catch(error => console.warn('Original automatic pause is unconfirmed; manual input remains available:', error))
+  const signalManualInputWithoutWaiting = (session: SessionControl): void => {
+    if (session.kind === 'agent') void signalManualInput(session).catch(error => console.warn('Original automatic input yield is unconfirmed; manual input remains available:', error))
   }
-  const pauseForTyping = (session: SessionControl): void => {
+  const signalTypingBurst = (session: SessionControl): void => {
     if (session.kind !== 'agent') return
     const key = JSON.stringify([session.hostId, session.agentSessionId, session.run.runId]), now = Date.now()
     const lastInputAt = typingBursts.get(key)
     typingBursts.set(key, now)
-    if (lastInputAt === undefined || now - lastInputAt >= TYPING_BURST_GAP_MS) pauseUserProgress(session)
+    if (lastInputAt === undefined || now - lastInputAt >= TYPING_BURST_GAP_MS) signalManualInputWithoutWaiting(session)
   }
   handleWithEvent('sessions:inputOccupation', async (event, control: AgentSessionControl) => {
-    await pauseAutomaticInput(control)
+    await signalManualInput(control)
   })
   handleWithEvent('sessions:write', async (event, session: SessionControl, data: AgentMuxRunInputData, source: AgentMuxAgentWriteInput['source'], observation?: import('@agentmux/core/control').InputObservationReference): Promise<SessionInputWriteResult> => {
-    if (source === 'user' && data.length > 0 && !isTerminalMouseReportPayload(data)) pauseForTyping(session)
+    if (source === 'user' && data.length > 0 && !isTerminalMouseReportPayload(data)) signalTypingBurst(session)
     return await sessionInputWriteResult(() => args.runtime.write(session, data, source, readInputObservation(observation) ?? undefined,
       inputSender(event)))
   })
   handleWithEvent('sessions:paste', async (event, session: SessionControl, text: string, terminalData: string, observation?: import('@agentmux/core/control').InputObservationReference): Promise<SessionInputWriteResult> => {
-    if (text.length > 0) pauseUserProgress(session)
+    if (text.length > 0) signalManualInputWithoutWaiting(session)
     return await sessionInputWriteResult(() => args.runtime.paste(session, text, terminalData, readInputObservation(observation) ?? undefined,
       inputSender(event)))
   })
@@ -2286,7 +2281,7 @@ export async function registerIpc(args: {
       if (goalContinuation || goalPmo || goalDispatch) throw new AgentMuxError('The original Goal input cannot become a new manual message.', 'CONTROL_REQUEST_CONFLICT')
       // The live producer already requested manual input priority for this click.
       // Resume only the original save; this option never grants input.
-      if (resumeOriginalSave !== true) pauseUserProgress(session)
+      if (resumeOriginalSave !== true) signalManualInputWithoutWaiting(session)
       return await args.runtime.submitPrompt(session, prompt, operationId, condition, undefined, choice, authorHuman, agentMuxNote, sourceChannel, inputContextCapture, inputImages, authorHuman === true ? preparePublicUserProfile(config.profile) : undefined)
     }
     if (goalPmo) {
@@ -2314,7 +2309,7 @@ export async function registerIpc(args: {
           : condition.inputEpoch === undefined ? {} : { inputEpoch: condition.inputEpoch }),
         ...(loop?.taskSource?.kind === 'goal' ? { continuation: { intervalMs: loop.intervalMs, alignmentRevision: loop.taskSource.alignmentRevision } } : {}) })
     } else {
-      pauseUserProgress(session)
+      signalManualInputWithoutWaiting(session)
       submission = await args.runtime.submitPrompt(session, prompt, operationId, condition, undefined, choice, effectiveAuthorHuman, agentMuxNote, sourceChannel, inputContextCapture, inputImages, effectiveAuthorHuman ? preparePublicUserProfile(config.profile) : undefined)
     }
     if (goalPmo) {
@@ -2372,7 +2367,7 @@ export async function registerIpc(args: {
   handleWithEvent('sessions:resume', async (event, session: AgentSessionControl, prompt: string, operationId: string, agentMuxNote?: string, inputEpoch?: string) => {
     return await args.runtime.resumeSession(session, prompt, operationId, config, agentMuxNote, inputEpoch)
   })
-  handle('sessions:interrupt', async (session: SessionControl) => { pauseUserProgress(session); await args.runtime.interrupt(session) })
+  handle('sessions:interrupt', async (session: SessionControl) => { signalManualInputWithoutWaiting(session); await args.runtime.interrupt(session) })
   handleWithEvent('sessions:resize', async (event, attachmentId: string, cols: number, rows: number) => (
     await args.runtime.resizeSessionAttachment(event.sender.id, attachmentId, cols, rows)
   ))
@@ -2382,11 +2377,11 @@ export async function registerIpc(args: {
   handle('sessions:refresh', async (session: SessionControl) => await args.runtime.refresh(session, config))
   handleWithEvent('sessions:recover', async (event, session: SessionControl, workspacePath?: string, operationId?: string, request?: (Pick<import('@agentmux/core/agent-session-recovery').AgentMuxAgentContinuityInput, 'trigger' | 'timingOverride' | 'input' | 'inputEpoch'> & { moteMain?: Pick<import('@agentmux/core/mote-dialogue').MoteDialogueInputSubmit, 'target' | 'expectedRoleRevision'>; focusTask?: import('@agentmux/core/focus-control').AgentMuxFocusTaskReference; inputImages?: readonly import('@agentmux/core').AgentInputImageReference[] })) => { return await sessionRecoveryOperationResult(() => args.runtime.recoverSession(session, config, workspacePath, operationId, request)) })
   handleWithEvent('sessions:restart', async (event, session: AgentSessionControl, operationId: string, observeOnly?: boolean) => {
-    if (!observeOnly) pauseUserProgress(session)
+    if (!observeOnly) signalManualInputWithoutWaiting(session)
     return await sessionObservationResult(() => args.runtime.restartSession(session, config, operationId, observeOnly))
   })
   handle('sessions:stop', async (session: SessionControl, operationId?: string) => {
-    pauseUserProgress(session)
+    signalManualInputWithoutWaiting(session)
     return await sessionStopReply(() => args.runtime.stopSession(session, operationId))
   })
   handle('sessions:inspectStop', async (session: AgentSessionControl, operationId: string) =>

@@ -56,7 +56,7 @@ export type FutureProgressInputOwner = {
 export type GoalProgressInputOwner = {
   authorizeFutureIntent(target: ContinuousProgressTarget, context?: AgentMuxRpcCallContext): Promise<void>
 }
-export type LoopMutationFence = { prepare(): Promise<void>; assertCurrent(): void }
+type LoopMutationFence = { prepare(): Promise<void>; assertCurrent(): void }
 
 // These are original execution/scheduler facts. Human-facing explanations and
 // later tick observations do not confer or revoke control authority.
@@ -537,7 +537,7 @@ export class ContinuousProgressLoopManager {
         if (action === 'check' && loop.status !== 'active') throw new AgentMuxError('Resume this original loop before checking it.', 'CONTROL_REQUEST_CONFLICT')
         if (loop.status === 'stopped' || loop.initialDelivery?.state !== 'confirmed') throw new AgentMuxError('The original start receipt is unconfirmed or this loop is stopped. Inspect it before another action.', 'CONTROL_REQUEST_CONFLICT')
         const observed = await this.observe(loop, operationId, this.now(), new AbortController().signal)
-        if (observed.inputOccupied || observed.session.run.runId !== loop.initialDelivery.condition.expectedRun.runId) throw new AgentMuxError('Your draft, queue or original Run changed. Automatic progress stays paused; manual input is retained.', 'CONTROL_REQUEST_CONFLICT')
+        if (observed.session.run.runId !== loop.initialDelivery.condition.expectedRun.runId) throw new AgentMuxError('The original Run changed. Inspect this Goal before continuing it.', 'CONTROL_REQUEST_CONFLICT')
         context?.signal?.throwIfAborted(); await context?.assertCurrent?.()
         assertActivation()
         if (!isDeepStrictEqual(actionBasis(this.require(loopId)), actionBasis(loop)) || this.require(loopId).revision !== loop.revision)
@@ -572,24 +572,17 @@ export class ContinuousProgressLoopManager {
     }) } finally { pending.delete(controller); if (!pending.size) this.activations.delete(loopId) }
   }
   private targetKey(target: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>): string { return 'target:' + JSON.stringify([target.hostId, target.agentSessionId]) }
-  /** An input edge yields an unprepared schedule check and revokes ordinary continuation. */
-  cancelTarget(target: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>): { progress: string[]; maintenance: string[] } {
-    for (const controller of this.activations.get(this.targetKey(target)) ?? []) controller.abort()
-    const progress: string[] = [], maintenance: string[] = []
+  /** Manual input can yield a competing check before its original input owner takes it. */
+  cancelTarget(target: Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>): string[] {
+    const heartbeats: string[] = []
     for (const loop of this.list(target)) {
-      if (loop.status === 'stopped') continue
-      if (!isAgentSchedule(loop)) {
-        this.cancelDelivery(loop.loopId)
-        progress.push(loop.loopId)
-      } else if (loop.status === 'active') {
-        const delivery = this.activeDeliveries.get(loop.loopId)
-        // Once entered, the original input owner settles its own receipt.
-        if (delivery?.inputStarted || (!delivery && loop.pendingCompletion)) continue
-        delivery?.controller.abort()
-        if (loop.managedSource) maintenance.push(loop.loopId)
-      }
+      if (loop.status !== 'active') continue
+      const delivery = this.activeDeliveries.get(loop.loopId)
+      if (!delivery || delivery.inputStarted) continue
+      delivery.controller.abort()
+      if (loop.managedSource) heartbeats.push(loop.loopId)
     }
-    return { progress, maintenance }
+    return heartbeats
   }
   private async goalSource(loop: ContinuousProgressLoop): Promise<GoalProgressDecision | { action: 'defer'; reason: string }> {
     if (loop.taskSource?.kind !== 'goal') return { action: 'continue', reason: '' }
@@ -1049,8 +1042,7 @@ export class ContinuousProgressLoopManager {
           await this.persist(original.loopId)
           return { loop: this.require(original.loopId), diskDurability: 'confirmed' as const }
         }
-        const observed = await this.observe({ ...target, loopId: p.operationId, intervalMs: p.intervalMs, prompt: p.prompt, nextCheckAt: this.now(), status: 'paused' }, p.operationId, this.now(), context.signal ?? new AbortController().signal)
-        if (observed.inputOccupied) throw new AgentMuxError('Your original explicit input intent pauses automatic progress. Manual input remains available.', 'CONTROL_REQUEST_CONFLICT')
+        await this.observe({ ...target, loopId: p.operationId, intervalMs: p.intervalMs, prompt: p.prompt, nextCheckAt: this.now(), status: 'paused' }, p.operationId, this.now(), context.signal ?? new AbortController().signal)
         context.signal?.throwIfAborted(); await context.assertCurrent?.()
         assertCurrent()
         return { loop: await this.create({ ...target,...optionalInputEpoch(p.inputEpoch), intervalMs: p.intervalMs, prompt: p.prompt, operationId: p.operationId, ...(p.taskSource ? { taskSource: p.taskSource } : {}) }, assertCurrent), diskDurability: 'confirmed' as const }
@@ -1069,10 +1061,6 @@ export class ContinuousProgressLoopManager {
       const mutate = async (assertCurrent: () => void) => {
         if (!Number.isSafeInteger(expectedRevision + 1)) throw new AgentMuxError('The original loop revision is unconfirmed.', 'CONTROL_REQUEST_CONFLICT')
         if (!isDeepStrictEqual(actionBasis(this.require(loop.loopId)), actionBasis(p.expectedLoop))) throw new AgentMuxError('The original loop changed. Read its current record before another explicit action.', 'CONTROL_REQUEST_CONFLICT')
-        if (p.action === 'resume' || p.action === 'check') {
-          const observed = await this.observe(loop, p.operationId, this.now(), context.signal ?? new AbortController().signal)
-          if (observed.inputOccupied) throw new AgentMuxError('Automatic progress remains paused for your original input intent.', 'CONTROL_REQUEST_CONFLICT')
-        }
         context.signal?.throwIfAborted(); await context.assertCurrent?.()
         assertCurrent()
         if (!isDeepStrictEqual(actionBasis(this.require(loop.loopId)), actionBasis(p.expectedLoop))) throw new AgentMuxError('The original loop changed during action preparation. Read its current record before another explicit action.', 'CONTROL_REQUEST_CONFLICT')
@@ -1111,9 +1099,21 @@ export class ContinuousProgressLoopManager {
     return loop
   }
   async pause(loopId: string, reason = 'Explicitly paused.', context?: AgentMuxRpcCallContext, fence?: LoopMutationFence, pauseReason: ContinuousProgressPauseReason = 'manual'): Promise<ContinuousProgressLoop> {
-    const [result] = await this.pauseMany([loopId], reason, context, fence, pauseReason)
-    if (result!.status === 'rejected') throw result!.reason
-    return result!.value
+    await this.start()
+    await fence?.prepare()
+    fence?.assertCurrent()
+    const loop = this.require(loopId)
+    if (loop.status === 'stopped') {
+      if (isAgentSchedule(loop)) throw new AgentMuxError('An ended arrangement cannot pause or resume. Save a new arrangement explicitly.', 'SCHEDULE_CANCELLED')
+      if (loop.taskSource?.kind === 'goal') return loop
+    }
+    this.pauseWithReason(loopId, pauseReason)
+    this.patch(loopId, { lastDecision: reason })
+    this.cancelDelivery(loopId)
+    await this.persist(loopId)
+    const paused = this.require(loopId)
+    if (isAgentSchedule(paused)) await this.saveFutureIntent(paused, false, context)
+    return this.require(loopId)
   }
   /** Defer the next unprepared heartbeat. An occurrence already in admission owns its result. */
   async deferManaged(loopIds: readonly string[], reason: string, fence?: LoopMutationFence): Promise<PromiseSettledResult<string | null>[]> {
@@ -1139,34 +1139,6 @@ export class ContinuousProgressLoopManager {
       for (const listener of this.listeners) listener(this.require(result.value))
       return result
     })
-  }
-  async pauseMany(loopIds: readonly string[], reason: string, context?: AgentMuxRpcCallContext, fence?: LoopMutationFence, pauseReason: ContinuousProgressPauseReason = 'manual'): Promise<PromiseSettledResult<ContinuousProgressLoop>[]> {
-    await this.start()
-    const prepared = await Promise.allSettled(loopIds.map(async loopId => {
-      await fence?.prepare()
-      fence?.assertCurrent()
-      const original = this.require(loopId)
-      if (isAgentSchedule(original) && original.status === 'stopped') throw new AgentMuxError('An ended arrangement cannot pause or resume. Save a new arrangement explicitly.', 'SCHEDULE_CANCELLED')
-      if (original.taskSource?.kind === 'goal' && original.status === 'stopped') return { loopId, persist: false }
-      this.pauseWithReason(loopId, pauseReason); this.patch(loopId, { lastDecision: reason }); this.cancelDelivery(loopId)
-      // Paused memory is not a save receipt. A new explicit operation also
-      // persists an already paused loop, confirming a previously failed write.
-      return { loopId, persist: true }
-    }))
-    const pending = prepared.flatMap(result => result.status === 'fulfilled' && result.value.persist ? [result.value.loopId] : [])
-    let persistence: PromiseSettledResult<void> = { status: 'fulfilled', value: undefined }
-    if (pending.length) [persistence] = await Promise.allSettled([this.saveLoops()])
-    return await Promise.allSettled(prepared.map(async result => {
-      if (result.status === 'rejected') throw result.reason
-      const { loopId, persist } = result.value
-      if (persist && persistence.status === 'rejected') {
-        this.persistenceFailed(loopId, persistence.reason)
-        throw persistence.reason
-      }
-      if (persist) for (const listener of this.listeners) listener(this.require(loopId))
-      if (persist && isAgentSchedule(this.require(loopId))) await this.saveFutureIntent(this.require(loopId), false, context)
-      return this.require(loopId)
-    }))
   }
   async resume(loopId: string, context?: AgentMuxRpcCallContext): Promise<ContinuousProgressLoop> {
     return this.activation(loopId, async assertCurrent => {

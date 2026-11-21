@@ -53,25 +53,15 @@ export function createGoalAutomationPause(options: {
         assertTargetSync()
         const target = { hostId: 'local', agentSessionId: input.agentSessionId }
         options.cancel({ kind: 'agent', ...target, run: input.expectedRun })
-        const { progress, maintenance } = options.progress.cancelTarget(target)
-        const originalContext = { ...context, assertCurrent: assertTarget }
-        const effects = await Promise.allSettled([
-          options.progress.deferManaged(maintenance, 'Your input moved this heartbeat to one interval later; it stays on.',
-            { prepare: assertTarget, assertCurrent: assertTargetSync }).then(results => {
-              for (const result of results) {
-                if (result.status === 'fulfilled') { if (result.value !== null) receipt.deferredLoopIds.push(result.value) }
-                else receipt.issues.push({ stage: 'defer-standing-heartbeat', message: result.reason instanceof Error ? result.reason.message : String(result.reason) })
-              }
-            }),
-          options.progress.pauseMany(progress, 'Paused for your explicit input intent. Resume the original arrangement explicitly.', originalContext,
-            { prepare: assertTarget, assertCurrent: assertTargetSync }).then(results => {
-              for (const result of results) {
-                if (result.status === 'fulfilled') receipt.pausedLoopIds.push(result.value.loopId)
-                else receipt.issues.push({ stage: 'pause-original-automatic-input', message: result.reason instanceof Error ? result.reason.message : String(result.reason) })
-              }
-            }),
-        ])
-        for (const effect of effects) if (effect.status === 'rejected') receipt.issues.push({ stage: 'pause-original-automatic-input', message: effect.reason instanceof Error ? effect.reason.message : String(effect.reason) })
+        const heartbeats = options.progress.cancelTarget(target)
+        if (heartbeats.length) {
+          const results = await options.progress.deferManaged(heartbeats, 'Your input moved this heartbeat to one interval later; it stays on.',
+            { prepare: assertTarget, assertCurrent: assertTargetSync })
+          for (const result of results) {
+            if (result.status === 'rejected') receipt.issues.push({ stage: 'defer-standing-heartbeat', message: result.reason instanceof Error ? result.reason.message : String(result.reason) })
+            else if (result.value !== null) receipt.deferredLoopIds.push(result.value)
+          }
+        }
         receipt.status = receipt.issues.length ? 'unknown' : 'confirmed'
         return observation(input, structuredClone(receipt))
       }).catch(error => {
