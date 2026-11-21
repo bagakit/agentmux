@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu } = require('electron')
 const fs = require('node:fs/promises'), path = require('node:path'), assert = require('node:assert/strict')
 const { nativeRendererInput } = require('../settings-connections/native-input.cjs')
 const [html, privateRoot, evidence] = process.argv.slice(2)
+const restoring = process.argv.includes('--restore')
 app.setPath('userData', path.join(privateRoot, 'userData')); app.setPath('sessionData', path.join(privateRoot, 'sessionData'))
 const result = { passed: false, captureOnly: true, aestheticReview: 'not-performed', images: [], operations: [], interactions: [], errors: [] }
 let win
@@ -14,7 +15,7 @@ app.whenReady().then(async () => {
   const panel = 'document.querySelector("[data-pmo-teams-topic-floating]:popover-open")'
   const findButton = label => `(()=>{const p=${panel};return [...p.querySelectorAll('button')].find(n=>n.checkVisibility()&&n.textContent.trim()===${JSON.stringify(label)})})()`
   async function load(initialDelay = false, initialUnbound = false) {
-   await win.loadFile(html, { query: { phase: 'seed', retained: '1', zoneSelection: '1', ...(initialDelay ? { initialDelay: '1' } : {}), ...(initialUnbound ? { initialUnbound: '1' } : {}), ...(process.argv.includes('--native-groups') ? { nativeGroups: '1' } : {}), ...(process.argv.includes('--direct-threads') ? { directThreads: '1' } : {}) } })
+   await win.loadFile(html, { query: { phase: restoring ? 'restore' : 'seed', retained: '1', zoneSelection: '1', ...(initialDelay ? { initialDelay: '1' } : {}), ...(initialUnbound ? { initialUnbound: '1' } : {}), ...(process.argv.includes('--native-groups') ? { nativeGroups: '1' } : {}), ...(process.argv.includes('--direct-threads') ? { directThreads: '1' } : {}) } })
    await until('window.moteDiscussionCapture?.ready && !!' + panel, 'Complete original App Mote entry')
    await read('window.__connectionsTrustedEvents=window.moteDiscussionCapture.facts().trustedEvents'); app.focus({ steal: true }); win.show(); win.focus(); win.webContents.focus(); if (!initialDelay) await until('document.hasFocus()'); await settle()
   }
@@ -30,6 +31,16 @@ app.whenReady().then(async () => {
   }
   await load(); await until(panel + '.innerText.includes("把协作体验补完整")', 'Original Main native messages')
   const before = await facts(); result.initial = before
+  if (process.argv.includes('--inbox-organization')) {
+   await until('Boolean(window.moteNativeGroupsCapture)', 'Original Group source ready')
+   await require('./inbox-organization.cjs')({ win, panel, read, until, click, type, capture, restoring,
+     theme: light => read('window.moteDiscussionCapture.theme(' + light + ')') })
+   result.final = await facts()
+   assert.deepEqual(result.final.identities, before.identities)
+   assert.deepEqual(result.final.drafts, before.drafts)
+   result.passed = true
+   return
+  }
   if (process.argv.includes('--chat-refinement')) {
    await require('./chat-refinement.cjs')({ win, result, panel, read, until, click, press, capture, settle, theme: light => read('window.moteDiscussionCapture.theme(' + light + ')') })
    result.final = await facts(); assert.deepEqual(result.final.identities, before.identities); assert.deepEqual(result.final.drafts, before.drafts)
@@ -166,5 +177,5 @@ app.whenReady().then(async () => {
   result.final = await facts(); assert.deepEqual(result.final.identities, before.identities); assert.deepEqual(result.final.drafts, before.drafts)
   result.passed = true
  } catch (error) { result.failure = { name: error.name, message: error.message, stack: error.stack }; if (win) { result.dom = await win.webContents.executeJavaScript('document.body.innerText').catch(()=>null); await fs.writeFile(path.join(evidence, 'failed.png'), (await win.webContents.capturePage()).toPNG()).catch(()=>{}) } }
- finally { await fs.writeFile(path.join(evidence, 'renderer-result.json'), JSON.stringify(result, null, 2)); win?.destroy(); app.quit() }
+ finally { await fs.writeFile(path.join(evidence, restoring ? 'renderer-restart-result.json' : 'renderer-result.json'), JSON.stringify(result, null, 2)); win?.destroy(); app.quit() }
 })

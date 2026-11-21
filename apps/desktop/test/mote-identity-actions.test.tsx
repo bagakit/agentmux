@@ -17,6 +17,7 @@ async function menu() {
   const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
   expect(items.length).toBeGreaterThan(0); return items
 }
+const action = (items: readonly HTMLElement[], label: string) => items.find(node => node.textContent === label)!
 async function open() {
   useAppStore.setState({ activeWorkspaceId: 'project', mainSurface: 'board' })
   await app.mount(); await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: customMoteId, targetTabId: customTab.id })); await settleMoteApp()
@@ -25,13 +26,14 @@ describe('durable Mote identity actions', () => {
   it('offers three useful object action groups and renames the original Mote title over another Project', async () => {
     await open()
     const before = useAppStore.getState(), items = await menu()
-    expect(items.map(node => node.textContent)).toEqual(['Rename Mote…', 'Change avatar…', 'Edit persona', 'New discussion', 'Open materials', 'Open in Space', 'Pin Mote', 'Archive Mote'])
+    expect(items.map(node => node.textContent)).toEqual(['Copy Mote link', 'Rename Mote…', 'Change avatar…', 'Edit persona', 'New discussion', 'Open in Space', '置顶', '移到分组…', 'Archive Mote'])
     const rename = vi.spyOn(api.scratch, 'renameTitle').mockImplementation(async (_workspace, topicId, title) => {
       const next = { ...moteTopics.find(topic => topic.id === topicId)!, title }
       app.listTopics.mockResolvedValue(moteTopics.map(topic => topic.id === topicId ? next : topic))
+      vi.mocked(api.scratch.readTopic).mockImplementation(async (_workspace, id) => id === topicId ? next : moteTopics.find(topic => topic.id === id) ?? null)
       return next
     })
-    await moteClick(items[0]!); await settleMoteApp()
+    await moteClick(action(items, 'Rename Mote…')); await settleMoteApp()
     const input = document.querySelector<HTMLInputElement>('.mote-rename input')!
     expect(input.value).toBe(moteTopics.find(topic => topic.id === customMoteId)!.title)
     expect(document.activeElement).toBe(input)
@@ -48,7 +50,7 @@ describe('durable Mote identity actions', () => {
   })
   it('opens the shared avatar editor above its original popover and cancels without saving or closing the Mote', async () => {
     await open(); const items = await menu(), save = vi.spyOn(api.scratch, 'saveMoteAvatar')
-    await moteClick(items[1]!)
+    await moteClick(action(items, 'Change avatar…'))
     expect(document.querySelector('.space-icon-picker')).not.toBeNull()
     expect(document.querySelector<HTMLElement>('[data-overlay-host="interaction"]')!.matches(':popover-open')).toBe(true)
     const cancel = [...document.querySelectorAll<HTMLButtonElement>('.space-icon-picker button')].find(node => node.textContent === 'Cancel')!
@@ -57,7 +59,7 @@ describe('durable Mote identity actions', () => {
     expect(document.querySelector('.space-icon-picker')).toBeNull()
   })
   it('does not send a blank name and keeps the editable draft after an original owner write failure', async () => {
-    await open(); await moteClick((await menu())[0]!)
+    await open(); await moteClick(action(await menu(), 'Rename Mote…'))
     const rename = vi.spyOn(api.scratch, 'renameTitle').mockRejectedValue(new Error('Original title write failed'))
     const input = document.querySelector<HTMLInputElement>('.mote-rename input')!
     const set = async (value: string) => act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value); input.dispatchEvent(new Event('input', { bubbles: true })) })
@@ -69,7 +71,7 @@ describe('durable Mote identity actions', () => {
     expect(app.stop).not.toHaveBeenCalled()
   })
   it('uses the original shared title limit and never submits a name beyond the API boundary', async () => {
-    await open(); await moteClick((await menu())[0]!)
+    await open(); await moteClick(action(await menu(), 'Rename Mote…'))
     const rename = vi.spyOn(api.scratch, 'renameTitle').mockResolvedValue({ ...moteTopics.find(topic => topic.id === customMoteId)!, title: 'n'.repeat(SCRATCH_TOPIC_TITLE_MAX_LENGTH) })
     const renameOwner = vi.spyOn(useAppStore.getState(), 'renameScratchTopic')
     const input = document.querySelector<HTMLInputElement>('.mote-rename input')!
