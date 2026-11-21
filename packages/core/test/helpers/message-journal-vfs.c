@@ -12,9 +12,9 @@ static sqlite3_vfs probe;
 static sqlite3_io_methods methods;
 static char target[4096];
 static sqlite3_int64 reads, readBytes, writes, writeBytes, syncs, dirSyncs, failures;
-static int fault, skip;
+static int fault, skip, remaining;
 static int relevant(const char *name) { return name && target[0] && strncmp(name,target,strlen(target))==0 && strncmp(name+strlen(target),".mutex.sqlite",13)!=0; }
-static int fail(int kind) { if (fault != kind) return 0; if (skip > 0) { skip--; return 0; } fault=0; failures++; return 1; }
+static int fail(int kind) { if (fault != kind) return 0; if (skip > 0) { skip--; return 0; } if (--remaining == 0) fault=0; failures++; return 1; }
 static int closeFile(sqlite3_file *f) { ProbeFile *p=(ProbeFile*)f; return p->real->pMethods->xClose(p->real); }
 static int readFile(sqlite3_file *f, void *b, int n, sqlite3_int64 at) {
   ProbeFile *p=(ProbeFile*)f;
@@ -23,6 +23,7 @@ static int readFile(sqlite3_file *f, void *b, int n, sqlite3_int64 at) {
 }
 static int writeFile(sqlite3_file *f, const void *b, int n, sqlite3_int64 at) {
   ProbeFile *p=(ProbeFile*)f;
+  if (p->relevant && fail(5)) return SQLITE_FULL;
   if(p->relevant) { writes++; writeBytes+=n; if(fail(1)) {
     p->real->pMethods->xWrite(p->real,b,n>17?17:n,at); return SQLITE_IOERR_WRITE;
   }}
@@ -43,6 +44,7 @@ FORWARD0(xSectorSize)
 FORWARD0(xDeviceCharacteristics)
 static int openFile(sqlite3_vfs *v,const char *name,sqlite3_file *f,int flags,int *out) {
   ProbeFile *p=(ProbeFile*)f; memset(p,0,sizeof(*p)); p->real=(sqlite3_file*)((char*)f+sizeof(*p));
+  if ((flags & SQLITE_OPEN_MAIN_JOURNAL) && relevant(name) && fail(4)) return SQLITE_CANTOPEN;
   int rc=parent->xOpen(parent,name,p->real,flags,out);
   if(rc==SQLITE_OK) { p->base.pMethods=&methods; p->relevant=relevant(name); }
   return rc;
@@ -60,7 +62,11 @@ static int currentTime(sqlite3_vfs*v,double*out) { return parent->xCurrentTime(p
 static int lastError(sqlite3_vfs*v,int n,char*out) { return parent->xGetLastError?parent->xGetLastError(parent,n,out):0; }
 static void pathFn(sqlite3_context*c,int n,sqlite3_value**v) { snprintf(target,sizeof(target),"%s",engine->value_text(v[0])); engine->result_int(c,1); }
 static void resetFn(sqlite3_context*c,int n,sqlite3_value**v) { reads=readBytes=writes=writeBytes=syncs=dirSyncs=failures=0; fault=0; skip=0; engine->result_int(c,1); }
-static void faultFn(sqlite3_context*c,int n,sqlite3_value**v) { const char*k=(const char*)engine->value_text(v[0]); fault=strcmp(k,"write")==0?1:strcmp(k,"sync")==0?2:3; skip=engine->value_int(v[1]); engine->result_int(c,1); }
+static void faultFn(sqlite3_context*c,int n,sqlite3_value**v) {
+  const char*k=(const char*)engine->value_text(v[0]);
+  fault=strcmp(k,"write")==0?1:strcmp(k,"sync")==0?2:strcmp(k,"read")==0?3:strcmp(k,"journal-open")==0?4:5;
+  skip=engine->value_int(v[1]); remaining=engine->value_int(v[2]); engine->result_int(c,1);
+}
 static void restoreFn(sqlite3_context*c,int n,sqlite3_value**v) { engine->vfs_register(parent,1); engine->vfs_unregister(&probe); engine->result_int(c,1); }
 static void statsFn(sqlite3_context*c,int n,sqlite3_value**v) { char result[512]; snprintf(result,sizeof(result),"{\"reads\":%lld,\"readBytes\":%lld,\"writes\":%lld,\"writeBytes\":%lld,\"syncs\":%lld,\"dirSyncs\":%lld,\"failures\":%lld}",reads,readBytes,writes,writeBytes,syncs,dirSyncs,failures); engine->result_text(c,result,-1,SQLITE_TRANSIENT); }
 #ifdef _WIN32
@@ -74,7 +80,7 @@ int sqlite3_extension_init(sqlite3 *db,char**error,const sqlite3_api_routines*ap
   engine->vfs_register(&probe,1);
   engine->create_function(db,"amux_io_path",1,SQLITE_UTF8,0,pathFn,0,0);
   engine->create_function(db,"amux_io_reset",0,SQLITE_UTF8,0,resetFn,0,0);
-  engine->create_function(db,"amux_io_fault",2,SQLITE_UTF8,0,faultFn,0,0);
+  engine->create_function(db,"amux_io_fault",3,SQLITE_UTF8,0,faultFn,0,0);
   engine->create_function(db,"amux_io_restore",0,SQLITE_UTF8,0,restoreFn,0,0);
   return engine->create_function(db,"amux_io_stats",0,SQLITE_UTF8,0,statsFn,0,0);
 }

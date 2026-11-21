@@ -26,7 +26,9 @@ export async function messageJournalIo() {
     return {
       target(path: string) { db.prepare('SELECT amux_io_path(?)').get(path) },
       reset() { db.prepare('SELECT amux_io_reset()').get() },
-      fault(kind: 'read' | 'write' | 'sync', skip = 0) { db.prepare('SELECT amux_io_fault(?, ?)').get(kind, skip) },
+      fault(kind: 'read' | 'write' | 'sync' | 'journal-open' | 'full', skip = 0, count = 1) {
+        db.prepare('SELECT amux_io_fault(?, ?, ?)').get(kind, skip, count)
+      },
       stats(): JournalIo { return JSON.parse(String(db.prepare('SELECT amux_io_stats() AS value').get()!.value)) as JournalIo },
       async close() {
         db.prepare('SELECT amux_io_restore()').get(); db.close()

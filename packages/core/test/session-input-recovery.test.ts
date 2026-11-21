@@ -1,10 +1,11 @@
 import { fileURLToPath } from 'node:url'
-import { realpath } from 'node:fs/promises'
+import { lstat, readFile, realpath, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defineRun } from '@ctxmux/sdk'
 import { AgentMuxClient } from '../src/client.js'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
+import { AgentMuxError } from '../src/errors.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { parseAgentInputSubmissionReceipt } from '../src/agent-input-receipt-codec.js'
@@ -18,6 +19,8 @@ import type { AgentMuxClientEventPublisher } from '../src/client-event-publisher
 import type { CtxmuxAdapterInputChannel } from '../src/ctxmux-run-adapter.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { messageJournalIo } from './helpers/message-journal-io.js'
+import { objectCliEnvironment } from './helpers/object-cli-rpc.js'
+import { runSourceObjectCli } from './helpers/source-object-cli.js'
 
 vi.mock('node:child_process', async original => {
   const actual = await original<typeof import('node:child_process')>()
@@ -145,7 +148,7 @@ async function fixture() {
   await server.start(); cleanup.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
   const read = async (id: string) => (await rpc.call('agent.input.inspect', { key: key(id) })).input!
-  return { ...h, get client() { return client }, original, nativeHandle, queue, key, input, save, resumeFacts, resume, reopen, wake, settled, writes, beforeWrites, rpc, read,
+  return { ...h, get client() { return client }, original, nativeHandle, queue, key, input, save, resumeFacts, resume, reopen, wake, settled, writes, beforeWrites, rpc, read, endpoint: server.path,
     loseReply: () => { loseReply = true }, connect: () => { Reflect.set(client, 'connected', true) } }
 }
 
@@ -192,6 +195,87 @@ it.each(['same Run', 'semantic resume', 'semantic conversation', 'unverified tar
   await expect(submit()).resolves.toMatchObject({ key: h.key(id), input: { status: outcome } })
   expect(h.writes.mock.calls.map(([runId]) => runId)).toEqual(nativeSend ? [] : [run.runId, run.runId])
   if (nativeSend) expect(nativeSend).toHaveBeenCalledOnce()
+})
+
+it.each(['journal-open', 'full'] as const)('continues the first Unix input submit after SQLite %s without a second send', async fault => {
+  const h = await fixture(), id = 'first-save-pressure'
+  await h.queue.readJournal()
+  h.connect()
+  const probe = await messageJournalIo()
+  cleanup.push(() => probe.close())
+  probe.target(join(await realpath(dirname(h.queue.path)), basename(h.queue.path)))
+  probe.fault(fault, 0, 2)
+  const { authorHuman: _authorHuman, ...input } = h.input(id)
+  const submission = h.rpc.call('agent.input.submit', input)
+  await expect(submission).resolves.toMatchObject({ key: h.key(id), input: { persistence: 'confirmed' } })
+  expect(probe.stats().failures).toBe(2)
+  await h.settled()
+  const receipt = await h.read(id)
+  expect(receipt).toMatchObject({ key: h.key(id), status: 'terminal-confirmed', ref: { waitGeneration: 1 } })
+  expect(h.writes.mock.calls.map(([run, request]) => [run, request.data])).toEqual([
+    [h.original.run.runId, '\u001b[200~' + input.prompt + '\u001b[201~'],
+    [h.original.run.runId, '\r']
+  ])
+})
+
+it('continues the original first save through real CLI argument parsing and transport', async () => {
+  const h = await fixture(), id = 'first-save-source-cli'
+  await h.queue.readJournal()
+  h.connect()
+  const probe = await messageJournalIo()
+  cleanup.push(() => probe.close())
+  probe.target(join(await realpath(dirname(h.queue.path)), basename(h.queue.path)))
+  probe.fault('journal-open')
+  const { authorHuman: _authorHuman, ...input } = h.input(id)
+  const response = await runSourceObjectCli(['--endpoint', 'unix:' + h.endpoint, 'agent', 'input', 'submit', '--session', input.agentSessionId,
+    '--operation-id', input.operationId, '--input', '-'], objectCliEnvironment(h.root), JSON.stringify(input))
+  expect(response.code, response.stderr).toBe(0)
+  expect(JSON.parse(response.stdout).result).toMatchObject({ key: h.key(id) })
+  expect(probe.stats().failures).toBe(1)
+  await h.settled()
+  expect(await h.read(id)).toMatchObject({ key: h.key(id), status: 'terminal-confirmed' })
+  expect(h.writes).toHaveBeenCalledTimes(2)
+})
+
+it('ends an unaccepted intake when its original Unix transport closes', async () => {
+  const h = await fixture(), id = 'cancel-first-save'
+  await h.queue.readJournal()
+  const probe = await messageJournalIo()
+  cleanup.push(() => probe.close())
+  probe.target(join(await realpath(dirname(h.queue.path)), basename(h.queue.path)))
+  probe.fault('journal-open', 0, 20)
+  const { authorHuman: _authorHuman, ...input } = h.input(id)
+  const submission = h.rpc.call('agent.input.submit', input)
+  const cancelled = expect(submission).rejects.toBeDefined()
+  await vi.waitFor(() => expect(probe.stats().failures).toBeGreaterThan(0), { interval: 5 })
+  await h.rpc.dispose()
+  await cancelled
+  probe.reset()
+  // The original bounded retry would save and dispatch if it outlived its caller.
+  await new Promise(resolve => setTimeout(resolve, 300))
+  const reopened = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: h.endpoint } })
+  cleanup.push(() => reopened.dispose())
+  expect((await reopened.call('agent.input.inspect', { key: h.key(id) })).input).toBeUndefined()
+  expect(h.writes).not.toHaveBeenCalled()
+})
+
+it('reads the original legacy queue without changing it and lets real input intake adopt its original format', async () => {
+  const h = await fixture(), id = 'legacy-original'
+  const { authorHuman: _authorHuman, ...input } = h.input(id)
+  const legacy = JSON.stringify({ kind: 'input-intent', sequence: 1, at: 1, intent: {
+    key: h.key(id), admissionIntent: { ...input.admissionIntent, expectedRun: input.expectedRun },
+    execution: 'immediate', environment: { providerId: h.original.providerId, executorId: h.original.executorId },
+    source: { kind: 'prompt', prompt: input.prompt, authorHuman: true, recoveryAuthorization: 'local-human', sourceChannel: 'cli' }
+  } }) + '\n'
+  await writeFile(h.queue.path, legacy, { mode: 0o600 })
+  await expect(h.read(id)).rejects.toMatchObject({ code: 'MESSAGE_QUEUE_UNAVAILABLE' })
+  await expect(readFile(h.queue.path, 'utf8')).resolves.toBe(legacy)
+  await expect(lstat(h.queue.path + '.mutex.sqlite')).rejects.toMatchObject({ code: 'ENOENT' })
+  h.connect()
+  await expect(h.rpc.call('agent.input.submit', input)).resolves.toMatchObject({ key: h.key(id) })
+  await h.settled()
+  expect(await h.read(id)).toMatchObject({ key: h.key(id), status: 'terminal-confirmed', ref: { waitGeneration: 1 } })
+  expect(h.writes).toHaveBeenCalledTimes(2)
 })
 
 it.each([
@@ -335,6 +419,35 @@ it('exposes an explicit rejoin of the original wait after exhausting storage rec
   await h.settled()
   expect(await h.read(id)).toMatchObject({ key: original.key, status: 'terminal-confirmed' })
   expect(h.writes).toHaveBeenCalledTimes(2)
+})
+
+it('continues a saved input after confirmed storage capacity pressure outlives the short retry schedule', async () => {
+  const h = await fixture(), id = 'saved-wait-long-capacity'
+  const saved = await h.save(id)
+  const read = h.queue.inspectInput.bind(h.queue)
+  let capacityReturns = false
+  vi.spyOn(h.queue, 'inspectInput').mockImplementation(async selector => {
+    if (!capacityReturns) throw new AgentMuxError('Storage has not recovered.', 'MESSAGE_QUEUE_UNAVAILABLE',
+      undefined, undefined, undefined, undefined, {
+        stage: 'read', sqlitePrimaryCode: 13, sqliteExtendedCode: 13, systemErrno: null, transactionOutcome: 'not_started'
+      })
+    return read(selector)
+  })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await h.wake()
+    for (const delay of [150, 600, 2_400, 9_600, 9_600, 9_600, 9_600]) {
+      await vi.advanceTimersByTimeAsync(delay)
+      await h.settled()
+    }
+    expect((await h.read(id)).observation).toBe('owned')
+    expect(h.writes).not.toHaveBeenCalled()
+    capacityReturns = true
+    await vi.advanceTimersByTimeAsync(9_600)
+    await h.settled()
+    expect(await h.read(id)).toMatchObject({ ref: saved.control.ref, status: 'terminal-confirmed' })
+    expect(h.writes).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
 })
 
 it.each(['stopped', 'exhausted'] as const)('resumes another original wait when the first storage recheck is %s', async release => {

@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { performance } from 'node:perf_hooks'
+import { DatabaseSync } from 'node:sqlite'
 import { promisify } from 'node:util'
 import { DurableAgentMuxMessageQueue, type AgentMuxMessageAppendInput, type AgentMuxMessageJournalRecord } from '../src/agent-global-message-queue.js'
 import { AgentMuxControlServer } from '../src/control-host.js'
@@ -125,8 +126,61 @@ describe('journal persistence under isolated resource pressure', () => {
     fault('dir-sync', 'ENOSPC')
     await expect(reader.observeInput({ key })).resolves.toMatchObject({ entry: original, persistence: 'observed' })
     fault('dir-sync', 'ENOSPC')
-    await expect(reader.observeInput({ key: { ...key, submissionId: 'absent' } })).rejects.toMatchObject({ code: 'MESSAGE_QUEUE_UNAVAILABLE' })
+    await expect(reader.inspectInput({ key })).resolves.toEqual(original)
+    await expect(reader.observeInput({ key: { ...key, submissionId: 'absent' } })).resolves.toBeNull()
+    expect(io.triggered).toBe(1)
+    await expect(reader.observeInput({ key })).resolves.toMatchObject({ entry: original, persistence: 'observed' })
     await expect(reader.observeInput({ key })).resolves.toMatchObject({ entry: original, persistence: 'confirmed' })
+  })
+
+  it('certifies pre-dispatch absence only for a rolled back first append under the original claim fence', async () => {
+    const q = await queue()
+    await q.readJournal()
+    const key = { kind: 'prompt', agentSessionId: 'recipient', expectedRun: condition.expectedRun, submissionId: 'original-prompt' } as const
+    const intent = { key, admissionIntent: { kind: 'manual-actor', expectedRun: key.expectedRun }, execution: 'immediate',
+      environment: { providerId: 'codex', executorId: 'codex' },
+      source: { kind: 'prompt', prompt: 'Original submitted text', authorHuman: true, recoveryAuthorization: 'local-human' } } as const
+    probe.fault('journal-open')
+    await expect(q.savePromptInput(intent, async () => true)).rejects.toMatchObject({
+      code: 'AGENT_INPUT_INTAKE_RETRYABLE',
+      controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 },
+      storageFailure: { stage: 'append', sqlitePrimaryCode: 14, sqliteExtendedCode: 14, systemErrno: null, transactionOutcome: 'not_committed' }
+    })
+    expect(await q.inspectInput({ key })).toBeNull()
+    fault('dir-sync', 'ENOSPC')
+    const committed = await q.savePromptInput(intent, async () => true).catch(error => error)
+    expect(committed).toMatchObject({ code: 'MESSAGE_QUEUE_UNAVAILABLE',
+      storageFailure: { stage: 'finalize', transactionOutcome: 'committed' } })
+    expect(committed.controlFailure).toBeUndefined()
+    expect(await q.inspectInput({ key })).toMatchObject({ intent, control: { ref: { key, waitGeneration: 1 } } })
+  })
+
+  it('retries only the original commit after a competing SQLite reader closes', async () => {
+    const q = await queue()
+    const original = await q.append(input())
+    const reader = new DatabaseSync(q.path, { readOnly: true })
+    let released = false
+    const release = () => {
+      if (released) return
+      released = true
+      reader.close()
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const capture = vi.fn(async () => {
+        reader.exec('BEGIN')
+        expect(reader.prepare('SELECT COUNT(*) AS n FROM records').get()?.n).toBe(1)
+        timer = setTimeout(release, 45)
+        return condition
+      })
+      await expect(q.preparePrompt(original.messageId, capture)).resolves.toEqual(condition)
+      expect(released).toBe(true)
+      expect(capture).toHaveBeenCalledOnce()
+      expect(await q.readJournal()).toHaveLength(2)
+    } finally {
+      clearTimeout(timer)
+      release()
+    }
   })
 
   it('preserves EACCES cause and frees a failed mutex',async()=>{

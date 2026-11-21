@@ -1,4 +1,5 @@
-import { join } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
@@ -11,6 +12,7 @@ import type { AgentInputSubmissionReceipt } from '../src/agent-input-wait.js'
 import { parseAgentInputSubmissionReceipt } from '../src/agent-input-receipt-codec.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
+import { messageJournalIo } from './helpers/message-journal-io.js'
 
 const noSpace = vi.hoisted(() => ({ file: '', failures: 0 }))
 vi.mock('node:fs/promises', async original => {
@@ -60,6 +62,22 @@ async function fixture(render = false) {
   return { ...f, queue, plan, planner, input, key, rpc, hosted, server }
 }
 
+it('recovers first input storage through the hosted SDK used by Desktop and Mobile', async () => {
+  const f = await fixture()
+  await f.queue.readJournal()
+  const probe = await messageJournalIo()
+  cleanup.push(() => probe.close())
+  probe.target(join(await realpath(dirname(f.queue.path)), basename(f.queue.path)))
+  probe.fault('journal-open')
+  await expect(f.hosted.submitAgentPrompt(f.input)).resolves.toMatchObject({ key: f.key, persistence: 'confirmed' })
+  expect(probe.stats().failures).toBe(1)
+  await settled(f.client)
+  await expect(f.hosted.inspectAgentInput({ key: f.key })).resolves.toMatchObject({
+    key: f.key, ref: { waitGeneration: 1 }, status: 'terminal-confirmed'
+  })
+  expect(f.inner.kernel.input).toHaveBeenCalledTimes(1)
+})
+
 it.each(['sdk', 'hosted', 'cli'] as const)('continues an original frozen PTY gate once through %s without selecting another Provider carrier', async route => {
   const f = await fixture(route === 'hosted')
   const gate = f.queue.authorizeInputDispatch.bind(f.queue)
@@ -94,33 +112,39 @@ it.each(['sdk', 'hosted', 'cli'] as const)('continues an original frozen PTY gat
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 }, 25_000)
 
-it('reports the committed frozen handoff throughout a journal sync failure and continues it once after confirmation', async () => {
+it('reports the committed frozen handoff throughout a journal sync failure and continues it once when storage returns', async () => {
   const f = await fixture()
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const gate = f.queue.authorizeInputDispatch.bind(f.queue)
-  vi.spyOn(f.queue, 'authorizeInputDispatch').mockImplementationOnce((...args) => {
+  const firstIntake = Promise.withResolvers<void>()
+  vi.spyOn(f.queue, 'authorizeInputDispatch').mockImplementationOnce(async (...args) => {
+    // The initial receipt also performs a durability confirmation. Wait for it
+    // so the injected error belongs exactly to the frozen gate's sync.
+    await firstIntake.promise
     noSpace.file = f.queue.path
     return gate(...args)
   })
-  await f.client.submitAgentPrompt(f.input)
-  await settled(f.client)
-  expect(noSpace.failures).toBe(1)
-  expect(f.inner.kernel.input).not.toHaveBeenCalled()
-  noSpace.file = f.queue.path
-  const observed = (await f.rpc.call('agent.input.inspect', { key: f.key })).input!
-  expect(noSpace.failures).toBe(2)
-  expect(observed).toMatchObject({ key: f.key, status: 'unknown', persistence: 'observed', admission: null,
-    control: { state: 'dispatch-authorized', handoff: { carrier: { kind: 'pty', plan: f.plan } } } })
-  expect(observed.continuation).toBeUndefined()
-  const confirmed = (await f.rpc.call('agent.input.inspect', { key: f.key })).input!
-  expect(confirmed).toMatchObject({ ref: observed.ref, control: observed.control, continuation: 'continue-handoff', persistence: 'confirmed' })
-  await f.rpc.call('agent.input.rejoin', { ref: confirmed.ref })
-  await settled(f.client)
-  expect((await f.rpc.call('agent.input.inspect', { key: f.key })).input).toMatchObject({
-    ref: confirmed.ref, control: confirmed.control, status: 'terminal-confirmed'
-  })
-  await f.rpc.call('agent.input.rejoin', { ref: confirmed.ref })
-  await settled(f.client)
-  expect(f.inner.kernel.input).toHaveBeenCalledTimes(1)
+  try {
+    await f.client.submitAgentPrompt(f.input)
+    firstIntake.resolve()
+    await settled(f.client)
+    expect(noSpace.failures).toBe(1)
+    expect(f.inner.kernel.input).not.toHaveBeenCalled()
+    noSpace.file = f.queue.path
+    const observed = (await f.rpc.call('agent.input.inspect', { key: f.key })).input!
+    expect(noSpace.failures).toBe(2)
+    expect(observed).toMatchObject({ key: f.key, status: 'unknown', persistence: 'observed', admission: null,
+      control: { state: 'dispatch-authorized', handoff: { carrier: { kind: 'pty', plan: f.plan } } } })
+    expect(observed.continuation).toBeUndefined()
+    f.planner.mockImplementation(() => { throw Error('The original carrier cannot be planned again') })
+    await vi.advanceTimersByTimeAsync(150)
+    await settled(f.client)
+    const confirmed = (await f.rpc.call('agent.input.inspect', { key: f.key })).input!
+    expect(confirmed).toMatchObject({ ref: observed.ref, control: observed.control, status: 'terminal-confirmed', persistence: 'confirmed' })
+    await f.rpc.call('agent.input.rejoin', { ref: confirmed.ref })
+    await settled(f.client)
+    expect(f.inner.kernel.input).toHaveBeenCalledTimes(1)
+  } finally { firstIntake.resolve(); vi.useRealTimers() }
 })
 
 it('only a live exact private claim lease may mint a resumable gate; legacy or forged origins stay unknown', async () => {

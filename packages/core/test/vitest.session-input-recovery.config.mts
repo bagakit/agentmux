@@ -18,8 +18,14 @@ const edits: Record<string, Array<{ path: string; before: string; after: string 
     before: 'original.agentSessionId !== key.agentSessionId || !isDeepStrictEqual(original.run, deliveryKey.expectedRun)',
     after: 'original.agentSessionId !== key.agentSessionId || !isDeepStrictEqual(original.run, key.expectedRun)' }],
   'storage-recheck-disabled': [{ path: 'packages/core/src/client.ts',
-    before: 'if (!context.continueGate && isInputStorageFailure(error) && delay !== undefined) {',
+    before: 'if (delay !== undefined) {',
     after: 'if (false) {' }],
+  'first-save-recheck-disabled': [{ path: 'packages/core/src/client.ts',
+    before: 'const delay = INPUT_INTAKE_RETRY_DELAYS[storageRetries]',
+    after: 'const delay = undefined' }],
+  'write-on-exact-read': [{ path: 'packages/core/src/agent-global-message-queue.ts',
+    before: 'return this.readInputSnapshot(async () => this.selectedInput(selector))',
+    after: 'return this.withLock(async () => this.selectedInput(selector), true)' }],
   'skip-successor-after-stop': [{ path: 'packages/core/src/client.ts',
     before: 'else if (interruptedRecheck && !this.inputWaitingDisposed) void this.scheduleInputWaiting(ref.key.agentSessionId)',
     after: 'else if (false) void this.scheduleInputWaiting(ref.key.agentSessionId)' }],
@@ -58,4 +64,6 @@ export default defineConfig({ ...base, plugins: [...(base.plugins ?? []), ...(ma
   }
 }], test: { ...base.test, include: ['packages/core/test/session-input-recovery.test.ts',
   ...(process.env.AGENTMUX_SESSION_INPUT_REGRESSION === '1' ? ['packages/core/test/current-terminal-input.test.ts',
-    'packages/core/test/agent-input-mailbox.test.ts', 'packages/core/test/a2a-resumed-inbox.test.ts'] : [])], testTimeout: 10_000 } })
+    'packages/core/test/agent-input-mailbox.test.ts', 'packages/core/test/a2a-resumed-inbox.test.ts',
+    'packages/core/test/agent-global-message-queue-pressure.test.ts', 'packages/core/test/message-journal-namespace.test.ts'] : [])],
+  testTimeout: 10_000 } })
