@@ -115,7 +115,7 @@ it('keeps the exact native rejection visible and retries only the original displ
   expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
   expect(container.querySelector('[data-native-browser-stage]')).toBe(stage)
   expect(container.querySelector('[data-original-content]')).toBe(content)
-  const retry = container.querySelector<HTMLButtonElement>('.browser-presentation-notice > .small-button')
+  const retry = container.querySelector<HTMLButtonElement>('.browser-presentation-notice .service-disclosure__actions > .small-button')
   expect(retry?.textContent).toBe('Retry connection')
   await act(async () => retry!.click())
   expect(bridge.registerPresentation).toHaveBeenCalledTimes(2)
@@ -178,7 +178,7 @@ it('does not poll or retry the same failed identity on unrelated rerenders', asy
 it('allows an explicit connection retry without reopening the page or taking focus', async () => {
   bridge.registerPresentation.mockRejectedValueOnce(new Error('Unknown browser: browser-one'))
   await render()
-  const retry = container.querySelector<HTMLButtonElement>('.browser-presentation-notice > .small-button')
+  const retry = container.querySelector<HTMLButtonElement>('.browser-presentation-notice .service-disclosure__actions > .small-button')
   expect(retry?.textContent).toBe('Retry connection')
   await act(async () => retry!.click())
   expect(bridge.registerPresentation).toHaveBeenCalledTimes(2)
@@ -216,7 +216,7 @@ it('does not clear a failure from a separate input authority when registration s
   await render({ navigationId: 'second-navigation' })
   expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
   expect(container.textContent).toContain('Input owner is unconfirmed')
-  expect(container.querySelector('.browser-presentation-notice > .small-button')?.textContent).toBe('Retry preview')
+  expect(container.querySelector('.browser-presentation-notice .service-disclosure__actions > .small-button')?.textContent).toBe('Retry preview')
 })
 
 it('delays initial input ownership until the existing registered Stage has actual positive geometry', async () => {
@@ -287,7 +287,7 @@ it('keeps native selection and geometry working after a capture timeout without 
   expect(container.textContent).toContain('Timeout starting video source')
   const retainedStage = container.querySelector('[data-native-browser-stage]')
   const service = container.querySelector('.browser-presentation-notice')!
-  expect(service.querySelector('.service-disclosure')).not.toBeNull()
+  expect(service.matches('.service-disclosure')).toBe(true)
   expect(service.parentElement).toBe(retainedStage!.parentElement)
   expect(retainedStage!.contains(service)).toBe(false)
   await render({ navigationId: 'next-navigation', blocked: true })

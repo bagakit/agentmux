@@ -3,6 +3,7 @@ import { testWorkbenchUserState } from './helpers/workbench-user-state-fixture'
 import { testAppDocumentSources } from "./helpers/app-document-fixture"
 import { localRuntimeConnector } from './helpers/local-runtime-connector.js'
 import { BROWSER_PROFILE_RESULT_METHODS, unwrapIpcResultMethods } from '../src/shared/ipc-result.js'
+import { BROWSER_OPERATION_JOURNAL_FILE, BrowserOperationFileStore, type BrowserOperationJournal } from '@agentmux/browser/operations'
 import { EventEmitter } from 'node:events'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
@@ -28,6 +29,7 @@ class TestOwner {
 }
 const bridge = vi.hoisted(() => ({
   root: '', api: null as AgentMuxPreloadApi | null,
+  journal: null as BrowserOperationJournal | null,
   handlers: new Map<string, (event: IpcMainInvokeEvent, ...values: unknown[]) => unknown>(),
   invoke: vi.fn(), owners: new Map<string, TestOwner>(), defaultProfile: (): string => '', profiles: null as import('../src/main/browser-profile-manager.js').BrowserProfileManager | null,
   navigate: vi.fn(), manager: null as unknown,
@@ -58,6 +60,7 @@ vi.mock('../src/main/browser-view-manager.js', async original => {
       bridge.defaultProfile = () => args[1].defaultProfileId()
       bridge.profiles = args[1] as import('../src/main/browser-profile-manager.js').BrowserProfileManager
       bridge.previews = Reflect.get(this, 'recoveryPreviews') as BrowserRecoveryPreviewStore
+      bridge.journal = Reflect.get(this, 'operationJournal') as BrowserOperationJournal
       // Only the native page substrate is a Source double. The production scope getter below stays real.
       ;(this as unknown as { entries: Map<string, TestOwner> }).entries = bridge.owners
     }
@@ -140,6 +143,42 @@ async function fixture() {
   }
   return { root, config, sender, invoke, api: browserApi, target, scope, path, spatialRead, previews: bridge.previews!, dispose: complete }
 }
+
+it('the Desktop journal publishes one issue and retries the exact pending writes without a Browser request', async () => {
+  const f = await fixture()
+  const journal = bridge.journal!
+  const save = BrowserOperationFileStore.prototype.save
+  let writable = false
+  const writes = vi.spyOn(BrowserOperationFileStore.prototype, 'save').mockImplementation(async function (this: BrowserOperationFileStore, batch) {
+    if (!writable) throw new Error('database or disk is full')
+    await save.call(this, batch)
+  })
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  try {
+    await journal.start({ id: 'original-browser-history', browserId: 'history-page',
+      operator: { id: 'person', name: 'Person' }, summary: 'Original work', url: 'https://example.invalid/' })
+    const failure = await f.api.historyPersistence()
+    expect(failure).toEqual({ kind: 'write', message: 'Browser activity history could not be saved: database or disk is full' })
+    expect(f.sender.send.mock.calls.filter(([channel]) => channel === 'browser:historyPersistenceChanged')).toEqual([
+      ['browser:historyPersistenceChanged', failure]
+    ])
+    writable = true
+    const recovered = new Promise<void>(resolve => {
+      f.sender.send.mockImplementation((channel, status) => { if (channel === 'browser:historyPersistenceChanged' && status === null) resolve() })
+    })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await recovered
+    expect(await f.api.historyPersistence()).toBeNull()
+    expect(await new BrowserOperationFileStore(join(f.root, BROWSER_OPERATION_JOURNAL_FILE)).load()).toMatchObject({
+      operations: [expect.objectContaining({ id: 'original-browser-history', summary: 'Original work' })]
+    })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(writes).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+    await f.dispose()
+  }
+})
 
 function savedHistoryGraph(scopes: BrowserRecoveryPreviewScope[]): AgentMuxSpatialGraph {
   return { spaces: [], zones: [], bindings: [], locations: [], layouts: {}, tabLayouts: {},

@@ -57,6 +57,39 @@ function LocalService({ id }: { id: string }) {
   </ServiceNoticeDisclosure>
 }
 
+it('shows one Browser journal issue and removes it after the original storage confirms recovery', async () => {
+  type Status = Awaited<ReturnType<typeof api.browser.historyPersistence>>
+  const failure = { kind: 'write', message: 'Browser activity history could not be saved: database or disk is full' } as const
+  let project: (status: Status) => void = () => {}
+  const dispose = vi.fn()
+  const observe = vi.spyOn(api.browser, 'onHistoryPersistence').mockImplementation(listener => {
+    project = listener
+    return dispose
+  })
+  const read = vi.spyOn(api.browser, 'historyPersistence').mockImplementation(async retry => {
+    if (!retry) return failure
+    project(null)
+    return null
+  })
+  try {
+    await dom.render(<GlobalSystemNotices />)
+    await toggleNotificationCenter(dom.container, 'open')
+    await act(async () => project(failure))
+    const matching = () => rows().filter(row => row.textContent?.includes('Browser activity history needs attention'))
+    expect(matching()).toHaveLength(1)
+    const retry = [...matching()[0]!.querySelectorAll('button')].find(button => button.textContent === 'Retry saving Browser history')
+    expect(retry).toBeDefined()
+    await act(async () => retry!.click())
+    expect(read).toHaveBeenLastCalledWith(true)
+    expect(matching()).toHaveLength(0)
+  } finally {
+    await dom.render(null)
+    observe.mockRestore()
+    read.mockRestore()
+  }
+  expect(dispose).toHaveBeenCalledOnce()
+})
+
 it('keeps the original connection visible outside the inbox until its exact observation resolves', async () => {
   const pending = { hostId: 'local', step: 'Core to ctxmux connection', scope: 'observation' as const,
     availability: 'unverified' as const, code: 'CTXMUX_STARTUP_PENDING',

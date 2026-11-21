@@ -41,7 +41,7 @@ async function render(next: Partial<Props> = {}) {
 async function frame() { await act(async () => previewFrame(container.querySelector('video')!)) }
 async function emit(value: BrowserPresentationEvent) { await act(async () => event(value)) }
 async function retry() {
-  const button = container.querySelector<HTMLButtonElement>('.browser-presentation-notice > .small-button')
+  const button = container.querySelector<HTMLButtonElement>('.browser-presentation-notice .service-disclosure__actions > .small-button')
   expect(button).not.toBeNull(); expect(button!.disabled).toBe(false)
   await act(async () => button!.click())
 }
@@ -73,11 +73,24 @@ afterEach(async () => {
   else delete (navigator as unknown as Record<string, unknown>).mediaDevices
   vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
+it('puts preview controls into the existing toolbar without adding a row to the page stage', async () => {
+  const toolbar = document.createElement('div')
+  container.before(toolbar)
+  const waiting = deferred<{ leaseId: string }>(); bridge.registerPresentation.mockReturnValueOnce(waiting.promise)
+  try {
+    await render({ noticeHost: toolbar })
+    expect(toolbar.querySelector('[aria-label="View service notice: Connecting page preview"]')).not.toBeNull()
+    expect(container.querySelector('.browser-presentation-notice')).toBeNull()
+    originalPage()
+    await act(async () => waiting.resolve({ leaseId: 'original-lease' })); await frame()
+    expect(toolbar.childElementCount).toBe(0)
+  } finally { toolbar.remove() }
+})
 it('T045 registration pending is readable without another registration or losing the page', async () => {
   const waiting = deferred<{ leaseId: string }>(); bridge.registerPresentation.mockReturnValueOnce(waiting.promise)
   await render(); originalPage()
   expect(container.textContent).toContain('Connecting page preview')
-  expect(container.querySelector<HTMLButtonElement>('.browser-presentation-notice > .small-button')?.disabled).toBe(true)
+  expect(container.querySelector<HTMLButtonElement>('.browser-presentation-notice .service-disclosure__actions > .small-button')?.disabled).toBe(true)
   await render({ navigationId: 'new-navigation' }); expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
   await act(async () => waiting.resolve({ leaseId: 'original-lease' })); await frame()
   expect(container.querySelector('[role="status"]'), container.textContent ?? '').toBeNull()
@@ -98,7 +111,7 @@ it('T045 system media request pending is readable without guessing permission or
   expect(container.textContent).not.toContain('permission denied')
   width = 700; await act(async () => window.dispatchEvent(new Event('resize')))
   expect(display).toHaveBeenCalledTimes(1); expect(bridge.armPresentationCapture).toHaveBeenCalledTimes(1)
-  expect(container.querySelector<HTMLButtonElement>('.browser-presentation-notice > .small-button')?.disabled).toBe(true)
+  expect(container.querySelector<HTMLButtonElement>('.browser-presentation-notice .service-disclosure__actions > .small-button')?.disabled).toBe(true)
   await act(async () => waiting.resolve(acquired.stream)); originalPage()
 })
 it('T045 capture acknowledgement pending cannot claim a first frame', async () => {
@@ -121,7 +134,7 @@ it('T045 playback pending remains readable even if a frame event arrives before 
 it('T045 playback rejection retries the original stream without another media request or native selection', async () => {
   vi.mocked(HTMLMediaElement.prototype.play).mockRejectedValueOnce(new Error('playback backend unavailable'))
   await render(); expect(container.textContent).toContain('playback backend unavailable')
-  expect(container.querySelector<HTMLButtonElement>('.browser-presentation-notice > .small-button')?.textContent).toBe('Retry playback')
+  expect(container.querySelector<HTMLButtonElement>('.browser-presentation-notice .service-disclosure__actions > .small-button')?.textContent).toBe('Retry playback')
   const stream = container.querySelector('video')!.srcObject
   await retry(); await frame()
   expect(container.querySelector('video')!.srcObject).toBe(stream)
@@ -132,7 +145,7 @@ it('T045 playback rejection retries the original stream without another media re
 it('T045 track ended has a reason and explicit same-lease retry without resize auto-capture', async () => {
   await render(); await frame(); const old = acquired
   await act(async () => old.track.dispatchEvent(new Event('ended')))
-  expect(container.textContent).toContain('Live preview media ended'); expect(container.querySelector('video')).toBeNull()
+  expect(container.textContent).toContain('The live preview ended.'); expect(container.querySelector('video')).toBeNull()
   width = 700; await act(async () => window.dispatchEvent(new Event('resize')))
   expect(display).toHaveBeenCalledTimes(1); expect(bridge.armPresentationCapture).toHaveBeenCalledTimes(1); originalPage()
   acquired = previewMedia('replacement-track'); await retry(); await frame()
@@ -142,7 +155,7 @@ it('T045 track ended has a reason and explicit same-lease retry without resize a
 it('T045 source replaced is explained and explicitly retries the existing lease at unchanged geometry', async () => {
   await render(); await frame()
   await emit({ type: 'capture-revoked', browserId: 'original-browser', captureId: 'capture-1', reason: 'source-replaced' })
-  expect(container.textContent).toContain('Live preview source changed'); originalPage()
+  expect(container.textContent).toContain('The live preview source changed.'); originalPage()
   await render({ navigationId: 'new-navigation' }); expect(display).toHaveBeenCalledTimes(1)
   acquired = previewMedia('replacement-track'); await retry(); await frame()
   expect(bridge.registerPresentation).toHaveBeenCalledTimes(1)
@@ -152,7 +165,7 @@ it('T045 source replaced is explained and explicitly retries the existing lease 
 it('T045 normal hidden capture revocation is not classified as failure and can resume when visible', async () => {
   await render(); await frame(); await render({ presentation: { ...presentation, visible: false } })
   await emit({ type: 'capture-revoked', browserId: 'original-browser', captureId: 'capture-1', reason: 'no-visible-presentations' })
-  expect(container.textContent).not.toContain('needs attention'); expect(container.textContent).not.toContain('Live preview source changed')
+  expect(container.textContent).not.toContain('needs attention'); expect(container.textContent).not.toContain('The live preview source changed.')
   acquired = previewMedia('visible-track'); await render({ presentation }); await frame()
   expect(display).toHaveBeenCalledTimes(2); expect(container.querySelector('[role="status"]'), container.textContent ?? '').toBeNull()
 })
@@ -181,7 +194,7 @@ it('T045 revoked pending media is stopped on arrival and cannot overwrite its re
   await render(); await emit({ type: 'capture-revoked', browserId: 'original-browser', captureId: 'capture-1', reason: 'source-replaced' })
   await act(async () => waiting.resolve(acquired.stream))
   expect(acquired.track.stop).toHaveBeenCalledTimes(1); expect(container.querySelector('video')).toBeNull()
-  expect(container.textContent).toContain('Live preview source changed'); expect(display).toHaveBeenCalledTimes(1); originalPage()
+  expect(container.textContent).toContain('The live preview source changed.'); expect(display).toHaveBeenCalledTimes(1); originalPage()
 })
 
 async function renderPair(secondVisible = true) {

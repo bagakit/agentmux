@@ -140,7 +140,7 @@ describe('Browser operation writes only original related facts', () => {
     await journal.start({ id: 'live', browserId: 'browser-live', operator: { id: 'person', name: 'Person' }, summary: 'Healthy Browser', url: 'https://example.invalid/' })
     await journal.startStep('live', { method: 'snapshot', label: 'Still observing' })
     expect(await journal.get('live')).toMatchObject({ id: 'live', steps: [{ sequence: 1 }] })
-    expect(journal.getPersistenceWarning()).toContain('Original Browser history is unreadable')
+    expect(journal.persistenceStatus()).toMatchObject({ kind: 'read', message: expect.stringContaining('damaged or unreadable') })
     expect(await readFile(path, 'utf8')).toBe(original)
   })
 
@@ -157,6 +157,27 @@ describe('Browser operation writes only original related facts', () => {
     expect(journal.getPersistenceWarning()).toContain('remains pending')
     await journal.finishStep('failed', 1, { status: 'completed' })
     expect(journal.getPersistenceWarning()).toBeUndefined()
+  })
+
+  it('reports one shared write issue and clears it after retry persists the original pending facts', async () => {
+    const f = await fixture([operation('failed'), operation('healthy')])
+    const changes: (ReturnType<BrowserOperationJournal['persistenceStatus']>)[] = []
+    let writable = false
+    const journal = new BrowserOperationJournal({ load: () => f.store.load(), async save(batch) {
+      if (!writable) throw new Error('database or disk is full')
+      await f.store.save(batch)
+    } }, { onPersistenceChange: status => changes.push(status) })
+    await journal.startStep('failed', { method: 'snapshot', label: 'Original pending history' })
+    await journal.finishStep('failed', 1, { status: 'completed' })
+    expect(changes).toEqual([{ kind: 'write', message: 'Browser activity history could not be saved: database or disk is full' }])
+    expect(journal.operationPersistenceWarning('healthy')).toBeUndefined()
+    writable = true
+    await journal.retryPersistence()
+    expect(changes.at(-1)).toBeNull()
+    expect(changes).toHaveLength(2)
+    expect(await f.store.load()).toMatchObject({ operations: expect.arrayContaining([
+      expect.objectContaining({ id: 'failed', steps: [expect.objectContaining({ label: 'Original pending history', status: 'completed' })] })
+    ]) })
   })
 
   it('an older late ACK does not clear a newer failed operation warning', async () => {
