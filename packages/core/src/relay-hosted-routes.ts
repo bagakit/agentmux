@@ -63,6 +63,12 @@ type WorkfaceReader = { signal: AbortSignal; fence: AgentMuxRuntimeFence; confir
 type Route = { address: RelayAddress; workfaceReader?: WorkfaceReader; takeover?: true }
 export type HostedRelayReader = AgentMuxRpcRelayReader & { noteWorkfaceProgress?(): void; confirmWorkface?(): void }
 
+async function waitForCarrierCheck(delay: number, signal: AbortSignal) {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try { await observeRead(new Promise<void>(resolve => { timer = setTimeout(resolve, delay) }), signal) }
+  finally { clearTimeout(timer) }
+}
+
 export type HostedRelayRouteOptions = AgentMuxRpcRelayOptions & {
   readSameOriginDescription?: (signal: AbortSignal) => Promise<ConnectionOffer>
 }
@@ -149,8 +155,8 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   const selectRoute = (id: string, signal: AbortSignal) =>
     observeRead(checking ??= select(id).finally(() => { checking = undefined }), signal)
 
-  const findWorkfaceStandby = async (route: Route, fence: AgentMuxRuntimeFence, signal: AbortSignal) => {
-    const candidates = [offer.relay, ...alternates].filter(address => !sameAddress(address, route.address) &&
+  const findWorkfaceStandby = async (fence: AgentMuxRuntimeFence, signal: AbortSignal, exclude?: RelayAddress) => {
+    const candidates = [offer.relay, ...alternates].filter(address => !(exclude && sameAddress(address, exclude)) &&
       !refusedWorkfaceReaders.has(addressKey(address)))
     if (candidates.length === 0) return null
     const eligible = candidates.filter(canReadWorkface)
@@ -169,45 +175,41 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     } finally { checking.abort() }
   }
 
+  const waitForWorkfaceStandby = async (fence: AgentMuxRuntimeFence, signal: AbortSignal, exclude?: RelayAddress) => {
+    let delay = WORKFACE_PROGRESS_WAIT_MS
+    for (;;) {
+      signal.throwIfAborted()
+      const address = await findWorkfaceStandby(fence, signal, exclude)
+      signal.throwIfAborted()
+      if (address !== undefined) return address
+      await waitForCarrierCheck(delay, signal)
+      delay = Math.min(delay * 2, MAX_STANDBY_RECHECK_WAIT_MS)
+    }
+  }
+
   const watchWorkfaceProgress = (route: Route, reader: WorkfaceReader, onEnd: (error?: Error) => void) => {
     const signal = AbortSignal.any([reader.signal, closing.signal])
     const ownsOpening = () => current === route && route.workfaceReader === reader && !reader.confirmed && !signal.aborted
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let probing: AbortController | undefined
-    const stop = () => {
-      clearTimeout(timer)
-      timer = undefined
-      probing?.abort()
-      probing = undefined
-    }
-    const checkStandby = async (retryDelay: number) => {
-      if (!ownsOpening()) return
-      const probe = probing = new AbortController()
-      const address = await findWorkfaceStandby(route, reader.fence, AbortSignal.any([signal, probe.signal]))
-      if (probing === probe) probing = undefined
-      if (address === null || probe.signal.aborted || !ownsOpening()) return
-      if (address === undefined) {
-        // No standby confirmed this time. Keep the original reader and retry within its lifetime.
-        const nextDelay = Math.min(retryDelay * 2, MAX_STANDBY_RECHECK_WAIT_MS)
-        timer = setTimeout(() => { void checkStandby(nextDelay) }, retryDelay)
-        return
-      }
+    let pending: AbortController | undefined
+    const checkStandby = async (lifetime: AbortSignal) => {
+      await waitForCarrierCheck(WORKFACE_PROGRESS_WAIT_MS, lifetime)
+      const address = await waitForWorkfaceStandby(reader.fence, lifetime, route.address)
+      if (!address || lifetime.aborted || !ownsOpening()) return
       interrupted = false
       current = { address, takeover: true }
       // The port closes this exact stream before waking the original consumer to subscribe again.
       onEnd(new AgentMuxError('The initial workface state stopped advancing on this Relay. Reading the original Runtime on an approved route.', 'CONTROL_UNAVAILABLE'))
     }
-    signal.addEventListener('abort', stop, { once: true })
     return {
       progress() {
         if (!ownsOpening()) return
-        stop()
-        timer = setTimeout(() => { void checkStandby(WORKFACE_PROGRESS_WAIT_MS) }, WORKFACE_PROGRESS_WAIT_MS)
+        pending?.abort()
+        const lifetime = AbortSignal.any([signal, (pending = new AbortController()).signal])
+        void checkStandby(lifetime).catch(error => {
+          if (!lifetime.aborted && ownsOpening()) console.warn('The standby workface observation is unconfirmed.', error)
+        })
       },
-      stop() {
-        signal.removeEventListener('abort', stop)
-        stop()
-      }
+      stop() { pending?.abort() }
     }
   }
 
@@ -216,10 +218,23 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       signal.throwIfAborted()
       if (current.takeover) return true
       const failed = current
+      const opening = failed.workfaceReader
       const key = addressKey(failed.address)
-      if (runtimeId === undefined || !interrupted || !alternates.length ||
+      if (runtimeId === undefined || !opening || !interrupted || !alternates.length ||
           (!refusedWorkfaceReaders.has(key) && !recentlyDisconnected.has(key))) return false
-      try { return await selectRoute(runtimeId, signal) !== failed }
+      try {
+        if (!refusedWorkfaceReaders.has(key)) {
+          const lifetime = AbortSignal.any([signal, closing.signal])
+          const recovery = checking ??= (async () => {
+            const address = await waitForWorkfaceStandby(opening.fence, lifetime)
+            if (!address || current !== failed || !interrupted) return current
+            interrupted = false
+            return current = { address }
+          })().finally(() => { checking = undefined })
+          return await observeRead(recovery, signal) !== failed
+        }
+        return await selectRoute(runtimeId, signal) !== failed
+      }
       catch (error) {
         signal.throwIfAborted()
         if (error instanceof AgentMuxError && error.code === 'CONTROL_UNAVAILABLE') return false
