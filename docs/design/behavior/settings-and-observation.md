@@ -75,7 +75,7 @@ Session 热事件的客户端读投影须明确覆盖范围，避免无关恢复
 
 Desktop 启动只加载恢复工作面及当前可见界面所需的代码。Focus List、Recall、Survey 和 Goals 的展示模块随对应界面首次进入而加载。界面须实际呈现后才确认公共导航完成，加载提示属于局部界面状态。加载失败留在对应界面，允许回到原工作面。已访问界面的草稿、位置和独立窗口继续沿各自原 owner 保持。
 
-启动、可见呈现和显式操作各自决定加载范围。工作面恢复先建立原 Tab、Region 和资源描述。确认为冷态的后台 Browser Region 保留位置和描述，首次实际呈现才挂载交互界面，Browser Main 继续负责原生页面生命周期。文档正文随原打开动作加载。模块就绪、界面已呈现和原资源可交互分别观察。性能诊断沿现有 Renderer 指标记录有限类别的加载请求、结果和耗时，验收沿真实消费者同时核对无需求时的工作量与有需求时的行为。
+启动、可见呈现和显式操作各自决定加载范围。工作面恢复先建立原 Tab、Region 和资源描述。确认为冷态的后台 Browser Region 保留位置和描述，首次实际呈现才挂载交互界面，Browser Main 继续负责原生页面生命周期。文档正文随原打开动作加载。Cluster 的设置目录与导航立即可用，实际编辑器随各页首次进入而加载。模块就绪、界面已呈现和原资源可交互分别观察。性能诊断沿现有 Renderer 指标记录有限类别的加载请求、结果和耗时，验收沿真实消费者同时核对无需求时的工作量与有需求时的行为。
 
 资源按实际需求加载：尚未访问的纯展示、可选详情与预热不提前建立；首次需要时沿原 owner 加载当前事实。已访问资源能否转冷，由原 owner 的状态保全和恢复能力决定，隐藏不自动等于可以卸载；恢复须保留草稿、选区、阅读位置和原对象身份。可关闭的呈现、预热或分析须与必须持续的输入、回执、权限和恢复业务分开，不以关闭后台业务换取空载低值。纯展示首次构造与温保留的具体行为仍由各专题定义，不新增第二套资源事实或统一停用阈值。
 
@@ -381,7 +381,7 @@ Prompt 的当前对象、未提交修改与只读使用示意应在同一编辑�
 
 - 设置结构优化必须落到真实页面。日常 Preferences 在前（My Profile、Mobile、Appearance、Notifications、General、Keyboard shortcuts），Agents 位于 Preferences 之后，分组内依次提供 Agent CLIs（安装与原启动配置）、Derived actions（官方与用户的派生动作，行为见[Agent 派生动作](agent-capabilities-and-messaging.md#agent-派生动作)）和 Session recovery（原会话恢复、复查与重试）；各页沿原分区身份和保存 owner，不再把 Agent 配置呈现为无标题的孤立入口。Browser 基础设置与 Agent 操作呈现归独立的 [Browser use](#browser-use-与-agent-操作呈现) 组，Message Tool 独立归组，其配置入口沿[本组职责](#message-tool-设置分组)。Cluster 依次呈现 [Mesh、Node 与 Quick](mesh.md#mesh-工作面与配置)，保持 hosts、network-node、remote-execution 的稳定模块身份。Mobile 归入 Preferences 的个人设备访问入口，保持原 mobile 分区身份与设备 owner；具体节点发布、Host 连接、工作安排与设备接入仍各有准确对象和保存 owner，Conversation Channels 提供 InApp、Lark 与 Discord 子项，分别面向 App 内对话模式及对应外部对话应用；Mods 承载 Toolkit Library。分组的当前顺序与成员在 Renderer 模块目录（`settings-catalog.ts` 的 `SETTINGS_GROUPS` 与 `settings-modules.ts`）落地；实现与本节分组约束不一致时按实现缺口处理，例如 Topic 模块当前仍在 Know 组。原能力全部保留，Copied paths 在 General 内与本地数据／诊断分层，原单字段草稿、expected 和保存范围不扩大。统一底栏入口进入 Overview，项目管理沿原 Host 的项目入口进入；不新增第二齿轮，显式分区与 Executor ID 仍指向原精确对象；不保留独立 Copy Paths 页面或另造兼容路由。搜索仍能定位路径、`~`／absolute、字号、通知、日志、恢复、Provider 与设备接入。诊断或只读说明不进入偏好保存，不自动触发资源检测或更改健康 Run。
 
-- Agents 后依次呈现 Mote、Work、Know：Mote 含 Motes 与 Promotion；Work 含 Space、Focus、Goals，Topic 是 Space 的对象（见[统一概念与空间寻址](spaces-and-layout.md#统一概念与空间寻址)），其目录偏好随 Space 归入 Work；Know 只含 Survey 与 Recall，Recall 的设置页标题为 Note。Promotion 为原晋升设置的英文名称，`mote-promotion` 分区身份保持。Motes 与 Note 复用原伙伴名册及 Notes 的分区身份和保存 owner；Topic 管理沿原对象流程，普通 Agent 与 Topic 晋升沿[伙伴来源与 Promotion 配置](companions-from-work.md#promotion-配置与允许开关)的显式确认流程，导航不产生新内容库、业务状态或自动动作。侧栏、Overview、窄窗菜单及搜索消费同一编译期目录，移动分组保留原分区直达、草稿与选择反馈。Motes 表达伙伴名册，使用独立集合符号；Mote 父分组保持伙伴 IP。
+- Agents 后依次呈现 Mote、Work、Know。Mote 含 Motes、[Threads](motes-and-coordination.md#thread-类型与设置) 和 Promotion。Work 含 Space、Focus、Goals，Topic 是 Space 的对象（见[统一概念与空间寻址](spaces-and-layout.md#统一概念与空间寻址)），其目录偏好随 Space 归入 Work。Know 只含 Survey 与 Recall，Recall 的设置页标题为 Note。Promotion 为原晋升设置的英文名称，`mote-promotion` 分区身份保持。Motes 与 Note 复用原伙伴名册及 Notes 的分区身份和保存 owner；Topic 管理沿原对象流程，普通 Agent 与 Topic 晋升沿[伙伴来源与 Promotion 配置](companions-from-work.md#promotion-配置与允许开关)的显式确认流程，导航只进入原对象或设置。侧栏、Overview、窄窗菜单及搜索消费同一编译期目录，移动分组保留原分区直达、草稿与选择反馈。Motes 表达伙伴名册，使用独立集合符号，Mote 父分组保持伙伴 IP。
 
 - Topic 提供目录初次打开的 Topics／Knowledge 默认侧面，缺席沿原 Topics。设置通过原 config 与公开 settings inspect/set 保存；只初始化新打开面板，原已打开面板的临时选择、Topic／Category、知识选择、阅读位置和草稿保持。默认 Knowledge 时原知识组件即按实际可见性挂载，不等待用户再点一次，也不常驻挂载隐藏知识面。Promotion 管理[允许新晋升的开关](companions-from-work.md#promotion-配置与允许开关)，普通 Agent 与 Topic 均沿准确原对象和轻确认建立长期伙伴；页内说明 Mote 自有资料空间及原合作连续性，并沿伙伴名册、原 Profile 和 Quick mode 到达每个对象的设置，不复制人格或对象表单。
 
