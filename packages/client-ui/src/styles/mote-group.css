@@ -95,6 +95,7 @@
 .mote-group__byline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 7px; font-size: var(--fs-meta, 12px); }
 .mote-group__byline time, .mote-group__muted { color: var(--text-2); }
 .mote-group__bubble-row { display: flex; align-items: end; gap: 3px; min-inline-size: 0; max-inline-size: 100%; }
+.mote-group__message[data-own] .mote-group__bubble-row { flex-direction: row-reverse; }
 .mote-group__bubble { box-sizing: border-box; min-width: 0; max-width: 100%; padding: 8px 11px; border-radius: 2px 13px 13px; background: var(--surface-1); overflow-wrap: anywhere; line-height: 1.6; }
 .mote-group__message[data-own] .mote-group__bubble { border-radius: 13px 2px 13px 13px; background: var(--group-wash); }
 .mote-group__message[data-long-form] { margin-block-end: 26px; }
@@ -131,9 +132,7 @@
 .mote-group__audience[open] > summary::after { transform: rotate(225deg) translate(-1px, -1px); }
 .mote-group__receipt-pie {
   inline-size: 13px; block-size: 13px; border-radius: 50%;
-  box-shadow: 0 0 0 1px var(--text-3), inset 0 0 0 2px var(--surface-0);
-  background: conic-gradient(var(--green, var(--accent-text, var(--text))) 0deg var(--receipt-read),
-    var(--text-3) var(--receipt-read) var(--receipt-delivered), transparent var(--receipt-delivered) 100%);
+  background: var(--receipt-fill);
 }
 .mote-group__latest {
   display: flex; justify-content: end; flex: none; inline-size: min(calc(100% - 2 * var(--group-inset)), var(--group-reading-width));
@@ -153,9 +152,7 @@
 .mote-group__receipt-column { min-inline-size: 0; }
 .mote-group__receipt-column h4 { display: flex; align-items: baseline; gap: 4px; margin: 0 0 3px; color: var(--text-2); font-size: var(--fs-meta, 12px); font-weight: 500; }
 .mote-group__receipt-column h4 strong { color: var(--text); font-size: 13px; font-variant-numeric: tabular-nums; }
-.mote-group__receipt-column[data-status="read"] h4 { color: var(--green, var(--accent-text, var(--text))); }
-.mote-group__receipt-column:is([data-status="failed"], [data-status="continuation"], [data-status="unknown"]) h4 { color: var(--amber-text, var(--text)); }
-.mote-group__receipt-column h4 i { align-self: center; inline-size: 4px; block-size: 4px; border-radius: 50%; background: currentColor; }
+.mote-group__receipt-column h4 i { flex: none; align-self: center; inline-size: 6px; block-size: 6px; border-radius: 50%; background: currentColor; }
 .mote-group__receipts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; list-style: none; color: var(--text-2); }
 .mote-group__receipts li { display: flex; gap: 5px; align-items: flex-start; min-inline-size: 0; padding: 2px 0; }
 .mote-group__receipts .mote-group__avatar[data-size="small"], .mote-group__receipts .mote-group__avatar[data-size="small"] .space-object-icon { inline-size: 20px; block-size: 20px; }
@@ -174,11 +171,11 @@
 .mote-group__receipts .mote-group__receipt-action:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
 .mote-group__milestone { display: inline-flex; gap: 4px; align-items: center; color: var(--text-3); font-size: 11px; white-space: nowrap; animation: mote-group-milestone-in 180ms ease-out both; }
 .mote-group__milestone i { inline-size: 5px; block-size: 5px; border-radius: 50%; background: currentColor; }
-.mote-group__receipt-column h4 i, .mote-group__exchanges li[data-status="pending"] i { animation: mote-group-pending 1200ms ease-in-out 3; }
+.mote-group__receipt-column:is([data-status="pending"], [data-status="working"]) h4 i, .mote-group__exchanges li[data-status="pending"] i { animation: mote-group-pending 1200ms ease-in-out 3; }
 @keyframes mote-group-milestone-in { from { opacity: .55; transform: translateY(2px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes mote-group-pending { 50% { opacity: .48; transform: scale(.82); } }
 @media (prefers-reduced-motion: reduce) {
-  .mote-group__milestone, .mote-group__receipt-column h4 i, .mote-group__exchanges li[data-status="pending"] i { animation: none; }
+  .mote-group__milestone, .mote-group__receipt-column:is([data-status="pending"], [data-status="working"]) h4 i, .mote-group__exchanges li[data-status="pending"] i { animation: none; }
 }
 .mote-group__original-thread {
   display: flex; flex: 1; flex-direction: column; box-sizing: border-box; align-self: center;

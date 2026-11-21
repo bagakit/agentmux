@@ -9,17 +9,17 @@ import { SemanticIcon } from '../theme/semantic-icon.js'
 import type { Placement } from '@floating-ui/dom'
 
 const milestones = {
-  pending: ['等待接收', ''],
-  continuation: ['待接续', ''],
-  accepted: ['已送达', '读取待确认'],
-  read: ['已读', ''],
-  failed: ['投递失败', ''],
-  unknown: ['投递待核对', ''],
-  working: ['处理中', ''],
-  ended: ['本轮已结束', '暂未公开回复'],
-  interrupted: ['本轮已中断', '暂未公开回复'],
-  turnFailed: ['本轮未完成', '成员处理时出错'],
-  reported: ['已回报', ''],
+  pending: ['等待接收', 'var(--text-3)', ''],
+  continuation: ['待接续', 'var(--amber)', ''],
+  accepted: ['已送达', 'var(--blue)', '读取待确认'],
+  read: ['已读', 'var(--green)', ''],
+  failed: ['投递失败', 'var(--red)', ''],
+  unknown: ['投递待核对', 'color-mix(in srgb, var(--amber) 52%, var(--text-3))', ''],
+  working: ['处理中', 'var(--purple)', ''],
+  ended: ['本轮已结束', 'color-mix(in srgb, var(--blue) 42%, var(--text-3))', '暂未公开回复'],
+  interrupted: ['本轮已中断', 'color-mix(in srgb, var(--red) 50%, var(--amber))', '暂未公开回复'],
+  turnFailed: ['本轮未完成', 'color-mix(in srgb, var(--red) 60%, var(--purple))', '成员处理时出错'],
+  reported: ['已回报', 'color-mix(in srgb, var(--green) 55%, var(--blue))', ''],
 } as const
 
 type Delivery = MoteGroupMessage['deliveries'][number]
@@ -75,32 +75,35 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
   const restoreFocus = useRef(true)
   useEffect(() => { if (!active) setOpen(false) }, [active])
   const byStatus = new Map<Milestone, Delivery[]>()
-  let delivered = 0, read = 0
   for (const delivery of deliveries) {
     const phase = milestone(delivery, Boolean(replies?.get(delivery.moteId)))
     const list = byStatus.get(phase)
     if (list) list.push(delivery)
     else byStatus.set(phase, [delivery])
-    if (delivery.status === 'accepted') delivered++
-    if (delivery.read) read++
   }
   const columns = phases.flatMap(phase => {
     const list = byStatus.get(phase)
     return list ? [{ phase, list }] : []
   })
+  let covered = 0
+  const sectors = columns.map(({ phase, list }) => {
+    const start = covered / deliveries.length * 100
+    covered += list.length
+    return `${milestones[phase][1]} ${start}% ${covered / deliveries.length * 100}%`
+  }).join(', ')
+  const fill = columns.length === 1 ? milestones[columns[0]!.phase][1] : `conic-gradient(${sectors})`
   const exchanges = open ? [...new Map(discussions.map(entry => [JSON.stringify([entry.senderMoteId, entry.recipientMoteId]), entry])).values()] : []
   const latest = discussions.at(-1)
   const peer = (id: string) => members.get(id) ?? { moteId: id, name: id }
   const label = [
-    ...(read ? [`${read} 位成员已读`] : []),
-    ...columns.filter(({ phase }) => phase !== 'read').map(({ phase, list }) => `${list.length} 位成员${milestones[phase][0]}`),
+    ...columns.map(({ phase, list }) => `${list.length} 位成员${milestones[phase][0]}`),
     ...(latest ? [`${peer(latest.senderMoteId).name} → ${peer(latest.recipientMoteId).name} ${discussionState[latest.state]}`] : []),
   ].join(' · ')
   return <AnchoredChoice open={active && open} onOpenChange={next => {
     setOpen(next)
     if (next) { restoreFocus.current = true; onObserve() }
   }}
-    label="投递进展" placement={own ? 'bottom-end' : 'bottom-start'} boundary={receiptViewport} dismissWhenAnchorHidden anchorGap={receiptGap}
+    label="投递进展" placement={own ? 'bottom-start' : 'bottom-end'} boundary={receiptViewport} dismissWhenAnchorHidden anchorGap={receiptGap}
     onPlaced={() => heading.current?.focus({ preventScroll: true })}
     surface={{
       className: 'mote-group__receipt-popover',
@@ -114,17 +117,14 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
       onKeyDown: event => { if (event.key === 'Escape' && !isImeOwnedKeyboardEvent(event)) event.stopPropagation() }
     }}
     trigger={<button ref={trigger} type="button" className="mote-group__progress" aria-label={`投递进展：${label}`} title={label}>
-      {deliveries.length ? <span className="mote-group__receipt-pie" aria-hidden="true" style={{
-        '--receipt-read': `${read / deliveries.length * 100}%`,
-        '--receipt-delivered': `${delivered / deliveries.length * 100}%`,
-      } as CSSProperties} /> : <SemanticIcon name="object.team" size={13} aria-hidden="true" />}
+      {deliveries.length ? <span className="mote-group__receipt-pie" aria-hidden="true" style={{ '--receipt-fill': fill } as CSSProperties} /> : <SemanticIcon name="object.team" size={13} aria-hidden="true" />}
     </button>}>
     <h3 className="mote-group__receipt-heading" ref={heading} tabIndex={-1}>投递进展</h3>
     {open && columns.length ? <div className="mote-group__receipt-columns" aria-label="投递进展">{columns.map(({ phase, list }) => {
-      const [title, fallback] = milestones[phase]
+      const [title, color, fallback] = milestones[phase]
       const action = receiptActions[phase]
       return <section key={phase} className="mote-group__receipt-column" data-status={phase} aria-label={title}>
-        <h4><strong>{list.length}</strong> {title}{phase === 'pending' || phase === 'working' ? <i aria-hidden="true" /> : null}</h4>
+        <h4><i aria-hidden="true" style={{ color }} /><strong>{list.length}</strong> {title}</h4>
         <ul className="mote-group__receipts">{list.map(delivery => {
           const member = peer(delivery.moteId)
           const reply = replies?.get(delivery.moteId)
