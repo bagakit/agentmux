@@ -8,7 +8,7 @@ const variants = {
   'wrong-open': ["onOpen={() => void api.ui.openObjectLink(uri)", "onOpen={() => void api.ui.openObjectLink(target.spaceId)"],
   'borrow-identity': ["if (address?.spaceId !== spaceId) return []", "if (false && address?.spaceId !== spaceId) return []"],
   'drop-event': ["revision.version : undefined, selection)", "revision.version : undefined)"],
-  'copy-id': ["copyTextToClipboard(uri,", "copyTextToClipboard(target.spaceId,"]
+  'copy-id': ["copyTextToClipboard(uri,", "copyTextToClipboard('unscoped-mote-id',"]
 } as const
 const mutation = process.env.MOTE_REFERENCE_MUTATION as keyof typeof variants | undefined
 if (mutation && !variants[mutation]) throw new Error('Unknown Mote reference mutation')
