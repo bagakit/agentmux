@@ -385,6 +385,9 @@ it('reuses one private Mote thread across directions, Main rotation and Host reo
   expect(foreign.code).not.toBe(0)
   const impersonated = await f.cli('inspect', { threadId, mote: a }, 'main-c', 'direct')
   expect(cliError(impersonated)).toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  bindings.delete('mote-a')
+  const unbound = await f.cli('inspect', { threadId, mote: a }, 'main-a', 'direct')
+  expect(cliError(unbound)).toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
 
   await rpc.dispose(); await server.stop()
   const reopened = (await f.start(undefined, main)).rpc

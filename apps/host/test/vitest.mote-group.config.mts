@@ -40,7 +40,7 @@ const variants = {
     'const members = [mote, peer].sort((left, right) => left.spaceId < right.spaceId ? -1 : 1)',
     'const members = [mote, peer]'],
   'main-authority': ['apps/host/src/mote-group.ts',
-    'if (original.current?.hostId !== actor.hostId || original.current.sessionId !== actor.agentSessionId)',
+    'if (!reference || reference.hostId !== actor.hostId || reference.sessionId !== actor.agentSessionId)',
     'if (false)'],
   'duplicate-send': ['apps/host/src/mote-group.ts', 'if (!fresh) return { message: participation', 'if (false) return { message: participation'],
   'drop-delivery-recovery': ['apps/host/src/mote-group.ts', 'function wake(at = Date.now()) {\n      if (!running) return',
