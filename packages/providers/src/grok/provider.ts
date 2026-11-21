@@ -165,6 +165,12 @@ function planManagedHooks(services: GrokServices, { env, workspacePath }: Provid
   }
 }
 
+export const grokAcp = {
+  protocolId: 'grok-acp.v1',
+  launch: (args: readonly string[], env: Record<string, string>) => ({ args: [...args, 'agent', 'stdio'], env }),
+  selectsAcp: (choices: Readonly<Record<string, string>> | undefined) => choices?.interaction === 'acp'
+}
+
 export function grokProvider(services: GrokServices) {
   return {
     planManagedHooks: (target: ProviderHookTarget) => planManagedHooks(services, target),
@@ -174,7 +180,7 @@ export function grokProvider(services: GrokServices) {
       // `grok --resume <SESSION_ID_OR_TITLE>` 按 id 或标题恢复（`--help` 实测）。`--session-id` 是
       // **给新会话指定 UUID**，不能用来恢复，故 locator 是 session-id。
       resumeStrategy: { kind: 'provider-native', locator: 'session-id' },
-      acpStrategy: { kind: 'none' },
+      acpStrategy: { kind: 'adapter' },
       capabilities: {
         terminal: true, timeline: 'complete-events',
         // observe 而非 respond：grok 的 PreToolUse 能在 stdout 上回 deny/ask，但那要求这个

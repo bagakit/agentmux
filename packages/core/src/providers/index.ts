@@ -21,7 +21,7 @@ import { createCursorProvider } from './cursor-adapter.js'
 import { droidProvider } from '@agentmux/providers/droid/provider'
 import { droidNativeHistory } from '@agentmux/providers/droid/native-history'
 import { geminiProvider } from '@agentmux/providers/gemini/provider'
-import { grokProvider } from '@agentmux/providers/grok/provider'
+import { grokAcp, grokProvider } from '@agentmux/providers/grok/provider'
 import { observeGrokSessionHistory, readGrokSessionHistoryPage, readGrokConversationChanges, readGrokSessionHistoryRecord, grokRecoveryFiles,
   observeGrokSessionStatus, readGrokPromptExecutionEvidence } from './grok-history.js'
 import { readGrokInputInitialization } from '@agentmux/providers/grok/input-initialization'
@@ -90,7 +90,7 @@ export function createBuiltInAgentProviders(defineAgentProvider: ProviderFactory
       readSessionHistoryPage: readAppServerSessionHistoryPage, observeSessionHistory: observeNativeJsonlHistory }),
     createHermesProvider(defineAgentProvider),
     createPiProvider(defineAgentProvider),
-    withGrokFailureNotice(defineAgentProvider({ ...grok, catalog: catalog(grok.catalog),
+    withGrokFailureNotice(defineAgentProvider(withManagedAcp({ ...grok, catalog: catalog(grok.catalog),
       readSessionHistoryPage: readGrokSessionHistoryPage,
       recoveryFiles: grokRecoveryFiles,
       readSessionHistoryRecord: readGrokSessionHistoryRecord,
@@ -98,7 +98,7 @@ export function createBuiltInAgentProviders(defineAgentProvider: ProviderFactory
       readConversationChanges: readGrokConversationChanges,
       readInputInitialization: readGrokInputInitialization,
       observeSessionStatus: observeGrokSessionStatus,
-      readPromptExecutionEvidence: readGrokPromptExecutionEvidence })),
+      readPromptExecutionEvidence: readGrokPromptExecutionEvidence }, grokAcp))),
     defineAgentProvider({ ...gemini, catalog: catalog(gemini.catalog) }),
     createAntigravityProvider(defineAgentProvider),
     createCursorProvider(defineAgentProvider),
