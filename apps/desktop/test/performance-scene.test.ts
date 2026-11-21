@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { gzipSync } from 'node:zlib'
 import { readPerformanceSceneEvidence, parsePerformanceSceneEvidence } from '../../../packages/core/src/performance-scene-evidence'
+import { writeRendererDiagnosticFile } from '../../../packages/core/src/renderer-scene-cli'
 import type { WebContents } from 'electron'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxError, durableWriteFile, DurableWriteError } from '@agentmux/core'
@@ -426,7 +427,7 @@ it('diagnostic query exposes only the exact safe scene summary and domain read r
   expect(JSON.stringify(report)).not.toContain('Only this trace stage failed')
   expect(Buffer.byteLength(JSON.stringify(report))).toBeLessThan(128 * 1024)
 })
-function native() {
+function native(originalProfile = profile()) {
   let current = { ...target }
   const state = { attached: false, devtools: false }
   const debuggerClient = Object.assign(new EventEmitter(), {
@@ -438,7 +439,7 @@ function native() {
       state.attached = false
       debuggerClient.emit('detach')
     }),
-    sendCommand: vi.fn(async (method: string) => (method === 'HeapProfiler.stopSampling' ? { profile: profile() } : {}))
+    sendCommand: vi.fn(async (method: string) => (method === 'HeapProfiler.stopSampling' ? { profile: originalProfile } : {}))
   })
   const contents = Object.assign(new EventEmitter(), {
     debugger: debuggerClient,
@@ -489,6 +490,39 @@ it('uses the fixed native policy and preserves original sampling tree, sample by
   expect(f.debuggerClient.detach).toHaveBeenCalledOnce()
   expect(f.contents.eventNames()).toEqual([])
   expect(vi.getTimerCount()).toBe(0)
+})
+it('keeps unmatched native allocation samples through the original RPC, Scene and CLI artifact', async () => {
+  const original = profile()
+  original.samples.unshift({ size: 32768, ordinal: 2, nodeId: 8 })
+  const f = native(original), { directory, owner, deps } = await context()
+  const service = new AgentMuxRpcService({
+    coreClients: () => [],
+    metrics: { subscribe: async () => ({ dispose() {} }), captureAllocations: (input, signal) => f.sampler.capture(input, signal) }
+  })
+  vi.useFakeTimers()
+  const captured = service.call('system.metrics.allocations.capture', input)
+  await vi.advanceTimersByTimeAsync(input.durationMs)
+  const { capture } = await captured
+  vi.useRealTimers()
+  expect(capture.status).toBe('completed')
+  expect(capture.cleanup).toMatchObject({ disableAcknowledged: true, detached: 'confirmed' })
+  expect(capture.profile).toEqual(original)
+  expect(capture.issues).toEqual([{
+    stage: 'attribution', code: 'METRICS_ALLOCATION_ATTRIBUTION_GAP',
+    message: '1 of 2 original allocation samples have no matching call stack. Their attribution is unknown.', messageTruncated: false
+  }])
+  expect(() => parseRendererAllocationsResult({ ...capture, issues: [] }, input)).toThrow()
+  expect(() => parseRendererAllocationsResult({ ...capture, issues: [{ ...capture.issues[0], message: 'Wrong coverage' }] }, input)).toThrow()
+  expect(() => parseRendererAllocationsResult({ ...capture, cleanup: { ...capture.cleanup, detached: 'unconfirmed' } }, input)).toThrow()
+
+  const local = join(directory, 'sample.heapprofile')
+  expect(await writeRendererDiagnosticFile(local, { capture }, 'allocations')).toMatchObject({ sha256: hash(original) })
+  expect(await readFile(local, 'utf8')).toBe(JSON.stringify(original))
+  deps.captureAllocations = async () => capture
+  const scene = await owner.capture({ target }, deps)
+  expect(scene.scene.allocations).toMatchObject({ status: 'completed', result: { profile: original, issues: capture.issues } })
+  expect(deps.captureTrace).toHaveBeenCalledOnce()
+  expect((await owner.inspect({ captureId: scene.scene.captureId })).scene?.allocations.result?.profile).toEqual(original)
 })
 it('refuses an exact-target mismatch and preserves a foreign debugger owner', async () => {
   const f = native()

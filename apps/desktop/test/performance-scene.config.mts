@@ -3,8 +3,11 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { defineConfig } from 'vitest/config'
 import current from './renderer-v8-profile.config.mts'
+const conditions = ['node', 'import', 'default']
 export default defineConfig({
   ...current,
+  resolve: { ...current.resolve, conditions },
+  ssr: { ...current.ssr, resolve: { conditions } },
   cacheDir: '.cache/performance-scene',
   plugins: [
     ...(current.plugins ?? []),
