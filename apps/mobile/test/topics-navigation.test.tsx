@@ -35,7 +35,17 @@ async function click(scope: HTMLElement, text: string) {
 }
 async function readEntry(scope: HTMLElement, title: string) {
   await click(scope, title)
-  await wait(() => expect([...scope.querySelectorAll<HTMLElement>('.mobile-topic-reading h2')].find(value => !value.closest('[hidden]'))?.textContent).toBe(title))
+  await wait(() => {
+    const reading = currentReading(scope)
+    expect(reading?.querySelector('h2')?.textContent).toBe(title)
+    expect(reading?.querySelector('.mobile-knowledge-body')).not.toBeNull()
+  })
+}
+function currentReading(scope: HTMLElement) {
+  return [...scope.querySelectorAll<HTMLElement>('.mobile-topic-reading')].find(value => !value.closest('[hidden]'))
+}
+function visibleEditor(scope: HTMLElement) {
+  return [...scope.querySelectorAll<HTMLTextAreaElement>('[aria-label="知识正文"]')].find(value => !value.closest('[hidden]'))
 }
 async function fill(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(async () => { Object.getOwnPropertyDescriptor(field.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(field, value); field.dispatchEvent(new Event('input', { bubbles: true })) })
@@ -69,7 +79,7 @@ it('retains canonical positions for every visited scope and All Topics while kee
   const firstEditor = view.element.querySelector<HTMLTextAreaElement>('[aria-label="知识正文"]')!
   await fill(firstEditor, 'Original A retained unsaved text.')
   await click(view.element, '返回阅读'); await readEntry(view.element, f.first.title)
-  await click(view.element, '继续编辑草稿')
+  await click(currentReading(view.element)!, `继续编辑「${f.entry.title}」的草稿`)
   expect(view.element.querySelector('[aria-label="知识正文"]')).toBe(firstEditor)
   await click(view.element, '返回阅读')
   expect(view.element.querySelector('.mobile-topic-reading:not([hidden]) h2')?.textContent).toBe(f.first.title)
@@ -165,6 +175,261 @@ it('actual App keeps a Topic source return frame through its own knowledge layer
   expect(sdk.submit).not.toHaveBeenCalled(); expect(sdk.respond).not.toHaveBeenCalled(); expect(sdk.signalAgent).not.toHaveBeenCalled()
 })
 
+async function actualKnowledge(f: Awaited<ReturnType<typeof fixture>>, wide: boolean, options?: {
+  identify?: AgentMuxHostedClient['runtimeOwnerIdentity']
+  clipboard?: Pick<Clipboard, 'writeText'>
+}) {
+  vi.stubGlobal('matchMedia', () => ({ matches: wide, addEventListener() {}, removeEventListener() {} }))
+  const sdk = conversationFixture()
+  sdk.client.runtimeOwnerIdentity = options?.identify ?? f.client.runtimeOwnerIdentity!
+  sdk.client.forwardRpc = (async (method, input) => method === 'goal.ls' ? { goals: [], unavailable: [] } : f.rpc(method, input)) as typeof f.rpc
+  await getDeviceWorkface().updatePresentation({ selectedSessionId: 'session-original', hostUrl: f.scope.origin, panel: 'conversation' }, {
+    primary: 'topics', showSession: false, showGoalWork: false, identity: null, profile: null,
+    topics: { context: { categoryId: f.category.categoryId, topicId: f.topic.topicId, mode: 'knowledge' }, sources: [] },
+  })
+  const element = document.createElement('div')
+  document.body.append(element)
+  const root = createRoot(element)
+  mounts.push({ root, element })
+  const platform = createBrowserPlatform(options?.clipboard ? { clipboard: options.clipboard } : {})
+  await act(async () => root.render(<MobileApp restoreWorkface client={sdk.client} connection={{ state: 'connected', message: 'Original Host' }} platform={platform} />))
+  return element
+}
+
+it.each([{ width: 'narrow', wide: false }, { width: 'wide', wide: true }])(
+  'mobile 1369 $width actual App retries the same rejected body in place and only edits the confirmed entry', async ({ wide }) => {
+    const f = await fixture(), original = f.call.getMockImplementation()!
+    let rejectBody: ((error: Error) => void) | undefined
+    f.call.mockImplementation(async (method, input) => {
+      if (method === 'topic.knowledge.read' && input.entryId === f.entry.entryId && !rejectBody)
+        return new Promise((_, reject) => { rejectBody = reject })
+      return original(method, input)
+    })
+    const view = await actualKnowledge(f, wide)
+    await click(view, f.entry.title)
+    await wait(() => expect(rejectBody).toBeTypeOf('function'))
+    const reader = currentReading(view)!
+    expect(reader.textContent).toContain('正在读取正文')
+    expect(reader.textContent).not.toContain('编辑知识')
+    await act(async () => rejectBody!(new Error('私有夹具读取被拒绝')))
+    await wait(() => expect(reader.textContent).toContain('正文读取失败：私有夹具读取被拒绝'))
+    expect(reader.textContent).not.toContain('编辑知识')
+    expect(reader.textContent).toContain(f.entry.title)
+    await click(reader, '重读正文')
+    expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toHaveLength(2)
+    await wait(() => expect(reader.querySelector('.mobile-knowledge-body')?.textContent).toContain(f.entry.content))
+    expect(currentReading(view)).toBe(reader)
+    await click(reader, '编辑知识')
+    expect(visibleEditor(view)?.value).toBe(f.entry.content)
+    expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toEqual(
+      Array.from({ length: 2 }, () => ['topic.knowledge.read', { topicId: f.topic.topicId, entryId: f.entry.entryId }]))
+    expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toEqual([])
+  })
+
+it('mobile 1369 actual App names the other draft while B is unresolved and preserves both drafts when editing the confirmed B', async () => {
+  const f = await fixture(), original = f.call.getMockImplementation()!
+  const device = getDeviceWorkface()
+  const durable = (entryId: string) => device.snapshot().record.knowledgeDrafts?.find(draft => draft.entryId === entryId)?.content
+  let rejectB: ((error: Error) => void) | undefined
+  f.call.mockImplementation(async (method, input) => {
+    if (method === 'topic.knowledge.read' && input.entryId === f.first.entryId && !rejectB)
+      return new Promise((_, reject) => { rejectB = reject })
+    return original(method, input)
+  })
+  const view = await actualKnowledge(f, false)
+  await readEntry(view, f.entry.title); await click(currentReading(view)!, '编辑知识')
+  await fill(visibleEditor(view)!, 'A 保留的原草稿')
+  await wait(() => expect(durable(f.entry.entryId)).toBe('A 保留的原草稿'))
+  await click(view, '返回阅读'); await click(view, '返回知识列表'); await click(view, f.first.title)
+  await wait(() => expect(rejectB).toBeTypeOf('function'))
+  const reader = currentReading(view)!
+  const resumeA = `继续编辑「${f.entry.title}」的草稿`
+  expect(reader.textContent).toContain(resumeA)
+  expect(reader.textContent).not.toContain('编辑知识')
+  await act(async () => rejectB!(new Error('B 正文拒绝')))
+  await wait(() => expect(reader.textContent).toContain('B 正文拒绝'))
+  expect(reader.textContent).not.toContain('编辑知识')
+  await click(reader, resumeA)
+  expect(visibleEditor(view)?.value).toBe('A 保留的原草稿')
+  await click(view, '返回阅读')
+  expect(currentReading(view)).toBe(reader)
+  expect(reader.querySelector('h2')?.textContent).toBe(f.first.title)
+  await click(reader, '重读正文')
+  await wait(() => expect(reader.querySelector('.mobile-knowledge-body')).not.toBeNull())
+  expect(reader.textContent).toContain('编辑知识')
+  expect(reader.textContent).toContain(resumeA)
+  await click(reader, '编辑知识')
+  expect(visibleEditor(view)?.value).toBe(f.first.content)
+  await fill(visibleEditor(view)!, 'B 独立的原草稿')
+  await wait(() => expect(durable(f.first.entryId)).toBe('B 独立的原草稿'))
+  await click(view, '返回阅读'); await click(view, '返回知识列表'); await readEntry(view, f.entry.title)
+  await click(currentReading(view)!, '继续编辑草稿')
+  expect(visibleEditor(view)?.value).toBe('A 保留的原草稿')
+  expect(durable(f.entry.entryId)).toBe('A 保留的原草稿')
+  expect(durable(f.first.entryId)).toBe('B 独立的原草稿')
+  expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toEqual([])
+})
+
+it('mobile 1369 actual wide App keeps B when the earlier A read eventually returns', async () => {
+  const f = await fixture(), original = f.call.getMockImplementation()!
+  let releaseA: ((result: Awaited<ReturnType<typeof original>>) => void) | undefined
+  f.call.mockImplementation(async (method, input) => {
+    if (method === 'topic.knowledge.read' && input.entryId === f.entry.entryId)
+      return new Promise(resolve => { releaseA = resolve })
+    return original(method, input)
+  })
+  const view = await actualKnowledge(f, true)
+  await click(view, f.entry.title)
+  await wait(() => expect(releaseA).toBeTypeOf('function'))
+  await click(view, '返回知识列表')
+  await readEntry(view, f.first.title)
+  const reader = currentReading(view)!
+  await act(async () => releaseA!({ entry: f.entry }))
+  expect(reader.querySelector('h2')?.textContent).toBe(f.first.title)
+  expect(reader.querySelector('.mobile-knowledge-body')?.textContent).toContain(f.first.content)
+  await click(reader, '编辑知识')
+  expect(visibleEditor(view)?.value).toBe(f.first.content)
+  expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toEqual([])
+}, 15000)
+
+it.each(['clean', 'device draft', 'page draft'] as const)(
+  'mobile 1369 actual App reopens the same refreshed entry with %s', async originalState => {
+    const f = await fixture(), device = getDeviceWorkface()
+    const durable = () => device.snapshot().record.knowledgeDrafts?.find(value => value.entryId === f.entry.entryId)
+    const view = await actualKnowledge(f, false)
+    await readEntry(view, f.entry.title); await click(currentReading(view)!, '编辑知识')
+    const original = visibleEditor(view)!
+    const draftText = '保留这次最初编辑的正文。'
+    expect(original.value).toBe(f.entry.content)
+    if (originalState === 'page draft') {
+      vi.spyOn(device, 'editKnowledgeDraft').mockRejectedValueOnce(new Error('首次设备保存未确认'))
+      await fill(original, draftText)
+      await wait(() => expect(view.textContent).toContain('首次设备保存未确认'))
+    } else if (originalState === 'device draft') {
+      await fill(original, draftText)
+      await wait(() => expect(durable()?.content).toBe(draftText))
+    }
+    expect(durable()?.expectedRevision).toBe(originalState === 'device draft' ? f.entry.revision : undefined)
+    await click(view, '返回阅读'); await click(view, '返回知识列表')
+    const fresh = (await f.owner.call('topic.knowledge.write', {
+      topicId: f.topic.topicId, entryId: f.entry.entryId, title: f.entry.title, content: '同一条目在原 Mac 上更新过的正文。',
+      form: f.entry.form, certainty: f.entry.certainty, sources: f.entry.sources, expectedRevision: f.entry.revision,
+    })).entry
+    expect(fresh.revision).not.toBe(f.entry.revision)
+    await readEntry(view, f.entry.title)
+    const reader = currentReading(view)!
+    expect(reader.querySelector('.mobile-knowledge-body')?.textContent).toContain(fresh.content)
+    expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toEqual(
+      Array.from({ length: 2 }, () => ['topic.knowledge.read', { topicId: f.topic.topicId, entryId: f.entry.entryId }]))
+
+    if (originalState === 'clean') {
+      expect(reader.textContent).not.toContain('继续编辑草稿')
+      await click(reader, '编辑知识')
+      expect(visibleEditor(view)?.value).toBe(fresh.content)
+    } else {
+      expect(reader.textContent).not.toContain('编辑知识')
+      await click(reader, '继续编辑草稿')
+      expect(visibleEditor(view)).toBe(original)
+      expect(original.value).toBe(draftText)
+    }
+    await fill(visibleEditor(view)!, '本次编辑仍只保存在设备。')
+    await wait(() => expect(durable()?.content).toBe('本次编辑仍只保存在设备。'))
+    expect(durable()?.expectedRevision).toBe(originalState === 'clean' ? fresh.revision : f.entry.revision)
+    expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toEqual([])
+    if (originalState === 'device draft') {
+      await click(view, '保存知识')
+      await wait(() => expect(view.textContent).toContain('保存未确认'))
+      const writes = f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')
+      expect(writes).toHaveLength(1)
+      expect(writes[0]?.[1]).toMatchObject({ topicId: f.topic.topicId, entryId: f.entry.entryId, expectedRevision: f.entry.revision })
+      expect((await f.owner.call('topic.knowledge.read', { topicId: f.topic.topicId, entryId: f.entry.entryId })).entry).toEqual(fresh)
+      expect(durable()).toMatchObject({ content: '本次编辑仍只保存在设备。', expectedRevision: f.entry.revision })
+    }
+  }, 15000)
+
+it('mobile 1369 actual App keeps the unbacked original editor available when switching to another body would drop its text', async () => {
+  const f = await fixture()
+  const device = getDeviceWorkface()
+  const view = await actualKnowledge(f, false)
+  await readEntry(view, f.entry.title); await click(currentReading(view)!, '编辑知识')
+  const original = visibleEditor(view)!
+  vi.spyOn(device, 'editKnowledgeDraft').mockRejectedValueOnce(new Error('私有夹具无法保全'))
+  await fill(original, '只在当前编辑器的原正文')
+  await wait(() => expect(view.textContent).toContain('私有夹具无法保全'))
+  await click(view, '返回阅读'); await click(view, '返回知识列表'); await readEntry(view, f.first.title)
+  const reader = currentReading(view)!
+  await click(reader, '编辑知识')
+  expect(reader.textContent).toContain('原草稿还没确认保全')
+  expect(visibleEditor(view)).toBeUndefined()
+  await click(reader, `继续编辑「${f.entry.title}」的草稿`)
+  expect(visibleEditor(view)).toBe(original)
+  expect(original.value).toBe('只在当前编辑器的原正文')
+  await fill(original, '现已备份的原正文')
+  await wait(() => expect(device.snapshot().record.knowledgeDrafts?.some(draft => draft.content === '现已备份的原正文')).toBe(true))
+  await click(view, '返回阅读'); await click(reader, '编辑知识')
+  expect(visibleEditor(view)?.value).toBe(f.first.content)
+  expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toEqual([])
+})
+
+it('mobile 1369 actual App preserves an earlier device copy until its exact content has been copied', async () => {
+  const f = await fixture(), device = getDeviceWorkface()
+  const clipboard = { writeText: vi.fn(async (_text: string) => {}) }
+  let known = false
+  await device.editKnowledgeDraft(null, { topicId: f.entry.topicId, entryId: f.entry.entryId, scope: f.scope,
+    title: f.entry.title, content: f.entry.content, form: f.entry.form, certainty: f.entry.certainty, sources: f.entry.sources,
+    authoringScope: '', expectedRevision: f.entry.revision, attempts: [], blockedAttemptId: null }, device.recordIdentity())
+  const view = await actualKnowledge(f, false, {
+    identify: () => known ? f.client.runtimeOwnerIdentity!() : null, clipboard,
+  })
+  await readEntry(view, f.entry.title); await click(currentReading(view)!, '编辑知识')
+  await fill(visibleEditor(view)!, '此前只留在本页的独立正文')
+  const openCopy = async (prefix: string) => {
+    const summary = [...view.querySelectorAll('summary')].find(value => value.textContent.startsWith(prefix))
+    expect(summary).toBeDefined()
+    await act(async () => summary!.click())
+    expect(summary!.closest('details')?.open).toBe(true)
+  }
+  await openCopy('设备上的副本')
+  await click(view, '采用这份草稿')
+  known = true
+  await click(view, '返回阅读'); await click(view, '返回知识列表'); await readEntry(view, f.first.title)
+  const reader = currentReading(view)!
+  await click(reader, '编辑知识')
+  expect(visibleEditor(view)).toBeUndefined()
+  expect(reader.textContent).toContain('原草稿还没确认保全')
+  await click(reader, `继续编辑「${f.entry.title}」的草稿`)
+  expect(visibleEditor(view)?.value).toBe(f.entry.content)
+  await openCopy('本页先前正文')
+  await click(view, '复制本页副本')
+  await wait(() => expect(clipboard.writeText).toHaveBeenCalledTimes(1))
+  expect(clipboard.writeText.mock.calls[0]?.[0]).toContain('此前只留在本页的独立正文')
+  await click(view, '返回阅读'); await click(reader, '编辑知识')
+  expect(visibleEditor(view)?.value).toBe(f.first.content)
+  expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toEqual([])
+}, 15000)
+
+it('mobile 1369 actual App does not return to Knowledge when an earlier edit switch finishes after navigation', async () => {
+  const f = await fixture(), device = getDeviceWorkface()
+  const view = await actualKnowledge(f, true)
+  await readEntry(view, f.entry.title); await click(currentReading(view)!, '编辑知识')
+  const persist = device.editKnowledgeDraft.bind(device)
+  let release: (() => void) | undefined
+  vi.spyOn(device, 'editKnowledgeDraft').mockImplementationOnce((...args) => new Promise((resolve, reject) => {
+    release = () => void persist(...args).then(resolve, reject)
+  }))
+  await fill(visibleEditor(view)!, '等待设备确认的 A 草稿')
+  await wait(() => expect(release).toBeTypeOf('function'))
+  await click(view, '返回阅读'); await click(view, '返回知识列表'); await readEntry(view, f.first.title)
+  await click(currentReading(view)!, '编辑知识')
+  await click(view, '讨论')
+  await wait(() => expect(device.snapshot().record.presentation?.topics?.context.mode).toBe('discussion'))
+  await act(async () => release!())
+  await wait(() => expect(device.snapshot().record.knowledgeDrafts?.some(value => value.content === '等待设备确认的 A 草稿')).toBe(true))
+  expect(device.snapshot().record.presentation?.topics?.context.mode).toBe('discussion')
+  expect(visibleEditor(view)).toBeUndefined()
+  expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toEqual([])
+}, 15000)
+
 it('restores the unchanged backup shape and exact unknown write while a new draft cancellation returns to its original list', async () => {
   const f = await fixture(), view = await surface(f)
   await click(view.element, '新建知识')
@@ -172,7 +437,7 @@ it('restores the unchanged backup shape and exact unknown write while a new draf
   await click(view.element, '返回阅读')
   expect(empty.closest('[hidden]')).not.toBeNull(); expect(view.navigation.route.knowledge?.view).toBe('list')
   await click(view.element, '继续编辑草稿'); expect(view.element.querySelector('[aria-label="知识正文"]')).toBe(empty)
-  await click(view.element, '返回阅读'); await readEntry(view.element, f.entry.title); await act(async () => view.element.querySelector<HTMLButtonElement>('.mobile-topic-reading:not([hidden]) .mobile-topics-actions button:last-child')!.click())
+  await click(view.element, '返回阅读'); await readEntry(view.element, f.entry.title); await click(currentReading(view.element)!, '编辑知识')
   const editor = view.element.querySelector<HTMLTextAreaElement>('[aria-label="知识正文"]')!
   await fill(editor, 'Unknown original frozen write.')
   const normal = f.call.getMockImplementation()!

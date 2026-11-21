@@ -228,7 +228,7 @@ describe('original Topic mobile consumers', () => {
     const back = vi.fn(), workface = vi.fn(() => null)
     const { element } = await mount(<TopicsTestSurface rpc={rpc} onIntent={vi.fn()} renderWorkface={workface} openSource={vi.fn()} onBackChange={back} />)
     await click(button(element, '原分类')); await click(button(element, '同名 Topic原一句说明')); await click(button(element, '知识')); await click(button(element, '原知识事实'))
-    expect(element.querySelector('.mobile-topic-reading')?.textContent).toContain('正文还没读到')
+    expect(element.querySelector('.mobile-topic-reading')?.textContent).toContain('正在读取正文')
     // The selected ID is already a detail reference while its body is pending:
     // first Back leaves that detail, then Back leaves the Knowledge list.
     await act(async () => back.mock.calls.at(-1)![0]())
