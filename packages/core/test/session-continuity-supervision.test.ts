@@ -196,6 +196,38 @@ it.each([undefined, 'wrong-key'])('observes the original Start without dispatchi
   expect((await f.store.readMetadata(f.previous.agentSessionId))?.run).toEqual(f.previous.run)
 })
 
+it.each(['same Core', 'reopened Core'] as const)('rechecks a transient lifecycle read failure during a scheduled recovery retry on %s', async owner => {
+  const f = await fixture()
+  await writeFile(join(f.root, 'attempted'), 'yes')
+  f.start.mockImplementationOnce((_request: unknown, operationId: string) => {
+    throw new core.AgentMuxError('The native metadata replacement is occupied.', 'CTXMUX_backend_unavailable', undefined, undefined, undefined,
+      { operationId, disposition: 'not_applied' })
+  })
+  await f.recover({ retryInitialDelayMs: 500, retryMaxDelayMs: 500, recheckIntervalMs: 1000 })
+  const scheduled = await phase(f, 'retry-wait')
+  const observation = vi.spyOn(f.store, 'readLifecycleReservation').mockRejectedValueOnce(new Error('Controlled lifecycle read gap'))
+  await vi.waitFor(async () => {
+    expect(observation).toHaveBeenCalled()
+    expect(rootOf((await f.store.readMetadata(f.previous.agentSessionId))!).supervision).toMatchObject({
+      phase: 'retry-wait', reason: 'lifecycle-unverified', nextAttemptAt: scheduled.supervision!.nextAttemptAt,
+      attemptCount: 1, observationError: { message: 'Controlled lifecycle read gap' }
+    })
+    expect(f.start).toHaveBeenCalledOnce()
+  }, { timeout: 2000 })
+  if (owner === 'reopened Core') await f.client.dispose()
+  const current = owner === 'reopened Core' ? await f.reader() : f
+  await vi.waitFor(async () => expect((await current.client.statusAgent(f.previous.agentSessionId)).run.state).toBe('running'), { timeout: 5000 })
+  const recovered = (await current.store.readMetadata(f.previous.agentSessionId))!
+  expect(recovered).toMatchObject({ agentSessionId: f.previous.agentSessionId, nativeHandle: f.previous.nativeHandle })
+  expect(rootOf(recovered).supervision).toMatchObject({ attemptCount: 2 })
+  expect(rootOf(recovered).supervision?.observationError).toBeUndefined()
+  expect(f.clients.reduce((total, client) => total + client.start.mock.calls.length, 0)).toBe(2)
+  for (const client of f.clients) {
+    expect(client.input).not.toHaveBeenCalled()
+    expect(client.stop).not.toHaveBeenCalled()
+  }
+})
+
 async function phase(f: Awaited<ReturnType<typeof fixture>>, expected: string) {
   await vi.waitFor(async () => {
     const saved = await f.store.readMetadata(f.previous.agentSessionId)
