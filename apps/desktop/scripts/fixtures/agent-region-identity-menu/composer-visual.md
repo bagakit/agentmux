@@ -43,6 +43,8 @@ Mailbox 数据同样只在已有 store/API 边界提供：两条来信、四条�
 
 ## 采集与维护
 
+邮箱与发送的组合在同一工作面上用 `node apps/desktop/scripts/verify-agent-region-identity-menu.mjs --visual-only --composer-delivery-owning` 验证。场景采集明暗主题与 640／320px Region 的空草稿、有草稿、提醒点、两位未读数和粗指针状态。它确认两区相邻而各自可点、焦点还原、草稿保留与触控尺寸。私有编译恢复旧 42px 邮箱宽度，须在实际按钮几何断言失败。草稿留在 preview Session。
+
 窄屏工具行回归沿同一真实产品接线执行：
 
 ```sh

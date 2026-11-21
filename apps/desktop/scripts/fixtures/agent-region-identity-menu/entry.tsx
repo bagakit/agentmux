@@ -238,6 +238,11 @@ const probe = {
       ...provider, composer: { ...provider.composer, commands: [{ text: '/review', description: 'Review the preview workspace' }] }
     } : provider) })))
   },
+  deliveryReady() {
+    const status = { state: 'running' as const, source: 'run-process' as const, observedAt: Date.now() }
+    flushSync(() => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === first.id
+      ? { ...session, status, semanticStatus: status } : session) })))
+  },
   progress(state: 'inactive' | 'active' | 'paused' | 'unconfirmed' | 'stopped', full = false) {
     const loop: ContinuousProgressLoop = { loopId: 'visual-progress', hostId: first.hostId, agentSessionId: first.id,
       providerId: first.providerId, workspacePath: first.workspacePath, intervalMs: 1_800_000,

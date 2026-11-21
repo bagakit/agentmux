@@ -24,9 +24,11 @@ const messageFeedbackOwning=process.argv.includes('--message-feedback-owning')
 const mailboxMotionOwning=process.argv.includes('--mailbox-motion-owning')
 const mailboxHoverMutation=process.argv.includes('--mailbox-hover-mutation')
 const composerToolbarOwning=process.argv.includes('--composer-toolbar-owning')
+const composerDeliveryOwning=process.argv.includes('--composer-delivery-owning')
 const mailboxLayoutOwning=process.argv.includes('--mailbox-layout-owning')
 assert.ok(!mailboxLayoutOwning||visualOnly,'Mailbox layout uses only the private visual fixture')
 assert.ok(!composerToolbarOwning||visualOnly,'Composer toolbar uses only the private visual fixture')
+assert.ok(!composerDeliveryOwning||visualOnly,'Composer delivery controls use only the private visual fixture')
 assert.ok(!mailboxHoverMutation||visualOnly,'Mailbox hover mutation stays in the private visual compilation')
 assert.ok(!progressLayoutOwning||visualOnly,'Progress layout owning uses only the private visual fixture')
 assert.ok(!terminalLoadingOwning||visualOnly,'Terminal loading owning uses only the private visual fixture')
@@ -115,7 +117,7 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
     export class Terminal extends xterm.Terminal { constructor(...args){super(...args);const entries=globalThis.identityTerminals??=[];this.probeIdentity={id:entries.length,terminal:this,disposed:false};entries.push(this.probeIdentity)}
       dispose(){this.probeIdentity.disposed=true;return super.dispose()} }
   `)
-  const cssPath=nativeGoalVisual?join(desktop,'src/renderer/src/styles/status-prompts.css'):agentMenuOwning?join(desktop,'src/renderer/src/styles/agent-region-header.css'):composerToolbarOwning?join(repository,'packages/client-ui/src/styles/composer-editor.css'):mailboxLayoutOwning?join(repository,'packages/client-ui/src/styles/composer.css'):join(desktop,'src/renderer/src/styles',terminalLoadingOwning?'terminal.css':'agent.css'),cssBefore=await readFile(cssPath)
+  const cssPath=nativeGoalVisual?join(desktop,'src/renderer/src/styles/status-prompts.css'):agentMenuOwning?join(desktop,'src/renderer/src/styles/agent-region-header.css'):(composerToolbarOwning||composerDeliveryOwning)?join(repository,'packages/client-ui/src/styles/composer-editor.css'):mailboxLayoutOwning?join(repository,'packages/client-ui/src/styles/composer.css'):join(desktop,'src/renderer/src/styles',terminalLoadingOwning?'terminal.css':'agent.css'),cssBefore=await readFile(cssPath)
   const loadedSourceInputs={},importedStyleInputs={},progressCssMutations=[],sourceMutations=[],isolatedSourceInputs=[],positioningImports={}
   await build({configFile:false,root:fixture,base:'./',logLevel:'error',worker:{format:'es'},resolve:{alias:[{find:/^@xterm\/xterm$/,replacement:wrapper}]},
     plugins:[{name:'record-private-renderer-inputs',enforce:'pre',async transform(source,id){
@@ -178,6 +180,15 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
         progressCssMutations.push({path:cssPath.slice(repository.length+1),restoredOriginalLayout:'two-column flex navigation',productionWritten:false})
         return
       }
+      if(mailboxMutation==='wide-trigger'){
+        const rules=[]
+        sheet.walkRules('.composer__mailbox',rule=>{if(rule.source?.input.file===cssPath)rules.push(rule)})
+        if(!rules.length)return
+        assert.equal(rules.length,1,'The actual imported Mailbox trigger rule is unique')
+        rules[0].append({prop:'inline-size',value:'42px'})
+        progressCssMutations.push({path:cssPath.slice(repository.length+1),selector:'.composer__mailbox',property:'inline-size',to:'42px',productionWritten:false})
+        return
+      }
       if(!unreadableProgressActions)return
       if(composerToolbarOwning){
         const queries=[]
@@ -204,7 +215,7 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
   const cssKey=cssPath.slice(repository.length+1),cssAfter=await readFile(cssPath)
   assert.equal(importedStyleInputs[cssKey],hash(cssBefore),'The compiled renderer watches the exact owner CSS')
   assert.equal(hash(cssAfter),hash(cssBefore),'The owner CSS stays unchanged through compilation')
-  assert.equal(progressCssMutations.length,unreadableProgressActions||mailboxMutation==='navigation'||menuRhythmMutation?1:0,'Requested actual CSS mutation is applied exactly once')
+  assert.equal(progressCssMutations.length,unreadableProgressActions||mailboxMutation==='navigation'||mailboxMutation==='wide-trigger'||menuRhythmMutation?1:0,'Requested actual CSS mutation is applied exactly once')
   assert.equal(sourceMutations.length,focusMutation||mailboxMutation==='compact'||menuMutation?1:0)
   const harnessInputs={}
   if(mailboxLayoutOwning||agentMenuOwning||nativeGoalVisual)for(const name of nativeGoalVisual?['main.cjs','entry.tsx']:agentMenuOwning?['main.cjs','menu-product.cjs','entry.tsx']:['main.cjs','mailbox-layout.cjs']){
@@ -285,7 +296,7 @@ try{
   await mkdir(evidence,{recursive:true});result.sourceCommit=(await exec('git',['rev-parse','HEAD'],{cwd:repository})).stdout.trim()
   if(!visualOnly)result.sourceBefore=await sources()
   const swapOnly=process.argv.includes('--swap-render-only')
-  result.render=await renderer('fixed',visualOnly?(nativeGoalVisual?'native-goal-visual':agentMenuOwning?'agent-menu-owning':mailboxLayoutOwning?'mailbox-layout-owning':composerToolbarOwning?'composer-toolbar-owning':mailboxMotionOwning?'mailbox-motion-owning':messageFeedbackOwning?'message-feedback-owning':terminalLoadingOwning?'terminal-loading-owning':progressLayoutOwning?'composer-layout-owning':'composer-visual'):swapOnly?'swap-full':'complete');assert.equal(result.render.outcome.exitCode,0,JSON.stringify(result.render.rendered.failure));assert.equal(result.render.rendered.passed,true)
+  result.render=await renderer('fixed',visualOnly?(composerDeliveryOwning?'composer-delivery-owning':nativeGoalVisual?'native-goal-visual':agentMenuOwning?'agent-menu-owning':mailboxLayoutOwning?'mailbox-layout-owning':composerToolbarOwning?'composer-toolbar-owning':mailboxMotionOwning?'mailbox-motion-owning':messageFeedbackOwning?'message-feedback-owning':terminalLoadingOwning?'terminal-loading-owning':progressLayoutOwning?'composer-layout-owning':'composer-visual'):swapOnly?'swap-full':'complete');assert.equal(result.render.outcome.exitCode,0,JSON.stringify(result.render.rendered.failure));assert.equal(result.render.rendered.passed,true)
   if(visualOnly){
     if(agentMenuOwning){
       await productionCallers()
@@ -309,6 +320,11 @@ try{
       const compactRed=await renderer('mailbox-compact-red','mailbox-layout-owning',false,false,'compact')
       assert.equal(compactRed.outcome.exitCode,1);assert.equal(compactRed.rendered.failure.name,'AssertionError');assert.match(compactRed.rendered.failure.message,/Desktop input journal consumes the shared compact record frame/)
       result.mutations.push({label:'mailbox-original-flex-navigation',red:navigationRed,productionWritten:false},{label:'mailbox-desktop-compact-consumer-removed',red:compactRed,productionWritten:false})
+    }
+    if(composerDeliveryOwning){
+      const mailboxRed=await renderer('mailbox-wide-trigger-red','composer-delivery-owning',false,false,'wide-trigger')
+      assert.equal(mailboxRed.outcome.exitCode,1);assert.equal(mailboxRed.rendered.failure.name,'AssertionError');assert.match(mailboxRed.rendered.failure.message,/Mailbox without a count has the same compact width as Send/)
+      result.mutations.push({label:'mailbox-fixed-width-restored',red:mailboxRed,productionWritten:false})
     }
     if(composerToolbarOwning){
       const red=await renderer('toolbar-wrap-red','composer-toolbar-owning',true)

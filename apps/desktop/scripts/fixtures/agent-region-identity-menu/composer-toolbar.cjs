@@ -87,3 +87,79 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
   }
   assert.equal(result.frames.length, 28, 'All widths, themes, input modes and overflow endpoints are captured')
 }
+
+module.exports.delivery = async function ({ win, evaluate, waitFor, painted, click, key, seed, capture, result, surface }) {
+  const composer = `${surface}.querySelector('.composer')`
+  const editor = `${composer}.querySelector('[role="textbox"]')`
+  const mailbox = `${composer}.querySelector('.composer__mailbox')`
+  const send = `${composer}.querySelector('.composer-send')`
+  const panel = `${composer}.querySelector('.composer-mailbox')`
+  const debug = win.webContents.debugger
+  const draft = 'Review the current draft'
+  result.delivery = []
+
+  async function observe(width, theme, state) {
+    await painted()
+    const facts = await evaluate(`(() => {
+      const bounds = node => { const { width, height, left, right, top } = node.getBoundingClientRect(); return { width, height, left, right, top } }
+      const first = ${mailbox}, primary = ${send}, mark = first.querySelector('.composer-mailbox__mark')
+      return { mailbox: bounds(first), send: bounds(primary), mark: bounds(mark),
+        unread: first.querySelector('.composer-mailbox__unread')?.textContent ?? '',
+        attention: Boolean(first.querySelector('.composer-mailbox__attention')), disabled: primary.disabled }
+    })()`)
+    assert.equal(facts.mailbox.right, facts.send.left, 'Mailbox and Send are adjacent, independent targets')
+    assert.equal(facts.mailbox.top, facts.send.top)
+    assert.equal(facts.mailbox.height, facts.send.height)
+    assert.ok(facts.mark.left >= facts.mailbox.left && facts.mark.right <= facts.mailbox.right, 'The full Mailbox mark fits its own target')
+    if (state === 'touch') {
+      const { mailbox, send } = facts
+      assert.ok([mailbox.width, mailbox.height, send.width, send.height].every(size => size >= 44), 'Both controls retain 44px touch targets')
+    } else if (!facts.unread) {
+      assert.equal(facts.mailbox.width, facts.send.width, 'Mailbox without a count has the same compact width as Send')
+      assert.equal(facts.mailbox.height, 24, 'Fine-pointer controls remain 24px high')
+    } else if (state === 'unread') {
+      assert.match(facts.unread, /^\d{2}$/u)
+      assert.ok(facts.mailbox.width > facts.send.width, 'The full unread count earns room without widening Send')
+    }
+    result.delivery.push({ width, theme, state, ...facts })
+    const file = `${width}-delivery-${theme}-${state}.png`, png = await capture(file.slice(0, -4))
+    result.frames.push({ width, state: `${theme}-${state}`, file, png })
+  }
+
+  for (const theme of ['dark', 'light']) for (const width of [640, 320]) {
+    result.stage = { width, theme }
+    await evaluate(`identityMenu.appearance(${JSON.stringify(theme)})`); await seed(width)
+    await evaluate('identityMenu.toolbarFacts(); identityMenu.deliveryReady()')
+    await waitFor(`Boolean(${mailbox} && ${send} && ${editor})`)
+    await click(editor)
+    for (const type of ['keyDown', 'keyUp']) await debug.sendCommand('Input.dispatchKeyEvent', { type, key: 'a', code: 'KeyA', modifiers: 4, windowsVirtualKeyCode: 65 })
+    await key('Backspace', 'Backspace', 8)
+    await waitFor(`${send}.disabled && !${editor}.textContent`)
+    await observe(width, theme, 'empty')
+    await debug.sendCommand('Input.insertText', { text: draft })
+    await waitFor(`${editor}.textContent === ${JSON.stringify(draft)} && !${send}.disabled`)
+    await observe(width, theme, 'draft')
+    await evaluate(`${mailbox}.focus()`)
+    for (const type of ['keyDown', 'keyUp']) await debug.sendCommand('Input.dispatchKeyEvent', {
+      type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {})
+    })
+    await waitFor(`${panel}.matches(':popover-open')`)
+    await key('Escape', 'Escape', 27)
+    await waitFor(`!${panel}.matches(':popover-open') && document.activeElement === ${mailbox}`)
+    if (width === 320) {
+      await debug.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+      try {
+        await waitFor("matchMedia('(pointer: coarse)').matches")
+        await observe(width, theme, 'touch')
+      } finally { await debug.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false }) }
+    }
+    assert.equal(await evaluate(`${editor}.textContent`), draft, 'Opening Mailbox preserves the original draft')
+  }
+  await evaluate("identityMenu.mailbox('delivery-controls-attention')")
+  await waitFor(`Boolean(${mailbox}.querySelector('.composer-mailbox__attention'))`)
+  await observe(320, 'light', 'attention')
+  await evaluate("identityMenu.mailboxLayout('delivery-controls')")
+  await waitFor(`/^\\d{2}$/u.test(${mailbox}.querySelector('.composer-mailbox__unread')?.textContent ?? '')`)
+  await observe(320, 'light', 'unread')
+  assert.ok(result.delivery.some(facts => !facts.unread && !facts.disabled && facts.state === 'draft'), 'A real enabled Send is captured with the compact Mailbox')
+}
