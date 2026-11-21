@@ -199,6 +199,8 @@ Use `components/SelectionIndicator` to give native links or buttons one moving b
 
 Use `components/HoverDropdownMenu` for commands that run when a menu item is activated. Use `components/SelectionField` for an existing value selected from a list of options. Supply the value, labels and disabled facts. Import `styles/selection-field.css` and the shared input styles when the field needs a query. The current value stays separate from keyboard focus.
 
+Use `components/Notice` for a short status or explanation. `NoticeDetails` gives a native summary and an original detail body. Use `scrollOnOpen={false}` inside an existing reading or scrolling surface to keep the local position.
+
 Use `widgets/search-choice` when someone needs to read or type a query before explicitly choosing an action. The dialog takes a named trigger, an editable query and a render function for the currently visible results. Render candidates with `SearchChoiceOption` and call the supplied `choose` callback for explicit activation. The host owns filtering, pending or failed reads and the action. Import `widgets/search-choice/styles.css`. The existing overlay host provides the original document and Portal container.
 
 ## Tabs and segmented controls

@@ -60,6 +60,8 @@ node scripts/verify-standalone-tarball.mjs
 
 The gate builds the portable entries and declarations from the supported entry definitions. It installs the resulting archive with ordinary npm dependencies in a separate React app. The app exercises the documented styles, the theme model in Node, the location pattern, and focus and scroll locks across two documents. The site supplies its own React and React DOM, theme mounting and location adapter. Install the private archive in place of a workspace dependency and keep imports on the named portable entries.
 
+The searchable chooser also has a focused installation check with `node scripts/verify-standalone-tarball.mjs --chooser`. This builds and installs the real archive, checks the original export graph, and operates the chooser in an independent React host. The full command adds other browser scenarios and archive mutations.
+
 The archived provenance and notices record the bundled dependency versions, local patches, and the origin of included vector glyphs. Brand artwork, Provider portraits and fonts stay in the workspace. The qualification gate leaves a local archive and receipt and cleans up its external test app. Public distribution requires the project license decision and a separate release review.
 
 Review changes to public types, CSS tokens, roles, keyboard behavior, meanings of states and host events as compatibility changes. Document the affected entry and sequence of consumer changes before release.
