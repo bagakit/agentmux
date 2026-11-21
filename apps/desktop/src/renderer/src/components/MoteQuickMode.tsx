@@ -5,6 +5,7 @@ import { sessionPresentationById } from '../lib/session-presentation'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { useShallow } from 'zustand/react/shallow'
 import { DEFAULT_MOTE_PRESENCE, moteExecutorPriority, mergeMoteQuickChoices, moteMinutesToMs, parseMotePreferencesSaveParams, sameMotePreferencesTarget, type MoteQuickChoices, type MotePresenceReading } from '@agentmux/core/mote-preferences'
@@ -17,6 +18,7 @@ import { restoredMoteQuickDraft } from '../lib/mote-quick-draft'
 import type { MoteQuickPreferencesSaveParams } from '@agentmux/core/mote-preferences'
 import { moteConversationLabel, useMoteDefaultConversation } from '../lib/mote-quick-preferences'
 import { executorsForHost } from '../lib/executors'
+import { executorDetectionLabel } from '../lib/executor-detection'
 import { fileNavigationSelection, useAppStore } from '../store'
 import { MoteBehaviorAction } from './MoteBehaviorDialog'
 import { MoteExecutorPriority } from '@agentmux/client-ui/components/MoteExecutorPriority'
@@ -44,6 +46,11 @@ const ThemeFileTextIcon = semanticIconComponent('file.text')
 
 type ResumeRequest = { ownerHostId: string; scheduleId: string; expectedRevision: number; operationId: string }
 
+function useMoteHostExecutors(hostId: string) {
+  const facts = useAppStore(useShallow(state => ({ config: state.config, detections: state.executorDetections, inventory: state.hostExecutorInventories[hostId] })))
+  return useMemo(() => executorsForHost(facts.config, hostId, facts.detections, facts.inventory), [facts, hostId])
+}
+
 export function MoteQuickMode({ scope, reference, onOpenPath, active }: {
   scope: MoteWorkfaceScope; reference?: WorkbenchProjectionSelection | null | undefined; active: boolean
   onOpenPath(path: string): Promise<unknown>
@@ -52,9 +59,7 @@ export function MoteQuickMode({ scope, reference, onOpenPath, active }: {
   const [editing, setEditing] = useState(false), invoker = useRef<HTMLElement | null>(null)
   const saved = scope.topic.quickMode, defaults = saved?.status === 'saved' ? saved.defaults : {}
   const resolved = useMoteDefaultConversation(scope.topic, scope.workspace.id, active)
-  const executorFacts = useAppStore(useShallow(state => ({ config: state.config, detections: state.executorDetections, inventory: state.hostExecutorInventories[scope.workspace.hostId] })))
-  const executorLabel = useMemo(() => executorsForHost(executorFacts.config, scope.workspace.hostId, executorFacts.detections, executorFacts.inventory)
-    .find(item => item.id === defaults.executorId)?.label ?? defaults.executorId, [executorFacts, scope.workspace.hostId, defaults.executorId])
+  const executorLabel = useMoteHostExecutors(scope.workspace.hostId).find(item => item.id === defaults.executorId)?.label ?? defaults.executorId
   const conversationLabel = useAppStore(state => defaults.conversation ? moteConversationLabel(state, defaults.conversation) : undefined)
   const currentConversation = defaults.conversation ? conversationLabel ?? 'Conversation linked'
     : saved?.status === 'saved' || saved?.status === 'missing'
@@ -90,6 +95,16 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
   const restored = useRef(restoredMoteQuickDraft(retained))
   const draftRestoreIssue = useRef(Boolean(retained && !restored.current)).current
   const [saved, setSaved] = useState<SavedMoteQuickMode | null>(null), [draft, setDraft] = useState<MoteQuickDefaults>(() => restored.current?.draft ?? (scope.topic.quickMode?.status === 'saved' ? scope.topic.quickMode.defaults : {}))
+  const hostExecutors = useMoteHostExecutors(scope.workspace.hostId)
+  const executorChoices = saved?.choices?.executors
+  const priorityChoices = useMemo(() => {
+    const inventory = new Map(hostExecutors.map(executor => [executor.id, executor]))
+    return (executorChoices ?? []).map(choice => {
+      const observed = inventory.get(choice.id)
+      const detection = observed?.providerId === choice.providerId ? observed.detection : undefined
+      return { ...choice, description: `${agentProviderLabel(choice.providerId)} · ${executorDetectionLabel(detection)}` }
+    })
+  }, [executorChoices, hostExecutors])
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [issue, setIssue] = useState<string | null>(null), [attempt, setAttempt] = useState(0)
   const [minutes, setMinutes] = useState(restored.current?.minutes ?? String((draft.presence ?? DEFAULT_MOTE_PRESENCE).intervalMs / 60000))
   const [rolloverKind, setRolloverKind] = useState<'keep-current' | 'idle'>(restored.current?.rolloverKind ?? draft.conversationRollover?.kind ?? 'keep-current')
@@ -387,7 +402,8 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
           {originalMain ? <span className="mote-quick-mode__run-state">{confirmedSettings ? mainStatus : 'Last confirmed conversation'}</span> : null}</div>
           {originalMain && continueToConversation ? <Button type="button" onClick={() => { onClose(); continueToConversation() }}>Open discussion</Button> : null}
         </div>
-        <MoteExecutorPriority defaults={draft} choices={saved?.choices?.executors ?? []} onChange={update} />
+        <MoteExecutorPriority defaults={draft} choices={priorityChoices}
+          missingChoiceDescription={executorChoices ? 'Configuration unavailable' : undefined} onChange={update} />
         </section> : null}
         {!focusHeartbeat && !originalHeartbeat ? heartbeat : null}
         </div>

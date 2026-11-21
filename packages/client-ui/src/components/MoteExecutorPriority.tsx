@@ -5,7 +5,7 @@ import { SemanticIcon } from '../theme/semantic-icon.js'
 import '../styles/selection-field.css'
 import '../styles/mote-executor-priority.css'
 
-type ExecutorChoice = { id: string; name: string }
+type ExecutorChoice = { id: string; name: string; description?: string }
 
 const copy = {
   en: {
@@ -20,15 +20,18 @@ const copy = {
   },
 }
 
-export function MoteExecutorPriority({ defaults, choices, onChange, language = 'en' }: {
+export function MoteExecutorPriority({ defaults, choices, missingChoiceDescription, onChange, language = 'en' }: {
   defaults: MoteQuickDefaults
   choices: readonly ExecutorChoice[]
+  missingChoiceDescription?: string | undefined
   onChange(defaults: MoteQuickDefaults): void
   language?: keyof typeof copy
 }) {
   const text = copy[language]
   const order = moteExecutorPriority(defaults)
-  const options = choices.filter(option => !order.includes(option.id)).map(({ id, name }) => ({ value: id, label: name }))
+  const options = choices.filter(option => !order.includes(option.id)).map(({ id, name, description }) => ({
+    value: id, label: name, ...(description === undefined ? {} : { description })
+  }))
   const update = ([executorId, ...fallbackExecutorIds]: readonly string[]) => {
     const { executorId: _previous, fallbackExecutorIds: _fallbacks, ...other } = defaults
     onChange({ ...other, ...(executorId ? { executorId } : {}), ...(fallbackExecutorIds.length ? { fallbackExecutorIds } : {}) })
@@ -43,9 +46,11 @@ export function MoteExecutorPriority({ defaults, choices, onChange, language = '
     <legend>{text.title}</legend>
     <p>{text.description}</p>
     {order.length > 0 && <ol role="list">{order.map((id, index) => {
-      const label = choices.find(choice => choice.id === id)?.name ?? id
+      const choice = choices.find(choice => choice.id === id)
+      const label = choice?.name ?? id
+      const description = choice ? choice.description : missingChoiceDescription
       return <li key={id}>
-        <span title={label}>{label}</span>
+        <span title={description ? `${id} · ${description}` : label}>{label}</span>
         <div className="mote-executor-priority__actions">
           <IconButton disabled={index === 0} aria-label={text.up(label)} onClick={() => move(index, index - 1)}><SemanticIcon name="navigation.up" size={14} /></IconButton>
           <IconButton disabled={index === order.length - 1} aria-label={text.down(label)} onClick={() => move(index, index + 1)}><SemanticIcon name="navigation.down" size={14} /></IconButton>
