@@ -18,10 +18,11 @@ const source = { kind: 'file' as const, hostId: 'host-original', path: fixturePa
 const workspace = { workspaceId: 'original-workspace', hostId: source.hostId, path: fixturePath("workspace"), name: '原项目', projectId: source.projectId, kind: 'folder', repoPath: null, branch: null }
 const zone = { zoneId: topic.zoneId, workspaceId: workspace.workspaceId, hostId: source.hostId, directoryPath: workspace.path, kind: 'directory', branch: null }
 const resource = { hostId: workspace.hostId, workspaceId: workspace.workspaceId, workspacePath: workspace.path }
+const expectedResource = { ...resource, zoneId: topic.zoneId, zonePath: topic.directoryPath }
 const entry = { topicId: topic.topicId, entryId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', title: '原知识', content: '# 原知识正文', form: 'reference', certainty: 'fact', revision: 'sha256:' + 'a'.repeat(64), updatedAt: 1, sources: [source] }
 const draftScope = { origin: location.origin, runtimeId: 'original-topic-runtime', deviceHostId: source.hostId }
 const knowledgeReference = { topicId: topic.topicId, entryId: entry.entryId, view: 'read' as const,
-  draftKey: mobileKnowledgeDraftKey(topic.topicId, entry.entryId, draftScope) }
+  expectedResource, sourceScope: draftScope, draftKey: mobileKnowledgeDraftKey(topic.topicId, entry.entryId, draftScope, expectedResource) }
 const pin = (path: string) => ({ target: { zoneId: zone.zoneId, path, expectedResource: resource },
   resource: { ...resource, zoneId: zone.zoneId, zonePath: workspace.path, path } })
 const presentation = { primary: 'topics' as const, showSession: false, showGoalWork: false, identity: null, profile: null, topics: { context, sources: [] } }
@@ -75,8 +76,8 @@ it.each(['browser', 'native'])('%s Back leaves the exact cached source child bef
     if (method === 'topic.category.ls') return { categories: [category], unavailable: [] }
     if (method === 'topic.ls') return { topics: [topic], unavailable: [] }
     if (method === 'topic.inspect') return { topic, unavailable: [] }
-    if (method === 'topic.knowledge.ls') return { entries: [entry], unavailable: [] }
-    if (method === 'topic.knowledge.read') return { entry, unavailable: [] }
+    if (method === 'topic.knowledge.ls') return { entries: [entry], unavailable: [], entryResources: [{ topicId: topic.topicId, resource: expectedResource }] }
+    if (method === 'topic.knowledge.read') return { entry, resource: expectedResource }
     if (method === 'app.snapshot') return { workspaces: [workspace], projects: [], agents: [], executors: [], unavailable: [] }
     if (method === 'space.ls') return { catalog: { spaces: [], zones: [zone], tabs: [], regions: [], locations: [], bindings: [] } }
     if (method === 'file.read') return { resource: { ...resource, zoneId: zone.zoneId, zonePath: workspace.path, path: params.path }, result: params.path === 'docs'

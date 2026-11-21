@@ -144,3 +144,5 @@ JSON, source identity and receipt remain for independent review.
 ### Topics 管理草稿与原目标
 
 运行 `node apps/mobile/scripts/fixtures/mobile-product-redesign/capture-ui.mjs --topic-organization`。实际私有 MobileApp 中保留「产品与研究」的分类改名草稿后点击「移动 Topic」，核对选择画面同时显示原动作和新目标，再显式切换到原 Topic 的移动表单。由「资料整理」继续原新建草稿时，查看被冻结的「产品与研究」保存目标。采图使用受控目录与 CDP 触摸，不发送保存。准确 RPC、未知提交和真实私有 owner 回读由 `apps/mobile/test/mobile-topic-organization.config.mts` 的实际 App 用例验证。
+
+`node apps/mobile/scripts/fixtures/mobile-product-redesign/capture-ui.mjs --topic-reload` 使用同一受控 HTTP origin 和独立浏览器资料。实际 MobileApp 在设备存储写失败时仍可编辑管理稿，调用已挂载的网页更新保护并保持当前地址。恢复写入后用浏览器强制重载找回原未提交稿。保留一次明确提交后失去回执的管理请求，以及知识原请求和后来编辑。再次强刷和第二个真实 Chromium OS 进程读取同一设备记录与原表单，核对零自动提交。私有 Host 通过另一个真实 Topics owner 测试核对同 ID 异 Zone、设备读失败和原在途写并发。独立实图、真实手机和安装状态分别记录。

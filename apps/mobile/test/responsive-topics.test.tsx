@@ -122,7 +122,7 @@ it('retains the same original knowledge editor, caret, draft and Source reader w
   expect(getDeviceWorkface().exportBackup()).toBe(backup)
   expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toHaveLength(0)
   expect((await f.owner.call('topic.knowledge.read', { topicId: f.topic.topicId, entryId: f.entry.entryId })).entry?.content).toBe(f.entry.content)
-  expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read').map(([, input]) => input)).toEqual([{ topicId: f.topic.topicId, entryId: f.entry.entryId }])
+  expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read').map(([, input]) => input)).toEqual([{ topicId: f.topic.topicId, entryId: f.entry.entryId, expectedResource: f.expectedResource }])
 })
 
 it('withdraws the actual in-flight knowledge read while its Source owns the reading pane, then rereads only that exact entry', async () => {
@@ -143,14 +143,15 @@ it('withdraws the actual in-flight knowledge read while its Source owns the read
   await waitFor(() => expect(release).toBeTypeOf('function'))
   await v.render({ sourceActive: true })
   await act(async () => release())
-  expect(v.element.querySelector('.mobile-topic-reading h2'), 'A hidden knowledge reader must not commit its delayed body while Source is active.').toBeNull()
+  expect(v.element.querySelector('.mobile-topic-reading .mobile-knowledge-body'), 'A hidden knowledge reader must not commit its delayed body while Source is active.').toBeNull()
   const count = f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read').length
   await v.render({ visible: false }); await v.render({ wide: false }); await v.render({ wide: true })
   expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toHaveLength(count)
   await v.render({ visible: true, sourceActive: false })
   await waitFor(() => expect(v.element.querySelector('.mobile-topic-reading h2')?.textContent).toBe(f.entry.title))
   expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read').map(([, input]) => input)).toEqual([
-    { topicId: f.topic.topicId, entryId: f.entry.entryId }, { topicId: f.topic.topicId, entryId: f.entry.entryId },
+    { topicId: f.topic.topicId, entryId: f.entry.entryId, expectedResource: f.expectedResource },
+    { topicId: f.topic.topicId, entryId: f.entry.entryId, expectedResource: f.expectedResource },
   ])
   expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toHaveLength(0)
 })
@@ -177,7 +178,7 @@ it('actual App leaves original Source A only for explicit knowledge B or discuss
   await click(topics, f.topic.title); await click(topics, '知识')
   await waitFor(() => expect(topics.textContent).toContain(f.entry.title))
   await click(topics, f.entry.title)
-  await waitFor(() => expect(topics.querySelector('.mobile-topic-reading h2')?.textContent).toBe(f.entry.title))
+  await waitFor(() => expect(topics.querySelector('.mobile-topic-reading .mobile-knowledge-body')?.textContent).toContain(f.entry.content))
   await click(topics, '编辑知识')
   const editor = topics.querySelector<HTMLTextAreaElement>('[aria-label="知识正文"]')!
   await act(async () => {
@@ -208,7 +209,7 @@ it('actual App leaves original Source A only for explicit knowledge B or discuss
   expect(topics.querySelector('[aria-label="知识正文"]')).toBe(editor)
   expect(editor.value).toBe('Source A original unsaved knowledge draft.')
   await click(topics, f.entry.title)
-  await waitFor(() => expect(topics.querySelector('.mobile-topic-reading h2')?.textContent).toBe(f.entry.title))
+  await waitFor(() => expect(topics.querySelector('.mobile-topic-reading .mobile-knowledge-body')?.textContent).toContain(f.entry.content))
   await openOriginalSource(); await click(topics, '讨论')
   await waitFor(() => {
     expect(element.querySelector('.mobile-source-host')?.hasAttribute('hidden')).toBe(true)

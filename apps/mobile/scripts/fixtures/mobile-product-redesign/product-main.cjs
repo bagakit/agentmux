@@ -19,7 +19,7 @@ app.whenReady().then(async () => {
   win.setContentSize(390, 844)
   result.environment.versions = process.versions
   win.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
-  if (['responsive-primary-workfaces', 'density-workfaces', 'exact-first-read', 'mote-settings-placement'].includes(mode) || phase === 'tool-action-pressed') await win.loadURL(html)
+  if (['responsive-primary-workfaces', 'density-workfaces', 'exact-first-read', 'mote-settings-placement', 'topic-reload'].includes(mode) || phase === 'tool-action-pressed') await win.loadURL(html)
   else if (mode === 'mote-discussion-restore') await win.loadFile(html, { query: { 'mote-dialogue': '1', 'mote-thread-layout': '1' } })
   else if (['topic-organization', 'pending-delivery', 'mailbox-current-observation'].includes(mode) || topicDirectoryModes.includes(mode)) await win.loadFile(html, { query: { [mode]: '1' } })
   else await win.loadFile(html, ['agent-locations', 'question-receipts', 'focus-availability', 'mote-composer', 'mote-notice-join', 'mote-dialogue', 'mote-direct', 'mote-groups', 'mote-main-setup', 'mote-main-retention', 'mote-start'].includes(mode) ? { query: { [['mote-main-setup','mote-main-retention','mote-start'].includes(mode) ? 'mote-dialogue' : mode]: '1' } } : undefined)
@@ -34,7 +34,7 @@ app.whenReady().then(async () => {
   const resize = async (width, height) => { win.setContentSize(width, height); await until(`innerWidth===${width}&&innerHeight===${height}&&Math.round(document.querySelector('.mobile-app').getBoundingClientRect().height)===${height}`) }
   const tap = async (selector, label = selector, { scroll = true } = {}) => {
     if (scroll) await read(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({block:'nearest'})`)
-    if (mode === 'responsive-primary-workfaces' || topicDirectoryModes.slice(1).includes(mode)) await read(`Promise.allSettled(document.getAnimations().filter(a=>a.playState==='running'&&Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a=>a.finished))`)
+    if (['responsive-primary-workfaces', 'topic-reload'].includes(mode) || topicDirectoryModes.slice(1).includes(mode)) await read(`Promise.allSettled(document.getAnimations().filter(a=>a.playState==='running'&&Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a=>a.finished))`)
     await read('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
     await until(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});if(!n?.getClientRects().length)return false;const r=n.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit===n||n.contains(hit)})()`)
     const observed = await read(`(()=>{const nodes=[...document.querySelectorAll(${JSON.stringify(selector)})].filter(n=>n.getClientRects().length);if(nodes.length!==1)throw Error('Actual visible control must be unique: '+${JSON.stringify(selector)}+' ('+nodes.length+')');const n=nodes[0];if(${JSON.stringify(scroll)})n.scrollIntoView({block:'nearest'});const r=n.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2,hit=document.elementFromPoint(x,y);if(hit!==n&&!n.contains(hit))throw Error('Actual touch target is covered: '+${JSON.stringify(label)});window.mobileTapFacts={clicked:false,events:[]};window.mobileTapTarget=n;if(!window.mobileTapRecorder){window.mobileTapRecorder=true;for(const type of ['touchstart','touchend','click'])document.addEventListener(type,event=>{if(window.mobileTapTarget===event.target||window.mobileTapTarget?.contains(event.target)){window.mobileTapFacts.events.push({type,observedAt:performance.now()});if(type==='click')window.mobileTapFacts.clicked=true}},{capture:true})}return {x,y,label:n.getAttribute('aria-label')||n.textContent,tag:n.tagName,rect:r.toJSON(),disabled:!!n.disabled}})()`)
@@ -95,6 +95,11 @@ app.whenReady().then(async () => {
     await button('日常协作', '.mobile-mote-agents')
     await until('!!document.querySelector(".mobile-conversation-panel:not([hidden]) [contenteditable=true]")')
     assert.equal(await read('mobileProductScene.facts().record.selectedSessionId'), 'session-mote')
+  }
+  if (mode === 'topic-reload') {
+    await require('./topic-reload.cjs')({ win, read, until, resize, tap, button, capture, result, phase })
+    result.passed = true
+    return
   }
   if (mode === 'topic-organization') {
     await require('./topic-organization.cjs')({ win, read, until, resize, tap, button, capture, result })

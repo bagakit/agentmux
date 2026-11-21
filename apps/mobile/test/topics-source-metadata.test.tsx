@@ -44,7 +44,7 @@ it('actual App rejects a delayed original Source trail after that exact file is 
   sdk.client.forwardRpc = (async (method, input) => method === 'goal.ls' ? { goals: [], unavailable: [] } : f.rpc(method, input)) as typeof f.rpc
   await getDeviceWorkface().updatePresentation({ selectedSessionId: 'session-original', hostUrl: f.scope.origin, panel: 'conversation' }, {
     primary: 'topics', showSession: false, showGoalWork: false, identity: null, profile: null,
-    topics: { context: { categoryId: f.category.categoryId, topicId: f.topic.topicId, mode: 'knowledge' }, sources: [], knowledge: { topicId: f.topic.topicId, entryId: f.entry.entryId, view: 'read' } },
+    topics: { context: { categoryId: f.category.categoryId, topicId: f.topic.topicId, mode: 'knowledge' }, sources: [], knowledge: { topicId: f.topic.topicId, entryId: f.entry.entryId, view: 'read', expectedResource: f.expectedResource, sourceScope: f.scope } },
   })
   element = document.createElement('div'); document.body.append(element); root = createRoot(element)
   await act(async () => root!.render(<MobileApp restoreWorkface client={sdk.client} connection={{ state: 'connected', message: 'Original Host' }} platform={createBrowserPlatform()} />))
@@ -90,7 +90,7 @@ it('actual App opens a Markdown workspace-relative source link through the origi
   sdk.client.forwardRpc = (async (method, input) => method === 'goal.ls' ? { goals: [], unavailable: [] } : f.rpc(method, input)) as typeof f.rpc
   await getDeviceWorkface().updatePresentation({ selectedSessionId: 'session-original', hostUrl: f.scope.origin, panel: 'conversation' }, {
     primary: 'topics', showSession: false, showGoalWork: false, identity: null, profile: null,
-    topics: { context: { categoryId: f.category.categoryId, topicId: f.topic.topicId, mode: 'knowledge' }, sources: [], knowledge: { topicId: f.topic.topicId, entryId: f.entry.entryId, view: 'read' } },
+    topics: { context: { categoryId: f.category.categoryId, topicId: f.topic.topicId, mode: 'knowledge' }, sources: [], knowledge: { topicId: f.topic.topicId, entryId: f.entry.entryId, view: 'read', expectedResource: f.expectedResource, sourceScope: f.scope } },
   })
   element = document.createElement('div'); document.body.append(element); root = createRoot(element)
   await act(async () => root!.render(<MobileApp restoreWorkface client={sdk.client} connection={{ state: 'connected', message: 'Original Host' }} platform={createBrowserPlatform()} />))

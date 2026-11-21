@@ -1,3 +1,5 @@
+import { organizationCategory as retainOrganizationCategory } from '../../../src/recovery/topic-organization-drafts'
+import { mobileKnowledgeDraftKey } from '../../../src/recovery/knowledge-drafts'
 import { retainObjectReference } from '../../../src/recovery/presentation-route'
 declare const __AGENTMUX_MOBILE_PROJECT_APPEARANCE__: { kind: string; icon: string | null }
 declare const __AGENTMUX_MOBILE_PROVIDER_CATALOG__: ReturnType<AgentMuxHostedClient['catalog']>
@@ -18,7 +20,7 @@ import { MobileApp } from '../../../src/MobileApp'
 import { createMoteGroupCapture } from './mote-groups-fixture'
 import { auxiliaryDensityTimeline } from './auxiliary-density-fixture'
 import { createMoteDialogueCapture } from './mote-dialogue-fixture'
-import { MobileWebUpdateSafetyProvider } from '../../../src/mobile-web/update-safety'
+import { MobileWebUpdateSafetyProvider, useMobileWebUpdateSafety } from '../../../src/mobile-web/update-safety'
 import type { MobileWebPageObservation } from '../../../src/mobile-web/use-mobile-web-observation'
 import { createBrowserPlatform } from '../../../src/platform/browser'
 import { DeviceWorkfaceStore, emptyDeviceWorkface, getDeviceWorkface } from '../../../src/recovery/device-workface'
@@ -106,10 +108,14 @@ const joinedNotice = new URLSearchParams(location.search).get('mote-notice-join'
 const topicDirectoryRework = new URLSearchParams(location.search).has('topic-directory-rework')
 const topicDirectoryPlaceholders = new URLSearchParams(location.search).has('topic-directory-placeholders')
 const topicDirectoryConfidenceOrder = new URLSearchParams(location.search).has('topic-directory-confidence-order')
-const category = { categoryId: 'category-original', title: '产品与研究', hostId: 'host-original', spaceId: 'category-space', directoryPath: fixturePath(topicDirectoryRework ? '实验设计/分类' : 'category'), revision: 'category-revision' }
-const organizationFixture = new URLSearchParams(location.search).has('topic-organization')
+const topicReloadFixture = new URLSearchParams(location.search).has('topic-reload')
+let releaseTopicReloadWrite: (() => void) | undefined
+const category = { categoryId: topicReloadFixture ? '22222222-2222-4222-8222-222222222222' : 'category-original', title: '产品与研究', hostId: 'host-original', spaceId: 'category-space', directoryPath: fixturePath(topicDirectoryRework ? '实验设计/分类' : 'category'), revision: topicReloadFixture ? 'sha256:' + 'e'.repeat(64) : 'category-revision' }
+const organizationFixture = topicReloadFixture || new URLSearchParams(location.search).has('topic-organization')
 const organizationCategory = { ...category, categoryId: 'category-review', title: '资料整理', spaceId: 'category-review-space' }
-const topic = { topicId: 'topic-original', title: '让小实验更容易开始', summary: '保留依据，把讨论变成可以验证的一步。', hostId: 'host-original', zoneId: 'zone-other', directoryPath: fixturePath('other'), categorySpaceIds: ['category-space'], chatIds: ['tab-result'], spatialRevision: 1 }
+const topic = { topicId: topicReloadFixture ? 'view:topic-original' : 'topic-original', title: '让小实验更容易开始', summary: '保留依据，把讨论变成可以验证的一步。', hostId: 'host-original', zoneId: 'zone-other', directoryPath: fixturePath('other'), workspaceId: 'workspace-original', categorySpaceIds: ['category-space'], chatIds: ['tab-result'], spatialRevision: 1 }
+const knowledgeResource = { hostId: topic.hostId, workspaceId: topic.workspaceId, workspacePath: fixturePath('mote-resources'),
+  zoneId: topic.zoneId, zonePath: topic.directoryPath }
 const recoveredDirectoryTopic = { ...topic, title: '小实验的新结论', summary: '依据已经复核。' }
 const topicDirectoryFixture = topicDirectoryRework || topicDirectoryPlaceholders || topicDirectoryConfidenceOrder || new URLSearchParams(location.search).has('topic-directory-search')
 const sameNameCategory = { ...category, categoryId: 'category-other', spaceId: 'category-other-space', directoryPath: fixturePath('归档评估/分类') }
@@ -508,6 +514,12 @@ const client = {
   },
   forwardRpc: async (method: string, params: Record<string, unknown>, options?: { signal?: AbortSignal }) => {
     record(method, params)
+    if (topicReloadFixture && (method === 'topic.category.rename' || method === 'topic.knowledge.write')) {
+      if (method === 'topic.category.rename') await new Promise<void>(resolve => { releaseTopicReloadWrite = resolve })
+      if (method === 'topic.knowledge.write' && JSON.stringify(params.expectedResource) !== JSON.stringify(knowledgeResource))
+        throw Error('Wrong original Topic knowledge resource')
+      throw new Error('Controlled loss of the original write acknowledgement')
+    }
     const group = moteGroupsCapture?.(method, params)
     if (group !== undefined) return group
     if (composerFixture && (method === 'space.ls' || method === 'space.mote.dialogue.read')) await composerReads
@@ -577,7 +589,7 @@ const client = {
         message: '本次原 Focus 呈现资料未返回；原会话与位置保留。', recovery: '重新读取同一 Mac 的 Focus。' }] } }
     }
     if (method === 'space.ls' || method === 'space.inspect') return { catalog: responsiveWorkfaces ? selectSpatialCatalog(catalog, params.target as AgentMuxRpcParams<'space.ls'>['target']) : { ...catalog } }
-    if (method === 'app.snapshot') return { agents: [], projects: [], executors: [], workspaces: responsiveWorkfaces ? [{ workspaceId: 'workspace-original', hostId: 'host-original', name: '资料工作区', path: fixturePath('mote-resources'), kind: 'folder', projectId: null, repoPath: null, branch: null }] : [], unavailable: [] }
+    if (method === 'app.snapshot') return { agents: [], projects: [], executors: [], workspaces: responsiveWorkfaces || topicReloadFixture ? [{ workspaceId: 'workspace-original', hostId: 'host-original', name: '资料工作区', path: fixturePath('mote-resources'), kind: 'folder', projectId: null, repoPath: null, branch: null }] : [], unavailable: [] }
     if (method === 'agent.inspect') {
       if (inspectWait) await inspectWait
       if (inspectFails) throw Error('原生消耗读取暂不可用，原会话仍可使用。')
@@ -639,16 +651,35 @@ const client = {
       return { topics: directoryTopics, unavailable: [] }
     }
     if (method === 'topic.inspect') return { topic, unavailable: [] }
-    if (method === 'topic.knowledge.ls' || method === 'topic.knowledge.search') return { entries: responsiveWorkfaces ? [responsiveKnowledge(), responsiveSecondKnowledge()] : [knowledge], unavailable: [] }
+    if (method === 'topic.knowledge.ls' || method === 'topic.knowledge.search') return { entries: responsiveWorkfaces ? [responsiveKnowledge(), responsiveSecondKnowledge()] : [knowledge],
+      documents: [], unavailable: [], ...(params.includeEntryResources ? { entryResources: [{ topicId: topic.topicId, resource: knowledgeResource }] } : {}) }
     if (method === 'topic.knowledge.read') {
-      if (responsiveWorkfaces && params.entryId === '33333333-3333-4333-8333-333333333333') return { entry: responsiveSecondKnowledge() }
+      if (JSON.stringify(params.expectedResource) !== JSON.stringify(knowledgeResource)) throw Error('Wrong original Topic knowledge resource')
+      if (responsiveWorkfaces && params.entryId === '33333333-3333-4333-8333-333333333333') return { entry: responsiveSecondKnowledge(), resource: knowledgeResource }
       if (responsiveWorkfaces && params.entryId !== knowledge.entryId) throw Error('Wrong exact responsive knowledge entry')
-      return { entry: responsiveKnowledge() }
+      return { entry: responsiveKnowledge(), resource: knowledgeResource }
     }
     if (method === 'message.delivery.report') return { stored: true }
     throw Error('Unsupported controlled public method: ' + method)
   }
 } as unknown as AgentMuxHostedClient
+const alternateReloadCategory = { ...category, categoryId: '33333333-3333-4333-8333-333333333333',
+  spaceId: 'alternate-category-space', title: '另一个资料区', directoryPath: fixturePath('alternate-category') }
+const alternateReloadClient = {
+  ...client,
+  runtimeOwnerIdentity: () => ({ runtimeId: 'runtime-independent', ownerInstanceId: 'owner-independent', availability: 'connected' as const }),
+  forwardRpc: async (method: string, params: Record<string, unknown>) => {
+    if (method === 'topic.category.ls') {
+      record(method, { ...params, fixtureSource: 'independent' })
+      return { categories: [alternateReloadCategory], unavailable: [] }
+    }
+    if (method === 'topic.ls' || method === 'topic.inspect') {
+      record(method, { ...params, fixtureSource: 'independent' })
+      return method === 'topic.ls' ? { topics: [], unavailable: [] } : { topic: null, unavailable: [] }
+    }
+    return client.forwardRpc!(method as never, params as never)
+  }
+} as AgentMuxHostedClient
 if (!localStorage.getItem('mobile-product-fixture-initialized')) {
   localStorage.setItem('agentmux-mobile-home', densityWorkfacesFixture || exactFirstReadFixture || focusAvailabilityFixture ? 'focus' : 'mote')
   if (responsiveFixture || densityWorkfacesFixture || composerFixture || exactFirstReadFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture) {
@@ -708,11 +739,16 @@ const verifyWebUpdateConnection = async () => {
 }
 const agentLocationsOriginal = structuredClone(catalog)
 let heldAgentLocation: { wait: Promise<void>; release(): void; signal?: AbortSignal; pending: boolean } | undefined
+function TopicReloadUpdateControl() {
+  Object.assign(window, { topicReloadSafety: useMobileWebUpdateSafety() })
+  return null
+}
 function Scene() {
   const [, refresh] = useState(0)
   const [densityMount, remountDensity] = useState(0)
   const [unconfirmedClient, setUnconfirmedClient] = useState(false)
-  const [webUpdateScene, setWebUpdateScene] = useState(false)
+  const [alternateReload, setAlternateReload] = useState(false)
+  const [webUpdateScene, setWebUpdateScene] = useState(topicReloadFixture)
   const [connectScene, setConnectScene] = useState<MobileConnection | null>(null)
   Object.assign(window, { mobileProductScene: {
     acceptExactDirectory: (empty = false) => {
@@ -809,12 +845,47 @@ function Scene() {
     replaceMoteMain: () => { waiting.pendingInteraction = undefined; moteDialogueCapture!.replaceMain() },
     unconfirmMoteDialogue: () => moteDialogueCapture!.unconfirm(),
     prepareWebUpdate: () => setWebUpdateScene(true),
+    rejectTopicReloadWrite: () => { const release = releaseTopicReloadWrite; releaseTopicReloadWrite = undefined; release?.() },
+    selectTopicReloadKnowledgeSource: (independent: boolean) => {
+      if (!topicReloadFixture) throw Error('Only the Topics reload fixture may change this private connection')
+      setAlternateReload(independent)
+    },
+    activateIndependentManagement: async (active: boolean) => {
+      if (!topicReloadFixture) throw Error('Only the Topics reload fixture may switch its private management owner')
+      if (active) {
+        const owner = getDeviceWorkface(), { record } = owner.snapshot()
+        const original = record.topicOrganizationDrafts?.find(value => value.scope.runtimeId === 'runtime-original')
+        if (!original?.pending) throw Error('The original pending management request must already be retained')
+        const scope = { ...original.scope, runtimeId: 'runtime-independent' }
+        const seeded = await owner.editTopicOrganizationDraft(null, { scope, action: {
+          kind: 'category-rename', category: retainOrganizationCategory(alternateReloadCategory)
+        }, newId: '44444444-4444-4444-8444-444444444444', title: '另一连接的管理草稿', destination: null,
+          revision: alternateReloadCategory.revision, spatialRevision: 0, pending: null }, owner.recordIdentity())
+        if (!seeded.applied) throw Error('The independent fixture draft was not retained')
+      }
+      setAlternateReload(active)
+    },
     prepareCreationUpdate: () => { creationUpdateScene = true; setWebUpdateScene(true) },
     failCreationUpdatePreflight: () => {
       if (!rejectUpdatePreflight) throw Error('The original update preflight is not pending')
       const reject = rejectUpdatePreflight; rejectUpdatePreflight = null; reject()
     },
     readSavedWorkface: () => new DeviceWorkfaceStore(() => localStorage).snapshot(),
+    prepareLegacyTopicReloadDraft: async () => {
+      if (!topicReloadFixture) throw Error('Only the Topics reload fixture may seed its previous record format')
+      const owner = getDeviceWorkface(), { record } = owner.snapshot()
+      const draft = record.knowledgeDrafts?.[0], presentation = record.presentation, topics = presentation?.topics, reference = topics?.knowledge
+      if (!draft?.expectedResource || !presentation || !topics || !reference) throw Error('The original bound draft must exist before seeding the legacy fixture')
+      const { expectedResource, ...legacy } = draft
+      const { expectedResource: _boundReference, ...legacyReference } = reference
+      await owner.replaceBackup({ ...record,
+        knowledgeDrafts: [{ ...legacy, attempts: legacy.attempts.map(attempt => {
+          const { expectedResource: _boundRequest, ...input } = attempt.input
+          return { ...attempt, input }
+        }) }],
+        presentation: { ...presentation, topics: { ...topics, knowledge: { ...legacyReference,
+          draftKey: mobileKnowledgeDraftKey(draft.topicId, draft.entryId, draft.scope) } } } })
+    },
     prepareCooperationHostBoundaries: () => {
       const original = catalog.regions.find(value => value.regionId === 'region-waiting')!
       const tab = catalog.tabs.find(value => value.tabId === original.tabId)!
@@ -1044,7 +1115,7 @@ function Scene() {
   } })
   if (connectScene) return <MobileApp key={'connect-' + connectScene.state + String(connectScene.paired)} client={null} connection={connectScene} platform={platform}
     connectionPanel={connectScene.paired === false ? undefined : connectScene.state === 'unavailable' ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button type="button">重新检查连接</button></> : <p>连接会自动恢复。Mac 和手机保持在同一局域网即可。</p>} />
-  const app = <MobileApp key={densityMount} restoreWorkface={restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture} client={unconfirmedClient ? null : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={webUpdateScene ? webUpdateObservation : null} />
-  return webUpdateScene ? <MobileWebUpdateSafetyProvider verifyConnection={verifyWebUpdateConnection}>{app}</MobileWebUpdateSafetyProvider> : app
+  const app = <MobileApp key={densityMount} restoreWorkface={restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture || pendingDeliveryFixture || mailboxCurrentObservationFixture} client={unconfirmedClient ? null : alternateReload ? alternateReloadClient : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={webUpdateScene ? webUpdateObservation : null} />
+  return webUpdateScene ? <MobileWebUpdateSafetyProvider verifyConnection={verifyWebUpdateConnection}>{app}{topicReloadFixture && <TopicReloadUpdateControl />}</MobileWebUpdateSafetyProvider> : app
 }
 createRoot(document.getElementById('root')!).render(<Scene />)

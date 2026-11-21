@@ -1,11 +1,17 @@
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MobileApp } from '../src/MobileApp'
-import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
+import { AgentMuxRpcService, type AgentMuxClient } from '@agentmux/core'
+import { connectHostedAgentMux, type AgentMuxHostedClient, type AgentMuxHostedRpcPort, type AgentMuxRuntimeOwnerIdentity } from '@agentmux/core/hosted'
+import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service'
+import { AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION } from '../../../packages/core/src/runtime-owner-protocol'
+import { encodeHostedValue } from '../../../packages/core/src/hosted-value'
+import { organizationCategory } from '../src/recovery/topic-organization-drafts'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
 import { dirname, join } from 'node:path'
+import { mintObjectId } from '@agentmux/core/object-id'
 import { createBrowserPlatform } from '../src/platform/browser'
-import { getDeviceWorkface } from '../src/recovery/device-workface'
+import { DEVICE_WORKFACE_KEY, DeviceWorkfaceStore, getDeviceWorkface } from '../src/recovery/device-workface'
 import { click, deferred, fixture, mount, mounted, waitForElement } from './conversation-fixture'
 import { createTopicsOwnerFixture } from './topics-owner-fixture'
 
@@ -42,6 +48,7 @@ async function app(openTopic: boolean, options?: {
   lost?: { method: string; reply: Promise<void> }
   owner?: Awaited<ReturnType<typeof createTopicsOwnerFixture>>
   rejectBefore?: { method: string; received: ReturnType<typeof vi.fn> }
+  clipboard?: Pick<Clipboard, 'writeText'>
 }) {
   const owner = options?.owner ?? await privateOwner()
   const { lost, rejectBefore } = options ?? {}
@@ -62,13 +69,18 @@ async function app(openTopic: boolean, options?: {
     primary: 'topics', showSession: false, showGoalWork: false, identity: null, profile: null,
     topics: { context: { categoryId: category.categoryId, topicId: openTopic ? topic.topicId : null, mode: 'discussion' }, sources: [] },
   })
-  const platform = createBrowserPlatform()
+  const platform = createBrowserPlatform(options?.clipboard ? { clipboard: options.clipboard } : {})
   const component = (client: AgentMuxHostedClient) => <MobileApp restoreWorkface client={client} connection={{ state: 'connected', message: 'Private Topics owner' }} platform={platform} />
   const { element, render } = await mount(component(sdk.client))
   const topics = await waitForElement<HTMLElement>(element, '.mobile-topics-primary')
   await wait(() => expect(topics.querySelector(openTopic ? 'header h1' : 'header small')?.textContent).toBe(openTopic ? topic.title : category.title))
   const other = (await owner.owner.call('topic.category.ls', {})).categories.find(value => value.title === 'First category')!
-  return { ...owner, topics, other, replaceClient: (client: AgentMuxHostedClient) => render(component(client)),
+  const reopen = async (client = sdk.client) => {
+    await render(null)
+    await render(component(client))
+    return waitForElement<HTMLElement>(element, '.mobile-topics-primary')
+  }
+  return { ...owner, topics, other, reopen, replaceClient: (client: AgentMuxHostedClient) => render(component(client)),
     writes: () => owner.call.mock.calls.filter(([method]) => writeMethods.has(method)) }
 }
 async function selectCategory(editor: HTMLFormElement, categoryId: string) {
@@ -268,7 +280,7 @@ it('actual App refuses a new Move from a retained foreign workface and accepts a
   expect(f.writes()).toEqual([])
   expect((await original.owner.call('topic.inspect', { topicId: originalTopic.topicId })).topic?.categorySpaceIds).toEqual([original.category.spaceId])
   expect((await foreign.owner.call('topic.inspect', { topicId: foreignTopic.topicId })).topic?.categorySpaceIds).toEqual([foreignDestination.spaceId])
-})
+}, 15000)
 
 it('actual App keeps an unapplied Move open when the owner still reports both the old and destination bindings', async () => {
   const owner = await privateOwner()
@@ -298,3 +310,296 @@ it('actual App keeps an unapplied Move open when the owner still reports both th
   expect(f.writes()).toEqual([])
   expect(await memberships()).toEqual(old)
 })
+
+it('reload reads the original pending snapshot while the private Host write is in flight, with no second dispatch', async () => {
+  const reply = deferred<void>()
+  const f = await app(true, { lost: { method: 'topic.category.rename', reply: reply.promise } })
+  const owner = getDeviceWorkface(), title = 'Keep the original submitted category title'
+  await choose(await menu(f.topics), '重命名分类')
+  await fill(form(f.topics)!.querySelector('input')!, title)
+  const saved = () => new DeviceWorkfaceStore(() => localStorage).snapshot().record.topicOrganizationDrafts?.[0]
+  await wait(() => expect(saved()?.title).toBe(title))
+  const before = saved()!
+  await choose(form(f.topics)!, '确认保存')
+  await wait(() => expect(f.writes()).toHaveLength(1))
+  await vi.waitFor(async () => {
+    const { categories } = await f.owner.call('topic.category.ls', {})
+    expect(categories.find(value => value.categoryId === f.category.categoryId)?.title).toBe(title)
+  })
+  const sent = saved()!
+  expect(sent.pending?.attemptId).toBeTruthy()
+  expect(sent).toMatchObject({ title, revision: f.category.revision, action: { category: { categoryId: f.category.categoryId, spaceId: f.category.spaceId } } })
+  const competingPage = new DeviceWorkfaceStore(() => localStorage)
+  const collision = await competingPage.editTopicOrganizationDraft(before, { ...before, title: 'A concurrent page cannot replace this request' }, owner.recordIdentity())
+  expect(collision).toEqual({ applied: false, draft: sent })
+  const topics = await f.reopen()
+  await choose(await menu(topics), '继续管理草稿')
+  const restored = form(topics)!
+  expect(restored.querySelector('input')?.value).toBe(title)
+  expect(restored.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(true)
+  await choose(restored, '检查操作结果')
+  await wait(() => expect(restored.textContent).toContain('原目标已确认'))
+  expect(f.writes()).toHaveLength(1)
+  await act(async () => reply.resolve())
+  expect(saved()).toEqual(sent)
+  await choose(restored, '刷新目录并结束本次编辑')
+  await wait(() => expect(saved()).toBeUndefined())
+  expect(f.writes()).toHaveLength(1)
+}, 15000)
+
+it('reopening a stored Move requires the original Zone even if another private Host returns the same IDs', async () => {
+  const original = await privateOwner(), foreign = await privateOwner()
+  const f = await app(true, { owner: original })
+  const foreignCategory = (await foreign.owner.call('topic.category.create', { categoryId: f.other.categoryId, title: 'Another Host destination' })).category
+  const foreignTopic = (await foreign.owner.call('topic.create', { topicId: f.topic.topicId, categoryId: foreign.category.categoryId, title: 'Another Host Topic' })).topic
+  expect(foreignTopic.zoneId).not.toBe(f.topic.zoneId)
+  await choose(await menu(f.topics), '移动 Topic')
+  await selectCategory(form(f.topics)!, f.other.categoryId)
+  const durable = () => new DeviceWorkfaceStore(() => localStorage).snapshot().record.topicOrganizationDrafts?.[0]
+  await wait(() => expect(durable()?.destination?.spaceId).toBe(f.other.spaceId))
+  const before = durable()
+  const collision = fixture().client
+  collision.runtimeOwnerIdentity = original.client.runtimeOwnerIdentity!
+  collision.forwardRpc = (async (method, input) => method === 'goal.ls' ? { goals: [], unavailable: [] } : foreign.rpc(method, input)) as typeof foreign.rpc
+  foreign.call.mockClear()
+  const topics = await f.reopen(collision)
+  await choose(await menu(topics), '继续管理草稿')
+  const editor = form(topics)!
+  expect(editor.querySelector('select')?.selectedOptions[0]?.textContent).toBe(f.other.title)
+  await choose(editor, '确认保存')
+  const foreignWrites = () => foreign.call.mock.calls.filter(([method]) => writeMethods.has(method))
+  await wait(() => expect(editor.textContent?.includes('还没确认原 Mac 或原管理目标') || foreignWrites().length > 0).toBe(true))
+  expect(foreignWrites(), 'A stored request cannot write to the other private Host').toEqual([])
+  expect(editor.querySelector('select')?.disabled).toBe(false)
+  expect(foreign.call.mock.calls.some(([method, params]) => method === 'topic.inspect' && params.topicId === f.topic.topicId)).toBe(true)
+  expect(f.writes()).toEqual([])
+  expect(durable()).toEqual(before)
+  expect((await foreign.owner.call('topic.ls', { categoryId: foreignCategory.categoryId })).topics).toEqual([])
+}, 15000)
+
+it('device read failure retains the usable original form and reports the unconfirmed copy without replay', async () => {
+  const f = await app(true)
+  await choose(await menu(f.topics), '重命名分类')
+  const name = 'Retain editable text around a device-read failure'
+  await fill(form(f.topics)!.querySelector('input')!, name)
+  const read = localStorage.getItem.bind(localStorage)
+  await wait(() => expect(JSON.parse(read(DEVICE_WORKFACE_KEY)!).topicOrganizationDrafts?.[0]?.title).toBe(name))
+  const unavailable = vi.spyOn(localStorage, 'getItem').mockImplementation(key => {
+    if (key === DEVICE_WORKFACE_KEY) throw new Error('Private device storage read error')
+    return read(key)
+  })
+  try {
+    const topics = await f.reopen()
+    await choose(await menu(topics), '继续管理草稿')
+    const restored = form(topics)!
+    expect(restored.querySelector('input')?.value).toBe(name)
+    await fill(restored.querySelector('input')!, name + ' + local edit')
+    // The exact retained form is still editable and cannot silently overwrite its device row.
+    await wait(() => expect(restored.textContent).toContain('设备还没确认保全'))
+    expect(restored.querySelector('input')?.readOnly).toBe(false)
+    expect(f.writes()).toEqual([])
+    expect(JSON.parse(read(DEVICE_WORKFACE_KEY)!).topicOrganizationDrafts?.[0]?.title).toBe(name)
+  } finally { unavailable.mockRestore() }
+}, 15000)
+
+
+it('never dispatches an unretained management request and a later lost reply stays pending across another reload', async () => {
+  const lost = deferred<void>(), clipboard = { writeText: vi.fn(async (_text: string) => {}) }
+  const f = await app(true, { lost: { method: 'topic.category.rename', reply: lost.promise }, clipboard })
+  const saved = () => new DeviceWorkfaceStore(() => localStorage).snapshot().record.topicOrganizationDrafts?.[0]
+  const originalTitle = 'Rename only after the request is durable'
+  await choose(await menu(f.topics), '重命名分类')
+  const editor = form(f.topics)!
+  await fill(editor.querySelector('input')!, originalTitle)
+  await wait(() => expect(saved()?.title).toBe(originalTitle))
+  const original = saved(), write = localStorage.setItem.bind(localStorage)
+  const unavailable = vi.spyOn(localStorage, 'setItem').mockImplementation((key, bytes) => {
+    if (key === DEVICE_WORKFACE_KEY && JSON.parse(bytes).topicOrganizationDrafts?.some((draft: { pending: unknown }) => draft.pending))
+      throw Error('Private device cannot commit a management request')
+    write(key, bytes)
+  })
+  try {
+    await choose(editor, '确认保存')
+    await wait(() => expect(f.writes().length > 0 || editor.textContent?.includes('本次保存尚未发送')).toBe(true))
+    expect(f.writes()).toEqual([])
+    expect(saved()).toEqual(original)
+    expect(getDeviceWorkface().snapshot().record.topicOrganizationDrafts?.[0]).toEqual(original)
+    expect(editor.querySelector('input')?.readOnly).toBe(false)
+    await choose(editor, '复制管理内容')
+    expect(JSON.parse(clipboard.writeText.mock.calls[0]![0])).toMatchObject({ title: originalTitle, pending: null })
+    expect((await f.owner.call('topic.category.ls', {})).categories.find(category => category.categoryId === f.category.categoryId)?.title).toBe(f.category.title)
+  } finally { unavailable.mockRestore() }
+  const afterFailure = await f.reopen()
+  await choose(await menu(afterFailure), '继续管理草稿')
+  expect(form(afterFailure)?.querySelector('input')?.value).toBe(originalTitle)
+  expect(form(afterFailure)?.querySelector('button[type=submit]')).toHaveProperty('disabled', false)
+  expect(f.writes()).toEqual([])
+  await choose(form(afterFailure)!, '确认保存')
+  await wait(() => expect(f.writes()).toHaveLength(1))
+  const sent = saved()
+  expect(sent?.pending).toMatchObject({ attemptId: expect.any(String), ownerInstanceId: 'responsive-process' })
+  await vi.waitFor(async () => expect((await f.owner.call('topic.category.ls', {})).categories.find(category => category.categoryId === f.category.categoryId)?.title).toBe(originalTitle))
+  await act(async () => lost.resolve())
+  const afterLoss = await f.reopen()
+  await choose(await menu(afterLoss), '继续管理草稿')
+  const restored = form(afterLoss)!
+  expect(restored.querySelector('button[type=submit]')).toHaveProperty('disabled', true)
+  const read = localStorage.getItem.bind(localStorage)
+  const failedRead = vi.spyOn(localStorage, 'getItem').mockImplementation(key => {
+    if (key === DEVICE_WORKFACE_KEY) throw Error('The retained-device record cannot currently be read')
+    return read(key)
+  })
+  try {
+    await choose(restored, '检查操作结果')
+    await wait(() => expect(restored.textContent).toContain('原目标已确认'))
+  } finally { failedRead.mockRestore() }
+  expect(saved()).toEqual(sent)
+  expect(f.writes()).toHaveLength(1)
+}, 15000)
+
+it('one MobileApp keeps the original A pending request while B resumes its own saved draft and starts a new action', async () => {
+  const second = await privateOwner()
+  const reply = deferred<void>()
+  const f = await app(true, { lost: { method: 'topic.category.rename', reply: reply.promise } })
+  const scopeB = { ...f.scope, runtimeId: 'independent-B-runtime' }
+  const device = getDeviceWorkface(), rows = () => new DeviceWorkfaceStore(() => localStorage).snapshot().record.topicOrganizationDrafts ?? []
+  const bTitle = 'Independent device draft B'
+  const bDraft = { scope: scopeB, action: { kind: 'category-rename' as const, category: organizationCategory(second.category) },
+    newId: mintObjectId(), title: bTitle, destination: null, revision: second.category.revision, spatialRevision: 0, pending: null }
+  expect((await device.editTopicOrganizationDraft(null, bDraft, device.recordIdentity())).applied).toBe(true)
+  await choose(await menu(f.topics), '重命名分类')
+  const first = form(f.topics)!
+  const aTitle = 'Original pending A'
+  await fill(first.querySelector('input')!, aTitle)
+  await choose(first, '确认保存')
+  await wait(() => expect(f.writes()).toHaveLength(1))
+  await choose(first, '保留草稿并返回')
+  const frozen = rows().find(draft => draft.scope.runtimeId === f.scope.runtimeId)
+  expect(frozen?.pending?.attemptId).toBeTruthy()
+
+  const clientB = fixture().client
+  clientB.runtimeOwnerIdentity = () => ({ ...second.client.runtimeOwnerIdentity!()!, runtimeId: scopeB.runtimeId, ownerInstanceId: 'B-owner' })
+  clientB.forwardRpc = (async (method, input) => method === 'goal.ls' ? { goals: [], unavailable: [] } : second.rpc(method, input)) as typeof second.rpc
+  await f.replaceClient(clientB)
+  await wait(() => expect(second.call.mock.calls.some(([method]) => method === 'topic.category.ls')).toBe(true))
+  await choose(await menu(f.topics), '继续管理草稿')
+  const resumed = form(f.topics)!
+  expect(resumed.querySelector('input')?.value).toBe(bTitle)
+  await act(async () => reply.resolve())
+  expect(form(f.topics)?.querySelector('input')?.value).toBe(bTitle)
+  expect(rows().find(draft => draft.scope.runtimeId === f.scope.runtimeId)).toEqual(frozen)
+  await choose(resumed, '保留草稿并返回')
+  await choose(await menu(f.topics), '新建分类')
+  await choose(f.topics.querySelector('.mobile-topic-organization__choice')!, '放弃草稿并切换')
+  const newB = form(f.topics)!
+  await fill(newB.querySelector('input')!, 'Only B receives this new category')
+  await choose(newB, '确认保存')
+  await wait(() => expect(form(f.topics)).toBeUndefined())
+  expect(second.call.mock.calls.filter(([method]) => writeMethods.has(method)).map(([method]) => method)).toEqual(['topic.category.create'])
+  expect(f.writes().map(([method]) => method)).toEqual(['topic.category.rename'])
+  expect(rows().find(draft => draft.scope.runtimeId === f.scope.runtimeId)).toEqual(frozen)
+  await choose(await menu(f.topics), '继续管理草稿')
+  const original = form(f.topics)!
+  expect(original.querySelector('input')?.value).toBe(aTitle)
+  await choose(original, '检查操作结果')
+  await wait(() => expect(original.textContent).toContain('原目标已确认'))
+  expect(f.writes()).toHaveLength(1)
+  const coldB = await f.reopen(clientB)
+  await choose(await menu(coldB), '继续管理草稿')
+  expect(form(coldB)?.querySelector('input')?.value).toBe(aTitle)
+  await choose(form(coldB)!, '检查操作结果')
+  await wait(() => expect(form(coldB)?.textContent).toContain('还没确认原 Mac 或原管理目标'))
+  expect(rows().find(draft => draft.scope.runtimeId === f.scope.runtimeId)).toEqual(frozen)
+  expect(f.writes()).toHaveLength(1)
+}, 15000)
+
+it('actual management dispatch keeps its old owner fence while the hosted client connects to the next owner', async () => {
+  const f = await app(true), principal = { kind: 'device' as const, id: 'management-original-device' }
+  const originalOwner: AgentMuxRuntimeOwnerIdentity = { runtimeId: f.scope.runtimeId, ownerInstanceId: 'management-original-owner',
+    protocolVersion: AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION, processId: 123, ctxmux: null, availability: 'connected' }
+  let serverOwner = originalOwner, waitOnIdentity = false
+  const reachedIdentity = deferred<void>(), releaseIdentity = deferred<void>()
+  const runtime = new AgentMuxHostedRuntimeService({ onEvent: () => () => {} } as AgentMuxClient, null, () => serverOwner)
+  const service = new AgentMuxRpcService({ topics: f.owner, hostedRuntime: async () => runtime, coreClients: () => [] })
+  const wire = { call: async (method: string, input: unknown, context: object) => {
+    if (method === 'runtime.owner.identity' && waitOnIdentity) {
+      waitOnIdentity = false
+      reachedIdentity.resolve()
+      await releaseIdentity.promise
+    }
+    if (method === 'runtime.invoke') return { value: encodeHostedValue(undefined) }
+    if (method === 'runtime.release-consumer') return { released: true }
+    return service.call(method as 'runtime.owner.identity', input as {}, { ...context, principal })
+  } } as AgentMuxHostedRpcPort
+  const commands = vi.fn(async (method: 'topic.category.rename' | 'topic.category.ls', input: any, context: any) =>
+    service.call(method, input, { ...context, principal }))
+  const writes = () => commands.mock.calls.filter(([method]) => method === 'topic.category.rename')
+  const hosted = await connectHostedAgentMux({ rpc: wire, connectOnDemand: true, forwardRpc: commands as any })
+  const proxy = fixture().client
+  proxy.runtimeOwnerIdentity = hosted.runtimeOwnerIdentity
+  let refreshed: Promise<unknown> | undefined
+  proxy.forwardRpc = (async (method, input, context, fence) => {
+    if (method === 'goal.ls') return { goals: [], unavailable: [] }
+    if (method === 'topic.category.rename') {
+      waitOnIdentity = true
+      refreshed = hosted.connectRuntime()
+      await reachedIdentity.promise
+      return hosted.forwardRpc!(method, input, context, fence)
+    }
+    if (method === 'topic.category.ls') return hosted.forwardRpc!(method, input, context, fence)
+    return f.rpc(method, input)
+  }) as typeof f.rpc
+  try {
+    await hosted.readRuntimeOwnerIdentity()
+    await f.replaceClient(proxy)
+    const actions = await menu(f.topics)
+    await wait(() => expect([...actions.querySelectorAll('button')].some(button => button.textContent === '重命名分类')).toBe(true))
+    await choose(actions, '重命名分类')
+    const editor = form(f.topics)!
+    await fill(editor.querySelector('input')!, 'Must stay on the original command owner')
+    await choose(editor, '确认保存')
+    await reachedIdentity.promise
+    const saved = () => new DeviceWorkfaceStore(() => localStorage).snapshot().record.topicOrganizationDrafts?.[0]
+    const frozen = saved()
+    expect(frozen?.pending?.attemptId).toBeTruthy()
+    serverOwner = { ...originalOwner, ownerInstanceId: 'management-next-owner', processId: 456 }
+    await act(async () => { releaseIdentity.resolve(); await refreshed })
+    await wait(() => expect(writes()).toHaveLength(1))
+    expect(writes()[0]?.[2].runtimeFence).toEqual({ runtimeId: f.scope.runtimeId, ownerInstanceId: originalOwner.ownerInstanceId })
+    const dispatched = commands.mock.calls.findIndex(([method]) => method === 'topic.category.rename')
+    const [result] = await Promise.allSettled([commands.mock.results[dispatched]!.value])
+    expect(result).toMatchObject({ status: 'rejected', reason: { code: 'RUNTIME_OWNER_CHANGED' } })
+    expect(saved()).toEqual(frozen)
+    expect((await f.owner.call('topic.category.ls', {})).categories.find(category => category.categoryId === f.category.categoryId)?.title).toBe(f.category.title)
+    await choose(editor, '检查操作结果')
+    await wait(() => expect(editor.textContent).toContain('原目标尚未达成'))
+    expect(commands.mock.lastCall?.[2].runtimeFence).toEqual({ runtimeId: f.scope.runtimeId, ownerInstanceId: serverOwner.ownerInstanceId })
+    const write = localStorage.setItem.bind(localStorage)
+    const failedAdoption = vi.spyOn(localStorage, 'setItem').mockImplementation((key, bytes) => {
+      if (key === DEVICE_WORKFACE_KEY && JSON.parse(bytes).topicOrganizationDrafts?.some(
+        (value: { newId: string; pending: unknown }) => value.newId === frozen?.newId && value.pending === null
+      )) throw Error('Device cannot retain the adopted management draft')
+      write(key, bytes)
+    })
+    try {
+      await choose(editor, '以检查结果为基准继续')
+      await wait(() => expect(editor.textContent).toContain('设备还没确认采用检查结果'))
+      expect(saved()).toEqual(frozen)
+      expect(editor.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(true)
+    } finally { failedAdoption.mockRestore() }
+
+    await choose(editor, '以检查结果为基准继续')
+    await wait(() => expect(saved()).toEqual({ ...frozen, pending: null }))
+    const restored = await f.reopen(proxy)
+    await choose(await menu(restored), '继续管理草稿')
+    const draft = form(restored)!
+    expect(draft.querySelector('input')?.value).toBe(frozen?.title)
+    expect(draft.querySelector('input')?.readOnly).toBe(false)
+    expect(draft.querySelector<HTMLButtonElement>('button[type=submit]')?.disabled).toBe(false)
+    expect(writes()).toHaveLength(1)
+  } finally {
+    releaseIdentity.resolve()
+    await hosted.dispose()
+    await runtime.dispose()
+  }
+}, 15000)

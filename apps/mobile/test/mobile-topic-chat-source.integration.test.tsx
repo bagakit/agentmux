@@ -72,6 +72,7 @@ describe('actual App Knowledge Chat source consumes original Files and Markdown'
       title: '来源讨论 Topic', summary: '', categorySpaceIds: [categories[0]!.spaceId], chatIds: [firstChat, secondChat], spatialRevision: 1 }
     const knowledgeTopic: KnowledgeTopic = { ...sourceTopic, topicId: mintObjectId(), zoneId: knowledgeZone.zoneId, directoryPath: knowledgeZone.directoryPath,
       title: '准确第二知识 Topic', categorySpaceIds: [categories[1]!.spaceId], chatIds: [] }
+    const expectedResource = { hostId, workspaceId, workspacePath: path, zoneId: knowledgeZone.zoneId, zonePath: knowledgeZone.directoryPath }
     const source = { kind: 'topic' as const, topicId: sourceTopic.topicId, chatId: secondChat, threadId: secondRegion }
     const second: TopicKnowledge = { topicId: knowledgeTopic.topicId, entryId: mintObjectId(), title: '准确第二知识', content: '原第二知识正文',
       form: 'derived', certainty: 'proposal', sources: [source], revision: 'sha256:' + 'a'.repeat(64), updatedAt: 1 }
@@ -85,8 +86,8 @@ describe('actual App Knowledge Chat source consumes original Files and Markdown'
       if (method === 'topic.category.ls') return { categories, unavailable: [] }
       if (method === 'topic.ls') return { topics: params.categoryId === categories[1]!.categoryId ? [sourceTopic, knowledgeTopic] : [sourceTopic], unavailable: [] }
       if (method === 'topic.inspect') return { topic: params.topicId === sourceTopic.topicId ? sourceTopic : knowledgeTopic, unavailable: [] }
-      if (method === 'topic.knowledge.ls') return { entries: [first, second], documents: [], unavailable: [] }
-      if (method === 'topic.knowledge.read') return { entry: params.entryId === second.entryId ? second : first }
+      if (method === 'topic.knowledge.ls') return { entries: [first, second], entryResources: [{ topicId: knowledgeTopic.topicId, resource: expectedResource }], unavailable: [] }
+      if (method === 'topic.knowledge.read') return { entry: params.entryId === second.entryId ? second : first, resource: expectedResource }
       if (method === 'topic.knowledge.write') throw new Error('Original mounted save receipt unavailable')
       if (method === 'app.snapshot') return { workspaces: [{ workspaceId, hostId, name: '原文件 Workspace', path, kind: 'folder', projectId: null, repoPath: null, branch: null }], unavailable: [] }
       if (method === 'space.ls') return { catalog: params.target?.zoneId === sourceZone.zoneId ? catalog : { ...catalog, tabs: [], regions: [] } }
@@ -121,7 +122,7 @@ describe('actual App Knowledge Chat source consumes original Files and Markdown'
     await typeBody(knowledge, later)
     await waitFor(() => expect(owner.snapshot().record.knowledgeDrafts?.[0]?.content).toBe(later))
     const before = structuredClone(owner.snapshot().record.knowledgeDrafts![0]!), attempt = before.attempts[0]!
-    const input = { topicId: knowledgeTopic.topicId, entryId: second.entryId, expectedRevision: second.revision,
+    const input = { topicId: knowledgeTopic.topicId, entryId: second.entryId, expectedResource, expectedRevision: second.revision,
       title: second.title, content: sent, form: second.form, certainty: second.certainty, sources: [source] }
     expect(before.scope).toEqual({ origin: location.origin, runtimeId: 'original-chat-source-runtime', deviceHostId: hostId })
     expect(before.attempts).toHaveLength(1); expect(attempt.phase).toBe('unknown'); expect(attempt.input).toEqual(input)
@@ -157,7 +158,8 @@ describe('actual App Knowledge Chat source consumes original Files and Markdown'
     const frame = owner.snapshot().record.presentation!.topics!.sources[0]!
     expect(frame.source).toEqual(source)
     expect(frame.origin).toEqual({ categoryId: categories[1]!.categoryId, topicId: knowledgeTopic.topicId, mode: 'knowledge' })
-    expect(frame.originKnowledge).toEqual({ topicId: knowledgeTopic.topicId, entryId: second.entryId, view: 'read', draftKey: mobileKnowledgeDraftKey(knowledgeTopic.topicId, second.entryId, before.scope) })
+    expect(frame.originKnowledge).toEqual({ topicId: knowledgeTopic.topicId, entryId: second.entryId, view: 'read', expectedResource, sourceScope: before.scope,
+      draftKey: mobileKnowledgeDraftKey(knowledgeTopic.topicId, second.entryId, before.scope, expectedResource) })
     const fileReadsBeforeBack = readReceipts.length
     await click(button(topics, '返回知识'))
     await waitFor(() => { expect(knowledge.closest('[hidden]')).toBeNull(); expect(knowledge.querySelector('h2')?.textContent).toBe(second.title) })

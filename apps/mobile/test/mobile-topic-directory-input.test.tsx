@@ -5,6 +5,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MobileTopicOrganization } from '../src/topics/MobileTopicOrganization'
 import type { TopicsRpc } from '../src/topics/MobileTopicKnowledge'
+import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
+import { emptyDeviceWorkface, getDeviceWorkface } from '../src/recovery/device-workface'
+import './mobile-lan-crypto.setup'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const mounts: Array<{ root: Root; element: HTMLDivElement }> = []
@@ -389,11 +392,23 @@ it.each(['another RPC', 'another Zone'])('does not reuse confirmed copy for a fa
 
 it('keeps the exact organization draft and native attrs after an unknown original create without replaying it', async () => {
   const rpc = vi.fn(async (method: string) => { if (method === 'topic.category.create') throw Error('reply lost'); return { categories: [], unavailable: [] } }) as unknown as TopicsRpc
-  const element = await mount(<MobileTopicOrganization rpc={rpc} categories={[category]} category={null} topic={null} onChanged={vi.fn()} />)
-  await click(element, '新建分类'); const field = element.querySelector<HTMLInputElement>('[aria-label="分类或 Topic 名称"]')!
-  expect(field.maxLength).toBe(120); await fill(field, '  新的工作记录  '); await click(element, '确认保存')
-  expect(rpc).toHaveBeenCalledWith('topic.category.create', { categoryId: expect.any(String), title: '新的工作记录' })
-  expect(field.value).toBe('  新的工作记录  '); expect(element.textContent).toContain('操作未确认')
-  await click(element, '保留草稿并返回'); await click(element, '继续管理草稿'); expect(field.value).toBe('  新的工作记录  ')
-  await click(element, '检查操作结果'); expect(vi.mocked(rpc).mock.calls.filter(call => call[0] === 'topic.category.create')).toHaveLength(1)
+  const fence = { runtimeId: 'original-directory-runtime', ownerInstanceId: 'original-directory-owner' }
+  const source = { origin: 'http://10.0.0.5:8443', hostId: 'original-directory-device' }
+  const client = { forwardRpc: rpc, runtimeOwnerIdentity: () => ({ ...fence, availability: 'connected' }) } as AgentMuxHostedClient
+  await getDeviceWorkface().replaceBackup({ ...emptyDeviceWorkface(), hostUrl: source.origin, host: source })
+  try {
+    const element = await mount(<MobileTopicOrganization rpc={rpc} client={client} categories={[category]} category={null} topic={null} onChanged={vi.fn()} />)
+    const input = () => element.querySelector<HTMLInputElement>('[aria-label="分类或 Topic 名称"]')!
+    await click(element, '新建分类')
+    expect(input().maxLength).toBe(120); await fill(input(), '  新的工作记录  '); await click(element, '确认保存')
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(rpc).toHaveBeenCalledWith('topic.category.create', { categoryId: expect.any(String), title: '新的工作记录' }, undefined, fence)
+      expect(element.textContent).toContain('操作未确认')
+    })
+    expect(input().value).toBe('  新的工作记录  ')
+    await click(element, '保留草稿并返回'); await click(element, '继续管理草稿'); expect(input().value).toBe('  新的工作记录  ')
+    await click(element, '检查操作结果')
+    expect(vi.mocked(rpc).mock.calls.filter(call => call[0] === 'topic.category.create')).toHaveLength(1)
+  } finally { localStorage.clear() }
 })

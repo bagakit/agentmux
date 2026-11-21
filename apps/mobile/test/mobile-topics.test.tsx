@@ -21,9 +21,14 @@ beforeEach(async () => {
   await getDeviceWorkface().replaceBackup({ ...emptyDeviceWorkface(), hostUrl: hostScope.origin,
     host: { origin: hostScope.origin, hostId: hostScope.deviceHostId } })
 })
+const draftFence = { runtimeId: hostScope.runtimeId, ownerInstanceId: 'original-topic-process' }
+const hostedClients = new WeakMap<TopicsRpc, AgentMuxHostedClient>()
 function hosted(rpc: TopicsRpc): AgentMuxHostedClient {
-  return { forwardRpc: rpc, runtimeOwnerIdentity: () => ({ runtimeId: hostScope.runtimeId,
-    ownerInstanceId: 'original-topic-process', availability: 'connected' }) } as unknown as AgentMuxHostedClient
+  const saved = hostedClients.get(rpc)
+  if (saved) return saved
+  const client = { forwardRpc: rpc, runtimeOwnerIdentity: () => ({ ...draftFence, availability: 'connected' }) } as unknown as AgentMuxHostedClient
+  hostedClients.set(rpc, client)
+  return client
 }
 async function waitFor(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 10000 }) }
 async function mount(node: ReactNode) {
@@ -49,7 +54,18 @@ const category = { categoryId: 'category-original', title: '原分类', hostId: 
 const topic = { topicId: 'view:original', title: '同名 Topic', summary: '原一句说明', hostId: 'host', zoneId: 'zone-exact', directoryPath: fixturePath("topic"), categorySpaceIds: ['category-space'], chatIds: ['tab-second', 'tab-first'], spatialRevision: 17 }
 const knowledge: TopicKnowledge = { topicId: topic.topicId, entryId: '11111111-1111-4111-8111-111111111111', title: '原知识', content: '# 原正文\n\n完整内容', form: 'reference', certainty: 'fact', revision: 'sha256:' + '1'.repeat(64), updatedAt: _reshape_fixtureEpoch(0, 0, 123),
   sources: [{ kind: 'survey', zoneId: 'other-zone', tabId: 'other-tab', regionId: 'other-region' }, { kind: 'note', noteId: 'note-original', blockId: 'block-original' }] }
-function rpcMock(implementation: (method: string, params: any) => Promise<unknown>) { return vi.fn(implementation) as unknown as TopicsRpc }
+const expectedResource = { hostId: topic.hostId, workspaceId: 'topics-workspace', workspacePath: fixturePath('workspace'),
+  zoneId: topic.zoneId, zonePath: topic.directoryPath }
+function rpcMock(implementation: (method: string, params: any) => Promise<unknown>) {
+  return vi.fn(async (method, params) => {
+    const result = await implementation(method, params) as Record<string, any>
+    if (method === 'topic.knowledge.ls' || method === 'topic.knowledge.search') return {
+      ...result, entryResources: [...new Set<string>(result.entries.map((entry: TopicKnowledge) => entry.topicId))].map(topicId => ({ topicId, resource: expectedResource }))
+    }
+    if (method === 'topic.knowledge.read' || method === 'topic.knowledge.write') return { ...result, resource: expectedResource }
+    return result
+  }) as unknown as TopicsRpc
+}
 
 describe('original Topic mobile consumers', () => {
   it('returns a Topic source to its owning origin only after knowledge and organization back layers', async () => {
@@ -59,7 +75,7 @@ describe('original Topic mobile consumers', () => {
     let navigation!: TopicsNavigationController
     const back = vi.fn()
     const { element } = await mount(<TopicsTestSurface onController={value => { navigation = value }} initialRoute={{ context: { categoryId: category.categoryId, topicId: topic.topicId, mode: 'discussion' }, sources: [{ source: { kind: 'topic', topicId: topic.topicId }, origin: { categoryId: category.categoryId, topicId: null, mode: 'discussion' } }] }}
-      rpc={rpc} onIntent={vi.fn()} renderWorkface={() => <div>准确原讨论</div>} openSource={vi.fn()} onBackChange={back} />)
+      rpc={rpc} onIntent={vi.fn()} renderWorkface={() => <div>准确原讨论</div>} openSource={vi.fn()} onBackChange={back} client={hosted(rpc)} />)
     const goBack = async () => act(async () => back.mock.calls.at(-1)![0]())
     await click(button(element, '知识')); await click(button(element, '原知识事实')); await click(button(element, '编辑知识'))
     const draft = element.querySelector<HTMLTextAreaElement>('[aria-label="知识正文"]')!
@@ -124,7 +140,7 @@ describe('original Topic mobile consumers', () => {
     await input(draft, '原对象和修订上的未保存正文')
     await click(button(view.element, '保存知识'))
     await waitFor(() => expect(view.element.textContent).toContain('保存未确认'))
-    expect(rpc).toHaveBeenCalledWith('topic.knowledge.write', expect.objectContaining({ topicId: topic.topicId, entryId: knowledge.entryId, expectedRevision: knowledge.revision, sources: knowledge.sources }))
+    expect(rpc).toHaveBeenCalledWith('topic.knowledge.write', expect.objectContaining({ topicId: topic.topicId, entryId: knowledge.entryId, expectedRevision: knowledge.revision, sources: knowledge.sources }), undefined, draftFence)
     await act(async () => navigation.send({ type: 'source-open', source: { kind: 'topic', topicId: other.topicId } }))
     expect(view.element.querySelector('header h1')?.textContent).toBe('来源 Topic')
     await act(async () => navigation.send({ type: 'source-leave' }))
@@ -163,7 +179,7 @@ describe('original Topic mobile consumers', () => {
       : method === 'topic.ls' ? { topics: [topic], unavailable: [] }
       : method === 'topic.knowledge.ls' ? { entries: [knowledge], unavailable: [] } : { entry: knowledge })
     const back = vi.fn(), open = vi.fn(), workface = vi.fn(() => <div>原讨论工作面</div>), source = vi.fn()
-    const renderTopics = (visible = true) => <TopicsTestSurface rpc={rpc} visible={visible} onIntent={open} renderWorkface={workface} openSource={source} onBackChange={back} />
+    const renderTopics = (visible = true) => <TopicsTestSurface rpc={rpc} visible={visible} onIntent={open} renderWorkface={workface} openSource={source} onBackChange={back} client={hosted(rpc)} />
     const view = await mount(renderTopics())
     const visibleButton = (text: string) => [...view.element.querySelectorAll<HTMLButtonElement>('button')].find(value => value.textContent === text && !value.closest('[hidden]'))!
     const goBack = async () => { const handler = back.mock.calls.at(-1)![0]; expect(handler).toBeTypeOf('function'); await act(async () => handler()) }
@@ -203,7 +219,7 @@ describe('original Topic mobile consumers', () => {
       : method === 'topic.ls' ? { topics: [topic, other], unavailable: [] }
       : method === 'topic.knowledge.ls' ? { entries: [params.topicId === topic.topicId ? knowledge : secondKnowledge], unavailable: [] }
       : { entry: params.topicId === topic.topicId ? knowledge : secondKnowledge })
-    const back = vi.fn(), view = await mount(<TopicsTestSurface rpc={rpc} onIntent={vi.fn()} renderWorkface={() => null} openSource={vi.fn()} onBackChange={back} />)
+    const back = vi.fn(), view = await mount(<TopicsTestSurface rpc={rpc} onIntent={vi.fn()} renderWorkface={() => null} openSource={vi.fn()} onBackChange={back} client={hosted(rpc)} />)
     const visibleButton = (text: string) => [...view.element.querySelectorAll<HTMLButtonElement>('button')].find(value => value.textContent === text && !value.closest('[hidden]'))!
     await click(visibleButton('原分类')); await click(visibleButton('同名 Topic原一句说明')); await click(visibleButton('知识')); await click(visibleButton('原知识事实')); await click(visibleButton('编辑知识'))
     await click(view.element.querySelector<HTMLButtonElement>('[aria-label="返回分类目录"]')!)
@@ -226,7 +242,7 @@ describe('original Topic mobile consumers', () => {
       : method === 'topic.knowledge.ls' ? { entries: [knowledge], unavailable: [] }
       : await new Promise(done => { resolve = done }))
     const back = vi.fn(), workface = vi.fn(() => null)
-    const { element } = await mount(<TopicsTestSurface rpc={rpc} onIntent={vi.fn()} renderWorkface={workface} openSource={vi.fn()} onBackChange={back} />)
+    const { element } = await mount(<TopicsTestSurface rpc={rpc} onIntent={vi.fn()} renderWorkface={workface} openSource={vi.fn()} onBackChange={back} client={hosted(rpc)} />)
     await click(button(element, '原分类')); await click(button(element, '同名 Topic原一句说明')); await click(button(element, '知识')); await click(button(element, '原知识事实'))
     expect(element.querySelector('.mobile-topic-reading')?.textContent).toContain('正在读取正文')
     // The selected ID is already a detail reference while its body is pending:
@@ -304,33 +320,33 @@ describe('original Topic mobile consumers', () => {
   it('searches All Topics explicitly, reads exact entry content and sends untouched source references', async () => {
     const rpc = rpcMock(async method => method === 'topic.knowledge.search' ? { entries: [knowledge], unavailable: [] } : { entry: knowledge })
     const source = vi.fn()
-    const { element } = await mount(<KnowledgeTestSurface rpc={rpc} title="All Topics" openSource={source} />)
+    const { element } = await mount(<KnowledgeTestSurface rpc={rpc} title="All Topics" openSource={source} client={hosted(rpc)} />)
     expect(rpc).not.toHaveBeenCalled()
     await input(element.querySelector('input')!, '原知识'); await click(button(element, '搜索'))
-    expect(rpc).toHaveBeenCalledWith('topic.knowledge.search', { query: '原知识' })
+    expect(rpc).toHaveBeenCalledWith('topic.knowledge.search', { query: '原知识', includeEntryResources: true }, undefined, draftFence)
     await click(button(element, '原知识事实 · view:original'))
-    expect(rpc).toHaveBeenCalledWith('topic.knowledge.read', { topicId: topic.topicId, entryId: knowledge.entryId })
+    expect(rpc).toHaveBeenCalledWith('topic.knowledge.read', { topicId: topic.topicId, entryId: knowledge.entryId, expectedResource }, undefined, draftFence)
     expect(element.querySelector('article h1')?.textContent).toBe('原正文')
     await click(button(element, '研究')); expect(source).toHaveBeenCalledWith(knowledge.sources[0])
     await click(button(element, '笔记 / 块')); expect(source).toHaveBeenCalledWith(knowledge.sources[1])
   })
   it('keeps original revision and sources on editing, never infers a newer target', async () => {
     const saved = vi.fn(), rpc = rpcMock(async (_method, params) => {
-      const { expectedRevision: _revision, ...payload } = params
+      const { expectedResource: _resource, expectedRevision: _revision, ...payload } = params
       return { entry: { ...knowledge, ...payload, revision: 'sha256:' + '2'.repeat(64) }, diskDurability: 'confirmed' }
     }), client = hosted(rpc)
-    const view = await mount(<MobileTopicKnowledgeEditor rpc={rpc} client={client} connected target={{ topicId: topic.topicId, entry: knowledge }} onClose={vi.fn()} onSaved={saved} />)
+    const view = await mount(<MobileTopicKnowledgeEditor rpc={rpc} client={client} connected target={{ topicId: topic.topicId, entry: knowledge, expectedResource }} onClose={vi.fn()} onSaved={saved} />)
     await input(view.element.querySelector('textarea')!, '修改后的完整正文')
     await view.render(<MobileTopicKnowledgeEditor rpc={rpc} client={client} connected target={{ topicId: 'view:later' }} onClose={vi.fn()} onSaved={saved} />)
     await click(button(view.element, '保存知识'))
     await waitFor(() => expect(saved).toHaveBeenCalledOnce())
-    expect(rpc).toHaveBeenCalledWith('topic.knowledge.write', expect.objectContaining({ topicId: topic.topicId, entryId: knowledge.entryId, expectedRevision: knowledge.revision, sources: knowledge.sources, content: '修改后的完整正文' }))
+    expect(rpc).toHaveBeenCalledWith('topic.knowledge.write', expect.objectContaining({ topicId: topic.topicId, entryId: knowledge.entryId, expectedRevision: knowledge.revision, sources: knowledge.sources, content: '修改后的完整正文' }), undefined, draftFence)
     expect(saved).toHaveBeenCalledOnce()
   })
   it('retains a failed new draft and checks the same entry before an explicit retry', async () => {
     const checkedRevision = 'sha256:' + '2'.repeat(64)
     const rpc = rpcMock(async (method, params) => { if (method === 'topic.knowledge.write') throw new Error('response lost'); return { entry: { ...knowledge, entryId: params.entryId, revision: checkedRevision } } })
-    const { element } = await mount(<MobileTopicKnowledgeEditor rpc={rpc} client={hosted(rpc)} connected target={{ topicId: topic.topicId }} onClose={vi.fn()} onSaved={vi.fn()} />)
+    const { element } = await mount(<MobileTopicKnowledgeEditor rpc={rpc} client={hosted(rpc)} connected target={{ topicId: topic.topicId, expectedResource }} onClose={vi.fn()} onSaved={vi.fn()} />)
     await input(element.querySelector('input')!, '新知识'); await input(element.querySelector('textarea')!, '保留的草稿')
     await click(button(element, '保存知识'))
     await waitFor(() => expect(element.textContent).toContain('保存未确认'))
@@ -338,51 +354,67 @@ describe('original Topic mobile consumers', () => {
     expect(first.expectedRevision).toBeNull(); expect(first.entryId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/)
     expect(element.querySelector('textarea')?.value).toBe('保留的草稿'); expect(button(element, '保存知识').disabled).toBe(true)
     await click(button(element, '检查保存结果'))
-    expect(rpc).toHaveBeenLastCalledWith('topic.knowledge.read', { topicId: topic.topicId, entryId: first.entryId })
+    expect(rpc).toHaveBeenLastCalledWith('topic.knowledge.read', { topicId: topic.topicId, entryId: first.entryId, expectedResource }, undefined, draftFence)
     await click(button(element, '以检查结果为基准继续编辑'))
     await waitFor(() => expect(button(element, '保存知识').disabled).toBe(false))
     expect(vi.mocked(rpc).mock.calls.filter(value => value[0] === 'topic.knowledge.write')).toHaveLength(1)
     await click(button(element, '保存知识'))
     await waitFor(() => expect(vi.mocked(rpc).mock.calls.filter(value => value[0] === 'topic.knowledge.write')).toHaveLength(2))
-    expect(rpc).toHaveBeenLastCalledWith('topic.knowledge.write', expect.objectContaining({ entryId: first.entryId, expectedRevision: checkedRevision, content: '保留的草稿' }))
+    expect(rpc).toHaveBeenLastCalledWith('topic.knowledge.write', expect.objectContaining({ entryId: first.entryId, expectedRevision: checkedRevision, content: '保留的草稿' }), undefined, draftFence)
   })
   it('ignores a late body read after leaving its scope and never starts an Agent', async () => {
     let resolve!: (value: unknown) => void
     const rpc = rpcMock(async method => method === 'topic.knowledge.ls' ? { entries: [knowledge], unavailable: [] } : await new Promise(value => { resolve = value }))
-    const view = await mount(<KnowledgeTestSurface rpc={rpc} scopeTopicId={topic.topicId} title="原 Topic" openSource={vi.fn()} />)
+    const view = await mount(<KnowledgeTestSurface rpc={rpc} scopeTopicId={topic.topicId} title="原 Topic" openSource={vi.fn()} client={hosted(rpc)} />)
     await click(button(view.element, '原知识事实'))
-    await view.render(<KnowledgeTestSurface rpc={rpc} scopeTopicId="view:later" title="后来 Topic" openSource={vi.fn()} />)
+    await view.render(<KnowledgeTestSurface rpc={rpc} scopeTopicId="view:later" title="后来 Topic" openSource={vi.fn()} client={hosted(rpc)} />)
     await act(async () => resolve({ entry: knowledge }))
     expect(view.element.querySelector('article')).toBeNull()
     expect(vi.mocked(rpc).mock.calls.map(value => value[0])).toEqual(['topic.knowledge.ls', 'topic.knowledge.read', 'topic.knowledge.ls'])
   })
+  const managementCategory = { ...category, categoryId: '33333333-3333-4333-8333-333333333333',
+    revision: 'sha256:' + '3'.repeat(64) }
   it('moves the exact Topic at its observed spatial revision to the selected category', async () => {
-    const rpc = rpcMock(async () => ({ topic, diskDurability: 'confirmed' })), changed = vi.fn()
-    const { element } = await mount(<MobileTopicOrganization rpc={rpc} category={category} categories={[category]} topic={{ topic, rpc }} onChanged={changed} />)
+    const rpc = rpcMock(async method => method === 'topic.category.ls'
+      ? { categories: [managementCategory], unavailable: [] } : { topic, unavailable: [], diskDurability: 'confirmed' })
+    const changed = vi.fn()
+    const { element } = await mount(<MobileTopicOrganization rpc={rpc} client={hosted(rpc)} category={managementCategory}
+      categories={[managementCategory]} topic={{ topic, rpc }} onChanged={changed} />)
     await click(button(element, '移动 Topic'))
     expect(element.querySelector('.mobile-topic-organization > .mobile-topics-actions')).toBeNull()
-    await act(async () => { const select = element.querySelector('select')!; select.value = category.categoryId; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    await act(async () => { const select = element.querySelector('select')!; select.value = managementCategory.categoryId; select.dispatchEvent(new Event('change', { bubbles: true })) })
     await click(button(element, '保留草稿并返回'))
     expect(element.querySelector('.mobile-topic-organization > .mobile-topics-actions')).not.toBeNull()
-    expect(element.querySelector('select')?.value).toBe(category.categoryId)
+    expect(element.querySelector('select')).toBeNull()
     await click(button(element, '继续管理草稿'))
     expect(element.querySelector('.mobile-topic-organization > .mobile-topics-actions')).toBeNull()
-    expect(element.querySelector('select')?.value).toBe(category.categoryId)
+    expect(element.querySelector('select')?.value).toBe(managementCategory.categoryId)
     await click(button(element, '确认保存'))
-    expect(rpc).toHaveBeenCalledExactlyOnceWith('topic.move', { topicId: topic.topicId, categoryId: category.categoryId, expectedRevision: topic.spatialRevision })
-    expect(changed).toHaveBeenCalledOnce()
+    await waitFor(() => expect(changed).toHaveBeenCalledOnce())
+    expect(vi.mocked(rpc).mock.calls).toEqual([
+      ['topic.inspect', { topicId: topic.topicId }, undefined, draftFence],
+      ['topic.category.ls', {}, undefined, draftFence],
+      ['topic.move', { topicId: topic.topicId, categoryId: managementCategory.categoryId, expectedRevision: topic.spatialRevision }, undefined, draftFence],
+    ])
   })
   it('checks an unconfirmed create by its original new Topic ID and allows explicit continuation without inventing another identity', async () => {
-    const rpc = rpcMock(async (method, params) => { if (method === 'topic.create') throw new Error('response lost'); return { topic: null, unavailable: [] } })
-    const { element } = await mount(<MobileTopicOrganization rpc={rpc} category={category} categories={[category]} topic={null} onChanged={vi.fn()} />)
+    const rpc = rpcMock(async method => {
+      if (method === 'topic.create') throw new Error('response lost')
+      if (method === 'topic.category.ls') return { categories: [managementCategory], unavailable: [] }
+      return { topic: null, unavailable: [] }
+    })
+    const { element } = await mount(<MobileTopicOrganization rpc={rpc} client={hosted(rpc)} category={managementCategory}
+      categories={[managementCategory]} topic={null} onChanged={vi.fn()} />)
     await click(button(element, '新建 Topic')); await input(element.querySelector('input')!, '新 Topic'); await click(button(element, '确认保存'))
-    const original = vi.mocked(rpc).mock.calls[0]![1] as { topicId: string }
+    await waitFor(() => expect(element.textContent).toContain('操作未确认'))
+    const creates = () => vi.mocked(rpc).mock.calls.filter(([method]) => method === 'topic.create')
+    const original = creates()[0]![1] as { topicId: string }
     expect(original.topicId).toMatch(/^[1-9A-HJ-NP-Za-km-z]{12}$/)
     await click(button(element, '检查操作结果'))
-    expect(rpc).toHaveBeenLastCalledWith('topic.inspect', { topicId: original.topicId })
+    expect(rpc).toHaveBeenLastCalledWith('topic.inspect', { topicId: original.topicId }, undefined, draftFence)
     await click(button(element, '以检查结果为基准继续'))
-    expect(button(element, '确认保存').disabled).toBe(false)
-    expect(vi.mocked(rpc).mock.calls.filter(value => value[0] === 'topic.create')).toHaveLength(1)
+    await waitFor(() => expect(button(element, '确认保存').disabled).toBe(false))
+    expect(creates()).toHaveLength(1)
   })
 })
 

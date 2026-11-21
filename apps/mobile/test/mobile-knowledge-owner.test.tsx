@@ -1,15 +1,20 @@
+import { ClientUiProvider } from '@agentmux/client-ui/platform'
+import { createBrowserPlatform } from '../src/platform/browser'
 import { KnowledgeTestSurface } from './topics-navigation-fixture'
 import './mobile-lan-crypto.setup'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
-import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AgentMuxRpcService, type ExecutionHost } from '@agentmux/core'
+import { AgentMuxRpcService, type AgentMuxClient, type ExecutionHost } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
-import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
-import type { TopicKnowledge, TopicKnowledgeWrite } from '@agentmux/core/control'
+import { connectHostedAgentMux, type AgentMuxHostedClient, type AgentMuxHostedRpcPort, type AgentMuxRuntimeOwnerIdentity } from '@agentmux/core/hosted'
+import { AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION } from '../../../packages/core/src/runtime-owner-protocol'
+import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service'
+import { encodeHostedValue } from '../../../packages/core/src/hosted-value'
+import type { TopicKnowledge, TopicKnowledgeResource, TopicKnowledgeWrite } from '@agentmux/core/control'
 import { ScratchTopics } from '../../desktop/src/main/scratch-topics'
 import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
@@ -24,7 +29,7 @@ vi.mock('electron', () => ({ nativeImage: { createFromBuffer: () => { throw new 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const scope = { origin: 'http://192.168.0.10:8443', runtimeId: 'original-knowledge-runtime', deviceHostId: 'original-device-host' }
 const topicId = 'view:mobile-knowledge-owner', firstId = '11111111-1111-4111-8111-111111111111', entryId = '22222222-2222-4222-8222-222222222222'
-let directory: string, topicDirectory: string, files: WorkspaceFiles, owner: TopicKnowledgeOwner, service: AgentMuxRpcService, entry: TopicKnowledge
+let directory: string, topicDirectory: string, files: WorkspaceFiles, owner: TopicKnowledgeOwner, service: AgentMuxRpcService, entry: TopicKnowledge, expectedResource: TopicKnowledgeResource
 let fault = false
 const mounts: { root: Root; element: HTMLDivElement }[] = []
 beforeAll(async () => {
@@ -36,7 +41,9 @@ beforeAll(async () => {
   owner = new TopicKnowledgeOwner(scratch, files, () => workspace)
   owner.setSpatialPort(new TopicSpatialOwner({ state, workspace: () => workspace, topics: () => owner.listTopicSnapshots(),
     categories: () => owner.listCategories(), ensureDefaultCategory: () => owner.ensureDefaultCategoryContent() }))
-  service = new AgentMuxRpcService({ topics: owner, coreClients: () => [] })
+  service = new AgentMuxRpcService({ topics: owner, coreClients: () => [], snapshot: async () => ({ workspaces: [{
+    workspaceId: workspace.id, hostId: workspace.hostId, name: workspace.name, path: workspace.path, kind: 'folder', projectId: null, repoPath: null, branch: null
+  }] }) })
   topicDirectory = (await owner.call('topic.create', { topicId, title: '原真实 Knowledge Topic' })).topic.directoryPath
   await owner.call('topic.knowledge.write', { topicId, entryId: firstId, title: '首条无关知识', content: '不能按第一条代替原对象',
     form: 'derived', certainty: 'fact', sources: [], expectedRevision: null })
@@ -44,6 +51,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   fault = false; localStorage.clear()
   await getDeviceWorkface().replaceBackup({ ...emptyDeviceWorkface(), hostUrl: scope.origin, host: { origin: scope.origin, hostId: scope.deviceHostId } })
+  expectedResource = (await owner.call('topic.knowledge.ls', { topicId, includeEntryResources: true })).entryResources![0]!.resource
   const current = await owner.call('topic.knowledge.read', { topicId, entryId })
   entry = (await owner.call('topic.knowledge.write', { topicId, entryId, title: '准确第二知识', content: '原基线完整正文',
     form: 'reference', certainty: 'fact', sources: [{ kind: 'topic', topicId, chatId: 'original-chat', threadId: 'original-thread' }],
@@ -55,18 +63,19 @@ afterEach(async () => {
 })
 afterAll(async () => { await files?.dispose(); if (directory) await rm(directory, { recursive: true, force: true }) })
 async function waitFor(check: () => void) { await vi.waitFor(async () => { await act(async () => {}); check() }, { timeout: 10000 }) }
-async function mount(options: { draftKey?: string; restored?: boolean; scopeSurface?: MobileKnowledgeReference; offline?: boolean } = {}) {
-  const forwardRpc = vi.fn((method: any, input: any) => service.call(method, input, { principal: { kind: 'device', id: 'controlled-original-device' } }))
+async function mount(options: { draftKey?: string; restored?: boolean; scopeSurface?: MobileKnowledgeReference; offline?: boolean; client?: AgentMuxHostedClient } = {}) {
+  const forwardRpc = vi.fn((method: any, input: any, _context?: unknown, _fence?: unknown) => service.call(method, input, { principal: { kind: 'device', id: 'controlled-original-device' } }))
   let identity = { runtimeId: scope.runtimeId, ownerInstanceId: 'original-process', availability: 'connected' }
-  const client = { forwardRpc, runtimeOwnerIdentity: () => identity } as unknown as AgentMuxHostedClient
+  const client = options.client ?? { forwardRpc, runtimeOwnerIdentity: () => identity } as unknown as AgentMuxHostedClient
   const onSaved = vi.fn(), onReferenceChange = vi.fn(), onDraftKeyChange = vi.fn()
+  const writeText = vi.fn(async (_text: string) => {}), platform = createBrowserPlatform({ clipboard: { writeText } })
   const element = document.createElement('div'); document.body.append(element)
   const root = createRoot(element); mounts.push({ root, element })
-  const target = options.restored ? { topicId, entryId, ...(options.draftKey ? { draftKey: options.draftKey } : {}) } : { topicId, entryId, entry, scope }
+  const target = options.restored ? { topicId, entryId, ...(options.draftKey ? { draftKey: options.draftKey } : {}) } : { topicId, entryId, entry, scope, expectedResource }
   const render = async (connected = !options.offline, visible = true, reference = options.scopeSurface) => {
-    await act(async () => root.render(options.scopeSurface ? <KnowledgeTestSurface rpc={forwardRpc as any} client={connected ? client : null} connected={connected}
+    await act(async () => root.render(<ClientUiProvider platform={platform}>{options.scopeSurface ? <KnowledgeTestSurface rpc={forwardRpc as any} client={connected ? client : null} connected={connected}
       scopeTopicId={topicId} title="原真实Topic" visible={visible} {...(reference ? { initialPosition: reference } : {})} onProjection={route => onReferenceChange(route.knowledge)} openSource={vi.fn()} />
-      : <MobileTopicKnowledgeEditor rpc={forwardRpc as any} client={connected ? client : null} connected={connected} target={target} onSaved={onSaved} onClose={vi.fn()} onDraftKeyChange={onDraftKeyChange} />))
+      : <MobileTopicKnowledgeEditor rpc={forwardRpc as any} client={connected ? client : null} connected={connected} target={target} onSaved={onSaved} onClose={vi.fn()} onDraftKeyChange={onDraftKeyChange} />}</ClientUiProvider>))
   }
   await render()
   const click = async (text: string) => {
@@ -79,7 +88,7 @@ async function mount(options: { draftKey?: string; restored?: boolean; scopeSurf
     await act(async () => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text); input.dispatchEvent(new Event('input', { bubbles: true })) })
   }
   const save = async () => { await act(async () => element.querySelector('section[aria-label="知识编辑"] form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))) }
-  return { element, root, render, click, edit, save, forwardRpc, onSaved, onReferenceChange, onDraftKeyChange,
+  return { element, root, render, click, edit, save, forwardRpc, onSaved, onReferenceChange, onDraftKeyChange, writeText,
     rebind(kind: 'runtime' | 'instance' | 'both') { identity = { ...identity, runtimeId: kind === 'instance' ? scope.runtimeId : 'different-runtime', ownerInstanceId: kind === 'runtime' ? 'original-process' : 'different-process' } } }
 }
 async function unmount(view: Awaited<ReturnType<typeof mount>>) {
@@ -87,7 +96,8 @@ async function unmount(view: Awaited<ReturnType<typeof mount>>) {
 }
 function text(view: Awaited<ReturnType<typeof mount>>) { return view.element.querySelector<HTMLTextAreaElement>('[aria-label="知识正文"]')!.value }
 const writes = (view: Awaited<ReturnType<typeof mount>>) => view.forwardRpc.mock.calls.filter(([method]) => method === 'topic.knowledge.write')
-const stored = () => getDeviceWorkface().snapshot().record.knowledgeDrafts!.find(value => value.topicId === topicId && value.entryId === entryId)!
+const stored = () => getDeviceWorkface().snapshot().record.knowledgeDrafts!.find(value =>
+  value.topicId === topicId && value.entryId === entryId && value.expectedResource?.zonePath === expectedResource.zonePath)!
 async function gate(view: Awaited<ReturnType<typeof mount>>) {
   const normal = view.forwardRpc.getMockImplementation()!
   let release!: () => void
@@ -98,6 +108,7 @@ async function gate(view: Awaited<ReturnType<typeof mount>>) {
 
 it('explicit New retains the empty original ID and null revision across unmount; only a later filled Save creates that exact Host entry', async () => {
   const first = await mount({ scopeSurface: { topicId, entryId: null, view: 'list' } })
+  await waitFor(() => expect(first.element.textContent).toContain('准确第二知识'))
   await first.click('新建知识')
   let reference!: MobileKnowledgeReference
   await waitFor(() => {
@@ -107,7 +118,7 @@ it('explicit New retains the empty original ID and null revision across unmount;
     expect(committed).toMatchObject({ topicId, entryId: reference.entryId, scope, title: '', content: '', expectedRevision: null, attempts: [], blockedAttemptId: null })
   })
   expect(reference.entryId).not.toBe(entryId); expect(reference.entryId).not.toBe(firstId)
-  expect(reference.draftKey).toBe(mobileKnowledgeDraftKey(topicId, reference.entryId!, scope))
+  expect(reference.draftKey).toBe(mobileKnowledgeDraftKey(topicId, reference.entryId!, scope, expectedResource))
   expect(writes(first)).toHaveLength(0)
   expect((await owner.call('topic.knowledge.read', { topicId, entryId: reference.entryId! })).entry).toBeNull()
   await unmount(first)
@@ -145,7 +156,7 @@ it('real Topic/WorkspaceFiles → public codec → mounted editor freezes the se
   await view.edit('明确这次保存的完整正文')
   const release = await gate(view), input = writes(view)[0]![1] as TopicKnowledgeWrite
   expect(input).toEqual({ topicId, entryId, title: entry.title, content: '明确这次保存的完整正文', form: entry.form, certainty: entry.certainty,
-    sources: entry.sources, scope: '原知识的明确适用范围', expectedRevision: originalRevision })
+    sources: entry.sources, scope: '原知识的明确适用范围', expectedRevision: originalRevision, expectedResource })
   expect(Object.isFrozen(input)).toBe(true); expect(Object.isFrozen(input.sources[0])).toBe(true); expect(input).not.toHaveProperty('operationId')
   expect(JSON.parse(await readFile(join(topicDirectory, 'knowledge', entryId + '.json'), 'utf8')).content).toBe(input.content)
   expect(stored().attempts[0]?.input).toEqual(input)
@@ -165,7 +176,7 @@ it('original post-write receipt unknown and later draft survive cold mounted res
   const input = writes(first)[0]![1], originalRevision = input.expectedRevision
   expect(JSON.parse(await readFile(join(topicDirectory, 'knowledge', entryId + '.json'), 'utf8')).content).toBe(input.content)
   await first.edit('后来未发送的完整草稿'); await waitFor(() => expect(stored().content).toBe('后来未发送的完整草稿'))
-  const key = mobileKnowledgeDraftKey(topicId, entryId, scope); await unmount(first)
+  const key = mobileKnowledgeDraftKey(topicId, entryId, scope, expectedResource); await unmount(first)
   const restored = await mount({ restored: true, draftKey: key })
   expect(text(restored)).toBe('后来未发送的完整草稿'); expect(stored().attempts[0]?.input).toEqual(input)
   await restored.click('检查保存结果'); await waitFor(() => expect(restored.element.textContent).toContain('已读到 Mac 上的当前版本'))
@@ -210,6 +221,25 @@ it('same-key conflict has explicit device recovery preserving both original unkn
   expect(writes(view)).toHaveLength(1)
 })
 
+it('a failed frozen-request commit keeps the editor usable and zero Host writes until a new explicit save', async () => {
+  const view = await mount(); await view.edit('仍可编辑的原正文')
+  await waitFor(() => expect(stored().content).toBe('仍可编辑的原正文'))
+  const write = localStorage.setItem.bind(localStorage)
+  const fault = vi.spyOn(localStorage, 'setItem').mockImplementation((key, bytes) => {
+    if (key === DEVICE_WORKFACE_KEY && JSON.parse(bytes).knowledgeDrafts?.some((value: any) => value.blockedAttemptId)) throw new Error('request quota')
+    write(key, bytes)
+  })
+  await view.save()
+  await waitFor(() => expect(view.element.textContent).toContain('保存未发送'))
+  expect(writes(view)).toEqual([])
+  expect(text(view)).toBe('仍可编辑的原正文')
+  expect(new DeviceWorkfaceStore(() => localStorage).snapshot().record.knowledgeDrafts?.[0]?.blockedAttemptId).toBeNull()
+  fault.mockRestore()
+  await view.save()
+  await waitFor(() => expect(view.onSaved).toHaveBeenCalledOnce())
+  expect(writes(view)).toHaveLength(1)
+})
+
 it('settlement quota failure preserves original unknown input in actual device export and leaves the later body usable', async () => {
   const view = await mount(); await view.edit('Host明确提交正文'); const release = await gate(view)
   await view.edit('后来正文仍可编辑')
@@ -230,13 +260,33 @@ it('adoption waits for actual commit and an I/O failure keeps original blocked u
   await view.edit('原未知保存正文'); fault = true; await view.save(); await waitFor(() => expect(view.element.textContent).toContain('保存未确认'))
   await view.edit('待采用时后来正文'); await view.click('检查保存结果'); await waitFor(() => expect(view.element.textContent).toContain('已读到 Mac 上的当前版本'))
   const write = localStorage.setItem.bind(localStorage)
+  let failAdoption = true
   vi.spyOn(localStorage, 'setItem').mockImplementation((key, bytes) => {
-    if (key === DEVICE_WORKFACE_KEY && JSON.parse(bytes).knowledgeDrafts?.some((value: any) => value.attempts.length && value.blockedAttemptId === null)) throw new Error('adoption quota')
+    if (failAdoption && key === DEVICE_WORKFACE_KEY && JSON.parse(bytes).knowledgeDrafts?.some((value: any) => value.attempts.length && value.blockedAttemptId === null)) {
+      failAdoption = false; throw new Error('adoption quota')
+    }
     write(key, bytes)
   })
-  await view.click('以检查结果为基准继续编辑'); await waitFor(() => expect(view.element.textContent).toContain('这个版本还没存到这台手机'))
-  expect(stored().expectedRevision).toBe(originalRevision); expect(stored().blockedAttemptId).not.toBeNull()
-  expect(text(view)).toBe('待采用时后来正文'); expect(view.element.textContent).not.toContain('已采用刚读到的版本')
+  const device = getDeviceWorkface(), realCommit = device.editKnowledgeDraft.bind(device)
+  let release!: () => void
+  vi.spyOn(device, 'editKnowledgeDraft').mockImplementationOnce(async (...args) => {
+    await new Promise<void>(resolve => { release = resolve })
+    return realCommit(...args)
+  })
+  await view.click('以检查结果为基准继续编辑')
+  await waitFor(() => expect(release).toBeTypeOf('function'))
+  const blockedAttemptId = stored().blockedAttemptId
+  await view.edit('采用等待时继续写的正文')
+  expect(text(view)).toBe('采用等待时继续写的正文')
+  expect(new DeviceWorkfaceStore(() => localStorage).snapshot().record.knowledgeDrafts?.[0]).toMatchObject({
+    content: '待采用时后来正文', expectedRevision: originalRevision, blockedAttemptId
+  })
+  await view.save()
+  await act(async () => release())
+  await waitFor(() => expect(view.element.textContent).toContain('这个版本还没存到这台手机'))
+  await waitFor(() => expect(stored().content).toBe('采用等待时继续写的正文'))
+  expect(stored().expectedRevision).toBe(originalRevision); expect(stored().blockedAttemptId).toBe(blockedAttemptId)
+  expect(text(view)).toBe('采用等待时继续写的正文'); expect(view.element.textContent).not.toContain('已采用刚读到的版本')
   expect(writes(view)).toHaveLength(1)
 })
 
@@ -245,15 +295,273 @@ it('offline restore uses the explicit full draft key even beside another runtime
   await waitFor(() => expect(first.element.textContent).toContain('保存未确认'))
   const original = stored(), other = { ...original, scope: { ...scope, runtimeId: 'another-runtime' }, content: '不能误选的另一Runtime正文' }
   await getDeviceWorkface().editKnowledgeDraft(null, other, getDeviceWorkface().recordIdentity()); await unmount(first)
-  const key = mobileKnowledgeDraftKey(topicId, entryId, scope)
+  const key = mobileKnowledgeDraftKey(topicId, entryId, scope, expectedResource)
   const reference: MobileKnowledgeReference = { topicId, entryId, view: 'edit', draftKey: key }
   const view = await mount({ scopeSurface: reference, offline: true })
   expect(text(view)).toBe(original.content); expect(view.forwardRpc).not.toHaveBeenCalled()
   await view.edit('离线继续的完整后稿')
-  await view.render(true, true, reference); await waitFor(() => expect(view.forwardRpc.mock.calls.some(([method]) => method === 'topic.knowledge.read')).toBe(true))
+  await view.render(true, true, reference)
+  expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toHaveLength(0)
+  await view.click('检查保存结果')
+  await waitFor(() => expect(view.element.textContent).toContain('已读到 Mac 上的当前版本'))
   expect(text(view)).toBe('离线继续的完整后稿')
   expect(view.onReferenceChange.mock.calls.every(([value]) => value.draftKey === key)).toBe(true)
   expect(writes(view)).toHaveLength(0); expect(stored().attempts[0]?.input).toEqual(original.attempts[0]?.input)
   const count = view.forwardRpc.mock.calls.length; await view.render(true, false, reference)
   expect(view.forwardRpc.mock.calls).toHaveLength(count)
 })
+
+it('a legacy draft stays editable and copyable and requires a named original source and explicit adoption across reload', async () => {
+  const device = getDeviceWorkface()
+  const input = freezeMobileKnowledgeInput({ topicId, entryId, title: entry.title, content: '旧请求原文',
+    form: entry.form, certainty: entry.certainty, sources: entry.sources, expectedRevision: entry.revision })
+  const legacy = { topicId, entryId, scope, title: entry.title, content: '旧请求之后的完整草稿',
+    form: entry.form, certainty: entry.certainty, sources: entry.sources, authoringScope: '', expectedRevision: entry.revision,
+    topicLocation: { hostId: expectedResource.hostId, zoneId: expectedResource.zoneId },
+    attempts: [{ attemptId: 'legacy-original-attempt', ownerInstanceId: 'original-process', input, phase: 'unknown' as const, issue: '旧回执未知' }],
+    blockedAttemptId: null }
+  await device.editKnowledgeDraft(null, legacy, device.recordIdentity())
+  const draftKey = mobileKnowledgeDraftKey(topicId, entryId, scope)
+  const reference = { topicId, entryId, view: 'edit' as const, draftKey }
+  const view = await mount({ scopeSurface: reference })
+  expect(text(view)).toBe(legacy.content)
+  expect(view.element.textContent).not.toContain('检查保存结果')
+  expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toEqual([])
+  expect(writes(view)).toEqual([])
+  await view.click('复制知识草稿和原请求')
+  expect(JSON.parse(view.writeText.mock.calls[0]![0])).toMatchObject({ content: legacy.content, attempts: [{ input }] })
+  await view.save()
+  expect(writes(view)).toEqual([])
+  const namedSource = () => [...view.element.querySelectorAll('button')].find(button => button.textContent?.includes('选择原来源 · 原真实 Knowledge Topic'))
+  await waitFor(() => expect(namedSource()?.textContent).toContain(topicDirectory))
+  await act(async () => namedSource()!.click())
+  const boundKey = mobileKnowledgeDraftKey(topicId, entryId, scope, expectedResource)
+  const deviceRows = () => new DeviceWorkfaceStore(() => localStorage).snapshot().record.knowledgeDrafts
+  await waitFor(() => expect(deviceRows()?.some(draft => draft.expectedResource)).toBe(true))
+  expect(deviceRows()).toEqual(expect.arrayContaining([
+    legacy, expect.objectContaining({ expectedResource, baselinePending: true, content: legacy.content, attempts: [{ ...legacy.attempts[0], input }] })
+  ]))
+  expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toEqual([])
+  await unmount(view)
+
+  const restored = await mount({ scopeSurface: { ...reference, draftKey: boundKey, expectedResource } })
+  expect(text(restored)).toBe(legacy.content)
+  await restored.save()
+  expect(writes(restored)).toEqual([])
+  expect(restored.element.textContent).toContain('还没确认编辑前的版本')
+  await restored.click('检查保存结果')
+  await waitFor(() => expect(restored.element.textContent).toContain('已读到 Mac 上的当前版本'))
+  expect(writes(restored)).toEqual([])
+  await restored.click('以检查结果为基准继续编辑')
+  await waitFor(() => expect(device.snapshot().record.knowledgeDrafts?.find(draft => draft.expectedResource)?.blockedAttemptId).toBeNull())
+  expect(device.snapshot().record.knowledgeDrafts?.find(draft => draft.expectedResource)).not.toHaveProperty('baselinePending')
+  expect(device.snapshot().record.knowledgeDrafts?.find(draft => !draft.expectedResource)).toEqual(legacy)
+  expect(writes(restored)).toEqual([])
+  await restored.save()
+  await waitFor(() => expect(restored.element.querySelector('.mobile-topic-reading')?.textContent).toContain(legacy.content))
+  expect(writes(restored)).toHaveLength(1)
+  expect(writes(restored)[0]![1]).toMatchObject({ expectedResource, expectedRevision: entry.revision })
+})
+
+it('the exact restored reading source excludes another authorized Runtime with identical knowledge IDs and resource', async () => {
+  let runtimeId = 'other-authorized-runtime'
+  const client = { runtimeOwnerIdentity: () => ({ runtimeId, ownerInstanceId: runtimeId + '-owner', availability: 'connected' }) } as AgentMuxHostedClient
+  const reference = { topicId, entryId, view: 'read' as const, draftKey: mobileKnowledgeDraftKey(topicId, entryId, scope, expectedResource) }
+  // Both controlled connections deliberately resolve the same resource tuple through the real Host owner.
+  expect((await service.call('topic.knowledge.read', { topicId, entryId, expectedResource },
+    { principal: { kind: 'device', id: 'other-authorized-device' } })).entry?.content).toBe(entry.content)
+  const view = await mount({ client, scopeSurface: reference })
+  const reads = () => view.forwardRpc.mock.calls.filter(([method]) => method === 'topic.knowledge.read')
+  expect(reads(), 'Do not send the original read to the other authorized Runtime').toEqual([])
+  expect(view.element.textContent).not.toContain(entry.content)
+  expect(view.element.textContent).toContain('原 Mac')
+  runtimeId = scope.runtimeId
+  await view.render()
+  await waitFor(() => expect(view.element.querySelector('.mobile-knowledge-body')?.textContent).toBe(entry.content))
+  expect(reads()).toEqual([['topic.knowledge.read', { topicId, entryId, expectedResource }, undefined,
+    { runtimeId: scope.runtimeId, ownerInstanceId: scope.runtimeId + '-owner' }]])
+  runtimeId = 'other-authorized-runtime'
+  await view.render()
+  expect(view.element.querySelector('.mobile-knowledge-body')?.textContent).toBe(entry.content)
+  expect(view.element.textContent).toContain('原 Mac')
+  expect(reads()).toHaveLength(1)
+})
+
+it('a named directory selection persists its source for ordinary reading on another connection', async () => {
+  const original = await mount({ scopeSurface: { topicId, entryId: null, view: 'list' } })
+  await waitFor(() => expect(original.element.textContent).toContain(entry.title))
+  await act(async () => [...original.element.querySelectorAll('button')].find(button => button.textContent?.includes(entry.title))!.click())
+  await waitFor(() => expect(original.element.querySelector('.mobile-knowledge-body')?.textContent).toBe(entry.content))
+  const position = original.onReferenceChange.mock.calls.map(([value]) => value).find(value => value.view === 'read')
+  expect(position).toMatchObject({ topicId, entryId, expectedResource, sourceScope: scope })
+  expect(position.draftKey).toBeUndefined()
+  await unmount(original)
+
+  let runtimeId = 'other-authorized-runtime'
+  const client = { runtimeOwnerIdentity: () => ({ runtimeId, ownerInstanceId: 'owner', availability: 'connected' }) } as AgentMuxHostedClient
+  const restored = await mount({ client, scopeSurface: position })
+  expect(restored.forwardRpc.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toHaveLength(0)
+  runtimeId = scope.runtimeId
+  await restored.render()
+  await waitFor(() => expect(restored.element.querySelector('.mobile-knowledge-body')?.textContent).toBe(entry.content))
+  expect(restored.forwardRpc.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toHaveLength(1)
+})
+
+it('a reading position without an original connection stays in place until the named entry is selected', async () => {
+  const view = await mount({ scopeSurface: { topicId, entryId, view: 'read', expectedResource } })
+  const reads = () => view.forwardRpc.mock.calls.filter(([method]) => method === 'topic.knowledge.read')
+  expect(reads()).toHaveLength(0)
+  expect(view.element.querySelector('.mobile-topic-reading')?.textContent).toContain('从原来源选择具名条目')
+  await view.click('返回知识列表')
+  await waitFor(() => expect(view.element.textContent).toContain(entry.title))
+  await act(async () => [...view.element.querySelectorAll('button')].find(button => button.textContent?.includes(entry.title))!.click())
+  await waitFor(() => expect(view.element.querySelector('.mobile-knowledge-body')?.textContent).toBe(entry.content))
+  expect(reads()).toHaveLength(1)
+})
+
+it('the knowledge reader waits for a verified Runtime owner before any body request', async () => {
+  let availability = 'unverified'
+  const client = { runtimeOwnerIdentity: () => ({ runtimeId: scope.runtimeId, ownerInstanceId: 'original-process', availability }) } as AgentMuxHostedClient
+  const view = await mount({ client, scopeSurface: { topicId, entryId, view: 'read', expectedResource, sourceScope: scope } })
+  expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toEqual([])
+  await waitFor(() => expect(view.element.textContent).toContain('还没确认原 Mac 的连接'))
+  availability = 'connected'
+  await view.click('重读正文')
+  await waitFor(() => expect(view.element.querySelector('.mobile-knowledge-body')?.textContent).toBe(entry.content))
+  expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toEqual([
+    ['topic.knowledge.read', { topicId, entryId, expectedResource }, undefined,
+      { runtimeId: scope.runtimeId, ownerInstanceId: 'original-process' }]
+  ])
+})
+
+it('the actual hosted client cannot send knowledge to a replacement owner during control refresh', async () => {
+  const originalOwner: AgentMuxRuntimeOwnerIdentity = { runtimeId: scope.runtimeId, ownerInstanceId: 'original-process',
+    protocolVersion: AGENTMUX_RUNTIME_OWNER_PROTOCOL_VERSION, processId: 123, ctxmux: null, availability: 'connected' }
+  let serverOwner = originalOwner, releaseIdentity: (() => void) | undefined
+  let refreshIdentity = false
+  const runtime = new AgentMuxHostedRuntimeService({ onEvent: () => () => {} } as AgentMuxClient, null, () => serverOwner)
+  const publicService = new AgentMuxRpcService({ topics: owner, hostedRuntime: async () => runtime, coreClients: () => [] })
+  const principal = { kind: 'device' as const, id: 'same-original-device' }
+  const port = { call: async (method: string, params: unknown, context: object) => {
+    if (method === 'runtime.owner.identity' && refreshIdentity) {
+      refreshIdentity = false
+      await new Promise<void>(resolve => { releaseIdentity = resolve })
+    }
+    if (method === 'runtime.invoke') return { value: encodeHostedValue(undefined) }
+    if (method === 'runtime.release-consumer') return { released: true }
+    return publicService.call(method as 'runtime.owner.identity', params as {}, { ...context, principal })
+  } } as AgentMuxHostedRpcPort
+  const forwardRpc = vi.fn(async (method: 'topic.knowledge.read' | 'topic.knowledge.write', input: any, context: any) =>
+    publicService.call(method, input, { ...context, principal }))
+  const client = await connectHostedAgentMux({ rpc: port, connectOnDemand: true, forwardRpc: forwardRpc as any })
+  try {
+    await client.readRuntimeOwnerIdentity()
+    const path = join(topicDirectory, 'knowledge', entryId + '.json'), initial = await readFile(path)
+    const ownerCalls = vi.spyOn(owner, 'call')
+    const view = await mount({ client })
+    await view.edit('仍属于原 Runtime owner 的稿件')
+    await waitFor(() => expect(stored().content).toBe('仍属于原 Runtime owner 的稿件'))
+    refreshIdentity = true
+    const refreshed = client.connectRuntime()
+    await waitFor(() => expect(releaseIdentity).toBeTypeOf('function'))
+    await view.click('检查保存结果')
+    await view.save()
+    await waitFor(() => expect(stored().attempts[0]?.phase).toBe('sending'))
+    expect(forwardRpc).not.toHaveBeenCalled()
+    serverOwner = { ...originalOwner, ownerInstanceId: 'replacement-process', processId: 456 }
+    await act(async () => { releaseIdentity!(); await refreshed })
+    await waitFor(() => expect(forwardRpc).toHaveBeenCalledTimes(2))
+    expect(client.runtimeOwnerIdentity()?.ownerInstanceId).toBe('replacement-process')
+    expect(forwardRpc.mock.calls.map(([method, input, context]) => [method, input.expectedResource, context.runtimeFence])).toEqual(
+      ['topic.knowledge.read', 'topic.knowledge.write'].map(method => [method, expectedResource,
+        { runtimeId: scope.runtimeId, ownerInstanceId: 'original-process' }]))
+    const results = await Promise.allSettled(forwardRpc.mock.results.map(result => result.value))
+    expect(results).toEqual(Array.from({ length: 2 }, () => expect.objectContaining({ status: 'rejected',
+      reason: expect.objectContaining({ code: 'RUNTIME_OWNER_CHANGED' }) })))
+    expect(ownerCalls).not.toHaveBeenCalled()
+    expect(await readFile(path)).toEqual(initial)
+    expect(text(view)).toBe('仍属于原 Runtime owner 的稿件')
+  } finally {
+    releaseIdentity?.()
+    await client.dispose()
+    await runtime.dispose()
+  }
+})
+
+it('the actual knowledge I/O boundary rejects a rebind after observation even when both disk revisions are identical', async () => {
+  const source = (await owner.call('topic.inspect', { topicId })).topic!
+  const otherRoot = await mkdtemp(join(directory, 'rebound-'))
+  const alternateScratch = join(otherRoot, 'scratch')
+  await mkdir(alternateScratch)
+  const workspace = { id: SCRATCH_WORKSPACE_ID, name: 'Other private Topics', hostId: 'local', path: alternateScratch, kind: 'folder' as const }
+  const foreignFiles = new WorkspaceFiles(() => ({ kind: 'local' } as ExecutionHost))
+  try {
+    const foreign = new TopicKnowledgeOwner(new ScratchTopics(), foreignFiles, () => workspace)
+    const foreignState = new AgentMuxSpatialStateStore(join(otherRoot, 'spatial.json'))
+    foreign.setSpatialPort(new TopicSpatialOwner({ state: foreignState, workspace: () => workspace, topics: () => foreign.listTopicSnapshots(),
+      categories: () => foreign.listCategories(), ensureDefaultCategory: () => foreign.ensureDefaultCategoryContent() }))
+    const replacement = (await foreign.call('topic.create', { topicId, title: 'Different physical Topic' })).topic
+    const target = join(replacement.directoryPath, 'knowledge', entryId + '.json')
+    const original = join(topicDirectory, 'knowledge', entryId + '.json')
+    await mkdir(join(replacement.directoryPath, 'knowledge'), { recursive: true })
+    await copyFile(original, target)
+    const originalBytes = await readFile(original), foreignBytes = await readFile(target)
+    expect(replacement.zoneId).not.toBe(source.zoneId)
+    expect((await foreign.call('topic.knowledge.read', { topicId, entryId })).entry?.revision).toBe(entry.revision)
+    const alternateResource = (await foreign.call('topic.knowledge.ls', { topicId, includeEntryResources: true })).entryResources![0]!.resource
+
+    const first = await mount()
+    await first.edit('原设备上的完整草稿；只能发往原实体。')
+    await waitFor(() => expect(stored()?.content).toBe('原设备上的完整草稿；只能发往原实体。'))
+    const saved = stored()
+    expect(saved.expectedResource).toEqual(expectedResource)
+    const device = getDeviceWorkface(), alternateDraft = { ...saved, expectedResource: alternateResource, content: '另一 Zone 的同 ID 草稿' }
+    await device.editKnowledgeDraft(null, alternateDraft, device.recordIdentity())
+    expect(new DeviceWorkfaceStore(() => localStorage).snapshot().record.knowledgeDrafts).toEqual([saved, alternateDraft])
+    await unmount(first)
+
+    const restored = await mount({ restored: true, draftKey: mobileKnowledgeDraftKey(topicId, entryId, scope, expectedResource) })
+    const originalForward = restored.forwardRpc.getMockImplementation()!
+    const wrongRead = vi.spyOn(foreign as unknown as { readKnowledgeFile(): Promise<TopicKnowledge | null> }, 'readKnowledgeFile')
+    const wrongWrite = vi.spyOn(foreignFiles, 'write')
+    const routeRejections: unknown[] = []
+    const foreignService = new AgentMuxRpcService({ topics: foreign, coreClients: () => [] })
+    restored.forwardRpc.mockImplementation(async (method, input) => {
+      if (method !== 'topic.knowledge.read' && method !== 'topic.knowledge.write') return originalForward(method, input)
+      try {
+        return await foreignService.call(method, input, { principal: { kind: 'device', id: 'controlled-original-device' } })
+      } catch (error) { routeRejections.push(error); throw error }
+    })
+    expect(text(restored)).toBe(saved.content)
+    await restored.click('检查保存结果')
+    await waitFor(() => expect(restored.element.textContent).toContain('检查保存结果失败'))
+    await restored.save()
+    await waitFor(() => expect(restored.element.textContent).toContain('保存未确认'))
+    expect(wrongWrite).not.toHaveBeenCalled()
+    expect(wrongRead).not.toHaveBeenCalled()
+    expect(routeRejections).toEqual(Array.from({ length: 2 }, () => expect.objectContaining({ code: 'TOPIC_KNOWLEDGE_RESOURCE_UNCONFIRMED' })))
+    const frozen = writes(restored)[0]![1]
+    expect(restored.forwardRpc.mock.calls.filter(([method]) => method === 'topic.knowledge.read' || method === 'topic.knowledge.write')
+      .map(([, , , fence]) => fence)).toEqual(Array.from({ length: 2 }, () => ({ runtimeId: scope.runtimeId, ownerInstanceId: 'original-process' })))
+    expect(frozen.expectedResource).toEqual(expectedResource)
+    expect(stored().attempts[0]?.input).toEqual(frozen)
+    expect(await readFile(original)).toEqual(originalBytes)
+    expect(await readFile(target)).toEqual(foreignBytes)
+    await restored.click('复制知识草稿和原请求')
+    expect(JSON.parse(restored.writeText.mock.calls[0]![0])).toMatchObject({ content: saved.content, attempts: [{ input: frozen }] })
+
+    restored.forwardRpc.mockImplementation(originalForward)
+    await restored.click('检查保存结果')
+    await waitFor(() => expect(restored.element.textContent).toContain('已读到 Mac 上的当前版本'))
+    expect(stored().blockedAttemptId).not.toBeNull()
+    await restored.click('以检查结果为基准继续编辑')
+    await waitFor(() => expect(stored().blockedAttemptId).toBeNull())
+    expect(text(restored)).toBe(saved.content)
+    expect(stored().attempts[0]?.input).toEqual(frozen)
+    expect(writes(restored)).toHaveLength(1)
+    await restored.save()
+    await waitFor(() => expect(restored.onSaved).toHaveBeenCalledOnce())
+    expect((await owner.call('topic.knowledge.read', { topicId, entryId, expectedResource })).entry?.content).toBe(saved.content)
+    expect(await readFile(target)).toEqual(foreignBytes)
+  } finally { await foreignFiles.dispose(); await rm(otherRoot, { recursive: true, force: true }) }
+}, 15000)

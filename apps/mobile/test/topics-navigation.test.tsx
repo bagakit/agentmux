@@ -8,7 +8,7 @@ import { MobileApp } from '../src/MobileApp'
 import { createBrowserPlatform } from '../src/platform/browser'
 import { mobileKnowledgeDraftKey } from '../src/recovery/knowledge-drafts'
 import { getDeviceWorkface, DeviceWorkfaceStore } from '../src/recovery/device-workface'
-import type { MobileTopicsRoute } from '../src/recovery/presentation-route'
+import type { MobileKnowledgeReference, MobileTopicsRoute } from '../src/recovery/presentation-route'
 import { createTopicsNavigation, projectTopicsRoute, knowledgePosition, type TopicsNavigationController, type TopicsNavigationObservation } from '../src/topics/topics-navigation'
 import { TopicsTestSurface } from './topics-navigation-fixture'
 import { createTopicsOwnerFixture } from './topics-owner-fixture'
@@ -104,7 +104,7 @@ it('retains canonical positions for every visited scope and All Topics while kee
   await readEntry(view.element, second.entry.title)
   await wait(() => expect(view.element.querySelector('.mobile-topics-knowledge-scope:not([hidden]) .mobile-topic-reading h2')?.textContent).toBe(second.entry.title))
   expect(view.navigation.state.context.topicId).toBeNull()
-  expect(knowledgePosition(view.navigation.state, null).reading).toEqual({ topicId: second.topic.topicId, entryId: second.entry.entryId })
+  expect(knowledgePosition(view.navigation.state, null).reading).toEqual({ topicId: second.topic.topicId, entryId: second.entry.entryId, expectedResource: await f.knowledgeResource(second.topic.topicId), sourceScope: f.scope })
   expect(knowledgePosition(view.navigation.state, second.topic.topicId).editor?.entryId).toBe(second.entry.entryId)
   expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toHaveLength(0)
 })
@@ -112,6 +112,7 @@ it('retains canonical positions for every visited scope and All Topics while kee
 it('late original metadata cannot navigate the current scope or replace its editor, including old client and record observations', async () => {
   const f = await fixture(), second = await secondTopic(f), view = await surface(f)
   await readEntry(view.element, f.entry.title); await click(view.element, '编辑知识')
+  await fill(visibleEditor(view.element)!, 'A 的真实设备草稿')
   await wait(() => expect(view.observations.some(value => value.type === 'draft-key')).toBe(true))
   const original = view.observations.find(value => value.type === 'draft-key')!, originalObserve = view.navigation.observe
   await chooseTopic(view, second.topic.title); await readEntry(view.element, second.entry.title); await click(view.element, '编辑知识')
@@ -144,7 +145,7 @@ it('actual App keeps a Topic source return frame through its own knowledge layer
   sdk.client.forwardRpc = (async (method, input) => method === 'goal.ls' ? { goals: [], unavailable: [] } : f.rpc(method, input)) as typeof f.rpc
   await getDeviceWorkface().updatePresentation({ selectedSessionId: 'session-original', hostUrl: f.scope.origin, panel: 'conversation' }, {
     primary: 'topics', showSession: false, showGoalWork: false, identity: null, profile: null,
-    topics: { context: { categoryId: f.category.categoryId, topicId: f.topic.topicId, mode: 'knowledge' }, sources: [], knowledge: { topicId: f.topic.topicId, entryId: entry.entryId, view: 'read' } },
+    topics: { context: { categoryId: f.category.categoryId, topicId: f.topic.topicId, mode: 'knowledge' }, sources: [], knowledge: { topicId: f.topic.topicId, entryId: entry.entryId, view: 'read', expectedResource: f.expectedResource, sourceScope: f.scope } },
   })
   const element = document.createElement('div'); document.body.append(element)
   const root = createRoot(element); mounts.push({ root, element })
@@ -178,6 +179,7 @@ it('actual App keeps a Topic source return frame through its own knowledge layer
 async function actualKnowledge(f: Awaited<ReturnType<typeof fixture>>, wide: boolean, options?: {
   identify?: AgentMuxHostedClient['runtimeOwnerIdentity']
   clipboard?: Pick<Clipboard, 'writeText'>
+  originalKnowledge?: MobileKnowledgeReference
 }) {
   vi.stubGlobal('matchMedia', () => ({ matches: wide, addEventListener() {}, removeEventListener() {} }))
   const sdk = conversationFixture()
@@ -185,7 +187,8 @@ async function actualKnowledge(f: Awaited<ReturnType<typeof fixture>>, wide: boo
   sdk.client.forwardRpc = (async (method, input) => method === 'goal.ls' ? { goals: [], unavailable: [] } : f.rpc(method, input)) as typeof f.rpc
   await getDeviceWorkface().updatePresentation({ selectedSessionId: 'session-original', hostUrl: f.scope.origin, panel: 'conversation' }, {
     primary: 'topics', showSession: false, showGoalWork: false, identity: null, profile: null,
-    topics: { context: { categoryId: f.category.categoryId, topicId: f.topic.topicId, mode: 'knowledge' }, sources: [] },
+    topics: { context: { categoryId: f.category.categoryId, topicId: f.topic.topicId, mode: 'knowledge' }, sources: [],
+      ...(options?.originalKnowledge ? { knowledge: options.originalKnowledge } : {}) },
   })
   const element = document.createElement('div')
   document.body.append(element)
@@ -221,8 +224,8 @@ it.each([{ width: 'narrow', wide: false }, { width: 'wide', wide: true }])(
     expect(currentReading(view)).toBe(reader)
     await click(reader, '编辑知识')
     expect(visibleEditor(view)?.value).toBe(f.entry.content)
-    expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toEqual(
-      Array.from({ length: 2 }, () => ['topic.knowledge.read', { topicId: f.topic.topicId, entryId: f.entry.entryId }]))
+    expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read').map(([method, input]) => [method, input])).toEqual(
+      Array.from({ length: 2 }, () => ['topic.knowledge.read', { topicId: f.topic.topicId, entryId: f.entry.entryId, expectedResource: f.expectedResource }]))
     expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toEqual([])
   })
 
@@ -319,8 +322,8 @@ it.each(['clean', 'device draft', 'page draft'] as const)(
     await readEntry(view, f.entry.title)
     const reader = currentReading(view)!
     expect(reader.querySelector('.mobile-knowledge-body')?.textContent).toContain(fresh.content)
-    expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toEqual(
-      Array.from({ length: 2 }, () => ['topic.knowledge.read', { topicId: f.topic.topicId, entryId: f.entry.entryId }]))
+    expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read').map(([method, input]) => [method, input])).toEqual(
+      Array.from({ length: 2 }, () => ['topic.knowledge.read', { topicId: f.topic.topicId, entryId: f.entry.entryId, expectedResource: f.expectedResource }]))
 
     if (originalState === 'clean') {
       expect(reader.textContent).not.toContain('继续编辑草稿')
@@ -380,8 +383,10 @@ it('mobile 1369 actual App preserves an earlier device copy until its exact cont
     authoringScope: '', expectedRevision: f.entry.revision, attempts: [], blockedAttemptId: null }, device.recordIdentity())
   const view = await actualKnowledge(f, false, {
     identify: () => known ? f.client.runtimeOwnerIdentity!() : null, clipboard,
+    originalKnowledge: { topicId: f.topic.topicId, entryId: f.entry.entryId, view: 'edit' },
   })
-  await readEntry(view, f.entry.title); await click(currentReading(view)!, '编辑知识')
+  await wait(() => expect(visibleEditor(view)).toBeDefined())
+  expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toEqual([])
   await fill(visibleEditor(view)!, '此前只留在本页的独立正文')
   const openCopy = async (prefix: string) => {
     const summary = [...view.querySelectorAll('summary')].find(value => value.textContent.startsWith(prefix))
@@ -492,7 +497,7 @@ it('keeps already confirmed B readable when the original A save reply arrives af
 
 it('restores an existing All Topics source origin without treating its null scope as a missing Topic', async () => {
   const f = await fixture(), second = await secondTopic(f)
-  const first = await surface(f, { context: { categoryId: f.category.categoryId, topicId: null, mode: 'knowledge' }, sources: [], knowledge: { topicId: f.topic.topicId, entryId: f.entry.entryId, view: 'read' } })
+  const first = await surface(f, { context: { categoryId: f.category.categoryId, topicId: null, mode: 'knowledge' }, sources: [], knowledge: { topicId: f.topic.topicId, entryId: f.entry.entryId, view: 'read', expectedResource: f.expectedResource, sourceScope: f.scope } })
   await wait(() => expect(first.element.querySelector('.mobile-topic-reading h2')?.textContent).toBe(f.entry.title))
   await click(first.element, '编辑知识')
   await fill(first.element.querySelector<HTMLTextAreaElement>('[aria-label="知识正文"]')!, 'All Topics original persisted draft.')
@@ -527,6 +532,6 @@ it('retains the exact accepted current draft reference when a source origin has 
     sources: [{ source: f.source, origin: { categoryId: f.category.categoryId, topicId: f.topic.topicId, mode: 'knowledge' }, originKnowledge: origin }] }
   const parsed = getDeviceWorkface().parseBackup(JSON.stringify({ schema: 'agentmux.mobile-workface.v1', workface: { ...getDeviceWorkface().snapshot().record,
     presentation: { primary: 'topics', showSession: false, showGoalWork: false, identity: null, profile: null, topics: route } } }))
-  expect(projectTopicsRoute(createTopicsNavigation(parsed.presentation!.topics))).toEqual(route)
+  expect(projectTopicsRoute(createTopicsNavigation(parsed.presentation!.topics))).toEqual({ ...route, knowledge: { ...knowledge, sourceScope: f.scope } })
   expect(f.call.mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toHaveLength(0)
 })

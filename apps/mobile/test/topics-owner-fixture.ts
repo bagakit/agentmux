@@ -33,6 +33,8 @@ export async function createTopicsOwnerFixture() {
   await writeFile(source.path, '# Exact original source\n\nOriginal file owner bytes.')
   const first = (await owner.call('topic.knowledge.write', { topicId: topic.topicId, entryId: mintObjectId(), title: 'First knowledge', content: 'Do not substitute this first entry.', form: 'derived', certainty: 'fact', sources: [], expectedRevision: null })).entry
   const entry = (await owner.call('topic.knowledge.write', { topicId: topic.topicId, entryId: mintObjectId(), title: 'Original second knowledge', content: 'Original second entry body.', form: 'reference', certainty: 'proposal', sources: [source], expectedRevision: null })).entry
+  const knowledgeResource = async (topicId: string) => (await owner.call('topic.knowledge.ls', { topicId, includeEntryResources: true })).entryResources![0]!.resource
+  const expectedResource = await knowledgeResource(topic.topicId)
   const zone = { zoneId: mintObjectId(), workspaceId: workspace.id, hostId: workspace.hostId, directoryPath: workspace.path, kind: 'directory' as const, branch: null }
   const catalog: AgentMuxSpaceCatalog = { spaces: [], zones: [zone], tabs: [], regions: [], bindings: [], locations: [], agentPresentation: [], motePresentation: [] }
   const fileOwner = new FileReadOwner({ files, workspace: id => id === workspace.id ? workspace : undefined, catalog: async () => catalog })
@@ -44,5 +46,5 @@ export async function createTopicsOwnerFixture() {
   const origin = location.origin, scope = { origin, runtimeId: 'responsive-runtime', deviceHostId: workspace.hostId }
   await getDeviceWorkface().replaceBackup({ ...emptyDeviceWorkface(), hostUrl: origin, host: { origin, hostId: workspace.hostId } })
   const client = { forwardRpc: rpc, runtimeOwnerIdentity: () => ({ runtimeId: scope.runtimeId, ownerInstanceId: 'responsive-process', availability: 'connected' }) } as unknown as AgentMuxHostedClient
-  return { owner, topic, category, first, entry, rpc, call, client, scope, source, dispose: async () => { await files.dispose(); await rm(path, { recursive: true, force: true }) } }
+  return { owner, topic, category, first, entry, rpc, call, client, scope, source, expectedResource, knowledgeResource, dispose: async () => { await files.dispose(); await rm(path, { recursive: true, force: true }) } }
 }

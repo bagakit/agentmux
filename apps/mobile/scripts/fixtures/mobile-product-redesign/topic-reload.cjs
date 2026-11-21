@@ -1,0 +1,228 @@
+const assert = require('node:assert/strict')
+const { once } = require('node:events')
+
+module.exports = async ({ win, read, until, resize, tap, button, capture, result, phase }) => {
+  const topics = '.mobile-topics-primary', manager = `${topics} .mobile-topic-organization`
+  const form = `${manager} > div:not([hidden]) form`, knowledge = `${topics} .mobile-topic-knowledge`
+  const editor = `${topics} [aria-label="知识编辑"]`, body = `${editor} [aria-label="知识正文"]`
+  const draftTitle = '原分类在此页的改名草稿', knowledgeText = '第一次明确保存的知识正文。', later = '后来继续编辑的原稿。'
+  const checkedWrites = ['topic.knowledge.write', 'topic.category.rename', 'topic.create', 'topic.move', 'topic.category.create']
+  const writes = () => read(`mobileProductScene.facts().calls.filter(call=>${JSON.stringify(checkedWrites)}.includes(call.method))`)
+  const observe = async label => {
+    const facts = await read(`(() => { const saved=mobileProductScene.readSavedWorkface();
+      const activeView=[...document.querySelectorAll('.mobile-navigation button[aria-current]')].map(n=>n.getAttribute('aria-label'));
+      return {issue:saved.issue,recordId:saved.record.recordId,host:saved.record.host,primary:saved.record.presentation?.primary,
+        showSession:saved.record.presentation?.showSession,route:saved.record.presentation?.topics,activeView,
+        knowledge:saved.record.knowledgeDrafts,organization:saved.record.topicOrganizationDrafts}; })()`)
+    result.operations.push({ action: 'topic-reload-observation', label, facts, writes: await writes() })
+    return facts
+  }
+  const type = async (selector, value) => {
+    await tap(selector)
+    win.webContents.selectAll()
+    await win.webContents.debugger.sendCommand('Input.insertText', { text: value })
+    await until(`document.querySelector(${JSON.stringify(selector)})?.value === ${JSON.stringify(value)}`)
+  }
+  const openMenu = async () => {
+    if (!await read(`document.querySelector(${JSON.stringify(manager)}).open`)) await tap(`${manager} > summary`, 'Topics 更多操作')
+  }
+  const visible = selector => read(`[...document.querySelectorAll(${JSON.stringify(selector)})].some(node => node.getClientRects().length > 0)`)
+  const enterTopic = async () => {
+    if (!await visible(manager)) await button('Topics', '.mobile-navigation')
+    await until(`!!document.querySelector(${JSON.stringify(manager)})?.getClientRects().length`)
+    if (await read(`document.querySelector(${JSON.stringify(topics + ' header h1')})?.textContent==='让小实验更容易开始'`)) return
+    await button('产品与研究', topics)
+    await button('让小实验更容易开始', topics)
+  }
+  const observeManagement = async () => {
+    await openMenu()
+    await button('继续管理草稿', manager)
+    const retained = await read(`(() => {const f=document.querySelector(${JSON.stringify(form)}); return { title:f.querySelector('input').value,
+      target:f.querySelector('.mobile-topic-organization__target strong').textContent,unknown:f.innerText.includes('检查操作结果'), disabled:f.querySelector('button[type=submit]').disabled }})()`)
+    assert.equal(retained.title, draftTitle, 'The actual restored form shows the original management draft')
+    assert.equal(retained.target, '产品与研究')
+    return retained
+  }
+  const reload = async () => {
+    const loaded = once(win.webContents, 'did-finish-load')
+    await win.webContents.debugger.sendCommand('Page.reload', { ignoreCache: true })
+    await loaded
+    await until('typeof mobileProductScene !== "undefined"')
+  }
+  const visibleRecovery = async () => {
+    const facts = await read(`(() => {const editor=document.querySelector(${JSON.stringify(editor)});
+      const action=[...editor.querySelectorAll('button')].find(value=>value.textContent==='检查保存结果');
+      const status=[...editor.querySelectorAll('[role=status]')].find(value=>value.textContent.includes('保存未确认'));
+      const visible=node=>{const r=node?.getBoundingClientRect(); return !!r&&r.top>=0&&r.bottom<=innerHeight&&node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
+      return {status:visible(status),control:visible(action),actionBeforeBody:action.getBoundingClientRect().bottom<editor.querySelector('textarea').getBoundingClientRect().top}; })()`)
+    assert.deepEqual(facts, { status: true, control: true, actionBeforeBody: true }, 'The original knowledge recovery notice and action are visible before the body')
+    result.operations.push({ action: 'knowledge-recovery-controls-visible-in-restored-viewport', ...facts })
+  }
+  await until('typeof mobileProductScene !== "undefined" && mobileProductScene.appearanceReady()')
+  await resize(390, 790)
+  await read('mobileProductScene.setAppearance("light")')
+  if (phase === 'restore') {
+    const restart = await observe('complete-browser-restart')
+    assert.equal(restart.knowledge?.[0]?.content, later)
+    assert.equal(restart.knowledge[0].attempts[0].input.content, knowledgeText)
+    assert.deepEqual(await writes(), [], 'Complete browser restart must never resend a write')
+    await until(`document.querySelector(${JSON.stringify(body)})?.value === ${JSON.stringify(later)}`)
+    await visibleRecovery()
+    await capture('topic-reload-knowledge-after-browser-restart')
+    const retained = await observeManagement()
+    assert.equal(retained.unknown, true)
+    assert.equal(retained.disabled, true)
+    result.operations.push({ action: 'management-entry-after-complete-restart', retained })
+    assert.deepEqual(await writes(), [], 'Reading the restored operation must never resend it')
+    await capture('topic-reload-management-after-browser-restart')
+    await button('保留草稿并返回', form)
+    await tap(`${manager} > summary`, 'Close Topics menu')
+    await read('mobileProductScene.prepareLegacyTopicReloadDraft()')
+    await reload()
+    await resize(390, 790)
+    await until(`document.querySelector(${JSON.stringify(editor)})?.innerText.includes('选择原来源 · 让小实验更容易开始')`)
+    assert.equal(await read(`document.querySelector(${JSON.stringify(body)})?.value`), later)
+    assert.deepEqual(await writes(), [])
+    assert.deepEqual(await read("mobileProductScene.facts().calls.filter(call=>call.method==='topic.knowledge.read')"), [])
+    assert.equal(await read(`[...document.querySelectorAll(${JSON.stringify(editor + ' button')})].some(node=>node.textContent==='检查保存结果')`), false)
+    await capture('topic-reload-legacy-original-source-choice')
+    await tap(`${editor} .mobile-knowledge-source-choice`, 'Select the named original Topic')
+    await until(`document.querySelector(${JSON.stringify(editor)})?.innerText.includes('检查保存结果')`)
+    assert.deepEqual(await writes(), [])
+    assert.deepEqual(await read("mobileProductScene.facts().calls.filter(call=>call.method==='topic.knowledge.read')"), [])
+    await capture('topic-reload-legacy-selected-before-inspection')
+    await button('检查保存结果', editor)
+    await until(`document.querySelector(${JSON.stringify(editor)})?.innerText.includes('以检查结果为基准继续编辑')`)
+    assert.deepEqual(await writes(), [])
+    await capture('topic-reload-legacy-checked-before-adoption')
+    return
+  }
+  await enterTopic(); await openMenu()
+  await button('重命名分类', manager)
+  await read(`(() => {window.topicReloadSetItem=Storage.prototype.setItem; Storage.prototype.setItem=function(key,value) {
+    if (key==='agentmux-mobile-workface-v1' && JSON.parse(value).topicOrganizationDrafts?.length) throw new Error('Controlled unavailable record write');
+    return window.topicReloadSetItem.call(this,key,value)
+  }})()`)
+  await type(`${form} input`, draftTitle)
+  await until(`document.querySelector(${JSON.stringify(form)})?.innerText.includes('设备还没确认保全')`)
+  const originalHref = await read('location.href')
+  const update = await read('topicReloadSafety.apply()')
+  assert.equal(update.status, 'blocked')
+  assert.match(update.message, /没确认存到设备|尚未确认保存在设备/)
+  assert.equal(await read('location.href'), originalHref)
+  assert.equal(await read(`document.querySelector(${JSON.stringify(form + ' input')}).value`), draftTitle)
+  result.operations.push({ action: 'update-block-retains-original-device-draft-in-page', update })
+  await capture('topic-reload-update-blocked-management-edit')
+  await read('(()=>{Storage.prototype.setItem=window.topicReloadSetItem;return true})()')
+  await button('重试设备保存', form)
+  await until(`mobileProductScene.readSavedWorkface().record.topicOrganizationDrafts?.[0]?.title === ${JSON.stringify(draftTitle)}`)
+  await read(`(() => {Storage.prototype.setItem=function(key,value) {
+    if (key==='agentmux-mobile-workface-v1' && JSON.parse(value).topicOrganizationDrafts?.some(draft=>draft.pending)) throw new Error('Controlled unavailable pending write');
+    return window.topicReloadSetItem.call(this,key,value)
+  }})()`)
+  await button('确认保存', form)
+  await until(`document.querySelector(${JSON.stringify(form)})?.innerText.includes('本次保存尚未发送')`)
+  assert.deepEqual(await writes(), [])
+  assert.equal(await read('mobileProductScene.readSavedWorkface().record.topicOrganizationDrafts[0].pending'), null)
+  assert.equal(await read(`document.querySelector(${JSON.stringify(form + ' input')}).readOnly`), false)
+  result.operations.push({ action: 'pending-device-write-failure-sends-no-management-request' })
+  await capture('topic-reload-management-not-sent-before-hard-refresh')
+  await reload()
+  await resize(320, 700)
+  await until('mobileProductScene.appearanceReady()')
+  await read('mobileProductScene.setAppearance("dark")')
+  await enterTopic()
+  const unsubmitted = await observeManagement()
+  assert.equal(unsubmitted.unknown, false)
+  assert.equal(unsubmitted.disabled, false)
+  assert.deepEqual(await writes(), [], 'The restored unsubmitted draft does not dispatch itself')
+  result.operations.push({ action: 'unsubmitted-management-draft-after-hard-refresh', unsubmitted })
+  await capture('topic-reload-unsent-management-after-refresh')
+
+  await button('确认保存', form)
+  await until('mobileProductScene.facts().calls.some(call=>call.method==="topic.category.rename")')
+  const unknown = await read('topicReloadSafety.apply()')
+  assert.match(unknown.message, /Topic 原操作仍在保存/)
+  result.operations.push({ action: 'update-block-retains-original-management-request-in-page', update: unknown })
+  await read('mobileProductScene.rejectTopicReloadWrite()')
+  await until(`document.querySelector(${JSON.stringify(form)})?.innerText.includes('检查操作结果')`)
+  await capture('topic-reload-management-unknown-before-reload')
+  await button('保留草稿并返回', form)
+  await read('mobileProductScene.activateIndependentManagement(true)')
+  await until(`document.querySelector(${JSON.stringify(manager)})?.innerText.includes('查看原操作 · 重命名分类 · 产品与研究')`)
+  await resize(390, 790)
+  await read('mobileProductScene.setAppearance("light")')
+  await capture('topic-reload-independent-management-menu')
+  await button('继续管理草稿', manager)
+  assert.equal(await read(`document.querySelector(${JSON.stringify(form + ' input')}).value`), '另一连接的管理草稿')
+  assert.equal(await read(`document.querySelector(${JSON.stringify(form + ' input')}).readOnly`), false)
+  await capture('topic-reload-independent-management-editor')
+  await button('保留草稿并返回', form)
+  await button('查看原操作 · 重命名分类 · 产品与研究', manager)
+  assert.equal(await read(`document.querySelector(${JSON.stringify(form + ' input')}).value`), draftTitle)
+  assert.deepEqual((await writes()).map(write => write.method), ['topic.category.rename'])
+  result.operations.push({ action: 'same-mobile-app-resumes-two-independent-management-drafts-without-dispatch' })
+  await capture('topic-reload-original-management-alongside-independent-source')
+  await button('保留草稿并返回', form)
+  await read('mobileProductScene.activateIndependentManagement(false)')
+  await enterTopic()
+  await tap(`${manager} > summary`, 'Close the management menu')
+
+  await button('知识', topics)
+  await button('第一周的实验依据', `${topics} .mobile-topics-list`)
+  await until("mobileProductScene.readSavedWorkface().record.presentation?.topics?.knowledge?.sourceScope?.runtimeId === 'runtime-original' && !!document.querySelector('.mobile-knowledge-body')")
+  const originalRead = await observe('ordinary-knowledge-source-confirmed')
+  assert.equal(originalRead.route.knowledge.sourceScope.runtimeId, 'runtime-original')
+  assert.equal(originalRead.route.knowledge.view, 'read')
+  const readingText = () => read("document.querySelector('.mobile-knowledge-body')?.textContent")
+  const readCalls = () => read("mobileProductScene.facts().calls.filter(call=>call.method==='topic.knowledge.read')")
+  const originalBody = await readingText(), originalReads = await readCalls()
+  assert.ok(originalBody && originalReads.length)
+  await read('mobileProductScene.selectTopicReloadKnowledgeSource(true)')
+  await until("document.querySelector('.mobile-topic-reading')?.innerText.includes('下方保留已读正文')")
+  assert.equal(await readingText(), originalBody)
+  assert.deepEqual(await readCalls(), originalReads)
+  const retainedReading = await observe('ordinary-knowledge-retained-on-another-connection')
+  assert.deepEqual(retainedReading.route.knowledge.sourceScope, originalRead.route.knowledge.sourceScope)
+  await capture('topic-reload-original-knowledge-on-another-connection')
+  await read('mobileProductScene.selectTopicReloadKnowledgeSource(false)')
+  await until("!document.querySelector('.mobile-topic-reading')?.innerText.includes('当前连接与原 Mac 不同')")
+  await button('编辑知识', topics)
+  await type(body, knowledgeText)
+  await button('保存知识', editor)
+  await until(`document.querySelector(${JSON.stringify(editor)})?.innerText.includes('保存未确认')`)
+  await type(body, later)
+  await until(`mobileProductScene.readSavedWorkface().record.knowledgeDrafts?.some(item=>item.content===${JSON.stringify(later)} && item.attempts[0]?.phase==='unknown')`)
+  const before = await observe('before-forced-reload')
+  assert.deepEqual((await writes()).map(write => write.method), ['topic.category.rename', 'topic.knowledge.write'])
+  assert.equal(before.organization?.find(draft => draft.scope.runtimeId === 'runtime-original')?.title, draftTitle)
+  assert.ok(before.organization.find(draft => draft.scope.runtimeId === 'runtime-original').pending?.attemptId)
+  assert.equal(before.primary, 'topics')
+  assert.equal(before.showSession, false)
+  assert.equal(before.knowledge[0].expectedResource.hostId, 'host-original')
+  assert.equal(before.knowledge[0].expectedResource.workspaceId, 'workspace-original')
+  assert.equal(before.knowledge[0].expectedResource.zoneId, 'zone-other')
+  assert.match(before.knowledge[0].expectedResource.workspacePath, /mote-resources$/)
+  assert.match(before.knowledge[0].expectedResource.zonePath, /other$/)
+  assert.deepEqual(before.knowledge[0].attempts[0].input.expectedResource, before.knowledge[0].expectedResource)
+  await capture('topic-reload-knowledge-unknown-before-reload')
+  await reload()
+  const refreshed = await observe('forced-reload-bypassing-cache')
+  assert.equal(refreshed.recordId, before.recordId)
+  assert.deepEqual(refreshed.host, before.host)
+  assert.deepEqual(refreshed.knowledge, before.knowledge)
+  assert.deepEqual(refreshed.organization, before.organization)
+  assert.deepEqual(await writes(), [], 'Forced reload must never resend a write')
+  await capture('topic-reload-after-forced-refresh')
+  await until(`document.querySelector(${JSON.stringify(body)})?.value === ${JSON.stringify(later)}`)
+  await visibleRecovery()
+  const retained = await observeManagement()
+  assert.equal(retained.unknown, true)
+  assert.equal(retained.disabled, true)
+  result.operations.push({ action: 'management-entry-after-forced-reload', retained })
+  await capture('topic-reload-management-unknown-after-refresh')
+  await button('保留草稿并返回', form)
+  await tap(`${manager} > summary`, 'Close the Topics menu')
+  assert.deepEqual(await writes(), [], 'Opening the exact original draft must never resend')
+  await capture('topic-reload-knowledge-original-entry-restored')
+}

@@ -12,15 +12,17 @@ beforeEach(async () => {
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
 })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals() })
+const expectedResource = { hostId: 'original', workspaceId: 'original-workspace', workspacePath: '/fixture/workspace',
+  zoneId: 'original-zone', zonePath: '/fixture/workspace/topic' }
 const setDom = (n: HTMLTextAreaElement | HTMLInputElement, v: string) => Object.getOwnPropertyDescriptor(n.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(n, v)
 
 it('keeps composition in the original Knowledge edit when a later target prop arrives', async () => {
   const saved = vi.fn(), rpc = vi.fn(async (_method, params) => {
-    const { expectedRevision: _revision, ...payload } = params
-    return { entry: { ...payload, revision: 'sha256:' + '1'.repeat(64), updatedAt: 123 }, diskDurability: 'confirmed' }
+    const { expectedResource: resource, expectedRevision: _revision, ...payload } = params
+    return { entry: { ...payload, revision: 'sha256:' + '1'.repeat(64), updatedAt: 123 }, diskDurability: 'confirmed', resource }
   }) as unknown as TopicsRpc
   const client = { forwardRpc: rpc, runtimeOwnerIdentity: () => ({ runtimeId: 'original-input-runtime', ownerInstanceId: 'original-input-process', availability: 'connected' }) } as unknown as AgentMuxHostedClient
-  const render = async (topicId: string) => { await act(async () => root.render(<MobileTopicKnowledgeEditor rpc={rpc} client={client} connected target={{ topicId }} onClose={() => {}} onSaved={saved} />)) }
+  const render = async (topicId: string) => { await act(async () => root.render(<MobileTopicKnowledgeEditor rpc={rpc} client={client} connected target={{ topicId, expectedResource }} onClose={() => {}} onSaved={saved} />)) }
   await render('view:original')
   const body = host.querySelector<HTMLTextAreaElement>('[aria-label="知识正文"]')!
   await act(async () => { body.focus(); setDom(body, '原组字候选'); body.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })) })
@@ -30,7 +32,7 @@ it('keeps composition in the original Knowledge edit when a later target prop ar
   await act(async () => { setDom(body, '原正文\n准确完整文本'); body.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })); const title = host.querySelector<HTMLInputElement>('[aria-label="知识标题"]')!; setDom(title, '原知识'); title.dispatchEvent(new Event('input', { bubbles: true })) })
   await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
   await vi.waitFor(async () => { await act(async () => {}); expect(saved).toHaveBeenCalledOnce() }, { timeout: 10000 })
-  expect(rpc).toHaveBeenCalledExactlyOnceWith('topic.knowledge.write', expect.objectContaining({ topicId: 'view:original', content: '原正文\n准确完整文本', title: '原知识', expectedRevision: null }))
+  expect(rpc).toHaveBeenCalledExactlyOnceWith('topic.knowledge.write', expect.objectContaining({ topicId: 'view:original', content: '原正文\n准确完整文本', title: '原知识', expectedRevision: null, expectedResource }), undefined, { runtimeId: 'original-input-runtime', ownerInstanceId: 'original-input-process' })
   expect(saved).toHaveBeenCalledOnce()
 })
 
@@ -42,7 +44,7 @@ it('forwards the search field through the original explicit search RPC without w
   await act(async () => { setDom(input, '  保留原文  '); input.dispatchEvent(new Event('input', { bubbles: true })) })
   expect(rpc).not.toHaveBeenCalled()
   await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
-  expect(rpc).toHaveBeenCalledExactlyOnceWith('topic.knowledge.search', { query: '保留原文' })
+  expect(rpc).toHaveBeenCalledExactlyOnceWith('topic.knowledge.search', { query: '保留原文', includeEntryResources: true }, undefined, undefined)
   expect(input.value).toBe('  保留原文  ')
 })
 import './mobile-lan-crypto.setup'

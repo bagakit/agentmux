@@ -20,6 +20,7 @@ function originalClient() {
   const category = { categoryId: ids.category, hostId, spaceId: 'category-space', directoryPath: fixturePath("scratch/second"), title: 'Second Category', revision: null }
   const topic = { topicId: ids.topic, hostId, zoneId: 'topic-zone', directoryPath: fixturePath("scratch/second/topic"), title: 'Second Topic', summary: '',
     categorySpaceIds: ['category-space'], chatIds: [], spatialRevision: 1 }
+  const expectedResource = { hostId, workspaceId, workspacePath: fixturePath('workspace'), zoneId: topic.zoneId, zonePath: topic.directoryPath }
   const entry = { topicId: ids.topic, entryId: ids.entry, title: 'Second Knowledge', content: 'Original second knowledge', form: 'derived' as const,
     certainty: 'proposal' as const, sources: [{ kind: 'file' as const, hostId, path: fixturePath("workspace") }], revision, updatedAt: 1 }
   const catalog = { spaces: [], zones: [{ zoneId, workspaceId, hostId, directoryPath: fixturePath("workspace"), kind: 'folder', branch: null }],
@@ -31,8 +32,8 @@ function originalClient() {
     if (method === 'topic.category.ls') return { categories: [{ ...category, categoryId: ids.otherCategory, title: 'First Category' }, category], unavailable: [] }
     if (method === 'topic.ls') return { topics: [topic], unavailable: [] }
     if (method === 'topic.inspect') return { topic, unavailable: [] }
-    if (method === 'topic.knowledge.ls') return { entries: [{ ...entry, entryId: ids.otherEntry, title: 'First Knowledge' }, entry], documents: [], unavailable: [] }
-    if (method === 'topic.knowledge.read') return { entry: { ...entry, entryId: params.entryId } }
+    if (method === 'topic.knowledge.ls') return { entries: [{ ...entry, entryId: ids.otherEntry, title: 'First Knowledge' }, entry], entryResources: [{ topicId: ids.topic, resource: expectedResource }], unavailable: [] }
+    if (method === 'topic.knowledge.read') return { entry: { ...entry, entryId: params.entryId }, resource: expectedResource }
     if (method === 'topic.knowledge.write') throw new Error('Controlled mounted test response unavailable')
     if (method === 'app.snapshot') return { workspaces: [{ workspaceId, hostId, path: fixturePath("workspace"), name: 'Original Folder' }], unavailable: [] }
     if (method === 'file.read') return file(params.path)
@@ -40,7 +41,7 @@ function originalClient() {
     return { catalog }
   })
   f.client.forwardRpc = rpc
-  return { ...f, rpc, entry, file }
+  return { ...f, rpc, entry, file, expectedResource }
 }
 async function typeBody(element: HTMLElement, text: string) {
   const input = element.querySelector<HTMLTextAreaElement>('[aria-label="知识正文"]')!
@@ -84,7 +85,7 @@ describe('actual App Topics route consumes original device fields', () => {
     await vi.waitFor(() => expect(knowledge.textContent).toContain('保存未确认'))
     await typeBody(knowledge, 'Later body remains unsent')
     const scope = { origin: location.origin, runtimeId: 'original-topic-runtime', deviceHostId: hostId }
-    const key = mobileKnowledgeDraftKey(ids.topic, ids.entry, scope)
+    const key = mobileKnowledgeDraftKey(ids.topic, ids.entry, scope, f.expectedResource)
     await vi.waitFor(() => expect(owner.snapshot().record.knowledgeDrafts?.[0]?.content).toBe('Later body remains unsent'))
     await click(button(knowledge, '返回阅读'))
     await click(knowledge.querySelector('.mobile-topic-source')!)
@@ -96,7 +97,7 @@ describe('actual App Topics route consumes original device fields', () => {
       expect(reference?.kind === 'file' && reference.trail.at(-1)?.target.path).toBe('second.md')
     })
     const saved = owner.snapshot().record, frame = saved.presentation!.topics!.sources[0]!
-    expect(frame.originKnowledge).toMatchObject({ topicId: ids.topic, entryId: ids.entry, view: 'read', draftKey: key })
+    expect(frame.originKnowledge).toMatchObject({ topicId: ids.topic, entryId: ids.entry, view: 'read', draftKey: key, sourceScope: scope, expectedResource: f.expectedResource })
     expect(frame.content?.kind === 'file' && frame.content.trail.at(-1)?.target.path).toBe('second.md')
     const request = saved.knowledgeDrafts![0]!.attempts[0]!.input
     expect(request.content).toBe('Original frozen save body')
@@ -121,16 +122,20 @@ describe('actual App Topics route consumes original device fields', () => {
   it('does not write a late old Source reference or navigation into an explicitly replaced record', async () => {
     const f = originalClient(), owner = getDeviceWorkface(), { view, knowledge } = await enterKnowledge(f)
     const pending = deferred<any>(), original = f.rpc.getMockImplementation()!
-    f.rpc.mockImplementation(async (method: string, params: any) => method === 'file.read' ? pending.promise : original(method, params))
+    f.rpc.mockImplementation(async (method: string, params: any) => method === 'file.read' && params.path === 'second.md'
+      ? pending.promise : original(method, params))
     await click(knowledge.querySelector('.mobile-topic-source')!)
-    await vi.waitFor(() => expect(f.rpc.mock.calls.some(([method]) => method === 'file.read')).toBe(true))
+    const reader = await waitForElement<HTMLElement>(view.element, '.mobile-topic-source-reader')
+    await vi.waitFor(() => expect(reader.textContent).toContain('second.md'))
+    await click(button(reader, 'second.md'))
+    await vi.waitFor(() => expect(f.rpc.mock.calls.some(([method, params]) => method === 'file.read' && params.path === 'second.md')).toBe(true))
     await owner.replaceBackup({ ...emptyDeviceWorkface(), ...navigation, host: { origin: location.origin, hostId },
       conversation: { version: 1, drafts: [['new-record-only', 'New record body']], attempts: [], responses: [] } })
     const adopted = structuredClone(owner.snapshot().record)
-    await act(async () => pending.resolve(f.file('.')))
+    await act(async () => pending.resolve(f.file('second.md')))
+    expect(reader.querySelector('h1')?.textContent).toBe('second.md')
     expect(owner.snapshot().record).toEqual(adopted)
     expect(owner.snapshot().record.presentation).toBeUndefined()
     expect(owner.snapshot().record.knowledgeDrafts).toBeUndefined()
-    await vi.waitFor(() => expect(view.element.textContent).toContain('暂时无法保存导航位置'))
   })
 })

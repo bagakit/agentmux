@@ -39,6 +39,12 @@ try {
   } }
   const mutationId = process.argv.find(value => value.startsWith('--mutation='))?.slice('--mutation='.length)
   const variants = {
+    'topic-reload-forget-management': { file: 'apps/mobile/src/topics/MobileTopicOrganization.tsx',
+      before: '    if (!saved) return\n    durable.current.set(scopeKey, saved)',
+      after: '    if (!saved || saved) return\n    durable.current.set(scopeKey, saved)' },
+    'topic-reload-default-wins': { file: 'apps/mobile/src/MobileApp.tsx',
+      before: "restoreWorkface || initialPrimary === 'topics' ? initial.current.presentation?.showSession",
+      after: 'restoreWorkface ? initial.current.presentation?.showSession' },
     'unknown-input-check-resubmits': { file: 'apps/mobile/src/conversation/use-mobile-prompt-controller.ts', before: '      if (readOnly) {', after: '      if (false) {' },
     'mote-direct-main-disconnected': { file: 'apps/mobile/src/MobileApp.tsx',
       before: '{!historyVisible && moteConversation && !moteDirectAgent && moteTarget &&',
@@ -292,7 +298,7 @@ try {
   await fs.writeFile(path.join(compiled, 'index.html'), '<!doctype html><html><head><meta charset="UTF-8"><link rel="stylesheet" href="product-entry.css"></head><body><div id="root"></div><script type="module" src="product-entry.js"></script></body></html>')
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   const logs = []
-  const subset = ['topic-organization', 'topic-directory-search', 'topic-directory-rework', 'topic-directory-placeholders', 'topic-directory-confidence-order', 'question-receipts', 'pending-delivery', 'mailbox-current-observation', 'focus-availability', 'exact-first-read', 'density-workfaces', 'mote-composer', 'responsive-primary-workfaces', 'compact-navigation', 'wide-agent-workface', 'auxiliary-density', 'agent-locations', 'conversation-status', 'brand-attention', 'brand-refinement', 'chrome-motion', 'terminal-restore', 'mature-shell', 'mote-start', 'mote-main-retention', 'quiet-run-status', 'directory-notices', 'mote-discussion-restore', 'mote-main-setup', 'mote-dialogue', 'mote-direct', 'mote-groups', 'creation-update', 'mote-notice-join', 'mote-host-boundaries', 'mote-cooperation', 'creation-recovery', 'polish-followup', 'floating-tools', 'attachment-upload-exit', 'attachment-selection', 'focus-state', 'conversation-spacing', 'web-update', 'goal-recovery', 'goal-exit', 'chat-start', 'conversation-controls', 'conversation-attachments', 'conversation-density-hit', 'conversation-density', 'agent-menu-notice', 'agent-menu', 'mote-home', 'spatial-resources', 'commands-entry', 'notice-light', 'notice-center', 'parity-final', 'baseline', 'navigation', 'source-recovery', 'input-history'].find(value => process.argv.includes('--' + value))
+  const subset = ['topic-reload', 'topic-organization', 'topic-directory-search', 'topic-directory-rework', 'topic-directory-placeholders', 'topic-directory-confidence-order', 'question-receipts', 'pending-delivery', 'mailbox-current-observation', 'focus-availability', 'exact-first-read', 'density-workfaces', 'mote-composer', 'responsive-primary-workfaces', 'compact-navigation', 'wide-agent-workface', 'auxiliary-density', 'agent-locations', 'conversation-status', 'brand-attention', 'brand-refinement', 'chrome-motion', 'terminal-restore', 'mature-shell', 'mote-start', 'mote-main-retention', 'quiet-run-status', 'directory-notices', 'mote-discussion-restore', 'mote-main-setup', 'mote-dialogue', 'mote-direct', 'mote-groups', 'creation-update', 'mote-notice-join', 'mote-host-boundaries', 'mote-cooperation', 'creation-recovery', 'polish-followup', 'floating-tools', 'attachment-upload-exit', 'attachment-selection', 'focus-state', 'conversation-spacing', 'web-update', 'goal-recovery', 'goal-exit', 'chat-start', 'conversation-controls', 'conversation-attachments', 'conversation-density-hit', 'conversation-density', 'agent-menu-notice', 'agent-menu', 'mote-home', 'spatial-resources', 'commands-entry', 'notice-light', 'notice-center', 'parity-final', 'baseline', 'navigation', 'source-recovery', 'input-history'].find(value => process.argv.includes('--' + value))
   if (['brand-attention', 'brand-refinement'].includes(subset)) for (const name of ['brand-attention.cjs', ...(subset === 'brand-refinement' ? ['brand-goals.cjs'] : [])]) receipt.source[path.relative(root, path.join(fixture, name))] = sha(await fs.readFile(path.join(fixture, name)))
   if (subset === 'mote-composer') receipt.source[path.relative(root, path.join(fixture, 'mote-composer.cjs'))] = sha(await fs.readFile(path.join(fixture, 'mote-composer.cjs')))
   if (subset === 'agent-locations') receipt.source[path.relative(root, path.join(fixture, 'agent-locations.cjs'))] = sha(await fs.readFile(path.join(fixture, 'agent-locations.cjs')))
@@ -301,7 +307,7 @@ try {
   if (subset === 'mote-main-retention') receipt.source[path.relative(root, path.join(fixture, 'mote-main-retention.cjs'))] = sha(await fs.readFile(path.join(fixture, 'mote-main-retention.cjs')))
   if (['chat-start', 'goal-recovery', 'terminal-restore'].includes(subset)) for (const name of ['restart-chrome.cjs', ...(subset === 'terminal-restore' ? ['terminal-restore.cjs'] : [])]) receipt.source[path.relative(root, path.join(fixture, name))] = sha(await fs.readFile(path.join(fixture, name)))
   if (subset === 'question-receipts') receipt.source[path.relative(root, path.join(fixture, 'question-receipts.cjs'))] = sha(await fs.readFile(path.join(fixture, 'question-receipts.cjs')))
-  if (['topic-organization', 'pending-delivery', 'mailbox-current-observation'].includes(subset)) {
+  if (['topic-reload', 'topic-organization', 'pending-delivery', 'mailbox-current-observation'].includes(subset)) {
     const scene = path.join(fixture, subset + '.cjs')
     receipt.source[path.relative(root, scene)] = sha(await fs.readFile(scene))
   }
@@ -316,7 +322,7 @@ try {
   if (subset === 'focus-availability') receipt.source[path.relative(root, path.join(fixture, 'focus-availability.cjs'))] = sha(await fs.readFile(path.join(fixture, 'focus-availability.cjs')))
   if (process.argv.includes('--positions-only')) receipt.captureMode = 'positions-only'
   let productPage = path.join(compiled, 'index.html')
-  if (['responsive-primary-workfaces', 'density-workfaces', 'exact-first-read'].includes(subset) || process.argv.includes('--tool-action-pressed')) {
+  if (['responsive-primary-workfaces', 'density-workfaces', 'exact-first-read', 'topic-reload'].includes(subset) || process.argv.includes('--tool-action-pressed')) {
     // A private HTTP origin supports persisted drafts and the shared Markdown Worker.
     privateServer = createServer(async (request, response) => {
       try {
@@ -332,7 +338,7 @@ try {
   }
   receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'product-main.cjs'), productPage, directory, ...(subset ? [subset] : []), ...(process.argv.includes('--tool-action-pressed') ? ['tool-action-pressed'] : []), ...(process.argv.includes('--positions-only') ? ['positions-only'] : []), ...(process.argv.includes('--quiet-status-details-only') ? ['details-only'] : []), ...(process.argv.includes('--mote-start-visual-fixes') ? ['visual-fixes'] : []), ...(process.argv.includes('--topic-confidence-scope-first') ? ['scope-first'] : []), ...(process.argv.includes('--topic-latest-readable') ? ['latest-readable'] : [])],
     { temporaryRoot: directory, cwd: root, env, timeoutMs: 90000, onLine: line => logs.push(line) })
-  if (['exact-first-read', 'mote-composer', 'responsive-primary-workfaces', 'compact-navigation', 'wide-agent-workface', 'spatial-resources', 'chat-start', 'goal-recovery', 'terminal-restore', 'mote-discussion-restore', 'mote-groups'].includes(subset) && !process.argv.includes('--positions-only') && JSON.parse(await fs.readFile(path.join(directory, 'renderer-result.json'), 'utf8')).passed) {
+  if (['topic-reload', 'exact-first-read', 'mote-composer', 'responsive-primary-workfaces', 'compact-navigation', 'wide-agent-workface', 'spatial-resources', 'chat-start', 'goal-recovery', 'terminal-restore', 'mote-discussion-restore', 'mote-groups'].includes(subset) && !process.argv.includes('--positions-only') && JSON.parse(await fs.readFile(path.join(directory, 'renderer-result.json'), 'utf8')).passed) {
     receipt.restartProcess = await runProbeProcess(require('electron'), [path.join(fixture, 'product-main.cjs'), productPage, directory, subset, 'restore'],
       { temporaryRoot: directory, cwd: root, env, timeoutMs: 90000, onLine: line => logs.push(line) })
     receipt.restoredRenderer = JSON.parse(await fs.readFile(path.join(directory, 'renderer-result-restored.json'), 'utf8'))
@@ -368,7 +374,7 @@ receipt.compiled = Object.fromEntries(await Promise.all((await fs.readdir(compil
 await fs.writeFile(path.join(directory, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
 await fs.rm(compiled, { recursive: true, force: true })
 if (receipt.process?.exitConfirmed === true && (['topic-organization', 'pending-delivery', 'mailbox-current-observation', 'topic-directory-search', 'topic-directory-rework', 'topic-directory-placeholders', 'topic-directory-confidence-order'].includes(receipt.captureSubset) ||
-    receipt.captureSubset === 'exact-first-read' && receipt.restartProcess?.exitConfirmed === true)) {
+    ['exact-first-read', 'topic-reload'].includes(receipt.captureSubset) && receipt.restartProcess?.exitConfirmed === true)) {
   await fs.rm(path.join(directory, 'userData'), { recursive: true, force: true })
   receipt.profileCleanup = { removed: true, reason: 'Private OS process exit confirmed; original raw evidence retained.' }
   await fs.writeFile(path.join(directory, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
