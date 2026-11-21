@@ -302,7 +302,7 @@ Message Tool 是用户查看和操作当前 Agent A 的入口。一级导航按�
 | **Agent messages** | **Received** 读取其他 Agent→A 的 Core 原信（A2A Inbox），含未进入对话、失败和结果未知记录；**Sent** 读取 A→其他 Agent 的原信与投递回执（A2A Outbox），不含 A 对用户的普通回答；**Collaboration** 保留原 Dispatch 监督协作链的独立阅读路径，不将监督记录伪装成普通原信。 |
 | **Notices** | 当前服务问题、影响与恢复动作，由原服务问题 owner 提供；用户已读与问题恢复分别成立。 |
 
-Automation 管理自动续行配置、状态与控制，不是第四类邮件。入口、返回及持久表单边界见[《持续推进与邮箱共享入口》](#持续推进与邮箱共享入口)。主入口与 Agent messages 的内部路径各有准确可访问名称，切换只改变阅读范围；进入 Agent messages 的 Sent 或 Collaboration 不能把尚未看过的 Received 标已读。
+Automation 管理自动续行配置、状态与控制，不是第四类邮件。入口、返回及持久表单边界见[《持续推进与邮箱共享入口》](#持续推进与邮箱共享入口)。主入口与 Agent messages 的内部路径各有准确可访问名称。Received 与 Sent 在同一列表标题区切换方向，刷新只重读当前方向。Collaboration 通过独立按钮在同一浮层打开，返回恢复原方向、原记录或列表滚动位置，并把键盘焦点还给协作入口。方向切换也保留各自的阅读位置；换来源或重新打开按原打开优先规则进入。进入 Sent 或 Collaboration 不把尚未看过的 Received 标已读。
 
 各入口以准确 Host、Session 和原消息身份读取；A2A 列表只读有界 metadata，选择、复制或填草稿才取准确 MID 的完整原文。刷新只重读用户已请求的页预算，按原 cursor 得到连续窗口；任一来源失败保留原窗口与重读出口。显式选中的 MID 与原文不依赖它仍在最新列表页中。Received 与 Sent 直接消费[Core A2A journal 的有界查询](a2a-collaboration.md#a2a-身份信封与持久化全局消息队列)，不依赖消息已经进入对话，也不复制到用户输入队列或另建 CLI／客户端消息 Store。尚未查到消息或缺作者不证明人类来源；来源未知的原输入历史仍在 Inputs 可读，不归成已核用户或 A2A。
 
