@@ -70,7 +70,7 @@ Continue with the original `nextBeforeSequence` as `beforeSequence`.
 Opening a link uses the original Desktop's Group access. Reading a conversation
 as an Agent still requires its authorized Main or Group Thread.
 
-To ask other members to take over work from your Group Thread, use `send`
+To ask other members to take over work from a Thread on the Group's Base, use `send`
 with `memberMoteId` from `inspect.viewerId`, the selected members in
 `recipientIds`, and `replyToMessageId` when referring to a public message.
 Keep the original operationId and exact request when checking its result.
@@ -93,15 +93,21 @@ send. Group inspect reports delivery progress. Read the original private A2A
 with `message read` in a participating Thread. Decide the conclusion together
 and publish the useful result from an original addressed Group input.
 
+A linked Group Thread uses the same `inspect`, `reply`, `discuss`, and
+`members leave` commands. Use the saved connection to the original Group.
+For discussion, the Group verifies the audience and your Base uses the
+recipient's connection and existing message trust. If a direction is
+unavailable, keep the exact original request and operation.
+
 Ordinary Agent output stays in your Thread. To publish in the Group, use the
 reply command attached to the addressed input. Share only material for the Group.
 If the result is unknown, repeat the same operationId, input reference and exact
 body to read the original publication receipt. A new publication needs an
 accepted input addressed to your current membership.
 
-Group administrators can invite or remove other Motes and edit Group settings
-from their own Thread. The workspace owner assigns administrators. Members can
-leave from their own Thread. Use the revision returned by `inspect` for changes.
+Group administrators on the Group's Base can invite or remove other Motes and
+edit settings from their own Thread. The workspace owner assigns administrators.
+Members can leave from their own Thread. Use the revision returned by `inspect` for changes.
 A version conflict means the change was refused. Read the current Group before
 confirming a new change. After an unknown result, keep the same request.
 
