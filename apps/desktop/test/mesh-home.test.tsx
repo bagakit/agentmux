@@ -117,12 +117,14 @@ it('opens Quick from Mesh and keeps the map and original gateway input on return
 })
 
 it('Quick opens the shared Devices directory and uses its single add-device form', async () => {
+  useAppStore.setState({ meshDeviceLinks: { draft: '', saved: ['incomplete saved link'] } })
   await dom.render(pane(undefined, 'remote-execution'))
   await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-task="open-device"]')).toBeTruthy())
   await dom.click('[data-quick-task="open-device"]')
   await ready()
   expect(dom.container.querySelector(devicesNav)?.getAttribute('aria-current')).toBe('page')
   expect(dom.container.querySelector('[aria-label="Device access link"]')).toBeNull()
+  expect(dom.container.querySelector('[data-cluster-page=devices]')?.textContent).toContain('A saved device link needs its original complete address.')
   await dom.click('.cluster-add-device')
   await dom.click('[data-mesh-add="relay"]')
   expect([...dom.container.querySelectorAll('[aria-label="Device access link"]')]).toHaveLength(1)
