@@ -3,11 +3,21 @@ import { createHash } from 'node:crypto'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-const scrollBarNotice = {
-  package: 'react-remove-scroll-bar@2.3.8',
-  archive: 'https://registry.npmjs.org/react-remove-scroll-bar/-/react-remove-scroll-bar-2.3.8.tgz',
-  source: 'https://raw.githubusercontent.com/theKashey/react-remove-scroll-bar/7301c160fda44cb8cf2b9fdfde61efad35736196/LICENSE',
-  sha256: 'a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84'
+const pinnedNotices = {
+  'react-remove-scroll-bar@2.3.8': {
+    archive: 'https://registry.npmjs.org/react-remove-scroll-bar/-/react-remove-scroll-bar-2.3.8.tgz',
+    source: 'https://raw.githubusercontent.com/theKashey/react-remove-scroll-bar/7301c160fda44cb8cf2b9fdfde61efad35736196/LICENSE',
+    sha256: 'a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84',
+    author: /Anton Korzunov/u,
+    provenance: 'The official repository notice is from a different upstream revision. The exact release source has not been verified.'
+  },
+  'remark-math@6.0.0': {
+    archive: 'https://registry.npmjs.org/remark-math/-/remark-math-6.0.0.tgz',
+    source: 'https://raw.githubusercontent.com/remarkjs/remark-math/d5d0660b150810a535bbb07eac6cc96a4510aa24/license',
+    sha256: 'cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9',
+    author: /Junyoung Choi/u,
+    provenance: 'The npm registry gitHead identifies the upstream revision of this notice.'
+  }
 }
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
@@ -21,15 +31,16 @@ async function licenseFor(root) {
     const texts = await Promise.all(files.map(async file => [file, await readFile(join(root, file), 'utf8')]))
     return { id, license, texts, origin: 'Included in the installed npm artifact.' }
   }
-  assert.equal(id, scrollBarNotice.package, 'No copyright notice found for ' + id)
-  assert.match(typeof author === 'string' ? author : author?.name ?? '', /Anton Korzunov/u)
-  const reply = await fetch(scrollBarNotice.source, { signal: AbortSignal.timeout(15_000) })
-  assert.ok(reply.ok, 'Cannot retrieve the pinned upstream scrollbar copyright notice')
+  const notice = pinnedNotices[id]
+  assert.ok(notice, 'No copyright notice found for ' + id)
+  assert.match(typeof author === 'string' ? author : author?.name ?? '', notice.author)
+  const reply = await fetch(notice.source, { signal: AbortSignal.timeout(15_000) })
+  assert.ok(reply.ok, 'Cannot retrieve the pinned upstream copyright notice for ' + id)
   const text = await reply.text()
-  assert.equal(digest(text), scrollBarNotice.sha256)
+  assert.equal(digest(text), notice.sha256)
   return {
     id, license, texts: [['LICENSE', text]],
-    origin: `The [npm artifact](${scrollBarNotice.archive}) declares MIT and names Anton Korzunov. It lacks a license file. The [official repository notice](${scrollBarNotice.source}) is from a different upstream revision. The exact release source has not been verified.`
+    origin: `The [npm artifact](${notice.archive}) declares ${license} and lacks a license file. The archive includes the [official repository notice](${notice.source}). ${notice.provenance}`
   }
 }
 
