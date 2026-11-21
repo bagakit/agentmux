@@ -16,6 +16,7 @@ const tabId = 'region-actions-tab', leftId = 'region-actions-target', rightId = 
 const names = ['Layout coordinator · investigate recovery without losing this original Agent', 'Notes researcher', 'Build reviewer']
 const original = (window as any).regionActions
 const first = useAppStore.getState().sessions[0]!
+const deliveryInterrupts: Parameters<typeof api.sessions.interrupt>[0][] = []
 // Same private transport as the terminal-context owning fixture: the real
 // TerminalView consumes ordered Core output and updates its original boundary.
 const menuOutputListeners = new Set<(event: RuntimeEvent) => void>(), menuOutputCursors = new Map<string, number>()
@@ -238,10 +239,29 @@ const probe = {
       ...provider, composer: { ...provider.composer, commands: [{ text: '/review', description: 'Review the preview workspace' }] }
     } : provider) })))
   },
-  deliveryReady() {
-    const status = { state: 'running' as const, source: 'run-process' as const, observedAt: Date.now() }
-    flushSync(() => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === first.id
-      ? { ...session, status, semanticStatus: status } : session) })))
+  recordDeliveryInterrupts() {
+    api.sessions.interrupt = async target => { deliveryInterrupts.push(structuredClone(target)) }
+  },
+  deliveryInterrupts() { return deliveryInterrupts },
+  deliveryState(display: 'running' | 'working' | 'waiting' | 'done' | 'disconnected' | 'exited', scenario?: 'permission' | 'no-resume') {
+    const state = useAppStore.getState()
+    const session = state.sessions.find(candidate => candidate.id === first.id)
+    if (session?.kind !== 'agent') throw new Error('Delivery proof requires the original Agent')
+    const { pendingInteraction: _previous, ...original } = session
+    const observedAt = Date.now()
+    const nativeActivity = display === 'working' || display === 'waiting' || display === 'done'
+    const status = { state: display, source: nativeActivity ? 'native-hook' as const : 'run-process' as const, observedAt,
+      ...(scenario === 'no-resume' ? { continuity: 'unavailable' as const, continuityReason: 'native-conversation-absent' as const } : {}) }
+    const processState = display === 'disconnected' ? 'interrupted' : display === 'exited' ? 'exited' : 'running'
+    const pendingInteraction = scenario === 'permission' ? {
+      kind: 'permission' as const, id: 'delivery-proof-permission', agentSessionId: session.id, title: 'Allow command?',
+      options: [{ id: 'allow', label: 'Allow', kind: 'allow-once' as const }],
+      evidence: { source: 'native-hook' as const, observedAt, run: session.control.run, hookReceiptId: 'delivery-proof-hook' }
+    } : undefined
+    flushSync(() => useAppStore.setState({ sessions: state.sessions.map(candidate => candidate === session
+      ? { ...original, status, semanticStatus: status, processState, ...(pendingInteraction ? { pendingInteraction } : {}) }
+      : candidate) }))
+    return session.control
   },
   progress(state: 'inactive' | 'active' | 'paused' | 'unconfirmed' | 'stopped', full = false) {
     const loop: ContinuousProgressLoop = { loopId: 'visual-progress', hostId: first.hostId, agentSessionId: first.id,

@@ -43,7 +43,7 @@ Mailbox 数据同样只在已有 store/API 边界提供：两条来信、四条�
 
 ## 采集与维护
 
-邮箱与发送的组合在同一工作面上用 `node apps/desktop/scripts/verify-agent-region-identity-menu.mjs --visual-only --composer-delivery-owning` 验证。场景采集明暗主题与 640／320px Region 的空草稿、有草稿、提醒点、两位未读数和粗指针状态。它确认两区相邻而各自可点、焦点还原、草稿保留与触控尺寸。私有编译恢复旧 42px 邮箱宽度，须在实际按钮几何断言失败。草稿留在 preview Session。
+邮箱与主按钮的组合在同一工作面上用 `node apps/desktop/scripts/verify-agent-region-identity-menu.mjs --visual-only --composer-delivery-owning` 验证。明暗主题和 640／320px Region 都覆盖空草稿的禁用发送、执行中的空草稿和有草稿、回合结束后同一按钮恢复发送。执行中点击方块，验证原 Host、Session 和 Run 恰好收到一次打断请求，原草稿保留。窄栏还覆盖执行中有权限请求、等待请求结束后发送、可恢复断开、确认无法续接、提醒点、两位未读数与发送及打断各自的粗指针命中。原图标、可访问名称、启用状态、相邻命中区与邮箱关窗后的焦点都有断言。私有编译恢复旧 42px 邮箱宽度或移除打断时，均须在对应的产品断言失败。状态与打断入参来自隔离的 preview API。
 
 窄屏工具行回归沿同一真实产品接线执行：
 

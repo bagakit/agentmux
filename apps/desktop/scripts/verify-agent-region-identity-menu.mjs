@@ -110,7 +110,7 @@ async function compiled(directory){
   for(const entry of entries){if(!entry.isFile())continue;const path=join(entry.parentPath,entry.name);files[path.slice(directory.length+1)]=hash(await readFile(path))}
   assert.ok(Object.keys(files).length>0,'The actual private renderer outputs are nonempty');return files
 }
-async function renderer(label,probe='complete',unreadableProgressActions=false,focusMutation=false,mailboxMutation='',menuMutation=false,menuRhythmMutation=''){
+async function renderer(label,probe='complete',unreadableProgressActions=false,focusMutation=false,composerMutation='',menuMutation=false,menuRhythmMutation=''){
   const directory=join(evidence,label), outDir=join(privateRoot,label);await mkdir(directory,{recursive:true})
   const xtermFile=require.resolve('@xterm/xterm'), wrapper=join(privateRoot,'record-xterm.mjs')
   await writeFile(wrapper,`import xterm from ${JSON.stringify(xtermFile)};
@@ -134,10 +134,17 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
         sourceMutations.push({path:id.slice(repository.length+1),original:hash(source),mutated:hash(altered),productionWritten:false})
         return altered
       }
-      if(mailboxMutation==='compact'&&id===join(desktop,'src/renderer/src/components/SessionMailbox.tsx')){
+      if(composerMutation==='compact'&&id===join(desktop,'src/renderer/src/components/SessionMailbox.tsx')){
         const anchor=/<InputMailboxRecords\s+compact(?=\s)/g
         assert.equal([...source.matchAll(anchor)].length,1,'The actual Desktop journal compact consumer is unique')
         const altered=source.replace(anchor,'<InputMailboxRecords ')
+        sourceMutations.push({path:id.slice(repository.length+1),original:hash(source),mutated:hash(altered),productionWritten:false})
+        return altered
+      }
+      if(composerMutation==='send-only'&&id===join(desktop,'src/renderer/src/lib/composer-submit-mode.ts')){
+        const anchor="const primaryAction = session.status.state === 'working' ? 'stop' : 'send'"
+        assert.equal(source.split(anchor).length,2,'The actual Composer primary action is unique')
+        const altered=source.replace(anchor,"const primaryAction = 'send'")
         sourceMutations.push({path:id.slice(repository.length+1),original:hash(source),mutated:hash(altered),productionWritten:false})
         return altered
       }
@@ -170,7 +177,7 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
         declarations[0].value=to;progressCssMutations.push({path:cssPath.slice(repository.length+1),selector,property,from,to,productionWritten:false})
         return
       }
-      if(mailboxMutation==='navigation'){
+      if(composerMutation==='navigation'){
         const owners=[]
         sheet.walkRules('.composer-mailbox__folders',rule=>{if(rule.source?.input.file===cssPath)owners.push(rule)})
         if(!owners.length)return
@@ -180,7 +187,7 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
         progressCssMutations.push({path:cssPath.slice(repository.length+1),restoredOriginalLayout:'two-column flex navigation',productionWritten:false})
         return
       }
-      if(mailboxMutation==='wide-trigger'){
+      if(composerMutation==='wide-trigger'){
         const rules=[]
         sheet.walkRules('.composer__mailbox',rule=>{if(rule.source?.input.file===cssPath)rules.push(rule)})
         if(!rules.length)return
@@ -215,8 +222,8 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
   const cssKey=cssPath.slice(repository.length+1),cssAfter=await readFile(cssPath)
   assert.equal(importedStyleInputs[cssKey],hash(cssBefore),'The compiled renderer watches the exact owner CSS')
   assert.equal(hash(cssAfter),hash(cssBefore),'The owner CSS stays unchanged through compilation')
-  assert.equal(progressCssMutations.length,unreadableProgressActions||mailboxMutation==='navigation'||mailboxMutation==='wide-trigger'||menuRhythmMutation?1:0,'Requested actual CSS mutation is applied exactly once')
-  assert.equal(sourceMutations.length,focusMutation||mailboxMutation==='compact'||menuMutation?1:0)
+  assert.equal(progressCssMutations.length,unreadableProgressActions||composerMutation==='navigation'||composerMutation==='wide-trigger'||menuRhythmMutation?1:0,'Requested actual CSS mutation is applied exactly once')
+  assert.equal(sourceMutations.length,focusMutation||composerMutation==='compact'||composerMutation==='send-only'||menuMutation?1:0)
   const harnessInputs={}
   if(mailboxLayoutOwning||agentMenuOwning||nativeGoalVisual)for(const name of nativeGoalVisual?['main.cjs','entry.tsx']:agentMenuOwning?['main.cjs','menu-product.cjs','entry.tsx']:['main.cjs','mailbox-layout.cjs']){
     const source=await readFile(join(fixture,name));harnessInputs[name]=hash(source)
@@ -325,6 +332,9 @@ try{
       const mailboxRed=await renderer('mailbox-wide-trigger-red','composer-delivery-owning',false,false,'wide-trigger')
       assert.equal(mailboxRed.outcome.exitCode,1);assert.equal(mailboxRed.rendered.failure.name,'AssertionError');assert.match(mailboxRed.rendered.failure.message,/Mailbox without a count has the same compact width as Send/)
       result.mutations.push({label:'mailbox-fixed-width-restored',red:mailboxRed,productionWritten:false})
+      const sendOnlyRed=await renderer('composer-send-only-red','composer-delivery-owning',false,false,'send-only')
+      assert.equal(sendOnlyRed.outcome.exitCode,1);assert.equal(sendOnlyRed.rendered.failure.name,'AssertionError');assert.match(sendOnlyRed.rendered.failure.message,/working-empty uses the correct primary glyph/)
+      result.mutations.push({label:'working-interrupt-removed',red:sendOnlyRed,productionWritten:false})
     }
     if(composerToolbarOwning){
       const red=await renderer('toolbar-wrap-red','composer-toolbar-owning',true)
