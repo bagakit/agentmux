@@ -243,16 +243,17 @@ export class AgentExecutionBridge {
     while (from < bytes.length) {
       const newline = bytes.indexOf(10, from)
       const end = newline < 0 ? bytes.length : newline
-      const part = bytes.subarray(from, end)
-      partial.bytes += part.length
+      partial.bytes += end - from
       if (partial.bytes > EXECUTION_FRAME_LIMIT) throw this.fail(new Error('Execution frame exceeds its declared byte limit'), side)
+      const part = bytes.subarray(from, newline < 0 ? end : end + 1)
       partial.parts.push(part)
       if (newline < 0) break
-      const line = Buffer.concat(partial.parts, partial.bytes)
+      const original = partial.parts.length === 1 ? part : Buffer.concat(partial.parts, partial.bytes + 1)
+      const lineBytes = partial.bytes
       partial.parts = []; partial.bytes = 0
       let frame: { type?: unknown; through?: unknown }
-      try { frame = JSON.parse(line.toString('utf8')) as typeof frame }
-      catch (error) { throw this.fail(new ExecutionProtocolFrameError(side, { startByte: this.state[side].outputByte, endByte: data.startByte + newline + 1, bytes: line.length, sha256: createHash('sha256').update(line).digest('hex'), syntax: 'invalid-json' }, error), side) }
+      try { frame = JSON.parse(original.toString('utf8', 0, lineBytes)) as typeof frame }
+      catch (error) { throw this.fail(new ExecutionProtocolFrameError(side, { startByte: this.state[side].outputByte, endByte: data.startByte + newline + 1, bytes: lineBytes, sha256: createHash('sha256').update(original.subarray(0, lineBytes)).digest('hex'), syntax: 'invalid-json' }, error), side) }
       const sourceEndByte = data.startByte + newline + 1
       const retirement = frame.type === 'retire-frontend-requests' && this.state.projectRecoveryId !== undefined &&
         this.state.retireFrontendThrough !== undefined && frame.through === this.state.retireFrontendThrough
@@ -263,7 +264,6 @@ export class AgentExecutionBridge {
         const operationId = chunkOperationId(this.state, side, sourceEndByte, 0)
         const operation = { ownerInstanceId: this.state[target].ownerInstanceId, operationId,
           expectedByte: this.state[target].inputByte }
-        const original = Buffer.concat([line, Buffer.from('\n')])
         const digest = createHash('sha256').update(original).digest('hex')
         const requestSequence = side === 'frontend' ? frontendRequestSequence(frame) : undefined
         await this.save(state => setPending(state, side, { source: side, sourceStartByte: state[side].outputByte, sourceEndByte, digest, operation,
