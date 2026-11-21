@@ -338,7 +338,7 @@
 .composer-mailbox__folders > button { position: relative; z-index: 1; display: inline-flex; justify-content: center; align-items: center; gap: var(--sp-1); min-width: 0; min-height: var(--sp-7); padding: var(--sp-1); border: 0; border-radius: var(--radius-sm); font-size: var(--fs-meta); color: var(--text-3); background: transparent; cursor: pointer; transition: color var(--dur-fast) ease, background var(--dur-fast) ease; }
 .composer-mailbox__folders > button:hover { color: var(--text); background: var(--wash-1); }
 .composer-mailbox__folders > button[aria-selected='true'] { background: transparent; color: var(--text); font-weight: 600; }
-.composer-mailbox__folders > .liquid-selection { border: 0; background: var(--surface-3); box-shadow: var(--hl); }
+.composer-mailbox__folders > .liquid-selection { --radius: var(--radius-sm); border: 0; background: var(--surface-3); box-shadow: var(--hl); }
 .composer-mailbox__folders > button:focus-visible { outline: 1px solid var(--focus-line); }
 .composer-mailbox > [role='tabpanel'] > p { margin: var(--sp-3); color: var(--text-3); }
 
