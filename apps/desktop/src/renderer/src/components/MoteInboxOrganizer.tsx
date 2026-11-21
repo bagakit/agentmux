@@ -26,7 +26,7 @@ const More = semanticIconComponent('action.more')
 const Colors = semanticIconComponent('object.shapes')
 const colorNames = { default: '默认', blue: '蓝色', green: '绿色', amber: '琥珀色', rose: '玫瑰色', violet: '紫色' } as const
 
-export function MoteInboxGroupDot({ color }: { color?: MoteInboxGroupColor | undefined }) {
+function MoteInboxGroupDot({ color }: { color?: MoteInboxGroupColor | undefined }) {
   return <i className="mote-inbox-tint" data-mote-inbox-tint={color ?? 'default'} aria-hidden="true" />
 }
 

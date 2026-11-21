@@ -39,7 +39,7 @@ import { openMoteMaterial } from '../lib/mote-materials-actions'
 import { SpaceIconPicker } from './SpaceIconPicker'
 import { MoteRenameDialog } from './MoteRenameDialog'
 import { SpaceObjectContextMenu } from './SpaceObjectContextMenu'
-import { MoteInboxMenuActions, MoteInboxGroupActions, MoteInboxGroupDot, MoteInboxGroupEditor, type MoteInboxGroupEditorIntent } from './MoteInboxOrganizer'
+import { MoteInboxMenuActions, MoteInboxGroupActions, MoteInboxGroupEditor, type MoteInboxGroupEditorIntent } from './MoteInboxOrganizer'
 import { emptyMoteInboxGroups, groupMoteInbox, MOTE_INBOX_PIN_SCOPE, moteInboxKey, moveMoteInboxItem, type MoteInboxGroup, type MoteInboxGroups } from '../lib/mote-inbox-organization'
 import { linkedMoteKey, type LinkedMote } from '../lib/linked-mote-contract'
 import { DesktopLinkedMoteRow, LinkMoteAction } from './DesktopLinkedMote'
@@ -414,7 +414,7 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
   const [identityAnchor, setIdentityAnchor] = useState<HTMLButtonElement | null>(null)
   const [footerAnchor, setFooterAnchor] = useState<HTMLButtonElement | null>(null)
   const showIdentity = useCallback((anchor: HTMLButtonElement | null) => {
-    const name = anchor?.querySelector<HTMLElement>('.mote-chooser__name > strong')
+    const name = anchor?.querySelector<HTMLElement>('.mote-chooser__name > strong, .mote-chooser__group-name')
     setIdentityAnchor(anchor && (railMode === 'avatars' || name && name.scrollWidth > name.clientWidth) ? anchor : null)
   }, [railMode])
   return <div className="mote-chooser">
@@ -432,14 +432,26 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
         const group = section.kind === 'group' ? section.group : undefined
         const title = group?.name ?? (section.kind === 'pinned' ? '置顶' : '未分组')
         const showHeading = section.kind !== 'ungrouped' || inbox.groups.length > 0
-        const heading = group ? <span className="mote-chooser__group-heading"><button type="button" className="mote-chooser__section-toggle" title={title}
-          aria-expanded={!group.collapsed} aria-label={title} data-mote-inbox-group={group.id}
-          onClick={() => editMoteInboxGroups(current => ({ ...current, groups: current.groups.map(candidate => {
-            if (candidate.id !== group.id) return candidate
-            if (!candidate.collapsed) return { ...candidate, collapsed: true }
-            const { collapsed: _, ...expanded } = candidate
-            return expanded
-          }) }))}><ThemeInboxChevronIcon size={13} /><MoteInboxGroupDot color={group.color} /><span>{title}</span><small>{section.rows.length}</small></button>
+        const heading = group ? <span className="mote-chooser__group-heading"><button type="button" className="mote-chooser__section-toggle"
+          aria-expanded={!group.collapsed} aria-label={title} aria-description={`${section.rows.length} 个会话`} data-mote-inbox-group={group.id}
+          onPointerEnter={event => { if (event.pointerType === 'mouse') showIdentity(event.currentTarget) }}
+          onPointerLeave={() => showIdentity(null)} onFocus={event => showIdentity(event.currentTarget)} onBlur={() => showIdentity(null)}
+          onClick={() => {
+            showIdentity(null)
+            editMoteInboxGroups(current => ({ ...current, groups: current.groups.map(candidate => {
+              if (candidate.id !== group.id) return candidate
+              if (!candidate.collapsed) return { ...candidate, collapsed: true }
+              const { collapsed: _, ...expanded } = candidate
+              return expanded
+            }) }))
+          }}>
+            <span className="mote-chooser__group-mark" data-mote-inbox-tint={group.color ?? 'default'} aria-hidden="true">
+              <ThemeInboxFolderIcon size={14} />
+            </span>
+            <span className="mote-chooser__group-name" dir="auto">{title}</span>
+            <small className="mote-chooser__group-count" aria-hidden="true">{section.rows.length}</small>
+            <ThemeInboxChevronIcon className="mote-chooser__group-chevron" size={12} aria-hidden="true" />
+          </button>
           <MoteInboxGroupActions group={group} container={container} onRename={() => {
             pinPmoTeamsTopicFloating()
             setOrganizationIntent({ kind: 'rename', group })
