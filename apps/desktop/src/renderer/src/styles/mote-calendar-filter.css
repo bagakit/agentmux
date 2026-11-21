@@ -22,7 +22,6 @@
 .mote-calendar__filters input { flex: 1 1 16ch; max-width: 40ch; }
 .mote-calendar__filters select, .mote-calendar__filters button { flex: none; }
 @container mote-calendar (max-width: 650px) {
-  .mote-calendar__toolbar .mote-calendar__navigation { grid-column: 1; }
-  .mote-calendar__filter-tools { justify-self: end; grid-column: 2; grid-row: 1; gap: 2px; }
+  .mote-calendar__filter-tools { gap: 2px; }
   .mote-calendar__filter-tools button > span { display: none; }
 }

@@ -268,11 +268,16 @@
 }
 @container mote-calendar (max-width: 650px) {
   .mote-calendar__create-label { display: none; }
-  .mote-calendar__toolbar { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+  .mote-calendar__toolbar { display: grid; grid-template-columns: auto minmax(0,1fr) auto; }
   .mote-calendar__navigation { grid-column: 1 / -1; justify-content: space-between; }
-  .mote-calendar__navigation h4 { flex: 1; text-align: center; font-size: var(--fs-title); }
-  .mote-calendar__toolbar > .surface-mode-switch { justify-self: start; margin: 0; }
+  .mote-calendar__navigation h4 {
+    flex: 1; overflow: visible; white-space: normal; overflow-wrap: anywhere;
+    text-align: center; font-size: var(--fs-title);
+  }
+  .mote-calendar__toolbar > .surface-mode-switch { grid-column: span 2; justify-self: start; margin: 0; }
   .mote-calendar__toolbar > .surface-mode-switch button { padding-inline: var(--sp-2); }
+  .mote-calendar__subscribe-tools { grid-column: span 2; }
+  .mote-calendar__create { justify-self: end; }
   .mote-calendar__weekdays > span { text-align: center; padding-inline: 0; }
   .mote-calendar__cell { min-height: 52px; padding: var(--sp-1); }
   .mote-calendar__grid[data-view="month"] .mote-calendar__date { flex-direction: column; gap: 0; }
