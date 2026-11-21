@@ -70,3 +70,4 @@ Object.assign(window, { moteDiscussionCapture: { ready: true, captureAt, facts: 
 } })
 
 if (query.has('nativeGroups')) await import('./native-groups-source').then(module => module.connectGroupFixture(target))
+if (query.has('linkedMote')) await import('./linked-mote-source').then(module => module.connectLinkedMoteFixture())

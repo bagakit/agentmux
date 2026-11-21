@@ -11,7 +11,8 @@ const navigation = process.argv.includes('--top-navigation')
 const advanced = process.argv.includes('--group-management')
 const groupThreads = process.argv.includes('--group-threads')
 const inboxOrganization = process.argv.includes('--inbox-organization')
-const groups = advanced || groupThreads || inboxOrganization || process.argv.includes('--native-groups')
+const linkedMote = process.argv.includes('--linked-mote')
+const groups = advanced || groupThreads || inboxOrganization || linkedMote || process.argv.includes('--native-groups')
 const direct = process.argv.includes('--direct-threads')
 const chatRefinement = process.argv.includes('--chat-refinement')
 const fixture = navigation ? path.join(import.meta.dirname, '../mote-thread-navigation') : import.meta.dirname
@@ -20,7 +21,7 @@ const { build } = browserSourceBuild(createRequire(require.resolve('vite'))('esb
 const directory = path.resolve(process.env.AMUX_DESKTOP_CAPTURE_ROOT ?? path.join(root, '.bagakit/mote-discussion-threads/desktop-ui'), 'capture-' + crypto.randomUUID())
 const compiled = path.join(directory, 'compiled')
 await fs.mkdir(compiled, { recursive: true }); await fs.mkdir(path.join(directory, 'userData'))
-const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-performed', captureSubset: inboxOrganization ? 'mote-inbox-organization-full-app' : chatRefinement ? 'mote-chat-refinement-full-app' : groups ? 'mote-native-groups-full-app' : 'mote-discussion-threads-full-app', source: {}, images: {},
+const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-performed', captureSubset: linkedMote ? 'mote-linked-base-full-app' : inboxOrganization ? 'mote-inbox-organization-full-app' : chatRefinement ? 'mote-chat-refinement-full-app' : groups ? 'mote-native-groups-full-app' : 'mote-discussion-threads-full-app', source: {}, images: {},
   boundary: 'Original App/PmoTeamsTopicFloatingPanel/MoteSpaceFrame/WorkspaceWorkbench/SessionPane/Composer/Store and CSS in private Electron. Original Core conversation projector/codec consumes controlled typed source pages. Exact private Sessions/Run/Space bindings and finite API/native ports only; no real user App/Run, Provider, model, package, install or native recovery claim.' }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const mutant = process.env.AMUX_MOTE_GROUP_UI_MUTANT
@@ -121,18 +122,22 @@ try {
     const scenario = path.join(fixture, 'inbox-organization.cjs')
     receipt.source[path.relative(root, scenario)] = sha(await fs.readFile(scenario))
   }
+  if (linkedMote) {
+    const scenario = path.join(fixture, 'linked-mote.cjs')
+    receipt.source[path.relative(root, scenario)] = sha(await fs.readFile(scenario))
+  }
   for (const file of ['apps/desktop/src/renderer/src/App.tsx', 'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/components/PmoTeamsTopicFloatingPanel.tsx', 'apps/desktop/src/renderer/src/components/MoteSpaceFrame.tsx', 'apps/desktop/src/renderer/src/components/WorkspaceWorkbench.tsx', 'apps/desktop/src/renderer/src/components/SessionPane.tsx', 'apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'apps/desktop/src/renderer/src/components/MoteCooperation.tsx'])
     assert.ok(receipt.source[file], 'Nonempty original product consumer is required: ' + file)
   await fs.writeFile(path.join(compiled, 'index.html'), '<!doctype html><html><head><meta charset="UTF-8"><link rel="stylesheet" href="entry.css"></head><body><div id="root"></div><script>window.closedTabSetup={phase:"module-loading",errors:[]};window.addEventListener("error",e=>window.closedTabSetup.errors.push(String(e.error?.stack||e.message)));window.addEventListener("unhandledrejection",e=>window.closedTabSetup.errors.push(String(e.reason?.stack||e.reason)));</script><script type="module" src="entry.js"></script></body></html>')
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   const logs = []
   const inboxFlags = inboxOrganization ? ['--native-groups', '--inbox-organization'] : []
-  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, ...inboxFlags, ...(process.argv.includes('--notice-only') ? ['--notice-only'] : []), ...(groups && !inboxOrganization ? ['--native-groups'] : []), ...(advanced ? ['--group-management'] : []), ...(groupThreads ? ['--group-threads'] : []), ...(direct ? ['--direct-threads'] : []), ...(chatRefinement ? ['--chat-refinement'] : [])],
+  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, ...inboxFlags, ...(linkedMote ? ['--linked-mote'] : []), ...(process.argv.includes('--notice-only') ? ['--notice-only'] : []), ...(groups && !inboxOrganization ? ['--native-groups'] : []), ...(advanced ? ['--group-management'] : []), ...(groupThreads ? ['--group-threads'] : []), ...(direct ? ['--direct-threads'] : []), ...(chatRefinement ? ['--chat-refinement'] : [])],
     { cwd: root, env, timeoutMs: 90000, onLine: line => logs.push(line) })
   await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
   receipt.renderer = JSON.parse(await fs.readFile(path.join(directory, 'renderer-result.json'), 'utf8'))
   assert.equal(receipt.process.exitCode, 0); assert.equal(receipt.renderer.passed, true)
-  assert.equal(receipt.renderer.images.length, inboxOrganization ? 3 : chatRefinement ? 7 : direct ? 10 : navigation ? 15 : advanced ? 15 : groupThreads ? 5 : groups ? 12 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
+  assert.equal(receipt.renderer.images.length, linkedMote ? 4 : inboxOrganization ? 3 : chatRefinement ? 7 : direct ? 10 : navigation ? 15 : advanced ? 15 : groupThreads ? 5 : groups ? 12 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
   if (navigation || inboxOrganization) {
     receipt.restartProcess = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, '--restore', ...inboxFlags], { cwd: root, env, timeoutMs: 45000, onLine: line => logs.push(line) })
     receipt.restart = JSON.parse(await fs.readFile(path.join(directory, 'renderer-restart-result.json'), 'utf8'))

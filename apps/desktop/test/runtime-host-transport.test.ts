@@ -56,6 +56,14 @@ it('existing connection events carry the exact current channel cut, while unrela
   detach()
 })
 
+it('qualifies the same channel cut with its cached original Runtime even without a configured pin', async () => {
+  const source = originalClient({ ...observation('ssh'), state: 'disconnected' })
+  Object.assign(source.client, { runtimeOwnerIdentity: () => ({ availability: 'unverified', runtimeId: 'retained-runtime' }) })
+  const { controller, config } = configured([{ config: { id: 'remote', kind: 'ssh', label: 'Remote', hostname: 'remote.invalid' }, source }])
+  expect((await controller.snapshot(config)).hostTransports?.remote).toMatchObject({ state: 'disconnected', runtimeId: 'retained-runtime' })
+  expect(source.client.runtimeProjection).not.toHaveBeenCalled()
+})
+
 it('failure of optional metadata remains unknown without rejecting the original Runtime snapshot or disposing its client', async () => {
   const source = originalClient(null)
   vi.mocked(source.client.remoteTransportObservation).mockImplementation(() => { throw new Error('private diagnostic') })
