@@ -6,13 +6,14 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from '@agentmux/core'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { MoteMainReader } from '@agentmux/core/mote-dialogue'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { MOTE_CHAT_UNREVIEWED_BOUND, parseMoteChatConfiguration, parseMoteChatParams, parseMoteChatPerson, parseMoteChatResult,
+import { MOTE_CHAT_UNREVIEWED_BOUND, moteChatGroupsEnabled, parseMoteChatConfiguration, parseMoteChatParams, parseMoteChatPerson, parseMoteChatResult,
   type MoteChatReplyInput, type MoteChatReplyOperation, type MoteChatAllocate, type MoteChatAudienceInput, type MoteChatCallContext, type MoteChatConfiguration, type MoteChatConfigure, type MoteChatEvent, type MoteChatEventsInput,
-  type MoteChatGeneration, type MoteChatHistoryInput, type MoteChatInspect, type MoteChatOperation, type MoteChatPort, type MoteChatReviewInput, type MoteChatTarget } from '@agentmux/core/mote-chat'
-import { parseConnectionActor, parseConnectionGrant, parseRoomBinding, type ConnectionActor, type ConnectionIngressMessage,
+  type MoteChatDiagnosisInput, type MoteChatGeneration, type MoteChatHistoryInput, type MoteChatInspect, type MoteChatOperation, type MoteChatPort, type MoteChatReviewInput, type MoteChatTarget } from '@agentmux/core/mote-chat'
+import { parseConnectionActor, parseConnectionGrant, parseRoomBinding, type ConnectionActor, type ConnectionEffectiveGrant, type ConnectionIngressMessage,
   type RoomBinding, type RoomBindingListInput, type RoomBindingReadPort } from '@agentmux/core/connections'
 import type { ConnectionHost } from './connection-host.js'
 import type { DurableIngressHost, IngressApplicationMessage } from './durable-ingress.js'
@@ -42,6 +43,7 @@ export type MoteChatHostOptions = {
   }
   /** Current sharing facts in this original Connector owner; never a global export inventory. */
   sharedAudience?(reference: { agentSessionId: string }): readonly RoomBinding[]
+  ordinaryAudience?(reference: Pick<ConnectionIngressMessage, 'application' | 'externalConversationId'>): RoomBinding | null
   executionRuntimeId?(hostId: string): string | undefined
   /** Default execution endpoint reachability only; never an input or explicit reply authorization. */
   replyAtOriginalOwner?(hostId: string): boolean
@@ -49,7 +51,7 @@ export type MoteChatHostOptions = {
   assertTarget(target: MoteChatTarget): Promise<void>
   assertReady?: NonNullable<MoteChatDiagnosisOwner['assertReady']>
   publication?(): PublicationHost | undefined
-  ingress?(): Pick<DurableIngressHost, 'readMessage' | 'queryAuthorized' | 'listDirect' | 'inspect' | 'inspectInputRuntime' | 'listApplication' | 'countApplication' | 'newestApplication'> | undefined
+  ingress?(): Pick<DurableIngressHost, 'readMessage' | 'queryAuthorized' | 'listMoteChatIntake' | 'inspect' | 'inspectInputRuntime' | 'listApplication' | 'countApplication' | 'newestApplication'> | undefined
   /** Host spatial fact: this exact Host Session is one of the Mote's own Agents. Unknown is refusal, never membership. */
   member?(target: MoteChatTarget, agent: { hostId: string; agentSessionId: string }): Promise<boolean>
   now?: () => number
@@ -64,6 +66,7 @@ function dedicatedCreation(prepared: MoteChatPreparedLaunch): void {
 }
 const personKey = (spaceId: string, actor: ConnectionActor) => encode([spaceId, connectionApplicationScope(actor.application), actor.application.appId, actor.idType, actor.userId])
 const laneKey = (spaceId: string, incoming: Pick<MoteChatIncoming, 'application' | 'externalConversationId' | 'actor'>) => encode([spaceId, connectionApplicationScope(incoming.application), incoming.application.appId, incoming.externalConversationId, incoming.actor.idType, incoming.actor.userId])
+const groupLaneKey = (spaceId: string, incoming: Pick<ConnectionIngressMessage, 'application' | 'externalConversationId'>) => encode([spaceId, 'group', connectionApplicationScope(incoming.application), incoming.application.appId, incoming.externalConversationId])
 const management = (context?: MoteChatCallContext) => {
   if (context?.actor.kind === 'agent') fail('CONTROL_PERMISSION_DENIED', 'Mote chat configuration and audience management require the original human or device. Chat history remains available to its own Agent.')
 }
@@ -104,7 +107,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       const ref = input.values.connection, connection = (await this.options.connections.inspect({ connectionId: ref.connectionId })).connection
       if (!connection || !same(connection.config.application, ref.application) || connection.revision !== input.expectedConnectionRevision) fail('MOTE_CHAT_CONNECTION_CHANGED', 'The selected original application changed. Read it again before saving this chat configuration.')
       const changed = !same(current?.values.connection, ref)
-      if (input.values.enabled && (!connection.config.enabled || changed && connection.initialSetup?.state === 'incomplete')) fail('MOTE_CHAT_CONNECTION_UNAVAILABLE', 'The selected application is disabled or its original setup has not completed. Continue that exact identity in connection settings; existing conversations are retained.')
+      if ((input.values.enabled || moteChatGroupsEnabled(input.values)) && (!connection.config.enabled || changed && connection.initialSetup?.state === 'incomplete')) fail('MOTE_CHAT_CONNECTION_UNAVAILABLE', 'The selected application is disabled or its original setup has not completed. Continue that exact identity in connection settings; existing conversations are retained.')
       if (input.refreshCreator) {
         const observation = await this.options.connections.profile?.get({ connectionId: ref.connectionId, expectedConnectionRevision: connection.revision }, context)
         if (observation && (!same(observation.application, ref.application) || observation.connectionRevision !== connection.revision || observation.connectionId !== ref.connectionId)) fail('MOTE_CHAT_CONNECTION_CHANGED', 'The application profile belongs to another original connection or revision. No chat configuration was replaced.')
@@ -125,8 +128,8 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       if (ref) {
         const c = this.options.connections.readConfiguration(ref.connectionId)
         if (!c || c.revision !== input.expectedConnectionRevision || !same(c.config.application, ref.application)) fail('MOTE_CHAT_CONNECTION_CHANGED', 'The original application changed during this save. No chat configuration was replaced.')
-        const owner = this.store.route(ref.application)
-        if (input.values.enabled && owner && owner.target.spaceId !== input.target.spaceId) fail('MOTE_CHAT_APPLICATION_IN_USE', 'This application already routes private chat to another Mote. Choose another identity or explicitly disable that original route first.')
+        const owner = this.store.route(ref.application, 'either')
+        if ((input.values.enabled || moteChatGroupsEnabled(input.values)) && owner && owner.target.spaceId !== input.target.spaceId) fail('MOTE_CHAT_APPLICATION_IN_USE', 'This application already routes chat to another Mote. Choose another identity or explicitly disable that original route first.')
       }
       const configuration = parseMoteChatConfiguration({ target: input.target, revision: (actual?.revision ?? 0) + 1, values: input.values, creator })
       const operation = parseMoteChatResult('space.mote.chat.configure', { operationId: input.operationId, action: 'configure', configuration }, input)
@@ -225,10 +228,10 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     publication.wakeNotices()
     return parseMoteChatResult('space.mote.chat.reply', result, input)
   }
-  async diagnose(value: { target: MoteChatTarget }, context?: MoteChatCallContext) {
+  async diagnose(value: MoteChatDiagnosisInput, context?: MoteChatCallContext) {
     const input = parseMoteChatParams('space.mote.chat.diagnose', value)
     await context?.assertCurrent?.()
-    const report = await readMoteChatDiagnosis(input.target, { ...this.options, store: this.store, inputNoticeCode: id => this.inputNoticeCode(id) })
+    const report = await readMoteChatDiagnosis(input, { ...this.options, store: this.store, inputNoticeCode: id => this.inputNoticeCode(id) })
     await context?.assertCurrent?.()
     return parseMoteChatResult('space.mote.chat.diagnose', report, input)
   }
@@ -268,12 +271,19 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     let lane: string | undefined
     if (context?.actor.kind === 'agent') {
       const source = this.store.generationBySession(context.actor.id)
-      if (!source || !sameMotePreferencesTarget(source.generation.target, input.target) || input.actor && !same(input.actor, source.generation.actor)) fail('CONTROL_PERMISSION_DENIED', 'An Agent may read only its exact original Mote private-chat lane.')
+      if (!source || !sameMotePreferencesTarget(source.generation.target, input.target) || source.generation.conversationKind !== input.conversationKind || input.actor && !same(input.actor, source.generation.actor)) fail('CONTROL_PERMISSION_DENIED', 'An Agent may read only its exact original Mote chat lane.')
       lane = source.laneKey
     }
-    const scope = ['history', input.target, input.actor ?? null, lane ?? null], before = position(scope, input.cursor, Number.MAX_SAFE_INTEGER) as number
-    const rows = this.store.generations(input.target.spaceId, before, (input.limit ?? 20) + 1, lane, input.actor), page = rows.slice(0, input.limit)
-    return parseMoteChatResult('space.mote.chat.history', { generations: page.map(row => row.generation), next: rows.length > page.length ? cursor(scope, page.at(-1)!.sequence) : null }, input)
+    const scope = ['history', input.target, input.actor ?? null, lane ?? null, ...(input.conversationKind ? [input.conversationKind] : [])], before = position(scope, input.cursor, Number.MAX_SAFE_INTEGER) as number
+    const rows = this.store.generations(input.target.spaceId, before, (input.limit ?? 20) + 1, lane, input.actor, input.conversationKind), page = rows.slice(0, input.limit)
+    const generations = input.conversationKind === 'group' ? await Promise.all(page.map(async row => {
+      const generation = row.generation
+      const name = await this.options.connections.metadata.get({ connectionId: row.connectionId, subject: { kind: 'conversation', externalConversationId: generation.externalConversationId } })
+        .then(result => displayName(result.entry.observation.profile?.name), () => undefined)
+      return name ? { ...generation, conversationName: name } : generation
+    })) : page.map(row => row.generation)
+    await context?.assertCurrent?.()
+    return parseMoteChatResult('space.mote.chat.history', { generations, next: rows.length > page.length ? cursor(scope, page.at(-1)!.sequence) : null }, input)
   }
   /** The person, device, or one of this Mote's own Agents. Agents serving an external audience never see other conversations. */
   private async assertOwnAgent(target: MoteChatTarget, context: MoteChatCallContext): Promise<void> {
@@ -348,9 +358,71 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
   }
   private active(row: MoteChatGenerationRow): boolean {
     const config = this.store.configuration(row.generation.target.spaceId), ref = config?.values.connection
-    if (!config?.values.enabled || !ref || !sameMotePreferencesTarget(config.target, row.generation.target) || !same(ref.application, row.generation.application)) return false
+    if (!config || !ref || !sameMotePreferencesTarget(config.target, row.generation.target) || !same(ref.application, row.generation.application)) return false
+    if (row.generation.conversationKind === 'group' ? !moteChatGroupsEnabled(config.values) || !!this.options.ordinaryAudience?.(row.generation) : !config.values.enabled) return false
     const connection = this.options.connections.readConfiguration(row.connectionId)
     return !!connection?.config.enabled && same(connection.config.application, row.generation.application)
+  }
+  groupAtIntake(input: Pick<ConnectionIngressMessage, 'application' | 'externalConversationId'>): NonNullable<ConnectionIngressMessage['group']>['mote'] {
+    if (!this.options.ordinaryAudience || this.options.ordinaryAudience(input)) return undefined
+    const config = this.store.route(input.application, 'group')
+    return config ? { spaceId: config.target.spaceId, configurationRevision: config.revision } : undefined
+  }
+  private groupAuthority(config: MoteChatConfiguration, actor: ConnectionActor) {
+    if (same(config.creator, actor)) return { kind: 'creator' as const }
+    const grant = this.options.connections.applicationAccess.grants(config.values.connection!.connectionId, actor)[0]
+    return grant?.state === 'active' && grant.capabilities.includes('input') ? { kind: 'application' as const, grant } : null
+  }
+  private groupConfiguration(incoming: ConnectionIngressMessage): MoteChatConfiguration {
+    const frozen = incoming.group?.mote, original = this.store.route(incoming.application, 'group')
+    if (!frozen || !original || original.target.spaceId !== frozen.spaceId || original.revision !== frozen.configurationRevision || !this.options.ordinaryAudience || this.options.ordinaryAudience(incoming))
+      fail('MOTE_CHAT_ROUTE_CHANGED', 'The original Mote group route is no longer current. Its message remains available for inspection.')
+    const ref = original.values.connection!, connection = this.options.connections.readConfiguration(ref.connectionId)
+    if (!connection?.config.enabled || !same(connection.config.application, incoming.application)) fail('MOTE_CHAT_CONNECTION_UNAVAILABLE', 'The exact group connection is unavailable.')
+    this.options.connections.assertServiceEnabled(connection.config.adapterId)
+    if (!this.groupAuthority(original, incoming.actor)) fail('INGRESS_ACTOR_NOT_AUTHORIZED', 'This member has no input authority for the original group request.')
+    return original
+  }
+  async prepareGroup(incoming: ConnectionIngressMessage): Promise<RoomBinding> {
+    const original = this.groupConfiguration(incoming)
+    const saved = this.store.admissionByIngress(incoming.ingressId)
+    if (saved) {
+      if (saved.kind === 'main') fail('MOTE_CHAT_ADMISSION_CONFLICT', 'The exact input already belongs to Main.')
+      return await this.ready(saved.generationId)
+    }
+    await this.options.assertTarget(original.target)
+    const key = groupLaneKey(original.target.spaceId, incoming), previous = this.store.latest(key)
+    let retired: string | undefined, prepared: RoomBinding | undefined
+    if (previous?.generation.phase === 'ready') {
+      try { prepared = await this.ready(previous.generation.generationId) }
+      catch (error) {
+        if (!(error instanceof AgentMuxError) || error.code !== 'MOTE_CHAT_AGENT_RETIRED') throw error
+        retired = previous.generation.generationId
+      }
+    }
+    const generationId = this.store.transaction(() => {
+      const current = this.groupConfiguration(incoming)
+      const duplicate = this.store.admissionByIngress(incoming.ingressId)
+      if (duplicate?.kind === 'main') fail('MOTE_CHAT_ADMISSION_CONFLICT', 'The exact input already belongs to Main.')
+      if (duplicate) return duplicate.generationId
+      const now = this.now()
+      let row = this.store.latest(key)
+      if (!row || row.generation.generationId === retired) {
+        const id = mintObjectId()
+        row = this.store.insertGeneration({ sequence: 0, laneKey: key, connectionId: current.values.connection!.connectionId, configurationRevision: current.revision,
+          authorizedBy: this.configurationAuthority(current), prepared: null, dispatched: false, binding: null, grant: null,
+          generation: { generationId: id, target: current.target, application: incoming.application, externalConversationId: incoming.externalConversationId,
+            conversationKind: 'group', actor: incoming.actor, executionHostId: current.target.expectedResource.hostId, agentSessionId: `mote-chat-${id}`,
+            createOperationId: `mote-chat-create:${id}`, phase: 'preparing', createdAt: now, lastActivityAt: now } })
+      } else {
+        row.generation.lastActivityAt = Math.max(row.generation.lastActivityAt, now)
+        this.store.saveGeneration(row)
+      }
+      this.store.saveAdmission({ ingressId: incoming.ingressId, application: incoming.application, externalMessageId: incoming.externalMessageId,
+        actor: incoming.actor, externalConversationId: incoming.externalConversationId, generationId: row.generation.generationId })
+      return row.generation.generationId
+    })
+    return prepared && generationId === previous?.generation.generationId ? prepared : await this.ready(generationId)
   }
   private person(configuration: MoteChatConfiguration, actor: ConnectionActor, existing = this.store.person(personKey(configuration.target.spaceId, actor))): MoteChatPersonRow {
     if (existing && !same(configuration.values.connection?.application, actor.application)) return existing
@@ -532,8 +604,11 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     if (!this.active(row)) fail('MOTE_CHAT_ROUTE_DISABLED', 'This original Mote chat route is paused or its application is unavailable. Its saved conversations and messages are retained.')
     if (row.binding) return row.binding
     if (!row.prepared) {
-      const recent = this.store.generations(row.generation.target.spaceId, row.sequence, 3, row.laneKey).map(value => value.generation)
-      const systemContext = [
+      const group = row.generation.conversationKind === 'group'
+      const recent = this.store.generations(row.generation.target.spaceId, row.sequence, 3, row.laneKey, undefined, row.generation.conversationKind).map(value => value.generation)
+      const systemContext = group ? renderAmuxProtocol('channel-input', 'mote-group-session', {
+        previous: encode(recent.map(({ executionHostId, agentSessionId }) => ({ executionHostId, agentSessionId })))
+      }) : [
         'This is a dedicated private conversation for this Mote and the original authenticated external person. Talking does not grant administrative or permission-approval authority.',
         'Earlier Agents in this same private-chat lane (newest first):',
         recent.length ? recent.map(g => `- amux://agent/${g.agentSessionId} (Host ${g.executionHostId})`).join('\n') : 'No earlier Agent in this lane.',
@@ -560,11 +635,12 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     return this.store.transaction(() => {
       const current = this.store.generation(id)!
       if (current.binding) return current.binding
+      const group = current.generation.conversationKind === 'group', executionRuntimeId = group ? this.options.executionRuntimeId?.(result.executionHostId) : undefined
       const binding = parseRoomBinding({ bindingId: `mote-chat-binding:${id}`, revision: 1, state: 'active', connectionId: current.connectionId,
         application: current.generation.application, externalConversationId: current.generation.externalConversationId, executionHostId: result.executionHostId,
-        agentSessionId: result.agentSessionId, ...(result.regionId ? { regionAnchor: { regionId: result.regionId } } : {}), scope: { input: 'all-messages', publication: 'future-native-user-facing' },
+        agentSessionId: result.agentSessionId, ...(executionRuntimeId ? { executionRuntimeId } : {}), ...(result.regionId ? { regionAnchor: { regionId: result.regionId } } : {}), scope: { input: group ? 'mentions-and-replies' : 'all-messages', publication: 'future-native-user-facing' },
         sourceCheckpoints: [], publicationOrigin: { createOperationId: current.generation.createOperationId }, authorizedBy: current.authorizedBy })
-      const grant = parseConnectionGrant({ grantId: `mote-chat-grant:${id}`, revision: 1, bindingId: binding.bindingId, bindingRevision: 1, connectionId: binding.connectionId,
+      const grant = group ? null : parseConnectionGrant({ grantId: `mote-chat-grant:${id}`, revision: 1, bindingId: binding.bindingId, bindingRevision: 1, connectionId: binding.connectionId,
         externalConversationId: binding.externalConversationId, actor: current.generation.actor, capabilities: ['input', 'answer'], state: 'active' })
       this.store.saveGeneration({ ...current, generation: { ...current.generation, phase: 'ready' }, binding, grant }); return binding
     })
@@ -584,7 +660,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     // Native p2p chat IDs identify one person; the saved actor remains checked separately by its grant.
     const generation = this.store.latestAudience(c.target.spaceId, input.application, input.externalConversationId)
     if (!generation) return null
-    return generation.binding && this.active(generation) ? generation.binding : null
+    return generation.generation.conversationKind !== 'group' && generation.binding && this.active(generation) ? generation.binding : null
   }
   knowsAudience(input: { application: RoomBinding['application']; externalConversationId: string }): boolean { return this.store.knowsAudience(input.application, input.externalConversationId) }
   listBindings(input: RoomBindingListInput = {}): RoomBinding[] {
@@ -603,7 +679,19 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
   }
   readGrant(grantId: string, revision?: number) { const main = this.store.mainAdmission(grantId, 'grant'); if (main) return revision === undefined || revision === 1 ? { ...main.grant, state: this.mainActive(main) ? 'active' as const : 'revoked' as const } : null; const row = this.store.generationByGrant(grantId); return row?.grant && (revision === undefined || revision === row.grant.revision) ? { ...row.grant, state: this.active(row) ? 'active' as const : 'revoked' as const } : null }
   grants(bindingId: string, revision: number) { const main = this.store.mainAdmission(bindingId, 'binding'); if (main) { const grant = this.readGrant(main.grant.grantId); return revision === 1 && grant ? [grant] : [] }; const row = this.store.generationByBinding(bindingId); const grant = row?.grant ? this.readGrant(row.grant.grantId) : null; return revision === 1 && grant ? [grant] : [] }
-  effectiveGrant(bindingId: string, revision: number, actor: ConnectionActor) { const grant = this.grants(bindingId, revision).find(g => same(g.actor, actor)); return grant ? effectiveRoomGrant(grant) : null }
+  effectiveGrant(bindingId: string, revision: number, actor: ConnectionActor): ConnectionEffectiveGrant | null {
+    const row = this.store.generationByBinding(bindingId)
+    if (row?.generation.conversationKind === 'group') {
+      if (revision !== row.binding?.revision || !this.active(row) || !same(actor.application, row.generation.application)) return null
+      const config = this.store.configuration(row.generation.target.spaceId)!, authority = this.groupAuthority(config, actor)
+      if (!authority) return null
+      return { actor, state: 'active', capabilities: ['input'], source: authority.kind === 'creator'
+        ? { kind: 'room', grantId: `mote-chat-grant:${row.generation.generationId}`, revision: config.revision }
+        : { kind: 'application', grantId: authority.grant.grantId, revision: authority.grant.revision } }
+    }
+    const grant = this.grants(bindingId, revision).find(g => same(g.actor, actor))
+    return grant ? effectiveRoomGrant(grant) : null
+  }
   effectiveGrants(bindingId: string, revision: number) { return { grants: this.grants(bindingId, revision).map(effectiveRoomGrant), issue: null } }
   findGrant(input: { connectionId: string; externalConversationId: string; actor: ConnectionActor }) {
     const c = this.store.route(input.actor.application)

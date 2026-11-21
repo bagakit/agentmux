@@ -40,11 +40,12 @@ function application(v: unknown, code: Code) {
   return ref.application
 }
 export function parseMoteChatValues(v: unknown, code: Code = 'INVALID_CONTROL_REQUEST'): MoteChatValues {
-  const p = fields(v, ['enabled', 'connection', 'conversationIdleMs', 'strangerMessageLimit'], ['enabled', 'connection', 'conversationIdleMs', 'strangerMessageLimit'], code)
-  if (typeof p.enabled !== 'boolean') fail(code)
+  const keys = ['enabled', 'connection', 'conversationIdleMs', 'strangerMessageLimit']
+  const p = fields(v, [...keys, 'groupsEnabled'], keys, code)
+  if (typeof p.enabled !== 'boolean' || p.groupsEnabled !== undefined && typeof p.groupsEnabled !== 'boolean') fail(code)
   const connection = parseMoteConnectionValues({ connection: p.connection }, code).connection
-  if (p.enabled && !connection) fail(code)
-  return { enabled: p.enabled as boolean, connection, conversationIdleMs: count(p.conversationIdleMs, code, 1), strangerMessageLimit: count(p.strangerMessageLimit, code) }
+  if ((p.enabled || p.groupsEnabled) && !connection) fail(code)
+  return { enabled: p.enabled as boolean, ...(typeof p.groupsEnabled === 'boolean' ? { groupsEnabled: p.groupsEnabled } : {}), connection, conversationIdleMs: count(p.conversationIdleMs, code, 1), strangerMessageLimit: count(p.strangerMessageLimit, code) }
 }
 export function parseMoteChatConfiguration(v: unknown, code: Code = 'CONTROL_PROTOCOL_ERROR'): MoteChatConfiguration {
   const p = fields(v, ['target', 'revision', 'values', 'creator'], ['target', 'revision', 'values', 'creator'], code)
@@ -62,9 +63,12 @@ export function parseMoteChatPerson(v: unknown, code: Code = 'CONTROL_PROTOCOL_E
 }
 export function parseMoteChatGeneration(v: unknown, code: Code = 'CONTROL_PROTOCOL_ERROR'): MoteChatGeneration {
   const keys = ['generationId', 'target', 'application', 'externalConversationId', 'actor', 'executionHostId', 'agentSessionId', 'createOperationId', 'phase', 'createdAt', 'lastActivityAt']
-  const p = fields(v, keys, keys, code), original = actor(p.actor, code), app = application(p.application, code)
+  const p = fields(v, [...keys, 'conversationKind', 'conversationName'], keys, code), original = actor(p.actor, code), app = application(p.application, code)
   if (p.phase !== 'preparing' && p.phase !== 'ready' || JSON.stringify(original.application) !== JSON.stringify(app)) fail(code)
+  if (p.conversationKind !== undefined && p.conversationKind !== 'group' || p.conversationName !== undefined && p.conversationKind !== 'group') fail(code)
   return { generationId: text(p.generationId, code), target: target(p.target, code), application: app, externalConversationId: text(p.externalConversationId, code), actor: original,
+    ...(p.conversationKind === 'group' ? { conversationKind: 'group' } : {}),
+    ...(p.conversationName === undefined ? {} : { conversationName: text(p.conversationName, code) }),
     executionHostId: text(p.executionHostId, code), agentSessionId: text(p.agentSessionId, code), createOperationId: text(p.createOperationId, code), phase: p.phase as 'preparing' | 'ready',
     createdAt: count(p.createdAt, code), lastActivityAt: count(p.lastActivityAt, code) }
 }
@@ -134,8 +138,9 @@ export function parseMoteChatParams<M extends MoteChatMethod>(method: M, value: 
     return { operationId: text(p.operationId, code), ingressId: text(p.ingressId, code), body: p.body, ...(p.sourceMessageId === undefined ? {} : { sourceMessageId: text(p.sourceMessageId, code) }) } as MoteChatParamsMap[M]
   }
   if (method === 'space.mote.chat.diagnose') {
-    const p = fields(value, ['target'], ['target'], code)
-    return { target: target(p.target, code) } as MoteChatParamsMap[M]
+    const p = fields(value, ['target', 'conversationKind'], ['target'], code)
+    if (p.conversationKind !== undefined && p.conversationKind !== 'group') fail(code)
+    return { target: target(p.target, code), ...(p.conversationKind === 'group' ? { conversationKind: 'group' as const } : {}) } as MoteChatParamsMap[M]
   }
   if (method === 'space.mote.chat.configure') {
     const p = fields(value, ['operationId', 'target', 'expectedRevision', 'expectedConnectionRevision', 'values', 'refreshCreator'], ['operationId', 'target', 'expectedRevision', 'expectedConnectionRevision', 'values'], code)
@@ -160,11 +165,12 @@ export function parseMoteChatParams<M extends MoteChatMethod>(method: M, value: 
     return { target: target(p.target, code), through: count(p.through, code, 1) } as MoteChatParamsMap[M]
   }
   const events = method === 'space.mote.chat.events'
-  const p = fields(value, ['target', ...(method === 'space.mote.chat.history' ? ['actor'] : []), ...(events ? ['order'] : []), 'cursor', 'limit'], ['target'], code)
+  const p = fields(value, ['target', ...(method === 'space.mote.chat.history' ? ['actor', 'conversationKind'] : []), ...(events ? ['order'] : []), 'cursor', 'limit'], ['target'], code)
   const limit = p.limit === undefined ? 20 : count(p.limit, code, 1)
   if (limit > 100) fail(code) // One RPC page, not a limit on durable history or audience size.
   if (events && p.order !== undefined && p.order !== 'unreviewed' && p.order !== 'recent') fail(code)
-  return { target: target(p.target, code), ...(events ? { order: p.order ?? 'unreviewed' } : {}), limit, ...(p.cursor === undefined ? {} : { cursor: text(p.cursor, code) }), ...(p.actor === undefined ? {} : { actor: actor(p.actor, code) }) } as MoteChatParamsMap[M]
+  if (p.conversationKind !== undefined && (p.conversationKind !== 'group' || p.actor !== undefined)) fail(code)
+  return { target: target(p.target, code), ...(events ? { order: p.order ?? 'unreviewed' } : {}), limit, ...(p.cursor === undefined ? {} : { cursor: text(p.cursor, code) }), ...(p.actor === undefined ? {} : { actor: actor(p.actor, code) }), ...(p.conversationKind === 'group' ? { conversationKind: 'group' } : {}) } as MoteChatParamsMap[M]
 }
 export function parseMoteChatResult<M extends MoteChatMethod>(method: M, value: unknown, input?: MoteChatParamsMap[M]): MoteChatResultMap[M] {
   const code: Code = 'CONTROL_PROTOCOL_ERROR'
@@ -217,6 +223,6 @@ export function parseMoteChatResult<M extends MoteChatMethod>(method: M, value: 
   if (new Set(rows.map(row => history ? (row as MoteChatGeneration).generationId : JSON.stringify(row.actor))).size !== rows.length) fail(code)
   const i = input as MoteChatParamsMap['space.mote.chat.history'] | undefined
   if (i && rows.length > (i.limit ?? 20)) fail(code)
-  if (history && i && rows.some(row => !sameMotePreferencesTarget((row as MoteChatGeneration).target, i.target) || i.actor && JSON.stringify(row.actor) !== JSON.stringify(i.actor))) fail(code)
+  if (history && i && rows.some(row => !sameMotePreferencesTarget((row as MoteChatGeneration).target, i.target) || (row as MoteChatGeneration).conversationKind !== i.conversationKind || i.actor && JSON.stringify(row.actor) !== JSON.stringify(i.actor))) fail(code)
   return { [name]: rows, next: p.next } as MoteChatResultMap[M]
 }

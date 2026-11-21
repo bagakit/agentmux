@@ -243,6 +243,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
   "channel-input": {
     "direct": "This message came from a direct chat with one person.",
     "group": "This message came from a group chat; everyone there can read your replies, so keep unrelated private material out.",
+    "mote-group-session": "This Mote Session serves one external group. Replies are shared with that group. Use its authorized context and keep unrelated private material out.\nEarlier Sessions for this same group, newest first, as JSON: {{previous}}\nRead an earlier Session through the original AgentMux context reader when needed.",
     "reference": "Original retained field: {{field}}. {{purpose}}",
     "body-needed": "Read it before acting.",
     "quote-optional": "Read it when earlier context is relevant.",
@@ -527,6 +528,9 @@ export const AMUX_PROTOCOL_PARAMETERS = {
   "channel-input": {
     "direct": [],
     "group": [],
+    "mote-group-session": [
+      "previous"
+    ],
     "reference": [
       "field",
       "purpose"

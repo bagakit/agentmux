@@ -22,6 +22,14 @@ This message came from a direct chat with one person.
 This message came from a group chat; everyone there can read your replies, so keep unrelated private material out.
 ~~~
 
+## mote-group-session
+
+~~~text
+This Mote Session serves one external group. Replies are shared with that group. Use its authorized context and keep unrelated private material out.
+Earlier Sessions for this same group, newest first, as JSON: {{previous}}
+Read an earlier Session through the original AgentMux context reader when needed.
+~~~
+
 ## reference
 
 ~~~text

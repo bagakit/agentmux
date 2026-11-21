@@ -63,7 +63,7 @@ export class RoomBindingHost implements RoomBindingsPort, RoomBindingReadPort {
   readCurrent(bindingId: string): RoomBinding | null {
     return this.safe(() => { const row = this.database.prepare('SELECT max(revision) AS revision FROM room_binding_revision WHERE binding_id=?').get(bindingId); return row?.revision ? this.readExact(bindingId, Number(row.revision)) : null })
   }
-  private audience(input: { application: RoomBinding['application']; externalConversationId: string }): RoomBinding | null {
+  audience(input: { application: RoomBinding['application']; externalConversationId: string }): RoomBinding | null {
     const row = this.database.prepare('SELECT binding_id FROM room_binding_head WHERE domain=? AND app_id=? AND room_id=?').get(connectionApplicationScope(input.application), input.application.appId, input.externalConversationId)
     return row ? this.readCurrent(String(row.binding_id)) : null
   }

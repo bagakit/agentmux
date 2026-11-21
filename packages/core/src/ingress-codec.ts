@@ -82,16 +82,22 @@ export function parseConnectionIngressRecord(value: unknown): ConnectionIngressR
   let group: import('./ingress-contract.js').ConnectionIngressMessage['group']
   if (p.group !== undefined) {
     if (p.conversationKind !== 'group') fail()
-    const g = object(p.group, ['target', 'recorded', 'recording'])
+    const g = object(p.group, ['target', 'recorded', 'recording', 'mote'])
+    let mote: NonNullable<import('./ingress-contract.js').ConnectionIngressMessage['group']>['mote']
+    if (g.mote !== undefined) {
+      const source = object(g.mote, ['spaceId', 'configurationRevision'])
+      if (!Number.isSafeInteger(source.configurationRevision) || Number(source.configurationRevision) < 1) fail()
+      mote = { spaceId: text(source.spaceId), configurationRevision: source.configurationRevision as number }
+    }
     let recording: NonNullable<import('./ingress-contract.js').ConnectionIngressMessage['group']>['recording']
     if (g.recording !== undefined) { const r = object(g.recording, ['state', 'code']); if (!['unavailable', 'refused'].includes(String(r.state))) fail(); recording = { state: r.state as 'unavailable' | 'refused', code: text(r.code) } }
-    if (g.target === null) { if (g.recorded !== undefined) fail(); group = { target: null } }
+    if (g.target === null) { if (g.recorded !== undefined) fail(); group = { target: null, ...(mote ? { mote } : {}) } }
     else {
       const t = object(g.target, ['hostId', 'agentSessionId', 'connectionId', 'bindingId', 'bindingRevision', 'publicationRevision', 'authoritySource'])
       if (!Number.isSafeInteger(t.bindingRevision) || Number(t.bindingRevision) < 1) fail()
       if (t.publicationRevision !== undefined && (!Number.isSafeInteger(t.publicationRevision) || Number(t.publicationRevision) < 1 || Number(t.publicationRevision) > Number(t.bindingRevision))) fail()
       const target = { hostId: text(t.hostId), agentSessionId: text(t.agentSessionId), connectionId: text(t.connectionId), bindingId: text(t.bindingId), bindingRevision: t.bindingRevision as number, ...(t.publicationRevision === undefined ? {} : { publicationRevision: t.publicationRevision as number }), ...(t.authoritySource === undefined ? {} : { authoritySource: parseAgentExternalAuthoritySource(t.authoritySource) }) }
-      group = { target, ...(recording ? { recording } : {}), ...(g.recorded === undefined ? {} : { recorded: parseExternalConversationReceipt(g.recorded, { agentSessionId: target.agentSessionId, ingressId: base.ingressId, ...(target.authoritySource ? { authoritySource: target.authoritySource } : {}) }) }) }
+      group = { target, ...(mote ? { mote } : {}), ...(recording ? { recording } : {}), ...(g.recorded === undefined ? {} : { recorded: parseExternalConversationReceipt(g.recorded, { agentSessionId: target.agentSessionId, ingressId: base.ingressId, ...(target.authoritySource ? { authoritySource: target.authoritySource } : {}) }) }) }
     }
   }
   const projected = { ...base, ...(p.receivedAt === undefined ? {} : { receivedAt: p.receivedAt as number }), ...(group === undefined ? {} : { group }) }

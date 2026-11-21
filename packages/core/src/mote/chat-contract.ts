@@ -8,11 +8,14 @@ import type { MoteChatDiagnosis, MoteChatDiagnosisInput } from './chat-diagnosis
 export type MoteChatTarget = MotePreferencesTarget
 export type MoteChatValues = {
   enabled: boolean
+  /** An existing enabled chat route also accepts groups unless explicitly turned off. */
+  groupsEnabled?: boolean
   connection: MoteConnectionRef | null
   conversationIdleMs: number
   /** Total allowance seeded once for each new guest; zero declines new guests. */
   strangerMessageLimit: number
 }
+export const moteChatGroupsEnabled = (values: MoteChatValues): boolean => values.groupsEnabled ?? values.enabled
 /** Editable product defaults, not a runtime expiry or a limit on retained conversations. */
 export const MOTE_CHAT_DEFAULT_VALUES: Readonly<MoteChatValues> = Object.freeze({
   enabled: false, connection: null, conversationIdleMs: 30 * 60_000, strangerMessageLimit: 0
@@ -66,6 +69,8 @@ export type MoteChatGeneration = {
   target: MoteChatTarget
   application: ConnectionApplication
   externalConversationId: string
+  conversationKind?: 'group'
+  conversationName?: string
   actor: ConnectionActor
   executionHostId: string
   agentSessionId: string
@@ -74,7 +79,7 @@ export type MoteChatGeneration = {
   createdAt: number
   lastActivityAt: number
 }
-export type MoteChatHistoryInput = { target: MoteChatTarget; actor?: ConnectionActor; cursor?: string; limit?: number }
+export type MoteChatHistoryInput = { target: MoteChatTarget; actor?: ConnectionActor; conversationKind?: 'group'; cursor?: string; limit?: number }
 export type MoteChatHistoryPage = { generations: MoteChatGeneration[]; next: string | null }
 export type MoteChatAudienceInput = { target: MoteChatTarget; cursor?: string; limit?: number }
 export type MoteChatAudiencePage = { people: MoteChatPerson[]; next: string | null }

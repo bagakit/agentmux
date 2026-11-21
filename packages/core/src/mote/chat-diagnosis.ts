@@ -47,7 +47,7 @@ export const moteChatInputFailureCodes = [
   'INGRESS_CONNECTION_UNAVAILABLE', 'INGRESS_INPUT_MISMATCH', 'INGRESS_TARGET_UNCONFIRMED'
 ] as const
 export type MoteChatInputFailureCode = typeof moteChatInputFailureCodes[number]
-export type MoteChatDiagnosisInput = { target: MoteChatTarget }
+export type MoteChatDiagnosisInput = { target: MoteChatTarget; conversationKind?: 'group' }
 const inputObservationPhases = ['current-run', 'input-coordination', 'current-target', 'native-initialization'] as const
 export type MoteChatInputWaitObservation = {
   phase: typeof inputObservationPhases[number] | null

@@ -1,6 +1,6 @@
 import { connectionApplicationScope } from '@agentmux/core/connections'
 import { AgentMuxError, type AgentMuxAgentCreateInput } from '@agentmux/core'
-import { parseMoteChatConfiguration, parseMoteChatGeneration, parseMoteChatPerson, parseMoteChatResult, type MoteChatConfiguration, type MoteChatGeneration, type MoteChatOperation, type MoteChatPerson, type MoteChatReviewMark } from '@agentmux/core/mote-chat'
+import { moteChatGroupsEnabled, parseMoteChatConfiguration, parseMoteChatGeneration, parseMoteChatPerson, parseMoteChatResult, type MoteChatConfiguration, type MoteChatGeneration, type MoteChatOperation, type MoteChatPerson, type MoteChatReviewMark } from '@agentmux/core/mote-chat'
 import { parseConnectionGrant, parseRoomBinding, type ConnectionActor, type ConnectionApplication, type ConnectionEnrollmentCallContext, type ConnectionGrant, type RoomBinding, type ConnectionIngressMessage, type RoomBindingListInput } from '@agentmux/core/connections'
 import type { MoteDialogueIdentity } from '@agentmux/core/mote-dialogue'
 import type { MoteDefaultConversation } from '@agentmux/core/mote-preferences'
@@ -101,12 +101,17 @@ export class MoteChatStore {
   configuration(spaceId: string): MoteChatConfiguration | null {
     return this.safe(() => { const row = this.database.prepare('SELECT snapshot_json FROM mote_chat_configuration WHERE space_id=?').get(spaceId); return row ? parseMoteChatConfiguration(JSON.parse(String(row.snapshot_json))) : null })
   }
-  route(application: ConnectionApplication): MoteChatConfiguration | null {
-    return this.safe(() => { const row = this.database.prepare('SELECT snapshot_json FROM mote_chat_configuration WHERE enabled=1 AND domain=? AND app_id=?').get(connectionApplicationScope(application), application.appId); return row ? parseMoteChatConfiguration(JSON.parse(String(row.snapshot_json))) : null })
+  route(application: ConnectionApplication, kind: 'direct' | 'group' | 'either' = 'direct'): MoteChatConfiguration | null {
+    return this.safe(() => {
+      const row = this.database.prepare('SELECT snapshot_json FROM mote_chat_configuration WHERE enabled=1 AND domain=? AND app_id=?').get(connectionApplicationScope(application), application.appId)
+      if (!row) return null
+      const configuration = parseMoteChatConfiguration(JSON.parse(String(row.snapshot_json)))
+      return kind === 'either' || (kind === 'group' ? moteChatGroupsEnabled(configuration.values) : configuration.values.enabled) ? configuration : null
+    })
   }
   saveConfiguration(c: MoteChatConfiguration): void {
     const app = c.values.connection?.application
-    this.database.prepare('INSERT INTO mote_chat_configuration(space_id,enabled,domain,app_id,snapshot_json) VALUES(?,?,?,?,?) ON CONFLICT(space_id) DO UPDATE SET enabled=excluded.enabled,domain=excluded.domain,app_id=excluded.app_id,snapshot_json=excluded.snapshot_json').run(c.target.spaceId, Number(c.values.enabled), app ? connectionApplicationScope(app) : null, app?.appId ?? null, json(c))
+    this.database.prepare('INSERT INTO mote_chat_configuration(space_id,enabled,domain,app_id,snapshot_json) VALUES(?,?,?,?,?) ON CONFLICT(space_id) DO UPDATE SET enabled=excluded.enabled,domain=excluded.domain,app_id=excluded.app_id,snapshot_json=excluded.snapshot_json').run(c.target.spaceId, Number(c.values.enabled || moteChatGroupsEnabled(c.values)), app ? connectionApplicationScope(app) : null, app?.appId ?? null, json(c))
   }
   operation(operationId: string): { intent: string; operation: MoteChatOperation } | null {
     return this.safe(() => { const row = this.database.prepare('SELECT intent_json,result_json FROM mote_chat_operation WHERE operation_id=?').get(operationId); return row ? { intent: String(row.intent_json), operation: parseMoteChatResult('space.mote.chat.inspect', { configuration: null, operation: JSON.parse(String(row.result_json)) }).operation! } : null })
@@ -152,10 +157,14 @@ export class MoteChatStore {
     })
   }
   knowsAudience(application: ConnectionApplication, externalConversationId: string): boolean {
-    return this.safe(() => !!this.database.prepare("SELECT 1 FROM mote_chat_generation WHERE json_extract(snapshot_json,'$.generation.application.domain')=? AND json_extract(snapshot_json,'$.generation.application.appId')=? AND json_extract(snapshot_json,'$.generation.application.issuer') IS ? AND json_extract(snapshot_json,'$.generation.externalConversationId')=? LIMIT 1").get(application.domain, application.appId, application.issuer ?? null, externalConversationId))
+    return this.safe(() => !!this.database.prepare("SELECT 1 FROM mote_chat_generation WHERE json_extract(snapshot_json,'$.generation.application.domain')=? AND json_extract(snapshot_json,'$.generation.application.appId')=? AND json_extract(snapshot_json,'$.generation.application.issuer') IS ? AND json_extract(snapshot_json,'$.generation.externalConversationId')=? AND json_extract(snapshot_json,'$.generation.conversationKind') IS NULL LIMIT 1").get(application.domain, application.appId, application.issuer ?? null, externalConversationId))
   }
-  generations(spaceId: string, before: number, limit: number, laneKey?: string, actor?: ConnectionActor): MoteChatGenerationRow[] {
-    return this.safe(() => this.database.prepare('SELECT sequence,snapshot_json FROM mote_chat_generation WHERE space_id=? AND sequence<?' + (laneKey === undefined ? '' : ' AND lane_key=?') + (actor === undefined ? '' : " AND json_extract(snapshot_json,'$.generation.actor')=?") + ' ORDER BY sequence DESC LIMIT ?')
+  generations(spaceId: string, before: number, limit: number, laneKey?: string, actor?: ConnectionActor, conversationKind?: 'group'): MoteChatGenerationRow[] {
+    const kind = "json_extract(g.snapshot_json,'$.generation.conversationKind')"
+    const source = conversationKind === 'group'
+      ? ` AND ${kind}='group'` + (laneKey === undefined ? ' AND NOT EXISTS (SELECT 1 FROM mote_chat_generation newer WHERE newer.lane_key=g.lane_key AND newer.sequence>g.sequence)' : '')
+      : ` AND ${kind} IS NULL`
+    return this.safe(() => this.database.prepare('SELECT sequence,snapshot_json FROM mote_chat_generation g WHERE space_id=? AND sequence<?' + source + (laneKey === undefined ? '' : ' AND lane_key=?') + (actor === undefined ? '' : " AND json_extract(snapshot_json,'$.generation.actor')=?") + ' ORDER BY sequence DESC LIMIT ?')
       .all(spaceId, before, ...(laneKey === undefined ? [] : [laneKey]), ...(actor === undefined ? [] : [json(actor)]), limit).map(row => generationRow(row as { sequence: unknown; snapshot_json: unknown })))
   }
   allBindings(input: RoomBindingListInput = {}): MoteChatGenerationRow[] {

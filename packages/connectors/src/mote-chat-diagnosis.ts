@@ -1,7 +1,7 @@
 import { AgentMuxError } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { moteChatDiagnosisCode, moteChatDiagnosisKey, moteChatDiagnosisGenerationKey, moteChatDiagnosisWindowLimit, moteChatInputFailureCode, moteChatInputWaitObservation, moteChatPreparationReason,
-  type MoteChatDiagnosis, type MoteChatDiagnosisPublication, type MoteChatTarget } from '@agentmux/core/mote-chat'
+  moteChatGroupsEnabled, type MoteChatDiagnosis, type MoteChatDiagnosisInput, type MoteChatDiagnosisPublication, type MoteChatTarget } from '@agentmux/core/mote-chat'
 import { connectionDiagnosisSourceCode, parseConnectionDeliveryResult } from '@agentmux/core/connections'
 import { isDeepStrictEqual } from 'node:util'
 import type { ConnectionHost } from './connection-host.js'
@@ -14,7 +14,7 @@ export type MoteChatDiagnosisOwner = {
   assertTarget(target: MoteChatTarget): Promise<void>
   inputNoticeCode?(ingressId: string): 'MOTE_CHAT_MAIN_EXTERNAL_AUDIENCE' | 'MOTE_CHAT_MAIN_UNCONFIRMED' | 'MOTE_CHAT_REPLY_ROUTE_UNCONFIRMED' | undefined
   assertReady?(target: MoteChatTarget): Promise<void>
-  ingress?(): Pick<DurableIngressHost, 'listDirect' | 'inspect' | 'inspectInputRuntime'> | undefined
+  ingress?(): Pick<DurableIngressHost, 'listMoteChatIntake' | 'inspect' | 'inspectInputRuntime'> | undefined
 }
 const safeCode = (error: unknown) => moteChatDiagnosisCode(error instanceof AgentMuxError ? error.code : undefined)
 
@@ -38,7 +38,8 @@ async function publication(target: MoteChatTarget, generation: MoteChatGeneratio
 }
 
 /** Read original local owners. Private DTOs and exception text never cross this diagnostic edge. */
-export async function readMoteChatDiagnosis(target: MoteChatTarget, owner: MoteChatDiagnosisOwner): Promise<MoteChatDiagnosis> {
+export async function readMoteChatDiagnosis(input: MoteChatDiagnosisInput, owner: MoteChatDiagnosisOwner): Promise<MoteChatDiagnosis> {
+  const { target, conversationKind } = input
   const report: MoteChatDiagnosis = {
     targetKey: moteChatDiagnosisKey(target), limit: moteChatDiagnosisWindowLimit,
     configuration: null, readiness: { state: 'unavailable', code: null },
@@ -50,7 +51,7 @@ export async function readMoteChatDiagnosis(target: MoteChatTarget, owner: MoteC
     if (configuration && !sameMotePreferencesTarget(configuration.target, target)) {
       report.issues.push('target-changed'); configuration = null
     } else if (configuration) {
-      report.configuration = { revision: configuration.revision, enabled: configuration.values.enabled, connection: configuration.values.connection }
+      report.configuration = { revision: configuration.revision, enabled: conversationKind === 'group' ? moteChatGroupsEnabled(configuration.values) : configuration.values.enabled, connection: configuration.values.connection }
     }
   } catch { report.issues.push('configuration-unavailable') }
   try {
@@ -84,7 +85,7 @@ export async function readMoteChatDiagnosis(target: MoteChatTarget, owner: MoteC
   const ingress = owner.ingress?.()
   if (!ingress) { report.issues.push('intake-unavailable'); return report }
   try {
-    const page = ingress.listDirect(ref.application, moteChatDiagnosisWindowLimit)
+    const page = ingress.listMoteChatIntake(ref.application, moteChatDiagnosisWindowLimit, conversationKind === 'group' ? target.spaceId : undefined)
     const rows: NonNullable<MoteChatDiagnosis['incoming']>['rows'] = []
     const runtimes = new Map<string, ReturnType<DurableIngressHost['inspectInputRuntime']>>()
     const generations = new Map<string, { row: MoteChatGenerationRow; intakeKeys: string[] }>()

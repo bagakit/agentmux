@@ -59,7 +59,9 @@ export type DurableIngressOptions = {
   bindings: RoomBindingReadPort
   authenticators: readonly IngressAuthenticator[]
   /** Resolve only an authenticated, retained, unclaimed input before borrowing Core. */
-  prepareInput?(record: ConnectionIngressMessage): Promise<{ state: 'ready' } | { state: 'refused'; code: string }>
+  moteGroupAtIntake?(input: { application: ConnectionConfig['application']; externalConversationId: string }): NonNullable<ConnectionIngressMessage['group']>['mote']
+  groupBindingAtIntake?(input: { application: ConnectionConfig['application']; externalConversationId: string }): RoomBinding | null
+  prepareInput?(record: ConnectionIngressMessage): Promise<{ state: 'ready'; groupBinding?: RoomBinding } | { state: 'refused'; code: string }>
   /** Original immutable logical Main Session admission. The input owner freezes its Run after preparation. */
   inputRoute?(record: ConnectionIngressMessage): { binding: RoomBinding; moteReply?: import('@agentmux/core/mote-chat').MoteChatReplyReference; unavailable?: { code: string } } | undefined
   /** Original admission owner may address its durable conversation for future input. */
@@ -250,7 +252,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
       const ingress = originalMessage ? this.read(String(originalMessage.ingress_id))! : parseConnectionIngressRecord({
         ingressId: mintObjectId(), receivedAt: Date.now(), connectionId: input.connectionId, application: current.config.application,
         eventId: event.eventId, externalMessageId: event.messageId, externalConversationId: event.externalConversationId, actor: event.actor, body: event.body, ...(event.conversationKind === undefined ? {} : { conversationKind: event.conversationKind }),
-        ...(event.conversationKind === 'group' ? { group: { target: event.sourceBoundaryUnconfirmed ? null : this.freezeGroup(current.config.application, event.externalConversationId) } } : {}),
+        ...(event.conversationKind === 'group' ? { group: this.groupAtIntake(current.config.application, event) } : {}),
         ...(event.sourceBoundaryUnconfirmed ? { state: 'refused', code: 'INGRESS_SOURCE_BOUNDARY_UNCONFIRMED' } : event.unsupportedContent ? { state: 'refused', code: 'INGRESS_CONTENT_UNSUPPORTED' } : { state: 'received' })
       })
       if (!originalMessage) this.database.prepare('INSERT INTO connection_ingress_message (sequence,ingress_id,domain,app_id,message_id,connection_id,event_json,record_json) VALUES (?,?,?,?,?,?,?,?)').run(this.nextSequence(), ingress.ingressId, domain, appId, event.messageId, input.connectionId, encoded, JSON.stringify(ingress))
@@ -265,13 +267,23 @@ export class DurableIngressHost implements ConnectionIngressPort {
     return saved
   }
   private freezeGroup(application: ConnectionConfig['application'], externalConversationId: string): NonNullable<ConnectionIngressMessage['group']>['target'] {
-    const binding = this.options.bindings.findActiveAudience({ application, externalConversationId })
+    const input = { application, externalConversationId }
+    const binding = this.options.groupBindingAtIntake ? this.options.groupBindingAtIntake(input) : this.options.bindings.findActiveAudience(input)
+    return binding ? this.groupTarget(binding) : null
+  }
+  private groupAtIntake(application: ConnectionConfig['application'], event: VerifiedIngressMessage): NonNullable<ConnectionIngressMessage['group']> {
+    const target = event.sourceBoundaryUnconfirmed ? null : this.freezeGroup(application, event.externalConversationId)
+    const mote = !target && !event.sourceBoundaryUnconfirmed && !event.unsupportedContent && (event.selection !== 'message' || event.replyToMessageId)
+      ? this.options.moteGroupAtIntake?.({ application, externalConversationId: event.externalConversationId }) : undefined
+    return { target, ...(mote ? { mote } : {}) }
+  }
+  private groupTarget(binding: RoomBinding): NonNullable<NonNullable<ConnectionIngressMessage['group']>['target']> {
     const source = binding && (binding.executionHostId === 'local' || binding.executionRuntimeId)
       ? this.options.authoritySource?.(binding.executionHostId, binding.executionRuntimeId) : undefined
     let publication: RoomBinding | null = null
     try { if (binding?.scope.publication === 'future-shared-conversation' && !binding.publicationOrigin) publication = readRoomPublicationBinding(this.options.bindings, binding) }
     catch { /* Intake remains usable; absent root metadata cannot join another configuration's position. */ }
-    return binding ? { hostId: binding.executionHostId, agentSessionId: binding.agentSessionId, connectionId: binding.connectionId, bindingId: binding.bindingId, bindingRevision: binding.revision, ...(publication ? { publicationRevision: publication.revision } : {}), ...(source ? { authoritySource: source } : {}) } : null
+    return { hostId: binding.executionHostId, agentSessionId: binding.agentSessionId, connectionId: binding.connectionId, bindingId: binding.bindingId, bindingRevision: binding.revision, ...(publication ? { publicationRevision: publication.revision } : {}), ...(source ? { authoritySource: source } : {}) }
   }
   /** The original source owner resolves attribution; callers supply only its immutable ingress reference. */
   async recordAuthority(value: AgentExternalConversationReference): Promise<AgentExternalConversationAuthority> {
@@ -576,7 +588,7 @@ export class DurableIngressHost implements ConnectionIngressPort {
       try { const original = this.authorize(intake); this.options.queryReceived(original.binding, intake) }
       catch { /* This optional feedback cannot decide or block original input; deliver records its own authority result below. */ }
     }
-    if (intake.conversationKind === 'group' && intake.code !== 'INGRESS_CONTENT_UNSUPPORTED' && intake.group?.target && !intake.group.recorded && intake.group.recording?.state !== 'refused') {
+    if (intake.conversationKind === 'group' && intake.code !== 'INGRESS_CONTENT_UNSUPPORTED' && intake.group?.target && !intake.group.mote && !intake.group.recorded && intake.group.recording?.state !== 'refused') {
       try { intake = await this.recordGroup(intake) }
       catch (error) {
         const code = error instanceof AgentMuxError ? error.code : 'EXTERNAL_RECORD_UNAVAILABLE'
@@ -592,7 +604,17 @@ export class DurableIngressHost implements ConnectionIngressPort {
       : await this.inspect({ ingressId })
     if (this.options.prepareInput) {
       let preparation: Awaited<ReturnType<NonNullable<DurableIngressOptions['prepareInput']>>>
-      try { preparation = await this.options.prepareInput(intake) }
+      try {
+        if (intake.group?.mote && !intake.group.target) {
+          const event = this.safe(() => JSON.parse(String(this.database.prepare('SELECT event_json FROM connection_ingress_message WHERE ingress_id=?').get(ingressId)!.event_json))) as VerifiedIngressMessage
+          if (event.selection === 'message' && event.replyToMessageId) {
+            intake = await this.qualifyReply(intake, event)
+            if (intake.state !== 'received' || intake.addressing?.state !== 'confirmed') return await this.inspect({ ingressId })
+          }
+          preparation = event.selection !== 'message' || intake.addressing?.state === 'confirmed' && intake.addressing.selection === 'reply'
+            ? await this.options.prepareInput(intake) : { state: 'refused', code: 'INGRESS_INPUT_OUTSIDE_SCOPE' }
+        } else preparation = await this.options.prepareInput(intake)
+      }
       catch (error) {
         const code = error instanceof AgentMuxError ? error.code : 'INGRESS_PREPARATION_UNAVAILABLE'
         this.transaction(() => {
@@ -609,7 +631,12 @@ export class DurableIngressHost implements ConnectionIngressPort {
       intake = this.transaction(() => {
         const current = this.read(ingressId)!
         if (current.kind === 'action') fail('INGRESS_EVENT_CONFLICT')
-        if (current.state !== 'received' || current.code === undefined) return current
+        if (current.state !== 'received') return current
+        if (preparation.groupBinding && current.group?.mote && !current.group.target) {
+          const { code: _resolvedPreparation, ...ready } = current
+          return this.write({ ...ready, group: { ...current.group, target: this.groupTarget(preparation.groupBinding) } })
+        }
+        if (current.code === undefined) return current
         const { code: _resolvedPreparation, ...ready } = current
         return this.write(ready)
       })
@@ -1133,11 +1160,12 @@ export class DurableIngressHost implements ConnectionIngressPort {
     })
   }
   /** Owner-private bounded observation; callers publish only a redacted diagnostic projection. */
-  listDirect(application: ConnectionIngressMessage['application'], limit: number): { ingresses: ConnectionIngressMessage[]; more: boolean } {
+  listMoteChatIntake(application: ConnectionIngressMessage['application'], limit: number, groupSpaceId?: string): { ingresses: ConnectionIngressMessage[]; more: boolean } {
     return this.safe(() => {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) fail('INVALID_CONNECTION_INGRESS')
-      const rows = this.database.prepare("SELECT record_json FROM connection_ingress_message WHERE domain=? AND app_id=? AND json_extract(record_json,'$.conversationKind')='direct' ORDER BY sequence DESC LIMIT ?")
-        .all(connectionApplicationScope(application), application.appId, limit + 1)
+      const scope = groupSpaceId === undefined ? "json_extract(record_json,'$.conversationKind')='direct'" : "json_extract(record_json,'$.group.mote.spaceId')=?"
+      const rows = this.database.prepare(`SELECT record_json FROM connection_ingress_message WHERE domain=? AND app_id=? AND ${scope} ORDER BY sequence DESC LIMIT ?`)
+        .all(connectionApplicationScope(application), application.appId, ...(groupSpaceId === undefined ? [] : [groupSpaceId]), limit + 1)
       const ingresses = rows.slice(0, limit).map(row => parseConnectionIngressRecord(JSON.parse(String(row.record_json))) as ConnectionIngressMessage)
       return { ingresses, more: rows.length > limit }
     })
