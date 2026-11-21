@@ -130,7 +130,7 @@ export function useSessionConversationWindow(reading: ConversationReading | unde
     const operation = direction === 'earlier' ? 'older' : 'newer'
     const window = view.snapshot?.window
     const stalled = stalledDirection.current[direction]
-    return Boolean(reading?.enabled && !view.held && !bindingChanged && window?.navigation[operation] &&
+    return Boolean(reading?.enabled && !view.held && window?.navigation[operation] &&
       (stalled?.id !== window.id || stalled?.revision !== window.revision) &&
       !acceptedViewExpired && (view.errorOperation !== operation || coverageFull))
   }
