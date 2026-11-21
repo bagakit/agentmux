@@ -254,11 +254,20 @@ it('uses another still-visible occurrence when the queued occurrence of a shared
         occurrence: { ...presentation.occurrence, presentationId: id } }
     })))
   }
-  const pair = async (firstVisible: boolean) => {
-    await act(async () => root.render(createElement('div', null, createElement(LiveStage, props), createElement(Shared, { firstVisible }))))
+  const pair = async (firstVisible?: boolean) => {
+    await act(async () => root.render(createElement('div', null, createElement(LiveStage, props),
+      firstVisible === undefined ? null : createElement(Shared, { firstVisible }))))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
   }
-  await pair(true); await pair(false)
+  // An input-owning stage awaits selection. Establish its in-flight capture
+  // before adding passive consumers that can request capture immediately.
+  await pair()
+  expect(display).toHaveBeenCalledOnce()
+  expect(bridge.armPresentationCapture.mock.calls).toEqual([['original-presentation']])
+  await pair(true)
+  expect(bridge.registerPresentation.mock.calls.map(([request]) => request.occurrence.presentationId)).toEqual(['original-presentation', 'queued', 'visible'])
+  expect(display).toHaveBeenCalledOnce()
+  await pair(false)
   await act(async () => first.resolve(acquired.stream))
   expect(bridge.armPresentationCapture.mock.calls).toEqual([['original-presentation'], ['visible']])
   expect(display).toHaveBeenCalledTimes(2)
