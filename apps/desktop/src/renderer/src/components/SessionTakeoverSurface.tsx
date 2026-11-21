@@ -376,7 +376,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         <div className="session-takeover__heading-copy">
           {promotion ? <span className="session-takeover__promotion-label"><ThemePromotionIcon size={15} aria-hidden="true" />Agent Promotion</span> : null}
           <h2>{source.derived ? source.derived.label : promotion ? 'Continue in a Mote.' : 'Keep the work moving.'}</h2>
-          <p>{source.derived ? 'Choose an Agent to start this from the original work.' : previousRequest ? 'The earlier takeover Agent was closed. Choose an Agent to take over again.' : promotion ? 'Take the work and its context with you.' : 'Choose where the next Agent takes over.'}</p>
+          <p>{source.derived ? 'Choose an Agent to start this from the original work.' : previousRequest ? 'The earlier takeover Agent was closed. Choose an Agent to take over again.' : promotion ? 'Your work will continue as a Thread in the Mote you choose.' : 'Choose where the next Agent takes over.'}</p>
         </div>
         <IconButton type="button" className="session-takeover__cancel" aria-label="Cancel takeover" title="Cancel · Esc" onClick={() => close()}><ThemeActionCancelIcon size={16} /></IconButton>
       </header>
