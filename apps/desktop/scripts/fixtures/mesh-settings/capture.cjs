@@ -41,6 +41,53 @@ app.whenReady().then(async()=>{try{
    assert.ok(receipt.columnAlignment.every(row => row.every(delta => delta <= 1)), 'headed comparison columns share a grid')
    window.webContents.debugger.attach('1.3')
    await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+   const send = (method, params) => window.webContents.debugger.sendCommand(method, params)
+   const option = value => `document.querySelector('[aria-label="Machine status filter"] [data-option="${value}"]')`
+   const key = async (name, virtualKey) => {
+     for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', {
+       type, key: name, code: name, windowsVirtualKeyCode: virtualKey
+     })
+   }
+   const mouse = async target => {
+     const point = await evaluate(`(() => {
+       const rect = ${target}.getBoundingClientRect()
+       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+     })()`)
+     for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+   }
+   const filter = value => evaluate(`(() => {
+     const button = ${option(value)}
+     const indicator = button.parentElement.querySelector('.segmented-control__indicator')
+     return { selected: button.getAttribute('aria-checked') === 'true', focus: button.matches(':focus-visible'),
+       border: getComputedStyle(button).borderTopWidth, outline: getComputedStyle(button).outlineStyle,
+       fill: getComputedStyle(indicator).backgroundColor,
+       devices: document.querySelectorAll('.cluster-machine').length }
+   })()`)
+   await mouse(option('observed'))
+   receipt.filterPointer = await filter('observed')
+   const { fill, ...pointer } = receipt.filterPointer
+   assert.deepEqual(pointer, { selected: true, focus: false, border: '0px', outline: 'none', devices: 2 })
+   assert.notEqual(fill, 'rgba(0, 0, 0, 0)', 'selection has a surface fill')
+   await frame('mesh-devices-filter-pointer-wide')
+   await key('ArrowRight', 39)
+   await wait(`${option('attention')}.getAttribute('aria-checked') === 'true'`)
+   receipt.filterKeyboard = await filter('attention')
+   assert.equal(receipt.filterKeyboard.focus, true)
+   assert.equal(receipt.filterKeyboard.outline, 'solid')
+   assert.equal(receipt.filterKeyboard.devices, 1)
+   await frame('mesh-devices-filter-keyboard-wide')
+   await key('Home', 36)
+   await wait(`${option('all')}.getAttribute('aria-checked') === 'true'`)
+   const labelRects = selector => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(selector)}), button => {
+     const range = document.createRange()
+     range.selectNodeContents(button)
+     return range.getClientRects().length
+   })`)
+   const filterButtons = '.cluster-machines-toolbar [role=radio]'
+   receipt.wideFilterLines = await labelRects(filterButtons)
+   assert.deepEqual(receipt.wideFilterLines, [1, 1, 1])
+   receipt.wideRemoteViewLines = await labelRects('.cluster-machine-manage[aria-label^="Remote View"]')
+   assert.ok(receipt.wideRemoteViewLines.length > 0 && receipt.wideRemoteViewLines.every(lines => lines === 1))
    await evaluate(`${studio}.focus()`)
    assert.equal(await evaluate(`document.hasFocus() && document.activeElement === ${studio}`), true)
    await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', unmodifiedText: '\r', windowsVirtualKeyCode: 13 })
@@ -68,6 +115,24 @@ app.whenReady().then(async()=>{try{
    await evaluate("document.querySelector('.cluster-add-device').click()")
    await evaluate("document.querySelector('[data-mesh-add=relay]').click()")
    await frame('mesh-devices-add-wide')
+   receipt.relayForm = await evaluate(`(() => {
+     const relay = document.querySelector('[data-mesh-add=relay]')
+     const ssh = document.querySelector('[data-mesh-add=ssh]')
+     const section = document.querySelector('.cluster-add-device-options .mesh-network-section')
+     const label = section.querySelector('.mesh-form-field')
+     const title = label.firstElementChild.getBoundingClientRect()
+     const input = label.querySelector('input').getBoundingClientRect()
+     return {
+       relayExpanded: relay.getAttribute('aria-expanded') === 'true',
+       relayFillDistinct: getComputedStyle(relay).backgroundColor !== getComputedStyle(ssh).backgroundColor,
+       divider: getComputedStyle(section).borderTopStyle === 'solid',
+       inputBelowLabel: input.top > title.bottom,
+       inputFullWidth: Math.abs(input.width - label.clientWidth) <= 1
+     }
+   })()`)
+   assert.deepEqual(receipt.relayForm, {
+     relayExpanded: true, relayFillDistinct: true, divider: true, inputBelowLabel: true, inputFullWidth: true
+   })
    await evaluate("document.querySelector('.cluster-add-device').click()")
    await evaluate(`${studio}.click()`)
    await evaluate("document.querySelector('[aria-label=\"Remote View for Workshop Mac\"]').click()")
@@ -75,7 +140,15 @@ app.whenReady().then(async()=>{try{
    window.setContentSize(530, 810)
    await evaluate("meshFixture.theme('light')")
    await frame('mesh-devices-narrow')
+   receipt.narrowFilterLines = await labelRects(filterButtons)
+   assert.deepEqual(receipt.narrowFilterLines, [1, 1, 1])
    await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+   await mouse(option('attention'))
+   receipt.filterReduced = await evaluate(`getComputedStyle(${option('attention')}.parentElement.querySelector('.segmented-control__indicator')).transitionDuration`)
+   assert.equal(receipt.filterReduced, '0s')
+   assert.equal((await filter('attention')).devices, 1)
+   await frame('mesh-devices-filter-narrow')
+   await mouse(option('all'))
    await evaluate(`${studio}.click(); ${studio}.scrollIntoView({ block: 'start' })`)
    assert.equal(await evaluate("document.querySelector('[data-cluster-host=studio] .cluster-machine-details').getAnimations().length"), 0)
    await frame('mesh-device-detail-narrow')

@@ -160,6 +160,34 @@ it('an unbound same-name Host stays separate from a saved Relay route', async ()
   expect(f.call).toHaveBeenCalledWith('node.resources', { relayEdgeId: 'saved-relay', expectedRuntimeId: 'farm-runtime' }, expect.any(AbortSignal))
 })
 
+it('applies one device status filter and uses arrow keys to return to the full directory', async () => {
+ const f = instrument()
+ f.owner.mockImplementation(async target => target.hostId === 'farm'
+   ? { node: node('farm'), policyRevision: 'policy-original', status: 'withheld' } as never
+   : reply('local', f.count.local = (f.count.local ?? 0) + 1) as never)
+ await dom.render(<SettingsPanel onClose={vi.fn()} initialSection="devices" />)
+ await act(async () => useAppStore.setState({ config: { ...composerConfig, hosts } }))
+ await settle(() => dom.container.textContent?.includes('1 / 2 sampled') ?? false)
+ const group = dom.container.querySelector<HTMLElement>('[role="radiogroup"][aria-label="Machine status filter"]')!
+ const option = (value: string) => group.querySelector<HTMLButtonElement>(`[data-option="${value}"]`)!
+ const selected = () => [...group.querySelectorAll('[aria-checked="true"]')].map(item => item.getAttribute('data-option'))
+ const devices = () => [...dom.container.querySelectorAll('[data-cluster-host]')].map(item => item.getAttribute('data-cluster-host'))
+ expect(selected()).toEqual(['all'])
+ expect(devices()).toEqual(['local', 'farm'])
+ await dom.click('[data-option="attention"]')
+ expect(selected()).toEqual(['attention'])
+ expect(devices()).toEqual(['farm'])
+ await act(async () => {
+   option('attention').focus()
+   option('attention').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }))
+ })
+ expect(selected()).toEqual(['observed'])
+ expect(devices()).toEqual(['local'])
+ expect(document.activeElement).toBe(option('observed'))
+ await dom.click('[data-option="all"]')
+ expect(devices()).toEqual(['local', 'farm'])
+})
+
 it('an empty device directory explains the missing connections without starting reads', async () => {
   const f = instrument()
   await dom.render(<ClusterMachinesPane hosts={[]} active />)
