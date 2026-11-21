@@ -14,8 +14,12 @@ Use settings executors refresh for the exact configured Executor and Host to che
 Use settings inspect notes or settings inspect goals to discover reading and starting-view
 preferences, including their legal values and defaults. For example, settings set notes.fontSize 16
 adjusts note body text; settings set goals.defaultView board applies to newly opened Goals views.
-Views already open keep their current choices. settings set goals.showFinished true includes
-finished goals by default. These preferences do not edit note files or change Goal lifecycle.
+Views already open keep their starting view. settings set goals.showFinished true opens the
+first page of older finished goals in History by default. settings inspect goals.freshness
+shows the saved aging, stale and history thresholds in days. To change them together, use
+`settings set goals.freshness '{"agingDays":7,"staleDays":30,"historyDays":30,"daysPerDoubling":2}'`.
+Set daysPerDoubling to 0 for fixed thresholds. These preferences do not edit note files or
+change Goal lifecycle.
 
 settings inspect notes also reports the managed notes.directory. To move Note bodies and
 their Notebook catalog together, use settings set notes.directory <DIRECTORY> --operation-id ID.
