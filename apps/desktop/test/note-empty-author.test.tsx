@@ -32,7 +32,7 @@ it('keeps the empty Note author inspectable through first typing, clearing and u
   const author = () => dom.container.querySelector<HTMLButtonElement>('[data-author-block="empty-block"]')!
   const dialog = () => document.querySelector<HTMLElement>('[aria-label="Block authors"][role="dialog"]')
   const selection = editor.state.selection.toJSON(), content = editor.getJSON()
-  expect(empty()).toBe('true'); expect(author().textContent).toBe('Author unconfirmed')
+  expect(empty()).toBe('true'); expect(author().getAttribute('aria-label')).toBe('Block authors: Author unconfirmed')
   await act(async () => author().click())
   expect(dialog()!.textContent).toContain('Created byAuthor unconfirmed')
   expect(dialog()!.textContent).toContain('Last edited byAuthor unconfirmed')
@@ -45,7 +45,7 @@ it('keeps the empty Note author inspectable through first typing, clearing and u
   expect(empty()).toBe('false'); expect(editor.state.doc.textContent).toBe('A first line')
   editor.view.dispatch(closeHistory(editor.state.tr))
   await act(async () => { editor.commands.deleteRange({ from: 1, to: 13 }) })
-  expect(empty()).toBe('true'); expect(author().textContent).toBe('Author unconfirmed')
+  expect(empty()).toBe('true'); expect(author().getAttribute('aria-label')).toBe('Block authors: Author unconfirmed')
   expect(editor.state.doc.firstChild!.attrs.blockId).toBe('empty-block')
   expect(changed.mock.calls.at(-1)![0]).toBe(serializeNoteDocument(initial))
   await act(async () => { editor.commands.undo() })
