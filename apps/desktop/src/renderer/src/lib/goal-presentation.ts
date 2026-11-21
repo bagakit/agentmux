@@ -119,27 +119,23 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   if (alignment.confirmedAt === null) return demand.supervisorSessionId
     ? { stage: 'agents', text: 'Supervisor can confirm the goal', source: definitionSource }
     : { stage: 'you', text: 'Goal ready for confirmation', source: definitionSource }
-  if (!grounding) {
-    const { planState } = demand
-    let text = 'Goal agreed · No result report'
-    if (planState) {
-      if (planReview === 'awaiting-report') text = 'Plan complete · Awaiting result report'
-      else {
-        const ready = goalReadyTickets(planState)
-        const nextTicket = ready[0] && demand.plan?.nodes.find(node => node.id === ready[0]?.id)
-        if (nextTicket) {
-          const action = nextTicket.claimOpen ? 'Open for Agent claim'
-            : !demand.supervisorSessionId ? 'Choose a Supervisor'
-              : nextTicket.executor ? 'Supervisor to dispatch' : 'Supervisor to assign'
-          const unrecorded = planState.nodes.every(node => node.attempts === 0) ? ' · No attempts recorded' : ''
-          return { stage: demand.supervisorSessionId || nextTicket.claimOpen ? 'agents' : 'attention',
-            text: `${ready.length} ${ready.length === 1 ? 'Ticket' : 'Tickets'} ready${unrecorded} · ${action}`,
-            source: { kind: 'plan' } }
-        }
-      }
+  const { planState } = demand
+  if (planState && demand.status !== 'blocked' && !planReview) {
+    const ready = goalReadyTickets(planState)
+    const first = ready[0]
+    const nextTicket = first && demand.plan?.nodes.find(node => node.id === first.id)
+    if (nextTicket) {
+      const action = nextTicket.claimOpen ? 'Open for Agent claim'
+        : !demand.supervisorSessionId ? 'Choose a Supervisor'
+          : nextTicket.executor ? 'Supervisor to dispatch' : 'Supervisor to assign'
+      const unrecorded = planState.nodes.every(node => node.attempts === 0) ? ' · No attempts recorded' : ''
+      return { stage: demand.supervisorSessionId || nextTicket.claimOpen ? 'agents' : 'attention',
+        text: `${ready.length} ${ready.length === 1 ? 'Ticket' : 'Tickets'} ready${unrecorded} · ${action}`,
+        source: { kind: 'plan' } }
     }
-    return { stage: 'agents', text, source: { kind: 'goal' } }
   }
+  if (!grounding) return { stage: 'agents',
+    text: planReview === 'awaiting-report' ? 'Plan complete · Awaiting result report' : 'Goal agreed · No result report', source: { kind: 'goal' } }
   if (grounding.alignmentRevision !== alignment.revision) return { stage: 'attention', text: 'Results need updating', source: resultSource }
   const gapsAllowed = planReview ? planReview === 'awaiting-acceptance' : groundingAcceptanceIssue(alignment, grounding, true) === null
   const hasGaps = grounding.checks.some(check => check.outcome === 'gap')
