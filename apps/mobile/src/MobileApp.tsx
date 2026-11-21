@@ -293,7 +293,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const [groupMoteId, setGroupMoteId] = useState<string | null>(null)
   const [groupBack, setGroupBack] = useState<(() => void) | null>(null)
   const registerGroupBack = useCallback((back: (() => void) | null) => setGroupBack(() => back), [])
-  const groupTrigger = useRef<HTMLButtonElement | null>(null)
+  const sheetFocus = useRef<HTMLElement | null>(null)
   const [groupReadingPositions] = useState<MoteGroupReadingPositions>(() => new Map())
   const [positionOverlay, setPositionOverlay] = useState(false)
   const setSheet = useCallback((value: typeof sheet) => {
@@ -302,7 +302,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     updateSheet(value)
   }, [])
   const openGroups = useCallback((moteId: string | null, trigger: HTMLButtonElement) => {
-    groupTrigger.current = trigger
+    sheetFocus.current = trigger
     setGroupMoteId(moteId)
     setSheet('groups')
   }, [setSheet])
@@ -550,7 +550,10 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const primaryHeader = workspaceVisible && current.inlineHeader
   const sessionBackLabel = showGoalWork && workface.panel === 'terminal' ? '返回终端' : showGoalWork || workface.panel === 'terminal' ? '返回对话'
     : moteConversation && threadDetail ? '返回 Threads' : `返回 ${pageName}`
-  const menuButton = <button type="button" className="mobile-header-menu mobile-settings-button" onClick={() => setSheet(workspaceVisible ? 'settings' : 'connection')} aria-label={workspaceVisible ? '手机设置与连接' : '连接你的 Mac'}><ThemeActionMenuIcon size={22} /><span className="mobile-status-dot" aria-label={label} /></button>
+  const menuButton = <button type="button" className="mobile-header-menu mobile-settings-button" onClick={event => {
+    sheetFocus.current = event.currentTarget
+    setSheet(workspaceVisible ? 'settings' : 'connection')
+  }} aria-label={workspaceVisible ? '手机设置与连接' : '连接你的 Mac'}><ThemeActionMenuIcon size={22} /><span className="mobile-status-dot" aria-label={label} /></button>
   const terminalToggle = <IconButton className="mobile-icon-button mobile-session-view-toggle"
     aria-label={workface.panel === 'terminal' && !showGoalWork ? '查看对话' : '查看终端'}
     title={workface.panel === 'terminal' && !showGoalWork ? '查看对话' : '查看终端'}
@@ -818,12 +821,12 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     <MobileAgentCreate client={client} connected={connected} visible={sheet === 'create'} target={createTarget} platform={platform} onClose={() => setSheet(null)} openSession={id => openSession(id, { name: 'Agent', project: '项目未确认' })} />
     <Dialog.Root open={sheet !== null && sheet !== 'create'} onOpenChange={open => { if (!open) setSheet(null) }}>
       <Dialog.Portal container={platform.overlayContainer()}><Dialog.Overlay className={sheet === 'settings' ? 'mobile-drawer-backdrop' : `mobile-sheet-backdrop${positionOverlay ? ' mobile-sheet-backdrop--underlay' : ''}`} /><Dialog.Content className={sheet === 'settings' ? 'mobile-drawer' : `mobile-sheet${sheet === 'agent' || sheet === 'actions' ? ' mobile-sheet--agent' : sheet === 'groups' ? ' mobile-sheet--mote-groups' : ''}${positionOverlay ? ' mobile-sheet--underlay' : ''}`} aria-describedby="mobile-sheet-description" onCloseAutoFocus={event => {
-        const trigger = groupTrigger.current
-        if (trigger) {
-          groupTrigger.current = null
-          if (trigger.isConnected && !trigger.closest('[hidden], [inert]')) {
+        const target = sheetFocus.current
+        if (target) {
+          sheetFocus.current = null
+          if (target.isConnected && !target.closest('[hidden], [inert]')) {
             event.preventDefault()
-            trigger.focus({ preventScroll: true })
+            target.focus({ preventScroll: true })
           }
           return
         }
@@ -852,7 +855,11 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           <Dialog.Description id="mobile-sheet-description">工作面与手机设置</Dialog.Description>
           <MobileDrawerConnection connection={connection} label={label} appIcon={hostAppearance.appIcon} address={location.host} onOpen={() => setSheet('connection')} />
           <nav className="mobile-drawer-workfaces" aria-label="其他工作面">
-            <button className="mobile-menu-row" aria-current={secondary === 'survey' ? 'page' : undefined} onClick={() => { navigationRevision.current += 1; setSecondary('survey'); setShowSession(false); setSheet(null) }}><ThemeNavigationSurveyIcon size={20} /><span>Survey<small>研究与笔记</small></span></button>
+            <button className="mobile-menu-row" aria-current={secondary === 'survey' ? 'page' : undefined} onClick={() => {
+              navigationRevision.current += 1
+              sheetFocus.current = mainRef.current
+              setSecondary('survey'); setShowSession(false); setSheet(null)
+            }}><ThemeNavigationSurveyIcon size={20} /><span>Survey<small>研究与笔记</small></span></button>
           </nav>
           <div className="mobile-drawer-settings">
           <label className="mobile-home-select">默认目录<select aria-label="退出对话后的默认目录" value={defaultHome} onChange={event => {
