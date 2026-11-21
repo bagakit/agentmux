@@ -462,7 +462,12 @@ const mockApi: AgentMuxDesktopApi = {
   moteDialogue: { inspectSetup: async () => { throw new Error('Open Desktop to inspect the original Main setup.') }, advanceSetup: async () => { throw new Error('Open Desktop to continue the original Main setup.') }, read: async () => { throw new Error('Mote conversation sources are not connected in this preview. Original conversations and input remain available.') },
     ensureRecovery: async () => { throw new Error('Open Desktop to restore this original main Session. Its history and draft are retained.') },
     inspectRecovery: async () => { throw new Error('Open Desktop to inspect this original recovery operation.') },
-    link: async () => { throw new Error('Open Desktop to associate this original Main source. Existing conversations remain available.') } },
+    link: async () => { throw new Error('Open Desktop to associate this original Main source. Existing conversations remain available.') },
+    handson: {
+      open: async () => { throw new Error('Open Desktop to start or continue the original Handson Thread.') },
+      list: async () => { throw new Error('The original Handson Thread reader is unavailable in this preview.') },
+      origins: async () => { throw new Error('The original Handson associations are unavailable in this preview.') }
+    } },
   motePreferences: {
     read: async () => { throw new Error('Open Desktop to read the original Mote preferences. Existing choices and work remain available.') },
     save: async () => { throw new Error('Open Desktop to save through the original Mote Files owner. Your draft and request are retained.') }

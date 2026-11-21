@@ -33,6 +33,7 @@ import { usePathDisplay } from '../hooks/usePathDisplay'
 import { AgentInformationDetails, AgentInformationSummary, type AgentInformationTab } from './AgentInformationDetails'
 import { AgentLocationsButton } from './AgentLocationsButton'
 import { AgentTakeoverRelations } from './AgentTakeoverRelations'
+import { AgentHandsonOrigins } from './AgentHandsonOrigins'
 import { FocusContextStateMark } from './FocusContextState'
 import { ConversationMessageAvatar } from './ConversationMessageAvatar'
 import { WorkbenchTabGlyph } from './WorkbenchTopology'
@@ -260,6 +261,9 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
   const sourceRuntimeId = context.access?.identity.runtimeId ?? request.sourceRuntimeId ?? request.bookmark?.sourceRuntimeId ?? undefined
   const sourceHostId = context.access ? context.access.executionHostId
     : request.bookmark?.sourceRuntimeId === undefined ? request.bookmark?.hostId ?? context.hostId : undefined
+  const handsonSubject = context.access
+    ? context.access.executionRouteHostId && { hostId: context.access.executionRouteHostId, agentSessionId: context.access.identity.agentSessionId }
+    : request.control ?? request.bookmark
   const source = <>
     <h3>Status and source</h3><p>{currentContext.detail}</p>{context.access ? <><button type="button" onClick={context.access.refresh}>Refresh observation</button><button type="button" onClick={() => context.access!.open()}>View in Space</button></> : null}
     {context.kind === 'agent' && !context.access ? <AgentLocationsButton context={context} subject={request.control ?? request.bookmark} runtimeId={sourceRuntimeId} beforeOpen={() => {
@@ -277,6 +281,9 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
       {path && <div><dt>Execution directory</dt><dd>{path}</dd></div>}
       {context.originAddress && <div><dt>Origin</dt><dd>{context.originAddress}</dd></div>}
     </dl>
+    {context.kind === 'agent' && handsonSubject ? <AgentHandsonOrigins key={JSON.stringify([handsonSubject.hostId, handsonSubject.agentSessionId])}
+      hostId={handsonSubject.hostId} agentSessionId={handsonSubject.agentSessionId} active={visible}
+      beforeOpen={() => { if (!request.pinned) agentInformationPreview.dismiss(request.token) }} /> : null}
     {context.kind === 'agent' ? <AgentTakeoverRelations subject={request.control ?? request.bookmark} access={context.access} sourceRuntimeId={request.sourceRuntimeId ?? request.bookmark?.sourceRuntimeId}
       snapshot={session ?? request.session} active={visible} beforeOpen={() => {
         if (!request.pinned) { request.restoreFocus(); agentInformationPreview.dismiss(request.token) }

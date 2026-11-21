@@ -19,13 +19,16 @@ import { FocusListLine } from './FocusListLine'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { copyMoteAddress } from '../lib/mote-address-copy'
 import { sessionPresentationById } from '../lib/session-presentation'
+import { handsonOperation } from '../lib/mote-handson'
+import { MoteHandsonThreads } from './MoteHandsonThreads'
 
 type WorkSource = Extract<MoteDialogueLink, { kind: 'work' }>
 
 /** Threads reads original work sources even when the Main native conversation is unavailable. */
-export function MoteThreadsPanel({ scope, active, observe = active, onSelect, onOpenOriginal, requestedEvent, view, externalKind, onViewChange, onCount }: {
+export function MoteThreadsPanel({ scope, active, observe = active, onSelect, onOpenOriginal, onOpenProject = onOpenOriginal, requestedEvent, view, externalKind, onViewChange, onCount }: {
   scope: MoteWorkfaceScope; active: boolean; requestedEvent?: { eventId: string; token: string } | undefined; onSelect(reference: WorkbenchProjectionSelection): boolean
   onOpenOriginal(reference: WorkbenchProjectionSelection): boolean
+  onOpenProject?(reference: WorkbenchProjectionSelection): boolean
   observe?: boolean; view?: MoteThreadView | undefined; onViewChange?: ((view: MoteThreadView) => void) | undefined
   externalKind: MoteExternalKind
   onCount?: ((view: MoteThreadView, count: MoteThreadCount) => void) | undefined
@@ -35,10 +38,12 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
   useEffect(() => { if (observe) onCount?.('work', { value: workCount, more: Boolean(dialogue?.page?.next), unavailable: Boolean(dialogue?.issue) }) }, [observe, workCount, dialogue?.page?.next, dialogue?.issue, onCount])
   const privateCount = useCallback((count: MoteThreadCount) => onCount?.('private', count), [onCount])
   const groupCount = useCallback((count: MoteThreadCount) => onCount?.('group', count), [onCount])
-  const direct = useMoteDialogue(api.moteDialogue.read, dialogue?.target ?? undefined, active && requestedEvent !== undefined,
-    requestedEvent?.token, requestedEvent ? { kind: 'work', eventId: requestedEvent.eventId } : undefined)
-  const work = requestedEvent ? direct : dialogue
-  const requestedIssue = requestedEvent && direct.page && !direct.loading && !direct.page.links.some(link => link.kind === 'work' && link.eventId === requestedEvent.eventId)
+  const handson = handsonOperation(requestedEvent?.eventId)
+  const workEvent = handson === undefined ? requestedEvent : undefined
+  const direct = useMoteDialogue(api.moteDialogue.read, dialogue?.target ?? undefined, active && workEvent !== undefined,
+    workEvent?.token, workEvent ? { kind: 'work', eventId: workEvent.eventId } : undefined)
+  const work = workEvent ? direct : dialogue
+  const requestedIssue = workEvent && direct.page && !direct.loading && !direct.page.links.some(link => link.kind === 'work' && link.eventId === workEvent.eventId)
     ? '原工作 thread 尚未在这个 Mote 的关联来源中确认。准确引用仍保留；可重读同一来源。' : null
   const facts = useAppStore(useShallow(state => ({ config: state.config, tabs: workbenchNavigationTabs(state.tabs), layouts: state.layouts,
     spaceZoneBindings: state.spaceZoneBindings, topicCategories: state.topicCategories, projectGroups: state.projectGroups,
@@ -80,7 +85,10 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
   }
   if (!dialogue) return null
   return <div className="mote-threads-panel" hidden={!active}>
-    <MoteWorkThreads page={work?.page ?? null} issue={work?.issue ?? requestedIssue} loading={work?.loading ?? false} visible={active} readWork={readWork} requestedEvent={requestedEvent} view={view} onViewChange={onViewChange} showViews={view === undefined}
+    {active && (view === undefined || view === 'work') && dialogue.target ? <MoteHandsonThreads key={JSON.stringify(dialogue.target)}
+      scope={scope} target={dialogue.target} active={active} onOpenProject={onOpenProject} onLeaveRequested={() => onViewChange?.('work')}
+      requested={requestedEvent && handson !== undefined ? { ...requestedEvent, operationId: handson } : undefined} /> : null}
+    <MoteWorkThreads page={work?.page ?? null} issue={work?.issue ?? requestedIssue} loading={work?.loading ?? false} visible={active} readWork={readWork} requestedEvent={workEvent} view={view} onViewChange={onViewChange} showViews={view === undefined}
       listPresentation={{
         event: ({ title, detail, time, expanded }) => <FocusListLine identity={<SemanticIcon name="object.link" size={16} />}
           mark={<SemanticIcon name={expanded ? 'navigation.down' : 'navigation.forward'} size={13} />} title={title}

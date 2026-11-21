@@ -1956,6 +1956,11 @@ export type AgentMuxDesktopApi = {
   }
   moteGroup: { call<M extends MoteGroupClientMethod>(method: M, input: AgentMuxRpcParams<M>): Promise<AgentMuxRpcResult<M>> }
   moteDialogue: {
+    handson: {
+      open(params: import('@agentmux/core/mote-dialogue').MoteHandsonOpen): Promise<import('@agentmux/core/mote-dialogue').MoteHandsonThread>
+      list(params: import('@agentmux/core/mote-dialogue').MoteHandsonList): Promise<import('@agentmux/core/mote-dialogue').MoteHandsonPage>
+      origins(params: import('@agentmux/core/mote-dialogue').MoteHandsonOrigins): Promise<import('@agentmux/core/mote-dialogue').MoteHandsonPage>
+    }
     inspectSetup(params: import('@agentmux/core/mote-dialogue').MoteMainSetupRequest): Promise<import('@agentmux/core/mote-dialogue').MoteMainSetupResult>
     advanceSetup(params: import('@agentmux/core/mote-dialogue').MoteMainSetupRequest): Promise<import('@agentmux/core/mote-dialogue').MoteMainSetupResult>
     ensureRecovery(params: import('@agentmux/core/mote-dialogue').MoteDialogueRecoveryRequest): Promise<import('@agentmux/core/mote-dialogue').MoteDialogueRecoveryInspection>

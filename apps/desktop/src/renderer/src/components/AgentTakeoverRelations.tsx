@@ -12,8 +12,8 @@ type CreationReading = { status: 'unread' | 'read' | 'unconfirmed'; creation?: A
 type Reading = { scope: string; creation: CreationReading; query?: AgentTakeoverQuery; outgoing?: AgentTakeoverPage | undefined; incoming?: AgentTakeoverPage | undefined; incomingIssue?: string | undefined; pending: boolean; issue?: string | undefined }
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error)
 const nature = (value: AgentTakeoverProvenance['nature']) => value === null ? 'Nature unconfirmed'
-  : { takeover: 'Takeover', promotion: 'Promotion', handson: 'Handson', transfer: 'Transfer' }[value]
-const organization = (value: AgentTakeoverProvenance['source']['organization']) => value ? `${value.kind === 'mote' ? 'Club' : 'Project'} · ${value.title}` : 'Organization unconfirmed'
+  : { takeover: 'Takeover', promotion: 'Promotion', handson: 'Project Takeover', transfer: 'Transfer' }[value]
+const organization = (value: AgentTakeoverProvenance['source']['organization']) => value ? `${value.kind === 'mote' ? 'Mote' : 'Project'} · ${value.title}` : 'Organization unconfirmed'
 const matches = (page: AgentTakeoverPage, query: AgentTakeoverQuery) => page.owner.runtimeId === query.expectedRuntimeId &&
   page.direction === query.direction && page.subject.runtimeId === query.subject.runtimeId && page.subject.agentSessionId === query.subject.agentSessionId &&
   page.coverage.scope === 'selected-owner' && page.coverage.history === 'recorded-takeovers' && page.records.every(record =>

@@ -150,13 +150,15 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     showMoteConversation(scope, { reference: next, floating })
     return true
   }
-  function openOriginalWork(next: WorkbenchProjectionSelection) {
+  function openOriginalWork(next: WorkbenchProjectionSelection, surface: 'agents' | 'workbench' = 'agents') {
     const state = useAppStore.getState()
     if (!state.selectMainRegion(next, state.workbenchSpaceSelection)) return false
-    state.setFocusView('list')
-    const choice = useAppStore.getState().workbenchSpaceSelection
-    if (choice) requestDesktopFocusWorkfaceReveal(choice)
-    state.setMainSurface('agents')
+    if (surface === 'agents') {
+      state.setFocusView('list')
+      const choice = useAppStore.getState().workbenchSpaceSelection
+      if (choice) requestDesktopFocusWorkfaceReveal(choice)
+    }
+    state.setMainSurface(surface)
     if (floating) requestPmoTeamsTopicFloatingClose({ restoreFocus: false })
     return true
   }
@@ -350,7 +352,8 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
       })}>{currentLocal.periodOriginal ? '← 返回这段历史' : '← 返回对话'}</Button>
         {currentLocal.periodOriginal ? <MoteOriginalConversation source={currentLocal.period} client={api.conversation} visible={visible} name={scope.topic.title} />
           : <MotePeriodConversation source={currentLocal.period} client={api.conversation} visible={visible} name={scope.topic.title} onOpenOriginal={() => setLocal(previous => ({ ...previous, periodOriginal: true }))} />}</div> : null}
-      {scope ? <MoteThreadsPanel scope={scope} requestedEvent={sharedFrame ? sharedFrame.threadEvent : currentThreads.event} active={visible && section === 'threads' && !memberIntent && presentation !== 'workface'} observe={visible} view={threadView} externalKind={externalKind} onViewChange={showThreads} onCount={reportCount} onSelect={showThread} onOpenOriginal={openOriginalWork} /> : null}
+      {scope ? <MoteThreadsPanel scope={scope} requestedEvent={sharedFrame ? sharedFrame.threadEvent : currentThreads.event} active={visible && section === 'threads' && !memberIntent && presentation !== 'workface'} observe={visible} view={threadView} externalKind={externalKind} onViewChange={showThreads} onCount={reportCount} onSelect={showThread} onOpenOriginal={openOriginalWork}
+        onOpenProject={next => openOriginalWork(next, 'workbench')} /> : null}
       {scope && section === 'discussion' && !showOriginal && !currentMain && main?.current ? <p role="status" className="mote-conversation__issue">原主对话的角色或位置尚未确认，原身份、工作和输入仍保留。<Button type="button" onClick={dialogue?.refresh}>重新核对</Button><Button type="button" onClick={() => showThreads()}>查看 Threads</Button></p> : null}
       <div className="mote-workface__original" hidden={!showOriginal} inert={!showOriginal}>{children}</div>
       </div>

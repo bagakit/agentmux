@@ -405,7 +405,9 @@ const api: AgentMuxPreloadApi = {
   moteConnections: { call: (method, params, target) => ipcRenderer.invoke('moteConnections:call', method, params, ...(target === undefined ? [] : [target])) },
   moteGroup: { call: (method, input) => ipcRenderer.invoke('moteGroup:call', method, input) },
   moteDialogue: { inspectSetup: params => ipcRenderer.invoke('moteDialogue:setup:inspect', params), advanceSetup: params => ipcRenderer.invoke('moteDialogue:setup:advance', params), read: params => ipcRenderer.invoke('moteDialogue:read', params), link: params => ipcRenderer.invoke('moteDialogue:link', params),
-    ensureRecovery: params => ipcRenderer.invoke('moteDialogue:recovery:ensure', params), inspectRecovery: params => ipcRenderer.invoke('moteDialogue:recovery:inspect', params) },
+    ensureRecovery: params => ipcRenderer.invoke('moteDialogue:recovery:ensure', params), inspectRecovery: params => ipcRenderer.invoke('moteDialogue:recovery:inspect', params),
+    handson: { open: params => ipcRenderer.invoke('moteDialogue:handson:open', params), list: params => ipcRenderer.invoke('moteDialogue:handson:list', params),
+      origins: params => ipcRenderer.invoke('moteDialogue:handson:origins', params) } },
   motePreferences: {
     read: (params, target) => ipcRenderer.invoke('motePreferences:read', params, ...(target === undefined ? [] : [target])),
     save: (params, target) => ipcRenderer.invoke('motePreferences:save', params, ...(target === undefined ? [] : [target]))
