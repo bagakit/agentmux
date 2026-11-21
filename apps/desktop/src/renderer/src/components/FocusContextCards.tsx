@@ -87,8 +87,9 @@ function cardScrollport(scrollRef: RefObject<HTMLDivElement | null>, element: HT
 /** Slots stay in the natural CSS grid. Actual intersection controls only a
  * body's first creation; visited bodies retain their original React parent. */
 export function FocusContextCards({ contexts, viewport, scrollRef, visible, list = false, pinGroup, layoutReady = true, replyLines = 2, selectedId, selectedKey, revealRequest, onRevealed, goalLinks, identities, onSelect, topics, sections, visits, activity, interactionTimes,
-  creation, creationRows, onToggleCreation, onOpenRelated }: {
+  creation, creationRelatedKeys, creationRows, onToggleCreation, onOpenRelated }: {
   creation?: FocusAgentCreations | undefined
+  creationRelatedKeys?: ReadonlySet<string> | undefined
   creationRows?: ReadonlyMap<string, FocusCreationRow> | undefined
   onToggleCreation?: ((key: string) => void) | undefined
   onOpenRelated?: ((context: FocusContext) => void) | undefined
@@ -264,7 +265,8 @@ export function FocusContextCards({ contexts, viewport, scrollRef, visible, list
       data-focus-creation-depth={branch?.depth ? branch.depth : undefined} data-focus-creation-parent={branch?.childCount ? true : undefined}
       data-focus-card-body={full ? 'mounted' : 'pending'} data-focus-heat={focusContextHeat(context, visits ? focusContextVisit(context, visits) : undefined, Date.now())}
       data-focus-agent-host={context.control?.hostId ?? context.hostId} data-focus-agent-session={context.control?.agentSessionId ?? context.id}
-      data-focus-presentation-session={context.id} data-focus-agent-selected={selected ? 'true' : undefined}>
+      data-focus-presentation-session={context.id} data-focus-agent-selected={selected ? 'true' : undefined}
+      data-focus-creation-related={!selected && creationRelatedKeys?.has(key) || undefined}>
       {full ? <FocusContextCardBody context={context} list={list} pinGroup={pinGroup} topic={topic} summaryActive={visible} goalLinks={goals}
         identity={identities.get(focusContextIdentityKey(context.hostId, context.id))} selected={selected} activity={activity?.get(focusListActivityKey(context))} interactionAt={interactionAt} createdBy={createdBy} createdAgents={createdAgents} listCreationMark={listCreationMark} onSelect={onSelect} />
         : <button type="button" className={`focus-context focus-context--card${list ? ' focus-context--list' : ''}${selected ? ' is-selected' : ''}`}

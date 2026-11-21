@@ -17,6 +17,20 @@ export type FocusAgentCreations = {
   children: ReadonlyMap<string, readonly Creation[]>
 }
 
+export type FocusCreationEdge = { from: string; to: string; creator: string; child: string }
+
+export function focusSelectedCreations(creation: FocusAgentCreations, selected: string) {
+  const parent = creation.parents.get(selected)
+  const edges: FocusCreationEdge[] = [
+    ...(parent?.creator ? [{ from: parent.creator, to: selected, creator: parent.creatorName, child: parent.child.name }] : []),
+    ...(creation.children.get(selected) ?? []).map(({ child, creatorName }) => ({
+      from: selected, to: contextKey(child), creator: creatorName, child: child.name
+    }))
+  ]
+  const relatedKeys = new Set(edges.map(edge => edge.from === selected ? edge.to : edge.from))
+  return { edges, relatedKeys }
+}
+
 function setUnique(index: Map<string, FocusContext | null>, key: string, context: FocusContext) {
   const previous = index.get(key)
   index.set(key, previous === undefined || previous === context ? context : null)

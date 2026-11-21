@@ -1,8 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import type { FocusAgentCreations } from '../lib/focus-agent-creations'
+import type { FocusCreationEdge } from '../lib/focus-agent-creations'
 import { focusCardLinkPath } from '../lib/focus-card-link-path'
-import { focusContextIdentityKey } from '../lib/focus-context-identity'
 import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 
 const CreatedByIcon = semanticIconComponent('object.agent-created-by')
@@ -10,7 +9,7 @@ const CreatedOthersIcon = semanticIconComponent('object.agent-created-others')
 const linkObstacles = '[data-focus-card-key], .focus-context-group__bucket, .focus-context-group__count, .focus-context-group__pending, .focus-project-lanes__axis, .focus-project-frame__title > :is(button, span), .focus-topic-section'
 const linkContent = '[data-focus-scan-card] .focus-context__copy, .focus-context-group__bucket, .focus-project-lanes__axis, .focus-topic-section'
 
-type Connection = { from: string; to: string; creator: string; child: string; path: string }
+type Connection = FocusCreationEdge & { path: string }
 type ConnectionPreview = { index: number; x: number; y: number; placement: 'right-start' | 'top' }
 
 export function FocusCreationMarks({ createdBy, createdAgents }: {
@@ -34,9 +33,8 @@ function CreationConnectionHint({ edge, x, y, placement }: Omit<ConnectionPrevie
 }
 
 /** Read visible cards and their text bounds while a selected relationship can be drawn. */
-export function FocusCreationConnections({ selected, creation }: {
-  selected: string
-  creation: FocusAgentCreations
+export function FocusCreationConnections({ edges }: {
+  edges: readonly FocusCreationEdge[]
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const arrow = useId()
@@ -48,13 +46,7 @@ export function FocusCreationConnections({ selected, creation }: {
     const layer = svg.current, port = layer?.parentElement
     if (!layer || !port) return
     const window = port.ownerDocument.defaultView!
-    const parent = creation.parents.get(selected)
-    const pairs = [
-      ...(parent?.creator ? [{ from: parent.creator, to: selected, creator: parent.creatorName, child: parent.child.name }] : []),
-      ...(creation.children.get(selected) ?? []).map(({ child, creatorName }) => ({
-        from: selected, to: focusContextIdentityKey(child.hostId, child.id), creator: creatorName, child: child.name
-      }))
-    ]
+    const endpointKeys = new Set(edges.flatMap(edge => [edge.from, edge.to]))
     let nodes = new Map<string, HTMLElement[]>(), frame = 0
     const observe = typeof window.ResizeObserver === 'undefined' ? null : new window.ResizeObserver(schedule)
     const intersecting = (box: DOMRect, view: DOMRect) => box.width > 0 && box.height > 0 &&
@@ -81,7 +73,7 @@ export function FocusCreationConnections({ selected, creation }: {
         const badge = box(mark)
         return intersecting(badge, view) ? [{ rect, badge, lastMark: !mark.nextElementSibling }] : []
       })
-      const visible = pairs.flatMap(pair => {
+      const visible = edges.flatMap(pair => {
         const from = endpoint(pair.from, 'outgoing'), to = endpoint(pair.to, 'incoming')
         return from.length === 1 && to.length === 1 ? [{ pair, from: from[0]!, to: to[0]! }] : []
       })
@@ -118,7 +110,7 @@ export function FocusCreationConnections({ selected, creation }: {
       observe?.disconnect()
       observe?.observe(port)
       nodes = new Map()
-      for (const key of new Set(pairs.flatMap(pair => [pair.from, pair.to]))) {
+      for (const key of endpointKeys) {
         const slots = [...port.querySelectorAll<HTMLElement>(`[data-focus-card-key="${window.CSS.escape(key)}"]`)]
         const targets = slots.filter(slot => slot.querySelector('button.focus-context'))
         nodes.set(key, targets)
@@ -130,7 +122,6 @@ export function FocusCreationConnections({ selected, creation }: {
       }
       schedule()
     }
-    const selectedKeys = new Set(pairs.flatMap(pair => [pair.from, pair.to]))
     const mutations = new window.MutationObserver(records => {
       const changes = records.filter(change => !layer.contains(change.target))
       if (!changes.length) return
@@ -139,7 +130,7 @@ export function FocusCreationConnections({ selected, creation }: {
         return [...change.addedNodes, ...change.removedNodes].some(node => {
           if (!(node instanceof window.Element)) return false
           const slot = node.closest<HTMLElement>('[data-focus-card-key]')
-          return slot ? selectedKeys.has(slot.dataset.focusCardKey ?? '') : Boolean(node.querySelector('[data-focus-card-key]'))
+          return slot ? endpointKeys.has(slot.dataset.focusCardKey ?? '') : Boolean(node.querySelector('[data-focus-card-key]'))
         })
       })
       if (targetsChanged) refresh()
@@ -154,7 +145,7 @@ export function FocusCreationConnections({ selected, creation }: {
       observe?.disconnect()
       mutations.disconnect()
     }
-  }, [creation, selected])
+  }, [edges])
 
   useLayoutEffect(() => {
     const layer = svg.current, port = layer?.parentElement
