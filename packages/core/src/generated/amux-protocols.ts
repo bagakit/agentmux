@@ -393,7 +393,10 @@ export const AMUX_PROTOCOL_TEMPLATES = {
   "schedule-input": {
     "note": "Original schedule: {{schedule}}. Use amux schedule inspect --help to read it.",
     "check-in": "Ask at most one short, concrete question about the user’s confirmed goal or unfinished commitment in this conversation. Say when relevant context is missing. Finish quietly when there is nothing useful to ask.",
-    "automation": "Original continuation: {{automation}}."
+    "automation": "Original continuation: {{automation}}.",
+    "dreaming-rsi": "Run one DreamingRSI review for this Agent. Read only authorized records for the original work. Look for one recurring failure or repeated correction worth turning into a reusable method. If there is insufficient evidence, report that outcome and end the turn.\n\nWhen there is a candidate, retain the problem, proposed change and rationale, scope, counterexample, source references, and any version it would replace. Save the candidate through the original workspace's authorized file or knowledge entrypoint and verify the saved contents by reading them back. Keep the current method and original evidence. Report the exact candidate location and distinguish a saved candidate, actual use in later work, independent validation, and adoption. Compare against the old method with the same inputs where possible. Include both the historical failure and a similar situation outside the rule's scope. Use the original authority, evaluation, and rollback path for any subsequent adoption.",
+    "daily-work-plan": "Review the confirmed commitments and active work relevant to this Agent for the day. Identify the most useful next steps and any blocker that needs a decision. Use original work references, and distinguish proposals from accepted commitments. If there is no actionable work, say so briefly. Report in the original conversation.",
+    "weekly-work-review": "Review this Agent's authorized work records from the last week. Summarize confirmed outcomes, commitments still open, and one adjustment worth considering. Refer to original evidence and mark unknown status. Leave existing commitments and their owners in place. Report in the original conversation."
   },
   "sharing": {
     "wire": "--- amux : {{kind}} ---\n{{body}}\n-----"
@@ -854,7 +857,10 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     "check-in": [],
     "automation": [
       "automation"
-    ]
+    ],
+    "dreaming-rsi": [],
+    "daily-work-plan": [],
+    "weekly-work-review": []
   },
   "sharing": {
     "wire": [

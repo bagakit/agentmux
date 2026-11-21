@@ -5,8 +5,13 @@ import {
   type AgentProvider
 } from './agent-provider.js'
 import type { AgentCatalogEntry } from './types.js'
+import { getAmuxProtocolTemplate } from './amux-protocol.js'
+import { parseScheduleDefinition, type AgentMuxScheduleDefinition, type ScheduleCatalogEntry, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
+import { continuousProgressRequestDigest } from './continuous-progress-scheduler.js'
+export type { AgentMuxScheduleDefinition, RecurringScheduleTiming, SavedScheduleSubscription, ScheduleCatalogEntry, ScheduleDefinitionReference } from './agent-schedule-plugin.js'
 
 const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const BUILT_IN_PLUGIN_ID = 'agentmux.builtins'
 
 /** A Skill contributed by a plugin. The host decides how its content is surfaced. */
 export type AgentMuxPluginSkill = {
@@ -56,6 +61,7 @@ export type AgentMuxPlugin = {
   skills?: readonly AgentMuxPluginSkill[]
   commands?: readonly AgentMuxPluginCommand[]
   pmoCapabilities?: readonly AgentMuxPmoCapability[]
+  schedules?: readonly AgentMuxScheduleDefinition[]
 }
 
 export type AgentMuxPluginSummary = {
@@ -65,6 +71,7 @@ export type AgentMuxPluginSummary = {
   skillIds: readonly string[]
   commandIds: readonly string[]
   pmoCapabilityIds: readonly string[]
+  scheduleIds: readonly string[]
 }
 
 function assertContributionId(value: string, label: string): void {
@@ -89,8 +96,9 @@ function summarize(plugin: AgentMuxPlugin): AgentMuxPluginSummary {
     version: plugin.version,
     providerIds: (plugin.providers ?? []).map((provider) => provider.id),
     skillIds: (plugin.skills ?? []).map((skill) => skill.id),
-    commandIds: (plugin.commands ?? []).map((command) => command.id)
-    , pmoCapabilityIds: (plugin.pmoCapabilities ?? []).map((capability) => capability.id)
+    commandIds: (plugin.commands ?? []).map((command) => command.id),
+    pmoCapabilityIds: (plugin.pmoCapabilities ?? []).map((capability) => capability.id),
+    scheduleIds: (plugin.schedules ?? []).map(schedule => schedule.id)
   }
 }
 
@@ -119,6 +127,7 @@ function validatePlugin(plugin: AgentMuxPlugin): void {
     if (!capability.inputSchema || typeof capability.inputSchema !== 'object' || !capability.outputSchema || typeof capability.outputSchema !== 'object') throw new AgentMuxError(`PMO capability schemas are invalid: ${capability.id}`, 'INVALID_PLUGIN_MANIFEST')
   }
   uniqueContributionIds((plugin.pmoCapabilities ?? []).map((capability) => capability.id), 'PMO capability id')
+  uniqueContributionIds((plugin.schedules ?? []).map(schedule => schedule.id), 'Schedule definition id')
 }
 
 /**
@@ -131,6 +140,7 @@ export class AgentMuxPluginRegistry {
   private readonly skills = new Map<string, AgentMuxPluginSkill>()
   private readonly commands = new Map<string, AgentMuxPluginCommand>()
   private readonly pmoCapabilities = new Map<string, AgentMuxPmoCapability>()
+  private readonly schedules = new Map<string, ReadonlyMap<string, { entry: ScheduleCatalogEntry; prompt: string }>>()
 
   constructor(plugins: readonly AgentMuxPlugin[] = []) {
     this.providers = new AgentProviderRegistry([])
@@ -142,6 +152,8 @@ export class AgentMuxPluginRegistry {
     if (this.plugins.has(plugin.id)) {
       throw new AgentMuxError(`AgentMux plugin already registered: ${plugin.id}`, 'DUPLICATE_PLUGIN')
     }
+    const schedules = (plugin.schedules ?? []).map(schedule => parseScheduleDefinition(schedule))
+    if (schedules.length && plugin.version.length > 128) throw new AgentMuxError('Schedule plugin version is too long.', 'INVALID_PLUGIN_MANIFEST')
     for (const skill of plugin.skills ?? []) {
       if (this.skills.has(skill.id)) throw new AgentMuxError(`AgentMux Skill already registered: ${skill.id}`, 'DUPLICATE_PLUGIN_CONTRIBUTION')
     }
@@ -155,6 +167,13 @@ export class AgentMuxPluginRegistry {
     for (const skill of plugin.skills ?? []) this.skills.set(skill.id, { ...skill })
     for (const command of plugin.commands ?? []) this.commands.set(command.id, { ...command })
     for (const capability of plugin.pmoCapabilities ?? []) this.pmoCapabilities.set(capability.id, { ...capability, inputSchema: { ...capability.inputSchema }, outputSchema: { ...capability.outputSchema } })
+    if (schedules.length) this.schedules.set(plugin.id, new Map(schedules.map(schedule => {
+      const { id, title, description, defaultTiming, prompt } = schedule
+      const entry: ScheduleCatalogEntry = { title, description, defaultTiming,
+        reference: { pluginId: plugin.id, version: plugin.version, scheduleId: id, digest: continuousProgressRequestDigest(schedule) },
+        source: plugin.id === BUILT_IN_PLUGIN_ID ? 'official' : 'third-party' }
+      return [id, { entry, prompt }]
+    })))
     this.plugins.set(plugin.id, summarize(plugin))
   }
 
@@ -165,6 +184,7 @@ export class AgentMuxPluginRegistry {
     for (const skillId of plugin.skillIds) this.skills.delete(skillId)
     for (const commandId of plugin.commandIds) this.commands.delete(commandId)
     for (const capabilityId of plugin.pmoCapabilityIds) this.pmoCapabilities.delete(capabilityId)
+    this.schedules.delete(pluginId)
     this.plugins.delete(pluginId)
   }
 
@@ -173,8 +193,9 @@ export class AgentMuxPluginRegistry {
       ...plugin,
       providerIds: [...plugin.providerIds],
       skillIds: [...plugin.skillIds],
-      commandIds: [...plugin.commandIds]
-      , pmoCapabilityIds: [...plugin.pmoCapabilityIds]
+      commandIds: [...plugin.commandIds],
+      pmoCapabilityIds: [...plugin.pmoCapabilityIds],
+      scheduleIds: [...plugin.scheduleIds]
     }))
   }
 
@@ -183,6 +204,17 @@ export class AgentMuxPluginRegistry {
   commandsList(): AgentMuxPluginCommand[] { return [...this.commands.values()].map((command) => ({ ...command })) }
 
   pmoCapabilitiesList(): AgentMuxPmoCapability[] { return [...this.pmoCapabilities.values()].map((capability) => ({ ...capability, inputSchema: { ...capability.inputSchema }, outputSchema: { ...capability.outputSchema } })) }
+
+  scheduleCatalog(): ScheduleCatalogEntry[] {
+    return [...this.schedules.values()].flatMap(plugin => [...plugin.values()].map(({ entry }) => structuredClone(entry)))
+  }
+
+  scheduleDefinition(reference: ScheduleDefinitionReference): { entry: ScheduleCatalogEntry; prompt: string } | undefined {
+    const definition = this.schedules.get(reference.pluginId)?.get(reference.scheduleId)
+    if (definition && definition.entry.reference.digest === reference.digest && definition.entry.reference.version === reference.version)
+      return structuredClone(definition)
+    return undefined
+  }
 
   pmoReceipt(input: Omit<AgentMuxPmoCapabilityReceipt, 'schemaVersion' | 'version'>): AgentMuxPmoCapabilityReceipt {
     const capability = this.pmoCapabilities.get(input.capabilityId)
@@ -197,9 +229,17 @@ export class AgentMuxPluginRegistry {
 /** Built-ins are a plugin contribution too, so the default host exercises the same public boundary. */
 export function createBuiltInAgentMuxPlugin(): AgentMuxPlugin {
   return {
-    id: 'agentmux.builtins',
+    id: BUILT_IN_PLUGIN_ID,
     version: '1.0.0',
-    providers: BUILT_IN_AGENT_PROVIDERS
+    providers: BUILT_IN_AGENT_PROVIDERS,
+    schedules: [
+      { id: 'dreaming-rsi', title: 'DreamingRSI', description: 'Review work evidence and save a method candidate for evaluation.',
+        defaultTiming: { everyMs: 7 * 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'dreaming-rsi') },
+      { id: 'daily-work-plan', title: 'Daily work plan', description: 'Review active work and identify the next steps and decisions.',
+        defaultTiming: { everyMs: 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'daily-work-plan') },
+      { id: 'weekly-work-review', title: 'Weekly work review', description: 'Summarize confirmed outcomes and open commitments.',
+        defaultTiming: { everyMs: 7 * 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'weekly-work-review') }
+    ]
   }
 }
 

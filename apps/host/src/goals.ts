@@ -30,6 +30,7 @@ import { isGoalSupervisor } from './goal-supervisor-identity.js'
 import type { DemandAlignmentConfirmer } from '@agentmux/demand/goals'
 import { createGoalRuntime, type GoalExecutionClient } from './goal-runtime.js'
 import { ContinuousProgressLoopManager, waitingGoalInitial } from './continuous-progress-loop-manager.js'
+import { readSchedulePlugins } from './schedule-plugins.js'
 import { ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
 import { deliverContinuousProgress } from './continuous-progress-delivery.js'
 import { checkInHumanObservation } from './agent-schedule-check-in.js'
@@ -146,7 +147,7 @@ export function createHostGoals(options: {
         await current(context)
         await startGoal(await get(source.goalId), original.agentSessionId, initial.operationId, context,
           { intervalMs: loop.intervalMs, alignmentRevision: source.alignmentRevision }, undefined, loop.inputEpoch, loop)
-      } })
+      } }, () => readSchedulePlugins(root))
   const dispatch = new GoalDispatchInputOwner(demands, runtime)
   const automaticInput = createGoalAutomationPause({ ownerInstanceId: () => options.runtime().ownerIdentity().ownerInstanceId,
     get client() { return options.runtime().client }, progress,

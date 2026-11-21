@@ -9,11 +9,19 @@ import { optionalInputEpoch, agentPromptInputId, validateAgentPromptCondition } 
 import { continuousProgressRequestDigest, isAgentSchedule, validateContinuousProgressPause, type ContinuousProgressLoop, type ContinuousProgressTarget } from './continuous-progress-scheduler.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { parseMoteScheduledWork, type MoteScheduledWork, type MoteWorkPublication } from './mote/scheduled-work.js'
+import { parseScheduleCatalogEntry, parseScheduleDefinitionReference, parseSchedulePluginTiming, parseSavedScheduleSubscription, type RecurringScheduleTiming, type ScheduleCatalogEntry, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
 export type { MoteWorkOccurrence, MoteWorkPublication } from './mote/scheduled-work.js'
 
 export type ScheduleMutation = { scheduleId: string; expectedRevision: number; operationId: string }
 export type ScheduleScope = Pick<ContinuousProgressTarget, 'hostId' | 'workspacePath'>
 export type ScheduleHistoryQuery = { scheduleId: string; from: number; to: number; limit?: number; cursor?: string; bucketStarts?: number[] }
+export type ScheduleSubscribe = {
+  target: ContinuousProgressTarget
+  definition: ScheduleDefinitionReference
+  timing?: RecurringScheduleTiming
+  operationId: string
+  inputEpoch?: string
+}
 
 export function scheduleMatchesCreation(schedule: ContinuousProgressLoop, request: ScheduleParamsMap['schedule.create']): boolean {
   const { target } = request
@@ -27,6 +35,14 @@ export function scheduleMatchesCreation(schedule: ContinuousProgressLoop, reques
   if ((schedule.everyMs === undefined) !== (request.everyMs === undefined)) return false
   if (originalRequest === undefined) return schedule.everyMs === undefined || schedule.revision === 1 && schedule.everyMs === request.everyMs
   return originalRequest === continuousProgressRequestDigest(request) && (schedule.revision !== 1 || schedule.everyMs === request.everyMs)
+}
+export function scheduleMatchesSubscription(schedule: ContinuousProgressLoop, request: ScheduleSubscribe): boolean {
+  const { target, definition } = request
+  return schedule.creationOperationId === request.operationId && schedule.inputEpoch === request.inputEpoch &&
+    schedule.hostId === target.hostId && schedule.agentSessionId === target.agentSessionId &&
+    schedule.providerId === target.providerId && schedule.workspacePath === target.workspacePath &&
+    schedule.subscription?.requestDigest === continuousProgressRequestDigest(request) &&
+    continuousProgressRequestDigest(schedule.subscription.definition.reference) === continuousProgressRequestDigest(definition)
 }
 export const scheduleEventRecapLimit = 800
 export const scheduleEventLabelLimit = 80
@@ -60,6 +76,8 @@ export function unconfirmedScheduleHistory(query: ScheduleHistoryQuery): Schedul
   return { coverage: 'unconfirmed', entries: [], nextCursor: null, ...(query.bucketStarts ? { buckets: [] } : {}) }
 }
 export type ScheduleParamsMap = {
+  'schedule.catalog': Record<string, never>
+  'schedule.subscribe': ScheduleSubscribe
   'schedule.list': { target?: ContinuousProgressTarget; scope?: never } | { scope: ScheduleScope; target?: never }
   'schedule.inspect': { scheduleId?: string; operationId?: string }
   'schedule.history': ScheduleHistoryQuery
@@ -71,6 +89,8 @@ export type ScheduleParamsMap = {
 }
 export type ScheduleReceipt = { schedule: ContinuousProgressLoop; diskDurability: 'confirmed'; executionScope: 'connected-host' }
 export type ScheduleResultMap = {
+  'schedule.catalog': { definitions: ScheduleCatalogEntry[]; issues: string[]; executionScope: 'connected-host' }
+  'schedule.subscribe': ScheduleReceipt
   'schedule.list': { schedules: ContinuousProgressLoop[]; executionScope: 'connected-host' }
   'schedule.inspect': { schedule: ContinuousProgressLoop | null; executionScope: 'connected-host'; input?: ContinuousProgressInputReading }
   'schedule.history': ScheduleHistoryPage
@@ -85,6 +105,7 @@ export interface AgentMuxRpcSchedulesOwner {
   call<M extends ScheduleMethod>(method: M, params: ScheduleParamsMap[M], context?: AgentMuxRpcCallContext & { moteWork?: MoteScheduledWork }): Promise<ScheduleResultMap[M]>
 }
 export const AGENTMUX_RPC_SCHEDULE_METHODS = {
+  'schedule.catalog': 'short', 'schedule.subscribe': 'long',
   'schedule.list': 'short', 'schedule.inspect': 'short', 'schedule.history': 'short', 'schedule.create': 'long',
   'schedule.update': 'long', 'schedule.pause': 'long', 'schedule.resume': 'long', 'schedule.cancel': 'long'
 } as const satisfies Record<ScheduleMethod, 'short' | 'long'>
@@ -142,6 +163,16 @@ export function parseScheduleTarget(value: unknown, code = 'INVALID_CONTROL_REQU
 export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, value: unknown): ScheduleParamsMap[M] {
   if (method === 'schedule.history') return parseScheduleHistoryQuery(value) as ScheduleParamsMap[M]
   const code = 'INVALID_CONTROL_REQUEST'
+  if (method === 'schedule.catalog') return rpcRecord(value, [], code) as ScheduleParamsMap[M]
+  if (method === 'schedule.subscribe') {
+    const p = rpcRecord(value, ['definition', 'target', 'timing', 'operationId', 'inputEpoch'], code)
+    optionalInputEpoch(p.inputEpoch)
+    parseScheduleTarget(p.target)
+    string(p.operationId, code)
+    parseScheduleDefinitionReference(p.definition, code)
+    if (p.timing !== undefined) parseSchedulePluginTiming(p.timing, code)
+    return p as ScheduleParamsMap[M]
+  }
   const p = rpcRecord(value, method === 'schedule.list' ? ['target','scope'] : method === 'schedule.inspect' ? ['scheduleId','operationId'] :
     method === 'schedule.create' ? ['inputEpoch','target','calendar','afterMs','everyMs','prompt','operationId','checkIn','managedSource'] : method === 'schedule.update' ? ['scheduleId','expectedRevision','operationId','everyMs'] : ['scheduleId','expectedRevision','operationId'], code)
   if (method === 'schedule.list') {
@@ -165,8 +196,14 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
 }
 export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
   const code = 'CONTROL_PROTOCOL_ERROR'
-  const p = rpcRecord(value, ['inputEpoch','loopId','hostId','agentSessionId','providerId','workspacePath','calendar','afterMs','everyMs','checkIn','checkInState','revision','creationOperationId','creationRequestDigest','lastMutation','futureIntentId','lastOccurrenceAt','intervalMs','prompt','nextCheckAt','status','pause','pendingCompletion','lastCompletionId','lastTickId','lastOutcome','lastTickAt','lastDecision','taskSource','managedSource','managedScheduleNote','currentDefinition','guidanceAdoptions','lastInputRef','moteWork','lastMotePublication'], code)
+  const p = rpcRecord(value, ['inputEpoch','loopId','hostId','agentSessionId','providerId','workspacePath','calendar','afterMs','everyMs','checkIn','checkInState','revision','creationOperationId','creationRequestDigest','lastMutation','futureIntentId','lastOccurrenceAt','intervalMs','prompt','nextCheckAt','status','pause','pendingCompletion','lastCompletionId','lastTickId','lastOutcome','lastTickAt','lastDecision','taskSource','managedSource','managedScheduleNote','currentDefinition','guidanceAdoptions','lastInputRef','moteWork','lastMotePublication','subscription'], code)
   optionalInputEpoch(p.inputEpoch)
+  if (p.subscription !== undefined) {
+    parseSavedScheduleSubscription(p.subscription, code)
+    parseSchedulePluginTiming({ calendar: p.calendar, everyMs: p.everyMs }, code)
+    if (p.moteWork !== undefined || p.managedSource !== undefined || p.taskSource !== undefined || p.checkIn !== undefined || p.afterMs !== undefined)
+      invalid('A subscription must retain its original recurring Agent schedule.', code)
+  }
   if (p.moteWork !== undefined) {
     const work = parseMoteScheduledWork(p.moteWork)
     if (work.mote.expectedResource.hostId !== p.hostId || p.futureIntentId !== undefined || p.managedSource !== undefined || p.taskSource !== undefined || p.checkIn !== undefined)
@@ -252,6 +289,14 @@ export function parseProgressTaskSource(value: unknown, code: 'INVALID_CONTROL_R
 export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, value: unknown, params?: ScheduleParamsMap[M]): ScheduleResultMap[M] {
   if (method === 'schedule.history') return parseScheduleHistoryPage(value, params as ScheduleHistoryQuery | undefined) as ScheduleResultMap[M]
   const code = 'CONTROL_PROTOCOL_ERROR'
+  if (method === 'schedule.catalog') {
+    const catalog = rpcRecord(value, ['definitions', 'issues', 'executionScope'], code)
+    if (catalog.executionScope !== 'connected-host' || !Array.isArray(catalog.definitions) || !Array.isArray(catalog.issues))
+      invalid('Schedule catalog coverage is unconfirmed.', code)
+    catalog.definitions.forEach(entry => parseScheduleCatalogEntry(entry, code))
+    catalog.issues.forEach(issue => string(issue, code))
+    return catalog as ScheduleResultMap[M]
+  }
   const p = rpcRecord(value, method === 'schedule.list' ? ['schedules','executionScope'] : method === 'schedule.inspect' ? ['schedule','executionScope','input'] : ['schedule','executionScope','diskDurability'], code)
   if (p.executionScope !== 'connected-host') invalid('The schedule execution scope is unconfirmed.', code)
   if (method === 'schedule.list') {
@@ -275,6 +320,9 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
       } else if (method === 'schedule.create') {
         const request = params as ScheduleParamsMap['schedule.create']
         if (!scheduleMatchesCreation(schedule, request)) invalid('Schedule receipt belongs to different intent or target.', code)
+      } else if (method === 'schedule.subscribe') {
+        if (!scheduleMatchesSubscription(schedule, params as ScheduleSubscribe))
+          invalid('Subscription receipt belongs to another definition or target.', code)
       } else if (method === 'schedule.inspect') {
         const request = params as ScheduleParamsMap['schedule.inspect']
         if (request.scheduleId ? schedule.loopId !== request.scheduleId : ![schedule.creationOperationId, schedule.lastMutation?.operationId, schedule.pendingCompletion?.operationId, schedule.lastTickId, ...(schedule.lastInputRef ? [agentPromptInputId(schedule.lastInputRef.inputKey)] : [])].includes(request.operationId) && !schedule.guidanceAdoptions?.some(receipt => receipt.operationId === request.operationId)) invalid('Schedule inspection returned another identity.', code)
