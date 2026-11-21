@@ -80,6 +80,64 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       return button.classList.contains('small-button') && style.backgroundImage === 'none' && style.boxShadow === 'none' && button.getBoundingClientRect().height >= 28 })()`),
       'The handoff uses the compact shared button without a gradient or elevation')
   }
+  const checkHandoffFeedback = async (button, width, theme) => {
+    await evaluate(`${button}.scrollIntoView({block:'nearest', inline:'nearest'})`)
+    await paint()
+    const bounds = `${button}.getBoundingClientRect().toJSON()`
+    const rest = await evaluate(bounds)
+    const x = rest.x + rest.width / 2, y = rest.y + rest.height / 2
+    const mouse = (type, x, y, button = 'none') => debuggerSession.sendCommand('Input.dispatchMouseEvent', {
+      type, x, y, button, clickCount: button === 'left' ? 1 : 0
+    })
+    const plate = `getComputedStyle(${button}, '::before')`
+    const fill = await evaluate(`${plate}.backgroundColor`)
+    await mouse('mouseMoved', x, y)
+    await evaluate(`Promise.all(${button}.getAnimations({subtree:true}).map(animation => animation.finished))`)
+    const hoverFill = await evaluate(`${plate}.backgroundColor`)
+    assert.notEqual(hoverFill, fill, 'Hover reveals a different surface')
+    assert.notEqual(await evaluate(`${plate}.borderTopColor`), 'rgba(0, 0, 0, 0)', 'Hover draws the hairline')
+    await take(width + '-' + theme + '-closeout-handoff-hover', width)
+
+    const scaleTransition = `${button}.getAnimations({subtree:true}).find(animation => animation.transitionProperty === 'scale')`
+    const assertPressTransition = async () => assert.ok(await evaluate(`Boolean(${scaleTransition})`), 'Press animates the handoff plate')
+    await mouse('mousePressed', x, y, 'left')
+    if (width === 1600) {
+      await assertPressTransition()
+      await evaluate(`(async () => { const animation = ${scaleTransition}; animation.pause(); await animation.ready;
+        animation.currentTime = animation.effect.getTiming().duration / 2 })()`)
+      await paint()
+      const scale = Number(await evaluate(`${plate}.scale`))
+      assert.ok(scale > .97 && scale < 1, 'The press has an interpolated frame')
+      await take(width + '-' + theme + '-closeout-handoff-press-motion', width)
+      await evaluate(`(async () => { const animation = ${scaleTransition}; animation.play(); await animation.finished })()`)
+      assert.equal(Number(await evaluate(`${plate}.scale`)), .97, 'The pressed plate settles at its smaller size')
+    } else {
+      assert.equal(await evaluate(`${button}.getAnimations({subtree:true}).length`), 0, 'Reduced motion keeps the pressed action static')
+      assert.equal(Number(await evaluate(`${plate}.scale`)), 1)
+      assert.notEqual(await evaluate(`${plate}.backgroundColor`), hoverFill, 'The pressed surface is still visually distinct')
+    }
+    assert.deepEqual(await evaluate(bounds), rest, 'Feedback leaves the native button bounds unchanged')
+    await take(width + '-' + theme + '-closeout-handoff-pressed', width)
+    // Release outside the action so the fixture observes feedback without submitting a handoff.
+    await mouse('mouseReleased', 4, 4, 'left')
+    if (width === 1600) await assertPressTransition()
+    await waitFor(`Number(${plate}.scale) === 1 && ${plate}.backgroundColor === ${JSON.stringify(fill)}`)
+
+    if (width === 1600) {
+      const mutation = 'document.querySelector("[data-test-no-handoff-transition]")'
+      await evaluate(`(() => { const style = document.createElement('style'); style.dataset.testNoHandoffTransition = '';
+        style.textContent = '.goal-closeout-handoff > .small-button::before { transition: none !important }';
+        document.head.append(style) })()`)
+      try {
+        await mouse('mouseMoved', x, y)
+        await mouse('mousePressed', x, y, 'left')
+        await assert.rejects(assertPressTransition(), /Press animates the handoff plate/)
+      } finally {
+        await mouse('mouseReleased', 4, 4, 'left')
+        await evaluate(`${mutation}.remove()`)
+      }
+    }
+  }
   const open = async id => {
     await click(q(goalRow(id) + ' .goals-row__copy > strong'))
     await waitFor(q(detail) + '?.dataset.goalDetailId === ' + JSON.stringify(id))
@@ -115,11 +173,16 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
           try { await assert.rejects(assertFlatHandoff(action), /compact shared button/) }
           finally { await evaluate(`${action}.classList.replace('primary-button', 'small-button')`) }
         }
+        await checkHandoffFeedback(action, width, theme)
         if (width === 620) {
-          await evaluate(`${action}.focus({focusVisible:true})`)
+          await evaluate(`${pending}.focus()`)
+          for (const type of ['rawKeyDown', 'keyUp']) await debuggerSession.sendCommand('Input.dispatchKeyEvent', {
+            type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9
+          })
           await paint()
+          assert.equal(await evaluate(`document.activeElement === ${action}`), true, 'Tab moves from the card to its handoff')
           assert.ok(await evaluate(`(() => { const button = ${action}, style = getComputedStyle(button);
-            return document.activeElement === button && style.outlineStyle === 'solid' &&
+            return style.outlineStyle === 'solid' &&
               button.getBoundingClientRect().top - ${pending}.getBoundingClientRect().bottom >= parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset) })()`),
             'The compact action keeps its visible keyboard focus clear of the card body')
           await take(width + '-' + theme + '-closeout-handoff-focus', width)

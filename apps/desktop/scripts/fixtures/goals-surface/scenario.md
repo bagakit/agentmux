@@ -12,7 +12,7 @@
 
 同一看板样例对比 `Needs closeout`、保留期内的 `Finished` 和到期历史。切到 Finished 筛选后，历史紧接当前卡片。宽窄窗读取卡片的核验缺口、次级日期及原结案日期。
 
-待结案样例同时核对卡片和详情的 `Hand off to Mote` 入口，以及另一张卡片的已交接回执。受控数据用于实际 Desktop 呈现，交接、未知回执恢复和授权结案由挂载后的原 Host 与 CLI 用例验证。
+待结案样例核对卡片和详情的 `Hand off to Mote` 入口，以及另一张卡片的已交接回执。用真实指针输入采集悬停、按压中间帧与按下状态，核对命中范围稳定，窄窗减少动态效果时仍有色差反馈和可见焦点。松手移到按钮外，避免发出交接。原交接、未知回执恢复和授权结案由挂载后的 Host 与 CLI 用例验证。控件要求见[《当前结论与明确动作》](../../../../../docs/design/presentation/goals.md#当前结论与明确动作)。
 
 运行：`node apps/desktop/scripts/verify-goals-surface.mjs`。输出私有编译身份、截图、render.json、receipt.json和review.md。
 
