@@ -4,7 +4,7 @@
 
 本入口实际挂载 `WorkspaceWorkbench → SessionPane → AgentSessionComposer → SessionMailbox → ComposerOutbox` 与产品 CSS。在每格约 640px 的正常双分屏、320px 的窄双分屏中，键盘打开 Mailbox 的 Outbox，选择原失败消息；查看简洁原因、状态和下一步，再打开技术详情，执行完整诊断复制失败、重试与成功，并保留原草稿与邻侧工作面。覆盖本次准备失败、原操作结果未知、旧通用失败、正在整理上下文的退避等待与尝试耗尽；另覆盖没有旧 error/log 的首次等待，确保只有一段进度且不造失败面板。
 
-`--only=observer` 覆盖 Core 已保存输入、原观察结束且需明确 rejoin 的回执：外层与诊断区同为“已保存 · 等待确认”，不把观察 Abort 当成输入未知；完整复制保留原 key/ref、control、admission 和原错误。该回执由 fixture 在原 Store 边界提供，采图不证明 Native 已接纳或 RPC 生命周期修复。
+`--only=observer` 从 Inputs 打开 Core 已保存的原记录。正文先读，随后是唯一的“已保存 · 等待确认”入口。Enter 原位打开原因和下一步，接回与停止各有文字按钮。Space 收起并保留焦点。完整资料复制保留原 key/ref、control、admission、错误及日志。原 Store 边界提供回执。Native 接纳和 RPC 生命周期需用各自原链路验收。`--repeat-outbox-status` 重复同一层的短状态，真实 Renderer 必须在唯一状态检查上失败。
 
 fixture 仅在 preview API、既有诊断 journal 与 queue store 边界提供已知事实，不制造第二个 owner，不调用真实提交/重试/取消，不操作用户 Session/Run；复制流过产品 clipboard helper 到私有 sink。采图证明真实 Renderer 消费与阅读、键盘/剪贴板结果，不能代签 Core 重试、真实 CLI、安装或整个产品。编译输入身份、截图、操作和诊断原文保存在本轮 capture 目录，独立 Agent 实际打开截图再判断审美通过。
 
@@ -25,4 +25,4 @@ node apps/desktop/scripts/capture-message-delivery-diagnostics.mjs
 
 `--only=annotation-editor` 使用[原对话批注工作面](../conversation-annotation-note/entry.tsx)的 SessionPane、Core 阅读投影和产品样式，覆盖 640px／320px 明暗及窄面加草稿失败。选择原文第二处短语、打开批注并输入，核对共享底栏和发送主次。关闭重开后验证原稿，再调用真正的加入草稿入口。窄面检查实际输入的名称、说明与拒绝反馈，共享字段在拒绝后保留节点、焦点、选区及内容。Chromium 的组字开始和撤销在实际输入中执行，带组字标记的 Escape 单独检查。原文位于合成阅读页，私有适配器拒绝 Run 控制，不发送用户消息。
 
-同一真实 mounted Outbox 中，原 Core native-environment waiting receipt 带独立旧日志与完整收到的 stack/cause。640px 深色和320px 浅色依次键盘展开详情、默认摘要复制失败及成功、展开完整技术资料、完整复制失败及成功，最后键盘到完整资料尾部。摘要保准确输入引用/代次/原机器原因，不含 stack；完整 JSON 保实际 error 来源引用、Core 回执和独立日志，不重复扩写到 error。复制前后 Session、队列和两侧草稿原值不变。只断言收到的资料，不能代签原 Native 输送或上游未截断。
+在同一 Outbox 用 `--only=density` 查看带独立旧日志与完整 stack/cause 的原 Core native-environment 等待回执。640px 深色和 320px 浅色中，展开后复制摘要，再测试完整复制失败和成功，用键盘读到原文尾部。摘要保留输入引用、代次和原原因。完整 JSON 保留实际 error 来源引用、Core 回执和独立日志。复制前后 Session、队列和两侧草稿原值保持。验收限已收到的资料。

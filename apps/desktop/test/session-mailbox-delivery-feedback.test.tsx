@@ -36,13 +36,22 @@ it.each([
   expect(row.closest('.composer-mailbox__record')!.textContent).toContain(title)
   expect(row.closest('.composer-mailbox__record')!.textContent).not.toContain('Delivery not confirmed')
   await act(async () => row.click())
-  expect(dom.container.querySelector('[data-input-observation]')?.getAttribute('data-input-observation')).toBe(kind)
+  const entry = dom.container.querySelector<HTMLElement>('article[data-record-key="timeline:original"]')!
+  const details = entry.querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!
+  expect(details.querySelector('summary')?.textContent).toBe(title)
+  expect(entry.textContent?.split(title)).toHaveLength(2)
+  expect(entry.textContent?.indexOf('Please continue the original work')).toBeLessThan(entry.textContent!.indexOf(title))
+  expect(entry.querySelector('.message-delivery-failure')).toBeNull()
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+  expect(entry.querySelector('.message-delivery-failure')?.getAttribute('data-kind')).toBe(kind)
   expect(dom.container.textContent).not.toContain('Check the Agent’s response before sending again')
   if (status === 'waiting') expect(dom.container.textContent).not.toContain('自动继续首次投递')
   if (status === 'not-applied') {
     expect(dom.container.textContent).not.toContain('新消息')
     expect(dom.container.textContent).not.toContain('正在重试')
   }
+  await act(async () => { details.open = false; details.dispatchEvent(new Event('toggle')) })
+  expect(entry.querySelector('.message-delivery-failure')).toBeNull()
   expect(calls.read).toHaveBeenCalledTimes(1)
   expect(calls.inspect).not.toHaveBeenCalled(); expect(calls.rejoin).not.toHaveBeenCalled(); expect(calls.submit).not.toHaveBeenCalled()
 })

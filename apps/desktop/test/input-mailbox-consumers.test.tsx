@@ -216,6 +216,15 @@ it('keeps unsent editing and the original draft while the actual Composer consum
   await flushUntil(() => expect(dom.container.querySelectorAll('[data-input-mailbox-key]')).toHaveLength(2))
   expect(dom.container.querySelector('[data-operation-id="local-original"]')).toBeNull()
   expect(dom.container.querySelector('[data-operation-id="unsent-editor"]')).not.toBeNull()
+  const row = [...dom.container.querySelectorAll('[data-input-mailbox-key]')].find(row => row.textContent?.includes('Exact local original input'))!
+  await act(async () => row.querySelector<HTMLButtonElement>('.composer-mailbox__row')!.click())
+  const detail = dom.container.querySelector('.composer-mailbox__detail')!
+  expect(detail.textContent?.split('Exact local original input')).toHaveLength(2)
+  expect(detail.querySelectorAll('.message-delivery-disclosure')).toHaveLength(1)
+  const retained = [...detail.querySelectorAll('summary')].find(summary => summary.textContent === '此设备的保留操作')!
+  expect(retained.parentElement?.textContent).not.toContain('Exact local original input')
+  expect(detail.querySelector('.message-delivery-failure')).toBeNull()
+  await dom.click('.composer-mailbox__back button')
   const old=dom.draft(session.id)
   await dom.click('[data-operation-id="unsent-editor"] [aria-label="编辑这条待发消息"]')
   const text=dom.container.querySelector<HTMLTextAreaElement>('[aria-label="编辑待发消息"]')!
@@ -341,6 +350,13 @@ it('stops the original external wait from actual SessionMailbox through Runtime 
   expect(f.stop).not.toHaveBeenCalled(); expect(f.inspect).not.toHaveBeenCalled()
   const row = [...dom.container.querySelectorAll('[data-input-mailbox-key]')].find(row => row.textContent?.includes(f.actor.userId))!
   await act(async () => row.querySelector<HTMLButtonElement>('.composer-mailbox__row')!.click())
+  const detail = dom.container.querySelector('.composer-mailbox__detail')!
+  const disclosure = detail.querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!
+  expect(disclosure.querySelector('summary')?.textContent).toBe('已保存 · 等待连接')
+  expect(detail.querySelector('.message-delivery-failure')).toBeNull()
+  await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')) })
+  expect(detail.querySelector('.message-delivery-failure')?.getAttribute('data-kind')).toBe('saved-waiting')
+  expect(f.stop).not.toHaveBeenCalled(); expect(f.inspect).not.toHaveBeenCalled()
   await dom.click('[data-input-wait-action="stop"]')
   await flushUntil(() => expect(dom.container.querySelector('[data-input-stop-outcome]')?.getAttribute('data-input-stop-outcome')).toBe('stopped-before-dispatch'))
   expect(f.stop).toHaveBeenCalledTimes(1); expect(f.inspect).not.toHaveBeenCalled()

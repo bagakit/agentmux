@@ -13,12 +13,15 @@ const annotationEditor = only === 'annotation-editor'
 const brokenField = process.argv.includes('--break-annotation-field-description')
 const forcedBlankLine = process.argv.includes('--force-queued-editor-blank-line')
 const repeatPendingState = process.argv.includes('--repeat-pending-state')
+const repeatOutboxStatus = process.argv.includes('--repeat-outbox-status')
 assert.ok(!brokenField || annotationEditor)
 assert.ok(!forcedBlankLine || only === 'queued-editor')
 assert.ok(!repeatPendingState || only === 'pending-disclosure')
+assert.ok(!repeatOutboxStatus || only === 'observer')
 const annotationSource = 'apps/desktop/src/renderer/src/components/ConversationAnnotationNote.tsx'
 const queueStyles = 'packages/client-ui/src/styles/composer.css'
 const pendingSource = 'apps/desktop/src/renderer/src/components/ComposerPendingDelivery.tsx'
+const outboxSource = 'apps/desktop/src/renderer/src/components/ComposerOutbox.tsx'
 let appliedMutation = false
 const fixture = join(desktop, 'scripts/fixtures', annotationEditor ? 'conversation-annotation-note' : 'message-delivery-diagnostics')
 const requestedEvidence = process.argv.find(arg => arg.startsWith('--evidence='))?.slice(11)
@@ -60,6 +63,14 @@ try {
         appliedMutation = true
         return source
       }
+      if (repeatOutboxStatus && id === join(root, outboxSource)) {
+        const before = '<MessageDeliveryDisclosure label={deliveryLabel}>'
+        assert.equal(source.split(before).length, 2, 'The selected Outbox receipt is uniquely loaded')
+        source = source.replace(before, '<span className="log-turn__sender-kind">{deliveryLabel}</span>' + before)
+        inputs[outboxSource] = hash(source)
+        appliedMutation = true
+        return source
+      }
       if (!id.includes('?') && (id.startsWith(join(root, 'apps/desktop/src') + '/') || id.startsWith(join(root, 'packages/client-ui/src') + '/') || id.startsWith(fixture + '/'))) inputs[id.slice(root.length + 1)] = hash(source)
     }, async generateBundle() {
       for (const file of this.getWatchFiles()) if (file.startsWith(root + '/') && file.endsWith('.css') && !file.includes('/node_modules/')) inputs[file.slice(root.length + 1)] = hash(await readFile(file))
@@ -74,11 +85,11 @@ try {
   await writeFile(join(directory, 'process.log'), lines.join('\n'))
   const receipt = JSON.parse(await readFile(join(directory, 'render.json'), 'utf8'))
   assert.equal(outcome.exitConfirmed, true)
-  if (brokenField || forcedBlankLine || repeatPendingState) {
+  if (brokenField || forcedBlankLine || repeatPendingState || repeatOutboxStatus) {
     assert.equal(appliedMutation, true)
     assert.equal(outcome.exitCode, 1)
     assert.equal(receipt.failure?.name, 'AssertionError')
-    assert.match(receipt.failure.message, repeatPendingState ? /Exactly one short status owns the disclosure/ : forcedBlankLine ? /The short queued draft must not reserve a blank text line/ : /Original annotation field must describe its help/)
+    assert.match(receipt.failure.message, repeatOutboxStatus ? /The original Outbox record has one short status/ : repeatPendingState ? /Exactly one short status owns the disclosure/ : forcedBlankLine ? /The short queued draft must not reserve a blank text line/ : /Original annotation field must describe its help/)
     if (forcedBlankLine) await writeFile(join(directory, 'mutation.json'), JSON.stringify({
       source: queueStyles, sourceSha256: inputs[queueStyles], changed: 'The original queued field minimum was changed from one to two lines.', assertion: receipt.failure.message
     }, null, 2))

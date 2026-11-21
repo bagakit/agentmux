@@ -14,11 +14,18 @@ const diagnostic = `${mailbox}.querySelector('.message-delivery-failure')`
 async function waitFor(expression) { for (let i = 0; i < 120; i++) { if (await evaluate(expression)) return; await delay(25) } throw Error('Timeout: ' + expression) }
 async function key(key, code, value) { for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: value,
   ...(type === 'keyDown' && (key === ' ' || key === 'Enter') ? { text: key === 'Enter' ? '\r' : ' ', unmodifiedText: key === 'Enter' ? '\r' : ' ' } : {}) }) }
-async function click(expression) {
+async function click(expression, touch = false) {
   await evaluate(`(()=>{const e=${expression};if(!e)throw Error('Missing target: '+${JSON.stringify(expression)});e.scrollIntoView({block:'nearest'})})()`)
   await painted()
-  const point = await evaluate(`(()=>{const r=(${expression}).getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
-  for (const type of ['mousePressed', 'mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
+  const point = await evaluate(`(()=>{const e=${expression},r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return{x,y,height:r.height,hit:e.contains(document.elementFromPoint(x,y))}})()`)
+  const { x, y } = point
+  if (touch) {
+    assert.ok(point.height >= 44 && point.hit, 'Touch reaches a visible 44px target')
+    await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+    await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  } else {
+    for (const type of ['mousePressed', 'mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+  }
 }
 async function painted() { await evaluate('(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame)})()'); await delay(100) }
 async function capture(width, state, settle = true) {
@@ -425,82 +432,111 @@ app.whenReady().then(async () => {
       await evaluate(`${surface}.querySelector('.composer__mailbox').focus()`); await key(' ', 'Space', 32)
       await waitFor(`${mailbox}.matches(':popover-open')`)
       await painted()
-      await click(`${mailbox}.querySelector('[role="tab"][id$="-outbox-tab"]')`)
-      await waitFor(`${mailbox}.querySelector('[role="tab"][id$="-outbox-tab"]').getAttribute('aria-selected')==='true'`)
-      await click(`${mailbox}.querySelector('[data-record-key="queue:${seeded.operationId}"]')`)
-      if (kind === 'first-wait') {
-        await waitFor(`${mailbox}.querySelector('.composer-outbox__inline')`)
-        assert.equal(await evaluate(`${mailbox}.querySelectorAll('.composer-outbox__inline .composer-pending__retry').length`), 1, 'First wait has one readable progress explanation')
-        assert.equal(await evaluate(`${mailbox}.querySelector('.message-delivery-failure')`), null, 'No failure panel is invented during a first wait')
-        assert.match(await evaluate(`${mailbox}.textContent`), /2\/3/)
-        await capture(width, 'first-wait-summary')
-        result.events.push({ width, kind, seeded, firstWaitWithoutPriorFailure: true })
-        await click(`${mailbox}.querySelector('[aria-label="Close mailbox"]')`)
-        continue
-      }
-      await waitFor(`Boolean(${diagnostic})`)
-      const before = await evaluate('deliveryDiagnostics.facts()')
-      const displayed = await evaluate(`${diagnostic}.querySelector('.message-delivery-failure__heading').textContent`)
-      assert.equal(displayed.trim(), kind === 'observer' || kind === 'density' ? '已保存 · 等待确认' : kind === 'unknown' || kind === 'legacy' ? '发送结果待核实' : kind === 'compaction' || kind === 'exhausted' ? '正在整理上下文' : '本次准备未完成')
-      if (kind === 'observer' || kind === 'density') {
-        assert.equal(await evaluate(`${diagnostic}.dataset.kind`), 'saved-waiting')
-        assert.equal(await evaluate(`${diagnostic}.querySelector('[role="alert"]')`), null)
-      }
-      assert.equal(await evaluate(`${diagnostic}.querySelector('details').open`), false)
-      const style = await evaluate(`(()=>{const s=getComputedStyle(${diagnostic}),b=getComputedStyle(${diagnostic}.querySelector('[aria-label="复制诊断摘要"]'));return{padding:s.padding,border:b.borderTopWidth,fontSize:b.fontSize,minHeight:b.minHeight}})()`)
-      assert.equal(style.padding, '7px 9px', 'Actual compact product diagnostic CSS is loaded')
-      assert.equal(style.border, '0px'); assert.equal(style.minHeight, '26px')
-      if (kind === 'compaction') assert.match(await evaluate(`${mailbox}.textContent`), /2\/3/)
-      if (kind === 'exhausted') assert.match(await evaluate(`${mailbox}.textContent`), /3 次/)
-      await capture(width, `${kind}-summary`)
-      if (kind === 'preparation' || kind === 'observer' || kind === 'density') {
-        await evaluate(`${diagnostic}.querySelector('summary').focus()`); await key('Enter', 'Enter', 13)
-        await waitFor(`${diagnostic}.querySelector('details').open`)
-        await capture(width, `${kind}-details`)
-        await evaluate('deliveryDiagnostics.copyFails(true)')
-        await click(`${diagnostic}.querySelector('[aria-label="复制诊断摘要"]')`)
-        await waitFor(`${diagnostic}.querySelector('[data-copy-state="failed"]')`)
-        await capture(width, `${kind}-summary-copy-failed`)
-        await evaluate('deliveryDiagnostics.copyFails(false)')
-        await click(`${diagnostic}.querySelector('[aria-label="复制诊断摘要"]')`)
-        await waitFor(`${diagnostic}.querySelector('[data-copy-state="copied"]')`)
-        const brief = await evaluate('deliveryDiagnostics.facts().copies.at(-1)')
-        if (seeded.inputReceipt) {
-          assert.ok(brief.includes(JSON.stringify(seeded.inputReceipt.ref.key)))
-          assert.ok(brief.includes('等待代次: 1'))
+      const inputs = `${mailbox}.querySelector('[role="tab"][id$="-user-tab"]')`
+      await click(inputs)
+      await waitFor(`${inputs}.getAttribute('aria-selected')==='true'`)
+      await click(`${mailbox}.querySelector('button[data-record-key="queue:${seeded.operationId}"]')`)
+      const record = `${mailbox}.querySelector('.composer-outbox__inline')`
+      const disclosure = `${record}.querySelector('.message-delivery-disclosure')`
+      const toggle = `${disclosure}.querySelector('summary')`
+      await waitFor(`${record} && ${disclosure}`)
+      const displayed = await evaluate(`${toggle}.textContent.trim()`)
+      if (kind === 'observer' || kind === 'density') assert.equal(displayed, '已保存 · 等待确认')
+      if (kind === 'unknown' || kind === 'legacy') assert.equal(displayed, '发送结果待核实')
+      if (kind === 'preparation') assert.equal(displayed, '本次准备未完成')
+      const collapsed = await evaluate(`(() => {
+        const record = ${record}, body = record.querySelector('.log-turn__body'), disclosure = ${disclosure}
+        return {
+          readsBodyFirst: Boolean(body?.compareDocumentPosition(disclosure) & Node.DOCUMENT_POSITION_FOLLOWING),
+          duplicateStatus: [...record.querySelectorAll('summary, .log-turn__sender-kind, .message-delivery-failure__heading')]
+            .filter(node => node.textContent.trim() === ${JSON.stringify(displayed)}).length
         }
-        assert.ok(!brief.includes('"stack"'))
-        if (kind === 'density') assert.ok(brief.includes('original-connection-absent'))
-        await fs.writeFile(path.join(evidence, `${width}-${kind}-summary.txt`), brief)
-        await capture(width, `${kind}-summary-copied`)
-        await evaluate(`${diagnostic}.querySelector('.message-delivery-failure__original > summary').focus()`); await key('Enter', 'Enter', 13)
-        await waitFor(`${diagnostic}.querySelector('.message-delivery-failure__original').open`)
-        await capture(width, `${kind}-full-details`)
-        await evaluate('deliveryDiagnostics.copyFails(true)')
-        await click(`${diagnostic}.querySelector('[aria-label="复制完整资料"]')`)
-        await waitFor(`${diagnostic}.querySelector('[data-full-copy-state="failed"]')`)
-        await capture(width, `${kind}-full-copy-failed`)
-        await evaluate('deliveryDiagnostics.copyFails(false)')
-        await click(`${diagnostic}.querySelector('[aria-label="复制完整资料"]')`)
-        await waitFor(`${diagnostic}.querySelector('[data-full-copy-state="copied"]')`)
-        const report = await evaluate('deliveryDiagnostics.facts().copies.at(-1)'), received = JSON.parse(report)
-        assert.deepEqual(received.inputReceipt, seeded.inputReceipt)
-        assert.deepEqual(received.log, seeded.report)
-        if (seeded.inputReceipt) assert.ok(received.error.sourceRef.startsWith('inputReceipt.control.waiting.'))
-        if (kind === 'density') assert.ok(report.includes('END_OF_RECEIVED_ERROR'))
-        await fs.writeFile(path.join(evidence, `${width}-${kind}-full.json`), report)
-        await capture(width, `${kind}-full-copied`)
-        if (kind === 'density') {
-          const pre = `${diagnostic}.querySelector('[aria-label="完整诊断原文"]')`
-          await evaluate(`${pre}.focus()`)
-          for (let page = 0; page < 80; page++) {
-            if (await evaluate(`${pre}.scrollTop + ${pre}.clientHeight >= ${pre}.scrollHeight - 2`)) break
-            await key('PageDown', 'PageDown', 34); await delay(20)
+      })()`)
+      assert.ok(collapsed.readsBodyFirst, 'The original Outbox message comes before its status')
+      assert.equal(collapsed.duplicateStatus, 1, 'The original Outbox record has one short status')
+      assert.equal(await evaluate(`Boolean(${diagnostic})`), false, 'Closed status does not mount a diagnosis or a copy control')
+      const before = await evaluate('deliveryDiagnostics.facts()')
+      await capture(width, `${kind}-collapsed`)
+      await evaluate(`${toggle}.focus()`)
+      await key('Enter', 'Enter', 13)
+      await waitFor(`${disclosure}.open && ${disclosure}.querySelector('.message-delivery-disclosure__body')`)
+      assert.equal(await evaluate(`${toggle} === document.activeElement`), true)
+      if (kind === 'observer' || kind === 'density') {
+        const actions = await evaluate(`[...${disclosure}.querySelectorAll('.message-delivery-failure > .message-delivery-failure__actions > button')].map(button => button.textContent.trim())`)
+        assert.deepEqual(actions, ['接回原等待', '停止等待'], 'The original waiting actions are readable under the explanation')
+        assert.equal(await evaluate(`Boolean(${record}.querySelector('.composer-outbox__send'))`), false)
+      }
+      await capture(width, `${kind}-expanded`)
+      if (kind === 'first-wait') {
+        assert.equal(await evaluate(`Boolean(${diagnostic})`), false, 'No diagnosis is invented during the first wait')
+        assert.match(await evaluate(`${disclosure}.textContent`), /2\/3/)
+      } else {
+        await waitFor(`Boolean(${diagnostic})`)
+        assert.equal(await evaluate(`Boolean(${diagnostic}.querySelector('.message-delivery-failure__heading'))`), false)
+        if (kind === 'observer' || kind === 'density') assert.equal(await evaluate(`${diagnostic}.dataset.kind`), 'saved-waiting')
+        if (kind === 'preparation' || kind === 'observer' || kind === 'density') {
+          const technical = `${diagnostic}.querySelector('.message-delivery-failure__details')`
+          const copy = `${technical}.querySelector('[aria-label="复制完整资料"]')`
+          await click(`${technical}.querySelector('summary')`)
+          await waitFor(`${technical}.open && ${technical}.querySelector('pre').textContent.length > 0`)
+          if (kind === 'density') {
+            await click(`${technical}.querySelector('[aria-label="复制诊断摘要"]')`)
+            await waitFor(`${technical}.querySelector('[data-copy-state="copied"]')`)
+            const brief = await evaluate('deliveryDiagnostics.facts().copies.at(-1)')
+            for (const value of [JSON.stringify(seeded.inputReceipt.ref.key), '等待代次: 1', 'original-connection-absent']) assert.ok(brief.includes(value))
+            assert.ok(!brief.includes('"stack"'))
+            await fs.writeFile(path.join(evidence, `${width}-density-summary.txt`), brief)
           }
-          const end = await evaluate(`(()=>{const p=${pre};return {scrollTop:p.scrollTop,scrollHeight:p.scrollHeight,clientHeight:p.clientHeight,focused:document.activeElement===p}})()`)
-          assert.ok(end.focused); assert.ok(end.scrollTop + end.clientHeight >= end.scrollHeight - 2)
-          result.events.push({width, kind, keyboardTail:end})
-          await capture(width, `${kind}-full-tail`)
+          await evaluate('deliveryDiagnostics.copyFails(true)')
+          await click(copy)
+          await waitFor(`${technical}.querySelector('[data-full-copy-state="failed"]')`)
+          await capture(width, `${kind}-copy-failed`)
+          await evaluate('deliveryDiagnostics.copyFails(false)')
+          await click(copy)
+          await waitFor(`${technical}.querySelector('[data-full-copy-state="copied"]')`)
+          const report = await evaluate('deliveryDiagnostics.facts().copies.at(-1)'), received = JSON.parse(report)
+          if (seeded.inputReceipt) assert.deepEqual(received.inputReceipt, seeded.inputReceipt)
+          assert.deepEqual(received.log, seeded.report)
+          if (seeded.inputReceipt) assert.ok(received.error.sourceRef.startsWith('inputReceipt.control.waiting.'))
+          if (kind === 'density') assert.ok(report.includes('END_OF_RECEIVED_ERROR'))
+          await fs.writeFile(path.join(evidence, `${width}-${kind}-full.json`), report)
+          await capture(width, `${kind}-original-receipt`)
+          if (kind === 'density') {
+            const original = `${technical}.querySelector('.message-delivery-failure__original')`
+            await evaluate(`${original}.querySelector('summary').focus()`); await key('Enter', 'Enter', 13)
+            await waitFor(`${original}.open`)
+            const pre = `${original}.querySelector('[aria-label="完整诊断原文"]')`
+            const scroll = `${mailbox}.querySelector('.composer-mailbox__content')`
+            await evaluate(`${pre}.focus()`)
+            await key('End', 'End', 35)
+            await waitFor(`${scroll}.scrollTop + ${scroll}.clientHeight >= ${scroll}.scrollHeight - 2`)
+            assert.equal(await evaluate(`document.activeElement === ${pre}`), true)
+            await capture(width, 'density-full-tail')
+          }
+        }
+      }
+      await evaluate(`${toggle}.focus()`)
+      await key(' ', 'Space', 32)
+      await waitFor(`!${disclosure}.open && !${diagnostic}`)
+      assert.equal(await evaluate(`${toggle} === document.activeElement`), true)
+      if (kind === 'observer') {
+        const touch = width === 320
+        if (touch) {
+          await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true })
+          await waitFor("matchMedia('(pointer: coarse)').matches")
+        }
+        await click(toggle, touch)
+        await waitFor(`${disclosure}.open && Boolean(${diagnostic})`)
+        if (touch) {
+          const technical = `${diagnostic}.querySelector('.message-delivery-failure__details')`
+          await click(`${technical}.querySelector('summary')`, true)
+          await waitFor(`${technical}.open`)
+        }
+        await click(toggle, touch)
+        await waitFor(`!${disclosure}.open && !${diagnostic}`)
+        if (touch) {
+          await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false })
+          await waitFor("!matchMedia('(pointer: coarse)').matches")
         }
       }
       const after = await evaluate('deliveryDiagnostics.facts()')
@@ -509,7 +545,8 @@ app.whenReady().then(async () => {
       result.events.push({ width, kind, seeded, displayed, identitiesAndDraftsUnchanged: true })
       await click(`${mailbox}.querySelector('[aria-label="Close mailbox"]')`)
     }
-    assert.equal(result.frames.length, only ? only === 'density' ? 16 : only === 'preparation' || only === 'observer' ? 14 : 2 : 54)
+    assert.equal(result.events.length, 2 * (only ? 1 : kinds.length))
+    assert.ok(result.frames.length >= result.events.length * 2)
     result.passed = true
   } catch (error) {
     result.failure = { name: error.name, message: error.message, stack: error.stack, stage: result.stage }

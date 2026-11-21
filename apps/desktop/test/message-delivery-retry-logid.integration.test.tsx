@@ -38,6 +38,9 @@ function action(owner: Element, label: string): HTMLButtonElement {
 const card = (op = originalOp) => document.querySelector<HTMLElement>(`.composer-pending__card[data-operation-id="${op}"]`)!
 const row = (op = originalOp) => dom.container.querySelector<HTMLElement>(`.composer-mailbox li[data-operation-id="${op}"]`)!
 async function click(button: HTMLButtonElement) { await act(async () => button.click()) }
+async function expand(details: HTMLDetailsElement) {
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+}
 async function settled(check: () => void) { await act(async () => { await vi.waitFor(check) }) }
 async function showMailbox(op = originalOp) {
   // happy-dom lacks native Popover. Keep the actual More handler and its DOM toggle
@@ -110,10 +113,16 @@ it('carries the Core waiting and stop receipts through Composer, Outbox and comp
   const before = structuredClone(original()), draft = dom.draft()
   await dom.render(<AgentSessionComposer sessionId={sid} />)
   await showMailbox()
+  const disclosure = row().querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!
+  expect(disclosure.querySelector('summary')?.textContent).toBe('已保存 · 等待确认')
+  expect(disclosure.querySelector('.message-delivery-failure')).toBeNull()
+  await expand(disclosure)
   const diagnostic = row().querySelector('.message-delivery-failure')!
   expect(diagnostic.getAttribute('data-kind')).toBe('saved-waiting')
-  expect(diagnostic.querySelector('.message-delivery-failure__heading')!.textContent).toBe('已保存 · 等待确认')
+  expect(disclosure.textContent?.split('已保存 · 等待确认')).toHaveLength(2)
   expect(diagnostic.querySelector('[role="alert"]')).toBeNull()
+  expect(action(diagnostic, '接回原等待').disabled).toBe(false)
+  await expand(diagnostic.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!)
   await click(action(diagnostic, '复制诊断摘要'))
   expect(copy.mock.calls[0]![0]).toContain(JSON.stringify(inputReceipt.ref.key))
   expect(copy.mock.calls[0]![0]).toContain('等待代次: 1')
@@ -147,14 +156,16 @@ it('copies the exact original native reason through mounted Outbox, with separat
   useAppStore.setState({ agentSteerQueues: { [sid]: [entry(originalOp, { inputReceipt, error: 'Old transport stopped' })] } })
   const before = structuredClone(original()), draft = dom.draft()
   await dom.render(<AgentSessionComposer sessionId={sid} />); await showMailbox()
+  await expand(row().querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!)
   const diagnostic = row().querySelector('.message-delivery-failure')!
+  await expand(diagnostic.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!)
   await click(action(diagnostic, '复制诊断摘要'))
   expect(diagnostic.querySelector('[data-copy-state="failed"]')).not.toBeNull()
   await click(action(diagnostic, '复制诊断摘要'))
   const brief = copy.mock.calls[1]![0]
   for (const value of [JSON.stringify(key), '等待代次: 7', 'original-connection-absent', '"truncated":true']) expect(brief).toContain(value)
   expect(brief).not.toContain('RECEIVED_NATIVE_STACK')
-  expect(diagnostic.querySelector('[data-copy-kind="summary"]')!.textContent).toBe('诊断摘要已复制')
+  expect(diagnostic.querySelector('[data-copy-state="copied"]')!.textContent).toBe('诊断摘要已复制')
   await click(action(diagnostic, '复制完整资料'))
   const full = JSON.parse(copy.mock.calls[2]![0])
   expect(full.inputReceipt).toEqual(inputReceipt)
@@ -580,7 +591,7 @@ it('keeps the captured Core control usable when a synchronous subscriber removes
 })
 
 
-it('keeps current-terminal manual input on the original Core key and rejoins from the mounted pending action', async () => {
+it('keeps current-terminal manual input on the original Core key and rejoins from the mounted Outbox details', async () => {
  const session = composerSession()
  session.capabilities.promptExecution = {immediate: 'terminal-submit'}
  useAppStore.setState({sessions: [session], agentSteerQueues: {}, agentComposerDrafts: {[sid]: body + '\nNative steer choice'}})
@@ -606,10 +617,16 @@ it('keeps current-terminal manual input on the original Core key and rejoins fro
  expect(submit.mock.calls[0]![3]).toEqual({ expectedRun: condition.expectedRun, admissionIntent: { kind: 'manual-actor' } })
  expect(submit.mock.calls[0]![1]).toBe(body + '\nNative steer choice')
  expect(first.inputReceipt?.key).toMatchObject({ kind: 'prompt', submissionId: first.operationId })
- await click(action(card(first.operationId), '立即发送这条待发消息'))
+ await showMailbox(first.operationId)
+ const disclosure = row(first.operationId).querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!
+ await expand(disclosure)
+ expect(rejoin).not.toHaveBeenCalled()
+ vi.mocked(api.sessions.inspectInput).mockResolvedValue(null)
+ const readsBefore = inspect.mock.calls.length
+ await click(action(disclosure, '接回原等待'))
  await settled(() => expect(rejoin).toHaveBeenCalledOnce())
  expect(rejoin.mock.calls[0]).toEqual([session.control, first.inputReceipt!.ref])
- expect(inspect).toHaveBeenCalledTimes(2)
+ expect(inspect).toHaveBeenCalledTimes(readsBefore)
  expect(submit).toHaveBeenCalledOnce()
  expect(queue()[0]?.operationId).toBe(first.operationId)
  expect(queue()[0]?.inputReceipt?.ref.waitGeneration).toBe(2)
