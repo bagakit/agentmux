@@ -78,8 +78,9 @@ Keep the original operationId and exact request when checking its result.
 Use `receiptProjection:"stored"` on `send` to return once the message and
 its audience are saved. A saved publication can still be awaiting member
 delivery. Inspect the returned messageId to check its members without sending
-it again. Delivery acceptance, a confirmed native turn, and a public reply
-are separate facts.
+it again. An accepted delivery confirms arrival. `read:true` confirms adoption
+of that original input. Without read evidence, keep reading status unconfirmed.
+A native turn's progress and a public reply have their own receipts.
 
 When asked to discuss or compare, consult a specific peer in this Group.
 Read `group inspect` for the original groupId, public messageId and active
