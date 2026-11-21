@@ -243,7 +243,7 @@ try {
       probe.send({ validated: true })
       return
     }
-    if (!needsNativeRoundTrip) { probe.send({ approved: true, runtimeId: owner.runtimeId }); return }
+    if (!needsNativeRoundTrip) { probe.send({ approved: true, runtimeId: owner.runtimeId, agentSessionId: device.session.agentSessionId }); return }
     const submission = once(probe, 'message')
     probe.send({ approved: true, runtimeId: owner.runtimeId })
     assert.equal((await submission)[0].submitted, true)

@@ -399,13 +399,20 @@ async function exercise() {
       }
       return
     }
-    const originalAgent = "document.body.innerText.includes('Original device agent')"
     const editor = "document.querySelector('[aria-label=\"Message Agent\"]')"
+    const originalConversation = `document.querySelector('.mobile-conversation')?.dataset.agentSessionId === ${JSON.stringify(qualifications.agentSessionId)}`
+    const originalRows = "document.querySelectorAll('.mobile-agent-row__open')"
+    async function openOriginalConversation() {
+      if (!await ev(originalConversation)) {
+        assert.equal(await ev(`${originalRows}.length`), 1, 'The isolated fixture exposes only the original Agent')
+        await ev(`${originalRows}[0].click()`)
+      }
+      await waitFor(`(${originalConversation}) && Boolean(${editor})`, 'original explicit composer')
+    }
     const draft = 'Retained explicit Gateway draft'
     const hasDraft = `Object.keys(localStorage).some(key => localStorage.getItem(key).includes(${JSON.stringify(draft)}))`
-    await waitFor(originalAgent, 'original Gateway Session')
-    if (!await ev(editor)) await clickText('Original device agent')
-    await waitFor(`Boolean(${editor})`, 'original explicit composer')
+    await waitFor(`(${originalConversation}) || ${originalRows}.length === 1`, 'original Gateway Session')
+    await openOriginalConversation()
     await ev(`(${editor}.focus(), document.execCommand('insertText', false, ${JSON.stringify(draft)}))`)
     await waitFor(hasDraft, 'original explicit draft')
 
@@ -434,8 +441,8 @@ async function exercise() {
 
     await writeFile(command, 'release-explicit', { mode: 0o600 })
     await waitFor(liveWorkface(new URL(url).host), 'explicit Gateway admission after its original first state arrives')
-    await waitFor(originalAgent, 'original Session after releasing the first state')
-    if (!await ev(editor)) await clickText('Original device agent')
+    await waitFor(`(${originalConversation}) || ${originalRows}.length === 1`, 'original Session after releasing the first state')
+    await openOriginalConversation()
     await waitFor(`${editor}?.innerText === ${JSON.stringify(draft)}`, 'original explicit draft after admission')
 
     let attemptedLan = false
