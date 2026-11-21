@@ -1,9 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createClientUiRoot } from '../../../test/helpers/client-ui-render'
 import { prepareRendererUpdate, useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
 import { SessionPane } from '../../../src/renderer/src/components/SessionPane'
 import { AgentOperationFeedback } from '../../../src/renderer/src/components/AgentOperationFeedback'
+import { FocusGroupDiscussion } from '../../../src/renderer/src/components/FocusGroupDiscussion'
+import { useLauncherState } from '../../../src/renderer/src/lib/launcher-state'
+import type { FocusScanLane } from '../../../src/renderer/src/lib/focus-collection-lanes'
+import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-recovery'
 import { beginAgentOperation } from '../../../src/renderer/src/lib/agent-operation-feedback'
 import { SettingsPanel } from '../../../src/renderer/src/components/SettingsPanel'
 import { WorkbenchPresentationContext } from '../../../src/renderer/src/lib/workbench-presentation'
@@ -16,9 +20,10 @@ import { directoryIdentity, homeZoneId } from '../../../src/shared/space-address
 import { scratchTopicsScope } from '../../../src/renderer/src/lib/scratch-topic-snapshots'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { DEFAULT_MOTE_FACE } from '../../../src/shared/mote-avatars'
+import { scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import type { AgentMuxRpcParams, AgentMuxRpcResult } from '@agentmux/core'
 import type { AgentTakeoverProvenance } from '@agentmux/core/agent-takeover'
-import type { AppConfig, ScratchTopicSnapshot, SessionSnapshot } from '../../../src/shared/contracts'
+import type { AppConfig, ScratchTopicSnapshot, SessionSnapshot, SessionRecoveryResult } from '../../../src/shared/contracts'
 import { fixturePath } from '../../lib/fixture-values.mjs'
 import '../../../src/renderer/src/styles/index.css'
 
@@ -50,10 +55,12 @@ const original: Extract<SessionSnapshot, { kind: 'agent' }> = { id: 'original-ag
   processState: 'running', promptSubmissionPredecessor: null, status: { state: 'running', source: 'run-process', observedAt: 1 },
   capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' } }
 // This file contains only controlled content inputs, never a second spatial or admission store.
-const topics: ScratchTopicSnapshot[] = boot.topics ?? ['Design Club', 'Build Club · tools and infrastructure'].map((title, index) => ({ id: mintObjectId(), title, summary: '', kind: 'mote',
-  directoryPath: scratchPath + '/mote-' + index, physicalDirectoryPath: scratchPath + '/mote-' + index,
-  identityDirectoryPath: scratchPath + '/mote-' + index, topicPath: scratchPath + '/mote-' + index + '/topic.md', collaborators: [],
-  soul: { path: 'mote-' + index + '/SOUL.md', content: '# ' + title + '\n\nControlled private Mote content.\n', version: 'controlled-soul-v1' } }))
+const topics: ScratchTopicSnapshot[] = boot.topics ?? ['Design Club', 'Build Club · tools and infrastructure'].map(title => {
+  const id = 'launcher:' + mintObjectId(), name = scratchTopicDirectoryName(id), path = scratchPath + '/' + name
+  return { id, title, summary: '', kind: 'mote', directoryPath: name, physicalDirectoryPath: path,
+    identityDirectoryPath: path, topicPath: name + '/topic.md', collaborators: [],
+    soul: { path: name + '/SOUL.md', content: '# ' + title + '\n\nControlled private Mote content.\n', version: 'controlled-soul-v1' } }
+})
 const tab = createWorkbenchTab(reference.tabId, { kind: 'agent', phase: 'attached', workspaceId: 'project', sessionId: original.id, regionId: reference.regionId })
 const forbidden: string[] = [], calls: Array<{ method: string; input: unknown }> = [], nativeReads: Array<{ operation: string; runId: string }> = []
 const sourceSpace = directoryIdentity('local', sourcePath)
@@ -133,8 +140,35 @@ if (boot.mode === 'first') {
 await useAppStore.getState().refreshScratchTopics(scratch.id, true)
 useAppStore.setState({ detectExecutors: async () => {}, refreshSpatialState: async () => {}, renameAgent: async () => true })
 mountThemeRuntime(window, config.appearance)
+const lane = { id: 'original-focus', name: 'Design workspace', hostId: 'local', projectId: 'project', workspaceId: 'project',
+  topicId: null, path: sourcePath, recovery: null, contextRefs: [{ hostId: 'local', id: original.id }] } as FocusScanLane
+const originalScope = { hostId: 'local', sessionId: original.id, ...reference }
+function prepareFocusFailure() {
+  useLauncherState.getState().selectMote(topics[0]!.id)
+  api.continuousProgress.pauseForInput = async () => undefined
+  api.moteDialogue.read = async input => ({ main: { target: input.target, identity: null, status: 'ready', resource: null,
+    documentRevision: 'fixture-main', roleRevision: 'fixture-role', current: originalScope, issue: null }, links: [],
+    incarnation: null, throughSequence: 0, next: null, coverage: 'linked-sources-only', sourceStatus: 'read', sourceIssue: null })
+  api.sessions.recover = async (control, _path, operationId, request): Promise<SessionRecoveryResult> => {
+    if (control.kind !== 'agent' || control.agentSessionId !== original.id || !request?.input) throw Error('Unexpected preview recovery')
+    const evidence = { kind: 'run-ended' as const, state: 'exited' as const, observedAt: 2 }
+    const unavailable = { kind: 'unavailable' as const, reason: 'native-handle-unavailable' as const, agentSessionId: original.id, previousRun: control.run, evidence }
+    const input = request.input
+    return { ...unavailable, continuity: { ...unavailable, operationId, trigger: 'input', policy: DEFAULT_AGENT_CONTINUITY_POLICY, admittedAt: 1, observedAt: 2, rechecks: 0,
+      launchInput: { input, prompt: input.prompt, digest: 'fixture-focus-input', message: { userContent: input.prompt, authorHuman: true, sourceChannel: 'message-tool' },
+        delivery: 'launch', lifecycleOperationId: operationId, state: 'prepared' } },
+      inputFailure: { code: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED', message: 'The original conversation has no verified Provider session to resume.' } }
+  }
+  useAppStore.setState(state => ({ sessions: state.sessions.map(item => item.id === original.id ? { ...item, processState: 'exited' } : item) }))
+}
 function Scene() {
   const [settings, setSettings] = useState(false)
+  const [focus, setFocus] = useState(false), [menu, setMenu] = useState<HTMLDivElement | null>(null)
+  useEffect(() => {
+    const show = () => setFocus(true), hide = () => setFocus(false)
+    window.addEventListener('fixture-focus', show); window.addEventListener('fixture-focus-close', hide)
+    return () => { window.removeEventListener('fixture-focus', show); window.removeEventListener('fixture-focus-close', hide) }
+  }, [])
   return <main style={{ height: '100vh', padding: '32px clamp(18px, 5vw, 64px)', display: 'flex', flexDirection: 'column', gap: 14, background: 'var(--surface-0)', color: 'var(--text)' }}>
     <header style={{ fontSize: 12, color: 'var(--text-3)' }}>Design workspace <span style={{ opacity: .45 }}> / </span> original work</header>
     <section style={{ flex: 1, minHeight: 0, position: 'relative', border: '1px solid var(--line)', borderRadius: 12, overflow: 'hidden', background: 'var(--surface-1)' }}>
@@ -145,6 +179,8 @@ function Scene() {
     </section>
     <footer style={{ display: 'flex', gap: 16, alignItems: 'center', fontSize: 12, color: 'var(--text-3)' }}><span>Original Session and draft stay here.</span><button className="small-button" onClick={() => setSettings(true)}>Promotion settings</button></footer>
     <div data-promotion-card style={{ display: 'contents' }}><AgentOperationFeedback subject={{ hostId: 'local', regionId: 'prepared-card-source' }} /></div>
+    {focus ? <><div ref={setMenu} data-fixture-focus-menu className="composer-menu tab-context-menu focus-project-preferences" data-state="open" style={{ position: 'fixed', top: 64, right: 24, zIndex: 1000, width: 'min(340px, calc(100vw - 48px))', padding: 10 }} />
+      <FocusGroupDiscussion lane={lane} contexts={[]} active={true} container={menu} /></> : null}
     {settings ? <SettingsPanel initialSection="mote-promotion" onClose={() => setSettings(false)} /> : null}
   </main>
 }
@@ -162,8 +198,17 @@ Object.assign(window, { takeoverFlowProbe: { ready: true,
   },
   theme(light: boolean) { const appearance = { ...config.appearance, appAppearance: light ? 'light' as const : 'dark' as const }; updateThemeSelection(appearance, window); useAppStore.setState(state => ({ config: { ...state.config!, appearance } })) },
   unknown() { if (!held) throw Error('No original request'); const { operationId, reject } = held; records.get(operationId)!.report = report(operationId, 'unknown'); held = null; reject(Error('The original reply was lost. The exact operation is kept.')) },
+  unknownMain() {
+    if (!held) throw Error('No original request')
+    const { operationId, resolve } = held
+    const value = { ...report(operationId, 'partial'), issues: [{ step: 'mote-main', code: 'MOTE_PROMOTION_MAIN_INSPECT_ONLY',
+      message: 'The Agent was created. The original Main write may have been dispatched.', recovery: 'Check the original Main write.' }] }
+    records.get(operationId)!.report = value; held = null; resolve(value)
+  },
+  showFocusFailure() { prepareFocusFailure(); window.dispatchEvent(new Event('fixture-focus')) },
+  hideFocusFailure() { useAppStore.setState({ sessions: [original] }); window.dispatchEvent(new Event('fixture-focus-close')) },
   retired() { if (!held) throw Error('No original request'); const { operationId, resolve } = held; const value = report(operationId, 'retired'); records.get(operationId)!.report = value; held = null; resolve(value) },
   facts() { const state = useAppStore.getState(); return { processMode: boot.mode, noWorkfaceReseed: boot.mode === 'second', sessions: state.sessions,
-    source: state.tabs[reference.tabId], layouts: state.layouts, draft: state.agentComposerDrafts[original.id], forbidden, calls, nativeReads, operations: state.agentOperations,
+    source: state.tabs[reference.tabId], layouts: state.layouts, draft: state.agentComposerDrafts[original.id], queue: state.agentSteerQueues[original.id], forbidden, calls, nativeReads, operations: state.agentOperations,
     catalog: spatialCatalog(state, Object.values(state.scratchTopicSnapshots).flatMap(value => value.topics ?? [])) } }
 } })
