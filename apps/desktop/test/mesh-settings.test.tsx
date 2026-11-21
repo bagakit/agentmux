@@ -166,6 +166,72 @@ it('opens the guided connection from the Mesh homepage and submits one original 
   expect(call.mock.calls.filter(([method]) => method === 'settings.mesh.configure')).toHaveLength(1)
 })
 
+it('shows the result of the manual gateway check even when a network read is already in flight', async () => {
+  const intervals = vi.spyOn(globalThis, 'setInterval')
+  const joined: MeshNetworkSettings = {
+    ...settings,
+    identity: { peerId: 'new-local-peer', publicKey: 'local-public-key', epoch: 1 },
+    configuration: { ...configuration, members: [{ peerId: 'office-gateway', publicKey: 'original-gateway-key' }],
+      peers: [{ peerId: 'office-gateway', endpoints: [{ endpoint: 'relay.example:8444', useTls: true }] }] }
+  }
+  let pause: Promise<void> | undefined
+  let networkError = ''
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
+    if (method === 'mesh.inspect') {
+      await pause
+      if (networkError) throw Error(networkError)
+      return observation(joined) as never
+    }
+    return joined as never
+  })
+  useAppStore.setState({ meshGatewayCode: gatewayCode })
+  await dom.render(<Editor active join />)
+  await settled(() => dom.container.querySelector('.mesh-join-result strong')?.textContent === 'Gateway connection not yet confirmed')
+  const disclosure = dom.container.querySelector<HTMLDetailsElement>('.mesh-join-code-disclosure')!
+  const codeField = disclosure.querySelector<HTMLInputElement>(guidedInput)!
+  expect(disclosure.textContent?.match(/Gateway connection code/g)).toHaveLength(1)
+  expect(codeField.getAttribute('aria-labelledby')).toBe(disclosure.querySelector('summary')?.id)
+
+  const poll = intervals.mock.calls.findLast(([, interval]) => interval === 3000)?.[0]
+  if (typeof poll !== 'function') throw Error('The gateway editor did not register its network observation.')
+  let release!: () => void
+  pause = new Promise<void>(resolve => { release = resolve })
+  await act(async () => { poll() })
+  const pendingCalls = call.mock.calls.length
+  const check = dom.container.querySelector<HTMLButtonElement>('.mesh-join-check')!
+  await act(async () => { check.focus(); check.click(); check.click() })
+  expect(check.textContent).toBe('Checking…')
+  expect(check.getAttribute('aria-busy')).toBe('true')
+  expect(document.activeElement).toBe(check)
+  expect(call.mock.calls).toHaveLength(pendingCalls)
+  expect(call.mock.calls.at(-1)).toEqual(['mesh.inspect', {}, { expectedOwner: joined.owner, signal: expect.any(AbortSignal) }])
+
+  await act(async () => { release() })
+  expect(dom.container.querySelector('.mesh-join-result strong')?.textContent).toBe('Checked. Gateway connection is still unconfirmed')
+  expect(check.getAttribute('aria-busy')).toBeNull()
+  expect(check.textContent).toBe('Check connection')
+  expect(document.activeElement).toBe(check)
+  expect(codeField.value).toBe(gatewayCode)
+
+  networkError = 'The network observation was unavailable.'
+  await act(async () => { check.click() })
+  expect(dom.container.querySelector('.mesh-join-result strong')?.textContent).toBe('Connection check unavailable')
+  expect(dom.container.querySelector('.mesh-join-result details')?.textContent).toContain(networkError)
+
+  networkError = ''
+  pause = new Promise<void>(resolve => { release = resolve })
+  await act(async () => { check.click() })
+  expect(check.getAttribute('aria-busy')).toBe('true')
+  const originalSignal = call.mock.calls.at(-1)?.[2]?.signal
+  await input('Gateway connection code', 'an unfinished edit')
+  expect(originalSignal?.aborted).toBe(true)
+  await act(async () => { release() })
+  expect(dom.container.querySelector('.mesh-join-check')).toBeNull()
+  expect(dom.container.querySelector<HTMLInputElement>(guidedInput)?.value).toBe('an unfinished edit')
+  expect(call.mock.calls.filter(([method]) => method === 'settings.mesh.configure')).toHaveLength(0)
+  intervals.mockRestore()
+})
+
 it('verifies a separate identity and keeps the chosen gateway in the current wizard', async () => {
   vi.spyOn(api.ui, 'readLocalRuntimeRecovery').mockResolvedValue({ state: 'needs-backup', code: 'IDENTITY_SOURCE_MISSING' })
   const owner = { runtimeId: 'separate-runtime', ownerInstanceId: 'separate-process' }

@@ -133,7 +133,7 @@ app.whenReady().then(async()=>{try{
    receipt.passed = true
    return
  }
- if (scenario === '--gateway-join') {
+ if (scenario === '--gateway-join' || scenario === '--gateway-check') {
    const until = async test => { for (let i=0;i<120;i++) { if (await evaluate(test)) return; await delay(50) }; throw Error(test) }
    const codeField = 'document.querySelector(\'[aria-label="Gateway connection code"]\')'
    const start = async () => {
@@ -151,6 +151,47 @@ app.whenReady().then(async()=>{try{
    await frame('gateway-preview-dark')
    await evaluate("document.querySelector('.mesh-join-form [type=submit]').click()")
    await until("document.querySelector('.mesh-join-result')?.textContent.includes('Gateway connection not yet confirmed')")
+   if (scenario === '--gateway-check') {
+     const button = "document.querySelector('.mesh-join-check')"
+     const disclosure = "document.querySelector('.mesh-join-code-disclosure')"
+     const activeScale = () => evaluate(`getComputedStyle(${button}.firstElementChild).scale`)
+     await evaluate(`${disclosure}.open = true; ${button}.scrollIntoView({block:'center'}); meshFixture.holdGatewayObservation()`)
+     assert.equal(await evaluate(`(${disclosure}.textContent.match(/Gateway connection code/g) ?? []).length`), 1)
+     window.webContents.debugger.attach('1.3')
+     const point = await evaluate(`(() => { const rect = ${button}.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } })()`)
+     const pointer = (type, buttons) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+       { type, ...point, button: type === 'mouseMoved' ? 'none' : 'left', buttons, clickCount: type === 'mouseMoved' ? 0 : 1 })
+     await pointer('mouseMoved', 0)
+     await pointer('mousePressed', 1)
+     await until(`getComputedStyle(${button}.firstElementChild).scale === '0.97'`)
+     const actionWidth = () => evaluate(`${button}.getBoundingClientRect().width`)
+     const pressedWidth = await actionWidth()
+     await frame('gateway-check-pressed-wide')
+     receipt.pressScale = await activeScale()
+     await pointer('mouseReleased', 0)
+     await until(`${button}.getAttribute('aria-busy') === 'true'`)
+     assert.equal(await actionWidth(), pressedWidth)
+     await frame('gateway-check-pending-wide')
+     assert.equal(await evaluate(`document.activeElement === ${button}`), true)
+     await evaluate('meshFixture.releaseGatewayObservation()')
+     await until("document.querySelector('.mesh-join-result strong')?.textContent.startsWith('Checked.')")
+     assert.equal(await actionWidth(), pressedWidth)
+     receipt.stableActionWidth = pressedWidth
+     await frame('gateway-check-unconfirmed-wide')
+     window.setContentSize(570, 870)
+     await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+     await evaluate(`meshFixture.theme('light'); meshFixture.holdGatewayObservation(); ${button}.scrollIntoView({block:'center'}); ${button}.click()`)
+     await until(`${button}.getAttribute('aria-busy') === 'true'`)
+     receipt.reducedPendingMotion = await evaluate(`${button}.getAnimations({subtree:true}).length`)
+     assert.equal(receipt.reducedPendingMotion, 0)
+     await frame('gateway-check-pending-reduced-narrow')
+     await evaluate('meshFixture.confirmGateway(); meshFixture.releaseGatewayObservation()')
+     await until("document.querySelector('.mesh-join-result strong')?.textContent === 'Connected to gateway'")
+     await frame('gateway-check-connected-reduced-narrow')
+     window.webContents.debugger.detach()
+     receipt.passed = true
+     return
+   }
    await frame('gateway-approval-dark')
    await evaluate("meshFixture.confirmGateway();document.querySelector('.mesh-join-result button.primary-button').click()")
    await until("document.querySelector('.mesh-join-result')?.textContent.includes('Connected to gateway')")

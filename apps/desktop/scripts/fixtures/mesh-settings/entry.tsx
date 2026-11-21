@@ -23,6 +23,16 @@ api.ui.readLocalRuntimeRecovery = async () => state === 'runtime-identity' ? { s
   : state === 'runtime-identity-blocked' ? { state: 'blocked', code: 'IDENTITY_TARGET_UNCONFIRMED' } : { state: 'unchanged' }
 api.ui.restoreLocalRuntimeIdentity = async () => { state = 'initial'; return { state: 'restored' } }
 let confirmSeparate: (() => void) | undefined
+let gatewayObservation: { pending: Promise<void>; release: () => void } | undefined
+function holdGatewayObservation() {
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  gatewayObservation = { pending, release }
+}
+function releaseGatewayObservation() {
+  gatewayObservation?.release()
+  gatewayObservation = undefined
+}
 api.ui.prepareMeshIdentity = async () => {
   await new Promise<void>(resolve => { confirmSeparate = resolve })
   state = 'gateway-join'
@@ -39,7 +49,7 @@ api.mesh.call = (async (method: string, params: any) => {
  if (state === 'runtime-identity' || state === 'runtime-identity-blocked') throw Error('The original Runtime identity is unavailable.')
  if (state === 'unavailable') throw Object.assign(Error('This original Core has no durable Mesh settings owner.'), { code: 'MESH_OWNER_UNAVAILABLE' })
  if (state === 'settings-error' && method === 'settings.mesh.inspect') throw Error('The original settings reader is unavailable. The authenticated network is still observed.')
- if (method === 'mesh.inspect') { const result = observation(); if (params.target) result.owner = { runtimeId: params.target.expectedRuntimeId, ownerInstanceId: 'managed-gateway-instance' }; return settings.configuration.role === 'disabled' ? { ...result, apply: { state: 'disabled' }, gateway: { state: 'disabled' }, network: null, coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true } } : result }
+ if (method === 'mesh.inspect') { await gatewayObservation?.pending; const result = observation(); if (params.target) result.owner = { runtimeId: params.target.expectedRuntimeId, ownerInstanceId: 'managed-gateway-instance' }; return settings.configuration.role === 'disabled' ? { ...result, apply: { state: 'disabled' }, gateway: { state: 'disabled' }, network: null, coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true } } : result }
  if (method === 'settings.mesh.inspect') return params.target ? { ...settings, owner: { runtimeId: params.target.expectedRuntimeId, ownerInstanceId: 'managed-gateway-instance' } } : settings
  if (method === 'mesh.link') { const offer = { ...params.offer, relay: { endpoint: 'cn1.example.com', useTls: true } }; return { offer, url: connectionLinkUrl('https://cn1.example.com', offer), observation: { owner: settings.owner, identity: own, activeRevision: 'saved-8', observedAt: Date.now(), route: observation().network!.routes[0], ingress: offer.relay } } }
  if (method === 'settings.mesh.configure') {
@@ -102,4 +112,4 @@ else if (state === 'gateway-join') void useAppStore.getState().initialize().then
   render()
 })
 else render()
-Object.assign(window, { meshFixture: { originalOffer, workflowCode, workflowDeviceCode, confirmSeparate: () => confirmSeparate?.(), seedGatewayCode: () => useAppStore.setState({ meshGatewayCode: workflowCode ?? '' }), confirmGateway: () => { state = 'gateway-connected' }, endpoint: () => { state = 'endpoint' }, localOnly: () => showHosts(true), allHosts: () => showHosts(false), theme: (mode: 'dark' | 'light') => updateThemeSelection({ appAppearance: mode }), failure: () => { state = 'failure'; settings = { ...settings, revision: 'saved-9' } } } })
+Object.assign(window, { meshFixture: { originalOffer, workflowCode, workflowDeviceCode, confirmSeparate: () => confirmSeparate?.(), seedGatewayCode: () => useAppStore.setState({ meshGatewayCode: workflowCode ?? '' }), confirmGateway: () => { state = 'gateway-connected' }, holdGatewayObservation, releaseGatewayObservation, endpoint: () => { state = 'endpoint' }, localOnly: () => showHosts(true), allHosts: () => showHosts(false), theme: (mode: 'dark' | 'light') => updateThemeSelection({ appAppearance: mode }), failure: () => { state = 'failure'; settings = { ...settings, revision: 'saved-9' } } } })
