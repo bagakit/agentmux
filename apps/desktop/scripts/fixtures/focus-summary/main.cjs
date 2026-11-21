@@ -14,8 +14,57 @@ app.whenReady().then(async () => { try {
   const key = async value => { for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: value, code: value }); result.operations.push({ kind: 'key', key: value }) }
   const stable = async () => { await read('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))'); await pause(100) }
   const shot = async (file, label, settle = true) => { if (settle) await stable(); await fs.writeFile(path.join(evidence, file), (await win.webContents.capturePage()).toPNG()); result.frames.push({ file, label, ...await read('({width:innerWidth,height:innerHeight,appearance:document.documentElement.dataset.appearance,focus:document.activeElement?.getAttribute("aria-label")})') }) }
+  async function verifyRecoveryDensity() {
+    const stop = `${row('offline')} ~ .agent-operation-feedback [data-operation-action="details"]`
+    const boxes = () => read(`Object.fromEntries([...document.querySelectorAll('.global-focus-main [data-focus-presentation-session]')].map(card=>{const r=card.getBoundingClientRect();return [card.dataset.focusPresentationSession,{top:r.top,height:r.height}]}))`)
+    await read("window.cardInteractionScene.recoveryDensity(); window.cardInteractionScene.theme('dark')")
+    win.setContentSize(1200, 700)
+    await until('wide recovery cards are mounted', () => read(`Boolean(document.querySelector(${JSON.stringify(row('unobserved') + ' .focus-context__recap')}))`))
+    await stable()
+    const before = await boxes()
+    await read('window.cardInteractionScene.recoveryFeedback()')
+    await until('original stop feedback', () => read(`Boolean(document.querySelector(${JSON.stringify(stop)}))`))
+    await stable()
+    const after = await boxes()
+    const other = Object.keys(before).filter(id => id !== 'offline' && before[id].top === before.offline.top)
+    const unobserved = await read(`(()=>{const card=document.querySelector(${JSON.stringify(row('unobserved'))});return {excerpt:card.querySelector('.focus-context__recap')?.textContent,
+      diagnostic:card.querySelector('.focus-context__activity')?.textContent,label:card.querySelector('.focus-context__state-short')?.textContent,accessibleReason:card.getAttribute('aria-label')}})()`)
+    result.density = { before, after, other, unobserved }
+    await key('Tab')
+    await read(`document.querySelector(${JSON.stringify(stop)}).focus()`)
+    await shot('focus-density-dark.png', 'Mixed recovery cards with a retained stop operation')
+    const target = await read(`(()=>{const r=document.querySelector(${JSON.stringify(stop)}).getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+    for (const type of ['mousePressed', 'mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...target, button: 'left', clickCount: 1 })
+    await until('the original stop details open', async () => {
+      result.operation = await read(`(()=>{const trigger=document.querySelector(${JSON.stringify(stop)}), panel=document.querySelector('.agent-operation-feedback__popover');
+        return {expanded:trigger.getAttribute('aria-expanded'),role:document.activeElement?.getAttribute('role'),
+          placement:panel?.style.visibility==='visible' ? {trigger:trigger.getBoundingClientRect().left, panel:panel.getBoundingClientRect().left} : null}})()`)
+      return result.operation.expanded === 'true' && result.operation.placement
+    })
+    assert.deepEqual(await boxes(), after, 'Opening the detail has no layout cost')
+    await shot('focus-density-operation.png', 'Original stop details open on their own card')
+    await key('Escape')
+    await until('focus returns to the stop receipt', () => read(`document.activeElement.matches(${JSON.stringify(stop)})`))
+    await read(`document.activeElement.blur();window.cardInteractionScene.theme('light')`)
+    win.setContentSize(620, 700)
+    await shot('focus-density-narrow.png', 'Mixed recovery cards in a narrow light window')
+    assert.ok(other.length, 'The wide recovery row includes a peer next to the original operation')
+    assert.ok(after.offline.height > before.offline.height, 'The stop receipt is visible in its original card')
+    for (const id of other) assert.equal(after[id].height, before[id].height, `Independent card height: ${id}`)
+    assert.ok(Math.abs(result.operation.placement.trigger - result.operation.placement.panel) <= 1, 'Card details open under the start of the original trigger')
+    assert.ok(unobserved.excerpt.includes('历史摘录'))
+    assert.equal(unobserved.diagnostic, undefined, 'A single body holds the excerpt')
+    assert.equal(unobserved.label, 'Run not observed')
+    assert.ok(unobserved.accessibleReason.includes('不创建替代会话'), 'Complete cause remains available')
+  }
   await win.loadFile(html); win.webContents.debugger.attach('1.3'); await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
   await until('original typed population', () => read('window.cardInteractionScene?.summaryReady&&document.querySelectorAll(".global-focus-main .focus-context").length>=5'))
+  if (process.argv.includes('--recovery-density')) {
+    await verifyRecoveryDensity()
+    assert.equal(result.rendererConsole.filter(message => !message.includes('Electron Security Warning')).length, 0, 'No active Renderer errors')
+    result.passed = true
+    return
+  }
   result.before = await read('window.cardInteractionScene.summaryFacts()')
   for (const width of [1200, 620]) for (const appearance of ['dark', 'light']) {
     await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }); await read('document.activeElement?.blur()'); await key('Escape'); await key('Escape'); await until('reader closed before next presentation', () => read('!document.querySelector(".focus-context-hover")')); win.setContentSize(width, 820); await read(`window.cardInteractionScene.theme(${JSON.stringify(appearance)})`); await pause(250); await stable(); assert.equal(await read('document.querySelectorAll(".focus-context-hover").length'), 0, 'Card overview has no unintended preview')

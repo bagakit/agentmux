@@ -1,5 +1,6 @@
 import '../focus-context-card-interaction/entry.mjs'
 import { useAppStore } from '../../../src/renderer/src/store'
+import { agentOperationKey } from '../../../src/renderer/src/lib/agent-operation'
 import { createAgentInformationRoot } from '../../../test/helpers/agent-information-root'
 
 // Extend the maintained typed preview scene with exact source-qualified held
@@ -26,6 +27,23 @@ const summaryBaseline = useAppStore.getState()
 Object.assign(window.cardInteractionScene, { summaryReady: true, completeReason, originalReply,
   theme: appearance => window.recapProof.theme(appearance),
   showFocus: visible => useAppStore.setState({ mainSurface: visible ? 'agents' : 'workbench' }),
+  recoveryDensity() {
+    const original = summaryBaseline.sessions.find(session => session.id === 'offline')
+    const recovery = ['recap-b', 'offline', 'unobserved', 'peer'].map(id => summaryBaseline.sessions.find(session => session.id === id) ?? {
+      ...original, id, runUnobserved: id === 'unobserved', control: { ...original.control, agentSessionId: id, run: { runId: id + '-run' } }
+    })
+    useAppStore.setState({ sessions: recovery, config: summaryBaseline.config, agentFocus: summaryBaseline.agentFocus,
+      agentNames: { ...summaryBaseline.agentNames, unobserved: '原 Run 等待重新观测', peer: '核对原任务和工作面' },
+      timelines: { ...summaryBaseline.timelines, ...Object.fromEntries(['unobserved', 'peer'].map(id => [id, {
+        ...replies.offline, agentSessionId: id, items: replies.offline.items.map(item => ({ ...item, agentSessionId: id }))
+      }])) }, agentOperations: {} })
+  },
+  recoveryFeedback() {
+    const { control } = summaryBaseline.sessions.find(session => session.id === 'offline')
+    const operation = { kind: 'stop', operationId: 'density-stop', subject: { hostId: control.hostId, agentSessionId: control.agentSessionId },
+      control, phase: 'unconfirmed', startedAt: now }
+    useAppStore.setState({ agentOperations: { [agentOperationKey(operation)]: operation } })
+  },
   crowded() {
     const hostId = 'preview-remote', id = 'remote-summary'
     const original = summaryBaseline.sessions.find(session => session.id === 'recap-b')

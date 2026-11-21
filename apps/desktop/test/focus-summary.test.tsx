@@ -54,7 +54,7 @@ it('unclutters an old excerpt while keeping the actual unconfirmed activity expl
   expect(card(f.session.id).querySelector('.focus-context__activity')).toBeNull()
   expect(card(f.session.id).querySelector('.focus-context__state')?.getAttribute('title')).toBe(f.context.detail)
   expect(card(f.session.id).getAttribute('aria-label')).toContain(f.context.detail)
-  expect(card(f.session.id).querySelector('.focus-context__state small')?.textContent).toBe(f.context.stateLabel)
+  expect(card(f.session.id).querySelector('.focus-context__state-short')?.textContent).toBe(f.context.stateLabel)
   expect(card(f.session.id).querySelector('[data-focus-state-icon="unknown"]')).not.toBeNull()
   expect(card(f.session.id).querySelector('[data-icon-animation="work"]')).toBeNull()
 })
@@ -71,15 +71,22 @@ it('keeps one labelled time slot and leaves it empty without known evidence', as
   expect(card(f.session.id).querySelector('time')).toBeNull()
 })
 
-it('keeps an unknown Run honest without replacing the necessary cause by a repeated short status', async () => {
+it('keeps an unknown Run visible beside the held excerpt and provides the full cause on demand', async () => {
   const f = facts('unobserved-summary', true)
   f.session.runUnobserved = true
   const context = agentContextForSession(f.session, f.timeline, '原任务', composerConfig.workspaces[0], null)
+  useAppStore.setState({ sessions: [f.session], timelines: { [f.session.id]: f.timeline } })
   await dom.render(<FocusContextRow context={context} selected={false} onSelect={select} />)
-  expect(card(f.session.id).querySelector('.focus-context__recap')?.textContent).toContain(reply)
-  expect(card(f.session.id).querySelector('.focus-context__activity')?.textContent).toBe(context.detail)
-  expect(card(f.session.id).querySelector('.focus-context__recovery-route')).toBeNull()
-  expect(card(f.session.id).querySelector('[data-focus-state-icon="unknown"]')).not.toBeNull()
+  const node = card(f.session.id)
+  expect(node.querySelector('.focus-context__recap')?.textContent).toContain(reply)
+  expect(node.querySelector('.focus-context__activity')).toBeNull()
+  expect(node.querySelector('.focus-context__scan-meta .focus-context__state-short')?.textContent).toBe('Run not observed')
+  expect(node.querySelector('.focus-context__state')?.getAttribute('title')).toBe(context.detail)
+  expect(node.querySelector('.focus-context__recovery-route')).toBeNull()
+  expect(node.querySelector('[data-focus-state-icon="unknown"]')).not.toBeNull()
+  await act(async () => { node.focus(); node.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })) })
+  expect(document.querySelector('.focus-context-hover .agent-information-reader__service')?.textContent).toContain(reason)
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
 })
 
 it('selects the exact same-name Agent while retaining separate excerpts and original Runs', async () => {

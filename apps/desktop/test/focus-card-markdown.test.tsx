@@ -76,7 +76,7 @@ it('keeps code literal, image labels and ordered/task/table meaning without full
   expect(excerpt.querySelectorAll('button,a,input,img,table,pre,iframe')).toHaveLength(0)
 })
 
-it.each(['waiting', 'error', 'disconnected', 'disconnected-without-detail', 'interrupted', 'unobserved', 'exited'] as const)('retains direct %s service information and the original state glyph', async kind => {
+it.each(['waiting', 'error', 'disconnected', 'disconnected-without-detail', 'interrupted', 'unobserved', 'exited'] as const)('keeps %s service information readable in its card or details', async kind => {
   const h = context('service-' + kind)
   if (kind === 'interrupted' || kind === 'unobserved') h.session.processState = 'interrupted'
   else if (kind === 'exited') h.session.processState = 'exited'
@@ -87,15 +87,25 @@ it.each(['waiting', 'error', 'disconnected', 'disconnected-without-detail', 'int
   await dom.render(<FocusContextRow context={c} selected={false} onSelect={select} />)
   expect(c.detailKind).toBe('service')
   const card = dom.container.querySelector('.focus-context')!
+  if (kind === 'waiting' || kind === 'error') {
+    expect(card.querySelector('.focus-context__detail')?.textContent).toContain(c.detail)
+  } else {
+    expect(card.querySelector('.focus-context__recap')?.textContent).toContain('根因已确认')
+    expect(card.querySelector('.focus-context__activity')).toBeNull()
+    expect(card.querySelector('.focus-context__state-short')?.textContent).toBe(c.stateLabel)
+    expect(card.querySelector('.focus-context__state')?.getAttribute('title')).toContain(c.detail)
+  }
   if (kind === 'interrupted') expect(card.querySelector('.focus-context__recovery-route')?.textContent).toContain('Open session')
-  else expect(card.querySelector('.focus-context__detail')!.textContent).toContain(c.detail)
   expect(card.querySelector('.focus-state-mark svg')).not.toBeNull()
   expect(card.getAttribute('aria-label')).toContain(c.detail)
 })
 
 it('keeps Mote identity service visible even when that same Agent activity is unknown', async () => {
-  const h = context('mote-card'), card = { ...h.card, detailKind: 'service' as const, detail: 'Mote identity is not confirmed · Original source is kept' }
+  const h = context('mote-card'), sourceIssueLabel = 'Mote identity is not confirmed'
+  const card = { ...h.card, sourceIssueLabel, detailKind: 'service' as const, detail: `${sourceIssueLabel} · Original source is kept` }
   await dom.render(<FocusContextRow context={card} selected={false} onSelect={select} />)
-  expect(dom.container.querySelector('.focus-context__activity')?.textContent).toBe(card.detail)
+  expect(dom.container.querySelector('.focus-context__state-short')?.textContent).toBe(sourceIssueLabel)
+  expect(dom.container.querySelector('.focus-context__state')?.getAttribute('title')).toBe(card.detail)
+  expect(dom.container.querySelector('.focus-context__activity')).toBeNull()
   expect(dom.container.querySelector('.markdown-excerpt')?.textContent).toContain('根因已确认')
 })

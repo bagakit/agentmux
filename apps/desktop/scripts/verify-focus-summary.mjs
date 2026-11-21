@@ -12,12 +12,19 @@ const content = 'apps/desktop/src/renderer/src/components/AgentContextContent.ts
 const row = 'apps/desktop/src/renderer/src/components/FocusContextRow.tsx'
 const tests = ['apps/desktop/test/focus-summary.test.tsx', 'apps/desktop/test/focus-card-markdown.test.tsx']
 const css = 'apps/desktop/src/renderer/src/styles/focus-context.css'
+const projection = 'apps/desktop/src/renderer/src/lib/focus-context.ts'
 const name = 'focus-summary-' + globalThis.crypto.randomUUID()
 const mutations = [
   { label: 'interrupted-loses-held-excerpt', file: content,
     before: "const recap = context.bucket !== 'attention' ? context.recap : null", after: "const recap = context.bucket !== 'attention' && context.processState !== 'interrupted' ? context.recap : null" },
-  { label: 'unknown-diagnostic-crowds-excerpt', file: content,
-    before: ' && !quietObservation && showsActivity(context, presentation)', after: ' && showsActivity(context, presentation)' },
+  { label: 'diagnostic-adds-a-second-card-body', file: content,
+    before: 'const showActivity = !scanCard && showsActivity(context, presentation)', after: 'const showActivity = showsActivity(context, presentation)' },
+  { label: 'unobserved-run-loses-short-status', file: content,
+    before: 'const shortStatus = scanCard && (service || recoveryStatus || observation)',
+    after: 'const shortStatus = scanCard && !context.runUnobserved && (service || recoveryStatus || observation)' },
+  { label: 'activity-observation-loses-visible-status-with-recap', file: content,
+    before: 'const shortStatus = scanCard && (service || recoveryStatus || observation)',
+    after: 'const shortStatus = scanCard && (service || recoveryStatus || observation && !recap)' },
   { label: 'activity-clock-lost', file: row,
     before: 'activityAt={context.lastActivityAt}', after: 'activityAt={null}' },
   { label: 'same-name-selects-another-Agent', file: row,
@@ -25,7 +32,7 @@ const mutations = [
 ]
 const fixtureInputs = ['test/fixture-values.mjs', 'apps/desktop/scripts/lib/fixture-values.mjs',
   'apps/desktop/test/helpers/composer-dom-fixture.tsx', 'apps/desktop/test/helpers/client-ui-render.tsx', 'apps/desktop/test/helpers/agent-information-root.tsx']
-await verifyRendererSourceMutations({ name, tests, sources: [content, row, css, ...fixtureInputs], mutations, evidenceRoot: evidence })
+await verifyRendererSourceMutations({ name, tests, sources: [content, row, css, projection, ...fixtureInputs], mutations, evidenceRoot: evidence })
 const paths = process.env.AGENTMUX_MUTATION_RECEIPTS ? JSON.parse(process.env.AGENTMUX_MUTATION_RECEIPTS) : []
 const records = await Promise.all(paths.map(async path => ({ path, proof: JSON.parse(await readFile(path, 'utf8')) })))
 const matching = records.filter(({ proof }) => JSON.stringify(proof.cases?.map(({ label, file, before, after }) => ({ label, file, before, after }))) === JSON.stringify(mutations))
@@ -41,7 +48,7 @@ for (const [symbol, definition] of [['<AgentContextContent ', content], ['<Focus
   assert.ok(actual.length > 0, 'Actual production invocation: ' + symbol)
   callers[symbol] = actual
 }
-const sourceFiles = [content, row, css, ...tests]
+const sourceFiles = [content, row, css, projection, ...tests]
 const inputs = Object.fromEntries(await Promise.all(sourceFiles.map(async file => [file, createHash('sha256').update(await readFile(join(root, file))).digest('hex')])))
 const qualification = join(evidence, 'qualification.json')
 await writeFile(qualification, JSON.stringify({ schema: 'agentmux.focus-summary-qualification.v1', passed: true, inputs, callers, mutationReceipt,
