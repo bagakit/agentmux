@@ -148,7 +148,8 @@ export type MoteGroupCallContext = Partial<MoteScheduleContext> & {
   actor: { kind: 'human'; id: string } | MoteGroupAgentActor
   assertCurrent(): Promise<void>
   authorizeLinkedMember?(member: MoteGroupMemberPin, routeId: string): Promise<HostRouteExecutionAuthorization>
-  sendPeer?(input: AgentMuxRpcParams<'agent.send'>, verifyMembership: () => Promise<void>): Promise<AgentMuxRpcResult<'agent.send'>>
+  sendPeer?(input: AgentMuxRpcParams<'agent.send'>, verifyMembership: () => Promise<void>,
+    recipientAuthority?: import('../host-route.js').HostRouteIdentity): Promise<AgentMuxRpcResult<'agent.send'>>
   scheduledRecipients?: readonly MoteScheduledRecipient[]
   scheduledOccurrence?: import('./scheduled-work.js').MoteWorkOccurrence & {
     previous?: import('./scheduled-work.js').MoteWorkPublication
@@ -479,7 +480,7 @@ export function parseMoteGroupResult<M extends MoteGroupMethod>(method: M, value
     if (p.discussions !== undefined) {
       const entries = list(p.discussions, code, 100, discussion)
       const ids = new Set(messages.map(message => message.id))
-      if (entries.some(entry => !ids.has(entry.sourceMessageId) || query.receiptProjection === 'stored' && entry.state !== 'unconfirmed')) return invalid(code)
+      if (entries.some(entry => !ids.has(entry.sourceMessageId) || query.receiptProjection === 'stored' && entry.state !== 'unconfirmed' && entry.state !== 'queued')) return invalid(code)
       unique(entries.map(entry => entry.messageId), code)
     }
   } else if (method === 'space.mote.group.discuss') {

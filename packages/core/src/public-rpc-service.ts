@@ -36,7 +36,7 @@ import { parseSpaceMemberParams } from './space-member-codec.js'
 import { SPACE_MEMBER_NATIVE_MAIL_CALLS } from './space-member.js'
 import { parseMessageParticipantSelection } from './agent-message-query.js'
 import { spaceMemberRuntime } from './space-member-runtime.js'
-import { HOST_ROUTE_METHODS, parseHostRouteParams } from './host-route.js'
+import { HOST_ROUTE_METHODS, parseHostRouteParams, type HostRouteIdentity } from './host-route.js'
 import { assertHostRouteDispatch, delegatedHostRouteActor, delegatedHostRouteMemberName, hostRouteActorScope, type HostRouteGateway, type VerifiedHostRouteDelegation } from './host-route-gateway.js'
 import { parseFolderSpaceRegisterInput, parseFolderDirectoryInspectInput, folderResourceIdentity, type FolderSpaceResource } from './space-folder.js'
 import { observeSpaceSessions } from './space-session-owner.js'
@@ -1630,9 +1630,9 @@ export class AgentMuxRpcService {
         ...(method === 'space.mote.group.members.add' && !caller && this.ports.hostRoutes ? {
           authorizeLinkedMember: (member, routeId) => this.ports.hostRoutes!.authorizeMoteGroupMember(member, routeId, context)
         } : {}),
-        ...(method === 'space.mote.group.discuss' ? { sendPeer: (request, verifyMembership) => this.call('agent.send', request, {
+        ...(method === 'space.mote.group.discuss' ? { sendPeer: (request, verifyMembership, recipientAuthority) => this.sendMoteGroupPeer(request, {
           ...context, assertCurrent: async () => { await assertCurrent(); await verifyMembership() }
-        }) } : {})
+        }, recipientAuthority) } : {})
       })
       return parseMoteGroupResult(method, result, input) as unknown as AgentMuxRpcResult<M>
     }
@@ -5246,18 +5246,40 @@ export class AgentMuxRpcService {
       'The original message Host is unavailable or changed. Keep this message and operation; no replacement owner received input.', 'CONTROL_UNAVAILABLE')
     return scopes[0]!
   }
+  private async sendMoteGroupPeer(input: AgentMuxRpcParams<'agent.send'>, context: AgentMuxRpcCallContext,
+    recipientAuthority?: HostRouteIdentity): Promise<AgentMuxRpcResult<'agent.send'>> {
+    if (!recipientAuthority) return this.call('agent.send', input, context)
+    const { target, expectedRecipientRuntimeId } = input
+    if (target.kind !== 'agent-session' || expectedRecipientRuntimeId !== recipientAuthority.runtimeId)
+      throw new AgentMuxError('The original Group discussion names a different peer Base.', 'MESSAGE_RECIPIENT_MISMATCH')
+    const peers = (await this.clients(undefined, { signal: context.signal })).filter(scope =>
+      scope.client.forwardRpc && scope.client.runtimeOwnerIdentity?.()?.runtimeId === recipientAuthority.runtimeId && !this.endpointUnverified(scope.client))
+    if (peers.length !== 1) throw new AgentMuxError('The original Group peer Base is unavailable or ambiguous. Keep the original discussion operation.', 'CONTROL_UNAVAILABLE')
+    const caller = this.requireCaller(await this.authenticated(context, true))
+    return this.send({ ...input, target: { ...target, hostId: peers[0]!.hostId } }, caller, context, recipientAuthority)
+  }
   private async forwardMessageRoute(route: AgentMessageRoute, p: Record<string, unknown>,
-    caller: Awaited<ReturnType<AgentMuxRpcService['authenticated']>>, context: AgentMuxRpcCallContext) {
+    caller: Awaited<ReturnType<AgentMuxRpcService['authenticated']>>, context: AgentMuxRpcCallContext, recipientAuthority?: HostRouteIdentity) {
     const owner = await this.messageRouteOwner(route)
     if (caller && caller.client !== owner.client) {
-      const { packet } = await caller.client.prepareFederatedMessage({ caller: { agentSessionId: caller.agentSessionId, capability: caller.capability },
+      const instance = recipientAuthority ? owner.client.runtimeOwnerIdentity?.() : undefined
+      if (recipientAuthority && (route.targetKeyFingerprint !== recipientAuthority.fingerprint || instance?.runtimeId !== recipientAuthority.runtimeId ||
+          !isDeepStrictEqual(await owner.client.agentMessageAuthority(), recipientAuthority)))
+        throw new AgentMuxError('The original Group peer Base connection presents a different key. Keep the original discussion operation.', 'HOST_ROUTE_KEY_MISMATCH')
+      const request: Parameters<AgentMuxClient['prepareFederatedMessage']>[0] = { caller: { agentSessionId: caller.agentSessionId, capability: caller.capability },
         ...(route.targetKeyFingerprint === undefined ? {} : { targetKeyFingerprint: route.targetKeyFingerprint }),
         ...(route.recipientInputEpoch===undefined?{}:{recipientInputEpoch:route.recipientInputEpoch}),
         target: { runtimeId: route.runtimeId!, agentSessionId: route.agentSessionId, runId: route.expectedRun.runId }, text: rpcText(p.text, 'Message text'), operationId: route.operationId, messageId: route.messageId,
         ...(p.application === undefined ? {} : { application: parseMessageApplication(p.application) }),
         ...(p.threadId === undefined ? {} : { threadId: rpcString(p.threadId, 'Thread ID') }), ...(p.correlationId === undefined ? {} : { correlationId: rpcString(p.correlationId, 'Correlation ID') }),
-        ...(p.replyTo === undefined ? {} : { replyTo: rpcString(p.replyTo, 'Reply source') }), sourceChannel: normalizeMessageChannel(p.sourceChannel ?? 'api') })
-      const receipt = await owner.client.forwardRpc!('message.federation.intake', { packet }, { ...(context.signal ? { signal: context.signal } : {}) })
+        ...(p.replyTo === undefined ? {} : { replyTo: rpcString(p.replyTo, 'Reply source') }), sourceChannel: normalizeMessageChannel(p.sourceChannel ?? 'api') }
+      const assertCurrent = async () => { context.signal?.throwIfAborted(); await context.assertCurrent?.() }
+      if (caller.client.forwardRpc) await assertCurrent()
+      const { packet } = caller.client.forwardRpc ? await caller.client.prepareFederatedMessage(request)
+        : await caller.client.prepareFederatedMessage(request, this.inputCallContext(context))
+      await assertCurrent()
+      const receipt = await owner.client.forwardRpc!('message.federation.intake', { packet }, { ...(context.signal ? { signal: context.signal } : {}) },
+        instance ? { runtimeId: instance.runtimeId, ownerInstanceId: instance.ownerInstanceId } : undefined)
       if (receipt.recipientInbox) await caller.client.recordFederatedInboxReceipt(receipt.recipientInbox)
       return receipt
     }
@@ -5294,7 +5316,8 @@ export class AgentMuxRpcService {
     try { return (await client.agentCreationAuthority()).runtimeId } catch { return undefined }
   }
 
-  private async send(p: Record<string, unknown>, caller: Awaited<ReturnType<AgentMuxRpcService['authenticated']>>, context: AgentMuxRpcCallContext) {
+  private async send(p: Record<string, unknown>, caller: Awaited<ReturnType<AgentMuxRpcService['authenticated']>>, context: AgentMuxRpcCallContext,
+    recipientAuthority?: HostRouteIdentity) {
     const target = rpcRecord(p.target)
     const expectedRuntimeId = p.expectedRecipientRuntimeId === undefined ? undefined : rpcString(p.expectedRecipientRuntimeId, 'Expected recipient Runtime ID')
     const assertRuntime = (actual: string | null | undefined) => {
@@ -5343,7 +5366,7 @@ export class AgentMuxRpcService {
       assertRuntime(routed.runtimeId)
       assertAgentMessageRouteIntent(routed, { messageId, intentDigest, target: target as AgentMuxRpcParams<'agent.send'>['target'] })
       if (expectedRun && expectedRun.runId !== routed.expectedRun.runId) throw new AgentMuxError('Expected Run conflicts with this original message route.', 'MESSAGE_RECIPIENT_MISMATCH')
-      return await this.forwardMessageRoute(routed, p, caller, context)
+      return await this.forwardMessageRoute(routed, p, caller, context, recipientAuthority)
     }
     // The retained operation belongs to the original local semantic endpoint.
     // It is checked before reading today's Tab/Region occupant, never by an
@@ -5412,7 +5435,7 @@ export class AgentMuxRpcService {
           : await recipientOwner.client.forwardRpc!('agent.send', input, originalContext)
       }
       if (expectedRun && expectedRun.runId !== recipientOwner.session.run.runId) throw new AgentMuxError('Expected Run does not match the original recipient.', 'MESSAGE_RECIPIENT_MISMATCH')
-      const messageAuthority = caller && caller.client !== recipientOwner.client ? await recipientOwner.client.agentMessageAuthority() : undefined
+      const messageAuthority = caller && caller.client !== recipientOwner.client ? recipientAuthority ?? await recipientOwner.client.agentMessageAuthority() : undefined
       const route = await routes.claimMessageRoute({ operationId, messageId, hostId: recipientOwner.hostId,
         ...(messageAuthority ? { targetKeyFingerprint: messageAuthority.fingerprint } : {}),
         runtimeId: recipientOwner.client.runtimeOwnerIdentity?.()?.runtimeId ?? null,
@@ -5421,7 +5444,7 @@ export class AgentMuxRpcService {
         target: target as AgentMuxRpcParams<'agent.send'>['target'], intentDigest })
       assertRuntime(route.runtimeId)
       if (expectedRun && expectedRun.runId !== route.expectedRun.runId) throw new AgentMuxError('Expected Run conflicts with the first concurrent message route.', 'MESSAGE_RECIPIENT_MISMATCH')
-      return await this.forwardMessageRoute(route, p, caller, context)
+      return await this.forwardMessageRoute(route, p, caller, context, recipientAuthority)
     }
     const durable = await recipientOwner.client.readAgentSession(recipientId)
     if (!durable) throw new AgentMuxError('Recipient Session is no longer retained.', 'UNKNOWN_AGENT_SESSION')

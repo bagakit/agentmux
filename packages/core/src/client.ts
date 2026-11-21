@@ -614,7 +614,8 @@ export class AgentMuxClient {
     targetKeyFingerprint?: string; recipientInputEpoch?: string;
     expectedRun?: AgentMuxRunRef;
     replySourceMessageId?: string; text: string; operationId: string; messageId: string; threadId?: string; correlationId?: string; replyTo?: string;
-    application?: AgentMuxMessageApplication; sourceChannel?: import('./types.js').AgentMessageChannel }): Promise<{ packet: AgentMuxSignedMessage; receipt: import('./agent-global-message-queue.js').AgentMuxMessageReceipt }> {
+    application?: AgentMuxMessageApplication; sourceChannel?: import('./types.js').AgentMessageChannel },
+    context: Pick<AgentInputCallContext, 'requestSignal' | 'assertCurrent'> = {}): Promise<{ packet: AgentMuxSignedMessage; receipt: import('./agent-global-message-queue.js').AgentMuxMessageReceipt }> {
     const author = await this.currentStoredAgentSession(input.caller.agentSessionId)
     this.resolveMessageAuthor(input.caller.capability, input.caller.agentSessionId, author)
     const identity = await this.agentMessageAuthority()
@@ -651,7 +652,11 @@ export class AgentMuxClient {
     const provenance = original?.provenance ?? await this.requireCreationAuthority().attestMessage({ agentSessionId: author.agentSessionId, runId: author.run.runId }, target, messagePacketDigest(payload), targetKeyFingerprint)
     const packet = parseSignedMessage({ ...payload, provenance })
     const receipt = await this.messageQueue.append({ ...packet.envelope, execution: packet.execution, sourceChannel: packet.sourceChannel }, { deliveryMode: 'outbox', provenance,
-      reauthorize: async () => { await this.authorizeRetainedAgentCaller(input.caller.capability, author.agentSessionId) } })
+      reauthorize: async () => {
+        context.requestSignal?.throwIfAborted()
+        await this.authorizeRetainedAgentCaller(input.caller.capability, author.agentSessionId)
+        await context.assertCurrent?.()
+      } })
     return { packet, receipt }
   }
 
