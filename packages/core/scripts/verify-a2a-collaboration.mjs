@@ -12,11 +12,17 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const read = path => readFile(resolve(root, path))
 const digest = async path => hash(await read(path))
 const scopes = Object.keys(collaborationTests)
+const compiledConsumers = {
+  'discovery-hosted': collaborationTests['discovery-hosted'],
+  discovery: 'packages/core/test/a2a-collaboration-cli.test.ts',
+  broadcast: 'packages/core/test/a2a-collaboration-cli.test.ts',
+  spawn: 'packages/core/test/a2a-collaboration-spawn-native.test.ts'
+}
 const args = process.argv.slice(2)
 const sourceOnly = args.includes('--source-only'), joining = args.includes('--join')
 const scope = args[args.indexOf('--scope') + 1]
 assert.ok(args.every((arg, index) => ['--source-only', '--join', '--scope'].includes(arg) || args[index - 1] === '--scope'), 'Unknown proof argument')
-assert.ok(joining ? !sourceOnly && !args.includes('--scope') : scopes.includes(scope), 'Use --scope discovery|broadcast|spawn [--source-only], or --join')
+assert.ok(joining ? !sourceOnly && !args.includes('--scope') : scopes.includes(scope), `Use --scope ${scopes.join('|')} [--source-only], or --join`)
 await mkdir(base, { recursive: true })
 const json = async path => JSON.parse(await read(path))
 async function unchanged(inputs) {
@@ -123,7 +129,8 @@ if (joining) {
     receipt.inputs = Object.fromEntries(known)
     await unchanged(receipt.inputs); receipt.sourcePassed = true
     if (!sourceOnly) {
-      const compiledTest = scope === 'spawn' ? 'packages/core/test/a2a-collaboration-spawn-native.test.ts' : 'packages/core/test/a2a-collaboration-cli.test.ts'
+      const compiledTest = compiledConsumers[scope]
+      assert.ok(compiledTest, 'A scope must name its owning compiled consumer: ' + scope)
       receipt.inputs[compiledTest] = await digest(compiledTest)
       receipt.compiled = await run('compiled-consumer', compiledTest, undefined, {
         AGENTMUX_TEST_COLLABORATION_SCOPE: scope,

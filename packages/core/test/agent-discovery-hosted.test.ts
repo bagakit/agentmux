@@ -1,16 +1,22 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { join } from 'node:path'
-import { AgentMuxClient } from '../src/client.js'
-import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
-import { AgentMuxError } from '../src/errors.js'
-import { connectHostedAgentMux } from '../src/hosted-client.js'
-import { AgentMuxHostedRuntimeService } from '../src/hosted-runtime-service.js'
 import type { AgentMuxRuntimeOwnerIdentity } from '../src/hosted-client-contract.js'
-import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
-import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import type { AgentMuxRpcResult } from '../src/public-rpc.js'
 import type { AgentMuxRpcCoreClient } from '../src/public-rpc-service.js'
-import { parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
+import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
+
+const qualification = process.env.AGENTMUX_TEST_COLLABORATION_SCOPE === 'discovery-hosted'
+const entry = qualification ? process.env.AGENTMUX_TEST_COLLABORATION_CORE : undefined
+const cliEntry = qualification ? process.env.AGENTMUX_TEST_COLLABORATION_CLI : undefined
+if (qualification && (!entry || !cliEntry)) throw new Error('Hosted discovery qualification requires the fresh compiled Core and CLI.')
+const core = entry
+  ? await import(/* @vite-ignore */ entry) as typeof import('../src/index.js')
+  : await import('../src/index.js')
+const { AgentMuxHostedRuntimeService } = entry
+  ? await import(/* @vite-ignore */ new URL('hosted-runtime-service.js', entry).href) as typeof import('../src/hosted-runtime-service.js')
+  : await import('../src/hosted-runtime-service.js')
+const { AgentMuxClient, AgentMuxControlServer, AgentMuxError, AgentMuxMemoryAgentSessionStore, connectAgentMuxRpc, connectHostedAgentMux } = core
 
 const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose(); vi.restoreAllMocks() })
@@ -40,7 +46,7 @@ async function fixture(ids = ['caller', 'peer-a', 'peer-b']) {
   const server = new AgentMuxControlServer({ socketPath: join(h.root, 'aggregate.sock'), coreClients: () => scopes })
   await server.start(); cleanup.push(() => server.stop())
   const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => rpc.dispose())
-  return { ...h, reads, connect, connectRuntime, service, sourceRpc, source, hosted, scopes, rpc, owner }
+  return { ...h, reads, connect, connectRuntime, service, sourceRpc, source, hosted, scopes, rpc, owner, aggregatePath: server.path }
 }
 
 it.each([{ ids: [] }, { ids: ['caller', 'peer-a', 'peer-b'] }])('reads the original namespace and discovers $ids before the Hosted bootstrap opens', async ({ ids }) => {
@@ -50,10 +56,23 @@ it.each([{ ids: [] }, { ids: ['caller', 'peer-a', 'peer-b'] }])('reads the origi
   await expect(h.hosted.readAgentMessageQueuePath()).resolves.toBe(h.client.agentMessageQueuePath())
   expect(h.reads).toHaveBeenCalledTimes(1)
   expect(h.connect).not.toHaveBeenCalled(); expect(h.connectRuntime).not.toHaveBeenCalled()
-  const parsed = await parseAgentMuxCliInvocation(['agent', 'ls', '--provider', 'codex', '--status', 'running'])
-  const page = await h.rpc.call('agent.ls', parsed.params)
-  expect(page.sessions.map(entry => entry.session.agentSessionId)).toEqual(ids)
-  expect(page.errors).toEqual([]); expect(page.nextCursor).toBeNull()
+  const args = ['agent', 'ls', '--provider', 'codex', '--status', 'running']
+  const listing = (async (): Promise<AgentMuxRpcResult<'agent.ls'>> => {
+    if (cliEntry) {
+      const result = await runCompiledObjectCli(args, objectCliEnvironment(h.root, {
+        AGENTMUX_TEST_OBJECT_CLI: cliEntry, AGENTMUX_RPC_ENDPOINT: 'unix://' + h.aggregatePath
+      }))
+      expect(result.code, result.stdout + result.stderr).toBe(0)
+      const receipt = JSON.parse(result.stdout)
+      expect(receipt).toMatchObject({ ok: true, operation: 'agent.ls' })
+      return receipt.result
+    }
+    const { parseAgentMuxCliInvocation } = await import('../src/agentmux-cli-commands.js')
+    const parsed = await parseAgentMuxCliInvocation(args)
+    return await h.rpc.call('agent.ls', parsed.params)
+  })()
+  await expect(listing).resolves.toMatchObject({ errors: [], nextCursor: null })
+  expect((await listing).sessions.map(entry => entry.session.agentSessionId)).toEqual(ids)
   expect(() => h.hosted.agentMessageQueuePath()).toThrow(incompleteCatalog)
   expect(h.inner.kernel.input).not.toHaveBeenCalled(); expect(h.inner.kernel.stop).not.toHaveBeenCalled()
 })
