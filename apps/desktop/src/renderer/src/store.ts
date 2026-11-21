@@ -2166,7 +2166,7 @@ function isGoalBusinessRequest(request: AgentMuxControlRequest): request is Extr
   return request.operation.startsWith('demand.')
 }
 
-function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord, 'planState' | 'planStateIssue' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis'>, retained?: DemandRecord): DemandRecord {
+function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord, 'planState' | 'planStateIssue' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis' | 'closeoutHandoff'>, retained?: DemandRecord): DemandRecord {
   const sameOwner = !demand.address || !retained?.address || demand.address.runtimeId === retained.address.runtimeId && demand.address.namespace === retained.address.namespace
   if (retained && sameOwner && demand.updatedAt < Math.max(retained.updatedAt, retained.delegationReadCut?.goalUpdatedAt ?? 0)) return retained
   const approvalObservations = demand.approvalObservations ?? (sameOwner ? retained?.approvalObservations : undefined)
@@ -2213,6 +2213,7 @@ function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord
     ...(demand.workRound === undefined ? {} : { workRound: demand.workRound }),
     ...(demand.cancelledAt === undefined ? {} : { cancelledAt: demand.cancelledAt }),
     ...(demand.closureBasis === undefined ? {} : { closureBasis: demand.closureBasis }),
+    ...(demand.closeoutHandoff === undefined ? {} : { closeoutHandoff: demand.closeoutHandoff }),
     sessionIds: [...demand.sessionIds],
     ...(demand.contentRefs === undefined ? {} : { contentRefs: [...demand.contentRefs] }),
     createdAt: demand.createdAt,
@@ -6329,9 +6330,13 @@ async function openGoalPmo(demandId: string, mode: 'open' | GoalDiscussionTaskMo
   const choice = mode === 'plan' ? {} : primaryMoteExecutorChoice(state)
   const key = mode === 'open' ? null : goalDiscussionRequestKey(demandId, mode)
   const held = key === null ? undefined : useAppStore.getState().goalDiscussionRequests[key]
+  const goal = state.demands[demandId], originalCloseout = mode === 'closeout' ? goal?.closeoutHandoff : undefined
+  const expectedCloseoutBasis = mode === 'closeout' ? originalCloseout?.basis ?? goal?.closureBasis : undefined
   const request = held === undefined || options?.newRequest
-    ? { goalId: demandId, mode, requestId: mintObjectId(), ...(choice.executorId ? { executorId: choice.executorId } : {}) }
+    ? { goalId: demandId, mode, requestId: originalCloseout?.operationId ?? mintObjectId(), ...(!originalCloseout && choice.executorId ? { executorId: choice.executorId } : {}),
+      ...(expectedCloseoutBasis ? { expectedCloseoutBasis } : {}) }
     : originalGoalDiscussionRequest(held, demandId, mode as GoalDiscussionTaskMode)
+  if (mode === 'closeout' && !request.expectedCloseoutBasis) throw controlFailure('CONTROL_UNAVAILABLE', 'Read the original Goal before handing off verification.')
   if (key !== null) {
     useAppStore.setState(current => ({ goalDiscussionRequests: { ...current.goalDiscussionRequests, ...(options?.newRequest && held ? { [JSON.stringify([demandId, mode, held.requestId])]: held } : {}), [key]: request as GoalDiscussionRequest } }))
     // The original local persistence owner confirms this action reference before any input.
@@ -6345,10 +6350,11 @@ async function openGoalPmo(demandId: string, mode: 'open' | GoalDiscussionTaskMo
   // then, open the request without guessing a Host from the current inventory.
   const entry = mode === 'plan' ? requestAgentConversationFloatingOpen(target?.agentSessionId ?? null, target?.hostId,
     'Planning request saved; reading its original Supervisor destination.') : undefined
-  const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.discuss', requestId: request.requestId, demandId, mode, ...(request.executorId ? { executorId: request.executorId } : {}) })
+  const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.discuss', requestId: request.requestId, demandId,
+    ...(mode === 'closeout' ? { mode, expectedCloseoutBasis: request.expectedCloseoutBasis! } : { mode }), ...(request.executorId ? { executorId: request.executorId } : {}) })
   if (result.operation !== 'demand.discuss') throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original discussion returned another operation.')
-  const goal = hostGoalRecord(result.demand)
-  useAppStore.setState(current => ({ demands: { ...current.demands, [goal.id]: demandRecordFromFilesystem(goal, current.demands[goal.id]) } }))
+  const savedGoal = hostGoalRecord(result.demand)
+  useAppStore.setState(current => ({ demands: { ...current.demands, [savedGoal.id]: demandRecordFromFilesystem(savedGoal, current.demands[savedGoal.id]) } }))
   if (key !== null && mode !== 'plan') {
     useAppStore.setState(current => {
       if (current.goalDiscussionRequests[key]?.requestId !== request.requestId) return current

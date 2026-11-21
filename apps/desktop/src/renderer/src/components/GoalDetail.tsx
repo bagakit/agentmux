@@ -6,7 +6,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import dialogueArtworkUrl from '@agentmux/client-ui/brand/illustrations/goals/demand-dialogue.png'
 import { GoalReadingOutline, type GoalReadingSection } from './GoalReadingOutline'
 import * as Menu from './DropdownMenu'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useAppStore } from '../store'
 import type { DemandProjection } from '../lib/global-demand-board'
@@ -43,7 +43,7 @@ const QUEUE_NAMES: Record<GoalStage, string> = { you: 'needs you', attention: 'n
 const SupervisorPaneIcon = semanticIconComponent('layout.open-right')
 const CopyLinkIcon = semanticIconComponent('action.copy-address')
 
-export function GoalDetail({ demand, freshness, onClose, onOpenMote, onGrill, onGrounding, onPlan, acknowledgementFeedback, onAcknowledgementFeedbackChange, motePending = null, moteError, onRetryMote, queue = null, onOpenGoal }: { freshness?: GoalFreshness | undefined; queue?: GoalQueuePosition | null; onOpenGoal?: (id: string) => void; demand: DemandProjection; onClose: () => void; onOpenMote: () => void; onGrill: () => void; onGrounding: () => void; onPlan: () => void; acknowledgementFeedback: GoalAcknowledgementFeedback; onAcknowledgementFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; moteError: { message: string; mode: 'open' | 'grill' | 'grounding' | 'plan' } | null; onRetryMote: () => void }) {
+export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenMote, onGrill, onGrounding, onPlan, acknowledgementFeedback, onAcknowledgementFeedbackChange, motePending = null, moteError, onRetryMote, queue = null, onOpenGoal }: { closeoutAction?: ReactNode; freshness?: GoalFreshness | undefined; queue?: GoalQueuePosition | null; onOpenGoal?: (id: string) => void; demand: DemandProjection; onClose: () => void; onOpenMote: () => void; onGrill: () => void; onGrounding: () => void; onPlan: () => void; acknowledgementFeedback: GoalAcknowledgementFeedback; onAcknowledgementFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; moteError: { message: string; mode: 'open' | 'grill' | 'grounding' | 'plan' } | null; onRetryMote: () => void }) {
   const updateDemand = useAppStore((state) => state.updateDemand)
   const deleteDemand = useAppStore((state) => state.deleteDemand)
   const draft = useAppStore(useShallow(state => { const drafts = state.goalEditDrafts[demand.id]; return { title: drafts?.title, description: drafts?.description, tags: drafts?.tags } }))
@@ -366,6 +366,7 @@ export function GoalDetail({ demand, freshness, onClose, onOpenMote, onGrill, on
             </div>
             <p className="goals-detail__edit-status" aria-live="polite">{hasEditDraft ? draftIssue ? 'Edits kept · Save unconfirmed' : 'Unsaved edits' : null}</p>
           </header>
+          {closeoutAction}
           {freshness ? <GoalFreshnessBanner freshness={freshness} /> : null}
           {copyIssue ? <p className="goals-service" role="status">Link could not be copied. {copyIssue}</p> : null}
           {moteError?.mode !== 'open' ? requestFeedback : null}
@@ -391,7 +392,8 @@ export function GoalDetail({ demand, freshness, onClose, onOpenMote, onGrill, on
               {timelineReading?.kind === 'confirmation' ? <Button type="button" onClick={returnToTimeline}>Back to event</Button> : null}
               <GoalAlignment emphasis={fact.source.kind === 'definition' || fact.source.kind === 'results' ? fact.source.kind : null}
                 feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange}
-                demand={demand} onGrill={onGrill} onGrounding={onGrounding} motePending={motePending} />
+                demand={demand} onGrill={onGrill} onGrounding={onGrounding} motePending={motePending}
+                closeoutFirst={Boolean(closeoutAction) && demand.closeoutHandoff?.delivery !== 'confirmed'} />
               <GoalClosure key={demand.id} goal={demand} />
             </div>
           </section>

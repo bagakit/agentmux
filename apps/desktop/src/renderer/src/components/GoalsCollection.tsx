@@ -81,7 +81,7 @@ function BoardNextOwner({ row, demand }: { row: GoalResponsibilityRow; demand: D
 }
 
 /** One Goal reading unit shared by the list and board. */
-export function GoalRow({ demand, freshness, selected, selectedSessionId, acknowledgementFailed, stageChanged, onSelect, compact = false, board = false }: { board?: boolean; demand: DemandProjection; freshness?: GoalFreshness | undefined; selected: boolean; selectedSessionId: string | null; acknowledgementFailed: boolean; stageChanged: boolean; onSelect: (row: HTMLDivElement, section?: 'results') => void; compact?: boolean }) {
+export function GoalRow({ demand, closeoutAction, freshness, selected, selectedSessionId, acknowledgementFailed, stageChanged, onSelect, compact = false, board = false }: { board?: boolean; demand: DemandProjection; closeoutAction?: ReactNode; freshness?: GoalFreshness | undefined; selected: boolean; selectedSessionId: string | null; acknowledgementFailed: boolean; stageChanged: boolean; onSelect: (row: HTMLDivElement, section?: 'results') => void; compact?: boolean }) {
   const teamDescriptionId = useId(), freshnessId = useId()
   const inHistory = freshness?.stage === 'history'
   const descriptions = [freshness ? freshnessId : undefined, demand.supervisorSessionId || demand.assigneeSessionIds?.length ? teamDescriptionId : undefined].filter(Boolean).join(' ') || undefined
@@ -145,7 +145,7 @@ export function GoalRow({ demand, freshness, selected, selectedSessionId, acknow
       : <ThemeNavigationDisclosureIcon className="goals-row__open" size={14} aria-hidden="true" />}
     {board && link && copiedLink === link ? <span className="goals-visually-hidden" role="status">Goal link copied</span> : null}
   </div>
-  return board ? <ContextMenu.Root modal={false} onOpenChange={open => { if (open) setCopiedLink(undefined) }}>
+  const openCard = board ? <ContextMenu.Root modal={false} onOpenChange={open => { if (open) setCopiedLink(undefined) }}>
     <ContextMenu.Trigger asChild>{row}</ContextMenu.Trigger>
     <DocumentOverlayPortal component={ContextMenu.Portal}>
       <ContextMenu.Content className="tab-context-menu" collisionPadding={8} aria-label="Goal card actions"
@@ -156,6 +156,7 @@ export function GoalRow({ demand, freshness, selected, selectedSessionId, acknow
       </ContextMenu.Content>
     </DocumentOverlayPortal>
   </ContextMenu.Root> : row
+  return closeoutAction ? <div className="goals-row-with-action">{openCard}{closeoutAction}</div> : openCard
 }
 
 /** The grouped list, the work-status board and the empty states of the same filtered collection. */

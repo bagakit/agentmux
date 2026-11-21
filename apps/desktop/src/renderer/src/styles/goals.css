@@ -220,6 +220,12 @@
 .goals-board-column > header > span { font-variant-numeric: tabular-nums; }
 .goals-board-column .goals-row { gap: var(--sp-3); min-height: 0; padding: var(--sp-3) var(--sp-4); margin-bottom: var(--sp-2); background: var(--surface-1); border: 1px solid var(--line-soft); }
 .goals-board-column .goals-row:hover, .goals-board-column .goals-row--selected { background: var(--surface-2); border-color: var(--line); }
+.goals-row-with-action { margin-bottom: var(--sp-2); }
+.goals-board-column .goals-row-with-action .goals-row { margin-bottom: 0; border-radius: var(--radius) var(--radius) 0 0; }
+.goals-row-with-action > .goal-closeout-handoff { padding: var(--sp-2) var(--sp-4); border: 1px solid var(--line-soft); border-top: 0; border-radius: 0 0 var(--radius) var(--radius); background: var(--surface-1); }
+.goal-closeout-handoff { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); color: var(--text-2); font-size: var(--fs-meta); overflow-wrap: anywhere; }
+.goal-closeout-handoff > button { max-width: 100%; min-inline-size: 0; white-space: normal; text-align: start; }
+.goals-detail .goal-closeout-handoff { margin-bottom: var(--sp-3); }
 .goals-board-column .goals-row + .goals-row::before { content: none; }
 .goals-board-column .goals-row__copy { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
 .goals-board-column .goals-row__copy > strong { font-size: var(--fs-body); font-weight: 600; }

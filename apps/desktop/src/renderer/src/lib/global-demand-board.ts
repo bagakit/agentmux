@@ -67,6 +67,7 @@ export type DemandRecord = {
   workRound?: number
   cancelledAt?: number
   closureBasis?: string
+  closeoutHandoff?: import('@agentmux/demand/goals').GoalCloseoutHandoff
   grounding?: DemandGrounding
 }
 

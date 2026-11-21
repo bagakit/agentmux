@@ -14,6 +14,9 @@ import { useAppStore } from '../store'
 import { executionFocusSessionId } from '../lib/agent-focus'
 import { DEMAND_STATUS_IDS, DEMAND_STATUS_LABELS, goalBoardColumns, projectDemands, type DemandProjection, type DemandStatus } from '../lib/global-demand-board'
 import { useGoalFreshness } from '../lib/goal-freshness'
+import { goalConclusion } from '@agentmux/demand/goals'
+import { GoalCloseoutHandoff } from './GoalCloseoutHandoff'
+import type { GoalDiscussionTaskMode } from '../lib/goal-discussion-request'
 import { requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
 import { DIRECT_GOAL_TITLE, directGoalRequest, retryDirectGoal, saveDirectGoal, startDirectGoal, subscribeDirectGoalRequest } from '../lib/goals-direct-pmo'
 import { GoalActiveTickets } from './GoalActiveTickets'
@@ -64,8 +67,10 @@ export function GlobalBoardSurface() {
   const assigneeIds = assigneeEntries.filter((_value, index) => index % 2 === 0)
   const assigneeName = (id: string) => { const index = assigneeIds.indexOf(id); return index < 0 ? `${id} · Unavailable` : assigneeEntries[index * 2 + 1]! }
   const [historyLimit, setHistoryLimit] = useState(() => resolveGoalsPreferences(config?.goals).showFinished ? historyPageSize : 0)
-  const [moteErrors, setMoteErrors] = useState<Record<string, { message: string; mode: 'open' | 'grill' | 'grounding' | 'plan' }>>({})
-  const [motePending, setMotePending] = useState<Record<string, 'open' | 'grill' | 'grounding' | 'plan'>>({})
+  const [moteErrors, setMoteErrors] = useState<Record<string, { message: string; mode: 'open' | GoalDiscussionTaskMode }>>({})
+  const [motePending, setMotePending] = useState<Record<string, 'open' | GoalDiscussionTaskMode>>({})
+  const selectedMotePending = selectedDemandId ? motePending[selectedDemandId] : undefined
+  const selectedMoteError = selectedDemandId ? moteErrors[selectedDemandId] : undefined
   const [acknowledgementFeedback, setAcknowledgementFeedback] = useState<Record<string, GoalAcknowledgementFeedback>>({})
   const moteRequests = useRef(new Set<string>())
   const newGoalRef = useRef<HTMLButtonElement>(null)
@@ -146,12 +151,12 @@ export function GlobalBoardSurface() {
       else newGoalRef.current?.focus()
     })
   }
-  async function openMote(demandId: string, mode?: 'grill' | 'grounding' | 'plan') {
+  async function openMote(demandId: string, mode?: GoalDiscussionTaskMode) {
     if (moteRequests.current.has(demandId)) return
     moteRequests.current.add(demandId); setMotePending(current => ({ ...current, [demandId]: mode ?? 'open' }))
     try {
       const tabId = mode ? await requestDemandPmoTask(demandId, mode) : await openDemandPmo(demandId)
-      if (tabId) requestPmoTeamsTopicFloatingOpen({ targetTabId: tabId })
+      if (tabId && mode !== 'closeout') requestPmoTeamsTopicFloatingOpen({ targetTabId: tabId })
       setMoteErrors(current => { const next = { ...current }; delete next[demandId]; return next })
     } catch (error) { setMoteErrors(current => ({ ...current, [demandId]: { mode: mode ?? 'open', message: error instanceof Error ? error.message : String(error) } })) }
     finally { moteRequests.current.delete(demandId); setMotePending(current => { const next = { ...current }; delete next[demandId]; return next }) }
@@ -166,7 +171,14 @@ export function GlobalBoardSurface() {
     if (projectFilter !== 'all' && !project) setProjectFilter('all')
     void startDirectGoal(project)
   }
-  function renderRow(demand: DemandProjection) { return <GoalRow key={demand.id} board={view === 'board' && !selectedDemandId} demand={demand} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={Boolean(selectedDemandId)} onSelect={(row, section) => { selectedRowRef.current = row; setSelectedDemand(demand.id, section) }} /> }
+  function closeoutAction(demand: DemandProjection) {
+    if (!demand.closeoutHandoff && (!demand.closureBasis || goalConclusion(demand).kind !== 'marked-done')) return null
+    return <GoalCloseoutHandoff goalId={demand.id} delivery={demand.closeoutHandoff?.delivery} pending={Boolean(motePending[demand.id])}
+      error={moteErrors[demand.id]?.mode === 'closeout' ? moteErrors[demand.id]?.message : undefined}
+      onHandoff={() => void openMote(demand.id, 'closeout')} onOpen={() => void openMote(demand.id)} />
+  }
+  function renderRow(demand: DemandProjection) { return <GoalRow key={demand.id} board={view === 'board' && !selectedDemandId} demand={demand}
+    closeoutAction={!selectedDemandId && view === 'board' ? closeoutAction(demand) : null} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={Boolean(selectedDemandId)} onSelect={(row, section) => { selectedRowRef.current = row; setSelectedDemand(demand.id, section) }} /> }
 
   return <section ref={surfaceRef} data-desktop-goals-view className={`global-board-surface goals-surface${selectedDemandId ? ' goals-surface--detail-open' : ''}`} onKeyDown={(event) => {
     const row = (event.target as HTMLElement).closest<HTMLElement>('.goals-collection [data-demand-id]')
@@ -229,6 +241,7 @@ export function GlobalBoardSurface() {
     {selectedDemand ? <GoalDetail
       key={selectedDemand.id}
       demand={selectedDemand}
+      closeoutAction={closeoutAction(selectedDemand)}
       freshness={freshness.get(selectedDemand.id)}
       acknowledgementFeedback={acknowledgementFeedback[selectedDemand.id] ?? EMPTY_GOAL_ACKNOWLEDGEMENT}
       onAcknowledgementFeedbackChange={(patch) => setAcknowledgementFeedback(current => ({ ...current, [selectedDemand.id]: { ...(current[selectedDemand.id] ?? EMPTY_GOAL_ACKNOWLEDGEMENT), ...patch } }))}
@@ -237,8 +250,8 @@ export function GlobalBoardSurface() {
       onGrill={() => void openMote(selectedDemand.id, 'grill')}
       onGrounding={() => void openMote(selectedDemand.id, 'grounding')}
       onPlan={() => void openMote(selectedDemand.id, 'plan')}
-      motePending={motePending[selectedDemand.id] ?? null}
-      moteError={moteErrors[selectedDemand.id] ?? null}
+      motePending={selectedMotePending === 'closeout' ? null : selectedMotePending ?? null}
+      moteError={selectedMoteError && selectedMoteError.mode !== 'closeout' ? { mode: selectedMoteError.mode, message: selectedMoteError.message } : null}
       onRetryMote={() => { const mode = moteErrors[selectedDemand.id]?.mode; void openMote(selectedDemand.id, mode === 'open' ? undefined : mode) }}
       queue={queue}
       onOpenGoal={setSelectedDemand}

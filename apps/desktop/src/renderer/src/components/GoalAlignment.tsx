@@ -43,7 +43,7 @@ export function GoalAcknowledgementRecovery({ goalId, feedback, onFeedbackChange
   return failure ? <div className="goals-service" role="status" data-goal-acknowledgement-failure>{failure.attempt.kind === 'confirm' ? 'Goal confirmation' : 'Result acceptance'} is unconfirmed. Your goal and current work are kept. <span>{failure.message}</span><Button type="button" variant="primary" disabled={pending} onClick={() => void reload()}>Reload current proposal</Button>{reloadError ? <span>Reload failed: {reloadError}</span> : null}</div> : null
 }
 
-export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePending = null, feedback, onFeedbackChange }: { demand: DemandProjection; emphasis?: 'definition' | 'results' | null; onGrill: () => void; onGrounding: () => void; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; feedback: GoalAcknowledgementFeedback; onFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void }) {
+export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePending = null, closeoutFirst = false, feedback, onFeedbackChange }: { demand: DemandProjection; emphasis?: 'definition' | 'results' | null; onGrill: () => void; onGrounding: () => void; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; closeoutFirst?: boolean; feedback: GoalAcknowledgementFeedback; onFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void }) {
   const confirmDemandGoal = useAppStore((state) => state.confirmDemandGoal)
   const acceptDemandResult = useAppStore((state) => state.acceptDemandResult)
   const recipient = useGoalDiscussionRecipient(demand.id)
@@ -104,13 +104,17 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
   const missingDoneReport = conclusion.kind === 'marked-done' && !grounding
   const needsDefinition = focus === 'definition' || focus === 'results' && missingDoneReport && !alignment?.confirmedAt
   const useBrief = missingDoneReport && !alignment && Boolean(demand.description.trim())
-  const goalRequestButton = conclusion.closed ? null : <button type="button" className={!failure && needsDefinition && (!alignment || confirmIssue) ? 'primary-button' : 'small-button'} data-goal-grill disabled={Boolean(motePending)} onClick={onGrill}>{motePending === 'grill' ? 'Sending request…' : useBrief ? 'Draft criteria from brief' : recipient.requestLabel('grill')}</button>
+  const goalRequestButton = conclusion.closed ? null : <button type="button" className={!closeoutFirst && !failure && needsDefinition && (!alignment || confirmIssue) ? 'primary-button' : 'small-button'} data-goal-grill disabled={Boolean(motePending)} onClick={onGrill}>{motePending === 'grill' ? 'Sending request…' : useBrief ? 'Draft criteria from brief' : recipient.requestLabel('grill')}</button>
   const goalRequestNote = conclusion.closed ? null : <span className="goals-request-action goals-caption">{recipient.description}</span>
-  const resultRequest = !conclusion.closed && alignment?.confirmedAt ? <button type="button" className={!failure && focus === 'results' && demand.status === 'done' && !grounding ? 'primary-button' : 'small-button'} data-goal-grounding disabled={Boolean(motePending)} onClick={onGrounding}>{motePending === 'grounding' ? 'Sending request…' : recipient.requestLabel('grounding')}</button> : null
+  const resultRequest = !conclusion.closed && alignment?.confirmedAt ? <button type="button" className={!closeoutFirst && !failure && focus === 'results' && demand.status === 'done' && !grounding ? 'primary-button' : 'small-button'} data-goal-grounding disabled={Boolean(motePending)} onClick={onGrounding}>{motePending === 'grounding' ? 'Sending request…' : recipient.requestLabel('grounding')}</button> : null
   const unknownDecision = grounding?.unknownDecision
   const closingReasons = new Map(unknownDecision?.checks.map(check => [check.criterionId, check.reason]))
-  const needsDecision = demand.status === 'in_review' && (canCloseWithUnknown || gapIssue === null)
-  const reportCaption = accepted ? unknownDecision ? 'Closed with unverified results' : hasGaps ? 'Accepted with gaps' : 'Accepted by you'
+  const needsDecision = demand.status === 'in_review' && (canCloseWithUnknown || gapIssue === null &&
+    (hasGaps || demand.closeoutHandoff?.delivery !== 'confirmed'))
+  const delegatedResult = accepted && demand.closures?.some(closure => closure.by.kind === 'agent' &&
+    closure.result?.submissionId === grounding?.submissionId && closure.result?.acceptedAt === grounding?.acceptedAt)
+  const reportCaption = accepted ? unknownDecision ? 'Closed with unverified results' : hasGaps ? 'Accepted with gaps' :
+    delegatedResult ? 'Verified by Mote' : 'Accepted by you'
     : stale ? 'Report needs updating' : needsDecision ? 'Your decision needed' : 'Agent report · Not accepted yet'
   const reportState = accepted ? unknownDecision ? 'closed-unverified' : hasGaps ? 'accepted-with-gaps' : 'accepted' : stale ? 'stale' : 'reported'
   const reportActions = grounding ? <>
@@ -119,14 +123,14 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
     {accepted ? <p className="goals-caption" data-goal-completion-state>{demand.status === 'done' ? 'Goal finished · Results and original work are kept.' : 'Results accepted · Goal remains open.'}</p> : null}
     <div className="goals-inline-actions">
       {!failure && alignment && gapIssue === null && !conclusion.closed && demand.status !== 'done' ? <button type="button" className={focus === 'results' ? 'primary-button' : 'small-button'} data-goal-finish disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps, finish: true, workRound })}>{pending ? 'Saving…' : accepted ? 'Finish goal' : hasGaps ? 'Accept with gaps and finish' : 'Accept and finish'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
-      {!failure && !accepted && alignment && gapIssue === null ? <button type="button" className={focus === 'results' && demand.status === 'done' ? 'primary-button' : 'small-button'} {...(hasGaps ? { 'data-goal-accept-gaps': true } : { 'data-goal-accept': true })} disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps })}>{pending ? 'Saving…' : hasGaps ? 'Accept results, keep gaps' : 'Accept results'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
+      {!failure && !accepted && alignment && gapIssue === null ? <button type="button" className={!closeoutFirst && focus === 'results' && demand.status === 'done' ? 'primary-button' : 'small-button'} {...(hasGaps ? { 'data-goal-accept-gaps': true } : { 'data-goal-accept': true })} disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps })}>{pending ? 'Saving…' : hasGaps ? 'Accept results, keep gaps' : 'Accept results'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
       {!failure && canCloseWithUnknown ? <Button type="button" disabled={pending} onClick={openCloseout}>Close with unverified results</Button> : null}
       {resultRequest}
     </div>
     {!accepted && gapIssue === null && !conclusion.closed && demand.status !== 'done' ? <p className="goals-caption">Accept and finish also closes the goal.</p> : null}
   </> : null
   const definitionActions = <div className="goals-inline-actions">
-    {!conclusion.closed && !failure && alignment && !alignment.confirmedAt && !confirmIssue ? <button type="button" className={needsDefinition ? 'primary-button' : 'small-button'} data-goal-confirm disabled={pending}
+    {!conclusion.closed && !failure && alignment && !alignment.confirmedAt && !confirmIssue ? <button type="button" className={!closeoutFirst && needsDefinition ? 'primary-button' : 'small-button'} data-goal-confirm disabled={pending}
       aria-label={pending || !supervisor ? undefined : `Confirm goal and let ${supervisor.name ?? supervisor.label} continue`}
       onClick={() => {
         const target = supervisor?.subject
