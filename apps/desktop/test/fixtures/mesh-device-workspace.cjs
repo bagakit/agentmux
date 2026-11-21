@@ -21,7 +21,9 @@ async function exercise() {
     assert.equal(await readPaired(), null, 'Reading an unpaired profile does not create a key')
     assert.equal(BrowserWindow.getAllWindows().length, 0)
   }
-  const open = () => openMeshDeviceWindow(url, join(work, 'mobile'))
+  const confirmations = []
+  const open = () => openRemoteViewForDevices({}, url, join(work, 'mobile'),
+    readPaired ? link => confirmations.push(link) : undefined)
   await Promise.all([open(), open()])
   assert.equal(BrowserWindow.getAllWindows().length, 1)
   let window = existingMeshDeviceWindow(url)
@@ -64,6 +66,7 @@ async function exercise() {
   if (readPaired) assert.equal(await readPaired().catch(() => null), null, 'An existing but unapproved key cannot read the Node')
   assert.equal(window.isDestroyed(), false, 'An unapproved automatic opening retains the pairing window')
   assert.equal(await ev("document.body.innerText.includes('Original device agent')"), false)
+  if (readPaired) assert.deepEqual(confirmations, [], 'The loaded window has no pairing receipt before approval')
   const approval = once(process, 'message')
   process.send({ publicKey })
   const qualifications = (await approval)[0]
@@ -71,6 +74,7 @@ async function exercise() {
   await clickText('重新连接')
   await waitFor(liveWorkface(new URL(url).host), 'authorized original Gateway workface')
   if (readPaired) {
+    assert.deepEqual(confirmations, [url], 'Only the exact saved offer reports the approved connection')
     const original = await ev('window.readOriginalDeviceWorkface(crypto.randomUUID())')
     await assert.rejects(openRemoteView({}, { expectedRuntimeId: 'another-runtime', deviceLinks: [url] }, join(work, 'mobile')))
     assert.equal(window.isDestroyed(), false, 'Refusing a foreign Runtime retains the existing workface')

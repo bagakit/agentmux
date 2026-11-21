@@ -20,18 +20,37 @@ app.whenReady().then(async()=>{try{
  if (scenario === '--mesh-device-pairing') {
    await window.loadURL(url + '?scenario=mesh-device-pairing')
    for (let i = 0; i < 120 && !await evaluate("document.querySelector('.mesh-devices-action')?.checkVisibility()"); i++) await delay(50)
-   await evaluate("document.querySelector('.mesh-devices-action').click()")
+   const read = async expression => {
+     for (let i = 0; i < 120; i++) { if (await evaluate(expression)) return; await delay(50) }
+     throw Error(expression)
+   }
+   const select = async selector => {
+     await read(`document.querySelector(${JSON.stringify(selector)})?.checkVisibility()`)
+     await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`)
+   }
+   const detail = '[aria-label="Selected device endpoint"]'
+   const view = detail + ' .mesh-explorer__detail-actions button:last-child'
+   await select('[data-mesh-device=paired-publisher]')
+   await read(`document.querySelector(${JSON.stringify(view)})?.textContent === 'View in Devices'`)
+   await evaluate(`document.querySelector(${JSON.stringify(detail)}).scrollIntoView({ block: 'center' })`)
+   await frame('device-entry-from-map-wide')
+   await select(view)
    const paired = "document.querySelector('[data-cluster-host=studio]')?.textContent"
-   const ready = `${paired}?.includes('Relay verified') && ${paired}?.includes('Resources unavailable')`
-   for (let i = 0; i < 120 && !await evaluate(ready); i++) await delay(50)
-   assert.equal(await evaluate(ready), true)
+   await read(`${paired}?.includes('Relay verified') && ${paired}?.includes('Resources unavailable')`)
+   const row = '[data-cluster-host=studio] .cluster-machine-disclosure'
+   await read(`document.querySelector('${row}')?.getAttribute('aria-expanded') === 'true'`)
    assert.equal(await evaluate("document.querySelectorAll('.cluster-machine').length"), 3)
    assert.equal(await evaluate("document.querySelector('[data-cluster-page=devices]').textContent.includes('Identity unconfirmed')"), true)
    assert.equal(await evaluate("document.querySelector('.cluster-machines-hero__content strong').textContent"), '2 devices · 1 unconfirmed link')
-   await frame('device-pairing-wide-dark')
+   await frame('device-entry-original-row-wide')
+   await select('[data-settings-target=remote-execution]')
+   await read('document.querySelector("[data-quick-task=open-device]")?.checkVisibility()')
+   await frame('device-entry-from-quick-wide')
+   await select('[data-quick-task=open-device]')
+   await read('document.querySelector("[data-cluster-page=devices]")?.checkVisibility()')
    window.setContentSize(530, 900)
    await evaluate("meshFixture.theme('light')")
-   await frame('device-pairing-narrow-light')
+   await frame('device-entry-directory-narrow')
    receipt.passed = true
    return
  }
@@ -423,9 +442,10 @@ app.whenReady().then(async()=>{try{
    await click(task('bindings'))
    await frame('cluster-quick-continue-dark')
    await back()
-   await click(task('mesh-access-work'))
-   await frame('cluster-quick-open-dark')
-   await back()
+   await click(task('open-device'))
+   await until('document.querySelector("[data-cluster-page=devices]")?.checkVisibility()')
+   await frame('cluster-quick-devices-dark')
+   await click(page('remote-execution'))
    await click(task('mesh-join'))
    await frame('cluster-quick-join-dark')
    await back()

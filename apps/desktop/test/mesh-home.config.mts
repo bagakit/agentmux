@@ -8,7 +8,8 @@ mkdirSync(evidence, { recursive: true })
 process.env.AGENTMUX_RESOURCE_LIBRARY_SECTION = 'hosts'
 const mutant = process.env.AGENTMUX_MESH_HOME_MUTANT
 const mutations: Record<string, [string, string, string]> = {
-  'wrong-quick-task': ['MeshSettingsPane.tsx', "onNavigate('remote-execution', 'mesh-join')", "onNavigate('remote-execution', 'mesh-access-work')"],
+  'lose-saved-device-address': ['MeshSettingsPane.tsx', "onNavigate('devices', savedDeviceSettingsField(id))", "onNavigate('devices', 'unrelated-device')"],
+  'wrong-quick-task': ['MeshSettingsPane.tsx', "onNavigate('remote-execution', 'mesh-join')", "onNavigate('remote-execution', 'mesh-share')"],
   'wrong-remote-view': ['ClusterMachinesPane.tsx', 'api.ui.openMeshDevice(original)', "api.ui.openMeshDevice({ hostId: 'unrelated' })"],
   'drop-alternate-carrier': ['ClusterMachinesPane.tsx', 'candidates: carriers.map(entry => entry.target)', 'candidates: carriers.slice(0, 1).map(entry => entry.target)'],
   'devices-link-stays-in-mesh': ['MeshSettingsPane.tsx', "onNavigate('devices')", "onNavigate('hosts')"],

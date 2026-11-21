@@ -82,6 +82,7 @@ try {
     'merge-signed-input-scopes': ['return { promptInput, terminalInput }', 'return { promptInput, terminalInput: promptInput || terminalInput }'],
     'drop-unavailable-stages': ['failures: error.failures', 'failures: []'],
     'drop-deadline-stages': ['new RemoteViewOpeningUnavailable(openingTimeout, failures)', 'new RemoteViewOpeningUnavailable(openingTimeout, [])'],
+    'omit-pairing-confirmation': ['notify?.(url)', 'void url'],
     'skip-paired-device-read': ['signal.throwIfAborted()', 'return null'],
   }
   assert(!mutant || ignoreExplicitFirstState || Object.hasOwn(mutations, mutant), 'Unknown Remote View mutant')

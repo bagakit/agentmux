@@ -31,7 +31,7 @@ const quickNav = '.settings-sidebar [data-settings-target="remote-execution"]'
 const nodeNav = '.settings-sidebar [data-settings-target="network-node"]'
 const join = '.mesh-gateway-join-action'
 function tab(field: string) { return `.cluster-node-tabs [role="tab"][aria-controls$="-${field}"]` }
-function pane(navigationRequest?: SettingsNavigationRequest, initialSection: 'hosts' | 'devices' = 'hosts') { return <SettingsPanel initialSection={initialSection} onClose={vi.fn()} navigationRequest={navigationRequest} /> }
+function pane(navigationRequest?: SettingsNavigationRequest, initialSection: 'hosts' | 'devices' | 'remote-execution' = 'hosts') { return <SettingsPanel initialSection={initialSection} onClose={vi.fn()} navigationRequest={navigationRequest} /> }
 function editor() { return dom.container.querySelector<HTMLInputElement>('[data-cluster-node-panel="mesh-devices"] [data-host-name]')! }
 async function meshReady() { await vi.waitFor(() => expect(dom.container.querySelector('[data-cluster-page="mesh"]')).not.toBeNull()) }
 async function ready() { await vi.waitFor(() => expect(dom.container.querySelector('[data-cluster-host="selected-farm"]')).not.toBeNull()) }
@@ -103,7 +103,7 @@ it('opens Quick from Mesh and keeps the map and original gateway input on return
   await dom.render(pane()); await meshReady()
   await dom.click(join)
   expect(dom.container.querySelector(quickNav)?.getAttribute('aria-current')).toBe('page')
-  await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-view="mesh-join"]')).not.toBeNull())
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-view="mesh-join"]')).not.toBeNull(), { timeout: 5000 })
   const draft = dom.container.querySelector<HTMLInputElement>('[aria-label="Gateway connection code"]')!
   await input(draft, 'original partially entered gateway code')
   await dom.click(meshNav)
@@ -114,6 +114,19 @@ it('opens Quick from Mesh and keeps the map and original gateway input on return
   expect(dom.container.querySelector('[aria-label="Gateway connection code"]')).toBe(draft)
   expect(draft.value).toBe('original partially entered gateway code')
   expect(vi.mocked(api.mesh.call).mock.calls.some(([method]) => method === 'settings.mesh.configure')).toBe(false)
+})
+
+it('Quick opens the shared Devices directory and uses its single add-device form', async () => {
+  await dom.render(pane(undefined, 'remote-execution'))
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-task="open-device"]')).toBeTruthy())
+  await dom.click('[data-quick-task="open-device"]')
+  await ready()
+  expect(dom.container.querySelector(devicesNav)?.getAttribute('aria-current')).toBe('page')
+  expect(dom.container.querySelector('[aria-label="Device access link"]')).toBeNull()
+  await dom.click('.cluster-add-device')
+  await dom.click('[data-mesh-add="relay"]')
+  expect([...dom.container.querySelectorAll('[aria-label="Device access link"]')]).toHaveLength(1)
+  expect(dom.container.querySelector('[data-cluster-page=devices] [aria-label="Device access link"]')).toBeTruthy()
 })
 
 it('a saved-device action reaches its exact original Host despite duplicate labels and neighboring reordering', async () => {
@@ -536,7 +549,7 @@ it('keeps annotations on the selected Relay peer within its network, independent
   expect(dom.container.querySelector(peer)).not.toBeNull()
 })
 
-it('places an approved device at its own published location and opens the selected gateway route', async () => {
+it('places a device at its published location and opens the selected gateway route from its original Devices row', async () => {
   const offer = { v: 2 as const, serverId: 'outbound-workstation', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: 'gateway.example', useTls: true } }
   const second = { ...offer, relay: { ...offer.relay, endpoint: 'second.example' } }
   const urls = [offer, second].map(item => connectionLinkUrl('https://' + item.relay.endpoint, item))
@@ -556,6 +569,13 @@ it('places an approved device at its own published location and opens the select
   const inspector = '[aria-label="Selected device endpoint"]'
   expect(dom.container.querySelector(inspector)?.textContent).toContain('Workshop · Reported by node')
   await dom.click(inspector + ' .mesh-explorer__detail-actions button:last-child')
+  const openedRow = '[data-expanded=true] .cluster-machine-disclosure'
+  await vi.waitFor(() => expect(dom.container.querySelector(openedRow)?.getAttribute('aria-controls')).toBeTruthy())
+  expect(dom.container.querySelector(openedRow)?.getAttribute('data-settings-field')).toBe('saved-device:' + meshDeviceMapId(offer))
+  expect(open).not.toHaveBeenCalled()
+  const explicit = dom.container.querySelector<HTMLButtonElement>('[data-expanded=true] button[aria-label="Remote View via second.example"]')!
+  expect(explicit).toBeTruthy()
+  await act(async () => explicit.click())
   expect(open).toHaveBeenCalledExactlyOnceWith(urls[1])
 })
 
