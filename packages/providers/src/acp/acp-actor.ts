@@ -67,7 +67,7 @@ type AcpActorSnapshot = { state: 'initializing' } |
   { state: 'authentication-required' | 'initialization-unconfirmed'; stage: 'launch' | 'initialize' | 'session/new' | 'session/load' | 'session/resume' }
 
 type StopReason = 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled'
-type TurnResult = { state: 'stopped'; stopReason: StopReason } | { state: 'refused' } | { state: 'unconfirmed' }
+type TurnResult = { state: 'stopped'; stopReason: StopReason } | { state: 'refused'; rpcCode: number } | { state: 'unconfirmed' }
 const stopReasons = new Set<unknown>(['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled'])
 const observationItems = 200
 type ActorTurn = {
@@ -404,18 +404,23 @@ export function createAcpActor(services: AcpWireServices & {
       const settle = (response?: JSONRPCResponse): TurnResult => {
         if (next.result) return next.result
         const reason = acpRecord(response?.result)?.stopReason
-        const result: TurnResult = response?.error ? { state: 'refused' }
+        const result: TurnResult = response?.error ? { state: 'refused', rpcCode: response.error.code }
           : stopReasons.has(reason) ? { state: 'stopped', stopReason: reason as StopReason } : { state: 'unconfirmed' }
         next.result = result
-        if (result.state === 'stopped') {
+        if (result.state !== 'unconfirmed') {
+          const finished = result.state === 'refused' || result.stopReason === 'refusal' ? 'failed' : 'complete'
           for (const key of next.assistantItems) {
             const event = observations.get(key)?.event
             if (event?.type === 'activity' && event.operation === 'append' && !next.incompleteItems.has(key)) {
-              stream(key, { ...event, status: 'complete' })
+              stream(key, { ...event, status: finished })
             }
           }
-          observeStatus(result.stopReason === 'end_turn' ? 'done' : 'waiting', result.stopReason)
-        } else observeStatus('error', result.state === 'refused' ? 'The ACP prompt was refused.' : 'ACP prompt completion is unconfirmed.')
+        }
+        if (result.state === 'stopped') {
+          observeStatus(result.stopReason === 'end_turn' ? 'done' : result.stopReason === 'refusal' ? 'error' : 'waiting', result.stopReason)
+        } else observeStatus('error', result.state === 'refused'
+          ? `The original ACP prompt returned JSON-RPC error ${result.rpcCode}.`
+          : 'ACP prompt completion is unconfirmed.')
         return result
       }
       const dispatch = native.dispatchWithId(requestId, 'session/prompt', { sessionId, prompt }, settle)
