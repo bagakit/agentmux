@@ -166,13 +166,45 @@ describe('finite calls use the original task owner and immutable child runs', ()
 
   it('sums leaf elapsed time once and keeps human waiting outside the execution budget', async () => {
     const f = await fixture(), child = await f.publish([fill(), checkpoint(), fill('resume')]), root = await f.publish([call(child.id)], browserId, [])
-    const input = f.invoke(root.id), run = await f.owner().run(input, f.host), leaf = (await f.owner().waitingLeaf(run.id))!
-    const before = (await f.owner().inspect(browserId))!
-    expect(before.executedMillis).toBe(f.store.document!.runs.filter(run => run.parent).reduce((sum, run) => sum + (run.executedMillis ?? 0), 0))
-    f.store.document!.runs.find(run => run.id === leaf.id)!.executedMillis = 120_000
-    f.reload(); f.setControl('agent')
-    const next = await f.owner().run({ ...input, runId: run.id }, f.host)
-    expect(next.status).toBe('interrupted'); expect(f.actions).toHaveLength(1)
+    let now = 1_000
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    f.after(async () => { now += 20_000 })
+    try {
+      const input = f.invoke(root.id, ['one']), run = await f.owner().run(input, f.host), leaf = (await f.owner().waitingLeaf(run.id))!
+      expect(await f.owner().inspect(browserId)).toMatchObject({ executedMillis: 20_000, operationCount: 1 })
+      now += 120_000
+      f.reload()
+      expect(await f.owner().recordHumanCheckpoint({ browserId, runId: leaf.id, assetId: leaf.assetId, version: leaf.version }, 'review',
+        { pendingCheckpointId: 'review', nextStep: leaf.nextStep, controlBefore: 'human' })).toMatchObject({ saved: true })
+      f.setControl('agent')
+      const next = await f.owner().run({ ...input, runId: run.id }, f.host)
+      expect(next).toMatchObject({ id: run.id, status: 'completed' })
+      expect(await f.owner().inspect(browserId)).toMatchObject({ executedMillis: 40_000, operationCount: 2 })
+      expect(f.executions.at(-1)).toMatchObject({ runId: leaf.id, stepId: 'resume', deadlineMillis: 261_000 })
+    } finally { clock.mockRestore() }
+  })
+
+  it.each([3, 4])('shares elapsed slices across subflow items with %i steps and continues the original cursor', async steps => {
+    const f = await fixture(), child = await f.publish(Array.from({ length: steps }, (_, index) => fill(`field-${index}`)))
+    const root = await f.publish([call(child.id)], browserId, []), input = f.invoke(root.id, ['one', 'two', 'three'])
+    let now = 1_000
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    f.after(async () => { now += 20_000 })
+    try {
+      const held = await f.owner().run(input, f.host)
+      expect(held).toMatchObject({ status: 'ready', nextStep: 0, calls: [{ nextItem: steps === 3 ? 2 : 1 }] })
+      const items = held.calls![0]!.items, firstChild = items[0]!.runId!, secondChild = items[1]!.runId!
+      expect(items[2]!.runId).toBeUndefined()
+      expect(await f.owner().inspect(browserId, held.id)).toMatchObject({ executedMillis: 120_000, operationCount: 6 })
+      expect(f.executions.map(item => item.deadlineMillis)).toEqual(Array(6).fill(121_000))
+      f.reload(); f.setControl('agent')
+      const done = await f.owner().run({ ...input, runId: held.id }, f.host)
+      expect(done).toMatchObject({ id: held.id, status: 'completed', calls: [{ nextItem: 3,
+        items: [{ runId: firstChild }, { runId: secondChild }, { runId: expect.any(String) }] }] })
+      expect(f.actions.map(action => action.value)).toEqual(['one', 'two', 'three'].flatMap(value => Array(steps).fill(value)))
+      expect(f.executions.slice(6).map(item => item.deadlineMillis)).toEqual(Array(steps * 3 - 6).fill(241_000))
+      expect(await f.owner().inspect(browserId, held.id)).toMatchObject({ executedMillis: steps * 60_000, operationCount: steps * 3 })
+    } finally { clock.mockRestore() }
   })
 
   it('refuses unknown, foreign or missing retained callees without a page operation and keeps the original Browser usable', async () => {
@@ -266,6 +298,34 @@ describe('finite calls use the original task owner and immutable child runs', ()
     expect(changed).toBe(true); expect(run).toMatchObject({ status: 'ready', nextStep: 0, branchDecisions: [{ result: 'unknown' }] })
     expect(f.actions).toEqual([]); expect(f.executions.map(execution => execution.stepId)).toEqual(['choose'])
     expect((await f.owner().inspect(browserId))?.runs[1]).toMatchObject({ status: 'ready', nextStep: 0, operationIds: [] })
+  })
+
+  it('uses an already bound unsent child cursor when re-observing its parent reaches the time allowance', async () => {
+    const f = await fixture(), child = await f.publish([fill()])
+    const root = await f.publish([
+      { id: 'choose', kind: 'branch', url, reviewed: true, branch: { condition: { kind: 'page-url-is', url }, onTrue: 'forms', onFalse: 'other' } },
+      { ...call(child.id), nextStepId: null }, fill('other')])
+    let changed = false, now = 1_000
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    f.store.beforeSave = document => {
+      if (!changed && document.runs.some(run => run.parent && run.status === 'running')) {
+        changed = true; f.setNavigation('replacement-same-url-document')
+      }
+    }
+    try {
+      const input = f.invoke(root.id, ['one']), initial = await f.owner().run(input, f.host)
+      const childId = initial.calls![0]!.items[0]!.runId!
+      expect(initial).toMatchObject({ status: 'ready', nextStep: 0 })
+      expect(f.actions).toEqual([])
+      f.setControl('agent'); f.after(async execution => { if (execution.stepId === 'choose') now += 120_000 })
+      const held = await f.owner().run({ ...input, runId: initial.id }, f.host)
+      expect(held).toMatchObject({ id: initial.id, status: 'ready', nextStep: 1, calls: [{ items: [{ runId: childId }] }] })
+      expect((await f.owner().inspect(browserId, childId))?.runs[1]).toMatchObject({ id: childId, nextStep: 0, operationIds: [], status: 'ready' })
+      expect(f.executions.map(execution => execution.stepId)).toEqual(['choose', 'choose']); expect(f.actions).toEqual([])
+      f.reload(); f.setControl('agent')
+      expect(await f.owner().run({ ...input, runId: initial.id }, f.host)).toMatchObject({ id: initial.id, status: 'completed' })
+      expect(f.actions).toEqual([{ runId: childId, value: 'one' }])
+    } finally { clock.mockRestore() }
   })
 
   it('retains the parent condition across an early child checkpoint until the first child operation', async () => {

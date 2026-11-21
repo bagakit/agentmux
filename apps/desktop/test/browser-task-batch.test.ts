@@ -1,6 +1,6 @@
 import { importTaskRecording } from './helpers/import-task-recording.js'
 import { describe, expect, it, vi } from 'vitest'
-import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { BrowserTaskAssets, BrowserTaskAssetFileStore, runBrowserTaskAsset, type BrowserTaskAssetStore, type BrowserTaskAssetHost } from '../src/main/browser-task-assets'
 import { runBrowserTaskBatch, validateBrowserTaskBatchValues } from '../src/main/browser-task-batch'
@@ -154,17 +154,134 @@ describe('bounded batches consume original item runs and their original durable 
     expect(f.writes).toHaveLength(256); expect(f.runTask).toHaveBeenCalledTimes(2)
     expect((await f.assets.state(browserId)).runs).toHaveLength(2)
   })
-  it('remaining aggregate time travels through the original execution deadline and stops the next item', async () => {
-    const f = await fixture(); let clock = 1000
+  it('continues the original run after an elapsed slice and FileStore reopen', async () => {
+    const f = await fixture({ steps: 6 }); let clock = 1000
+    const observation = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    const original = f.host.runScript
+    f.host.runScript = async (...args) => { const report = await original(...args); clock += 24_000; return report }
+    const directory = await mkdtemp(resolve('.tmp/browser-task-time-file-'))
+    try {
+      const store = new BrowserTaskAssetFileStore(join(directory, 'tasks.json'))
+      await store.save(f.store.document!)
+      const owner = new BrowserTaskAssets(store, { id: () => 'elapsed-original-run' })
+      f.bindTo(owner)
+      const input = { browserId, assetId: f.asset.id, version: 1, parameters: { value: 'first-value' } }
+      const held = await runBrowserTaskAsset(owner, input, f.host)
+      expect(held).toMatchObject({ status: 'ready', nextStep: 5, executedMillis: 120_000,
+        operationIds: ['original-op-1', 'original-op-2', 'original-op-3', 'original-op-4', 'original-op-5'] })
+      expect(f.executions.map(operation => operation.stepId)).toEqual(['fill-0', 'fill-1', 'fill-2', 'fill-3', 'fill-4'])
+      const recovered = new BrowserTaskAssets(store)
+      f.bindTo(recovered)
+      expect(await recovered.inspect(browserId, held.id)).toMatchObject({ operationCount: 5, executedMillis: 120_000, runs: [held] })
+      f.returnControl()
+      const done = await runBrowserTaskAsset(recovered, { ...input, runId: held.id, parameters: { value: 'continued-value' } }, f.host)
+      expect(done).toMatchObject({ id: held.id, status: 'completed', nextStep: 6, executedMillis: 144_000,
+        operationIds: [...held.operationIds, 'original-op-6'] })
+      expect(f.executions.at(-1)).toMatchObject({ runId: held.id, stepId: 'fill-5', deadlineMillis: 241_000 })
+      expect(f.writes.map(([, value]) => value)).toEqual([...Array(5).fill('first-value'), 'continued-value'])
+    } finally { observation.mockRestore(); await rm(directory, { recursive: true }) }
+  })
+  it('does not dispatch through a time pause whose original FileStore save is unconfirmed', async () => {
+    const f = await fixture({ steps: 6 }); let now = 1_000, blocked = false
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const original = f.host.runScript
+    f.host.runScript = async (...args) => { const report = await original(...args); now += 24_000; return report }
+    const directory = await mkdtemp(resolve('.tmp/browser-task-time-storage-'))
+    const active = join(directory, 'active'), previous = join(directory, 'previous')
+    const store = new BrowserTaskAssetFileStore(join(active, 'tasks.json')), save = store.save.bind(store)
+    try {
+      await store.save(f.store.document!)
+      const owner = new BrowserTaskAssets(store, { id: () => 'original-storage-failure-run' })
+      f.bindTo(owner)
+      const notified: ReturnType<BrowserTaskAssets['state']>[] = []
+      owner.subscribe(id => { if (id === browserId) notified.push(owner.state(id)) })
+      vi.spyOn(store, 'save').mockImplementation(async document => {
+        if (!blocked && document.runs.some(run => run.status === 'ready' && run.nextStep === 5)) {
+          await rename(active, previous)
+          await writeFile(active, 'block this private directory to make the real FileStore save fail')
+          blocked = true
+        }
+        return await save(document)
+      })
+      const input = { browserId, assetId: f.asset.id, version: 1, parameters: { value: 'original' } }
+      await expect(runBrowserTaskAsset(owner, input, f.host)).rejects.toThrow('Task assets could not be saved')
+      const live = await notified.at(-1)!
+      expect(live).toMatchObject({ warning: expect.stringContaining('restore storage'), runs: [{ status: 'ready', nextStep: 5 }] })
+      const persisted = (await new BrowserTaskAssetFileStore(join(previous, 'tasks.json')).load())!.runs[0]!
+      expect(persisted).toMatchObject({ id: live.runs[0]!.id, status: 'running', nextStep: 5, operationIds: live.runs[0]!.operationIds })
+      const explicit = { ...input, runId: persisted.id }
+      await expect(runBrowserTaskAsset(owner, explicit, f.host)).rejects.toThrow('Task assets could not be saved')
+      expect(f.executions).toHaveLength(5); expect(f.writes).toHaveLength(5)
+      await rm(active); await rename(previous, active)
+      const done = await runBrowserTaskAsset(owner, explicit, f.host)
+      expect(done).toMatchObject({ id: persisted.id, status: 'completed', operationIds: [...persisted.operationIds, 'original-op-6'] })
+      expect(f.executions.at(-1)).toMatchObject({ runId: persisted.id, stepId: 'fill-5' }); expect(f.writes).toHaveLength(6)
+    } finally { clock.mockRestore(); await rm(directory, { recursive: true }) }
+  })
+  it('remaining aggregate time travels through the original execution deadline and continues the next unsent item', async () => {
+    const f = await fixture({ steps: 3 }); let clock = 1000
     vi.spyOn(performance, 'now').mockImplementation(() => clock)
     const original = f.host.runScript
-    f.host.runScript = async (...args) => { const report = await original(...args); clock += 60_000; return report }
+    f.host.runScript = async (...args) => { const report = await original(...args); clock += 20_000; return report }
     try {
-      const result = await runBrowserTaskBatch(f.assets, { ...f.input, items: [...f.input.items, { id: 'third', parameters: { value: 'third' } }] }, f.batchHost)
-      expect(result).toMatchObject({ status: 'interrupted', nextItem: 2, executedMillis: 120_000 })
-      expect(f.writes).toEqual([['@e1', 'value-one'], ['@e1', 'value-two']]); expect(f.runTask).toHaveBeenCalledTimes(2)
-      expect(f.executions.map(execution => execution.deadlineMillis)).toEqual([121_000, 121_000])
+      const input = { ...f.input, items: [...f.input.items, { id: 'third', parameters: { value: 'third' } }] }
+      const result = await runBrowserTaskBatch(f.assets, input, f.batchHost)
+      expect(result).toMatchObject({ status: 'ready', nextItem: 2, executedMillis: 120_000 })
+      expect(result.items[2]).toEqual({ id: 'third' })
+      expect(f.writes.map(([, value]) => value)).toEqual([...Array(3).fill('value-one'), ...Array(3).fill('value-two')]); expect(f.runTask).toHaveBeenCalledTimes(2)
+      expect(f.executions.map(execution => execution.deadlineMillis)).toEqual(Array(6).fill(121_000))
+      const done = await runBrowserTaskBatch(f.assets, { ...input, batchId: result.id }, f.batchHost)
+      expect(done).toMatchObject({ id: result.id, status: 'completed', nextItem: 3, executedMillis: 180_000, operationCount: 9 })
+      expect(done.items.slice(0, 2)).toEqual(result.items.slice(0, 2))
+      expect(f.writes.slice(6)).toEqual(Array(3).fill(['@e1', 'third']))
+      expect(f.executions.slice(6).map(execution => execution.deadlineMillis)).toEqual(Array(3).fill(241_000))
     } finally { vi.restoreAllMocks() }
+  })
+  it('continues the same batch item after an elapsed slice without crediting its earlier time twice', async () => {
+    const f = await fixture({ steps: 4 }); let clock = 1000
+    const observation = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    const original = f.host.runScript
+    f.host.runScript = async (...args) => { const report = await original(...args); clock += 20_000; return report }
+    try {
+      const input = { ...f.input, items: [...f.input.items, { id: 'third', parameters: { value: 'third' } }] }
+      const held = await runBrowserTaskBatch(f.assets, input, f.batchHost)
+      expect(held).toMatchObject({ status: 'ready', nextItem: 1, executedMillis: 120_000, operationCount: 6 })
+      const first = held.items[0]!.runId!, second = held.items[1]!.runId!
+      expect((await f.assets.inspect(browserId, second))?.runs[0]).toMatchObject({ status: 'ready', nextStep: 2, executedMillis: 40_000 })
+      expect(held.items[2]).toEqual({ id: 'third' })
+      f.returnControl()
+      const done = await runBrowserTaskBatch(f.assets, { ...input, batchId: held.id }, f.batchHost)
+      expect(done).toMatchObject({ id: held.id, status: 'completed', nextItem: 3, executedMillis: 240_000, operationCount: 12,
+        items: [{ id: 'first', runId: first }, { id: 'second', runId: second }, { id: 'third', runId: expect.any(String) }] })
+      expect(f.executions.filter(operation => operation.runId === second).map(operation => [operation.stepId, operation.deadlineMillis])).toEqual([
+        ['fill-0', 121_000], ['fill-1', 121_000], ['fill-2', 241_000], ['fill-3', 241_000]])
+      expect(f.executions.filter(operation => operation.runId === first)).toHaveLength(4)
+    } finally { observation.mockRestore() }
+  })
+  it('does not continue an elapsed slice with an already attempted current step', async () => {
+    const f = await fixture({ steps: 6 }); let clock = 1000
+    const observation = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    const edited = await f.assets.edit(f.asset.id, f.asset.revision, { ...f.asset.draft,
+      steps: f.asset.draft.steps.map(step => step.id === 'fill-5' ? { ...step, retry: 1 } : step) })
+    await f.assets.saveVersion(edited.id, edited.revision)
+    const original = f.host.runScript
+    const attempt = vi.fn<BrowserTaskAssetHost['runScript']>(async (id, code, execution) => {
+      clock += 20_000
+      if (execution.stepId !== 'fill-5') return await original(id, code, execution)
+      const operationId = 'attempted-original-op'
+      expect(await f.assets.bindOperation(execution, operationId)).toBe(true)
+      return { logs: [], outcome: { kind: 'script-failed' }, runOperation: { id: operationId, browserId: id, steps: [] } } as never
+    })
+    f.host.runScript = attempt
+    try {
+      const input = { browserId, assetId: f.asset.id, version: 2, parameters: { value: 'original' } }
+      const held = await runBrowserTaskAsset(f.assets, input, f.host)
+      expect(held).toMatchObject({ status: 'interrupted', nextStep: 5, executedMillis: 120_000 })
+      expect(held.operationIds).toContain('attempted-original-op')
+      f.returnControl()
+      await expect(runBrowserTaskAsset(f.assets, { ...input, runId: held.id }, f.host)).rejects.toThrow('cannot be continued automatically')
+      expect(attempt).toHaveBeenCalledTimes(6); expect(f.writes).toHaveLength(5)
+    } finally { observation.mockRestore() }
   })
   it('in-flight original operation and uncertain elapsed time are reflected in the retained group', async () => {
     const f = await fixture(); let clock = 1000

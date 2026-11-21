@@ -49,9 +49,17 @@ const mutations = {
     "batch.operationCount >= BROWSER_TASK_BATCH_MAX_OPERATIONS || ",
     ""
   ],
+  'task-elapsed-slice': ['apps/desktop/src/main/browser-task-assets.ts',
+    'tree.limits.timeMillis - (cost.executedMillis - tree.startingCost.executedMillis)',
+    'tree.limits.timeMillis - cost.executedMillis'],
+  'batch-elapsed-slice': ['apps/desktop/src/main/browser-task-assets.ts',
+    "batch!.status = canContinue ? 'ready' : 'interrupted'", "batch!.status = 'interrupted'"],
+  'task-unknown-replay': ['apps/desktop/src/main/browser-task-assets.ts',
+    '!run.stepExecutions?.some(execution => execution.stepId === step.id) && this.treeRuns(tree.rootId).every(hasCompleteTaskReceipts)',
+    'this.treeRuns(tree.rootId).every(hasCompleteTaskReceipts)'],
   "batch-aggregate-time": [
     "apps/desktop/src/main/browser-task-assets.ts",
-    "timeMillis: BROWSER_TASK_BATCH_MAX_MILLIS - batch.executedMillis + (previous?.executedMillis ?? 0)",
+    "timeMillis: remainingMillis",
     "timeMillis: BROWSER_TASK_BATCH_MAX_MILLIS"
   ],
   "batch-cost-projection": [
@@ -140,6 +148,6 @@ export default {
         loadedSha256: createHash('sha256').update(code).digest('hex'), ...(code === source ? {} : { mutation: key }) }) + '\n')
     return code === source ? undefined : { code, map: null }
   } }],
-  test: { include: ['apps/desktop/test/browser-task-control.test.ts', 'apps/desktop/test/browser-task-batch.test.ts', 'apps/desktop/test/browser-task-batch-editor.test.tsx', 'apps/desktop/test/browser-task-budget.test.ts', 'apps/desktop/test/browser-task-branch.test.tsx', 'apps/desktop/test/browser-task-assets.test.tsx'], maxWorkers: 1, cache: false, passWithNoTests: false,
+  test: { include: ['apps/desktop/test/browser-task-control.test.ts', 'apps/desktop/test/browser-task-batch.test.ts', 'apps/desktop/test/browser-task-batch-editor.test.tsx', 'apps/desktop/test/browser-task-budget.test.ts', 'apps/desktop/test/browser-task-branch.test.tsx', 'apps/desktop/test/browser-task-assets.test.tsx', 'apps/desktop/test/browser-task-subflows.test.ts'], maxWorkers: 1, cache: false, passWithNoTests: false,
     testTimeout: 15_000, hookTimeout: 30_000, setupFiles: [fileURLToPath(new URL('vitest.setup.ts', rootUrl))] }
 }

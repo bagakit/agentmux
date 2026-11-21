@@ -177,11 +177,10 @@ describe('actual original task runner consumes bounded explicit condition paths'
     const falseRun = await runBrowserTaskAsset(f.assets, { ...f.input, version: 2 }, f.host)
     expect(falseRun.status).toBe('completed'); expect(f.actions.at(-1)).toEqual(['gotoUrl', otherUrl])
   })
-  it.each(['operations', 'time'] as const)('enforces the existing run %s budget before sending another observation', async budget => {
+  it('enforces the existing run operations budget before sending another observation', async () => {
     const f = await fixture(); const first = await runBrowserTaskAsset(f.assets, { ...f.input, mode: 'step' }, f.host)
     const persisted = f.store.document!.runs[0]!
-    if (budget === 'operations') { persisted.operationIds = Array.from({ length: 128 }, (_, index) => index === 0 ? 'original-op-1' : `retained-op-${index}`) }
-    else persisted.executedMillis = 120_000
+    persisted.operationIds = Array.from({ length: 128 }, (_, index) => index === 0 ? 'original-op-1' : `retained-op-${index}`)
     const resumed = new BrowserTaskAssets(f.store); f.bindTo(resumed)
     const run = await runBrowserTaskAsset(resumed, { ...f.input, runId: first.id }, f.host)
     expect(run.status).toBe('interrupted'); expect(run.warning).toContain('budget'); expect(f.issued.map(row => row.stepId)).toEqual(['condition']); expect(f.actions).toEqual([])
@@ -228,11 +227,21 @@ describe('actual original task runner consumes bounded explicit condition paths'
   })
 })
 
-it('passes the actual cumulative remaining deadline to the next original host call', async () => {
- const f=await fixture();const first=await runBrowserTaskAsset(f.assets,{...f.input,mode:'step'},f.host);
- f.store.document!.runs[0]!.executedMillis=119_975;const resumed=new BrowserTaskAssets(f.store);f.bindTo(resumed);
- let remaining:number|undefined;const original=f.host.runScript;
- f.host.runScript=async (id,script,execution)=>{remaining=execution.deadlineMillis! - performance.now();return original(id,script,execution)};
- const done=await runBrowserTaskAsset(resumed,{...f.input,runId:first.id},f.host);
- expect(done.status).toBe('completed');expect(remaining).toBeGreaterThan(0);expect(remaining).toBeLessThanOrEqual(25);expect(f.actions).toEqual([['click','@e2']]);
-});
+it('gives an explicitly continued branch the new execution deadline and keeps recorded elapsed time', async () => {
+  const f = await fixture()
+  let now = 1_000
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  try {
+    f.after(report => { now += 120_000; return report })
+    const first = await runBrowserTaskAsset(f.assets, f.input, f.host)
+    expect(first).toMatchObject({ status: 'ready', nextStep: 1, executedMillis: 120_000 })
+    expect(f.actions).toEqual([])
+    const resumed = new BrowserTaskAssets(f.store); f.bindTo(resumed); f.returnControl()
+    f.after(report => { now += 25; return report })
+    const done = await runBrowserTaskAsset(resumed, { ...f.input, runId: first.id }, f.host)
+    expect(done).toMatchObject({ id: first.id, status: 'completed', executedMillis: 120_025,
+      operationIds: ['original-op-1', 'original-op-2'] })
+    expect(f.issued.at(-1)).toMatchObject({ stepId: 'true-action', deadlineMillis: 241_000 })
+    expect(f.actions).toEqual([['click', '@e2']])
+  } finally { clock.mockRestore() }
+})

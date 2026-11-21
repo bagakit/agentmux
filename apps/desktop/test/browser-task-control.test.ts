@@ -313,17 +313,18 @@ it('a new person takeover between batch items leaves the second item untouched',
   expect((await f.assets.state(browserId)).runs).toMatchObject([{ status: 'completed', humanCheckpoints: [] }])
 })
 
-it('actual public batch CLI forwards each fresh value to original scripts without taking the person input', async () => {
+it.each([0, 30_000, 40_000])('actual public batch CLI forwards each fresh value to original scripts without taking the person input (%i ms per step)', async charge => {
   const f = await fixture(false, true), writes: unknown[][] = [], secret = 'one-invocation-batch-secret'
   const edited = await f.assets.edit(f.asset.id, f.asset.revision, { ...f.asset.draft,
     parameters: [...f.asset.draft.parameters, { key: 'item', label: 'Per item', secret: false }],
     steps: [...f.asset.draft.steps, { ...f.asset.draft.steps[0]!, id: 'item-fill', parameterKey: 'item' }] })
   await f.assets.saveVersion(f.asset.id, edited.revision)
-  let operation = 0
+  let operation = 0, now = 1_000
   f.actions.mockImplementation(async (id, code) => {
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
     const result = await new AsyncFunction('pageInfo', 'snapshot', 'fillInput', code)(async () => ({ url }),
       async () => ({ observation: { scope: { kind: 'page', document: null }, fullObserved: 1, truncated: false, omittedFrames: [] }, missingFrames: [], nodes: [{ ref: '@e1', role: 'text input', name: 'Field' }] }), async (...args: unknown[]) => { writes.push(args) })
+    now += charge
     return { browserId: id, result, logs: [], outcome: { kind: 'completed' }, runOperation: { id: `batch-public-op-${++operation}`, browserId: id } }
   })
   vi.spyOn(api.browser, 'controlTask').mockImplementation(request => executeBrowserTaskControl(request, f.owner, true))
@@ -331,18 +332,43 @@ it('actual public batch CLI forwards each fresh value to original scripts withou
   const before = useAppStore.getState(), field = document.createElement('textarea'); document.body.append(field)
   field.value = 'unsent person draft'; field.focus(); field.setSelectionRange(1, 4)
   await server.start()
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
   try {
-    const output = await cliRun(['batch', '--browser', browserId, '--asset', f.asset.id, '--version', '2'], JSON.stringify({ parameters: { fresh: secret }, items: [{ id: 'first', parameters: { item: 'first-value' } }, { id: 'second', parameters: { item: 'second-value' } }] }))
+    const items = [{ id: 'first', parameters: { item: 'first-value' } }, { id: 'second', parameters: { item: 'second-value' } }]
+    if (charge) items.push({ id: 'third', parameters: { item: 'third-value' } })
+    const input = JSON.stringify({ parameters: { fresh: secret }, items }), args = ['batch', '--browser', browserId, '--asset', f.asset.id, '--version', '2']
+    const output = await cliRun(args, input)
     expect(output.code, output.stderr).toBe(0)
-    expect(objectCliReceipt(JSON.parse(output.stdout))).toMatchObject({ operation: 'browser.task.batch', result: { batch: { status: 'completed', nextItem: 2, operationCount: 4, items: [{ id: 'first' }, { id: 'second' }] } } })
-    expect(writes).toEqual([['@e1', secret], ['@e1', 'first-value'], ['@e1', secret], ['@e1', 'second-value']])
-    expect(f.actions).toHaveBeenCalledTimes(4); expect(f.returnControl).not.toHaveBeenCalled()
-    const state = await f.assets.state(browserId); expect(state.runs.map(run => run.operationIds)).toEqual([['batch-public-op-1', 'batch-public-op-2'], ['batch-public-op-3', 'batch-public-op-4']])
-    for (const value of [secret, 'first-value', 'second-value']) expect(JSON.stringify(f.store.document) + output.stdout + output.stderr).not.toContain(value)
+    let final = output
+    if (charge) {
+      const paused = (objectCliReceipt(JSON.parse(output.stdout)) as { result: { batch: { id: string; items: { id: string; runId?: string }[] } } }).result.batch
+      const midItem = charge === 40_000
+      expect(paused).toMatchObject({ status: 'ready', nextItem: midItem ? 1 : 2, operationCount: 120_000 / charge,
+        executedMillis: 120_000, items: [{ id: 'first', runId: expect.any(String) }, { id: 'second', runId: expect.any(String) }, { id: 'third' }] })
+      expect(paused.items[2]!.runId).toBeUndefined()
+      expect(f.actions.mock.calls).toHaveLength(120_000 / charge)
+      const argsWithOriginal = [...args, '--batch', paused.id]
+      if (midItem) {
+        const refused = await cliRun(argsWithOriginal, input)
+        expect(refused.code).toBe(1); expect(refused.stderr).toContain('The person has Browser control')
+        expect(f.actions.mock.calls).toHaveLength(3)
+        // Model the separately authorized handoff in this Source-level workface double.
+        f.entry.humanControl = false; f.entry.activity.control = 'agent'
+      }
+      final = await cliRun(argsWithOriginal, input)
+      expect(final.code, final.stderr).toBe(0)
+      expect(objectCliReceipt(JSON.parse(final.stdout))).toMatchObject({ result: { batch: { id: paused.id, items: paused.items.slice(0, 2).concat({ id: 'third', runId: expect.any(String) }) } } })
+    }
+    expect(objectCliReceipt(JSON.parse(final.stdout))).toMatchObject({ operation: 'browser.task.batch', result: { batch: { status: 'completed', nextItem: items.length, operationCount: items.length * 2, executedMillis: charge * items.length * 2 } } })
+    expect(writes).toEqual(items.flatMap(item => [['@e1', secret], ['@e1', item.parameters.item]]))
+    expect(f.actions).toHaveBeenCalledTimes(items.length * 2); expect(f.returnControl).not.toHaveBeenCalled()
+    const state = await f.assets.state(browserId)
+    expect(state.runs.map(run => run.operationIds)).toEqual(items.map((_, index) => [`batch-public-op-${index * 2 + 1}`, `batch-public-op-${index * 2 + 2}`]))
+    for (const value of [secret, ...items.map(item => item.parameters.item)]) expect(JSON.stringify(f.store.document) + final.stdout + final.stderr).not.toContain(value)
     const after = useAppStore.getState(); expect([after.tabs, after.layouts, after.regionCaretFocus, after.activeWorkspaceId, after.mainSurface]).toEqual([before.tabs, before.layouts, before.regionCaretFocus, before.activeWorkspaceId, before.mainSurface])
     expect(document.activeElement).toBe(field); expect([field.value, field.selectionStart, field.selectionEnd]).toEqual(['unsent person draft', 1, 4])
     expect(agentMuxCommandHelp('browser.task.batch')).toContain('stdin')
-  } finally { await server.stop(); field.remove() }
+  } finally { clock.mockRestore(); await server.stop(); field.remove() }
 })
 
 it('actual public batch CLI refuses its pending checkpoint and Stop preserves that original group', async () => {
