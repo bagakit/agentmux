@@ -27,6 +27,7 @@ function resultSummary(result: NonNullable<MoteInputNotice['result']>): string {
     : result.delivery === 'bytes-accepted' ? `${answer}已送入终端，采用待确认`
     : result.delivery === 'hook-written' ? `${answer}已写入原请求通道`
     : result.delivery === 'acp-acknowledged' ? `${answer}已获原协议确认`
+    : result.delivery === 'native-rpc-written' ? `${answer}已写入原生 RPC 连接，采用待确认`
     : result.delivery === 'saved' ? `${answer}已保存，送达待确认` : `${answer}的送达尚未确认`
 }
 

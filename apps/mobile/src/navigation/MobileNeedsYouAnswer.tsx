@@ -24,7 +24,7 @@ export function mobileTicketChoices(request: AgentMuxInteractionRequest | undefi
     return { title: request.title, choices: permissionPlan(request).choices.map(({ option, response }) => ({
       id: option.id, label: option.label, primary: once ? option.kind === 'allow-once' : isAffirmative(option), response })) }
   }
-  if (request.questions.length !== 1) return null
+  if (request.canDecline || request.questions.length !== 1 || request.questions[0]?.acceptsText) return null
   const { question, choices } = questionPlan(request)
   if (!choices.length || choices.length > MAX_QUESTION_OPTIONS) return null
   return { title: question.title || question.prompt, choices: choices.map(({ option, response }) => ({ id: option.id, label: option.label, primary: false, response })) }

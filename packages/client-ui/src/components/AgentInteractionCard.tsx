@@ -7,7 +7,9 @@ import type {
   AgentMuxInteractionRequest,
   AgentMuxInteractionResponse,
   AgentMuxInteractionOperationIntent,
-  AgentMuxInteractionOperationReceipt
+  AgentMuxInteractionOperationReceipt,
+  AgentMuxQuestionAnswer,
+  AgentMuxQuestionRequest
 } from '@agentmux/core'
 import { isAffirmative, permissionPlan, permissionTierClassName, questionPlan } from '../lib/agent-interaction-plan.js'
 import { AgentQuestionChoices } from './AgentQuestionChoices.js'
@@ -26,7 +28,8 @@ const defaultLabels = {
 }
 const defaultRecoveryLabels = {
   receiptUnconfirmed: 'Response receipt association is unconfirmed. Check the original operation before retrying.',
-  inspectionUnavailable: 'Original-operation inspection is unavailable here. Delivery remains unconfirmed.'
+  inspectionUnavailable: 'Original-operation inspection is unavailable here. Delivery remains unconfirmed.',
+  writeAlongsideOptions: 'Or write an answer', writeAnswer: 'Your answer', sendAnswers: 'Send answers', decline: 'Decline'
 }
 export type AgentInteractionLabels = { [K in keyof typeof defaultLabels]: string } & Partial<typeof defaultRecoveryLabels>
 type InteractionObservation = {
@@ -283,6 +286,10 @@ export function AgentInteractionCard({
     </>)
   }
 
+  if (request.canDecline || request.questions.length > 1 || request.questions.some(question => question.acceptsText)) {
+    return card(<NativeQuestionForm key={request.id} request={request} disabled={unavailable}
+      labels={labels} onRespond={respond} />)
+  }
   const { question, choices, dismiss } = questionPlan(request)
   return card(<>
       <div className="agent-interaction__heading">
@@ -303,4 +310,47 @@ export function AgentInteractionCard({
         </button>
       </div>
   </>)
+}
+
+function NativeQuestionForm({ request, disabled, labels, onRespond }: {
+  request: AgentMuxQuestionRequest
+  disabled: boolean
+  labels: AgentInteractionLabels
+  onRespond(response: AgentMuxInteractionResponse): Promise<void>
+}) {
+  const [answers, setAnswers] = useState(() => new Map<string, AgentMuxQuestionAnswer>(request.questions.flatMap(question =>
+    question.textInitialValue === undefined ? [] : [[question.id, { questionId: question.id, text: question.textInitialValue }]])))
+  const setAnswer = (answer: AgentMuxQuestionAnswer) => setAnswers(current => new Map(current).set(answer.questionId, answer))
+  const complete = request.questions.every(question => {
+    const answer = answers.get(question.id)
+    return answer?.optionId !== undefined || typeof answer?.text === 'string' &&
+      (question.options.length === 0 || Boolean(answer.text.trim()))
+  })
+  return <form onSubmit={event => {
+    event.preventDefault()
+    if (!disabled && complete) void onRespond({ kind: 'question', requestId: request.id, outcome: 'answered',
+      answers: request.questions.map(question => answers.get(question.id)!) })
+  }}>
+    {request.questions.map(question => {
+      const answer = answers.get(question.id)
+      return <fieldset className="agent-question__field" key={question.id} disabled={disabled}>
+        <legend>{question.prompt}</legend>
+        {question.options.length ? <AgentQuestionChoices options={question.options} selectedId={answer?.optionId ?? null}
+          disabled={disabled} onChoose={optionId => setAnswer({ questionId: question.id, optionId })} /> : null}
+        {question.acceptsText && <label className="agent-question__custom">
+          <span>{question.options.length ? labels.writeAlongsideOptions ?? defaultRecoveryLabels.writeAlongsideOptions
+            : labels.writeAnswer ?? defaultRecoveryLabels.writeAnswer}</span>
+          <textarea rows={2} value={answer?.text ?? ''} placeholder={question.textPlaceholder}
+            onChange={event => setAnswer({ questionId: question.id, text: event.target.value })} />
+        </label>}
+      </fieldset>
+    })}
+    <div className="agent-interaction__actions">
+      <button type="button" className="agent-interaction__dismiss" disabled={disabled}
+        onClick={() => void onRespond({ kind: 'question', requestId: request.id, outcome: 'cancelled' })}>{labels.cancel}</button>
+      {request.canDecline && <button type="button" disabled={disabled}
+        onClick={() => void onRespond({ kind: 'question', requestId: request.id, outcome: 'declined' })}>{labels.decline ?? defaultRecoveryLabels.decline}</button>}
+      <button type="submit" className="is-primary" disabled={disabled || !complete}>{labels.sendAnswers ?? defaultRecoveryLabels.sendAnswers}</button>
+    </div>
+  </form>
 }
