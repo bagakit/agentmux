@@ -42,11 +42,14 @@ app.whenReady().then(async () => {
       assert.equal(focus, true)
       await key(' ', 'Space', 32)
       await until('document.querySelector("button[aria-pressed]").getAttribute("aria-pressed")==="true"')
-      await tap('.icon-button')
+      await key('ArrowRight', 'ArrowRight', 39)
+      await until('document.activeElement.matches("[aria-label=\'Remove pin\']")')
+      assert.equal(await read('document.querySelector("button[aria-pressed]").getAttribute("aria-pressed")'), 'true')
+      await key(' ', 'Space', 32)
       await until('document.querySelector(".icon-button").disabled')
       await tap('.primary-button')
       await until('document.querySelector(".primary-button").getAttribute("aria-busy")==="true"')
-      return { focus, pressed: true, disabled: true, busy: true }
+      return { focus, pressed: true, disabled: true, busy: true, toolbarActivation: true }
     },
     async fields() {
       await tap('label:first-of-type input')
@@ -78,10 +81,18 @@ app.whenReady().then(async () => {
       const target = `${position}.querySelector('[aria-current=location]')`
       await until(`${marker}.dataset.selectionMotion==='true'`)
       await tap('nav[aria-label="Reading position"] button[aria-current="false"]')
-      await until(`${target}.textContent==='Original decisions' && ${marker}.getAnimations().length===0`)
+      await until(`${target}.textContent==='Decisions' && ${marker}.getAnimations().length===0`)
       assert.equal(await read(`['left','top','width','height'].every(key => Math.abs(${marker}.getBoundingClientRect()[key]-${target}.getBoundingClientRect()[key])<1)`), true)
       assert.equal(await read(`document.activeElement===${target}`), true)
-      return { activePanel: 'decisions', focusedRadio: 'roomy', indicatorAligned: true, readingPositionAligned: true }
+      await read('document.querySelector(".selection-field").focus()')
+      await key('Enter', 'Enter', 13)
+      await until('document.activeElement.matches(".selection-field__option[aria-selected=true]")')
+      await key('ArrowDown', 'ArrowDown', 40)
+      await until('document.activeElement.dataset.value==="archive"')
+      assert.equal(await read('document.querySelector(".selection-field").dataset.value'), 'notes')
+      await key('Enter', 'Enter', 13)
+      await until('!document.querySelector("[role=listbox]") && document.activeElement.matches(".selection-field[data-value=archive]")')
+      return { activePanel: 'decisions', focusedRadio: 'roomy', indicatorAligned: true, readingPositionAligned: true, valueSelection: true }
     },
     async overlays() {
       await read('document.querySelector("[aria-haspopup=dialog]").focus()')
@@ -189,6 +200,19 @@ app.whenReady().then(async () => {
     win.webContents.setZoomFactor(1.25)
     await until('innerWidth<320')
     assert.equal(await read('document.documentElement.scrollWidth<=innerWidth'), true, name + ' fits a zoomed narrow window')
+    if (name === 'actions') {
+      await read('document.querySelector(".example-action-group [aria-pressed]").focus()')
+      await key(' ', 'Space', 32)
+      await until('!document.querySelector(".icon-button").disabled')
+      await key('ArrowRight', 'ArrowRight', 39)
+      await until('document.activeElement.matches(".icon-button:focus-visible")')
+    }
+    if (name === 'selection') {
+      assert.equal(await read(`[...document.querySelectorAll('.segmented-control [role=radio]')].every(button => {
+        const label = document.createRange(); label.selectNodeContents(button)
+        return [...label.getClientRects()].filter(rect => rect.width > 0).length === 1
+      })`), true, 'Short spacing labels remain on one line at narrow zoom')
+    }
     result.cases[name] = { ...behavior, narrowAtZoom: await read('innerWidth'), appearance: 'light' }
     await capture(name + '-narrow-light')
   }
