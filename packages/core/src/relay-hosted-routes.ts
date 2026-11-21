@@ -43,7 +43,7 @@ async function admitWorkface(relay: AgentMuxRpcRelayClient, expectedRuntimeId: s
   if (owner.runtimeId !== runtimeId || owner.ownerInstanceId !== ownerInstanceId) {
     throw new AgentMuxError('The workface read belongs to another Runtime owner.', 'RUNTIME_OWNER_MISMATCH')
   }
-  return runtimeId
+  return owner
 }
 
 const unavailable = () => new AgentMuxError('No known Relay address currently confirms the original Runtime. The original Sessions are retained.', 'CONTROL_UNAVAILABLE')
@@ -77,7 +77,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   let checking: Promise<typeof current> | undefined
   let alternates = offered ?? []
   let reading: Promise<void> | undefined
-  let initialOnly = false
+  let qualifyCarrier = readRuntime
 
   const readAlternates = async (read: NonNullable<HostedRelayRouteOptions['readSameOriginDescription']>) => {
     const signal = AbortSignal.any([closing.signal, AbortSignal.timeout(3_000)])
@@ -95,7 +95,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     const confirm = async (address: RelayAddress) => {
       closing.signal.throwIfAborted()
       const signal = AbortSignal.any([closing.signal, AbortSignal.timeout(2_000)])
-      const confirmed = await readRuntime(relayFor(address), expectedRuntimeId, signal).then(() => true, () => false)
+      const confirmed = await qualifyCarrier(relayFor(address), expectedRuntimeId, signal).then(() => true, () => false)
       closing.signal.throwIfAborted()
       if (!interrupted) return current
       if (!confirmed) return undefined
@@ -132,7 +132,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
           if (index !== 0) await readyForAlternates
           try {
             readSignal.throwIfAborted()
-            const runtimeId = await admitWorkface(relayFor(address), expectedRuntimeId, readSignal)
+            const { runtimeId } = await admitWorkface(relayFor(address), expectedRuntimeId, readSignal)
             return { address, runtimeId }
           } catch (error) {
             if (index === 0) startAlternates()
@@ -142,7 +142,8 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
         lifetime.throwIfAborted()
         selected = address
         current = { address }
-        initialOnly = true
+        // A subsequent carrier must admit the same workface before it can take over.
+        qualifyCarrier = admitWorkface
         return { address, runtimeId: original }
       } catch (error) {
         lifetime.throwIfAborted()
@@ -163,12 +164,12 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     pinRuntime(value) {
       if (runtimeId !== undefined) return
       runtimeId = value
-      if (!initialOnly && readSameOriginDescription) reading = readAlternates(readSameOriginDescription).finally(() => { reading = undefined })
+      if (readSameOriginDescription) reading = readAlternates(readSameOriginDescription).finally(() => { reading = undefined })
     },
     async open(request, onFrame, onEnd, signal, stream) {
       signal.throwIfAborted()
       closing.signal.throwIfAborted()
-      const route = !initialOnly && interrupted && runtimeId !== undefined && (reading !== undefined || alternates.length > 0)
+      const route = interrupted && runtimeId !== undefined && (reading !== undefined || alternates.length > 0)
         ? await observeRead(checking ??= select(runtimeId).finally(() => { checking = undefined }), signal) : current
       signal.throwIfAborted()
       closing.signal.throwIfAborted()
