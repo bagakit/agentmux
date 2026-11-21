@@ -316,3 +316,23 @@ it('keeps a witnessed active native source under its original Core owner while s
   expect(f.start).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
   expect((await f.store.readMetadata(original.agentSessionId))!.nativeSourceObservation).toEqual(original.nativeSourceObservation)
 })
+
+it.each(['codex', 'claude'] as const)('does not assign %s native ownership based on a cross-profile ID match', async providerId => {
+  const f = await fixture(providerId), otherHome = join(f.root, 'other-native-home')
+  const otherPath = f.file.replace(f.home, otherHome)
+  const otherEnv = providerId === 'codex' ? { CODEX_HOME: otherHome } : { CLAUDE_CONFIG_DIR: otherHome }
+  await mkdir(dirname(otherPath), { recursive: true }); await writeFile(otherPath, JSON.stringify(f.record) + '\n')
+  const original: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: 'original-core-owner', providerId, executorId: 'private', hostId: 'local',
+    workspacePath: f.workspace, run: { runId: 'original-core-run' }, retiredRuns: [], createdAt: reshapeFixtureEpoch(0, 0, 1), updatedAt: reshapeFixtureEpoch(0, 0, 2),
+    hookBindingId: 'o'.repeat(43), hookToken: 't'.repeat(43), nativeHandle: f.source.nativeHandle }
+  await f.store.compareAndSwap(null, original)
+  const existing = await f.client.listNativeAgentSessions({ providerId, env: f.env })
+  const other = await f.client.listNativeAgentSessions({ providerId, env: otherEnv })
+  expect(existing.sessions[0]!.managed?.agentSessionId).toBe(original.agentSessionId)
+  expect(other.sessions[0]!.source.nativeHandle.transcriptPath).toBe(otherPath)
+  expect(other.sessions[0]!.managed).toBeUndefined()
+  expect(other.issues.map(issue => issue.code)).toContain('AGENT_NATIVE_SESSION_AMBIGUOUS')
+  await expect(f.client.createAgentWithDelivery({ ...f.create, env: otherEnv, nativeResumeSource: other.sessions[0]!.source }))
+    .rejects.toMatchObject({ code: 'AGENT_NATIVE_SESSION_AMBIGUOUS', controlFailure: { disposition: 'not_applied' } })
+  expect(f.start).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled(); expect(f.input).not.toHaveBeenCalled()
+})
