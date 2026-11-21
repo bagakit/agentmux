@@ -178,6 +178,28 @@ describe('Host diagnostics use the registered Main owner', () => {
       expect(f.runtime.resourceOwnerCounts()).toMatchObject({ sessionAttachmentOwners: 0, sessionAttachmentLeases: 0 })
     } finally { await f.dispose() }
   })
+
+  it('checks the original Core without opening a Session reader or requiring a Native Runtime', async () => {
+    const bound = { ...remote, runtimeId: 'original-runtime' }
+    const connect = vi.fn(async () => { throw new Error('The separate Session reader is unavailable.') })
+    const dispose = vi.fn(async () => {})
+    const owner = { runtimeId: bound.runtimeId, ownerInstanceId: 'original-owner', availability: 'connected', protocolVersion: 1, ctxmux: null, processId: 120 }
+    const forwardRpc = vi.fn(async () => ({ owner }))
+    const connector = vi.fn<typeof localRuntimeConnector>(async () => ({ connect, dispose, forwardRpc }) as unknown as Awaited<ReturnType<typeof localRuntimeConnector>>)
+    const f = await registered(connector)
+    const bytes = await f.bytes()
+    try {
+      expect(await f.native(bound)).toMatchObject({ input: bound, outcome: 'ready', detail: 'Core original-runtime · protocol 1' })
+      expect(connector).toHaveBeenCalledExactlyOnceWith(bound, expect.anything(), { connectOnDemand: true })
+      expect(forwardRpc).toHaveBeenCalledExactlyOnceWith('runtime.owner.identity', { expectedRuntimeId: bound.runtimeId }, {}, undefined)
+      forwardRpc.mockResolvedValueOnce({ owner: { ...owner, runtimeId: 'another-runtime' } })
+      expect(await f.execute({ ...envelope, operation: 'settings.hosts.test', input: bound }))
+        .toMatchObject({ outcome: 'check-failed', detail: 'The saved connection returned a different Runtime.' })
+      expect(connect).not.toHaveBeenCalled()
+      expect(dispose).toHaveBeenCalledTimes(2)
+      expect(await f.bytes()).toBe(bytes)
+    } finally { await f.dispose() }
+  })
 })
 
 
