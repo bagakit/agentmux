@@ -18,7 +18,7 @@
 
 ### Session、Run 与 View
 
-已保存的 Tab 在没有任何真实摆放时，仍可从展示它的工作面关闭。已确认的原 Workspace 与 Tab 构成该关闭的目标，临时分组只用于呈现。准备、执行与保存沿同一关闭协调器和资源确认；如果该 Tab 出现了真实摆放，原计划不能关闭后来选择的位置。另有实际摆放时仍按准确 occurrence 关闭。
+已保存的 Tab 在没有任何真实摆放时，仍可从展示它的工作面关闭。已确认的原 Workspace 与 Tab 构成该关闭的目标，临时分组只用于呈现。准备、执行与保存沿同一关闭协调器和资源确认。若另一端在关闭保存前添加真实摆放，空间合并保留该位置及其 Tab、Region 和原草稿，关闭回执反映实际保存结果。另有实际摆放时仍按准确 occurrence 关闭。
 
 精确 Tab／Region 的安全关闭须对 GUI 与 CLI 提供同一个准备、执行和原结果查询协调入口，复用原 close planner／reconcile 与资源 owner，不以 raw graph remove、解绑或关窗口外壳代替。准备固定 occurrence、原文档 lifetime／generation／内容摘要与保存基线、在途编辑／保存、原 Session／Run、其他 View 和资源后果；正文不进入普通计划摘要。准备不停止或丢内容，返回前保留原操作记录；原 Session 尚未确认且没有获准的 Run Stop 时，真人可明确选择准确 Region witness 的 view-only 关闭，原 Session／历史／未知操作继续保留；这不把未知 Stop 资源当成功，也不停止未知 Run；preparedBy与实际批准／执行主体分别记录，managed Agent准备不授予自己 discard／stop 权限。
 
