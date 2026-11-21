@@ -15,12 +15,12 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import { desktopSpatialGraph } from '../src/renderer/src/lib/desktop-spatial-state'
 import { composerDOM, composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { initializeSpatialControlFixture } from './helpers/spatial-control-owner-fixture'
-import type { searchFocus } from '../src/renderer/src/lib/focus-search'
+import * as focusSearch from '../src/renderer/src/lib/focus-search'
 import { fixturePath } from '../scripts/lib/fixture-values.mjs'
 
 vi.mock('../src/renderer/src/components/SessionPane', () => ({ SessionPane: () => null }))
 const dom = composerDOM()
-const result = (values: Partial<ReturnType<typeof searchFocus>> = {}): ReturnType<typeof searchFocus> => ({ contextKeys: new Set(), projectKeys: new Set(), locations: [], unplaced: [], sources: [], issue: null, ...values })
+const result = (values: Partial<ReturnType<typeof focusSearch.searchFocus>> = {}): ReturnType<typeof focusSearch.searchFocus> => ({ contextKeys: new Set(), projectKeys: new Set(), locations: [], unplaced: [], sources: [], issue: null, ...values })
 const source = (hostId: string): AgentSessionHistoryDescriptor => ({ hostId, agentSessionId: 'retained-shared', state: 'retired', history: {
  providerId: 'generic', executorId: 'generic', workspacePath: fixturePath('search/' + hostId), createdAt: 1,
  nativeHandle: { kind: 'provider', providerId: 'generic', sessionId: hostId + '-current' },
@@ -91,6 +91,7 @@ it('missing friendly metadata keeps technical defaults in details instead of pro
 })
 
 it('actual Global search uses the exact current Region name and keeps retained names partitioned by Host', async () => {
+ const search = vi.spyOn(focusSearch, 'searchFocus')
  const workspace = composerConfig.workspaces[0]!, session = composerSession('live-original')
  const tab = createWorkbenchTab('live-tab', { kind: 'agent', phase: 'attached', workspaceId: workspace.id, regionId: 'live-region', sessionId: session.id })
  const sources = [source('host-a'), source('host-b')]
@@ -103,13 +104,22 @@ it('actual Global search uses the exact current Region name and keeps retained n
  vi.spyOn(api.workspaces, 'appearance').mockResolvedValue({ kind: 'directory', icon: null })
  vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: workspace.path })
  await initializeSpatialControlFixture(); await dom.render(<GlobalFocusSurface />)
+ expect(dom.container.querySelector('[data-session-id="live-original"]')).not.toBeNull()
+ await query('   ')
+ expect(search).not.toHaveBeenCalled()
  await query('live-original')
+ expect(search).toHaveBeenCalled()
  expect(dom.container.querySelector('.focus-location-choice strong')?.textContent).toBe('Readable live task')
  await query('retained-shared')
  expect([...dom.container.querySelectorAll('[data-focus-search-result="conversation"] strong')].map(node => node.textContent)).toEqual(['Remote first task', 'Remote second task'])
  expect(dom.container.querySelector('.focus-search-results')?.textContent).not.toContain('Wrong local same-ID name')
  await act(async () => useAppStore.setState(state => ({ agentFocus: { ...state.agentFocus, execution: { ...state.agentFocus.execution, history: state.agentFocus.execution.history.map((entry, index) => ({ ...entry, identity: { ...entry.identity!, name: index ? '' : entry.sessionId } })) } } })))
  expect([...dom.container.querySelectorAll('[data-focus-search-result="conversation"] strong')].map(node => node.textContent)).toEqual(['Recorded conversation', 'Recorded conversation'])
+ search.mockClear()
+ await query('')
+ expect(search).not.toHaveBeenCalled()
+ expect(dom.container.querySelector('.focus-search-results')).toBeNull()
+ expect(dom.container.querySelector('[data-session-id="live-original"]')).not.toBeNull()
 })
 
 it('drafts and queue remain readable and copy-only with unknown keys and original image references intact', async () => {
