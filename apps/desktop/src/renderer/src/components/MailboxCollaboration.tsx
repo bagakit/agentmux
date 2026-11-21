@@ -15,12 +15,12 @@ type Page = AgentMuxRpcResult<'message.dispatch.ls'>
 type Observation = AgentMuxRpcResult<'message.dispatch.read'>
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error)
 
-export function MailboxOriginalMessage({ record, reading, onCopy, initiallyOpen = false }: { record: DurableAgentMuxMessage; reading?: ConversationReadingProps | undefined; onCopy?: ((text: string) => Promise<boolean>) | undefined; initiallyOpen?: boolean }) {
+export function MailboxOriginalMessage({ record, reading, onCopy, initiallyOpen = false, active = true }: { record: DurableAgentMuxMessage; reading?: ConversationReadingProps | undefined; onCopy?: ((text: string) => Promise<boolean>) | undefined; initiallyOpen?: boolean; active?: boolean }) {
   const [expanded, setExpanded] = useState(initiallyOpen)
   const { envelope: message, delivery } = record
   return <details className="mailbox-collaboration__message" data-message-id={message.messageId} open={expanded} onToggle={event => { if (event.target === event.currentTarget) setExpanded(event.currentTarget.open) }}>
     <summary><span>{message.replyTo ? 'Original reply' : 'Original request'}</span><span>{delivery.state}</span></summary>
-    {expanded ? <ConversationMessage {...(reading?.describeSpeaker ? { describeSpeaker: reading.describeSpeaker } : {})} {...(reading?.openHttpLink ? { openHttpLink: reading.openHttpLink } : {})} compact recordedIdentity detailsOnlyMetadata contentBoundary="body" messageId={message.messageId}
+    {expanded ? <ConversationMessage {...(reading?.describeSpeaker ? { describeSpeaker: reading.describeSpeaker } : {})} {...(reading?.openHttpLink ? { openHttpLink: reading.openHttpLink } : {})} active={active} compact recordedIdentity detailsOnlyMetadata contentBoundary="body" messageId={message.messageId}
       speaker={message.senderSessionId ? { role: 'agent', id: message.senderSessionId } : { role: 'unknown', id: 'unknown' }}
       name={message.senderSessionId ?? 'Author unknown'} content={message.body} copyText={message.body} {...(onCopy ? { onCopy } : {})}
       messageDetails={<dl className="composer-mailbox__record-facts">
@@ -132,17 +132,20 @@ export function MailboxCollaboration({ control, originalMail, active, reading, o
   const detailIssue = detail?.source === selected ? detail.issue : null
   const loadingDetail = detail?.source === selected && detail.loading
   const evidenceIdentity = useMemo(() => ({}), [original, detail, selectionOwner])
-  const evidenceText = original ? JSON.stringify({
+  const evidenceText = useMemo(() => active && original ? JSON.stringify({
     interpretation: 'Original recorded communication. Delivery and supervision do not establish execution or Goal acceptance. Missing facts remain unknown.',
     readObservation: { state: loadingDetail ? 'reading-unconfirmed' : detailIssue ? 'read-unconfirmed' : 'confirmed', issue: detailIssue },
     record: original
-  }, null, 2) : ''
+  }, null, 2) : '', [active, original, loadingDetail, detailIssue])
   const names = useMemo(() => new Map([...new Set((page?.dispatches ?? []).flatMap(item => [item.ownerAgentSessionId, item.workerAgentSessionId]))]
     .map(id => [id, reading?.describeSpeaker?.({ role: 'agent', id }).name ?? id])), [page, reading?.describeSpeaker])
-  const matches = (page?.dispatches ?? []).filter(item => {
-    const searchable = [item.sourceMessageId, item.ownerAgentSessionId, item.workerAgentSessionId, names.get(item.ownerAgentSessionId), names.get(item.workerAgentSessionId)].join(' ').toLocaleLowerCase()
-    return searchable.includes(query.trim().toLocaleLowerCase()) && (status === 'all' || (status === 'waiting' ? item.originAwaits : !item.originAwaits))
-  })
+  const matches = useMemo(() => {
+    const needle = query.trim().toLocaleLowerCase()
+    return (page?.dispatches ?? []).filter(item => {
+      const searchable = [item.sourceMessageId, item.ownerAgentSessionId, item.workerAgentSessionId, names.get(item.ownerAgentSessionId), names.get(item.workerAgentSessionId)].join(' ').toLocaleLowerCase()
+      return searchable.includes(needle) && (status === 'all' || (status === 'waiting' ? item.originAwaits : !item.originAwaits))
+    })
+  }, [page, names, query, status])
   const refreshControl = <button type="button" className="composer-tool" aria-label="Refresh records" title="Refresh records" aria-busy={loadingList || loadingDetail} onClick={refresh}>Refresh</button>
   return <section ref={root} className="mailbox-collaboration" aria-label="Supervised collaboration records">
     {!selected ? <div className="mailbox-collaboration__heading"><details className="mailbox-collaboration__help"><summary><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />About these records</summary>
@@ -153,7 +156,7 @@ export function MailboxCollaboration({ control, originalMail, active, reading, o
       {refreshControl}{original ? <span className="mailbox-collaboration__evidence"><ContentCopyButton label="Copy collaboration evidence" text={evidenceText} identity={evidenceIdentity} /></span> : null}</div>
       {detailIssue ? <MailboxSourceNotice title="Original record read is unconfirmed" message={detailIssue} action="Retry original record" onAction={() => void loadDetail(selected)} /> : null}
       {original ? <article data-dispatch-source={selected}>
-        <MailboxOriginalMessage key={original.source.envelope.messageId} record={original.source} reading={reading} onCopy={onCopy} initiallyOpen />
+        <MailboxOriginalMessage key={original.source.envelope.messageId} record={original.source} reading={reading} onCopy={onCopy} active={active} initiallyOpen />
         <details className="mailbox-collaboration__help"><summary><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" />Record details</summary>
         <p>{original.dispatch.originAwaits ? 'Communication is awaiting a worker report.' : 'Worker report recorded; review is separate.'}</p>
         <p className="mailbox-collaboration__hint">Delivery and supervision do not confirm execution or Goal acceptance. No Goal association is provided by this record.</p>
@@ -165,7 +168,7 @@ export function MailboxCollaboration({ control, originalMail, active, reading, o
         <h3>Supervision events</h3>
         {original.dispatch.events.length ? <ol>{original.dispatch.events.map(event => <li key={event.replyMessageId}><strong>{event.kind}</strong> · {event.replyMessageId} · <MailboxTime value={event.at} /></li>)}</ol> : <p>No supervision events recorded.</p>}
         <h3>Original replies</h3>
-        {original.replies.length ? original.replies.map(reply => <MailboxOriginalMessage key={reply.envelope.messageId} record={reply} reading={reading} onCopy={onCopy} />) : <p>No replies recorded.</p>}
+        {original.replies.length ? original.replies.map(reply => <MailboxOriginalMessage key={reply.envelope.messageId} record={reply} reading={reading} onCopy={onCopy} active={active} />) : <p>No replies recorded.</p>}
         {original.identityDiagnostics.length ? <details className="mailbox-collaboration__diagnostics"><summary>Current identity observation is unconfirmed ({original.identityDiagnostics.length})</summary>
           {original.identityDiagnostics.map(item => <p key={JSON.stringify([item.agentSessionId, item.runId, item.code])}>{item.agentSessionId} · {item.runId} · {item.code}: {item.message}</p>)}
           <p>Original recorded identities remain above. Current Run health is not established by this observation.</p></details> : null}

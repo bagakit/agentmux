@@ -72,6 +72,17 @@ const RevealIcon = semanticIconComponent('action.locate')
 
 
 type MailboxSelection = { scope: string; folder: Folder; key: string; original?: AgentSessionUserMessage }
+type MailboxViewportPosition = { top: number; anchor?: { key: string; offset: number } }
+
+function mailboxLayoutTop(element: HTMLElement): number {
+  // Offset parents place the row in the layout while its entrance animation is still moving it.
+  let top = element.offsetTop
+  for (let parent = element.offsetParent as HTMLElement | null; parent; parent = parent.offsetParent as HTMLElement | null) {
+    top += parent.offsetTop + parent.clientTop
+  }
+  return top
+}
+
 
 function sameOriginalReading(a: AgentSessionUserMessage, b: AgentSessionUserMessage): boolean {
   return a === b || Boolean(a.sourceRecord && b.sourceRecord && a.sourceRecord.revision === b.sourceRecord.revision &&
@@ -333,30 +344,58 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
   const body = useRef<HTMLDivElement>(null)
   const explicitUserReveal = useRef<{ scope: string; operationId: string } | null>(null)
   const back = useRef<HTMLButtonElement>(null)
-  const positions = useRef<Partial<Record<Folder, { scroll: number; key: string }>>>({})
-  const directionReading = useRef<Partial<Record<MailboxDirection, { scroll: number; selection: MailboxSelection | null }>>>({})
-  const viewportAfter = useRef<number | null>(null)
+  const positions = useRef<Partial<Record<Folder, { viewport: MailboxViewportPosition; key: string }>>>({})
+  const directionReading = useRef<Partial<Record<MailboxDirection, { viewport: MailboxViewportPosition; selection: MailboxSelection | null }>>>({})
+  const viewportAfter = useRef<MailboxViewportPosition | null>(null)
   const lastDetail = useRef<MailboxSelection | null>(null)
   const focusAfter = useRef<'back' | 'row' | 'collaboration-back' | 'collaboration-entry' | null>(null)
   const lastReadingFocus = useRef<Element | null>(null)
+  function captureListPosition(): MailboxViewportPosition {
+    const viewport = body.current
+    const top = viewport?.scrollTop ?? 0
+    if (!viewport || !top || !isMailboxDirection(folder)) return { top }
+    const bounds = viewport.getBoundingClientRect()
+    const rows = document.getElementById(`${id}-${folder}`)?.querySelectorAll<HTMLButtonElement>('button[data-record-key]')
+    for (const row of rows ?? []) {
+      const rect = row.getBoundingClientRect()
+      if (rect.bottom > bounds.top && rect.top < bounds.bottom && row.dataset.recordKey) {
+        return { top, anchor: { key: row.dataset.recordKey, offset: mailboxLayoutTop(row) - mailboxLayoutTop(viewport) - top } }
+      }
+    }
+    return { top }
+  }
+  function restoreViewport(position: MailboxViewportPosition) {
+    const viewport = body.current
+    if (!viewport) return
+    const anchor = position.anchor
+    const list = anchor && isMailboxDirection(folder) ? document.getElementById(`${id}-${folder}`) : null
+    const row = anchor && list?.querySelector<HTMLButtonElement>(`button[data-record-key="${CSS.escape(anchor.key)}"]`)
+    viewport.scrollTop = anchor && row
+      ? mailboxLayoutTop(row) - mailboxLayoutTop(viewport) - anchor.offset
+      : position.top
+  }
   function selectRecord(key: string, event: MouseEvent<HTMLButtonElement>) {
-    positions.current[folder] = { scroll: body.current?.scrollTop ?? 0, key }
+    positions.current[folder] = { viewport: captureListPosition(), key }
     focusAfter.current = document.activeElement === event.currentTarget ? 'back' : null
     const original = folder === 'user' ? historyMessages.find(item => messageKey(item) === key)?.message : undefined
     setSelection({ scope, folder, key, ...(original ? { original } : {}) })
   }
   function leaveRecord(event: MouseEvent<HTMLButtonElement>) {
     focusAfter.current = document.activeElement === event.currentTarget ? 'row' : null
-    viewportAfter.current = positions.current[folder]?.scroll ?? 0
+    viewportAfter.current = positions.current[folder]?.viewport ?? { top: 0 }
     setSelection(null)
   }
   function chooseFolder(next: Folder) {
     if (next === folder) return
-    if (isMailboxDirection(folder)) directionReading.current[folder] = { scroll: body.current?.scrollTop ?? 0, selection }
+    if (isMailboxDirection(folder)) {
+      const selected = selection?.scope === scope && selection.folder === folder ? selection : null
+      const viewport = selected ? { top: body.current?.scrollTop ?? 0 } : captureListPosition()
+      directionReading.current[folder] = { viewport, selection: selected }
+    }
     const saved = isMailboxDirection(next) ? directionReading.current[next] : undefined
     if (isMailboxDirection(next)) agentFolder.current = next
     focusAfter.current = null
-    viewportAfter.current = saved?.scroll ?? 0
+    viewportAfter.current = saved?.viewport ?? { top: 0 }
     setSelection(saved?.selection ?? null)
     setFolder(next)
   }
@@ -376,9 +415,12 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
   function returnToMessages() {
     const origin = automationReturn.current?.scope === scope ? automationReturn.current : null
     automationFocus.current = 'entry'
-    chooseFolder(origin?.folder ?? 'user')
-    viewportAfter.current = origin?.scroll ?? 0
-    setSelection(origin?.selection ?? null)
+    const next = origin?.folder ?? 'user'
+    chooseFolder(next)
+    if (!isMailboxDirection(next)) {
+      viewportAfter.current = { top: origin?.scroll ?? 0 }
+      setSelection(origin?.selection ?? null)
+    }
   }
 
   const {
@@ -583,17 +625,17 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
     }
     if (selection && !detail && !selectedQueue && visible && documentVisible && !archive.loading) {
       if (document.activeElement === document.body && lastReadingFocus.current) focusAfter.current = 'row'
-      viewportAfter.current = positions.current[folder]?.scroll ?? 0
+      viewportAfter.current = positions.current[folder]?.viewport ?? { top: 0 }
       setSelection(null)
       return
     }
     if (!open) { focusAfter.current = null; return }
     const target = focusAfter.current
     focusAfter.current = null
-    const scroll = viewportAfter.current ?? (detail && selection !== lastDetail.current ? 0 : null)
+    const position = viewportAfter.current ?? (detail && selection !== lastDetail.current ? { top: 0 } : null)
     viewportAfter.current = null
     lastDetail.current = detail ? selection : null
-    if (body.current && scroll !== null) body.current.scrollTop = scroll
+    if (position) restoreViewport(position)
     if (target === 'back') back.current?.focus({ preventScroll: true })
     if (target === 'collaboration-back') collaborationBack.current?.focus({ preventScroll: true })
     if (target === 'collaboration-entry') (collaborationEntry.current ?? document.getElementById(`${id}-${folder}-tab`))?.focus({ preventScroll: true })
@@ -653,6 +695,8 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
   const motion = useMailboxMotion(popover, dock, open, visible, scope)
   const readingMounted = open || motion.retaining
   const collaborationAvailable = Boolean(effectiveControl || originalMail)
+  const collaborationVisible = folder === 'collaboration'
+  const retainCollaboration = folder === 'progress' && automationReturn.current?.scope === scope && automationReturn.current.folder === 'collaboration'
   const directionWindow = folder === 'outbox' ? outgoingWindow : incomingWindow
   // Retain the original reading DOM through exit paint so its native anchor baseline
   // cannot jump; native closed/inert state and delivery facts already apply immediately.
@@ -704,7 +748,7 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
           agentFolder.current = isMailboxDirection(next) ? next : 'inbox'
           directionReading.current = {}
           positions.current = {}
-          viewportAfter.current = 0
+          viewportAfter.current = { top: 0 }
           if (!requested) setSelection(null)
           setFolder(next)
           if (!preview.current) setViewed(true)
@@ -775,9 +819,9 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
         </div>
       })}
       </div>
-      <div id={`${id}-collaboration`} role="region" aria-label="Collaboration" hidden={folder !== 'collaboration'}>
-        {readingMounted && folder === 'collaboration' ? collaborationAvailable
-          ? <MailboxCollaboration key={scope} {...(originalMail ? { originalMail } : { control: effectiveControl! })} active={open && visible} reading={messageReading} onCopy={onCopyQueued} />
+      <div id={`${id}-collaboration`} role="region" aria-label="Collaboration" hidden={!collaborationVisible}>
+        {readingMounted && (collaborationVisible || retainCollaboration) ? collaborationAvailable
+          ? <MailboxCollaboration key={scope} {...(originalMail ? { originalMail } : { control: effectiveControl! })} active={collaborationVisible && open && visible} reading={messageReading} onCopy={onCopyQueued} />
           : <MailboxEmpty title="The original Agent and Host are not yet known" /> : null}
       </div>
       <div id={`${id}-user`} role="tabpanel" aria-labelledby={`${id}-user-tab`} aria-busy={Boolean(inputHistory?.history.loading || inputMailbox.loading || archive.loading)} hidden={folder !== 'user'}>

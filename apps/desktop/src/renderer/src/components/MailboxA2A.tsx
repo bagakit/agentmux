@@ -83,9 +83,9 @@ type Props = {
 /** Original message reading, independent of input history, delivery and consumption. */
 export function MailboxA2A(props: Props) {
   const { reference, direction, items, selectedKey, active, reading, onCopy, onFill } = props
-  const recent = useMemo(() => [...items].sort((a, b) => b.envelope.createdAt - a.envelope.createdAt), [items])
-  const selected = recent.find(item => a2aMessageKey(item) === selectedKey)
   const selectedId = selectedKey?.startsWith('a2a:') ? selectedKey.slice(4) || undefined : undefined
+  const recent = useMemo(() => selectedId ? [] : [...items].sort((a, b) => b.envelope.createdAt - a.envelope.createdAt), [items, selectedId])
+  const selected = selectedId ? items.find(item => item.envelope.messageId === selectedId) : undefined
   const scope = JSON.stringify([reference.hostId, reference.agentSessionId, direction, ...(props.readingIdentity ? [props.readingIdentity] : [])])
   const generation = useRef(0)
   const owner = useMemo(() => ({}), [active, scope, selectedId, props.readMessage])
