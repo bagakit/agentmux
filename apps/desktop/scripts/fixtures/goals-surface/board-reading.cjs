@@ -35,7 +35,7 @@ const pressEnter = async session => {
 module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result, debuggerSession }) => {
   const snapshot = process.env.AGENTMUX_BOARD_READING_SNAPSHOT
   const source = snapshot ? await readFile(snapshot) : Buffer.from(JSON.stringify(sample()))
-  const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal } = input
+  const input = JSON.parse(source), { inventory, unverifiedGoal, startGoal, readyGoal } = input
   const original = inventory.find(goal => goal.id === startGoal)?.dispatches.find(start => start.execution === 'finite' && typeof start.prompt === 'string')
   const done = inventory.find(goal => goal.id === unverifiedGoal)
   assert.ok(original && done?.status === 'done' && !done.grounding && !done.alignment)
@@ -72,6 +72,17 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     assert.ok(visible.includes(unverifiedGoal) && visible.includes(startGoal))
     assert.equal(new Set(visible).size, visible.length)
     await take(width + '-' + theme + '-board', width)
+    if (readyGoal) {
+      const summary = await evaluate(q(goalRow(readyGoal) + ' .goals-row__next') + '.textContent')
+      assert.match(summary, /Tickets? ready · No attempts recorded/)
+      await open(readyGoal)
+      assert.equal(await evaluate(q('[data-goal-detail-stage]') + '.textContent'), summary)
+      await take(width + '-' + theme + '-ready-plan', width)
+      const viewPlan = '[...document.querySelectorAll(".goals-detail__actions button")].find(button => button.textContent.trim() === "View plan")'
+      await click(viewPlan)
+      await waitFor('document.activeElement?.dataset.goalReadingSection === "plan"')
+      await back()
+    }
     const roleBounds = await evaluate(`[...document.querySelectorAll('.goals-board [data-goal-board-role]')].map(role => {
       const bounds = role.getBoundingClientRect(), card = role.closest('[data-demand-id]').getBoundingClientRect()
       return { left: bounds.left - card.left, right: card.right - bounds.right }

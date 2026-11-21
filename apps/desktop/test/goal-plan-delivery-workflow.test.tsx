@@ -37,14 +37,14 @@ const node = (id: string, dependsOn: string[] = []): GoalPlanNodeInput => ({ id,
 /** The mounted plan uses production Preload + registered trusted IPC + Unix RPC
  * + the real Host review owner and durable Demand store. Historical task/report
  * setup uses the original store; this proof never starts a Run or sends input. */
-async function fixture() {
+async function fixture(nodes = [node('api'), node('consumer', ['api'])], initialDelivery = true) {
   const root = await mkdtemp(join(tmpdir(), 'amx-goal-delivery-')); cleanup.push(() => rm(root, { recursive: true, force: true }))
   isolateCoreFixtureEnvironment(root)
   const tickets = goalTickets(join(root, 'goals')), { store } = tickets
   await seedStoredDemand(store, { id: goalId, title: 'Review the original delivery', description: 'Keep the same Goal', status: 'in_progress',
     sessionIds: ['supervisor', 'worker'], assigneeSessionIds: ['supervisor', 'worker'], supervisorSessionId: 'supervisor' })
   await store.proposeAlignment(goalId, { summary: 'Deliver and verify', criteria: [{ id: 'result', text: 'The consumer uses a verified API' }], openQuestions: [] })
-  await tickets.revise(goalId, { operationId: 'original-plan', expectedRevision: 0, alignmentRevision: 1, nodes: [node('api'), node('consumer', ['api'])] }, { kind: 'user', id: 'original-planner' })
+  await tickets.revise(goalId, { operationId: 'original-plan', expectedRevision: 0, alignmentRevision: 1, nodes }, { kind: 'user', id: 'original-planner' })
   const apiId = tickets.id('api'), consumerId = tickets.id('consumer')
   const runtime = { agentCreation: vi.fn().mockRejectedValue(Error('Execution observation is outside this review')) }
   const owner = new GoalDelegationOwner(store, runtime), calls = vi.spyOn(owner, 'call')
@@ -66,19 +66,23 @@ async function fixture() {
     if (method === 'goal.plan.review' && fault === 'wrong-attempt') return { ...result, plan: { ...result.plan!, reviews: result.plan!.reviews.map(review => ({ ...review, delegationOperationId: 'another-attempt' })) } }
     return result
   })
-  const deliver = async (attempt: number) => {
+  const dispatch = async (attempt: number) => {
     const intent: DemandDelegationIntent = { operationId: `delegation-${attempt}`, sourceMessageId: `source-${attempt}`, threadId: 'original-delivery-thread', hostId: 'local',
       ownerAgentSessionId: 'supervisor', ownerRunId: 'supervisor-run', workerAgentSessionId: 'worker', workerRunId: 'worker-run', text: 'Deliver the API', alignmentRevision: 1, criterionIds: ['result'], planNodeId: apiId }
     await store.prepareDelegation(goalId, intent, 'supervisor'); await store.linkDelegation(goalId, intent.operationId, intent.sourceMessageId, 'supervisor')
+    return intent
+  }
+  const deliver = async (attempt: number) => {
+    const intent = await dispatch(attempt)
     await tickets.submit(goalId, intent.operationId, { operationId: `report-${attempt}`, replyMessageId: `reply-${attempt}`, authorAgentSessionId: 'worker',
       grounding: { alignmentRevision: 1, summary: `Delivery ${attempt}: API implementation and evidence`, checks: [{ criterionId: 'result', outcome: 'met', evidence: [`checks/attempt-${attempt}.log`], note: 'Reported independently checkable work' }] } }, 'worker')
   }
-  await deliver(1)
+  if (initialDelivery) await deliver(1)
   const read = () => rpc.call('goal.plan', { goalId })
   useAppStore.setState({ config: composerConfig, demands: { [goalId]: publicGoalRecord((await store.get(goalId))!) }, sessions: [], timelines: {}, agentNames: {}, goalEditDrafts: {}, loading: false })
   applyGoalDelegationResult(await read())
   await dom.render(<MountedPlan />)
-  return { store, apiId, consumerId, read, deliver, calls, runtime, delivery, user: ipc.workbenchUserState, fail(value: typeof fault) { fault = value } }
+  return { store, apiId, consumerId, read, dispatch, deliver, calls, runtime, delivery, user: ipc.workbenchUserState, fail(value: typeof fault) { fault = value } }
 }
 
 const button = (text: string) => [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent === text)!
@@ -99,6 +103,43 @@ async function fill(label: string, text: string) {
 }
 async function passFields() { await fill('Review observed result', 'The independent check passed'); await fill('Review evidence locations', 'checks/independent-review.log') }
 const stateOf = (id: string) => dom.container.querySelector(`[data-goal-plan-node="${id}"]`)?.getAttribute('data-goal-plan-state')
+
+it('shows the original plan frontier on the board and keeps independent Tickets reachable beside a blocker', async () => {
+  const nodes = [node('api'), node('docs'), node('navigation'), node('pins'), node('consumer', ['api']), node('integration', ['navigation'])]
+    .map(item => ({ ...item, executor: null }))
+  const f = await fixture(nodes, false)
+  const confirmed = await f.store.confirmAlignment(goalId, 1)
+  await act(async () => {
+    useAppStore.setState({ demands: { [goalId]: publicGoalRecord(confirmed.demand) }, mainSurface: 'board', selectedDemandId: null })
+    const current = await f.read()
+    expect(current.planState?.nodes.map(item => [item.state, item.attempts])).toEqual([
+      ['ready', 0], ['ready', 0], ['ready', 0], ['ready', 0], ['waiting', 0], ['waiting', 0],
+    ])
+    applyGoalDelegationResult(current)
+  })
+  await dom.render(<GlobalBoardSurface />)
+  await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Board view"]')!.click())
+  const row = dom.container.querySelector<HTMLElement>(`[data-demand-id="${goalId}"]`)!
+  const ready = '4 Tickets ready · No attempts recorded · Supervisor to assign'
+  expect(row.textContent).toContain(ready)
+  await act(async () => row.click())
+  expect(dom.container.querySelector('[data-goal-detail-stage]')?.textContent).toBe(ready)
+  await act(async () => button('View plan').click())
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute('data-goal-reading-section')).toBe('plan'))
+
+  const attempt = await f.dispatch(1), current = await f.read()
+  const observation = {
+    operationId: attempt.operationId, workerRun: { runId: attempt.workerRunId, state: 'running' },
+    communication: { dispatch: { originAwaits: false, events: [] }, replies: [] },
+  } as NonNullable<DemandProjection['delegationObservations']>[number]
+  await act(async () => applyGoalDelegationResult({ ...current, observations: [observation] }))
+  expect(dom.container.querySelector('[data-goal-detail-stage]')?.textContent).toContain('Awaiting worker report')
+  observation.communication!.dispatch.originAwaits = true
+  observation.communication!.dispatch.events = [{ kind: 'escalation', replyMessageId: 'original-blocker' } as typeof observation.communication.dispatch.events[number]]
+  await act(async () => applyGoalDelegationResult({ ...current, observations: [observation] }))
+  expect(dom.container.querySelector('[data-goal-detail-stage]')?.textContent).toContain('Supervisor to follow up')
+  expect(button('View 3 ready Tickets')).toBeDefined()
+})
 
 it('a person requests changes then passes the new exact delivery through the original owner, unlocking only its dependent node', async () => {
   const f = await fixture(); expect(stateOf(f.consumerId)).toBe('waiting')
@@ -145,7 +186,7 @@ it('a person requests changes then passes the new exact delivery through the ori
     applyGoalDelegationResult(await f.read())
   })
   await dom.render(<GlobalBoardSurface />)
-  expect(dom.container.querySelector('[data-goal-detail-stage]')?.textContent).toBe('Waiting for Supervisor to dispatch a Ticket')
+  expect(dom.container.querySelector('[data-goal-detail-stage]')?.textContent).toBe('1 Ticket ready · Supervisor to dispatch')
   expect(dom.container.querySelector('.goals-detail__current-work')).toBeNull()
   const previous = dom.container.querySelector('[data-goal-work-operation="delegation-1"]')!
   const passed = dom.container.querySelector('[data-goal-work-operation="delegation-2"]')!

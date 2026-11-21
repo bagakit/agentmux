@@ -223,9 +223,10 @@ it('returns a human executor change and independent review with their original T
 
 const resultEvidence = (attempt: string) => ['checks/' + attempt + '.log']
 async function deliverPlanResult(owner: Awaited<ReturnType<typeof fixture>>['owner'], goalId: string,
-  target: Awaited<ReturnType<typeof fixture>>['node'], attempt: string, alignmentRevision: number, outcome: 'gap' | 'met', verdict: 'pass' | 'changes') {
+  target: Awaited<ReturnType<typeof fixture>>['node'], attempt: string, alignmentRevision: number, outcome: 'gap' | 'met', verdict: 'pass' | 'changes',
+  evidence = resultEvidence(attempt), threadId = attempt + '-thread', priorDeliveryHash?: string) {
   await owner.call('supervisor', ['goal', 'delegate', '--input', '-'], { goalId, intent: {
-    operationId: attempt, sourceMessageId: attempt + '-source', threadId: attempt + '-thread', hostId: 'local',
+    operationId: attempt, sourceMessageId: attempt + '-source', threadId, hostId: 'local',
     ownerAgentSessionId: 'supervisor', ownerRunId: 'run-supervisor', workerAgentSessionId: 'worker-a', workerRunId: 'run-worker-a',
     text: target.outcome, alignmentRevision, criterionIds: target.criterionIds, planNodeId: target.id,
   } })
@@ -233,17 +234,81 @@ async function deliverPlanResult(owner: Awaited<ReturnType<typeof fixture>>['own
   const reported = await owner.call('worker-a', ['goal', 'report', '--input', '-'], { goalId, operationId: attempt, report: {
     operationId: attempt + '-report', replyMessageId, authorAgentSessionId: 'worker-a',
     grounding: { alignmentRevision, summary: attempt, checks: target.criterionIds.map(criterionId =>
-      ({ criterionId, outcome, evidence: resultEvidence(attempt), note: outcome === 'gap' ? attempt + ' found a remaining problem' : '' })) },
+      ({ criterionId, outcome, evidence, note: outcome === 'gap' ? attempt + ' found a remaining problem' : '' })) },
   } })
   const deliveryHash = reported.delegations.find((value: { operationId: string }) => value.operationId === attempt).report.delivery.hash
   await owner.call('supervisor', ['goal', 'collect', '--input', '-'], { goalId, operationId: attempt,
     collection: { operationId: attempt + '-collection', replyMessageId } })
-  return owner.call('reviewer', ['goal', 'plan', 'review', '--input', '-'], { goalId, review: {
+  const args = ['goal', 'plan', 'review', '--input', '-']
+  const review = {
     operationId: attempt + '-review', nodeId: target.id, delegationOperationId: attempt, deliveryHash, verdict,
     check: { command: target.check, result: 'Reviewed this delivery', evidence: resultEvidence(attempt) },
     note: verdict === 'changes' ? 'Resolve the reported gap' : '',
-  } })
+  }
+  if (priorDeliveryHash) {
+    const refused = await owner.cli('reviewer', args, { goalId, review: {
+      ...review, operationId: attempt + '-wrong-review', deliveryHash: priorDeliveryHash,
+    } })
+    expect(refused.stderr).toContain('review must name the exact original Ticket delivery hash')
+  }
+  return owner.call('reviewer', args, { goalId, review })
 }
+
+it('reconciles existing delivery on its original Ticket while an independent attempt is blocked', async () => {
+  const { owner, goalId, node, read } = await fixture()
+  const skill = await owner.cli('supervisor', ['goal', '--skill'])
+  expect(skill.stdout).toContain('Reconcile existing work')
+  expect(skill.stdout).toContain('Put the exact artifact or commit, original check and result')
+  await owner.call('supervisor', ['goal', 'confirm', '--goal', goalId, '--revision', '1'])
+  const updated = await owner.call('supervisor', ['goal', 'plan', 'revise', '--input', '-'], {
+    goalId, revision: { operationId: 'separate-blocker', expectedRevision: 1, alignmentRevision: 1,
+      nodes: [node, { ...node, id: 'live-check', title: 'Verify live delivery', executor: { hostId: 'local', agentSessionId: 'worker-b' } }] },
+  })
+  const blocked = updated.plan.nodes[1]
+  const frontier = await read()
+  expect(frontier.planState.nodes.map((item: { state: string; attempts: number }) => [item.state, item.attempts]))
+    .toEqual([['ready', 0], ['ready', 0]])
+  expect(frontier.delegations).toEqual([])
+
+  await owner.call('supervisor', ['goal', 'delegate', '--input', '-'], { goalId, intent: {
+    operationId: 'live-attempt', sourceMessageId: 'live-source', threadId: 'live-thread', hostId: 'local',
+    ownerAgentSessionId: 'supervisor', ownerRunId: 'run-supervisor', workerAgentSessionId: 'worker-b', workerRunId: 'run-worker-b',
+    text: 'Verify live delivery', alignmentRevision: 1, criterionIds: blocked.criterionIds, planNodeId: blocked.id,
+  } })
+  await owner.call('worker-b', ['agent', 'send', '--input', '-'], {
+    target: { kind: 'agent-session', agentSessionId: 'supervisor', hostId: 'local' }, expectedRun: { runId: 'run-supervisor' },
+    replyTo: 'live-source', threadId: 'live-thread', correlationId: 'live-source',
+    operationId: 'live-escalation', messageId: 'live-escalation-reply',
+    text: 'The test recipient is unavailable. Live verification is blocked.',
+  })
+  await owner.call('worker-b', ['message', 'dispatch', 'report', '--source-message', 'live-source', '--reply-message', 'live-escalation-reply', '--kind', 'escalation'])
+
+  const revision = '0123456789abcdef0123456789abcdef01234567'
+  const originalCheck = 'checks/existing-delivery.log'
+  const thread = 'existing-delivery-thread'
+  const task = { ...node, outcome: `Verify the existing delivery at commit ${revision}; original result is in ${originalCheck}.` }
+  const first = await deliverPlanResult(owner, goalId, task, 'existing-delivery', 1, 'gap', 'changes', [`git:${revision}`, originalCheck], thread)
+  const original = first.delegations[1].report
+  expect(first.planState.nodes[0].state).toBe('changes')
+  expect(first.delegations[1].text).toContain(task.outcome)
+  expect(original.grounding.checks[0].evidence).toEqual([`git:${revision}`, originalCheck])
+  const latest = await deliverPlanResult(owner, goalId, task, 'verified-delivery', 1, 'met', 'pass',
+    [`git:${revision}`, originalCheck, 'checks/verified-delivery.log'], thread, original.delivery.hash)
+  expect(latest.planState).toMatchObject({ done: 1, total: 2, nodes: [{ state: 'done', attempts: 2 }, { state: 'working', attempts: 1 }] })
+  expect(latest.delegations[1].report).toEqual(original)
+  expect(latest.delegations[2]).toMatchObject({ planNodeId: node.id, threadId: thread,
+    report: { operationId: 'verified-delivery-report', replyMessageId: 'verified-delivery-reply' },
+    collection: { replyMessageId: 'verified-delivery-reply' } })
+  const exact = latest.delegations[2].report.delivery.hash
+  expect(exact).not.toBe(original.delivery.hash)
+  expect(latest.plan.reviews[1]).toMatchObject({ deliveryHash: exact, reviewer: { id: 'reviewer' },
+    completion: { record: { ticketId: node.id, attemptId: 'verified-delivery' } } })
+  const observed = await owner.call('supervisor', ['goal', 'delegations', '--goal', goalId])
+  expect(observed.observations.find((item: { operationId: string }) => item.operationId === 'live-attempt').communication.dispatch.events)
+    .toContainEqual(expect.objectContaining({ kind: 'escalation', replyMessageId: 'live-escalation-reply' }))
+  expect(latest.goalState.status).toBe('in_progress')
+  expect(latest.grounding?.acceptedAt ?? null).toBeNull()
+})
 
 it('reads current result evidence from reviewed Ticket attempts through the Goal CLI and Host', async () => {
   const { owner, goalId, node, read } = await fixture()
