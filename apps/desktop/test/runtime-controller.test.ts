@@ -361,8 +361,8 @@ const remoteHost: SshHostConfig = {
   hostname: 'build.example.test'
 }
 
-async function configuredController(): Promise<RuntimeController> {
-  const controller = new RuntimeController(store, localRuntimeConnector)
+async function configuredController(connector = localRuntimeConnector): Promise<RuntimeController> {
+  const controller = new RuntimeController(store, connector)
   controller.commit(await controller.prepare(localConfig))
   return controller
 }
@@ -949,7 +949,13 @@ describe('RuntimeController configuration transaction', () => {
   })
 
   it('keeps the original Host working while a replacement connection is still being prepared', async () => {
-    const controller = await configuredController()
+    const candidate = deferred<void>()
+    const replacement = { ...remoteHost, hostname: 'replacement.example.test' }
+    const controller = await configuredController(async (host, sessionStore) => {
+      const client = await localRuntimeConnector(host, sessionStore)
+      if (host.kind === 'ssh' && host.hostname === replacement.hostname) await candidate.promise
+      return client
+    })
     const config: AppConfig = { ...localConfig, hosts: [...localConfig.hosts, remoteHost] }
     controller.commit(await controller.prepare(config))
     const original = runtimeFixture.FakeClient.instances[1]!
@@ -957,9 +963,7 @@ describe('RuntimeController configuration transaction', () => {
     const control: SessionControl = { kind: 'terminal', hostId: 'remote', runId: 'healthy-run', run: { runId: 'healthy-run' } }
     Object.assign(original, { writeTerminalBytes: vi.fn(async (_run: unknown, data: string) => ({
       appliedByteRange: { startByte: 0, endByte: data.length }, acceptedThroughByte: data.length })) })
-    const candidate = deferred<void>()
-    runtimeFixture.FakeClient.initializeNext = client => { client.connectRuntime.mockImplementation(async () => { await candidate.promise }) }
-    const changed: AppConfig = { ...config, hosts: [config.hosts[0]!, { ...remoteHost, hostname: 'replacement.example.test' }] }
+    const changed: AppConfig = { ...config, hosts: [config.hosts[0]!, replacement] }
     const preparing = controller.prepare(changed)
     try {
       await vi.waitFor(() => expect(runtimeFixture.FakeClient.instances).toHaveLength(3))
@@ -968,11 +972,14 @@ describe('RuntimeController configuration transaction', () => {
       expect((original as unknown as { writeTerminalBytes: ReturnType<typeof vi.fn> }).writeTerminalBytes)
         .toHaveBeenCalledExactlyOnceWith(control.run, 'still typing', undefined)
       const inspected = { key: { kind: 'prompt' as const, agentSessionId: 'agent-1', expectedRun: { runId: 'healthy-run' }, submissionId: 'original-input' } }
-      Object.assign(original, { inspectAgentInput: vi.fn(async () => inspected) })
+      const mailbox = { agentSessionId: 'agent-1', queueId: 'original-mailbox', cut: { incarnation: 'original-journal', throughSequence: 0 },
+        budgetBytes: 65536, items: [], nextCursor: null, coverage: { kind: 'recorded-inputs', unrecorded: 'unconfirmed' } }
+      Object.assign(original, { inspectAgentInput: vi.fn(async () => inspected), readAgentInputMailbox: vi.fn(async () => mailbox) })
       const agent: SessionControl = { kind: 'agent', hostId: 'remote', agentSessionId: 'agent-1', run: { runId: 'healthy-run' } }
       expect(await controller.inspectInput(agent, inspected.key)).toBe(inspected)
-      await controller.stopSession(control)
-      expect(original.stopTerminal).toHaveBeenCalledExactlyOnceWith(control.run)
+      expect(await controller.inputMailbox(agent)).toEqual(mailbox)
+      await controller.stopSession(agent, 'explicit-stop')
+      expect(original.stopAgent).toHaveBeenCalledExactlyOnceWith(agent.agentSessionId, agent.run, { operationId: 'explicit-stop' })
       candidate.resolve()
       controller.commit(await preparing)
       expect(controller.executionHost('remote')).toBe(runtimeFixture.createdHosts.at(-1))
@@ -994,12 +1001,16 @@ describe('RuntimeController configuration transaction', () => {
     }) })
     const pending = controller.write(control, 'reply still unknown', 'user')
     const changed: AppConfig = { ...config, hosts: [config.hosts[0]!, { ...remoteHost, hostname: 'replacement.example.test' }] }
+    let attempt: ReturnType<RuntimeController['prepare']> | undefined
     try {
       await vi.waitFor(() => expect((original as unknown as { writeTerminalBytes: ReturnType<typeof vi.fn> }).writeTerminalBytes).toHaveBeenCalledOnce())
       // The attempt is refused without waiting for the unknown reply, and no candidate connection is opened.
-      const outcome = await Promise.race([controller.prepare(changed).then(() => 'prepared', (error: Error) => error.message),
-        new Promise(resolve => setTimeout(() => resolve('still waiting'), 200))])
-      expect(outcome).toMatch(/remote.*in progress/u)
+      attempt = controller.prepare(changed)
+      const result = vi.fn()
+      void attempt.then(() => result('unexpected preparation'), result)
+      await vi.waitFor(() => expect(result).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        code: 'SETTING_RESOURCE_IN_USE', message: expect.stringMatching(/remote.*in progress/u)
+      })))
       expect(runtimeFixture.FakeClient.instances).toHaveLength(2)
       // The refused attempt leaves no gate behind: the original input still completes and later work is admitted.
       reply.resolve()
@@ -1009,7 +1020,91 @@ describe('RuntimeController configuration transaction', () => {
       // Once the original Host is idle, the same change goes through.
       controller.commit(await controller.prepare(changed))
       expect(original.dispose).toHaveBeenCalledOnce()
-    } finally { reply.resolve(); await pending.catch(() => {}); await controller.dispose() }
+    } finally {
+      reply.resolve()
+      await pending.catch(() => {})
+      const unexpected = await attempt?.catch(() => undefined)
+      if (unexpected) await controller.discard(unexpected)
+      await controller.dispose()
+    }
+  })
+
+  it('keeps the original Host when work invalidates the Runtime facts read for retirement', async () => {
+    const controller = await configuredController()
+    const config: AppConfig = { ...localConfig, hosts: [...localConfig.hosts, remoteHost] }
+    controller.commit(await controller.prepare(config))
+    const original = runtimeFixture.FakeClient.instances[1]!
+    await vi.waitFor(() => expect(original.connected).toBe(true))
+    const originalHost = controller.executionHost('remote')
+    const control: SessionControl = { kind: 'terminal', hostId: 'remote', runId: 'healthy-run', run: { runId: 'healthy-run' } }
+    const receipt = { appliedByteRange: { startByte: 0, endByte: 6 }, acceptedThroughByte: 6 }
+    Object.assign(original, { writeTerminalBytes: vi.fn(async () => receipt) })
+    const observed = deferred<void>()
+    original.listRuns.mockImplementationOnce(async () => { await observed.promise; return [] })
+    const changed: AppConfig = { ...config, hosts: [config.hosts[0]!, { ...remoteHost, hostname: 'replacement.example.test' }] }
+    const preparing = controller.prepare(changed)
+    void preparing.catch(() => {})
+    try {
+      await vi.waitFor(() => expect(original.listRuns).toHaveBeenCalledOnce())
+      await controller.write(control, 'typing', 'user')
+      observed.resolve()
+      await expect(preparing).rejects.toMatchObject({ code: 'SETTING_RESOURCE_IN_USE',
+        message: expect.stringMatching(/remote.*received work/u) })
+      expect(controller.executionHost('remote')).toBe(originalHost)
+      expect(original.dispose).not.toHaveBeenCalled()
+      expect(runtimeFixture.FakeClient.instances[2]!.dispose).toHaveBeenCalledOnce()
+      await controller.write(control, 'typing', 'user')
+      controller.commit(await controller.prepare(changed))
+      expect(original.dispose).toHaveBeenCalledOnce()
+    } finally { observed.resolve(); await preparing.catch(() => {}); await controller.dispose() }
+  })
+
+  it('keeps the original Host transport when input is in flight at a same-Runtime cutover', async () => {
+    const controller = await configuredController()
+    const bound = { ...remoteHost, runtimeId: 'controlled-remote-owner' }
+    const config: AppConfig = { ...localConfig, hosts: [...localConfig.hosts, bound] }
+    const confirmed = deferred<void>(), inputReply = deferred<void>()
+    const route = { assertCurrent: vi.fn(), activate: vi.fn(), dispose: vi.fn(async () => {}) }
+    const prepareRoute = vi.fn(async () => { await confirmed.promise; return route })
+    const writeTerminalBytes = vi.fn(async () => { await inputReply.promise; return {
+      appliedByteRange: { startByte: 0, endByte: 6 }, acceptedThroughByte: 6
+    } })
+    runtimeFixture.FakeClient.initializeNext = client => {
+      Object.assign(client, { prepareRoute, setRemoteCommand: vi.fn(), writeTerminalBytes })
+    }
+    controller.commit(await controller.prepare(config))
+    const original = runtimeFixture.FakeClient.instances[1]!
+    const control: SessionControl = { kind: 'terminal', hostId: 'remote', runId: 'healthy-run', run: { runId: 'healthy-run' } }
+    const next = { ...config, hosts: [config.hosts[0]!, { ...bound, hostname: 'replacement.example.test' }] }
+    const preparing = controller.prepare(next)
+    void preparing.catch(() => {})
+    let input: Promise<void> | undefined
+    try {
+      await vi.waitFor(() => expect(prepareRoute).toHaveBeenCalledOnce())
+      input = controller.write(control, 'typing', 'user')
+      await vi.waitFor(() => expect(writeTerminalBytes).toHaveBeenCalledExactlyOnceWith(control.run, 'typing', undefined))
+      confirmed.resolve()
+      await expect(preparing).rejects.toMatchObject({ code: 'SETTING_RESOURCE_IN_USE' })
+      expect(route.activate).not.toHaveBeenCalled()
+      expect(route.dispose).toHaveBeenCalledOnce()
+      expect(original.dispose).not.toHaveBeenCalled()
+      inputReply.resolve()
+      await input
+
+      const retry = { assertCurrent: vi.fn(), activate: vi.fn(), dispose: vi.fn(async () => {}) }
+      prepareRoute.mockResolvedValueOnce(retry)
+      const ready = await controller.prepare(next)
+      controller.validatePreparation(ready)
+      controller.commit(ready)
+      expect(retry.activate).toHaveBeenCalledOnce()
+      expect(original.dispose).not.toHaveBeenCalled()
+    } finally {
+      confirmed.resolve(); inputReply.resolve()
+      await input?.catch(() => {})
+      const abandoned = await preparing.catch(() => undefined)
+      if (abandoned) await controller.discard(abandoned)
+      await controller.dispose()
+    }
   })
 
   it('does not reserve or replace a live owner when only its Tailcat listener changes', async () => {
@@ -1079,20 +1174,31 @@ describe('RuntimeController configuration transaction', () => {
     } finally { release.resolve(); await Promise.all(pending); detach() }
   })
 
-  it('still waits for original lifecycle receipts before replacing a Host', async () => {
+  it('refuses to retire a Host until its original lifecycle request settles', async () => {
     const controller = await configuredController(), client = runtimeFixture.FakeClient.instances[0]!, release = deferred<void>()
     client.createTerminal.mockImplementationOnce(async () => { await release.promise; throw new Error('Original creation failure') })
     const pending = controller.launchTerminal({ hostId: 'local', workspacePath: _hygiene_fixturePath('repo'), createOperationId: 'original-create' }, localConfig).catch(error => error)
-    await vi.waitFor(() => expect(client.createTerminal).toHaveBeenCalledOnce())
-    let prepared = false
-    const replacement = controller.prepare({ ...localConfig, hosts: [remoteHost] }).then(value => { prepared = true; return value })
+    const next = { ...localConfig, hosts: [remoteHost] }
+    let attempt: ReturnType<RuntimeController['prepare']> | undefined
     try {
-      await Promise.resolve(); await Promise.resolve()
-      expect(prepared).toBe(false); expect(runtimeFixture.FakeClient.instances).toHaveLength(1)
-      release.resolve(); await pending
-      await controller.discard(await replacement)
-      expect(prepared).toBe(true)
-    } finally { release.resolve(); await pending; await replacement.catch(() => {}); await controller.dispose() }
+      await vi.waitFor(() => expect(client.createTerminal).toHaveBeenCalledOnce())
+      attempt = controller.prepare(next)
+      const result = vi.fn()
+      void attempt.then(() => result('unexpected preparation'), result)
+      await vi.waitFor(() => expect(result).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'SETTING_RESOURCE_IN_USE' })))
+      expect(runtimeFixture.FakeClient.instances).toHaveLength(1)
+      expect(client.dispose).not.toHaveBeenCalled()
+      release.resolve()
+      expect(await pending).toMatchObject({ message: 'Original creation failure' })
+      await controller.discard(await controller.prepare(next))
+      expect(client.dispose).not.toHaveBeenCalled()
+    } finally {
+      release.resolve()
+      await pending
+      const unexpected = await attempt?.catch(() => undefined)
+      if (unexpected) await controller.discard(unexpected)
+      await controller.dispose()
+    }
   })
 
   it.each(['progress', 'check-in', 'automatic delivery'] as const)('cancels an active %s read without waiting for the original status receipt', async kind => {

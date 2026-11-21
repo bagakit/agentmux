@@ -36,7 +36,10 @@ vi.mock('../src/main/browser-profile-manager.js', async () => ({ BrowserProfileM
 vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private.json',
   BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager.js', async () => ({ BrowserViewManager: (await import('./helpers/settings-ipc-fixture.js')).SettingsBrowserViews }))
+vi.mock('../src/main/browser-view-manager.js', async () => {
+  const { SettingsBrowserViews } = await import('./helpers/settings-ipc-fixture.js')
+  return { BrowserViewManager: class extends SettingsBrowserViews { capsuleDocumentIds() { return [] } } }
+})
 vi.mock('../src/main/agent-notifier.js', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 
 import { AGENTMUX_CONTROL_SCHEMA_VERSION, AgentMuxMemoryAgentSessionStore } from '@agentmux/core'
@@ -52,7 +55,7 @@ afterEach(async () => { vi.restoreAllMocks(); await Promise.all(directories.spli
 const envelope = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId: 'host-settings' } as const
 const remote: HostConfig = { id: '--help', kind: 'ssh', label: 'Saved connection', hostname: 'private.invalid', user: 'original', port: 22 }
 
-async function registered(connector = localRuntimeConnector) {
+async function registered(connector = localRuntimeConnector, useRuntime = false) {
   const root = await mkdtemp(join(tmpdir(), 'agentmux-host-settings-')); directories.push(root); ipc.root = root
   await prepareSettingsIpcDirectory(root)
   const store = new ConfigStore(join(root, 'config.json'))
@@ -60,8 +63,12 @@ async function registered(connector = localRuntimeConnector) {
     workspaces: [{ id: '__scratch__', name: 'Private Topics', path: join(root, 'topics'), hostId: 'local', kind: 'folder' }] })
   const preparation: RuntimePreparation = { hosts: [], removedHostIds: [], reservedHostIds: [], hostSignatures: new Map() }
   const runtime = new RuntimeController(new AgentMuxMemoryAgentSessionStore(), connector)
-  const prepare = vi.spyOn(runtime, 'prepare').mockResolvedValue(preparation)
-  const commit = vi.spyOn(runtime, 'commit').mockImplementation(() => {})
+  const prepare = vi.spyOn(runtime, 'prepare')
+  const commit = vi.spyOn(runtime, 'commit')
+  if (!useRuntime) {
+    prepare.mockResolvedValue(preparation)
+    commit.mockImplementation(() => {})
+  }
   const attach = vi.spyOn(runtime, 'attach').mockReturnValue(() => {})
   vi.spyOn(store, 'get').mockResolvedValue(config)
   const sender = Object.assign(new EventEmitter(), { id: 919, isDestroyed: () => false, send: vi.fn(), mainFrame: { framesInSubtree: [] } })
@@ -175,6 +182,57 @@ describe('Host diagnostics use the registered Main owner', () => {
 
 
 describe('Host configuration through the compiled public CLI and registered Main owner', () => {
+  it('admits original terminal input through registered IPC while public CLI prepares a Host replacement', async () => {
+    const client = () => ({ connect: vi.fn(async () => {}), connectRuntime: vi.fn(async () => {}),
+      listRuns: vi.fn(async () => []), agentSessions: vi.fn(() => []), dispose: vi.fn(async () => {}),
+      onEvent: vi.fn(() => () => {}), writeTerminalBytes: vi.fn(async (_run: unknown, data: string) => ({
+        appliedByteRange: { startByte: 0, endByte: data.length }, acceptedThroughByte: data.length
+      })) })
+    const original = client(), replacement = client(), local = client()
+    let release!: () => void
+    const wait = new Promise<void>(resolve => { release = resolve })
+    const candidate = { ...remote, hostname: 'replacement.invalid' }
+    const connector = vi.fn(async (host: HostConfig) => {
+      if (host.kind === 'local') return local as never
+      if (host.hostname !== candidate.hostname) return original as never
+      await wait
+      return replacement as never
+    })
+    const f = await registered(connector, true)
+    const core = await vi.importActual<typeof import('@agentmux/core')>('@agentmux/core')
+    const caller = await rpcOwnerFixture(['host-change-agent'])
+    const socket = join(ipc.root, 'cutover.sock'), server = new core.AgentMuxControlServer({ execute: f.execute, coreClients: caller.coreClients }, socket)
+    await server.start()
+    const env = objectCliEnvironment(ipc.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + socket, AGENTMUX_AGENT_SESSION_ID: caller.credentials.agentSessionId, AGENTMUX_AGENT_CAPABILITY: caller.credentials.capability })
+    const run = { runId: 'original-terminal' }
+    const input = ipc.handlers.get('sessions:write')!
+    const pending = runCompiledObjectCli(['settings', 'hosts', 'configure', remote.id, '--input', '-'], env, JSON.stringify({ expected: remote, candidate }))
+    void pending.catch(() => {})
+    try {
+      await vi.waitFor(() => expect(connector).toHaveBeenCalledWith(candidate, expect.anything()), { timeout: 5000 })
+      expect(JSON.parse(await f.bytes()).hosts).toEqual(f.config.hosts)
+      const event = { senderFrame: Reflect.get(f.sender, 'mainFrame'), sender: f.sender } as unknown as IpcMainInvokeEvent
+      await expect(input(event, { kind: 'terminal', hostId: remote.id, runId: run.runId, run }, 'still typing', 'user')).resolves.toMatchObject({ ok: true })
+      expect(original.writeTerminalBytes).toHaveBeenCalledExactlyOnceWith(run, 'still typing', undefined)
+      expect(original.dispose).not.toHaveBeenCalled()
+      expect(replacement.writeTerminalBytes).not.toHaveBeenCalled()
+      release()
+      const completed = await pending
+      expect(completed.code).toBe(0)
+      expect(JSON.parse(completed.stdout).result.host).toEqual(candidate)
+      expect(JSON.parse(await f.bytes()).hosts).toContainEqual(candidate)
+      expect(f.sender.send).toHaveBeenCalledWith(CONFIG_CHANGED_CHANNEL, expect.objectContaining({ hosts: expect.arrayContaining([candidate]) }))
+      expect(original.dispose).toHaveBeenCalledOnce()
+    } finally {
+      release()
+      await pending.catch(() => {})
+      await server.stop()
+      await f.dispose()
+      await f.runtime.dispose()
+      await caller.close()
+    }
+  }, 15_000)
+
   it('registers an unbound Host, preserves the shared saved fact, rejects identity/CAS/reference errors and removes only an unused route', async () => {
     const f = await registered()
     const core = await vi.importActual<typeof import('@agentmux/core')>('@agentmux/core')
