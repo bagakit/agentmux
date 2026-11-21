@@ -38,7 +38,10 @@ and current native presentation are separate facts; absent client support is una
 not an empty window catalog or loss of healthy Agents.
 
 Use app search with the appropriate metadata/content mode, retaining each result's source
-identity and availability. Inspect an exact returned object through its module before an
+identity and availability. Use `app search --mode history --kind user-message --query ''`
+for readable user messages in retained Sessions, including their original record references
+and observed input status where available. Follow nextCursor with the same kind and scope.
+Inspect an exact returned object through its module before an
 operation. app focus selects a surface; it does not accept a task or certify input eligibility.
 Use app focus --surface focus --view map to open the same collaboration map, or --view
 list for execution contexts. Omitting --view preserves the existing Focus view; other
