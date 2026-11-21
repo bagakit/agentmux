@@ -34,6 +34,8 @@ mountThemeRuntime(window, useAppStore.getState().config?.appearance ?? {})
 const base = (window as any).regionActions
 const copies: string[] = []
 let copyFails = false
+const journalActions: { action: string; args: unknown[] }[] = []
+let finishJournalStop: (() => void) | undefined
 api.ui.writeClipboardText = async text => { if (copyFails) throw new Error('Private clipboard refused'); copies.push(text) }
 api.continuousProgress.list = async () => []
 // The fixture supplies existing Store/API facts; it never owns admission or sends to a user Run.
@@ -102,6 +104,52 @@ const probe = {
     })))
     return { generation, operationId, logId: seed.logId, report: diagnostic, inputReceipt }
   },
+  seedJournalWait(appearance: 'dark' | 'light') {
+    base.mode('terminal')
+    updateThemeSelection({ ...useAppStore.getState().config?.appearance, appAppearance: appearance })
+    const session = useAppStore.getState().sessions[0]!
+    const text = '检查原会话的恢复逻辑，并保留这条原始输入。'
+    const key = { kind: 'prompt' as const, agentSessionId: session.id, expectedRun: session.control.run, submissionId: 'private-journal-wait' }
+    const ref = { key, waitGeneration: 2 }
+    const at = _reshape_fixtureEpoch(0, 0, 1)
+    let receipt: AgentInputSubmissionReceipt = {
+      key, ref, persistence: 'confirmed', status: 'waiting', observation: 'rejoin-needed', admission: null,
+      control: { ref, at, state: 'enabled', waiting: { phase: 'observer', reason: 'observer-stopped', wake: 'explicit-rejoin',
+        failure: { name: 'AbortError', message: 'The original observation ended' } } }
+    }
+    journalActions.length = 0
+    api.sessions.inputMailbox = async (control, options) => ({
+      agentSessionId: control.agentSessionId, queueId: 'private-original-journal',
+      cut: { incarnation: 'private-journal-incarnation', throughSequence: 1 },
+      budgetBytes: options?.maxBytes ?? 65536, nextCursor: null, coverage: { kind: 'recorded-inputs', unrecorded: 'unconfirmed' },
+      items: control.agentSessionId === key.agentSessionId ? [{ kind: 'item', item: {
+        kind: 'controlled', sequence: 1, recordedAt: at, receipt,
+        intent: { key, execution: 'immediate', admissionIntent: { kind: 'manual-actor', expectedRun: key.expectedRun },
+          source: { kind: 'prompt', prompt: text, authorHuman: true } }
+      } }] : []
+    })
+    api.sessions.stopInputWaiting = (...args) => {
+      journalActions.push({ action: 'stop', args })
+      return new Promise(resolve => { finishJournalStop = () => {
+        receipt = { ...receipt, status: 'stopped', observation: 'closed', control: { ref: args[1], at, state: 'stopped-before-dispatch' } }
+        resolve({ ref: args[1], cancelOperationId: args[2], outcome: 'stopped-before-dispatch', at })
+      } })
+    }
+    api.sessions.inspectInput = async (...args) => { journalActions.push({ action: 'check', args }); return receipt }
+    api.sessions.rejoinInputWaiting = async (...args) => { journalActions.push({ action: 'rejoin', args }); return receipt }
+    api.sessions.submitPrompt = async (...args) => { journalActions.push({ action: 'submit', args }); throw new Error('Unexpected submit in the journal reader') }
+    flushSync(() => useAppStore.setState({
+      agentSteerQueues: {},
+      agentComposerDrafts: { [session.id]: '当前草稿保持可用' }
+    }))
+    return { text, ref, control: session.control }
+  },
+  finishJournalStop() {
+    if (!finishJournalStop) throw new Error('The private original stop has not been called')
+    finishJournalStop()
+    finishJournalStop = undefined
+  },
+  journalActions() { return journalActions },
   copyFails(value: boolean) { copyFails = value },
   facts() { const state = useAppStore.getState(); return { copies: [...copies], drafts: state.agentComposerDrafts,
     sessions: state.sessions.map(session => ({ id: session.id, control: session.control })),

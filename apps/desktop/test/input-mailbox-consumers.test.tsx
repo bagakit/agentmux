@@ -66,6 +66,12 @@ async function open() {
   await act(async () => panel.dispatchEvent(event))
   await dom.click('[role="tab"][id$="-user-tab"]')
 }
+async function toggleJournalDisclosure(disclosure: HTMLDetailsElement, expanded: boolean) {
+  await act(async () => {
+    disclosure.open = expanded
+    disclosure.dispatchEvent(new Event('toggle'))
+  })
+}
 it('reads actual local and connector inputs through the original Desktop API into the same mailbox without dispatch', async () => {
   const f = await inputs(), session = composerSession(f.input.agentSessionId,'claude')
   useAppStore.setState({ sessions: [session], agentComposerDrafts: { [session.id]: 'Unsent original draft' } })
@@ -354,16 +360,99 @@ it('stops the original external wait from actual SessionMailbox through Runtime 
   const disclosure = detail.querySelector<HTMLDetailsElement>('.message-delivery-disclosure')!
   expect(disclosure.querySelector('summary')?.textContent).toBe('已保存 · 等待连接')
   expect(detail.querySelector('.message-delivery-failure')).toBeNull()
-  await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event('toggle')) })
+  expect(detail.querySelector('[data-original-input-waiting]')).toBeNull()
+  await toggleJournalDisclosure(disclosure, true)
   expect(detail.querySelector('.message-delivery-failure')?.getAttribute('data-kind')).toBe('saved-waiting')
+  const actions = disclosure.querySelector('[data-original-input-waiting]')!
+  const reason = disclosure.querySelector('.message-delivery-failure__next')!
+  const technical = disclosure.querySelector('.message-delivery-failure__details')!
+  expect(reason.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(actions.compareDocumentPosition(technical) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(f.stop).not.toHaveBeenCalled(); expect(f.inspect).not.toHaveBeenCalled()
-  await dom.click('[data-input-wait-action="stop"]')
-  await flushUntil(() => expect(dom.container.querySelector('[data-input-stop-outcome]')?.getAttribute('data-input-stop-outcome')).toBe('stopped-before-dispatch'))
+  const originalStop = f.controller.stopInputWaiting.bind(f.controller)
+  let release!: () => void
+  const barrier = new Promise<void>(done => { release = done })
+  f.stop.mockImplementationOnce(async (...args) => { await barrier; return originalStop(...args) })
+  try {
+    await dom.click('[data-input-wait-action="stop"]')
+    await toggleJournalDisclosure(disclosure, false)
+    expect(actions.closest('[hidden]')).not.toBeNull()
+    expect(f.stop).toHaveBeenCalledTimes(1)
+  } finally { release() }
+  await flushUntil(() => expect(disclosure.querySelector('[data-input-stop-outcome]')).not.toBeNull())
+  await toggleJournalDisclosure(disclosure, true)
+  const ack = disclosure.querySelector('[data-input-stop-outcome]')!
+  expect(ack.getAttribute('data-input-stop-outcome')).toBe('stopped-before-dispatch')
+  expect(ack.closest('[hidden]')).toBeNull()
   expect(f.stop).toHaveBeenCalledTimes(1); expect(f.inspect).not.toHaveBeenCalled()
   expect(f.stop.mock.calls[0]!.slice(0, 2)).toEqual([{ kind: 'agent', hostId: 'local', agentSessionId: f.session.agentSessionId, run: f.receipt.key.expectedRun }, f.receipt.ref])
   expect(await f.client.inspectAgentInput({ key: f.receipt.key })).toMatchObject({ status: 'stopped', ref: f.receipt.ref })
   expect(submit).not.toHaveBeenCalled(); expect(rejoin).not.toHaveBeenCalled(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
   expect(dom.draft(session.id)).toBe('Unsent draft remains')
+})
+
+it('retains an unknown result from an explicit check across the journal disclosure', async () => {
+  const f = await waitingController(), session = composerSession(f.session.agentSessionId, 'claude')
+  useAppStore.setState({ sessions: [session] })
+  const submit = vi.spyOn(f.client, 'submitAgentPrompt'), rejoin = vi.spyOn(f.client, 'rejoinAgentInputWaiting')
+  await dom.render(<SessionMailbox control={session.control} system={system} queued={[]} />); await open()
+  await flushUntil(() => expect(dom.container.querySelectorAll('[data-input-mailbox-key]')).toHaveLength(2))
+  const row = [...dom.container.querySelectorAll('[data-input-mailbox-key]')].find(row => row.textContent?.includes(f.actor.userId))!
+  await act(async () => row.querySelector<HTMLButtonElement>('.composer-mailbox__row')!.click())
+  const disclosure = dom.container.querySelector<HTMLDetailsElement>('.composer-mailbox__detail .message-delivery-disclosure')!
+  await toggleJournalDisclosure(disclosure, true)
+  let reject!: (error: Error) => void
+  f.inspect.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
+  try {
+    await dom.click('[data-input-wait-action="check"]')
+    await toggleJournalDisclosure(disclosure, false)
+    expect(f.inspect).toHaveBeenCalledTimes(1)
+  } finally { reject?.(new Error('The original inspection did not return')) }
+  await toggleJournalDisclosure(disclosure, true)
+  const feedback = disclosure.querySelector('[data-input-wait-error]')
+  expect(feedback?.textContent ?? '').toContain('本次检查未确认')
+  expect(feedback?.closest('[hidden]')).toBeNull()
+  expect(f.inspect).toHaveBeenCalledExactlyOnceWith(
+    { kind: 'agent', hostId: 'local', agentSessionId: f.session.agentSessionId, run: f.receipt.key.expectedRun }, f.receipt.key)
+  expect(f.stop).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled(); expect(rejoin).not.toHaveBeenCalled()
+})
+
+it('retains the original rejoin receipt when a newer generation arrives through the journal disclosure', async () => {
+  const f = await waitingController(), session = composerSession(f.session.agentSessionId, 'claude')
+  useAppStore.setState({ sessions: [session] })
+  const original = { ...f.receipt, observation: 'rejoin-needed' as const, continuation: 'rejoin-wait' as const }
+  let observed: AgentInputSubmissionReceipt = original
+  const read = vi.mocked(api.sessions.inputMailbox).getMockImplementation()!
+  vi.mocked(api.sessions.inputMailbox).mockImplementation(async (...args) => {
+    const page = await read(...args)
+    return { ...page, items: page.items.map(entry => entry.kind === 'item' && entry.item.kind === 'controlled' && entry.item.intent.key.kind === 'message'
+      ? { ...entry, item: { ...entry.item, receipt: observed } } : entry) }
+  })
+  let reply!: (receipt: AgentInputSubmissionReceipt) => void
+  const rejoin = vi.spyOn(api.sessions, 'rejoinInputWaiting').mockImplementationOnce(() => new Promise(resolve => { reply = resolve }))
+  const submit = vi.spyOn(f.client, 'submitAgentPrompt')
+  await dom.render(<SessionMailbox control={session.control} system={system} queued={[]} />); await open()
+  await flushUntil(() => expect(dom.container.querySelectorAll('[data-input-mailbox-key]')).toHaveLength(2))
+  const row = [...dom.container.querySelectorAll('[data-input-mailbox-key]')].find(row => row.textContent?.includes(f.actor.userId))!
+  await act(async () => row.querySelector<HTMLButtonElement>('.composer-mailbox__row')!.click())
+  const disclosure = dom.container.querySelector<HTMLDetailsElement>('.composer-mailbox__detail .message-delivery-disclosure')!
+  await toggleJournalDisclosure(disclosure, true)
+  const ref = { ...original.ref, waitGeneration: original.ref.waitGeneration + 1 }
+  try {
+    await dom.click('[data-input-wait-action="rejoin"]')
+    await toggleJournalDisclosure(disclosure, false)
+    expect(rejoin).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'agent', hostId: 'local', agentSessionId: f.session.agentSessionId, run: original.key.expectedRun }, original.ref)
+  } finally {
+    observed = { ...f.receipt, ref, control: { ...original.control, ref }, observation: 'owned' }
+    await act(async () => reply?.(observed))
+  }
+  await toggleJournalDisclosure(disclosure, true)
+  expect(disclosure.querySelector('[data-input-rejoin-outcome]')?.textContent ?? '').toContain('接回请求已有回执')
+  expect(disclosure.querySelector('[data-input-wait-generation]')?.textContent ?? '').toContain('当前操作仍绑定原批次')
+  expect(disclosure.querySelector('[data-input-wait-action="stop"]')).toBeNull()
+  expect(rejoin).toHaveBeenCalledTimes(1)
+  expect(f.inspect).not.toHaveBeenCalled(); expect(f.stop).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled()
 })
 
 it('recovers a lost Core stop ACK only after another explicit click using the same ID after remount, and retains it when later reads fail', async () => {

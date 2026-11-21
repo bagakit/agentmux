@@ -34,6 +34,72 @@ async function capture(width, state, settle = true) {
   assert.ok(png.length > 0); await fs.writeFile(path.join(evidence, file), png)
   result.frames.push({ width, state, file, sha256: createHash('sha256').update(png).digest('hex') })
 }
+async function journalWaitingScene(width) {
+  const touch = width === 320
+  const seeded = await evaluate(`deliveryDiagnostics.seedJournalWait(${JSON.stringify(touch ? 'light' : 'dark')})`)
+  const terminal = `${surface}.querySelector('.xterm')`
+  const trigger = `${surface}.querySelector('.composer__mailbox')`
+  await waitFor(`${trigger} && ${terminal}`)
+  await evaluate(`${trigger}.focus()`)
+  await key(' ', 'Space', 32)
+  await waitFor(`${mailbox}.matches(':popover-open')`)
+  await click(`${mailbox}.querySelector('[role="tab"][id$="-user-tab"]')`)
+  const row = `${mailbox}.querySelector('[data-input-mailbox-key] .composer-mailbox__row')`
+  await waitFor(`Boolean(${row})`)
+  await click(row)
+  const record = `${mailbox}.querySelector('.composer-mailbox__detail')`
+  const disclosure = `${record}.querySelector('.message-delivery-disclosure')`
+  const toggle = `${disclosure}.querySelector('summary')`
+  const actions = `${disclosure}.querySelector('[data-original-input-waiting]')`
+  const stop = `${actions}.querySelector('[data-input-wait-action="stop"]')`
+  const ack = `${actions}?.querySelector('[data-input-stop-outcome]')`
+  const snapshot = `(() => {
+    const { drafts, queues, sessions } = deliveryDiagnostics.facts()
+    return { drafts, queues, sessions, terminal: ${terminal}.getBoundingClientRect().toJSON() }
+  })()`
+  await waitFor(`Boolean(${disclosure})`)
+  const original = await evaluate(snapshot)
+  assert.equal(await evaluate(`${record}.textContent.includes(${JSON.stringify(seeded.text)})`), true)
+  assert.equal(await evaluate(`Boolean(${record}.querySelector('[data-original-input-waiting]'))`), false)
+  assert.deepEqual(await evaluate('deliveryDiagnostics.journalActions()'), [])
+  await capture(width, 'journal-closed')
+  if (touch) {
+    await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true })
+    await waitFor("matchMedia('(pointer: coarse)').matches")
+    await click(toggle, true)
+    await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false })
+  } else {
+    await evaluate(`${toggle}.focus()`)
+    await key('Enter', 'Enter', 13)
+  }
+  await waitFor(`${disclosure}.open && ${actions}?.checkVisibility()`)
+  assert.deepEqual(await evaluate(`[...${actions}.querySelectorAll('[data-input-wait-action]')].map(node=>node.dataset.inputWaitAction)`), ['rejoin', 'check', 'stop'])
+  assert.equal(await evaluate(`Boolean((${disclosure}.querySelector('.message-delivery-failure__next').compareDocumentPosition(${actions}) &
+    Node.DOCUMENT_POSITION_FOLLOWING) && (${actions}.compareDocumentPosition(${disclosure}.querySelector('.message-delivery-failure__details')) &
+    Node.DOCUMENT_POSITION_FOLLOWING))`), true)
+  assert.deepEqual(await evaluate('deliveryDiagnostics.journalActions()'), [])
+  await capture(width, 'journal-open')
+  await click(stop)
+  await waitFor(`deliveryDiagnostics.journalActions().length === 1`)
+  const [call] = await evaluate('deliveryDiagnostics.journalActions()')
+  assert.equal(call.action, 'stop')
+  assert.deepEqual(call.args.slice(0, 2), [seeded.control, seeded.ref])
+  await evaluate(`${toggle}.focus()`)
+  await key(' ', 'Space', 32)
+  await waitFor(`!${disclosure}.open && ${actions} && !${actions}.checkVisibility()`)
+  await evaluate('deliveryDiagnostics.finishJournalStop()')
+  await waitFor(`${ack}?.dataset.inputStopOutcome === 'stopped-before-dispatch'`)
+  assert.equal(await evaluate(`${ack}.checkVisibility()`), false)
+  assert.equal(await evaluate(`document.activeElement === ${toggle}`), true)
+  await capture(width, 'journal-closed-after-ack')
+  await key('Enter', 'Enter', 13)
+  await waitFor(`${disclosure}.open && ${ack}?.checkVisibility()`)
+  assert.match(await evaluate(`${ack}.textContent`), /原消息保留/)
+  assert.deepEqual(await evaluate('deliveryDiagnostics.journalActions()'), [call])
+  assert.deepEqual(await evaluate(snapshot), original)
+  await capture(width, 'journal-reopened-ack')
+  result.events.push({ width, kind: 'journal-wait', touch, original: seeded.ref, stop: call, ackRetained: true, draftsAndTerminalUnchanged: true })
+}
 async function pendingDisclosureScene(width, appearance) {
   const strip = "document.querySelector('.composer-pending[data-positioned=true]')"
   const card = `${strip}.querySelector('.composer-pending__card')`
@@ -400,6 +466,19 @@ app.whenReady().then(async () => {
       return
     }
     await waitFor('Boolean(window.deliveryDiagnostics)')
+    if (only === 'journal-wait') {
+      for (const width of [640, 320]) {
+        result.stage = `${width}-journal-wait`
+        if (result.events.length) await win.loadFile(html)
+        await waitFor('Boolean(window.deliveryDiagnostics)')
+        await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width: width * 2 + 1, height: 820, deviceScaleFactor: 1, mobile: false })
+        await journalWaitingScene(width)
+      }
+      assert.equal(result.events.length, 2)
+      assert.equal(result.frames.length, 8)
+      result.passed = true
+      return
+    }
     if (only === 'pending-disclosure') {
       for (const width of [640, 320]) for (const appearance of ['dark', 'light']) {
         result.stage = `${width}-pending-disclosure-${appearance}`

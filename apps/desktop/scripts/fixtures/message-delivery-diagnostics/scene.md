@@ -6,6 +6,8 @@
 
 `--only=observer` 从 Inputs 打开 Core 已保存的原记录。正文先读，随后是唯一的“已保存 · 等待确认”入口。Enter 原位打开原因和下一步，接回与停止各有文字按钮。Space 收起并保留焦点。完整资料复制保留原 key/ref、control、admission、错误及日志。原 Store 边界提供回执。Native 接纳和 RPC 生命周期需用各自原链路验收。`--repeat-outbox-status` 重复同一层的短状态，真实 Renderer 必须在唯一状态检查上失败。
 
+`--only=journal-wait` 从 Inputs 选择只有 journal、没有本地队列项的原记录。640 px 深色用键盘，320 px 浅色用受控触摸进入短状态。查验原因、三个原等待操作和技术资料的次序。明确点击停止，在回执返回前收起，收到同 ref 和代次的回执后再打开。保留原焦点、草稿、Session 和终端几何。原 journal 和停止回执由私有 API 提供，真实 Runtime/Core 资格沿挂载消费测试核对。
+
 fixture 仅在 preview API、既有诊断 journal 与 queue store 边界提供已知事实，不制造第二个 owner，不调用真实提交/重试/取消，不操作用户 Session/Run；复制流过产品 clipboard helper 到私有 sink。采图证明真实 Renderer 消费与阅读、键盘/剪贴板结果，不能代签 Core 重试、真实 CLI、安装或整个产品。编译输入身份、截图、操作和诊断原文保存在本轮 capture 目录，独立 Agent 实际打开截图再判断审美通过。
 
 ```sh
