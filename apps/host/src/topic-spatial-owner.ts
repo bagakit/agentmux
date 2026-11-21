@@ -86,7 +86,12 @@ export class TopicSpatialOwner implements TopicSpatialPort {
       ? origin.spaceId : topicContentSpaceId(workspace, topic)
     const moteSpace = state?.graph.spaces.find(space => space.spaceId === contentId && space.kind === 'mote' && space.topicId === topic.id && space.hostId === workspace.hostId)
     const moteBinding = moteSpace && state?.graph.bindings.some(binding => binding.spaceId === contentId && binding.zoneId === zoneId)
-    return { zoneId, ...(moteBinding ? { moteSpaceId: contentId } : {}), categorySpaceIds: state?.graph.bindings.filter(binding => binding.zoneId === zoneId && ids.has(binding.spaceId)).map(binding => binding.spaceId) ?? [],
+    const zone = original.find(candidate => candidate.zoneId === zoneId)
+    const physicalPath = scratchTopicPhysicalPath(workspace, topic)
+    const resourceConfirmed = Boolean(zone && zone.kind === 'home' && (zone.hostId === null || zone.hostId === workspace.hostId) &&
+      (zone.directoryPath === physicalPath || (zone.directoryPath && topic.confirmedDirectoryPaths?.includes(zone.directoryPath))) &&
+      origin && typeof origin === 'object' && !Array.isArray(origin) && origin.spaceId === contentId)
+    return { zoneId, resourceConfirmed, ...(moteBinding ? { moteSpaceId: contentId } : {}), categorySpaceIds: state?.graph.bindings.filter(binding => binding.zoneId === zoneId && ids.has(binding.spaceId)).map(binding => binding.spaceId) ?? [],
       chatIds: state?.graph.tabs.filter(tab => tab.zoneId === zoneId).map(tab => tab.tabId) ?? [], spatialRevision: state?.revision ?? 0,
       ...(origin && typeof origin === 'object' && !Array.isArray(origin) && (origin.contentKind === 'topic' || origin.contentKind === 'mote') &&
         origin.topicId === topic.id && origin.workspaceId === workspace.id && original.some(zone => zone.zoneId === zoneId)

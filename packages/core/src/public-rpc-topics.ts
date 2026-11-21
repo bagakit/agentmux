@@ -2,7 +2,7 @@ import { isObjectId } from './object-id.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
-import { parseFileReadParams, type FileReadParams } from './public-rpc-files.js'
+import { parseFileReadParams, type FileReadParams, type FileReadResource } from './public-rpc-files.js'
 
 /** Host content identities; category membership and conversations remain Core spatial facts. */
 export type TopicCategory = {
@@ -50,7 +50,20 @@ export type TopicKnowledgeDocument = {
   topicId: string; target: FileReadParams; title: string;
   snippet: string | null; revision: string | null; readScope: 'name' | 'full'
 }
-export type TopicKnowledgeWrite = Omit<TopicKnowledge, 'revision' | 'updatedAt'> & { expectedRevision: string | null }
+/** The original resource observed when opening a knowledge draft. */
+export type TopicKnowledgeResource = Pick<FileReadResource, 'hostId' | 'workspaceId' | 'workspacePath' | 'zoneId' | 'zonePath'>
+export type TopicKnowledgeEntryResource = { topicId: string; resource: TopicKnowledgeResource }
+export type TopicKnowledgeListing = {
+  entries: TopicKnowledgeItem[]; documents: TopicKnowledgeDocument[]; unavailable: TopicUnavailable[]
+  entryResources?: TopicKnowledgeEntryResource[]
+}
+export type TopicKnowledgeRead = { topicId: string; entryId: string; expectedResource?: TopicKnowledgeResource }
+export type TopicKnowledgeWrite = Omit<TopicKnowledge, 'revision' | 'updatedAt'> & { expectedRevision: string | null; expectedResource?: TopicKnowledgeResource }
+
+export function sameTopicKnowledgeResource(left: TopicKnowledgeResource, right: TopicKnowledgeResource): boolean {
+  return left.hostId === right.hostId && left.workspaceId === right.workspaceId && left.workspacePath === right.workspacePath &&
+    left.zoneId === right.zoneId && left.zonePath === right.zonePath
+}
 /** An executed query observation; no source body, snippet or inferred knowledge. */
 export type TopicSearchRecord = {
   searchId: string; query: string; topicId: string | null; limit: number;
@@ -76,10 +89,10 @@ export type TopicParameterMap = {
   'topic.move': { topicId: string; categoryId: string; expectedRevision: number }
   'topic.migrate.preview': Record<string, never>
   'topic.migrate.apply': { expectedRevision: number }
-  'topic.knowledge.ls': { topicId: string; limit?: number }
-  'topic.knowledge.search': { topicId?: string; query: string; limit?: number }
+  'topic.knowledge.ls': { topicId: string; limit?: number; includeEntryResources?: true }
+  'topic.knowledge.search': { topicId?: string; query: string; limit?: number; includeEntryResources?: true }
   'topic.knowledge.history': { topicId?: string; query?: string; searchId?: string; limit?: number }
-  'topic.knowledge.read': { topicId: string; entryId: string }
+  'topic.knowledge.read': TopicKnowledgeRead
   'topic.knowledge.write': TopicKnowledgeWrite
 }
 export type TopicResultMap = {
@@ -94,11 +107,11 @@ export type TopicResultMap = {
   'topic.move': { topic: KnowledgeTopic; previousCategorySpaceIds: string[]; spatialRevision: number; diskDurability: 'confirmed' }
   'topic.migrate.preview': TopicMigrationPreview
   'topic.migrate.apply': TopicMigrationReceipt
-  'topic.knowledge.ls': { entries: TopicKnowledgeItem[]; documents: TopicKnowledgeDocument[]; unavailable: TopicUnavailable[] }
-  'topic.knowledge.search': { entries: TopicKnowledgeItem[]; documents: TopicKnowledgeDocument[]; unavailable: TopicUnavailable[]; observation: TopicSearchObservation }
+  'topic.knowledge.ls': TopicKnowledgeListing
+  'topic.knowledge.search': TopicKnowledgeListing & { observation: TopicSearchObservation }
   'topic.knowledge.history': TopicSearchHistory
-  'topic.knowledge.read': { entry: TopicKnowledge | null }
-  'topic.knowledge.write': { entry: TopicKnowledge; diskDurability: 'confirmed' }
+  'topic.knowledge.read': { entry: TopicKnowledge | null; resource?: TopicKnowledgeResource }
+  'topic.knowledge.write': { entry: TopicKnowledge; diskDurability: 'confirmed'; resource?: TopicKnowledgeResource }
 }
 export type TopicMethod = keyof TopicParameterMap
 export type TopicParams<M extends TopicMethod> = TopicParameterMap[M]
@@ -232,7 +245,9 @@ function knowledgePayload(p: Record<string, unknown>, code: string): void {
     if (source.kind === 'topic') topicId(source.topicId, code)
     if (source.kind === 'url') { try { new URL(source.url as string) } catch { invalid('The original source URL is invalid.', code) } }
   }
-  if (p.scope !== undefined) string(p.scope, code, 4096)
+  if (p.scope !== undefined && (typeof p.scope !== 'string' || !p.scope.length || p.scope.length > 4096 || /[\0\r\n]/u.test(p.scope))) {
+    invalid('Applies to must be text of at most 4096 characters.', code)
+  }
 }
 export function parseTopicKnowledge(value: unknown): TopicKnowledge {
   const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, [...knowledgeFields,'revision','updatedAt'], code)
@@ -248,15 +263,21 @@ function knowledgeItem(value: unknown): TopicKnowledgeItem {
   }
   return parseTopicKnowledge(p)
 }
+export function parseTopicKnowledgeResource(value: unknown, code = 'INVALID_CONTROL_REQUEST'): TopicKnowledgeResource {
+  const resource = rpcRecord(value, ['hostId', 'workspaceId', 'workspacePath', 'zoneId', 'zonePath'], code)
+  for (const key of ['hostId', 'workspaceId', 'zoneId']) string(resource[key], code)
+  for (const key of ['workspacePath', 'zonePath']) string(resource[key], code, 16384)
+  return resource as TopicKnowledgeResource
+}
 const PARAM_FIELDS: Record<TopicMethod, readonly string[]> = {
   'topic.category.ls': [], 'topic.category.create': ['categoryId','title'],
   'topic.category.rename': ['categoryId','title','expectedRevision'], 'topic.ls': ['categoryId','topicId'],
   'topic.inspect': ['topicId'], 'topic.create': ['topicId','title','categoryId'],
   'topic.promote.apply': ['topicId','operationId'], 'topic.promote.inspect': ['topicId','operationId'],
   'topic.move': ['topicId','categoryId','expectedRevision'], 'topic.migrate.preview': [], 'topic.migrate.apply': ['expectedRevision'],
-  'topic.knowledge.ls': ['topicId','limit'], 'topic.knowledge.search': ['topicId','query','limit'],
+  'topic.knowledge.ls': ['topicId','limit','includeEntryResources'], 'topic.knowledge.search': ['topicId','query','limit','includeEntryResources'],
   'topic.knowledge.history': ['topicId','query','searchId','limit'],
-  'topic.knowledge.read': ['topicId','entryId'], 'topic.knowledge.write': [...knowledgeFields,'expectedRevision']
+  'topic.knowledge.read': ['topicId','entryId','expectedResource'], 'topic.knowledge.write': [...knowledgeFields,'expectedRevision','expectedResource']
 }
 export function parseTopicParams<M extends TopicMethod>(method: M, value: unknown): TopicParams<M> {
   const p = rpcRecord(value, PARAM_FIELDS[method]), code = 'INVALID_CONTROL_REQUEST'
@@ -268,6 +289,8 @@ export function parseTopicParams<M extends TopicMethod>(method: M, value: unknow
   if (method === 'topic.move' || method === 'topic.migrate.apply') count(p.expectedRevision, code)
   if (method === 'topic.knowledge.write') { knowledgePayload(p, code); revision(p.expectedRevision, code, true) }
   if (method === 'topic.knowledge.read') categoryId(p.entryId, code)
+  if (p.includeEntryResources !== undefined && p.includeEntryResources !== true) invalid('Entry resource discovery must be explicitly requested.', code)
+  if ((method === 'topic.knowledge.read' || method === 'topic.knowledge.write') && p.expectedResource !== undefined) parseTopicKnowledgeResource(p.expectedResource, code)
   if (method === 'topic.knowledge.search') { string(p.query, code, 4096); if (!(p.query as string).trim()) invalid('Choose a nonempty knowledge query.', code) }
   if (method === 'topic.knowledge.history') {
     if (p.query !== undefined) { string(p.query, code); if (!(p.query as string).trim()) invalid('Choose a nonempty query filter.', code) }
@@ -286,10 +309,10 @@ export function parseTopicResult<M extends TopicMethod>(method: M, value: unknow
     : method === 'topic.create' ? ['topic','diskDurability']
     : method === 'topic.move' ? ['topic','previousCategorySpaceIds','spatialRevision','diskDurability']
     : method === 'topic.migrate.preview' ? ['spatialRevision','topics','category','required','unavailable']
-    : method === 'topic.knowledge.ls' ? ['entries','documents','unavailable']
-    : method === 'topic.knowledge.search' ? ['entries','documents','unavailable','observation']
+    : method === 'topic.knowledge.ls' ? ['entries','documents','unavailable','entryResources']
+    : method === 'topic.knowledge.search' ? ['entries','documents','unavailable','observation','entryResources']
     : method === 'topic.knowledge.history' ? ['records','hasMore','retention','unavailable']
-    : method === 'topic.knowledge.read' ? ['entry'] : method === 'topic.knowledge.write' ? ['entry','diskDurability']
+    : method === 'topic.knowledge.read' ? ['entry','resource'] : method === 'topic.knowledge.write' ? ['entry','diskDurability','resource']
     : ['spatialRevision','backupPath','migratedTopicIds','diskDurability']
   const p = rpcRecord(value, fields, code)
   if (p.diskDurability !== undefined && p.diskDurability !== 'confirmed') invalid('Topic save is not confirmed.', code)
@@ -360,8 +383,25 @@ export function parseTopicResult<M extends TopicMethod>(method: M, value: unknow
         revision(d.revision, code)
       } else invalid('The original document read scope is invalid.', code)
     }
+    if (input.includeEntryResources === true) {
+      if (!Array.isArray(p.entryResources) || p.entryResources.length > 100) invalid('The knowledge result is missing its entry resource observation.', code)
+      const readableTopics = new Set(p.entries.map(knowledgeItem).filter(entry => !('readError' in entry)).map(entry => entry.topicId))
+      const boundTopics = new Set<string>()
+      for (const input of p.entryResources) {
+        const binding = rpcRecord(input, ['topicId','resource'], code)
+        topicId(binding.topicId, code)
+        const id = binding.topicId as string
+        if (boundTopics.has(id) || !readableTopics.has(id)) invalid('The knowledge resource does not belong to one returned Topic.', code)
+        parseTopicKnowledgeResource(binding.resource, code)
+        boundTopics.add(id)
+      }
+    } else if (p.entryResources !== undefined) invalid('Entry resource discovery was not requested.', code)
     if (method === 'topic.knowledge.search') searchObservation(p.observation, input, p.entries.map(knowledgeItem), p.documents, p.unavailable as unknown[])
   } else if (method === 'topic.knowledge.read' || method === 'topic.knowledge.write') {
+    const resource = p.resource === undefined ? undefined : parseTopicKnowledgeResource(p.resource, code)
+    if (input.expectedResource !== undefined &&
+        (!resource || !sameTopicKnowledgeResource(resource, parseTopicKnowledgeResource(input.expectedResource, code))))
+      invalid('The knowledge receipt does not confirm the original Topic resource.', code)
     if (p.entry !== null || method === 'topic.knowledge.write') { const entry = parseTopicKnowledge(p.entry); if (entry.topicId !== input.topicId || entry.entryId !== input.entryId) invalid('Another knowledge entry was returned.', code) }
   } else {
     count(p.spatialRevision, code); if (p.backupPath !== null) string(p.backupPath, code)

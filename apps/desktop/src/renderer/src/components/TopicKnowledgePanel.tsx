@@ -1,5 +1,5 @@
 import { TextInput } from '@agentmux/client-ui/input'
-import type { KnowledgeTopic, TopicKnowledge, TopicKnowledgeDocument, TopicKnowledgeItem, TopicKnowledgeSource, TopicUnavailable } from '@agentmux/core/control'
+import { sameTopicKnowledgeResource, type KnowledgeTopic, type TopicKnowledge, type TopicKnowledgeDocument, type TopicKnowledgeItem, type TopicKnowledgeResource, type TopicKnowledgeSource, type TopicUnavailable } from '@agentmux/core/control'
 import { AgentMarkdown } from '@agentmux/client-ui/components/AgentMarkdown'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -15,6 +15,7 @@ import { useAppStore } from '../store'
 import { TopicKnowledgeEditor, knowledgeSourceLabel, type KnowledgeEditTarget } from './TopicKnowledgeEditor'
 import { TopicMoveDialog, type TopicMoveTarget } from './TopicMoveDialog'
 import { TopicKnowledgeDocumentReader } from './TopicKnowledgeDocumentReader'
+import { topicSnapshotResource } from './TopicKnowledgeDrafts'
 
 const TopicIcon = semanticIconComponent('object.topic')
 const ThemeActionExchangeIcon = semanticIconComponent('action.exchange')
@@ -63,15 +64,23 @@ function documentKey(document: TopicKnowledgeDocument): string {
     target.expectedResource.workspacePath, target.path].join('\0')
 }
 
+type ReadEntrySource = { originalResource?: TopicKnowledgeResource | undefined; originalTitle?: string | undefined }
+type ReadEntry = TopicKnowledgeItem & ReadEntrySource
+type ReadableEntry = TopicKnowledge & ReadEntrySource
+function sameOrigin(left?: TopicKnowledgeResource | null, right?: TopicKnowledgeResource | null): boolean {
+  return left && right ? sameTopicKnowledgeResource(left, right) : !left && !right
+}
+
 /** Existing exact-Topic or global search; results retain their actual source Topic. */
-export function TopicKnowledgePanel({ workspace, topic, topics = [], active = true }: {
-  active?: boolean | undefined; workspace: WorkspaceRecord; topic?: ScratchTopicSnapshot | undefined; topics?: readonly ScratchTopicSnapshot[] | undefined
+export function TopicKnowledgePanel({ workspace, topic, topics = [], active = true, restoring = false, onEdit, savedEntry }: {
+  onEdit?(target: KnowledgeEditTarget): void; savedEntry?: { entry: TopicKnowledge; resource: TopicKnowledgeResource } | undefined
+  active?: boolean | undefined; restoring?: boolean; workspace: WorkspaceRecord; topic?: ScratchTopicSnapshot | undefined; topics?: readonly ScratchTopicSnapshot[] | undefined
 }) {
   const categories = useAppStore(state => state.topicCategories)
   const observationKey = useAppStore(state => active ? topicKnowledgeObservationKey(state.spaceZoneBindings, topic?.id) : null)
-  const [fact, setFact] = useState<KnowledgeTopic | null>(null), [entries, setEntries] = useState<TopicKnowledgeItem[]>([])
+  const [fact, setFact] = useState<KnowledgeTopic | null>(null), [entries, setEntries] = useState<ReadEntry[]>([])
   const [query, setQuery] = useState(''), [search, setSearch] = useState(''), [attempt, setAttempt] = useState(0)
-  const [selected, setSelected] = useState<TopicKnowledge | null>(null), [edit, setEdit] = useState<KnowledgeEditTarget | null>(null)
+  const [selected, setSelected] = useState<ReadableEntry | null>(null), [edit, setEdit] = useState<KnowledgeEditTarget | null>(null)
   const [documents, setDocuments] = useState<TopicKnowledgeDocument[]>([])
   const [selectedDocument, setSelectedDocument] = useState<TopicKnowledgeDocument | null>(null)
   const [loading, setLoading] = useState(false), [error, setError] = useState<string | null>(null)
@@ -82,6 +91,7 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
   const searchInput = useRef<HTMLInputElement>(null)
   const selectedRow = useRef<HTMLButtonElement>(null)
   const detailReturnFocus = useRef<HTMLElement | null>(null)
+  const activeResource = topicSnapshotResource(workspace, topic)
   useLayoutEffect(() => {
     if (selected || selectedDocument || !detailReturnFocus.current) return
     const target = detailReturnFocus.current
@@ -95,21 +105,42 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
     if (!topic && !search) { setEntries([]); setDocuments([]); setSelected(null); setSelectedDocument(null); setError(null); setIssues([]); setLoading(false); return }
     setLoading(true)
     void Promise.all([topic ? api.topics.call('topic.inspect', { topicId: topic.id }) : Promise.resolve(null), search
-      ? api.topics.call('topic.knowledge.search', { ...(topic ? { topicId: topic.id } : {}), query: search, limit: 100 }).then(knowledge => ({ knowledge, historyUnavailable: knowledge.observation.unavailable }))
-      : api.topics.call('topic.knowledge.ls', { topicId: topic!.id, limit: 100 }).then(knowledge => ({ knowledge, historyUnavailable: null }))]).then(([inspection, { knowledge, historyUnavailable }]) => {
+      ? api.topics.call('topic.knowledge.search', { ...(topic ? { topicId: topic.id } : {}), query: search, limit: 100, includeEntryResources: true }).then(knowledge => ({ knowledge, historyUnavailable: knowledge.observation.unavailable }))
+      : api.topics.call('topic.knowledge.ls', { topicId: topic!.id, limit: 100, includeEntryResources: true }).then(knowledge => ({ knowledge, historyUnavailable: null }))]).then(([inspection, { knowledge, historyUnavailable }]) => {
       if (!live) return
-      setFact(inspection?.topic ?? null); setEntries(knowledge.entries); setDocuments(knowledge.documents); setError(null)
+      const sources = new Map(knowledge.entryResources?.map(binding => [binding.topicId, binding.resource]))
+      const observed: ReadEntry[] = knowledge.entries.map(entry => {
+        const originalResource = sources.get(entry.topicId)
+        const snapshot = topic?.id === entry.topicId ? topic : topics.find(candidate => candidate.id === entry.topicId)
+        const originalTitle = snapshot && originalResource && sameOrigin(topicSnapshotResource(workspace, snapshot), originalResource)
+          ? snapshot.title : undefined
+        return { ...entry, originalResource, originalTitle }
+      })
+      setFact(inspection?.topic ?? null); setEntries(observed); setDocuments(knowledge.documents); setError(null)
       setIssues([...(inspection?.unavailable ?? []), ...knowledge.unavailable])
       setConfirmedScope({ topicId: topic?.id ?? null, title: topic?.title ?? 'All Topics', query: search })
       if (historyUnavailable !== null) setHistoryIssues(historyUnavailable)
-      setSelected(previous => previous ? knowledge.entries.find((entry): entry is TopicKnowledge => !('readError' in entry) && entry.topicId === previous.topicId && entry.entryId === previous.entryId) ?? (knowledge.unavailable.length ? previous : null) : null)
+      setSelected(previous => previous ? observed.find((entry): entry is ReadableEntry => !('readError' in entry) &&
+        entry.topicId === previous.topicId && entry.entryId === previous.entryId && sameOrigin(entry.originalResource, previous.originalResource))
+        ?? (knowledge.unavailable.length ? previous : null) : null)
       setSelectedDocument(previous => previous ? knowledge.documents.find(document => documentKey(document) === documentKey(previous)) ?? (knowledge.unavailable.length ? previous : null) : null)
     }).catch(cause => { if (live) setError(presentError(cause)) }).finally(() => { if (live) setLoading(false) })
     return () => { live = false }
-  }, [active, topic?.id, workspace.id, workspace.hostId, workspace.path, search, attempt, observationKey])
+  }, [active, topic?.id, activeResource?.zonePath, activeResource?.zoneId, workspace.id, workspace.hostId, workspace.path, search, attempt, observationKey])
   const current = categories.filter(category => fact?.categorySpaceIds.includes(category.spaceId))
-  const sourceTopic = selected ? topics.find(candidate => candidate.id === selected.topicId) ?? (topic?.id === selected.topicId ? topic : undefined) : topic
+  const sourceTopic = selected ? topics.find(candidate => candidate.id === selected.topicId && selected.originalResource &&
+    sameOrigin(topicSnapshotResource(workspace, candidate), selected.originalResource))
+    ?? (topic?.id === selected.topicId && selected.originalResource && sameOrigin(activeResource, selected.originalResource) ? topic : undefined) : topic
   const rootPath = sourceTopic ? scratchTopicLogicalPath(workspace, sourceTopic) : null
+  function showSaved(entry: TopicKnowledge, resource: TopicKnowledgeResource | null) {
+    if (!resource || (!sameOrigin(activeResource, resource) &&
+        !(selected?.entryId === entry.entryId && sameOrigin(selected.originalResource, resource)))) return
+    setSelectedDocument(null)
+    setSelected({ ...entry, originalResource: resource, originalTitle: selected?.originalTitle ?? topic?.title })
+    setAttempt(value => value + 1)
+  }
+  useEffect(() => { if (savedEntry) showSaved(savedEntry.entry, savedEntry.resource) }, [savedEntry])
+  const openEditor = onEdit ?? setEdit
   const title = topic?.title ?? 'All Topics'
   const readableCount = entries.filter(entry => !('readError' in entry)).length + documents.length
   const hasResults = entries.length > 0 || documents.length > 0
@@ -130,11 +161,11 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
     detailReturnFocus.current = selectedRow.current ?? searchInput.current
     setSelected(null); setSelectedDocument(null)
   }
-  return <section className="topic-knowledge-panel" aria-label={`Knowledge in ${title}`}>
+  return <>{restoring ? null : <section className="topic-knowledge-panel" aria-label={`Knowledge in ${title}`}>
     <header className="topic-knowledge-panel__header"><span className="topic-knowledge-scope" title={topic ? [title, current.map(category => category.title).join(' · ') || 'Category not confirmed'].join(' · ') : 'Search across all Topics'}><TopicIcon size={13} aria-hidden="true" /><strong>{title}</strong></span>
       {topic && fact?.contentKind !== 'mote' && !topic.soul ? <IconButton type="button" aria-label="Move to category…" title="Move to category…" onClick={() => setMoveTarget({ topicId: topic.id, title: topic.title })}><ThemeActionExchangeIcon size={14} /></IconButton> : null}
       <button type="button" className="icon-button" aria-label="Refresh knowledge" onClick={() => setAttempt(value => value + 1)}><ThemeActionRefreshIcon size={13} /></button>
-      {topic ? <button type="button" className="icon-button" aria-label="New knowledge" onClick={() => setEdit({ topicId: topic.id })}><ThemeActionCreateKnowledgeIcon size={14} /></button> : null}</header>
+      {topic ? <button type="button" className="icon-button" aria-label="New knowledge" onClick={() => openEditor({ topicId: topic.id, topicLabel: topic.title, expectedResource: activeResource })}><ThemeActionCreateKnowledgeIcon size={14} /></button> : null}</header>
     <form className="topic-knowledge-search" role="search" onSubmit={event => { event.preventDefault(); setSearch(query.trim()); setAttempt(value => value + 1) }}>
       <ThemeActionSearchIcon size={14} aria-hidden="true" />
       <TextInput ref={searchInput} type="text" aria-label={topic ? 'Search this Topic' : 'Search all Topics'} value={query} placeholder="Search knowledge and files…" onChange={event => { setQuery(event.target.value); if (!event.target.value) clearSearch() }} onKeyDown={event => { if (event.key === 'Escape' && query && !isImeCompositionKeyDown(event)) { event.preventDefault(); event.stopPropagation(); clearSearch() } }} />
@@ -152,8 +183,8 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
       <div className="topic-knowledge-list" aria-label="Knowledge results">{entries.map(entry => {
         const key = `${entry.topicId}:${entry.entryId}`
         if ('readError' in entry) return <p key={key} className="surface-inline-error" role="status">{entry.readError}</p>
-        const rowSelected = selected?.topicId === entry.topicId && selected.entryId === entry.entryId
-        const sourceTitle = !topic ? topics.find(candidate => candidate.id === entry.topicId)?.title ?? entry.topicId : undefined
+        const rowSelected = selected?.topicId === entry.topicId && selected.entryId === entry.entryId && sameOrigin(selected.originalResource, entry.originalResource)
+        const sourceTitle = !topic ? entry.originalTitle ?? entry.topicId : undefined
         return <button type="button" key={key} ref={rowSelected ? selectedRow : undefined}
           data-knowledge-topic-id={entry.topicId} aria-pressed={rowSelected} className="topic-knowledge-row" onClick={() => { setSelectedDocument(null); setSelected(entry) }}>
           <strong>{entry.title}</strong>
@@ -176,7 +207,8 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
       {!loading && !hasResults ? <div className="topic-knowledge-empty"><ThemeActionSearchIcon size={20} aria-hidden="true" /><strong>{incomplete ? 'Some sources could not be searched' : search ? 'No matches' : topic ? 'A place for useful knowledge' : 'Find something worth keeping'}</strong><p className="topic-knowledge-hint">{incomplete ? 'Narrow your search or open an original file. Existing files remain available.' : search ? 'No saved knowledge or text documents match this search.' : topic ? 'Keep useful references and conclusions from your discussions here.' : 'Search across all Topics to find saved knowledge and original text documents.'}</p></div> : null}
     </div>
     {selected ? <article className="topic-knowledge-entry" aria-label="Knowledge detail" onKeyDown={event => { if (event.key === 'Escape' && !isImeCompositionKeyDown(event)) { event.preventDefault(); event.stopPropagation(); closeDetail() } }}>
-      <header><span><strong title={selected.title}>{selected.title}</strong><small>{selected.certainty}{selected.scope ? ` · ${selected.scope}` : ''}</small></span><IconButton type="button" aria-label="Edit knowledge" title="Edit knowledge" onClick={() => setEdit({ topicId: selected.topicId, entry: selected })}><ThemeActionEditIcon size={13} /></IconButton><IconButton type="button" aria-label="Close knowledge detail" title="Back to results" onClick={closeDetail}><ThemeActionCloseIcon size={13} /></IconButton></header>
+      <header><span><strong title={selected.title}>{selected.title}</strong><small>{selected.certainty}{selected.scope ? ` · ${selected.scope}` : ''}</small></span><IconButton type="button" aria-label="Edit knowledge" title="Edit knowledge" onClick={() => openEditor({ topicId: selected.topicId, topicLabel: selected.originalTitle ?? selected.topicId,
+        expectedResource: selected.originalResource ?? null, entry: selected })}><ThemeActionEditIcon size={13} /></IconButton><IconButton type="button" aria-label="Close knowledge detail" title="Back to results" onClick={closeDetail}><ThemeActionCloseIcon size={13} /></IconButton></header>
       <div className="topic-knowledge-entry__body">
       {!rootPath ? <div className="surface-inline-error" role="status">The source Topic directory is not confirmed. Text, sources and editing remain available; refresh the directory to open its file links.
         <IconButton type="button" aria-label="Refresh source Topic directory" title="Refresh source Topic directory" onClick={() => void useAppStore.getState().refreshScratchTopics(workspace.id, true)}><ThemeActionRefreshIcon size={13} /></IconButton>
@@ -189,7 +221,8 @@ export function TopicKnowledgePanel({ workspace, topic, topics = [], active = tr
       </div>
     </article> : null}
     {selectedDocument ? <TopicKnowledgeDocumentReader key={JSON.stringify(selectedDocument.target)} document={selectedDocument} refresh={attempt} onClose={closeDetail} /> : null}
-    <TopicKnowledgeEditor target={edit} onClose={() => setEdit(null)} onSaved={entry => { setSelectedDocument(null); setSelected(entry); setAttempt(value => value + 1) }} />
     <TopicMoveDialog target={moveTarget} onClose={() => setMoveTarget(null)} onMoved={() => setAttempt(value => value + 1)} />
-  </section>
+  </section>}
+    {onEdit ? null : <TopicKnowledgeEditor target={edit} onClose={() => setEdit(null)} onSaved={entry => showSaved(entry, edit?.expectedResource ?? null)} />}
+  </>
 }

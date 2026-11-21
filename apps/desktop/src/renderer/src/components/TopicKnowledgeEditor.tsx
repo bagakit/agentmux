@@ -1,65 +1,226 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { ComposerTextarea, TextInput } from '@agentmux/client-ui/input'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
-import type { KnowledgeTopic, TopicKnowledge, TopicKnowledgeSource } from '@agentmux/core/control'
-import { useEffect, useRef, useState } from 'react'
+import { parseTopicResult, type KnowledgeTopic, type TopicKnowledge, type TopicKnowledgeSource, type TopicKnowledgeResource, type TopicKnowledgeWrite } from '@agentmux/core/control'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { api } from '../lib/api'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
+import { ConfirmationDialog } from './ConfirmationDialog'
 import { useAppStore } from '../store'
 import { refreshTopicSpatial } from '../lib/topic-knowledge-actions'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import type { WorkspaceRecord } from '../../../shared/contracts'
 
-export type KnowledgeEditTarget = { topicId: string; topicLabel?: string; entry?: TopicKnowledge; title?: string; sources?: TopicKnowledgeSource[] }
+export type KnowledgeEditTarget = { topicId: string; expectedResource: TopicKnowledgeResource | null; topicLabel?: string;
+  entry?: TopicKnowledge; title?: string; sources?: TopicKnowledgeSource[] }
+type BoundKnowledgeWrite = TopicKnowledgeWrite & { expectedResource: TopicKnowledgeResource }
+
+function resourceOfTopic(topic: KnowledgeTopic, workspace: WorkspaceRecord | undefined): TopicKnowledgeResource | null {
+  if (!workspace || topic.workspaceId !== workspace.id || topic.hostId !== workspace.hostId || topic.readError) return null
+  return { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path,
+    zoneId: topic.zoneId, zonePath: topic.directoryPath }
+}
+
+function initialKnowledgeFields(target: KnowledgeEditTarget | null) {
+  return {
+    title: target?.entry?.title ?? target?.title ?? '',
+    content: target?.entry?.content ?? '',
+    scope: target?.entry?.scope ?? '',
+    form: target?.entry?.form ?? (target?.sources?.length ? 'reference' : 'derived'),
+    certainty: target?.entry?.certainty ?? 'proposal',
+  } as const
+}
+
+// Each of these owner errors is raised before replacing the original knowledge entry.
+// The RPC parameter validator precedes the write; malformed result receipts have their own protocol error.
+const rejectedBeforeWrite = new Set(['INVALID_CONTROL_REQUEST', 'TOPIC_WORKSPACE_UNAVAILABLE', 'TOPIC_NOT_FOUND',
+  'TOPIC_SCOPE_UNCONFIRMED', 'TOPIC_IDENTITY_UNCONFIRMED', 'TOPIC_KNOWLEDGE_RESOURCE_UNCONFIRMED', 'TOPIC_CONTENT_CONFLICT'])
+
+function sameKnowledgeContents(left: TopicKnowledgeWrite | TopicKnowledge, right: TopicKnowledgeWrite | TopicKnowledge) {
+  return left.topicId === right.topicId && left.entryId === right.entryId && left.title === right.title &&
+    left.content === right.content && left.scope === right.scope && left.form === right.form && left.certainty === right.certainty &&
+    left.sources.length === right.sources.length && left.sources.every((source, index) => {
+      const fields = Object.entries(source)
+      const observed = Object.entries(right.sources[index]!)
+      return fields.length === observed.length && fields.every(([key, value]) => observed.some(([name, item]) => name === key && item === value))
+    })
+}
+
 /** Target and original revision are captured at opening; save never follows later navigation. */
-export function TopicKnowledgeEditor({ target, onClose, onSaved }: {
-  target: KnowledgeEditTarget | null; onClose(): void; onSaved(entry: TopicKnowledge): void
+export function TopicKnowledgeEditor({ target, presented = true, onClose, onSaved }: {
+  target: KnowledgeEditTarget | null; presented?: boolean; onClose(): void; onSaved(entry: TopicKnowledge): void
 }) {
   const [title, setTitle] = useState(''), [content, setContent] = useState(''), [scope, setScope] = useState('')
   const [form, setForm] = useState<TopicKnowledge['form']>('derived'), [certainty, setCertainty] = useState<TopicKnowledge['certainty']>('proposal')
-  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState<'saving' | 'checking' | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [status, setStatus] = useState<string | null>(null)
+  const [submission, setSubmission] = useState<BoundKnowledgeWrite | null>(null)
+  const [confirmed, setConfirmed] = useState<TopicKnowledge | null>(null)
+  const [checkedMatch, setCheckedMatch] = useState<TopicKnowledge | null>(null)
+  const [retryAllowed, setRetryAllowed] = useState(false)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const input = useRef<HTMLInputElement>(null), entryId = useRef('')
-  const sources = target?.entry?.sources ?? target?.sources ?? []
+  const openingFocus = useRef<{ target: KnowledgeEditTarget; element: HTMLElement | null } | null>(null)
+  const editorFocus = useRef<HTMLElement>(null)
+  const operation = useRef(false)
+  const visible = useRef(presented)
+  useLayoutEffect(() => { visible.current = presented }, [presented])
+  const originalEntry = confirmed ?? target?.entry
+  const sources = originalEntry?.sources ?? target?.sources ?? []
+  const original = initialKnowledgeFields(target && originalEntry ? { ...target, entry: originalEntry } : target)
+  const dirty = title !== original.title || content !== original.content || scope !== original.scope ||
+    form !== original.form || certainty !== original.certainty
+
   useEffect(() => {
+    const initial = initialKnowledgeFields(target)
     entryId.current = target?.entry?.entryId ?? mintObjectId()
-    setTitle(target?.entry?.title ?? target?.title ?? ''); setContent(target?.entry?.content ?? ''); setScope(target?.entry?.scope ?? '')
-    setForm(target?.entry?.form ?? (target?.sources?.length ? 'reference' : 'derived')); setCertainty(target?.entry?.certainty ?? 'proposal'); setError(null)
+    setTitle(initial.title); setContent(initial.content); setScope(initial.scope)
+    setForm(initial.form); setCertainty(initial.certainty)
+    setError(null); setStatus(null); setSubmission(null); setConfirmed(null); setCheckedMatch(null); setRetryAllowed(false); setConfirmDiscard(false)
   }, [target])
-  async function save() {
-    if (!target || busy || !title.trim()) return
-    setBusy(true); setError(null)
-    try {
-      const result = await api.topics.call('topic.knowledge.write', { topicId: target.topicId, entryId: entryId.current, title: title.trim(), content, form, certainty,
-        sources, ...(scope.trim() ? { scope: scope.trim() } : {}), expectedRevision: target.entry?.revision ?? null })
-      onSaved(result.entry); onClose()
-    } catch (cause) { setError(presentError(cause) + ' Your draft is kept here. Inspect the saved entry before repeating an unconfirmed save.') }
-    finally { setBusy(false) }
+
+  function requestClose() {
+    if (operation.current) return
+    if (dirty || submission) setConfirmDiscard(true)
+    else onClose()
   }
-  return <Dialog.Root recoveryCloseDisabled={busy} open={Boolean(target)} onOpenChange={open => { if (!open && !busy) onClose() }}>
+
+  function draftWrite(topicId: string, expectedResource: TopicKnowledgeResource): BoundKnowledgeWrite {
+    return { topicId, expectedResource, entryId: entryId.current, title: title.trim(), content, form, certainty, sources,
+      ...(scope.trim() ? { scope: scope.trim() } : {}), expectedRevision: originalEntry?.revision ?? null }
+  }
+
+  function finish(entry: TopicKnowledge) {
+    onSaved(entry)
+    onClose()
+  }
+
+  async function save() {
+    if (!target?.expectedResource || operation.current || submission && !retryAllowed || !title.trim()) return
+    const write = draftWrite(target.topicId, target.expectedResource)
+    operation.current = true
+    setBusy('saving'); setError(null); setStatus(null); setSubmission(null); setCheckedMatch(null); setRetryAllowed(false)
+    try {
+      const result = parseTopicResult('topic.knowledge.write', await api.topics.call('topic.knowledge.write', write), write)
+      finish(result.entry)
+    } catch (cause) {
+      const code = (cause as { code?: unknown } | null)?.code
+      if (typeof code === 'string' && rejectedBeforeWrite.has(code)) {
+        setError(presentError(cause) + ' Your draft is kept here.')
+      } else {
+        setSubmission(write)
+        setError('Save outcome is unknown. Check the saved entry for this draft. ' + presentError(cause))
+      }
+    } finally {
+      operation.current = false
+      setBusy(null)
+    }
+  }
+
+  async function checkSaved() {
+    if (!submission || operation.current) return
+    operation.current = true
+    setBusy('checking'); setError(null); setStatus(null); setCheckedMatch(null); setRetryAllowed(false)
+    try {
+      const { topicId, entryId, expectedRevision, expectedResource } = submission
+      const read = { topicId, entryId, expectedResource }
+      const { entry } = parseTopicResult('topic.knowledge.read', await api.topics.call('topic.knowledge.read', read), read)
+      if (entry && entry.revision !== expectedRevision && sameKnowledgeContents(entry, submission)) {
+        setCheckedMatch(entry)
+        setStatus('The saved entry matches this draft. The original save is still unconfirmed.')
+      } else if ((entry?.revision ?? null) === expectedRevision) {
+        setRetryAllowed(true)
+        setStatus('The original entry still shows the previous revision. You can choose Save knowledge to submit again.')
+      } else {
+        setError('The saved entry has changed. The earlier save could not be confirmed. Your draft is kept here.')
+      }
+    } catch (cause) {
+      setError('The original save is still unconfirmed. ' + presentError(cause))
+    } finally {
+      operation.current = false
+      setBusy(null)
+    }
+  }
+  function useSavedEntry() {
+    if (!submission || !checkedMatch || operation.current) return
+    if (sameKnowledgeContents(draftWrite(submission.topicId, submission.expectedResource), submission)) {
+      finish(checkedMatch)
+      return
+    }
+    setConfirmed(checkedMatch)
+    setSubmission(null)
+    setCheckedMatch(null)
+    setStatus('The saved entry is now the base. Your newer edits are still here.')
+  }
+
+  return <><Dialog.Root recoveryCloseDisabled={Boolean(busy)} open={Boolean(target) && presented} onOpenChange={open => { if (!open) requestClose() }}>
     <DocumentOverlayPortal component={Dialog.Portal}><Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" />
-      <Dialog.Content className="confirmation-dialog dialog-surface topic-dialog topic-knowledge-editor" onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus() }}
-        onEscapeKeyDown={event => { if (busy) event.preventDefault() }} onInteractOutside={event => { if (busy) event.preventDefault() }}>
-        <Dialog.Title className="confirmation-dialog__title">{target?.entry ? 'Edit knowledge note' : 'Create knowledge note'}</Dialog.Title>
+      <Dialog.Content className="confirmation-dialog dialog-surface topic-dialog topic-knowledge-editor"
+        onOpenAutoFocus={event => {
+          event.preventDefault()
+          const field = input.current
+          if (target && openingFocus.current?.target !== target) {
+            const active = field?.ownerDocument.activeElement
+            openingFocus.current = { target, element: active?.nodeType === 1 ? active as HTMLElement : null }
+          }
+          field?.focus()
+        }}
+        onCloseAutoFocus={event => {
+          const previous = openingFocus.current?.element
+          openingFocus.current = null
+          if (!visible.current) { event.preventDefault(); return }
+          const active = previous?.ownerDocument.activeElement
+          if (previous?.isConnected && (active === previous.ownerDocument.body || active === previous)) {
+            event.preventDefault()
+            previous.focus({ preventScroll: true })
+          }
+        }}
+        onEscapeKeyDown={event => { if (busy) event.preventDefault() }}
+        onFocusCapture={event => { editorFocus.current = event.target as HTMLElement }}
+        onInteractOutside={event => { if (busy) event.preventDefault() }}>
+        <Dialog.Title className="confirmation-dialog__title">{originalEntry ? 'Edit knowledge note' : 'Create knowledge note'}</Dialog.Title>
         <Dialog.Description className="confirmation-dialog__description">{target?.topicLabel ? `In ${target.topicLabel}. ` : ''}{sources.length ? 'Keep the source references and add what you learned.' : 'Write what future discussions should be able to find.'}</Dialog.Description>
         <form onSubmit={event => { event.preventDefault(); void save() }}>
-          <label>Title<TextInput ref={input} value={title} maxLength={120} disabled={busy} onChange={event => setTitle(event.target.value)} /></label>
-          <div className="topic-dialog__row"><label>Form<select value={form} disabled={busy} onChange={event => setForm(event.target.value as TopicKnowledge['form'])}><option value="derived">Written knowledge</option>{sources.length ? <option value="reference">Source reference</option> : null}</select></label>
-            <label>Status<select value={certainty} disabled={busy} onChange={event => setCertainty(event.target.value as TopicKnowledge['certainty'])}><option value="proposal">Proposal</option><option value="inference">Inference</option><option value="fact">Fact</option><option value="decision">Decision</option></select></label></div>
-          <label>Knowledge<ComposerTextarea syntax="markdown" value={content} rows={9} disabled={busy} placeholder="What should future discussions be able to find?" onValueChange={setContent} /></label>
-          <label>Applies to<TextInput value={scope} disabled={busy} placeholder="Optional context or limits" onChange={event => setScope(event.target.value)} /></label>
+          <label>Title<TextInput ref={input} value={title} maxLength={120} disabled={Boolean(busy)} onChange={event => setTitle(event.target.value)} /></label>
+          <label>Knowledge<ComposerTextarea syntax="markdown" value={content} rows={9} disabled={Boolean(busy)} placeholder="What should future discussions be able to find?" onValueChange={setContent} /></label>
+          <div className="topic-dialog__row"><label>Form<select value={form} disabled={Boolean(busy)} onChange={event => setForm(event.target.value as TopicKnowledge['form'])}><option value="derived">Written knowledge</option>{sources.length ? <option value="reference">Source reference</option> : null}</select></label>
+            <label>Status<select value={certainty} disabled={Boolean(busy)} onChange={event => setCertainty(event.target.value as TopicKnowledge['certainty'])}><option value="proposal">Proposal</option><option value="inference">Inference</option><option value="fact">Fact</option><option value="decision">Decision</option></select></label></div>
+          <label>Applies to<TextInput value={scope} disabled={Boolean(busy)} placeholder="Optional context or limits" onChange={event => setScope(event.target.value)} /></label>
           {sources.length ? <details className="topic-knowledge-sources"><summary>{sources.length} original source{sources.length === 1 ? '' : 's'}</summary>{sources.map((source, index) => <p key={index}>{knowledgeSourceLabel(source)}</p>)}</details> : null}
+          {target && !target.expectedResource ? <p role="status" className="surface-inline-error">
+            The original Topic location is unconfirmed. You can still edit or copy this draft. Open the original Topic to save to it.
+          </p> : null}
           {error ? <p role="alert" className="surface-inline-error">{error}</p> : null}
-          <footer><Button type="button" disabled={busy} onClick={onClose}>Cancel</Button><button className="primary-button" disabled={busy || !title.trim()}>{busy ? 'Saving…' : 'Save knowledge'}</button></footer>
+          {status ? <p role="status" className="confirmation-dialog__description">{status}</p> : null}
+          <footer>
+            <Button type="button" disabled={Boolean(busy)} onClick={requestClose}>Cancel</Button>
+            {submission && (checkedMatch || retryAllowed) ? <Button type="button" disabled={Boolean(busy)} onClick={() => void checkSaved()}>Check saved entry</Button> : null}
+            <Button type={submission && !retryAllowed ? 'button' : 'submit'} variant="primary"
+              disabled={Boolean(busy) || !target?.expectedResource || ((!submission || retryAllowed) && !title.trim())}
+              onClick={checkedMatch ? useSavedEntry : submission && !retryAllowed ? () => void checkSaved() : undefined}>
+              {checkedMatch ? 'Use saved entry' : submission && !retryAllowed ? (busy ? 'Checking…' : 'Check saved entry') : (busy ? 'Saving…' : 'Save knowledge')}
+            </Button>
+          </footer>
         </form>
       </Dialog.Content></DocumentOverlayPortal>
   </Dialog.Root>
+    {target ? <ConfirmationDialog open={confirmDiscard && presented} title="Discard knowledge draft?"
+      subject={[originalEntry?.title ?? 'New knowledge note', target.topicLabel ?? target.topicId].join(' · ')}
+      description={submission ? 'Discard this local draft. The earlier save may already have taken effect.'
+        : originalEntry ? 'The saved note will stay as it is.' : 'The unsaved note will be cleared.'}
+      cancelLabel="Keep editing" returnFocusRef={editorFocus} confirmLabel="Discard draft" onCancel={() => setConfirmDiscard(false)}
+      onConfirm={() => { setConfirmDiscard(false); onClose() }} /> : null}
+  </>
 }
 export function knowledgeSourceLabel(source: TopicKnowledgeSource): string {
   return source.kind === 'file' ? source.path : source.kind === 'url' ? source.url : source.kind === 'note' ? 'Original note' : source.kind === 'notebook' ? 'Original notebook' : source.kind === 'topic' ? 'Original discussion' : source.kind === 'survey' ? 'Original research' : 'Original workface'
 }
 export function TopicKnowledgeCapture({ target, onClose, onSaved }: { target: { title: string; sources: TopicKnowledgeSource[] } | null; onClose(): void; onSaved?: (entry: TopicKnowledge) => void }) {
   const categories = useAppStore(state => state.topicCategories)
+  const workspace = useAppStore(state => state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID))
   const [topics, setTopics] = useState<KnowledgeTopic[]>([]), [topicId, setTopicId] = useState(''), [error, setError] = useState<string | null>(null)
   const [edit, setEdit] = useState<KnowledgeEditTarget | null>(null), [loading, setLoading] = useState(false)
   const [newTitle, setNewTitle] = useState(''), [categoryId, setCategoryId] = useState(''), [creating, setCreating] = useState(false)
@@ -79,7 +240,7 @@ export function TopicKnowledgeCapture({ target, onClose, onSaved }: { target: { 
     const captured = target, capturedId = newTopicId.current
     if (topicId !== '__new_topic__') {
       const topic = topics.find(topic => topic.topicId === topicId)
-      if (topic) setEdit({ ...captured, topicId, topicLabel: destinationLabel(topic) })
+      if (topic) setEdit({ ...captured, topicId, expectedResource: resourceOfTopic(topic, workspace), topicLabel: destinationLabel(topic) })
       return
     }
     if (!newTitle.trim()) return
@@ -90,7 +251,7 @@ export function TopicKnowledgeCapture({ target, onClose, onSaved }: { target: { 
       await useAppStore.getState().refreshScratchTopics(SCRATCH_WORKSPACE_ID, true)
       setTopics(topics => [...topics.filter(topic => topic.topicId !== result.topic.topicId), result.topic])
       setTopicId(result.topic.topicId)
-      setEdit({ ...captured, topicId: result.topic.topicId, topicLabel: result.topic.title })
+      setEdit({ ...captured, topicId: result.topic.topicId, expectedResource: resourceOfTopic(result.topic, workspace), topicLabel: result.topic.title })
     } catch (cause) { setError(presentError(cause) + ' Your source and title are kept. Continuing again uses the same Topic identity.') }
     finally { setCreating(false) }
   }

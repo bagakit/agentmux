@@ -1,19 +1,19 @@
 import { TopicPromotionOwner } from './topic-promotion.js'
 import { mintObjectId, isObjectId } from '@agentmux/core/object-id'
-import { constants, lstat, open, readdir, realpath } from 'node:fs/promises'
+import { constants, lstat, mkdir, open, readdir, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { AgentMuxError, type AgentMuxRpcCallContext, type TopicCategory, type KnowledgeTopic,
   type TopicMethod, type TopicParams, type TopicResult, type AgentMuxRpcTopicsOwner,
   parseFileListResult, parseFileReadResult, type FileReadParams,
-  type TopicMigrationPreview, type TopicMigrationReceipt, type TopicKnowledge, type TopicKnowledgeItem, type TopicKnowledgeDocument, type TopicKnowledgeWrite, type TopicUnavailable,
+  type TopicMigrationPreview, type TopicMigrationReceipt, type TopicKnowledge, type TopicKnowledgeItem, type TopicKnowledgeDocument, type TopicKnowledgeRead, type TopicKnowledgeWrite, type TopicKnowledgeResource, type TopicKnowledgeEntryResource, type TopicUnavailable,
   type TopicSearchRecord, type TopicSearchObservation } from '@agentmux/core'
 import type { WorkspaceRecord } from './content-types.js'
 import { directoryIdentity } from './mote-model.js'
 import { UNCLASSIFIED_TOPIC_CATEGORY_ID } from './topic-categories.js'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicPhysicalPath,
-  scratchTopicStorageRoots, scratchTopicDirectoryName, SCRATCH_TOPIC_WIKI_PATH, SCRATCH_TOPIC_WIKI_STATE_PATH, type ScratchTopicSnapshot, type ScratchTopicList } from './mote-topic-model.js'
-import { isTopicMethod, parseTopicParams, parseTopicResult, parseTopicKnowledge } from '@agentmux/core/control'
+  scratchTopicStorageRoots, SCRATCH_TOPIC_WIKI_PATH, SCRATCH_TOPIC_WIKI_STATE_PATH, type ScratchTopicSnapshot, type ScratchTopicList } from './mote-topic-model.js'
+import { isTopicMethod, parseTopicParams, parseTopicResult, parseTopicKnowledge, sameTopicKnowledgeResource } from '@agentmux/core/control'
 import { ensureScratchStorageRoot } from './mote-directories.js'
 import type { ScratchTopics } from './mote-resources.js'
 import type { WorkspaceFiles } from './content-types.js'
@@ -41,8 +41,9 @@ export type TopicSpatialInspection = {
   moteSpaceId?: string
   contentIdentity?: string
   contentKind?: 'topic' | 'mote'
+  resourceConfirmed?: boolean
 }
-export type TopicSpatialIdentity = Pick<ScratchTopicSnapshot, 'id' | 'directoryPath' | 'identityDirectoryPath' | 'readError'>
+export type TopicSpatialIdentity = Pick<ScratchTopicSnapshot, 'id' | 'directoryPath' | 'identityDirectoryPath' | 'physicalDirectoryPath' | 'confirmedDirectoryPaths' | 'readError'>
 /** Borrows the original Core graph; content metadata never copies membership. */
 export interface TopicSpatialPort {
   inspect(topic: TopicSpatialIdentity): Promise<TopicSpatialInspection>
@@ -67,6 +68,23 @@ async function regularDirectory(path: string, create = false): Promise<string> {
   if (!info.isDirectory() || info.isSymbolicLink()) throw new AgentMuxError('Topic content requires its original regular directory.', 'TOPIC_DIRECTORY_UNCONFIRMED')
   return await realpath(path)
 }
+type ConfirmedDirectory = { path: string; device: bigint; inode: bigint }
+function originalKnowledgeUnavailable() {
+  return new AgentMuxError('The original Topic location could not be confirmed. Restore the original Workspace and Topic to continue.',
+    'TOPIC_KNOWLEDGE_RESOURCE_UNCONFIRMED')
+}
+async function confirmDirectory(path: string): Promise<ConfirmedDirectory> {
+  try {
+    const observed = await lstat(path, { bigint: true })
+    if (observed.isDirectory() && await realpath(path) === path) return { path, device: observed.dev, inode: observed.ino }
+  } catch (error) { if (!missing(error)) throw error }
+  throw originalKnowledgeUnavailable()
+}
+async function retainDirectory(original: ConfirmedDirectory): Promise<void> {
+  const current = await confirmDirectory(original.path)
+  if (current.device !== original.device || current.inode !== original.inode) throw originalKnowledgeUnavailable()
+}
+
 async function boundedFile(path: string, maxBytes = 1024 * 1024, onReadCost?: (bytes: number) => void, signal?: AbortSignal): Promise<string> {
   signal?.throwIfAborted()
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -136,10 +154,10 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     if (!title || title.length > 120) throw new AgentMuxError('Topic Category needs a readable title in category.md.', 'TOPIC_CATEGORY_INVALID')
     return { ...this.categoryDescriptor(categoryId, title), revision: hash(content) }
   }
-  private async save(directory: string, path: string, content: string, expectedRevision: string | null, originalPath?: string): Promise<string> {
+  private async save(directory: string, path: string, content: string, expectedRevision: string | null, beforeWrite?: () => Promise<void>): Promise<string> {
     await regularDirectory(directory)
-    const scope = originalPath ? this.scope() : { ...this.scope(), path: directory }
-    const result = await this.files.write(scope, { path: originalPath ?? path, content, expectedRevision })
+    const scope = { ...this.scope(), path: directory }
+    const result = await this.files.write(scope, { path, content, expectedRevision }, beforeWrite ? { beforeWrite } : undefined)
     if (result.status === 'conflict') throw new AgentMuxError(`Topic content changed. Refresh before retrying (current revision: ${result.observedRevision ?? 'absent'}).`, 'TOPIC_CONTENT_CONFLICT', JSON.stringify({ observedRevision: result.observedRevision }))
     if (result.status !== 'written') throw new AgentMuxError(result.message + ' Inspect the exact saved object before deciding; do not automatically repeat this write.', result.status === 'unknown' ? 'TOPIC_SAVE_UNCONFIRMED' : result.code)
     await syncDirectory(directory)
@@ -204,10 +222,59 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
     if (original.contentKind !== 'topic' && original.contentKind !== 'mote') throw new AgentMuxError('The original Topic kind is not confirmed. Refresh its original spatial identity before this knowledge operation; content, workfaces and healthy Agents remain available.', 'TOPIC_IDENTITY_UNCONFIRMED')
     return original
   }
-  private async requireKnowledgeTopic(topicId: string): Promise<ScratchTopicSnapshot | null> {
-    const topic = await this.scratch.read(this.scope(), topicId)
-    if (topic) await this.confirmKnowledgeTopic(topic)
-    return topic
+  private knowledgeResource(topic: ScratchTopicSnapshot, spatial: TopicSpatialInspection): TopicKnowledgeResource | undefined {
+    if (!spatial.resourceConfirmed) return undefined
+    const workspace = this.scope()
+    return { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path,
+      zoneId: spatial.zoneId, zonePath: scratchTopicPhysicalPath(workspace, topic) }
+  }
+  private async requireKnowledgeTopic(topicId: string, expectedResource?: TopicKnowledgeResource): Promise<{
+    topic: ScratchTopicSnapshot | null; resource?: TopicKnowledgeResource; directory?: ConfirmedDirectory
+  }> {
+    const workspace = this.scope()
+    if (expectedResource && (workspace.hostId !== expectedResource.hostId || workspace.id !== expectedResource.workspaceId ||
+        workspace.path !== expectedResource.workspacePath)) throw originalKnowledgeUnavailable()
+    const topic = await this.scratch.read(workspace, topicId)
+    if (!topic) {
+      if (expectedResource) throw originalKnowledgeUnavailable()
+      return { topic }
+    }
+    const spatial = await this.confirmKnowledgeTopic(topic)
+    if (!expectedResource) return { topic }
+    const resource = this.knowledgeResource(topic, spatial)
+    if (!resource || !sameTopicKnowledgeResource(resource, expectedResource)) throw originalKnowledgeUnavailable()
+    return { topic, resource, directory: await confirmDirectory(resource.zonePath) }
+  }
+  private async retainKnowledgeResource(topic: ScratchTopicSnapshot, original: ConfirmedDirectory, resource: TopicKnowledgeResource): Promise<void> {
+    await retainDirectory(original)
+    const current = this.knowledgeResource(topic, await this.confirmKnowledgeTopic(topic))
+    if (!current || !sameTopicKnowledgeResource(current, resource)) throw originalKnowledgeUnavailable()
+  }
+  private async boundKnowledgeDirectory(original: ConfirmedDirectory, create = false): Promise<ConfirmedDirectory | null> {
+    await retainDirectory(original)
+    const path = join(original.path, 'knowledge')
+    if (create) {
+      // An absent original parent must not be recreated by a recursive mkdir.
+      try { await mkdir(path) }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') { await retainDirectory(original); throw error } }
+    }
+    try {
+      await lstat(path)
+    } catch (error) {
+      if (!missing(error)) throw error
+      await retainDirectory(original)
+      return null
+    }
+    const directory = await confirmDirectory(path)
+    await retainDirectory(original)
+    return directory
+  }
+  private async readBoundKnowledge(topic: ScratchTopicSnapshot, entryId: string, original: ConfirmedDirectory, resource: TopicKnowledgeResource): Promise<TopicKnowledge | null> {
+    const directory = await this.boundKnowledgeDirectory(original)
+    const entry = directory ? await this.readKnowledgeFile(topic, entryId, directory.path) : null
+    if (directory) await retainDirectory(directory)
+    await this.retainKnowledgeResource(topic, original, resource)
+    return entry
   }
   private topicFact(topic: ScratchTopicSnapshot, spatial: TopicSpatialInspection): KnowledgeTopic {
     return { topicId: topic.id, hostId: this.scope().hostId, zoneId: spatial.zoneId, workspaceId: this.scope().id,
@@ -223,7 +290,13 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
   }
   private async readKnowledge(topic: ScratchTopicSnapshot, entryId: string, maxBytes?: number, onReadCost?: (bytes: number) => void, signal?: AbortSignal): Promise<TopicKnowledge | null> {
     try {
-      const directory = await this.knowledgeDirectory(topic), content = await boundedFile(join(directory, entryId + '.json'), maxBytes, onReadCost, signal)
+      const directory = await this.knowledgeDirectory(topic)
+      return await this.readKnowledgeFile(topic, entryId, directory, maxBytes, onReadCost, signal)
+    } catch (error) { if (missing(error)) return null; throw error }
+  }
+  private async readKnowledgeFile(topic: ScratchTopicSnapshot, entryId: string, directory: string, maxBytes?: number, onReadCost?: (bytes: number) => void, signal?: AbortSignal): Promise<TopicKnowledge | null> {
+    try {
+      const content = await boundedFile(join(directory, entryId + '.json'), maxBytes, onReadCost, signal)
       const entry = parseTopicKnowledge({ ...JSON.parse(content), revision: hash(content) })
       if (entry.topicId !== topic.id || entry.entryId !== entryId) throw new AgentMuxError('Knowledge bytes belong to another original entry. Keep both identities and inspect the original file.', 'TOPIC_KNOWLEDGE_IDENTITY_CONFLICT')
       return entry
@@ -333,7 +406,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
   }
   private async collectKnowledge(topicId: string | undefined, query: string | null, limit: number,
     entries: TopicKnowledgeItem[], documents: TopicKnowledgeDocument[], unavailable: TopicUnavailable[], budget: KnowledgeReadBudget,
-    context?: AgentMuxRpcCallContext): Promise<void> {
+    context?: AgentMuxRpcCallContext, entryResources?: TopicKnowledgeEntryResource[]): Promise<void> {
     context?.signal?.throwIfAborted()
     const discovery = topicId ? null : await this.listTopicSnapshots()
     for (const message of discovery?.issues ?? []) unavailable.push(issue(new AgentMuxError(message, 'TOPIC_SCOPE_UNCONFIRMED')))
@@ -353,7 +426,14 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
       try {
         const original = await this.confirmKnowledgeTopic(topic)
         originalConfirmed = true
+        const resource = entryResources && this.knowledgeResource(topic, original)
+        const directory = resource && await confirmDirectory(resource.zonePath)
+        const start = entries.length
         await this.knowledgeEntries(topic, query, limit - documents.length, entries, unavailable, budget)
+        if (resource && directory && entries.slice(start).some(entry => !('readError' in entry))) {
+          await this.retainKnowledgeResource(topic, directory, resource)
+          entryResources!.push({ topicId: topic.id, resource })
+        }
         await this.documentEntries(topic, original, query, limit, entries, documents, unavailable, budget)
       } catch (error) {
         context?.signal?.throwIfAborted()
@@ -366,14 +446,16 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
   }
   private async listKnowledge(params: TopicParams<'topic.knowledge.ls'>, context?: AgentMuxRpcCallContext): Promise<TopicResult<'topic.knowledge.ls'>> {
     const entries: TopicKnowledgeItem[] = [], documents: TopicKnowledgeDocument[] = [], unavailable: TopicUnavailable[] = []
-    await this.collectKnowledge(params.topicId, null, params.limit ?? 32, entries, documents, unavailable, this.readBudget(context), context)
-    return { entries, documents, unavailable }
+    const entryResources: TopicKnowledgeEntryResource[] | undefined = params.includeEntryResources ? [] : undefined
+    await this.collectKnowledge(params.topicId, null, params.limit ?? 32, entries, documents, unavailable, this.readBudget(context), context, entryResources)
+    return { entries, documents, unavailable, ...(entryResources ? { entryResources } : {}) }
   }
   private async searchKnowledge(params: TopicParams<'topic.knowledge.search'>, context?: AgentMuxRpcCallContext): Promise<TopicResult<'topic.knowledge.search'>> {
     const startedAt = Date.now(), clock = performance.now(), budget = this.readBudget(context)
     const entries: TopicKnowledgeItem[] = [], documents: TopicKnowledgeDocument[] = [], unavailable: TopicUnavailable[] = [], limit = params.limit ?? 32
     let failed = false, failure: unknown
-    try { await this.collectKnowledge(params.topicId, params.query.toLocaleLowerCase(), limit, entries, documents, unavailable, budget, context) }
+    const entryResources: TopicKnowledgeEntryResource[] | undefined = params.includeEntryResources ? [] : undefined
+    try { await this.collectKnowledge(params.topicId, params.query.toLocaleLowerCase(), limit, entries, documents, unavailable, budget, context, entryResources) }
     catch (error) { failed = true; failure = error; unavailable.push(issue(error, params.topicId)) }
     const cancelled = context?.signal?.aborted === true
     if (cancelled) { budget.stopReason = 'cancelled'; unavailable.push(issue(new AgentMuxError('The caller cancelled this search.', 'TOPIC_SEARCH_CANCELLED'), params.topicId)) }
@@ -397,7 +479,7 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
       : { record, history: 'unavailable', unavailable: [searchHistoryUnavailable()] }
     if (failed) throw failure
     context?.signal?.throwIfAborted()
-    return { entries, documents, unavailable, observation }
+    return { entries, documents, unavailable, observation, ...(entryResources ? { entryResources } : {}) }
   }
   async call<M extends TopicMethod>(method: M, params: TopicParams<M>, context?: AgentMuxRpcCallContext): Promise<TopicResult<M>> {
     if (!isTopicMethod(method)) throw new AgentMuxError('Choose a registered Topic operation.', 'INVALID_CONTROL_REQUEST')
@@ -478,21 +560,35 @@ export class TopicKnowledgeOwner implements AgentMuxRpcTopicsOwner {
           spatialRevision: position.spatialRevision, diskDurability: 'confirmed' }; break
       }
       case 'topic.knowledge.read': {
-        const topic = await this.requireKnowledgeTopic(p.topicId as string)
-        result = { entry: topic ? await this.readKnowledge(topic, p.entryId as string) : null }; break
+        const { topicId, entryId, expectedResource } = input as TopicKnowledgeRead
+        const { topic, resource, directory } = await this.requireKnowledgeTopic(topicId, expectedResource)
+        const entry = topic && resource && directory ? await this.readBoundKnowledge(topic, entryId, directory, resource)
+          : topic ? await this.readKnowledge(topic, entryId) : null
+        result = { entry, ...(resource ? { resource } : {}) }; break
       }
       case 'topic.knowledge.write': {
-        const topic = await this.requireKnowledgeTopic(p.topicId as string)
+        const { expectedRevision, expectedResource, ...authored } = input as TopicKnowledgeWrite
+        const { topic, resource, directory: original } = await this.requireKnowledgeTopic(authored.topicId, expectedResource)
         if (!topic) throw new AgentMuxError('Choose an existing exact Topic before saving knowledge.', 'TOPIC_NOT_FOUND')
-        const directory = await this.knowledgeDirectory(topic, true)
-        const { expectedRevision, ...authored } = input as TopicKnowledgeWrite
+        const bound = original ? await this.boundKnowledgeDirectory(original, true) : null
+        if (original && !bound) throw originalKnowledgeUnavailable()
+        const directory = bound?.path ?? await this.knowledgeDirectory(topic, true)
         const saved = { ...authored, updatedAt: Date.now() }, bytes = JSON.stringify(saved) + '\n'
         const fileName = saved.entryId + '.json'
-        await this.save(directory, fileName, bytes, expectedRevision, scratchTopicDirectoryName(topic.id) + '/knowledge/' + fileName)
-        await syncDirectory(scratchTopicPhysicalPath(this.scope(), topic))
-        const entry = await this.readKnowledge(topic, saved.entryId)
+        await this.save(directory, fileName, bytes, expectedRevision, original && bound && resource ? async () => {
+          await this.retainKnowledgeResource(topic, original, resource)
+          await retainDirectory(bound)
+        } : undefined)
+        await syncDirectory(original?.path ?? scratchTopicPhysicalPath(this.scope(), topic))
+        let entry: TopicKnowledge | null
+        try {
+          entry = resource && original ? await this.readBoundKnowledge(topic, saved.entryId, original, resource)
+            : await this.readKnowledgeFile(topic, saved.entryId, directory)
+        } catch {
+          throw new AgentMuxError('The original knowledge save could not be confirmed. Check the original entry before deciding.', 'TOPIC_SAVE_UNCONFIRMED')
+        }
         if (!entry || entry.revision !== hash(bytes)) throw new AgentMuxError('Knowledge save could not be confirmed. Read this exact entry before deciding; do not automatically repeat the write.', 'TOPIC_SAVE_UNCONFIRMED')
-        result = { entry, diskDurability: 'confirmed' }; break
+        result = { entry, diskDurability: 'confirmed', ...(resource ? { resource } : {}) }; break
       }
       case 'topic.knowledge.ls': result = await this.listKnowledge(input as TopicParams<'topic.knowledge.ls'>, context); break
       case 'topic.knowledge.search': result = await this.searchKnowledge(input as TopicParams<'topic.knowledge.search'>, context); break

@@ -1,7 +1,7 @@
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 
@@ -14,6 +14,8 @@ export function ConfirmationDialog({
   description,
   subject,
   confirmLabel,
+  cancelLabel = 'Cancel',
+  returnFocusRef,
   feedback,
   intent = 'danger',
   secondaryLabel,
@@ -28,6 +30,8 @@ export function ConfirmationDialog({
   description: string
   subject?: ReactNode
   confirmLabel: string
+  cancelLabel?: string
+  returnFocusRef?: RefObject<HTMLElement | null>
   feedback?: ReactNode
   intent?: 'danger' | 'neutral'
   secondaryLabel?: string
@@ -52,7 +56,7 @@ export function ConfirmationDialog({
           onOpenAutoFocus={(event) => {
             if (!capturedOpeningFocus.current) {
               const active = document.activeElement
-              previousFocus.current = active?.nodeType === 1 ? active as HTMLElement : null
+              previousFocus.current = returnFocusRef?.current ?? (active?.nodeType === 1 ? active as HTMLElement : null)
               capturedOpeningFocus.current = true
             }
             openedContent.current = (event.target as Node | null)?.nodeType === 1 ? event.target as Element : null
@@ -69,7 +73,7 @@ export function ConfirmationDialog({
           <Dialog.Description className="confirmation-dialog__description">{description}</Dialog.Description>
           {feedback}
           <footer>
-            <Button ref={cancelRef} type="button" className="confirmation-dialog__cancel" disabled={busy} onClick={onCancel}>Cancel</Button>
+            <Button ref={cancelRef} type="button" className="confirmation-dialog__cancel" disabled={busy} onClick={onCancel}>{cancelLabel}</Button>
             {secondaryLabel && onSecondary ? (
               <Button type="button" disabled={busy} onClick={onSecondary}>
                 {secondaryLabel}

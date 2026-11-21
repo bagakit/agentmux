@@ -1775,6 +1775,7 @@ function requireDesktopApi(): AgentMuxDesktopApi {
   const preload: AgentMuxPreloadApi = window.agentmux
   return {
     ...preload,
+    topics: { call: (method, params) => preload.topics.call(method, params).then(unwrapIpcResult) },
     moteGroup: { call: (method, input) => preload.moteGroup.call(method, input).then(unwrapIpcResult) },
     toolkit: createToolkitConfigurationApi(preload.toolkit),
     applications: { call: async (method, params) => unwrapSessionInputOperationResult(await preload.applications.call(method, params)) },

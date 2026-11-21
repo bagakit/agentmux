@@ -1693,7 +1693,7 @@ export async function registerIpc(args: {
     return sessionInputOperationResult(() => callUserRpc(method, params))
   })
   handleWithEvent('topics:call', async (event, method: import('@agentmux/core').TopicMethod, params: import('@agentmux/core').TopicParams<import('@agentmux/core').TopicMethod>) => {
-    return args.runtime.callOriginalCore('local', method, params as never, { transport: 'unix' })
+    return ipcResult(() => args.runtime.callOriginalCore('local', method, params as never, { transport: 'unix' }))
   })
   const disposeSpatial = spatialState.subscribe(state => {
     if(!args.window.isDestroyed() && !contents.isDestroyed()) contents.send('spatial:changed',state)

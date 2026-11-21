@@ -8,6 +8,7 @@ import { useScratchTopics } from '../hooks/useScratchTopics'
 import { contentSlotPresentation } from '../lib/surface-tool-dock'
 import { useAppStore } from '../store'
 import type { FileExplorerRevealRequest } from './FileExplorer'
+import type { TopicKnowledgeDrafts } from './TopicKnowledgeDrafts'
 import { TopicNavigationPanel } from './TopicNavigationPanel'
 import { WorkspaceZonesPanel } from './WorkspaceZonesPanel'
 import { WorkspaceFilesFrame, type WorkspaceFileActions } from './WorkspaceFilesFrame'
@@ -17,8 +18,8 @@ const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
 
 
 /** Topic/Category observations and original directory scope belong to this assembly. */
-export function TopicFilesTool({ workspace, visible, isScratch, topicId, onOpenPath, onOpenTerminal, actions }: WorkspaceFileActions & {
-  isScratch: boolean; topicId?: string | null | undefined; actions: ReactNode
+export function TopicFilesTool({ workspace, visible, isScratch, topicId, onOpenPath, onOpenTerminal, actions, drafts }: WorkspaceFileActions & {
+  isScratch: boolean; topicId?: string | null | undefined; actions: ReactNode; drafts?: TopicKnowledgeDrafts | undefined
 }) {
   const choice = useAppStore(state => state.workbenchSpaceSelection?.workspaceId === workspace.id ? state.workbenchSpaceSelection : null)
   const scratch = useAppStore(state => state.config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID))
@@ -46,7 +47,7 @@ export function TopicFilesTool({ workspace, visible, isScratch, topicId, onOpenP
     {content}
   </WorkspaceFilesFrame>
   return presentation.showTopics ? frame(<TopicNavigationPanel workspace={workspace} topic={topic} selectedTopicId={selectedTopicId} initialView={initialView}
-    topics={topics ?? []} categorySpaceId={categorySpaceId} visible={visible} onRevealDirectory={path => {
+    topics={topics ?? []} drafts={drafts} categorySpaceId={categorySpaceId} visible={visible} onRevealDirectory={path => {
       setReveal({ selection: selectedTopicId ?? null, categorySpaceId, request: { workspaceId: workspace.id, path, requestId: ++requestId.current } })
       useAppStore.getState().setExplorerCollapsed(workspace.id, false)
     }} />) : frame(<WorkspaceZonesPanel workspace={workspace} visible={visible} onManageWorktrees={() => {

@@ -6,6 +6,8 @@ import { useMoteWorkfaceScope } from '../lib/mote-workface'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { useAppStore } from '../store'
 import { TopicKnowledgeCapture } from './TopicKnowledgeEditor'
+import { topicKnowledgeScope, useTopicKnowledgeDrafts } from './TopicKnowledgeDrafts'
+import { scratchTopicsScope } from '../lib/scratch-topic-snapshots'
 import { TopicFilesTool } from './TopicFilesTool'
 import { MoteFilesTool } from './MoteFilesTool'
 import { ProjectFilesTool } from './ProjectFilesTool'
@@ -21,6 +23,12 @@ export function WorkspaceFilesTool(props: WorkspaceFileActions & {
   const { workspace, visible, topicId, isScratch } = props
   const selectedTopicId = useAppStore(state => topicId ?? (state.workbenchSpaceSelection?.workspaceId === workspace.id ? state.workbenchSpaceSelection.topicId : null))
   const mote = useMoteWorkfaceScope(workspace.id, topicId, visible)
+  const selectedTopic = useAppStore(state => {
+    if (!selectedTopicId || !visible || !isScratch || mote) return undefined
+    const snapshot = state.scratchTopicSnapshots[workspace.id]
+    return snapshot?.scope === scratchTopicsScope(workspace) ? snapshot.topics?.find(topic => topic.id === selectedTopicId) : undefined
+  })
+  const drafts = useTopicKnowledgeDrafts(visible && isScratch && !mote ? topicKnowledgeScope(workspace, selectedTopicId, selectedTopic) : null)
   const [capture, setCapture] = useState<ReturnType<typeof selectedKnowledgeSources>>(null)
   const collect = <IconButton type="button" aria-label="Collect sources in a knowledge topic" title="Collect sources in a knowledge topic" onClick={() => {
     try {
@@ -30,8 +38,9 @@ export function WorkspaceFilesTool(props: WorkspaceFileActions & {
     } catch (error) { useAppStore.getState().reportError(error) }
   }}><CollectSourcesIcon size={13} /></IconButton>
   return <>
+    {drafts.editors}
     {capture ? <TopicKnowledgeCapture target={capture} onClose={() => setCapture(null)} /> : null}
     {mote ? <MoteFilesTool {...props} scope={mote} /> : isScratch || selectedTopicId ?
-      <TopicFilesTool {...props} topicId={selectedTopicId} actions={collect} /> : <ProjectFilesTool {...props} actions={collect} />}
+      <TopicFilesTool {...props} topicId={selectedTopicId} actions={collect} drafts={drafts} /> : <ProjectFilesTool {...props} actions={collect} />}
   </>
 }
