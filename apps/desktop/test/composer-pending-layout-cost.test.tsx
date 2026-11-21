@@ -65,7 +65,8 @@ it('native size notifications and real membership/order changes still update the
   const middle = card('middle'), originalEditor = editor()
   offsetReads = 0; cardObserverRegistrations = 0
   await act(async () => useAppStore.setState({ agentSteerQueues: { 'agent-1': entries().map(entry => entry.operationId === 'middle' ? { ...entry, status: 'failed', error: 'Original delivery failed' } : entry) } }))
-  expect(card('middle').dataset.explained).toBe('true')
+  expect(middle.querySelector('.composer-pending__disclosure')?.getAttribute('aria-expanded')).toBe('false')
+  expect(middle.querySelector('.composer-pending__details')).toBeNull()
   expect(offsetReads).toBe(0)
   sizes.set('middle', 70); await resize(middle)
   expect(offsetReads).toBeGreaterThan(0); expect(middle.style.getPropertyValue('--queue-card-height')).toBe('70px')
