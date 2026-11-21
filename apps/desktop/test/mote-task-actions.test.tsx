@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-recovery'
 import type { MoteDialoguePage, MoteDialogueRead } from '@agentmux/core/mote-dialogue'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import type { ScratchTopicSnapshot } from '../src/shared/contracts'
@@ -17,6 +18,7 @@ import { composerConfig, composerDOM, composerSession } from './helpers/composer
 import { installNoteCanvasGeometry } from './helpers/note-canvas-dom'
 
 const dom = composerDOM()
+const sendQueuedAgentSteer = useAppStore.getState().sendQueuedAgentSteer
 const scratch = { ...composerConfig.workspaces[0]!, id: SCRATCH_WORKSPACE_ID, name: 'Motes' }
 const mote = (id: string, title: string): ScratchTopicSnapshot => ({ id, title, summary: '', collaborators: [], kind: 'mote',
   directoryPath: scratchTopicDirectoryName(id), topicPath: scratchTopicDirectoryName(id) + '/topic.md',
@@ -156,8 +158,45 @@ it('queued and unknown receipts survive a portal closing, including a later queu
     await act(async () => reject(new Error('Original input unconfirmed')))
     await show(true)
     expect(host.textContent).toContain('Delivery needs checking')
+    expect(host.textContent).toContain('Original input unconfirmed')
     await click('Organize'); expect(send).toHaveBeenCalledOnce(); expect(items[0]!.createTask).toHaveBeenCalledOnce()
   } finally { await dom.render(null); host.remove() }
+})
+
+it('a missing native resume target reports the exact retained Focus task and opens its original conversation', async () => {
+  const reason = 'This Agent Session has no verified Provider handle for native resume.'
+  const focusTask = { scope: { kind: 'project' as const, hostId: 'local', projectSpaceId: 'original-project' },
+    selection: { kind: 'members' as const, references: [{ hostId: 'local', contextId: 'original-member' }] } }
+  const items = [{ id: 'organize', label: 'Organize', createTask: async () => ({ prompt: 'Organize the original group.', focusTask }) }]
+  useAppStore.setState(state => ({ sendQueuedAgentSteer, sessions: state.sessions.map(session =>
+    session.id === 'main-ui' && session.kind === 'agent' ? { ...session, processState: 'exited' as const } : session) }))
+  const recover = vi.spyOn(api.sessions, 'recover').mockImplementation(async (control, _path, operationId, request) => {
+    expect(control).toMatchObject({ kind: 'agent', hostId: reference.hostId, agentSessionId: reference.sessionId })
+    expect(request?.focusTask).toEqual(focusTask)
+    const input = request!.input!, evidence = { kind: 'run-ended' as const, state: 'exited' as const, observedAt: 2 }
+    const unavailable = { kind: 'unavailable' as const, reason: 'native-handle-unavailable' as const, agentSessionId: reference.sessionId, previousRun: control.run, evidence }
+    return { ...unavailable, continuity: { ...unavailable, operationId, trigger: 'input', policy: DEFAULT_AGENT_CONTINUITY_POLICY, admittedAt: 1, observedAt: 2, rechecks: 0,
+      launchInput: { input, prompt: input.prompt, digest: 'original-content', message: { userContent: input.prompt, authorHuman: true, sourceChannel: 'message-tool' },
+        delivery: 'launch', lifecycleOperationId: operationId, state: 'prepared' } },
+      inputFailure: { code: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED', message: reason } }
+  })
+  await dom.render(<MoteTaskAction scopeKey="original-group" actions={items} orientation="vertical" />)
+  await click('Organize')
+  await vi.waitFor(() => expect(dom.container.textContent).toContain('Task kept in the original conversation. It was not sent.'))
+  expect(dom.container.textContent).toContain(reason)
+  expect(queue()).toMatchObject([{ operationId: recover.mock.calls[0]![2], text: 'Organize the original group.', focusTask,
+    awaitingExplicitSend: true, errorCode: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED' }])
+  await click('Open original conversation')
+  expect(readPmoTeamsTopicFloatingState()).toMatchObject({ agentTarget: { hostId: 'local', agentSessionId: reference.sessionId } })
+  await click('Organize')
+  expect(recover).toHaveBeenCalledOnce()
+  expect(queue()).toHaveLength(1)
+  await dom.render(null)
+  await dom.render(<MoteTaskAction scopeKey="original-group" actions={items} orientation="vertical" />)
+  await click('Organize')
+  expect(dom.container.textContent).toContain(reason)
+  expect(recover).toHaveBeenCalledOnce()
+  expect(queue()).toHaveLength(1)
 })
 
 it('a missing Main keeps the exact Mote draft and does not replay it when the Main later appears', async () => {
