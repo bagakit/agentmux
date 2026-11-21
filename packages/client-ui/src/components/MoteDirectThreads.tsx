@@ -3,7 +3,7 @@ import type { AgentMuxRpcParams, AgentMuxRpcResult, MoteDirectMessage, MoteDirec
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { Button } from './Button.js'
 import * as Dialog from './Modal.js'
-import { Notice } from './Notice.js'
+import { Notice } from './feedback/Notice.js'
 import { MoteAssignmentDetails, MoteAssignmentMessage, MoteAssignmentProgress, moteAssignmentDeliveryLabel, type MoteAssignmentTarget } from './MoteAssignment.js'
 import '../styles/mote-direct.css'
 

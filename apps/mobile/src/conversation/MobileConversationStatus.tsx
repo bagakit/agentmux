@@ -1,3 +1,4 @@
+import { NoticeDetails } from '@agentmux/client-ui/components/Notice'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import type { MobileConversationClient } from './mobile-conversation-client'
 import type { MobileConnection } from './use-hosted-conversation'
@@ -36,13 +37,13 @@ export function MobileConversationStatusDetails({ status, onConnection }: {
       : status.metadata.state === 'loading' ? <p>正在读取对话信息。</p>
       : status.metadata.state === 'unconfirmed' ? <p>暂时读不到对话信息。草稿会保留，可重新核对这段对话。</p> : null}
     {connectionIssue ? <div className="mobile-session-diagnostic__source"><h4>Mac 连接</h4><p>{status.connection.state === 'connected' ? '连接状态暂未确认，对话和草稿会保留。' : status.connection.message}</p>
-      {status.connection.issue ? <details><summary>连接详情</summary><p>{connectionIssue}</p></details> : null}
+      {status.connection.issue ? <NoticeDetails scrollOnOpen={false} summary="连接详情"><p>{connectionIssue}</p></NoticeDetails> : null}
       <button type="button" className="mobile-text-button" onClick={onConnection}>查看连接</button></div> : null}
     {status.readingIssue ? <div className="mobile-session-diagnostic__source"><h4>对话记录</h4><p>暂时未能更新记录，已读内容会保留。</p>
-      <details><summary>读取详情</summary><p>{status.readingIssue}</p></details></div> : null}
+      <NoticeDetails scrollOnOpen={false} summary="读取详情"><p>{status.readingIssue}</p></NoticeDetails></div> : null}
     {status.agentIssue ? <div className="mobile-session-diagnostic__source"><h4>Agent 最近报告</h4><p>{status.agentIssue}</p></div> : null}
-    {status.metadata.issue ? <details className="mobile-session-diagnostic__source"><summary>对话信息详情</summary><p>{status.metadata.issue}</p></details> : null}
+    {status.metadata.issue ? <NoticeDetails scrollOnOpen={false} className="mobile-session-diagnostic__source" summary="对话信息详情"><p>{status.metadata.issue}</p></NoticeDetails> : null}
     <button type="button" className="mobile-text-button" onClick={() => { void status.refresh() }}>重新读取对话</button>
-    <details><summary>对话身份</summary><code>{status.agentSessionId}</code></details>
+    <NoticeDetails scrollOnOpen={false} summary="对话身份"><code>{status.agentSessionId}</code></NoticeDetails>
   </section>
 }

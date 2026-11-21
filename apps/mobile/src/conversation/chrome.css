@@ -227,7 +227,7 @@
 .mobile-session-diagnostic__source { margin-top: var(--sp-4); }
 .mobile-session-diagnostic__source h4 { margin: 0; font-size: var(--fs-meta); font-weight: 600; color: var(--text-2); }
 .mobile-session-diagnostic > details, .mobile-session-diagnostic__source > details { margin-block: var(--sp-3); font-size: var(--fs-meta); }
-.mobile-session-diagnostic details > summary { min-height: 44px; align-content: center; color: var(--text-2); }
+.mobile-session-diagnostic .ui-notice-details > summary { min-height: 44px; }
 .mobile-app .mobile-conversation-history-state { color: var(--text-2); font-size: var(--fs-micro); white-space: nowrap; }
 
 .mobile-app[data-short] .mobile-session-toolbar { min-height: 44px; padding-block: 0; }

@@ -51,8 +51,7 @@
 .file-path-label__name:has(> .file-name-text) { min-width:0; flex:0 1 auto; }
 .file-path-label__source { min-width:0; padding-inline-start:var(--sp-3); border-inline-start:1px solid var(--line-soft); color:var(--text-3); font-size:var(--fs-micro); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .editor-retained-drafts { min-width:0; padding:var(--sp-2) var(--sp-5); border-bottom:1px solid var(--line-soft); color:var(--text-2); font:var(--fs-meta)/1.5 var(--font-sans); }
-.editor-retained-drafts summary { padding-block:var(--sp-2); cursor:pointer; }
-.editor-retained-drafts summary span { color:var(--text-3); }
+.editor-retained-drafts .ui-notice-details__label > span { color:var(--text-3); }
 .editor-retained-drafts__body { max-height:min(240px, 42vh); overflow:auto; padding-block:var(--sp-2); }
 .editor-retained-drafts__body > p { margin:0; }
 .file-name-text { display:inline-flex; align-items:baseline; max-inline-size:100%; min-inline-size:0; vertical-align:bottom; }

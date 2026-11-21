@@ -5,7 +5,7 @@ import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { SemanticIcon } from '../theme/semantic-icon.js'
 import { AgentMarkdown, type OpenHttpLink } from './AgentMarkdown.js'
 import { Button } from './Button.js'
-import { Notice } from './Notice.js'
+import { Notice } from './feedback/Notice.js'
 import type { MoteGroupCall } from './MoteGroupConversation.js'
 import '../styles/mote-group-files.css'
 

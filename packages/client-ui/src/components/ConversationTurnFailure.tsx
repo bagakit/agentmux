@@ -3,7 +3,7 @@ import { formatAmuxObjectLink } from '@agentmux/core/sharing'
 import type { ReactNode } from 'react'
 import type { ConversationRecord } from '../lib/conversation-records.js'
 import { conversationMessageSourceKey } from '../lib/conversation-message-location.js'
-import { NoticeIcon, NoticeSurface } from './Notice.js'
+import { NoticeIcon, NoticeSurface } from './feedback/Notice.js'
 import { ConversationRetainedDetails } from './ConversationRetainedDetails.js'
 import { useObjectLinkRenderer } from '../platform.js'
 

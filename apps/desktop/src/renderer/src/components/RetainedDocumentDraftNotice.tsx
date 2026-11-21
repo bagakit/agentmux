@@ -1,3 +1,4 @@
+import { NoticeDetails } from '@agentmux/client-ui/components/Notice'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from '../lib/workbench-tabs'
@@ -124,8 +125,9 @@ export function UnassignedFileDrafts({ surface }: { surface: FileWorkbenchSurfac
   const issue = useAppStore(state => state.documentIssues[key])
   if (!original && !retained?.length) return null
   const drafts = original ? [original, ...(retained ?? [])] : retained!
-  return <details className="editor-retained-drafts">
-    <summary>{drafts.length === 1 ? 'Earlier draft' : `${drafts.length} earlier drafts`} <span>· Source unconfirmed</span></summary>
+  return <NoticeDetails scrollOnOpen={false} className="editor-retained-drafts" summary={<>
+    {drafts.length === 1 ? 'Earlier draft' : `${drafts.length} earlier drafts`} <span>· Source unconfirmed</span>
+  </>}>
     <div className="editor-retained-drafts__body">
       <p>Each same-path view shows the same retained drafts. You can read or copy them here.</p>
       {drafts.length === 1 ? <KeptDraftContent draft={drafts[0]!} /> : drafts.map((draft, index) =>
@@ -134,5 +136,5 @@ export function UnassignedFileDrafts({ surface }: { surface: FileWorkbenchSurfac
         <p>{issue.message}</p><pre>{issue.attempted.content}</pre>
       </details> : null}
     </div>
-  </details>
+  </NoticeDetails>
 }

@@ -4,7 +4,7 @@ import type { HostRouteChoice } from '@agentmux/core/host-route'
 import { linkedMoteGroupMemberId, type MoteGroupMember } from '@agentmux/core/mote/group'
 import type { MoteGroupCandidate } from './MoteGroupConversation.js'
 import { Button } from './Button.js'
-import { Notice } from './Notice.js'
+import { Notice } from './feedback/Notice.js'
 import { SelectionField } from './SelectionField.js'
 
 type LinkedCandidate = { reference: SpaceAuthorityRef; name: string; baseName: string }

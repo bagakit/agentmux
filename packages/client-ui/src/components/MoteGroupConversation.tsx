@@ -10,7 +10,7 @@ import { ConversationSpeakerScope, createSpeakerResolver } from '../lib/conversa
 import { Button } from './Button.js'
 import { IconButton } from './IconButton.js'
 import { SearchInput } from '../input/SearchInput.js'
-import { Notice } from './Notice.js'
+import { Notice } from './feedback/Notice.js'
 import { MoteAssignmentButton } from './MoteAssignment.js'
 import { MoteChatAvatar, MoteGroupAvatar, MoteGroupDetails, MoteGroupMemberAvatar, MoteGroupSettingsFields, type MoteGroupSettingsValue, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 import type { MoteGroupLinkedInvites } from './MoteGroupInvitePicker.js'

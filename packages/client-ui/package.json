@@ -67,14 +67,14 @@
     },
     "./styles/overlays.css": "./src/styles/overlays.css",
     "./components/ActionFeedback": {
-      "types": "./src/components/ActionFeedback.tsx",
-      "browser": "./src/components/ActionFeedback.tsx",
-      "import": "./dist/components/ActionFeedback.js"
+      "types": "./src/components/feedback/ActionFeedback.tsx",
+      "browser": "./src/components/feedback/ActionFeedback.tsx",
+      "import": "./dist/components/feedback/ActionFeedback.js"
     },
     "./components/Notice": {
-      "types": "./src/components/Notice.tsx",
-      "browser": "./src/components/Notice.tsx",
-      "import": "./dist/components/Notice.js"
+      "types": "./src/components/feedback/Notice.tsx",
+      "browser": "./src/components/feedback/Notice.tsx",
+      "import": "./dist/components/feedback/Notice.js"
     },
     "./components/InlineRenameField": {
       "types": "./src/components/InlineRenameField.tsx",
