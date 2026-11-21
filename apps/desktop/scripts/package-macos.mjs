@@ -599,11 +599,17 @@ async function detachCreatedImage(imagePath) {
   const images = JSON.parse(json.stdout).images ?? []
   const canonicalImagePath = await realpath(imagePath)
   for (const image of images) {
-    const imagePath = image['image-path']
-    if (typeof imagePath !== 'string' || !isAbsolute(imagePath) || await realpath(imagePath) !== canonicalImagePath) continue
+    const reportedPath = image['image-path']
+    if (typeof reportedPath !== 'string' || !isAbsolute(reportedPath)) continue
+    // DiskImages can retain entries for unplugged volumes. Only a resolved match owns this detach.
+    const mountedPath = await realpath(reportedPath).catch(error => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+      throw error
+    })
+    if (mountedPath !== canonicalImagePath) continue
     const device = image['system-entities']
       ?.find((entity) => typeof entity['dev-entry'] === 'string')?.['dev-entry']
-    assert(device, `Created DMG is busy without an owned device: ${imagePath}`)
+    assert(device, `Created DMG is busy without an owned device: ${reportedPath}`)
     await run('hdiutil', ['detach', device], { capture: true })
   }
 }
