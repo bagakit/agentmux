@@ -192,6 +192,28 @@ it('opens retained generations of one original external group through paged Prof
   expect(f.chatAgentCalls).toEqual({ prepare: 0, create: 0, inspect: 0, prepareInput: 0, activity: 0 })
 })
 
+it.each(['preparation completed', 'Session rotated'] as const)('uses saved group history over a stale directory after %s', async change => {
+  const head = seed('directory-head', alice, 'local', 'original-room')
+  const saved = history.generation(head.generationId)!
+  history.saveGeneration({ ...saved, generation: { ...head, phase: 'preparing' } })
+  await f.renderMotePanel()
+  await settle(() => expect(panel()?.querySelector('[data-mote-group-preferences]')).toBeTruthy())
+  await click('群请求与回复方式')
+  const reader = () => panel().querySelector<HTMLElement>('[aria-label="External group conversations"]')!
+  await settle(() => expect(reader().querySelector('[data-mote-chat-generation]')?.textContent).toContain('正在准备'))
+  const expected = change === 'Session rotated' ? seed('new-current', alice, 'local', 'original-room') : head
+  if (expected === head) history.saveGeneration({ ...saved, generation: head })
+  const metadata = vi.spyOn(f.connections.connections.metadata, 'get').mockRejectedValue(new Error('Decorative group metadata unavailable'))
+  const row = reader().querySelector<HTMLElement>('[data-mote-chat-generation]')!.closest('button')!
+  await act(async () => row.click())
+  await settle(() => expect(reader().querySelector<HTMLElement>('[data-mote-session-conversation]')?.dataset.moteSessionConversation)
+    .toBe(JSON.stringify({ hostId: expected.executionHostId, agentSessionId: expected.agentSessionId })))
+  expect(row.textContent).toContain('正在准备')
+  expect(metadata).not.toHaveBeenCalled()
+  expect(f.chatRequests.mock.calls.filter(([method, input]) => method === 'space.mote.chat.history' && input.group)).toHaveLength(1)
+  expect(f.chatAgentCalls).toEqual({ prepare: 0, create: 0, inspect: 0, prepareInput: 0, activity: 0 })
+})
+
 it('keeps the original history on refresh failure and discards a late response after the Profile target changes', async () => {
   seed('kept-agent'); await show(); await click('Conversations', person())
   await settle(() => expect(person().querySelector('[data-mote-chat-generation="generation-kept-agent"]')).toBeTruthy())

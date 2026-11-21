@@ -5,7 +5,7 @@ import { defineConfig } from 'vitest/config'
 import base from './vitest.mote-context.config.mts'
 
 const root = resolve(import.meta.dirname, '../../..'), mutation = process.env.AGENTMUX_MOTE_HISTORY_MUTATION
-if (mutation && !['all-people', 'wrong-input-host', 'unstable-diagnosis-target', 'drop-older-group-sessions'].includes(mutation)) throw Error('Unknown Mote history mutation')
+if (mutation && !['all-people', 'wrong-input-host', 'unstable-diagnosis-target', 'drop-older-group-sessions', 'prefer-directory-head', 'history-waits-for-metadata'].includes(mutation)) throw Error('Unknown Mote history mutation')
 const connectors = JSON.parse(readFileSync(resolve(root, 'packages/connectors/package.json'), 'utf8'))
 const aliases = Object.entries(connectors.exports).map(([entry, value]) => ({
   find: '@agentmux/connectors' + (entry === '.' ? '' : entry.slice(1)),
@@ -26,8 +26,14 @@ export default defineConfig({ ...base, cacheDir: resolve(root, '.cache/mote-priv
       if (source.split(from).length !== 2) throw Error('Missing unique actual Profile target capture')
       code = source.replace(from, 'const target = initialTarget')
     }
-    if (mutation && mutation !== 'unstable-diagnosis-target' && file === 'apps/desktop/src/renderer/src/components/MoteChatHistory.tsx') {
-      const [from, to] = mutation === 'drop-older-group-sessions' ? ['group: { application, externalConversationId }, ...(cursor', '...(cursor']
+    if (mutation === 'history-waits-for-metadata' && file === 'packages/connectors/src/mote-chat.ts') {
+      const from = "input.conversationKind === 'group' && !input.group ? await Promise.all"
+      if (source.split(from).length !== 2) throw Error('Missing unique original group metadata anchor')
+      code = source.replace(from, "input.conversationKind === 'group' ? await Promise.all")
+    }
+    if (mutation && mutation !== 'unstable-diagnosis-target' && mutation !== 'history-waits-for-metadata' && file === 'apps/desktop/src/renderer/src/components/MoteChatHistory.tsx') {
+      const [from, to] = mutation === 'prefer-directory-head' ? ['const current = generations[0] ?? head', 'const current = head']
+        : mutation === 'drop-older-group-sessions' ? ['group: { application, externalConversationId }, ...(cursor', '...(cursor']
         : mutation === 'all-people' ? ["{ target, actor, ...(cursor ?", "{ target, ...(cursor ?"]
         : ['{ hostId, agentSessionId }, input)', "{ hostId: 'wrong-host', agentSessionId }, input)"]
       if (source.split(from!).length !== 2) throw Error('Missing unique actual Mote history consumer mutation')

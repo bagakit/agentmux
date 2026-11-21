@@ -31,6 +31,8 @@ app.whenReady().then(async () => {
     await click('js:' + panel + '.querySelector("[data-mote-chat-generation=original-external-thread]").closest("button")')
     const picker = panel + `.querySelector('[aria-label="原群会话"]')`
     await until(picker + '?.options.length === 2', 'The original group offers each retained Session')
+    await until(panel + '.querySelector("[data-mote-session-conversation]")?.dataset.moteSessionConversation.includes("mote-neighbor")',
+      'The scoped page settles the original preparing directory entry')
     await read(`(() => {const picker=${picker};picker.value='retained-external-thread';picker.dispatchEvent(new Event('change',{bubbles:true}))})()`)
     await until(panel + '.querySelector("[data-mote-session-conversation]")?.dataset.moteSessionConversation.includes("retained-external-agent")')
   }

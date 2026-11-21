@@ -27,7 +27,7 @@ api.moteChat.call = async (method, input) => {
       createOperationId: 'retained-external-create', createdAt: original.createdAt - 3_600_000, lastActivityAt: original.createdAt - 3_600_000 }
     if (history.group && (history.group.externalConversationId !== original.externalConversationId || history.group.application.appId !== application.appId))
       throw Error('The history request changed its original group.')
-    return { generations: history.conversationKind === 'group' ? history.group ? [original, older] : [original] : [], next: null } as never
+    return { generations: history.conversationKind === 'group' ? history.group ? [original, older] : [{ ...original, phase: 'preparing' }] : [], next: null } as never
   }
   throw Error('Read-only navigation fixture: ' + method)
 }
