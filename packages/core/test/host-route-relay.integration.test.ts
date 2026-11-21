@@ -109,6 +109,31 @@ it('reads published Node resources over a saved Relay edge without a delegated r
   expect(JSON.parse(cli.stdout)).toMatchObject({ result: { status: 'available', node: { runtimeId: target.runtimeId },
     sample: { processId: receiver.scope.owner.processId } } })
 
+  const { identity, actor } = await source.rpc.call('route.choices', {})
+  const adoptedRoute = { source: identity, hops: [{ edgeId: edge.edgeId, kind: 'relay' as const, target }] }
+  const routeId = 'original-workface-reader'
+  await source.rpc.call('route.configure', {
+    expectedRevision: (await source.rpc.call('route.inspect', {})).revision, operationId: 'save-exact-workface-route',
+    configuration: { routes: [{ id: routeId, route: adoptedRoute }], grants: [] },
+  })
+  const { owner } = await receiver.rpc.call('runtime.owner.identity', {})
+  const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+  const consumerId = 'original-resource-reader'
+  const bootstrap = { routeId, adoptedRoute, requestId: 'read-original-workface',
+    call: { method: 'runtime.bootstrap', params: { consumerId, fence, agentSessionIds: [] } } }
+  await expect(source.rpc.call('route.call', bootstrap)).rejects.toMatchObject({ code: 'HOST_ROUTE_NOT_DELEGATED' })
+  const receiverPolicy = await receiver.rpc.call('route.inspect', {})
+  await receiver.rpc.call('route.configure', { expectedRevision: receiverPolicy.revision, operationId: 'grant-exact-workface-read',
+    configuration: { routes: [], grants: [{ id: 'workface-read-only', actor, delegator: identity,
+      destination: target, scopes: ['runtime.bootstrap'] }] } })
+  await expect(source.rpc.call('route.call', bootstrap)).resolves.toMatchObject({ value: { owner }, observation: { actor, route: adoptedRoute } })
+  const write = { routeId, adoptedRoute, requestId: 'write-outside-read-grant',
+    call: { method: 'runtime.invoke', params: { consumerId, fence, invocation: { method: 'writeAgent', args: [{
+      agentSessionId: 'private-absent-agent', expectedRun: { runId: 'private-absent-run' }, source: 'user', data: 'private-test',
+    }] } } } }
+  await expect(source.rpc.call('route.call', write)).rejects.toMatchObject({ code: 'HOST_ROUTE_NOT_DELEGATED' })
+  await expect(source.rpc.call('node.resources', read)).resolves.toMatchObject({ status: 'available', node: { runtimeId: target.runtimeId } })
+
   const device = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer: reverse },
     relayKeyPair: await loadOrCreateRelayKeyPair(join(receiver.scope.env.HOME!, '.agentmux', 'relay-client-keypair.json')) })
   cleanup.push(() => device.dispose())
