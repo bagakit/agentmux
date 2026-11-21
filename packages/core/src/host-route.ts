@@ -1,3 +1,4 @@
+import { MOTE_GROUP_MEMBER_ORIGIN, parseMoteGroupMemberPin, type MoteGroupMemberPin } from './mote/group-member-origin.js'
 import { AgentMuxError } from './errors.js'
 import { parseConnectionOffer, type ConnectionOffer } from '@agentmux/relay/offer'
 import { rpcRecord, rpcString } from './rpc-data.js'
@@ -23,7 +24,7 @@ export type HostRouteChoices = { identity: HostRouteIdentity; actor: HostRouteAc
 export type HostRouteExecutorRead = { agentTarget: HostRouteAgentTarget; executorId?: string; refresh?: boolean }
 export type HostRouteExecutors = { routeId: string; agentTarget: HostRouteAgentTarget; inventory: AgentMuxHostExecutorInventory; observation: HostRouteObservation }
 
-/** Only the real split-execution/Space consumers, not the Hosted SDK as a whole. */
+/** Finite methods used by original split-execution, Space and Group owners. */
 export const HOST_ROUTE_INVOCATIONS = [
   'readAgentInputEpoch', 'agentCreationAuthority', 'listHostExecutors', 'hostEnvironment', 'readAgentSession',
   'resolveAgentCreationSessionId', 'inspectAgentCreation', 'createHostAgentWithDelivery', 'cancelAgentCreation', 'inspectAgentCreationCancellation',
@@ -38,6 +39,7 @@ export const HOST_ROUTE_CALLS = [
   'agent.open', 'agent.open.describe', 'space.ls', 'space.inspect', 'space.apply',
   'space.member.call', 'space.member.name.inspect', 'space.member.name.change', 'agent.name.inspect', 'agent.name.change',
   'agent.execution.create', 'agent.execution.binding', 'agent.execution.continue', 'agent.execution.rejoin',
+  MOTE_GROUP_MEMBER_ORIGIN,
 ] as const
 export const HOST_ROUTE_STREAMS = [
   'runtime.events', 'runtime.attachment-watch', 'runtime.replay-watch',
@@ -99,11 +101,12 @@ export type HostRouteMemberNameScope = { kind: 'member-name'; operation: HostRou
 export type HostRouteMemberScope = { kind: 'member-control'; operation: HostRouteMemberOperation; createOperationId: string }
 export type HostRouteExecutorOperation = { kind: 'executor-reader'; routeId: string; adoptedRoute: AdoptedHostRoute; targetRuntimeId: string; executorId?: string; refresh: boolean }
 export type HostRouteInventoryScope = { kind: 'executor-inventory'; operation: HostRouteExecutorOperation }
+export type HostRouteMoteGroupMemberScope = { kind: 'mote-group-member'; member: MoteGroupMemberPin; adoptedRoute: AdoptedHostRoute }
 export type HostRouteOperation = HostRouteExecutionScope | HostRouteSpatialOperation | HostRouteReadOperation | HostRouteMemberOperation | HostRouteMemberNameOperation | HostRouteExecutorOperation
 export type HostRouteExecutionAuthorization = {
   schema: 'agentmux.host-route-execution.v1'; purpose: 'host-route-execution'
   coordinator: HostRouteIdentity; actor: HostRouteActor
-  scope: HostRouteExecutionScope | HostRoutePreparationScope | HostRouteObservationScope | HostRouteMemberScope | HostRouteMemberNameScope | HostRouteInventoryScope
+  scope: HostRouteExecutionScope | HostRoutePreparationScope | HostRouteObservationScope | HostRouteMemberScope | HostRouteMemberNameScope | HostRouteInventoryScope | HostRouteMoteGroupMemberScope
   /** The original signed A parent. It cannot contain another derived child. */
   parent?: HostRouteEnvelope
   signature: string
@@ -181,7 +184,7 @@ export function parseHostRouteActor(value: unknown): HostRouteActor {
   return { source: parseHostRouteIdentity(p.source), kind: p.kind as HostRouteActor['kind'], id: rpcString(p.id, 'Original actor ID') }
 }
 export function hostRouteScope(call: HostRouteCall, stream: boolean): string {
-  if (!(stream ? HOST_ROUTE_STREAMS : HOST_ROUTE_CALLS).some(method => method === call.method)) invalid('This method is outside the finite execution/Space route surface.')
+  if (!(stream ? HOST_ROUTE_STREAMS : HOST_ROUTE_CALLS).some(method => method === call.method)) invalid('This method is outside the finite original route surface.')
   for (const key of ['caller', 'principal', 'delegation', 'forwarding']) if (Object.hasOwn(call.params, key)) invalid('Business arguments cannot supply route authority.')
   if (call.method !== 'runtime.invoke') return call.method
   const invocation = rpcRecord(call.params.invocation, ['method', 'args'])
@@ -284,7 +287,10 @@ export function parseHostRouteExecutionAuthorization(value: unknown): HostRouteE
   const p = rpcRecord(value, ['schema','purpose','coordinator','actor','scope','parent','signature'])
   if (p.schema !== 'agentmux.host-route-execution.v1' || p.purpose !== 'host-route-execution') invalid('This signature has another execution purpose.')
   let scope: HostRouteExecutionAuthorization['scope']
-  if (rpcRecord(p.scope).kind === 'executor-inventory') {
+  if (rpcRecord(p.scope).kind === 'mote-group-member') {
+    const s = rpcRecord(p.scope, ['kind', 'member', 'adoptedRoute'])
+    scope = { kind: 'mote-group-member', member: parseMoteGroupMemberPin(s.member), adoptedRoute: parseAdoptedHostRoute(s.adoptedRoute) }
+  } else if (rpcRecord(p.scope).kind === 'executor-inventory') {
     const s = rpcRecord(p.scope, ['kind','operation']), operation = parseHostRouteOperation(s.operation)
     if (operation.kind !== 'executor-reader') invalid('An inventory child needs the exact original executor read.')
     scope = { kind: 'executor-inventory', operation: operation as HostRouteExecutorOperation }
@@ -308,7 +314,7 @@ export function parseHostRouteExecutionAuthorization(value: unknown): HostRouteE
     scope = { kind: 'preparation', targetRuntimeId: rpcString(s.targetRuntimeId, 'Original target Runtime'), createOperationId: originalString(s.createOperationId, 'Original CID'),
       executorId: originalString(s.executorId, 'Original Executor'), agentRoute: parseAdoptedHostRoute(s.agentRoute) }
   } else scope = parseHostRouteOperation(p.scope) as HostRouteExecutionScope
-  if (scope.kind !== 'execution' && scope.kind !== 'preparation' && scope.kind !== 'observation' && scope.kind !== 'member-control' && scope.kind !== 'member-name' && scope.kind !== 'executor-inventory') invalid('This execution authorization has another scope.')
+  if (scope.kind !== 'execution' && scope.kind !== 'preparation' && scope.kind !== 'observation' && scope.kind !== 'member-control' && scope.kind !== 'member-name' && scope.kind !== 'executor-inventory' && scope.kind !== 'mote-group-member') invalid('This execution authorization has another scope.')
   return { schema: 'agentmux.host-route-execution.v1', purpose: 'host-route-execution', coordinator: parseHostRouteIdentity(p.coordinator), actor: parseHostRouteActor(p.actor), scope,
     ...(p.parent === undefined ? {} : { parent: parseHostRouteEnvelope(p.parent, true) }), signature: rpcString(p.signature, 'Original coordinator signature') }
 }

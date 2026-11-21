@@ -1,0 +1,95 @@
+import { createHash } from 'node:crypto'
+import { MOTE_GROUP_MAX_BODY_LENGTH } from './group.js'
+import { AgentMuxError } from '../errors.js'
+import { rpcRecord, rpcString } from '../rpc-data.js'
+import { parseSpaceAuthorityRef, type SpaceAuthorityRef } from '../space-reference.js'
+import { validateAgentPromptInputKey, type AgentPromptInputKey } from '../agent-prompt-condition.js'
+import { validateAgentInputWaitRef, type AgentInputSubmissionReceipt, type AgentInputWaitRef } from '../agent-input-wait.js'
+import type { AgentMuxRunRef } from '../types.js'
+
+export const MOTE_GROUP_MEMBER_ORIGIN = 'space.mote.group.member.origin'
+
+/** The original Group owner supplies the membership generation. The target Base owns its Thread and Run. */
+export type MoteGroupMemberPin = {
+  group: { runtimeId: string; groupId: string }
+  mote: SpaceAuthorityRef
+  generation: string
+}
+export type MoteGroupInputClaim = { source: { kind: 'message'; id: string } | { kind: 'invitation' }; digest: string }
+export type MoteGroupRoutedInput = { key: InputKey; body: string; note: string; inputEpoch?: string; authorHuman?: boolean }
+export function groupRoutedInputDigest(input: MoteGroupRoutedInput): string {
+  return createHash('sha256').update(JSON.stringify([input.key.agentSessionId, input.key.expectedRun.runId, input.key.submissionId,
+    input.body, input.note, input.inputEpoch ?? null, input.authorHuman ?? null])).digest('hex')
+}
+type InputKey = Extract<AgentPromptInputKey, { kind: 'prompt' }>
+export type MoteGroupMemberOriginAction =
+  | { action: 'resolve' | 'prepare' | 'session' }
+  | { action: 'inspect-input'; key: InputKey; claim: MoteGroupInputClaim }
+  | ({ action: 'submit-input'; claim: MoteGroupInputClaim } & MoteGroupRoutedInput)
+  | { action: 'rejoin-input'; ref: AgentInputWaitRef; claim: MoteGroupInputClaim }
+export type MoteGroupMemberOriginParams = { member: MoteGroupMemberPin } & MoteGroupMemberOriginAction
+export type MoteGroupMemberOriginResult =
+  | { kind: 'mote'; name: string; reference: SpaceAuthorityRef }
+  | { kind: 'thread'; agentSessionId: string; run: AgentMuxRunRef; inputEpoch?: string }
+  | { kind: 'input'; receipt: AgentInputSubmissionReceipt | null }
+
+export function parseMoteGroupMemberPin(value: unknown): MoteGroupMemberPin {
+  const entry = rpcRecord(value, ['group', 'mote', 'generation'])
+  const group = rpcRecord(entry.group, ['runtimeId', 'groupId'])
+  return {
+    group: { runtimeId: rpcString(group.runtimeId, 'Original Group Runtime'), groupId: rpcString(group.groupId, 'Original Group') },
+    mote: parseSpaceAuthorityRef(entry.mote),
+    generation: rpcString(entry.generation, 'Original Group member generation')
+  }
+}
+
+function promptKey(value: unknown): InputKey {
+  const key = validateAgentPromptInputKey(value)
+  if (key.kind !== 'prompt' || key.attemptId !== undefined)
+    throw new AgentMuxError('A Group member input needs its original prompt operation.', 'INVALID_CONTROL_REQUEST')
+  return key
+}
+
+function inputClaim(value: unknown): MoteGroupInputClaim {
+  const entry = rpcRecord(value, ['source', 'digest'])
+  const source = rpcRecord(entry.source)
+  if (typeof entry.digest !== 'string' || !/^[a-f0-9]{64}$/u.test(entry.digest))
+    throw new AgentMuxError('The original Group input claim needs its frozen digest.', 'INVALID_CONTROL_REQUEST')
+  if (source.kind === 'message') {
+    const message = rpcRecord(entry.source, ['kind', 'id'])
+    return { source: { kind: 'message', id: rpcString(message.id, 'Original Group message') }, digest: entry.digest }
+  }
+  if (source.kind === 'invitation') {
+    rpcRecord(entry.source, ['kind'])
+    return { source: { kind: 'invitation' }, digest: entry.digest }
+  }
+  throw new AgentMuxError('The original Group input claim has no source.', 'INVALID_CONTROL_REQUEST')
+}
+
+export function parseMoteGroupMemberOrigin(value: unknown): MoteGroupMemberOriginParams {
+  const { action } = rpcRecord(value)
+  if (action === 'resolve' || action === 'prepare' || action === 'session') {
+    const entry = rpcRecord(value, ['member', 'action'])
+    return { member: parseMoteGroupMemberPin(entry.member), action }
+  }
+  if (action === 'inspect-input') {
+    const entry = rpcRecord(value, ['member', 'action', 'key', 'claim'])
+    return { member: parseMoteGroupMemberPin(entry.member), action, key: promptKey(entry.key), claim: inputClaim(entry.claim) }
+  }
+  if (action === 'rejoin-input') {
+    const entry = rpcRecord(value, ['member', 'action', 'ref', 'claim'])
+    const ref = validateAgentInputWaitRef(entry.ref)
+    promptKey(ref.key)
+    return { member: parseMoteGroupMemberPin(entry.member), action, ref, claim: inputClaim(entry.claim) }
+  }
+  if (action === 'submit-input') {
+    const entry = rpcRecord(value, ['member', 'action', 'key', 'claim', 'body', 'note', 'inputEpoch', 'authorHuman'])
+    if (typeof entry.body !== 'string' || entry.body.length > MOTE_GROUP_MAX_BODY_LENGTH || entry.body.includes('\0') || typeof entry.note !== 'string' ||
+        entry.note.length > 6 * MOTE_GROUP_MAX_BODY_LENGTH + 16_384 || entry.note.includes('\0') || !entry.note || (entry.authorHuman !== undefined && typeof entry.authorHuman !== 'boolean'))
+      throw new AgentMuxError('A Group member input needs its original text and protocol context.', 'INVALID_CONTROL_REQUEST')
+    return { member: parseMoteGroupMemberPin(entry.member), action, key: promptKey(entry.key), claim: inputClaim(entry.claim), body: entry.body, note: entry.note,
+      ...(entry.inputEpoch === undefined ? {} : { inputEpoch: rpcString(entry.inputEpoch, 'Original input epoch') }),
+      ...(entry.authorHuman === undefined ? {} : { authorHuman: entry.authorHuman }) }
+  }
+  throw new AgentMuxError('Unsupported operation at the original Group member Base.', 'INVALID_CONTROL_REQUEST')
+}

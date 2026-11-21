@@ -1,3 +1,7 @@
+import { deriveObjectId } from '../object-id.js'
+import { parseSpaceAuthorityRef, type SpaceAuthorityRef } from '../space-reference.js'
+import type { MoteGroupMemberPin } from './group-member-origin.js'
+import type { HostRouteExecutionAuthorization } from '../host-route.js'
 import { AgentMuxError } from '../errors.js'
 import { rpcRecord } from '../rpc-data.js'
 import { parseFileListParams, parseFileListResult, parseFileReadParams, parseFileReadResult,
@@ -30,15 +34,29 @@ export type MoteGroupDiscussion = {
   recipientMoteId: string
   state: AgentDeliveryState | 'notified' | 'unconfirmed'
 }
-export type MoteGroupMember = {
+export type LinkedMoteGroupMember = { reference: SpaceAuthorityRef; routeId: string }
+export const linkedMoteGroupMemberId = (reference: SpaceAuthorityRef): string =>
+  deriveObjectId('mote-group-member', JSON.stringify([reference.runtimeId, reference.spaceId]))
+type MoteGroupMemberFields = {
   moteId: string
   name: string
-  target: MotePreferencesTarget
   invitation?: MoteGroupDelivery
   role: 'member' | 'admin'
   state: 'active' | 'left' | 'removed'
-  thread: { hostId: string; agentSessionId: string } | null
 }
+export type MoteGroupLocalThread = { hostId: string; agentSessionId: string }
+export type MoteGroupRemoteThread = { runtimeId: string; agentSessionId: string }
+export type MoteGroupLocalMember = MoteGroupMemberFields & {
+  target: MotePreferencesTarget
+  reference?: never
+  thread: MoteGroupLocalThread | null
+}
+export type MoteGroupRemoteMember = MoteGroupMemberFields & {
+  reference: SpaceAuthorityRef
+  target?: never
+  thread: MoteGroupRemoteThread | null
+}
+export type MoteGroupMember = MoteGroupLocalMember | MoteGroupRemoteMember
 export type MoteGroupMessage = {
   id: string
   sequence: number
@@ -80,7 +98,7 @@ export type MoteGroupParamsMap = {
     avatarMoteIds?: string[]; announcement?: string; topic?: MotePreferencesTarget; adminMoteIds?: string[] } & GroupMainSource
   'space.mote.group.update': GroupEdit & { avatarMoteIds?: string[]; announcement?: string | null;
     topic?: MotePreferencesTarget | null; adminMoteIds?: string[] }
-  'space.mote.group.members.add': GroupEdit & { members: MotePreferencesTarget[] }
+  'space.mote.group.members.add': GroupEdit & { members: (MotePreferencesTarget | LinkedMoteGroupMember)[] }
   'space.mote.group.members.remove': GroupEdit & { memberIds: string[] }
   'space.mote.group.members.leave': GroupEdit
   'space.mote.group.file.list': GroupFile & { path?: string; limit?: number }
@@ -125,6 +143,7 @@ export const isMoteGroupMethod = (method: unknown): method is MoteGroupMethod =>
 export type MoteGroupCallContext = Partial<MoteScheduleContext> & {
   actor: { kind: 'human'; id: string } | { kind: 'agent'; agentSessionId: string; hostId: string; runId: string; sourceRuns: readonly string[] }
   assertCurrent(): Promise<void>
+  authorizeLinkedMember?(member: MoteGroupMemberPin, routeId: string): Promise<HostRouteExecutionAuthorization>
   sendPeer?(input: AgentMuxRpcParams<'agent.send'>, verifyMembership: () => Promise<void>): Promise<AgentMuxRpcResult<'agent.send'>>
   scheduledRecipients?: readonly MoteScheduledRecipient[]
   scheduledOccurrence?: import('./scheduled-work.js').MoteWorkOccurrence & {
@@ -223,6 +242,14 @@ export function parseMoteGroupParams<M extends MoteGroupMethod>(method: M, value
   const numeric = (name: string, max = Number.MAX_SAFE_INTEGER) => field(name, `Use a positive integer up to ${max}.`, () => number(p[name], code, 1, max))
   const members = () => field('members', 'Use 1 to 32 distinct Mote targets with spaceId, zoneId and expectedResource.',
     () => nonemptyUnique(list(p.members, code, 32, entry => target(entry, code)), member => member.spaceId, code))
+  const invitees = () => field('members', 'Choose original local Motes or linked Motes with {reference:{runtimeId,spaceId},routeId}.', () => {
+    const values = list(p.members, code, 32, input => {
+      if (!Object.hasOwn(rpcRecord(input), 'reference')) return target(input, code)
+      const linked = rpcRecord(input, ['reference', 'routeId'], code)
+      return { reference: parseSpaceAuthorityRef(linked.reference, code), routeId: string(linked.routeId, code) }
+    })
+    return nonemptyUnique(values, member => 'reference' in member ? linkedMoteGroupMemberId(member.reference) : member.spaceId, code)
+  })
   const ids = (name: 'memberIds' | 'recipientIds', required: boolean) => field(name, 'Use distinct Mote IDs.',
     () => {
       const values = list(p[name], code, 32, entry => string(entry, code))
@@ -272,7 +299,7 @@ export function parseMoteGroupParams<M extends MoteGroupMethod>(method: M, value
           throw new AgentMuxError('Group update requires avatarMoteIds, announcement, topic or adminMoteIds.', code)
         editableSettings(p, true)
       }
-      if (method === 'space.mote.group.members.add') members()
+      if (method === 'space.mote.group.members.add') invitees()
       if (method === 'space.mote.group.members.remove') ids('memberIds', true)
     } else {
       id('operationId')
@@ -336,15 +363,17 @@ export function parseMoteGroupMessage(value: unknown, scope?: 'group' | 'direct'
   return p as MoteGroupMessage
 }
 function member(value: unknown): MoteGroupMember {
-  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['moteId', 'name', 'target', 'thread', 'role', 'state', 'invitation'], code)
+  const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['moteId', 'name', 'target', 'reference', 'thread', 'role', 'state', 'invitation'], code)
   string(p.name, code, 512, true)
-  const original = target(p.target, code)
-  if (p.moteId !== original.spaceId || !['member', 'admin'].includes(String(p.role)) ||
+  const reference = p.reference === undefined ? undefined : parseSpaceAuthorityRef(p.reference, code)
+  if (reference && p.target !== undefined) return invalid(code)
+  const original = reference ? undefined : target(p.target, code)
+  if (p.moteId !== (reference ? linkedMoteGroupMemberId(reference) : original?.spaceId) || !['member', 'admin'].includes(String(p.role)) ||
       !['active', 'left', 'removed'].includes(String(p.state))) return invalid(code)
   if (p.invitation !== undefined && parseMoteGroupDelivery(p.invitation).moteId !== p.moteId) return invalid(code)
   if (p.thread !== null) {
-    const thread = rpcRecord(p.thread, ['hostId', 'agentSessionId'], code)
-    if (thread.hostId !== original.expectedResource.hostId) return invalid(code)
+    const thread = rpcRecord(p.thread, reference ? ['runtimeId', 'agentSessionId'] : ['hostId', 'agentSessionId'], code)
+    if (reference ? thread.runtimeId !== reference.runtimeId : thread.hostId !== original?.expectedResource.hostId) return invalid(code)
     string(thread.agentSessionId, code)
   }
   return p as MoteGroupMember
@@ -409,12 +438,18 @@ export function parseMoteGroupResult<M extends MoteGroupMethod>(method: M, value
   } else if (method === 'space.mote.group.create') {
     const p = rpcRecord(value, ['group'], code), request = input as MoteGroupParamsMap['space.mote.group.create'], group = parseMoteGroupSummary(p.group)
     if (group.name !== request.name || request.members.some(target =>
-      !group.members.some(original => sameMotePreferencesTarget(original.target, target)))) return invalid(code)
-    if (request.sourceMote && !group.members.some(original => sameMotePreferencesTarget(original.target, request.sourceMote!))) return invalid(code)
+      !group.members.some(original => !original.reference && sameMotePreferencesTarget(original.target, target)))) return invalid(code)
+    if (request.sourceMote && !group.members.some(original => !original.reference && sameMotePreferencesTarget(original.target, request.sourceMote!))) return invalid(code)
   } else if (method === 'space.mote.group.update' || method === 'space.mote.group.members.add' ||
       method === 'space.mote.group.members.remove' || method === 'space.mote.group.members.leave') {
     const p = rpcRecord(value, ['group'], code), request = input as GroupEdit, group = parseMoteGroupSummary(p.group)
     if (group.id !== request.groupId || group.revision <= request.expectedRevision) return invalid(code)
+    if (method === 'space.mote.group.members.add') {
+      const requested = (input as MoteGroupParamsMap['space.mote.group.members.add']).members
+      if (requested.some(item => !group.members.some(original => original.state === 'active' &&
+        ('reference' in item ? original.moteId === linkedMoteGroupMemberId(item.reference)
+          : !original.reference && sameMotePreferencesTarget(original.target, item))))) return invalid(code)
+    }
   } else if (method === 'space.mote.group.file.list' || method === 'space.mote.group.file.read') {
     const observed = rpcRecord(value, ['resource', 'result'], code)
     // The Group Host verified the exact current Topic. Reuse the Files wire codec

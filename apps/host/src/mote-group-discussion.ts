@@ -48,7 +48,7 @@ export function createMoteGroupDiscussion(store: MoteGroupStore, client: (hostId
     if (!context.sendPeer) return groupFailure('The original A2A owner is unavailable.', 'CONTROL_UNAVAILABLE')
     const assertMembership = async (reference: GroupDiscussionRef) => {
       const [from, to] = await Promise.all([store.member(groupId, senderMoteId), store.member(groupId, recipientMoteId)])
-      if (from.member.state !== 'active' || to.member.state !== 'active' ||
+      if (from.member.reference || to.member.reference || from.member.state !== 'active' || to.member.state !== 'active' ||
           groupMemberGeneration(from) !== reference.senderGeneration || groupMemberGeneration(to) !== reference.recipientGeneration ||
           from.member.thread?.hostId !== reference.hostId || from.member.thread.agentSessionId !== reference.senderThreadId ||
           to.member.thread?.hostId !== reference.hostId || to.member.thread.agentSessionId !== reference.recipientThreadId)
@@ -59,7 +59,7 @@ export function createMoteGroupDiscussion(store: MoteGroupStore, client: (hostId
         return groupFailure('Select another active member of your original Group.', 'CONTROL_PERMISSION_DENIED')
       await store.messageById(groupId, sourceMessageId)
       const recipient = await store.member(groupId, recipientMoteId)
-      if (recipient.member.state !== 'active' || recipient.member.target.expectedResource.hostId !== actor.hostId)
+      if (recipient.member.state !== 'active' || recipient.member.reference || recipient.member.target.expectedResource.hostId !== actor.hostId)
         return groupFailure('Group discussion requires an active Thread on the same original Core.', 'CONTROL_PERMISSION_DENIED')
       const senderGeneration = groupMemberGeneration(sender), recipientGeneration = groupMemberGeneration(recipient)
       const target = await prepare(groupId, recipientMoteId, recipientGeneration)

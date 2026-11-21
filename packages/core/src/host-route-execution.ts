@@ -1,3 +1,4 @@
+import { MOTE_GROUP_MEMBER_ORIGIN, parseMoteGroupMemberOrigin } from './mote/group-member-origin.js'
 import { parseAgentCreationCancellation } from './agent-creation-cancellation.js'
 import { parseNameControlParams, memberAgentNameInput } from './name-control.js'
 import { createHash } from 'node:crypto'
@@ -16,7 +17,7 @@ import { hostRouteExecutorOperation } from './host-route.js'
 import { parseAgentOpenDescribe, parseAgentOpenLaunchFields } from './agent-open-contract.js'
 import { parseHostEnvironmentSelector } from './host-environment.js'
 
-function deny(): never { throw new AgentMuxError('This child does not belong to the original authorized creation and exact target.', 'HOST_ROUTE_DERIVATION_MISMATCH') }
+function deny(): never { throw new AgentMuxError('This child falls outside the original authorized operation or exact target.', 'HOST_ROUTE_DERIVATION_MISMATCH') }
 export const executionCreationId = (bindingId: string, role: string) => createHash('sha256').update(JSON.stringify([bindingId, role])).digest('hex')
 function launchContribution(input: Record<string, unknown>): { launchDigest?: string } {
   const fields = parseAgentOpenLaunchFields(input)
@@ -77,6 +78,12 @@ export function hostRouteOperation(call: HostRouteCall): HostRouteOperation | un
 }
 export function assertExecutionParent(authorization: HostRouteExecutionAuthorization): void {
   const { parent, actor, coordinator, scope } = authorization
+  if (scope.kind === 'mote-group-member') {
+    if (parent || !isDeepStrictEqual(actor.source, coordinator) || !isDeepStrictEqual(scope.adoptedRoute.source, coordinator) ||
+        scope.member.group.runtimeId !== coordinator.runtimeId || scope.adoptedRoute.hops.at(-1)?.target.runtimeId !== scope.member.mote.runtimeId)
+      deny()
+    return
+  }
   if (scope.kind === 'executor-inventory' && !isDeepStrictEqual(scope.operation.adoptedRoute.source, coordinator)) deny()
   if ((scope.kind === 'member-control' || scope.kind === 'member-name') && scope.operation.runtimeId !== coordinator.runtimeId) deny()
   if (!parent) { if (!isDeepStrictEqual(actor.source, coordinator)) deny(); return }
@@ -111,10 +118,16 @@ export function assertExecutionParent(authorization: HostRouteExecutionAuthoriza
  * check prevents a reusable child carrier from becoming another Session/Host surface. */
 export function assertExecutionChild(statement: HostRouteStatement, call: HostRouteCall, stream: boolean): void {
   const authorization = statement.authorization
+  if (call.method === MOTE_GROUP_MEMBER_ORIGIN && authorization?.scope.kind !== 'mote-group-member') deny()
   if (!authorization) return
   assertExecutionParent(authorization)
   if (!isDeepStrictEqual(statement.actor, authorization.actor) || !isDeepStrictEqual(statement.route.source, authorization.coordinator)) deny()
   const scope = authorization.scope, destination = statement.route.hops.at(-1)!.target.runtimeId
+  if (scope.kind === 'mote-group-member') {
+    if (call.method !== MOTE_GROUP_MEMBER_ORIGIN || stream || !isDeepStrictEqual(statement.route, scope.adoptedRoute) ||
+        !isDeepStrictEqual(parseMoteGroupMemberOrigin(call.params).member, scope.member)) deny()
+    return
+  }
   if (scope.kind === 'executor-inventory') {
     const operation = scope.operation
     if (stream || destination !== operation.targetRuntimeId || !isDeepStrictEqual(statement.route, operation.adoptedRoute)) deny()

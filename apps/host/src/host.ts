@@ -1,3 +1,4 @@
+import { createMoteGroupMemberOrigin } from './mote-group-member-origin.js'
 import { createHostMoteChat } from './mote-chat.js'
 import { createHostMoteGroups, ownsMoteWork } from './mote-group.js'
 import { MoteGroupStore } from './mote-group-store.js'
@@ -218,6 +219,8 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   const moteGroups = conversationAgents && moteGroupStore ? createHostMoteGroups({
     store: moteGroupStore,
     agents: conversationAgents,
+    remote: { runtimeId: () => originalRuntime().ownerIdentity().runtimeId,
+      call: (input, authority, assertCurrent) => originalRuntime().hostRoutes.callMoteGroupMember(input, authority, assertCurrent) },
     ...(moteMain ? { main: moteMain } : {}),
     ...(content ? { files: content.moteGroupFiles } : {}),
     client: hostId => {
@@ -252,6 +255,9 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
   const service = {
     spatialState,
     ...(moteGroups ? { moteGroups } : {}),
+    ...(configurationPath && conversationAgents && moteGroupStore ? { moteGroupMemberOrigin: createMoteGroupMemberOrigin({
+      configurationPath, launchDirectory: join(dirname(moteGroupStore.path), 'mote-group-member-launches'), agents: conversationAgents, runtime: originalRuntime
+    }) } : {}),
     ...(moteDirect ? { moteDirect } : {}),
     ...(workspaceResources ? { spatialFolderDirectory: createHostFolderDirectoryOwner(workspaceResources,spatialState) } : {}),
     ...(configurationPath ? { spatialFolderResource: createHostFolderSpaceResource(configurationPath,workspaceResources) } : {}),

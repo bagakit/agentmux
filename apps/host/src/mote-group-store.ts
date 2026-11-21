@@ -1,9 +1,10 @@
+import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { mkdir, stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { AgentMuxError, formatAmuxObjectLink, parseMoteGroupMessage, parseMoteGroupSummary, type MoteGroupDelivery,
-  type MoteGroupMember, type MoteGroupMessage, type MoteGroupSettings, type MoteGroupSummary } from '@agentmux/core'
+import { AgentMuxError, groupRoutedInputDigest, formatAmuxObjectLink, parseMoteGroupMessage, parseMoteGroupSummary, type MoteGroupDelivery,
+  type MoteGroupMember, type MoteGroupMessage, type MoteGroupSettings, type MoteGroupSummary, type HostRouteExecutionAuthorization, type MoteGroupInputClaim } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { MoteChatPreparedLaunch } from '@agentmux/connectors'
 import type { MoteWorkOccurrence, MoteWorkPublication, ScheduleHistoryQuery, ScheduleHistoryReading } from '@agentmux/core/schedule-rpc'
@@ -26,10 +27,11 @@ type GroupInvitation = {
   createdAt: number
   input?: GroupDeliveryRecord
 }
-export type GroupMemberRecord = { member: MoteGroupMember; prepared?: MoteChatPreparedLaunch; invitation?: GroupInvitation }
+export type GroupMemberRecord = { member: MoteGroupMember; remoteAuthority?: HostRouteExecutionAuthorization; prepared?: MoteChatPreparedLaunch; invitation?: GroupInvitation }
+export type RoutedGroupInputClaim = { proof: MoteGroupInputClaim; authorization: HostRouteExecutionAuthorization }
 type GroupSettingsChange = { avatarMoteIds?: string[]; announcement?: string | null;
   topic?: MotePreferencesTarget | null; adminMoteIds?: string[] }
-type GroupChange = { kind: 'settings'; settings: GroupSettingsChange } | { kind: 'invite'; members: MoteGroupMember[] }
+type GroupChange = { kind: 'settings'; settings: GroupSettingsChange } | { kind: 'invite'; members: Pick<GroupMemberRecord, 'member' | 'remoteAuthority'>[] }
   | { kind: 'remove'; moteIds: string[] } | { kind: 'leave' }
 type GroupMemberAuthority = { moteId: string; generation: string }
 export type MotePrivateReportOrigin = { threadId: string; replyMessageId: string; senderSessionId: string; senderRunId: string }
@@ -54,6 +56,16 @@ const recoverAt = `CASE WHEN json_type(data,'$.recoverAt') IS NULL AND
   (json_extract(data,'$.delivery.status')='pending' OR
     (json_extract(data,'$.delivery.status')='failed' AND json_type(data,'$.key') IS NULL))
   THEN 0 ELSE json_extract(data,'$.recoverAt') END`
+function mergeMemberThread(current: MoteGroupMember, bound: MoteGroupMember | undefined): MoteGroupMember {
+  if (current.reference) {
+    if (bound && !isDeepStrictEqual(bound.reference, current.reference))
+      return groupFailure('This Group member is pinned to a different Mote Base.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
+    return { ...current, thread: current.thread ?? (bound?.reference ? bound.thread : null) }
+  }
+  if (bound?.reference || bound && !sameMotePreferencesTarget(bound.target, current.target))
+    return groupFailure('This Group member is pinned to a different Mote Space.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
+  return { ...current, thread: current.thread ?? bound?.thread ?? null }
+}
 export const groupFailure = (message: string, code: string): never => { throw new AgentMuxError(message, code) }
 
 /** Durable conversation streams, member bindings and addressed delivery references. */
@@ -107,6 +119,7 @@ export class MoteGroupStore {
         CREATE TABLE IF NOT EXISTS private_reports (message_id TEXT PRIMARY KEY REFERENCES messages(id), data TEXT NOT NULL, next_at INTEGER);
         CREATE INDEX IF NOT EXISTS pending_private_reports ON private_reports(next_at) WHERE next_at IS NOT NULL;`)
       if (write && this.kind === 'group') db.exec(`
+        CREATE TABLE IF NOT EXISTS group_routed_inputs (operation_id TEXT PRIMARY KEY, data TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS group_discussion_refs (
           message_id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES messages(id), digest TEXT NOT NULL, data TEXT NOT NULL
         );
@@ -332,7 +345,7 @@ export class MoteGroupStore {
 
   async memberForThread(groupId: string, hostId: string, agentSessionId: string): Promise<GroupMemberRecord> {
     const result = await this.read(null, db => {
-      const row = db.prepare(`SELECT data FROM members WHERE group_id=? AND json_extract(data,'$.member.thread.hostId')=?
+      const row = db.prepare(`SELECT data FROM members WHERE group_id=? AND json_type(data,'$.member.reference') IS NULL AND json_extract(data,'$.member.thread.hostId')=?
         AND json_extract(data,'$.member.thread.agentSessionId')=?`).get(groupId, hostId, agentSessionId)
       return row ? this.memberRecord(db, groupId, row.data) : null
     })
@@ -412,14 +425,13 @@ export class MoteGroupStore {
           db.prepare('INSERT INTO messages(id,group_id,operation_id,digest,data) VALUES (?,?,?,?,?)').run(id, groupId, id, digest, JSON.stringify(message))
         }
       } else if (change.kind === 'invite') {
-        for (const member of change.members) {
+        for (const { member, remoteAuthority } of change.members) {
           const index = records.findIndex(record => record.member.moteId === member.moteId)
           const retained = records[index]
           if (retained?.member.state === 'active')
             return groupFailure('This Mote is already an active member. Keep the original invitation.', 'MOTE_GROUP_MEMBER_ALREADY_ACTIVE')
-          if (retained && !sameMotePreferencesTarget(retained.member.target, member.target))
-            return groupFailure('The invited Mote does not match its retained original Group target.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
-          const record = this.invited(groupId, { ...retained, member: { ...member, thread: retained?.member.thread ?? null } }, operationId, settings.announcement, now)
+          const record = this.invited(groupId, { ...retained, member: mergeMemberThread(member, retained?.member),
+            ...(remoteAuthority ? { remoteAuthority } : {}) }, operationId, settings.announcement, now)
           if (index < 0) records.push(record)
           else records[index] = record
         }
@@ -451,7 +463,7 @@ export class MoteGroupStore {
     await this.write(db => {
       const current = this.originalMember(db, groupId, record.member.moteId)
       this.assertActive(current, groupMemberGeneration(record))
-      this.writeMember(db, groupId, { ...current, member: { ...current.member, thread: current.member.thread ?? record.member.thread },
+      this.writeMember(db, groupId, { ...current, member: mergeMemberThread(current.member, record.member),
         ...(current.prepared || record.prepared ? { prepared: current.prepared ?? record.prepared } : {}) })
     })
   }
@@ -625,6 +637,41 @@ export class MoteGroupStore {
       const row = db.prepare('SELECT message_id,deliveries.data FROM deliveries JOIN messages ON messages.id=deliveries.message_id WHERE messages.group_id=? AND deliveries.operation_id=?').get(groupId, operationId)
       return row ? { messageId: String(row.message_id), record: decode<GroupDeliveryRecord>(row.data) } : null
     })
+  }
+
+  /** The first exact input claim and a membership change share the same
+   * write order. Readback keeps the original claim and never admits a new input. */
+  async routedInputClaim(groupId: string, moteId: string, generation: string, key: GroupInputKey,
+    admit: boolean): Promise<RoutedGroupInputClaim | null> {
+    const read = (db: DatabaseSync): RoutedGroupInputClaim | null => {
+      const member = this.originalMember(db, groupId, moteId)
+      if (admit) this.assertActive(member, generation)
+      const invitation = member.invitation?.operationId === key.submissionId ? member.invitation : undefined
+      const row = invitation ? undefined : db.prepare(`SELECT messages.id, messages.data AS message, deliveries.data AS delivery
+        FROM deliveries JOIN messages ON messages.id=deliveries.message_id WHERE messages.group_id=? AND deliveries.operation_id=?`).get(groupId, key.submissionId)
+      const record = invitation ? invitation.input : row && decode<GroupDeliveryRecord>(row.delivery)
+      if (!record?.note || record.memberGeneration !== generation || record.delivery.moteId !== moteId || !isDeepStrictEqual(record.key, key))
+        return groupFailure('This routed input is outside its original Group operation.', 'CONTROL_PERMISSION_DENIED')
+      const message = row && decode<MessageBody>(row.message)
+      const input = { key, body: message?.body ?? '', note: record.note, ...(record.inputEpoch === undefined ? {} : { inputEpoch: record.inputEpoch }),
+        ...(message ? { authorHuman: message.author.kind === 'human' } : {}) }
+      const claim: MoteGroupInputClaim = { source: row ? { kind: 'message', id: String(row.id) } : { kind: 'invitation' },
+        digest: groupRoutedInputDigest(input) }
+      const saved = db.prepare('SELECT data FROM group_routed_inputs WHERE operation_id=?').get(key.submissionId)
+      if (saved) {
+        const original = decode<RoutedGroupInputClaim>(saved.data)
+        if (!isDeepStrictEqual(claim, original.proof)) return groupFailure('The original routed Group input changed.', 'CONTROL_PERMISSION_DENIED')
+        return original
+      }
+      if (!admit) return null
+      const authorization = member.remoteAuthority
+      if (authorization?.scope.kind !== 'mote-group-member' || authorization.scope.member.generation !== generation)
+        return groupFailure('The original routed Group member authority changed.', 'CONTROL_PERMISSION_DENIED')
+      const original = { proof: claim, authorization }
+      db.prepare('INSERT INTO group_routed_inputs(operation_id,data) VALUES (?,?)').run(key.submissionId, JSON.stringify(original))
+      return original
+    }
+    return admit ? this.write(read) : this.read(null, read)
   }
 
   async saveDelivery(messageId: string, record: GroupDeliveryRecord): Promise<void> {

@@ -212,7 +212,7 @@ export function DesktopMoteThreadGroups({ moteId, active, observe, onCount }: {
   const choices = directory.groups.flatMap(group => {
     const member = group.members.find(entry => entry.moteId === moteId && entry.state === 'active')
     if (!member) return []
-    const thread = member.thread
+    const thread = member.reference ? null : member.thread
     return [{
       id: group.id, title: group.name + ' · 群内会话',
       branch: <FocusListLine identity={<MoteGroupAvatar memberIds={group.avatarMoteIds} members={group.members} renderMoteAvatar={renderAvatar} />}

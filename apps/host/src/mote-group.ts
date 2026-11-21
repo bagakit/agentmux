@@ -1,7 +1,8 @@
+import { linkedMoteGroupMemberId, type HostRouteGateway, type MoteGroupMemberOriginAction, type MoteGroupMemberOriginResult, type MoteGroupInputClaim } from '@agentmux/core'
 import { encodeAmuxText, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { createHash } from 'node:crypto'
 import { AgentMuxError, mintObjectId, type AgentInputSubmissionReceipt, type AgentMuxClient, type ContinuousProgressLoop,
-  type MoteGroupCallContext, type MoteGroupDelivery, type MoteGroupMember, type MoteGroupMessage,
+  type MoteGroupCallContext, type MoteGroupDelivery, type MoteGroupMember, type MoteGroupLocalMember, type MoteGroupLocalThread, type MoteGroupMessage,
   type MoteGroupMethod, type MoteGroupParamsMap, type MoteGroupPort, type MoteGroupResultMap,
   type MoteGroupSummary } from '@agentmux/core'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -102,13 +103,18 @@ export function createHostMoteGroups(options: {
   store: MoteGroupStore
   agents: HostMoteChatAgents
   client(hostId: string): Core
+  remote?: { runtimeId(): string; call: HostRouteGateway['callMoteGroupMember'] }
   files?: HostMoteGroupFiles
   main?: MoteMainReader
 }): MoteGroupPort & { start(): void; dispose(): Promise<void>; dispatchWork(work: Extract<NonNullable<ContinuousProgressLoop['moteWork']>, { kind: 'group' }>, body: string, occurrence: NonNullable<MoteGroupCallContext['scheduledOccurrence']>,
   assertCurrent: () => Promise<void>): Promise<{ conversationId: string; messageId: string }> } {
   const { store, agents } = options
   const discussion = createMoteGroupDiscussion(store, options.client, (groupId, moteId, generation) =>
-    memberLane(groupId, moteId, () => prepareMember(groupId, moteId, generation)),
+    memberLane(groupId, moteId, async () => {
+      const thread = await prepareMember(groupId, moteId, generation)
+      if (!('hostId' in thread)) return groupFailure('The peer needs its original remote Thread route.', 'CONTROL_PERMISSION_DENIED')
+      return thread
+    }),
     async thread => (await groupSession(thread)).inputEpoch, digest)
   const lanes = new Map<string, Promise<unknown>>()
   const recoveryDelay = 5000
@@ -150,11 +156,69 @@ export function createHostMoteGroups(options: {
     try { return await current } finally { if (lanes.get(key) === current) lanes.delete(key) }
   }
 
+  async function routeMember(groupId: string, record: GroupMemberRecord, action: MoteGroupMemberOriginAction,
+    assertCurrent?: () => Promise<void>, originalClaim?: import('./mote-group-store.js').RoutedGroupInputClaim,
+    generation = groupMemberGeneration(record)): Promise<MoteGroupMemberOriginResult> {
+    const authorization = originalClaim?.authorization ?? record.remoteAuthority
+    const reference = record.member.reference
+    if (!options.remote || !reference || authorization?.scope.kind !== 'mote-group-member')
+      return groupFailure('The original linked Group member route is unconfirmed.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
+    const pin = authorization.scope.member
+    if (pin.group.groupId !== groupId || pin.group.runtimeId !== options.remote.runtimeId() || pin.mote.runtimeId !== reference.runtimeId ||
+        pin.mote.spaceId !== reference.spaceId || pin.generation !== generation)
+      return groupFailure('The retained Group member route refers to a different admission.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
+    return options.remote.call({ member: pin, ...action }, authorization, assertCurrent ?? (async () => {}))
+  }
+
+  function memberClient(groupId: string, record: GroupMemberRecord, generation = groupMemberGeneration(record)) {
+    const { member } = record
+    if (!member.reference) return options.client(member.target.expectedResource.hostId)
+    type Claimable<T> = T extends { claim: MoteGroupInputClaim } ? Omit<T, 'claim'> : never
+    async function input(action: Claimable<MoteGroupMemberOriginAction>) {
+      const key = action.action === 'rejoin-input' ? action.ref.key : action.key
+      if (key.kind !== 'prompt') return groupFailure('Use the original Group prompt identity.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
+      const claim = await store.routedInputClaim(groupId, member.moteId, generation, key, action.action !== 'inspect-input')
+      if (!claim) return null
+      const result = await routeMember(groupId, record, { ...action, claim: claim.proof }, undefined, claim, generation)
+      if (result.kind !== 'input') return groupFailure('The original linked Base returned a different result.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
+      return result.receipt
+    }
+    return {
+      inspectAgentInput: ({ key }: { key: GroupInputKey }) => input({ action: 'inspect-input', key }),
+      async rejoinAgentInputWaiting({ ref }: Parameters<Core['rejoinAgentInputWaiting']>[0], _context?: Parameters<Core['rejoinAgentInputWaiting']>[1]) {
+        return await input({ action: 'rejoin-input', ref }) ??
+          groupFailure('The original linked Base did not return its input receipt.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
+      },
+      submitAgentPrompt: (params: Parameters<Core['submitAgentPrompt']>[0], _context?: Parameters<Core['submitAgentPrompt']>[1]) =>
+        input({ action: 'submit-input', key: { kind: 'prompt', agentSessionId: params.agentSessionId,
+          expectedRun: params.expectedRun, submissionId: params.operationId }, body: params.prompt,
+          note: params.agentMuxNote ?? '', ...(params.inputEpoch === undefined ? {} : { inputEpoch: params.inputEpoch }),
+          ...(params.authorHuman === undefined ? {} : { authorHuman: params.authorHuman }) })
+    }
+  }
+
+  async function memberSession(groupId: string, record: GroupMemberRecord, thread: NonNullable<MoteGroupMember['thread']>) {
+    if ('hostId' in thread) return groupSession(thread)
+    const result = await routeMember(groupId, record, { action: 'session' })
+    if (result.kind !== 'thread' || result.agentSessionId !== thread.agentSessionId)
+      return groupFailure('The original linked Base returned a different Group Thread.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
+    return result
+  }
+
   async function prepareMember(groupId: string, moteId: string, membership: string) {
     let record = await store.member(groupId, moteId)
     requireActive(record, membership)
-    const { target } = record.member
-    const hostId = target.expectedResource.hostId
+    if (record.member.reference) {
+      const result = await routeMember(groupId, record, { action: 'prepare' }, async () => {
+        requireActive(await store.member(groupId, moteId), membership)
+      })
+      if (result.kind !== 'thread' || record.member.thread && record.member.thread.agentSessionId !== result.agentSessionId)
+        return groupFailure('The original linked Base returned a different Group Thread.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
+      const thread = { agentSessionId: result.agentSessionId, runtimeId: record.member.reference.runtimeId }
+      await store.saveMember(groupId, { ...record, member: { ...record.member, thread } })
+      return thread
+    }
+    const original = record.member, { target } = original, hostId = target.expectedResource.hostId
     const generation = { target, executionHostId: hostId, agentSessionId: stable('agent', groupId, moteId),
       createOperationId: stable('create', groupId, moteId) }
     if (!record.prepared) {
@@ -172,11 +236,11 @@ export function createHostMoteGroups(options: {
       const created = existing ?? await agents.create(prepared)
       if (created.executionHostId !== hostId || created.agentSessionId !== generation.agentSessionId)
         return groupFailure('The original Group member Agent did not confirm its exact binding.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
-      record = { ...record, member: { ...record.member, thread: { hostId, agentSessionId: created.agentSessionId } } }
+      record = { ...record, member: { ...original, thread: { hostId, agentSessionId: created.agentSessionId } } }
       await store.saveMember(groupId, record)
     }
     const thread = record.member.thread!
-    if (thread.hostId !== hostId || thread.agentSessionId !== generation.agentSessionId)
+    if (!('hostId' in thread) || thread.hostId !== hostId || thread.agentSessionId !== generation.agentSessionId)
       return groupFailure('The retained Group member Agent binding is unconfirmed.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
     requireActive(await store.member(groupId, moteId), membership)
     await agents.prepareInput(prepared)
@@ -203,10 +267,11 @@ export function createHostMoteGroups(options: {
   async function readReceipt(groupId: string, record: GroupDeliveryRecord): Promise<AgentInputSubmissionReceipt | null> {
     const { key } = record
     if (!key) return null
-    const { member } = await store.member(groupId, record.delivery.moteId)
+    const membership = await store.member(groupId, record.delivery.moteId)
+    const { member } = membership
     if (!member.thread || member.thread.agentSessionId !== key.agentSessionId || key.submissionId !== record.delivery.operationId)
       return groupFailure('The original Group delivery no longer matches its member.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
-    const receipt = await options.client(member.thread.hostId).inspectAgentInput({ key })
+    const receipt = await memberClient(groupId, membership, record.memberGeneration).inspectAgentInput({ key })
     if (receipt && !receiptMatches(receipt, key)) return groupFailure('The Group received a foreign Core receipt.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
     return receipt
   }
@@ -221,7 +286,7 @@ export function createHostMoteGroups(options: {
     const native = admission.admission?.native
     if (!nativeSource || native?.outcome !== 'admitted' || !native.turnId) return
     const { member } = await store.member(groupId, moteId)
-    if (!member.thread || member.thread.agentSessionId !== key.agentSessionId) return
+    if (member.reference || !member.thread || member.thread.agentSessionId !== key.agentSessionId) return
     const activity = (await options.client(member.thread.hostId).readAgentSession(key.agentSessionId))?.currentActivity
     if (activity?.run.runId === key.expectedRun.runId && activity.nativeTurnId === native.turnId &&
         activity.nativeSessionId === nativeSource.nativeHandle.sessionId && activity.state === 'active') return 'working'
@@ -232,7 +297,7 @@ export function createHostMoteGroups(options: {
     return { assertCurrent, retainAcceptedInputAuthority: async () => ({ assertCurrent, release() {} }) }
   }
 
-  async function groupSession(thread: NonNullable<MoteGroupMember['thread']>) {
+  async function groupSession(thread: MoteGroupLocalThread) {
     const session = await options.client(thread.hostId).readAgentSession(thread.agentSessionId)
     if (!session || session.agentSessionId !== thread.agentSessionId || session.hostId !== 'local' && session.hostId !== thread.hostId)
       return groupFailure('The original Group member Run is unconfirmed.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
@@ -248,7 +313,7 @@ export function createHostMoteGroups(options: {
     if (!invitation || invitation.input?.delivery.status === 'accepted') return
     let record = invitation.input
     if (!record?.key) {
-      const session = await groupSession(thread)
+      const session = await memberSession(groupId, membership, thread)
       const key: GroupInputKey = { kind: 'prompt', agentSessionId: thread.agentSessionId, expectedRun: session.run, submissionId: invitation.operationId }
       const note = renderAmuxProtocol('mote-group', 'invitation', {
         announcement: JSON.stringify({ groupId, moteId, invitationOperationId: invitation.operationId, announcement: invitation.announcement })
@@ -260,7 +325,7 @@ export function createHostMoteGroups(options: {
     }
     const key = record.key!
     const prior = await readReceipt(groupId, record)
-    const client = options.client(thread.hostId)
+    const client = memberClient(groupId, membership)
     const authority = inputAuthority(groupId, moteId, generation)
     const result = prior?.persistence === 'confirmed' && prior.continuation !== undefined
       ? await client.rejoinAgentInputWaiting({ ref: prior.ref }, authority)
@@ -286,39 +351,53 @@ export function createHostMoteGroups(options: {
       if (!record) return groupFailure('This message did not invite that original Group member.', 'UNKNOWN_MOTE_GROUP_DELIVERY')
       if (record.delivery.status === 'accepted') return record.delivery
       if (mode === 'recovery' && (record.recoverAt === null || (record.recoverAt ?? 0) > Date.now())) return record.delivery
-      let stillMember = true
+      let stillMember = true, remote = false, reconciling = false
       try {
         const generation = record.memberGeneration ?? 'original'
         const membership = await store.member(message.groupId, moteId)
+        remote = !!membership.member.reference
         stillMember = membership.member.state === 'active' && groupMemberGeneration(membership) === generation
+        if (!stillMember && remote && record.key) {
+          // Membership changed after the last possibly-effectful call. Observe
+          // only the claimed original input on its original Base; never rejoin.
+          const exact = await store.routedInputClaim(message.groupId, moteId, generation, record.key, false)
+          if (exact) {
+            reconciling = true
+            const receipt = await readReceipt(message.groupId, record)
+            const delivery = project(record.delivery, receipt)
+            await store.saveDelivery(message.id, { ...record, delivery,
+              recoverAt: delivery.status === 'pending' || delivery.status === 'unknown' ? Date.now() + recoveryDelay : null })
+            return delivery
+          }
+        }
         requireActive(membership, generation)
         if (record.key) {
           if (mode === 'manual' && membership.member.thread) await advanceInvitation(message.groupId, moteId, generation, membership.member.thread)
           const receipt = await readReceipt(message.groupId, record)
           if (receipt) {
-            const { member } = await store.member(message.groupId, moteId)
             const retryManual = mode === 'manual' && (receipt.status === 'not-applied' || receipt.status === 'stopped' || receipt.continuation !== undefined)
             const rejoinRecovery = mode === 'recovery' && receipt.status === 'waiting' &&
               receipt.control.state === 'enabled' && receipt.continuation !== undefined
             if (receipt.persistence === 'confirmed' && (retryManual || rejoinRecovery)) {
               requireActive(await store.member(message.groupId, moteId), generation)
-              const joined = await options.client(member.thread!.hostId).rejoinAgentInputWaiting({ ref: receipt.ref }, inputAuthority(message.groupId, moteId, generation))
+              const joined = await memberClient(message.groupId, membership).rejoinAgentInputWaiting({ ref: receipt.ref }, inputAuthority(message.groupId, moteId, generation))
               if (!receiptMatches(joined, record.key)) return groupFailure('The original Group input continuation returned another receipt.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
               record = { ...record, delivery: project(record.delivery, joined) }
             } else record = { ...record, delivery: project(record.delivery, receipt) }
-            await store.saveDelivery(message.id, { ...record, recoverAt: null })
+            await store.saveDelivery(message.id, { ...record, recoverAt: remote && record.delivery.status === 'pending' ? Date.now() + recoveryDelay : null })
             return record.delivery
           }
           // The pre-submit checkpoint can only be resumed using the frozen key.
           if (mode === 'initial') return project(record.delivery, null)
         }
         const thread = record.key ? (await store.member(message.groupId, moteId)).member.thread! : await prepareMember(message.groupId, moteId, generation)
-        const client = options.client(thread.hostId)
+        const currentMember = await store.member(message.groupId, moteId)
+        const client = memberClient(message.groupId, currentMember)
         if (!record.key) {
           // The invitation remains independently queued or recoverable. An
           // unconfirmed notice does not take away ordinary addressed input.
           await advanceInvitation(message.groupId, moteId, generation, thread)
-          const session = await groupSession(thread)
+          const session = await memberSession(message.groupId, currentMember, thread)
           const key: GroupInputKey = { kind: 'prompt', agentSessionId: session.agentSessionId, expectedRun: session.run, submissionId: record.delivery.operationId }
           const quoted = message.replyToMessageId ? await store.messageById(message.groupId, message.replyToMessageId) : undefined
           const note = inputNote({ kind: store.kind, id: message.groupId }, key.submissionId, quoted, message, moteId)
@@ -338,13 +417,13 @@ export function createHostMoteGroups(options: {
         const receipt = result && 'control' in result ? result : await readReceipt(message.groupId, record)
         if (receipt && !receiptMatches(receipt, key)) return groupFailure('The Group received a foreign Core receipt.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
         record = { ...record, delivery: project(record.delivery, receipt) }
-        await store.saveDelivery(message.id, { ...record, recoverAt: null })
+        await store.saveDelivery(message.id, { ...record, recoverAt: remote && record.delivery.status !== 'accepted' ? Date.now() + recoveryDelay : null })
         return record.delivery
       } catch (error) {
         const status = !record.key || error instanceof AgentMuxError && error.controlFailure?.disposition === 'not_applied' ? 'failed' : 'unknown'
         const delivery = { ...record.delivery, status, issue: currentIssue(error) } satisfies MoteGroupDelivery
         await store.saveDelivery(message.id, { ...record, delivery,
-          recoverAt: stillMember && !record.key ? Date.now() + recoveryDelay : null })
+          recoverAt: (reconciling || stillMember && (remote || !record.key)) ? Date.now() + recoveryDelay : null })
         return delivery
       }
     })
@@ -429,13 +508,13 @@ export function createHostMoteGroups(options: {
       store.kind === 'direct' ? { senderSessionId: actor.agentSessionId, senderRunId: actor.runId } : undefined)).message
   }
 
-  async function memberFromTarget(target: MotePreferencesTarget): Promise<MoteGroupMember> {
+  async function memberFromTarget(target: MotePreferencesTarget): Promise<MoteGroupLocalMember> {
     return { moteId: target.spaceId, name: (await agents.readTarget(target)).name, target, thread: null, role: 'member', state: 'active' }
   }
 
   async function mainMembership(groupId: string, target: MotePreferencesTarget) {
     const record = await store.member(groupId, target.spaceId)
-    if (!sameMotePreferencesTarget(record.member.target, target))
+    if (record.member.reference || !sameMotePreferencesTarget(record.member.target, target))
       return groupFailure('This Group membership belongs to a different Mote target.', 'CONTROL_PERMISSION_DENIED')
     requireActive(record)
     return record
@@ -467,7 +546,22 @@ export function createHostMoteGroups(options: {
         ...(announcement !== undefined ? { announcement } : {}), ...(topic !== undefined ? { topic } : {}),
         ...(adminMoteIds !== undefined ? { adminMoteIds } : {}) } }
     } else if (method === 'space.mote.group.members.add') {
-      const members = await Promise.all((raw as MoteGroupParamsMap[typeof method]).members.map(memberFromTarget))
+      const members = await Promise.all((raw as MoteGroupParamsMap[typeof method]).members.map(async item => {
+        if (!('reference' in item)) return { member: await memberFromTarget(item) }
+        if (!options.remote || !context.authorizeLinkedMember || context.actor.kind !== 'human' || store.kind !== 'group')
+          return groupFailure('Linking a Group member requires its original user and approved Base route.', 'CONTROL_PERMISSION_DENIED')
+        const moteId = linkedMoteGroupMemberId(item.reference)
+        const pin = { group: { runtimeId: options.remote.runtimeId(), groupId }, mote: item.reference,
+          generation: stable('invitation', groupId, moteId, operationId) }
+        if (pin.mote.runtimeId === pin.group.runtimeId)
+          return groupFailure('Select the original local Mote in this Group.', 'INVALID_CONTROL_REQUEST')
+        const remoteAuthority = await context.authorizeLinkedMember(pin, item.routeId)
+        const resolved = await options.remote.call({ action: 'resolve', member: pin }, remoteAuthority, context.assertCurrent)
+        if (resolved.kind !== 'mote' || resolved.reference.runtimeId !== pin.mote.runtimeId || resolved.reference.spaceId !== pin.mote.spaceId)
+          return groupFailure('The Base did not confirm the exact linked Mote.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
+        return { remoteAuthority, member: { moteId, name: resolved.name, reference: pin.mote,
+          thread: null, role: 'member' as const, state: 'active' as const } }
+      }))
       change = { kind: 'invite', members }
     } else if (method === 'space.mote.group.members.remove') {
       change = { kind: 'remove', moteIds: (raw as MoteGroupParamsMap[typeof method]).memberIds }
@@ -673,7 +767,10 @@ export function createHostMoteGroups(options: {
       wakeRecoveries()
       if (participation || receiptProjection === 'stored') return { message } as MoteGroupResultMap[M]
       // The public message has been committed once. One failing member cannot stop other recipients.
-      const deliveries = await Promise.allSettled(message.deliveries.map(delivery => freshDelivery(message, delivery.moteId, 'initial')))
+      const deliveries = await Promise.allSettled(message.deliveries.map(async delivery => {
+        const recipient = await store.member(message.groupId, delivery.moteId)
+        return recipient.member.reference ? delivery : await freshDelivery(message, delivery.moteId, 'initial')
+      }))
       return { message: { ...message, deliveries: deliveries.map((result, index) => result.status === 'fulfilled' ? result.value
         : { ...message.deliveries[index]!, status: 'unknown', issue: currentIssue(result.reason) }) } } as MoteGroupResultMap[M]
     }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxSpaceAppearance } from '@agentmux/core/control'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { parseMoteGroupParams, type MoteGroupMember } from '@agentmux/core/mote/group'
+import { parseMoteGroupParams, type MoteGroupLocalThread } from '@agentmux/core/mote/group'
 import type { OpenHttpLink } from '@agentmux/client-ui/components/AgentMarkdown'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
@@ -240,7 +240,7 @@ function MobileMoteGroupMemberAvatar({ id, name, appearance, ensure }: {
   return <MobileMoteSpeakerAvatar spaceId={id} name={name} appearance={appearance ?? undefined} size={18} />
 }
 
-function MobileMoteGroupThread({ client, thread }: { client: AgentMuxHostedClient | null; thread: NonNullable<MoteGroupMember['thread']> }) {
+function MobileMoteGroupThread({ client, thread }: { client: AgentMuxHostedClient | null; thread: MoteGroupLocalThread }) {
   const reading = useConversationView(client, thread, Boolean(client), { identity: 'mobile-mote-group-thread' })
   const content = useMemo(() => reading.reading ? describeConversationWindow(reading.reading) : null, [reading.reading])
   const issue = reading.error ?? reading.observationError

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import type { AgentMuxRpcParams, AgentMuxRpcResult } from '@agentmux/core'
-import { MOTE_GROUP_MAX_BODY_LENGTH, type MoteGroupDiscussion, type MoteGroupMember, type MoteGroupMessage, type MoteGroupMethod, type MoteGroupSummary } from '@agentmux/core/mote/group'
+import { MOTE_GROUP_MAX_BODY_LENGTH, type MoteGroupDiscussion, type MoteGroupLocalThread, type MoteGroupMember, type MoteGroupMessage, type MoteGroupMethod, type MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { formatAmuxObjectLink } from '@agentmux/core/sharing'
@@ -56,7 +56,7 @@ type Props = {
   draft?: DraftOwner
   creation?: CreationOwner
   positions?: MoteGroupReadingPositions
-  renderThread?(thread: NonNullable<MoteGroupMember['thread']>): ReactNode
+  renderThread?(thread: MoteGroupLocalThread): ReactNode
 }
 
 const EMPTY_DRAFT: MoteGroupDraft = { body: '', recipientIds: [] }
@@ -611,7 +611,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
           </div>
         </article>
       })}
-      {member?.thread && renderThread ? <ThreadDetails key={member.moteId} thread={member.thread} renderThread={renderThread} /> : null}
+      {member?.thread && !member.reference && renderThread ? <ThreadDetails key={member.moteId} thread={member.thread} renderThread={renderThread} /> : null}
     </div>
     {!membersOpen && (awayFromTail || newerAvailable) ? <div className="mote-group__latest"><Button onClick={jumpToLatest}>{newerAvailable ? '有新消息 · 回到最新' : '回到最新'}</Button></div> : null}
     {group && !moteId && !membersOpen ? <form className="mote-group__composer" data-completion-anchor ref={composer} onSubmit={send}>
@@ -646,7 +646,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
 }
 
 function ThreadDetails({ thread, renderThread }: {
-  thread: NonNullable<MoteGroupMember['thread']>; renderThread(thread: NonNullable<MoteGroupMember['thread']>): ReactNode
+  thread: MoteGroupLocalThread; renderThread(thread: MoteGroupLocalThread): ReactNode
 }) {
   const [open, setOpen] = useState(false)
   return <details className="mote-group__thread" onToggle={event => setOpen(event.currentTarget.open)}>

@@ -1,3 +1,4 @@
+import { MOTE_GROUP_MEMBER_ORIGIN, parseMoteGroupMemberOrigin, type MoteGroupMemberOriginParams, type MoteGroupMemberOriginResult, type MoteGroupMemberPin } from './mote/group-member-origin.js'
 import { parseNameControlParams, type NameControlParams } from './name-control.js'
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
@@ -40,6 +41,11 @@ export function delegatedHostRouteMemberName(context: AgentMuxRpcCallContext): i
   delegatedHostRouteActor(context)
   const scope = verified.get(context.routeDelegation)!.envelope.statement.authorization?.scope
   return scope?.kind === 'member-name' ? structuredClone(scope.operation) : undefined
+}
+export function delegatedMoteGroupMember(context: AgentMuxRpcCallContext): MoteGroupMemberPin | undefined {
+  if (!delegatedHostRouteActor(context)) return undefined
+  const scope = verified.get(context.routeDelegation!)!.envelope.statement.authorization?.scope
+  return scope?.kind === 'mote-group-member' ? structuredClone(scope.member) : undefined
 }
 export async function assertHostRouteDispatch(context: AgentMuxRpcCallContext, method: string, params: unknown, stream: boolean): Promise<void> {
   if (!context.routeDelegation) return
@@ -315,6 +321,29 @@ export class HostRouteGateway {
     context.signal?.throwIfAborted(); await context.assertCurrent?.()
     return { actor: { source: await this.identity(), kind: principal.kind, id: principal.id } }
   }
+  /** Saved by the original Group atomically with the explicit invitation. */
+  async authorizeMoteGroupMember(member: MoteGroupMemberPin, routeId: string, context: AgentMuxRpcCallContext): Promise<HostRouteExecutionAuthorization> {
+    this.originalUser(context)
+    const adoptedRoute = await this.configuredRoute(routeId)
+    if (!adoptedRoute) denied('The exact original Group member route is absent.', 'HOST_ROUTE_UNKNOWN')
+    if (adoptedRoute.hops.at(-1)?.target.runtimeId !== member.mote.runtimeId)
+      denied('The adopted route belongs to another Mote Base.', 'HOST_ROUTE_TARGET_MISMATCH')
+    return await this.options.authority.attestHostRouteExecution({
+      schema: 'agentmux.host-route-execution.v1', purpose: 'host-route-execution',
+      ...await this.origin(context), scope: { kind: 'mote-group-member', member, adoptedRoute }
+    })
+  }
+  async callMoteGroupMember(input: MoteGroupMemberOriginParams, authorization: HostRouteExecutionAuthorization,
+    assertCurrent: () => Promise<void>): Promise<MoteGroupMemberOriginResult> {
+    const { scope } = authorization
+    if (scope.kind !== 'mote-group-member') denied('The request has no original Group member scope.', 'HOST_ROUTE_AUTHORITY_INVALID')
+    const requestId = input.action === 'submit-input' || input.action === 'inspect-input' ? input.key.submissionId
+      : input.action === 'rejoin-input' && input.ref.key.kind === 'prompt' ? input.ref.key.submissionId : mintObjectId()
+    const result = await this.call({
+      routeId: '', adoptedRoute: scope.adoptedRoute, requestId, call: { method: MOTE_GROUP_MEMBER_ORIGIN, params: input }
+    }, { assertCurrent }, false, { authorization })
+    return result.value as MoteGroupMemberOriginResult
+  }
   /** Called by the original binding owner, before its immutable admission is saved. */
   async authorizeExecution(input: AgentExecutionOpenInput, context: AgentMuxRpcCallContext): Promise<HostRouteExecutionAuthorization> {
     return await this.options.authority.attestHostRouteExecution({ schema: 'agentmux.host-route-execution.v1', purpose: 'host-route-execution',
@@ -436,7 +465,8 @@ export class HostRouteGateway {
       const invocation = value.call.method === 'runtime.invoke' ? rpcRecord(decodeHostedValue(rpcRecord(value.call.params).invocation)) : undefined
       const prompt = invocation?.method === 'submitAgentPrompt' && Array.isArray(invocation.args) ? rpcRecord(invocation.args[0]) : undefined
       const rejoin = invocation?.method === 'rejoinAgentInputWaiting' && Array.isArray(invocation.args) ? rpcRecord(invocation.args[0]) : undefined
-      const inputKey = prompt ? validateAgentPromptInputKey({ kind: 'prompt', agentSessionId: prompt.agentSessionId, expectedRun: prompt.expectedRun, submissionId: prompt.operationId })
+      const groupInput = value.call.method === MOTE_GROUP_MEMBER_ORIGIN ? parseMoteGroupMemberOrigin(value.call.params) : undefined
+      const inputKey = groupInput?.action === 'submit-input' ? groupInput.key : groupInput?.action === 'rejoin-input' ? groupInput.ref.key : prompt ? validateAgentPromptInputKey({ kind: 'prompt', agentSessionId: prompt.agentSessionId, expectedRun: prompt.expectedRun, submissionId: prompt.operationId })
         : rejoin ? validateAgentInputWaitRef(rejoin.ref).key : undefined
       const retain: AgentInputCallContext['retainAcceptedInputAuthority'] = inputKey ? async key => {
         if (!isDeepStrictEqual(key, inputKey)) denied('This accepted input differs from the original routed Session, Run or operation.', 'HOST_ROUTE_TARGET_MISMATCH')

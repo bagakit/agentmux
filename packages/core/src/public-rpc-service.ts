@@ -1,3 +1,5 @@
+import { MOTE_GROUP_MEMBER_ORIGIN, parseMoteGroupMemberOrigin, type MoteGroupMemberOriginParams, type MoteGroupMemberOriginResult } from './mote/group-member-origin.js'
+import { delegatedMoteGroupMember } from './host-route-gateway.js'
 import { parseAgentInformationInspect, parseAgentInformationInspection } from './agent-information.js'
 import { originalConnectorRuntime } from './original-connector-runtime.js'
 import { parseGoalApprovalSelection } from './goal-approval.js'
@@ -282,6 +284,7 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   moteDialogue?: MoteDialoguePort
   moteChat?: MoteChatPort
   moteGroups?: MoteGroupPort
+  moteGroupMemberOrigin?(input: MoteGroupMemberOriginParams, context: AgentMuxRpcCallContext): Promise<MoteGroupMemberOriginResult>
   moteDirect?: MoteDirectPort
   /** Host-owned learning workflow; Core neither stores nor interprets its knowledge. */
   agentLearning?: AgentLearningPort
@@ -499,6 +502,7 @@ const NATIVE_FIELDS = {
   'agent.open.describe': ['expectedRuntimeId','execution','executionOnly'],
   'space.member.call': ['target','call'], 'space.member.watch': ['target','call'],
   'space.sessions.watch': ['reference'],
+  [MOTE_GROUP_MEMBER_ORIGIN]: ['member', 'action', 'key', 'ref', 'claim', 'body', 'note', 'inputEpoch', 'authorHuman'],
   'space.link.ensure': ['target','operationId'], 'space.link.resolve': ['address'],
   'space.snapshot': ['reference'], 'space.apply': ['reference','expectedRevision','changes'], 'space.watch': ['reference','after'],
   'space.state': [], 'space.commit': ['expectedRevision','graph','allowEntityRemoval','removedProjectGroupIds'],
@@ -1521,6 +1525,14 @@ export class AgentMuxRpcService {
         : await this.ports.moteDialogue.link(parseMoteDialogueParams(method, params), original)
       return parseMoteDialogueResult(method, result, input) as AgentMuxRpcResult<M>
     }
+    if (method === MOTE_GROUP_MEMBER_ORIGIN) {
+      const member = delegatedMoteGroupMember(context)
+      if (context.caller || !member)
+        throw new AgentMuxError('The original Mote Base requires verified Group member authority.', 'CONTROL_PERMISSION_DENIED')
+      const owner = this.ports.moteGroupMemberOrigin
+      if (!owner) throw new AgentMuxError('The original Group member Base is unavailable.', 'CONTROL_UNAVAILABLE')
+      return await owner(parseMoteGroupMemberOrigin(params), context) as AgentMuxRpcResult<M>
+    }
     if (isMoteGroupMethod(method) || isMoteDirectMethod(method)) {
       const caller = context.caller ? await this.authenticated(context, true) : undefined
       const agentOnly = method === 'space.mote.group.reply' || method === 'space.mote.group.discuss' || method === 'space.mote.group.members.leave' ||
@@ -1561,6 +1573,9 @@ export class AgentMuxRpcService {
       if (!owner) throw new AgentMuxError('The original built-in Group owner is unavailable. Saved Group messages and Agents are retained.', 'CONTROL_UNAVAILABLE')
       const input = parseMoteGroupParams(method, params)
       const result = await owner.call(method, input, { actor, assertCurrent, ...scheduleContext,
+        ...(method === 'space.mote.group.members.add' && !caller && this.ports.hostRoutes ? {
+          authorizeLinkedMember: (member, routeId) => this.ports.hostRoutes!.authorizeMoteGroupMember(member, routeId, context)
+        } : {}),
         ...(method === 'space.mote.group.discuss' ? { sendPeer: (request, verifyMembership) => this.call('agent.send', request, {
           ...context, assertCurrent: async () => { await assertCurrent(); await verifyMembership() }
         }) } : {})
