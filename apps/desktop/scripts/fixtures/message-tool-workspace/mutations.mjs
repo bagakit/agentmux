@@ -1,4 +1,7 @@
 export const mutations = [
+  { name: 'draft-link-open-disconnected', file: 'apps/desktop/src/renderer/src/components/DesktopClientUiProvider.tsx',
+    testName: 'opens the exact draft link',
+    before: 'void api.ui.openExternal(url).catch(useAppStore.getState().reportError)', after: 'void url' },
   { name: 'sent-replies-disconnected', file: 'apps/desktop/src/renderer/src/components/MailboxReplies.tsx',
     before: "direction: 'incoming', replyTo: sourceMessageId, enabled: active, reading: source", after: "direction: 'incoming', replyTo: sourceMessageId, enabled: false, reading: source" },
   { name: 'sent-notice-borrows-old-time', file: 'apps/desktop/src/renderer/src/components/MailboxA2A.tsx',

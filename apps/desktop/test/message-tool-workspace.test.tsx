@@ -68,6 +68,44 @@ it('validates the native scene through the original Core mailbox codec, includin
   expect(() => parseAgentInputMailboxPage(invalid, request)).toThrow('Invalid original continuity launch input')
 })
 
+it.each([['Mac', { metaKey: true }, { ctrlKey: true }], ['Windows', { ctrlKey: true }, { metaKey: true }]])(
+  'opens the exact draft link after an explicit gesture on %s',
+  async (platform, modifier, otherModifier) => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(platform)
+    const openExternal = vi.spyOn(api.ui, 'openExternal').mockResolvedValue(undefined)
+    const url = 'https://example.test/notes?view=exact#week'
+    const draft = `阅读 ${url}，继续编辑 [Open **this**](http://other.test/result)。\n\n\`https://literal.test/\` [unsafe](javascript:alert%281%29)`
+    useAppStore.setState({ agentComposerDrafts: { [session.id]: draft } })
+    await dom.render(<AgentSessionComposer sessionId={session.id} />)
+    const link = [...dom.container.querySelectorAll<HTMLElement>('[role="textbox"] [data-composer-link]')]
+    const bare = link.find(element => element.textContent === url)!
+    const authored = link.find(element => element.textContent === '**this**')!
+    const unsafe = link.find(element => element.textContent?.startsWith('[unsafe]'))!
+    const literal = dom.container.querySelector<HTMLElement>('[role="textbox"] [data-markdown-token="code"]')!
+    const field = bare.closest('[role="textbox"]') as HTMLElement & {
+      editor: { commands: { setTextSelection(range: { from: number; to: number }): boolean } }
+    }
+    async function gesture(target: HTMLElement, init: MouseEventInit = {}) {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true, ...init })
+      await act(async () => { target.dispatchEvent(event) })
+      return event.defaultPrevented
+    }
+    expect(await gesture(bare)).toBe(false)
+    expect(await gesture(bare, otherModifier)).toBe(false)
+    expect(await gesture(literal, modifier)).toBe(false)
+    expect(await gesture(unsafe, modifier)).toBe(false)
+    await act(async () => { field.editor.commands.setTextSelection({ from: 1, to: 4 }) })
+    expect(await gesture(bare, modifier)).toBe(false)
+    await act(async () => { field.editor.commands.setTextSelection({ from: 1, to: 1 }) })
+    expect(openExternal).not.toHaveBeenCalled()
+    expect(await gesture(bare, modifier)).toBe(true)
+    expect(await gesture(authored, modifier)).toBe(true)
+    expect(openExternal.mock.calls).toEqual([[url], ['http://other.test/result']])
+    expect(dom.draft()).toBe(draft)
+    expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+  }
+)
+
 it('searches loaded journal and original history together, clears the same query and preserves the draft', async () => {
   await open()
   expect(rows(), panel().textContent ?? '').toHaveLength(4)
