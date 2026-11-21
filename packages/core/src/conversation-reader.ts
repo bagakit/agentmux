@@ -526,15 +526,15 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         return fail('The unchanged read does not match its original accepted window.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
       const checkpoint = { ...target, sourceHostId: ref.hostId, frontier: snapshot.checkpoint }
       const budgetBytes = input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES
-      const page: ConversationChangesPage = { ...target, sourceHostId: ref.hostId, scope: state.scope,
+      const receipt: ConversationChangesPage = { ...target, sourceHostId: ref.hostId, scope: state.scope,
         ...(state.processDetails ? { processDetails: state.processDetails } : {}), coverage: snapshot.coverage,
         order: { ...snapshot.order, direction: 'newest-first' }, items: [], nextCursor: null, budgetBytes,
         window: { ...accepted, checkpoint, replay: encode({ ...state, snapshotId, unchanged: true }) },
         checkpoint, more: false, update: 'unchanged' }
-      if (Buffer.byteLength(JSON.stringify(page)) > budgetBytes)
+      if (Buffer.byteLength(JSON.stringify(receipt)) > budgetBytes)
         return fail('The accepted conversation receipt cannot fit this budget. Increase maxBytes; its original cut remains valid.', 'AGENT_SESSION_HISTORY_BUDGET')
       port.signal?.throwIfAborted()
-      return parseConversationChangesPageForWindow(page, { ...input, ...target, checkpoint } as ConversationChangesInput)
+      return parseConversationChangesPageForWindow(receipt, { ...input, ...target, checkpoint } as ConversationChangesInput)
     }
     const requestKey = hash(JSON.stringify([state.recover, mode, state.viewRevision ?? view.revision, state.checkpoint, state.position, state.anchor, state.pageIndex, state.direction, preserveCurrent, state.processDetails]))
     if (!state.snapshotId) {
