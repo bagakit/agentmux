@@ -59,6 +59,17 @@ function sourceReadError(snapshot: ConversationWindowSnapshot): Error | null {
   return Object.assign(new Error(`${message} Existing messages remain available.`), { code: 'AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE' })
 }
 
+function wouldLoseReadRecords(prior: ConversationWindowSnapshot, next: ConversationWindowSnapshot): boolean {
+  return next.coverage.some(({ source, current }) => {
+    if (current !== 'unavailable') return false
+    // An unresolved locator still describes the same kind of history. Protect
+    // real records previously read from that history, not the empty slot.
+    const kind = source.kind === 'native-unavailable' ? 'native' : source.kind
+    if (!prior.scope.sources.some(original => original.kind === kind)) return false
+    return prior.units.some(unit => unit.records.some(record => record.reference?.source.kind === kind))
+  })
+}
+
 /** Only resource custody: displayed frames, retained intent and an unfinished read
  * can independently hold the same Core view. Observers own no frame lease. */
 function createViewCustody() {
@@ -406,9 +417,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
             if (kind !== 'reopen' && complete.window.revision < prior.window.revision) throw Object.assign(new Error('This response predates the accepted conversation frame. Its displayed originals are retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
           }
           const sourceError = sourceReadError(complete)
-          // A fresh cut cannot replace readable originals with an unavailable
-          // source. Keep their existing view and observer for recovery.
-          if (sourceError && (kind === 'reopen' || kind === 'latest' && prior)) throw sourceError
+          // A replacement may carry a source gap. Keep the old cut only when
+          // that gap would remove records the reader already had.
+          if (sourceError && prior && (kind === 'reopen' || kind === 'latest') && wouldLoseReadRecords(prior, complete)) throw sourceError
           const cancellableRecord = Boolean(selection.record && readOptions.signal)
           const publishBeforeWatch = kind === 'latest' && !prior && !selection.record && !request.anchor && !continuation
           try { if (!continuation && !publishBeforeWatch) prepared = await bind(complete, isCurrent, recoverObservation || kind === 'resume', attempt.id, requestSignal, cancellableRecord) }
