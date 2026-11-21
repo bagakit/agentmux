@@ -161,7 +161,8 @@ function optionalCaller(value: unknown): { agentSessionId: string; capability?: 
 function regionAnchor(value: unknown): AgentMuxRegionAnchor {
   const source = object(value, 'Region anchor is invalid.', 'INVALID_CONTROL_REQUEST')
   if (source.kind === 'self') return { kind: 'self' }
-  if (source.kind === 'region') return { kind: source.kind, regionId: identity(source.regionId, 'Region anchor is invalid.', 'INVALID_CONTROL_REQUEST') }
+  if (source.kind === 'region') return { kind: source.kind, regionId: identity(source.regionId, 'Region anchor is invalid.', 'INVALID_CONTROL_REQUEST'),
+    ...(source.tabId === undefined ? {} : { tabId: identity(source.tabId, 'Region anchor Tab is invalid.', 'INVALID_CONTROL_REQUEST') }) }
   throw new AgentMuxError('Region anchor is invalid.', 'INVALID_CONTROL_REQUEST')
 }
 

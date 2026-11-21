@@ -270,7 +270,7 @@ export type AgentMuxControlActiveAgent = {
 export type AgentMuxExecutorProbeResult = AgentExecutableObservation
 
 export type AgentMuxSelfAnchor = { kind: 'self' }
-export type AgentMuxRegionAnchor = AgentMuxSelfAnchor | { kind: 'region'; regionId: string }
+export type AgentMuxRegionAnchor = AgentMuxSelfAnchor | { kind: 'region'; regionId: string; tabId?: string }
 export type AgentMuxTabAnchor = AgentMuxSelfAnchor | { kind: 'tab'; tabId: string }
 export type AgentMuxOpenDestination =
   | { kind: 'split'; region: AgentMuxRegionAnchor; direction: 'left' | 'right' | 'up' | 'down' }

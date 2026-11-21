@@ -543,7 +543,7 @@ const api: AgentMuxPreloadApi = {
     inspectDefaultBrowser: () => ipcRenderer.invoke('ui:inspectDefaultBrowser'),
     openDefaultBrowserSettings: () => ipcRenderer.invoke('ui:openDefaultBrowserSettings'),
     spatialLinksReady: () => ipcRenderer.invoke('ui:spatialLinksReady'),
-    openObjectLink: (url: string) => ipcRenderer.invoke('ui:openObjectLink', url),
+    openObjectLink: (url, source) => ipcRenderer.invoke('ui:openObjectLink', url, source),
     onEnvironmentWarning(listener) {
       const wrapped = (_event: Electron.IpcRendererEvent, warning: string | null): void => listener(warning)
       ipcRenderer.on('ui:environmentWarning', wrapped)

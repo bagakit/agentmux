@@ -7,6 +7,8 @@ import { presentError } from '@agentmux/client-ui/error-presentation'
 import { deliveryFailure } from '@agentmux/core/delivery-attempt'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { api } from '../../lib/api'
+import { useWorkbenchBrowserPresentation } from '../../lib/workbench-presentation'
+import { nearbyCapsulePlacement } from '../../../../shared/object-link-source'
 
 type Source = { toolId: string; execution: ToolkitExecution }
 type Attempt = { capsuleId: string; label: string; source: Source; operationId: string
@@ -14,6 +16,7 @@ type Attempt = { capsuleId: string; label: string; source: Source; operationId: 
 
 /** References are inert; only explicit actions call the original Capsule owner. */
 export function ToolkitCapsuleResults({ references, source }: { references: readonly ToolkitCapsuleReference[]; source: Source | null }) {
+  const { reference: occurrence } = useWorkbenchBrowserPresentation()
   const [attempts, setAttempts] = useState<Record<string, Attempt>>({})
   const [copies, setCopies] = useState<Record<string, string>>({})
   const busy = useRef(new Set<string>()), mounted = useRef(true)
@@ -28,7 +31,7 @@ export function ToolkitCapsuleResults({ references, source }: { references: read
     if (busy.current.has(page.capsuleId) || phase === 'pending' || phase === 'unknown') return
     const attempt: Attempt = { ...page, source: origin, operationId: mintObjectId(), phase: 'pending', message: '' }
     busy.current.add(page.capsuleId); put(attempt)
-    try { confirmed(attempt, await api.capsules.call('capsule.open', { capsuleId: page.capsuleId, operationId: attempt.operationId })) }
+    try { confirmed(attempt, await api.capsules.call('capsule.open', { capsuleId: page.capsuleId, operationId: attempt.operationId, ...nearbyCapsulePlacement(occurrence) })) }
     catch (error) {
       const failure = deliveryFailure(error).controlFailure
       const notApplied = failure?.disposition === 'not_applied' && failure.confirmedInputBytes === 0

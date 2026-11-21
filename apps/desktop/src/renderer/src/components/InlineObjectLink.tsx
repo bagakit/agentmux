@@ -3,6 +3,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { ObjectLinkReference } from '@agentmux/client-ui/platform'
 import { api } from '../lib/api'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
+import { useWorkbenchBrowserPresentation } from '../lib/workbench-presentation'
 import { useAppStore } from '../store'
 import { InlineAgentLink } from './InlineAgentLink'
 import { MoteReference } from './MoteReference'
@@ -21,6 +22,7 @@ const ThemeActionCopyIcon = semanticIconComponent('action.copy')
 
 /** Core owns the identity; the host only presents its kind and routes the unchanged URI. */
 export function InlineObjectLink({ uri, target, label }: ObjectLinkReference) {
+  const { reference: occurrence } = useWorkbenchBrowserPresentation()
   const [copiedUri, setCopiedUri] = useState<string | null>(null)
   const copied = copiedUri === uri
   if (target.kind === 'mote') return <MoteReference uri={uri} target={target} {...(label ? { label } : {})} />
@@ -30,7 +32,7 @@ export function InlineObjectLink({ uri, target, label }: ObjectLinkReference) {
   const Icon = target.kind === 'goal' ? ThemeObjectGoalIcon : target.kind === 'host' ? ThemeObjectHostIcon : target.kind === 'region' ? ThemeObjectRegionIcon : target.kind === 'tab' ? ThemeObjectTabIcon : target.kind === 'space' ? ThemeObjectSpacesIcon : target.kind === 'capsule' ? ThemeObjectCapsuleIcon : target.kind === 'mote-group' ? ThemeObjectGroupIcon : ThemeObjectZoneIcon
   return <span className="inline-object-link" data-object-link={uri}>
     <button type="button" className="inline-object-link__open" data-object-link-open={target.kind}
-      title={`${kind}: ${id}\n${uri}`} onClick={() => { void api.ui.openObjectLink(uri).catch(useAppStore.getState().reportError) }}>
+      title={`${kind}: ${id}\n${uri}`} onClick={() => { void (occurrence ? api.ui.openObjectLink(uri, { occurrence }) : api.ui.openObjectLink(uri)).catch(useAppStore.getState().reportError) }}>
       <Icon size={14} strokeWidth={1.7} aria-hidden="true" />
       <span className="inline-object-link__label">{label ?? <><span className="inline-object-link__kind">{kind}</span><span className="inline-object-link__id">{id}</span></>}</span>
     </button>

@@ -2047,7 +2047,7 @@ export type AgentMuxDesktopApi = {
     openDefaultBrowserSettings(): Promise<import('@agentmux/core').BrowserDefaultSettingsRequest>
     spatialLinksReady(): Promise<void>
     /** Submit an internal object-link intent; later navigation issues use onSpatialLinkIssue. */
-    openObjectLink(url: string): Promise<void>
+    openObjectLink(url: string, source?: import('./object-link-source').ObjectLinkSource): Promise<void>
     onEnvironmentWarning(listener: (warning: string | null) => void): () => void
     onAppIconIssue(listener: (issue: string | null) => void): () => void
     onSpatialLinkIssue(listener: (message: string) => void): () => void

@@ -51,24 +51,33 @@ export function createRemoteCapsulePresentation(ports: Omit<CapsulePresentationP
     try { return await pending }
     catch (error) { if (carriers.get(id) === pending) carriers.delete(id); throw error }
   }
+  const prepareOriginal = async (source: CapsuleRemoteSource, capsuleId: string, objectLink?: string, signal?: AbortSignal) => {
+    const graph = await ports.graph()
+    const pages = graph?.regions.flatMap(region => {
+      if (region.kind !== 'browser' || !region.browserId) return []
+      const resource = graph.resources['region:' + region.regionId]
+      if (!resource || typeof resource !== 'object' || Array.isArray(resource) || resource.capsuleId !== capsuleId) return []
+      try {
+        const page = browserColdDescriptor(graph, region.browserId)
+        return page.capsuleRemote?.runtimeId === source.runtimeId ? [page] : []
+      } catch { return [] }
+    }) ?? []
+    const origins = new Set(pages.map(page => page.capsuleOrigin))
+    if (origins.size > 1) throw Error('This original Capsule has multiple saved local origins. Inspect its exact Browser before opening; no container was replaced.')
+    return prepare(source, capsuleId, { savedOrigin: pages[0]?.capsuleOrigin, signal,
+      objectLink: objectLink ?? pages[0]?.capsuleObjectLink, preferLink: objectLink !== undefined })
+  }
+  const document = (carrier: Carrier) => ({
+    capsule: carrier.proxy.capsule, capsuleOrigin: carrier.proxy.origin, capsuleRemote: { ...carrier.source },
+    ...(carrier.objectLink === undefined ? {} : { capsuleObjectLink: carrier.objectLink })
+  })
   return {
     /** The exact URI resolver calls this only after normal configured-Host authorization. */
     async openRemoteCapsule(input: RemoteCapsuleTarget, signal?: AbortSignal): Promise<CapsuleOpenResult> {
       const source = { hostId: input.hostId, runtimeId: input.expectedRuntimeId }
-      const graph = await ports.graph()
-      const saved = graph?.regions.flatMap(region => {
-        if (region.kind !== 'browser' || !region.browserId) return []
-        try {
-          const page = browserColdDescriptor(graph, region.browserId)
-          return page.capsuleId === input.capsuleId && page.capsuleRemote?.runtimeId === source.runtimeId ? [page] : []
-        } catch { return [] }
-      }) ?? []
-      const origins = new Set(saved.map(page => page.capsuleOrigin))
-      if (origins.size > 1) throw Error('This original Capsule has multiple saved local origins. Inspect its exact Browser before opening; no container was replaced.')
-      const carrier = await prepare(source, input.capsuleId, { savedOrigin: saved[0]?.capsuleOrigin, signal,
-        objectLink: input.objectLink ?? saved[0]?.capsuleObjectLink, preferLink: input.objectLink !== undefined })
+      const carrier = await prepareOriginal(source, input.capsuleId, input.objectLink, signal)
       signal?.throwIfAborted()
-      const presenter = capsulePresentation({ ...ports, inspect: async () => carrier.proxy.capsule,
+      const presenter = capsulePresentation({ ...ports, runtimeId: source.runtimeId, inspect: async () => carrier.proxy.capsule,
         recordOpen: (id, capsuleId, operationId) => ports.recordOpen(id, capsuleId, operationId, carrier.objectLink),
         presentationUrl: () => carrier.proxy.origin + '/' })
       return await presenter.call('capsule.open', { capsuleId: input.capsuleId, operationId: input.operationId,
@@ -80,8 +89,11 @@ export function createRemoteCapsulePresentation(ports: Omit<CapsulePresentationP
       const carrier = byOrigin.get(origin)
       if (!carrier) return null
       if (carrier.proxy.capsule.record.capsuleId !== capsuleId) throw Error('The local carrier belongs to another original Capsule.')
-      return { capsule: carrier.proxy.capsule, capsuleOrigin: origin, capsuleRemote: { ...carrier.source },
-        ...(carrier.objectLink === undefined ? {} : { capsuleObjectLink: carrier.objectLink }) }
+      return document(carrier)
+    },
+    /** The file action owns the destination; this only acquires the original Capsule carrier. */
+    async acquireDocument(source: CapsuleRemoteSource, capsuleId: string, objectLink: string) {
+      return document(await prepareOriginal(source, capsuleId, objectLink))
     },
     async restore(saved: BrowserColdDescriptor): Promise<BrowserColdDescriptor> {
       if (!saved.capsuleRemote || !saved.capsuleId || !saved.capsuleOrigin) throw Error('The saved remote Capsule owner is incomplete. Its original Region remains available.')

@@ -34,8 +34,9 @@ export function ConversationCapsule(input: CapsuleEmbedInput) {
 
 function CapsuleReference({ uri, title }: CapsuleEmbedInput) {
   const [notice, setNotice] = useState('Page presentation location is unconfirmed. The original page reference is retained.')
+  const { reference: occurrence } = useWorkbenchBrowserPresentation()
   return <div className="conversation-capsule__reference"><strong>{title || 'Saved page'}</strong><code>{uri}</code><span role="status">{notice}</span>
-    <Button type="button" onClick={() => { void api.ui.openObjectLink(uri).catch(error => setNotice(presentError(error))) }}>Open in Browser</Button></div>
+    <Button type="button" onClick={() => { void (occurrence ? api.ui.openObjectLink(uri, { occurrence }) : api.ui.openObjectLink(uri)).catch(error => setNotice(presentError(error))) }}>Open in Browser</Button></div>
 }
 
 function CapsulePage({ uri, capsuleId, title, visible, browserId, owner }: CapsuleEmbedInput & { browserId: string; owner: WorkbenchPresentation }) {
@@ -118,7 +119,7 @@ function CapsulePage({ uri, capsuleId, title, visible, browserId, owner }: Capsu
     stageHostId: `capsule:${occurrenceId}`, visible: active, active: false, yieldToFocusRing: true, clipToScrollport: true,
     target: { hostId: `capsule:${occurrenceId}`, active: false, visible: active, ...(owner.reference ? { reference: owner.reference } : {}) }
   }), [occurrenceId, owner.reference, active])
-  const open = () => { void api.ui.openObjectLink(uri).catch(error => setNotice(presentError(error))) }
+  const open = () => { void (owner.reference ? api.ui.openObjectLink(uri, { occurrence: owner.reference }) : api.ui.openObjectLink(uri)).catch(error => setNotice(presentError(error))) }
   return <section className={`conversation-capsule${expanded ? ' conversation-capsule--expanded' : ''}`} aria-label={title || 'Capsule page'} data-capsule-id={capsuleId} data-conversation-keyframe={browser?.navigationId}>
     <header className="conversation-capsule__header"><span className="conversation-capsule__identity"><PageIcon size={15} aria-hidden="true" /><strong>{title || page?.record.title || 'Saved page'}</strong></span>
       <div className="conversation-capsule__actions">

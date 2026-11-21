@@ -811,7 +811,11 @@ function TerminalViewOwner({
             return
           }
         }
-        void api.ui.openObjectLink(url).catch(reportError)
+        const source = displayOriginRef.current
+        const occurrence = source?.tabId && source.regionId && source.tabGroupId
+          ? { displayWorkspaceId: source.workspaceId, groupId: source.tabGroupId, tabId: source.tabId, regionId: source.regionId }
+          : undefined
+        void (occurrence ? api.ui.openObjectLink(url, { occurrence }) : api.ui.openObjectLink(url)).catch(reportError)
         return
       }
       if (sessionSource) {

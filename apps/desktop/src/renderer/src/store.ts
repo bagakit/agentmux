@@ -10854,7 +10854,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (bookmark?.url) {
           if (!mayReveal()) return false
           const object = /^amux:/iu.test(bookmark.url) ? parseAmuxObjectLink(bookmark.url) : undefined
-          const capsuleId = object?.kind === 'capsule' ? object.capsuleId : undefined
+          const resource = object?.kind === 'host' ? object.resource : object
+          const capsuleId = resource?.kind === 'capsule' ? resource.capsuleId : undefined
           // A bookmark creates a Browser beside the exact source or in a new
           // Browser Tab. It never consumes the canonical (possibly dirty) File.
           set(current => {

@@ -106,6 +106,7 @@ import { normalizeBrowserBounds } from '../shared/browser-bounds.js'
 import { browserViewportSize, cloneBrowserViewport, isBrowserViewport } from '../shared/browser-viewport.js'
 import { browserSearchUrl, resolveBrowserAddress } from '../shared/browser-address.js'
 import { browserObjectLink } from '../shared/browser-object-link.js'
+import type { ObjectLinkOccurrence, ObjectLinkSource } from '../shared/object-link-source.js'
 import type { BrowserInputHistoryAppearance, BrowserInputHistoryScope } from '../shared/browser-input-history.js'
 import { showBrowserOperationFeedback, BROWSER_OPERATION_FEEDBACK_WORLD_ID, type BrowserOperationFeedback } from './browser-operation-feedback.js'
 import { BrowserControlFeedback } from './browser-control-feedback.js'
@@ -250,8 +251,8 @@ type BrowserEntry = {
    */
   driving: boolean
   /** 这一页上待答的那个应用链接提问。回答掉或换页就清。 */
-  appLinkPrompt: { url: string; scheme: string } | null
-  appLinkRequest: symbol | null
+  appLinkPrompt: { url: string; scheme: string; request: AppLinkRequest } | null
+  appLinkRequest: AppLinkRequest | null
   certificateDecision: BrowserCertificateDecision | null
   activity: BrowserActivityState
   humanControl: boolean
@@ -467,12 +468,14 @@ export interface BrowserProfileResolver extends BrowserProfileActivityPorts {
  * ConfigStore：这个类必须能在没有 Electron 的单测里被直接质询（既有的 `profiles` / `refLedgers`
  * 就是同一个理由）。
  */
+type AppLinkRequest = { source?: ObjectLinkSource }
+
 export interface AppLinkHost {
   /** 读这一刻记住的答案。每次现读而不是构造时快照一份——设置面改完不该等重启才生效。 */
   rememberedSchemes(): Promise<Record<string, AppLinkSchemeChoice>>
   /** 记住一个答案。只有用户勾了「记住」才会被调到。 */
   rememberScheme(scheme: string, choice: AppLinkSchemeChoice): Promise<void>
-  openExternal(target: string): void | Promise<void>
+  openExternal(target: string, source?: ObjectLinkSource): void | Promise<void>
 }
 
 export interface NativeBrowserOwner { browserId: string; bounds: BrowserBounds; view: WebContentsView; inputShield?: WebContentsView }
@@ -967,6 +970,28 @@ export class BrowserViewManager {
   capsuleId(browserId: string): string | null {
     const entry = this.entries.get(browserId) ?? this.releasedEntries.get(browserId)
     return entry && 'capsule' in entry.storage ? entry.storage.capsule.record.capsuleId : null
+  }
+
+  /** A committed document and its container, without acquiring or navigating a page. */
+  capsuleWorkface(browserId: string) {
+    const entry = this.entries.get(browserId)
+    if (!entry || !this.owns(entry, entry.view)) return null
+    const url = entry.view.webContents.getURL()
+    const storage = entry.storage
+    return { url, ...('capsule' in storage ? { capsuleId: storage.capsule.record.capsuleId,
+      capsuleOrigin: storage.capsuleOrigin, capsuleRemote: storage.capsuleRemote } : {}) }
+  }
+
+  hasBrowserOccurrence(browserId: string, reference: ObjectLinkOccurrence): boolean {
+    const entry = this.entries.get(browserId)
+    if (!entry || !this.owns(entry, entry.view)) return false
+    return [...entry.presentationLeaseIds].some(id => {
+      const lease = this.presentationLeases.get(id)
+      if (!lease?.geometry.visible || lease.window.isDestroyed() || !this.isPresentationDocumentCurrent(lease.document)) return false
+      const location = lease.occurrence.location
+      return 'regionId' in location && location.regionId === reference.regionId && location.tabId === reference.tabId &&
+        location.displayWorkspaceId === reference.displayWorkspaceId && location.groupId === reference.groupId
+    })
   }
 
   /** The original admitted page transport for optional App theme projection; never acquires a page. */
@@ -2236,16 +2261,9 @@ export class BrowserViewManager {
     const entry = this.require(id)
     this.requireHumanInput(entry)
     if (/^amux:/iu.test(rawUrl.trim())) {
-      const target = parseAmuxObjectLink(rawUrl.trim()), storage = entry.storage
-      const original = 'capsule' in storage && (storage.capsuleRemote
-        ? target.kind === 'host' && target.runtimeId === storage.capsuleRemote.runtimeId &&
-          target.resource?.kind === 'capsule' && target.resource.capsuleId === storage.capsule.record.capsuleId
-        : target.kind === 'capsule' && target.capsuleId === storage.capsule.record.capsuleId)
-      if (!original || !('capsule' in storage)) {
+      const target = parseAmuxObjectLink(rawUrl.trim())
+      if (!this.currentCapsuleAddress(id, target)) {
         throw new Error('This object is not the original Capsule of this Browser. Its page and address are kept; open the object through its original owner.')
-      }
-      if (new URL(entry.view.webContents.getURL()).origin !== storage.capsuleOrigin) {
-        throw new Error('This Browser has left the original Capsule document. Its current page and entered address are kept; open the Capsule through its original owner.')
       }
       return this.snapshot(entry)
     }
@@ -2257,6 +2275,16 @@ export class BrowserViewManager {
     }
     void this.startNavigation(entry, rawUrl).catch(() => {})
     return this.snapshot(entry)
+  }
+
+  /** Reading the exact current object leaves its route, focus and input owner untouched. */
+  currentCapsuleAddress(id: string, target: ReturnType<typeof parseAmuxObjectLink>): boolean {
+    const page = this.capsuleWorkface(id)
+    if (!page?.capsuleId || URL.parse(page.url)?.origin !== page.capsuleOrigin) return false
+    return page.capsuleRemote
+      ? target.kind === 'host' && target.runtimeId === page.capsuleRemote.runtimeId &&
+        target.resource?.kind === 'capsule' && target.resource.capsuleId === page.capsuleId
+      : target.kind === 'capsule' && target.capsuleId === page.capsuleId
   }
 
   /** Keep full navigation completion separate from first-document consumption. */
@@ -4451,20 +4479,23 @@ export class BrowserViewManager {
    * 见 `window-security.ts` 里 `windowOpenOutcome` 的注释。
    */
   private async handOffAppLink(entry: BrowserEntry, url: string, scheme: string): Promise<void> {
-    const view = entry.view, navigationId = entry.navigationId, request = Symbol('app-link request')
+    const view = entry.view, navigationId = entry.navigationId
+    const source = scheme === 'amux' ? this.openingSource(entry).source : undefined
+    const request: AppLinkRequest = source ? { source: { browserId: source.browserId, occurrence: source.location } } : {}
     entry.appLinkRequest = request
     const current = () => this.owns(entry, view) && entry.navigationId === navigationId && entry.appLinkRequest === request
     const remembered = (await this.appLinks.rememberedSchemes())[scheme]
     // 读盘是异步的，这中间页面可能已经换掉或被顶掉。既有的每一处异步回写都先判这一句。
     if (!current()) return
     this.projectAppLinkOutcome(entry, appLinkOutcome(url, scheme, remembered, (target) => {
-      void this.openExternalWithFeedback(entry, target, current)
-    }))
+      void this.openExternalWithFeedback(entry, target, request, current)
+    }), request)
   }
 
-  private async openExternalWithFeedback(entry: BrowserEntry, target: string, current: () => boolean): Promise<void> {
+  private async openExternalWithFeedback(entry: BrowserEntry, target: string, request: AppLinkRequest, current: () => boolean): Promise<void> {
     try {
-      await this.appLinks.openExternal(target)
+      if (request.source) await this.appLinks.openExternal(target, request.source)
+      else await this.appLinks.openExternal(target)
     } catch (error) {
       if (!current()) return
       entry.error = `Could not open this link: ${error instanceof Error ? error.message : String(error)}. Inspect the exact target before trying the link again.`
@@ -4475,9 +4506,10 @@ export class BrowserViewManager {
   /** 把一次移交结局写进 entry 并广播。三档各自对应快照上不同的一组字段，不许有第二处这样写。 */
   private projectAppLinkOutcome(
     entry: BrowserEntry,
-    outcome: ReturnType<typeof appLinkOutcome>
+    outcome: ReturnType<typeof appLinkOutcome>,
+    request: AppLinkRequest
   ): void {
-    entry.appLinkPrompt = outcome.kind === 'ask' ? { url: outcome.url, scheme: outcome.scheme } : null
+    entry.appLinkPrompt = outcome.kind === 'ask' ? { url: outcome.url, scheme: outcome.scheme, request } : null
     entry.error = outcome.kind === 'refused' ? appLinkRefusedMessage(outcome.scheme) : null
     this.emit(entry)
   }
@@ -4492,15 +4524,15 @@ export class BrowserViewManager {
     const entry = this.require(id)
     const pending = entry.appLinkPrompt
     if (!pending) throw new Error('No app link is waiting for an answer on this Browser')
-    const request = entry.appLinkRequest, view = entry.view, navigationId = entry.navigationId
+    const request = pending.request, view = entry.view, navigationId = entry.navigationId
     const current = () => this.owns(entry, view) && entry.navigationId === navigationId && entry.appLinkRequest === request
     const choice: AppLinkSchemeChoice = allow ? 'allow' : 'deny'
-    if (remember) await this.appLinks.rememberScheme(pending.scheme, choice)
+    if (remember && current()) await this.appLinks.rememberScheme(pending.scheme, choice)
     if (!current() || entry.appLinkPrompt !== pending) return this.snapshot(entry)
     // 记不记得住是两回事：这一次照答案走。传 choice 而不是 remembered，才让「只答这一次」成立。
     this.projectAppLinkOutcome(entry, appLinkOutcome(pending.url, pending.scheme, choice, (target) => {
-      void this.openExternalWithFeedback(entry, target, current)
-    }))
+      void this.openExternalWithFeedback(entry, target, request, current)
+    }), request)
     return this.snapshot(entry)
   }
 
@@ -5888,7 +5920,7 @@ export class BrowserViewManager {
       control: this.controlState(entry),
       ...(entry.demonstration ? { demonstration: entry.demonstration } : {}),
       ...(entry.taskAssets ? { taskAssets: entry.taskAssets } : {}),
-      appLinkPrompt: entry.appLinkPrompt,
+      appLinkPrompt: entry.appLinkPrompt && { url: entry.appLinkPrompt.url, scheme: entry.appLinkPrompt.scheme },
       certificateRequest: entry.certificateDecision?.request ?? null,
       ...(sitePermissions ? { sitePermissions } : {}),
       activity: warning

@@ -44,6 +44,7 @@ import { callCapsuleFromApp } from './capsule-ipc.js'
 import { createRemoteCapsulePresentation } from './remote-capsule-presentation.js'
 import { capsulePageChrome } from './capsule-page-chrome.js'
 import { capsulePresentation, resolveCapsuleColdDocument, createCapsuleBrowserDocument } from './capsule-presentation.js'
+import { openDesktopObjectLink } from './desktop-object-link.js'
 import { capsuleDocumentIpc } from './capsule-document-ipc.js'
 import { CapsuleReplyAuthority } from './capsule-reply-authority.js'
 import { AgentLearningAuthority } from './agent-learning-authority.js'
@@ -119,7 +120,8 @@ import { FileBookRealms } from './file-book-realms.js'
 import { FileDiagramRenderer } from './file-diagram-renderer.js'
 import { FileBuilds } from './file-builds.js'
 import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
-import type { SpatialLinkIngress } from './spatial-link-ingress.js'
+import { locateObjectLinkHost, type SpatialLinkIngress } from './spatial-link-ingress.js'
+import { formatAmuxObjectLink, parseAmuxObjectLink } from '@agentmux/core/sharing'
 import type { WebFileIngress } from './web-file-ingress.js'
 import type { WebUrlIngress } from './web-url-ingress.js'
 import { executeBrowserDefaultControl, inspectDefaultBrowser, openDefaultBrowserSettings } from './browser-default.js'
@@ -628,7 +630,7 @@ export async function registerIpc(args: {
   const externalBrowsers = new ExternalBrowserOwner(externalBridge, { journal: browserOperationJournal,
     refs: browserRefs, evidence: browserEvidence, results: browserResults, uploads: browserUploads,
     validateScreenshot: image => { nativeImageFromBrowserPng(image, bytes => nativeImage.createFromBuffer(bytes)) } })
-  const browsers = new BrowserViewManager(args.window, browserProfiles, browserRefs, {
+  const browsers: BrowserViewManager = new BrowserViewManager(args.window, browserProfiles, browserRefs, {
     // Read the current owner fact so a remembered answer or explicit Forget takes effect immediately.
     rememberedSchemes: async () => config.browser.appLinkSchemes ?? {},
     rememberScheme: async (scheme, choice) => {
@@ -639,12 +641,9 @@ export async function registerIpc(args: {
       }))
     },
     // Browser and Popup have already authorized this handoff through their original app-link owner.
-    openExternal: async (target) => {
+    openExternal: async (target, source) => {
       if (/^amux:/iu.test(target)) {
-        if (!args.spatialLinks) throw new Error('Object link navigation is unavailable in this window. The original workface and Agents are kept; retry the exact link in the main Desktop window.')
-        const issue = await args.spatialLinks.receive(target)
-        if (issue) throw new Error(issue)
-        return
+        return openDesktopObjectLink(args.spatialLinks, browsers, target, source)
       }
       // Keep Electron's native receiver for third-party applications.
       return shell.openExternal(target)
@@ -672,7 +671,8 @@ export async function registerIpc(args: {
   })
   const capsulePresentationPorts = {
     graph: async () => (await spatialState.read())?.graph ?? null,
-    current: (id: string) => browsers.target(id), ensure: (id: string) => ensureBrowser(id),
+    current: (id: string) => browsers.capsuleWorkface(id), ensure: (id: string) => ensureBrowser(id),
+    hasOccurrence: (id: string, reference: import('../shared/object-link-source.js').ObjectLinkOccurrence) => browsers.hasBrowserOccurrence(id, reference),
     recordOpen: (id: string, capsuleId: string, operationId: string, objectLink?: string) => browsers.recordCapsuleOpen(id, capsuleId, operationId, objectLink),
     execute: (request: AgentMuxControlRequest, signal?: AbortSignal) => executeControl(request, undefined, signal),
     observe: async (signal?: AbortSignal) => {
@@ -1783,16 +1783,14 @@ export async function registerIpc(args: {
   handleWithEvent('ui:rendererUpdateReady', (event, token: string) => {
     args.onRendererUpdateReady?.(token)
   })
-  handleWithEvent('ui:openObjectLink', async (event, rawUrl: string) => {
-    if (!args.spatialLinks) throw new Error('Object link navigation is unavailable in this window. The original workface and Agents are kept; retry the exact link in the main Desktop window.')
-    const issue = await args.spatialLinks.receive(rawUrl)
-    if (issue) throw new Error(issue)
-  })
+  handleWithEvent('ui:openObjectLink', (_event, rawUrl: string, source?: unknown) =>
+    openDesktopObjectLink(args.spatialLinks, browsers, rawUrl, source))
   handleWithEvent('ui:inspectDefaultBrowser', event => { return inspectDefaultBrowser() })
   handleWithEvent('ui:openDefaultBrowserSettings', event => { return openDefaultBrowserSettings() })
   handleWithEvent('ui:spatialLinksReady', event => {
     args.spatialLinks?.ready((request, signal) => executeControl(request, undefined, signal), message => contents.send('ui:spatialLinkIssue', message),
-      async (capsuleId, operationId, signal) => await args.runtime.callOriginalCore('local', 'capsule.open', { capsuleId, operationId },
+      async (capsuleId, operationId, signal, placement) => await args.runtime.callOriginalCore('local', 'capsule.open', {
+        capsuleId, operationId, ...(placement === undefined ? {} : { placement }) },
         { transport: 'unix', principal: { kind: 'user', id: `local-user:${process.getuid?.() ?? 'current'}` }, signal }),
       { focusMote: async (request, signal) => ({operation:'focus',...await callUserRpc('app.focus',{target:request.target,inputPolicy:request.inputPolicy,operationId:request.requestId},{signal})}),
         locate: (input, signal) => callUserRpc('node.locate', input, { signal }),
@@ -2395,13 +2393,21 @@ export async function registerIpc(args: {
   handle('browser:create', async (id: string, url: string, workspaceId: unknown, rememberedProfileId?: string, mode?: import('@agentmux/core').AgentMuxBrowserMode, viewport?: BrowserViewport, capsuleId?: string, capsuleOpenOperationId?: string) => {
     const verifiedWorkspaceId = verifiedBrowserWorkspace(config.workspaces, workspaceId)
     if (capsuleId !== undefined) {
-      const remote = await remoteCapsules.document(url, capsuleId)
+      if (mode === 'private' || rememberedProfileId !== undefined) throw new Error('A Capsule retains its original isolated storage.')
+      let address = url
+      const target = /^amux:/iu.test(url) ? parseAmuxObjectLink(url) : undefined
+      let remote: Awaited<ReturnType<typeof remoteCapsules.document>>
+      if (target?.kind === 'host' && target.resource?.kind === 'capsule' && target.resource.capsuleId === capsuleId) {
+        const { node, objectLink } = await locateObjectLinkHost(target, input => callUserRpc('node.locate', input))
+        remote = node.hostId === 'local' ? null
+          : await remoteCapsules.acquireDocument({ hostId: node.hostId, runtimeId: node.publication.node.runtimeId }, capsuleId, objectLink)
+        address = remote ? remote.capsuleOrigin + '/' : formatAmuxObjectLink(target.resource)
+      } else remote = await remoteCapsules.document(address, capsuleId)
       if (remote) {
-        if (mode === 'private' || rememberedProfileId !== undefined) throw new Error('A Capsule retains its original isolated storage.')
-        return await browsers.create(id, url, verifiedWorkspaceId, undefined, 'normal', viewport, { ...remote, ...(capsuleOpenOperationId ? { capsuleOpenOperationIds: [capsuleOpenOperationId] } : {}) })
+        return await browsers.create(id, address, verifiedWorkspaceId, undefined, 'normal', viewport, { ...remote, ...(capsuleOpenOperationId ? { capsuleOpenOperationIds: [capsuleOpenOperationId] } : {}) })
       }
       return await createCapsuleBrowserDocument({ inspect: capsuleId => capsuleClient.call('capsule.inspect', { capsuleId }), browsers },
-        { id, url, workspaceId: verifiedWorkspaceId, rememberedProfileId, mode, viewport, capsuleId, operationId: capsuleOpenOperationId })
+        { id, url: address, workspaceId: verifiedWorkspaceId, rememberedProfileId, mode, viewport, capsuleId, operationId: capsuleOpenOperationId })
     }
     if (capsuleOpenOperationId !== undefined) throw new Error('A Capsule open operation requires its original page identity.')
     if (mode !== 'private') await browserProfiles.initialize()

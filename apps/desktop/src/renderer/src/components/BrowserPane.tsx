@@ -714,7 +714,7 @@ function BrowserPaneContent({
     }
   }
 
-  function navigateAddress(submittedAddress: string): void {
+  function navigateAddress(submittedAddress: string, origin = windowPresentation?.target ?? primaryPresentation): void {
     const target = submittedAddress.trim()
     if (!target) return
     addressDraft.current.value = submittedAddress
@@ -730,16 +730,9 @@ function BrowserPaneContent({
     }
     // Object navigation belongs to its original owner, independently of this page's connection.
     if (/^amux:/iu.test(target)) {
-      if (target === tab.objectLink) {
-        void run(async () => {
-          const browser = await api.browser.navigate(tab.browserId, target)
-          settled(browser.objectLink ?? browser.url)
-          return browser
-        }, failed)
-        return
-      }
+      const occurrence = origin.reference && { ...origin.reference, regionId: tab.regionId }
       void runCommand(async () => {
-        await api.ui.openObjectLink(target)
+        await api.ui.openObjectLink(target, { browserId: tab.browserId, occurrence })
         settled(observedPageAddress.current)
       }, failed)
       return
@@ -1135,7 +1128,7 @@ function BrowserPaneContent({
               <BrowserAddressInput ref={startInput} aria-label="Search or enter a web address" placeholder="Search or enter a web address" value={address}
                 onHistoryChange={() => setHistoryRevision(value => value + 1)}
                 historyTarget={{ kind: 'browser', browserId: tab.browserId, profileId: tab.profileId }}
-                onValueChange={value => { addressDraftEdited.current = true; addressDraft.current.value = value; addressDraft.current.edited = true; setAddress(value); setAddressError(null) }} onSubmit={navigateAddress} onHistoryNotice={setInputHistoryNotice} onDeferredHistoryFailure={message => useAppStore.getState().reportError(message, { kind: 'process-degraded' })} />
+                onValueChange={value => { addressDraftEdited.current = true; addressDraft.current.value = value; addressDraft.current.edited = true; setAddress(value); setAddressError(null) }} onSubmit={value => navigateAddress(value, presentation?.target)} onHistoryNotice={setInputHistoryNotice} onDeferredHistoryFailure={message => useAppStore.getState().reportError(message, { kind: 'process-degraded' })} />
               <button type="submit" aria-label="Search or open page" disabled={busy || !address.trim()}><ThemeActionSubmitIcon size={16} /></button>
             </form>
             {tab.mode === 'private' ? <p className="browser-private-notice" role="status"><strong>{tab.privateSessionEnded ? 'Temporary data has ended' : 'Private browsing'}</strong><span>Website data stays in this session and ends when you close this page. It does not hide your network identity. Explicit saves, downloads and Agent operation records are retained normally.</span></p> : null}
@@ -1188,7 +1181,7 @@ function BrowserPaneContent({
             ref={addressInput} aria-label="Browser address" value={address} placeholder="Search or enter an address"
             historyTarget={{ kind: 'browser', browserId: tab.browserId, profileId: tab.profileId }}
             onValueChange={value => { addressDraftEdited.current = true; addressDraft.current.value = value; addressDraft.current.edited = true; setAddress(value); setAddressError(null) }}
-            onSubmit={navigateAddress} onHistoryNotice={setInputHistoryNotice} onDeferredHistoryFailure={message => useAppStore.getState().reportError(message, { kind: 'process-degraded' })}
+            onSubmit={value => navigateAddress(value, presentation?.target)} onHistoryNotice={setInputHistoryNotice} onDeferredHistoryFailure={message => useAppStore.getState().reportError(message, { kind: 'process-degraded' })}
           />
           {pageZoom ? (
             <button type="button" className="browser-zoom" aria-label={`Page zoom ${pageZoom}. Reset this site in this Profile to 90%`}

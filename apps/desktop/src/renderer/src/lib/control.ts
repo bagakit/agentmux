@@ -143,6 +143,7 @@ export function resolveWorkbenchControlRegion(
     return matches[0]!
   }
   const matches = Object.values(input.tabs).flatMap((tab) => {
+    if (target.tabId !== undefined && tab.id !== target.tabId) return []
     const displayed = Object.values(input.layouts).some(layout => {
       const group = findGroupForTab(layout, tab.id)
       return group && workbenchDisplayReferenceMatches(layout, { groupId: group.id, tabId: tab.id })
