@@ -81,13 +81,13 @@ export function createHostGoals(options: {
     const namespace = createHash('sha256').update(JSON.stringify(['agentmux.goal-namespace.v1', canonicalRoot])).digest('hex')
     return { runtimeId, namespace }
   }
-  const projectGoals = async (goals: Demand[], includeResultHistory = false) => {
+  const projectGoals = async (goals: Demand[], includeResultHistory = false, activity?: 'latest') => {
     if (!goals.length) return []
     try {
       const owner = await planOwner()
-      return goals.map(goal => projectHostGoal(goal, hostGoalAddress(goal, owner), includeResultHistory))
+      return goals.map(goal => projectHostGoal(goal, hostGoalAddress(goal, owner), includeResultHistory, activity))
     } catch (error) {
-      return goals.map(goal => ({ ...projectHostGoal(goal, undefined, includeResultHistory), addressIssue: `Goal link source is unconfirmed: ${error instanceof Error ? error.message : String(error)} The original Goal and work are retained.` }))
+      return goals.map(goal => ({ ...projectHostGoal(goal, undefined, includeResultHistory, activity), addressIssue: `Goal link source is unconfirmed: ${error instanceof Error ? error.message : String(error)} The original Goal and work are retained.` }))
     }
   }
   const projectGoal = async (goal: Demand) => (await projectGoals([goal], true))[0]!
@@ -243,7 +243,7 @@ export function createHostGoals(options: {
     if (!request.operation.startsWith('demand.')) return undefined
     await current(context)
     const req = request as GoalRequest
-    if (req.operation === 'demand.list') return { operation: req.operation, demands: await projectGoals(await demands.list()) }
+    if (req.operation === 'demand.list') return { operation: req.operation, demands: await projectGoals(await demands.list(), false, req.activity) }
     if (req.operation === 'demand.show') {
       if (req.creationOperationId !== undefined) {
         const goalId = await demands.originalGoalCreationId(req.creationOperationId)
@@ -267,6 +267,8 @@ export function createHostGoals(options: {
         }
       }
       const goal = await demands.get(req.demandId)
+      if (req.activity === 'latest') return { operation: req.operation, demand: goal ? (await projectGoals([goal], false, req.activity))[0]! : null,
+        goalContinuations: goal ? await progress.listGoals(goal.id) : [] }
       return { operation: req.operation, demand: goal ? await readGoal(goal) : null, goalContinuations: await progress.listGoals(req.demandId) }
     }
     if (req.operation === 'demand.create') {
@@ -342,7 +344,7 @@ export function createHostGoals(options: {
       if (context.caller || !actor || (actor.kind !== 'user' && actor.kind !== 'device') || !actor.id.trim())
         throw new AgentMuxError('Goal closure requires an authenticated person or device.', 'CONTROL_PERMISSION_DENIED')
       await current(context)
-      const saved = await demands.closeGoal(goal.id, { operationId: req.requestId, expectedUpdatedAt: req.expectedUpdatedAt,
+      const saved = await demands.closeGoal(goal.id, { operationId: req.requestId, expectedBasis: req.expectedBasis,
         reason: req.reason, ...(req.activityId ? { activityId: req.activityId } : {}) }, { kind: actor.kind, id: actor.id })
       return { operation: req.operation, demand: await projectGoal(saved.demand), receipt: { demandId: goal.id, closure: saved.closure } }
     }
@@ -351,9 +353,15 @@ export function createHostGoals(options: {
       if (context.caller || !actor || actor.kind !== 'user' && actor.kind !== 'device' || !actor.id.trim())
         throw new AgentMuxError('Goal result acceptance requires an authenticated person or device.', 'CONTROL_PERMISSION_DENIED')
       await current(context)
-      const saved = await demands.acceptGrounding(goal.id, req.expectedAlignmentRevision, req.expectedSubmissionId, req.acceptGaps, req.finish,
-        req.unknownResults && { by: { kind: actor.kind, id: actor.id }, checks: req.unknownResults })
-      return { operation: req.operation, demand: await projectGoal(saved.demand), receipt: { demandId: goal.id, alignmentRevision: saved.demand.grounding!.alignmentRevision, submissionId: saved.demand.grounding!.submissionId, acceptedAt: saved.demand.grounding!.acceptedAt!, acceptedWithGaps: saved.demand.grounding!.checks.some(check => check.outcome === 'gap') } }
+      const by = { kind: actor.kind, id: actor.id } satisfies import('@agentmux/demand/goals').GoalPerson
+      const saved = await demands.acceptGrounding(goal.id, req.expectedAlignmentRevision, req.expectedSubmissionId, req.acceptGaps,
+        req.finish ? { operationId: req.requestId, expectedWorkRound: req.expectedWorkRound!, by } : undefined,
+        req.unknownResults && { by, checks: req.unknownResults })
+      const closure = req.finish ? saved.demand.closures!.find(item => item.operationId === req.requestId)! : undefined
+      const accepted = closure?.result ?? saved.demand.grounding!
+      return { operation: req.operation, demand: await projectGoal(saved.demand), receipt: { demandId: goal.id, alignmentRevision: accepted.alignmentRevision,
+        submissionId: accepted.submissionId, acceptedAt: accepted.acceptedAt!, acceptedWithGaps: 'acceptedWithGaps' in accepted ? accepted.acceptedWithGaps : accepted.checks.some(check => check.outcome === 'gap'),
+        ...(closure ? { closure } : {}) } }
     }
     if (req.operation === 'demand.delete') {
       await demands.delete(goal.id)

@@ -1999,7 +1999,7 @@ export type AgentMuxDesktopApi = {
     onChanged(listener: (goalIds: string[], snapshot: boolean) => void): () => void
     inspectDispatch(reference: import('./goal-dispatch').GoalDispatchReference): Promise<import('@agentmux/demand').DemandDispatch | null>
     reconcileDispatch(reference: import('./goal-dispatch').GoalDispatchReference): Promise<Pick<import('@agentmux/demand').DemandReceipt, 'demand'>>
-    list(): Promise<import('@agentmux/demand').Demand[]>
+    list(): Promise<Array<import('@agentmux/demand').Demand & Pick<import('@agentmux/core/control').AgentMuxDemand, 'activityScope' | 'closureBasis'>>>
     reconcilePmoCreation(intent: import('@agentmux/host/goal-pmo-origin').GoalPmoIntent, hostId: string, agentSessionId: string, createOperationId: string): Promise<Pick<import('@agentmux/demand').DemandReceipt, 'demand'>>
     reconcilePmoInput(intent: import('@agentmux/host/goal-pmo-origin').GoalPmoIntent, session: AgentSessionControl, operationId: string): Promise<Pick<import('@agentmux/demand').DemandReceipt, 'demand'>>
   }

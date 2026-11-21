@@ -1,5 +1,5 @@
 import { formatGoalAddress, type AmuxGoalAddress } from '@agentmux/core/sharing'
-import { currentGoalGrounding } from '@agentmux/demand/goal-grounding'
+import { currentGoalGrounding, goalClosureBasis } from '@agentmux/demand/goal-grounding'
 import { currentGoalWorkStatus } from '@agentmux/demand/responsibility'
 import { goalPlanState, projectGoalPlan, type GoalPlanOwner } from '@agentmux/demand/goal-plan'
 import type { Demand } from '@agentmux/demand/types'
@@ -25,7 +25,7 @@ export function hostGoalResult(goal: Demand, owner?: Pick<AmuxGoalAddress, 'runt
 }
 
 /** Project the original durable record; no Renderer selection or cached board facts. */
-export function projectHostGoal(goal: Demand, address?: AmuxGoalAddress, includeResultHistory = false): AgentMuxDemand {
+export function projectHostGoal(goal: Demand, address?: AmuxGoalAddress, includeResultHistory = false, activity?: 'latest'): AgentMuxDemand {
   const result = hostGoalResult(goal, address)
   const history = includeResultHistory ? (goal.acceptedResults ?? []).filter(item => item.submissionId !== result.grounding?.submissionId) : []
   const stored = goal.grounding
@@ -37,18 +37,20 @@ export function projectHostGoal(goal: Demand, address?: AmuxGoalAddress, include
     ...(goal.creationOrigin ? { creationOrigin: goal.creationOrigin } : {}),
     ...(goal.discussionOperationId ? { discussionOperationId: goal.discussionOperationId } : {}), tags: [...goal.tags],
     plannedStartAt: goal.plannedStartAt, targetAt: goal.targetAt, parentDemandId: goal.parentDemandId, phaseIndex: goal.phaseIndex ?? null,
-    decisions: goal.decisions, activityLog: goal.activities.map(activity => `${activity.kind}: ${activity.message}`), activities: goal.activities,
+    ...(activity === 'latest' ? { activityScope: activity, decisions: goal.decisions.slice(-1), activities: goal.activities.slice(-1) } :
+      { decisions: goal.decisions, activityLog: goal.activities.map(item => `${item.kind}: ${item.message}`), activities: goal.activities }),
     ...(goal.delegations ? { delegations: goal.delegations } : {}), ...(goal.dispatches ? { dispatches: goal.dispatches } : {}),
     ...(goal.progressUpdates ? { progressUpdates: goal.progressUpdates } : {}), ...(goal.patrols ? { patrols: goal.patrols } : {}), ...result,
     ...(history.length ? { acceptedResults: history } : {}),
-    ...(goal.closures ? { closures: goal.closures } : {}),
+    ...(goal.closures ? { closures: goal.closures } : {}), workRound: goal.workRound ?? 0, closureBasis: goalClosureBasis(goal, result.grounding ?? null),
+    ...(goal.cancelledAt === undefined ? {} : { cancelledAt: goal.cancelledAt }),
     sessionIds: [...goal.sessionIds], ...(goal.contentRefs ? { contentRefs: goal.contentRefs } : {}),
     createdAt: goal.createdAt, updatedAt: goal.updatedAt, source: 'default-topic',
     ...(goal.alignment ? { alignment: goal.alignment } : {}) }
 }
 
 /** Original board facts; private Host launch context is not a client-owned fact. */
-export function hostGoalRecord(goal: AgentMuxDemand): Demand & Pick<AgentMuxDemand, 'planState' | 'planStateIssue' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue'> {
+export function hostGoalRecord(goal: AgentMuxDemand): Demand & Pick<AgentMuxDemand, 'planState' | 'planStateIssue' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis'> {
   if (!goal.activities || !goal.decisions || !goal.tags || goal.executorId === undefined || goal.plannedStartAt === undefined ||
       goal.targetAt === undefined || goal.parentDemandId === undefined)
     throw new Error('The original Host did not return the complete Goal record. Its retained view remains available.')

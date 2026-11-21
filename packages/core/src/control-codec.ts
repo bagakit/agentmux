@@ -33,7 +33,7 @@ import { parseDemandParticipations, parseDemandCreationOrigin } from '@agentmux/
 import { parseDemandContentReferences } from '@agentmux/demand/content-references'
 import { parseGoalContinuationLoop } from './continuous-progress-scheduler.js'
 import { isPendingMessageOperation, parsePendingMessage } from './pending-message-control.js'
-import { parseAcceptedGoalResults, parseAlignment, parseAlignmentProposal, currentGoalClosure, parseGoalClosure, parseGoalClosureRequest, parseGoalClosures, parseGrounding, parseGroundingProposal, parseUnknownGoalResults } from '@agentmux/demand/goals'
+import { parseAcceptedGoalResults, parseAlignment, parseAlignmentProposal, currentGoalClosure, parseGoalClosure, parseGoalClosureRequest, parseGoalClosures, parseGoalWorkRound, parseGrounding, parseGroundingProposal, parseUnknownGoalResults } from '@agentmux/demand/goals'
 import { validateAgentPromptCondition } from './agent-prompt-condition.js'
 import { parseBrowserResultReadInput, parseBrowserResultReadProjection } from './browser-result-read.js'
 import { BROWSER_COMPLETION_UNAVAILABLE_WARNING, parseBrowserCompletionFacts } from './browser-completion-facts.js'
@@ -581,7 +581,9 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
         ? { agentSessionId: id(source.agentSessionId, 'Agent Session id is invalid.', 'INVALID_CONTROL_REQUEST') } : {}) }
   }
   if (source.operation === 'demand.list') {
-    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation }
+    if (source.activity !== undefined && source.activity !== 'latest') throw new AgentMuxError('Unknown Goal activity list scope.', 'INVALID_CONTROL_REQUEST')
+    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation,
+      ...(source.activity ? { activity: source.activity } : {}) }
   }
   if (isSettingsPreferenceMethod(source.operation)) return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation, ...parseSettingsPreferenceParams(source.operation, Object.fromEntries(Object.entries(source).filter(([key]) => !['operation', 'schemaVersion', 'requestId'].includes(key)))) } as AgentMuxControlRequest
   if (source.operation === 'demand.activity.collection') {
@@ -591,6 +593,8 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
     return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation, demandIds }
   }
   if (source.operation === 'demand.show') {
+    if (source.activity !== undefined && (source.activity !== 'latest' || source.creationOperationId !== undefined || source.dispatchOperationId !== undefined))
+      throw new AgentMuxError('Latest activity applies to reading a Goal by ID.', 'INVALID_CONTROL_REQUEST')
     const base = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation } as const
     if (source.creationOperationId !== undefined) {
       if (source.demandId !== undefined || source.dispatchOperationId !== undefined || source.access !== undefined)
@@ -598,6 +602,7 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
       return { ...base, creationOperationId: id(source.creationOperationId, 'Original Goal creation operation is invalid.', 'INVALID_CONTROL_REQUEST') }
     }
     return { ...base, demandId: id(source.demandId, 'Demand id is invalid.', 'INVALID_CONTROL_REQUEST'),
+      ...(source.activity ? { activity: source.activity } : {}),
       ...(source.dispatchOperationId === undefined ? {} : { dispatchOperationId: id(source.dispatchOperationId, 'Original Goal dispatch operation is invalid.', 'INVALID_CONTROL_REQUEST') }),
       ...(source.access === undefined ? {} : { access: parseGoalInspectionAccess(source.access) }) }
   }
@@ -712,13 +717,18 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
     }
     if (typeof source.acceptGaps !== 'boolean') throw new AgentMuxError('Result gaps require an explicit acceptance choice.', 'INVALID_CONTROL_REQUEST')
     if (source.finish !== undefined && typeof source.finish !== 'boolean') throw new AgentMuxError('Finishing a Goal requires an explicit boolean choice.', 'INVALID_CONTROL_REQUEST')
+    let expectedWorkRound: number | undefined
+    try {
+      if (source.finish === true) expectedWorkRound = parseGoalWorkRound(source.expectedWorkRound)
+      else if (source.expectedWorkRound !== undefined) throw new Error('A work round applies to an explicit finish.')
+    } catch (error) { throw new AgentMuxError((error as Error).message, 'INVALID_CONTROL_REQUEST') }
     let unknownResults: ReturnType<typeof parseUnknownGoalResults> | undefined
     if (source.unknownResults !== undefined) {
       if (source.finish !== true) throw new AgentMuxError('An unknown result disposition requires explicitly finishing this Goal.', 'INVALID_CONTROL_REQUEST')
       try { unknownResults = parseUnknownGoalResults(source.unknownResults) }
       catch (error) { throw new AgentMuxError(error instanceof Error ? error.message : 'Invalid unknown result disposition.', 'INVALID_CONTROL_REQUEST') }
     }
-    return { ...base, operation: source.operation, expectedAlignmentRevision: revision as number, expectedSubmissionId: id(source.expectedSubmissionId, 'Goal submission id is invalid.', 'INVALID_CONTROL_REQUEST'), acceptGaps: source.acceptGaps, ...(source.finish === undefined ? {} : { finish: source.finish }), ...(unknownResults ? { unknownResults } : {}) }
+    return { ...base, operation: source.operation, expectedAlignmentRevision: revision as number, expectedSubmissionId: id(source.expectedSubmissionId, 'Goal submission id is invalid.', 'INVALID_CONTROL_REQUEST'), acceptGaps: source.acceptGaps, ...(source.finish === undefined ? {} : { finish: source.finish }), ...(expectedWorkRound === undefined ? {} : { expectedWorkRound }), ...(unknownResults ? { unknownResults } : {}) }
   }
   if (source.operation === 'demand.assign') {
     if (typeof source.start !== 'boolean') throw new AgentMuxError('Demand assignment start flag is invalid.', 'INVALID_CONTROL_REQUEST')
@@ -1126,13 +1136,15 @@ function parseGoalStartReceipt(value: unknown): import('./control.js').GoalStart
 
 function parseDemand(value: unknown): AgentMuxDemand {
   const source = object(value, 'Control demand is invalid.', 'CONTROL_PROTOCOL_ERROR')
+  if (source.activityScope !== undefined && source.activityScope !== 'latest')
+    throw new AgentMuxError('Goal activity coverage is unconfirmed.', 'CONTROL_PROTOCOL_ERROR')
   const sessionIds = parseGoalAgentReferences(source.sessionIds, 'CONTROL_PROTOCOL_ERROR')
   const assigneeSessionIds = parseGoalAgentReferences(source.assigneeSessionIds, 'CONTROL_PROTOCOL_ERROR')
   const supervisorSessionId = source.supervisorSessionId === null ? null : parseGoalAgentReference(source.supervisorSessionId, 'CONTROL_PROTOCOL_ERROR')
   const relatedKeys = new Set(sessionIds.map(demandAgentReferenceKey)), assignedKeys = new Set(assigneeSessionIds.map(demandAgentReferenceKey))
   if (assigneeSessionIds.some(ref => !relatedKeys.has(demandAgentReferenceKey(ref))) || supervisorSessionId !== null && !assignedKeys.has(demandAgentReferenceKey(supervisorSessionId))) throw new AgentMuxError('Control Goal collaboration relations are inconsistent.', 'CONTROL_PROTOCOL_ERROR')
   let participations: AgentMuxDemand['participations'], creationOrigin: AgentMuxDemand['creationOrigin']
-  let goalFacts: Pick<AgentMuxDemand, 'alignment' | 'grounding' | 'acceptedResults' | 'closures' | 'dispatches' | 'delegations' | 'progressUpdates' | 'patrols' | 'plan'> = {}
+  let goalFacts: Pick<AgentMuxDemand, 'alignment' | 'grounding' | 'acceptedResults' | 'closures' | 'workRound' | 'cancelledAt' | 'closureBasis' | 'dispatches' | 'delegations' | 'progressUpdates' | 'patrols' | 'plan'> = {}
   try {
     participations = parseDemandParticipations(source.participations)
     creationOrigin = source.creationOrigin === undefined ? undefined : parseDemandCreationOrigin(source.creationOrigin)
@@ -1146,7 +1158,10 @@ function parseDemand(value: unknown): AgentMuxDemand {
       ...(source.alignment === undefined ? {} : { alignment: parseAlignment(source.alignment) }),
       ...(source.grounding === undefined ? {} : { grounding: parseGrounding(source.grounding) }),
       ...(source.acceptedResults === undefined ? {} : { acceptedResults: parseAcceptedGoalResults(source.acceptedResults) }),
-      ...(source.closures === undefined ? {} : { closures: parseGoalClosures(source.closures) })
+      ...(source.closures === undefined ? {} : { closures: parseGoalClosures(source.closures) }),
+      ...(source.workRound === undefined ? {} : { workRound: parseGoalWorkRound(source.workRound) }),
+      ...(source.cancelledAt === undefined ? {} : { cancelledAt: finiteNumber(source.cancelledAt, 'Goal cancellation time is invalid.') }),
+      ...(source.closureBasis === undefined ? {} : { closureBasis: id(source.closureBasis, 'Goal closure basis is invalid.', 'CONTROL_PROTOCOL_ERROR') })
     }
     if (currentGoalClosure(goalFacts.closures) && source.status !== 'done') throw new Error('Goal has a current closure outside Done.')
   } catch (error) {
@@ -1197,6 +1212,7 @@ function parseDemand(value: unknown): AgentMuxDemand {
     ...(creationOrigin === undefined ? {} : { creationOrigin }),
     ...(source.discussionOperationId === undefined ? {} : { discussionOperationId: id(source.discussionOperationId, 'Original discussion operation is invalid.', 'CONTROL_PROTOCOL_ERROR') }),
     ...(source.tags === undefined ? {} : { tags: Array.isArray(source.tags) ? source.tags.map((tag) => text(tag, 'Control demand tag', 'CONTROL_PROTOCOL_ERROR')) : (() => { throw new AgentMuxError('Control demand tags are invalid.', 'CONTROL_PROTOCOL_ERROR') })() }),
+    ...(source.activityScope === 'latest' ? { activityScope: source.activityScope } : {}),
     ...(source.activityLog === undefined ? {} : { activityLog: Array.isArray(source.activityLog)
       ? source.activityLog.map(item => text(item, 'Control Goal activity', 'CONTROL_PROTOCOL_ERROR'))
       : (() => { throw new AgentMuxError('Control Goal activity is invalid.', 'CONTROL_PROTOCOL_ERROR') })() }),
@@ -1828,7 +1844,7 @@ function parseSuccessReceipt(source: Record<string, unknown>): AgentMuxControlSu
     if (!Number.isSafeInteger(revision) || (revision as number) < 1) throw new AgentMuxError('Goal receipt revision is invalid.', 'CONTROL_PROTOCOL_ERROR')
     if (operation === 'demand.confirm') return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: { demand, receipt: { demandId, confirmedRevision: revision as number, confirmedAt: finiteNumber(r.confirmedAt, 'Goal confirmation time is invalid.') } } }
     if (typeof r.acceptedWithGaps !== 'boolean') throw new AgentMuxError('Goal gap receipt is invalid.', 'CONTROL_PROTOCOL_ERROR')
-    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: { demand, receipt: { demandId, alignmentRevision: revision as number, submissionId: id(r.submissionId, 'Goal submission is invalid.', 'CONTROL_PROTOCOL_ERROR'), acceptedAt: finiteNumber(r.acceptedAt, 'Goal acceptance time is invalid.'), acceptedWithGaps: r.acceptedWithGaps } } }
+    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: { demand, receipt: { demandId, alignmentRevision: revision as number, submissionId: id(r.submissionId, 'Goal submission is invalid.', 'CONTROL_PROTOCOL_ERROR'), acceptedAt: finiteNumber(r.acceptedAt, 'Goal acceptance time is invalid.'), acceptedWithGaps: r.acceptedWithGaps, ...(r.closure === undefined ? {} : { closure: parseGoalClosure(r.closure) }) } } }
   }
   if (operation === 'demand.continuation-action') {
     if (result.diskDurability !== 'confirmed') throw new AgentMuxError('Continuation mutation durability is unconfirmed.', 'CONTROL_PROTOCOL_ERROR')

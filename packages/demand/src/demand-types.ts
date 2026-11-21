@@ -127,6 +127,9 @@ export type Demand = {
   acceptedGroundingSource?: DemandGrounding
   acceptedResults?: DemandGrounding[]
   closures?: import('./goals.js').GoalClosure[]
+  /** Advances when a stopped round is left, even if its prior working phase repeats. */
+  workRound?: number
+  cancelledAt?: number
   createdAt: number
   updatedAt: number
 }

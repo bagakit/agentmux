@@ -180,9 +180,10 @@ export function demandHandoffDestinations(goal: Pick<Demand, 'dispatches' | 'del
   return destinations
 }
 /** Unrelated activity and record timestamps do not invalidate a scoped business inspection. */
-export function demandResponsibilityScope(goal: Pick<Demand, 'id' | 'status' | 'supervisorSessionId' | 'alignment' | 'grounding' | 'acceptedGroundingSource' | 'dispatches' | 'delegations' | 'progressUpdates' | 'plan' | 'patrols'>): string {
+export function demandResponsibilityScope(goal: Pick<Demand, 'id' | 'status' | 'supervisorSessionId' | 'alignment' | 'grounding' | 'acceptedGroundingSource' | 'dispatches' | 'delegations' | 'progressUpdates' | 'plan' | 'patrols' | 'workRound'>): string {
   const grounding = currentGoalGrounding(goal)
   return JSON.stringify({ id: goal.id, status: goal.status, supervisor: goal.supervisorSessionId,
+    ...(goal.workRound ? { workRound: goal.workRound } : {}),
     alignment: goal.alignment?.revision ?? null, confirmedAt: goal.alignment?.confirmedAt ?? null, grounding: grounding?.submissionId ?? null, acceptedAt: grounding?.acceptedAt ?? null,
     plan: goal.plan ? [goal.plan.revision, goal.plan.reviews.at(-1)?.operationId ?? null] : null,
     starts: (goal.dispatches ?? []).filter(runBoundDemandDispatch).filter(item => item.execution === 'finite').map(item => qualifiedDemandDispatch(item)

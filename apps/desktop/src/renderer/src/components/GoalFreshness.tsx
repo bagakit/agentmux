@@ -1,6 +1,6 @@
 import { GOAL_FRESHNESS_LABELS, type GoalFreshness } from '../lib/goal-freshness'
 
-const basisLabels = { created: 'Created', 'last-saved': 'Last saved', closed: 'Closed' } as const
+const basisLabels = { created: 'Created', 'last-saved': 'Last saved', closed: 'Closed', ended: 'Ended' } as const
 const shortDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const exactDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 

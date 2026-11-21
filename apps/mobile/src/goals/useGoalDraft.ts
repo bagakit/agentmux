@@ -200,7 +200,7 @@ export function useGoalDraft(goalId: string, goal: AgentMuxRpcGoal | null, factS
       }
       if (!stale) {
         const fields = Object.keys(patch) as Array<keyof AgentMuxRpcGoal>
-        if (patch.status !== undefined) fields.push('closures')
+        if (patch.status !== undefined) fields.push('closures', 'workRound', 'cancelledAt')
         updated(result.goal, fields)
       }
       report(stale ? 'Mac 已确认保存，目标已有更新的版本。' : '目标已保存。')

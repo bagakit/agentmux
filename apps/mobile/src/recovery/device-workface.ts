@@ -51,7 +51,7 @@ type GoalCreationInput = { operationId: string; title: string; description: stri
 export type GoalIntent = GoalIntentScope & { operationId: string; phase: 'sending' | 'unknown' | 'saved' } & (
   | { kind: 'create'; input: GoalCreationInput & { goalId?: string }; goalId?: string }
   | { kind: 'confirm'; goalId: string; expectedRevision: number }
-  | { kind: 'accept'; goalId: string; expectedAlignmentRevision: number; expectedSubmissionId: string; acceptGaps: boolean; finish?: boolean }
+  | { kind: 'accept'; goalId: string; expectedAlignmentRevision: number; expectedSubmissionId: string; acceptGaps: boolean; finish?: boolean; expectedWorkRound?: number }
 )
 export function sameGoalIntentScope(a: GoalIntentScope, b: GoalIntentScope): boolean {
   return a.runtimeId === b.runtimeId && a.deviceHostId === b.deviceHostId
@@ -63,7 +63,7 @@ function sameGoalIntent(a: GoalIntent, b: GoalIntent): boolean {
     return keys.length === Object.keys(b.input).length && keys.every(key => a.input[key] === b.input[key])
   }
   if (a.kind === 'confirm' && b.kind === 'confirm') return a.expectedRevision === b.expectedRevision
-  return a.kind === 'accept' && b.kind === 'accept' && a.expectedAlignmentRevision === b.expectedAlignmentRevision && a.expectedSubmissionId === b.expectedSubmissionId && a.acceptGaps === b.acceptGaps && a.finish === b.finish
+  return a.kind === 'accept' && b.kind === 'accept' && a.expectedAlignmentRevision === b.expectedAlignmentRevision && a.expectedSubmissionId === b.expectedSubmissionId && a.acceptGaps === b.acceptGaps && a.finish === b.finish && a.expectedWorkRound === b.expectedWorkRound
 }
 function sameGoalOperation(a: MobileGoalOperation, b: MobileGoalOperation): boolean {
   const keys = Object.keys(a) as Array<keyof MobileGoalOperation>
@@ -314,7 +314,7 @@ export function parseDeviceWorkface(value: unknown): DeviceWorkface {
 function parseGoalIntent(value: unknown): GoalIntent {
   const kind = (value as GoalIntent)?.kind
   const goalKey = kind !== 'create' || Object.hasOwn(value ?? {}, 'goalId') ? ['goalId'] : []
-  const v = record(value, ['runtimeId', 'deviceHostId', ...goalKey, 'operationId', 'phase', 'kind', ...(kind === 'create' ? ['input'] : kind === 'confirm' ? ['expectedRevision'] : ['expectedAlignmentRevision', 'expectedSubmissionId', 'acceptGaps', ...(Object.hasOwn(value ?? {}, 'finish') ? ['finish'] : [])])])
+  const v = record(value, ['runtimeId', 'deviceHostId', ...goalKey, 'operationId', 'phase', 'kind', ...(kind === 'create' ? ['input'] : kind === 'confirm' ? ['expectedRevision'] : ['expectedAlignmentRevision', 'expectedSubmissionId', 'acceptGaps', ...(Object.hasOwn(value ?? {}, 'finish') ? ['finish'] : []), ...(Object.hasOwn(value ?? {}, 'expectedWorkRound') ? ['expectedWorkRound'] : [])])])
   if (!id(v.runtimeId) || !(v.deviceHostId === null || id(v.deviceHostId)) || goalKey.length && !id(v.goalId) || !id(v.operationId) || !['sending', 'unknown', 'saved'].includes(String(v.phase))) throw invalid()
   if (kind === 'create') {
     // Previously frozen device requests may carry the old caller ID. Read them by operation.
@@ -322,7 +322,7 @@ function parseGoalIntent(value: unknown): GoalIntent {
     if (input.goalId !== v.goalId || input.operationId !== v.operationId || !body(input.title) || !input.title || !body(input.description) || input.status !== 'backlog' || input.risk !== 'low' || input.confirmation !== 'user' || input.projectId !== undefined && (typeof input.projectId !== 'string' || !input.projectId)) throw invalid()
   } else if (kind === 'confirm') {
     if (!Number.isSafeInteger(v.expectedRevision) || Number(v.expectedRevision) < 1 || v.phase === 'saved') throw invalid()
-  } else if (kind !== 'accept' || !Number.isSafeInteger(v.expectedAlignmentRevision) || Number(v.expectedAlignmentRevision) < 1 || !id(v.expectedSubmissionId) || typeof v.acceptGaps !== 'boolean' || v.finish !== undefined && typeof v.finish !== 'boolean' || v.phase === 'saved') throw invalid()
+  } else if (kind !== 'accept' || !Number.isSafeInteger(v.expectedAlignmentRevision) || Number(v.expectedAlignmentRevision) < 1 || !id(v.expectedSubmissionId) || typeof v.acceptGaps !== 'boolean' || v.finish !== undefined && typeof v.finish !== 'boolean' || v.expectedWorkRound !== undefined && (!Number.isSafeInteger(v.expectedWorkRound) || Number(v.expectedWorkRound) < 0 || v.finish !== true) || v.phase === 'saved') throw invalid()
   return structuredClone(value) as GoalIntent
 }
 

@@ -1553,10 +1553,10 @@ export type AppState = GitReadingActions & {
   setDemandArrangement(arrangement: DemandArrangement): void
   openDemandPmo(demandId: string, onReceipt?: (receipt: GoalPmoReceipt) => void): Promise<string>
   requestDemandPmoTask(demandId: string, mode: GoalDiscussionTaskMode, options?: { newRequest?: boolean; creationOperationId?: string | undefined; onReceipt?: ((receipt: GoalPmoReceipt) => void) | undefined }): Promise<string | null>
-  refreshDemand(demandId: string): Promise<void>
+  refreshDemand(demandId: string, activity?: 'latest'): Promise<void>
   confirmDemandGoal(demandId: string, expectedRevision: number, continueWith?: import('@agentmux/demand/goal-patrol').GoalConfirmationRecipient): Promise<void>
   closeDemandGoal(demandId: string, request: import('@agentmux/demand/goals').GoalClosureRequest): Promise<void>
-  acceptDemandResult(demandId: string, expectedAlignmentRevision: number, expectedSubmissionId: string, acceptGaps?: boolean, finish?: boolean, unknownResults?: import('@agentmux/demand/goals').UnknownGoalResult[]): Promise<void>
+  acceptDemandResult(demandId: string, expectedAlignmentRevision: number, expectedSubmissionId: string, acceptGaps?: boolean, finish?: boolean, unknownResults?: import('@agentmux/demand/goals').UnknownGoalResult[], expectedWorkRound?: number): Promise<void>
   createDemand(input: {
     title: string
     description?: string
@@ -2165,7 +2165,7 @@ function isGoalBusinessRequest(request: AgentMuxControlRequest): request is Extr
   return request.operation.startsWith('demand.')
 }
 
-function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord, 'planState' | 'planStateIssue' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue'>, retained?: DemandRecord): DemandRecord {
+function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord, 'planState' | 'planStateIssue' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis'>, retained?: DemandRecord): DemandRecord {
   const sameOwner = !demand.address || !retained?.address || demand.address.runtimeId === retained.address.runtimeId && demand.address.namespace === retained.address.namespace
   if (retained && sameOwner && demand.updatedAt < Math.max(retained.updatedAt, retained.delegationReadCut?.goalUpdatedAt ?? 0)) return retained
   const approvalObservations = demand.approvalObservations ?? (sameOwner ? retained?.approvalObservations : undefined)
@@ -2189,6 +2189,7 @@ function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord
     plannedStartAt: demand.plannedStartAt,
     targetAt: demand.targetAt,
     parentDemandId: demand.parentDemandId, phaseIndex: demand.phaseIndex ?? null,
+    ...(demand.activityScope === undefined ? {} : { activityScope: demand.activityScope }),
     activityLog: demand.activities.map((activity) => `${activity.kind}: ${activity.message}`),
     delegations: [...(demand.delegations ?? [])],
     ...(retained?.delegationObservations ? { delegationObservations: retained.delegationObservations } : {}),
@@ -2208,6 +2209,9 @@ function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord
     ...(demand.alignment === undefined ? {} : { alignment: demand.alignment }),
     ...(demand.grounding === undefined ? {} : { grounding: demand.grounding }),
     ...(demand.closures === undefined ? {} : { closures: demand.closures }),
+    ...(demand.workRound === undefined ? {} : { workRound: demand.workRound }),
+    ...(demand.cancelledAt === undefined ? {} : { cancelledAt: demand.cancelledAt }),
+    ...(demand.closureBasis === undefined ? {} : { closureBasis: demand.closureBasis }),
     sessionIds: [...demand.sessionIds],
     ...(demand.contentRefs === undefined ? {} : { contentRefs: [...demand.contentRefs] }),
     createdAt: demand.createdAt,
@@ -7630,7 +7634,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           'The saved Board Demand projection remains visible; retry the Demand store when the filesystem is available.')))
         else {
           set(state => ({ demands: { ...state.demands, ...Object.fromEntries(result.value
-            .filter(demand => !startupGoalInvalidations?.has(demand.id) && state.demands[demand.id] === demandsBeforeRead[demand.id])
+            .filter(demand => !startupGoalInvalidations?.has(demand.id) && state.demands[demand.id] === demandsBeforeRead[demand.id] &&
+              !(demand.activityScope === 'latest' && state.demands[demand.id] && !state.demands[demand.id]?.activityScope && state.demands[demand.id]!.updatedAt >= demand.updatedAt))
             .map(demand => [demand.id, demandRecordFromFilesystem(demand, state.demands[demand.id])])) } }))
           refreshKnownGoalResponsibilities(result.value.map(goal => goal.id))
         }
@@ -10318,15 +10323,20 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     })
     refreshKnownGoalResponsibilities([id])
   },
-  async acceptDemandResult(id, expectedAlignmentRevision, expectedSubmissionId, acceptGaps, finish, unknownResults) {
-    const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.accept', requestId: mintObjectId(), demandId: id, expectedAlignmentRevision, expectedSubmissionId, acceptGaps: acceptGaps ?? false, ...(finish === undefined ? {} : { finish }), ...(unknownResults ? { unknownResults } : {}) })
+  async acceptDemandResult(id, expectedAlignmentRevision, expectedSubmissionId, acceptGaps, finish, unknownResults, expectedWorkRound) {
+    const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.accept', requestId: mintObjectId(), demandId: id, expectedAlignmentRevision, expectedSubmissionId, acceptGaps: acceptGaps ?? false, ...(finish === undefined ? {} : { finish }), ...(finish ? { expectedWorkRound: expectedWorkRound ?? get().demands[id]?.workRound ?? 0 } : {}), ...(unknownResults ? { unknownResults } : {}) })
     if (result.operation !== 'demand.accept') throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original Goal acceptance changed.')
-    set(state => ({ demands: { ...state.demands, [id]: demandRecordFromFilesystem(hostGoalRecord(result.demand), state.demands[id]) } }))
+    const demand = hostGoalRecord(result.demand)
+    set(state => {
+      const current = state.demands[id]
+      return current && current.updatedAt > demand.updatedAt ? state : { demands: { ...state.demands, [id]: demandRecordFromFilesystem(demand, current) } }
+    })
     refreshKnownGoalResponsibilities([id])
   },
-  async refreshDemand(id) {
+  async refreshDemand(id, activity) {
     const before = get().demands[id]
-    const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.show', requestId: mintObjectId(), demandId: id })
+    const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.show', requestId: mintObjectId(), demandId: id,
+      ...(activity ? { activity } : {}) })
     if (result.operation !== 'demand.show') throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original Goal read returned another operation. Its saved view is retained.')
     const demand = result.demand ? hostGoalRecord(result.demand) : null
     set(state => {
@@ -10336,7 +10346,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const { [id]: _removed, ...demands } = state.demands
         return { demands, ...(state.selectedDemandId === id ? { selectedDemandId: null } : {}) }
       }
-      if (current && current.updatedAt > demand.updatedAt) return state
+      if (current && (current.updatedAt > demand.updatedAt || current.updatedAt === demand.updatedAt && !current.activityScope && demand.activityScope)) return state
       return { demands: { ...state.demands, [id]: demandRecordFromFilesystem(demand, current) } }
     })
     if (!demand) throw Object.assign(new Error('The original Goal owner found no Goal with this ID.'), { code: 'GOAL_OWNER_NOT_FOUND' })

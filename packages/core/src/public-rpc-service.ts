@@ -4797,11 +4797,12 @@ export class AgentMuxRpcService {
     return readAgentDiscovery(await this.clients(), parseAgentDiscoveryFilters(filters))
   }
   private async goals(filters: Record<string, unknown>): Promise<AgentMuxDemand[]> {
-    rpcRecord(filters, [...NATIVE_FIELDS['goal.activity'], 'all'])
+    rpcRecord(filters, [...NATIVE_FIELDS['goal.activity'], 'all', 'activity'])
+    if (filters.activity !== undefined && filters.activity !== 'latest') throw new AgentMuxError('Unknown Goal activity list scope.', 'INVALID_CONTROL_REQUEST')
     if (filters.all !== undefined && filters.all !== true) throw new AgentMuxError('Complete Goal discovery requires all=true.', 'INVALID_CONTROL_REQUEST')
     if (filters.all === true && filters.limit !== undefined) throw new AgentMuxError('Choose complete Goal discovery or an explicit limit, not both.', 'INVALID_CONTROL_REQUEST')
     validateFilters(filters)
-    const result = await this.execute(this.request('demand.list'))
+    const result = await this.execute(this.request('demand.list', filters.activity === undefined ? {} : { activity: filters.activity }))
     if (result.operation !== 'demand.list') throw new AgentMuxError('Goal list is mismatched.', 'CONTROL_PROTOCOL_ERROR')
     const goals = result.demands.filter(goal => (!filters.goalId || goal.id === filters.goalId) &&
       (!filters.projectId || goal.projectId === filters.projectId) &&

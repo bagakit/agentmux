@@ -100,9 +100,11 @@ export function assertPatrolExecutions(goal: Pick<Demand, 'dispatches' | 'delega
 
 /** Planning depends on its original proposal/manager, never unrelated execution history. */
 export function demandPatrolScope(goal: Parameters<typeof demandResponsibilityScope>[0] & Pick<Demand, 'plan'>, purpose?: DemandPatrolPurpose): string {
-  if (purpose === 'confirmation') return JSON.stringify([goal.id, goal.supervisorSessionId, goal.alignment?.revision, goal.alignment?.confirmedAt])
+  if (purpose === 'confirmation') return JSON.stringify([goal.id, goal.supervisorSessionId, goal.alignment?.revision, goal.alignment?.confirmedAt,
+    ...(goal.workRound ? [goal.workRound] : [])])
   return purpose === 'plan' ? JSON.stringify({ purpose: 'plan', goalId: goal.id, supervisor: goal.supervisorSessionId,
-    alignmentRevision: goal.alignment?.revision ?? null, planRevision: goal.plan?.revision ?? 0 }) : demandResponsibilityScope(goal)
+    alignmentRevision: goal.alignment?.revision ?? null, planRevision: goal.plan?.revision ?? 0,
+    ...(goal.workRound ? { workRound: goal.workRound } : {}) }) : demandResponsibilityScope(goal)
 }
 export function currentGoalConfirmationNotice(goal: Pick<Demand, 'patrols' | 'alignment'>): DemandPatrol | undefined {
   const { alignment } = goal

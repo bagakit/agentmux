@@ -23,8 +23,8 @@ const ThemeStatusGapIcon = semanticIconComponent('status.gap')
 const ThemeStatusUnknownIcon = semanticIconComponent('status.unknown')
 
 
-type Acknowledgement = { kind: 'confirm'; revision: number; continueWith?: GoalConfirmationRecipient } | { kind: 'accept'; revision: number; submissionId: string; gaps: boolean; finish?: boolean; unknownResults?: UnknownGoalResult[] }
-type CloseoutDraft = { revision: number; submissionId: string; gaps: boolean; checks: { criterionId: string; text: string; note: string; reason: string }[] }
+type Acknowledgement = { kind: 'confirm'; revision: number; continueWith?: GoalConfirmationRecipient } | { kind: 'accept'; revision: number; submissionId: string; gaps: boolean; finish?: boolean; workRound?: number; unknownResults?: UnknownGoalResult[] }
+type CloseoutDraft = { revision: number; submissionId: string; workRound: number; gaps: boolean; checks: { criterionId: string; text: string; note: string; reason: string }[] }
 export type GoalAcknowledgementFeedback = { pending: boolean; failure: { attempt: Acknowledgement; message: string } | null; reloadError: string | null }
 export const EMPTY_GOAL_ACKNOWLEDGEMENT: GoalAcknowledgementFeedback = { pending: false, failure: null, reloadError: null }
 export function GoalAcknowledgementRecovery({ goalId, feedback, onFeedbackChange }: {
@@ -67,10 +67,11 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
   const canCloseWithUnknown = unknown.length > 0
   const [closing, setClosing] = useState(false)
   const [closeout, setCloseout] = useState<CloseoutDraft>()
-  const currentCloseout = canCloseWithUnknown && closeout?.revision === alignment?.revision && closeout?.submissionId === grounding?.submissionId
+  const workRound = demand.workRound ?? 0
+  const currentCloseout = canCloseWithUnknown && closeout?.workRound === workRound && closeout?.revision === alignment?.revision && closeout?.submissionId === grounding?.submissionId
   function openCloseout() {
     if (!canCloseWithUnknown || !alignment || !grounding) return
-    if (!currentCloseout) setCloseout({ revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps,
+    if (!currentCloseout) setCloseout({ revision: alignment.revision, submissionId: grounding.submissionId, workRound, gaps: hasGaps,
       checks: unknown.map(check => ({ criterionId: check.criterionId, note: check.note, reason: '',
         text: alignment.criteria.find(item => item.id === check.criterionId)!.text })) })
     setClosing(true)
@@ -89,7 +90,7 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
           cue.play(JSON.stringify([demand.id, attempt.revision]), 'confirm')
         }
       }
-      else await acceptDemandResult(demand.id, attempt.revision, attempt.submissionId, attempt.gaps, attempt.finish, attempt.unknownResults)
+      else await acceptDemandResult(demand.id, attempt.revision, attempt.submissionId, attempt.gaps, attempt.finish, attempt.unknownResults, attempt.workRound)
     } catch (error) { onFeedbackChange({ failure: { attempt, message: error instanceof Error ? error.message : String(error) } }) }
     finally { acknowledgementPending.current = false; onFeedbackChange({ pending: false }) }
   }
@@ -115,7 +116,7 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
     {accepted && hasGaps ? <p className="goals-condition">You accepted this result with the reported gaps. Those gaps remain part of the record.</p> : null}
     {accepted ? <p className="goals-caption" data-goal-completion-state>{demand.status === 'done' ? 'Goal finished · Results and original work are kept.' : 'Results accepted · Goal remains open.'}</p> : null}
     <div className="goals-inline-actions">
-      {!failure && alignment && gapIssue === null && !conclusion.closed && demand.status !== 'done' ? <button type="button" className={focus === 'results' ? 'primary-button' : 'small-button'} data-goal-finish disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps, finish: true })}>{pending ? 'Saving…' : accepted ? 'Finish goal' : hasGaps ? 'Accept with gaps and finish' : 'Accept and finish'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
+      {!failure && alignment && gapIssue === null && !conclusion.closed && demand.status !== 'done' ? <button type="button" className={focus === 'results' ? 'primary-button' : 'small-button'} data-goal-finish disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps, finish: true, workRound })}>{pending ? 'Saving…' : accepted ? 'Finish goal' : hasGaps ? 'Accept with gaps and finish' : 'Accept and finish'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
       {!failure && !accepted && alignment && gapIssue === null ? <button type="button" className={focus === 'results' && demand.status === 'done' ? 'primary-button' : 'small-button'} {...(hasGaps ? { 'data-goal-accept-gaps': true } : { 'data-goal-accept': true })} disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps })}>{pending ? 'Saving…' : hasGaps ? 'Accept results, keep gaps' : 'Accept results'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
       {!failure && canCloseWithUnknown ? <Button type="button" disabled={pending} onClick={openCloseout}>Close with unverified results</Button> : null}
       {resultRequest}
@@ -179,7 +180,7 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
       onCancel={() => setClosing(false)} onConfirm={() => {
         if (!currentCloseout) return
         const unknownResults = closeout.checks.map(({ criterionId, reason }) => ({ criterionId, reason: reason.trim() }))
-        void acknowledge({ kind: 'accept', revision: closeout.revision, submissionId: closeout.submissionId, gaps: closeout.gaps, finish: true, unknownResults })
+        void acknowledge({ kind: 'accept', revision: closeout.revision, submissionId: closeout.submissionId, gaps: closeout.gaps, finish: true, workRound: closeout.workRound, unknownResults })
           .finally(() => {
             setClosing(false)
             requestAnimationFrame(() => resultSection.current?.focus({ preventScroll: true }))

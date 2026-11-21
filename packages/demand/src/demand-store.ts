@@ -48,8 +48,8 @@ import { assertGoalPlanKeepsRecordedNodes, currentGoalWorkflowDelivery, goalPlan
 import { assertIssuedGoalTicket, freezeGoalTicketDependencies, issueGoalTickets } from './goal-ticket-issuance.js'
 import type { GoalTicketProof, GoalTicketSigner } from './goal-ticket-proof.js'
 import { demandNameContext, parseDemandNameChange } from './demand-name-change.js'
-import { alignmentConfirmationIssue, currentGoalClosure, deriveBoundGoalId, goalConclusion, groundingAcceptanceIssue, parseAcceptedGoalResults, parseAlignment, parseAlignmentProposal, parseGoalClosure, parseGoalClosureRequest, parseGoalClosures, parseGrounding, parseGroundingProposal, parseUnknownGoalResultDecision, type DemandAlignmentConfirmer, type DemandAlignmentProposal, type DemandGroundingProposal, type GoalClosure, type GoalClosureRequest, type UnknownGoalResultDecision } from './goals.js'
-import { currentGoalGrounding, independentGoalGrounding } from './goal-grounding.js'
+import { alignmentConfirmationIssue, currentGoalClosure, deriveBoundGoalId, goalConclusion, goalWorkEnded, groundingAcceptanceIssue, parseAcceptedGoalResults, parseAlignment, parseAlignmentProposal, parseGoalClosure, parseGoalClosureRequest, parseGoalClosures, parseGoalWorkRound, parseGrounding, parseGroundingProposal, parseUnknownGoalResultDecision, type DemandAlignmentConfirmer, type DemandAlignmentProposal, type DemandGroundingProposal, type GoalClosure, type GoalClosureRequest, type GoalFinishRequest, type UnknownGoalResultDecision } from './goals.js'
+import { goalClosureBasis, currentGoalGrounding, independentGoalGrounding } from './goal-grounding.js'
 
 const requireNative = createRequire(import.meta.url)
 const WRITER_LOCK_MARKER = 'agentmux.demand-writer-lock.v1\n'
@@ -221,9 +221,11 @@ function parseDemand(value: unknown, label: string): Demand {
     'acceptedGroundingSource',
     'acceptedResults',
     'closures',
+    'workRound',
+    'cancelledAt',
     'createdAt',
     'updatedAt',
-  ], label, ['tags', 'plannedStartAt', 'targetAt', 'parentDemandId', 'phaseIndex', 'alignment', 'grounding', 'acceptedGroundingSource', 'acceptedResults', 'closures', 'contentRefs', 'assigneeSessionIds', 'supervisorSessionId', 'participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'dispatches', 'delegations', 'progressUpdates', 'patrols', 'plan'])
+  ], label, ['tags', 'plannedStartAt', 'targetAt', 'parentDemandId', 'phaseIndex', 'alignment', 'grounding', 'acceptedGroundingSource', 'acceptedResults', 'closures', 'workRound', 'cancelledAt', 'contentRefs', 'assigneeSessionIds', 'supervisorSessionId', 'participations', 'creationOrigin', 'discussionOperationId', 'discussionIntent', 'discussionInputs', 'dispatches', 'delegations', 'progressUpdates', 'patrols', 'plan'])
   if (!isDemandStatus(record.status)) throw new Error(`${label}.status is invalid`)
   if (!isDemandPriority(record.priority)) throw new Error(`${label}.priority is invalid`)
   if (!Array.isArray(record.activities)) throw new Error(`${label}.activities must be an array`)
@@ -275,6 +277,8 @@ function parseDemand(value: unknown, label: string): Demand {
     ...(record.acceptedGroundingSource === undefined ? {} : { acceptedGroundingSource: parseGrounding(record.acceptedGroundingSource) }),
     ...(record.acceptedResults === undefined ? {} : { acceptedResults: parseAcceptedGoalResults(record.acceptedResults) }),
     ...(closures === undefined ? {} : { closures }),
+    ...(record.workRound === undefined ? {} : { workRound: parseGoalWorkRound(record.workRound) }),
+    ...(record.cancelledAt === undefined ? {} : { cancelledAt: timestamp(record.cancelledAt, `${label}.cancelledAt`) }),
     createdAt: timestamp(record.createdAt, `${label}.createdAt`),
     updatedAt: timestamp(record.updatedAt, `${label}.updatedAt`),
   }
@@ -589,6 +593,7 @@ export class DemandStore {
       ...(input.contentRefs === undefined ? {} : { contentRefs: [...input.contentRefs] }),
       activities: [],
       decisions: [],
+      ...(input.status === 'cancelled' ? { cancelledAt: now } : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -830,7 +835,7 @@ export class DemandStore {
   }
 
   private requireOpenGoalForNewStart(demand: Demand): void {
-    if (currentGoalClosure(demand.closures))
+    if (goalWorkEnded(demand.status))
       throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Reopen the closed Goal before starting a new task. Original tasks and Agents remain available.')
   }
 
@@ -1462,9 +1467,16 @@ export class DemandStore {
       if (patch.title !== undefined) demand.title = inputString(patch.title, 'title') ?? demand.title
       if (patch.description !== undefined) demand.description = patch.description
       if (patch.status !== undefined) {
-        demand.status = ensureStatus(patch.status, 'status') ?? demand.status
-        const closure = currentGoalClosure(demand.closures)
-        if (closure && demand.status !== 'done') closure.reopenedAt = Math.max(Date.now(), demand.updatedAt + 1)
+        const previous = demand.status, next = ensureStatus(patch.status, 'status') ?? previous
+        if (next !== previous) {
+          const at = Math.max(Date.now(), demand.updatedAt + 1)
+          demand.status = next
+          if (goalWorkEnded(previous)) demand.workRound = (demand.workRound ?? 0) + 1
+          const closure = currentGoalClosure(demand.closures)
+          if (closure && next !== 'done') closure.reopenedAt = at
+          if (next === 'cancelled') demand.cancelledAt = at
+          else delete demand.cancelledAt
+        }
       }
       if (patch.priority !== undefined) demand.priority = ensurePriority(patch.priority, 'priority') ?? demand.priority
       if (patch.projectId !== undefined) demand.projectId = patch.projectId
@@ -1639,41 +1651,61 @@ export class DemandStore {
   }
 
   /** Acceptance binds the exact result shown to the user; retaining gaps is a distinct choice. */
-  async acceptGrounding(id: string, expectedAlignmentRevision: number, expectedSubmissionId: string, acceptGaps = false, finish = false,
-    unknown?: UnknownGoalResultDecision): Promise<DemandReceipt> {
+  async acceptGrounding(id: string, expectedAlignmentRevision: number, expectedSubmissionId: string, acceptGaps = false,
+    finish?: GoalFinishRequest, unknown?: UnknownGoalResultDecision): Promise<DemandReceipt> {
     const decision = unknown && parseUnknownGoalResultDecision(unknown)
+    const invalid = (message: string) => new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, message)
+    if (finish !== undefined && (!finish || typeof finish !== 'object' || !Number.isSafeInteger(finish.expectedWorkRound) || finish.expectedWorkRound < 0 ||
+      typeof finish.operationId !== 'string' || !finish.operationId.trim())) throw invalid('Finishing a Goal requires the original operation and work round.')
+    if (typeof acceptGaps !== 'boolean') throw invalid('Accepting with gaps requires an explicit boolean choice.')
+    if (decision && !finish) throw invalid('An unknown result disposition requires explicitly finishing this Goal.')
     return this.mutate('accept-grounding', snapshot => {
       const demand = findDemand(snapshot, id, this.storePath)
-      const grounding = currentGoalGrounding(demand)
-      if (demand.alignment?.revision !== expectedAlignmentRevision || grounding?.submissionId !== expectedSubmissionId) {
-        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The goal or results changed. Read the current results before accepting them.')
+      if (finish) {
+        const original = demand.closures?.find(item => item.operationId === finish.operationId)
+        if (original) {
+          const result = original.result
+          if (!result || original.by.kind !== finish.by.kind || original.by.id !== finish.by.id ||
+            result.expectedWorkRound !== finish.expectedWorkRound || result.alignmentRevision !== expectedAlignmentRevision ||
+            result.submissionId !== expectedSubmissionId || result.acceptGaps !== acceptGaps ||
+            !isDeepStrictEqual(result.unknownResults, decision?.checks))
+            throw invalid('Finish operation already belongs to a different request or author.')
+          return { unchanged: demand }
+        }
+        if (finish.expectedWorkRound !== (demand.workRound ?? 0))
+          throw invalid('The Goal work round changed. Inspect the current Goal before finishing it.')
+        if (goalConclusion(demand).closed) throw invalid('This Goal is already closed. Inspect the original closure or accept the report separately.')
       }
-      if (typeof acceptGaps !== 'boolean') throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Accepting with gaps requires an explicit boolean choice.')
-      if (typeof finish !== 'boolean') throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Finishing a goal requires an explicit boolean choice.')
-      if (decision && !finish)
-        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'An unknown result disposition requires explicitly finishing this Goal.')
+      const grounding = currentGoalGrounding(demand)
+      if (demand.alignment?.revision !== expectedAlignmentRevision || grounding?.submissionId !== expectedSubmissionId)
+        throw invalid('The goal or results changed. Read the current results before accepting them.')
       if (grounding.acceptedAt !== null && !isDeepStrictEqual(decision?.checks, grounding.unknownDecision?.checks))
-        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original accepted decision is frozen. Read the original Goal result.')
+        throw invalid('The original accepted decision is frozen. Read the original Goal result.')
       const issue = groundingAcceptanceIssue(demand.alignment, grounding, acceptGaps, decision?.checks)
-      if (issue) throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, issue)
-      if (grounding.acceptedAt !== null && (!finish || demand.status === 'done')) return { unchanged: demand }
+      if (issue) throw invalid(issue)
+      if (grounding.acceptedAt !== null && !finish) return { unchanged: demand }
+      const recordedAt = Math.max(Date.now(), demand.updatedAt + 1)
+      const acceptedAt = grounding.acceptedAt ?? recordedAt
       if (grounding.acceptedAt === null) {
-        const acceptedAt = Date.now()
         const original = independentGoalGrounding(demand)
         delete demand.acceptedGroundingSource
         if (original && original.submissionId !== grounding.submissionId) demand.acceptedGroundingSource = original
         replaceGoalGrounding(demand, parseGrounding({ ...grounding, acceptedAt, ...(decision ? { unknownDecision: decision } : {}) }))
         const message = decision ? 'User closed this Goal with explicitly recorded unverified results.' :
           acceptGaps ? 'User accepted these results while retaining the reported gaps.' : 'User accepted these results.'
-        demand.activities.push({ id: mintObjectId(), kind: 'results-accepted', message, createdAt: acceptedAt, actorId: decision?.by.id ?? null })
+        demand.activities.push({ id: mintObjectId(), kind: 'results-accepted', message, createdAt: acceptedAt, actorId: finish?.by.id ?? null })
       }
-      if (finish && demand.status !== 'done') {
+      if (finish) {
+        const closure = parseGoalClosure({ operationId: finish.operationId, by: finish.by, expectedUpdatedAt: demand.updatedAt, recordedAt,
+          reason: 'Finished after accepting the result.', result: { expectedWorkRound: finish.expectedWorkRound,
+            alignmentRevision: expectedAlignmentRevision, submissionId: expectedSubmissionId, acceptedAt, acceptGaps,
+            acceptedWithGaps: grounding.checks.some(check => check.outcome === 'gap'), ...(decision ? { unknownResults: decision.checks } : {}) } })
+        demand.closures = [...(demand.closures ?? []), closure]
         demand.status = 'done'
-        demand.activities.push({ id: mintObjectId(), kind: 'status', message: 'User finished the goal after accepting its current results.', createdAt: Date.now(), actorId: null })
       }
-      demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
+      demand.updatedAt = recordedAt
       return demand
-    })
+    }, undefined, finish?.operationId)
   }
 
   async closeGoal(id: string, input: GoalClosureRequest, by: GoalClosure['by']): Promise<DemandReceipt & { closure: GoalClosure }> {
@@ -1686,17 +1718,17 @@ export class DemandStore {
       const demand = findDemand(snapshot, id, this.storePath)
       const original = demand.closures?.find(item => item.operationId === request.operationId)
       if (original) {
-        if (original.by.kind !== by.kind || original.by.id !== by.id || original.reason !== request.reason ||
-          original.expectedUpdatedAt !== request.expectedUpdatedAt || original.activityId !== request.activityId)
+        if (original.result || original.by.kind !== by.kind || original.by.id !== by.id || original.reason !== request.reason ||
+          original.expectedBasis !== request.expectedBasis || original.activityId !== request.activityId)
           throw invalid('Closure operation already belongs to a different request or author.')
         return { unchanged: demand }
       }
-      if (demand.updatedAt !== request.expectedUpdatedAt) throw invalid('Goal changed. Inspect its current record before closing it.')
+      if (goalClosureBasis(demand) !== request.expectedBasis) throw invalid('The Goal closure basis changed. Inspect its current work and result before closing it.')
       if (goalConclusion(demand).closed) throw invalid('This Goal is already closed. Inspect its current conclusion.')
       const activity = request.activityId === undefined ? undefined : demand.activities.find(item => item.id === request.activityId && item.kind === 'closure')
       if (request.activityId !== undefined && !activity) throw invalid('Select an original closure activity on this Goal.')
       const recordedAt = Math.max(Date.now(), demand.updatedAt + 1)
-      const closure = parseGoalClosure({ ...request, by, recordedAt, ...(activity ? { originalAt: activity.createdAt } : {}) })
+      const closure = parseGoalClosure({ ...request, expectedUpdatedAt: demand.updatedAt, by, recordedAt, ...(activity ? { originalAt: activity.createdAt } : {}) })
       demand.closures = [...(demand.closures ?? []), closure]
       demand.status = 'done'
       demand.updatedAt = recordedAt
@@ -2131,7 +2163,7 @@ async function enqueue<T>(root: string, fn: () => Promise<T>): Promise<T> {
 }
 
 function rejectProvenanceInput(value: object): void {
-  if (Object.hasOwn(value, 'closures')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Record closure through the authenticated Goal close operation.')
+  if (['closures', 'workRound', 'cancelledAt'].some(key => Object.hasOwn(value, key))) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Record closure through the authenticated Goal close operation.')
   if (Object.hasOwn(value, 'progressUpdates') || Object.hasOwn(value, 'patrols')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Only the original responsibility owner records progress and inspection facts')
   if (Object.hasOwn(value, 'delegations')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Only the actual delegation owner can prepare, link, report or collect original business work.')
   if (Object.hasOwn(value, 'plan')) throw new DemandStoreError('INVALID_INPUT', 'validate', '', 'Revise the Goal plan through its plan revision, and record node verdicts through plan review.')

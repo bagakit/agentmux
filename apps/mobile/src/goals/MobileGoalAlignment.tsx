@@ -52,9 +52,12 @@ export function MobileGoalAlignment({ client, goal, updated, openDiscussion, beg
       const latest = JSON.stringify(current)
       const read = JSON.stringify(result.goal)
       if ((current.alignment?.revision ?? 0) > (result.goal.alignment?.revision ?? 0) || before !== latest && read !== latest && (result.goal.alignment?.revision ?? 0) <= (current.alignment?.revision ?? 0)) throw new Error('读取期间已显示较新提案或报告；迟到旧读取不能代签当前内容，请重新读取。')
+      const finish = retained?.kind === 'accept' && retained.finish ? retained : undefined
+      const savedFinish = finish && result.goal.closures?.some(item => item.operationId === finish.operationId &&
+        item.result?.expectedWorkRound === finish.expectedWorkRound && item.result?.submissionId === finish.expectedSubmissionId)
       if (retained) await owner.settleGoalIntent(retained, 'confirmed', recordId, retained)
-      updated(result.goal, ['alignment', 'grounding', 'title', 'description', 'status', 'sessionIds'])
-      setNeedsRead(false); setIssue('已读取当前目标。请看过提案和结果后再选择。')
+      updated(result.goal, ['alignment', 'grounding', 'title', 'description', 'status', 'sessionIds', 'closures', 'workRound', 'cancelledAt'])
+      setNeedsRead(false); setIssue(savedFinish ? '已找到这次验收结束的原始回执。' : finish ? '当前目标已读回，这次结束操作未找到回执。请核对当前结果。' : '已读取当前目标。请看过提案和结果后再选择。')
     } catch (error) { setIssue(`读取当前提案没有完成：${error instanceof Error ? error.message : String(error)}。可以再试一次。`) }
     finally { finish('read') }
   }
@@ -69,7 +72,7 @@ export function MobileGoalAlignment({ client, goal, updated, openDiscussion, beg
       if (method !== 'goal.discuss') {
         const target = goalIntentScope(client, owner)
         retainedIntent = method === 'goal.confirm' ? { ...target, goalId: goal.id, operationId: input.operationId, phase: 'sending', kind: 'confirm', expectedRevision: (params as AgentMuxRpcParams<'goal.confirm'>).expectedRevision }
-          : { ...target, goalId: goal.id, operationId: input.operationId, phase: 'sending', kind: 'accept', expectedAlignmentRevision: (params as AgentMuxRpcParams<'goal.accept'>).expectedAlignmentRevision, expectedSubmissionId: (params as AgentMuxRpcParams<'goal.accept'>).expectedSubmissionId, acceptGaps: (params as AgentMuxRpcParams<'goal.accept'>).acceptGaps, ...((params as AgentMuxRpcParams<'goal.accept'>).finish === true ? { finish: true } : {}) }
+          : { ...target, goalId: goal.id, operationId: input.operationId, phase: 'sending', kind: 'accept', expectedAlignmentRevision: (params as AgentMuxRpcParams<'goal.accept'>).expectedAlignmentRevision, expectedSubmissionId: (params as AgentMuxRpcParams<'goal.accept'>).expectedSubmissionId, acceptGaps: (params as AgentMuxRpcParams<'goal.accept'>).acceptGaps, ...((params as AgentMuxRpcParams<'goal.accept'>).finish === true ? { finish: true, expectedWorkRound: (params as AgentMuxRpcParams<'goal.accept'>).expectedWorkRound! } : {}) }
         await owner.retainGoalIntent(retainedIntent, recordId)
       }
       if (method === 'goal.discuss') {
@@ -86,10 +89,10 @@ export function MobileGoalAlignment({ client, goal, updated, openDiscussion, beg
         } else setIssue('Mac 已确认，但现在有更新的提案，请重新阅读。')
       } else {
         const result = await client.forwardRpc(method, input as AgentMuxRpcParams<'goal.accept'>)
-        if (result.goal.id !== goal.id || result.receipt.goalId !== goal.id || result.receipt.submissionId !== grounding?.submissionId || result.receipt.alignmentRevision !== alignment?.revision || result.goal.grounding?.acceptedAt !== result.receipt.acceptedAt) throw new Error('Mac 返回的验收与当前报告不一致')
+        if (result.goal.id !== goal.id || result.receipt.goalId !== goal.id || result.receipt.submissionId !== grounding?.submissionId || result.receipt.alignmentRevision !== alignment?.revision || (result.receipt.closure ? result.receipt.closure.operationId !== input.operationId : result.goal.grounding?.acceptedAt !== result.receipt.acceptedAt)) throw new Error('Mac 返回的验收与当前报告不一致')
         owner.releaseGoalIntent(retainedIntent!, recordId); await owner.settleGoalIntent(retainedIntent!, 'confirmed', recordId, retainedIntent!)
-        if (currentGoal.current.alignment?.revision === result.receipt.alignmentRevision && currentGoal.current.grounding?.submissionId === result.receipt.submissionId) {
-          updated(result.goal, ['grounding', 'status']); setIssue(result.goal.status === 'done' ? '已验收并结束目标。' : result.receipt.acceptedWithGaps ? '已验收并保留差距。' : '已验收。')
+        if (currentGoal.current.updatedAt <= result.goal.updatedAt && currentGoal.current.alignment?.revision === result.receipt.alignmentRevision && currentGoal.current.grounding?.submissionId === result.receipt.submissionId) {
+          updated(result.goal, ['grounding', 'status', 'closures', 'workRound', 'cancelledAt']); setIssue(result.receipt.closure && result.goal.status === 'done' ? '已验收并结束目标。' : result.receipt.acceptedWithGaps ? '已验收并保留差距。' : '已验收。')
         } else setIssue('Mac 已确认验收，但现在有新的提案或报告，请重新阅读。')
       }
     } catch (error) {
@@ -108,7 +111,7 @@ export function MobileGoalAlignment({ client, goal, updated, openDiscussion, beg
     {needsRead && <Button type="button" disabled={pending.includes('read')} onClick={() => void readCurrent()}>读取当前提案与报告</Button>}
     {!conclusion.closed && !alignment?.confirmedAt && alignment && !confirmIssue && acknowledgementAvailable && <Button type="button" variant="primary" className="mobile-goal-decision" onClick={() => void invoke('goal.confirm', { goalId: goal.id, expectedRevision: alignment.revision })}>确认当前目标</Button>}
     {!conclusion.closed && confirmIssue && alignment && <p>目标待明确：{confirmIssue}</p>}
-    {alignment && grounding && gapIssue === null && !conclusion.closed && goal.status !== 'done' && acknowledgementAvailable && <Button type="button" variant="primary" className="mobile-goal-decision" onClick={() => void invoke('goal.accept', { goalId: goal.id, expectedAlignmentRevision: alignment.revision, expectedSubmissionId: grounding.submissionId, acceptGaps: grounding.checks.some(check => check.outcome === 'gap'), finish: true })}>{accepted ? '结束目标' : grounding.checks.some(check => check.outcome === 'gap') ? '接受差距并结束目标' : '接受并结束目标'}</Button>}
+    {alignment && grounding && gapIssue === null && !conclusion.closed && goal.status !== 'done' && acknowledgementAvailable && <Button type="button" variant="primary" className="mobile-goal-decision" onClick={() => void invoke('goal.accept', { goalId: goal.id, expectedAlignmentRevision: alignment.revision, expectedSubmissionId: grounding.submissionId, acceptGaps: grounding.checks.some(check => check.outcome === 'gap'), finish: true, expectedWorkRound: goal.workRound ?? 0 })}>{accepted ? '结束目标' : grounding.checks.some(check => check.outcome === 'gap') ? '接受差距并结束目标' : '接受并结束目标'}</Button>}
     {accepted && <p>{grounding?.unknownDecision ? '已结案，仍有未核实结果。' : goal.status === 'done' ? '已验收，目标已结束。' : '已验收，目标仍开放。'}</p>}
     {!accepted && alignment && grounding && !acceptIssue && acknowledgementAvailable && <Button type="button" onClick={() => void invoke('goal.accept', { goalId: goal.id, expectedAlignmentRevision: alignment.revision, expectedSubmissionId: grounding.submissionId, acceptGaps: false })}>接受当前结果</Button>}
     {!accepted && alignment && grounding && acceptIssue && gapIssue === null && acknowledgementAvailable && <Button type="button" onClick={() => void invoke('goal.accept', { goalId: goal.id, expectedAlignmentRevision: alignment.revision, expectedSubmissionId: grounding.submissionId, acceptGaps: true })}>接受结果并保留差距</Button>}

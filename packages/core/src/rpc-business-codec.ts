@@ -45,7 +45,7 @@ export function rpcControlRequest(method: keyof typeof AGENTMUX_RPC_CONTROL_METH
     throw new AgentMuxError('RPC business parameters cannot contain an internal Control envelope.', 'INVALID_CONTROL_REQUEST')
   }
   const operation = AGENTMUX_RPC_CONTROL_METHODS[method]
-  if (method === 'goal.close' && typeof source.operationId !== 'string') {
+  if ((method === 'goal.close' || method === 'goal.accept' && source.finish === true) && typeof source.operationId !== 'string') {
     throw new AgentMuxError('Goal closure requires its original explicit operationId.', 'INVALID_CONTROL_REQUEST')
   }
   if (method === 'goal.patrol.all' && typeof source.operationId !== 'string') {
@@ -427,14 +427,23 @@ export function assertControlResultTarget(request: AgentMuxControlRequest, resul
         const goal = actual.demand as AgentMuxDemand
         const receipt = actual.receipt as { closure: import('@agentmux/demand/goals').GoalClosure }
         const saved = goal.closures?.find(closure => closure.operationId === request.requestId)
-        if (!saved || !isDeepStrictEqual(receipt.closure, saved) || saved.expectedUpdatedAt !== request.expectedUpdatedAt ||
+        if (!saved || !isDeepStrictEqual(receipt.closure, saved) || saved.expectedBasis !== request.expectedBasis ||
             saved.reason !== request.reason.trim() || saved.activityId !== request.activityId) fail()
       }
       if (request.operation === 'demand.accept') {
         const goal = actual.demand as AgentMuxDemand
-        const receipt = actual.receipt as Record<string, unknown>
-        if (receipt.alignmentRevision !== request.expectedAlignmentRevision || receipt.submissionId !== request.expectedSubmissionId || goal.alignment?.revision !== request.expectedAlignmentRevision || goal.grounding?.alignmentRevision !== request.expectedAlignmentRevision || goal.grounding.submissionId !== request.expectedSubmissionId || goal.grounding.acceptedAt !== receipt.acceptedAt || !(Number(receipt.acceptedAt) > 0) || receipt.acceptedWithGaps !== goal.grounding.checks.some(check => check.outcome === 'gap') || receipt.acceptedWithGaps === true && !request.acceptGaps || request.finish === true && goal.status !== 'done') fail()
-        if (JSON.stringify(goal.grounding?.unknownDecision?.checks) !== JSON.stringify(request.unknownResults)) fail()
+        const receipt = actual.receipt as Extract<AgentMuxControlResult, { operation: 'demand.accept' }>['receipt']
+        if (receipt.alignmentRevision !== request.expectedAlignmentRevision || receipt.submissionId !== request.expectedSubmissionId || receipt.acceptedAt <= 0 || receipt.acceptedWithGaps && !request.acceptGaps) fail()
+        if (request.finish) {
+          const original = goal.closures?.find(item => item.operationId === request.requestId)
+          const saved = original?.result
+          if (!saved || !isDeepStrictEqual(receipt.closure, original) || saved.expectedWorkRound !== request.expectedWorkRound ||
+              saved.alignmentRevision !== receipt.alignmentRevision || saved.submissionId !== receipt.submissionId ||
+              saved.acceptedAt !== receipt.acceptedAt || saved.acceptedWithGaps !== receipt.acceptedWithGaps || saved.acceptGaps !== request.acceptGaps ||
+              !isDeepStrictEqual(saved.unknownResults, request.unknownResults)) fail()
+        } else if (receipt.closure || goal.alignment?.revision !== receipt.alignmentRevision || goal.grounding?.alignmentRevision !== receipt.alignmentRevision ||
+          goal.grounding.submissionId !== receipt.submissionId || goal.grounding.acceptedAt !== receipt.acceptedAt ||
+          receipt.acceptedWithGaps !== goal.grounding.checks.some(check => check.outcome === 'gap')) fail()
       }
       if (actual.goalContinuations && (actual.goalContinuations as import('./continuous-progress-scheduler.js').ContinuousProgressLoop[]).some(loop => loop.taskSource?.kind !== 'goal' || loop.taskSource.goalId !== request.demandId)) fail()
       if (request.operation === 'demand.start' && Boolean(request.continuation) !== Boolean(actual.continuation)) fail()

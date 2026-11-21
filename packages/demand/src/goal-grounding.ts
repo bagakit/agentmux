@@ -3,6 +3,14 @@ import type { Demand } from './demand-types.js'
 import { projectGoalPlan, type GoalPlanProjection } from './goal-plan.js'
 import { isDemandEvidenceReference, type DemandEvidence, type DemandGrounding, type DemandGroundingCheck } from './goals.js'
 
+/** Freeze the Goal facts a person reviews for a closure decision. Activity and link edits are independent. */
+export function goalClosureBasis(goal: Demand, grounding: DemandGrounding | null | undefined = currentGoalGrounding(goal)): string {
+  return deriveObjectId('agentmux.goal-close-basis.v1', JSON.stringify([
+    goal.id, goal.workRound ?? 0, goal.status, goal.alignment?.revision, goal.alignment?.confirmedAt,
+    goal.plan?.revision, grounding?.submissionId, grounding?.acceptedAt
+  ]))
+}
+
 type GoalGroundingFacts = Pick<Demand, 'id' | 'alignment' | 'grounding' | 'acceptedGroundingSource' | 'plan' | 'delegations' | 'patrols'>
 
 /** Distinguish an original Goal report from the prior flat collection of worker reports. */

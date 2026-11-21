@@ -34,6 +34,7 @@ export type DemandRecord = {
   targetAt?: number | null
   parentDemandId?: string | null
   phaseIndex?: number | null
+  activityScope?: 'latest'
   activityLog?: string[]
   sessionIds: DemandAgentReference[]
   contentRefs?: DemandContentReference[]
@@ -63,6 +64,9 @@ export type DemandRecord = {
   decisions?: DemandDecision[]
   alignment?: DemandAlignment
   closures?: GoalClosure[]
+  workRound?: number
+  cancelledAt?: number
+  closureBasis?: string
   grounding?: DemandGrounding
 }
 

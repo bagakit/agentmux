@@ -81,7 +81,9 @@ export function initializeGoalResponsibilityObservation(invalidated?: (goalIds: 
     flight.promise = Promise.resolve().then(async () => {
       do {
         flight.reread = false
-        try { await useAppStore.getState().refreshDemand(id) }
+        const state = useAppStore.getState(), goal = state.demands[id]
+        const full = state.selectedDemandId === id || goal && goal.activityScope === undefined
+        try { await state.refreshDemand(id, full ? undefined : 'latest') }
         catch (error) { if (active && (error as { code?: string })?.code !== 'GOAL_OWNER_NOT_FOUND') useAppStore.getState().reportError(error) }
       } while (active && flight.reread)
     }).finally(() => { if (factReads.get(id) === flight) factReads.delete(id) })

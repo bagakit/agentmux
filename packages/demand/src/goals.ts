@@ -41,41 +41,86 @@ export type DemandGrounding = DemandGroundingProposal & {
 
 export type GoalClosureRequest = {
   operationId: string
-  expectedUpdatedAt: number
+  expectedBasis: string
   reason: string
   activityId?: string
 }
 
-export type GoalClosure = GoalClosureRequest & {
-  by: { kind: 'user' | 'device'; id: string }
+export type GoalPerson = { kind: 'user' | 'device'; id: string }
+export type GoalFinishRequest = { operationId: string; expectedWorkRound: number; by: GoalPerson }
+export type FinishedGoalResult = {
+  expectedWorkRound: number
+  alignmentRevision: number
+  submissionId: string
+  acceptedAt: number
+  acceptGaps: boolean
+  acceptedWithGaps: boolean
+  unknownResults?: UnknownGoalResult[]
+}
+
+export type GoalClosure = Omit<GoalClosureRequest, 'expectedBasis'> & {
+  expectedBasis?: string
+  expectedUpdatedAt: number
+  by: GoalPerson
   recordedAt: number
   originalAt?: number
   reopenedAt?: number
+  result?: FinishedGoalResult
 }
 
 export function parseGoalClosureRequest(value: unknown): GoalClosureRequest {
-  const source = record(value, 'Goal closure request', ['operationId', 'expectedUpdatedAt', 'reason'], ['activityId'])
+  const source = record(value, 'Goal closure request', ['operationId', 'expectedBasis', 'reason'], ['activityId'])
   return {
     operationId: closureIdentity(source.operationId, 'Closure operation ID'),
-    expectedUpdatedAt: revision(source.expectedUpdatedAt, 'Expected Goal timestamp'),
+    expectedBasis: closureIdentity(source.expectedBasis, 'Original Goal closure basis'),
     reason: text(source.reason, 'Closure reason'),
     ...(source.activityId === undefined ? {} : { activityId: closureIdentity(source.activityId, 'Original activity ID') }),
   }
 }
 
 export function parseGoalClosure(value: unknown): GoalClosure {
-  const { by, recordedAt, originalAt, reopenedAt, ...request } = record(value, 'Goal closure',
-    ['operationId', 'expectedUpdatedAt', 'reason', 'by', 'recordedAt'], ['activityId', 'originalAt', 'reopenedAt'])
+  const { by, recordedAt, originalAt, reopenedAt, result, expectedUpdatedAt, expectedBasis, operationId, reason, activityId } = record(value, 'Goal closure',
+    ['operationId', 'expectedUpdatedAt', 'reason', 'by', 'recordedAt'], ['activityId', 'originalAt', 'reopenedAt', 'result', 'expectedBasis'])
   const actor = record(by, 'Goal closure author', ['kind', 'id'])
   if (actor.kind !== 'user' && actor.kind !== 'device') throw new Error('Invalid Goal closure author')
-  const parsed = parseGoalClosureRequest(request)
+  const previousSave = revision(expectedUpdatedAt, 'Previous Goal save time')
+  const parsed = { operationId: closureIdentity(operationId, 'Closure operation ID'),
+    reason: text(reason, 'Closure reason'), expectedUpdatedAt: previousSave,
+    ...(expectedBasis === undefined ? {} : { expectedBasis: closureIdentity(expectedBasis, 'Original Goal closure basis') }),
+    ...(activityId === undefined ? {} : { activityId: closureIdentity(activityId, 'Original activity ID') }) }
   const savedAt = revision(recordedAt, 'Closure timestamp')
   const original = originalAt === undefined ? undefined : revision(originalAt, 'Original activity timestamp')
   const reopened = reopenedAt === undefined ? undefined : revision(reopenedAt, 'Reopened timestamp')
   if (savedAt <= parsed.expectedUpdatedAt || (parsed.activityId === undefined) !== (original === undefined) ||
     original !== undefined && original > savedAt || reopened !== undefined && reopened <= savedAt) throw new Error('Invalid Goal closure chronology')
+  const finished = result === undefined ? undefined : parseFinishedGoalResult(result)
+  if (finished && (original !== undefined || finished.acceptedAt > savedAt)) throw new Error('Invalid Goal finish chronology')
   return { ...parsed, by: { kind: actor.kind, id: closureIdentity(actor.id, 'Closure author ID') }, recordedAt: savedAt,
-    ...(original === undefined ? {} : { originalAt: original }), ...(reopened === undefined ? {} : { reopenedAt: reopened }) }
+    ...(original === undefined ? {} : { originalAt: original }), ...(reopened === undefined ? {} : { reopenedAt: reopened }),
+    ...(finished === undefined ? {} : { result: finished }) }
+}
+
+function parseFinishedGoalResult(value: unknown): FinishedGoalResult {
+  const source = record(value, 'Finished Goal result',
+    ['expectedWorkRound', 'alignmentRevision', 'submissionId', 'acceptedAt', 'acceptGaps', 'acceptedWithGaps'], ['unknownResults'])
+  if (typeof source.acceptGaps !== 'boolean' || typeof source.acceptedWithGaps !== 'boolean' || source.acceptedWithGaps && !source.acceptGaps)
+    throw new Error('Invalid finish decision about gaps')
+  return { expectedWorkRound: parseGoalWorkRound(source.expectedWorkRound),
+    alignmentRevision: revision(source.alignmentRevision, 'Goal alignment revision'),
+    submissionId: closureIdentity(source.submissionId, 'Original Goal result submission'),
+    acceptedAt: revision(source.acceptedAt, 'Original result acceptance time'),
+    acceptGaps: source.acceptGaps, acceptedWithGaps: source.acceptedWithGaps,
+    ...(source.unknownResults === undefined ? {} : { unknownResults: parseUnknownGoalResults(source.unknownResults) }) }
+}
+
+export function parseGoalWorkRound(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Expected the original non-negative Goal work round')
+  return value
+}
+
+/** Ended work stops automatic progression and new admissions. Verification remains readable. */
+export function goalWorkEnded(status: DemandStatus): boolean {
+  return status === 'done' || status === 'cancelled'
 }
 
 function closureIdentity(value: unknown, label: string): string {
@@ -102,11 +147,17 @@ export function goalConclusion(goal: {
   alignment?: DemandAlignment
   grounding?: DemandGrounding
   closures?: readonly GoalClosure[]
+  cancelledAt?: number
 }) {
-  if (goal.status === 'cancelled') return { kind: 'cancelled', closed: true } as const
+  if (goal.status === 'cancelled') return { kind: 'cancelled', closed: true, endedAt: goal.cancelledAt } as const
   const accepted = isCurrentGroundingAccepted(goal.alignment, goal.grounding)
   if (goal.status !== 'done') return { kind: accepted ? 'accepted-open' : 'open', closed: false } as const
   const closure = currentGoalClosure(goal.closures)
+  if (closure?.result) {
+    const result = closure.result
+    return { kind: result.unknownResults ? 'finished-unverified' : result.acceptedWithGaps ? 'finished-with-gaps' : 'finished',
+      closed: true, endedAt: closure.recordedAt } as const
+  }
   if (closure) return { kind: 'closed', closed: true, closure } as const
   if (!accepted) return { kind: 'marked-done', closed: false } as const
   if (goal.grounding?.unknownDecision) return { kind: 'finished-unverified', closed: true } as const

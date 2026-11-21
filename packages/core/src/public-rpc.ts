@@ -235,7 +235,7 @@ export type AgentMuxRpcSessionTarget = AgentMuxAgentSessionLookup | { kind: 'sel
 export type AgentMuxRpcUnavailable = { code: string; message: string; recovery: string }
 export type AgentMuxRpcGoalFilters = {
   goalId?: string; projectId?: string; agentSessionId?: string; assigneeSessionId?: string; supervisorSessionId?: string;
-  status?: string; since?: number; limit?: number; all?: true
+  status?: string; since?: number; limit?: number; all?: true; activity?: 'latest'
 }
 /** Route identity belongs to the selected service; native Session facts stay unchanged. */
 export type AgentMuxRpcAgentObservation = import('./agent-discovery.js').AgentDiscoveryObservation

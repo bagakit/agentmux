@@ -1,4 +1,4 @@
-import { goalConclusion } from '@agentmux/demand/goals'
+import { goalWorkEnded } from '@agentmux/demand/goals'
 import { MobileNotice } from '../notices/MobileNotice'
 import { randomClientRequestId } from '@agentmux/core/relay-hosted'
 import { TextInput } from '@agentmux/client-ui/input'
@@ -23,7 +23,7 @@ export function MobileGoalActions({ client, goal, visible, updated, deleted }: {
   const [messages, setMessages] = useState<Array<{ operationId: string; text: string; action: string; request: Record<string, unknown> }>>([])
   const [pending, setPending] = useState(false), [confirmDelete, setConfirmDelete] = useState(false)
   const inFlight = useRef(false)
-  const closed = goalConclusion(goal).closed
+  const closed = goalWorkEnded(goal.status)
   const sourceAssigneeKey = JSON.stringify(sourceAssignees.map(demandAgentReferenceKey))
   const original = useRef({ assigneeIds, sourceAssigneeKey, supervisorId, sessionId })
   const local = useRef({ assigneeIds, sourceAssigneeKey, supervisorId, sessionId })

@@ -19,8 +19,8 @@ export function GoalClosure({ goal }: { goal: DemandRecord }) {
   const conclusion = goalConclusion(goal)
   const records = goal.closures ?? []
   const closed = conclusion.kind === 'closed' ? conclusion.closure : undefined
-  const previous = records.filter(record => record !== closed)
-  const activities = goal.activities?.filter(activity => activity.kind === 'closure') ?? []
+  const previous = records.filter(record => record.reopenedAt !== undefined)
+  const activities = goal.activityScope === 'latest' ? [] : goal.activities?.filter(activity => activity.kind === 'closure') ?? []
 
   async function perform(action: () => Promise<void>) {
     if (inFlight.current) return
@@ -41,7 +41,7 @@ export function GoalClosure({ goal }: { goal: DemandRecord }) {
       setActivityId('')
       return
     }
-    if (current && current.updatedAt !== request.expectedUpdatedAt) {
+    if (current && current.closureBasis !== request.expectedBasis) {
       setAttempt(undefined)
       setIssue('Goal changed. Review the current goal before saving your decision.')
       return
@@ -60,12 +60,12 @@ export function GoalClosure({ goal }: { goal: DemandRecord }) {
       <summary>Previous closure decisions</summary>
       <ul>{previous.map(record => <li key={record.operationId}>{dateTime.format(record.recordedAt)} · {record.reason}</li>)}</ul>
     </details> : null}
-    {!conclusion.closed ? <details className="goal-review__disclosure">
+    {!conclusion.closed && goal.closureBasis ? <details className="goal-review__disclosure">
       <summary>Close goal without accepting results</summary>
       <form className="goal-closeout__checks" onSubmit={event => {
         event.preventDefault()
-        if (!reason.trim()) return
-        const request = attempt ?? { operationId: mintObjectId(), expectedUpdatedAt: goal.updatedAt, reason: reason.trim(), ...(activityId ? { activityId } : {}) }
+        if (!reason.trim() || !goal.closureBasis) return
+        const request = attempt ?? { operationId: mintObjectId(), expectedBasis: goal.closureBasis, reason: reason.trim(), ...(activityId ? { activityId } : {}) }
         void perform(async () => {
           setAttempt(request)
           await close(goal.id, request)

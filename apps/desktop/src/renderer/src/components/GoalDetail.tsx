@@ -6,7 +6,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import dialogueArtworkUrl from '@agentmux/client-ui/brand/illustrations/goals/demand-dialogue.png'
 import { GoalReadingOutline, type GoalReadingSection } from './GoalReadingOutline'
 import * as Menu from './DropdownMenu'
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useAppStore } from '../store'
 import type { DemandProjection } from '../lib/global-demand-board'
@@ -71,6 +71,19 @@ export function GoalDetail({ demand, freshness, onClose, onOpenMote, onGrill, on
   } | { kind: 'coordination'; reveal: GoalCoordinationReveal; restoreFocus: () => void } | null>(null)
   const jumpedToScrollTop = useRef<number | null>(null)
   const [readingSection, setReadingSection] = useState<GoalReadingSection>('plan')
+  const refreshDemand = useAppStore(state => state.refreshDemand)
+  const [activityIssue, setActivityIssue] = useState<string>()
+  const [activityRetry, retryActivity] = useState(0)
+  const partialActivity = demand.activityScope === 'latest'
+  useEffect(() => {
+    if (!partialActivity) return
+    let current = true
+    setActivityIssue(undefined)
+    void refreshDemand(demand.id).catch(error => {
+      if (current) setActivityIssue(error instanceof Error ? error.message : String(error))
+    })
+    return () => { current = false }
+  }, [activityRetry, demand.id, partialActivity, refreshDemand])
   const hasActivity = Boolean(demand.activities?.length || demand.decisions?.length)
   const visibleSection = readingSection === 'activity' && !hasActivity ? 'plan' : readingSection
   const toolbarRef = useRef<HTMLElement>(null)
@@ -373,7 +386,9 @@ export function GoalDetail({ demand, freshness, onClose, onOpenMote, onGrill, on
             </div>
           </section>
           <GoalWorkArea key={demand.id} demand={demand} sectionRef={executionRef} primary={!acknowledgementFeedback.failure && !currentDelivery} onRevealResults={() => revealGoalReview(false)} />
-          {hasActivity ? <div ref={activityRef} tabIndex={-1} className="goals-detail__activity" data-goal-reading-section="activity" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}><GoalActivity demand={demand} /></div> : null}
+          {hasActivity ? <div ref={activityRef} tabIndex={-1} className="goals-detail__activity" data-goal-reading-section="activity" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>{partialActivity ? <div role="status">{activityIssue ?? 'Reading original activity…'}
+            {activityIssue && <Button type="button" onClick={() => retryActivity(value => value + 1)}>Read again</Button>}
+          </div> : <GoalActivity demand={demand} />}</div> : null}
         </div>
       </div>
         <aside ref={teamRef} id={teamRegionId} tabIndex={-1} className="goals-detail__side" aria-label="Goal team and properties">

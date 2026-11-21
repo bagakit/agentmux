@@ -1,6 +1,6 @@
 import { demandAgentReferenceKey, mergeDemandAgentReferences } from '@agentmux/demand/relations'
 import type { DemandDispatch } from '@agentmux/demand'
-import { goalConclusion } from '@agentmux/demand/goals'
+import { goalWorkEnded } from '@agentmux/demand/goals'
 import type { GoalInspectionAccess } from '@agentmux/core/goal-agent-reference'
 import type { DemandSpaceMemberReference } from '@agentmux/demand/relations'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -54,7 +54,7 @@ function GoalFiniteStartWorkface({ demand, primary = false, embedded = false, co
   const scope = useRef(inputScope); scope.current = inputScope
   const busy = busyScope === inputScope
   const hasOriginalTask = Boolean(demand.dispatches?.some(item => item.execution === 'finite' && item.stage === 'confirmed'))
-  const closed = goalConclusion(demand).closed
+  const closed = goalWorkEnded(demand.status)
   async function inspect(operationId: string, originalIntent = intent, expected: unknown = rawIntent) {
     const goalId = demand.id, reference = { goalId, operationId }
     let original: DemandDispatch | null | undefined

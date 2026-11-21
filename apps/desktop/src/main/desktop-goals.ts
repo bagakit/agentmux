@@ -47,7 +47,7 @@ export function observeDesktopGoalChanges(runtime: Pick<RuntimeController, 'watc
 }
 
 export async function readDesktopGoals(runtime: Pick<RuntimeController, 'callOriginalCore'>) {
-  return (await runtime.callOriginalCore('local', 'goal.ls', { all: true }, { principal: { kind: 'user', id: 'local-user:' + (process.getuid?.() ?? 'current') } })).goals.map(publicGoalRecord)
+  return (await runtime.callOriginalCore('local', 'goal.ls', { all: true, activity: 'latest' }, { principal: { kind: 'user', id: 'local-user:' + (process.getuid?.() ?? 'current') } })).goals.map(publicGoalRecord)
 }
 
 export async function confirmDesktopGoalParticipation(runtime: Pick<RuntimeController, 'callOriginalCore'>,

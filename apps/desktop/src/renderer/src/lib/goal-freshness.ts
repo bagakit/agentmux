@@ -13,18 +13,19 @@ type GoalFreshnessThreshold = { stage: Exclude<GoalFreshnessStage, 'fresh'>; at:
 
 export type GoalFreshness = {
   stage: GoalFreshnessStage
-  basis: { kind: 'created' | 'last-saved' | 'closed'; at: number }
+  basis: { kind: 'created' | 'last-saved' | 'closed' | 'ended'; at: number }
   threshold: GoalFreshnessThreshold & { reached: boolean }
 }
 
-export function goalFreshness(goal: Pick<DemandRecord, 'createdAt' | 'updatedAt' | 'status' | 'alignment' | 'grounding' | 'closures' | 'plan' | 'planState'>, policy: GoalFreshnessPreferences, now: number): GoalFreshness {
+export function goalFreshness(goal: Pick<DemandRecord, 'createdAt' | 'updatedAt' | 'status' | 'alignment' | 'grounding' | 'closures' | 'cancelledAt' | 'plan' | 'planState'>, policy: GoalFreshnessPreferences, now: number): GoalFreshness {
   const conclusion = goalConclusion(goal)
   const closure = conclusion.kind === 'closed' ? conclusion.closure : undefined
   const tickets = goal.planState?.total ?? goal.plan?.nodes.filter(node => !node.cancelled).length ?? 1
   const extraDays = Math.ceil(policy.daysPerDoubling * Math.log2(Math.max(1, tickets)))
   if (conclusion.closed) {
     const basis = closure ? { kind: 'closed' as const, at: closure.originalAt ?? closure.recordedAt }
-      : { kind: 'last-saved' as const, at: goal.updatedAt }
+      : 'endedAt' in conclusion && conclusion.endedAt !== undefined ? { kind: 'ended' as const, at: conclusion.endedAt }
+        : { kind: 'last-saved' as const, at: goal.updatedAt }
     const at = basis.at + (policy.historyDays + extraDays) * day, reached = now >= at
     return { stage: reached ? 'history' : 'fresh', basis, threshold: { stage: 'history', at, reached } }
   }
