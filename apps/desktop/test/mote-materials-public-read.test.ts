@@ -22,6 +22,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 async function fixture() {
   const root = await realpath(await mkdtemp(_hygiene_fixturePath("tmp/amx-material-files-"))); cleanups.push(() => rm(root, { recursive: true, force: true }))
   await symlink(resolve(import.meta.dirname, '../../../packages/core/node_modules'), join(root, 'node_modules'))
+  await mkdir(join(root, '.cli'))
   const workspace: WorkspaceRecord = { id: 'original-files', hostId: 'local', path: root, name: 'Files', kind: 'folder' }
   await mkdir(join(root, 'mote')); await writeFile(join(root, 'mote/saved.md'), 'The saved original material.\n')
   await writeFile(join(root, 'mote/binary.dat'), Buffer.from([0, 255, 0, 1]))
@@ -38,11 +39,11 @@ async function fixture() {
   return { root, workspace, catalog, files, read, owner, params, observe, server, client }
 }
 async function cli(root: string, args: string[], content = '') {
-  const path = join(root, 'cli.mjs')
+  const path = join(root, '.cli', 'cli.mjs')
   await build({ entryPoints: [resolve(import.meta.dirname, '../../../packages/core/src/agentmux.ts')], outfile: path, bundle: true, platform: 'node', format: 'esm', packages: 'external', logLevel: 'silent' })
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_')))
   return await new Promise<{ code: number | null; stdout: string; stderr: string }>((done, reject) => {
-    const child = spawn(process.execPath, [path, ...args], { env: { ...env, AGENTMUX_STATE_DIRECTORY: join(root, 'private-state') }, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, [path, ...args], { env: { ...env, AGENTMUX_STATE_DIRECTORY: join(root, '.cli', 'private-state') }, stdio: ['pipe', 'pipe', 'pipe'] })
     child.stdin.end(content)
     let stdout = '', stderr = ''; child.stdout.on('data', data => { stdout += data }); child.stderr.on('data', data => { stderr += data })
     child.once('error', reject); child.once('close', code => done({ code, stdout, stderr }))
@@ -54,7 +55,9 @@ describe('public file.read to the actual original Files owner', () => {
     const f = await fixture(), result = await f.client.call('file.read', f.params)
     const original = await readFile(join(f.root, 'mote/saved.md'))
     expect(result).toEqual({ resource: { ...f.params.expectedResource, zoneId: 'original-zone', zonePath: join(f.root, 'mote'), path: 'mote/saved.md' },
-      result: { status: 'read', document: { path: 'mote/saved.md', content: original.toString(), revision: 'sha256:' + createHash('sha256').update(original).digest('hex') } } })
+      result: { status: 'read', document: { path: 'mote/saved.md', content: original.toString(), revision: 'sha256:' + createHash('sha256').update(original).digest('hex'),
+        readIdentity: { entry: expect.objectContaining({ size: String(original.length), inode: expect.stringMatching(/^\d+$/) }),
+          ancestorWitnesses: [expect.any(Object), expect.any(Object)] } } } })
     const args = ['--endpoint', 'unix:' + f.server.path, 'file', 'read', '--zone', 'original-zone', '--space', 'another-legal-space', '--path', 'saved.md', '--host', 'local', '--workspace', f.workspace.id, '--workspace-path', f.root]
     const output = await cli(f.root, args); expect(output.code, output.stderr).toBe(0); expect(JSON.parse(output.stdout)).toMatchObject({ ok: true, operation: 'file.read', result })
     expect(f.read).toHaveBeenCalledTimes(2)
@@ -122,10 +125,10 @@ describe('project filename discovery through original Files and public CLI', () 
     const skill = await cli(f.root, ['file', '--help'])
     expect(skill.code).toBe(0); expect(skill.stdout).toContain('file ls')
     const help = await cli(f.root, ['--help', 'file', 'ls'])
-    expect(help.code).toBe(0); expect(help.stdout).toContain('file.list'); expect(help.stdout).toContain('prepend the requested directory')
+    expect(help.code).toBe(0); expect(help.stdout).toContain('file.list'); expect(help.stdout).toContain('use original requested --path plus the returned relative name')
     expect(f.read).not.toHaveBeenCalled()
   }, 20000)
-  it('honors Git ignore and tracked files, does not follow directory links, and reports unreadable names honestly', async () => {
+  it('honors Git ignores and tracked files, skips directory links, and preserves literal Unix names', async () => {
     const f = await fixture()
     execFileSync('git', ['init', '-q'], { cwd: join(f.root, 'mote') })
     await writeFile(join(f.root, 'mote/.gitignore'), 'ignored/\n*.dat\n')
@@ -135,10 +138,10 @@ describe('project filename discovery through original Files and public CLI', () 
     const result = await f.files.listFiles(f.workspace, 'mote')
     expect(result).toEqual({ status: 'listed', files: expect.arrayContaining(['.gitignore', 'saved.md', 'binary.dat']), complete: true, omitted: 'git-ignored', partialReason: null })
     expect(result.files.some(name => name.includes('ignored/') || name.includes('outside-directory/') || name.startsWith('.git/'))).toBe(false)
-    await writeFile(join(f.root, 'mote/unsupported\nname.txt'), 'original')
-    const partial = await f.files.listFiles(f.workspace, 'mote')
-    expect(partial).toMatchObject({ complete: false, partialReason: 'unreadable' })
-    expect(partial.files).toContain('saved.md'); expect(partial.files.every(name => !name.includes('\n'))).toBe(true)
+    const literal = 'original\nname.txt'
+    await writeFile(join(f.root, 'mote', literal), 'original')
+    const listed = await f.client.call('file.list', { ...f.params, path: '.' })
+    expect(listed.result).toMatchObject({ complete: true, partialReason: null, files: expect.arrayContaining(['saved.md', literal]) })
     expect(f.read).not.toHaveBeenCalled()
   })
   it('rejects a wrong resource and traversal before discovery and fences a late changed Workspace without destroying original Files', async () => {
@@ -157,7 +160,10 @@ describe('project filename discovery through original Files and public CLI', () 
     expect(parseFileListResult(result, params)).toEqual(result)
     expect(() => parseFileListParams({ ...params, limit: 0 })).toThrow()
     expect(() => parseFileListParams({ ...params, limit: 20001 })).toThrow()
-    for (const files of [['../foreign'], [_hygiene_fixturePath("absolute")], ['a', 'a'], ['a\\b']]) {
+    const literalNames = ['a\\b', 'a\nb']
+    expect(parseFileListResult({ ...result, result: { status: 'listed', files: literalNames, complete: true, omitted: 'none', partialReason: null } }, params).result)
+      .toMatchObject({ files: literalNames })
+    for (const files of [['../foreign'], [_hygiene_fixturePath("absolute")], ['a', 'a'], ['a\0b']]) {
       expect(() => parseFileListResult({ ...result, result: { status: 'listed', files, complete: true, omitted: 'none', partialReason: null } }, params)).toThrow()
     }
     expect(() => parseFileListResult({ ...result, resource: { ...result.resource!, zonePath: f.root + '-other' } }, params)).toThrow()
