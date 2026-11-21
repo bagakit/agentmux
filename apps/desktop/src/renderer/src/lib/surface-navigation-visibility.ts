@@ -3,33 +3,47 @@ import { activeTopicIdFromLayout, layoutForActiveTopic } from './scratch-topic-l
 import type { WorkspaceLayout } from '@agentmux/layout'
 import type { WorkbenchNavigationTab, WorkbenchNavigationTabs } from './workbench-tabs'
 
-/** Shared visibility for resource and attention consumers. A covered Tab can belong to the active context. */
-export function surfaceNavigationVisibility(
-  tab: WorkbenchNavigationTab,
-  layout: WorkspaceLayout,
-  tabs: WorkbenchNavigationTabs,
-  input: { activeWorkspaceId: string | null; workbenchVisible: boolean; projectedVisibleTabIds?: ReadonlySet<string> | undefined; projectedVisibleRegionIds?: ReadonlySet<string> | undefined },
-  regionId?: string
-): { navigationContextActive: boolean; tabVisible: boolean } {
-  if (regionId && input.projectedVisibleRegionIds?.has(regionId)) return { navigationContextActive: true, tabVisible: true }
-  // Focus/floating destinations show the original Tab outside its base navigation context.
-  // Both resource owners consume this same fact; a visible projection cannot be reclaimed.
-  if (input.projectedVisibleTabIds?.has(tab.id)) return { navigationContextActive: true, tabVisible: true }
-  if (!input.workbenchVisible || input.activeWorkspaceId !== tab.workspaceId) {
-    return { navigationContextActive: false, tabVisible: false }
-  }
+export type SurfaceNavigationInput = {
+  tabs: WorkbenchNavigationTabs
+  layouts: Readonly<Record<string, WorkspaceLayout>> | undefined
+  activeWorkspaceId: string | null
+  workbenchVisible: boolean
+  projectedVisibleTabIds?: ReadonlySet<string> | undefined
+  projectedVisibleRegionIds?: ReadonlySet<string> | undefined
+}
 
-  const activeTopicId = isScratchWorkspaceId(tab.workspaceId)
+/** Derive visibility once for the current navigation facts. */
+export function surfaceNavigationVisibility(input: SurfaceNavigationInput) {
+  const { tabs, activeWorkspaceId } = input
+  const layout = input.workbenchVisible && activeWorkspaceId !== null
+    ? input.layouts?.[activeWorkspaceId]
+    : undefined
+  const activeTopicId = layout && isScratchWorkspaceId(activeWorkspaceId)
     ? activeTopicIdFromLayout(layout, tabs)
     : null
-  // Unbound tabs stay in the current Scratch context. Other Topics stay warm on navigation.
-  const navigationContextActive = activeTopicId === null || tab.topicId === undefined || tab.topicId === activeTopicId
-  const projected = activeTopicId
+  const projected = layout && activeTopicId
     ? layoutForActiveTopic(layout, tabs, activeTopicId)
     : layout
-  const group = projected.groups.find((candidate) => candidate.tabOrder.includes(tab.id))
-  return {
-    navigationContextActive,
-    tabVisible: group?.activeTabId === tab.id
+  const workbenchTabIds = new Set<string>()
+  for (const { activeTabId, tabOrder } of projected?.groups ?? []) {
+    if (activeTabId !== null && tabs[activeTabId]?.workspaceId === activeWorkspaceId && tabOrder.includes(activeTabId)) {
+      workbenchTabIds.add(activeTabId)
+    }
   }
+
+  function forSurface(tab: WorkbenchNavigationTab, regionId?: string) {
+    // Focus and floating presentations can display the original Tab or Region outside the workbench.
+    if (input.projectedVisibleTabIds?.has(tab.id) || (regionId && input.projectedVisibleRegionIds?.has(regionId))) {
+      return { navigationContextActive: true, tabVisible: true }
+    }
+    if (!layout || activeWorkspaceId !== tab.workspaceId) {
+      return { navigationContextActive: false, tabVisible: false }
+    }
+    return {
+      // Unbound Tabs stay in the current Scratch context, even when covered by another Tab.
+      navigationContextActive: activeTopicId === null || tab.topicId === undefined || tab.topicId === activeTopicId,
+      tabVisible: workbenchTabIds.has(tab.id)
+    }
+  }
+  return { workbenchTabIds: workbenchTabIds as ReadonlySet<string>, forSurface }
 }

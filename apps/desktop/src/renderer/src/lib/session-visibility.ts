@@ -6,41 +6,7 @@ import { surfaceNavigationVisibility } from './surface-navigation-visibility'
 import type { AttentionVisibility } from './attention-event'
 import { workbenchNavigationTabs } from './workbench-navigation-catalog'
 
-// Which Sessions the user can actually see right now.
-//
-// This exists so a notification is never raised for something happening in front of the user. That
-// requires a real answer, not a guess: "the Store is projecting this Session" is not the same as "it is
-// on screen". A Session in a background tab, a collapsed pane, another tab group, OR behind another
-// Scratch Topic is projected and invisible, and notifying only for unprojected Sessions would mean
-// never notifying at all.
-//
-// THE CONTRACT this file decides, and why it is NOT the same as the rail's:
-//   A Topic-hidden Agent is OFF SCREEN, so its completion SHOULD notify. An OS notification is a
-//   one-shot "this finished while you were looking elsewhere" — announcing an off-screen completion is
-//   the whole point of the feature. That is deliberately the opposite of `row-attention.ts:51`, which
-//   drops `done` from the PERSISTENT rail ink: a permanent mark for routine completion would drown the
-//   one signal that must stay legible on the rail — "someone is waiting on you". Different surface,
-//   different rule, stated here so the difference is a decision rather than an accident.
-//
-// THE AUTHORITY this file reads, and why it must be the only one:
-//   "Is this Tab on screen right now" is answered in exactly ONE place — `surfaceNavigationVisibility`
-//   (see its file header). The recyclers (terminal cold-parking, surface memory budget) already read it;
-//   this path used to answer the same question a THIRD time by reading `layouts[ws].groups` RAW, and
-//   because a raw group's stored `activeTabId` is never Topic-rewritten (`layoutForActiveTopic` is a
-//   read-only projection), the two answers had already diverged: on a Scratch workspace the recyclers
-//   treated a Topic-hidden Agent as off screen while THIS path treated it as on screen — so an Agent
-//   finishing behind another Topic fired no notification. Delegating to the authority folds this path in
-//   as its third consumer; the Topic projection now happens in one spot for all three.
-
-/**
- * The Session ids currently on screen, for a given tab/layout projection.
- *
- * Every Tab is asked through the single authority whether it is visible (`tabVisible`), which applies
- * the active workspace, the workbench/board switch, AND the Scratch Topic projection. A Tab is on
- * screen when it is the active Tab of its (projected) group; a split shows every group's active Tab at
- * once, so every Region of each visible Tab counts. An empty or un-hydrated store yields an empty set
- * rather than throwing — the same startup robustness the quick switcher needs.
- */
+/** Read the original Session Regions in each visible workbench split for OS notifications. */
 export function visibleSessionIds(input: {
   tabs: WorkbenchNavigationTabs | undefined
   layouts: Readonly<Record<string, WorkspaceLayout>> | undefined
@@ -50,15 +16,9 @@ export function visibleSessionIds(input: {
   const visible = new Set<string>()
   const tabs = input.tabs
   if (!tabs) return visible
-  for (const tab of Object.values(tabs)) {
-    const layout = input.layouts?.[tab.workspaceId]
-    if (!layout) continue
-    const { tabVisible } = surfaceNavigationVisibility(tab, layout, tabs, {
-      activeWorkspaceId: input.activeWorkspaceId,
-      workbenchVisible: input.workbenchVisible
-    })
-    if (!tabVisible) continue
-    // Every Region of a visible Tab is on screen simultaneously — a split shows both sides.
+  const { workbenchTabIds } = surfaceNavigationVisibility({ ...input, tabs })
+  for (const tabId of workbenchTabIds) {
+    const tab = tabs[tabId]!
     for (const surface of workbenchSurfaces(tab)) {
       if (isSessionSurface(surface)) visible.add(surface.sessionId)
     }
