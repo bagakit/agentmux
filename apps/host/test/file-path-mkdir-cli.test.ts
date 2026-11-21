@@ -13,6 +13,7 @@ import { OrdinaryWorkspaceFiles } from '../src/ordinary-files.js'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import type { FileMkdirParams, FileMutationInspectParams } from '@agentmux/core/files'
+import { semanticRuntimeAuthority, semanticRuntimeIdentityName } from '../../../packages/core/src/semantic-runtime-identity.js'
 
 const diskFault = vi.hoisted(() => ({ directory: '', failAt: 0, opened: 0 }))
 vi.mock('node:fs/promises', async original => {
@@ -36,7 +37,12 @@ const operationDirectory = (root: string, operationId: string) => join(root, 'fi
 const operationRecord = (root: string, operationId: string) => join(operationDirectory(root, operationId), 'request.json')
 
 async function fixture(options: { beforePathPublish?: () => Promise<void>; beforePathRename?: () => Promise<void>; pathMutationFault?: string } = {}) {
-  const original = await rpcOwnerFixture([agent.actor.id, 'other-files-agent'], core); cleanup.push(original.close)
+  const original = await rpcOwnerFixture([agent.actor.id, 'other-files-agent'], core, undefined, undefined, async (store, root) => {
+    await writeFile(join(root, semanticRuntimeIdentityName), JSON.stringify({
+      schema: 'agentmux.semantic-runtime.v1', runtimeId: 'original-files-runtime', authority: semanticRuntimeAuthority(root, store.path)
+    }), { mode: 0o600, flag: 'wx' })
+  })
+  cleanup.push(original.close)
   const root = join(original.root, 'workspace'); await mkdir(root)
   const workspace = { id: 'original-files', hostId: 'local', path: root, name: 'Original files' }
   const ordinary = new OrdinaryWorkspaceFiles({ helperPath: helper, ...options })
@@ -101,7 +107,7 @@ it('compiled CLI consumes actual Host resource mapping, native stat/mkdir and or
   expect(after.body.result.result.observation.entry).toMatchObject({ kind: 'directory', witness: created.body.result.result.createdWitness })
   const query = f.inspect(input), found = await f.cli(['mutation', 'inspect'], query)
   expect(found.code, found.stderr).toBe(0)
-  expect(found.body.result.result).toMatchObject({ filesystem: 'created', durability: 'unconfirmed', original: input })
+  expect(found.body.result.result).toMatchObject({ filesystem: 'created', durability: 'confirmed', original: input })
   expect((await f.cli(['mutation', 'inspect'], query, 'other-files-agent')).code).toBe(1)
   expect((await f.cli(['mkdir'], { ...input, operationId: input.operationId, path: 'other', expectedResource: { ...input.expectedResource, path: 'other' } })).code).toBe(1)
   for (const resource of [{ ...read.expectedResource, hostId: 'wrong-host' }, { ...read.expectedResource, workspaceId: 'wrong-workspace' }, { ...read.expectedResource, workspacePath: join(f.root, 'wrong-root') }])
@@ -161,7 +167,7 @@ it('prepared and producer-save ACK failures never release publication, while a f
     const recordPath = join(diskFault.directory, 'request.json')
     const originalBytes = await readFile(recordPath)
     const inspected = await f.owner.inspect(f.inspect(input), agent, f.workspace)
-    expect(inspected.result).toMatchObject({ durability: 'unconfirmed', original: input })
+    expect(inspected.result).toMatchObject({ durability: failAt === 3 ? 'confirmed' : 'unconfirmed', original: input })
     await f.owner.mkdir(f.workspace, input, agent)
     expect(producer).toHaveBeenCalledTimes(failAt === 1 ? 0 : 1)
     expect(await readFile(recordPath)).toEqual(originalBytes)

@@ -45,7 +45,7 @@ async function fixture() {
     return { ...query, path, operationId: 'ipc-' + path, expectedResource: observed.resource, expectedAbsent: true as const,
       expected: { root: observed.result.observation.root, parent: observed.result.observation.parent } }
   }
-  return { ...original, api, source, target, query, request, ipc, sender }
+  return { ...original, api, source, target, query, request, ipc, sender, locator: located.locator }
 }
 
 it('checks an exact Note deletion through original Files before its first reply arrives', async () => {
@@ -97,6 +97,48 @@ it('checks an exact Note deletion through original Files before its first reply 
   }), receipt: expect.objectContaining({ result: expect.objectContaining({ filesystem: 'deleted' }) }) }))
   expect(inputs.selections).toEqual({})
   expect(await readdir(f.source.project)).not.toContain(path)
+}, 60000)
+
+it.each([
+  { action: 'mkdir', filesystem: 'created', destination: 'new-directory' },
+  { action: 'move', filesystem: 'moved', destination: 'moved-file' },
+  { action: 'delete', filesystem: 'deleted', destination: null }
+] as const)('settles Files $action from the original Host while its first reply is held', async ({ action, filesystem, destination }) => {
+  const f = await fixture(), path = 'ordinary-file'
+  const { resource, mount } = f.locator
+  const workspace = { id: resource.workspaceId, hostId: resource.hostId, path: resource.workspacePath }
+  let inputs = emptySourceFilesInputs()
+  inputs.selections[workspace.id] = { workspace, target: f.target, locator: f.locator, selection: { kind: 'mount', mount } }
+  const project = vi.fn(async () => {})
+  const owner = createSourceFilesWorkbench({
+    api: f.api, get: () => inputs, set: update => { inputs = update(inputs) }, workspace: () => workspace,
+    checkpoint: async () => {}, runtime: async () => f.source.identity.runtimeId, topicAddress: () => undefined,
+    register: async () => { throw Error('Unexpected registration') }, prepareEffect: () => project
+  })
+  if (action !== 'mkdir') await writeFile(join(f.source.project, path), 'original bytes')
+  const produced = Promise.withResolvers<void>(), reply = Promise.withResolvers<void>()
+  const send = f.api.call.bind(f.api), method = 'file.' + action
+  const call = vi.spyOn(f.api, 'call').mockImplementation(async (target, operation, params, signal) => {
+    const response = await send(target, operation, params, signal)
+    if (operation === method) { produced.resolve(); await reply.promise }
+    return response
+  })
+  cleanup.push(() => reply.resolve())
+  const original = action === 'mkdir' ? owner.mkdir(workspace.id, destination)
+    : action === 'move' ? owner.move(workspace.id, path, destination) : owner.delete(workspace.id, path)
+  const finished = vi.fn()
+  void original.then(finished, () => {})
+  await produced.promise
+  const [operationId] = Object.keys(inputs.pending)
+  expect(operationId).toBeTruthy()
+  expect(await owner.inspect(operationId!)).toMatchObject({ operationId, result: { action, filesystem, durability: 'confirmed' } })
+  await vi.waitFor(() => expect(finished).toHaveBeenCalledTimes(1))
+  expect(inputs.pending).toEqual({})
+  expect(project).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action, receipt: expect.objectContaining({ operationId }) }))
+  expect(call.mock.calls.filter(args => args[1] === method)).toHaveLength(1)
+  expect(await readdir(f.source.project)).not.toContain(path)
+  if (destination) expect(await readdir(f.source.project)).toContain(destination)
+  reply.resolve()
 }, 60000)
 
 it('compiled Native effects cross real Main/preload/Renderer adapters and a stalled consumer terminates only its bounded reader', async () => {

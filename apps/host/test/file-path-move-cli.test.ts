@@ -65,7 +65,7 @@ it('compiled CLI consumes exact Host move, original name audit and read-only rec
   expect(await readFile(join(f.root, 'renamed.txt'), 'utf8')).toBe('original bytes')
   const inspected = await f.cli(['mutation', 'inspect'], { zoneId: input.zoneId, path: input.path, expectedResource: input.expectedResource, operationId: input.operationId })
   expect(inspected.code, inspected.stderr).toBe(0)
-  expect(inspected.body.result.result).toMatchObject({ action: 'move', filesystem: 'moved', durability: 'unconfirmed', original: input })
+  expect(inspected.body.result.result).toMatchObject({ action: 'move', filesystem: 'moved', durability: 'confirmed', original: input })
   expect((await f.cli(['move'], input)).body.result.result).toMatchObject({ filesystem: 'moved', durability: 'unconfirmed' })
   expect((await f.cli(['move'], { ...input, destination: { ...input.destination, path: 'another.txt', expectedResource: { ...b.resource, path: 'another.txt' } } })).code).toBe(1)
   expect(await readFile(f.original.store.path)).toEqual(originalStore)
