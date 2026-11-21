@@ -25,6 +25,9 @@ import '../styles/mote-calendar-filter.css'
 import { MoteCalendarTimes } from './MoteCalendarTimes'
 import { MoteCalendarEvents } from './MoteCalendarEvents'
 import { ScheduleSubscriptionDialog } from './ScheduleSubscriptionDialog'
+import { MoteQuickModeDialog } from './MoteQuickMode'
+import { useMoteHeartbeatReading } from '../lib/mote-heartbeat-reading'
+import { moteHeartbeatReadingPresentation } from '../lib/mote-heartbeat-presentation'
 import { moteConnectionTarget } from '../lib/mote-connection-default'
 
 const Search = semanticIconComponent('action.search')
@@ -78,6 +81,12 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const [hiddenSubscriptions, setHiddenSubscriptions] = useState<ReadonlySet<string>>(() => new Set())
   const subscribeTrigger = useRef<HTMLButtonElement>(null)
   const scheduleScopeKey = JSON.stringify([scope.workspace.hostId, scope.workspace.id, scope.workspace.path, scope.topic.id])
+  const catalogOpen = active && catalogScope === scheduleScopeKey
+  const care = useMoteHeartbeatReading(scope, catalogOpen)
+  const carePresentation = moteHeartbeatReadingPresentation(care.saved, care.unavailable)
+  const currentHeartbeat = care.saved?.maintenance?.schedule
+  const careControl = useRef<HTMLButtonElement>(null)
+  const [careScope, setCareScope] = useState<string>()
   const searchTrigger = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const normalizedSearch = search.trim().toLocaleLowerCase()
@@ -483,10 +492,17 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
       </section> : null}
     </div>}
     </div></div></div>
-    {active && catalogScope === scheduleScopeKey ? <ScheduleSubscriptionDialog key={scheduleScopeKey} draftKey={'mote-schedule-subscribe:' + scheduleScopeKey}
+    {catalogOpen ? <ScheduleSubscriptionDialog key={scheduleScopeKey} draftKey={'mote-schedule-subscribe:' + scheduleScopeKey}
       records={source.records} mote={mote} timezone={timezone} trigger={subscribeTrigger}
+      care={{ label: care.loading && !care.saved ? 'Checking care…' : carePresentation.label,
+        detail: carePresentation.detail,
+        ...(currentHeartbeat && !care.unavailable && carePresentation.state !== 'unknown' ? { schedule: currentHeartbeat } : {}) }}
+      onManageCare={control => { careControl.current = control; setCareScope(scheduleScopeKey) }}
       onClose={() => setCatalogScope(undefined)} onReceipt={source.accept}
       onView={record => { setCatalogScope(undefined); setSubscriptionsOpen(true); showSaved(record) }} /> : null}
+    {catalogOpen && careScope === scheduleScopeKey ? <MoteQuickModeDialog key={scheduleScopeKey} scope={scope} reference={reference} view="care"
+      onOpenPath={path => useAppStore.getState().openFile(path, undefined, undefined, scope.workspace.id)}
+      onClose={() => { setCareScope(undefined); care.refresh() }} returnFocus={() => careControl.current} /> : null}
     <ScheduleCreateForm draftKey={'mote-schedule-create:' + scheduleScopeKey}
       mote={mote} onReceipt={source.accept} records={source.records} initialDate={selected} defaultKind="once" calendarEditor={{ active, selection: createRequest, trigger: createTrigger }} onShowSaved={showSaved} />
   </div>

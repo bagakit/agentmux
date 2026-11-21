@@ -76,12 +76,14 @@ function SubscriptionOptions({ entry, draft, locked, busy, canSubscribe, error, 
   </form>
 }
 
-export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, trigger, onClose, onReceipt, onView }: {
+export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, trigger, care, onManageCare, onClose, onReceipt, onView }: {
   draftKey: string
   records: readonly ContinuousProgressLoop[]
   mote: { target: MotePreferencesTarget | null; title: string }
   timezone: string
   trigger: RefObject<HTMLButtonElement | null>
+  care: { label: string; detail: string; schedule?: ContinuousProgressLoop }
+  onManageCare(control: HTMLButtonElement): void
   onClose(): void
   onReceipt(schedule: ContinuousProgressLoop): void
   onView(schedule: ContinuousProgressLoop): void
@@ -165,7 +167,7 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
           <span className="schedule-subscription-dialog__symbol"><Schedule size={21} aria-hidden /></span>
           <div>
             <Dialog.Title>Subscribe to schedules</Dialog.Title>
-            <Dialog.Description>For <strong>{mote.title}</strong> · Each schedule reuses a dedicated thread by default.</Dialog.Description>
+            <Dialog.Description>For <strong>{mote.title}</strong> · New subscriptions reuse a dedicated thread by default.</Dialog.Description>
           </div>
           <Dialog.Close className="icon-button" aria-label="Close schedule subscriptions"><Close size={17} aria-hidden /></Dialog.Close>
         </header>
@@ -199,10 +201,11 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
               <ul>
                 {entries.map(entry => {
                   const key = definitionKey(entry.reference)
+                  const managed = entry.management === 'mote-heartbeat'
                   const subscribed = subscriptions.get(key)
                   const original = subscribed?.at(-1)
                   const count = subscribed?.length ?? 0
-                  const expanded = saved?.selected && definitionKey(saved.selected.reference) === key
+                  const expanded = !managed && saved?.selected && definitionKey(saved.selected.reference) === key
                   const error = formError?.key === key ? formError.message : undefined
                   const saving = operation.busy && pendingDefinition && definitionKey(pendingDefinition) === key
                   return <li key={key} data-expanded={expanded || undefined} className="schedule-subscription-dialog__entry">
@@ -210,15 +213,18 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
                       <div className="schedule-subscription-dialog__summary">
                         <div className="schedule-subscription-dialog__name">
                           <h4>{entry.title}</h4>
-                          {original ? <span className="schedule-subscription-dialog__subscribed"><Check size={13} aria-hidden />{count > 1 ? `${count} subscriptions` : original.status === 'paused' ? 'Paused' : 'Subscribed'}</span> : null}
+                          {managed ? null : original ? <span className="schedule-subscription-dialog__subscribed"><Check size={13} aria-hidden />{count > 1 ? `${count} subscriptions` : original.status === 'paused' ? 'Paused' : 'Subscribed'}</span> : null}
                         </div>
                         <p>{entry.description}</p>
                       </div>
                       <div className="schedule-subscription-dialog__meta">
-                        <span><Schedule size={13} aria-hidden />{scheduleRuleLabel(original ?? entry.defaultTiming)}</span>
+                        {managed ? <span title={care.detail}>{care.label}</span> : null}
+                        {!managed || care.schedule ? <span><Schedule size={13} aria-hidden />{scheduleRuleLabel((managed ? care.schedule : original) ?? entry.defaultTiming)}</span> : null}
                         {entry.source === 'third-party' ? <span>{entry.reference.pluginId} · v{entry.reference.version}</span> : null}
                       </div>
                       <div className="schedule-subscription-dialog__actions">
+                        {managed ? <Button type="button" aria-label="Manage automatic care" className="schedule-subscription-dialog__view"
+                          disabled={!target} onClick={event => onManageCare(event.currentTarget)}>Manage</Button> : <>
                         <Button type="button" className="schedule-subscription-dialog__options-button" aria-expanded={Boolean(expanded)}
                           aria-label={original ? `Add another ${entry.title} subscription` : `Options for ${entry.title}`} disabled={locked} onClick={() => {
                             setFormError(undefined)
@@ -228,6 +234,7 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
                           onClick={() => { viewing.current = true; onView(original) }}>View</Button> : !expanded ?
                           <Button type="button" className="schedule-subscription-dialog__subscribe" disabled={blocked} aria-label={`Subscribe to ${entry.title}`}
                             onClick={() => void subscribe(entry)}>{saving ? 'Saving…' : 'Subscribe'}</Button> : null}
+                        </>}
                       </div>
                     </div>
                     {expanded && saved ? <SubscriptionOptions entry={entry} draft={saved} locked={locked} busy={operation.busy} canSubscribe={!blocked} error={error}
