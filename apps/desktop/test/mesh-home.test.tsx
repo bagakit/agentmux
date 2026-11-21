@@ -35,6 +35,7 @@ function pane(navigationRequest?: SettingsNavigationRequest, initialSection: 'ho
 function editor() { return dom.container.querySelector<HTMLInputElement>('[data-cluster-node-panel="mesh-devices"] [data-host-name]')! }
 async function meshReady() { await vi.waitFor(() => expect(dom.container.querySelector('[data-cluster-page="mesh"]')).not.toBeNull()) }
 async function ready() { await vi.waitFor(() => expect(dom.container.querySelector('[data-cluster-host="selected-farm"]')).not.toBeNull()) }
+async function nodeReady() { await vi.waitFor(() => expect(dom.container.querySelector('[data-cluster-page="node"]')).not.toBeNull()) }
 
 async function showDevice(hostId: string) {
   const selector = `[data-cluster-host="${hostId}"] .cluster-machine-disclosure`
@@ -43,6 +44,7 @@ async function showDevice(hostId: string) {
 async function manageDevice(hostId: string) {
   await showDevice(hostId)
   await dom.click(`[data-manage-connection="${hostId}"]`)
+  await nodeReady()
 }
 
 it('the SettingsPanel opens Mesh topology independently and follows its Devices shortcut', async () => {
@@ -68,7 +70,7 @@ it('the SettingsPanel opens Mesh topology independently and follows its Devices 
   await dom.click('.mesh-devices-action')
   await ready()
   expect(dom.container.querySelector(devicesNav)?.getAttribute('aria-current')).toBe('page')
-  expect(routeReads).toHaveBeenCalledWith({ hostId: 'local' }, 'route.edges', {}, expect.any(AbortSignal))
+  await vi.waitFor(() => expect(routeReads).toHaveBeenCalledWith({ hostId: 'local' }, 'route.edges', {}, expect.any(AbortSignal)))
   expect(dom.container.querySelector('[data-cluster-page="mesh"]')?.closest('[hidden]')).not.toBeNull()
   await showDevice('selected-farm')
   expect(dom.container.querySelector('[data-cluster-host="selected-farm"]')?.textContent).toContain('farm-original.internal')
@@ -101,7 +103,7 @@ it('opens Quick from Mesh and keeps the map and original gateway input on return
   await dom.render(pane()); await meshReady()
   await dom.click(join)
   expect(dom.container.querySelector(quickNav)?.getAttribute('aria-current')).toBe('page')
-  expect(dom.container.querySelector('[data-quick-view="mesh-join"]')).not.toBeNull()
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-view="mesh-join"]')).not.toBeNull())
   const draft = dom.container.querySelector<HTMLInputElement>('[aria-label="Gateway connection code"]')!
   await input(draft, 'original partially entered gateway code')
   await dom.click(meshNav)
@@ -156,6 +158,7 @@ it('one original add intent creates one unsaved Host through the original editor
 
 it('the Devices page Add device action opens the original unsaved editor and returning does not replay creation', async () => {
   await dom.render(<SettingsPanel initialSection="devices" onClose={vi.fn()} />); await ready(); await dom.click('.cluster-add-device'); await dom.click('[data-mesh-add="ssh"]')
+  await nodeReady()
   const first = dom.container.querySelector('[data-resource-editor]')?.getAttribute('data-resource-editor')
   expect(first).toBeTruthy(); expect(config.hosts.some(host => host.id === first)).toBe(false)
   await input(editor(), 'new original device draft  ')
@@ -209,6 +212,7 @@ it('Node groups the three transports and Devices restores its original filter an
   const filter = dom.container.querySelector<HTMLInputElement>('[aria-label="Filter saved devices"]')!
   await input(filter, 'neighbor')
   await dom.click(nodeNav)
+  await nodeReady()
   const tabs = dom.container.querySelector('[aria-label="Node settings"][role="tablist"]')
   expect([...tabs!.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Identity & access', 'Gateway', 'Tailcat', 'Connections'])
   for (const field of ['mesh-configuration', 'incoming', 'mesh-devices']) {
@@ -225,6 +229,7 @@ it('Node groups the three transports and Devices restores its original filter an
 
 it('never substitutes the local Tailcat listener for another explicit Host', async () => {
   await dom.render(pane({ section: 'hosts', field: 'incoming', hostId: 'neighbor-farm' }))
+  await nodeReady()
   expect(dom.container.querySelector('.host-local-incoming')).toBeNull()
   expect(dom.container.querySelector('[data-cluster-node-panel="incoming"]')?.textContent).toContain('The requested local Host is unavailable')
   await dom.click('[data-cluster-node-panel="incoming"] > button')
@@ -246,6 +251,7 @@ it('selects an exact saved Host from the diagram and shows its channel independe
   expect(detail.textContent).toContain('Tailcat · Channel connected')
   expect(detail.textContent).not.toContain('Connection test')
   await dom.click('[aria-label="Selected saved connection"] .mesh-explorer__detail-actions button:last-child')
+  await nodeReady()
   expect(dom.container.querySelector('[data-resource-editor]')?.getAttribute('data-resource-editor')).toBe('neighbor-farm')
   expect(save).not.toHaveBeenCalled()
 })
