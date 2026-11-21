@@ -60,6 +60,76 @@ async function exercise() {
   assert.equal(qualifications.approved, true)
   await clickText('重新连接')
   await waitFor(liveWorkface(new URL(url).host), 'authorized original Gateway workface')
+  if (scope === 'signed-route') {
+    const deviceWindow = window
+    const { socketPath: carrierSocket, edgeId, actor, identity, target } = qualifications.signedRoute
+    const { remoteRelayHostView } = await import(pathToFileURL(join(work, 'main/remote-host-view.mjs')).href)
+    const { connectAgentMuxRpc } = await import(pathToFileURL(join(work, 'main/public-rpc-client.mjs')).href)
+    const carrier = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: carrierSocket } })
+    const receiver = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
+    try {
+      const original = {
+        forwardRpc: (method, params, context, fence) => carrier.call(method, params, { signal: context.signal, runtimeFence: fence }),
+        subscribeRpc: (method, params, handlers) => carrier.subscribe(method, params, handlers),
+      }
+      const runtime = { openRemoteRelayView: (edge, expected) => remoteRelayHostView(original, () => true, edge, expected) }
+      const openSigned = () => openRemoteView(runtime, { relayEdgeId: edgeId, expectedRuntimeId: qualifications.runtimeId }, join(work, 'mobile'))
+      const ids = () => BrowserWindow.getAllWindows().map(candidate => candidate.id).sort()
+      const resource = await carrier.call('node.resources', { relayEdgeId: edgeId, expectedRuntimeId: qualifications.runtimeId })
+      assert.equal(resource.status, 'available')
+      assert.equal(resource.node.runtimeId, qualifications.runtimeId)
+      await assert.rejects(openSigned(), { code: 'HOST_ROUTE_NOT_DELEGATED' })
+      assert.deepEqual(ids(), [deviceWindow.id], 'resource access must leave the separately approved device window alone')
+
+      const grant = async (operationId, scopes) => {
+        const { revision } = await receiver.call('route.inspect', {})
+        await receiver.call('route.configure', { expectedRevision: revision, operationId,
+          configuration: { routes: [], grants: [{ id: 'fixture-read-only-workface', delegator: identity, actor, destination: target, scopes }] } })
+      }
+      const readScopes = ['runtime.owner.identity', 'runtime.bootstrap', 'runtime.events', 'runtime.release-consumer',
+        'runtime.attachment-watch', 'runtime.replay-watch', 'space.ls', 'space.inspect', 'space.snapshot', 'space.watch', 'space.sessions.watch',
+        ...['readAgentSession', 'runtimeSubject', 'statusAgent', 'attachTerminal', 'refreshRunAttachment',
+          'readRunReplay', 'releaseRunAttachment', 'readAgentConversation'].map(method => 'runtime.invoke/' + method)]
+      await grant('grant-original-read-only-workface', readScopes)
+      await openSigned()
+      window = BrowserWindow.getAllWindows().find(candidate => candidate !== deviceWindow)
+      assert.ok(window?.isVisible())
+      assert.equal(new URLSearchParams(new URL(window.webContents.getURL()).hash.slice(1)).get('signed'), 'read-only')
+      assert.notEqual(window.webContents.session, deviceWindow.webContents.session)
+      assert.equal(await ev("document.body.innerText.includes('复制访问公钥')"), false)
+      await waitFor(`(() => {
+        if (document.body.innerText.includes('Original device agent')) return true
+        const retry = Array.from(document.querySelectorAll('button')).find(button => button.innerText === '重新读取 Focus')
+        if (retry && !window.fixtureRetriedFocus) { window.fixtureRetriedFocus = true; retry.click() }
+        return false
+      })()`, 'signed original Session')
+      await clickText('Original device agent')
+      await waitFor("Boolean(document.querySelector('[aria-label=\"查看终端\"]'))", 'terminal selection for the signed reader')
+      await ev("document.querySelector('[aria-label=\"查看终端\"]').click()")
+      await waitFor(`document.querySelector('.xterm')?.readContinuityBuffer?.().includes(${JSON.stringify(qualifications.marker)})`,
+        'old bytes of the original live PTY through the signed reader')
+      const owner = await ev("window.amuxRemoteHostView.request(crypto.randomUUID(), 'runtime.owner.identity', {})")
+      assert.equal(owner.ok, true)
+      const fence = { runtimeId: owner.value.owner.runtimeId, ownerInstanceId: owner.value.owner.ownerInstanceId }
+      assert.equal(fence.runtimeId, qualifications.runtimeId)
+      const write = { consumerId: 'private-read-only-write', fence, invocation: { method: 'writeAgent', args: [{
+        agentSessionId: qualifications.agentSessionId, expectedRun: qualifications.run, source: 'user', data: 'private-refused-input',
+      }] } }
+      const refused = await ev(`window.amuxRemoteHostView.request(crypto.randomUUID(), 'runtime.invoke', ${JSON.stringify(write)}, ${JSON.stringify(fence)})`)
+      assert.equal(refused.error?.code, 'HOST_ROUTE_NOT_DELEGATED')
+      const windows = ids()
+      await openSigned()
+      assert.deepEqual(ids(), windows, 'the same current signed reader should be reused')
+
+      await grant('revoke-events-only', readScopes.filter(method => method !== 'runtime.events'))
+      await assert.rejects(openSigned(), { code: 'HOST_ROUTE_NOT_DELEGATED' })
+      assert.deepEqual(ids(), windows, 'revocation must retain both workfaces')
+      window = deviceWindow
+      await waitFor(liveWorkface(new URL(url).host), 'independently approved device after signed grant revocation')
+      console.log('Signed Relay Remote View kept the original actor, read its terminal, and refused resource-only, write and revoked access')
+    } finally { await Promise.all([carrier.dispose(), receiver.dispose()]) }
+    return
+  }
   if (scope && scope !== 'authority') {
     const directOffer = JSON.parse(direct)
     const pin = Buffer.concat([Buffer.from([4]), Buffer.from(directOffer.daemonPublicKeyB64, 'base64')]).toString('base64url')

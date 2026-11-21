@@ -9,6 +9,8 @@ import { pathToFileURL } from 'node:url'
 import { mobileWebFixture } from '../../host/test/helpers/mobile-web-fixture.ts'
 import { headlessFixture, until } from '../../../packages/core/test/helpers/headless-runtime-fixture.ts'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client.ts'
+import { loadOrCreateRelayKeyPair } from '../../../packages/core/src/rpc-relay-keypair.ts'
+import { exportPublicKey } from '../../../packages/relay/src/crypto.ts'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state.ts'
 import { createWorkspaceLayout, createWorkbenchViewLayout } from '../../../packages/core/src/spatial-layout.ts'
 import { loadMobileSnapshot } from '../../host/src/mobile-assets.ts'
@@ -22,12 +24,12 @@ const build = createRequire(vite)('esbuild').build
 const work = await mkdtemp(join(tmpdir(), 'mesh-device-'))
 const cleanups = []
 const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
-assert(!scope || ['window-reuse', 'opening-budget', 'opening-unavailable', 'first-state-stall', 'live-continuity', 'authority'].includes(scope), 'Unknown Remote View proof scope')
+assert(!scope || ['window-reuse', 'opening-budget', 'opening-unavailable', 'first-state-stall', 'live-continuity', 'authority', 'signed-route'].includes(scope), 'Unknown Remote View proof scope')
 const needsNativeRoundTrip = !scope || scope === 'authority'
 let failed
 try {
   await symlink(join(root, 'packages/core/node_modules'), join(work, 'node_modules'), 'dir')
-  if (scope === 'live-continuity') {
+  if (scope === 'live-continuity' || scope === 'signed-route') {
     const { build: buildMobile } = await import(pathToFileURL(join(dirname(vite), 'dist/node/index.js')).href)
     const viewer = join(mobile, 'src/terminal/MobileTerminalViewer.tsx')
     let observed = false
@@ -65,6 +67,7 @@ try {
     'serial-reuse': ['const original = await Promise.race([reused, wait(EXISTING_WORKFACE_HEAD_START_MS, null, { signal }).catch(() => null)])', 'const original = await reused'],
     'sort-opening-intent': ['JSON.stringify([device, opening.expectedRuntimeId, opening.links])', 'JSON.stringify([device, opening.expectedRuntimeId, [...opening.links].sort()])'],
     'drop-opening-stages': ['resolve({ runtimeId, link, ...(failures?.length ? { failures } : {}) })', 'resolve({ runtimeId, link })'],
+    'ignore-signed-reader-scope': ['if (!observed.events) throw new AgentMuxError(', 'if (false) throw new AgentMuxError('],
     'drop-unavailable-stages': ['failures: error.failures', 'failures: []'],
     'drop-deadline-stages': ['new RemoteViewOpeningUnavailable(openingTimeout, failures)', 'new RemoteViewOpeningUnavailable(openingTimeout, [])'],
   }
@@ -73,7 +76,8 @@ try {
   await build({ entryPoints: [join(root, 'apps/desktop/src/main/mesh-device-window.ts'), join(root, 'apps/desktop/src/main/remote-host-view.ts'), join(root, 'packages/core/src/public-rpc-client.ts')], bundle: true, platform: 'node', format: 'esm',
     external: ['electron'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module'; const require = fixtureRequire(import.meta.url);" }, entryNames: '[name]', outExtension: { '.js': '.mjs' }, outdir: join(work, 'main'),
     plugins: mutant ? [{ name: 'remote-view-main-mutation', setup(builder) {
-      builder.onLoad({ filter: /\/mesh-device-window\.ts$/ }, async ({ path }) => {
+      const filter = mutant === 'ignore-signed-reader-scope' ? /\/remote-host-view\.ts$/ : /\/mesh-device-window\.ts$/
+      builder.onLoad({ filter }, async ({ path }) => {
         const source = await readFile(path, 'utf8')
         const [anchor, replacement] = mutations[mutant]
         assert.equal(source.split(anchor).length, 2, 'The mutation must change one actual Main opening path')
@@ -126,11 +130,24 @@ try {
     endpointAccess: { allowedClientKeys: [] } }, 'join')
   const original = (await until(() => source.call('mesh.inspect', {}), value => value.endpoint.state === 'available', 'Target endpoint')).endpoint.offer
   await until(() => ingress.call('mesh.inspect', {}), value => value.network?.routes.some(route => route.serverId === original.serverId), 'Gateway route')
-  const { url, observation } = await ingress.call('mesh.link', { offer: original })
+  const { url, offer, observation } = await ingress.call('mesh.link', { offer: original })
   assert(observation.route.hops > 0, 'The gateway must forward to the original device')
   const policy = await source.call('settings.node.inspect', {})
   await source.call('settings.node.configure', { operationId: 'publish-location', expectedRevision: policy.policyRevision, policy: { ...policy.policy,
+    ...(scope === 'signed-route' ? { shareResources: true } : {}),
     mapLocation: { label: 'Private office', coordinates: '0, 0', estimatePublicEgress: false } } })
+  let signedRoute
+  if (scope === 'signed-route') {
+    const { identity, actor } = await ingress.call('route.choices', {})
+    const target = await source.call('route.identity', {})
+    const edge = { edgeId: 'original-relay-workface', label: 'Original signed workface', target, offer }
+    const route = { source: identity, hops: [{ edgeId: edge.edgeId, kind: 'relay', target }] }
+    const revision = (await ingress.call('route.inspect', {})).revision
+    await ingress.call('route.configure', { expectedRevision: revision, operationId: 'save-original-workface-route',
+      configuration: { routes: [{ id: 'original-workface', route }], grants: [], relayEdges: [edge] } })
+    const brokerKey = await loadOrCreateRelayKeyPair(join(gateway.env.HOME, '.agentmux/relay-client-keypair.json'))
+    signedRoute = { edgeId: edge.edgeId, actor, identity, target, socketPath: gateway.socketPath, brokerKey: exportPublicKey(brokerKey.publicKey) }
+  }
   const recording = join(device.native.env.HOME, '.codex/sessions', 'rollout-' + device.session.agentSessionId + '.jsonl')
   await until(() => readFile(recording, 'utf8'), bytes => bytes.includes('task_complete'), 'Original Provider finished its initial turn')
   const env = { ...process.env }
@@ -147,11 +164,21 @@ try {
   const exited = once(probe, 'exit')
   const approved = once(probe, 'message').then(async ([message]) => {
     assert.match(message.publicKey, /^[a-zA-Z0-9+/]{43}=$/)
-    const approved = await configure(source, joined, { endpointAccess: { allowedClientKeys: [message.publicKey] } }, 'approve-original-reader')
+    const approved = await configure(source, joined, { endpointAccess: {
+      allowedClientKeys: [message.publicKey, ...(signedRoute ? [signedRoute.brokerKey] : [])],
+    } }, 'approve-original-reader')
     await until(() => source.call('mesh.inspect', {}), value => value.activeRevision === approved.revision && value.apply.state === 'active',
       'Original device approval active')
     console.log('Original endpoint approved the device key')
     const { owner } = await source.call('runtime.owner.identity', {})
+    if (signedRoute) {
+      const before = await device.client.readRunReplay(device.session.run, 0, 'raw')
+      const marker = before.replay.map(event => event.data).join('').match(/codex-[\w:-]+/u)?.[0]
+      assert.ok(marker, 'the original Native PTY has a marker before the signed route opens')
+      probe.send({ approved: true, runtimeId: owner.runtimeId, signedRoute,
+        agentSessionId: device.session.agentSessionId, run: device.session.run, marker })
+      return
+    }
     if (scope === 'live-continuity') {
       const ready = once(probe, 'message')
       probe.send({ approved: true, runtimeId: owner.runtimeId })
@@ -259,6 +286,12 @@ try {
     console.log('Remote View cold and warm first-state handover retained the original consumer and Native Run')
   }
   assert.equal(exitCode, 0, 'Device window did not finish the original task and recovery')
+  if (signedRoute) {
+    const current = await source.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: device.session.agentSessionId } })
+    assert.equal(current.status.run.runId, device.session.run.runId)
+    assert.equal(current.status.run.state, 'running')
+    console.log('Signed route revocation retained the original Native Run')
+  }
   if (needsNativeRoundTrip) {
     console.log('Electron verified conversation, terminal and draft continuity')
     const submitted = await until(async () => (await readFile(recording, 'utf8')).trim().split('\n').map(JSON.parse).filter(row =>
