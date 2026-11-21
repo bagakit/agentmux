@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { pathToFileURL } from 'node:url'
+import { promisify } from 'node:util'
+import { click, desktopFixture } from './fixtures/settings-cli/desktop.mjs'
+import { fixturePath } from './lib/fixture-values.mjs'
+import { readPackageIdentity } from './package-identity.mjs'
+import { listProbeProcesses, signalOwnedProbeProcess, stopProbeProcesses } from './probe-process.mjs'
+
+const [appInput, expectedCommit, evidenceInput] = process.argv.slice(2)
+assert.ok(appInput && /^[0-9a-f]{40}$/u.test(expectedCommit) && evidenceInput,
+  'Pass one signed AgentMux.app, its complete source commit, and a new evidence directory.')
+const executable = 'Contents/MacOS/AgentMux'
+const app = await realpath(appInput)
+const identity = await readPackageIdentity(app)
+assert.equal(identity.sourceCommit, expectedCommit)
+const exec = promisify(execFile)
+const evidence = resolve(evidenceInput)
+await mkdir(resolve(evidence, '..'), { recursive: true })
+await mkdir(evidence)
+const root = await realpath(await mkdtemp(fixturePath('tmp/amx-cr-')))
+const candidate = join(root, 'AgentMux.app'), desktopRoot = join(candidate, 'Contents/Resources/app')
+const privateHome = join(root, 'home'), userData = join(root, 'user-data'), runtime = join(root, 'runtime')
+const codexHome = join(privateHome, 'codex')
+const workspace = join(root, 'work'), workspaceId = 'private-composer', cli = join(root, 'private-agent')
+const draft = 'Original unsent Composer draft survives restart'
+const children = new Set(), connections = new Set()
+const q = JSON.stringify
+const receipt = { package: identity, passed: false, processes: [], phase: 'prepare',
+  boundary: 'Two ordinary Desktop generations from one signed package, private workbench and real ctxmux Run. The CLI is a private fixture, not a vendor TUI. The user App and its profile are outside this proof.' }
+const waitFor = async (label, read) => {
+  const until = Date.now() + 20_000
+  while (Date.now() < until) {
+    const result = await read()
+    if (result) return result
+    await delay(45)
+  }
+  throw new Error(`Private Composer proof timed out: ${label}`)
+}
+let rpc, hosted
+
+async function quit(probe) {
+  try { await probe.main.evaluate("process.getBuiltinModule('module').createRequire(process.resourcesPath + '/app/package.json')('electron').app.quit()") }
+  catch (error) { receipt.quitReply = error.message }
+  probe.main.close(); probe.cdp.close()
+  await waitFor('ordinary Main exit', () => probe.child.exitCode !== null || probe.child.signalCode !== null)
+  assert.equal(probe.child.exitCode, 0)
+  assert.equal(probe.child.signalCode, null)
+}
+
+async function unregisterPrivateHost() {
+  let files
+  try { files = await readdir(userData) } catch (error) { if (error.code !== 'ENOENT') throw error; return }
+  const definitions = files.filter(name => /^com\.agentmux\.host\.[0-9a-f]{24}\.plist$/u.test(name))
+  if (!definitions.length) return
+  assert.equal(definitions.length, 1, 'The private proof must have a single Host registration')
+  const definition = JSON.parse((await exec('/usr/bin/plutil', ['-convert', 'json', '-o', '-', join(userData, definitions[0])])).stdout)
+  assert.equal(definitions[0], `${definition.Label}.plist`)
+  assert.deepEqual(definition.ProgramArguments, [join(candidate, executable), join(desktopRoot, 'out/main/agentmux-host.js'), '--store', join(userData, 'agent-sessions.json')])
+  assert.equal(definition.EnvironmentVariables.AGENTMUX_RUNTIME_DIRECTORY, runtime)
+  assert.equal((await exec('/bin/launchctl', ['managername'])).stdout.trim(), 'Aqua')
+  assert.equal((await exec('/bin/launchctl', ['manageruid'])).stdout.trim(), String(process.getuid()))
+  const target = `gui/${process.getuid()}/${definition.Label}`
+  const registered = async () => (await exec('/bin/launchctl', ['list'])).stdout.split('\n')
+    .some(row => row.trim().split(/\s+/u).at(-1) === definition.Label)
+  if (await registered()) await exec('/bin/launchctl', ['bootout', target], { timeout: 10_000 })
+  await waitFor('private Host registration removed', async () => !await registered())
+  receipt.hostRegistration = { label: definition.Label, state: 'unregistered' }
+}
+
+try {
+  await exec('/bin/cp', ['-cR', app, candidate], { timeout: 90_000 })
+  assert.deepEqual(await readPackageIdentity(candidate), identity)
+  await exec('/usr/bin/codesign', ['--verify', '--deep', '--strict', candidate], { timeout: 45_000 })
+  receipt.executableSha256 = createHash('sha256').update(await readFile(join(candidate, executable))).digest('hex')
+  for (const dir of [privateHome, userData, workspace, runtime]) await mkdir(dir)
+  await mkdir(codexHome)
+  await writeFile(cli, '#!/bin/sh\nif [ "$1" = --version ]; then echo "codex-cli 0.159.2"; exit 0; fi\nstty -echo -icanon\nprintf "Private Composer shell ready\\r\\n"\nexec /bin/cat\n', { mode: 0o700 })
+  await writeFile(join(userData, 'agentmux.config.json'), q({ version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private local' }],
+    workspaces: [{ id: workspaceId, hostId: 'local', kind: 'folder', name: 'Private Composer', path: workspace }],
+    executors: { composer: { label: 'Private Composer Agent', providerId: 'codex', command: cli, args: [], env: { CODEX_HOME: codexHome }, injectAgentMuxGuide: false } },
+    appearance: { terminalTheme: 'graphite' },
+    browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } },
+    notifications: { mode: 'off' } }))
+  // Clear caller, endpoint, debug and injection variables before the existing proof launcher starts a private App.
+  const sandboxEnvironment = Object.fromEntries(Object.keys(process.env).filter(name => /^(AGENTMUX_|CTXMUX_|ELECTRON_)|^NODE_OPTIONS$/u.test(name)).map(name => [name, undefined]))
+  const launch = desktopFixture({ desktopRoot, root, privateHome, children, connections, waitFor, packagedApplication: candidate,
+    environment: { ...sandboxEnvironment, HOME: privateHome, CODEX_HOME: codexHome,
+      AGENTMUX_DESKTOP_USER_DATA: userData, AGENTMUX_RUNTIME_DIRECTORY: runtime, AGENTMUX_STATE_DIRECTORY: join(runtime, 'state'),
+      AGENTMUX_MESSAGE_QUEUE_PATH: join(root, 'messages.ndjson') } })
+  receipt.phase = 'seed'
+  const first = await launch('original')
+  receipt.processes.push(first.child.pid)
+  const packagedCore = join(desktopRoot, 'node_modules/@agentmux/core/dist')
+  const { connectAgentMuxRpc } = await import(pathToFileURL(join(packagedCore, 'public-rpc-client.js')).href)
+  const { connectHostedAgentMux } = await import(pathToFileURL(join(packagedCore, 'hosted.js')).href)
+  rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(runtime, 'control.sock') } })
+  const { owner: originalOwner } = await rpc.call('runtime.owner.identity', {})
+  const zone = await waitFor('original workspace zone', async () => (await first.cdp.evaluate('window.agentmux.spatial.read()'))
+    ?.graph.zones.find(item => item.workspaceId === workspaceId))
+  const opened = await rpc.call('agent.open', { operationId: 'private-composer-original', focus: true,
+    content: { kind: 'new-agent', executorId: 'composer', executionWorkspaceId: workspaceId },
+    destination: { zoneId: zone.zoneId, newTab: true } })
+  assert.equal(opened.outcome, 'opened', q(opened))
+  const { agentSessionId } = opened.agent, { regionId, tabId } = opened.to
+  assert.ok(agentSessionId && regionId && tabId, 'Require complete original workface and identity')
+  const { run } = await first.cdp.evaluate(`window.agentmux.sessions.creation('local', ${q(agentSessionId)})`)
+  assert.ok(run?.runId, 'Read the original Run from its creation receipt')
+  receipt.original = { agentSessionId, run, regionId, tabId }
+  hosted = await connectHostedAgentMux({ rpc })
+  const observeRun = () => waitFor('same healthy PTY', async () => (await hosted.listRuns()).find(item => item.runId === run.runId && item.state === 'running'))
+  const originalRun = await observeRun()
+  assert.ok(originalRun.pid > 1)
+  receipt.original.pid = originalRun.pid
+  const scope = `[data-workbench-region-id=${q(regionId)}] [data-agent-composer]`
+  const editor = `${scope} [role="textbox"]`
+  const readDraft = probe => probe.cdp.evaluate(`document.querySelector(${q(editor)})?.textContent`)
+  const persistedDraft = probe => probe.cdp.evaluate(`(async () => JSON.parse(await window.agentmux.ui.readWorkbenchState() ?? '{}').state?.agentComposerDrafts?.[${q(agentSessionId)}])()`)
+  await waitFor('original visible editor', () => first.cdp.evaluate(`Boolean(document.querySelector(${q(editor)})?.getClientRects().length)`))
+  await first.cdp.evaluate(`document.querySelector(${q(editor)}).focus()`)
+  await first.cdp.call('Input.insertText', { text: draft })
+  await waitFor('naturally saved original draft', async () => (await persistedDraft(first)) === draft)
+  assert.equal(await readDraft(first), draft)
+  await quit(first)
+
+  receipt.phase = 'restore'
+  const second = await launch('restored')
+  receipt.processes.push(second.child.pid)
+  assert.notEqual(second.child.pid, first.child.pid)
+  await waitFor('original live workface after restart', async () => {
+    const visible = await second.cdp.evaluate(`Boolean(document.querySelector(${q(editor)})?.getClientRects().length)`)
+    if (!visible) return false
+    const original = (await second.cdp.evaluate('window.agentmux.spatial.read()'))?.graph.regions
+      .find(item => item.regionId === regionId && item.tabId === tabId)
+    if (original?.agentSessionId !== agentSessionId || original.runId !== run.runId) return false
+    const session = await second.cdp.evaluate(`(async () => (await window.agentmux.sessions.snapshot()).sessions.find(item => item.id === ${q(agentSessionId)}))()`)
+    return session?.control.run.runId === run.runId && session.processState === 'running'
+  })
+  assert.equal(await readDraft(second), draft, 'The actual editor restores the original unsent draft')
+  assert.equal(await persistedDraft(second), draft)
+  const restoredRun = await observeRun()
+  assert.equal(restoredRun.pid, originalRun.pid, 'A new process cannot substitute for the original healthy Run')
+  receipt.restored = { draft, healthyRun: { runId: restoredRun.runId, pid: restoredRun.pid } }
+  const mailbox = `${scope} .composer__mailbox`
+  await click(second.cdp, mailbox)
+  const panel = `${scope} .composer-mailbox:popover-open`
+  await waitFor('original Mailbox opens', () => second.cdp.evaluate(`Boolean(document.querySelector(${q(panel)})?.getClientRects().length)`))
+  await click(second.cdp, `${panel} [aria-label="Close mailbox"]`)
+  await waitFor('original Mailbox closes', () => second.cdp.evaluate(`!document.querySelector(${q(panel)})`))
+  assert.equal(await readDraft(second), draft)
+  receipt.restored.mailboxOpenedAndClosed = true
+  await click(second.cdp, mailbox)
+  await waitFor('original Mailbox reopens', () => second.cdp.evaluate(`Boolean(document.querySelector(${q(panel)})?.getClientRects().length)`))
+  for (const type of ['keyDown', 'keyUp']) await second.cdp.call('Input.dispatchKeyEvent', {
+    type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
+  await waitFor('original Mailbox closes by keyboard', () => second.cdp.evaluate(`!document.querySelector(${q(panel)})`))
+  assert.equal(await readDraft(second), draft)
+  receipt.restored.mailboxKeyboardDismissal = true
+
+  receipt.phase = 'teardown'
+  await hosted.stopAgent(agentSessionId, run)
+  await quit(second)
+  const { owner } = await rpc.call('runtime.owner.identity', { expectedRuntimeId: originalOwner.runtimeId })
+  assert.ok((await listProbeProcesses(-1, root)).includes(owner.processId), 'The private Runtime endpoint must name a process owned by this proof')
+  receipt.restored.runtimeId = owner.runtimeId
+  receipt.phase = 'cleanup'
+  receipt.passed = true
+} catch (error) {
+  receipt.failure = error.stack ?? String(error)
+} finally {
+  const errors = []
+  const closeApps = async () => {
+    const running = child => child.exitCode === null && child.signalCode === null
+    for (const child of children) if (running(child)) await signalOwnedProbeProcess(child.pid, root, 'SIGTERM')
+    await waitFor('private App processes exit', () => [...children].every(child => !running(child)))
+  }
+  for (const dispose of [() => hosted?.dispose(), () => rpc?.dispose(), ...[...connections].map(connection => () => connection.close()),
+    closeApps, unregisterPrivateHost, () => stopProbeProcesses(-1, root)]) {
+    try { await dispose() } catch (error) { errors.push(error.message) }
+  }
+  receipt.cleanup = { errors, remaining: null, rootRemoved: false }
+  try {
+    receipt.cleanup.remaining = await listProbeProcesses(-1, root)
+    if (!receipt.passed) {
+      for (const file of await readdir(root)) if (file.endsWith('-desktop.stderr.txt')) await copyFile(join(root, file), join(evidence, file))
+    }
+    if (!errors.length && !receipt.cleanup.remaining.length) {
+      await rm(root, { recursive: true })
+      receipt.cleanup.rootRemoved = true
+    }
+  } catch (error) { errors.push(error.message) }
+  if (!receipt.cleanup.rootRemoved) receipt.cleanup.retainedRoot = root
+  receipt.passed &&= !errors.length && receipt.cleanup.rootRemoved
+  if (!receipt.passed && !receipt.failure) receipt.failure = 'Fixture cleanup unconfirmed'
+  if (receipt.passed) receipt.phase = 'passed'
+  await writeFile(join(evidence, 'receipt.json'), q(receipt, null, 2) + '\n')
+}
+console.log(q({ passed: receipt.passed, phase: receipt.phase, failure: receipt.failure, evidence }))
+process.exitCode = receipt.passed ? 0 : 1
