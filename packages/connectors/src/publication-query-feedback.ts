@@ -48,6 +48,7 @@ export function reconcileQueryFeedback(store: PublicationStore, original: Public
       bindingId: operation.bindingId, bindingRevision: operation.bindingRevision,
       reference: operation.reference, target: operation.target, ...(operation.publicationScope ? { publicationScope: operation.publicationScope } : {}),
       payload: operation.payload, queryFeedback: operation.queryFeedback!,
+      ...(operation.inputOnlyFeedback ? { inputOnlyFeedback: true as const } : {}),
       effect: 'withdraw', predecessorOperationId: operation.operationId, fragment: { ordinal: 0, count: 1 }, state: 'pending'
     }
     store.database.prepare('INSERT INTO connector_publication_operation (operation_id,projection_id,source_revision,fragment_ordinal,binding_id,binding_revision,operation_json,state) VALUES (?,?,?,?,?,?,?,?)')
@@ -82,6 +83,7 @@ export function queueQueryFeedback(store: PublicationStore, boundary: Publicatio
     target: { connectionId: boundary.connectionId, application: boundary.application, externalConversationId: boundary.externalConversationId },
     publicationScope: boundary.scope.publication, payload, queryFeedback: { stage, ingressId: query.ingressId, messageId: query.externalMessageId },
     ...(stage === 'received' ? { queryPending: true as const } : {}),
+    ...(boundary.inputOnly ? { inputOnlyFeedback: true as const } : {}),
     effect: 'upsert', fragment: { ordinal: 0, count: 1 }, state: 'pending'
   }
   store.database.prepare('INSERT INTO connector_publication_operation (operation_id,projection_id,source_revision,fragment_ordinal,binding_id,binding_revision,operation_json,state) VALUES (?,?,?,?,?,?,?,?)')

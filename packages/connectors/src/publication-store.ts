@@ -22,7 +22,7 @@ import { sameRoomPublication, type RoomBindingReadPort, parseConnectionDeliveryR
 import { parseConversationChangesPageForWindow, parseConversationUnit, parseConversationUnitsForPage, parseConversationCheckpoint, conversationContentRevision, conversationRecordId, conversationSourceKey, conversationQuestionIdentity, conversationInputAdoptionEdges, mergeConversationInputAdoptionContexts, conversationInputIdentity, conversationNativeInputWitness, type ConversationInputWitness, type ConversationQuestionIdentity, type ConversationContentRef, type ConversationUnit, type ConversationChangesPage, type ConversationCheckpoint, type ConversationItemRef, type ConversationRef } from '@agentmux/core/conversation'
 
 /** The immutable authorized audience; presentation and current focus are deliberately absent. */
-export type PublicationBoundary = Pick<RoomBinding, 'bindingId' | 'revision' | 'connectionId' | 'application' | 'executionHostId' | 'agentSessionId' | 'externalConversationId' | 'sourceCheckpoints' | 'sourceFrontier' | 'publicationOrigin' | 'scope' | 'executionRuntimeId' | 'inputTarget' | 'publicationBoundary'>
+export type PublicationBoundary = Pick<RoomBinding, 'bindingId' | 'revision' | 'connectionId' | 'application' | 'executionHostId' | 'agentSessionId' | 'externalConversationId' | 'sourceCheckpoints' | 'sourceFrontier' | 'publicationOrigin' | 'scope' | 'executionRuntimeId' | 'inputTarget' | 'publicationBoundary' | 'inputOnly'>
 /** Exact original recipient, independent of current connection aliases and Binding generations. */
 export type PublicationContextRecipient = {
   application: PublicationBoundary['application']; externalConversationId: string; hostId: string; agentSessionId: string
@@ -90,6 +90,8 @@ export type PublicationOperation = Omit<ConnectionDelivery, 'retrySource' | 'las
   originalMessage?: Pick<PublicationOriginalMessage, 'messageId' | 'senderSessionId' | 'notificationId'>
   /** Private unfinished receipt observation; never an input state or a platform effect state. */
   queryPending?: true
+  /** Only the exact original query reaction may publish from an input-only admission. */
+  inputOnlyFeedback?: true
   /** Original qualified adoption proof retained with its effect for later turn completion. */
   queryTurn?: import('@agentmux/core/conversation').ConversationInputWitness
   queryCompletion?: { record: ConversationItemRef; revision: string }
@@ -107,7 +109,7 @@ export type PublicationOperation = Omit<ConnectionDelivery, 'retrySource' | 'las
 /** Reuse the original public receipt codec without accepting private request or body fields. */
 const parseReceipt = parseConnectionDeliveryReceipt
 export function publicDelivery(operation: PublicationOperation): ConnectionDelivery {
-  const { continuations: _continuations, rateLimitScopes: _rateLimitScopes, rateLimit: _rateLimit, payload: _payload, publicationScope: _scope, prepared: _prepared, attempt: _attempt, sourceRecords: _records, sourceProofs: _proofs, originalMessage: _originalMessage, uploads: _uploads, presentationTime: _presentationTime, speaker: _speaker, avatarUploads: _avatarUploads, avatarSource: _avatarSource, queryTurn: _queryTurn, queryCompletion: _queryCompletion, queryPending: _queryPending, cardPreparation, cardSequence: _cardSequence, portrait, ...delivery } = operation
+  const { continuations: _continuations, rateLimitScopes: _rateLimitScopes, rateLimit: _rateLimit, payload: _payload, publicationScope: _scope, prepared: _prepared, attempt: _attempt, sourceRecords: _records, sourceProofs: _proofs, originalMessage: _originalMessage, uploads: _uploads, presentationTime: _presentationTime, speaker: _speaker, avatarUploads: _avatarUploads, avatarSource: _avatarSource, queryTurn: _queryTurn, queryCompletion: _queryCompletion, queryPending: _queryPending, inputOnlyFeedback: _inputOnlyFeedback, cardPreparation, cardSequence: _cardSequence, portrait, ...delivery } = operation
   const last = operation.uploads?.at(-1)
   return parseConnectionDelivery({ ...delivery, ...(cardPreparation || portrait ? { presentation: {
     ...(cardPreparation ? { entity: { state: cardPreparation.receipt.state, ...('reason' in cardPreparation.receipt ? { reason: cardPreparation.receipt.reason } : {}) } } : {}),
@@ -233,6 +235,7 @@ function representationFragments(value: RepresentationPayload | QuestionRepresen
 const recoverableGapPredicate = "json_extract(decision_json,'$.kind')='gap' AND json_extract(decision_json,'$.state')='unresolved' AND json_extract(decision_json,'$.gap.reason') IN ('resource-unavailable','version-unavailable') AND json_type(decision_json,'$.gap.anchor')='object' AND (json_extract(decision_json,'$.gap.code')='PUBLICATION_A2A_ORIGINAL_UNAVAILABLE' OR (json_type(decision_json,'$.gap.part')='object' AND json_type(decision_json,'$.gap.event')='object'))"
 const rateLimitSourcePredicate = "state='not-applied' AND json_extract(operation_json,'$.reason')='rate-limited' AND json_type(operation_json,'$.prepared')='object' AND json_extract(operation_json,'$.rateLimit.source.kind')='message' AND json_extract(operation_json,'$.rateLimit.source.attempt')=json_extract(operation_json,'$.attempt')"
 const moteReplyOpen = `json_extract(operation_json,'$.reference.source.kind')='mote-chat-reply' AND (state IN ('pending','dispatching','unknown') OR (${rateLimitSourcePredicate}))`
+const inputOnlyFeedbackOpen = `json_extract(operation_json,'$.inputOnlyFeedback')=1 AND (state IN ('pending','dispatching','unknown') OR json_extract(operation_json,'$.queryPending')=1 OR (${rateLimitSourcePredicate}))`
 const rateLimitOtherScope = "CASE WHEN json_extract(operation_json,'$.rateLimit.scopeKey')=json_extract(operation_json,'$.rateLimitScopes.request') THEN COALESCE(json_extract(operation_json,'$.rateLimitScopes.conversation'),'') ELSE json_extract(operation_json,'$.rateLimitScopes.request') END"
 export type NativePublicationRecovery = {
   id: string; phase: 'clearing' | 'qualifying' | 'scanning' | 'validating' | 'awaiting-review' | 'replaying' | 'complete' | 'blocked'; reviewOperationId?: string; reviewApproved?: true; effectAfter: number; validatedAfter: number; nativeScanned?: true; original: ConversationCheckpoint;
@@ -356,6 +359,7 @@ export class PublicationStore {
         WHERE json_extract(operation_json,'$.payload.kind')='binding-lifecycle'
           AND state IN ('pending','dispatching','unknown');
       CREATE INDEX IF NOT EXISTS connector_publication_mote_reply ON connector_publication_operation(ordinal) WHERE ${moteReplyOpen};
+      CREATE INDEX IF NOT EXISTS connector_publication_input_only_feedback ON connector_publication_operation(ordinal) WHERE ${inputOnlyFeedbackOpen};
     `)
     // Preserve T2 in-flight rows; its complete preflight qualified public identities.
     if (!database.prepare('PRAGMA table_info(connector_publication_native_recovery_record)').all().some(column => column.name === 'identity_qualified'))
@@ -609,6 +613,9 @@ export class PublicationStore {
         .run(operationId, projectionId, sourceRevision, ordinal, relationship.bindingId, relationship.revision, encode(operation), 'pending')
       return operationId
     })
+  }
+  pendingInputOnlyFeedback(): PublicationOperation[] {
+    return this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation WHERE ${inputOnlyFeedbackOpen} ORDER BY ordinal`).all().map(row => this.read(row)!)
   }
   pendingMoteReplies(): PublicationOperation[] {
     return this.database.prepare(`SELECT operation_json,state FROM connector_publication_operation INDEXED BY connector_publication_mote_reply WHERE ${moteReplyOpen} AND ordinal IN (SELECT MIN(ordinal) FROM connector_publication_operation INDEXED BY connector_publication_mote_reply WHERE ${moteReplyOpen} GROUP BY projection_id) ORDER BY ordinal`).all().map(row => this.read(row)!)

@@ -75,7 +75,9 @@ export class PublicationQueryInputObserver {
     this.dirty = true
     if (this.work) return
     this.work = Promise.resolve().then(async () => {
-      this.stop ??= this.port.observe(this.binding, () => this.wake()) // Subscribe before the first cut.
+      // Subscribe before reading; recovery can still inspect a single known input when its observer is unavailable.
+      try { this.stop ??= this.port.observe(this.binding, () => this.wake()) }
+      catch (error) { if (!this.binding.inputOnly) throw error }
       while (this.dirty && !this.signal.aborted && this.authorized()) {
         this.dirty = false
         await this.pass()
@@ -91,7 +93,7 @@ export class PublicationQueryInputObserver {
     try { const result = await value; if (expired || this.signal.aborted || !this.authorized()) throw Error('Original query observation ended'); return result }
     finally { clearTimeout(timer) }
   }
-  private async pass(): Promise<void> {
+  private async readChanges(): Promise<void> {
     let position = this.store.queryInputPosition(this.binding)
     do {
       const input: AgentInputChangesRead = { agentSessionId: this.binding.agentSessionId, ...position, limit: 25 }
@@ -101,6 +103,10 @@ export class PublicationQueryInputObserver {
       await new Promise<void>(resolve => setImmediate(resolve))
       if (!page.nextCursor) break
     } while (!this.signal.aborted && this.authorized())
+  }
+  private async pass(): Promise<void> {
+    // A per-message Main binding points to an existing Outbox anchor. The rest of Main's input stream is outside its scope.
+    if (!this.binding.inputOnly) await this.readChanges()
     let after = 0, through: number | undefined
     do {
       const page = this.store.queryInputPending(this.binding, after, through)

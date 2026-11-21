@@ -162,7 +162,16 @@ export class PublicationHost implements ConnectionDeliveryPort {
   receiveQuery(binding: RoomBinding, record: import('@agentmux/core/connections').ConnectionIngressMessage, directAdmission?: () => boolean): void {
     const lane = this.lanes.get(binding.bindingId)
     try {
-      if (!this.authorized(binding) || this.options.connections.publicationAdapter(binding.connectionId)?.queryFeedback !== true) return
+      if (this.options.connections.publicationAdapter(binding.connectionId)?.queryFeedback !== true) return
+      if (binding.inputOnly) {
+        // This is the ingress owner's exact binding, not a conversation publication lane.
+        if (record.conversationKind === 'direct' && this.options.queryInput?.authorized(record, binding)) {
+          this.store.queueQueryReceived(binding, record, binding)
+          this.wakeNotices()
+        }
+        return
+      }
+      if (!this.authorized(binding)) return
       // Direct intake is tied to its original ready admission, not today's latest audience.
       if (record.conversationKind === 'direct' && !directAdmission?.()) return
       const original = readRoomPublicationBinding(this.options.bindings, binding)
@@ -193,6 +202,12 @@ export class PublicationHost implements ConnectionDeliveryPort {
   private noticeAuthorized(notice: PublicationOperation): boolean {
     if (this.closed) return false
     const source = notice.reference.source
+    if (notice.inputOnlyFeedback && notice.payload.kind === 'query-feedback' && notice.queryFeedback &&
+        source.kind === 'ingress' && source.ingressId === notice.queryFeedback.ingressId &&
+        notice.payload.messageId === notice.queryFeedback.messageId && notice.payload.stage === notice.queryFeedback.stage) {
+      const current = this.options.bindings.readCurrent(notice.bindingId)
+      return !!this.options.queryInput && current?.inputOnly === true && current.revision === notice.bindingRevision && this.noticeTarget(notice) && this.queryAuthorized(notice, current)
+    }
     if (source.kind === 'mote-chat-reply') {
       const original = this.options.bindings.readMoteReply?.(source.operationId), ordinal = notice.fragment.ordinal
       if (!original || original.bindingId !== notice.bindingId || original.ingressId !== source.ingressId || original.deliveryOperationIds[ordinal] !== notice.operationId ||
@@ -215,7 +230,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
   }
   private refreshNotices(): void {
     let pending: PublicationOperation[]
-    try { pending = [...this.store.pendingBindingNotices(), ...this.store.pendingMoteReplies()] } catch { for (const lane of this.notices.values()) lane.observation = { state: 'unavailable', reason: 'storage-unconfirmed' }; return }
+    try { pending = [...this.store.pendingBindingNotices(), ...this.store.pendingMoteReplies(), ...this.store.pendingInputOnlyFeedback()] } catch { for (const lane of this.notices.values()) lane.observation = { state: 'unavailable', reason: 'storage-unconfirmed' }; return }
     const ids = new Set(pending.map(item => item.operationId))
     for (const [id, lane] of this.notices) if (!ids.has(id)) { lane.abort.abort(); this.notices.delete(id) }
     for (const notice of pending) {
@@ -227,10 +242,16 @@ export class PublicationHost implements ConnectionDeliveryPort {
         lane = { binding, notice, abort: new AbortController(), dirty: false, observation: { state: 'unknown', reason: 'not-started' } }
         this.notices.set(notice.operationId, lane)
       }
+      if (notice.inputOnlyFeedback && notice.queryPending && this.options.queryInput) {
+        const binding = lane.binding
+        lane.queryInput ??= new PublicationQueryInputObserver(this.store, binding, this.options.queryInput, lane.abort.signal,
+          () => this.noticeAuthorized(notice), () => { if (!this.store.inspect(notice.operationId)?.queryPending) this.wakeNotices() })
+        lane.queryInput.wake()
+      }
       this.wake(lane)
     }
   }
-  /** Wake only original committed authored/lifecycle effects; never a Main history reader. */
+  /** Wake only explicitly scoped effects; never a Main history reader. */
   wakeNotices(): void { if (!this.closed) this.refreshNotices() }
   private wake(lane: Lane): void {
     if (this.closed || lane.abort.signal.aborted) return
@@ -249,7 +270,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
       const adapter = this.options.connections.publicationAdapter(lane.notice.target.connectionId)
       if (!adapter) { lane.observation = { state: 'unavailable', reason: 'adapter-unavailable' }; return }
       if (!this.noticeAuthorized(lane.notice)) { lane.observation = { state: 'unavailable', reason: 'source-unconfirmed' }; return }
-      if (lane.notice.reference.source.kind === 'mote-chat-reply') for (const original of this.store.rateLimitSources(lane.binding, undefined, 25).operations) {
+      if (lane.notice.inputOnlyFeedback || lane.notice.reference.source.kind === 'mote-chat-reply') for (const original of this.store.rateLimitSources(lane.binding, undefined, 25).operations) {
         if (original.projectionId === lane.notice.projectionId && original.rateLimit) this.store.retry({ operationId: original.operationId, source: original.rateLimit.source }, () => this.noticeAuthorized(lane.notice!))
       }
       this.reconcile(lane, adapter, lane.notice.projectionId)
@@ -737,9 +758,13 @@ export class PublicationHost implements ConnectionDeliveryPort {
       .finally(() => { lane.inspection = undefined })
   }
   private queryAuthorized(operation: PublicationOperation, binding: RoomBinding): boolean {
-    if (!operation.queryFeedback || operation.queryFeedback.stage === 'received' || !this.options.queryInput) return true
+    if (!operation.queryFeedback || (operation.queryFeedback.stage === 'received' && !operation.inputOnlyFeedback) || !this.options.queryInput) return true
     const row = this.store.database.prepare('SELECT record_json FROM connection_ingress_message WHERE ingress_id=?').get(operation.queryFeedback.ingressId)
-    return !!row && this.options.queryInput.authorized(JSON.parse(String(row.record_json)), binding)
+    if (!row) return false
+    const query = JSON.parse(String(row.record_json)) as import('@agentmux/core/connections').ConnectionIngressMessage
+    return (!operation.inputOnlyFeedback || query.conversationKind === 'direct' && query.externalMessageId === operation.queryFeedback.messageId &&
+      (!query.input || query.input.author.bindingId === binding.bindingId && query.input.author.bindingRevision === binding.revision)) &&
+      this.options.queryInput.authorized(query, binding)
   }
   private wakePortraitUpload(operationId: string): void {
     if (this.closed) return
@@ -990,6 +1015,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
       // A late authoritative receipt can settle this same identity after timeout, never launch another effect.
       effect.then(receipt => {
         try { settle(receipt) } catch { try { settle({ state: 'unknown', reason: 'effect-unconfirmed' }) } catch { /* Retain an authoritative outcome or unconfirmed storage. */ } }
+        if (claimed.inputOnlyFeedback && claimed.queryFeedback?.stage === 'dispatched' && receipt.state === 'confirmed') this.wakeNotices()
         this.wake(lane)
       }, () => {})
       try { await this.until(effect, dispatchSignal); if (signal.aborted) return }
@@ -1107,7 +1133,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
     if (this.closed) throw new AgentMuxError('The original publication owner closed during authorization. Its original outcome is retained.', 'PUBLICATION_OWNER_UNAVAILABLE')
     const original = this.store.inspect(input.operationId)
     if (!original) throw new AgentMuxError('The original publication operation is unknown.', 'UNKNOWN_PUBLICATION_OPERATION')
-    const result = this.store.retry(input, () => !this.closed && (original.payload.kind === 'binding-lifecycle' || original.reference.source.kind === 'mote-chat-reply' ? this.noticeAuthorized(original) : this.options.bindings.publicationAuthority(original.bindingId, original.bindingRevision).authorized))
+    const result = this.store.retry(input, () => !this.closed && (original.inputOnlyFeedback || original.payload.kind === 'binding-lifecycle' || original.reference.source.kind === 'mote-chat-reply' ? this.noticeAuthorized(original) : this.options.bindings.publicationAuthority(original.bindingId, original.bindingRevision).authorized))
     if (result.accepted) this.refresh()
     return { delivery: this.store.delivery(result.operation), continuation: result.continuation }
   }
