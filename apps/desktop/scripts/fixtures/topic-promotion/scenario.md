@@ -1,4 +1,4 @@
-# Topic 晋升为 Mote Club：真实 Renderer 场景
+# Topic 晋升为 Mote：真实 Renderer 场景
 
 来源：[伙伴从哪里来](../../../../../docs/design/behavior/companions-from-work.md)、[Mote 晋升呈现](../../../../../docs/design/presentation/motes-and-coordination.md)。
 

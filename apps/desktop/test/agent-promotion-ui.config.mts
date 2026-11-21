@@ -5,7 +5,7 @@ import { relative } from 'node:path'
 import { bundleIdentityRuntime } from '../../../packages/identity/scripts/runtime-bundle.mjs'
 import { aliases, installedDependency, root } from '../scripts/fixtures/settings-resource-library/environment.mjs'
 const mutations = {
-  'settings-save': ['components/settings/TopicDirectorySettingsPane.tsx', 'promotion: { ...current.promotion, enabled }', 'promotion: { ...current.promotion, enabled: true }'],
+  'settings-save': ['components/settings/PromotionSettingsPane.tsx', 'promotion: { ...current.promotion, enabled }', 'promotion: { ...current.promotion, enabled: true }'],
   'header-menu': ['components/AgentRegionHeader.tsx', 'onPromote={promotion.open ? () => { handoffFocus.current = true; promotion.open?.() } : undefined}', 'onPromote={undefined}'],
   'shared-owner': ['lib/use-agent-promotion.tsx', "actionId: 'mote-promotion'", "actionId: 'take-over'"]
 } as const

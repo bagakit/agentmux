@@ -5,9 +5,9 @@ import { relative } from 'node:path'
 import source from './agent-promotion-ui.config.mts'
 
 const variants = {
-  'clubs-entry-disconnected': ['components/settings/TopicDirectorySettingsPane.tsx', 'onClose(); requestPmoTeamsTopicFloatingOpen()', 'onClose()'],
+  'clubs-entry-disconnected': ['components/settings/PromotionSettingsPane.tsx', 'onClose(); requestPmoTeamsTopicFloatingOpen()', 'onClose()'],
   'topic-original-operation-replaced': ['components/TopicPromotionDialog.tsx', "setReceipt(result.promotion); setPhase('ready')", "operation.current = mintObjectId(); setReceipt(result.promotion); setPhase('ready')"],
-  'topic-club-action-hidden': ['components/TopicContextMenu.tsx', "'Promote to Mote Club…'", "'Promote to Mote…'"]
+  'topic-mote-action-misnamed': ['components/TopicContextMenu.tsx', "'Promote to Mote…'", "'Promote to Mote Club…'"]
 } as const
 const mutation = process.env.PROMOTION_CLUB_MUTANT as keyof typeof variants | undefined
 if (mutation && !variants[mutation]) throw Error('Choose an exact Club-surface mutation')

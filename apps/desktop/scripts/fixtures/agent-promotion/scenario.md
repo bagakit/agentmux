@@ -4,7 +4,7 @@ Production consumers: AgentRegionHeader → AgentMenuContent and TopicActionsMen
 
 Capture: `node apps/desktop/scripts/fixtures/agent-promotion/capture.mjs`.
 
-Cover normal and narrow settings (allowed/off/saved), light settings, and the actual Agent and Topic menus. `--settings-only` retains the four original Settings scenes. Preserve original Session/Run/cwd, Tabs/layouts and input/draft; capture never operates user data.
+Cover wide and narrow settings, light appearance, and the actual Agent and Topic menus. `--settings-only` captures the enabled policy, the disabled save draft, the saved result and the transfer routes reached by scrolling. Preserve original Session/Run/cwd, Tabs/layouts and input/draft. The capture uses a private data directory.
 
 Built-in Agent Takeover selection, progress, unknown/partial recovery and retirement now use the shared Takeover probe and the `takeover-flow`/`takeover-flow-main` tests. This fixture does not open the removed association Dialog, create an association, or sign that separate capability.
 

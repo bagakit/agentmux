@@ -7,7 +7,7 @@ import { composerConfig, composerDOM, composerSession } from './helpers/composer
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { applyConfigEdit } from '../src/shared/config-edit'
-import { TopicDirectorySettingsPane } from '../src/renderer/src/components/settings/TopicDirectorySettingsPane'
+import { PromotionSettingsPane } from '../src/renderer/src/components/settings/PromotionSettingsPane'
 import { AgentRegionHeader } from '../src/renderer/src/components/AgentRegionHeader'
 import { TopicActionsMenu } from '../src/renderer/src/components/TopicContextMenu'
 import { WorkbenchPresentationContext } from '../src/renderer/src/lib/workbench-presentation'
@@ -25,7 +25,7 @@ it('Promotion saves the original policy while preserving Agent work', async () =
   const write = vi.spyOn(api.config, 'save').mockImplementation(async (requested, expected) => {
     const saved = applyConfigEdit(useAppStore.getState().config!, expected!, requested); useAppStore.setState({ config: saved }); return saved
   })
-  await dom.render(<TopicDirectorySettingsPane config={useAppStore.getState().config!} onClose={() => {}} promotion />)
+  await dom.render(<PromotionSettingsPane config={useAppStore.getState().config!} onClose={() => {}} />)
   await act(async () => dom.container.querySelector<HTMLInputElement>('[aria-label="Allow promotion"]')!.click())
   const save = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Save Promotion settings')!
   await act(async () => save.click())
@@ -56,7 +56,7 @@ it('the Topic menu uses the same Promotion symbol while retaining its original T
     onRename={() => {}} onReveal={() => {}} onTogglePin={() => {}} onEditWiki={() => {}} />)
   const trigger = document.querySelector<HTMLButtonElement>('button')!
   await act(async () => { trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })); trigger.click() })
-  const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Promote to Mote Club…')!
+  const entry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Promote to Mote…')!
   expect(entry.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe('object.promotion')
   await act(async () => entry.click())
   await vi.waitFor(() => expect(promote).toHaveBeenCalledOnce())

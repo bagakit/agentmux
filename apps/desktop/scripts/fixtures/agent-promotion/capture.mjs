@@ -69,7 +69,7 @@ try {
   assert.equal(receipt.actual.passed,true, JSON.stringify(receipt.actual))
   receipt.frames = await Promise.all(receipt.actual.frames.map(async frame => ({ ...frame, sha256: hash(await readFile(join(evidence,frame.file))) })))
   assert.ok(receipt.frames.length > 0, 'The selected real Renderer scenes are nonempty')
-  const requiredConsumers = ['SettingsPanel.tsx', 'TopicDirectorySettingsPane.tsx', 'store.ts',
+  const requiredConsumers = ['SettingsPanel.tsx', 'PromotionSettingsPane.tsx', 'store.ts',
     ...(settingsOnly ? [] : ['AgentRegionHeader.tsx', 'AgentMenuContent.tsx', 'TopicContextMenu.tsx'])]
   for(const suffix of requiredConsumers) assert.ok(Object.keys(inputs).some(path=>path.endsWith('/'+suffix)), 'Actual consumer loaded: '+suffix)
   receipt.passed = true
