@@ -116,7 +116,7 @@ it.each([1, 100, 1000])('public list copies only the exact target with %i unrela
   f.store.save.mockClear()
   const copies = vi.spyOn(globalThis, 'structuredClone')
   const result = await f.manager.callProgress('agent.progress.list', { target }, person)
-  expect(result.loops).toEqual([original])
+  expect(result.loops).toEqual([original, sameTargetGoal])
   expect(copies.mock.calls.map(([value]) => (value as ContinuousProgressLoop).loopId)).toEqual([
     original.loopId, sameTargetSchedule.loopId, sameTargetGoal.loopId
   ])
@@ -168,17 +168,21 @@ it('unknown resumed delivery keeps its original operation and pauses without aut
   expect(f.exact('original').pendingCompletion).toEqual(result.loop.pendingCompletion)
 })
 
-it('known client input veto rejects explicit resume while preserving the original paused loop', async () => {
+it('explicit resume saves the original loop and only its immediate check yields occupied input', async () => {
   const original = record('original', { status: 'paused' }), f = await fixture([original]); f.occupied.add('original')
-  await expect(f.action('original', 'resume', 'explicit-resume')).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
-  expect(f.exact('original')).toEqual(original); expect(f.submitted).toEqual([])
+  expect((await f.action('original', 'resume', 'explicit-resume')).loop).toMatchObject({ status: 'active', lastOutcome: 'skipped', lastDecision: 'user-input-changed' })
+  expect(f.submitted).toEqual([])
+  f.occupied.delete('original')
+  await f.manager.check(f.exact('original').nextCheckAt)
+  expect(f.exact('original')).toMatchObject({ status: 'active', lastOutcome: 'sent' })
+  expect(f.submitted).toHaveLength(1)
 })
 
 it('concurrent public checks each evaluate their own exact target after an older timer check', async () => {
   const f = await fixture([record('old', { nextCheckAt: 0 }), record('a'), record('b')])
   const gate = f.hold('old'), old = f.manager.check(100, 'old'); await gate.entered.promise
   const a = f.action('a', 'check', 'explicit-a'), b = f.action('b', 'check', 'explicit-b')
-  await vi.waitFor(() => expect(f.observed.filter(value => value.tickId.startsWith('explicit-'))).toHaveLength(2), { interval: 1 })
+  await vi.waitFor(() => expect(f.submitted.map(value => value.loop.loopId).sort()).toEqual(['a', 'b']), { interval: 1 })
   gate.release.resolve()
   const [, aResult, bResult] = await Promise.all([old, a, b])
   expect(aResult.loop).toMatchObject({ lastOutcome: 'sent', lastTickAt: 100 })
@@ -187,7 +191,7 @@ it('concurrent public checks each evaluate their own exact target after an older
   expect(new Set(f.submitted.map(value => value.operationId)).size).toBe(3)
 })
 
-it.each(['check', 'resume'] as const)('preparing public %s cannot cross a newer input cancellation even after a later explicit activation', async action => {
+it.each(['check', 'resume'] as const)('preparing public %s yields the check without replacing the later lifecycle choice', async action => {
   const f = await fixture([record('original', { status: action === 'resume' ? 'paused' : 'active' })])
   const gate = f.hold('original')
   const pending = f.action('original', action, 'original-action').then(value => ({ value }), error => ({ error }))
@@ -196,9 +200,8 @@ it.each(['check', 'resume'] as const)('preparing public %s cannot cross a newer 
   await f.manager.pause('original', 'Newer explicit input')
   await f.manager.resume('original')
   gate.release.resolve()
-  expect(await pending).toMatchObject({ error: { code: 'CONTROL_REQUEST_CONFLICT' } })
+  expect(await pending).toMatchObject({ value: { loop: { status: 'active', lastOutcome: 'skipped' } } })
   expect(f.exact('original')).toMatchObject({ status: 'active' })
-  expect(f.exact('original').lastTickId).toBeUndefined()
   expect(f.submitted.map(value => value.loop.loopId)).toEqual([])
 })
 
@@ -231,7 +234,7 @@ it('paused check stays explicit and shared resume does not change Goal or schedu
 it('a preparing Goal check retains its original activation fence and Goal resume keeps its interval', async () => {
   const goalLoop = record('goal', { revision: 1, taskSource: { kind: 'goal', goalId: 'goal', alignmentRevision: 1 } })
   goalLoop.initialDelivery = { operationId: 'original-start', prompt: goalLoop.prompt, condition: agentPromptCondition(observation(goalLoop, 'initial').session), state: 'confirmed', startedAt: 0 }
-  const goals: GoalProgressOwner = { inspectInitial: async () => 'confirmed', read: async () => ({ id: 'goal', title: 'Original goal', description: 'Original scope', status: 'in_progress', sessionIds: ['goal'], assigneeSessionIds: ['goal'], supervisorSessionId: null, alignment: { revision: 1, confirmedAt: 1, criteria: [] } }) }
+  const goals: GoalProgressOwner = { inspectInitial: async () => 'confirmed', read: async () => ({ id: 'goal', title: 'Original goal', description: 'Original scope', status: 'in_progress', sessionIds: ['goal'], assigneeSessionIds: ['goal'], supervisorSessionId: 'goal', alignment: { revision: 1, confirmedAt: 1, criteria: [] } }) }
   const f = await fixture([record('old', { nextCheckAt: 0 }), goalLoop], { goals })
   await f.manager.pause('goal')
   const resumed = await f.manager.goalAction('goal', 'goal', 'resume', 1, 'goal-resume', person)

@@ -67,22 +67,22 @@ it('exact target lookup and cancellation never enumerate unrelated loop records,
   values.mockRestore()
 })
 
-it('one input edge pauses continuation and retains active and explicitly paused schedules', async () => {
+it('one input edge leaves ordinary continuation and saved arrangements in their original states', async () => {
   const savedSchedules = schedules(), foreign = record('foreign', { hostId: 'foreign' }), stopped = record('stopped', { status: 'stopped' })
   savedSchedules[1] = { ...savedSchedules[1]!, status: 'paused', pause: { reason: 'manual', pausedAt: 1, episodeId: 'original-explicit-pause' } }
   const records = [record('progress'), ...savedSchedules, foreign, stopped], f = await fixture(records)
   const result = await f.owner.pause(input, person)
-  expect(result.receipt).toMatchObject({ status: 'confirmed', pausedLoopIds: ['progress'], disabledIntentIds: [], issues: [] })
-  expect(f.save).toHaveBeenCalledOnce()
+  expect(result.receipt).toMatchObject({ status: 'confirmed', pausedLoopIds: [], disabledIntentIds: [], issues: [] })
+  expect(f.save).not.toHaveBeenCalled()
   const persisted = await f.store.load()
   expect(persisted).toHaveLength(records.length)
-  expect(persisted[0]?.status).toBe('paused')
+  expect(persisted[0]?.status).toBe('active')
   expect(persisted.slice(1)).toEqual([...savedSchedules, foreign, stopped])
   expect(f.future).not.toHaveBeenCalled()
   expect(f.cancel).toHaveBeenCalledExactlyOnceWith({ kind: 'agent', hostId: 'local', agentSessionId: target.agentSessionId, run: input.expectedRun })
   expect(await f.owner.inspect(input, person)).toEqual(result)
   expect(await f.owner.pause(input, person)).toEqual(result)
-  expect(f.save).toHaveBeenCalledOnce(); expect(f.future).not.toHaveBeenCalled(); expect(f.tick).not.toHaveBeenCalled()
+  expect(f.save).not.toHaveBeenCalled(); expect(f.future).not.toHaveBeenCalled(); expect(f.tick).not.toHaveBeenCalled()
 })
 
 it('an input edge writes no schedule state and does not call the future intent owner', async () => {
@@ -160,109 +160,83 @@ it('yields a saved preparation during the production delivery preflight before c
   } finally { released.resolve(); await checking.catch(() => {}) }
 })
 
-it('does not cancel a due occurrence after its original input owner has started', async () => {
-  const schedule = dueSchedule(), entered = Promise.withResolvers<void>(), released = Promise.withResolvers<void>()
+it.each(['schedule', 'progress'])('does not cancel due %s after its original input owner has started', async kind => {
+  const loop = kind === 'schedule' ? dueSchedule() : record('progress', { nextCheckAt: 100 })
+  const entered = Promise.withResolvers<void>(), released = Promise.withResolvers<void>()
   let originalSignal: AbortSignal | undefined
-  const f = await fixture([schedule], { observe: readySchedule, tick: async (_loop, _operation, _current, signal, onDispatch) => {
+  const f = await fixture([loop], { observe: readySchedule, tick: async (_loop, _operation, _current, signal, onDispatch) => {
     onDispatch()
     originalSignal = signal
     entered.resolve(); await released.promise
     return 'sent'
   } })
-  const checking = f.manager.checkNow(schedule.loopId)
+  const checking = f.manager.checkNow(loop.loopId)
   try {
     await entered.promise
     const before = f.manager.list(target)[0]
-    expect(before?.lastInputRef).toBeTruthy()
+    expect(before?.pendingCompletion).toBeTruthy()
     expect((await f.owner.pause(input, person)).receipt?.status).toBe('confirmed')
     expect(originalSignal?.aborted).toBe(false)
     expect(f.manager.list(target)[0]).toEqual(before)
     released.resolve()
-    expect(await checking).toMatchObject({ lastOutcome: 'sent', lastInputRef: before?.lastInputRef, status: 'stopped' })
+    expect(await checking).toMatchObject({ lastOutcome: 'sent', status: kind === 'schedule' ? 'stopped' : 'active' })
   } finally { released.resolve(); await checking.catch(() => {}) }
 })
 
-it('one failing loop observer cannot swallow a separate continuation pause result', async () => {
-  const [schedule] = schedules(), f = await fixture([record('progress'), record('next'), schedule!])
-  const unsubscribe = f.manager.subscribe(loop => { if (loop.loopId === 'progress') throw Error('Original observer failure') })
-  try {
-    const result = await f.owner.pause(input, person)
-    expect(result.receipt).toMatchObject({ status: 'unknown', pausedLoopIds: ['next'], issues: [{ message: 'Original observer failure' }] })
-    expect(f.save).toHaveBeenCalledOnce()
-    expect(f.future).not.toHaveBeenCalled()
-    expect((await f.store.load()).map(loop => loop.status)).toEqual(['paused', 'paused', 'active'])
-  } finally { unsubscribe() }
-})
-
-it('failed persistence remains unknown until a new explicit pause actually saves the original paused records', async () => {
-  const records = [record('first'), record('second')], f = await fixture(records)
+it('an explicit schedule pause confirms the original operation after a failed save', async () => {
+  const [schedule] = schedules(), ordinary = record('ordinary')
+  const f = await fixture([schedule!, ordinary])
+  const pause = { scheduleId: schedule!.loopId, operationId: 'pause-original-schedule', expectedRevision: schedule!.revision ?? 0 }
   f.save.mockRejectedValueOnce(Error('Original store unavailable'))
-  const first = await f.owner.pause(input, person)
-  expect(first.receipt).toMatchObject({ status: 'unknown', pausedLoopIds: [], issues: [{ message: 'Original store unavailable' }, { message: 'Original store unavailable' }] })
-  expect(f.manager.list(target).map(loop => loop.status)).toEqual(['paused', 'paused'])
-  expect(await f.store.load()).toEqual(records)
-  expect(await f.owner.pause(input, person)).toEqual(first); expect(f.save).toHaveBeenCalledOnce()
-  const next = { ...input, operationId: 'explicit-pause-after-repair' }
-  const confirmed = await f.owner.pause(next, person)
-  expect(confirmed.receipt).toMatchObject({ status: 'confirmed', pausedLoopIds: records.map(loop => loop.loopId), issues: [] })
-  expect(f.save).toHaveBeenCalledTimes(2)
-  expect((await f.store.load()).map(loop => loop.status)).toEqual(['paused', 'paused'])
-  expect(await f.owner.inspect(input, person)).toEqual(first)
-  expect(await f.owner.inspect(next, person)).toEqual(confirmed)
+
+  await expect(f.manager.call('schedule.pause', pause, person)).rejects.toThrow('Original store unavailable')
+  expect(await f.store.load()).toEqual([schedule, ordinary])
+  expect(f.future).not.toHaveBeenCalled()
+
+  const result = await f.manager.call('schedule.pause', pause, person)
+  expect(result).toMatchObject({ diskDurability: 'confirmed', schedule: { status: 'paused', pause: { reason: 'manual' }, lastMutation: { operationId: pause.operationId, expectedRevision: pause.expectedRevision, phase: 'settled' } } })
+  expect(await f.store.load()).toEqual([result.schedule, ordinary])
+  expect(f.future).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ loopId: schedule!.loopId }), false, person)
 })
 
-it('a failed-save observer cannot prevent another original loop from reporting its disk failure', async () => {
-  const f = await fixture([record('first'), record('second')]), notified: ContinuousProgressLoop[] = []
-  f.save.mockRejectedValueOnce(Error('Original disk failure'))
-  const unsubscribe = f.manager.subscribe(loop => {
-    notified.push(loop)
-    if (loop.loopId === 'first') throw Error('Original observer failure')
-  })
-  try {
-    const result = await f.owner.pause(input, person)
-    expect(result.receipt).toMatchObject({ status: 'unknown', pausedLoopIds: [], issues: [
-      { message: 'Original observer failure' }, { message: 'Original disk failure' }
-    ] })
-    expect(notified.map(loop => loop.loopId)).toEqual(['first', 'second'])
-    expect(notified.every(loop => loop.status === 'paused' && loop.lastDecision?.includes('Original disk failure'))).toBe(true)
-    expect(f.save).toHaveBeenCalledOnce()
-    expect((await f.store.load()).map(loop => loop.status)).toEqual(['active', 'active'])
-  } finally { unsubscribe() }
-})
-
-it('input cancellation fences an already paused continuation resume before its save finishes', async () => {
-  const observing = Promise.withResolvers<void>(), releaseObservation = Promise.withResolvers<void>()
+it('an input edge cannot invalidate an explicit resume saving the original loop', async () => {
   const saving = Promise.withResolvers<void>(), releaseSave = Promise.withResolvers<void>()
-  let held = false
-  const original = record('paused', { status: 'paused' })
-  const f = await fixture([original], {
-    observe: async (...args) => { if (!held) { held = true; observing.resolve(); await releaseObservation.promise } return busyObservation(...args) }
+  const original = record('paused', { status: 'paused' }), f = await fixture([original])
+  f.save.mockImplementationOnce(async loops => {
+    saving.resolve(); await releaseSave.promise; await ContinuousProgressLoopStore.prototype.save.call(f.store, loops)
   })
-  f.save.mockImplementationOnce(async loops => { saving.resolve(); await releaseSave.promise; await ContinuousProgressLoopStore.prototype.save.call(f.store, loops) })
-  const resume = f.manager.callProgress('agent.progress.action', { target, loopId: original.loopId, action: 'resume', expectedLoop: original, operationId: 'older-resume' }, person)
-    .then(value => ({ value }), error => ({ error }))
-  let pause: ReturnType<typeof f.owner.pause> | undefined
+  const resume = f.manager.callProgress('agent.progress.action', { target, loopId: original.loopId, action: 'resume', expectedLoop: original, operationId: 'explicit-resume' }, person)
   try {
-    await observing.promise
-    pause = f.owner.pause(input, person)
     await saving.promise
-    releaseObservation.resolve()
-    expect(await resume).toMatchObject({ error: { code: 'CONTROL_REQUEST_CONFLICT' } })
-    expect(f.manager.list(target)[0]!.status).toBe('paused')
-    expect(await f.store.load()).toEqual([original])
+    expect((await f.owner.pause(input, person)).receipt).toMatchObject({ status: 'confirmed', pausedLoopIds: [], deferredLoopIds: [] })
+    expect(f.save).toHaveBeenCalledOnce()
     releaseSave.resolve()
-    expect((await pause).receipt?.status).toBe('confirmed')
-    expect(f.save).toHaveBeenCalledOnce(); expect(f.tick).not.toHaveBeenCalled()
-  } finally { releaseObservation.resolve(); releaseSave.resolve(); await Promise.allSettled([resume, ...(pause ? [pause] : [])]) }
+    expect(await resume).toMatchObject({ loop: { status: 'active', lastOutcome: 'skipped', lastDecision: 'working' } })
+    expect((await f.store.load())[0]?.status).toBe('active')
+    expect(f.tick).not.toHaveBeenCalled()
+  } finally { releaseSave.resolve(); await resume.catch(() => {}) }
 })
 
-it('a person\'s input moves a Mote standing heartbeat one interval later and keeps it on, without a manual resume', async () => {
+it('a heartbeat only moves when its actual unclaimed check competes for input', async () => {
   const managedSource = { sourceId: 'mote-main:fixture', revision: 'role-1' }
   const heartbeat = schedules()[0]!, managed = { ...heartbeat, loopId: 'heartbeat', everyMs: 1_800_000, managedSource, nextCheckAt: 50 }
   delete (managed as Partial<ContinuousProgressLoop>).afterMs
   const f = await fixture([record('progress'), managed])
-  const result = await f.owner.pause(input, person)
-  expect(result.receipt).toMatchObject({ status: 'confirmed', pausedLoopIds: ['progress'], deferredLoopIds: ['heartbeat'], disabledIntentIds: [], issues: [] })
+  const idle = await f.owner.pause({ ...input, operationId: 'no-competing-check' }, person)
+  expect(idle.receipt).toMatchObject({ status: 'confirmed', deferredLoopIds: [] })
+  expect(await f.store.load()).toEqual([record('progress'), managed])
+  expect(f.save).not.toHaveBeenCalled()
+
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  f.manager.setMaintenanceOwner({ maintain: async () => {}, qualify: async () => {
+    entered.resolve(); await release.promise; return { action: 'continue' }
+  } })
+  const checking = f.manager.check(100, managed.loopId)
+  try {
+    await entered.promise
+    const result = await f.owner.pause(input, person)
+    expect(result.receipt).toMatchObject({ status: 'confirmed', pausedLoopIds: [], deferredLoopIds: ['heartbeat'], disabledIntentIds: [], issues: [] })
+  } finally { release.resolve(); await checking }
   // The due occurrence now waits a full interval after the input (the fixture clock reads 100), saved durably.
   expect((await f.store.load()).find(loop => loop.loopId === 'heartbeat')).toMatchObject({ status: 'active', nextCheckAt: 100 + 1_800_000 })
   expect(f.future).not.toHaveBeenCalled()

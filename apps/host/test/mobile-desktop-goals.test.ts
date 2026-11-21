@@ -69,11 +69,11 @@ it('the same original Goal and real continuation survive Desktop exit and Host r
   expect((await phone.call('goal.ls', {})).goals).toContainEqual(expect.objectContaining({ id: goalId, goalLoop: expect.objectContaining({ state: 'running' }) }))
   const owner = (await phone.call('runtime.owner.identity', {})).owner
   const pause = { agentSessionId: sessionId, expectedRun: f.session.run, ownerInstanceId: owner.ownerInstanceId, operationId: 'original-user-input-intent' }
-  expect(await phone.call('agent.automation.pause', pause)).toMatchObject({ receipt: { status: 'confirmed', pausedLoopIds: [observed.goalContinuations[0]!.loopId], disabledIntentIds: [] } })
+  expect(await phone.call('agent.automation.pause', pause)).toMatchObject({ receipt: { status: 'confirmed', pausedLoopIds: [], disabledIntentIds: [] } })
   const originalPause = await runCompiledObjectCli(['--endpoint', 'unix:' + f.native.socketPath, 'agent', 'automation', 'inspect', '--session', sessionId, '--run', f.session.run.runId, '--owner', pause.ownerInstanceId, '--operation-id', pause.operationId], f.native.env)
   expect(originalPause.code, originalPause.stderr).toBe(0)
-  expect(JSON.parse(originalPause.stdout).result.receipt).toMatchObject({ ...pause, status: 'confirmed', pausedLoopIds: [observed.goalContinuations[0]!.loopId], disabledIntentIds: [] })
-  expect((await phone.call('goal.inspect', { goalId })).goalContinuations[0]?.status).toBe('paused')
+  expect(JSON.parse(originalPause.stdout).result.receipt).toMatchObject({ ...pause, status: 'confirmed', pausedLoopIds: [], disabledIntentIds: [] })
+  expect((await phone.call('goal.inspect', { goalId })).goalContinuations[0]?.status).toBe('active')
   expect((await original.readAgentFuturePromptIntent(sessionId, arrangement.schedule.futureIntentId!))?.active).toBe(true)
   expect((await phone.call('schedule.inspect', { scheduleId: arrangement.schedule.loopId })).schedule).toEqual(arrangement.schedule)
   const config = JSON.parse(await readFile(configurationPath, 'utf8')), scratch = join(f.native.root, 'scratch')

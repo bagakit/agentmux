@@ -33,35 +33,38 @@ it('retains a later Run and its loop when the original pause waits for the sched
   expect((await owner.inspect(input, context)).receipt).toMatchObject({ status: 'unknown', pausedLoopIds: [] })
 })
 
-it.each(['active', 'paused'] as const)('a newer explicit pause cancels an older %s loop resume through the actual scheduler', async status => {
-  const entered = deferred(), release = deferred(); let observing = false
+it.each(['active', 'paused'] as const)('ordinary input yields the pending check on a %s loop resume', async status => {
+  const entered = deferred(), release = deferred(), submitted: string[] = []
   const manager = new ContinuousProgressLoopManager({ load: async () => [], save: async () => {} } as never,
-    async () => 'skipped', () => 0, async () => { if (observing) { entered.resolve(); await release.promise } return { inputOccupied: false } as ContinuousProgressObservation })
+    async loop => { submitted.push(loop.loopId); return 'sent' }, () => 0,
+    async () => { entered.resolve(); await release.promise; return { inputOccupied: false } as ContinuousProgressObservation })
   cleanup.push(() => manager.stop())
   let loop = await manager.create({ ...target, intervalMs: 60_000, prompt: 'Original intent', operationId: 'original-create' })
   if (status === 'paused') loop = await manager.pause(loop.loopId)
-  observing = true
   const resume = manager.callProgress('agent.progress.action', { target, loopId: loop.loopId, action: 'resume', expectedLoop: loop, operationId: 'original-resume' }, context)
-    .then(value => ({ value }), error => ({ error }))
-  await entered.promise
-  expect((await pauseOwner(manager).pause(input, context)).receipt?.status).toBe('confirmed')
-  release.resolve()
-  expect(await resume).toMatchObject({ error: { code: 'CONTROL_REQUEST_CONFLICT' } })
-  expect(manager.list()[0]?.status).toBe('paused')
+  try {
+    await entered.promise
+    expect((await pauseOwner(manager).pause(input, context)).receipt).toMatchObject({ status: 'confirmed', pausedLoopIds: [] })
+    release.resolve()
+    expect(await resume).toMatchObject({ loop: { loopId: loop.loopId, status: 'active', lastOutcome: 'skipped' } })
+    expect(manager.list()[0]?.status).toBe('active')
+    expect(submitted).toEqual([])
+  } finally { release.resolve(); await resume.catch(() => {}) }
 })
 
-it('cancel-only revokes a still-preparing new progress intent without creating another loop', async () => {
+it('input while saving a new progress loop leaves its explicit configuration intact', async () => {
   const entered = deferred(), release = deferred()
   const manager = new ContinuousProgressLoopManager({ load: async () => [], save: async () => {} } as never,
-    async () => 'skipped', () => 0, async () => { entered.resolve(); await release.promise; return { inputOccupied: false } as ContinuousProgressObservation })
+    async () => 'skipped', () => 0, async () => { entered.resolve(); await release.promise; return { inputOccupied: true } as ContinuousProgressObservation })
   cleanup.push(() => manager.stop())
   const create = manager.callProgress('agent.progress.create', { target, intervalMs: 60_000, prompt: 'Original intent', operationId: 'original-create' }, context)
-    .then(value => ({ value }), error => ({ error }))
-  await entered.promise
-  expect((await pauseOwner(manager).pause(input, context)).receipt?.status).toBe('confirmed')
-  release.resolve()
-  expect(await create).toMatchObject({ error: { code: 'CONTROL_REQUEST_CONFLICT' } })
-  expect(manager.list()).toEqual([])
+  try {
+    await entered.promise
+    expect((await pauseOwner(manager).pause(input, context)).receipt?.status).toBe('confirmed')
+    release.resolve()
+    expect(await create).toMatchObject({ loop: { status: 'active', creationOperationId: 'original-create' } })
+    expect(manager.list()).toHaveLength(1)
+  } finally { release.resolve(); await create.catch(() => {}) }
 })
 
 it('checks the exact Run at the actual scheduler pause after scheduler startup', async () => {

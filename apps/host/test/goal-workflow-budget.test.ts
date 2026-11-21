@@ -170,26 +170,27 @@ it('original Goal continuation initial input keeps the request paused when its S
   expect(f.host.native.input).toHaveBeenCalledTimes(0)
 })
 
-it('original Goal continuation initial input preserves draft pause when the same Start is repeated', async () => {
+it('an input edge preserves the original prepared Goal and it continues when eligible', async () => {
   const f = await originalContinuation('goal-initial-draft-pause')
   await f.turn('working')
   const start = await f.host.call(null, f.args), loopId = start.continuation.loopId
   expect(start.continuation).toMatchObject({ status: 'paused', pause: { reason: 'preparation' }, initialDelivery: { state: 'prepared' } })
   const paused = await f.host.call(null, ['agent', 'automation', 'pause', '--session', 'supervisor', '--run', f.expectedRun.runId,
     '--owner', f.host.identity.ownerInstanceId, '--operation-id', 'original-presented-draft'])
-  expect(paused.receipt).toMatchObject({ status: 'confirmed', pausedLoopIds: [loopId] })
+  expect(paused.receipt).toMatchObject({ status: 'confirmed', pausedLoopIds: [] })
   const before = await f.inspect()
-  expect(before.goalContinuations).toMatchObject([{ loopId, status: 'paused', pause: { reason: 'manual' },
+  expect(before.goalContinuations).toMatchObject([{ loopId, status: 'paused', pause: { reason: 'preparation' },
     initialDelivery: { operationId: f.operationId, state: 'prepared' } }])
-
-  await f.turn('done')
-  const readback = await f.host.call(null, f.args)
   expect(f.host.native.input).not.toHaveBeenCalled()
   expect(await f.input()).toBeNull()
-  expect(readback.continuation).toEqual(before.goalContinuations[0])
-  const after = await f.inspect()
-  expect(after.goalContinuations).toEqual(before.goalContinuations)
-  expect(after.goal.dispatches).toEqual(before.goal.dispatches)
+
+  await f.turn('done')
+  await vi.waitFor(async () => {
+    expect(await f.input()).toMatchObject({ run: f.expectedRun, admission: { submissionId: f.operationId, acknowledged: true } })
+  }, { timeout: 8_000, interval: 50 })
+  expect((await f.inspect()).goalContinuations).toMatchObject([{ loopId, status: 'active',
+    initialDelivery: { operationId: f.operationId, state: 'confirmed' } }])
+  expect(f.host.native.input).toHaveBeenCalledOnce()
 })
 
 it.each([false, true])('original Goal continuation initial input keeps unknown after lost acknowledgment (Core wrote %s)', async applied => {

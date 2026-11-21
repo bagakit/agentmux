@@ -8,13 +8,13 @@ const mutation = process.env.MANUAL_AUTOMATION_MUTATION
 const mutations: Record<string, [string, string, string]> = {
   lookup: ['packages/core/src/continuous-progress-scheduler.ts',
     '? [...(indexed ?? [])].sort((a, b) => a[1] - b[1]).map(([id]) => this.loops.get(id)!)', '? [...this.loops.values()]'],
-  batch: ['apps/host/src/continuous-progress-loop-manager.ts',
-    'if (pending.length) [persistence] = await Promise.allSettled([this.saveLoops()])',
-    'if (pending.length) [persistence] = await Promise.allSettled([Promise.all(pending.map(() => this.saveLoops())).then(() => undefined)])'],
   cancel: ['apps/host/src/continuous-progress-loop-manager.ts',
-    'this.cancelDelivery(loop.loopId)\n        progress.push(loop.loopId)', 'progress.push(loop.loopId)'],
+    'delivery.controller.abort()\n      if (loop.managedSource)', 'if (loop.managedSource)'],
   schedule: ['apps/host/src/continuous-progress-loop-manager.ts',
-    'if (!isAgentSchedule(loop)) {\n        this.cancelDelivery(loop.loopId)', 'if (true) {\n        this.cancelDelivery(loop.loopId)'],
+    'if (!delivery || delivery.inputStarted) continue', 'if (!delivery) continue'],
+  'pause-on-edit': ['apps/host/src/goal-automation-pause.ts',
+    'const heartbeats = options.progress.cancelTarget(target)',
+    "for (const loop of options.progress.list(target)) if (loop.status === 'active' && !loop.futureIntentId) await options.progress.callProgress('agent.progress.action', { target: loop, loopId: loop.loopId, action: 'pause', expectedLoop: loop, operationId: input.operationId }, context); const heartbeats = options.progress.cancelTarget(target)"],
   'early-dispatch': ['apps/host/src/continuous-progress-loop-manager.ts',
     'outcome = await this.onTick(this.require(loopId)', 'markDispatched(); outcome = await this.onTick(this.require(loopId)']
 }
