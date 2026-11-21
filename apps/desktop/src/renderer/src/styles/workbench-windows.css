@@ -56,7 +56,7 @@ body.workbench-detached-window { margin: 0; height: 100vh; overflow: hidden; dis
   box-sizing: border-box;
   width: 100px;
   height: 63px;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
 }
 .detached-workface__origin { inset: auto auto 0 0; border: 1px dashed var(--text-3); opacity: .55; }
 .detached-workface__window {

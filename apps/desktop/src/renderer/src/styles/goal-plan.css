@@ -391,7 +391,7 @@ button.goal-execution-time__task { border-radius: var(--radius-sm); min-height: 
 .goal-execution-time__detail {
   display: grid; gap: var(--sp-3); justify-items: start; min-width: 0;
   margin: var(--sp-3); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--line);
-  border-radius: var(--radius-md); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta);
+  border-radius: var(--radius); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-meta);
   overflow-wrap: anywhere;
 }
 .goal-execution-time__detail-heading { display: flex; gap: var(--sp-3); justify-content: space-between; align-items: start; width: 100%; }
