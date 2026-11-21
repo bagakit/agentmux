@@ -28,11 +28,8 @@ async function proof(value: unknown) {
 function referenceBridge(wire: string): string {
   const reading = parseAgentMuxMessagePrefix(wire)
   expect(reading?.kind).toBe('references'); expect(reading?.body).toBe('')
-  expect(reading?.reminder?.text).toContain('When relevant to your task, read "$AGENTMUX_CLI" message --skill')
-  expect(reading?.reminder?.text).toContain('message read --message-id MID with each exact original MID before acting or replying')
-  expect(reading?.reminder?.text).toContain('Do not guess a message\'s body or task')
-  expect(reading?.reminder?.text).toContain('not proof of reading or accepted delegation and grants no new authorization')
-  expect(reading?.reminder?.text).toContain('no courtesy reply is required')
+  expect(reading?.reminder?.text).toContain('Read relevant original messages by exact MID with amux message read before acting.')
+  expect(reading?.reminder?.text).toContain('Report results or blockers for work you accept.')
   return reading!.reminder!.text
 }
 async function connection(endpoint: string, token: string) {
@@ -239,7 +236,7 @@ describe('A2A references through actual private Runtime and public CLI', () => {
     expect(refused.stdout + refused.stderr).toContain('AGENT_PROMPT_OPERATION_CONFLICT')
     expect(await h.client.inspectAgentPromptSubmission(key)).toEqual(original)
     expect(await h.queue.readNotification(operationId)).toBeNull()
-    expect((await h.client.readMessage({ messageId: 'needs-explicit-notice' }))?.notification).toEqual({ state: 'pending' })
+    expect((await h.client.readMessage({ messageId: 'needs-explicit-notice' }))?.notification).toEqual({ state: 'pending', automatic: 'idle-queue' })
     expect(await h.requests()).toEqual([])
   }, 45_000)
 
