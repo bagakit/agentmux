@@ -38,7 +38,11 @@ async function fixture() {
     regions: [{ tabId: 'primary-tab', regionId: 'primary-region', kind: 'agent', agentSessionId: primary.agentSessionId, runId: primary.run.runId, execution: { hostId: 'local', cwd: primary.workspacePath } }],
     layouts: { [SCRATCH_WORKSPACE_ID]: createWorkspaceLayout('group', ['primary-tab']) }, tabLayouts: { 'primary-tab': createWorkbenchViewLayout('primary-region') }, resources: {}
   } })
-  const runtime = () => ({ client: io.core }) as AgentMuxHeadlessRuntime
+  const { runtimeId } = await io.core.agentCreationAuthority()
+  const runtime = () => ({ client: io.core, ownerIdentity: () => ({
+    runtimeId, ownerInstanceId: 'private-goal-first-discussion-owner',
+    processId: process.pid, protocolVersion: 2, availability: 'connected', ctxmux: null
+  }) }) as AgentMuxHeadlessRuntime
   let server: AgentMuxControlServer
   const goals = createHostGoals({ configurationPath, spatial, runtime, projects: async () => [], coreCall: async (_host, method, params, context) => server.callRpc(method, params, context) })
   cleanup.push(() => goals.dispose())

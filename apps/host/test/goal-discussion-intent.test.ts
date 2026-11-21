@@ -25,7 +25,8 @@ async function fixture() {
     zones: [{ zoneId: 'original-zone', kind: 'home', hostId: 'local', directoryPath: path, workspaceId: SCRATCH_WORKSPACE_ID }], bindings: [{ spaceId: 'original-space', zoneId: 'original-zone' }], tabs: [], regions: [], layouts: {}, resources: {} }
   const agentCreation = vi.fn(async () => ({ kind: 'agent', agentSessionId: 'original-bot', run: { runId: 'original-run' }, executorId: 'claude', providerId: 'claude', workspacePath: path }))
   const call = vi.fn(async () => { throw new Error('native-boundary') })
-  const owner = createHostGoalDiscussions({ configurationPath, demands, spatial: { read: async () => ({ graph }) } as never, runtime: { agentCreation } as never, call: call as never, confirmParticipation: async () => {} })
+  const owner = createHostGoalDiscussions({ configurationPath, demands, spatial: { read: async () => ({ graph }) } as never,
+    runtime: { agentCreation, readInputEpoch: async () => 'original-input-epoch' } as never, call: call as never, confirmParticipation: async () => {} })
   const request = { schemaVersion: 1, operation: 'demand.discuss', requestId: 'original-discussion', demandId: 'original-goal', mode: 'grill' } as Extract<AgentMuxControlRequest, { operation: 'demand.discuss' }>
   const bot = (hostId = 'local') => { graph.tabs.push({ tabId: 'original-tab', zoneId: 'original-zone' }); graph.regions.push({ kind: 'agent', tabId: 'original-tab', regionId: 'original-region', agentSessionId: 'original-bot', runId: 'original-run', execution: { hostId } }) }
   return { demands, owner, request, operationId, graph, bot, agentCreation, call, quick: (value: unknown) => { quickMode = value } }
