@@ -19,7 +19,8 @@ import { chmod, mkdir } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, relative, sep } from 'node:path'
 import type { RecoverySource } from './storage-recovery.js'
-import { openMessageJournalMutex, messageRestorationHold, restoreMessageJournalMember, captureMessageJournalRecovery, messageJournalAbsent, hasLegacyMessageJournal } from './agent-message-journal.js'
+import { openMessageJournalMutex, messageRestorationHold, restoreMessageJournalMember, captureMessageJournalRecovery, messageJournalAbsent, hasLegacyMessageJournal,
+  assertMessageJournalMutex, MessageJournalBootstrapPending, MessageJournalPublicationError } from './agent-message-journal.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { DatabaseSync } from 'node:sqlite'
 import { AgentMuxError, storageCapacityFailure, type AgentMuxStorageFailure } from './errors.js'
@@ -199,7 +200,9 @@ function storageFailure(stage: string, cause: unknown,
   cleanup: readonly { stage: string; error: unknown }[] = [],
   message = 'Message queue store is unavailable.', code = 'MESSAGE_QUEUE_UNAVAILABLE'): MessageJournalStorageError {
   const original = cause instanceof AgentMuxError ? cause : undefined
-  const underlying = cause as { code?: unknown; errcode?: unknown; errno?: unknown } | null | undefined
+  // The publication wrapper records its phase and cleanup alongside the original native cause.
+  const underlying = (cause instanceof MessageJournalPublicationError ? cause.cause : cause) as
+    { code?: unknown; errcode?: unknown; errno?: unknown } | null | undefined
   const extended = underlying?.code === 'ERR_SQLITE_ERROR' && typeof underlying.errcode === 'number' &&
     Number.isSafeInteger(underlying.errcode) && underlying.errcode > 0 ? underlying.errcode : null
   const systemErrno = typeof underlying?.errno === 'number' && Number.isSafeInteger(underlying.errno) && underlying.errno !== 0 ? Math.abs(underlying.errno) : null
@@ -393,7 +396,7 @@ export class DurableAgentMuxMessageQueue {
     // check-then-unlink race. A legacy orphan .lock file is deliberately ignored.
     const mutexPath = `${this.path}.mutex.sqlite`
     let mutex: DatabaseSync | undefined
-    let acquired = false, freshMutex = false, initializedMutex = false, mutexIdentity:string|undefined
+    let acquired = false, mutexIdentity: string | undefined
     let failed = false
     let failure: unknown
     let ownsFailure = false
@@ -410,28 +413,35 @@ export class DurableAgentMuxMessageQueue {
       for (let attempt = 0; ; attempt++) {
         transaction.signal?.throwIfAborted()
         try {
-          stage = 'mutex-open'; const opened=await openMessageJournalMutex(this.path, transaction.snapshot);mutex=opened.mutex
-          if(mutexIdentity!==undefined&&mutexIdentity!==opened.identity)throw new Error('The original message mutex changed while waiting for its lock.')
-          mutexIdentity=opened.identity;freshMutex ||= opened.fresh
-          if (!transaction.snapshot) { stage = 'mutex-configure'; await chmod(mutexPath, 0o600); configureMessageJournal(mutex) }
-          else mutex.exec('PRAGMA busy_timeout = 0')
-          // A failed IMMEDIATE attempt can retain a SHARED read lease and block the holder's
-          // commit. Exclusive acquisition + closing each failed handle keeps waiters harmless.
-          stage = 'mutex-acquire'; mutex.exec('BEGIN EXCLUSIVE'); acquired = true; break
+          stage = 'mutex-open'
+          const opened = await openMessageJournalMutex(this.path, transaction.snapshot)
+          mutex = opened.mutex
+          if (mutexIdentity !== undefined && mutexIdentity !== opened.identity) throw new Error('The original message mutex changed while waiting for its lock.')
+          mutexIdentity = opened.identity
+          if (!transaction.snapshot) {
+            stage = 'mutex-configure'; await chmod(mutexPath, 0o600); configureMessageJournal(mutex)
+          } else mutex.exec('PRAGMA busy_timeout = 0')
+          // Close each failed native attempt so it cannot retain a read lease.
+          stage = 'mutex-acquire'; mutex.exec('BEGIN EXCLUSIVE'); acquired = true
+          await assertMessageJournalMutex(this.path, mutexIdentity)
+          stage = 'journal-open'
+          if (transaction.snapshot) this.database = await openMessageJournalSnapshot(this.path, mutex)
+          else this.database = await openMessageJournal(this.path, mutex, mutexIdentity, (db, record) => {
+            this.database = db
+            try { this.applyRecord(record) } finally { this.database = undefined }
+          })
+          if (this.database) break
+          // A bootstrap transition committed under the same mutex. Reacquire it
+          // before reading the journal or executing the business callback.
+          acquired = false; mutex.close(); mutex = undefined
         } catch (error) {
           const sqlite = error as { code?: string; errcode?: number }
           if (sqlite.code !== 'ERR_SQLITE_ERROR' || sqlite.errcode !== 5 || attempt >= 299) throw error
-          mutex?.close(); mutex = undefined
+          mutex?.close(); mutex = undefined; acquired = false
           await delay(5 + Math.random() * 10, undefined, { signal: transaction.signal })
         }
       }
-      stage = 'journal-open'
-      if (transaction.snapshot) this.database = await openMessageJournalSnapshot(this.path, mutex)
-      else {
-        this.database = await openMessageJournal(this.path, mutex, (db, record) => {
-          this.database = db
-          try { this.applyRecord(record) } finally { this.database = undefined }
-        },freshMutex,()=>{initializedMutex=true})
+      if (!transaction.snapshot) {
         stage = 'journal-acquire'
         this.db.exec('BEGIN IMMEDIATE')
         outcome = 'unknown'
@@ -498,7 +508,7 @@ export class DurableAgentMuxMessageQueue {
         this.database = undefined
       }
       if (acquired) {
-        try { mutex?.exec(initializedMutex?'COMMIT':'ROLLBACK') } catch (error) { cleanup.push({ stage: initializedMutex?'mutex-cutover-confirm':'mutex-rollback', error }) }
+        try { if (mutex?.isTransaction) mutex.exec('ROLLBACK') } catch (error) { cleanup.push({ stage: 'mutex-rollback', error }) }
       }
       try { mutex?.close() } catch (error) { cleanup.push({ stage: 'mutex-close', error }) }
       if (cleanup.length) {
@@ -1196,7 +1206,7 @@ export class DurableAgentMuxMessageQueue {
   async inspectInputForIntake(selector: AgentInputSelector): Promise<AgentInputJournalEntry | null> {
     try { return await this.inspectInput(selector) }
     catch (error) {
-      if (!(error instanceof MessageJournalStorageError) ||
+      if (!(error instanceof MessageJournalStorageError) || !(error.cause instanceof MessageJournalBootstrapPending) &&
           !await hasLegacyMessageJournal(this.path).catch(() => false)) throw error
       return this.withLock(async () => this.selectedInput(selector))
     }

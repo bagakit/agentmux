@@ -1,5 +1,5 @@
 import { AgentMuxError } from './errors.js'
-import { mintObjectId } from './object-id.js'
+import { isObjectId, mintObjectId } from './object-id.js'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { chmod, copyFile, link, lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises'
@@ -391,26 +391,31 @@ export async function captureMessageJournalRecovery(path: string, directory: str
 
 /** Open only while holding the original writer mutex; a reader must not race a DELETE-mode commit. */
 export async function openMessageJournalSnapshot(path: string, mutex: DatabaseSync): Promise<DatabaseSync> {
+  if (readJournalBootstrap(mutex)) throw new MessageJournalBootstrapPending()
+  const incarnation = recoveryMutexIdentity(mutex)
   const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(path, { readOnly: true })
   try {
     db.exec('PRAGMA busy_timeout = 0; BEGIN')
-    validateMessageJournalIdentity(db, recoveryMutexIdentity(mutex))
+    validateMessageJournalIdentity(db, incarnation)
     return db
   } catch (error) { db.close(); throw error }
 }
 
-export async function syncMessageJournal(path: string): Promise<void> {
-  for (const target of [path, dirname(path)]) {
-    const handle = await open(target, 'r')
-    let failure: unknown
-    try { await handle.sync() } catch (error) { failure = error }
-    try { await handle.close() } catch (error) {
-      failure = failure === undefined ? error : Object.assign(
-        new Error('Message journal sync failed; closing its handle also failed.', { cause: failure }), { cleanup: [error] })
-    }
-    if (failure !== undefined) throw failure
+async function syncJournalPath(path: string): Promise<void> {
+  const handle = await open(path, 'r')
+  let failure: unknown
+  try { await handle.sync() } catch (error) { failure = error }
+  try { await handle.close() } catch (error) {
+    failure = failure === undefined ? error : Object.assign(
+      new Error('Message journal sync failed; closing its handle also failed.', { cause: failure }), { cleanup: [error] })
   }
+  if (failure !== undefined) throw failure
+}
+
+export async function syncMessageJournal(path: string): Promise<void> {
+  await syncJournalPath(path)
+  await syncJournalPath(dirname(path))
 }
 
 async function header(path: string): Promise<Buffer | null> {
@@ -476,13 +481,13 @@ async function* legacyRecords(path: string): AsyncGenerator<AgentMuxMessageJourn
 }
 
 /** A retained archive occupies this exact machine-owned namespace; its content hash is the original archive contract. */
-async function hasOriginalMessageArchive(path:string):Promise<boolean>{
+async function hasOriginalMessageArchive(path:string, hash?: string):Promise<boolean>{
  const prefix=basename(path)+'.original-'
  for(const name of await readdir(dirname(path)).catch(error => {
   if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
   throw error
  })){
-  if(!name.startsWith(prefix)||!/^[a-f0-9]{64}$/u.test(name.slice(prefix.length)))continue
+  if(!name.startsWith(prefix)||!/^[a-f0-9]{64}$/u.test(name.slice(prefix.length))||hash!==undefined&&name.slice(prefix.length)!==hash)continue
   const original=join(dirname(path),name),stat=await lstat(original)
   if(!stat.isFile()||stat.isSymbolicLink()||await hashFile(original)!==name.slice(prefix.length))throw new Error('The original message archive namespace is unconfirmed.')
   return true
@@ -505,66 +510,182 @@ export async function hasLegacyMessageJournal(path: string): Promise<boolean> {
   return prefix !== null && !prefix.equals(sqliteHeader) && !await hasOriginalMessageArchive(path)
 }
 
-/** Open the original lock without SQLite implicit CREATE. Fresh creation is an exclusive original-owner fact. */
-export async function openMessageJournalMutex(path:string, existingOnly = false):Promise<{mutex:DatabaseSync;fresh:boolean;identity:string}>{
- const mutexPath=path+'.mutex.sqlite'
- let observed:Awaited<ReturnType<typeof lstat>>,fresh=false
- try{observed=await lstat(mutexPath)}catch(error){
-  if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error
-  if(existingOnly)throw error
-  if((await header(path))?.equals(sqliteHeader)||await hasOriginalMessageArchive(path))throw new Error('The original SQLite message mutex is missing. Keep its journal and original writer; no replacement lock was created.')
-  try{const handle=await open(mutexPath,'wx',0o600);try{observed=await handle.stat();fresh=true}finally{await handle.close()}}
-  catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;observed=await lstat(mutexPath)}
- }
- if(!observed!.isFile()||observed!.isSymbolicLink())throw new Error('The original message mutex is not a confirmed regular file.')
- const {DatabaseSync}=await import('node:sqlite'),mutex=new DatabaseSync(pathToFileURL(mutexPath).href+'?mode=rw')
- try{const current=await lstat(mutexPath);if(current.dev!==observed!.dev||current.ino!==observed!.ino)throw new Error('The original message mutex changed before lock acquisition.');return{mutex,fresh,identity:JSON.stringify([current.dev,current.ino])}}
- catch(error){mutex.close();throw error}
+type JournalBootstrap = { incarnation: string; source: 'pristine' | 'legacy' }
+const bootstrapSchema = `CREATE TABLE journal_bootstrap (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1), incarnation TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('pristine', 'legacy'))
+)`
+
+function reserveJournalBootstrap(mutex: DatabaseSync, bootstrap: JournalBootstrap): void {
+  mutex.exec(bootstrapSchema)
+  mutex.prepare('INSERT INTO journal_bootstrap VALUES (1, ?, ?)').run(bootstrap.incarnation, bootstrap.source)
 }
 
-/** Called exclusively under the original cross-process mutex, including during the one-time cutover. */
-export async function openMessageJournal(
-  path: string, mutex: DatabaseSync,
-  importRecord: (db: DatabaseSync, record: AgentMuxMessageJournalRecord) => void,
-  freshMutex = false,
-  cutoverConfirmed?:()=>void
-): Promise<DatabaseSync> {
+function readJournalBootstrap(mutex: DatabaseSync): JournalBootstrap | undefined {
+  if (!mutex.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='journal_bootstrap'").get()) return
+  const rows = mutex.prepare('SELECT singleton, incarnation, source FROM journal_bootstrap').all()
+  const row = rows[0]
+  if (rows.length !== 1 || row?.singleton !== 1 || typeof row.incarnation !== 'string' || !isObjectId(row.incarnation) ||
+      row.source !== 'pristine' && row.source !== 'legacy') throw new Error('The original message journal initialization reservation is invalid.')
+  return { incarnation: row.incarnation, source: row.source }
+}
+
+/** Passive snapshots leave the original writer's pending reservation untouched. */
+export class MessageJournalBootstrapPending extends Error {
+  constructor() { super('The original message journal initialization is pending. Its writer can continue the same reservation.') }
+}
+
+export class MessageJournalPublicationError extends Error {
+  constructor(readonly phase: 'before-replace' | 'after-replace', cause: unknown, readonly cleanup: unknown[]) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause })
+  }
+}
+
+function fileIdentity(file: Awaited<ReturnType<typeof lstat>>): string {
+  return JSON.stringify([file.dev, file.ino])
+}
+
+export async function assertMessageJournalMutex(path: string, identity: string): Promise<void> {
+  if (fileIdentity(await lstat(path + '.mutex.sqlite')) !== identity) throw new Error('The original message mutex changed while its writer was active.')
+}
+
+async function unlinkJournalCandidate(candidate: string): Promise<void> {
+  await unlink(candidate).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'ENOENT') throw error })
+}
+
+async function publishMessageJournalMutex(path: string, source: JournalBootstrap['source']): Promise<void> {
+  const incarnation = mintObjectId(), mutexPath = path + '.mutex.sqlite', candidate = `${mutexPath}.${incarnation}.tmp`
   const { DatabaseSync } = await import('node:sqlite')
-  const marked=Boolean(mutex.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='journal_format'").get())
-  const markers=marked?mutex.prepare('SELECT incarnation FROM journal_format').all():[]
-  if(markers.length>1)throw new Error('The original message mutex has conflicting format identities.')
-  const completed=markers[0]?.incarnation
+  const handle = await open(candidate, 'wx', 0o600)
+  let failure: unknown
+  try {
+    await handle.close()
+    const mutex = new DatabaseSync(candidate)
+    try {
+      configureMessageJournal(mutex)
+      mutex.exec('BEGIN IMMEDIATE')
+      reserveJournalBootstrap(mutex, { incarnation, source })
+      mutex.exec('COMMIT')
+    } finally { mutex.close() }
+    await syncMessageJournal(candidate)
+    try { await link(candidate, mutexPath) } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+  } catch (error) { failure = error; throw error }
+  finally {
+    try { await unlinkJournalCandidate(candidate) } catch (error) {
+      if (failure !== undefined) throw new MessageJournalPublicationError('before-replace', failure, [error])
+      throw error
+    }
+  }
+}
+
+/** Open the original lock without SQLite implicit CREATE or replacement of a known namespace. */
+export async function openMessageJournalMutex(path: string, existingOnly = false): Promise<{ mutex: DatabaseSync; identity: string }> {
+  const mutexPath = path + '.mutex.sqlite'
+  let observed: Awaited<ReturnType<typeof lstat>>
+  try { observed = await lstat(mutexPath) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || existingOnly) throw error
+    const prefix = await header(path)
+    if (prefix?.equals(sqliteHeader) || await hasOriginalMessageArchive(path)) {
+      // A different contender may have published the original pair in the meantime.
+      observed = await lstat(mutexPath).catch((failure: NodeJS.ErrnoException) => {
+        if (failure.code === 'ENOENT') throw new Error('The original SQLite message mutex is missing. Keep its journal and original writer; no replacement lock was created.')
+        throw failure
+      })
+    } else {
+      await publishMessageJournalMutex(path, prefix === null ? 'pristine' : 'legacy')
+      observed = await lstat(mutexPath)
+    }
+  }
+  if (!observed.isFile() || observed.isSymbolicLink()) throw new Error('The original message mutex is not a confirmed regular file.')
+  const { DatabaseSync } = await import('node:sqlite')
+  const mutex = new DatabaseSync(pathToFileURL(mutexPath).href + '?mode=rw'), identity = fileIdentity(observed)
+  try {
+    await assertMessageJournalMutex(path, identity)
+    return { mutex, identity }
+  } catch (error) { mutex.close(); throw error }
+}
+
+/** A reservation must commit before publication. The ready marker commits before any journal operation. */
+export async function openMessageJournal(path: string, mutex: DatabaseSync, mutexIdentity: string,
+  importRecord: (db: DatabaseSync, record: AgentMuxMessageJournalRecord) => void): Promise<DatabaseSync | undefined> {
+  const { DatabaseSync } = await import('node:sqlite')
+  const marked = Boolean(mutex.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='journal_format'").get())
+  const markers = marked ? mutex.prepare('SELECT incarnation FROM journal_format').all() : []
+  if (markers.length > 1 || markers.length === 1 && (typeof markers[0]?.incarnation !== 'string' || !markers[0].incarnation)) throw new Error('The original message mutex has conflicting format identities.')
+  const completed = markers[0]?.incarnation
   const prefix = await header(path)
-  if (prefix?.equals(sqliteHeader)) {
-    if(completed===undefined)throw new Error('The used SQLite journal has no confirmed original mutex. Initialization or lock ownership remains unknown.')
-    const db = new DatabaseSync(pathToFileURL(path).href+'?mode=rw')
+  const bootstrap = readJournalBootstrap(mutex)
+  if (completed !== undefined && bootstrap) throw new Error('The original message journal has conflicting initialization facts.')
+  if (prefix?.equals(sqliteHeader) && completed !== undefined) {
+    const db = new DatabaseSync(pathToFileURL(path).href + '?mode=rw')
     try {
       await chmod(path, 0o600)
       configureMessageJournal(db)
       validateMessageJournalIdentity(db, completed)
-      // Existing SQLite facts never authorize recreating or acknowledging another mutex inode.
       return db
     } catch (error) { db.close(); throw error }
   }
-  if (completed !== undefined) {
-    throw new Error('The acknowledged SQLite message journal was removed or replaced; its facts cannot be re-imported as new history.')
+  if (completed !== undefined) throw new Error('The acknowledged SQLite message journal was removed or replaced; its facts cannot be re-imported as new history.')
+  if (!bootstrap) {
+    if (prefix?.equals(sqliteHeader)) throw new Error('The used SQLite journal has no confirmed original mutex. Initialization or lock ownership remains unknown.')
+    if (prefix === null) throw new AgentMuxError('The original message pair initialization is unconfirmed; its existing mutex is retained.', 'MESSAGE_QUEUE_BACKPRESSURE', 'unknown')
+    if (await hasOriginalMessageArchive(path)) throw new Error('A previous message cutover archive is retained, but its original SQLite pair is unconfirmed.')
+    // An existing legacy writer keeps its inode. After committing the reservation,
+    // the next exclusive transaction reads the legacy bytes again under that same lock.
+    reserveJournalBootstrap(mutex, { incarnation: mintObjectId(), source: 'legacy' })
+    await assertMessageJournalMutex(path, mutexIdentity)
+    mutex.exec('COMMIT')
+    return
   }
-
-  if(prefix===null&&!freshMutex)throw new AgentMuxError('The original message pair initialization is unconfirmed; its existing mutex is retained. Retry the same operation without replacing its namespace.','MESSAGE_QUEUE_BACKPRESSURE','unknown')
-  if(await hasOriginalMessageArchive(path))throw new Error('A previous message cutover archive is retained, but its original SQLite pair is unconfirmed.')
+  const mutexPath = path + '.mutex.sqlite'
+  // The candidate inode was flushed before linking, or SQLite committed the
+  // reservation on this existing inode. Fence the canonical directory entry
+  // without opening and closing another descriptor for SQLite's locked inode.
+  await syncJournalPath(dirname(path))
+  await unlinkJournalCandidate(`${mutexPath}.${bootstrap.incarnation}.tmp`)
+  let journalIdentity: string
+  if (prefix?.equals(sqliteHeader)) {
+    const published = await lstat(path)
+    if (!published.isFile() || published.isSymbolicLink()) throw new Error('The pending journal is not a confirmed regular file.')
+    journalIdentity = fileIdentity(published)
+    const candidate = new DatabaseSync(path, { readOnly: true })
+    try {
+      validateMessageJournalIdentity(candidate, bootstrap.incarnation)
+      const hash = candidate.prepare('SELECT source_hash FROM metadata').get()?.source_hash
+      if (candidate.prepare('PRAGMA user_version').get()?.user_version !== 1 ||
+          (bootstrap.source === 'pristine' ? hash !== null || Boolean(candidate.prepare('SELECT 1 FROM records LIMIT 1').get())
+            : typeof hash !== 'string' || !/^[a-f0-9]{64}$/u.test(hash) || !await hasOriginalMessageArchive(path, hash))) throw new Error('The pending journal differs from its reserved original source.')
+    } finally { candidate.close() }
+    await syncMessageJournal(path)
+    await unlinkJournalCandidate(`${path}.${bootstrap.incarnation}.tmp`)
+  } else {
+    if ((bootstrap.source === 'pristine') !== (prefix === null) ||
+        bootstrap.source === 'pristine' && await hasOriginalMessageArchive(path)) throw new Error('The original source changed after the message journal reservation.')
+    journalIdentity = await publishReservedMessageJournal(path, mutexIdentity, bootstrap, importRecord)
+  }
+  if (fileIdentity(await lstat(path)) !== journalIdentity) throw new Error('The original message journal changed before confirming its publication.')
+  await assertMessageJournalMutex(path, mutexIdentity)
   mutex.exec('CREATE TABLE IF NOT EXISTS journal_format (incarnation TEXT PRIMARY KEY)')
-  let archive: string | undefined
-  let sourceHash: string | null = null
-  if (prefix !== null) {
-    sourceHash = await hashFile(path)
-    archive = await archiveOriginal(path, sourceHash)
-  }
-  const candidate = `${path}.${process.pid}.${mintObjectId()}.tmp`
-  const incarnation = mintObjectId()
+  mutex.prepare('INSERT INTO journal_format VALUES (?)').run(bootstrap.incarnation)
+  mutex.exec('DROP TABLE journal_bootstrap; COMMIT')
+}
+
+async function publishReservedMessageJournal(path: string, mutexIdentity: string, bootstrap: JournalBootstrap,
+  importRecord: (db: DatabaseSync, record: AgentMuxMessageJournalRecord) => void): Promise<string> {
+  const { DatabaseSync } = await import('node:sqlite')
+  const source = bootstrap.source === 'legacy' ? await lstat(path) : undefined
+  if (source && (!source.isFile() || source.isSymbolicLink())) throw new Error('The original legacy journal is not a confirmed regular file.')
+  const sourceHash = source ? await hashFile(path) : null
+  const archive = sourceHash === null ? undefined : await archiveOriginal(path, sourceHash)
+  const candidate = `${path}.${bootstrap.incarnation}.tmp`
+  // This name belongs to the durable reservation under its surviving writer.
+  await unlinkJournalCandidate(candidate)
+  await unlinkJournalCandidate(candidate + '-journal')
   let db: DatabaseSync | undefined
   let published = false
   try {
-    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
     const reservation = await open(candidate, 'wx', 0o600); await reservation.close()
     db = new DatabaseSync(candidate)
     configureMessageJournal(db)
@@ -578,30 +699,29 @@ export async function openMessageJournal(
     db.exec(messageRouteJournalSchema)
     db.exec(messageNotificationJournalSchema)
     initializeMessageNotificationReferenceIndex(db)
-    db.prepare('INSERT INTO metadata VALUES (?, ?)').run(incarnation, sourceHash)
+    db.prepare('INSERT INTO metadata VALUES (?, ?)').run(bootstrap.incarnation, sourceHash)
     if (archive) for await (const record of legacyRecords(archive)) importRecord(db, record)
     db.exec('COMMIT')
     db.close(); db = undefined
     await syncMessageJournal(candidate)
-    if (sourceHash !== null && await hashFile(path) !== sourceHash) throw new Error('Original message journal changed before its atomic cutover.')
-    await rename(candidate, path); published = true
+    const journalIdentity = fileIdentity(await lstat(candidate))
+    if (source && (fileIdentity(await lstat(path)) !== fileIdentity(source) || await hashFile(path) !== sourceHash)) throw new Error('Original message journal changed before its atomic cutover.')
+    await assertMessageJournalMutex(path, mutexIdentity)
+    if (source) await rename(candidate, path)
+    else await link(candidate, path)
+    published = true
     await syncMessageJournal(path)
-    mutex.prepare('INSERT INTO journal_format VALUES (?)').run(incarnation)
-    db = new DatabaseSync(path)
-    configureMessageJournal(db)
-    cutoverConfirmed?.()
-    return db
+    if (!source) await unlinkJournalCandidate(candidate)
+    return journalIdentity
   } catch (error) {
     const cleanup: unknown[] = []
     try { db?.close() } catch (failure) { cleanup.push(failure) }
-    if (!published) for (const temporary of [candidate, `${candidate}-journal`]) {
+    for (const temporary of [candidate, `${candidate}-journal`]) {
       try { await unlink(temporary) } catch (failure) {
         if ((failure as NodeJS.ErrnoException).code !== 'ENOENT') cleanup.push(failure)
       }
     }
-    throw Object.assign(new Error(error instanceof Error ? error.message : String(error), { cause: error }), {
-      phase: published ? 'after-replace' : 'before-replace', cleanup
-    })
+    throw new MessageJournalPublicationError(published ? 'after-replace' : 'before-replace', error, cleanup)
   }
 }
 
