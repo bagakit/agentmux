@@ -1,4 +1,5 @@
 import { mintObjectId } from '@agentmux/core/object-id'
+import { agentPromptInputId } from '@agentmux/core/prompt-condition'
 import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { MoteWorkPublication } from '@agentmux/core/schedule-rpc'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -8,6 +9,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { api } from '../lib/api'
 import { useScheduleOperation } from '../lib/schedule-controller'
 import { ScheduleOperationNotice } from './ScheduleOperationNotice'
+import { ScheduleResultPanel } from './ScheduleResultPanel'
 import { describeContinuousProgressDecision } from './ContinuousProgressPanel'
 
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
@@ -54,6 +56,7 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
 }) {
   const operation = useScheduleOperation('schedule-operation:' + JSON.stringify([schedule.hostId, schedule.loopId]), onReceipt)
   const [inspection, setInspection] = useState<string>()
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
   const formats = useMemo(() => ({
@@ -106,8 +109,11 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
     </div>
     {work && schedule.lastMotePublication ? <div className="calendar-schedules__actions"><MotePublishedAssignment schedule={schedule} /></div> : null}
     {schedule.lastOutcome === 'skipped' ? <p className="schedule-arrangement__outcome">Last attempt skipped</p> : null}
-    <details className="schedule-arrangement__details">
+    <details className="schedule-arrangement__details" onToggle={event => setDetailsOpen(event.currentTarget.open)}>
       <summary>Details and controls</summary>
+      {schedule.subscription && schedule.lastInputRef ? <ScheduleResultPanel open={detailsOpen} timezone={timezone}
+        agent={discussion ?? schedule.agentSessionId} reference={{ scheduleId: schedule.loopId,
+        occurrenceAt: schedule.lastInputRef.futureIntent.occurrenceAt, inputOperationId: agentPromptInputId(schedule.lastInputRef.inputKey) }} /> : null}
       {calendarSummary || quickActions || schedule.prompt.includes('\n') ? <p className="calendar-schedules__context">{schedule.prompt}</p> : null}
       <p>{scheduleRuleLabel(schedule)}</p>
       {!calendarSummary || schedule.status === 'stopped' ? <p>{schedule.status === 'active' ? 'Next due' : 'Original due'} · <time dateTime={new Date(schedule.nextCheckAt).toISOString()}>{formats.full.format(schedule.nextCheckAt)}</time></p> : null}

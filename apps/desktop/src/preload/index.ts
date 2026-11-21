@@ -662,6 +662,7 @@ const api: AgentMuxPreloadApi = {
     pauseForInput: (control: AgentSessionControl) => ipcRenderer.invoke('sessions:inputOccupation', control),
   },
   schedule: {
+    readResult: (params: import('@agentmux/core').ScheduleParamsMap['schedule.result.read']) => ipcRenderer.invoke('schedule:readResult', params),
     catalog: () => ipcRenderer.invoke('schedule:catalog'),
     subscribe: (params: import('@agentmux/core').ScheduleParamsMap['schedule.subscribe']) => ipcRenderer.invoke('schedule:subscribe', params),
     list: (params: import('@agentmux/core').ScheduleParamsMap['schedule.list']) => ipcRenderer.invoke('schedule:list', params),

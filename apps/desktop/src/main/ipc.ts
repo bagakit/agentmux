@@ -2109,6 +2109,8 @@ export async function registerIpc(args: {
   const progressTargetMatches = (loop: ContinuousProgressTarget, target: ContinuousProgressTarget): boolean =>
     loop.hostId === target.hostId && loop.agentSessionId === target.agentSessionId && loop.providerId === target.providerId && loop.workspacePath === target.workspacePath
   handleWithEvent('schedule:catalog', async () => callUserRpc('schedule.catalog', {}))
+  handleWithEvent('schedule:readResult', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.result.read']) =>
+    callUserRpc('schedule.result.read', input))
   handleWithEvent('schedule:subscribe', async (_event, input: import('@agentmux/core').ScheduleParamsMap['schedule.subscribe']) =>
     callUserRpc('schedule.subscribe', input))
   handleWithEvent('schedule:list', async (event, input: import('@agentmux/core').ScheduleParamsMap['schedule.list']) => {

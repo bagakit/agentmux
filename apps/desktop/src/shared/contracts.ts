@@ -2158,6 +2158,7 @@ export type AgentMuxDesktopApi = {
   workbenchClose: { call<M extends import('@agentmux/core').SpaceCloseMethod>(method: M, input: import('@agentmux/core').SpaceCloseParams[M]): Promise<import('@agentmux/core').SpaceCloseResults[M]> }
   continuousProgress: ContinuousProgressApi
   schedule: {
+    readResult(params: AgentMuxRpcParams<'schedule.result.read'>): Promise<AgentMuxRpcResult<'schedule.result.read'>>
     catalog(): Promise<AgentMuxRpcResult<'schedule.catalog'>>
     subscribe(params: AgentMuxRpcParams<'schedule.subscribe'>): Promise<AgentMuxRpcResult<'schedule.subscribe'>>
     list(params: AgentMuxRpcParams<'schedule.list'>): Promise<AgentMuxRpcResult<'schedule.list'>>

@@ -2,6 +2,7 @@ import { isMoteHeartbeatSchedule } from '@agentmux/core/mote-preferences'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { DateTime } from 'luxon'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { ScheduleResultPanel } from './ScheduleResultPanel'
 import { Notice } from '@agentmux/client-ui/components/Notice'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { validateScheduleRpcResult, type ScheduleResultMap } from '@agentmux/core/schedule-rpc'
@@ -205,7 +206,10 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
     </div>
     if (!receipt) return null
     return <div className="mote-calendar__recap mote-calendar__reveal" hidden={!disclosure.open} inert={!disclosure.open}>
-      <div><strong>Recap</strong><small>{deliveryLabel(receipt.delivery)}{nativeStatus ? ' · ' + nativeStatus : ''}</small></div>
+      {record.subscription ? <ScheduleResultPanel open={disclosure.open} timezone={timezone}
+        agent={schedules.get(record.loopId)?.discussion ?? record.agentSessionId} reference={{ scheduleId: record.loopId,
+        occurrenceAt: receipt.occurrenceAt, inputOperationId: receipt.operationId }} /> : null}
+      <div><strong>{record.subscription ? 'Original input' : 'Recap'}</strong><small>{deliveryLabel(receipt.delivery)}{nativeStatus ? ' · ' + nativeStatus : ''}</small></div>
       <p>{receipt.recap ? receipt.recap.text + (receipt.recap.truncated ? '…' : '') : 'Original input text is unavailable.'}</p>
       <Button type="button" onClick={() => onOpenDiscussion(record)}>Open original discussion</Button>
     </div>

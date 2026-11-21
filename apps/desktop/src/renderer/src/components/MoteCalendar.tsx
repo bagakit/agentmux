@@ -22,7 +22,7 @@ import { useSpaceContentPresentation } from '../lib/space-content-presentation'
 import { useCalendarReceipts } from '../lib/mote-calendar-receipts'
 import { calendarCellLines, calendarDayWindow, calendarHourWindows, calendarReceiptLines, calendarScheduleGroups, type CalendarCellLine } from '../lib/mote-calendar-range'
 import { SurfaceModeSwitch } from './SurfaceModeSwitch'
-import { ScheduleArrangementRow, scheduleCalendarLabel, scheduleStateLabel } from './ScheduleArrangementRow'
+import { ScheduleArrangementRow, scheduleCalendarLabel, scheduleRuleLabel, scheduleStateLabel } from './ScheduleArrangementRow'
 import { ScheduleCreateForm, type CalendarCreateSelection } from './ScheduleCreateForm'
 import '../styles/mote-calendar-filter.css'
 import { MoteCalendarTimes } from './MoteCalendarTimes'
@@ -133,7 +133,8 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     }
   }, [active, scope, reference, queryKey, source.records]))
   const { target, labels } = related
-  const subscriptions = useMemo(() => source.records.filter(record => record.subscription && record.status !== 'stopped'), [source.records])
+  const subscriptions = useMemo(() => source.records.flatMap((record, index) => record.subscription && record.status !== 'stopped'
+    ? [{ record, title: record.subscription.definition.title, discussion: labels[index] ?? record.agentSessionId }] : []), [source.records, labels])
   function openCatalog() {
     const choices = new Map<string, ScheduleSubscriptionTarget>()
     for (const session of useAppStore.getState().sessions) {
@@ -393,10 +394,10 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     <div className="mote-calendar__content">
     {subscriptionsOpen ? <aside className="mote-calendar__subscriptions" aria-label="Subscribed schedules">
       <h4>Subscribed schedules</h4>
-      {subscriptions.length ? <ul>{subscriptions.map(record => {
-        const title = record.subscription!.definition.title
+      {subscriptions.length ? <ul>{subscriptions.map(({ record, title, discussion }) => {
+        const details = 'subscription-details-' + record.loopId
         return <li key={record.loopId}>
-          <input type="checkbox" aria-label={`Show ${title} on calendar`} checked={!hiddenSubscriptions.has(record.loopId)}
+          <input type="checkbox" aria-label={`Show ${title} on calendar`} aria-describedby={details} checked={!hiddenSubscriptions.has(record.loopId)}
             onChange={event => {
               const show = event.target.checked
               setHiddenSubscriptions(previous => {
@@ -414,7 +415,9 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
             })
             clearFilters()
             revealArrangement(record.loopId)
-          }}>{title}</button><small>{scheduleStateLabel(record, now)}</small></div>
+          }}>{title}</button><div className="mote-calendar__subscription-meta" id={details}>
+            <small>{discussion}</small><small>{scheduleRuleLabel(record)} · {scheduleStateLabel(record, now)}</small>
+          </div></div>
         </li>
       })}</ul> : <p>{source.observed ? 'No subscriptions yet.' : 'Subscriptions could not be confirmed.'}</p>}
     </aside> : null}
