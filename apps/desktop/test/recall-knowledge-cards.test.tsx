@@ -182,14 +182,14 @@ it('writes the chosen original file and projects one exact card from the Noteboo
   await display(<NoteFileView document={actual.document} resource={resource(path)} knowledge={{ scope: 'complete', sources: [], invalid: [], references: [] }}
     onChange={() => {}} onSave={() => {}} onOpen={() => {}} />)
   await settle()
-  expect(container!.querySelector('.note-recall-heading')?.textContent).toBe(card.title + 'Original message')
+  expect(container!.querySelector('.note-recall-heading--source-line')?.textContent).toBe('Original message')
   const session = composerSession(card.reference.agentSessionId)
   const focus = vi.fn(() => true), reveal = vi.fn(async () => ({ kind: 'located' as const }))
   const navigation = workbench.useAppStore.getState()
   try {
     workbench.useAppStore.setState({ sessions: [{ ...session, control: { ...session.control, hostId: card.routeHostId } }],
       focusExecutionSession: focus, revealConversationItem: reveal, setMainSurface: vi.fn() })
-    const source = container!.querySelector<HTMLAnchorElement>('.note-recall-heading a[title="Recall source"]')!
+    const source = container!.querySelector<HTMLAnchorElement>('.note-recall-heading--source-line a[title="Recall source"]')!
     await act(async () => source.click())
     expect(focus).toHaveBeenCalledWith(card.reference.agentSessionId)
     expect(reveal).toHaveBeenCalledWith(card.reference, card.routeHostId)
@@ -238,7 +238,7 @@ it('saves the exact message text inside the card in one original write and displ
 
   await display(<NoteFileView document={document.document} resource={resource(path)} knowledge={{ scope: 'complete', sources: [], invalid: [], references: [] }}
     onChange={() => {}} onSave={() => {}} onOpen={() => {}} />)
-  const inline = container!.querySelector('.note-block-content .note-recall-card')
+  const inline = container!.querySelector('.note-block-content [data-note-card]')
   expect(inline?.textContent).toContain('A later edit')
   expect(inline?.querySelector('a[title="Recall source"]')?.textContent).toBe('Original message')
   expect(container!.querySelector('[aria-label="Knowledge cards"]')).toBeNull()
@@ -254,11 +254,13 @@ it('writes structured Reading Point Markdown and preserves source identity when 
   const saved = await saveRecallCard({ ...card, title: 'Routing decision' }, catalog.pages['selected-note']!, date)
   expect(saved.text).toBe('saved')
   const markdown = files.get(path)!
-  expect(markdown).toMatch(/> Routing decision\\\n> \[Original message\]/u)
-  expect(markdown).toContain('> ## Decision')
-  expect(markdown).toContain('> - ')
-  expect(markdown).toContain('> ```text')
-  const edited = markdown.replace('> Routing decision', '> Routing decision · revised')
+  expect(markdown).toContain(':::card{#' + saved.blockId + '}')
+  expect(markdown).toContain('### Routing decision')
+  expect(markdown).toContain('## Decision')
+  expect(markdown).toMatch(/\n- /u)
+  expect(markdown).toContain('Keep the original.')
+  expect(markdown).toContain('```text')
+  const edited = markdown.replace('### Routing decision', '### Routing decision · revised')
   files.set(path, edited)
   const parsed = readNoteDocument(edited)
   if (parsed.status !== 'valid') throw new Error(parsed.message)
@@ -301,8 +303,7 @@ it('keeps Note-looking message syntax literal and preserves already saved title-
 it('opens a reference in a saved card body using the original Note citation scope', async () => {
   const note = newNoteDocument('Original file.', 'selected-note', 'source-block', 'Research note')
   const target = { noteId: 'supporting-note', blockId: 'evidence-block' }
-  note.content.content!.push(recallCardNoteBlock(card, 'reading-anchor', { containerId: 'card-container',
-    blocks: [{ type: 'blockReference', attrs: { blockId: 'quoted-evidence', referenceId: 'quoted-evidence-link', mode: 'reference', target } }] }))
+  note.content.content!.push(recallCardNoteBlock(card, 'reading-anchor', [{ type: 'blockReference', attrs: { blockId: 'quoted-evidence', referenceId: 'quoted-evidence-link', mode: 'reference', target } }]))
   const content = serializeNoteDocument(note)
   const original = { path, content, revision: revision(content) }
   const supportingPath = 'supporting.note.md'
@@ -314,7 +315,7 @@ it('opens a reference in a saved card body using the original Note citation scop
   const open = vi.fn()
   await display(<NoteFileView document={original} resource={resource(path)} knowledge={knowledge}
     onChange={() => {}} onSave={() => {}} onOpen={open} />)
-  const preview = container!.querySelector('.note-recall-card .note-reference')
+  const preview = container!.querySelector('[data-note-card] .note-reference')
   expect(preview?.querySelector('.note-reference__excerpt')?.textContent).toBe('Keep the original evidence.')
   await act(async () => preview!.querySelector('button')!.click())
   expect(open).toHaveBeenCalledWith(expect.objectContaining({ location: { workspaceId: workspace.id, path: supportingPath } }), target.blockId)
@@ -322,12 +323,11 @@ it('opens a reference in a saved card body using the original Note citation scop
 
 it('reads the exact original card body directly from Conversation without expanding', async () => {
   const note = newNoteDocument('Outside the card.', 'selected-note', 'source-block', 'Research note')
-  note.content.content!.push(recallCardNoteBlock(card, 'saved-card', { containerId: 'saved-container',
-    blocks: [
+  note.content.content!.push(recallCardNoteBlock(card, 'saved-card', [
       { type: 'heading', attrs: { blockId: 'finding', level: 2 }, content: [{ type: 'text', text: 'Saved finding' }] },
       { type: 'codeBlock', attrs: { blockId: 'example' }, content: [{ type: 'text', text: 'const example = true' }] },
       { type: 'paragraph', attrs: { blockId: 'last-line' }, content: [{ type: 'text', text: 'The complete last paragraph.' }] }
-    ] }))
+    ]))
   files.set(path, serializeNoteDocument(note))
   const graph = await originalObservation.graph(catalog, {})
   const content = vi.spyOn(api.notebooks, 'content').mockImplementation(noteId => originalObservation.content(catalog, noteId))
@@ -337,9 +337,9 @@ it('reads the exact original card body directly from Conversation without expand
   expect(container!.querySelector('.recall-knowledge-card summary')).toBeNull()
   const preview = container!.querySelector('.recall-knowledge-card .note-embedded-content')!
   expect(preview.querySelector('h2')?.textContent).toBe('Saved finding')
-  expect(preview.querySelector('pre')?.textContent).toBe('const example = true')
+  expect(preview!.querySelector('pre')?.textContent).toBe('const example = true')
   expect(preview.textContent).toContain('The complete last paragraph.')
-  expect(preview.textContent).not.toContain('Outside the card.')
+  expect(preview!.textContent).not.toContain('Outside the card.')
   expect(content).toHaveBeenCalledExactlyOnceWith('selected-note', { signal: expect.any(AbortSignal) })
   await display(null)
   expect(container!.querySelector('.recall-knowledge-card .note-embedded-content')).toBeNull()
@@ -350,8 +350,7 @@ it('shares an original Note read across cards and cancels it only after the fina
   const other = { ...card, id: 'another-reading-point', title: 'Second finding' }
   const note = newNoteDocument('Outside the cards.', 'selected-note', 'intro', 'Research note')
   for (const [point, words] of [[card, 'First saved body.'], [other, 'Second saved body.']] as const) {
-    note.content.content!.push(recallCardNoteBlock(point, point.id, { containerId: point.id + '-quote',
-      blocks: [{ type: 'paragraph', attrs: { blockId: point.id + '-body' }, content: [{ type: 'text', text: words }] }] }))
+    note.content.content!.push(recallCardNoteBlock(point, point.id, [{ type: 'paragraph', attrs: { blockId: point.id + '-body' }, content: [{ type: 'text', text: words }] }]))
   }
   files.set(path, serializeNoteDocument(note))
   const graph = await originalObservation.graph(catalog, {})
@@ -439,8 +438,7 @@ it('reads today then existing older Dailies on scroll and edits the selected ori
   vi.setSystemTime(date)
   journalGeometry()
   const today = registerTestDaily(0, 'Today’s introduction.')
-  today.note.content.content!.push(recallCardNoteBlock(card, 'daily-card', { containerId: 'daily-card-body',
-    blocks: [{ type: 'paragraph', attrs: { blockId: 'daily-card-paragraph' }, content: [{ type: 'text', text: 'The entire saved reading point.' }] }] }))
+  today.note.content.content!.push(recallCardNoteBlock(card, 'daily-card', [{ type: 'paragraph', attrs: { blockId: 'daily-card-paragraph' }, content: [{ type: 'text', text: 'The entire saved reading point.' }] }]))
   files.set(today.path, serializeNoteDocument(today.note))
   const newer = registerTestDaily(-2, 'Recent journal entry.')
   registerTestDaily(-4, 'An earlier entry.')
@@ -465,8 +463,8 @@ it('reads today then existing older Dailies on scroll and edits the selected ori
     expect(journal).not.toBeNull()
     const visibleDates = () => [...journal.querySelectorAll<HTMLTimeElement>('time')].map(time => time.dateTime)
     expect(visibleDates().slice(0, 2)).toEqual([today.day, newer.day])
-    expect(journal.querySelector('.note-recall-card [data-block-id="daily-card-paragraph"]')?.textContent).toBe('The entire saved reading point.')
-    expect(journal.querySelector('.note-recall-heading a[title="Recall source"]')?.textContent).toBe('Original message')
+    expect(journal.querySelector('[data-note-card] [data-block-id="daily-card-paragraph"]')?.textContent).toBe('The entire saved reading point.')
+    expect(journal.querySelector('.note-recall-heading--source-line a[title="Recall source"]')?.textContent).toBe('Original message')
     expect(journal.querySelectorAll('[contenteditable="true"]')).toHaveLength(0)
     expect(content.mock.calls.map(([noteId]) => noteId)).not.toContain(oldest.noteId)
     expect(openFile).not.toHaveBeenCalled()
@@ -518,8 +516,9 @@ it('reads older Dailies when today is absent and retries an unavailable original
     const retry = [...journal.querySelectorAll('button')].find(button => button.textContent === 'Retry Daily')!
     await act(async () => retry.click())
     expect(journal.textContent).toContain('The saved original date.')
-    expect(content.mock.calls.map(([noteId]) => noteId)).toEqual([earlier.noteId, earlier.noteId])
-    const originalBlock = [...journal.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Open original block')!
+    expect(content.mock.calls.map(([noteId]) => noteId)).toEqual([earlier.noteId, earlier.noteId, target.noteId])
+    const originalBlock = journal.querySelector<HTMLButtonElement>('.note-reference__source button')!
+    expect(originalBlock.textContent).toContain('Research note')
     await act(async () => originalBlock.click())
     await vi.waitFor(() => expect(openFile.mock.calls[0]).toEqual(expect.arrayContaining([path, { line: 1, noteBlock: target }])))
     expect(api.files.createPublic).not.toHaveBeenCalled()
@@ -669,4 +668,69 @@ it('permits choosing another destination after a confirmed revision conflict', a
   const saved = await saveRecallCard(card, null, date)
   expect(saved.page.resource.path).not.toBe(path)
   expect(files.get(path)).toBe(edited)
+})
+
+it('renders a full hand-written card from a closed Note when another Note references it', async () => {
+  const supportingPath = 'supporting.note.md', destinationId = 'supporting-note'
+  const target = { noteId: destinationId, blockId: 'evidence-card' }
+  const supporting = [
+    '---', 'schema: agentmux.note.md.v1', 'note-id: "' + destinationId + '"', 'title: "Evidence"', '---',
+    '', 'Outside the card.', '', ':::card{#evidence-card}', '', '## Findings', '',
+    '- One verified claim.', '', '```text', 'Evidence content', '```', '', ':::', ''
+  ].join('\n')
+  files.set(supportingPath, supporting)
+  catalog = applyNotebookChange(catalog, { expectedRevision: catalog.revision, operationId: 'register-evidence',
+    change: { kind: 'register', noteId: destinationId, title: 'Evidence', resource: resource(supportingPath) } }, actor, date.getTime())
+  useNotebookLibrary.setState({ state: catalog })
+
+  const note = newNoteDocument('Original file.', 'selected-note', 'source-block', 'Research note')
+  note.content.content!.push({ type: 'blockReference', attrs: { blockId: 'reference', referenceId: 'to-evidence', target, mode: 'reference' } })
+  const content = serializeNoteDocument(note), document = { path, content, revision: revision(content) }
+  const knowledge = noteKnowledge([{ location: { workspaceId: workspace.id, path }, document }])
+  const read = vi.spyOn(api.notebooks, 'content').mockImplementation(noteId => originalObservation.content(catalog, noteId))
+  const open = vi.fn()
+  await display(<NoteFileView document={document} resource={resource(path)} knowledge={knowledge}
+    onChange={() => {}} onSave={() => {}} onOpen={open} />)
+  const preview = container!.querySelector('.note-reference [data-note-card]')
+  expect(preview).not.toBeNull()
+  expect(preview!.querySelector('h2')?.textContent).toBe('Findings')
+  expect(preview!.querySelector('li')?.textContent).toBe('One verified claim.')
+  expect(preview!.querySelector('pre')?.textContent).toBe('Evidence content')
+  expect(preview!.textContent).not.toContain('Outside the card.')
+  expect(read).toHaveBeenCalledExactlyOnceWith(destinationId, { signal: expect.any(AbortSignal) })
+  await act(async () => container!.querySelector<HTMLButtonElement>('.note-reference__source button')!.click())
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ location: { workspaceId: workspace.id, path: supportingPath } }), target.blockId)
+})
+
+it('keeps identical Reading Point labels or IDs distinct across original conversations', async () => {
+  const destination = catalog.pages['selected-note']!
+  const first = await saveRecallCard(card, destination, date)
+  const other = { ...card, reference: { ...card.reference, agentSessionId: 'another-agent-session' } }
+  const second = await saveRecallCard(other, destination, date)
+  expect(second.blockId).not.toBe(first.blockId)
+  expect((await saveRecallCard(other, destination, date)).blockId).toBe(second.blockId)
+  expect(api.files.writePublic).toHaveBeenCalledTimes(2)
+  const graph = await originalObservation.graph(catalog, {})
+  expect(graph.recallCards).toEqual([
+    { source: { noteId: destination.noteId, blockId: first.blockId }, card },
+    { source: { noteId: destination.noteId, blockId: second.blockId }, card: other }
+  ])
+})
+
+it('keeps the Reading Point connected to its original card in a confirmed shared file', async () => {
+  const note = { ...newNoteDocument('Original reading.', 'shared-evidence', 'intro'), kind: 'shared-block' as const }
+  const sharedPath = 'shared-evidence.note.md'
+  note.content.content!.push(recallCardNoteBlock(card, 'shared-card', [{ type: 'paragraph', content: [{ type: 'text', text: 'Card content moved with its identity.' }] }]))
+  const content = serializeNoteDocument(note)
+  const observation = { noteId: note.noteId, actualNoteId: note.noteId, status: 'read' as const, kind: 'shared-block' as const,
+    fileIdentity: 'confirmed' as const, resource: resource(sharedPath), blockIds: ['intro', 'shared-card'], revision: revision(content) }
+  const graph = await originalObservation.graph(catalog, {})
+  graph.observations.push(observation)
+  graph.recallCards = [{ source: { noteId: note.noteId, blockId: 'shared-card' }, card }]
+  const backlinks = recallBacklinks({ catalog, graph }, { hostId: card.routeHostId, agentSessionId: card.reference.agentSessionId })
+  const read = vi.spyOn(api.notebooks, 'content').mockResolvedValue({ ...observation, content })
+  await display(<ConversationRecallCard card={card} backlinks={backlinks} />)
+  expect(container!.querySelector('.recall-knowledge-card')?.textContent).toContain('Card content moved with its identity.')
+  expect(container!.querySelector('.recall-knowledge-card__reference')?.textContent).toBe('Shared Note')
+  expect(read).toHaveBeenCalledExactlyOnceWith(note.noteId, { signal: expect.any(AbortSignal) })
 })

@@ -72,8 +72,7 @@ it('finds saved Recall cards when the list opens, shares its lookup and cancels 
   }
   const note = newNoteDocument('Outside the card.', noteId, 'note-intro', 'Research note')
   const originalCard = snapshot.graph.recallCards![1]!.card
-  note.content.content!.push(recallCardNoteBlock(originalCard, 'research-block', { containerId: 'card-container',
-    blocks: [{ type: 'paragraph', attrs: { blockId: 'complete-body' }, content: [{ type: 'text', text: 'Read the saved body without another click.' }] }] }))
+  note.content.content!.push(recallCardNoteBlock(originalCard, 'research-block', [{ type: 'paragraph', attrs: { blockId: 'complete-body' }, content: [{ type: 'text', text: 'Read the saved body without another click.' }] }]))
   const content = vi.spyOn(api.notebooks, 'content').mockResolvedValue({
     noteId, resource: catalog.pages[noteId]!.resource, status: 'read', revision: 'original-revision',
     content: serializeNoteDocument(note), actualNoteId: noteId, blockIds: ['research-block', 'complete-body']
