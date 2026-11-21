@@ -246,6 +246,14 @@ Copy an offered action into connection enrollment advance --input FILE|- as
 Continue or inspect the same operation after an unknown response; never replace its IDs to retry.
 Unknown one-time credential delivery is inspect-only, never a reason to begin or poll again.
 An Agent can inspect/continue only its own private enrollment and management operations.
+For supported connections, `connection inspect --connection ID` reports the adapter's
+`capabilities.queryReactions` choices. Use `connection configure` with the exact revision
+and `connection.queryReactions` to set `waiting`, `delivered` or `clearAfterReply`. A marker
+ID selects that native reaction, `null` turns that marker off, and an omitted field uses
+the default. Omit the whole policy to keep the saved setting, or pass `{}` to restore
+defaults. Changes apply to new requests. The default clears managed reactions after
+an exact formal reply is confirmed delivered.
+
 Once configured, its Connection appears in connection ls and can be used for setup/profile/room
 operations. A binding/room creation must name that same Agent Session, never another Agent. Global service/configuration, external
 actor grants and existing human/device bot operations require their original trusted operator.
