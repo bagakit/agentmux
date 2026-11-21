@@ -223,6 +223,12 @@ it('reads the original Goal Loop as a read-only automation in the Supervisor con
   expect(card.querySelector('pre')?.textContent).toContain('action="continue-loop"')
   expect(card.textContent).toContain('Look at the original evidence.')
   expect(card.querySelector('input, textarea, [contenteditable]')).toBeNull()
+  const open = vi.spyOn(api.ui, 'openObjectLink').mockResolvedValue(undefined)
+  const openGoal = [...card.querySelectorAll('button')].find(button => button.textContent === 'Open Goal')
+  expect(openGoal).toBeDefined()
+  await act(async () => openGoal!.click())
+  expect(open).toHaveBeenCalledWith('amux://goal/' + goalId)
+  open.mockRestore()
   expect((await manager.listGoals(goalId)).map(value => value.loopId)).toEqual([loop.loopId])
 }, 20_000)
 async function create() { return await api.continuousProgress.create({ target: target(), intervalMs: 60_000, prompt: 'continue the assigned work', operationId: 'direct-create-' + mintObjectId() }) }
