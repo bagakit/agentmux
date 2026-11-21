@@ -98,9 +98,9 @@ export class AgentSessionRecoveryService {
         const updated = await this.ports.sessions.updateExactAgentSession(session.agentSessionId, session.run, change)
         this.ports.events.publishSession(updated); return updated
       },
-      perform: (input, intentOperationId, inputContextSource, captured) => performAgentContinuity({
+      perform: (input, intentOperationId, inputContextSource, captured, startupObservation) => performAgentContinuity({
         ports: this.ports, supervisor: this.continuitySupervisor, lifecycle: this.lifecycle,
-        reconciler: this.reconciler, signal: this.lifetime.signal
+        reconciler: this.reconciler, signal: this.lifetime.signal, ...(startupObservation ? { startupObservation } : {})
       }, input, intentOperationId, inputContextSource, captured),
       failed: (agentSessionId, error, run) => this.ports.events.publisher.publish({ type: 'agent-error', agentSessionId,
         code: 'AGENT_CONTINUITY_OBSERVATION_UNCONFIRMED', message: `Original recovery observation is unconfirmed. The Session, Run and input are retained. ${error instanceof Error ? error.message : String(error)}`,

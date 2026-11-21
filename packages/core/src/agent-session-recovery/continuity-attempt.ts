@@ -3,7 +3,7 @@ import { sameAutomaticInputSource } from '../automatic-input-source.js'
 import type { AgentSessionRunLifecycle } from './lifecycle.js'
 import type { AgentSessionRecoveryReconciler } from './reconciliation.js'
 import { parseTerminalFrontendObservation } from '../agent-terminal-frontend.js'
-import type { AgentSessionContinuitySupervisor } from './supervisor.js'
+import { pausedStartupObservation, type AgentSessionContinuitySupervisor, type StartupRecoveryObservation } from './supervisor.js'
 import { inspectAgentSessionInterruption } from './interruption.js'
 import { prepareContinuityLaunchInput } from './input.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -14,7 +14,7 @@ import { composeAgentPrompt } from '../agent-outbound-message.js'
 import { type ResolvedAgentInputContextCapture } from '../agent-input-context-capture-resolve.js'
 import { AGENT_TERMINAL_HANDSHAKE_FAILED } from '../agent-terminal-handshake-outcome.js'
 import { assertAgentInputEpoch, optionalInputEpoch, agentPromptNotApplied } from '../agent-prompt-condition.js'
-import { sameRun } from '../agent-session-identity.js'
+import { sameNativeHandle, sameRun } from '../agent-session-identity.js'
 import { AgentMuxError, storageCapacityFailure } from '../errors.js'
 import { executorUnavailableError } from '../executable-probe.js'
 import { agentLifecycleOperationIdentity } from "../agent-session-identity.js";
@@ -30,6 +30,7 @@ type AgentContinuityAttemptContext = {
   lifecycle: Pick<AgentSessionRunLifecycle, 'buildResumePlan' | 'resumeAgentRun' | 'completePreparedResume' | 'resolvePreparedResume' | 'settleContinuityMessageInput'>
   reconciler: AgentSessionRecoveryReconciler
   signal: AbortSignal
+  startupObservation?: StartupRecoveryObservation
 }
 
 function rolledBackResumeFailure(session: AgentMuxStoredAgentSession | undefined, operationId: string): AgentMuxError | null {
@@ -51,6 +52,14 @@ export async function performAgentContinuity(
   inputContextSource?: import('../browser-input-context.js').BrowserInputContextSource, captured?: ResolvedAgentInputContextCapture
 ): Promise<AgentMuxAgentContinuityResult> {
   const { ports, supervisor, lifecycle, reconciler, signal } = context
+  let startupObservation = context.startupObservation
+  const assertStartupObservation = (session: AgentMuxStoredAgentSession | null): void => {
+    if (!startupObservation) return
+    if (!session || !sameNativeHandle(session.nativeHandle, startupObservation.nativeHandle) ||
+      !isDeepStrictEqual(pausedStartupObservation(session), startupObservation.receipt)) throw new AgentMuxError(
+        'The original waiting startup observation changed.', 'AGENT_CONTINUITY_SUPERSEDED', undefined,
+        { disposition: 'not_applied', confirmedInputBytes: null })
+  }
   // A different public Core owner may already have frozen or completed this
   // same operation. Admit only this exact current binding, never a registry catalog.
   const epoch = ports.connection.connectionEpoch
@@ -64,6 +73,7 @@ export async function performAgentContinuity(
     current = await ports.sessions.registry.refresh(input.agentSessionId, current.run)
     ports.connection.assertConnectionEpoch(epoch)
   }
+  assertStartupObservation(current)
   // An admitted explicit restart owns its frozen Stop/Start transaction. A
   // generic observer may report it, but must never reconstruct its executor,
   // schedule it as automatic recovery or replace its original receipt.
@@ -92,6 +102,12 @@ export async function performAgentContinuity(
         message: `The original lifecycle could not be observed: ${error instanceof Error ? error.message : String(error)}. The original Session and existing capabilities are retained; check this exact Run and retry the original lifecycle observation.`,
         evidence: { source: 'agentmux', run: input.expectedRun, observedAt: Date.now() } })
     }
+  }
+  if (startupObservation && (reservation || reservationObservationUnknown)) {
+    const original = startupObservation.receipt
+    return { kind: 'pending', agentSessionId: original.agentSessionId, previousRun: original.previousRun, reason: 'operation-unconfirmed',
+      evidence: original.evidence as import('./continuity-contract.js').AgentMuxAgentContinuityRunEvidence,
+      continuity: structuredClone(original) }
   }
   if (reservation?.kind === 'resume' && reservation.preparedSession && !reservation.restart &&
       (reservation.resolution || input.trigger === 'manual' && !input.input && !input.messageInputRef &&
@@ -386,6 +402,7 @@ export async function performAgentContinuity(
       await assertPolicyLifecycle()
       try {
         current = await ports.sessions.updateExactAgentSession(current.agentSessionId, current.run, value => {
+          assertStartupObservation(value)
           assertPolicyDecision(value)
           absenceChanged = false
           reusedObservation = undefined
@@ -430,7 +447,13 @@ export async function performAgentContinuity(
             !['cancelled', 'settled'].includes(latest.supervision.phase)
             ? { ...latest.supervision, phase: 'observing' as const, activeAttemptOperationId: receipt.operationId,
               attemptCount: 1, observedAt: now, reason: 'original-frontend' }
-            : latest?.supervision ?? receipt.supervision
+            : (result.kind === 'pending' || result.kind === 'reattachable') && latest?.supervision?.attemptCount === 0 &&
+                (latest.supervision.phase === 'observing' || latest.supervision.phase === 'paused')
+              ? result.kind === 'reattachable'
+                ? { ...latest.supervision, phase: 'settled' as const, observedAt: now, reason: 'original-run-reattached' }
+                : { ...latest.supervision, phase: result.nextActionAt === undefined ? 'paused' as const : 'observing' as const,
+                  observedAt: now, reason: result.reason }
+              : latest?.supervision ?? receipt.supervision
           return { ...retainExecutor(value),
           continuity: { ...structuredClone(receipt), ...resumedFacts(value), ...(value.continuityOperations?.[receipt.operationId]?.recoveryDelivery
             ? { recoveryDelivery: value.continuityOperations[receipt.operationId]!.recoveryDelivery! } : {}),
@@ -443,6 +466,7 @@ export async function performAgentContinuity(
             ...(originalMessage(value) ? { messageInput: originalMessage(value)! } : {}),
             ...(supervision ? { supervision } : {}) } } }
         })
+        startupObservation = undefined
         if (current.continuity?.operationId === receipt.operationId) reevaluatedPolicy = undefined
         if (!absenceChanged && !reusedObservation) ports.events.publishSession(current)
       } catch (error) {
@@ -805,6 +829,7 @@ export async function performAgentContinuity(
   // Persist admission before the first irreversible start. This does not acquire a lifecycle lease.
   await assertPolicyLifecycle()
   current = await ports.sessions.updateExactAgentSession(input.agentSessionId, input.expectedRun, value => {
+    assertStartupObservation(value)
     if (standing) assertStanding(value.futurePromptIntents?.[standing.intentId], value)
     assertPolicyDecision(value)
     if (completedRuntimeIntent) {
@@ -831,6 +856,7 @@ export async function performAgentContinuity(
     return { ...retainExecutor(value), continuity: original,
       continuityOperations: { ...value.continuityOperations, [receipt.operationId]: original } }
   }, standing?.intentId)
+  startupObservation = undefined
   reevaluatedPolicy = undefined // The new operation now owns its separately admitted lifecycle.
   try {
     const session = await lifecycle.resumeAgentRun({ agentSessionId: input.agentSessionId, operationId: input.operationId, ...optionalInputEpoch(receipt.inputEpoch),
