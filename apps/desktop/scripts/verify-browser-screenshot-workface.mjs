@@ -9,7 +9,7 @@ import { join, resolve, dirname } from 'node:path'
 import { radixOverlayAliases } from '../../../packages/client-ui/scripts/radix-overlay-aliases.ts'
 
 const args = process.argv.slice(2)
-assert.ok(args.every(arg => ['--mutations', '--visual', '--visual-pilot', '--editor', '--model', '--outputs'].includes(arg)), 'Unsupported screenshot proof option')
+assert.ok(args.every(arg => ['--mutations', '--visual', '--visual-pilot', '--editor', '--model', '--outputs', '--original-handoff'].includes(arg)), 'Unsupported screenshot proof option')
 assert.ok(!args.includes('--visual-pilot') || !args.includes('--mutations'), 'Visual pilot collects candidate images without claiming mutation acceptance')
 assert.ok(!args.includes('--outputs') || !args.some(arg => ['--visual-pilot', '--model'].includes(arg)), 'Output acceptance has its own explicit consumer boundary')
 if (args.includes('--model')) {
@@ -74,9 +74,17 @@ async function run(label, mutant) {
   await copyFile(resolve('apps/desktop/resources/bin/agentmux-workspace-move'), join(compiled, 'app/resources/bin/agentmux-workspace-move'))
   await symlink(resolve('apps/desktop/node_modules'), join(compiled, 'node_modules'))
   await copyFile(join(fixture, 'preload.cjs'), join(compiled, 'preload.cjs'))
+  let appliedHandoff
   const adapter = await readFile(join(fixture, 'bridge.ts'), 'utf8')
   const plugins = [{ name: 'private-product-IO-and-reversible-source-mutation', setup(build) {
     build.onLoad({ filter: /\/renderer\/src\/(lib\/api|store)\.ts$/ }, () => ({ contents: adapter, loader: 'ts', resolveDir: fixture }))
+    if (mutant === 'replace-dirty-original') build.onLoad({ filter: /\/use-original-handoff\.ts$/ }, async ({ path }) => {
+      const input = await readFile(path, 'utf8'), anchor = 'if (savedEdit.current === edits.current) {'
+      assert.equal(input.split(anchor).length, 2, 'Load exactly one real dirty original protection')
+      const contents = input.replace(anchor, 'if (true) {')
+      appliedHandoff = { path, original: sha(input), consumed: sha(contents) }
+      return { contents, loader: 'ts', resolveDir: dirname(path) }
+    })
     build.onLoad({ filter: /\/image-annotation\/canvas-render\.ts$/ }, async value => {
       let contents = await readFile(value.path, 'utf8')
       for (const [name, key] of [['renderCommittedLayer', 'committed'], ['renderScreenshotScene', 'scene']]) {
@@ -149,6 +157,7 @@ const pointer=(window as any).__annotationLastTrustedPointer;if(pointer&&pointer
     AGENTMUX_SCREENSHOT_CLI: resolve('packages/core/dist/agentmux.js'),
     AGENTMUX_RUNTIME_DIRECTORY: join(compiled, 'runtime'), AGENTMUX_STATE_DIRECTORY: join(compiled, 'state'),
     AGENTMUX_SCREENSHOT_PROBE_LABEL: label, AGENTMUX_SCREENSHOT_VISUAL: label === 'source' && (args.includes('--visual') || args.includes('--visual-pilot')) ? '1' : '0',
+    AGENTMUX_SCREENSHOT_ORIGINAL_HANDOFF: args.includes('--original-handoff') ? '1' : '0',
     AGENTMUX_SCREENSHOT_OUTPUTS_ONLY: args.includes('--outputs') ? '1' : '0',
     AGENTMUX_SCREENSHOT_VISUAL_PILOT: args.includes('--visual-pilot') ? '1' : '0' }
   delete env.ELECTRON_RUN_AS_NODE
@@ -164,8 +173,10 @@ const pointer=(window as any).__annotationLastTrustedPointer;if(pointer&&pointer
   const receipt = JSON.parse(await readFile(join(out, label + '.json'), 'utf8'))
   await writeFile(join(out, label + '.json'), JSON.stringify({ ...receipt, process: result }, null, 2))
   if (mutant) {
+    if (mutant === 'replace-dirty-original') assert.ok(appliedHandoff?.consumed && appliedHandoff.consumed !== appliedHandoff.original)
     assert.equal(result.code, 1, 'Actual source mutation must fail after native preparation: ' + mutant)
     const failures = {
+      'replace-dirty-original': /Browser original must keep the dirty canvas before handoff/,
       'omit-screenshot-hide': /screenshot-mode-must-hide-original-native-owner/,
       'disable-busy-cancel': /busy-copy-must-keep-Cancel-action-available/,
       'omit-selected-move': /actual-Select-move-must-move-the-original-ink/,
@@ -180,19 +191,21 @@ const pointer=(window as any).__annotationLastTrustedPointer;if(pointer&&pointer
     assert.equal(result.code, 0, result.output + '\n' + receipt.failure?.message + '\nEvidence: ' + join(out, label + '.json'))
     assert.equal(receipt.passed, true)
     if (args.includes('--outputs')) assert.equal(receipt.scope, 'actual-BrowserPane-processed-output-vertical-slice-not-full-editor-regression')
-    if (args.includes('--visual-pilot')) assert.equal(receipt.cases.filter(row => row.label.startsWith('visual-') && !row.label.endsWith('cancel')).length, 6)
+    if (args.includes('--original-handoff')) assert.ok(receipt.cases.some(row => row.label === 'dirty-original-handoff'))
+    else if (args.includes('--visual-pilot')) assert.equal(receipt.cases.filter(row => row.label.startsWith('visual-') && !row.label.endsWith('cancel')).length, 6)
     else {
       if (!args.includes('--outputs')) assert.ok(receipt.cases.some(row => row.label === 'continuous-pointer-ink-with-zero-native-chrome-work'))
       assert.ok(receipt.cases.some(row => row.label === 'actual-processed-PNG-pin-and-original-pin-receipt-recovery'))
     }
     assert.ok(receipt.images.length > 0)
   }
-  evidence.cases.push({ label, result: mutant ? 'RED' : 'GREEN', receipt: label + '.json' })
+  evidence.cases.push({ label, result: mutant ? 'RED' : 'GREEN', receipt: label + '.json', ...(appliedHandoff ? { compiledMutation: appliedHandoff } : {}) })
   console.log(label + ': ' + (mutant ? 'expected RED' : 'GREEN'))
 }
 try {
   await run('source')
-  if (args.includes('--mutations')) {
+  if (args.includes('--original-handoff')) await run('replace-dirty-original', 'replace-dirty-original')
+  else if (args.includes('--mutations')) {
     if (!args.includes('--outputs')) {
       await run('omit-screenshot-hide', 'omit-screenshot-hide')
       await run('disable-busy-cancel', 'disable-busy-cancel')

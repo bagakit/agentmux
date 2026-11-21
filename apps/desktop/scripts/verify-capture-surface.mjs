@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
 const flags = process.argv.slice(2)
-assert.ok(flags.length === 0 || (flags.length === 1 && flags[0] === '--mutations'), 'Usage: verify-capture-surface.mjs [--mutations]')
-const withMutations = flags.includes('--mutations')
+assert.ok(flags.length === 0 || (flags.length === 1 && ['--mutations', '--original-handoff'].includes(flags[0])), 'Usage: verify-capture-surface.mjs [--mutations|--original-handoff]')
+const withMutations = flags.includes('--mutations'), originalHandoff = flags.includes('--original-handoff')
 const root = process.cwd(), require = createRequire(resolve('apps/desktop/package.json'))
 const { build } = createRequire(require.resolve('vite'))('esbuild')
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -31,11 +31,18 @@ const mutations = [
   { id: 'retake-reuses-timing', file: screenCapture, from: 'const surfaceTiming = retaking ? startCaptureRequestTiming() : timing', to: 'const surfaceTiming = timing',
     expected: 'each actual capture surface has its own diagnostic identity', reached: native => native.grabs.length === 16 && native.cases.length === 15 }
 ]
+const rendererMutations = [
+  { id: 'replace-dirty-system-original', file: 'apps/desktop/src/renderer/src/components/image-annotation/use-original-handoff.ts',
+    from: 'if (savedEdit.current === edits.current) {', to: 'if (true) {', fact: 'retainsOriginal' },
+  { id: 'escape-discards-system-editor', file: 'apps/desktop/src/renderer/src/components/image-annotation/ImageAnnotationEditor.tsx',
+    from: 'event.stopPropagation(); keepEditing()', to: "event.stopPropagation(); if (confirmingDiscard === 'close') onCancel(); else keepEditing()", fact: 'escapeKeepsEditing' }
+]
 const mutated = (source, mutation) => (mutation?.edits ?? (mutation ? [{ from: mutation.from, to: mutation.to }] : [])).reduce((text, edit) => text.replace(edit.from, edit.to), source)
 for (const mutation of mutations) for (const edit of mutation.edits ?? [mutation]) assert.equal(originals[mutation.file ?? surface].split(edit.from).length, 2, 'Unique production mutation anchor: ' + mutation.id)
 
 await mkdir(resolve('.local/capture-surface'), { recursive: true })
-const out = await mkdtemp(resolve('.local/capture-surface/run-'))
+const out = process.env.AGENTMUX_CAPTURE_SURFACE_PROOF_OUT ? resolve(process.env.AGENTMUX_CAPTURE_SURFACE_PROOF_OUT) : await mkdtemp(resolve('.local/capture-surface/run-'))
+await mkdir(out, { recursive: true })
 const work = await mkdtemp(join(tmpdir(), 'agentmux-capture-surface-'))
 const receipt = { schema: 'agentmux.capture-surface-product-proof.v1', passed: false, withMutations, inputs: {}, native: null, build: [], variants: [], mutations: [], log: join(out, 'electron.log') }
 try {
@@ -47,15 +54,28 @@ try {
     '@agentmux/client-ui/theme': resolve('packages/client-ui/src/theme/index.ts'), '@agentmux/native-desktop/image': resolve('packages/native-desktop/src/image.ts') }
   const results = []
   for (const name of ['capture-surface', 'screenshot-editor']) results.push(await build({ entryPoints: ['apps/desktop/src/preload/' + name + '.ts'], outfile: join(preloadRoot, name + '.cjs'), bundle: true, platform: 'node', format: 'cjs', external: ['electron'], metafile: true, logLevel: 'silent' }))
-  results.push(await build({ entryPoints: ['apps/desktop/src/renderer/screenshot-editor/entry.tsx'], outfile: join(rendererRoot, 'entry.js'), bundle: true, platform: 'browser', format: 'esm', jsx: 'automatic', alias,
-    conditions: ['browser'], metafile: true, logLevel: 'silent' }))
   const htmlFile = 'apps/desktop/src/renderer/screenshot-editor/index.html', html = await readFile(htmlFile, 'utf8')
   await writeFile(join(rendererRoot, 'index.html'), html.replace('./entry.tsx', './entry.js').replace('</head>', '<link rel="stylesheet" href="./entry.css" /></head>'))
 
-  for (const mutation of withMutations ? [null, ...mutations] : [null]) {
+  for (const mutation of originalHandoff ? [null, ...rendererMutations] : withMutations ? [null, ...mutations] : [null]) {
     const label = mutation?.id ?? 'baseline', sceneOut = mutation ? join(out, label) : out
     if (mutation) await mkdir(sceneOut)
     const consumed = []
+    const rendererMutation = mutation && 'fact' in mutation ? mutation : null
+    const rendererInputs = []
+    const rendererPlugins = rendererMutation ? [{ name: 'actual-original-handoff-mutation', setup(builder) {
+      builder.onLoad({ filter: /\/(?:use-original-handoff\.ts|ImageAnnotationEditor\.tsx)$/ }, async ({ path }) => {
+        if (path !== resolve(rendererMutation.file)) return
+        const original = await readFile(path, 'utf8')
+        assert.equal(original.split(rendererMutation.from).length, 2, 'Unique real source mutation anchor: ' + rendererMutation.id)
+        const contents = mutated(original, rendererMutation)
+        rendererInputs.push({ file: rendererMutation.file, original: sha(original), consumed: sha(contents), mutation: rendererMutation.id })
+        return { contents, loader: path.endsWith('.tsx') ? 'tsx' : 'ts', resolveDir: dirname(path) }
+      })
+    } }] : []
+    results.push(await build({ entryPoints: ['apps/desktop/src/renderer/screenshot-editor/entry.tsx'], outfile: join(rendererRoot, 'entry.js'), bundle: true, platform: 'browser', format: 'esm', jsx: 'automatic', alias,
+    conditions: ['browser'], plugins: rendererPlugins, metafile: true, logLevel: 'silent' }))
+    if (rendererMutation) assert.equal(rendererInputs.length, 1, 'Load the exact mutation into the actual Renderer')
     const result = await build({ entryPoints: ['apps/desktop/scripts/fixtures/capture-surface/main.ts'], outfile: join(mainRoot, 'main.js'), bundle: true, platform: 'node', format: 'esm',
       external: ['electron', '@agentmux/core', '@agentmux/core/*', '@agentmux/host/*'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module';const require=fixtureRequire(import.meta.url);" }, alias, metafile: true, logLevel: 'silent',
       plugins: [{ name: 'exact-capture-surface-production-source', setup(builder) { builder.onLoad({ filter: /\/apps\/desktop\/src\/main\/(?:capture-surface|screen-capture)\.ts$/ }, async args => {
@@ -74,7 +94,8 @@ try {
     receipt.build.push({ label, outputs: result.metafile.outputs })
 
     const processResult = await new Promise((done, reject) => {
-      const env = { ...process.env, AGENTMUX_CAPTURE_SURFACE_OUT: sceneOut, ELECTRON_RENDERER_URL: '' }; delete env.ELECTRON_RUN_AS_NODE
+      const env = { ...process.env, AGENTMUX_CAPTURE_SURFACE_OUT: sceneOut, AGENTMUX_CAPTURE_ORIGINAL_HANDOFF: originalHandoff ? '1' : '0',
+        AGENTMUX_SCREENSHOT_FILE_HELPER: resolve('apps/desktop/resources/bin/agentmux-workspace-move'), ELECTRON_RENDERER_URL: '' }; delete env.ELECTRON_RUN_AS_NODE
       const child = spawn(require('electron'), [appRoot], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] })
       let log = '', timeout = false, kill
       for (const stream of [child.stdout, child.stderr]) stream.on('data', bytes => { log += bytes; process.stdout.write(bytes) })
@@ -86,15 +107,24 @@ try {
     assert.equal(processResult.timeout, false, label + ': a timed-out process is infrastructure failure, not a behavior kill')
     assert.equal(processResult.signal, null, label + ': external termination is not an owning assertion')
     const native = JSON.parse(await readFile(join(sceneOut, 'native.json'), 'utf8'))
-    receipt.variants.push({ label, consumed, code: processResult.code, native })
+    receipt.variants.push({ label, consumed: [...consumed, ...rendererInputs], code: processResult.code, native })
     if (!mutation) {
       receipt.native = native
       assert.equal(processResult.code, 0, JSON.stringify(native.failure) + processResult.log)
       assert.equal(native.passed, true)
-      assert.equal(native.cases.length, 15, 'all initial backgrounds, compositions, Tab/geometry/history, cancellation, expansion and same-capture continuation must actually execute')
-      assert.equal(native.screenshots.length, 9)
-      assert.equal(native.grabs.length, 16)
-      assert.equal(native.opacityChanges.length, 0, 'the unmodified lifecycle never writes host opacity')
+      if (originalHandoff) assert.ok(native.cases.some(row => row.label === 'system-dirty-original-handoff'))
+      else {
+        assert.equal(native.cases.length, 15, 'all initial backgrounds, compositions, Tab/geometry/history, cancellation, expansion and same-capture continuation must actually execute')
+        assert.equal(native.screenshots.length, 9)
+        assert.equal(native.grabs.length, 16)
+        assert.equal(native.opacityChanges.length, 0, 'the unmodified lifecycle never writes host opacity')
+      }
+    } else if (rendererMutation) {
+      assert.equal(processResult.code, 1)
+      assert.equal(native.failure?.name, 'AssertionError')
+      const caseResult = native.cases.find(row => row.label === 'system-dirty-original-handoff')
+      assert.equal(caseResult?.[rendererMutation.fact], false, 'The original Renderer assertion rejects this change')
+      receipt.mutations.push({ id: rendererMutation.id, consumed: rendererInputs, failedFact: rendererMutation.fact })
     } else {
       assert.notEqual(processResult.code, 0, label + ': the production mutant survived')
       assert.equal(native.passed, false)
@@ -110,6 +140,7 @@ try {
   files.add(htmlFile); files.add('apps/desktop/scripts/verify-capture-surface.mjs'); files.add('apps/desktop/scripts/fixtures/capture-surface/scenario.md')
   receipt.inputs = Object.fromEntries(await Promise.all([...files].map(async file => [file, sha(await readFile(file))])))
   for (const [file, hash] of Object.entries(receipt.inputs)) assert.equal(sha(await readFile(file)), hash, 'Candidate changed during proof: ' + file)
+  if (originalHandoff) assert.equal(receipt.mutations.length, 2)
   if (withMutations) assert.equal(receipt.mutations.length, 4, 'all four exact production mutations must be killed')
   receipt.passed = true
 } finally {

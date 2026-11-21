@@ -38,6 +38,7 @@ let scriptCapture: any
 let files: WorkspaceFiles
 let workspace: WorkspaceRecord
 let pins: ScreenshotPins, loseNextPinReply = false
+let loseNextOriginalSaveReply = false, originalReadGate: Promise<void> | undefined
 const pinActor = { kind: 'user' as const, id: 'private-browser-renderer' }
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 async function evaluate(code: string) {
@@ -765,6 +766,98 @@ async function publicEditOriginal(path: string, originalDocument: any) {
     cli: { ...cli, result }, changedShapeId: note.id, contentSha256: createHash('sha256').update(content).digest('hex') }
   return changed
 }
+async function originalHandoff(opened: any) {
+  const name = 'second editable screenshot with a different image.agentmux-annotation.json'
+  const image = nativeImage.createFromBitmap(Buffer.alloc(128 * 80 * 4, 220), { width: 128, height: 80 })
+  await writeFile(join(workspace.path, name), JSON.stringify({ schema: 'agentmux.image-annotation.v1',
+    image: { dataUrl: image.toDataURL(), width: 128, height: 80 }, shapes: [], crop: null, source: null }))
+  const savedName = 'kept editing document.agentmux-annotation.json'
+  const canvas = '.image-annotation-editor canvas', confirmation = '.image-annotation-editor__discard'
+  const originalCanvas = () => evaluate(`window.handoffCanvas === document.querySelector(${JSON.stringify(canvas)})`)
+  const confirmVisible = () => evaluate(`!!document.querySelector(${JSON.stringify(confirmation)})`)
+  const fileDialog = () => evaluate('!!document.querySelector(".annotation-file-dialog")')
+  const focusLabel = () => evaluate('document.activeElement.getAttribute("aria-label")')
+  await click('Rectangle', true)
+  await drag(imagePointOnScreen(opened, 90, 95), imagePointOnScreen(opened, 210, 165))
+  await evaluate(`void (window.handoffCanvas = document.querySelector(${JSON.stringify(canvas)}))`)
+  await click('Copy context', true)
+  await until('processed context was confirmed for A', async () => receipt.clipboardText.length === 1 && !(await facts()).copying)
+  const undoEnabled = () => evaluate('!document.querySelector("button[aria-label=Undo]").disabled')
+  assert.equal(await undoEnabled(), true, 'A has an actual undoable annotation before opening B')
+  await click('More browser tools')
+  await until('original action in Browser More', async () =>
+    await evaluate(`document.querySelector('[aria-label="Open annotation original"]')?.getBoundingClientRect().width > 0`))
+  await click('Open annotation original')
+  await fillField('Workspace file', name); await click('Open original', 'file')
+  await until('the Workspace read completed', async () => !await fileDialog())
+  await settle()
+  await shot('dirty-open-from-browser-more')
+  assert.equal(await originalCanvas(), true, 'Browser original must keep the dirty canvas before handoff')
+  assert.equal(await confirmVisible(), true)
+  assert.equal(await evaluate('document.activeElement.textContent'), 'Keep editing')
+  await evaluate(`document.querySelector(${JSON.stringify(canvas)}).focus()`)
+  await key('Enter', 'Enter', 13)
+  assert.equal(await confirmVisible(), true, 'Enter on the canvas leaves the existing confirmation open')
+  assert.equal(receipt.clipboard.length, 0, 'Confirmation Enter cannot deliver PNG')
+  await escape()
+  await until('return to the exact Browser More action', async () => await focusLabel() === 'More browser tools')
+  assert.equal(await originalCanvas(), true); assert.equal(await undoEnabled(), true)
+  await click('Undo', true)
+  assert.equal(await evaluate('!document.querySelector("button[aria-label=Redo]").disabled'), true)
+  await click('Redo', true)
+
+  await click('Open original', true)
+  await fillField('Workspace file', 'missing original.json'); await click('Open original', 'file')
+  await until('original read failure stays in its file dialog', async () => await evaluate('!!document.querySelector(".annotation-file-dialog [role=alert]")'))
+  await click('Cancel', 'file')
+  await until('return to the original file control', async () => await focusLabel() === 'Original file actions')
+  assert.equal(await originalCanvas(), true); assert.equal(await undoEnabled(), true)
+
+  let releaseRead!: () => void
+  originalReadGate = new Promise<void>(resolve => { releaseRead = resolve })
+  await click('Open original', true)
+  await fillField('Workspace file', name); await click('Open original', 'file')
+  await until('the exact deferred read reached its Workspace owner', async () => receipt.fileCalls.filter((row: any) => row.method === 'filesRead' && row.input === name).length === 2)
+  await click('Cancel', 'file')
+  releaseRead()
+  await until('the original deferred file response completed', async () => receipt.deferredOriginalReadFinished === true)
+  await settle()
+  assert.equal(await originalCanvas(), true); assert.equal(await confirmVisible(), false)
+  assert.equal(await focusLabel(), 'Original file actions')
+
+  await click('Open original', true)
+  await fillField('Workspace file', name); await click('Open original', 'file')
+  await until('the validated target asks for confirmation', confirmVisible)
+  loseNextOriginalSaveReply = true
+  await click('Save original & open', true)
+  await fillField('Workspace file', savedName); await click('Save original', 'file')
+  await until('the original write receipt is unknown', async () => await evaluate('!!document.querySelector(".annotation-file-dialog [role=alert]")'))
+  assert.equal(await originalCanvas(), true, 'An unconfirmed save cannot replace A')
+  await shot('pending-original-save-receipt')
+  await click('Check file', 'file')
+  await until('confirmed original save permits B to take over', async () => await evaluate('document.querySelector(".image-annotation-editor img")?.naturalWidth===128'))
+  assert.equal(await originalCanvas(), false)
+  assert.equal(receipt.fileCalls.filter((row: any) => row.method === 'filesWrite').length, 1, 'Verification never submits another save')
+  const saved = JSON.parse(await readFile(join(workspace.path, savedName), 'utf8'))
+  assert.equal(saved.image.width, receipt.captures[0].image.width)
+  assert.equal(saved.shapes.length, 1)
+  assert.equal(saved.shapes[0].kind, 'rect')
+
+  await click('Rectangle', true)
+  const current = await facts()
+  await drag(imagePointOnScreen(current, 34, 27), imagePointOnScreen(current, 96, 56))
+  await click('Open original', true)
+  await fillField('Workspace file', savedName); await click('Open original', 'file')
+  await until('B confirms before replacing its mark', confirmVisible)
+  await click('Discard & open', true)
+  await until('explicit discard opens the saved original', async () => await evaluate('document.querySelector(".image-annotation-editor img")?.naturalWidth===' + saved.image.width))
+  await shot('opened-original-after-explicit-discard')
+  assert.equal(receipt.fileCalls.filter((row: any) => row.method === 'filesWrite').length, 1)
+  await click('Cancel', true)
+  await closed('original-handoff-retains-Browser-and-sibling-drafts')
+  receipt.cases.push({ label: 'dirty-original-handoff', retainedCanvas: true, saveConfirmedByRead: true, originalPath: name })
+}
+
 async function run() {
   await stage('private-process-start')
   await app.whenReady(); await stage('electron-ready')
@@ -872,7 +965,20 @@ async function run() {
       assert.equal(args[0], workspaceId, 'The annotation file operation retains its exact private Workspace')
       receipt.fileCalls ??= []
       receipt.fileCalls.push({ method, workspaceId: args[0], input: args[1] })
-      return method === 'filesRead' ? await files.read(workspace, args[1]) : await files.write(workspace, args[1])
+      if (method === 'filesRead') {
+        const gate = originalReadGate; originalReadGate = undefined
+        if (gate) await gate
+        const result = await files.read(workspace, args[1])
+        if (gate) receipt.deferredOriginalReadFinished = true
+        return result
+      }
+      const result = await files.write(workspace, args[1])
+      if (loseNextOriginalSaveReply && result.status === 'written') {
+        loseNextOriginalSaveReply = false
+        receipt.lostOriginalSave = { path: args[1].path, revision: result.revision }
+        throw new Error('The private proof withheld the applied write acknowledgement.')
+      }
+      return result
     }
     assert.equal(args[0], originalId, 'The original Pane keeps its exact Browser target')
     receipt.calls.push({ method, args })
@@ -889,10 +995,14 @@ async function run() {
     if (method === 'cancelElementSelection') return await manager.cancelElementSelection(args[0])
     throw new Error('Unexpected private IO: ' + method)
   })
-  await window.loadFile(join(root, 'index.html')); window.show(); window.focus(); window.webContents.focus()
+  await window.loadFile(join(root, 'index.html')); window.show()
+  window.focus(); window.webContents.focus()
   receipt.rendererDocument = { url: window.webContents.getURL(), webContentsId: window.webContents.id, windowId: window.id }
   window.webContents.debugger.attach('1.3')
-  await until('the exact editor workface is actually foreground', async () => window.isVisible() && window.isFocused() && await evaluate('document.visibilityState === "visible" && document.hasFocus()'))
+  const originalHandoffProof = process.env.AGENTMUX_SCREENSHOT_ORIGINAL_HANDOFF === '1'
+  if (originalHandoffProof) await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await until('the exact private editor workface is ready to receive input', async () => window.isVisible() &&
+    (originalHandoffProof || window.isFocused()) && await evaluate('document.visibilityState === "visible" && document.hasFocus()'))
   receipt.windowPresentation = { visible: window.isVisible(), focused: window.isFocused(), focusedWindowId: BrowserWindow.getFocusedWindow()?.id,
     visibility: await evaluate('document.visibilityState'), documentFocused: await evaluate('document.hasFocus()') }
   await until('mounted production Pane and native frame', async () => await evaluate('!!document.querySelector("button[aria-label=Screenshot]")') && manager.nativeOwner(originalId))
@@ -921,6 +1031,9 @@ async function run() {
   const originalCapturesBeforeEditing = receipt.counters.originalCapture
   const opened = await openEditor()
   assert.equal(receipt.calls.filter((row: any) => row.method === 'captureScreenshot').length, 1)
+  if (process.env.AGENTMUX_SCREENSHOT_ORIGINAL_HANDOFF === '1') {
+    await originalHandoff(opened); receipt.passed = true; return
+  }
   if (process.env.AGENTMUX_SCREENSHOT_OUTPUTS_ONLY === '1') {
     receipt.scope = 'actual-BrowserPane-processed-output-vertical-slice-not-full-editor-regression'
     await click('Cover', true)

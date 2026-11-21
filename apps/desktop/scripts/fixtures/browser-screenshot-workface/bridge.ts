@@ -82,3 +82,5 @@ export function staleManualSteerDraftKey() { throw new Error('Agent steering dra
 export function checkpointAgentOperations() { throw new Error('Agent checkpoints are outside this private screenshot fixture') }
 export function checkpointSpatialWorkbench() { throw new Error('Workbench checkpoints are outside this private screenshot fixture') }
 export function currentDisplayNameRevision() { throw new Error('Display-name revisions are outside this private screenshot fixture') }
+export function agentInputIntakeWait() { throw new Error('Agent input waiting is outside this private screenshot fixture') }
+export function originalMoteRecoveryNotSent() { throw new Error('Mote recovery is outside this private screenshot fixture') }

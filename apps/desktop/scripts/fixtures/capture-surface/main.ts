@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { app, BrowserWindow, nativeImage, screen } from 'electron'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { CaptureSurface } from '../../../src/main/capture-surface'
+import { themeBootstrap } from '../../../src/main/theme-bootstrap'
 import { ScreenCapture } from '../../../src/main/screen-capture'
+import { ScreenshotOriginalFiles } from '../../../src/main/screenshot-original-files'
 import { SystemScreenshotEditor } from '../../../src/main/system-screenshot-editor'
 import type { CaptureBackground } from '../../../src/shared/capture-surface'
 import type { BrowserPng } from '../../../src/shared/contracts'
@@ -191,12 +193,153 @@ async function open(background: CaptureBackground, expandable = true) {
   const { overlays } = await waitOpen(background, before, undefined, firstGrab)
   return { outcome, overlays }
 }
+async function systemOriginalHandoff() {
+  const initial = sources.get('included:1')!, next = sources.get('excluded:7')!
+  const file = join(out, 'another editable screenshot.agentmux-annotation.json')
+  await writeFile(file, JSON.stringify({ schema: 'agentmux.image-annotation.v1', image: {
+    dataUrl: next.dataUrl, width: next.width, height: next.height }, shapes: [], crop: null, source: null }))
+  const saved = join(out, 'retained editable screenshot.agentmux-annotation.json')
+  async function proofShot(name: string) {
+    await settle()
+    const file = name + '.png'
+    const captured = await current.webContents.debugger.sendCommand('Page.captureScreenshot', { format: 'png', fromSurface: true })
+    const bytes = Buffer.from(captured.data, 'base64')
+    assert.ok(!nativeImage.createFromBuffer(bytes).isEmpty())
+    await writeFile(join(out, file), bytes)
+    receipt.screenshots.push({ file, contentSize: current.getContentSize() })
+    process.stdout.write('capture-original-proof: ' + name + '\n')
+  }
+
+  let savePath: string | null = null
+  let readGate: Promise<void> | undefined, stopRetakes = 0, contextCopies = 0
+  editor = new SystemScreenshotEditor(() => ({ terminalTheme: 'graphite', appAppearance: 'dark' }), {
+    originalFiles: () => new ScreenshotOriginalFiles({ chooseOpen: async () => {
+      const gate = readGate; readGate = undefined
+      if (gate) await gate
+      return file
+    }, chooseSave: async () => savePath, worker: { helperPath: process.env.AGENTMUX_SCREENSHOT_FILE_HELPER! } }),
+    pin: async () => { throw new Error('Pin is outside this fixture.') }, copyText: async () => { contextCopies++ }
+  })
+  async function begin() {
+    const before = new Set(BrowserWindow.getAllWindows())
+    void editor.edit(initial, false, async image => { deliveries.push(image) }, {
+      retake: async () => { stopRetakes++; return 'cancelled' }
+    })
+    current = await waitFor('original screenshot editor', async () =>
+      BrowserWindow.getAllWindows().find(window => !before.has(window)))
+    current.webContents.setBackgroundThrottling(false)
+    current.webContents.debugger.attach('1.3')
+    await current.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+    await waitFor('decoded original screenshot editor', async () => {
+      try { return await evaluate('document.querySelector("img")?.naturalWidth>0') } catch { return false }
+    })
+    await isolatePointerEvents()
+    await click('Rectangle')
+    await drag(180, 200, 210, 90)
+    await evaluate('window.handoffCanvas=document.querySelector("canvas")')
+  }
+  const sameCanvas = 'window.handoffCanvas===document.querySelector("canvas")'
+  await begin()
+  const confirm = () => evaluate('!!document.querySelector(".image-annotation-editor__discard")')
+  const activeText = () => evaluate('document.activeElement.textContent.trim()')
+  const activeLabel = () => evaluate('document.activeElement.getAttribute("aria-label")')
+  async function openAnother() {
+    await click('Original file actions'); await click('Open original…')
+    await waitFor('original file read reaches the editor', async () => await evaluate(
+      '/Opened original|This image has unsaved edits/.test(document.body.innerText)'))
+  }
+  await click('Copy context')
+  await waitFor('actual processed context delivery', async () => contextCopies === 1 && await evaluate('document.body.innerText.includes("Context copied")'))
+  await openAnother()
+  await proofShot('system-dirty-open')
+  const retainsOriginal = await evaluate(sameCanvas)
+  if (retainsOriginal) {
+    assert.equal(await activeText(), 'Keep editing')
+    await key('Escape', 'Escape', 27)
+    await waitFor('close the replacement prompt and return focus', async () => !await confirm() && await activeLabel() === 'Original file actions')
+    assert.equal(await evaluate(sameCanvas), true)
+    await click('Undo')
+    assert.equal(await evaluate('!document.querySelector("button[aria-label=Redo]").disabled'), true)
+    await click('Redo')
+
+    let releaseRead!: () => void
+    readGate = new Promise<void>(resolve => { releaseRead = resolve })
+    await click('Original file actions'); await click('Open original…')
+    await waitFor('the original file request reached its owner', async () => readGate === undefined)
+    await drag(420, 210, 70, 45)
+    releaseRead()
+    await waitFor('the late result keeps the newer edit', async () => await evaluate('document.body.innerText.includes("Newer edits kept")'))
+    assert.equal(await evaluate(sameCanvas), true); assert.equal(await confirm(), false)
+
+    await openAnother()
+    await click('Save original & open')
+    await waitFor('cancelled Save As returns to the confirmation', async () => await evaluate('!Array.from(document.querySelectorAll("button")).find(button=>button.textContent==="Save original & open")?.disabled'))
+    assert.equal(await evaluate(sameCanvas), true)
+    savePath = saved
+    await click('Save original & open')
+    await waitFor('the actual original save allows the selected image to replace it', async () => await evaluate('document.querySelector("img")?.naturalWidth===800'))
+    const persisted = JSON.parse(await readFile(saved, 'utf8'))
+    assert.equal(persisted.image.width, 960)
+    assert.equal(persisted.shapes.length, 2)
+    await proofShot('system-confirmed-save-and-open')
+  }
+  await click('Rectangle')
+  await drag(170, 190, 150, 80)
+  await evaluate('void (window.handoffCanvas=document.querySelector("canvas"))')
+  const light = themeBootstrap({ terminalTheme: 'graphite', appAppearance: 'light' }, false)
+  await evaluate(`(()=>{const root=document.documentElement; root.dataset.appearance='light'; root.style.colorScheme='light';
+    for (const [name,value] of Object.entries(${JSON.stringify(light.variables)})) root.style.setProperty(name,value)
+  })()`)
+  current.setContentSize(440, 520)
+  await waitFor('the narrow screenshot editor has resized', async () => await evaluate('window.innerWidth===440'))
+  await click('Cancel')
+  await proofShot('system-close-confirmation')
+  await evaluate('document.querySelector("canvas").focus()')
+  const closingEditor = current
+  const closed = new Promise<void>(resolve => closingEditor.once('closed', () => resolve()))
+  const targetClosed = (error: unknown) => error instanceof Error && /target closed while handling command/i.test(error.message)
+  await Promise.race([closed, key('Escape', 'Escape', 27).catch(error => {
+    if (closingEditor.isDestroyed() || targetClosed(error)) return closed
+    throw error
+  })])
+  const closedOrDismissed = await waitFor('Escape closes the editor or dismisses its confirmation', async () => {
+    if (closingEditor.isDestroyed()) return 'closed'
+    try { return await evaluate('!document.querySelector(".image-annotation-editor__discard")') ? 'dismissed' : null }
+    catch (error) {
+      if (!closingEditor.isDestroyed() && !targetClosed(error)) throw error
+      await closed
+      return 'closed'
+    }
+  })
+  const escapeKeepsEditing = closedOrDismissed === 'dismissed' && await evaluate(sameCanvas)
+  if (escapeKeepsEditing) {
+    await waitFor('Escape returns focus to Cancel', async () => await activeText() === 'Cancel')
+    await proofShot('system-escape-keeps-editing')
+    await click('Retake')
+    assert.equal(await confirm(), true)
+    await proofShot('system-retake-confirmation')
+    await evaluate('document.querySelector("canvas").focus()')
+    await key('Enter', 'Enter', 13)
+    assert.equal(await confirm(), true, 'Enter on a canvas cannot discard or deliver')
+    assert.equal(deliveries.length, 0); assert.equal(stopRetakes, 0)
+    await key('Escape', 'Escape', 27)
+    await waitFor('Escape returns focus to Retake', async () => !await confirm() && await activeLabel() === 'Retake')
+    assert.equal(await evaluate(sameCanvas), true)
+  }
+  receipt.cases.push({ label: 'system-dirty-original-handoff', retainsOriginal, escapeKeepsEditing })
+  assert.equal(retainsOriginal && escapeKeepsEditing, true,
+    'System original must keep the dirty canvas before handoff and Escape from confirmation')
+}
+
 async function run() {
   await app.whenReady()
   screen.getAllDisplays = (() => displays) as typeof screen.getAllDisplays
   screen.getDisplayNearestPoint = (() => displays[0]) as unknown as typeof screen.getDisplayNearestPoint
   screen.getCursorScreenPoint = () => ({ x: 200, y: 150 })
   await sourceImages()
+  if (process.env.AGENTMUX_CAPTURE_ORIGINAL_HANDOFF === '1') {
+    await systemOriginalHandoff(); receipt.passed = true; return
+  }
   host = new BrowserWindow({ width: 640, height: 460, show: true, webPreferences: { sandbox: true, contextIsolation: true } })
   await host.loadURL('data:text/html,<body style="font:18px -apple-system;padding:32px;background:%231b2630;color:%23e4edf3"><h2>AgentMux test workbench</h2><p>Original window opacity: 65%</p>')
   host.setOpacity(0.65)
