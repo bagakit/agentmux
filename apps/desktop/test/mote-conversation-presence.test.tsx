@@ -76,7 +76,7 @@ it('both actual navigation consumers share the saved original avatar, retaining 
   })
   expect(image.mock.calls.length).toBeGreaterThan(0)
   for (const call of image.mock.calls) expect(call).toEqual([scratchWorkspace.id, topic.id, { kind: 'image', fileName: 'original.png' }, targetKey()])
-  for (const label of ['Threads', '返回主对话']) await moteClick(button(floatHeader(), label))
+  for (const label of ['委派工作', '主对话']) await moteClick(button(floatHeader(), label))
   for (const label of ['Profile', 'Discussion']) await moteClick(button(fullHeader(), label))
   expect(app.container.querySelector('.workbench-context-frame .pane-body')).toBe(body)
   expect(app.container.querySelector('.workbench-context-frame [data-activity-session="default-agent"]')).toBe(reader)

@@ -6,6 +6,7 @@ import base from './vitest.mote-context.config.mts'
 import { radixOverlayAliases } from '../../../packages/client-ui/scripts/radix-overlay-aliases'
 const root = resolve(import.meta.dirname, '../../..')
 const variants: Record<string, [string, string, string]> = {
+  'floating-keeps-switcher': ['apps/desktop/src/renderer/src/components/MoteWorkface.tsx', "presentation={floating ? 'attention' : 'navigation'}", 'presentation="navigation"'],
   'member-input-becomes-main': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', "motePresentation.moteInputIntent !== 'member' && !moteWorkface?.memberIntent && moteDialogue?.target", 'moteDialogue?.target'],
   'known-main-generic-fallback': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', "if (logicalMain && !moteMain)", "if (false && !moteMain)"],
   'member-conversation-hidden': ['apps/desktop/src/renderer/src/components/MoteWorkface.tsx', "const memberIntent = section === 'threads' && currentLocal.member", "const memberIntent = false"],
@@ -31,5 +32,5 @@ export default defineConfig({ ...base,
     return { code: changed, map: null }
   } }],
   resolve: { ...base.resolve, alias: [...base.resolve!.alias as [], ...Object.entries(radixOverlayAliases).map(([find, replacement]) => ({ find, replacement }))] },
-  test: { ...base.test, include: ['apps/desktop/test/mote-discussion-threads.test.tsx', 'apps/desktop/test/mote-threads-source.test.tsx'], passWithNoTests: false, testTimeout: 20000 }
+  test: { ...base.test, include: ['apps/desktop/test/mote-discussion-threads.test.tsx', 'apps/desktop/test/mote-threads-source.test.tsx', 'apps/desktop/test/mote-team-cooperation.test.tsx'], passWithNoTests: false, testTimeout: 20000 }
 })

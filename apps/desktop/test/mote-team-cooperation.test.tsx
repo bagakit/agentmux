@@ -76,14 +76,29 @@ it('the real Space team opens the original member and returns to main without lo
 it('the actual floating team keeps navigation in its own workface and can return to the original main Agent', async () => {
   await app.mount(); await moteClick(app.entry())
   const panel = app.panel(), selected = useAppStore.getState().workbenchSpaceSelection
-  await moteClick(button(panel, '切换对话')); await moteClick(button(team(), '打开 Other goal'))
+  expect(panel.querySelector('[data-mote-conversation-switcher]')).toBeNull()
+  const attention = button(panel, '待你处理')
+  await moteClick(attention); await moteClick(button(team(), '打开 Other goal'))
   expect(readPmoTeamsTopicFloatingState()?.reference).toMatchObject({ tabId: neighborTab.id, regionId: neighborTab.layout.activeRegionId })
   expect(useAppStore.getState().workbenchSpaceSelection).toBe(selected)
-  expect(panel.querySelector('[data-mote-cooperation]')?.textContent).toContain('Other goal')
-  await moteClick(button(panel, '返回主对话'))
+  await moteClick(button(panel, '主对话'))
   expect(readPmoTeamsTopicFloatingState()?.reference).toMatchObject({ tabId: main.tabId, regionId: main.regionId })
   expect(useAppStore.getState().workbenchSpaceSelection).toBe(selected)
   expect(app.send).not.toHaveBeenCalled(); expect(app.launch).not.toHaveBeenCalled()
+})
+
+it('keeps the pending affordance out of a quiet floating header', async () => {
+  useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === neighborAgent.id
+    ? { ...session, pendingInteraction: null } : session) }))
+  await app.mount(); await moteClick(app.entry())
+  const panel = app.panel()
+  expect(panel.querySelector('[data-mote-attention-entry], [data-mote-conversation-switcher]')).toBeNull()
+  expect(button(panel, '主对话').getAttribute('role')).toBe('tab')
+  await moteClick(button(panel, '主 Agent'))
+  const menu = document.querySelector('.mote-main-actions__menu')!
+  expect(button(menu, '设置 Executor 优先级')).toBeDefined()
+  expect(button(menu, '原工作区')).toBeDefined()
+  expect(menu.querySelector('summary')?.textContent).toBe('New discussion')
 })
 
 it('a stale Run request is not promoted into a current human task and unrelated activity does not change the team', async () => {

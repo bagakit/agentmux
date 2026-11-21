@@ -29,7 +29,7 @@ it('keeps private reading through a late work-source read and honors a later exp
   const read = vi.fn(dispatch), privateChats = (visible: boolean) => <p data-private-reader={String(visible)}>原私聊</p>
   const render = (source: MoteDialoguePage | null, requestedEvent?: { eventId: string; token: string }) => <MoteWorkThreads page={source} issue="原工作未确认" loading={false} visible readWork={read} onRefresh={() => {}} onOpenWork={() => {}} privateChats={privateChats} requestedEvent={requestedEvent} />
   await act(async () => root.render(render(null)))
-  const privateTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent === '私聊')!
+  const privateTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent === '外部交互')!
   await act(async () => privateTab.click())
   await act(async () => root.render(render(page)))
   expect(container.querySelector('[data-private-reader]')?.getAttribute('data-private-reader')).toBe('true')

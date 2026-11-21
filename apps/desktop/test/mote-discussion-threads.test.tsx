@@ -128,20 +128,28 @@ it.each([false, true])('keeps the original Mote discussion while closing the exa
 })
 it('top navigation counts original deduplicated metadata and partial coverage without reading private bodies', async () => {
  links = [originalWork('one', 1), originalWork('one', 2), originalWork('two', 3)]; next = { identity: { hostId: 'local', moteId: moteTopics[0]!.id }, incarnation: 'original-links', selection: '[null,null,null]', throughSequence: 3, beforeSequence: 1 }
- const chat = vi.spyOn(api.moteChat, 'call').mockImplementation(async (method: string) => {
+ const chat = vi.spyOn(api.moteChat, 'call').mockImplementation(async (method, input) => {
   if (method === 'space.mote.chat.inspect') return { configuration: null } as any
-  if (method === 'space.mote.chat.history') return { generations: ['one', 'one', 'two'].map(generationId => ({ generationId, actor: { userId: 'person' }, application: { domain: 'original-platform' }, lastActivityAt: 1, createdAt: 1, executionHostId: 'local', agentSessionId: 'private-' + generationId, phase: 'ready' })), next: 'older' } as any
+  if (method === 'space.mote.chat.history') {
+   const ids = 'conversationKind' in input && input.conversationKind === 'group' ? ['external-group'] : ['one', 'one', 'two']
+   return { generations: ids.map(generationId => ({ generationId, actor: { userId: 'person' }, application: { domain: 'original-platform' }, lastActivityAt: 1, createdAt: 1, executionHostId: 'local', agentSessionId: 'private-' + generationId, phase: 'ready' })), next: 'older' } as any
+  }
   throw Error('No people or private bodies in metadata observation')
  })
  vi.spyOn(api.connections, 'hostingTarget').mockResolvedValue({ hostId: 'local', runtimeId: 'original-runtime' })
  await open()
  const nav = app.panel().querySelector('[role="tablist"][aria-label="Mote 内容"]')!
- await vi.waitFor(() => expect(button(nav, '私聊').textContent).toBe('私聊2+'))
+ await vi.waitFor(() => expect(button(nav, '外部交互').textContent).toBe('外部交互3+'))
  expect(button(nav, '委派工作').textContent).toBe('委派工作2+')
  expect(button(nav, '空间成员').textContent).toBe('空间成员1')
- const metadataReads = chat.mock.calls.filter(([method]) => method === 'space.mote.chat.history').length
- expect(metadataReads).toBeGreaterThan(0); expect(metadataReads).toBeLessThanOrEqual(2)
- expect(chat.mock.calls.find(([method]) => method === 'space.mote.chat.history')![1]).toMatchObject({ limit: 3 })
+ const historyCalls = chat.mock.calls.filter(([method]) => method === 'space.mote.chat.history')
+ const metadataReads = historyCalls.length
+ for (const kind of ['direct', 'group']) {
+  const calls = historyCalls.filter(([, input]) => ('conversationKind' in input ? input.conversationKind : 'direct') === kind)
+  expect(calls.length).toBeGreaterThan(0)
+  expect(calls.length).toBeLessThanOrEqual(2)
+  for (const [, input] of calls) expect(input).toMatchObject({ limit: 3 })
+ }
  expect(button(nav, '委派工作').getAttribute('aria-description')).toContain('至少 2')
  const original = visibleBody()
  await moteClick(button(nav, '委派工作')); expect(app.panel().querySelector('.mote-threads__views')).toBeNull()
@@ -178,10 +186,10 @@ it('the group tab opens only this Mote’s exact member Thread without replacing
  await open()
  const original = visibleBody()
  const nav = app.panel().querySelector('[role="tablist"][aria-label="Mote 内容"]')!
- await vi.waitFor(() => expect(button(nav, '群聊').textContent).toBe('群聊1'))
+ await vi.waitFor(() => expect(button(nav, 'Club').textContent).toBe('Club1'))
  expect(reader.mock.calls.some(([input]) => input.agentSessionId === currentThread.agentSessionId)).toBe(false)
- await moteClick(button(nav, '群聊'))
- const panel = app.panel().querySelector('[role="tabpanel"][aria-label="群聊"]:not([hidden])')!
+ await moteClick(button(nav, 'Club'))
+ const panel = app.panel().querySelector('[role="tabpanel"][aria-label="Club"]:not([hidden])')!
  const branch = panel.querySelector('details.mote-conversation-browser__branch')!
  expect(branch.querySelector('summary')?.textContent).toContain(group.name)
  await moteClick(branch.querySelector<HTMLButtonElement>('[data-focus-creation-tree] button')!)
@@ -231,11 +239,10 @@ it('real compact entry opens exact Main, Threads selects a worker and Discussion
  expect(app.panel().querySelector('[data-mote-workface]')?.getAttribute('data-mote-section')).toBe('threads')
  expect(visibleBody()).not.toBeNull()
  expect(visibleBody()!.querySelector('[data-activity-session="' + neighborAgent.id + '"]')).not.toBeNull()
- await moteClick(button(app.panel(), '切换对话'))
- await moteClick(button(document.querySelector('.mote-cooperation__popover')!, '原工作区'))
+ await moteClick(button(app.panel(), '原工作面'))
  expect(app.panel().querySelector('[data-mote-workface-presentation="workface"]')).not.toBeNull()
  expect(visibleBody()!.querySelector('.pane-tabbar')?.hasAttribute('hidden')).toBe(false)
- await moteClick(button(app.panel(), '返回主对话'))
+ await moteClick(button(app.panel(), '主对话'))
  await vi.waitFor(() => expect(visibleBody()!.querySelector('[data-activity-session="' + defaultAgent.id + '"]')).not.toBeNull())
  expect(visibleBody()!.querySelector('[data-activity-session="' + defaultAgent.id + '"]')).toBe(mainBody)
  expect(useAppStore.getState().agentComposerDrafts).toEqual(original.agentComposerDrafts)
@@ -245,7 +252,7 @@ it('unknown role refresh retains the exact readable Main and Composer DOM', asyn
  await open(); const body = visibleBody(), composer = mainEditor()
  expect(composer).not.toBeNull()
  failRead = true
- await moteClick(button(app.panel(), '委派工作')); await moteClick(button(app.panel(), '返回主对话'))
+ await moteClick(button(app.panel(), '委派工作')); await moteClick(button(app.panel(), '主对话'))
  await vi.waitFor(() => expect(reading.mock.calls.length).toBeGreaterThan(1))
  expect(visibleBody()).toBe(body); expect(mainEditor()).toBe(composer)
  expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
@@ -313,7 +320,7 @@ it('typed unconfirmed Main source never silently sends a new logical Main input 
  const body = visibleBody(), editor = mainEditor()
  await moteType(editor, '主角色暂未确认时保留原稿')
  typedUnconfirmed = true
- await moteClick(button(app.panel(), '委派工作')); await moteClick(button(app.panel(), '返回主对话'))
+ await moteClick(button(app.panel(), '委派工作')); await moteClick(button(app.panel(), '主对话'))
  await vi.waitFor(() => expect(app.panel().textContent).toContain('原文件读取暂不可用'))
  expect(visibleBody()).toBe(body)
  await moteClick(button(mainComposer(), 'Send'))
@@ -336,7 +343,7 @@ it('explicit Discussion restores Main input intent when the already selected mem
  await act(async () => useAppStore.setState(state => ({ scratchTopicSnapshots: Object.fromEntries(Object.entries(state.scratchTopicSnapshots).map(([id, value]) => [id, { ...value,
   topics: value.topics === null ? null : value.topics.map(topic => topic.id === moteTopics[0]!.id ? { ...topic, quickMode: { status: 'saved', version: 'main-was-member', defaults: { conversation: currentMain } } } : topic) }])) })))
  await settleMoteApp()
- await moteClick(button(app.panel(), '返回主对话')); await settleMoteApp()
+ await moteClick(button(app.panel(), '主对话')); await settleMoteApp()
  await vi.waitFor(() => expect(readPmoTeamsTopicFloatingState()).toMatchObject({ conversationIntent: 'main', reference: { tabId: neighborTab.id } }))
  expect(visibleBody()?.querySelector('[data-activity-session="' + neighborAgent.id + '"]')).not.toBeNull()
  await moteType(mainEditor(), '明确回到现在的主对话')

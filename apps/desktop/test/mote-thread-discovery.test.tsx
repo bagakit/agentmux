@@ -216,7 +216,7 @@ it('real Desktop App Threads searches the same original dispatch records and ret
   expect(app!.panel().querySelector('.mote-threads-panel:not([hidden])')).not.toBeNull()
   await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3))
   await search(app!.panel(), '缓存'); expect(shown(app!.panel())).toEqual(['cache'])
-  await moteClick(button(app!.panel(), '返回主对话')); await settleMoteApp()
+  await moteClick(button(app!.panel(), '主对话')); await settleMoteApp()
   expect(app!.panel().querySelector('[data-activity-session="' + current.sessionId + '"]')).toBe(body)
   expect(app!.send).not.toHaveBeenCalled(); expect(app!.launch).not.toHaveBeenCalled(); expect(app!.stop).not.toHaveBeenCalled()
 })

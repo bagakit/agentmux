@@ -72,17 +72,28 @@ it('switches directly between original members and returns to the logical Main i
   quiet(before)
 })
 
-it('uses the same direct switcher inside the floating workface and keeps its Main/member intent separate from the background', async () => {
+it('uses the floating member directory and keeps its Main/member intent separate from the background', async () => {
   await app.mount()
   await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: topic.id, targetTabId: defaultTab.id }))
   await settleMoteApp()
   const header = app.panel().querySelector<HTMLElement>('.mote-workface__navigation')!, before = execution()
   expect(header.querySelector('[data-mote-conversation-identity]')).not.toBeNull()
-  await choose(neighborAgent.id, header)
+  expect(header.querySelector('[data-mote-conversation-switcher]')).toBeNull()
+  const selectMember = async (id: string) => {
+    await moteClick(header.querySelector<HTMLButtonElement>('[role="tab"][aria-label="空间成员"]')!)
+    const member = app.panel().querySelector(`[data-mote-member="${id}"]`)!
+    const row = member.closest<HTMLButtonElement>('button')!
+    expect(row).not.toBeNull()
+    await moteClick(row)
+    const selected = [...app.panel().querySelectorAll<HTMLElement>('[data-mote-conversation-pane]:not([hidden])')]
+      .find(panel => panel.dataset.moteConversationPane === row.dataset.moteConversationChoice)!
+    await moteClick([...selected.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '在工作区打开')!)
+  }
+  await selectMember(neighborAgent.id)
   expect(readPmoTeamsTopicFloatingState()).toMatchObject({ targetTabId: neighborTab.id, conversationIntent: 'member' })
-  await choose(research.id, header)
+  await selectMember(research.id)
   expect(readPmoTeamsTopicFloatingState()).toMatchObject({ targetTabId: researchTab.id, conversationIntent: 'member' })
-  await moteClick(header.querySelector<HTMLButtonElement>('[data-mote-main-entry]')!)
+  await moteClick(header.querySelector<HTMLButtonElement>('[role="tab"][data-surface-mode="discussion"]')!)
   await vi.waitFor(() => expect(readPmoTeamsTopicFloatingState()).toMatchObject({ targetTabId: defaultTab.id, conversationIntent: 'main' }))
   expect(app.panel().querySelector('.mote-workface__thread-navigation')).toBeNull()
   quiet(before)
