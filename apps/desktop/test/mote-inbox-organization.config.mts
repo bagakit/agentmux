@@ -7,6 +7,8 @@ const mutant = process.env.AMUX_MOTE_INBOX_MUTANT
 const variants: Record<string, [string, string, string]> = {
   'duplicate-pin': ['lib/mote-inbox-organization.ts', '    placement.push(row)', '    placement.push(row)\n    if (row.pinned) byId.get(preferences.membership[row.key])?.push(row)'],
   'ignore-group-pin': ['lib/mote-inbox-organization.ts', 'const keys = new Set(section.group.pinned)', 'const keys = new Set<string>()'],
+  'drop-saved-color': ['lib/mote-inbox-organization.ts', '...(color ? { color } : {})', '...{}'],
+  'ignore-menu-destination': ['components/PmoTeamsTopicFloatingPanel.tsx', 'onMove={id => moveRow(row.key, id)}', 'onMove={() => {}}'],
   'hide-selected-file': ['components/MoteWorkface.tsx', 'const standaloneFile = selectedFile && !selectedMain', 'const standaloneFile = false && selectedFile && !selectedMain'],
   'hide-footer-tip': ['components/PmoTeamsTopicFloatingPanel.tsx', '<MoteIdentityTip anchor={footerAnchor} footer />', 'null'],
 }

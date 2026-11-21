@@ -47,15 +47,19 @@ async function menu(key: string, label: string) {
     row.focus()
     row.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }))
   })
+  await selectMenuItem(label)
+}
+async function selectMenuItem(label: string, role = 'menuitem') {
   const entry = await vi.waitFor(() => {
-    const found = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(node => node.textContent?.trim() === label)
+    const found = [...document.querySelectorAll<HTMLElement>(`[role="${role}"]`)].find(node => node.textContent?.trim() === label)
     expect(found).toBeDefined()
     return found!
   })
   await moteClick(entry)
+  return entry
 }
 async function nameGroup(value: string, commitLabel: string) {
-  await moteClick(button('新建分组', dialog()))
+  await vi.waitFor(() => expect(dialog()).toBeTruthy())
   const input = dialog().querySelector<HTMLInputElement>('input')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
@@ -63,6 +67,12 @@ async function nameGroup(value: string, commitLabel: string) {
   })
   await moteClick(button(commitLabel, dialog()))
 }
+async function createGroupFor(key: string, name: string) {
+  await menu(key, '移到分组')
+  await selectMenuItem('新建分组…')
+  await nameGroup(name, '创建并移动')
+}
+const groupMenu = (name: string) => moteClick(button('分组操作 ' + name, app.panel()))
 async function open() {
   await initializeMoteFloatingPreferences()
   await app.mount()
@@ -73,13 +83,14 @@ async function open() {
 it('organizes original group and Mote rows from their real menus while keeping work and drafts', async () => {
   await open()
   const original = useAppStore.getState(), localRow = item(localKey), groupRow = item(groupKey)
-  await menu(localKey, '移到分组…')
-  await nameGroup('研究事项', '创建并移动')
+  await createGroupFor(localKey, '研究事项')
   const section = button('研究事项', app.panel())
   expect(item(localKey)).toBe(localRow)
   expect(item(localKey).dataset.moteInboxParent).toBe(section.dataset.moteInboxGroup)
-  await menu(groupKey, '移到分组…')
-  await moteClick(button('研究事项', dialog()))
+  await menu(groupKey, '移到分组')
+  expect(document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toBe('未分组')
+  expect(dialog()).toBeNull()
+  await selectMenuItem('研究事项', 'menuitemradio')
   expect(item(groupKey)).toBe(groupRow)
   expect(item(groupKey).dataset.moteInboxParent).toBe(section.dataset.moteInboxGroup)
 
@@ -106,12 +117,15 @@ it('organizes original group and Mote rows from their real menus while keeping w
   expect(item(groupKey).dataset.moteInboxPlaced).toBe('group')
   expect(choice(localKey).getAttribute('aria-label')).toContain(moteTopics.find(topic => topic.id === customMoteId)!.title)
 
-  await menu(groupKey, '移到分组…')
-  await nameGroup('另外一组', '创建并移动')
+  await createGroupFor(groupKey, '另外一组')
   expect(item(groupKey).dataset.moteInboxGroupPin).toBeUndefined()
-  await menu(groupKey, '移到分组…')
-  await moteClick(button('研究事项', dialog()))
+  await menu(groupKey, '移到分组')
+  expect(document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toBe('另外一组')
+  await selectMenuItem('研究事项', 'menuitemradio')
   expect(item(groupKey).dataset.moteInboxGroupPin).toBeUndefined()
+  await menu(groupKey, '移到分组')
+  await selectMenuItem('未分组', 'menuitemradio')
+  expect(item(groupKey).dataset.moteInboxPlaced).toBe('ungrouped')
 
   expect(useAppStore.getState().tabs).toBe(original.tabs)
   expect(useAppStore.getState().sessions).toBe(original.sessions)
@@ -121,15 +135,29 @@ it('organizes original group and Mote rows from their real menus while keeping w
   expect(app.send).not.toHaveBeenCalled()
 })
 
-it('restores grouping and collapse from the original Desktop document and removes only the group preference', async () => {
+it('renames and colors the exact group, restores it and removes only the group preference', async () => {
   await open()
-  await menu(localKey, '移到分组…')
-  await nameGroup('稍后阅读', '创建并移动')
+  await moteClick(button('新建分组', app.panel()))
+  await nameGroup('稍后阅读', '创建分组')
+  await menu(localKey, '移到分组')
+  await selectMenuItem('稍后阅读', 'menuitemradio')
   await menu(localKey, '组内置顶')
   await moteClick(button('稍后阅读', app.panel()))
   await menu(groupKey, '置顶')
+  const groupId = button('稍后阅读', app.panel()).dataset.moteInboxGroup
+  await groupMenu('稍后阅读'); await selectMenuItem('重命名…')
+  await nameGroup('资料整理', '保存名称')
+  expect(button('资料整理', app.panel()).dataset.moteInboxGroup).toBe(groupId)
+  expect(document.activeElement).toBe(button('分组操作 资料整理', app.panel()))
+  await groupMenu('资料整理'); await selectMenuItem('分组颜色')
+  expect(document.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent).toBe('默认')
+  await selectMenuItem('紫色', 'menuitemradio')
+  expect(button('资料整理', app.panel()).querySelector('[data-mote-inbox-tint="violet"]')).not.toBeNull()
+  await menu(groupKey, '移到分组')
+  expect([...document.querySelectorAll('[role="menuitemradio"]')].find(node => node.textContent?.trim() === '资料整理')?.querySelector('[data-mote-inbox-tint="violet"]')).not.toBeNull()
+  await selectMenuItem('未分组', 'menuitemradio')
   const saved = JSON.parse(localStorage.getItem(DESKTOP_FRAGMENT_KEYS.moteFloating)!)
-  expect(saved.inboxGroups).toMatchObject({ groups: [{ name: '稍后阅读', collapsed: true, pinned: [localKey] }],
+  expect(saved.inboxGroups).toMatchObject({ groups: [{ id: groupId, name: '资料整理', color: 'violet', collapsed: true, pinned: [localKey] }],
     membership: { [localKey]: saved.inboxGroups.groups[0].id } })
   const persistedPins = useAppStore.persist.getOptions().partialize!(useAppStore.getState()).pinnedItems
   expect(persistedPins?.[MOTE_INBOX_PIN_SCOPE]).toEqual([groupKey])
@@ -141,15 +169,16 @@ it('restores grouping and collapse from the original Desktop document and remove
   })
   await app.remount()
   await settleMoteApp()
-  expect(button('稍后阅读', app.panel()).getAttribute('aria-expanded')).toBe('false')
+  expect(button('资料整理', app.panel()).getAttribute('aria-expanded')).toBe('false')
+  expect(button('资料整理', app.panel()).querySelector('[data-mote-inbox-tint="violet"]')).not.toBeNull()
   expect(item(localKey).hidden).toBe(true)
   expect(item(localKey).dataset.moteInboxGroupPin).toBe('true')
   expect(item(groupKey).dataset.moteInboxPlaced).toBe('pinned')
 
-  await moteClick(button('管理会话分组', app.panel()))
-  await moteClick(button('移除分组 稍后阅读', dialog()))
-  await moteClick(button('关闭会话分组', dialog()))
-  expect(button('稍后阅读', app.panel())).toBeUndefined()
+  await groupMenu('资料整理'); await selectMenuItem('分组颜色'); await selectMenuItem('默认', 'menuitemradio')
+  expect(button('资料整理', app.panel()).querySelector('[data-mote-inbox-tint="default"]')).not.toBeNull()
+  await groupMenu('资料整理'); await selectMenuItem('移除分组')
+  expect(button('资料整理', app.panel())).toBeUndefined()
   expect(item(localKey).hidden).toBe(false)
   expect(item(localKey).dataset.moteInboxPlaced).toBe('ungrouped')
   expect(item(groupKey).dataset.moteInboxPlaced).toBe('pinned')

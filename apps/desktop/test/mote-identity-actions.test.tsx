@@ -26,7 +26,7 @@ describe('durable Mote identity actions', () => {
   it('offers three useful object action groups and renames the original Mote title over another Project', async () => {
     await open()
     const before = useAppStore.getState(), items = await menu()
-    expect(items.map(node => node.textContent)).toEqual(['复制 Mote 链接', '重命名…', '更换头像…', '编辑自我设定', '新建讨论', '在空间中打开', '置顶', '移到分组…', '归档 Mote'])
+    expect(items.map(node => node.textContent)).toEqual(['复制 Mote 链接', '重命名…', '更换头像…', '编辑自我设定', '新建讨论', '在空间中打开', '置顶', '移到分组', '归档 Mote'])
     const rename = vi.spyOn(api.scratch, 'renameTitle').mockImplementation(async (_workspace, topicId, title) => {
       const next = { ...moteTopics.find(topic => topic.id === topicId)!, title }
       app.listTopics.mockResolvedValue(moteTopics.map(topic => topic.id === topicId ? next : topic))
@@ -109,7 +109,7 @@ describe('durable Mote identity actions', () => {
     await open()
     const footer = app.panel().querySelector<HTMLElement>('.mote-chooser__actions')!
     const actions = [...footer.querySelectorAll('button')]
-    const tips = ['创建群聊', '链接其他设备上的 Mote', '管理会话分组', '显示已归档的 Mote', '仅显示头像', '关闭 Mote 浮窗']
+    const tips = ['创建群聊', '链接其他设备上的 Mote', '新建分组', '显示已归档的 Mote', '仅显示头像', '关闭 Mote 浮窗']
     expect(actions).toHaveLength(tips.length)
     const tip = () => app.panel().querySelector('[role="tooltip"]')?.textContent
     for (const [index, button] of actions.entries()) {

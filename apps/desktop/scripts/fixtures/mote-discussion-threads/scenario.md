@@ -16,4 +16,4 @@ Electron 使用隔离的本地资料目录、实际 Desktop App 组件和受控�
 
 ## 收件箱分组与重启
 
-运行 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --inbox-organization`。在原 Mote 浮窗用键盘打开本机 Mote 和群聊的行菜单，建立自定义分组并移入两条会话。宽面深色核对中文菜单、组内顺序与全局置顶，窄面亮色收起分组后，全局置顶继续可见，悬停底栏查看图标说明。退出隔离的 Electron 后用同一私有资料目录重启，核对分组、两级置顶、折叠、原布局和原草稿，再从 Mote 行菜单打开原 `SOUL.md` 编辑器。原文件内容由私有输入端提供，打开、工作区呈现和 Editor 均由真实桌面调用。操作与呈现见[会话列表组织](../../../../../docs/design/behavior/motes-and-coordination.md#会话列表组织与彼方-mote)和[快捷入口呈现](../../../../../docs/design/presentation/motes-and-coordination.md#mote-快捷入口与当前协调上下文)。
+运行 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --inbox-organization`。在原 Mote 浮窗用键盘打开本机 Mote 和群聊的行菜单，从共享子菜单创建分组和移动会话。宽面深色核对中文菜单、组内顺序、全局置顶与标题操作，从标题改名。窄面亮色从颜色子菜单改色，收起分组后确认全局置顶仍然可见，悬停底栏查看图标说明。退出隔离的 Electron 后用同一私有资料目录重启，核对分组名称、颜色、两级置顶、折叠、原布局和原草稿，再从 Mote 行菜单打开原 `SOUL.md` 编辑器。原文件内容由私有输入端提供，打开、工作区呈现和 Editor 均由真实桌面调用。操作与呈现见[会话列表组织](../../../../../docs/design/behavior/motes-and-coordination.md#会话列表组织与彼方-mote)和[快捷入口呈现](../../../../../docs/design/presentation/motes-and-coordination.md#mote-快捷入口与当前协调上下文)。
