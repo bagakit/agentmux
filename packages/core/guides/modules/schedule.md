@@ -40,9 +40,9 @@ file. Each entry is a local inline plugin `{id,version,schedules}` or a remote `
 ```
 
 Publish the remote resource as a UTF-8 JSON array of inline plugins. Each schedule declares
-`{id,title,description,defaultTiming,prompt,category?}`. External definitions without a category
-appear under Scenarios. Use a unique plugin ID and advance its version when changing a task
-definition. The manifest contributes descriptions, recurring timing and prompts for the existing
+`{id,title,description,defaultTiming,prompt,category?,version?}`. External definitions without a category
+appear under Scenarios. Use a unique plugin ID. The plugin version is the default definition version.
+A schedule can declare its own version and advance it independently when its task changes. The manifest contributes descriptions, recurring timing and prompts for the existing
 scheduler. The Host accepts explicit HTTPS addresses and HTTPS redirects, with up to 4 MiB per
 resource. The release asset can be retrieved without a GitHub credential.
 
@@ -52,6 +52,11 @@ subscription. On a failed refresh, the catalog reports the affected configuratio
 its last confirmed copy, including after a Host restart. To remove a resource, remove its entry
 from the configuration and refresh. Other configured sources and official definitions remain
 available.
+
+The official package publishes the same JSON resource. A catalog entry with
+`management: "mote-heartbeat"` leads to the original Mote's [quick preferences](mote.md#inspect-an-original-presence-and-heartbeat-arrangement).
+This system entry represents that Mote's standing arrangement and can be managed there.
+Its controls use the original Mote and schedule receipts.
 
 A subscription retains its complete original definition reference and input. A due subscription
 requires the exact definition. If a confirmed catalog change removes it, restore that version
