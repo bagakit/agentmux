@@ -11,9 +11,9 @@ function quantile(samples, p) {
   return ordered[Math.ceil(p * ordered.length) - 1] ?? null
 }
 
-function trial(receipt, scene) {
+function verifyCandidate(receipt) {
   assert.equal(receipt.schema, 'agentmux.conversation-progressive-reading.v1')
-  assert.ok(receipt.continuity && receipt.passed && receipt.sourceBound && !receipt.preparation)
+  assert.ok(receipt.passed && receipt.sourceBound && !receipt.preparation)
   assert.match(receipt.candidate, /^[0-9a-f]{40}$/)
   assert.ok(receipt.completedAt > receipt.startedAt)
   assert.deepEqual(receipt.inputDrift, [])
@@ -22,6 +22,29 @@ function trial(receipt, scene) {
   assert.equal(receipt.cleanup.privateRootRemoved, true)
   assert.ok(receipt.loaded.some(module => module.path.endsWith('/ActivityView.tsx') && module.loadedSHA256 === module.fileSHA256))
   for (const file of harnessFiles) assert.match(receipt.inputs?.[file] ?? '', /^[0-9a-f]{64}$/)
+}
+
+export function verifyConversationRestart(receipt, candidate) {
+  verifyCandidate(receipt)
+  assert.equal(receipt.candidate, candidate, 'Restart and cost evidence must use the same original candidate')
+  assert.equal(receipt.directionInput, true)
+  assert.deepEqual(receipt.phases.map(phase => [phase.scene, phase.phase, phase.exit.exitCode]),
+    scenes.flatMap(scene => [[scene, 'seed', 0], [scene, 'restore', 0]]))
+  return scenes.map(scene => {
+    const [seed, restored] = receipt.phases.filter(phase => phase.scene === scene).map(phase => phase.actual)
+    assert.ok(seed.passed && restored.passed && seed.reads.length && restored.reads.length)
+    assert.notEqual(seed.pid, restored.pid)
+    assert.deepEqual(restored.ids, seed.ids)
+    assert.deepEqual(restored.initialState, seed.finalState)
+    assert.deepEqual(restored.runs, seed.runs)
+    assert.deepEqual(seed.runs.map(run => run.runId), [seed.ids.runId])
+    return { scene, ...seed.ids, rendererProcesses: [seed.pid, restored.pid], runs: seed.runs }
+  })
+}
+
+function trial(receipt, scene) {
+  verifyCandidate(receipt)
+  assert.equal(receipt.continuity, true)
   assert.deepEqual(receipt.phases.map(phase => [phase.scene, phase.phase, phase.exit.exitCode]), scenes.map(name => [name, 'seed', 0]))
   const { actual } = receipt.phases.find(phase => phase.scene === scene)
   assert.ok(actual.passed && actual.ids.sessionId && actual.ids.runId && actual.ids.nativeSessionId)
@@ -79,7 +102,7 @@ function distributions(pairs) {
 
 // The manifest binds paths to executed receipts. It cannot supply the measurements or verdict.
 async function compare(input) {
-  const { pairs } = JSON.parse(await readFile(input, 'utf8'))
+  const { pairs, restart } = JSON.parse(await readFile(input, 'utf8'))
   assert.ok(Array.isArray(pairs) && pairs.length >= 3, 'At least three paired runs are required')
   const filenames = pairs.flatMap(pair => [pair.baseline, pair.candidate]).map(file => path.resolve(path.dirname(input), file))
   assert.equal(new Set(filenames).size, filenames.length, 'Each side must have its own executed trial')
@@ -87,6 +110,7 @@ async function compare(input) {
     JSON.parse(await readFile(path.resolve(path.dirname(input), file), 'utf8'))))))
   assert.equal(new Set(receipts.map(([baseline]) => baseline.candidate)).size, 1)
   assert.equal(new Set(receipts.map(([, candidate]) => candidate.candidate)).size, 1)
+  const restored = verifyConversationRestart(JSON.parse(await readFile(path.resolve(path.dirname(input), restart), 'utf8')), receipts[0][1].candidate)
   const summary = scenes.map(scene => {
     const trials = receipts.map(([original, revised]) => {
       const baseline = trial(original, scene), candidate = trial(revised, scene)
@@ -102,10 +126,12 @@ async function compare(input) {
     return { scene, trials, metrics, regressions: Object.keys(metrics).filter(metric => metrics[metric].sustainedRegression) }
   })
   return { schema: 'agentmux.conversation-continuity-costs.v1', passed: summary.every(scene => !scene.regressions.length),
-    scenes: summary, boundary: 'Nearest-rank percentiles over local controlled trials. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision. These paired samples complement the structural cost gates and the separate restart proof.' }
+    scenes: summary, restored, boundary: 'Nearest-rank percentiles over local controlled trials. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision.' }
 }
 
-assert.equal(process.argv[2], '--input')
-const result = await compare(path.resolve(process.argv[3]))
-console.log(JSON.stringify(result, null, 2))
-assert.ok(result.passed, 'Conversation cost regressed consistently beyond the observed baseline range')
+if (import.meta.main) {
+  assert.equal(process.argv[2], '--input')
+  const result = await compare(path.resolve(process.argv[3]))
+  console.log(JSON.stringify(result, null, 2))
+  assert.ok(result.passed, 'Conversation cost regressed consistently beyond the observed baseline range')
+}
