@@ -4,6 +4,7 @@ const { fixtureEpoch: _reshape_fixtureEpoch } = await vi.hoisted(async () => awa
 import { fixturePath as _tail_fixturePath } from '../../../test/fixture-values.mjs'
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 import { localRuntimeConnector } from './helpers/local-runtime-connector.js'
+import { saveRuntimeConfig } from '../src/main/runtime-config-transaction.js'
 import { EventEmitter } from 'node:events'
 import { mkdir, mkdtemp, readFile, realpath, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -421,6 +422,23 @@ function agentStatusFixture() {
       replyCorrelation: 'none' as const
     }
   }
+}
+
+async function attachRunningAgentForStop(controller: RuntimeController, client: InstanceType<typeof runtimeFixture.FakeClient>,
+  config: AppConfig, hostId = 'local') {
+  const renderer = webContentsFixture(), detach = controller.attach(renderer)
+  const status = agentStatusFixture(), run = { ...status.run, state: 'running' as const }
+  const control = { kind: 'agent', hostId, agentSessionId: status.session.agentSessionId, run: status.session.run } as const
+  client.reattachAgent.mockResolvedValueOnce({ session: status.session, attachment: { run, replay: [], gap: null } })
+  client.runtimeProjection.mockResolvedValue({ hostId, subjects: [{
+    subjectId: `agent:${hostId}:${control.agentSessionId}`, kind: 'agent', hostId, workspacePath: status.session.workspacePath,
+    providerId: status.session.providerId, executorId: status.session.executorId, agentSession: status.session, run
+  }] })
+  const attachment = await controller.attachSession(renderer.id, control, 0, config)
+  return { control, attachmentId: attachment.attachmentId, rendererId: renderer.id, async dispose() {
+    try { await controller.detachSession(renderer.id, attachment.attachmentId) }
+    finally { detach(); await controller.dispose() }
+  } }
 }
 
 describe('RuntimeController configuration transaction', () => {
@@ -1104,6 +1122,93 @@ describe('RuntimeController configuration transaction', () => {
       const abandoned = await preparing.catch(() => undefined)
       if (abandoned) await controller.discard(abandoned)
       await controller.dispose()
+    }
+  })
+
+  it('preserves the original Agent attachment when Host configuration is still persisting and Stop was never dispatched', async () => {
+    const controller = await configuredController()
+    const bound = { ...remoteHost, runtimeId: 'controlled-remote-owner' }
+    const config: AppConfig = { ...localConfig, hosts: [...localConfig.hosts, bound] }
+    const route = { assertCurrent: vi.fn(), activate: vi.fn(), dispose: vi.fn(async () => {}) }
+    runtimeFixture.FakeClient.initializeNext = client => {
+      Object.assign(client, { prepareRoute: vi.fn(async () => route), setRemoteCommand: vi.fn() })
+    }
+    controller.commit(await controller.prepare(config))
+    const original = runtimeFixture.FakeClient.instances[1]!
+    const { control, rendererId, attachmentId, dispose } = await attachRunningAgentForStop(controller, original, config, bound.id)
+    const persisting = deferred<void>(), release = deferred<void>()
+    const next = { ...config, hosts: [config.hosts[0]!, { ...bound, hostname: 'replacement.example.test' }] }
+    const saving = saveRuntimeConfig({ runtime: controller, next, configWriter: { save: async () => {
+      persisting.resolve(); await release.promise; throw new Error('Original configuration was not saved')
+    } } })
+    void saving.catch(() => {})
+    try {
+      await Promise.race([persisting.promise, saving])
+      await expect(controller.stopSession(control, 'kept-stop')).rejects.toThrow('Runtime host is being reconfigured: remote')
+      expect(original.stopAgent).not.toHaveBeenCalled()
+      release.resolve()
+      await expect(saving).rejects.toThrow('Original configuration was not saved')
+      expect(route.activate).not.toHaveBeenCalled()
+      expect(route.dispose).toHaveBeenCalledOnce()
+      expect(original.dispose).not.toHaveBeenCalled()
+      await expect(controller.resizeSessionAttachment(rendererId, attachmentId, 121, 41)).resolves.toEqual({ cols: 80, rows: 24 })
+      expect(original.resizeAgent).toHaveBeenCalledExactlyOnceWith(control.agentSessionId, control.run, 121, 41)
+      expect(controller.resourceOwnerCounts()).toEqual({ sessionAttachmentOwners: 1, sessionAttachmentLeases: 1 })
+    } finally { release.resolve(); await saving.catch(() => {}); await dispose() }
+  })
+
+  it('preserves the original Agent attachment when Stop cannot obtain the original Core connection', async () => {
+    const controller = await configuredController(), client = runtimeFixture.FakeClient.instances[0]!
+    const { control, rendererId, attachmentId, dispose } = await attachRunningAgentForStop(controller, client, localConfig)
+    try {
+      client.connectRuntime.mockRejectedValueOnce(new Error('Original connection unavailable'))
+      await expect(controller.stopSession(control, 'unadmitted-stop')).rejects.toThrow('Original connection unavailable')
+      expect(client.stopAgent).not.toHaveBeenCalled()
+      await expect(controller.resizeSessionAttachment(rendererId, attachmentId, 121, 41)).resolves.toEqual({ cols: 80, rows: 24 })
+      expect(client.resizeAgent).toHaveBeenCalledExactlyOnceWith(control.agentSessionId, control.run, 121, 41)
+    } finally { await dispose() }
+  })
+
+  it('revokes the original Agent attachment at Stop dispatch without waiting for resize or a previous Stop', async () => {
+    const controller = await configuredController(), client = runtimeFixture.FakeClient.instances[0]!
+    const { control, rendererId, attachmentId, dispose } = await attachRunningAgentForStop(controller, client, localConfig)
+    const resizeEntered = deferred<void>(), resizeReply = deferred<void>(), firstReply = deferred<void>()
+    const operationId = 'original-agent-stop'
+    const inspection: import('@agentmux/core').AgentMuxAgentStopInspection = {
+      agentSessionId: control.agentSessionId, expectedRun: control.run, operationIdMatched: true,
+      phase: 'stopping', canRetry: true, lifecycleOperationId: 'original-stop-lifecycle', observedAt: _reshape_fixtureEpoch(0, 0, 3)
+    }
+    const inspectAgentStop = vi.fn(async () => inspection)
+    Object.assign(client, { inspectAgentStop })
+    client.resizeAgent.mockImplementationOnce(async () => {
+      resizeEntered.resolve(); await resizeReply.promise
+      return { runId: control.run.runId, cols: 120, rows: 40 }
+    })
+    client.stopAgent.mockImplementationOnce(async () => { await firstReply.promise })
+    const resize = controller.resizeSessionAttachment(rendererId, attachmentId, 120, 40)
+    let firstStop: ReturnType<RuntimeController['stopSession']> | undefined
+    let secondStop: ReturnType<RuntimeController['stopSession']> | undefined
+    try {
+      await resizeEntered.promise
+      firstStop = controller.stopSession(control, operationId)
+      void firstStop.catch(() => {})
+      await vi.waitFor(() => expect(client.stopAgent).toHaveBeenCalledOnce())
+      expect(controller.resourceOwnerCounts()).toEqual({ sessionAttachmentOwners: 0, sessionAttachmentLeases: 0 })
+      await expect(controller.resizeSessionAttachment(rendererId, attachmentId, 121, 41)).resolves.toBeNull()
+      secondStop = controller.stopSession(control, operationId)
+      void secondStop.catch(() => {})
+      await vi.waitFor(() => expect(client.stopAgent).toHaveBeenCalledTimes(2))
+      expect(client.stopAgent).toHaveBeenNthCalledWith(1, control.agentSessionId, control.run, { operationId })
+      expect(client.stopAgent).toHaveBeenNthCalledWith(2, control.agentSessionId, control.run, { operationId })
+      await expect(controller.inspectSessionStop(control, operationId)).resolves.toBe(inspection)
+      expect(inspectAgentStop).toHaveBeenCalledExactlyOnceWith({ agentSessionId: control.agentSessionId, expectedRun: control.run, operationId })
+      resizeReply.resolve(); firstReply.resolve()
+      await Promise.all([firstStop, secondStop, resize])
+      expect(client.resizeAgent).toHaveBeenCalledOnce()
+    } finally {
+      resizeReply.resolve(); firstReply.resolve()
+      await Promise.allSettled([firstStop, secondStop, resize])
+      await dispose()
     }
   })
 
