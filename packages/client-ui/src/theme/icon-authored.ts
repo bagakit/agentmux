@@ -45,11 +45,13 @@ export const AUTHORED_ICON_DEFINITIONS = {
   },
   "composer-send-up": {
     shapes: [["path", {
-      d: "M10.9 3.3Q12 2.2 13.1 3.3L20.6 10.8Q21.25 11.45 20.95 12.2Q20.65 13 19.7 13H15V19.6Q15 21 13.6 21H10.4Q9 21 9 19.6V13H4.3Q3.35 13 3.05 12.2Q2.75 11.45 3.4 10.8Z",
+      d: "M10.9 3.8Q12 2.7 13.1 3.8L19.7 10.4Q20.6 11.3 19.7 12.2" +
+         "L18.85 13.05Q18 13.9 17.1 13L14 9.9V19.1Q14 20.5 12.6 20.5H11.4Q10 20.5 10 19.1" +
+         "V9.9L6.9 13Q6 13.9 5.15 13.05L4.3 12.2Q3.4 11.3 4.3 10.4Z",
       fill: "currentColor", stroke: "none"
     }]],
     design: {
-      rest: "向上的实心箭头，宽箭肩和短杆在小尺寸下仍可分辨。",
+      rest: "上箭头两侧斜面与细直杆连为一体，肩下的留白在 16px 仍能分开箭头与杆。",
       motion: { kind: "still", animation: "none", description: "箭头保持静止。", trigger: "Composer 的发送草稿操作。" }
     }
   },
@@ -63,13 +65,15 @@ export const AUTHORED_ICON_DEFINITIONS = {
   "messages-envelope": {
     shapes: [
       ["path", {
-        d: "M3 4.4H21Q23.25 4.4 23.25 6.65V17.35Q23.25 19.6 21 19.6H3Q.75 19.6 .75 17.35V6.65Q.75 4.4 3 4.4Z " +
-           "M3.44 5.48 11.6 7.06Q12 7.14 12.4 7.06L20.56 5.48Q21.02 5.39 21.12 5.8Q21.22 6.22 20.73 6.35L12.58 8Q12 8.12 11.42 8L3.27 6.35Q2.78 6.22 2.88 5.8Q2.98 5.39 3.44 5.48Z",
+        d: "M4.25 5.05H19.75Q20.4 5.05 20.95 5.4L12.6 11.7Q12 12.16 11.4 11.7L3.05 5.4Q3.6 5.05 4.25 5.05Z " +
+           "M2.1 7.45L10.65 13.91Q12 14.92 13.35 13.91L21.9 7.45V16.35Q21.9 16.89 21.76 17.25" +
+           "L17.5 14.15Q17.04 13.82 16.75 14.19Q16.53 14.48 16.88 14.84L20.6 18.7Q20.17 18.95 19.55 18.95" +
+           "H4.45Q3.83 18.95 3.4 18.7L7.12 14.84Q7.47 14.48 7.25 14.19Q6.96 13.82 6.5 14.15L2.24 17.25Q2.1 16.89 2.1 16.35Z",
         fill: "currentColor", stroke: "none", "fill-rule": "evenodd"
       }]
     ],
     design: {
-      rest: "Filled envelope with a recessed flap and a clear lower face.",
+      rest: "合拢的信封由封舌和袋身两片实面构成。深 V 形留白和两道短角折在小尺寸保留纸张层次。",
       motion: { kind: "still", animation: "none", description: "Static envelope.", trigger: "Session Messages button." }
     }
   },
