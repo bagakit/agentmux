@@ -217,6 +217,8 @@ const web = {
 }
 
 describe('mounted Terminal object-link activation', () => {
+  const source = { occurrence: { displayWorkspaceId: origin.workspaceId, groupId: origin.tabGroupId, tabId: origin.tabId, regionId: origin.regionId } }
+
   it('opts declared links into the same application-owned handler', () => {
     expect(terminal.options.linkHandler?.allowNonHttpProtocols).toBe(true)
   })
@@ -235,7 +237,7 @@ describe('mounted Terminal object-link activation', () => {
       start: { x: prefix.length + 1, y: 1 }, end: { x: endIndex % cols + 1, y: lastRow }
     } })
     await act(async () => link!.activate(pointer(), link!.text, link!.range))
-    expect(api.ui.openObjectLink).toHaveBeenCalledExactlyOnceWith(uri)
+    expect(api.ui.openObjectLink).toHaveBeenCalledExactlyOnceWith(uri, source)
     expect(api.sessions.write).not.toHaveBeenCalled()
   })
 
@@ -250,8 +252,8 @@ describe('mounted Terminal object-link activation', () => {
         })
       }
       expect(api.ui.openObjectLink).toHaveBeenCalledTimes(2)
-      expect(api.ui.openObjectLink).toHaveBeenNthCalledWith(1, uri)
-      expect(api.ui.openObjectLink).toHaveBeenNthCalledWith(2, uri)
+      expect(api.ui.openObjectLink).toHaveBeenNthCalledWith(1, uri, source)
+      expect(api.ui.openObjectLink).toHaveBeenNthCalledWith(2, uri, source)
       expect(openHttp).not.toHaveBeenCalled(); expect(host.querySelector('[role="dialog"]')).toBeNull()
       expect(api.ui.openExternal).not.toHaveBeenCalled(); expect(window.open).not.toHaveBeenCalled()
       expect(api.sessions.write).not.toHaveBeenCalled(); expect(api.sessions.detach).not.toHaveBeenCalled()
@@ -300,7 +302,7 @@ describe('mounted Terminal object-link activation', () => {
     vi.mocked(api.ui.openObjectLink).mockRejectedValueOnce(unavailable)
     const uri = 'amux://agent/original?command=stop'
     await act(async () => terminal.options.linkHandler!.activate(pointer(), uri, range))
-    expect(api.ui.openObjectLink).toHaveBeenCalledExactlyOnceWith(uri)
+    expect(api.ui.openObjectLink).toHaveBeenCalledExactlyOnceWith(uri, source)
     expect(reportError).toHaveBeenCalledExactlyOnceWith(unavailable)
     expect(api.sessions.write).not.toHaveBeenCalled(); expect(api.sessions.detach).not.toHaveBeenCalled()
   })
