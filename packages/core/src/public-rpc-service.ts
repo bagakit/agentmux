@@ -2684,7 +2684,8 @@ export class AgentMuxRpcService {
         throw new AgentMuxError('Editing or submitting a human pending draft requires a transport-approved user or device. A managed Agent can use agent.send with its authenticated message envelope; the original draft and Agent remain available.', 'AGENT_CAPABILITY_INVALID')
       }
     }
-    if (method === 'goal.accept' || method === 'goal.close' || method === 'goal.confirm' && context.caller === undefined) {
+    if (method === 'goal.accept' && rpcRecord(params).handoffOperationId === undefined || method === 'goal.close' ||
+        method === 'goal.discuss' && rpcRecord(params).mode === 'closeout' || method === 'goal.confirm' && context.caller === undefined) {
       if (context.caller !== undefined || !context.principal || !['user', 'device'].includes(context.principal.kind) || typeof context.principal.id !== 'string' || !context.principal.id.trim() || context.principal.id.includes('\0')) {
         throw new AgentMuxError('Use a transport-approved person or device. An authenticated Supervisor can also confirm its original Goal.', 'CONTROL_PERMISSION_DENIED')
       }
@@ -3479,7 +3480,7 @@ export class AgentMuxRpcService {
         location: caller ? { workspacePath: caller.session.workspacePath, hostId: caller.hostId,
           callerSessionId: caller.agentSessionId, callerRunId: caller.session.run.runId, callerCwd: caller.session.workspacePath } : {}
       }
-      if (method === 'goal.confirm' && caller) {
+      if ((method === 'goal.confirm' || method === 'goal.accept') && caller) {
         nameContext.location.callerRuntimeId = await this.agentOwnerRuntimeId(caller.client) ?? null
       }
       if (request.operation === 'demand.activity.append' && !nameContext.actor.verified) {

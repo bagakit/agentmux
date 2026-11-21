@@ -6,7 +6,7 @@ import { isDemandEvidenceReference, type DemandEvidence, type DemandGrounding, t
 /** Freeze the Goal facts a person reviews for a closure decision. Activity and link edits are independent. */
 export function goalClosureBasis(goal: Demand, grounding: DemandGrounding | null | undefined = currentGoalGrounding(goal)): string {
   return deriveObjectId('agentmux.goal-close-basis.v1', JSON.stringify([
-    goal.id, goal.workRound ?? 0, goal.status, goal.alignment?.revision, goal.alignment?.confirmedAt,
+    goal.id, goal.workRound ?? 0, goal.status, goal.projectId, goal.description, goal.alignment?.revision, goal.alignment?.confirmedAt,
     goal.plan?.revision, grounding?.submissionId, grounding?.acceptedAt
   ]))
 }

@@ -8,7 +8,8 @@ import { deriveObjectId } from '@agentmux/core/object-id'
 import type { AgentMuxControlRequest, AgentMuxControlResult } from '@agentmux/core/control'
 import type { Demand, DemandStore, DemandDiscussionIntent } from '@agentmux/demand'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
-import { currentGoalGrounding, isDemandStoreError } from '@agentmux/demand'
+import { currentGoalCloseoutInput, currentGoalGrounding, discussionInputBinding, goalClosureBasis, isDemandStoreError, type GoalCloseoutGrant } from '@agentmux/demand'
+import { goalConclusion } from '@agentmux/demand/goals'
 import { goalPmoOperation } from './goal-pmo-origin.js'
 import { goalProjectContext, goalProjectContextText } from './goal-project-context.js'
 import type { ProjectWorkspace } from './workspace-projects.js'
@@ -23,7 +24,7 @@ import type { GoalRuntimePort } from './goal-runtime.js'
 type Request = Extract<AgentMuxControlRequest, { operation: 'demand.discuss' }>
 type TaskMode = 'grill' | 'grounding'
 type DiscussionRequest = Omit<Request, 'mode'> & { mode: 'open' | TaskMode }
-const discussionPrompt = (mode: TaskMode) => getAmuxProtocolTemplate('goal-task', mode === 'grill' ? 'clarify' : 'inspect')
+const discussionPrompt = (mode: TaskMode | 'closeout') => getAmuxProtocolTemplate('goal-task', mode === 'closeout' ? 'reconcile' : mode === 'grill' ? 'clarify' : 'inspect')
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 /** Original Goal request text, shared by every client through the domain owner. */
 function discussionTask(goal: Demand, mode: TaskMode): string {
@@ -168,6 +169,25 @@ export function createHostGoalDiscussions(options: {
     async execute(request: Request, context: AgentMuxRpcCallContext, authority?: GoalDelegationAuthority): Promise<Extract<AgentMuxControlResult, { operation: 'demand.discuss' }>> {
       await current(context)
       let goal = await saved(request.demandId)
+      let closeoutScope: Omit<GoalCloseoutGrant, 'runtimeId'> | undefined
+      if (request.mode === 'closeout') {
+        const actor = context.principal
+        if (context.caller || !actor || actor.kind !== 'user' && actor.kind !== 'device' || !actor.id.trim())
+          throw new AgentMuxError('An authenticated person or device must authorize this Goal handoff.', 'CONTROL_PERMISSION_DENIED')
+        const original = goal.discussionInputs?.find(item => item.operationId === request.requestId)
+        if (original) {
+          if (!original.closeout || original.closeout.basis !== request.expectedCloseoutBasis || original.closeout.authorizedBy.kind !== actor.kind || original.closeout.authorizedBy.id !== actor.id)
+            throw new AgentMuxError('The original Goal handoff belongs to another request or author.', 'CONTROL_REQUEST_CONFLICT')
+          if (currentGoalCloseoutInput(goal)?.operationId !== original.operationId)
+            throw new AgentMuxError('The original closeout no longer has current scope. Read this Goal and its saved result.', 'CONTROL_REQUEST_CONFLICT')
+        } else {
+          if (currentGoalCloseoutInput(goal) || goalConclusion(goal).kind !== 'marked-done' || goalClosureBasis(goal) !== request.expectedCloseoutBasis)
+            throw new AgentMuxError('Read the current Goal and its original closeout handoff before sending.', 'CONTROL_REQUEST_CONFLICT')
+          closeoutScope = { authorizedBy: { kind: actor.kind, id: actor.id }, basis: request.expectedCloseoutBasis,
+            workRound: (goal.workRound ?? 0) + 1, projectId: goal.projectId,
+            confirmedRevision: goal.alignment?.confirmedAt != null ? goal.alignment.revision : null }
+        }
+      }
       if (request.mode === 'plan') {
         const retained = goal.patrols?.find(item => (item.operationId === request.requestId || item.requestOperationIds?.includes(request.requestId)))
         if (retained && retained.purpose !== 'plan') throw new AgentMuxError('This operation already belongs to an inspection. Keep its original request.', 'CONTROL_REQUEST_CONFLICT')
@@ -212,7 +232,8 @@ export function createHostGoalDiscussions(options: {
       let state = await options.spatial.read()
       if (!state) return unavailable('The original Core spatial document is unavailable.')
       let binding = readGoalDiscussionBinding(state.graph, goal.id)
-      const original = goal.discussionIntent || !binding ? await intent(goal, { ...request, mode: request.mode }, context) : undefined
+      // Reserve the ordinary discussion without input before granting authority to its actual Session.
+      const original = goal.discussionIntent || !binding ? await intent(goal, { ...request, mode: request.mode === 'closeout' ? 'open' : request.mode }, context) : undefined
       goal = await saved(goal.id)
       if (!binding) {
         // Another caller/profile can contribute a retained binding while the
@@ -262,47 +283,81 @@ export function createHostGoalDiscussions(options: {
         await options.confirmParticipation({ goalId: goal.id, ...(originalGoalCreation ? { creationOperationId: goal.creationOrigin!.operationId } : {}), hostId: recipient.hostId,
           agentSessionId: recipient.agentSessionId, expectedRun: creation.createdRun, evidence: 'creation-input', operationId: goal.discussionOperationId! }, context)
       }
-      if (request.mode !== 'open' && request.requestId !== original?.requestOperationId) {
+      if (request.mode !== 'open' && (request.mode === 'closeout' || request.requestId !== original?.requestOperationId)) {
         let frozen = goal.discussionInputs?.find(item => item.operationId === request.requestId)
         if (frozen && (frozen.mode !== request.mode || frozen.hostId !== recipient.hostId || frozen.agentSessionId !== recipient.agentSessionId || frozen.callerAgentSessionId !== context.caller?.agentSessionId)) throw new AgentMuxError('The original discussion request belongs to another frozen input or recipient.', 'CONTROL_REQUEST_CONFLICT')
-        const observed = await options.runtime.observeGoalAgent(recipient.hostId, recipient.agentSessionId)
         if (!frozen) {
+          const observed = await options.runtime.observeGoalAgent(recipient.hostId, recipient.agentSessionId)
           const condition = agentPromptCondition(observed.session)
+          const closeout = closeoutScope && { ...closeoutScope, runtimeId: await options.runtime.goalHostRuntimeId(recipient.hostId) }
           const prepared = await options.demands.prepareDiscussionInput(goal.id, { operationId: request.requestId, mode: request.mode,
             hostId: recipient.hostId, agentSessionId: recipient.agentSessionId, runId: condition.expectedRun.runId,
             ...optionalInputEpoch(await options.runtime.readInputEpoch(recipient.hostId)), afterSubmissionId: condition.afterSubmissionId,
-            prompt: discussionPrompt(request.mode), agentMuxNote: await taskContext(goal, request.mode),
+            prompt: discussionPrompt(request.mode), agentMuxNote: request.mode === 'closeout'
+              ? [renderAmuxProtocol('goal-task', 'closeout', { goalId: goal.id, operationId: request.requestId }), await projectContext(goal)].join('\n\n')
+              : await taskContext(goal, request.mode), ...(closeout ? { closeout } : {}),
             ...(context.caller ? { callerAgentSessionId: context.caller.agentSessionId } : {}) })
           frozen = prepared.demand.discussionInputs!.find(item => item.operationId === request.requestId)!
         }
 
-        const key = { kind: 'prompt' as const, agentSessionId: recipient.agentSessionId, expectedRun: { runId: frozen.runId }, submissionId: request.requestId }
         const messageId = deriveObjectId('goal-discussion-message', request.requestId)
         const inputId = context.caller ? messageId : request.requestId
         const session = await options.runtime.agentCreation(recipient.hostId, recipient.agentSessionId)
         if (session.kind !== 'agent') return unavailable('The original discussion Session was explicitly retired. Keep its history and recover that exact Session before sending.')
-        const runs = [...new Map([session.run, ...session.retiredRuns].map(run => [run.runId, run])).values()]
+        const inspectInput = (runId: string) => options.runtime.inspectGoalAttention({ hostId: recipient.hostId, supervisorAgentSessionId: recipient.agentSessionId,
+          supervisorRunId: runId, operationId: inputId, ...(context.caller ? { producer: 'message' as const } : {}),
+          ...(frozen?.closeout ? { expectedRuntimeId: frozen.closeout.runtimeId } : {}) })
+        const runs = frozen.closeout ? [{ runId: frozen.runId }] : [...new Map([session.run, ...session.retiredRuns].map(run => [run.runId, run])).values()]
         let prior: Awaited<ReturnType<GoalRuntimePort['inspectGoalAttention']>> = null
         for (const run of runs) {
-          prior = await options.runtime.inspectGoalAttention({ hostId: recipient.hostId, supervisorAgentSessionId: recipient.agentSessionId, supervisorRunId: run.runId, operationId: inputId, ...(context.caller ? { producer: 'message' as const } : {}) })
+          prior = await inspectInput(run.runId)
           if (prior) break
         }
         if (prior && !prior.admission?.acknowledged) return unavailable('The original discussion request input is unconfirmed; it was not automatically repeated.')
-        if (prior && !context.caller && prior.admission?.intent?.message?.userContent !== discussionPrompt(request.mode))
-          throw new AgentMuxError('This original discussion input belongs to another frozen request. Its input and recipient remain retained.', 'CONTROL_REQUEST_CONFLICT')
+        if (!prior && frozen.closeout) {
+          const observed = await options.runtime.observeGoalAgent(recipient.hostId, recipient.agentSessionId)
+          const condition = agentPromptCondition(observed.session), epoch = await options.runtime.readInputEpoch(recipient.hostId)
+          const runChanged = condition.expectedRun.runId !== frozen.runId
+          if (runChanged || condition.afterSubmissionId !== frozen.afterSubmissionId || epoch !== frozen.inputEpoch) {
+            if (frozen.inputEpoch !== undefined && epoch === undefined) return unavailable('The Core input cut is unconfirmed.')
+            if (runChanged && (await options.runtime.observeOriginalRun(recipient.hostId, frozen.runId)).state === 'running')
+              return unavailable('The original closeout Run can still receive its retained input.')
+            // Read the same original Core key again after observing the closed Run or changed input fence.
+            // A previously entered input, including an unknown result, never moves to the current binding.
+            prior = await inspectInput(frozen.runId)
+            if (!prior) {
+              await current(context)
+              const next = { runId: condition.expectedRun.runId, afterSubmissionId: condition.afterSubmissionId, ...optionalInputEpoch(epoch) }
+              const continued = await options.demands.continueUnsubmittedCloseout(goal.id, frozen.operationId, discussionInputBinding(frozen), next)
+              frozen = continued.demand.discussionInputs!.find(item => item.operationId === request.requestId)!
+              prior = await inspectInput(frozen.runId)
+            }
+          }
+        }
+        const key = { kind: 'prompt' as const, agentSessionId: recipient.agentSessionId, expectedRun: { runId: frozen.runId }, submissionId: request.requestId }
         if (!prior) {
+          if (frozen.closeout && (currentGoalCloseoutInput(await saved(goal.id))?.operationId !== frozen.operationId ||
+              await options.runtime.goalHostRuntimeId(recipient.hostId) !== frozen.closeout.runtimeId))
+            throw new AgentMuxError('The current Goal or exact closeout recipient changed. The original handoff is retained.', 'CONTROL_REQUEST_CONFLICT')
           if (context.caller) {
             await options.call('agent.send', { target: { kind: 'agent-session', agentSessionId: recipient.agentSessionId }, expectedRun: key.expectedRun,
               operationId: request.requestId, messageId, correlationId: deriveObjectId('goal-discussion-' + request.mode, goal.id),
               text: frozen.agentMuxNote, ...(frozen.inputEpoch === undefined ? {} : { recipientInputEpoch: frozen.inputEpoch }), execution: 'immediate', sourceChannel: 'api' }, context, recipient.hostId)
           } else {
-          await options.runtime.submitPrompt({ kind: 'agent', hostId: recipient.hostId, agentSessionId: recipient.agentSessionId, run: key.expectedRun },
+          await options.runtime.submitPrompt({ kind: 'agent', hostId: recipient.hostId, agentSessionId: recipient.agentSessionId, run: key.expectedRun,
+            ...(frozen.closeout ? { expectedRuntimeId: frozen.closeout.runtimeId } : {}) },
             frozen.prompt, request.requestId, { expectedRun: key.expectedRun, afterSubmissionId: frozen.afterSubmissionId, ...optionalInputEpoch(frozen.inputEpoch) }, undefined, undefined, true,
             frozen.agentMuxNote, 'api', undefined, context)
           }
-          prior = await options.runtime.inspectGoalAttention({ hostId: recipient.hostId, supervisorAgentSessionId: recipient.agentSessionId, supervisorRunId: key.expectedRun.runId, operationId: inputId, ...(context.caller ? { producer: 'message' as const } : {}) })
+          prior = await inspectInput(frozen.runId)
         }
         if (!prior?.admission?.acknowledged) return unavailable('The original discussion input remains unconfirmed. Its operation and recipient are retained; it was not repeated.')
+        const message = prior.admission.intent?.message, inputKey = prior.admission.inputKey
+        if (!context.caller && (message?.userContent !== frozen.prompt || message.systemContext !== frozen.agentMuxNote ||
+            frozen.closeout && (prior.agentSessionId !== frozen.agentSessionId || prior.run.runId !== frozen.runId ||
+              inputKey?.kind !== 'prompt' || inputKey.submissionId !== frozen.operationId || inputKey.agentSessionId !== frozen.agentSessionId ||
+              inputKey.expectedRun.runId !== frozen.runId || message.authorHuman !== true)))
+          throw new AgentMuxError('This original discussion input belongs to another frozen request. Its input and recipient remain retained.', 'CONTROL_REQUEST_CONFLICT')
         if (context.caller) {
           const { message } = await options.call('message.read', { hostId: recipient.hostId, operationId: request.requestId }, context)
           if (message?.envelope.messageId !== messageId || message.envelope.correlationId !== deriveObjectId('goal-discussion-' + request.mode, goal.id) || message.envelope.body !== frozen.agentMuxNote)

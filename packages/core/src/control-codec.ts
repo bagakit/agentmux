@@ -29,7 +29,8 @@ import { parseOwnerGoalPlanState } from './goal-plan-state.js'
 import { parseDemandDispatches, runBoundDemandDispatch } from '@agentmux/demand/dispatch'
 import { parseDemandProgressUpdates } from '@agentmux/demand/responsibility'
 import { parseGoalApprovalObservation } from './goal-approval.js'
-import { parseDemandParticipations, parseDemandCreationOrigin } from '@agentmux/demand/goals'
+import { parseDemandParticipations, parseDemandCreationOrigin, parseGoalCloseoutHandoff } from '@agentmux/demand/goals'
+import type { GoalDiscussionMode } from '@agentmux/demand'
 import { parseDemandContentReferences } from '@agentmux/demand/content-references'
 import { parseGoalContinuationLoop } from './continuous-progress-scheduler.js'
 import { isPendingMessageOperation, parsePendingMessage } from './pending-message-control.js'
@@ -703,8 +704,12 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
   if (source.operation === 'demand.discuss' || source.operation === 'demand.confirm' || source.operation === 'demand.accept') {
     const base = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, demandId: id(source.demandId, 'Goal id is invalid.', 'INVALID_CONTROL_REQUEST') }
     if (source.operation === 'demand.discuss') {
+      const executorId = source.executorId === undefined ? {} : { executorId: id(source.executorId, 'The explicit Agent choice is invalid.', 'INVALID_CONTROL_REQUEST') }
+      if (source.mode === 'closeout') return { ...base, ...executorId, operation: source.operation, mode: 'closeout',
+        expectedCloseoutBasis: id(source.expectedCloseoutBasis, 'Closeout handoff requires the original Goal basis.', 'INVALID_CONTROL_REQUEST') }
+      if (source.expectedCloseoutBasis !== undefined) throw new AgentMuxError('A closeout basis requires a closeout handoff.', 'INVALID_CONTROL_REQUEST')
       if (!['open', 'grill', 'grounding', 'plan'].includes(source.mode as string)) throw new AgentMuxError('Goal discussion mode is invalid.', 'INVALID_CONTROL_REQUEST')
-      return { ...base, operation: source.operation, mode: source.mode as 'open' | 'grill' | 'grounding' | 'plan', ...(source.executorId === undefined ? {} : { executorId: id(source.executorId, 'The explicit Agent choice is invalid.', 'INVALID_CONTROL_REQUEST') }) }
+      return { ...base, ...executorId, operation: source.operation, mode: source.mode as Exclude<GoalDiscussionMode, 'closeout'> }
     }
     const revision = source.operation === 'demand.confirm' ? source.expectedRevision : source.expectedAlignmentRevision
     if (!Number.isSafeInteger(revision) || (revision as number) < 1) throw new AgentMuxError('The exact positive Goal alignment revision is required.', 'INVALID_CONTROL_REQUEST')
@@ -729,7 +734,10 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
       try { unknownResults = parseUnknownGoalResults(source.unknownResults) }
       catch (error) { throw new AgentMuxError(error instanceof Error ? error.message : 'Invalid unknown result disposition.', 'INVALID_CONTROL_REQUEST') }
     }
-    return { ...base, operation: source.operation, expectedAlignmentRevision: revision as number, expectedSubmissionId: id(source.expectedSubmissionId, 'Goal submission id is invalid.', 'INVALID_CONTROL_REQUEST'), acceptGaps: source.acceptGaps, ...(source.finish === undefined ? {} : { finish: source.finish }), ...(expectedWorkRound === undefined ? {} : { expectedWorkRound }), ...(unknownResults ? { unknownResults } : {}) }
+    if (source.handoffOperationId !== undefined && (source.finish !== true || source.acceptGaps || unknownResults))
+      throw new AgentMuxError('A delegated finish requires an explicit finish and a fully verified result.', 'INVALID_CONTROL_REQUEST')
+    const handoffOperationId = source.handoffOperationId === undefined ? {} : { handoffOperationId: id(source.handoffOperationId, 'The original closeout handoff operation is required.', 'INVALID_CONTROL_REQUEST') }
+    return { ...base, operation: source.operation, expectedAlignmentRevision: revision as number, expectedSubmissionId: id(source.expectedSubmissionId, 'Goal submission id is invalid.', 'INVALID_CONTROL_REQUEST'), acceptGaps: source.acceptGaps, ...(source.finish === undefined ? {} : { finish: source.finish }), ...(expectedWorkRound === undefined ? {} : { expectedWorkRound }), ...(unknownResults ? { unknownResults } : {}), ...handoffOperationId }
   }
   if (source.operation === 'demand.assign') {
     if (typeof source.start !== 'boolean') throw new AgentMuxError('Demand assignment start flag is invalid.', 'INVALID_CONTROL_REQUEST')
@@ -1145,7 +1153,7 @@ function parseDemand(value: unknown): AgentMuxDemand {
   const relatedKeys = new Set(sessionIds.map(demandAgentReferenceKey)), assignedKeys = new Set(assigneeSessionIds.map(demandAgentReferenceKey))
   if (assigneeSessionIds.some(ref => !relatedKeys.has(demandAgentReferenceKey(ref))) || supervisorSessionId !== null && !assignedKeys.has(demandAgentReferenceKey(supervisorSessionId))) throw new AgentMuxError('Control Goal collaboration relations are inconsistent.', 'CONTROL_PROTOCOL_ERROR')
   let participations: AgentMuxDemand['participations'], creationOrigin: AgentMuxDemand['creationOrigin']
-  let goalFacts: Pick<AgentMuxDemand, 'alignment' | 'grounding' | 'acceptedResults' | 'closures' | 'workRound' | 'cancelledAt' | 'closureBasis' | 'dispatches' | 'delegations' | 'progressUpdates' | 'patrols' | 'plan'> = {}
+  let goalFacts: Pick<AgentMuxDemand, 'alignment' | 'grounding' | 'acceptedResults' | 'closures' | 'workRound' | 'cancelledAt' | 'closureBasis' | 'closeoutHandoff' | 'dispatches' | 'delegations' | 'progressUpdates' | 'patrols' | 'plan'> = {}
   try {
     participations = parseDemandParticipations(source.participations)
     creationOrigin = source.creationOrigin === undefined ? undefined : parseDemandCreationOrigin(source.creationOrigin)
@@ -1160,6 +1168,7 @@ function parseDemand(value: unknown): AgentMuxDemand {
       ...(source.grounding === undefined ? {} : { grounding: parseGrounding(source.grounding) }),
       ...(source.acceptedResults === undefined ? {} : { acceptedResults: parseAcceptedGoalResults(source.acceptedResults) }),
       ...(source.closures === undefined ? {} : { closures: parseGoalClosures(source.closures) }),
+      ...(source.closeoutHandoff === undefined ? {} : { closeoutHandoff: parseGoalCloseoutHandoff(source.closeoutHandoff) }),
       ...(source.workRound === undefined ? {} : { workRound: parseGoalWorkRound(source.workRound) }),
       ...(source.cancelledAt === undefined ? {} : { cancelledAt: finiteNumber(source.cancelledAt, 'Goal cancellation time is invalid.') }),
       ...(source.closureBasis === undefined ? {} : { closureBasis: id(source.closureBasis, 'Goal closure basis is invalid.', 'CONTROL_PROTOCOL_ERROR') })
@@ -1828,7 +1837,7 @@ function parseSuccessReceipt(source: Record<string, unknown>): AgentMuxControlSu
     const demand = parseDemand(result.demand), r = object(result.receipt, 'Goal receipt is invalid.', 'CONTROL_PROTOCOL_ERROR')
     const demandId = id(r.demandId, 'Goal id is invalid.', 'CONTROL_PROTOCOL_ERROR')
     if (operation === 'demand.discuss') {
-      if (!['open', 'grill', 'grounding', 'plan'].includes(r.mode as string)) throw new AgentMuxError('Goal discussion receipt mode is invalid.', 'CONTROL_PROTOCOL_ERROR')
+      if (!['open', 'grill', 'grounding', 'plan', 'closeout'].includes(r.mode as string)) throw new AgentMuxError('Goal discussion receipt mode is invalid.', 'CONTROL_PROTOCOL_ERROR')
       const agentSessionId = r.agentSessionId === null ? null : id(r.agentSessionId, 'Goal Session is invalid.', 'CONTROL_PROTOCOL_ERROR')
       const hostId = r.hostId === null ? null : id(r.hostId, 'Goal execution Host is invalid.', 'CONTROL_PROTOCOL_ERROR')
       if (r.route === 'supervisor') {
@@ -1839,7 +1848,7 @@ function parseSuccessReceipt(source: Record<string, unknown>): AgentMuxControlSu
           runId: r.runId === null ? null : id(r.runId, 'Goal planning Run is invalid.', 'CONTROL_PROTOCOL_ERROR') } } }
       }
       if (r.route !== 'discussion' || (hostId === null) !== (agentSessionId === null)) throw new AgentMuxError('Goal discussion recipient identity is incomplete.', 'CONTROL_PROTOCOL_ERROR')
-      return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: { demand, receipt: { demandId, requestId: id(r.requestId, 'Goal operation id is invalid.', 'CONTROL_PROTOCOL_ERROR'), route: 'discussion', mode: r.mode as 'open' | 'grill' | 'grounding' | 'plan', tabId: id(r.tabId, 'Goal Tab is invalid.', 'CONTROL_PROTOCOL_ERROR'), regionId: id(r.regionId, 'Goal Region is invalid.', 'CONTROL_PROTOCOL_ERROR'), hostId, agentSessionId } } }
+      return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, ok: true, operation, result: { demand, receipt: { demandId, requestId: id(r.requestId, 'Goal operation id is invalid.', 'CONTROL_PROTOCOL_ERROR'), route: 'discussion', mode: r.mode as GoalDiscussionMode, tabId: id(r.tabId, 'Goal Tab is invalid.', 'CONTROL_PROTOCOL_ERROR'), regionId: id(r.regionId, 'Goal Region is invalid.', 'CONTROL_PROTOCOL_ERROR'), hostId, agentSessionId } } }
     }
     const revision = operation === 'demand.confirm' ? r.confirmedRevision : r.alignmentRevision
     if (!Number.isSafeInteger(revision) || (revision as number) < 1) throw new AgentMuxError('Goal receipt revision is invalid.', 'CONTROL_PROTOCOL_ERROR')

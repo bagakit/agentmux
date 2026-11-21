@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { parseDemandAgentReference, parseDemandAgentReferences, demandAgentReferenceKey, mergeDemandAgentReferences, type DemandAgentReference } from './agent-reference.js'
-import { parseDemandDiscussionInput, parseDemandDiscussionInputs, parseDemandDiscussionIntent, type DemandDiscussionInput, type DemandDiscussionIntent } from './discussion.js'
+import { currentGoalCloseoutInput, discussionInputBinding, parseDemandDiscussionInput, parseDemandDiscussionInputs, parseDemandDiscussionIntent, revokeGoalCloseoutInput, type DemandDiscussionInput, type DemandDiscussionIntent, type DiscussionInputBinding } from './discussion.js'
 import { demandPatrolScope, goalAdvancement, completedGoalPlanRequest, currentGoalConfirmationNotice, assertPatrolExecutions, parseDemandPatrols, parseDemandPatrolAttempt, parseDemandPatrolReportInput, type DemandPatrolPreparation, type DemandPatrolAttempt, type DemandPatrolReportInput, type GoalConfirmationRecipient } from './goal-patrol.js'
 import { parseDemandDispatch, parseDemandDispatchIntent, parseDemandDispatchRequest, parseDemandDispatches, qualifiedDemandDispatch, runBoundDemandDispatch, sameDemandDispatchIntent, type DemandDispatch, type DemandDispatchIntent, type DemandDispatchRequest, type DemandDispatchRequestOrigin, type DemandDispatchRejection } from './dispatch.js'
 import { parseDemandDelegationRuntimeIdentity, type DemandDelegationRuntimeIdentity, parseDemandDelegationIntent, parseDemandDelegations, parseDemandDelegationReportInput, parseDemandDelegationCollectionInput, parseDemandDelegationCollector, sameDemandDelegationIntent, validateDemandDelegationReport,
@@ -10,7 +10,7 @@ import { parseDemandDelegationRuntimeIdentity, type DemandDelegationRuntimeIdent
   type GoalDeliveryScope, type DemandDelegation, type DemandDelegationIntent, type DemandDelegationReportInput, type DemandDelegationCollectionInput, type DemandDelegationCollector, type DemandDelegationAttentionInput } from './delegations.js'
 import { optionalDemandInputEpoch, parseDemandParticipations, parseDemandCreationOrigin, parseDemandParticipationSource, type DemandParticipationSource } from './collaboration.js'
 import { appendDemandContentReferences, parseDemandContentReferences } from './content-references.js'
-import { demandExecutionReferences, demandExecutionKey, demandHandoffDestinations, demandResponsibilityScope, parseDemandProgressInput, parseDemandProgressUpdates,
+import { demandExecutionReferences, demandExecutionKey, demandHandoffDestinations, demandResponsibilityScope, hasUnresolvedIndependentGoalWork, parseDemandProgressInput, parseDemandProgressUpdates,
   parseDemandResponsibilityBasis, sameDemandExecution, type DemandProgressInput, type DemandProgress, type DemandResponsibilityBasis } from './responsibility.js'
 import { mintObjectId } from '@agentmux/identity'
 import { promises as fs, type BigIntStats } from 'node:fs'
@@ -290,6 +290,18 @@ function replaceGoalGrounding(goal: Demand, next: NonNullable<Demand['grounding'
       !goal.acceptedResults?.some(item => item.submissionId === previous.submissionId))
     goal.acceptedResults = [...goal.acceptedResults ?? [], previous]
   goal.grounding = next
+}
+
+function changeGoalWorkStatus(goal: Demand, next: DemandStatus) {
+  if (next === goal.status) return
+  const at = Math.max(Date.now(), goal.updatedAt + 1)
+  if (goalWorkEnded(goal.status)) goal.workRound = (goal.workRound ?? 0) + 1
+  goal.status = next
+  const closure = currentGoalClosure(goal.closures)
+  if (closure && next !== 'done') closure.reopenedAt = at
+  if (next === 'cancelled') goal.cancelledAt = at
+  else delete goal.cancelledAt
+  if (goalConclusion(goal).closed) revokeGoalCloseoutInput(goal)
 }
 
 function parseSnapshot(value: unknown, storePath: string): DemandStoreSnapshot {
@@ -821,6 +833,7 @@ export class DemandStore {
       if (original) {
         if (owner!.id === id && original.stage === 'requested' && qualifiedDemandDispatch(intent) &&
             demandAgentReferenceKey(original.target) === demandAgentReferenceKey(intent.target) && original.prompt === intent.prompt && original.inputEpoch === intent.inputEpoch) {
+          this.requireOpenGoalForNewStart(demand)
           demand.dispatches = demand.dispatches!.map(value => value.operationId === intent.operationId
             ? { ...intent, stage: 'prepared', preparedAt: Date.now(), request: original.request, resultBasis: original.resultBasis } : value)
           demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
@@ -1471,19 +1484,13 @@ export class DemandStore {
       if ('confirmedAt' in patch || 'acceptedAt' in patch || 'revision' in patch || 'submissionId' in patch) {
         throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Agent updates cannot supply acknowledgement fields.')
       }
+      if (patch.projectId !== undefined && patch.projectId !== demand.projectId || patch.description !== undefined && patch.description !== demand.description) {
+        revokeGoalCloseoutInput(demand)
+      }
       if (patch.title !== undefined) demand.title = inputString(patch.title, 'title') ?? demand.title
       if (patch.description !== undefined) demand.description = patch.description
       if (patch.status !== undefined) {
-        const previous = demand.status, next = ensureStatus(patch.status, 'status') ?? previous
-        if (next !== previous) {
-          const at = Math.max(Date.now(), demand.updatedAt + 1)
-          demand.status = next
-          if (goalWorkEnded(previous)) demand.workRound = (demand.workRound ?? 0) + 1
-          const closure = currentGoalClosure(demand.closures)
-          if (closure && next !== 'done') closure.reopenedAt = at
-          if (next === 'cancelled') demand.cancelledAt = at
-          else delete demand.cancelledAt
-        }
+        changeGoalWorkStatus(demand, ensureStatus(patch.status, 'status') ?? demand.status)
       }
       if (patch.priority !== undefined) demand.priority = ensurePriority(patch.priority, 'priority') ?? demand.priority
       if (patch.projectId !== undefined) demand.projectId = patch.projectId
@@ -1560,10 +1567,32 @@ export class DemandStore {
         if (JSON.stringify(original) !== JSON.stringify(intent)) throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'The original discussion input is frozen.')
         return { unchanged: demand }
       }
+      if (intent.closeout) {
+        if (currentGoalCloseoutInput(demand) || goalConclusion(demand).kind !== 'marked-done' ||
+            goalClosureBasis(demand) !== intent.closeout.basis || (demand.workRound ?? 0) + 1 !== intent.closeout.workRound ||
+            demand.projectId !== intent.closeout.projectId ||
+            (demand.alignment?.confirmedAt != null ? demand.alignment.revision : null) !== intent.closeout.confirmedRevision)
+          throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Read the current Goal and its original closeout handoff before submitting another request.')
+        changeGoalWorkStatus(demand, 'in_progress')
+      }
       demand.discussionInputs = [...(demand.discussionInputs ?? []), intent]
       demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
       return demand
     }, undefined, intent.operationId)
+  }
+
+  /** The Host has compared the frozen input with a confirmed original Core that cannot submit it. */
+  async continueUnsubmittedCloseout(id: string, operationId: string, previous: DiscussionInputBinding, next: DiscussionInputBinding): Promise<DemandReceipt> {
+    return this.mutate('discussion-input-continue', snapshot => {
+      const demand = findDemand(snapshot, id, this.storePath), input = currentGoalCloseoutInput(demand)
+      if (!input || input.operationId !== operationId || demand.participations.some(source => source.operationId === operationId && source.kind === 'discussion') ||
+          !isDeepStrictEqual(discussionInputBinding(input), previous))
+        throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, 'Read the exact current closeout input before continuing its original authorization.')
+      const rebound = parseDemandDiscussionInput({ ...input, ...next, unsubmittedBindings: [...input.unsubmittedBindings ?? [], previous] })
+      demand.discussionInputs = demand.discussionInputs!.map(value => value === input ? rebound : value)
+      demand.updatedAt = Math.max(Date.now(), demand.updatedAt + 1)
+      return demand
+    }, undefined, operationId)
   }
 
   async recordParticipation(id: string, source: DemandParticipationSource, options: { operationId: string; expectedUpdatedAt?: number }): Promise<DemandReceipt> {
@@ -1672,7 +1701,7 @@ export class DemandStore {
         const original = demand.closures?.find(item => item.operationId === finish.operationId)
         if (original) {
           const result = original.result
-          if (!result || original.by.kind !== finish.by.kind || original.by.id !== finish.by.id ||
+          if (!result || !isDeepStrictEqual(original.by, finish.by) ||
             result.expectedWorkRound !== finish.expectedWorkRound || result.alignmentRevision !== expectedAlignmentRevision ||
             result.submissionId !== expectedSubmissionId || result.acceptGaps !== acceptGaps ||
             !isDeepStrictEqual(result.unknownResults, decision?.checks))
@@ -1690,6 +1719,17 @@ export class DemandStore {
         throw invalid('The original accepted decision is frozen. Read the original Goal result.')
       const issue = groundingAcceptanceIssue(demand.alignment, grounding, acceptGaps, decision?.checks)
       if (issue) throw invalid(issue)
+      const delegate = finish?.by.kind === 'agent' ? finish.by : undefined
+      if (delegate) {
+        const input = currentGoalCloseoutInput(demand)
+        if (!input || input.operationId !== delegate.handoffOperationId || input.agentSessionId !== delegate.id || input.hostId !== delegate.hostId ||
+            input.closeout.runtimeId !== delegate.runtimeId || !isDeepStrictEqual(input.closeout.authorizedBy, delegate.authorizedBy))
+          throw invalid('The current Goal has no matching closeout authorization for this Agent.')
+        const waitingTickets = demand.plan && projectGoalPlan(demand.plan, demand.delegations ?? [], demand.alignment!.criteria, undefined,
+          expectedAlignmentRevision).nodes.some(node => node.state !== 'done' && node.state !== 'cancelled')
+        if (acceptGaps || decision || waitingTickets || hasUnresolvedIndependentGoalWork(demand))
+          throw invalid('A delegated finish needs checked results and completion of the original active work.')
+      }
       if (grounding.acceptedAt !== null && !finish) return { unchanged: demand }
       const recordedAt = Math.max(Date.now(), demand.updatedAt + 1)
       const acceptedAt = grounding.acceptedAt ?? recordedAt
@@ -1698,24 +1738,25 @@ export class DemandStore {
         delete demand.acceptedGroundingSource
         if (original && original.submissionId !== grounding.submissionId) demand.acceptedGroundingSource = original
         replaceGoalGrounding(demand, parseGrounding({ ...grounding, acceptedAt, ...(decision ? { unknownDecision: decision } : {}) }))
-        const message = decision ? 'User closed this Goal with explicitly recorded unverified results.' :
+        const message = delegate ? 'The authorized Agent verified and finished this Goal.' : decision ? 'User closed this Goal with explicitly recorded unverified results.' :
           acceptGaps ? 'User accepted these results while retaining the reported gaps.' : 'User accepted these results.'
         demand.activities.push({ id: mintObjectId(), kind: 'results-accepted', message, createdAt: acceptedAt, actorId: finish?.by.id ?? null })
       }
       if (finish) {
         const closure = parseGoalClosure({ operationId: finish.operationId, by: finish.by, expectedUpdatedAt: demand.updatedAt, recordedAt,
-          reason: 'Finished after accepting the result.', result: { expectedWorkRound: finish.expectedWorkRound,
+          reason: delegate ? 'Finished after verification by the authorized Agent.' : 'Finished after accepting the result.', result: { expectedWorkRound: finish.expectedWorkRound,
             alignmentRevision: expectedAlignmentRevision, submissionId: expectedSubmissionId, acceptedAt, acceptGaps,
             acceptedWithGaps: grounding.checks.some(check => check.outcome === 'gap'), ...(decision ? { unknownResults: decision.checks } : {}) } })
         demand.closures = [...(demand.closures ?? []), closure]
         demand.status = 'done'
       }
+      if (goalConclusion(demand).closed) revokeGoalCloseoutInput(demand)
       demand.updatedAt = recordedAt
       return demand
     }, undefined, finish?.operationId)
   }
 
-  async closeGoal(id: string, input: GoalClosureRequest, by: GoalClosure['by']): Promise<DemandReceipt & { closure: GoalClosure }> {
+  async closeGoal(id: string, input: GoalClosureRequest, by: Extract<GoalClosure['by'], { kind: 'user' | 'device' }>): Promise<DemandReceipt & { closure: GoalClosure }> {
     let request: GoalClosureRequest
     try { request = parseGoalClosureRequest(input) } catch (error) {
       throw new DemandStoreError('INVALID_INPUT', 'validate', this.storePath, error instanceof Error ? error.message : String(error), error)
@@ -1738,6 +1779,7 @@ export class DemandStore {
       const closure = parseGoalClosure({ ...request, expectedUpdatedAt: demand.updatedAt, by, recordedAt, ...(activity ? { originalAt: activity.createdAt } : {}) })
       demand.closures = [...(demand.closures ?? []), closure]
       demand.status = 'done'
+      revokeGoalCloseoutInput(demand)
       demand.updatedAt = recordedAt
       return demand
     }, undefined, request.operationId)

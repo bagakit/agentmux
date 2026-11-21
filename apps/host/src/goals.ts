@@ -313,8 +313,11 @@ export function createHostGoals(options: {
     }
     if (req.operation === 'demand.activity.collection') return { operation: req.operation, ...await demands.readActivityCollection(req.demandIds) }
     if (req.operation === 'demand.activity.read') return { operation: req.operation, ...await demands.readActivities(req.demandId) }
-    if (req.operation === 'demand.discuss') return await discussions.execute(req, context, name?.actor.verified && name.actor.id && ['agent', 'user', 'device'].includes(name.actor.kind)
-      ? { actor: { kind: name.actor.kind as 'agent' | 'user' | 'device', id: name.actor.id }, ...(name.location.hostId ? { hostId: name.location.hostId } : {}), ...(name.location.callerRunId ? { runId: name.location.callerRunId } : {}) } : undefined)
+    if (req.operation === 'demand.discuss') {
+      const discussed = await discussions.execute(req, context, name?.actor.verified && name.actor.id && ['agent', 'user', 'device'].includes(name.actor.kind)
+        ? { actor: { kind: name.actor.kind as 'agent' | 'user' | 'device', id: name.actor.id }, ...(name.location.hostId ? { hostId: name.location.hostId } : {}), ...(name.location.callerRunId ? { runId: name.location.callerRunId } : {}) } : undefined)
+      return req.mode === 'closeout' ? { ...discussed, demand: await projectGoal(await get(req.demandId)) } : discussed
+    }
     if (req.operation === 'demand.patrol-all') return await discussions.patrol(req, context)
     const goal = await get(req.demandId)
     if (req.operation === 'demand.decision-log') return { operation: req.operation, demandId: goal.id, decisions: goal.decisions }
@@ -367,13 +370,23 @@ export function createHostGoals(options: {
     }
     if (req.operation === 'demand.accept') {
       const actor = context.principal
-      if (context.caller || !actor || actor.kind !== 'user' && actor.kind !== 'device' || !actor.id.trim())
-        throw new AgentMuxError('Goal result acceptance requires an authenticated person or device.', 'CONTROL_PERMISSION_DENIED')
+      let by: import('@agentmux/demand/goals').GoalFinishRequest['by']
+      if (req.handoffOperationId) {
+        const original = goal.discussionInputs?.find(item => item.operationId === req.handoffOperationId)
+        const hostId = name?.location.hostId, runtimeId = name?.location.callerRuntimeId
+        if (!context.caller || !original?.closeout || !name?.actor.verified || name.actor.kind !== 'agent' || !name.actor.id || !hostId || !runtimeId ||
+            !req.finish || req.acceptGaps || req.unknownResults)
+          throw new AgentMuxError('Delegated finish requires the authenticated Agent of the original Goal handoff.', 'CONTROL_PERMISSION_DENIED')
+        by = { kind: 'agent', id: name.actor.id, hostId, runtimeId, handoffOperationId: original.operationId, authorizedBy: original.closeout.authorizedBy }
+      } else {
+        if (context.caller || !actor || actor.kind !== 'user' && actor.kind !== 'device' || !actor.id.trim())
+          throw new AgentMuxError('Goal result acceptance requires an authenticated person, device or the exact closeout handoff.', 'CONTROL_PERMISSION_DENIED')
+        by = { kind: actor.kind, id: actor.id }
+      }
       await current(context)
-      const by = { kind: actor.kind, id: actor.id } satisfies import('@agentmux/demand/goals').GoalPerson
       const saved = await demands.acceptGrounding(goal.id, req.expectedAlignmentRevision, req.expectedSubmissionId, req.acceptGaps,
         req.finish ? { operationId: req.requestId, expectedWorkRound: req.expectedWorkRound!, by } : undefined,
-        req.unknownResults && { by, checks: req.unknownResults })
+        req.unknownResults && by.kind !== 'agent' ? { by, checks: req.unknownResults } : undefined)
       const closure = req.finish ? saved.demand.closures!.find(item => item.operationId === req.requestId)! : undefined
       const accepted = closure?.result ?? saved.demand.grounding!
       return { operation: req.operation, demand: await projectGoal(saved.demand), receipt: { demandId: goal.id, alignmentRevision: accepted.alignmentRevision,

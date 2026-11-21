@@ -130,8 +130,11 @@ export const demandExecutionKey = (reference: DemandExecutionReference) => 'targ
 export function currentGoalWorkStatus(goal: Pick<Demand, 'status' | 'alignment' | 'supervisorSessionId' | 'dispatches' | 'delegations' | 'progressUpdates'>,
   plan: Pick<GoalPlanState, 'done' | 'total'> | undefined): Demand['status'] {
   if (!plan?.total || goal.status !== 'in_progress' && goal.status !== 'in_review') return goal.status
-  if (plan.done !== plan.total || goal.delegations?.some(item => !item.planNodeId && !item.collection))
-    return 'in_progress'
+  return plan.done !== plan.total || hasUnresolvedIndependentGoalWork(goal) ? 'in_progress' : 'in_review'
+}
+
+export function hasUnresolvedIndependentGoalWork(goal: Pick<Demand, 'alignment' | 'supervisorSessionId' | 'dispatches' | 'delegations' | 'progressUpdates'>): boolean {
+  if (goal.dispatches?.some(item => item.stage === 'requested') || goal.delegations?.some(item => !item.planNodeId && !item.collection)) return true
   const starts = demandExecutionReferences(goal).filter(ref => ref.kind === 'start')
   if (starts.length) {
     const latest = latestDemandProgress(goal)
@@ -141,11 +144,10 @@ export function currentGoalWorkStatus(goal: Pick<Demand, 'status' | 'alignment' 
       const destination = destinations.get(demandExecutionKey(start))
       if (destination?.kind === 'delegation' && collected.has(destination.operationId)) continue
       const update = destination && latest.get(demandExecutionKey(destination))
-      if (!update?.managerVerified || update.phase !== 'review' || !update.reviewForHuman || !demandProgressBusinessCurrent(goal, update))
-        return 'in_progress'
+      if (!update?.managerVerified || update.phase !== 'review' || !update.reviewForHuman || !demandProgressBusinessCurrent(goal, update)) return true
     }
   }
-  return 'in_review'
+  return false
 }
 export function latestDemandProgress(goal: Pick<Demand, 'progressUpdates'>): Map<string, DemandProgress> {
   const latest = new Map<string, DemandProgress>()

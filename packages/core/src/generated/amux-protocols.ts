@@ -311,6 +311,8 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "start-attention": "The original Goal Start Run ended before a Start-associated result was recorded. Inspect its original prompt input, Run and Goal evidence. Report the verified blocker or continue through the explicit original Goal path.",
     "clarify": "Clarify this existing Goal.",
     "inspect": "Inspect this existing Goal and its actual results.",
+    "reconcile": "Review this Goal's existing work and carry it through verified closeout.",
+    "closeout": "<amux:goal version=\"1\" action=\"reconcile-and-finish\">\nGoal: amux://goal/{{goalId}}\nOriginal handoff operation: {{operationId}}\nThe person asked this original Mote to verify the work, resolve authorized gaps and finish the verified Goal. Read amux goal --skill and inspect this Goal and its plan before work. Check the original intent, current project, evidence and responsibility.\nIf already implemented, reproduce the applicable checks and save locatable current evidence on this Goal. If some work remains worthwhile, reuse the original Tickets or clarify and add only the missing work. Coordinate through the current Supervisor. If there is none, establish the responsible Agent through the original handoff. Keep existing healthy Agents and get independent review of Ticket deliveries. Continue other authorized work if one item needs a decision.\nIf the exact current result passes, use goal accept --finish with this --handoff and the current round, revision and submission. Read back the original finish. If a material decision or irrecoverable evidence gap remains, record the evidence and exact decision on this Goal and return that decision to the person.\n</amux:goal>",
     "undefined": "This Goal still needs the user’s intended outcome and criteria. Ask what they want to achieve.",
     "alignment": "Propose an alignment summary, stable criterion IDs and the questions the original user needs to decide.",
     "grounding": "Inspect the actual work and report each criterion as met, gap or unknown with locatable evidence. Give this assessment to the user for their acceptance decision.",
@@ -657,6 +659,11 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     "start-attention": [],
     "clarify": [],
     "inspect": [],
+    "reconcile": [],
+    "closeout": [
+      "goalId",
+      "operationId"
+    ],
     "undefined": [],
     "alignment": [],
     "grounding": [],

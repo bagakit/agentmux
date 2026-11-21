@@ -4,6 +4,7 @@ import { currentGoalWorkStatus } from '@agentmux/demand/responsibility'
 import { goalPlanState, projectGoalPlan, type GoalPlanOwner } from '@agentmux/demand/goal-plan'
 import type { Demand } from '@agentmux/demand/types'
 import type { AgentMuxDemand } from '@agentmux/core/control'
+import { goalCloseoutHandoff } from '@agentmux/demand'
 
 /** Every plan this owner returns carries its derivation of the node states. */
 export function hostGoalPlan(goal: Pick<Demand, 'id' | 'plan' | 'delegations' | 'alignment'>, owner?: Pick<AmuxGoalAddress, 'runtimeId' | 'namespace'>): Pick<AgentMuxDemand, 'plan' | 'planState'> {
@@ -29,6 +30,7 @@ export function projectHostGoal(goal: Demand, address?: AmuxGoalAddress, include
   const result = hostGoalResult(goal, address)
   const history = includeResultHistory ? (goal.acceptedResults ?? []).filter(item => item.submissionId !== result.grounding?.submissionId) : []
   const stored = goal.grounding
+  const closeoutHandoff = goalCloseoutHandoff(goal)
   if (includeResultHistory && stored?.acceptedAt != null && stored.submissionId !== result.grounding?.submissionId &&
       !history.some(item => item.submissionId === stored.submissionId)) history.push(stored)
   return { id: goal.id, ...(address === undefined ? {} : { address }), title: goal.title, description: goal.description, priority: goal.priority,
@@ -43,6 +45,7 @@ export function projectHostGoal(goal: Demand, address?: AmuxGoalAddress, include
     ...(goal.progressUpdates ? { progressUpdates: goal.progressUpdates } : {}), ...(goal.patrols ? { patrols: goal.patrols } : {}), ...result,
     ...(history.length ? { acceptedResults: history } : {}),
     ...(goal.closures ? { closures: goal.closures } : {}), workRound: goal.workRound ?? 0, closureBasis: goalClosureBasis(goal, result.grounding ?? null),
+    ...(closeoutHandoff ? { closeoutHandoff } : {}),
     ...(goal.cancelledAt === undefined ? {} : { cancelledAt: goal.cancelledAt }),
     sessionIds: [...goal.sessionIds], ...(goal.contentRefs ? { contentRefs: goal.contentRefs } : {}),
     createdAt: goal.createdAt, updatedAt: goal.updatedAt, source: 'default-topic',
@@ -50,7 +53,7 @@ export function projectHostGoal(goal: Demand, address?: AmuxGoalAddress, include
 }
 
 /** Original board facts; private Host launch context is not a client-owned fact. */
-export function hostGoalRecord(goal: AgentMuxDemand): Demand & Pick<AgentMuxDemand, 'planState' | 'planStateIssue' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis'> {
+export function hostGoalRecord(goal: AgentMuxDemand): Demand & Pick<AgentMuxDemand, 'planState' | 'planStateIssue' | 'address' | 'addressIssue' | 'approvalObservations' | 'approvalObservationIssue' | 'activityScope' | 'closureBasis' | 'closeoutHandoff'> {
   if (!goal.activities || !goal.decisions || !goal.tags || goal.executorId === undefined || goal.plannedStartAt === undefined ||
       goal.targetAt === undefined || goal.parentDemandId === undefined)
     throw new Error('The original Host did not return the complete Goal record. Its retained view remains available.')

@@ -1,4 +1,71 @@
 import { optionalDemandInputEpoch } from './collaboration.js'
+import type { Demand } from './demand-types.js'
+import { goalConclusion, parseGoalPerson, parseGoalWorkRound, type GoalCloseoutHandoff, type GoalPerson } from './goals.js'
+
+export type GoalDiscussionMode = 'open' | 'grill' | 'grounding' | 'plan' | 'closeout'
+export type GoalCloseoutGrant = {
+  authorizedBy: GoalPerson
+  runtimeId: string
+  basis: string
+  workRound: number
+  projectId: string | null
+  confirmedRevision: number | null
+  revoked?: true
+}
+export type DiscussionInputBinding = { runId: string; afterSubmissionId: string | null; inputEpoch?: string }
+
+function object(value: unknown, fields: string[], optional: string[] = []): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(field => !fields.includes(field) && !optional.includes(field)) || fields.some(field => !Object.hasOwn(value, field)))
+    throw new Error('Invalid original Goal closeout handoff.')
+  return value as Record<string, unknown>
+}
+function identity(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim() || /[\0\r\n]/u.test(value)) throw new Error('Invalid original Goal closeout identity.')
+  return value
+}
+function parseCloseoutGrant(value: unknown): GoalCloseoutGrant {
+  const p = object(value, ['authorizedBy', 'runtimeId', 'basis', 'workRound', 'projectId', 'confirmedRevision'], ['revoked'])
+  if (p.revoked !== undefined && p.revoked !== true) throw new Error('Invalid Goal closeout revocation.')
+  return { authorizedBy: parseGoalPerson(p.authorizedBy), runtimeId: identity(p.runtimeId), basis: identity(p.basis),
+    workRound: parseGoalWorkRound(p.workRound),
+    projectId: p.projectId === null ? null : identity(p.projectId),
+    confirmedRevision: p.confirmedRevision === null ? null : parseGoalWorkRound(p.confirmedRevision), ...(p.revoked ? { revoked: true } : {}) }
+}
+
+/** A grant follows the exact original work round established at handoff. */
+export function currentGoalCloseoutInput(goal: Demand) {
+  const input = latestGoalCloseoutInput(goal), scope = input?.closeout
+  if (!input || !scope || scope.revoked || goalConclusion(goal).closed || (goal.workRound ?? 0) !== scope.workRound || goal.projectId !== scope.projectId ||
+      (scope.confirmedRevision !== null && goal.alignment?.revision !== scope.confirmedRevision)) return undefined
+  return input
+}
+
+function latestGoalCloseoutInput(goal: Demand) {
+  const inputs = goal.discussionInputs ?? []
+  for (let index = inputs.length - 1; index >= 0; index--) {
+    const candidate = inputs[index]!
+    if (hasCloseoutGrant(candidate)) return candidate
+  }
+  return undefined
+}
+
+export function revokeGoalCloseoutInput(goal: Demand): void {
+  const input = latestGoalCloseoutInput(goal)
+  if (input) input.closeout.revoked = true
+}
+
+function hasCloseoutGrant(input: DemandDiscussionInput): input is DemandDiscussionInput & { closeout: GoalCloseoutGrant } {
+  return input.closeout !== undefined
+}
+
+export function goalCloseoutHandoff(goal: Demand): GoalCloseoutHandoff | undefined {
+  const input = currentGoalCloseoutInput(goal)
+  if (!input) return undefined
+  const delivered = goal.participations.some(item => item.kind === 'discussion' && item.operationId === input.operationId &&
+    item.hostId === input.hostId && item.agentSessionId === input.agentSessionId)
+  return { operationId: input.operationId, basis: input.closeout.basis, hostId: input.hostId, agentSessionId: input.agentSessionId,
+    delivery: delivered ? 'confirmed' : 'unconfirmed' }
+}
 /** A Goal's immutable business request. Core owns actual spatial and input facts. */
 export type DemandDiscussionIntent = {
   inputEpoch?: string
@@ -26,16 +93,31 @@ export function parseDemandDiscussionIntent(value: unknown): DemandDiscussionInt
 }
 
 /** A later explicit request has its own immutable input, separate from PMO creation. */
-export type DemandDiscussionInput = { operationId: string; mode: 'grill' | 'grounding'; hostId: string; agentSessionId: string; runId: string;
-  prompt: string; agentMuxNote: string; afterSubmissionId: string | null; inputEpoch?: string; callerAgentSessionId?: string }
+export type DemandDiscussionInput = DiscussionInputBinding & { operationId: string; mode: 'grill' | 'grounding' | 'closeout'; hostId: string; agentSessionId: string;
+  prompt: string; agentMuxNote: string; callerAgentSessionId?: string; closeout?: GoalCloseoutGrant; unsubmittedBindings?: DiscussionInputBinding[] }
+
+export function discussionInputBinding({ runId, afterSubmissionId, inputEpoch }: DiscussionInputBinding): DiscussionInputBinding {
+  return { runId, afterSubmissionId, ...optionalDemandInputEpoch(inputEpoch) }
+}
+
+function parseUnsubmittedBinding(value: unknown): DiscussionInputBinding {
+  const p = object(value, ['runId', 'afterSubmissionId'], ['inputEpoch'])
+  return { runId: identity(p.runId), afterSubmissionId: p.afterSubmissionId === null ? null : identity(p.afterSubmissionId), ...optionalDemandInputEpoch(p.inputEpoch) }
+}
 export function parseDemandDiscussionInput(value: unknown): DemandDiscussionInput {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('The original discussion input is invalid.')
   const p = value as Record<string, unknown>
-  if (Object.keys(p).some(key => !['operationId','mode','hostId','agentSessionId','runId','prompt','agentMuxNote','afterSubmissionId','inputEpoch','callerAgentSessionId'].includes(key)) ||
+  if (Object.keys(p).some(key => !['operationId','mode','hostId','agentSessionId','runId','prompt','agentMuxNote','afterSubmissionId','inputEpoch','callerAgentSessionId','closeout','unsubmittedBindings'].includes(key)) ||
       !['operationId','hostId','agentSessionId','runId','prompt','agentMuxNote'].every(key => typeof p[key] === 'string' && (p[key] as string).trim() && !/[\0\r]/u.test(p[key] as string)) ||
-      p.mode !== 'grill' && p.mode !== 'grounding' || p.afterSubmissionId !== null && (typeof p.afterSubmissionId !== 'string' || !p.afterSubmissionId.trim()) ||
+      p.mode !== 'grill' && p.mode !== 'grounding' && p.mode !== 'closeout' || p.afterSubmissionId !== null && (typeof p.afterSubmissionId !== 'string' || !p.afterSubmissionId.trim()) ||
       p.callerAgentSessionId !== undefined && (typeof p.callerAgentSessionId !== 'string' || !p.callerAgentSessionId.trim())) throw new Error('The original discussion input is invalid.')
-  return { ...structuredClone(p) as DemandDiscussionInput, ...optionalDemandInputEpoch(p.inputEpoch) }
+  if ((p.mode === 'closeout') !== (p.closeout !== undefined) || p.mode === 'closeout' && p.callerAgentSessionId !== undefined)
+    throw new Error('Closeout requires the original person’s authorization.')
+  if (p.unsubmittedBindings !== undefined && (p.mode !== 'closeout' || !Array.isArray(p.unsubmittedBindings) || p.unsubmittedBindings.length === 0))
+    throw new Error('Only an original closeout keeps superseded input bindings.')
+  return { ...structuredClone(p) as DemandDiscussionInput, ...optionalDemandInputEpoch(p.inputEpoch),
+    ...(p.closeout === undefined ? {} : { closeout: parseCloseoutGrant(p.closeout) }),
+    ...(p.unsubmittedBindings === undefined ? {} : { unsubmittedBindings: p.unsubmittedBindings.map(parseUnsubmittedBinding) }) }
 }
 export function parseDemandDiscussionInputs(value: unknown): DemandDiscussionInput[] {
   if (!Array.isArray(value)) throw new Error('Original discussion inputs require an array.')

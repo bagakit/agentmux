@@ -47,7 +47,23 @@ export type GoalClosureRequest = {
 }
 
 export type GoalPerson = { kind: 'user' | 'device'; id: string }
-export type GoalFinishRequest = { operationId: string; expectedWorkRound: number; by: GoalPerson }
+export type GoalCloseoutHandoff = {
+  operationId: string
+  basis: string
+  hostId: string
+  agentSessionId: string
+  delivery: 'unconfirmed' | 'confirmed'
+}
+
+export function parseGoalCloseoutHandoff(value: unknown): GoalCloseoutHandoff {
+  const p = record(value, 'Goal closeout handoff', ['operationId', 'basis', 'hostId', 'agentSessionId', 'delivery'])
+  if (p.delivery !== 'confirmed' && p.delivery !== 'unconfirmed') throw new Error('Invalid Goal closeout delivery state.')
+  return { operationId: closureIdentity(p.operationId, 'Handoff operation'), basis: closureIdentity(p.basis, 'Handoff basis'),
+    hostId: closureIdentity(p.hostId, 'Recipient Host'), agentSessionId: closureIdentity(p.agentSessionId, 'Recipient Agent'), delivery: p.delivery }
+}
+
+export type GoalCloseoutAgent = { kind: 'agent'; id: string; hostId: string; runtimeId: string; handoffOperationId: string; authorizedBy: GoalPerson }
+export type GoalFinishRequest = { operationId: string; expectedWorkRound: number; by: GoalPerson | GoalCloseoutAgent }
 export type FinishedGoalResult = {
   expectedWorkRound: number
   alignmentRevision: number
@@ -61,7 +77,7 @@ export type FinishedGoalResult = {
 export type GoalClosure = Omit<GoalClosureRequest, 'expectedBasis'> & {
   expectedBasis?: string
   expectedUpdatedAt: number
-  by: GoalPerson
+  by: GoalFinishRequest['by']
   recordedAt: number
   originalAt?: number
   reopenedAt?: number
@@ -78,11 +94,24 @@ export function parseGoalClosureRequest(value: unknown): GoalClosureRequest {
   }
 }
 
+export function parseGoalPerson(value: unknown): GoalPerson {
+  const actor = record(value, 'Goal author', ['kind', 'id'])
+  if (actor.kind !== 'user' && actor.kind !== 'device') throw new Error('Invalid Goal author')
+  return { kind: actor.kind, id: closureIdentity(actor.id, 'Goal author ID') }
+}
+
+function parseGoalFinishAuthor(value: unknown): GoalFinishRequest['by'] {
+  if (!value || typeof value !== 'object' || !('kind' in value) || value.kind !== 'agent') return parseGoalPerson(value)
+  const actor = record(value, 'Goal closeout Agent', ['kind', 'id', 'hostId', 'runtimeId', 'handoffOperationId', 'authorizedBy'])
+  return { kind: 'agent', id: closureIdentity(actor.id, 'Agent ID'), hostId: closureIdentity(actor.hostId, 'Agent Host'),
+    runtimeId: closureIdentity(actor.runtimeId, 'Agent Runtime'), handoffOperationId: closureIdentity(actor.handoffOperationId, 'Handoff operation'),
+    authorizedBy: parseGoalPerson(actor.authorizedBy) }
+}
+
 export function parseGoalClosure(value: unknown): GoalClosure {
   const { by, recordedAt, originalAt, reopenedAt, result, expectedUpdatedAt, expectedBasis, operationId, reason, activityId } = record(value, 'Goal closure',
     ['operationId', 'expectedUpdatedAt', 'reason', 'by', 'recordedAt'], ['activityId', 'originalAt', 'reopenedAt', 'result', 'expectedBasis'])
-  const actor = record(by, 'Goal closure author', ['kind', 'id'])
-  if (actor.kind !== 'user' && actor.kind !== 'device') throw new Error('Invalid Goal closure author')
+  const actor = parseGoalFinishAuthor(by)
   const previousSave = revision(expectedUpdatedAt, 'Previous Goal save time')
   const parsed = { operationId: closureIdentity(operationId, 'Closure operation ID'),
     reason: text(reason, 'Closure reason'), expectedUpdatedAt: previousSave,
@@ -95,7 +124,8 @@ export function parseGoalClosure(value: unknown): GoalClosure {
     original !== undefined && original > savedAt || reopened !== undefined && reopened <= savedAt) throw new Error('Invalid Goal closure chronology')
   const finished = result === undefined ? undefined : parseFinishedGoalResult(result)
   if (finished && (original !== undefined || finished.acceptedAt > savedAt)) throw new Error('Invalid Goal finish chronology')
-  return { ...parsed, by: { kind: actor.kind, id: closureIdentity(actor.id, 'Closure author ID') }, recordedAt: savedAt,
+  if (actor.kind === 'agent' && (!finished || finished.acceptGaps || finished.unknownResults)) throw new Error('A delegated finish requires a fully verified result')
+  return { ...parsed, by: actor, recordedAt: savedAt,
     ...(original === undefined ? {} : { originalAt: original }), ...(reopened === undefined ? {} : { reopenedAt: reopened }),
     ...(finished === undefined ? {} : { result: finished }) }
 }

@@ -51,6 +51,24 @@ Clarify this existing Goal.
 Inspect this existing Goal and its actual results.
 ~~~
 
+## reconcile
+
+~~~text
+Review this Goal's existing work and carry it through verified closeout.
+~~~
+
+## closeout
+
+~~~text
+<amux:goal version="1" action="reconcile-and-finish">
+Goal: amux://goal/{{goalId}}
+Original handoff operation: {{operationId}}
+The person asked this original Mote to verify the work, resolve authorized gaps and finish the verified Goal. Read amux goal --skill and inspect this Goal and its plan before work. Check the original intent, current project, evidence and responsibility.
+If already implemented, reproduce the applicable checks and save locatable current evidence on this Goal. If some work remains worthwhile, reuse the original Tickets or clarify and add only the missing work. Coordinate through the current Supervisor. If there is none, establish the responsible Agent through the original handoff. Keep existing healthy Agents and get independent review of Ticket deliveries. Continue other authorized work if one item needs a decision.
+If the exact current result passes, use goal accept --finish with this --handoff and the current round, revision and submission. Read back the original finish. If a material decision or irrecoverable evidence gap remains, record the evidence and exact decision on this Goal and return that decision to the person.
+</amux:goal>
+~~~
+
 ## undefined
 
 ~~~text

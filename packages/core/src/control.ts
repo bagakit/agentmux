@@ -508,6 +508,7 @@ export type AgentMuxDemand = {
   workRound?: number
   cancelledAt?: number
   closureBasis?: string
+  closeoutHandoff?: import('@agentmux/demand/goals').GoalCloseoutHandoff
 }
 export type AgentMuxDemandDecision = {
   input: string
@@ -552,14 +553,16 @@ export type AgentMuxControlDemandUpdateRequest = RequestBase & {
   decision?: AgentMuxDemandDecision
 }
 export type AgentMuxGoalDiscussionReceipt = { demandId: string; requestId: string } & (
-  { route: 'discussion'; mode: 'open' | 'grill' | 'grounding' | 'plan'; tabId: string; regionId: string; hostId: string | null; agentSessionId: string | null }
+  { route: 'discussion'; mode: import('@agentmux/demand').GoalDiscussionMode; tabId: string; regionId: string; hostId: string | null; agentSessionId: string | null }
   | { route: 'supervisor'; mode: 'plan'; requestOperationId: string; agentSessionId: string; hostId: string | null; runId: string | null })
-export type AgentMuxControlGoalDiscussRequest = RequestBase & { operation: 'demand.discuss'; demandId: string; mode: 'open' | 'grill' | 'grounding' | 'plan'; executorId?: string }
+export type AgentMuxControlGoalDiscussRequest = RequestBase & { operation: 'demand.discuss'; demandId: string; executorId?: string } & (
+  { mode: Exclude<import('@agentmux/demand').GoalDiscussionMode, 'closeout'>; expectedCloseoutBasis?: never }
+  | { mode: 'closeout'; expectedCloseoutBasis: string })
 export type AgentMuxControlGoalPatrolAllRequest = RequestBase & { operation: 'demand.patrol-all'; executorId?: string; caller?: { agentSessionId: string; capability?: string } }
 export type AgentMuxControlGoalConfirmRequest = RequestBase & { operation: 'demand.confirm'; demandId: string; expectedRevision: number;
   continueWith?: import('@agentmux/demand/goal-patrol').GoalConfirmationRecipient }
 export type AgentMuxControlGoalCloseRequest = RequestBase & { operation: 'demand.close'; demandId: string } & Omit<import('@agentmux/demand/goals').GoalClosureRequest, 'operationId'>
-export type AgentMuxControlGoalAcceptRequest = RequestBase & { operation: 'demand.accept'; demandId: string; expectedAlignmentRevision: number; expectedSubmissionId: string; acceptGaps: boolean; finish?: boolean; expectedWorkRound?: number; unknownResults?: import('@agentmux/demand/goals').UnknownGoalResult[] }
+export type AgentMuxControlGoalAcceptRequest = RequestBase & { operation: 'demand.accept'; demandId: string; expectedAlignmentRevision: number; expectedSubmissionId: string; acceptGaps: boolean; finish?: boolean; expectedWorkRound?: number; handoffOperationId?: string; unknownResults?: import('@agentmux/demand/goals').UnknownGoalResult[] }
 export type AgentMuxControlDemandAssignRequest = RequestBase & {
   operation: 'demand.assign'
   inputEpoch?: string

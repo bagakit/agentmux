@@ -45,7 +45,7 @@ export function rpcControlRequest(method: keyof typeof AGENTMUX_RPC_CONTROL_METH
     throw new AgentMuxError('RPC business parameters cannot contain an internal Control envelope.', 'INVALID_CONTROL_REQUEST')
   }
   const operation = AGENTMUX_RPC_CONTROL_METHODS[method]
-  if ((method === 'goal.close' || method === 'goal.accept' && source.finish === true) && typeof source.operationId !== 'string') {
+  if ((method === 'goal.close' || method === 'goal.accept' && source.finish === true || method === 'goal.discuss' && source.mode === 'closeout') && typeof source.operationId !== 'string') {
     throw new AgentMuxError('Goal closure requires its original explicit operationId.', 'INVALID_CONTROL_REQUEST')
   }
   if (method === 'goal.patrol.all' && typeof source.operationId !== 'string') {
@@ -414,6 +414,14 @@ export function assertControlResultTarget(request: AgentMuxControlRequest, resul
         actual.demandId !== undefined && actual.demandId !== request.demandId ||
         actual.receipt && (actual.receipt as Record<string, unknown>).demandId !== request.demandId) fail()
       if (request.operation === 'demand.discuss' && ((actual.receipt as Record<string, unknown>).requestId !== request.requestId || (actual.receipt as Record<string, unknown>).mode !== request.mode)) fail()
+      if (request.operation === 'demand.discuss' && request.mode === 'closeout') {
+        const goal = actual.demand as AgentMuxDemand, receipt = actual.receipt as Record<string, unknown>
+        const handoff = goal.closeoutHandoff
+        const finished = goal.closures?.find(item => item.by.kind === 'agent' && item.by.handoffOperationId === request.requestId)
+        if (receipt.route !== 'discussion' || !(handoff?.operationId === request.requestId && handoff.basis === request.expectedCloseoutBasis &&
+          handoff.hostId === receipt.hostId && handoff.agentSessionId === receipt.agentSessionId && handoff.delivery === 'confirmed' ||
+          finished?.by.kind === 'agent' && finished.by.id === receipt.agentSessionId && finished.by.hostId === receipt.hostId)) fail()
+      }
       if (request.operation === 'demand.confirm') {
         const goal = actual.demand as AgentMuxDemand
         const receipt = actual.receipt as Record<string, unknown>
@@ -438,6 +446,7 @@ export function assertControlResultTarget(request: AgentMuxControlRequest, resul
           const original = goal.closures?.find(item => item.operationId === request.requestId)
           const saved = original?.result
           if (!saved || !isDeepStrictEqual(receipt.closure, original) || saved.expectedWorkRound !== request.expectedWorkRound ||
+              (original?.by.kind === 'agent' ? original.by.handoffOperationId : undefined) !== request.handoffOperationId ||
               saved.alignmentRevision !== receipt.alignmentRevision || saved.submissionId !== receipt.submissionId ||
               saved.acceptedAt !== receipt.acceptedAt || saved.acceptedWithGaps !== receipt.acceptedWithGaps || saved.acceptGaps !== request.acceptGaps ||
               !isDeepStrictEqual(saved.unknownResults, request.unknownResults)) fail()
