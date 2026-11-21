@@ -313,7 +313,7 @@ export class AgentSessionRunLifecycle {
       run.runId === reservation.expectedRetirement.run.runId) {
       throw this.reopenUnconfirmed('The original continue has no single confirmed matching Run. Keep its history and check again.')
     }
-    await this.confirmManagedAcpResume(prepared, run, false)
+    await this.confirmManagedStructuredResume(prepared, run, false)
     const retirement = reservation.expectedRetirement
     const nativeBindingObservedAt = Date.now()
     const next: AgentMuxStoredAgentSession = { ...structuredClone(prepared), run: runRef(run.runId), retiredRuns: [...prepared.retiredRuns, retirement.run],
@@ -329,9 +329,7 @@ export class AgentSessionRunLifecycle {
     }
     await this.restoreReopenObservation(this.ports.sessions.registry.get(next.agentSessionId), run, reservation.operationId)
     this.ports.events.publisher.publish(lifecycleObserved(reservation, runRef(run.runId)))
-    const restored = this.ports.sessions.registry.get(next.agentSessionId)
-    this.ports.terminal.queueNativeIdentityCapture(restored)
-    return restored
+    return this.ports.sessions.registry.get(next.agentSessionId)
   }
 
   private async restoreReopenObservation(session: AgentMuxStoredAgentSession, run: CtxmuxAdapterRun, operationId: string): Promise<void> {
@@ -351,6 +349,7 @@ export class AgentSessionRunLifecycle {
         evidence: { source: 'agentmux', observedAt: Date.now() } })
     }
     this.ports.runtime.recordRunTransition(null, run)
+    this.ports.terminal.queueNativeIdentityCapture(session)
     this.ports.events.publishSession(session)
     this.ports.events.publisher.publishRunState(this.ports.events.projectRun(run, this.ports.sessions.registry.get(session.agentSessionId)), session.agentSessionId)
   }
@@ -442,7 +441,7 @@ export class AgentSessionRunLifecycle {
         throw new AgentMuxError('The original retired native identity is unavailable on this Host.', 'AGENT_RESUME_UNAVAILABLE')
       }
       const retiredChoices = retirement?.originalLaunchOptions
-      const retiredAcp = retirement?.history && this.ports.providers.providers.get(retirement.history.providerId).managedAcp
+      const retiredAcp = retirement?.history && this.ports.providers.providers.get(retirement.history.providerId).managedStructured
       const retainedAcpChoices = retiredAcp?.selects(retiredChoices) ? retiredChoices : undefined
       const reopenedOptions = reopening?.launchOptions || retainedAcpChoices ? { ...retainedAcpChoices, ...reopening?.launchOptions } : undefined
       const current = previous ?? {
@@ -709,7 +708,7 @@ export class AgentSessionRunLifecycle {
         }
         throw error
       })
-      try { await this.confirmManagedAcpResume(nativeSession, run, true) }
+      try { await this.confirmManagedStructuredResume(nativeSession, run, true) }
       catch (error) {
         // Start owns an exact existing Run. A later explicit Stop can fence it once this observer releases custody.
         preserveUnconfirmedRun = true
@@ -1142,21 +1141,22 @@ export class AgentSessionRunLifecycle {
       'AGENT_STOP_BLOCKED_BY_UNCONFIRMED_RESUME')
   }
 
-  private async confirmManagedAcpResume(session: Pick<AgentMuxStoredAgentSession, 'providerId' | 'nativeActor' | 'workspacePath' | 'nativeHandle'>, run: CtxmuxAdapterRun, waitForReady: boolean): Promise<void> {
+  private async confirmManagedStructuredResume(session: Pick<AgentMuxStoredAgentSession, 'providerId' | 'nativeActor' | 'workspacePath' | 'nativeHandle'>, run: CtxmuxAdapterRun, waitForReady: boolean): Promise<void> {
     const nativeActor = session.nativeActor
-    const managed = this.ports.providers.providers.get(session.providerId).managedAcp
+    const managed = this.ports.providers.providers.get(session.providerId).managedStructured
     if (!nativeActor || managed?.protocolId !== nativeActor.protocolId) return
     const signal = AbortSignal.any([this.signal, AbortSignal.timeout(waitForReady ? 10_000 : 1_000)])
     try {
-      if (run.state.type !== 'running' || run.pid === null) throw new AgentMuxError('The original ACP successor Run could not be observed.', 'AGENT_ACP_ACTOR_UNCONFIRMED')
+      if (run.state.type !== 'running' || run.pid === null) throw new AgentMuxError('The original structured successor Run could not be observed.', 'AGENT_ACP_ACTOR_UNCONFIRMED')
       const binding = await managed.attach({ nativeActor, processId: run.pid, workspacePath: session.workspacePath,
         signal, ...(waitForReady ? { waitForReady: true as const } : {}) })
       try {
         if (session.nativeHandle?.kind !== 'provider' || session.nativeHandle.providerId !== session.providerId ||
-            session.nativeHandle.sessionId !== binding.sessionId) throw new AgentMuxError('The native ACP resume response names another conversation.', 'AGENT_NATIVE_IDENTITY_CONFLICT')
+            session.nativeHandle.sessionId !== binding.sessionId || managed.source === 'native-rpc' &&
+            session.nativeHandle.transcriptPath !== binding.nativeTranscriptPath) throw new AgentMuxError('The native resume response names another conversation.', 'AGENT_NATIVE_IDENTITY_CONFLICT')
       } finally { await binding.close() }
     } catch (error) {
-      throw new AgentMuxError(`The original ACP resume acknowledgement is unconfirmed. Its prepared Run and Session are retained. ${error instanceof Error ? error.message : String(error)}`,
+      throw new AgentMuxError(`The original structured resume acknowledgement is unconfirmed. Its prepared Run and Session are retained. ${error instanceof Error ? error.message : String(error)}`,
         'AGENT_RESUME_UNCONFIRMED', undefined, { disposition: 'unknown', confirmedInputBytes: null })
     }
   }
@@ -1177,7 +1177,7 @@ export class AgentSessionRunLifecycle {
     if (run.runId === reservation.expectedRun.runId || run.workspacePath !== prepared.workspacePath) {
       throw new AgentMuxError('Original resume Run does not match the prepared target.', 'AGENT_SESSION_RUN_MISMATCH')
     }
-    try { await this.confirmManagedAcpResume(prepared, run, false) }
+    try { await this.confirmManagedStructuredResume(prepared, run, false) }
     catch (error) { await this.ports.sessions.store.releaseResumeResolutionOwner(reservation); throw error }
     const observedAt = Date.now()
     const next: AgentMuxStoredAgentSession = { ...prepared, run: runRef(run.runId),

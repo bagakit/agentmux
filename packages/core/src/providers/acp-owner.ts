@@ -5,7 +5,7 @@ import { observeRead } from '../observation-read.js'
 import { AgentMuxRpcLines, isRpcId, rpcEncode } from '../public-rpc-frame.js'
 
 export const acpFraming = { observeRead, AgentMuxRpcLines, isRpcId, rpcEncode }
-export const acpActor = createAcpActor({ ...acpFraming, AgentMuxError })
+export const acpActor: ReturnType<typeof createAcpActor> = createAcpActor({ ...acpFraming, AgentMuxError })
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {

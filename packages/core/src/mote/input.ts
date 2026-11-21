@@ -317,7 +317,7 @@ export function parseMoteInputObservation(value: unknown): MoteInputObservation 
         r.status !== undefined ||
         r.records !== undefined ||
         !['permission', 'question'].includes(String(r.responseKind)) ||
-        !['bytes-accepted', 'hook-written', 'acp-acknowledged'].includes(String(r.delivery)) ||
+        !['bytes-accepted', 'hook-written', 'acp-acknowledged', 'native-rpc-written'].includes(String(r.delivery)) ||
         r.nativeAdoption !== 'unknown' ||
         typeof r.nativeCompleted !== 'boolean' ||
         (r.decision !== undefined && r.responseKind !== 'permission')

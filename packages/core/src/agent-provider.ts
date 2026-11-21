@@ -221,8 +221,10 @@ export type AgentProviderSessionStatusObservationContext = AgentProviderSessionS
   onUnavailable(code: string, message: string): void
 }
 
-export type AgentProviderManagedAcp = {
+export type AgentProviderManagedStructured = {
   protocolId: string
+  source: 'acp' | 'native-rpc'
+  supportsSteering?: true
   selects(choices: LaunchOptionSelection | undefined): boolean
   attach(context: AgentProviderNativeInputContext & { waitForReady?: true }): Promise<import('./acp-adapter.js').AgentMuxAcpBinding>
   prepareInput?(context: AgentProviderNativeInputContext, plan: AgentNativePromptInputPlan, input: { hasImages: boolean }): Promise<AgentProviderPreparedNativeInput>
@@ -273,7 +275,7 @@ export type AgentProvider = {
   prepareOwnedWorkspaceTrust?(context: AgentWorkspaceTrustContext): Promise<AgentWorkspaceTrustReceipt>
   /** Observe the selected CLI’s ACP endpoint without creating or loading a Session. */
   probeAcp?(context: AgentProviderAcpProbeContext): Promise<AgentProviderAcpProbe>
-  managedAcp?: AgentProviderManagedAcp
+  managedStructured?: AgentProviderManagedStructured
   probeCapabilities(probe: AgentExecutableProbe, commandOverride?: string): Promise<AgentCapabilitySnapshot>
   buildLaunch(context: AgentProviderLaunchContext): AgentLaunchPlan
   buildResumeLaunch(context: AgentProviderResumeContext): AgentLaunchPlan
@@ -344,7 +346,7 @@ export type AgentProviderDefinition = {
   inspectHookActivation?: (context: AgentProviderHookActivationContext) => Promise<AgentProviderHookActivation>
   prepareOwnedWorkspaceTrust?: AgentProvider['prepareOwnedWorkspaceTrust']
   probeAcp?: AgentProvider['probeAcp']
-  managedAcp?: AgentProviderManagedAcp
+  managedStructured?: AgentProviderManagedStructured
   buildResumeArgs?: (
     sessionId: string,
     transcriptPath: string | undefined,
@@ -446,10 +448,10 @@ function assertManagedHookContribution(contribution: {
 function assertProviderContributions(contribution: AgentProviderDefinition | AgentProvider): void {
   assertManagedHookContribution(contribution)
   const { catalog } = contribution
-  if (contribution.managedAcp && (catalog.acpStrategy.kind !== 'adapter' || !contribution.prepareManagedLaunch ||
-      typeof contribution.managedAcp.attach !== 'function' || typeof contribution.managedAcp.selects !== 'function' ||
-      !contribution.managedAcp.protocolId)) {
-    throw new AgentMuxError('Managed ACP requires a matching adapter, launch and observation contribution.', 'INVALID_AGENT_PROVIDER')
+  if (contribution.managedStructured && (contribution.managedStructured.source === 'acp' && catalog.acpStrategy.kind !== 'adapter' || !contribution.prepareManagedLaunch ||
+      typeof contribution.managedStructured.attach !== 'function' || typeof contribution.managedStructured.selects !== 'function' ||
+      !contribution.managedStructured.protocolId)) {
+    throw new AgentMuxError('A managed structured protocol requires matching launch and observation contributions.', 'INVALID_AGENT_PROVIDER')
   }
   if ('id' in contribution && (contribution.id !== catalog.id || contribution.label !== catalog.label ||
       contribution.executable !== catalog.executable)) {
@@ -624,7 +626,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     ...(definition.planManagedHooks ? { planManagedHooks: definition.planManagedHooks } : {}),
     ...(definition.inspectHookActivation ? { inspectHookActivation: definition.inspectHookActivation } : {}),
     ...(definition.probeAcp ? { probeAcp: definition.probeAcp } : {}),
-    ...(definition.managedAcp ? { managedAcp: definition.managedAcp } : {}),
+    ...(definition.managedStructured ? { managedStructured: definition.managedStructured } : {}),
     ...(definition.prepareOwnedWorkspaceTrust ? { prepareOwnedWorkspaceTrust: definition.prepareOwnedWorkspaceTrust } : {}),
     ...(definition.buildForkArgs ? { buildForkLaunch(context: AgentProviderForkContext): AgentLaunchPlan {
       const handle = context.nativeHandle

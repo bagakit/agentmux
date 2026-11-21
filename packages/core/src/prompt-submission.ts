@@ -812,8 +812,9 @@ export class AgentPromptSubmissionCoordinator {
     // A manual terminal intent and any previously frozen byte plan stay terminal.
     const defaultMessageInput = control?.requiredNativeSource || control?.idleOnly || inputKey.kind === 'message' || expectedFutureIntent !== undefined
     const sessionConversation = admissionIntent?.kind === 'session-conversation'
-    const managedPlan = plan.kind === 'native-rpc' && plan.operation === 'submit' ? plan : undefined
-    const managed = managedPlan && provider.managedAcp?.protocolId === managedPlan.protocolId ? provider.managedAcp : undefined
+    const managedPlan = plan.kind === 'native-rpc' && (plan.operation === 'submit' || plan.operation === 'steer' &&
+      provider.managedStructured?.protocolId === plan.protocolId && provider.managedStructured.supportsSteering) ? plan : undefined
+    const managed = managedPlan && provider.managedStructured?.protocolId === managedPlan.protocolId ? provider.managedStructured : undefined
     const defaultSemanticInput = (managedPlan || sessionConversation || execution === 'default' && admissionIntent?.kind === 'exact-condition') && !rejoiningFrozenPlan
     const nativeIdleOnly = Boolean(control?.idleOnly || control?.nativeIdleOnly || expectedCompletionId !== undefined || expectedFutureIntent !== undefined)
     const nativeInputAvailable = managedPlan ? !nativeIdleOnly && managed?.prepareInput !== undefined
@@ -860,7 +861,10 @@ export class AgentPromptSubmissionCoordinator {
           evidence.sourceId !== expected.sourceId || evidence.id !== expected.id) throw new AgentMuxError(
         'The original Provider initial idle opportunity changed or is unconfirmed. The Inbox and manual input remain available.', 'AGENT_TURN_END_UNCONFIRMED')
     }
-    const source = carrier?.kind === 'native' && admissionIntent?.kind !== 'native-conversation' ? { providerId: session.providerId, nativeSessionId: carrier.plan.threadId }
+    // A caller-selected original native target is checked as that target. It
+    // must not acquire the default-source predecessor condition.
+    const source = admissionIntent?.kind === 'native-conversation' ? undefined
+      : carrier?.kind === 'native' ? { providerId: session.providerId, nativeSessionId: carrier.plan.threadId }
       : carrier?.kind === 'pty' ? undefined : nativeOriginal && defaultNativeSource(nativeOriginal)
     // Selecting a target does not prove transport availability or the TUI's current
     // conversation. Its semantic message must keep that target even when unavailable.
@@ -881,12 +885,12 @@ export class AgentPromptSubmissionCoordinator {
         workspacePath: session.workspacePath, signal: signal ?? new AbortController().signal }
       const inputImages = managedPlan ? message.inputImages : undefined
       const queueOnly = nativeIdleOnly || carrier?.kind === 'native' && carrier.plan.operation === 'queue-idle'
-      const operation = managedPlan ? 'submit' : queueOnly ? 'queue-idle' : target.expectedTurnId === undefined ? 'start-or-steer' : 'steer'
+      const operation = managedPlan?.operation ?? (queueOnly ? 'queue-idle' : target.expectedTurnId === undefined ? 'start-or-steer' : 'steer')
       const allowIdleQueue = !carrier && operation === 'start-or-steer' && sessionConversation && inputKey.kind === 'message' && message.authorExternal !== undefined
       const prepared = await observeInput(diagnostic, 'provider-prepare', () => {
         if (managedPlan) {
           if (!context.nativeActor || context.nativeActor.protocolId !== managedPlan.protocolId ||
-              context.nativeActor.actorId !== managedPlan.actorId || target.expectedTurnId !== undefined ||
+              context.nativeActor.actorId !== managedPlan.actorId || target.expectedTurnId !== managedPlan.expectedTurnId ||
               !managed?.prepareInput) throw new AgentMuxError('The original ACP input target changed.', 'AGENT_NATIVE_INPUT_UNAVAILABLE')
           return managed.prepareInput({ ...context, nativeActor: context.nativeActor }, managedPlan, { hasImages: Boolean(inputImages?.length) })
         }

@@ -4,7 +4,7 @@ import { AgentMuxError } from './errors.js'
 import type { AgentMuxRunRef } from './types.js'
 
 const semantics = ['active', 'idle', 'awaiting-input', 'unknown', 'unsupported']
-const sources = ['terminal-output', 'run-process', 'native-hook', 'native-transcript', 'acp', 'user', 'agentmux']
+const sources = ['terminal-output', 'run-process', 'native-hook', 'native-transcript', 'native-rpc', 'acp', 'user', 'agentmux']
 function invalid(): never { throw new AgentMuxError('Invalid original Core Agent observation.', 'CONTROL_PROTOCOL_ERROR') }
 function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) invalid()
@@ -34,7 +34,7 @@ export function parseAgentObservation(value: unknown, expectedRun?: AgentMuxRunR
     if (p.reason === undefined) invalid()
     const last = record(p.lastKnownActivity, ['state', 'source', 'observedAt'])
     member(last.state, ['working', 'waiting', 'blocked', 'done', 'error'])
-    member(last.source, ['native-hook', 'native-transcript', 'acp']); time(last.observedAt)
+    member(last.source, ['native-hook', 'native-transcript', 'native-rpc', 'acp']); time(last.observedAt)
   }
   if (p.subagentSessions !== undefined) {
     try {

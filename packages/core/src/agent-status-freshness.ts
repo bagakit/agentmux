@@ -173,6 +173,7 @@ const AGENT_ACTIVITY_STATUS_SOURCE: Record<AgentMuxEvidenceSource, boolean> = {
   'run-process': false,
   'native-hook': true,
   'native-transcript': true,
+  'native-rpc': true,
   acp: true,
   user: false,
   agentmux: false

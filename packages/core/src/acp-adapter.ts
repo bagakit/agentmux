@@ -1,4 +1,5 @@
 import { AgentMuxError } from './errors.js'
+import { normalizeAgentInteractionResponse } from './agent-interaction.js'
 import { agentInteractionRequestsMatch } from './agent-interaction-state.js'
 import { mintObjectId } from './object-id.js'
 import type {
@@ -6,6 +7,7 @@ import type {
   AgentMuxEvidence,
   AgentMuxInteractionRequest,
   AgentMuxPermissionDecision,
+  AgentMuxQuestionAnswer,
   AgentMuxInteractionResponse,
   AgentNativeSessionHandle,
   AgentMuxRunRef
@@ -13,9 +15,14 @@ import type {
 
 const MAX_ACP_EVENT_BYTES = 128 * 1024
 
+export type AgentMuxNativeQuestionDecision =
+  | { outcome: 'answered'; answers: AgentMuxQuestionAnswer[] }
+  | { outcome: 'cancelled' | 'declined' }
+
 export type AgentMuxAcpBinding = {
   readonly adapterId: string
   readonly sessionId: string
+  readonly nativeProtocolId?: string
   readonly nativeTranscriptPath?: string
   onEvent(listener: (event: AgentMuxAcpEvent, observedAt?: number) => void, onError?: (error: Error) => void): () => void
   respondPermission(
@@ -23,6 +30,7 @@ export type AgentMuxAcpBinding = {
     decision: AgentMuxPermissionDecision,
     signal: AbortSignal
   ): Promise<void>
+  respondQuestion?(requestId: string, decision: AgentMuxNativeQuestionDecision, signal: AbortSignal): Promise<void>
   close(): Promise<void>
 }
 
@@ -46,7 +54,7 @@ type PendingAcpInteraction = {
   responded: boolean
   ready: boolean
   publicationFailed: boolean
-  decision?: AgentMuxPermissionDecision
+  response?: AgentMuxInteractionResponse
   settlement?: Promise<void>
   delivery?: { controller: AbortController; finished: Promise<void> }
 }
@@ -58,6 +66,7 @@ type BoundAcpSession = {
   binding: AgentMuxAcpBinding
   unsubscribe: () => void
   nativeSessionId: string
+  nativeTranscriptPath?: string
   nativeProviderId?: string
   pendingEvents: { event: AgentMuxAcpEvent; observedAt?: number }[] | null
   eventTail: Promise<void>
@@ -74,20 +83,6 @@ function interactionCompletion(): Pick<PendingAcpInteraction, 'completion' | 're
   })
   void completion.catch(() => {})
   return { completion, resolveCompletion, rejectCompletion }
-}
-
-function explicitDecision(request: AgentMuxInteractionRequest, response: AgentMuxInteractionResponse): AgentMuxPermissionDecision | null {
-  if (request.id !== response.requestId) return null
-  if (request.kind === 'permission' && response.kind === 'permission') {
-    const decision = response.decision
-    return decision.outcome === 'cancelled' || request.options.some(option => option.id === decision.optionId) ? decision : null
-  }
-  if (request.kind !== 'question' || response.kind !== 'question') return null
-  if (response.outcome === 'cancelled') return { outcome: 'cancelled' }
-  const [question] = request.questions, [answer] = response.answers
-  return request.questions.length === 1 && response.answers.length === 1 && question && answer &&
-    question.id === answer.questionId && question.options.some(option => option.id === answer.optionId)
-    ? { outcome: 'selected', optionId: answer.optionId } : null
 }
 
 function assertBoundedEvent(event: AgentMuxAcpEvent): void {
@@ -120,6 +115,7 @@ export class AgentMuxAcpBridge {
       binding,
       unsubscribe: () => {},
       nativeSessionId: binding.sessionId,
+      ...(binding.nativeTranscriptPath === undefined ? {} : { nativeTranscriptPath: binding.nativeTranscriptPath }),
       ...(managed ? { nativeProviderId: managed.providerId } : {}),
       pendingEvents: [],
       eventTail: Promise.resolve(),
@@ -177,7 +173,10 @@ export class AgentMuxAcpBridge {
       // Closing this exact binding is a cancellation, never a permission choice.
       if (!pending.responded) {
         pending.responded = true
-        pending.decision = { outcome: 'cancelled' }
+        const { id: requestId, kind } = pending.request
+        pending.response = kind === 'permission'
+          ? { kind, requestId, decision: { outcome: 'cancelled' } }
+          : { kind, requestId, outcome: 'cancelled' }
       }
       pending.ready = true
       this.dispatchInteraction(agentSessionId, bound, pending)
@@ -212,7 +211,8 @@ export class AgentMuxAcpBridge {
   private interactionTarget(request: AgentMuxInteractionRequest) {
     const bound = this.bindings.get(request.agentSessionId)
     const pending = bound?.pendingInteraction
-    if (bound && pending && !bound.lifetime.signal.aborted && bound.nativeSessionId === pending.request.evidence.acpSessionId &&
+    if (bound && pending && !bound.lifetime.signal.aborted &&
+        bound.nativeSessionId === (pending.request.evidence.nativeSessionId ?? pending.request.evidence.acpSessionId) &&
         agentInteractionRequestsMatch(pending.request, request)) return { bound, pending }
   }
 
@@ -222,10 +222,9 @@ export class AgentMuxAcpBridge {
     if (!target) throw new AgentMuxError('The original ACP interaction callback is unavailable.', 'AGENT_INTERACTION_UNCONFIRMED')
     const { agentSessionId } = request
     const { bound, pending } = target
-    const explicit = explicitDecision(pending.request, response)
-    if (!explicit) {
-      throw new AgentMuxError('ACP interaction response is invalid.', 'INVALID_AGENT_INTERACTION_RESPONSE')
-    }
+    const explicit = normalizeAgentInteractionResponse(pending.request, response)
+    if (pending.event.type === 'question' && 'questions' in pending.event && !bound.binding.respondQuestion)
+      throw new AgentMuxError('The original native question callback is unavailable.', 'AGENT_INTERACTION_UNCONFIRMED')
     return () => {
       const current = this.interactionTarget(request)
       if (current?.bound !== bound || current.pending !== pending)
@@ -234,7 +233,7 @@ export class AgentMuxAcpBridge {
         throw new AgentMuxError('ACP interaction was already answered.', 'UNKNOWN_AGENT_INTERACTION')
       }
       pending.responded = true
-      pending.decision = explicit
+      pending.response = explicit
       if (pending.publicationFailed) {
         // Only a new explicit response retries publication of this unsent request.
         // Unknown adapter delivery remains under its original custody below.
@@ -295,15 +294,17 @@ export class AgentMuxAcpBridge {
   }
 
   private nativeHandle(bound: BoundAcpSession): AgentNativeSessionHandle {
-    const transcriptPath = bound.nativeSessionId === bound.binding.sessionId ? bound.binding.nativeTranscriptPath : undefined
+    const { nativeTranscriptPath: transcriptPath } = bound
     return bound.nativeProviderId === undefined ? { kind: 'acp', adapterId: bound.binding.adapterId, sessionId: bound.nativeSessionId }
       : { kind: 'provider', providerId: bound.nativeProviderId, sessionId: bound.nativeSessionId,
           ...(transcriptPath === undefined ? {} : { transcriptPath }) }
   }
 
   private evidence(bound: BoundAcpSession, observedAt = Date.now()): AgentMuxEvidence {
-    return { source: 'acp', observedAt, acpAdapterId: bound.binding.adapterId,
-      acpSessionId: bound.nativeSessionId, acpBindingId: bound.id, ...(bound.run ? { run: { ...bound.run } } : {}) }
+    const base = { observedAt, ...(bound.run ? { run: { ...bound.run } } : {}) }
+    return bound.binding.nativeProtocolId
+      ? { ...base, source: 'native-rpc', nativeProtocolId: bound.binding.nativeProtocolId, nativeSessionId: bound.nativeSessionId, nativeActorId: bound.id }
+      : { ...base, source: 'acp', acpAdapterId: bound.binding.adapterId, acpSessionId: bound.nativeSessionId, acpBindingId: bound.id }
   }
 
   private async accept(
@@ -315,18 +316,26 @@ export class AgentMuxAcpBridge {
     if (this.bindings.get(agentSessionId) !== bound) return
     assertBoundedEvent(event)
     const previousNativeSessionId = bound.nativeSessionId
-    if (event.type === 'native-session') bound.nativeSessionId = event.sessionId
+    const previousTranscript = bound.nativeTranscriptPath
+    if (event.type === 'native-session') {
+      if (previousNativeSessionId !== event.sessionId) delete bound.nativeTranscriptPath
+      bound.nativeSessionId = event.sessionId
+      if (bound.nativeTranscriptPath === undefined && event.transcriptPath !== undefined) bound.nativeTranscriptPath = event.transcriptPath
+    }
     const evidence = this.evidence(bound, observedAt)
     if (event.type === 'observation-gap') {
       if (bound.nativeProviderId !== undefined) await this.callbacks.onError(agentSessionId,
         new AgentMuxError('The ACP Activity observation exceeded its retained window.', 'AGENT_ACP_OBSERVATION_GAP'), evidence)
       return
     }
-    if (event.type === 'permission-settled') {
+    if (event.type === 'permission-settled' || event.type === 'question-settled') {
       if (bound.nativeProviderId === undefined) return
       const pending = bound.pendingInteraction
       if (pending?.request.id === event.requestId) {
         await this.settleInteraction(agentSessionId, bound, pending)
+        // ACP actors publish this only after writing the reply. RPC actors can also
+        // settle a question natively (for example, on timeout) without writing a reply.
+        if (evidence.source === 'acp') pending.resolveCompletion()
       } else {
         const queued = bound.interactionQueue.findIndex(item => item.request.id === event.requestId)
         if (queued !== -1) bound.interactionQueue.splice(queued, 1)
@@ -336,7 +345,7 @@ export class AgentMuxAcpBridge {
     }
     if (event.type !== 'permission' && event.type !== 'question') {
       await this.callbacks.onEvent(agentSessionId, event, evidence, bound.lifetime.signal)
-      if (event.type === 'native-session' && event.sessionId !== previousNativeSessionId) {
+      if (event.type === 'native-session' && (event.sessionId !== previousNativeSessionId || bound.nativeTranscriptPath !== previousTranscript)) {
         await this.callbacks.onNativeHandle(agentSessionId, this.nativeHandle(bound), evidence, bound.lifetime.signal)
       }
       return
@@ -346,8 +355,11 @@ export class AgentMuxAcpBridge {
     if (managedId && (bound.pendingInteraction?.request.id === managedId || bound.interactionQueue.some(pending => pending.request.id === managedId))) return
     const identity = { id: managedId ?? mintObjectId(), agentSessionId, evidence }
     const request: AgentMuxInteractionRequest = event.type === 'question' ? {
-      ...identity, kind: 'question', nativeToolCallId: event.nativeToolCallId,
-      questions: [{ id: event.nativeToolCallId, prompt: event.title, options: event.options.map(option => ({ ...option })) }]
+      ...identity, kind: 'question',
+      ...(event.nativeToolCallId === undefined ? {} : { nativeToolCallId: event.nativeToolCallId }),
+      ...('canDecline' in event && event.canDecline ? { canDecline: event.canDecline } : {}),
+      questions: 'questions' in event ? structuredClone(event.questions)
+        : [{ id: event.nativeToolCallId, prompt: event.title, options: event.options.map(option => ({ ...option })) }]
     } : {
       ...identity, kind: 'permission', title: event.title, options: event.options.map(option => ({ ...option })),
       ...(event.nativeToolCallId === undefined ? {} : { nativeToolCallId: event.nativeToolCallId }),
@@ -372,7 +384,7 @@ export class AgentMuxAcpBridge {
       pending.publicationFailed = true
       if (pending.responded && !pending.delivery) {
         pending.responded = false
-        delete pending.decision
+        delete pending.response
         pending.rejectCompletion(error)
         Object.assign(pending, interactionCompletion())
       }
@@ -381,7 +393,8 @@ export class AgentMuxAcpBridge {
   }
 
   private dispatchInteraction(agentSessionId: string, bound: BoundAcpSession, pending: PendingAcpInteraction): void {
-    if (!pending.ready || !pending.decision || pending.delivery) return
+    const response = pending.response
+    if (!pending.ready || !response || pending.delivery) return
     const controller = new AbortController()
     // Install custody before invoking the adapter, which may synchronously emit.
     const custody = { controller, finished: Promise.resolve() }
@@ -393,8 +406,21 @@ export class AgentMuxAcpBridge {
         controller.signal.addEventListener('abort', abort, { once: true })
       })
       try {
-        await Promise.race([bound.binding.respondPermission(pending.event.requestId, pending.decision!, controller.signal), cancelled])
+        const { requestId } = pending.event
+        let delivery: Promise<void>
+        if (response.kind === 'permission') delivery = bound.binding.respondPermission(requestId, response.decision, controller.signal)
+        else if (pending.event.type === 'question' && 'questions' in pending.event) {
+          const reply: AgentMuxNativeQuestionDecision = response.outcome === 'answered'
+            ? { outcome: 'answered', answers: response.answers } : { outcome: response.outcome }
+          delivery = bound.binding.respondQuestion!(requestId, reply, controller.signal)
+        } else {
+          const optionId = response.outcome === 'answered' ? response.answers[0]?.optionId : undefined
+          delivery = bound.binding.respondPermission(requestId, optionId === undefined ? { outcome: 'cancelled' }
+            : { outcome: 'selected', optionId }, controller.signal)
+        }
+        await Promise.race([delivery, cancelled])
         await this.settleInteraction(agentSessionId, bound, pending)
+        pending.resolveCompletion()
       } catch (error) {
         // The original decision may have applied. Keep its request and unknown
         // completion; neither an observer failure nor another event retries it.
@@ -411,7 +437,6 @@ export class AgentMuxAcpBridge {
   private async settleInteraction(agentSessionId: string, bound: BoundAcpSession, pending: PendingAcpInteraction): Promise<void> {
     pending.settlement ??= (async () => {
       await this.callbacks.onInteractionSettled(pending.request)
-      pending.resolveCompletion()
       if (bound.pendingInteraction !== pending) return
       const next = bound.interactionQueue.shift()
       bound.pendingInteraction = next ?? null

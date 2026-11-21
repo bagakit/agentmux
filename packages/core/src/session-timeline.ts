@@ -84,6 +84,7 @@ const SOURCE_MEMBERS: Record<AgentMuxEvidenceSource, true> = {
   'run-process': true,
   'native-hook': true,
   'native-transcript': true,
+  'native-rpc': true,
   acp: true,
   user: true,
   agentmux: true
@@ -134,6 +135,16 @@ function acpTimelineItemId(
   kind: 'activity' | 'permission',
   rawId: string
 ): string {
+  if (evidence.source === 'native-rpc') {
+    return JSON.stringify([
+      evidence.source,
+      text(evidence.nativeProtocolId, 'Native protocol id'),
+      text(evidence.nativeSessionId, 'Native session id'),
+      text(evidence.nativeActorId, 'Native actor id'),
+      kind,
+      text(rawId, 'Native event id')
+    ])
+  }
   if (evidence.source !== 'acp') {
     throw new AgentMuxError('ACP Timeline evidence source is invalid.', 'INVALID_AGENT_TIMELINE')
   }
@@ -387,7 +398,7 @@ export function agentTimelineMutationFromAcpEvent(
           agentSessionId,
           kind: event.kind,
           status: event.status,
-          source: 'acp',
+          source: evidence.source,
           createdAt: evidence.observedAt,
           updatedAt: evidence.observedAt,
           title: event.title,
@@ -418,7 +429,7 @@ export function agentTimelineMutationFromAcpEvent(
       agentSessionId,
       kind: 'permission',
       status: 'complete',
-      source: 'acp',
+      source: evidence.source,
       createdAt: evidence.observedAt,
       updatedAt: evidence.observedAt,
       title: event.title,

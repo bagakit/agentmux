@@ -12,6 +12,8 @@ import { isNativeText, nativeJsonStringify, nativeTextConcat, type NativeText } 
 import type { AgentProviderSessionHistoryContext, AgentSessionHistoryItem } from '../types.js'
 import type { ProviderConversationChangesContext, ProviderConversationChangesPage } from '../session-history-changes.js'
 import { observeNativeJsonlHistory } from '../native-history-source-observer.js'
+import { PI_LAUNCH_OPTIONS } from '@agentmux/providers/pi/launch-options'
+import { piRpcContribution } from './managed-pi.js'
 
 type ProviderFactory = (definition: AgentProviderDefinition) => AgentProvider
 
@@ -27,6 +29,8 @@ const { readPiSessionHistoryPage, readPiConversationChanges } = createPiNativeHi
 
 export function createPiProvider(defineAgentProvider: ProviderFactory): AgentProvider {
   return defineAgentProvider({
+    ...piRpcContribution,
+    launchOptions: PI_LAUNCH_OPTIONS,
     planManagedHooks: ({ env, workspacePath }) => createPiManagedHookPlan(env, workspacePath),
     readSessionHistoryPage: readPiSessionHistoryPage,
     readConversationChanges: readPiConversationChanges,

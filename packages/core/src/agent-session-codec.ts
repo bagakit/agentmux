@@ -246,7 +246,7 @@ function semanticStatus(value: unknown): AgentStatus {
   if (!['working', 'waiting', 'blocked', 'done', 'error', 'running'].includes(String(source.state))) {
     throw new AgentMuxError('semanticStatus.state is invalid.', 'INVALID_AGENT_SESSION_STORE')
   }
-  if (source.source !== 'native-hook' && source.source !== 'native-transcript' && source.source !== 'acp') {
+  if (source.source !== 'native-hook' && source.source !== 'native-transcript' && source.source !== 'acp' && source.source !== 'native-rpc') {
     throw new AgentMuxError('semanticStatus.source is invalid.', 'INVALID_AGENT_SESSION_STORE')
   }
   const detail = source.detail === undefined
@@ -306,7 +306,7 @@ function turnUsage(value: unknown): AgentTurnUsage {
 
 function interactionEvidence(value: unknown): AgentMuxEvidence {
   const source = record(value, 'pendingInteraction.request.evidence')
-  if (source.source !== 'native-hook' && source.source !== 'acp') {
+  if (source.source !== 'native-hook' && source.source !== 'acp' && source.source !== 'native-rpc') {
     throw new AgentMuxError('Interaction evidence source is invalid.', 'INVALID_AGENT_SESSION_STORE')
   }
   const evidence: AgentMuxEvidence = {
@@ -319,7 +319,7 @@ function interactionEvidence(value: unknown): AgentMuxEvidence {
       source.hookReceiptId,
       'pendingInteraction.request.evidence.hookReceiptId'
     )
-  } else {
+  } else if (source.source === 'acp') {
     evidence.acpAdapterId = string(
       source.acpAdapterId,
       'pendingInteraction.request.evidence.acpAdapterId'
@@ -329,6 +329,10 @@ function interactionEvidence(value: unknown): AgentMuxEvidence {
       'pendingInteraction.request.evidence.acpSessionId'
     )
     if (source.acpBindingId !== undefined) evidence.acpBindingId = string(source.acpBindingId, 'pendingInteraction.request.evidence.acpBindingId')
+  } else {
+    evidence.nativeProtocolId = string(source.nativeProtocolId, 'pendingInteraction.request.evidence.nativeProtocolId')
+    evidence.nativeActorId = string(source.nativeActorId, 'pendingInteraction.request.evidence.nativeActorId')
+    evidence.nativeSessionId = string(source.nativeSessionId, 'pendingInteraction.request.evidence.nativeSessionId')
   }
   return evidence
 }
@@ -418,12 +422,16 @@ export function normalizeAgentInteractionRequest(value: unknown): AgentMuxIntera
     return request
   }
   if (source.kind !== 'question' || !Array.isArray(source.questions) ||
-    (source.responseUnavailableReason === undefined ? source.questions.length !== 1 : source.questions.length !== 0)) {
+    source.canDecline !== undefined && source.canDecline !== true ||
+    (source.responseUnavailableReason === undefined ? source.questions.length === 0 : source.questions.length !== 0)) {
     throw new AgentMuxError('Question request is invalid.', 'INVALID_AGENT_SESSION_STORE')
   }
   const questions = source.questions.map((value, questionIndex) => {
     const question = record(value, `pendingInteraction.request.questions[${questionIndex}]`)
-    if (!Array.isArray(question.options) || question.options.length === 0 || question.options.length > 9) {
+    if (question.acceptsText !== undefined && question.acceptsText !== true ||
+        !Array.isArray(question.options) || question.options.length === 0 && !question.acceptsText ||
+        question.textInitialValue !== undefined && (!question.acceptsText || typeof question.textInitialValue !== 'string') ||
+        question.textPlaceholder !== undefined && (!question.acceptsText || typeof question.textPlaceholder !== 'string')) {
       throw new AgentMuxError('Question options are invalid.', 'INVALID_AGENT_SESSION_STORE')
     }
     const title = question.title === undefined
@@ -447,6 +455,9 @@ export function normalizeAgentInteractionRequest(value: unknown): AgentMuxIntera
       id: string(question.id, `pendingInteraction.request.questions[${questionIndex}].id`),
       prompt: text(question.prompt, `pendingInteraction.request.questions[${questionIndex}].prompt`),
       options,
+      ...(question.acceptsText === true ? { acceptsText: true as const } : {}),
+      ...(typeof question.textInitialValue === 'string' ? { textInitialValue: question.textInitialValue } : {}),
+      ...(typeof question.textPlaceholder === 'string' ? { textPlaceholder: question.textPlaceholder } : {}),
       ...(title ? { title } : {})
     }
   })
@@ -454,6 +465,7 @@ export function normalizeAgentInteractionRequest(value: unknown): AgentMuxIntera
     throw new AgentMuxError('Questions contain duplicate identifiers.', 'INVALID_AGENT_SESSION_STORE')
   }
   return { kind: 'question', ...base, questions,
+    ...(source.canDecline === true ? { canDecline: true as const } : {}),
     ...(source.responseUnavailableReason === undefined ? {} : {
       responseUnavailableReason: string(source.responseUnavailableReason, 'pendingInteraction.request.responseUnavailableReason')
     }),
@@ -555,18 +567,21 @@ function interactionResponse(
     throw new AgentMuxError('Interaction response kind is invalid.', 'INVALID_AGENT_SESSION_STORE')
   }
   const requestId = string(source.requestId, 'pendingInteraction.response.value.requestId')
-  if (source.outcome === 'cancelled') {
-    return normalizeAgentInteractionResponse(request, { kind: 'question', requestId, outcome: 'cancelled' })
+  if (source.outcome === 'cancelled' || source.outcome === 'declined') {
+    return normalizeAgentInteractionResponse(request, { kind: 'question', requestId, outcome: source.outcome })
   }
   if (source.outcome !== 'answered' || !Array.isArray(source.answers)) {
     throw new AgentMuxError('Question response is invalid.', 'INVALID_AGENT_SESSION_STORE')
   }
   const answers = source.answers.map((value, index) => {
-    const answer = record(value, `pendingInteraction.response.value.answers[${index}]`)
-    return {
-      questionId: string(answer.questionId, `pendingInteraction.response.value.answers[${index}].questionId`),
-      optionId: string(answer.optionId, `pendingInteraction.response.value.answers[${index}].optionId`)
+    const field = `pendingInteraction.response.value.answers[${index}]`
+    const answer = record(value, field)
+    const questionId = string(answer.questionId, `${field}.questionId`)
+    if (answer.text === undefined) return { questionId, optionId: string(answer.optionId, `${field}.optionId`) }
+    if (typeof answer.text !== 'string' || answer.optionId !== undefined) {
+      throw new AgentMuxError('Question text response is invalid.', 'INVALID_AGENT_SESSION_STORE')
     }
+    return { questionId, text: answer.text }
   })
   return normalizeAgentInteractionResponse(request, {
     kind: 'question',
@@ -1073,13 +1088,16 @@ export function normalizeInteractionOperationReceipt(value: unknown): AgentMuxIn
       goalApproval.inputKey.agentSessionId !== agentSessionId || goalApproval.inputKey.expectedRun.runId !== run.runId ||
       goalApproval.inputKey.submissionId !== goalApproval.dispatchOperationId)) throw new AgentMuxError('Approval attribution targets another original input.', 'INVALID_AGENT_SESSION_STORE')
   const delivery = source.delivery
-  if (!['saved', 'unknown', 'bytes-accepted', 'hook-written', 'acp-acknowledged'].includes(String(delivery)) ||
+  if (!['saved', 'unknown', 'bytes-accepted', 'hook-written', 'acp-acknowledged', 'native-rpc-written'].includes(String(delivery)) ||
       source.nativeAdoption !== 'unknown') throw new AgentMuxError('Invalid interaction operation facts.', 'INVALID_AGENT_SESSION_STORE')
   const range = source.inputByteRange === undefined ? undefined : record(source.inputByteRange, 'interaction byte range')
   const inputByteRange = range && { startByte: timestamp(range.startByte, 'interaction start byte'), endByte: timestamp(range.endByte, 'interaction end byte') }
   if (inputByteRange && inputByteRange.endByte <= inputByteRange.startByte) throw new AgentMuxError('Invalid interaction byte range.', 'INVALID_AGENT_SESSION_STORE')
   const nativeCompleted = source.nativeCompleted === undefined ? undefined : interactionEvidence(source.nativeCompleted)
-  if (nativeCompleted && (nativeCompleted.source !== 'native-hook' || nativeCompleted.run?.runId !== run.runId) || delivery === 'bytes-accepted' && !inputByteRange || delivery === 'hook-written' && (expectedRequest.kind !== 'permission' || !expectedRequest.permissionHook) || delivery === 'acp-acknowledged' && expectedRequest.evidence.source !== 'acp') throw new AgentMuxError('Interaction operation receipt mismatch.', 'INVALID_AGENT_SESSION_STORE')
+  if (nativeCompleted && (nativeCompleted.source !== 'native-hook' || nativeCompleted.run?.runId !== run.runId) ||
+      delivery === 'bytes-accepted' && !inputByteRange || delivery === 'hook-written' && (expectedRequest.kind !== 'permission' || !expectedRequest.permissionHook) ||
+      delivery === 'acp-acknowledged' && expectedRequest.evidence.source !== 'acp' ||
+      delivery === 'native-rpc-written' && expectedRequest.evidence.source !== 'native-rpc') throw new AgentMuxError('Interaction operation receipt mismatch.', 'INVALID_AGENT_SESSION_STORE')
   return { operationId: string(source.operationId, 'interaction operation id'), agentSessionId, run,
     ...(source.authorHuman === true ? {authorHuman:true as const} : {}),
     ...(goalApproval ? { goalApproval } : {}),

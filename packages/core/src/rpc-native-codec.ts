@@ -215,7 +215,7 @@ function status(value: unknown, expected?: ReturnType<typeof normalizeAgentSessi
     if (observation.reason === undefined) fail()
     const last = record(observation.lastKnownActivity, ['state', 'source', 'observedAt'])
     member(last.state, ['working', 'waiting', 'blocked', 'done', 'error'])
-    member(last.source, ['native-hook', 'native-transcript', 'acp']); count(last.observedAt)
+    member(last.source, ['native-hook', 'native-transcript', 'native-rpc', 'acp']); count(last.observedAt)
   }
 }
 function role(value: unknown): Record<string, unknown> {

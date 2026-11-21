@@ -404,6 +404,10 @@ export type AgentMuxEvidence = {
   acpSessionId?: string
   /** Original Core-owned ACP binding incarnation; never a permission grant. */
   acpBindingId?: string
+  /** Original non-ACP provider protocol, native conversation and durable actor. */
+  nativeProtocolId?: string
+  nativeSessionId?: string
+  nativeActorId?: string
 }
 
 /**
@@ -1731,6 +1735,10 @@ export type AgentMuxQuestion = {
   prompt: string
   title?: string
   options: AgentMuxQuestionOption[]
+  /** The original native request accepts an explicit text response. */
+  acceptsText?: true
+  textInitialValue?: string
+  textPlaceholder?: string
 }
 
 export type AgentMuxQuestionRequest = {
@@ -1740,6 +1748,8 @@ export type AgentMuxQuestionRequest = {
   /** Provider-native identity of this question tool invocation, when actually reported. */
   nativeToolCallId?: string
   questions: AgentMuxQuestion[]
+  /** This original callback distinguishes declining from dismissing it. */
+  canDecline?: true
   /** The question is observed, but this Provider cannot plan a typed response to its shape. */
   responseUnavailableReason?: string
   evidence: AgentMuxEvidence
@@ -1747,10 +1757,9 @@ export type AgentMuxQuestionRequest = {
 
 export type AgentMuxInteractionRequest = AgentMuxPermissionRequest | AgentMuxQuestionRequest
 
-export type AgentMuxQuestionAnswer = {
-  questionId: string
-  optionId: string
-}
+export type AgentMuxQuestionAnswer = { questionId: string } & (
+  { optionId: string; text?: never } | { text: string; optionId?: never }
+)
 
 export type AgentMuxInteractionResponse =
   | {
@@ -1767,7 +1776,7 @@ export type AgentMuxInteractionResponse =
   | {
       kind: 'question'
       requestId: string
-      outcome: 'cancelled'
+      outcome: 'cancelled' | 'declined'
     }
 
 /** Caller-owned identity and the exact typed request shown when the intent was composed. */
@@ -1786,7 +1795,7 @@ export type AgentMuxInteractionOperationReceipt = AgentMuxInteractionOperationIn
   run: AgentMuxRunRef
   nativeHandle?: AgentNativeSessionHandle
   response: AgentMuxInteractionResponse
-  delivery: 'saved' | 'unknown' | 'bytes-accepted' | 'hook-written' | 'acp-acknowledged'
+  delivery: 'saved' | 'unknown' | 'bytes-accepted' | 'hook-written' | 'acp-acknowledged' | 'native-rpc-written'
   inputByteRange?: { startByte: number; endByte: number }
   nativeAdoption: 'unknown'
   nativeCompleted?: AgentMuxEvidence
@@ -1861,18 +1870,18 @@ export type AgentMuxAcpEvent =
   | {
       type: 'native-session'
       sessionId: string
+      transcriptPath?: string
     }
   | { type: 'permission-settled'; requestId: string }
+  | { type: 'question-settled'; requestId: string }
   | { type: 'observation-gap' }
   | { type: 'context-window'; context: AgentContextWindow }
   | { type: 'configuration'; snapshot: import('./agent-configuration.js').AgentConfigurationSnapshot }
   | {
       type: 'question'
       requestId: string
-      nativeToolCallId: string
-      title: string
-      options: AgentMuxQuestionOption[]
-    }
+      nativeToolCallId?: string
+    } & ({ questions: AgentMuxQuestion[]; canDecline?: true } | { title: string; options: AgentMuxQuestionOption[]; nativeToolCallId: string })
   | {
       type: 'permission'
       requestId: string

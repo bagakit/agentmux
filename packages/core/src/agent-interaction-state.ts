@@ -78,7 +78,7 @@ export function agentInteractionResponseUnavailableReason(pending: AgentMuxPendi
     : 'Native input delivery is unknown. Check the terminal before answering; input will not be resent.'
   if (pending.additionalRequests?.length) return 'More than one native request is outstanding. Use the terminal until the current request is confirmed.'
   if (pending.response) return 'The original typed response receipt is unconfirmed. Reconcile its exact response; automatic input is paused.'
-  return request.evidence.source === 'acp' ? request.responseUnavailableReason : request.responseUnavailableReason ??
+  return request.evidence.source === 'acp' || request.evidence.source === 'native-rpc' ? request.responseUnavailableReason : request.responseUnavailableReason ??
     'This request has no addressable reply channel. Answer it in the original terminal.'
 }
 

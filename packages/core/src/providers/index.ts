@@ -98,7 +98,9 @@ export function createBuiltInAgentProviders(defineAgentProvider: ProviderFactory
       readConversationChanges: readGrokConversationChanges,
       readInputInitialization: readGrokInputInitialization,
       observeSessionStatus: observeGrokSessionStatus,
-      readPromptExecutionEvidence: readGrokPromptExecutionEvidence }, grokAcp))),
+      readPromptExecutionEvidence: readGrokPromptExecutionEvidence }, {
+      ...grokAcp, ownerEntry: new URL('./grok-acp-owner.js', import.meta.url), supportsSteering: true
+    }))),
     defineAgentProvider({ ...gemini, catalog: catalog(gemini.catalog) }),
     createAntigravityProvider(defineAgentProvider),
     createCursorProvider(defineAgentProvider),
@@ -110,7 +112,9 @@ export function createBuiltInAgentProviders(defineAgentProvider: ProviderFactory
     createOpenCodeProvider(defineAgentProvider),
     defineAgentProvider(withManagedAcp({ ...dshProvider, catalog: catalog(dshProvider.catalog) }, dshAcp)),
     defineAgentProvider(withManagedAcp({ ...kiroProvider, catalog: catalog(kiroProvider.catalog) }, kiroAcp)),
-    defineAgentProvider(withManagedAcp({ ...ompProvider, catalog: catalog(ompProvider.catalog) }, ompAcp))
+    defineAgentProvider(withManagedAcp({ ...ompProvider, catalog: catalog(ompProvider.catalog) }, {
+      ...ompAcp, ownerEntry: new URL('./omp-acp-owner.js', import.meta.url)
+    }))
   ]
 }
 

@@ -104,6 +104,7 @@ import {
   AgentMuxAcpBridge,
   type AgentMuxAcpBinding
 } from './acp-adapter.js'
+import type { AgentMuxEvidence } from './types.js'
 import { normalizeNativeSessionId, normalizeNativeTranscriptPath, matchesProviderNativeSessionTarget } from './agent-native-locator.js'
 import { captureAgentNativeSessionIdentity } from './agent-native-session-capture.js'
 import { normalizeAgentInteractionResponse } from './agent-interaction.js'
@@ -411,6 +412,8 @@ function interactionReceiptPatch(session: AgentMuxStoredAgentSession, operationI
 function digestInteractionResponse(response: AgentMuxInteractionResponse): string {
   return createHash('sha256').update(JSON.stringify(response)).digest('base64url')
 }
+
+const isStructuredEvidence = (evidence?: AgentMuxEvidence): boolean => evidence?.source === 'acp' || evidence?.source === 'native-rpc'
 
 /**
  * 把内核观察到的一条 run 投影成对外的 `AgentMuxRun`。纯函数：退出原因由调用方给。
@@ -1566,12 +1569,13 @@ export class AgentMuxClient {
         onEvent: async (agentSessionId, event, evidence, signal) => {
           signal.throwIfAborted()
           const session = this.registry.get(agentSessionId)
-          if (!evidence.run || !sameRun(session.run, evidence.run)) throw new AgentMuxError('The original ACP Run is no longer current.', 'STALE_AGENT_SESSION')
+          if (!evidence.run || !sameRun(session.run, evidence.run)) throw new AgentMuxError('The original structured Run is no longer current.', 'STALE_AGENT_SESSION')
           // As with Hooks, earlier native observations cannot revive an ended Run.
           if (this.endedRuns.has(session.run.runId)) return
           const observed = { ...evidence, run: { ...evidence.run } }
+          const sourceActorId = evidence.nativeActorId ?? evidence.acpBindingId
           if (event.type === 'context-window') {
-            if (session.nativeActor?.actorId !== evidence.acpBindingId) return
+            if (session.nativeActor?.actorId !== sourceActorId) return
             const previous = this.contextWindows.get(session.run.runId)
             if (previous && (previous.observedAt > observed.observedAt ||
                 previous.usedTokens === event.context.usedTokens && previous.capacityTokens === event.context.capacityTokens)) return
@@ -1580,7 +1584,7 @@ export class AgentMuxClient {
             return
           }
           if (event.type === 'configuration') {
-            if (session.nativeActor?.actorId !== evidence.acpBindingId) return
+            if (session.nativeActor?.actorId !== sourceActorId) return
             const previous = this.nativeConfigurations.get(agentSessionId)
             if (previous && sameRun(previous.run, session.run) &&
                 (previous.observedAt > observed.observedAt || previous.snapshot.revision === event.snapshot.revision)) return
@@ -1590,7 +1594,7 @@ export class AgentMuxClient {
             return
           }
           const mutation = agentTimelineMutationFromAcpEvent(agentSessionId, event, observed,
-            session.nativeActor?.actorId === observed.acpBindingId)
+            session.nativeActor?.actorId === sourceActorId)
           if (mutation) {
             const result = await this.registry.updateWithTimeline(agentSessionId, evidence.run, current => ({ session: current, mutation }), signal)
             const history = result.timeline
@@ -1602,7 +1606,7 @@ export class AgentMuxClient {
           if (event.type === 'status' && event.state !== 'unknown') {
             await this.persistSemanticStatus(agentSessionId, evidence.run, {
               state: event.state,
-              source: 'acp',
+              source: evidence.source,
               observedAt: observed.observedAt,
               ...(event.detail === undefined ? {} : { detail: event.detail })
             }, signal)
@@ -1624,17 +1628,18 @@ export class AgentMuxClient {
           this.publishSession(next)
         },
         onRetainedInteractionSettled: async (agentSessionId, requestId, evidence) => {
-          if (evidence.source !== 'acp' || !evidence.run) return
+          if (!isStructuredEvidence(evidence) || !evidence.run) return
           const session = this.registry.findByRun(evidence.run)
           const request = session?.pendingInteraction?.request
           if (!session || session.agentSessionId !== agentSessionId || request?.id !== requestId ||
-              request.evidence.source !== 'acp' || request.evidence.acpBindingId !== evidence.acpBindingId ||
-              request.evidence.acpSessionId !== evidence.acpSessionId) return
+              request.evidence.source !== evidence.source || request.evidence.acpBindingId !== evidence.acpBindingId ||
+              request.evidence.acpSessionId !== evidence.acpSessionId || request.evidence.nativeActorId !== evidence.nativeActorId ||
+              request.evidence.nativeProtocolId !== evidence.nativeProtocolId || request.evidence.nativeSessionId !== evidence.nativeSessionId) return
           this.publishSession(await this.clearPendingInteraction(session, requestId, request))
         },
         onError: (agentSessionId, error, evidence) => {
-          this.publisher.publish({ type: 'agent-error', agentSessionId, code: 'ACP_OBSERVATION_UNCONFIRMED',
-            message: `The original ACP observation or response is unconfirmed. Read this exact Agent Session again to retry publication of an unanswered request; inspect any original response before another decision. Its original identity and any operation are retained. ${error instanceof Error ? error.message : String(error)}`,
+          this.publisher.publish({ type: 'agent-error', agentSessionId, code: evidence.source === 'native-rpc' ? 'AGENT_NATIVE_RPC_OBSERVATION_UNCONFIRMED' : 'ACP_OBSERVATION_UNCONFIRMED',
+            message: `The original structured observation or response is unconfirmed. Read this exact Agent Session again to retry publication of an unanswered request; inspect any original response before another decision. Its original identity and any operation are retained. ${error instanceof Error ? error.message : String(error)}`,
             evidence })
         }
       }
@@ -1679,6 +1684,11 @@ export class AgentMuxClient {
         retireUncommittedRun: (...args) => this.retireUncommittedRun(...args),
         recordRunTransition: (previous, run) => {
           if (previous) this.runPids.delete(previous.runId)
+          // The successor is committed after the original Run's terminal proof. A late exit event
+          // can no longer find the predecessor in the current-Run index to release its observer.
+          const current = this.registry.findByRun(runRef(run.runId))
+          const predecessor = previous ?? current?.retiredRuns.at(-1)
+          if (current && predecessor) this.releaseStructuredRunBinding(current.agentSessionId, predecessor)
           this.runPids.set(run.runId, run.pid)
         },
         requestStop: async operation => {
@@ -3178,10 +3188,10 @@ export class AgentMuxClient {
     options: Pick<AgentSessionHistoryPageOptions, 'commandOverride' | 'args' | 'env'> = {}): void {
     const provider = this.providers.get(session.providerId)
     const unconfirmed = this.registry.isDurabilityUnconfirmed(session.agentSessionId)
-    const managedAcp = session.nativeActor && provider.managedAcp?.protocolId === session.nativeActor.protocolId ? provider.managedAcp : undefined
-    if (managedAcp && this.acp.hasBinding(session.agentSessionId, session.run)) return
+    const managedStructured = session.nativeActor && provider.managedStructured?.protocolId === session.nativeActor.protocolId ? provider.managedStructured : undefined
+    if (managedStructured && this.acp.hasBinding(session.agentSessionId, session.run)) return
     const enrichConfirmedIdentity = session.nativeActor?.initializationControl === true && (!session.nativeHandle || session.nativeHandle.kind === 'provider')
-    if (session.hostId !== 'local' || (!managedAcp && !unconfirmed && (session.nativeHandle && (!enrichConfirmedIdentity || session.nativeHandle.kind !== 'provider' || session.nativeHandle.transcriptPath !== undefined) || !provider.discoverNativeSession ||
+    if (session.hostId !== 'local' || (!managedStructured && !unconfirmed && (session.nativeHandle && (!enrichConfirmedIdentity || session.nativeHandle.kind !== 'provider' || session.nativeHandle.transcriptPath !== undefined) || !provider.discoverNativeSession ||
       provider.catalog.resumeStrategy.kind !== 'provider-native')) || !this.connected || !this.kernel.isConnected()) return
     const previous = this.nativeIdentityCaptures.get(session.agentSessionId)
     if (previous && sameRun(previous.run, session.run)) return
@@ -3212,19 +3222,21 @@ export class AgentMuxClient {
               if (this.registry.isDurabilityUnconfirmed(session.agentSessionId)) {
                 const confirmed = await this.registry.confirmDurability(session.agentSessionId, session.run)
                 assertConnection()
-                if (!managedAcp && (confirmed.nativeHandle && (!enrichConfirmedIdentity || confirmed.nativeHandle.kind !== 'provider' || confirmed.nativeHandle.transcriptPath !== undefined) || !provider.discoverNativeSession)) return confirmed
+                if (!managedStructured && (confirmed.nativeHandle && (!enrichConfirmedIdentity || confirmed.nativeHandle.kind !== 'provider' || confirmed.nativeHandle.transcriptPath !== undefined) || !provider.discoverNativeSession)) return confirmed
               }
-              if (managedAcp && session.nativeActor) {
+              if (managedStructured && session.nativeActor) {
                 const run = await this.kernel.status(session.run.runId)
-                if (run.state.type !== 'running' || run.pid === null) throw new AgentMuxError('The original ACP Run is unavailable.', 'AGENT_ACP_ACTOR_UNCONFIRMED')
-                const binding = await managedAcp.attach({ processId: run.pid, nativeActor: session.nativeActor,
+                if (run.state.type !== 'running' || run.pid === null) throw new AgentMuxError('The original structured Run is unavailable.', 'AGENT_ACP_ACTOR_UNCONFIRMED')
+                const binding = await managedStructured.attach({ processId: run.pid, nativeActor: session.nativeActor,
                   workspacePath: session.workspacePath, signal: controller.signal })
                 try {
                   assertConnection()
                   const current = this.registry.get(session.agentSessionId)
                   if (!sameRun(current.run, session.run) || !isDeepStrictEqual(current.nativeActor, session.nativeActor) ||
-                      current.nativeHandle && (current.nativeHandle.kind !== 'provider' || current.nativeHandle.providerId !== provider.id || current.nativeHandle.sessionId !== binding.sessionId)) {
-                    throw new AgentMuxError('The ACP observation belongs to a different original actor or native session.', 'AGENT_NATIVE_IDENTITY_CONFLICT')
+                      current.nativeHandle && (current.nativeHandle.kind !== 'provider' || current.nativeHandle.providerId !== provider.id ||
+                        current.nativeHandle.sessionId !== binding.sessionId || managedStructured.source === 'native-rpc' &&
+                        current.nativeHandle.transcriptPath !== undefined && current.nativeHandle.transcriptPath !== binding.nativeTranscriptPath)) {
+                    throw new AgentMuxError('The structured observation belongs to a different original actor or native session.', 'AGENT_NATIVE_IDENTITY_CONFLICT')
                   }
                 } catch (error) { await binding.close(); throw error }
                 await this.acp.bind(session.agentSessionId, binding, session.run, { providerId: provider.id, actorId: session.nativeActor.actorId })
@@ -3262,7 +3274,7 @@ export class AgentMuxClient {
       if (!sameRun(current.run, session.run)) return
       // Another capture or main Hook can durably confirm this Run while discovery is pending.
       // A retained locator with a source conflict or an unacknowledged save is not that fact.
-      if (!managedAcp && current.nativeHandle && !current.nativeSourceObservation && !current.observedNativeHandle &&
+      if (!managedStructured && current.nativeHandle && !current.nativeSourceObservation && !current.observedNativeHandle &&
         (!enrichConfirmedIdentity || current.nativeHandle.kind === 'provider' && current.nativeHandle.transcriptPath !== undefined &&
           (!session.nativeHandle || matchesProviderNativeSessionTarget(session.nativeHandle, current.nativeHandle))) &&
         !this.registry.isDurabilityUnconfirmed(session.agentSessionId)) {
@@ -4256,7 +4268,7 @@ export class AgentMuxClient {
         }
         const nativeActor = expected.nativeActor
         const discovery = await provider.discoverNativeSession!({ processId: firstRun.pid, nativeHandle: retained,
-          ...(nativeActor && provider.managedAcp?.protocolId === nativeActor.protocolId ? { nativeActor } : {}),
+          ...(nativeActor && provider.managedStructured?.protocolId === nativeActor.protocolId ? { nativeActor } : {}),
           command: resolveAgentExecutable(executorOptions.commandOverride, provider.executable),
           args: executorOptions.args ?? [], env: executorOptions.env ?? {}, workspacePath: session.workspacePath, signal })
         signal.throwIfAborted()
@@ -5174,7 +5186,7 @@ export class AgentMuxClient {
     const capabilities = { ...provider.catalog.capabilities }
     if (session.structuredPromptInput && this.acp.hasBinding(session.agentSessionId, session.run)) {
       capabilities.timeline = 'streaming'
-      capabilities.permission = 'respond'
+      if (provider.managedStructured?.source === 'acp') capabilities.permission = 'respond'
     }
     // 三条轴的观察合同：语义活性优先取 Session 自己声明的 semanticStatus（它带 native-hook/acp 来源，
     // 以及那条声明的观察时刻）；缺席时如实退回进程投影这条中性事实（source `run-process`），绝不伪造一条
@@ -6508,7 +6520,7 @@ export class AgentMuxClient {
       const session = await this.completePreparedCreate(pending, await this.inspectPreparedCreation(pending))
       return { session: this.projectSession(session), creation: session.creation!, promptConfirmed: creationPromptConfirmed(session.creation!, contextRequested) }
     }
-    if (input.terminalOnly && this.providers.get(input.providerId).managedAcp?.selects(input.launchOptions)) {
+    if (input.terminalOnly && this.providers.get(input.providerId).managedStructured?.selects(input.launchOptions)) {
       throw new AgentMuxError('The selected Executor is configured for Terminal. Choose Terminal or a different Executor.', 'AGENT_EXECUTOR_INTERACTION_UNSUPPORTED')
     }
     // A new SID cannot stand in for the original namespace cut, even for an empty create.
@@ -6634,8 +6646,9 @@ export class AgentMuxClient {
         throw executorUnavailableError(provider.label, capability)
       }
       const originalExecutable = plan.command
-      if (input.toolExecution && provider.managedAcp?.selects(input.launchOptions)) throw new AgentMuxError(
-        'This original structured ACP launch has no split tool execution channel.', 'AGENT_ACP_TOOL_EXECUTION_UNAVAILABLE')
+      if (input.toolExecution && provider.managedStructured?.selects(input.launchOptions)) throw new AgentMuxError(
+        'This original structured launch has no split tool execution channel.',
+        provider.managedStructured.source === 'acp' ? 'AGENT_ACP_TOOL_EXECUTION_UNAVAILABLE' : 'AGENT_STRUCTURED_TOOL_EXECUTION_UNAVAILABLE')
       const managedLaunch = input.toolExecution
         ? { plan: await this.prepareToolExecutionLaunch(provider, plan, input.toolExecution, input.workspacePath, agentSessionId, { lifecycleOperationId, capability: invocationCapability }) }
         : await provider.prepareManagedLaunch?.(plan, lifecycleOperationId, { kind: forkSource ? 'fork' : nativeResumeSource ? 'resume' : 'create', workspacePath: input.workspacePath, invocationArgs: launchContext.args, prompt: launchPrompt, ...(input.launchOptions ? { launchOptions: input.launchOptions } : {}) })
@@ -8400,8 +8413,8 @@ export class AgentMuxClient {
     if (intent.kind === 'manual-actor' || intent.kind === 'native-conversation') return false
     const provider = this.providers.get(session.providerId)
     const original = this.registry.findByRun(session.run)
-    if (original?.nativeActor && provider.managedAcp?.protocolId === original.nativeActor.protocolId) {
-      // The original authenticated ACP binding confirms readiness for this protocol.
+    if (original?.nativeActor && provider.managedStructured?.protocolId === original.nativeActor.protocolId) {
+      // The original authenticated binding confirms readiness for this protocol.
       return !(session.nativeHandle?.kind === 'provider' && session.nativeHandle.providerId === provider.id &&
         this.acp.hasBinding(session.agentSessionId, session.run))
     }
@@ -9081,9 +9094,11 @@ export class AgentMuxClient {
       }
     }
     if (admissionIntent.kind === 'manual-actor') this.assertTerminalInputCarrier(session)
-    const managedPlan = this.managedAcpPromptPlan(provider, session)
+    const managedPlan = this.managedStructuredPromptPlan(provider, session,
+      admissionIntent.kind === 'native-conversation' ? admissionIntent.expectedTurnId : undefined)
     const savedCarrier = inputControl?.handoff?.carrier
-    if (managedPlan && savedCarrier && (savedCarrier.kind !== 'native' || savedCarrier.plan.operation !== 'submit')) throw new AgentMuxError(
+    if (managedPlan && savedCarrier && (savedCarrier.kind !== 'native' || savedCarrier.plan.operation !== managedPlan.operation ||
+        savedCarrier.plan.expectedTurnId !== managedPlan.expectedTurnId)) throw new AgentMuxError(
       'The original input has another frozen carrier.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
     const ordinaryPlan = savedCarrier && savedCarrier.kind !== 'launch' ? savedCarrier.plan : managedPlan ?? provider.planPromptInput(outbound,
       admissionIntent.kind === 'manual-actor' ? { currentTerminal: true } : admissionIntent.kind === 'session-conversation' || input.execution === undefined ? undefined : { execution: input.execution })
@@ -9588,7 +9603,7 @@ export class AgentMuxClient {
       // Only an explicit same-intent caller may join the original recoverable input operation.
       // Inspection and reconnection never turn unknown into a new input attempt.
       const recoverable = original.goalApproval ? canResumeSavedApproval(original)
-        : !original.nativeCompleted && (original.delivery === 'saved' || original.delivery === 'unknown' && expected.evidence.source !== 'acp')
+        : !original.nativeCompleted && (original.delivery === 'saved' || original.delivery === 'unknown' && !isStructuredEvidence(expected.evidence))
       if (!recoverable) return original
     }
     if (attribution) {
@@ -9646,7 +9661,7 @@ export class AgentMuxClient {
       await this.respondPermissionHook(canonical, hookRequest, input.response, input.operationId, context)
       return
     }
-    if (pending && pending.request.evidence.source !== 'acp' && !pending.response) {
+    if (pending && !isStructuredEvidence(pending.request.evidence) && !pending.response) {
       throw new AgentMuxError(agentInteractionResponseUnavailableReason(pending) ??
         'This request has no addressable reply channel. Answer it in the original terminal.', 'AGENT_INTERACTION_UNCONFIRMED')
     }
@@ -9663,7 +9678,7 @@ export class AgentMuxClient {
       throw new AgentMuxError('Agent interaction is not pending.', 'UNKNOWN_AGENT_INTERACTION')
     }
     const response = normalizeAgentInteractionResponse(pending.request, input.response)
-    if (pending.request.evidence.source === 'acp') {
+    if (isStructuredEvidence(pending.request.evidence)) {
       await context?.assertCurrent?.()
       const claim: { respond?: () => Promise<void> } = {}
       await this.updateExactAgentSession(input.agentSessionId, input.expectedRun, current => {
@@ -9672,7 +9687,7 @@ export class AgentMuxClient {
         if (!receipt) throw new AgentMuxError('The original ACP response operation is unavailable.', 'UNKNOWN_AGENT_INTERACTION')
         if (receipt.delivery !== 'saved' || receipt.nativeCompleted) return current
         const request = current.pendingInteraction?.request
-        if (request?.evidence.source !== 'acp' || !isDeepStrictEqual(agentInteractionRequestTarget(request), receipt.expectedRequest) ||
+        if (!request || !isStructuredEvidence(request.evidence) || !isDeepStrictEqual(agentInteractionRequestTarget(request), receipt.expectedRequest) ||
             !sameNativeHandle(current.nativeHandle, canonical.nativeHandle))
           throw new AgentMuxError('The exact original ACP interaction callback is unavailable.', 'AGENT_INTERACTION_UNCONFIRMED')
         context?.requestSignal?.throwIfAborted()
@@ -9681,7 +9696,8 @@ export class AgentMuxClient {
       })
       if (!claim.respond) return
       await claim.respond()
-      await this.updateExactAgentSession(input.agentSessionId, input.expectedRun, current => interactionReceiptPatch(current, input.operationId, { delivery: 'acp-acknowledged' }))
+      await this.updateExactAgentSession(input.agentSessionId, input.expectedRun, current => interactionReceiptPatch(current, input.operationId,
+        { delivery: pending.request.evidence.source === 'native-rpc' ? 'native-rpc-written' : 'acp-acknowledged' }))
       return
     }
     if (!pending.response) {
@@ -10118,12 +10134,13 @@ export class AgentMuxClient {
     }
     const provider = this.providers.get(session.providerId)
     const actor = session.nativeActor
-    const acp = actor && provider.managedAcp?.protocolId === actor.protocolId ? provider.managedAcp : undefined
-    if (signal === 'SIGINT' && acp && actor) {
+    const managed = actor && provider.managedStructured?.protocolId === actor.protocolId ? provider.managedStructured : undefined
+    if (signal === 'SIGINT' && managed && actor) {
       const run = await this.requireCurrentAgentRun(session)
-      if (!acp.interrupt || run.state.type !== 'running' || run.pid === null || session.nativeHandle?.kind !== 'provider' ||
+      const unconfirmed = managed.source === 'acp' ? 'AGENT_ACP_CANCEL_UNCONFIRMED' : 'AGENT_STRUCTURED_CANCEL_UNCONFIRMED'
+      if (!managed.interrupt || run.state.type !== 'running' || run.pid === null || session.nativeHandle?.kind !== 'provider' ||
           session.nativeHandle.providerId !== provider.id) throw new AgentMuxError(
-        'The original ACP interrupt target could not be confirmed.', 'AGENT_ACP_CANCEL_UNCONFIRMED')
+        'The original structured interrupt target could not be confirmed.', unconfirmed)
       let expectedRequestId: string | undefined
       if (options) {
         const promptId = safeId(options.promptOperationId, 'Original prompt operation id')
@@ -10133,11 +10150,11 @@ export class AgentMuxClient {
             original.native.plan.operation !== 'submit' || original.native.plan.actorId !== actor.actorId ||
             original.native.plan.protocolId !== actor.protocolId || original.native.plan.threadId !== session.nativeHandle.sessionId ||
             original.native.outcome !== 'admitted' || !original.native.requestId) throw new AgentMuxError(
-          'The original ACP prompt receipt could not be confirmed for this exact Run.', 'AGENT_ACP_CANCEL_UNCONFIRMED',
+          'The original structured prompt receipt could not be confirmed for this exact Run.', unconfirmed,
           undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
         expectedRequestId = original.native.requestId
       }
-      await acp.interrupt({ nativeActor: actor, processId: run.pid, workspacePath: session.workspacePath,
+      await managed.interrupt({ nativeActor: actor, processId: run.pid, workspacePath: session.workspacePath,
         signal: AbortSignal.timeout(5_000) }, session.nativeHandle.sessionId, expectedRequestId)
       return
     }
@@ -10479,7 +10496,7 @@ export class AgentMuxClient {
     for (const session of this.registry.list()) {
       const pending = session.pendingInteraction
       if (!pending || session.nativeSourceObservation) continue
-      if (pending.request.evidence.source === 'acp') {
+      if (isStructuredEvidence(pending.request.evidence)) {
         // This reader's absent binding is not the original request's terminal
         // fact. Keep its exact request and durable unknown response inspectable.
         continue
@@ -10573,8 +10590,9 @@ export class AgentMuxClient {
   private projectSession(session: AgentMuxStoredAgentSession): AgentMuxAgentSession {
     const projected = cloneSession(session)
     const provider = this.providers.get(session.providerId)
-    if (session.nativeActor && provider.managedAcp?.protocolId === session.nativeActor.protocolId &&
-        provider.managedAcp.prepareInput && !this.endedRuns.has(session.run.runId)) projected.structuredPromptInput = true
+    if (session.nativeActor && provider.managedStructured?.protocolId === session.nativeActor.protocolId &&
+        provider.managedStructured.prepareInput && !this.endedRuns.has(session.run.runId) &&
+        (provider.managedStructured.source === 'acp' || this.acp.hasBinding(session.agentSessionId, session.run))) projected.structuredPromptInput = true
     const contextWindow = this.contextWindows.get(session.run.runId)
     if (contextWindow && !this.endedRuns.has(session.run.runId) && this.acp.hasBinding(session.agentSessionId, session.run)) {
       projected.contextWindowUsage = { ...contextWindow }
@@ -10606,8 +10624,8 @@ export class AgentMuxClient {
     const frontend = this.terminalFrontendWatches.get(session.agentSessionId)?.frontend
     if (frontend && sameRun(frontend.run, session.run)) projected.terminalFrontend = structuredClone(frontend)
     const pending = projected.pendingInteraction
-    if (pending?.request.evidence.source === 'acp' && !this.acp.hasPendingInteraction(pending.request)) {
-      pending.request.responseUnavailableReason = 'The original ACP binding is unavailable to this reader. The request and any unknown response were retained; inspect the original operation or use its original connection.'
+    if (pending && isStructuredEvidence(pending.request.evidence) && !this.acp.hasPendingInteraction(pending.request)) {
+      pending.request.responseUnavailableReason = 'The original structured connection is unavailable to this reader. The request and any unknown response were retained; inspect the original operation or use its original connection.'
     }
     if (pending) {
       const requests = [pending.request, ...(pending.additionalRequests ?? [])]
@@ -10677,12 +10695,7 @@ export class AgentMuxClient {
   /** Both native exit events and reconnected terminal facts release the same exact Hook owner. */
   private releaseEndedRunHook(run: AgentMuxRunRef, session?: AgentMuxStoredAgentSession): void {
     this.contextWindows.delete(run.runId)
-    if (session && this.acp.hasBinding(session.agentSessionId, run)) {
-      void this.acp.unbind(session.agentSessionId).catch(error => this.publisher.publish({ type: 'agent-error',
-        agentSessionId: session.agentSessionId, code: 'ACP_BINDING_RELEASE_UNCONFIRMED',
-        message: `The original ACP Run ended. Its observation connection could not be released: ${error instanceof Error ? error.message : String(error)}`,
-        evidence: { source: 'agentmux', run: { ...run }, observedAt: Date.now() } }))
-    }
+    if (session) this.releaseStructuredRunBinding(session.agentSessionId, run)
     const binding = this.hookBindings.get(run.runId)
     this.forgetHookBinding(run.runId)
     if (binding) void binding.close().catch(error => this.publisher.publish({ type: 'agent-error',
@@ -10693,6 +10706,14 @@ export class AgentMuxClient {
       this.hookIngressObservations.delete(session.agentSessionId)
       this.sessionObservationRetries.cancel(session.agentSessionId)
     }
+  }
+
+  private releaseStructuredRunBinding(agentSessionId: string, run: AgentMuxRunRef): void {
+    if (!this.acp.hasBinding(agentSessionId, run)) return
+    void this.acp.unbind(agentSessionId).catch(error => this.publisher.publish({ type: 'agent-error',
+      agentSessionId, code: 'AGENT_STRUCTURED_BINDING_RELEASE_UNCONFIRMED',
+      message: `The ended Run's structured observation connection could not be released: ${error instanceof Error ? error.message : String(error)}`,
+      evidence: { source: 'agentmux', run: { ...run }, observedAt: Date.now() } }))
   }
 
   /** One in-flight binding restoration per exact Run; no independent reconnect or input owner. */
@@ -11628,7 +11649,7 @@ export class AgentMuxClient {
       if (current.creation?.createOperationId && await this.store.readCreationCancellation(current.creation.createOperationId)) return current
       const provider = this.providers.get(current.providerId)
       const actor = current.nativeActor
-      if (actor && provider.managedAcp?.protocolId === actor.protocolId && !current.nativeHandle) return current
+      if (actor && provider.managedStructured?.protocolId === actor.protocolId && !current.nativeHandle) return current
       let nativeSource: { providerId: string; nativeSessionId: string } | undefined
       if (current.nativeActor?.initializationControl) {
         // Opening this existing read-only observer does not create a claim. Failure,
@@ -11692,7 +11713,7 @@ export class AgentMuxClient {
         const renderObservation = new AbortController()
         try {
           await this.serializeAgentInput(session, async (current, live, diagnostic) => {
-            const managedPlan = this.managedAcpPromptPlan(provider, current)
+            const managedPlan = this.managedStructuredPromptPlan(provider, current)
             await this.promptSubmission.submitInputPlan(
               current,
               live,
@@ -12270,7 +12291,7 @@ export class AgentMuxClient {
       const existing = current.pendingInteraction
       if (existing) {
         if (isDeepStrictEqual(agentInteractionRequestTarget(existing.request), agentInteractionRequestTarget(request))) return current
-        if (existing.request.evidence.source !== 'acp' || request.evidence.source !== 'acp' ||
+        if (!isStructuredEvidence(existing.request.evidence) || !isStructuredEvidence(request.evidence) ||
             this.acp.hasPendingInteraction(existing.request) || !this.acp.hasPendingInteraction(request)) {
           throw new AgentMuxError('Another Agent interaction is already pending.', 'AGENT_INTERACTION_BUSY')
         }
@@ -12416,22 +12437,29 @@ export class AgentMuxClient {
     } finally { releaseAdmission() }
   }
 
-  private managedAcpPromptPlan(provider: AgentProvider, session: AgentMuxAgentSession): import('./types.js').AgentNativePromptInputPlan | undefined {
+  private managedStructuredPromptPlan(provider: AgentProvider, session: AgentMuxAgentSession,
+    expectedTurnId?: string): import('./types.js').AgentNativePromptInputPlan | undefined {
     const actor = this.registry.findByRun(session.run)?.nativeActor
-    const managed = provider.managedAcp
+    const managed = provider.managedStructured
     if (!actor || managed?.protocolId !== actor.protocolId) return undefined
     if (!managed.prepareInput || session.nativeHandle?.kind !== 'provider' || session.nativeHandle.providerId !== provider.id) throw new AgentMuxError(
-      'The original ACP conversation has no confirmed prompt endpoint.', 'AGENT_NATIVE_INPUT_UNAVAILABLE',
+      'The original structured conversation has no confirmed prompt endpoint.', 'AGENT_NATIVE_INPUT_UNAVAILABLE',
       undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
-    return { kind: 'native-rpc', operation: 'submit', protocolId: actor.protocolId, actorId: actor.actorId,
+    if (expectedTurnId !== undefined && !managed.supportsSteering) throw new AgentMuxError(
+      'The original structured Provider does not expose exact-turn steering.', 'AGENT_TURN_NOT_STEERABLE',
+      undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
+    return { kind: 'native-rpc', ...(expectedTurnId === undefined ? { operation: 'submit' as const }
+      : { operation: 'steer' as const, expectedTurnId }), protocolId: actor.protocolId, actorId: actor.actorId,
       threadId: session.nativeHandle.sessionId, sourceId: nativeInputSourceId({ providerId: provider.id, nativeSessionId: session.nativeHandle.sessionId }) }
   }
 
   private assertTerminalInputCarrier(session: AgentMuxAgentSession): void {
     const actor = this.registry.findByRun(session.run)?.nativeActor
-    if (actor && this.providers.get(session.providerId).managedAcp?.protocolId === actor.protocolId) {
-      throw new AgentMuxError('This original ACP Run has no terminal input channel. Its Session and protocol process are retained.',
-        'AGENT_ACP_TERMINAL_INPUT_UNAVAILABLE', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
+    const managed = this.providers.get(session.providerId).managedStructured
+    if (actor && managed?.protocolId === actor.protocolId) {
+      throw new AgentMuxError('This original structured Run has no terminal input channel. Its Session and protocol process are retained.',
+        managed.source === 'acp' ? 'AGENT_ACP_TERMINAL_INPUT_UNAVAILABLE' : 'AGENT_STRUCTURED_TERMINAL_INPUT_UNAVAILABLE', undefined,
+        { disposition: 'not_applied', confirmedInputBytes: 0 })
     }
   }
 

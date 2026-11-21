@@ -1,18 +1,20 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { createAcpProbe, type AcpLaunch, type AcpV1VersionTwo } from '@agentmux/providers/acp/acp-probe'
 import { ACP_ACTOR_ID, ACP_ACTOR_LIFECYCLE, ACP_ACTOR_TOKEN } from '@agentmux/providers/acp/acp-actor'
 import { acpActor, acpFraming } from './acp-owner.js'
 import { AgentMuxError } from '../errors.js'
 import { mintObjectId } from '../object-id.js'
-import type { AgentProviderDefinition, AgentProviderManagedAcp } from '../agent-provider.js'
+import type { AgentProviderDefinition, AgentProviderManagedStructured } from '../agent-provider.js'
 
 export function withManagedAcp(definition: AgentProviderDefinition, options: {
   protocolId: string
   launch: AcpLaunch
-  selectsAcp: AgentProviderManagedAcp['selects']
+  selectsAcp: AgentProviderManagedStructured['selects']
   acceptsV1VersionTwo?: AcpV1VersionTwo
+  supportsSteering?: true
   /** A Provider-owned entry receives the original configured arguments. */
   ownerEntry?: URL
 }): AgentProviderDefinition {
@@ -53,9 +55,11 @@ export function withManagedAcp(definition: AgentProviderDefinition, options: {
       return await acpActor.setConfiguration({ actorId, lifecycleOperationId, processId }, token, nativeSessionId,
         { configId: request.configId, value: request.value, expectedRevision: request.expectedRevision, requestId: request.requestId }, signal)
     },
-    managedAcp: {
+    managedStructured: {
       protocolId,
+      source: 'acp',
       selects: selectsAcp,
+      ...(options.supportsSteering ? { supportsSteering: true as const } : {}),
       async prepareInput({ nativeActor, processId, signal }, plan, { hasImages }) {
         const { actorId, lifecycleOperationId, token } = nativeActor
         const identity = { actorId, lifecycleOperationId, processId }
@@ -67,14 +71,20 @@ export function withManagedAcp(definition: AgentProviderDefinition, options: {
           if (hasImages && !snapshot.promptImages) throw new AgentMuxError(
             'The original ACP agent did not advertise image input. The original input remains available.',
             'AGENT_ACP_PROMPT_CONTENT_UNSUPPORTED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
-          if (snapshot.activePromptId !== undefined) throw new AgentMuxError(
+          if (plan.operation === 'steer') {
+            if (!options.supportsSteering || snapshot.activePromptId !== plan.expectedTurnId) throw new AgentMuxError(
+              'The original ACP turn is no longer confirmed for this message.', 'AGENT_ACP_STEERING_TARGET_CHANGED')
+          } else if (snapshot.activePromptId !== undefined) throw new AgentMuxError(
             'The current ACP turn is still active.', 'AGENT_ACP_PROMPT_BUSY')
         }
         return { plan, assertCurrent, dispose() {},
           async send(prompt, { clientCorrelation, ...frozen }, images) {
-            if (JSON.stringify(frozen) !== JSON.stringify(plan) || !clientCorrelation) throw new AgentMuxError(
+            if (!isDeepStrictEqual(frozen, plan) || !clientCorrelation) throw new AgentMuxError(
               'The prepared ACP request does not match the original input claim.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
             const requestId = `acp-prompt-${createHash('sha256').update(clientCorrelation).digest('hex')}`
+            if (plan.operation === 'steer') return await acpActor.steerPrompt(identity, token, {
+              sessionId: plan.threadId, requestId, expectedTurnId: plan.expectedTurnId, prompt, ...(images ? { images } : {})
+            }, signal)
             return await acpActor.submitPrompt(identity, token, { sessionId: plan.threadId, requestId, prompt, ...(images ? { images } : {}) }, signal)
           }
         }
@@ -134,6 +144,10 @@ export function withManagedAcp(definition: AgentProviderDefinition, options: {
           },
           async respondPermission(requestId, decision, responseSignal) {
             await acpActor.respondPermission(identity, token, sessionId, requestId, decision,
+              AbortSignal.any([responseSignal, AbortSignal.timeout(5000)]))
+          },
+          async respondQuestion(requestId, decision, responseSignal) {
+            await acpActor.respondQuestion(identity, token, sessionId, requestId, decision,
               AbortSignal.any([responseSignal, AbortSignal.timeout(5000)]))
           },
           async close() { close?.() }

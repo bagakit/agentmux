@@ -1,5 +1,6 @@
 import { activityEvidenceSupersedes } from '../agent-semantic-state.js'
 import { nativeTargetSourceUnconfirmed } from '../agent-native-source.js'
+import { isAgentActivityStatusSource } from '../agent-status-freshness.js'
 import type { AgentProvider } from '../agent-provider.js'
 import type { AgentMuxContinuityInterruption, AgentMuxContinuityPolicy } from './continuity-contract.js'
 import type { AgentMuxStoredAgentSession } from '../types.js'
@@ -23,7 +24,7 @@ export async function inspectAgentSessionInterruption(
   if (!supported) {
     if (!policy.activeInterruptionFallback) return result
     const status = session.semanticStatus
-    if (!status || status.state !== 'working' || !['native-hook', 'native-transcript', 'acp'].includes(status.source) ||
+    if (!status || status.state !== 'working' || !isAgentActivityStatusSource(status.source) ||
       !Number.isSafeInteger(status.observedAt) || status.observedAt < 0 || status.observedAt > now || now - status.observedAt > policy.confirmedIdleWindowMs) {
       return { ...result, source: 'active-fallback', reason: 'previous-main-activity-unconfirmed' }
     }

@@ -164,7 +164,7 @@ export class AgentSessionRecoveryReconciler {
     const input = session.initialInput
     const actor = session.nativeActor
     const provider = this.ports.providers.providers.get(session.providerId)
-    const managed = actor && provider.managedAcp?.protocolId === actor.protocolId
+    const managed = actor && provider.managedStructured?.protocolId === actor.protocolId
     if (managed && !session.nativeHandle) return
     const controlled = Boolean(actor?.initializationControl)
     const isRetained = (operation: NonNullable<AgentMuxStoredAgentSession['continuity']>) => operation.launchInput?.delivery === 'post-launch' &&

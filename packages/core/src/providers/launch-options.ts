@@ -6,6 +6,8 @@ import { TRAEX_LAUNCH_OPTIONS } from '@agentmux/providers/traex/launch-options'
 import { CURSOR_LAUNCH_OPTIONS } from '@agentmux/providers/cursor/launch-options'
 import { HERMES_LAUNCH_OPTIONS } from '@agentmux/providers/hermes/launch-options'
 import { ANTIGRAVITY_LAUNCH_OPTIONS } from '@agentmux/providers/antigravity/launch-options'
+import { ACP_INTERACTION_OPTION } from '@agentmux/providers/acp/launch-options'
+import { PI_LAUNCH_OPTIONS } from '@agentmux/providers/pi/launch-options'
 import { withUnrestrictedLaunchOptionArgs, type LaunchOptionDeclaration } from '../agent-launch-option.js'
 
 export {
@@ -26,10 +28,13 @@ export const LAUNCH_OPTIONS_BY_PROVIDER_ID: Readonly<Record<string, readonly Lau
     claude: CLAUDE_LAUNCH_OPTIONS,
     gemini: GEMINI_LAUNCH_OPTIONS,
     grok: GROK_LAUNCH_OPTIONS,
+    pi: PI_LAUNCH_OPTIONS,
     traex: TRAEX_LAUNCH_OPTIONS,
     cursor: CURSOR_LAUNCH_OPTIONS,
     hermes: HERMES_LAUNCH_OPTIONS,
-    antigravity: ANTIGRAVITY_LAUNCH_OPTIONS
+    antigravity: ANTIGRAVITY_LAUNCH_OPTIONS,
+    kiro: [ACP_INTERACTION_OPTION],
+    omp: [ACP_INTERACTION_OPTION]
   })
 
 

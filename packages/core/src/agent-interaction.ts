@@ -372,10 +372,13 @@ export function createNumberedTerminalInteractionProtocol(
       if (normalized.kind !== 'question') {
         throw new AgentMuxError('Question response kind is invalid.', 'INVALID_AGENT_INTERACTION_RESPONSE')
       }
-      if (normalized.outcome === 'cancelled') return { data: ESC }
+      if (normalized.outcome !== 'answered') return { data: ESC }
       const question = request.questions[0]!
       const answer = normalized.answers[0]!
       const optionIndex = question.options.findIndex((candidate) => candidate.id === answer.optionId)
+      if (request.questions.length !== 1 || optionIndex < 0) {
+        throw new AgentMuxError('This terminal interaction requires one offered option.', 'INVALID_AGENT_INTERACTION_RESPONSE')
+      }
       return { data: String(optionIndex + 1) }
     }
   }
@@ -432,25 +435,29 @@ export function normalizeAgentInteractionResponse(
       'INVALID_AGENT_INTERACTION_RESPONSE'
     )
   }
-  if (response.outcome === 'cancelled') return structuredClone(response)
+  if (response.outcome === 'cancelled' || response.outcome === 'declined' && request.canDecline) {
+    return { kind: 'question', requestId: request.id, outcome: response.outcome }
+  }
   if (response.outcome !== 'answered') {
     throw new AgentMuxError('Question response outcome is invalid.', 'INVALID_AGENT_INTERACTION_RESPONSE')
   }
   if (response.answers.length !== request.questions.length) {
     throw new AgentMuxError('Question response is incomplete.', 'INVALID_AGENT_INTERACTION_RESPONSE')
   }
-  const answers = request.questions.map((question) => {
-    const answer = response.answers.find((candidate) => candidate.questionId === question.id)
-    const optionIndex = answer
-      ? question.options.findIndex((candidate) => candidate.id === answer.optionId)
-      : -1
-    if (optionIndex < 0) {
-      throw new AgentMuxError('Question response selected an unknown option.', 'INVALID_AGENT_INTERACTION_RESPONSE')
-    }
-    return { questionId: question.id, optionId: question.options[optionIndex]!.id }
-  })
-  if (new Set(response.answers.map((answer) => answer.questionId)).size !== response.answers.length) {
+  if (new Set(response.answers.map(answer => answer.questionId)).size !== response.answers.length) {
     throw new AgentMuxError('Question response contains duplicate answers.', 'INVALID_AGENT_INTERACTION_RESPONSE')
   }
+  const questionsById = new Map(request.questions.map(question => [question.id, question]))
+  const answers = response.answers.map(answer => {
+    const question = questionsById.get(answer.questionId)
+    if (question?.acceptsText && typeof answer.text === 'string' && answer.optionId === undefined &&
+        (question.options.length === 0 || answer.text.trim())) {
+      return { questionId: question.id, text: answer.text }
+    }
+    if (question && typeof answer.optionId === 'string' && answer.text === undefined && question.options.some(option => option.id === answer.optionId)) {
+      return { questionId: question.id, optionId: answer.optionId }
+    }
+    throw new AgentMuxError('Question response does not match an offered choice or text field.', 'INVALID_AGENT_INTERACTION_RESPONSE')
+  })
   return { kind: 'question', requestId: request.id, outcome: 'answered', answers }
 }
