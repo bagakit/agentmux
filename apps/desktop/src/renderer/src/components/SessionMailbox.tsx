@@ -63,6 +63,15 @@ const ThemeSessionMessagesIcon = semanticIconComponent('object.session-messages'
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeNavigationNextIcon = semanticIconComponent('navigation.next')
+const automationStatusText: Record<ContinuousProgressStatus, string> = {
+  checking: 'Checking…',
+  'not-configured': 'Not set up',
+  inactive: 'Not enabled',
+  active: 'Running',
+  paused: 'Paused',
+  unconfirmed: 'Status unknown',
+  'save-unconfirmed': 'Save unconfirmed'
+}
 const RevealIcon = semanticIconComponent('action.locate')
 
 
@@ -271,11 +280,11 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
   const progressTarget = originalProgress?.identity ?? (progressSession ? JSON.stringify([progressSession.hostId, progressSession.id, progressSession.providerId, progressSession.workspacePath]) : '')
   const [progress, setProgress] = useState<{ target: string; status: ContinuousProgressStatus }>()
   const onProgressStatus = useCallback((status: ContinuousProgressStatus) => setProgress({ target: progressTarget, status }), [progressTarget])
-  const progressStatus = progress?.target === progressTarget ? progress.status : 'unconfirmed'
+  const progressStatus = progressUnavailable ? 'unconfirmed'
+    : progress?.target === progressTarget ? progress.status : 'checking'
   const saveUnconfirmed = progressStatus === 'save-unconfirmed'
-  const progressLabel = saveUnconfirmed ? 'Automation: scheduled message save unconfirmed'
-    : `Continuous progress: ${progressStatus}${progressStatus === 'inactive' ? ' (not enabled)' : ''}`
-  const ProgressIcon = progressStatus === 'active' ? ThemeActionRepeatIcon : progressStatus === 'paused' ? ThemeActionPauseIcon : ThemeStatusUnknownIcon
+  const ProgressIcon = progressStatus === 'active' ? ThemeActionRepeatIcon : progressStatus === 'paused' ? ThemeActionPauseIcon
+    : progressStatus === 'unconfirmed' || saveUnconfirmed ? ThemeStatusUnknownIcon : undefined
 
   const storeSession = useAppStore((state) =>
     propControl !== undefined ? undefined : state.sessions.find((s) => s.id === timeline?.agentSessionId)
@@ -636,7 +645,7 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
       .find(node => node.dataset.recordKey === `queue:${intent.operationId}`)
     row?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [open, folder, scope, selection])
-  const mailboxLabel = `Mailbox: Agent messages ${unread} unread in loaded messages, Inputs ${pendingCount} pending, Notices ${system.unread.length} need attention${hasProgress ? `. ${progressLabel}` : ''}`
+  const mailboxLabel = `Mailbox: Agent messages ${unread} unread in loaded messages, Inputs ${pendingCount} pending, Notices ${system.unread.length} need attention${hasProgress ? `. Automation: ${automationStatusText[progressStatus]}` : ''}`
   function showUserMessages(operationId: string) {
     motion.captureSource(Array.from(dock.current?.querySelectorAll<HTMLElement>('[data-operation-id]') ?? []).find(node => node.dataset.operationId === operationId))
     explicitUserReveal.current = { scope, operationId }
@@ -655,8 +664,8 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
       onPointerEnter={enter} onPointerLeave={leave}
       onClick={(event) => { if (preview.current && popover.current!.matches(':popover-open')) { event.preventDefault(); pin() } }}>
       <span className="composer-mailbox__mark" aria-hidden="true">
-        <ThemeSessionMessagesIcon size={20} className="composer-mailbox__envelope" />
-        {hasProgress && progressStatus !== 'inactive' ? <ProgressIcon size={8} className="composer-mailbox__progress" /> : null}
+        <ThemeSessionMessagesIcon size={16} className="composer-mailbox__envelope" />
+        {hasProgress && ProgressIcon ? <ProgressIcon size={8} className="composer-mailbox__progress" /> : null}
         {system.unread.length ? <ThemeObjectNotificationsIcon size={8} className="composer-mailbox__attention" /> : null}
         {unread ? <span className="composer-mailbox__unread">{unread > 99 ? '99+' : unread}</span> : null}
       </span>
@@ -772,8 +781,8 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
             <ServiceNoticeRow item={item} unread={system.unread.includes(item.id)} onOpen={selectRecord} /></li>)}
         </ol> : <MailboxEmpty title={system.available ? 'No current notices' : 'Waiting for Session status'} /> : null}
       </div>
-      {hasProgress ? <div id={`${id}-progress`} role="region" aria-label="Automation settings" hidden={folder !== 'progress'}>
-        {originalProgress || progressSession ? <ContinuousProgressControl {...(originalProgress ? { original: originalProgress } : { session: progressSession! })} targetName={originalProgress?.label ?? (progressSession ? reading?.describeSpeaker?.({ role: 'agent', id: progressSession.control.agentSessionId }, 18)?.name : undefined)} onStatusChange={onProgressStatus} presented={progressVisible || progressPresented} visible={progressVisible} />
+      {hasProgress ? <div id={`${id}-progress`} className="composer-mailbox__automation-page" role="region" aria-label="Automation settings" hidden={folder !== 'progress'}>
+        {originalProgress || progressSession ? <ContinuousProgressControl key={progressTarget} {...(originalProgress ? { original: originalProgress } : { session: progressSession! })} targetName={originalProgress?.label ?? (progressSession ? reading?.describeSpeaker?.({ role: 'agent', id: progressSession.control.agentSessionId }, 18)?.name : undefined)} onStatusChange={onProgressStatus} presented={progressVisible || progressPresented} visible={progressVisible} observing={open && visible && documentVisible} />
           : progressUnavailable ? <ServiceWindowNotice title="Automation details unconfirmed"
             disclosure={{ scope, id: 'original-automation-target', occurrence: progressUnavailable.message, visible: progressVisible }}
             notice={{ kind: 'indeterminate', notice: { step: 'Original automation target unconfirmed', mode: progressUnavailable.message,
@@ -782,10 +791,10 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
       </div> : null}
       </div>
       {hasProgress && folder !== 'progress' ? <button ref={automationEntry} type="button" className="composer-mailbox__automation" aria-label="Automation"
-        aria-describedby={`${id}-automation-status`} onClick={openAutomation}>
-        <ThemeObjectAutomationIcon size={14} aria-hidden="true" /><span>Automation</span>
+        aria-controls={`${id}-progress`} aria-describedby={`${id}-automation-status`} onClick={openAutomation}>
+        <span className="composer-mailbox__automation-icon"><ThemeObjectAutomationIcon size={14} aria-hidden="true" /></span><span>Automation</span>
         <span id={`${id}-automation-status`} className="composer-mailbox__automation-status" data-status={saveUnconfirmed ? 'unconfirmed' : progressStatus}>
-          {saveUnconfirmed ? 'Save unconfirmed' : progressStatus === 'active' ? 'Running' : progressStatus === 'paused' ? 'Paused' : progressStatus === 'inactive' ? 'Not enabled' : 'Status unknown'}</span>
+          {automationStatusText[progressStatus]}</span>
         <ThemeNavigationNextIcon size={14} className="composer-mailbox__automation-arrow" aria-hidden="true" />
       </button> : null}
     </div>

@@ -239,7 +239,7 @@
 
 
 /* The hit area is constant across modes; collapsed controls are quieter, never shorter. */
-.composer { --mailbox-mark-width: 28px; --composer-mailbox-hit: var(--mailbox-mark-width); }
+.composer { --mailbox-mark-width: 32px; --composer-mailbox-hit: var(--mailbox-mark-width); }
 .composer__toolbar :is(.composer-tool, .composer-send, .composer__identity, .composer__context, .composer__mailbox) { height: var(--sp-7); padding-block: 0; flex-shrink: 0; }
 @media (pointer: coarse) {
   .composer { --composer-mailbox-hit: 44px; }
@@ -274,6 +274,7 @@
   & :is(.composer__toolbar > div:first-child, .composer-session-controls, .composer-send) { align-self: end; margin-block: var(--sp-1) var(--sp-2); }
 }
 .composer__mailbox { display: inline-grid; place-items: center; inline-size: var(--composer-mailbox-hit); padding: 0; border: 0; border-radius: var(--radius-sm); color: var(--text-3); background: transparent; cursor: pointer; }
+.composer__mailbox-slot + .composer-send { inline-size: var(--composer-mailbox-hit); }
 .composer__mailbox:hover { background: var(--surface-3); }
 .composer__mailbox:has(+ .composer-mailbox:popover-open) { color: var(--text-2); background: var(--surface-3); }
 .composer__mailbox:focus-visible { outline: 1px solid var(--focus-line); }
@@ -286,12 +287,25 @@
 .composer { anchor-name: --composer-mailbox; anchor-scope: --composer-mailbox; }
 
 .composer-mailbox__mark { position: relative; display: grid; place-items: center; inline-size: var(--mailbox-mark-width); block-size: var(--sp-7); pointer-events: none; }
+.composer-mailbox__envelope { position: absolute; inset-block-start: 5.25px; inset-inline-start: 7px; }
 .composer__mailbox[data-unread='true'] .composer-mailbox__envelope { color: var(--text-2); }
-.composer-mailbox__unread { position: absolute; inset-block-end: 3px; font-family: var(--font-mono); color: var(--surface-1); font-size: max(10px, var(--fs-micro)); font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.composer-mailbox__attention, .composer-mailbox__progress { position: absolute; inset-block-start: 1px; inset-inline-end: 1px; }
-.composer-mailbox__attention { color: var(--amber); }
-.composer-mailbox__progress { color: var(--text-2); }
-.composer-mailbox__mark:has(> .composer-mailbox__attention) > .composer-mailbox__progress { inset-inline: 1px auto; }
+.composer-mailbox__unread {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 1px;
+  padding-inline: 1px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  color: var(--text-2);
+  font-size: max(10px, var(--fs-micro));
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.composer-mailbox__attention { position: absolute; inset-block-start: 1px; inset-inline-start: 1px; color: var(--amber); }
+.composer-mailbox__progress { position: absolute; inset-block-end: 0; inset-inline-end: 0; color: var(--text-2); }
 .composer__mailbox[data-progress-state='active'] .composer-mailbox__progress { color: var(--green); }
 .composer__mailbox[data-progress-state='unconfirmed'] .composer-mailbox__progress { color: var(--amber); }
 .composer-mailbox__folders { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr) minmax(0, 1fr); gap: 2px; padding: 3px; margin: 0 var(--sp-3) var(--sp-2); border-radius: var(--radius); background: var(--surface-1); }

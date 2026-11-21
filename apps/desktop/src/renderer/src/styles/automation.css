@@ -45,7 +45,8 @@
 .automation-button--primary { color: var(--green); background: color-mix(in srgb, var(--green) 12%, var(--surface-0)); border-color: color-mix(in srgb, var(--green) 24%, var(--line-soft)); }
 .automation-button--primary:hover:not(:disabled) { color: var(--green); background: color-mix(in srgb, var(--green) 20%, var(--surface-0)); border-color: color-mix(in srgb, var(--green) 45%, var(--line)); }
 .continuous-progress-control .automation-submit { justify-self: end; min-height: var(--sp-8); padding-inline: var(--sp-6); }
-.automation-empty { padding-block: var(--sp-5); }
+.automation-empty { display: grid; gap: var(--sp-1); padding-block: var(--sp-3) var(--sp-4); }
+.automation-empty > strong { color: var(--text-2); font-weight: 550; }
 
 .automation-progress-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-4); align-items: start; padding-block: var(--sp-4); border-top: 1px solid var(--line-soft); }
 .automation-progress-row > [role='status'] { grid-column: 1 / -1; }

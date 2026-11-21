@@ -69,7 +69,7 @@ export const AUTHORED_ICON_DEFINITIONS = {
       }]
     ],
     design: {
-      rest: "Filled envelope with a recessed flap. The uninterrupted lower face carries the Session Inbox count.",
+      rest: "Filled envelope with a recessed flap and a clear lower face.",
       motion: { kind: "still", animation: "none", description: "Static envelope.", trigger: "Session Messages button." }
     }
   },

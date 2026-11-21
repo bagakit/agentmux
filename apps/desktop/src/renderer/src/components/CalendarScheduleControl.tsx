@@ -10,17 +10,18 @@ import { ScheduleCreateForm } from './ScheduleCreateForm'
 import { useAppStore } from '../store'
 import { resolveAutomationPreferences, automationCalendarTimezone } from '../../../shared/automation-preferences'
 
-export type CalendarScheduleStatus = 'inactive' | 'active' | 'paused' | 'unconfirmed' | 'save-unconfirmed'
+export type CalendarScheduleStatus = 'checking' | 'not-configured' | 'inactive' | 'active' | 'paused' | 'unconfirmed' | 'save-unconfirmed'
 type AutomationEditor = 'new' | 'progress' | 'request'
 const CreateIcon = semanticIconComponent('action.create')
 const EditIcon = semanticIconComponent('action.edit')
 const BackIcon = semanticIconComponent('navigation.back')
 
 /** Session and sourced-Idea arrangements share the same rows, form and operation owner. */
-export function CalendarScheduleControl({ target, onStatusChange, initialMessage, initialMessageContext, onMessageChange, presented = true, detailsPresented = true, unified, progress, progressForm, progressConfigured }: {
+export function CalendarScheduleControl({ target, onStatusChange, initialMessage, initialMessageContext, onMessageChange, presented = true, observing = presented, detailsPresented = true, unified, progress, progressForm, progressConfigured }: {
   target: ContinuousProgressTarget; onStatusChange?: (status: CalendarScheduleStatus) => void
   initialMessage?: string; initialMessageContext?: string; onMessageChange?: (message: string) => void
   presented?: boolean
+  observing?: boolean
   /** The source stays mounted; its details start at first use and then remain retained. */
   detailsPresented?: boolean
   unified?: boolean
@@ -52,12 +53,11 @@ export function CalendarScheduleControl({ target, onStatusChange, initialMessage
       restoreFocus?.focus({ preventScroll: true })
     })
   }
-  // Retained hidden forms/status use the last observation without starting another reader.
-  const source = useScheduleRecords([{ target }], presented)
+  const source = useScheduleRecords([{ target }], observing)
   const now = useScheduleClock(presented)
   const pendingCreation = useLauncherState(state => state.drafts[draftKey]?.schedule?.pending?.action === 'create')
-  const status: CalendarScheduleStatus = pendingCreation ? 'save-unconfirmed' : source.error || !source.observed || source.records.some(record => record.lastOutcome === 'unknown')
-    ? 'unconfirmed' : source.records.some(record => record.status === 'active') ? 'active' : source.records.some(record => record.status === 'paused') ? 'paused' : 'inactive'
+  const status: CalendarScheduleStatus = pendingCreation ? 'save-unconfirmed' : source.error || source.records.some(record => record.lastOutcome === 'unknown')
+    ? 'unconfirmed' : !source.observed ? 'checking' : source.records.some(record => record.status === 'active') ? 'active' : source.records.some(record => record.status === 'paused') ? 'paused' : source.records.length ? 'inactive' : 'not-configured'
   useEffect(() => { onStatusChange?.(status) }, [status, onStatusChange])
   function renderArrangements() {
     const timezone = automationCalendarTimezone(resolveAutomationPreferences(useAppStore.getState().config?.automation))
@@ -65,6 +65,7 @@ export function CalendarScheduleControl({ target, onStatusChange, initialMessage
       <ScheduleArrangementRow key={record.loopId} schedule={record} timezone={timezone} now={now} onReceipt={source.accept} quickActions={!!unified} />)}</ol>
   }
   if (!detailsPresented) return null
+  const empty = source.observed && !source.records.length
   return <section className="calendar-schedules" aria-label={unified ? 'Agent automation' : 'Calendar arrangements'} data-schedule-state={status} data-unified={unified || undefined} hidden={!presented}>
     <div className="automation-overview" data-automation-view="overview" hidden={unified && editor !== null}>
       {presented ? <>
@@ -80,8 +81,12 @@ export function CalendarScheduleControl({ target, onStatusChange, initialMessage
         {progress ? <div className="automation-progress-row">{progress}
           {progressConfigured ? <button type="button" ref={editButton} className="automation-button automation-progress-edit" aria-label="Edit continuous progress" onClick={() => openEditor('progress')}><EditIcon size={13} aria-hidden="true" />Edit</button> : null}
         </div> : null}
-        {source.records.length ? renderArrangements()
-          : source.observed ? !(unified && pendingCreation) && <p className="continuous-progress-control__help automation-empty">{unified ? 'Schedule a message for this Agent, or keep finished work moving.' : 'No saved arrangements for this Agent.'}</p> : !source.error ? <p className="continuous-progress-control__help">Reading arrangements…</p> : null}
+        {source.records.length > 0 && renderArrangements()}
+        {empty && !unified && <p className="continuous-progress-control__help automation-empty">No saved arrangements for this Agent.</p>}
+        {empty && unified && !pendingCreation && !progress && <div className="automation-empty">
+          <strong>No automations yet</strong><p className="continuous-progress-control__help">Schedule a message or set up continuous progress.</p>
+        </div>}
+        {!source.observed && !source.error && <p className="continuous-progress-control__help">Reading arrangements…</p>}
       </> : null}
     </div>
     {unified ? <div className="automation-editor" data-automation-view="editor" hidden={editor === null}>

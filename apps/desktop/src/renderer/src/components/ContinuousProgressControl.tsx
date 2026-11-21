@@ -36,8 +36,10 @@ type ContinuousProgressControlProps = {
   presented?: boolean
   /** Visibility controls presentation work without discarding retained forms. */
   visible?: boolean
+  /** The original status is also consumed by the visible mailbox entry. */
+  observing?: boolean
 } & ({ session: ContinuousProgressSession; original?: never } | { original: OriginalContinuousProgressControl; session?: never })
-export function ContinuousProgressControl({ session, original, targetName, onStatusChange, presented = true, visible = presented }: ContinuousProgressControlProps) {
+export function ContinuousProgressControl({ session, original, targetName, onStatusChange, presented = true, visible = presented, observing = visible }: ContinuousProgressControlProps) {
   const displayPath = usePathDisplay()
   const target = useMemo(() => original?.target ?? { hostId: session!.control.hostId, agentSessionId: session!.control.agentSessionId,
     providerId: session!.providerId, workspacePath: session!.workspacePath },
@@ -64,7 +66,7 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
   const [observationError, setObservationError] = useState<string>()
   const [actionNotice, setActionNotice] = useState<string>()
   const [busy, setBusy] = useState(false)
-  const [calendarStatus, setCalendarStatus] = useState<ContinuousProgressStatus>('unconfirmed')
+  const [calendarStatus, setCalendarStatus] = useState<ContinuousProgressStatus>('checking')
   const [interval, setInterval] = useState(() => String(initialDefaults.progressIntervalMs / 60_000))
   const [prompt, setPrompt] = useState(initialDefaults.progressPrompt)
   const [bindSource, setBindSource] = useState(false)
@@ -93,7 +95,7 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
     setPrompt(draft?.prompt ?? retained?.prompt ?? form.current.defaults.progressPrompt); setInterval(draft?.interval ?? String((retained?.intervalMs ?? form.current.defaults.progressIntervalMs) / 60_000)); setBindSource(false); setSourceRoot(''); setSourceId(''); setReaderPath('')
   }, [target])
   useEffect(() => {
-    if (!visible) return
+    if (!observing) return
     let alive = true, reading = false, reread = false
     const refresh = async () => {
       if (!alive || document.hidden) return
@@ -120,7 +122,7 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
     const visibility = () => { void refresh() }
     document.addEventListener('visibilitychange', visibility)
     return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', visibility) }
-  }, [target, targetKey, visible, progressApi])
+  }, [target, targetKey, observing, progressApi])
   async function run(action: () => Promise<ContinuousProgressLoop>, onFailure?: (error: unknown) => void) {
     if (busy) return
     const captured = target, before = ++updates.current
@@ -157,10 +159,13 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
     setBindSource(false); setSourceRoot(''); setSourceId(''); setReaderPath('')
     editBasis.current = undefined
   }, [target, loop?.loopId, observedTarget])
-  const status: ContinuousProgressStatus = pendingRequest || previousRequests?.some(request => request.dispatch !== 'prepared') || error || observationError || displayed?.lastOutcome === 'unknown' || observedTarget !== target
-    ? 'unconfirmed' : loop?.status === 'active' ? 'active' : loop?.status === 'paused' ? 'paused' : 'inactive'
-  const combinedStatus = original ? status : calendarStatus === 'save-unconfirmed' ? calendarStatus
-    : [status, calendarStatus].includes('unconfirmed') ? 'unconfirmed' : [status, calendarStatus].includes('active') ? 'active' : [status, calendarStatus].includes('paused') ? 'paused' : 'inactive'
+  const status: ContinuousProgressStatus = pendingRequest || previousRequests?.some(request => request.dispatch !== 'prepared') || error || observationError || displayed?.lastOutcome === 'unknown'
+    ? 'unconfirmed' : observedTarget !== target ? 'checking' : loop?.status === 'active' ? 'active' : loop?.status === 'paused' ? 'paused' : displayed ? 'inactive' : 'not-configured'
+  const sources = [status, calendarStatus]
+  const combinedStatus = original ? (status === 'not-configured' ? 'inactive' : status) : calendarStatus === 'save-unconfirmed' ? calendarStatus
+    : sources.includes('unconfirmed') ? 'unconfirmed' : sources.includes('checking') ? 'checking'
+    : sources.includes('active') ? 'active' : sources.includes('paused') ? 'paused'
+    : sources.includes('inactive') ? 'inactive' : 'not-configured'
   useEffect(() => { onStatusChange?.(combinedStatus) }, [onStatusChange, combinedStatus])
   async function performRequest(request: ProgressRequest) {
     const captured = target
@@ -317,7 +322,8 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
       setConflict(false); setSaveNotice('Latest saved settings are available in the automation details. Your draft is kept; save again to apply it.' + (pendingUpdate ? ' The previous save remains unconfirmed below.' : ''))
     } catch (failure) { if (current.current === captured) setSaveNotice(presentError(failure)) }
   }
-  const progress = displayed || status === 'unconfirmed' ? <>
+  const progress = status === 'checking' ? <p className="continuous-progress-control__help" role="status">Checking continuous progress…</p>
+    : displayed || status === 'unconfirmed' ? <>
     {status === 'unconfirmed' ? <p className="continuous-progress-control__notice" role="status">Automatic progress is unconfirmed. {observedTarget !== target && !observationError ? 'Waiting for loop status. ' : ''}Manual input follows terminal readiness.{observationError ? ` ${observationError}` : ''}</p> : null}
     <details className="continuous-progress-control__details" data-progress-details="interval" onToggle={event => event.stopPropagation()}>
       <summary><span className="automation-progress__title">Continuous progress</span> <span className="automation-state" data-state={status}>{status === 'unconfirmed' ? 'Unconfirmed' : displayed?.status === 'stopped' ? 'Stopped' : status === 'inactive' ? 'Not enabled' : status === 'active' ? 'Active' : 'Paused'}</span>{displayed ? <><small className="automation-progress__summary">{displayed.prompt.split('\n')[0]}</small><small className="automation-progress__cadence">Every {displayed.intervalMs / 60000} min</small></> : null}</summary>
@@ -384,7 +390,7 @@ export function ContinuousProgressControl({ session, original, targetName, onSta
     </section> : null}
     {presented && previousRequests?.length ? <details><summary>Retained progress requests</summary>{previousRequests.map(request =>
       <div key={request.input.operationId}><p>{request.dispatch === 'prepared' ? 'Not dispatched.' : 'Original result remains unconfirmed.'}</p><code>{request.input.operationId}</code><pre className="continuous-progress-control__prompt">{JSON.stringify(request.input, null, 2)}</pre></div>)}</details> : null}
-    {original ? <>{presented ? progress : null}{presented ? progressForm : null}<p className="continuous-progress-control__help">Calendar schedules are not connected through this original Session route.</p></> : <CalendarScheduleControl target={target} onStatusChange={setCalendarStatus} presented={visible} detailsPresented={presented} unified
+    {original ? <>{presented ? progress : null}{presented ? progressForm : null}<p className="continuous-progress-control__help">Calendar schedules are not connected through this original Session route.</p></> : <CalendarScheduleControl target={target} onStatusChange={setCalendarStatus} presented={visible} observing={observing} detailsPresented={presented} unified
       progressConfigured={!!loop}
       progress={presented ? progress : null} progressForm={presented ? progressForm : null} />}
     {presented ? <>
