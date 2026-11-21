@@ -107,6 +107,7 @@ it.each([
   ['permission', 'bytes-accepted', false, '权限答复已送入终端，采用待确认'],
   ['permission', 'hook-written', false, '权限答复已写入原请求通道'],
   ['permission', 'acp-acknowledged', false, '权限答复已获原协议确认'],
+  ['question', 'native-rpc-written', false, '问题答复已写入原生 RPC 连接，采用待确认'],
   ['permission', 'unknown', false, '权限答复的送达尚未确认'],
   ['question', 'bytes-accepted', true, '问题答复对应的原请求已结束']
 ] as const)('a recorded %s response keeps original delivery %s and completion %s distinct', async (responseKind, delivery, nativeCompleted, expected) => {
