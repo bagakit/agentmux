@@ -1,5 +1,5 @@
 import { fixtureEpoch as _followupFixtureEpoch } from '../../../test/fixture-values.mjs'
-import { appendFile, writeFile } from 'node:fs/promises'
+import { appendFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { nativeHistoryFixture, jsonl } from './fixtures/native-history-session.js'
@@ -172,6 +172,30 @@ it('uses a signed relative older cursor and can reopen the same accepted result 
   if (recovered.kind !== 'complete') throw Error('Full recovery frame did not complete')
   expect(recovered.snapshot.units).toEqual(accepted.units)
   expect(recovered.snapshot.window.revision).toBe(accepted.window.revision)
+})
+
+it('delivers source coverage changes with only retained base ranges', async () => {
+  const f = await fixture(16, 0)
+  const original = f.snapshot
+  const changed = async (base: ConversationWindowSnapshot) => {
+    const page = await f.rpc.call('agent.conversation.changes', {
+      ...f.ref, view: requestRelativeConversationView(base.window.view!), checkpoint: base.window.checkpoint, limit: 100
+    })
+    expect(page.update).toMatchObject({ kind: 'relative', base: { id: base.window.id, revision: base.window.revision } })
+    expect(page.items).toEqual([{ kind: 'base', from: 0, count: 16 }])
+    const result = consumeConversationWindowPage(page, undefined, base)
+    if (result.kind !== 'complete') throw Error('The original coverage change did not complete')
+    expect(result.snapshot.units.every((unit, index) => unit === original.units[index])).toBe(true)
+    expect(result.snapshot.window.checkpoint).toEqual(base.window.checkpoint)
+    return result.snapshot
+  }
+  await rename(f.path, f.path + '.retained')
+  let missing: ConversationWindowSnapshot
+  try { missing = await changed(original) }
+  finally { await rename(f.path + '.retained', f.path) }
+  expect(missing.coverage.find(source => source.source.kind === 'native')).toMatchObject({ current: 'unavailable' })
+  const restored = await changed(missing)
+  expect(restored.coverage.find(source => source.source.kind === 'native')).toMatchObject({ current: 'complete-through-cut', gaps: [] })
 })
 
 it('keeps a captured-only original readable across a Hosted connection and a later real captured append', async () => {
