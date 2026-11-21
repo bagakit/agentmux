@@ -231,7 +231,8 @@ export async function moteChatJourneyFixture(strangerMessageLimit = 1, conversat
   const prepare = vi.fn<MoteChatAgentPort['prepare']>(async input => {
     wire.trace.push('prepare')
     const retained = (await services.ingress!.list({ connectionId: 'original-bot' })).ingresses
-    expect(retained.some(record => record.kind !== 'action' && record.conversationKind === 'direct' && record.state === 'received')).toBe(true)
+    expect(retained.some(record => record.kind !== 'action' && record.conversationKind === (input.generation.conversationKind ?? 'direct') &&
+      record.externalConversationId === input.generation.externalConversationId && record.state === 'received')).toBe(true)
     return desktopAgents.prepare(input)
   })
   const agents = { ...desktopAgents, prepare }

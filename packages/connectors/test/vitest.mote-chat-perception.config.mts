@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { relative, resolve } from 'node:path'
 const root = native.root!
 const mutations: Record<string, { path: string; before: string; after: string }> = {
+  'group-route-disconnect': { path: 'packages/connectors/src/connection-services.ts', before: 'if (record.group?.mote && !record.group.target) {', after: 'if (false && record.group?.mote && !record.group.target) {' },
   'member-gate': { path: 'packages/connectors/src/mote-chat.ts', before: "if (!member) fail('CONTROL_PERMISSION_DENIED'", after: "if (false) fail('CONTROL_PERMISSION_DENIED'" },
   'serving-agent-gate': { path: 'packages/connectors/src/mote-chat.ts', before: 'if (hostId && this.store.generationBySession(agentSessionId)?.generation.executionHostId === hostId)', after: 'if (false)' },
   'generation-host': { path: 'packages/connectors/src/mote-chat.ts', before: '?.generation.executionHostId === hostId)', after: ')' },

@@ -33,6 +33,78 @@ const refused = async (f: Journey, ...args: Parameters<Journey['cliRaw']>) => {
   return result.stdout + result.stderr
 }
 
+it('routes authorized group requests into one durable Mote Thread and publishes the answer to its original room', async () => {
+  const f = await journey(0, 1, 'headless', false, 'claude', undefined, undefined, 'signed-room')
+  const message = (id: string, roomKey = 'group/original', actor = f.creator, addressing: 'response' | 'broadcast' | 'mention' = 'response') =>
+    ({ ...f.message(id, actor), roomKey, nativeKind: 'group' as const, addressing })
+  expect(await f.wire.post(message('ambient', 'group/original', f.creator, 'broadcast'))).toBe(202)
+  expect(await f.wire.post(message('denied', 'group/original', f.guest))).toBe(202)
+  await vi.waitFor(async () => {
+    const records = await f.records()
+    expect(records.find(row => row.externalMessageId === 'message/ambient')?.state).toBe('refused')
+    expect(records.find(row => row.externalMessageId === 'message/denied')).toMatchObject({ state: 'refused', code: 'INGRESS_ACTOR_NOT_AUTHORIZED' })
+  })
+  expect(f.start).not.toHaveBeenCalled()
+
+  const first = message('group-first', 'group/original', f.creator, 'mention'), concurrent = message('group-second')
+  expect(await Promise.all([f.wire.post(first), f.wire.post(concurrent), f.wire.post(first)])).toEqual([202, 202, 202])
+  const left = await f.claimed('group-first'), right = await f.claimed('group-second')
+  const session = left.input!.agentSessionId
+  expect(right.input!.agentSessionId).toBe(session)
+  expect(f.start).toHaveBeenCalledTimes(1)
+  expect((await f.records()).filter(record => record.externalMessageId === 'message/group-first')).toHaveLength(1)
+  expect(await f.sdk.call('space.mote.chat.history', { target: f.target, conversationKind: 'group' })).toMatchObject({ generations: [{ agentSessionId: session, externalConversationId: first.roomKey, conversationKind: 'group' }], next: null })
+  expect(await f.cli('history', { target: f.target, conversationKind: 'group' })).toMatchObject({ generations: [{ agentSessionId: session, externalConversationId: first.roomKey }], next: null })
+  expect(await f.sdk.call('space.mote.chat.history', { target: f.target })).toEqual({ generations: [], next: null })
+  await f.reply(session, 'mote-group-original-answer', 'Answer for the original group')
+  await vi.waitFor(() => expect(f.wire.effects).toContainEqual(expect.objectContaining({ room: first.roomKey, text: 'Answer for the original group' })), { timeout: 5_000 })
+  const diagnostic = await f.cli('diagnose', { target: f.target, conversationKind: 'group' })
+  expect(diagnostic.incoming.rows).toContainEqual(expect.objectContaining({ state: 'refused', code: 'INGRESS_ACTOR_NOT_AUTHORIZED' }))
+  expect(diagnostic.publications).toHaveLength(1)
+
+  await f.restart()
+  expect(await f.wire.post(message('group-after-reopen'))).toBe(202)
+  expect((await f.claimed('group-after-reopen')).input!.agentSessionId).toBe(session)
+  expect(await f.wire.post(message('separate-group', 'group/separate'))).toBe(202)
+  expect((await f.claimed('separate-group')).input!.agentSessionId).not.toBe(session)
+  expect(f.start).toHaveBeenCalledTimes(2)
+  expect(await f.sdk.call('connection.application.access.configure', { operationId: 'group-member-input', grantId: 'original-group-member',
+    connectionId: 'original-bot', expectedConnectionRevision: 1, expectedRevision: null, actor: f.guest, state: 'active', capabilities: ['input'] })).toMatchObject({ state: 'applied' })
+  expect(await f.wire.post(message('group-member-request', first.roomKey, f.guest))).toBe(202)
+  expect((await f.claimed('group-member-request')).input).toMatchObject({ agentSessionId: session, author: { grantSource: 'application', grantId: 'original-group-member' } })
+  expect(f.start).toHaveBeenCalledTimes(2)
+  const { configuration } = await f.cli('inspect', { target: f.target })
+  const changeGroups = (enabled: boolean, expectedRevision: number) => f.cli('configure', { operationId: 'groups-' + enabled, target: f.target,
+    expectedRevision, expectedConnectionRevision: 1, values: { ...configuration.values, groupsEnabled: enabled } })
+  const paused = await changeGroups(false, configuration.revision)
+  expect(await f.wire.post(message('while-group-paused'))).toBe(202)
+  await vi.waitFor(async () => {
+    const record = (await f.records()).find(row => row.externalMessageId === 'message/while-group-paused')
+    expect(record?.state).toBe('refused')
+    expect(record?.input).toBeUndefined()
+  })
+  await changeGroups(true, paused.configuration.revision)
+  expect(await f.wire.post(message('group-after-enable'))).toBe(202)
+  expect((await f.claimed('group-after-enable')).input!.agentSessionId).toBe(session)
+  expect((await f.records()).find(row => row.externalMessageId === 'message/while-group-paused')?.state).toBe('refused')
+  expect(f.start).toHaveBeenCalledTimes(2)
+})
+
+it('leaves an ordinary group binding in charge when it is active or paused', async () => {
+  const f = await journey(0, 60_000, 'headless', false, 'claude', undefined, 'bound', 'signed-room')
+  const binding = await f.shareMain(), starts = f.start.mock.calls.length
+  expect(await f.sdk.call('connection.application.access.configure', { operationId: 'ordinary-input', grantId: 'ordinary-member',
+    connectionId: 'original-bot', expectedConnectionRevision: 1, expectedRevision: null, actor: f.creator, state: 'active', capabilities: ['input'] })).toMatchObject({ state: 'applied' })
+  const message = (id: string) => ({ ...f.message(id), roomKey: binding.externalConversationId, nativeKind: 'group' as const, addressing: 'mention' as const })
+  expect(await f.wire.post(message('ordinary-active'))).toBe(202)
+  expect((await f.claimed('ordinary-active')).input).toMatchObject({ agentSessionId: binding.agentSessionId, author: { bindingId: binding.bindingId } })
+  expect(await f.sdk.call('connection.binding.pause', { operationId: 'pause-original', bindingId: binding.bindingId, expectedRevision: binding.revision })).toMatchObject({ state: 'applied' })
+  expect(await f.wire.post(message('ordinary-paused'))).toBe(202)
+  await vi.waitFor(async () => expect((await f.records()).find(row => row.externalMessageId === 'message/ordinary-paused')).toMatchObject({ state: 'refused', group: { target: null } }))
+  expect(await f.sdk.call('space.mote.chat.history', { target: f.target, conversationKind: 'group' })).toEqual({ generations: [], next: null })
+  expect(f.start).toHaveBeenCalledTimes(starts)
+})
+
 it('reads one application’s intake in receive order with a bounded count, never another application', async () => {
   const f = await ingressFixture(); cleanup.push(() => f.close())
   const other = { ...config.application, appId: 'second-app' }

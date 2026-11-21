@@ -3,7 +3,7 @@ import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { ConnectionAdapter, ConnectionIngressTransport, PublicationAdapter, VerifiedIngressEvent } from '../../src/index.js'
 
-export type SignedRoomMessage = { deliveryKey: string; recordKey: string; roomKey: string; person: string; text: string; addressing: 'broadcast' | 'response' }
+export type SignedRoomMessage = { deliveryKey: string; recordKey: string; roomKey: string; person: string; text: string; addressing: 'broadcast' | 'response' | 'mention' }
 const observation = (authenticated: boolean) => ({ authentication: authenticated ? { state: 'ready' as const } : { state: 'unknown' as const, reason: 'not-tested' as const },
   transport: { state: 'ready' as const }, intake: { state: 'ready' as const }, delivery: { state: 'unknown' as const, reason: 'not-started' as const } })
 
@@ -38,11 +38,11 @@ export function signedRoomAdapter(adapterId = 'signed-room') {
       const expected = createHmac('sha256', signingKey).update(raw).digest()
       if (typeof proof !== 'string' || !/^[0-9a-f]{64}$/u.test(proof) || !timingSafeEqual(expected, Buffer.from(proof, 'hex'))) throw new Error('Private signature mismatch')
       const message = JSON.parse(raw) as SignedRoomMessage
-      if (!['broadcast', 'response'].includes(message.addressing)) throw new Error('Unknown addressing fact')
+      if (!['broadcast', 'response', 'mention'].includes(message.addressing)) throw new Error('Unknown addressing fact')
       authenticated = true
       return { eventId: message.deliveryKey, messageId: message.recordKey, externalConversationId: message.roomKey,
         actor: { application: config.application, idType: 'email', userId: message.person }, body: message.text,
-        selection: message.addressing === 'response' ? 'reply' : 'message' }
+        selection: message.addressing === 'response' ? 'reply' : message.addressing === 'mention' ? 'mention' : 'message' }
     } },
     transport: { start: async ({ credential, signal, receive }) => {
       if (credential !== 'fixture-signing-key') throw new Error('Wrong original credential')
