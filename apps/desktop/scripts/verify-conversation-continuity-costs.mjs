@@ -121,6 +121,11 @@ async function compare(input, expectedCandidate) {
   assert.equal(new Set(filenames).size, filenames.length, 'Each side must have its own executed trial')
   const receipts = await Promise.all(pairs.map(pair => Promise.all([pair.baseline, pair.candidate].map(async file =>
     JSON.parse(await readFile(path.resolve(path.dirname(input), file), 'utf8'))))))
+  const executions = receipts.flat().sort((left, right) => left.startedAt - right.startedAt)
+  for (let index = 1; index < executions.length; index++) {
+    assert.ok(executions[index - 1].completedAt <= executions[index].startedAt,
+      'Each paired trial must come from a distinct execution with a non-overlapping interval')
+  }
   assert.equal(new Set(receipts.map(([baseline]) => baseline.candidate)).size, 1)
   assert.equal(new Set(receipts.map(([, candidate]) => candidate.candidate)).size, 1)
   const candidateCommit = receipts[0][1].candidate
@@ -132,7 +137,6 @@ async function compare(input, expectedCandidate) {
       assert.notEqual(candidate.candidate, baseline.candidate)
       assert.deepEqual(candidate.harness, baseline.harness)
       assert.equal(candidate.electron, baseline.electron)
-      assert.ok(candidate.completedAt <= baseline.startedAt || baseline.completedAt <= candidate.startedAt, 'Paired trial workloads must not overlap')
       return { baseline, candidate }
     })
     assert.ok(trials.some(pair => pair.baseline.startedAt < pair.candidate.startedAt) &&
@@ -145,10 +149,10 @@ async function compare(input, expectedCandidate) {
 }
 
 if (import.meta.main) {
-  const [option, input, binding, ...extra] = process.argv.slice(2)
-  assert.ok(option === '--input' && input && (binding === undefined || binding === '--require-current-head') && !extra.length,
-    'Usage: node verify-conversation-continuity-costs.mjs --input FILE [--require-current-head]')
-  const expectedCandidate = binding ? execFileSync('git', ['rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' }).trim() : undefined
+  const [option, input, mode, ...extra] = process.argv.slice(2)
+  assert.ok(option === '--input' && input && (mode === undefined || mode === '--offline') && !extra.length,
+    'Usage: node verify-conversation-continuity-costs.mjs --input FILE [--offline]')
+  const expectedCandidate = mode === '--offline' ? undefined : execFileSync('git', ['rev-parse', '--verify', 'HEAD'], { encoding: 'utf8' }).trim()
   const result = await compare(path.resolve(input), expectedCandidate)
   console.log(JSON.stringify(result, null, 2))
   assert.ok(result.passed, 'Conversation cost regressed consistently beyond the observed baseline range')
