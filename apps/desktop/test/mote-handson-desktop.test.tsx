@@ -127,6 +127,32 @@ it('keeps the same Composer and project navigation after moving the original Age
   expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
 })
 
+it('keeps the original Project name and never substitutes another execution Zone of the same Project', async () => {
+  const root = moteConfig.workspaces.find(workspace => workspace.id === 'project')!
+  const checkout = { ...root, id: 'release-checkout', name: 'Release checkout', kind: 'worktree' as const,
+    repoPath: root.path, path: root.path + '/release-checkout', branch: 'release' }
+  useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [...state.config!.workspaces, checkout] },
+    layouts: { ...state.layouts, [checkout.id]: createWorkspaceLayout('release-group') } }))
+  const project = handsonProjectChoices(useAppStore.getState()).find(choice => choice.value.displayWorkspaceId === checkout.id)!.value
+  expect(project.spaceId).toBe(record.project.spaceId)
+  expect(project.zoneId).not.toBe(record.project.zoneId)
+  const previous = { ...project, groupId: 'release-group', workspaceId: checkout.id, tabId: 'removed-release-tab', regionId: 'removed-release-agent' }
+  record = { ...record, project, address: previous }
+  await app.mount(); await floatingThreads()
+  const row = document.querySelector<HTMLButtonElement>('.mote-handson-thread-row')!
+  expect(row.textContent).toContain('Project ·')
+  expect(row.textContent).not.toContain(checkout.name)
+  await moteClick(row)
+  expect(detail().querySelector('[data-mote-session-conversation]')?.getAttribute('data-mote-session-conversation')).toBe(JSON.stringify(agent))
+  const before = useAppStore.getState()
+  await moteClick(button(detail(), '在项目中打开'))
+  expect(useAppStore.getState().workbenchSpaceSelection, 'the other execution Zone must not become the navigation target').toEqual(before.workbenchSpaceSelection)
+  expect(detail().textContent).toContain('Handson · Project')
+  expect(detail().textContent).toContain('原项目位置尚未确认')
+  expect(detail().querySelector('[contenteditable]')).toBeNull()
+  expect(useAppStore.getState().sessions).toBe(before.sessions)
+})
+
 it('offers the original default Group for an existing Project with an unopened layout', () => {
   const state = useAppStore.getState()
   const { project: _old, ...layouts } = state.layouts
