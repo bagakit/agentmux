@@ -38,7 +38,7 @@ function sameWork(before: ReturnType<typeof useAppStore.getState>) {
   expect(after.config).toBe(before.config); expect(after.agentComposerDrafts).toBe(before.agentComposerDrafts)
   expect(after.sessions.find(session => session.id === app.originalAgent.id)!.control).toBe(before.sessions.find(session => session.id === app.originalAgent.id)!.control)
 }
-it('keeps Mesh directory search available before loading and isolates a failed editor inside actual App', async () => {
+it('keeps the Mesh catalog available and retries the original failed field inside actual App', async () => {
   expect(entry.evaluations).toBe(0); entry.mode = 'failed'; entry.attempts = 0
   expect(settingsCatalog.searchResults('Mesh network overview').some(result => result.module.id === 'hosts')).toBe(true)
   expect(settingsCatalog.channelEntries.length).toBeGreaterThan(0); expect(entry.evaluations).toBe(0)
@@ -50,11 +50,25 @@ it('keeps Mesh directory search available before loading and isolates a failed e
   const back = [...app.host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Back to Overview')!
   await act(async () => back.click()); expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'overview', visible: true })
   await openMesh(); await app.settle(); expect(entry.attempts).toBe(1)
+  const retry = [...app.host.querySelectorAll<HTMLButtonElement>('[data-settings-editor-state="failed"] button')]
+    .find(button => button.textContent === 'Try Again')
+  expect(retry).toBeDefined()
+  entry.mode = 'held'
+  await act(async () => { retry!.focus(); retry!.click() })
+  await app.until(() => Boolean(app.host.querySelector('[data-settings-editor-state="loading"]')))
+  expect(entry.attempts).toBe(2)
+  expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'hosts', visible: false })
+  await act(async () => entry.release!())
+  const field = () => app.host.querySelector('[data-settings-field="mesh-paths"][data-settings-search-highlight]')
+  await app.until(() => Boolean(field()))
+  expect(document.activeElement).toBe(field())
+  expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'hosts', visible: true })
   expect(controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0]); sameWork(before)
 })
 
 it('waits for the actual delayed Host in public Settings navigation and retains its editor draft through hiding and closing', async () => {
   entry.mode = 'held'; entry.attempts = 0
+  const previousEvaluations = entry.evaluations
   useAppStore.setState(state => ({ config: { ...state.config!, hosts: [...state.config!.hosts,
     { id: 'mesh-draft', kind: 'ssh', label: 'Original draft device', hostname: 'unprepared.invalid' }] } }))
   const before = useAppStore.getState(); let pending!: Promise<unknown>, settled = false
@@ -70,7 +84,7 @@ it('waits for the actual delayed Host in public Settings navigation and retains 
   expect(receipt.overlays.settingsPage).toMatchObject(receipt.overlays.settingsPage!.visible
     ? { sectionId: 'hosts', hostId: 'local' } : { sectionId: 'network-node', hostId: null })
   expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'hosts', visible: true, hostId: 'local' })
-  expect(entry.evaluations).toBe(1)
+  expect(entry.evaluations).toBe(previousEvaluations + 1)
   await openNode('connection', 'mesh-draft'); await ready()
   const mesh = app.host.querySelector('[data-cluster-page="node"]'), input = app.host.querySelector<HTMLInputElement>('[data-host-name]')!
   expect(input).not.toBeNull()

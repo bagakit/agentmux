@@ -10,7 +10,7 @@ const nodeContribution = 'apps/desktop/src/renderer/src/components/settings/modu
 const nodeEditor = 'apps/desktop/src/renderer/src/components/settings/ClusterNodeSettingsPane.tsx'
 const panel = 'apps/desktop/src/renderer/src/components/SettingsPanel.tsx'
 const inverse = process.env.AGENTMUX_MESH_ENTRY_INVERSE
-if (inverse && !['eager-editor', 'unmount-hidden', 'skip-field-ready'].includes(inverse)) throw Error('Unknown Mesh entry inverse')
+if (inverse && !['eager-editor', 'unmount-hidden', 'skip-field-ready', 'skip-load-retry', 'stop-after-load-failure'].includes(inverse)) throw Error('Unknown Mesh entry inverse')
 export default defineConfig({ ...base, cacheDir: '.tmp/mesh-settings-entry-vitest', plugins: [{
   name: 'original-mesh-entry-proof', enforce: 'pre', transform(source, id) {
     const path = relative(process.cwd(), id.split('?')[0]!)
@@ -31,6 +31,8 @@ export default defineConfig({ ...base, cacheDir: '.tmp/mesh-settings-entry-vites
     if (path === editor || path === nodeEditor) code += '\n;if ((globalThis as any).__agentmuxMeshEntryFixture) (globalThis as any).__agentmuxMeshEntryFixture.evaluations++\n'
     let before: string | undefined, after: string | undefined
     if (path === entry && inverse === 'unmount-hidden') { before = "if (entry?.status === 'loaded') return"; after = "if (props.active && entry?.status === 'loaded') return" }
+    if (path === entry && inverse === 'skip-load-retry') { before = 'onClick={entry.retry}'; after = 'onClick={() => {}}' }
+    if (path === panel && inverse === 'stop-after-load-failure') { before = "const pendingEditor = '[data-settings-editor-state]'"; after = `const pendingEditor = '[data-settings-editor-state="loading"]'` }
     if (path === panel && inverse === 'skip-field-ready') { before = 'observer = new MutationObserver(reveal)'; after = 'observer = new MutationObserver(() => {})' }
     if (before !== undefined) { if (code.split(before).length !== 2) throw Error('One original owner inverse required'); code = code.replace(before, after!) }
     if (process.env.AGENTMUX_MESH_ENTRY_LOADED) appendFileSync(process.env.AGENTMUX_MESH_ENTRY_LOADED,
