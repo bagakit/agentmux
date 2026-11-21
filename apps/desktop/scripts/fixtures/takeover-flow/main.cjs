@@ -21,7 +21,7 @@ app.whenReady().then(async()=>{try{
  const size=async(width,height)=>{win.setContentSize(width,height);await wait(`innerWidth===${width}&&innerHeight===${height}`);await paint()}
  const click=async expression=>{const point=await read(`(()=>{const e=${expression};if(!e)throw Error('Missing actual flow control');e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2,hit:e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}})()`);assert.equal(point.hit,true,'Flow control is actually visible');for(const type of ['mousePressed','mouseReleased'])await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type,x:point.x,y:point.y,button:'left',clickCount:1});await paint()}
  const text=label=>click(`([...document.querySelectorAll('.session-takeover button,[role=menuitem]')].find(n=>n.textContent.trim()===${JSON.stringify(label)}))`)
- const frame=async(file,label,delay=300)=>{await paint();await new Promise(done=>setTimeout(done,delay));const geometry=await read(`(()=>{const e=document.querySelector('.session-takeover'),r=e?.getBoundingClientRect();return{width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth,stage:r?{x:r.x,y:r.y,right:r.right,bottom:r.bottom}:null,facts:takeoverFlowProbe.facts()}})()`);assert.ok(geometry.documentWidth<=geometry.width+1,'No document overflow');if(geometry.stage){assert.ok(geometry.stage.x>=-1&&geometry.stage.right<=geometry.width+1);assert.ok(geometry.stage.y>=-1&&geometry.stage.bottom<=geometry.height+1)}assert.deepEqual(geometry.facts.forbidden,[]);await fs.writeFile(path.join(evidence,file),(await win.webContents.capturePage()).toPNG());report.frames.push({file,label,geometry})}
+ const frame=async(file,label,delay=300)=>{await paint();await new Promise(done=>setTimeout(done,delay));const geometry=await read(`(()=>{const e=document.querySelector('.session-takeover'),r=e?.getBoundingClientRect();return{width:innerWidth,height:innerHeight,documentWidth:document.documentElement.scrollWidth,stage:r?{x:r.x,y:r.y,right:r.right,bottom:r.bottom}:null,facts:takeoverFlowProbe.facts()}})()`);assert.ok(geometry.documentWidth<=geometry.width+1,'No document overflow');if(geometry.stage){assert.ok(geometry.stage.x>=-1&&geometry.stage.right<=geometry.width+1);assert.ok(geometry.stage.y>=-1&&geometry.stage.bottom<=geometry.height+1)}if(await read('Boolean(document.querySelector(".session-takeover__promotion-art"))'))assert.equal(await read(`(()=>{const img=document.querySelector('.session-takeover__promotion-art'), bounds=img.getBoundingClientRect(), hero=img.parentElement.getBoundingClientRect();return getComputedStyle(img).objectFit==='contain'&&bounds.height>0&&bounds.top>=hero.top-1&&bounds.bottom<=hero.bottom+1&&bounds.right<=hero.right+1})()`),true,'The complete artwork fits inside its banner');assert.deepEqual(geometry.facts.forbidden,[]);await fs.writeFile(path.join(evidence,file),(await win.webContents.capturePage()).toPNG());report.frames.push({file,label,geometry})}
  await win.loadFile(html);win.showInactive();win.webContents.debugger.attach('1.3')
  await wait('Boolean(window.takeoverFlowProbe?.ready&&document.querySelector(".agent-region-header__more"))')
  if(mode==='first'){
@@ -54,10 +54,13 @@ app.whenReady().then(async()=>{try{
  await click(`document.querySelector('.agent-region-header__more')`);await wait('Boolean(document.querySelector("[data-agent-promotion]"))')
  await frame('01-original-menu.png','Actual original Region menu uses the shared Promotion action')
  await click(`document.querySelector('[data-agent-promotion]')`);await wait('Boolean(document.querySelector(".session-takeover"))')
- await wait('Boolean(document.querySelector("[role=dialog] .promotion-window"))')
- assert.equal(await read(`(()=>{const r=document.querySelector('.session-takeover').getBoundingClientRect();return r.x===0 && r.y===0 && r.width===innerWidth && r.height===innerHeight})()`),true)
- await wait('browserStageProbe.geometry.at(-1)===false')
- await wait('browserStageProbe.published.at(-1)?.count===0 && !browserStageProbe.published.at(-1)?.warning')
+ const promotionFitsRegion = `(()=>{const stage=document.querySelector('.session-takeover--promotion'), owner=document.querySelector('[data-original-agent-region]'), local=stage?.closest('.agent-surface');if (!local || !owner.contains(stage)) return false; const a=stage.getBoundingClientRect(), b=local.getBoundingClientRect();return ['left','top','right','bottom'].every(key=>Math.abs(a[key]-b[key])<=1)&&a.width<innerWidth&&a.height<innerHeight})()`
+ assert.equal(await read(promotionFitsRegion),true,'Promotion fills only its original Agent Region')
+ const promotionAboveRegionChrome = `(()=>{const stage=document.querySelector('.session-takeover--promotion'),rect=stage.getBoundingClientRect();return [[16,16],[rect.width-18,15],[rect.width*.85,rect.height-53]].every(([x,y])=>stage.contains(document.elementFromPoint(rect.left+x,rect.top+y)))})()`
+ assert.equal(await read(promotionAboveRegionChrome),true,'Original Agent chrome stays underneath the local stage')
+ assert.equal(await read('browserStageProbe.geometry.at(-1)===true'),true,'A neighboring Browser stays visible while Promotion is open')
+ await click(`document.querySelector('[data-promotion-neighbor] button')`)
+ assert.equal(await read(`document.querySelector('[data-promotion-neighbor]').innerText.includes('Release checklist')`),true)
  await wait('document.querySelector(".session-takeover__promotion-art")?.naturalWidth > 0')
  await frame('02-promotion-entering.png','The Agent Promotion enters through the original finite workface transition',16)
  assert.equal(await read('document.querySelector(".session-takeover h2")?.textContent'), 'Continue in a Mote.')
@@ -65,10 +68,12 @@ app.whenReady().then(async()=>{try{
  assert.equal(await read(`document.querySelector('[aria-label="New Mote Executor"]').dataset.value`), 'codex')
  assert.equal(await read(`Array.from(document.querySelectorAll('.session-takeover button')).some(button=>button.textContent.trim()==='Create Mote and take over'&&!button.disabled)`), true)
  await size(540,760);await read('takeoverFlowProbe.theme(true)')
+ await wait(promotionFitsRegion)
  await frame('02-new-mote-compact.png','New Mote keeps its source Executor selected in a narrow light workface')
  await size(390,492)
  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})
  assert.equal(await read('document.querySelector(".session-takeover__content").getAnimations().length'),0)
+ await wait(promotionFitsRegion)
  await frame('02-promotion-short.png','Short light workface shows the reduced-motion artwork and choice')
  await read(`document.querySelector('.session-takeover').scrollTop = document.querySelector('.session-takeover').scrollHeight`)
  await frame('02-promotion-short-actions.png','The same short workface scrolls to its complete Mote actions')
@@ -161,6 +166,9 @@ app.whenReady().then(async()=>{try{
  await read('takeoverFlowProbe.complete()')
  await wait('Boolean(document.querySelector("[data-promotion-complete]"))')
  assert.equal(await read(`[...document.querySelectorAll('[data-promotion-complete] button')].some(button=>button.textContent==='Open new Thread'&&!button.disabled)`),true)
+ assert.equal(await read(promotionAboveRegionChrome),true,'Original Agent chrome stays underneath the celebration')
+ assert.equal(await read(`[...document.querySelectorAll('.composer-pending')].some(node=>node.checkVisibility()&&node.innerText.includes('发送结果待核实'))`),false,'The original input receipt does not draw over the local celebration')
+ assert.equal((await read('takeoverFlowProbe.facts().queue')).length,1,'The original queued input stays available')
  await frame('18-confirmed-celebration.png','The original confirmation admits one finite light sweep and Mote seal',145)
  await size(460,650);await read('takeoverFlowProbe.theme(true)')
  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]})

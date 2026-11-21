@@ -180,7 +180,7 @@ function prepareFocusFailure() {
   useAppStore.setState(state => ({ sessions: state.sessions.map(item => item.id === original.id ? { ...item, processState: 'exited' } : item) }))
 }
 function Scene() {
-  const [settings, setSettings] = useState(false)
+  const [settings, setSettings] = useState(false), [notes, setNotes] = useState(false)
   const [focus, setFocus] = useState(false), [menu, setMenu] = useState<HTMLDivElement | null>(null)
   useEffect(() => {
     const show = () => setFocus(true), hide = () => setFocus(false)
@@ -188,14 +188,21 @@ function Scene() {
     return () => { window.removeEventListener('fixture-focus', show); window.removeEventListener('fixture-focus-close', hide) }
   }, [])
   return <main style={{ height: '100vh', padding: '32px clamp(18px, 5vw, 64px)', display: 'flex', flexDirection: 'column', gap: 14, background: 'var(--surface-0)', color: 'var(--text)' }}>
-    <div data-native-browser-stage="promotion-visual-browser" aria-hidden="true" style={{ position: 'absolute', top: 70, right: 60, width: 240, height: 160, pointerEvents: 'none' }} />
     <header style={{ fontSize: 12, color: 'var(--text-3)' }}>Design workspace <span style={{ opacity: .45 }}> / </span> original work</header>
-    <section style={{ flex: 1, minHeight: 0, position: 'relative', border: '1px solid var(--line)', borderRadius: 12, overflow: 'hidden', background: 'var(--surface-1)' }}>
+    <div style={{ flex: 1, display: 'flex', gap: 12, minHeight: 0 }}>
+    <section data-original-agent-region style={{ flex: 1, minWidth: 0, minHeight: 0, position: 'relative', border: '1px solid var(--line)', borderRadius: 12, overflow: 'hidden', background: 'var(--surface-1)' }}>
       <WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, reference }}>
         <SessionPane sessionId={original.id} surfaceKind="agent" visible parked interactiveResize={false}
           linkOrigin={{ workspaceId: 'project', tabGroupId: reference.groupId, tabId: reference.tabId, regionId: reference.regionId }} />
       </WorkbenchPresentationContext.Provider>
     </section>
+    <style>{'@media (max-width: 870px) { [data-promotion-neighbor] { display: none } }'}</style>
+    <aside data-promotion-neighbor style={{ width: 182, padding: 15, border: '1px solid var(--line)', borderRadius: 12 }}>
+      <div data-native-browser-stage="promotion-visual-browser" style={{ height: 112, color: 'var(--text-2)' }}>Project references</div>
+      <button className="small-button" onClick={() => setNotes(value => !value)}>{notes ? 'Hide notes' : 'Show notes'}</button>
+      {notes ? <p>Release checklist</p> : null}
+    </aside>
+    </div>
     <footer style={{ display: 'flex', gap: 16, alignItems: 'center', fontSize: 12, color: 'var(--text-3)' }}><span>Original Session and draft stay here.</span><button className="small-button" onClick={() => setSettings(true)}>Promotion settings</button></footer>
     <div data-promotion-card style={{ display: 'contents' }}><AgentOperationFeedback subject={{ hostId: 'local', regionId: 'prepared-card-source' }} /></div>
     {focus ? <><div ref={setMenu} data-fixture-focus-menu className="composer-menu tab-context-menu focus-project-preferences" data-state="open" style={{ position: 'fixed', top: 64, right: 24, zIndex: 1000, width: 'min(340px, calc(100vw - 48px))', padding: 10 }} />

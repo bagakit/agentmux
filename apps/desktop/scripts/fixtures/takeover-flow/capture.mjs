@@ -15,6 +15,8 @@ const coreRequire = createRequire(join(root, 'packages/core/package.json'))
 export async function runTakeoverFlow(requestedEvidence) {
 const evidence = requestedEvidence ? resolve(root, requestedEvidence) : join(root, '.tmp/takeover-flow', 'visual-' + randomUUID())
 const temporary = await mkdtemp(join(tmpdir(), 'amux-takeover-flow-')), compiled = join(temporary, 'renderer')
+const mutation = process.env.AMUX_PROMOTION_STAGE_MUTANT
+assert.ok(!mutation || mutation === 'viewport')
 const hash = value => createHash('sha256').update(value).digest('hex'), inputs = {}, logs = []
 const record = async id => { const file = id.split('?')[0]; if (file.startsWith(root + '/') && !file.includes('/node_modules/') && existsSync(file)) inputs[relative(root, file)] = hash(await readFile(file)) }
 const receipt = { schema: 'agentmux.takeover-flow-native.v1', qualification: 'public-takeover-renderer-recovery-v1',
@@ -46,9 +48,18 @@ try {
     qualification: 'Existing generated-only identity source-text artifact; it has no source counterpart and is not rebuilt or replaced by this fixture.' }
   const observe = { name: 'original-takeover-source-renderer', enforce: 'pre', async transform(_source, id) { await record(id) },
     async generateBundle() { await Promise.all(this.getWatchFiles().map(record)) } }
+  const viewportMutation = { name: 'promotion-viewport-mutation', enforce: 'pre', transform(source, id) {
+    if (!id.endsWith('/components/SessionTakeoverSurface.tsx')) return
+    const target = '<section ref={surface} className='
+    assert.ok(source.includes(target), 'The mutation must hit the original stage definition')
+    const changed = source.replace(target, "<section ref={surface} style={promotion ? { position: 'fixed' } : undefined} className=")
+    receipt.mutation = { name: mutation, original: hash(source), changed: hash(changed) }
+    return changed
+  } }
   await build({ configFile: false, root: fixture, base: './', logLevel: 'error', esbuild: { jsx: 'automatic' },
     resolve: { alias: [...Object.entries(radixOverlayAliases).map(([find, replacement]) => ({ find, replacement })), { find: /^@agentmux\/core$/u, replacement: join(fixture, 'core-exports.ts') }, ...aliases, { find: 'node:util', replacement: join(root, 'apps/desktop/scripts/lib/browser-util.mjs') }, { find: 'node:crypto', replacement: join(root, 'apps/desktop/scripts/lib/browser-crypto.mjs') }] }, define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' },
-    plugins: [observe], worker: { format: 'es', plugins: () => [observe] }, build: { target: 'esnext', outDir: compiled, emptyOutDir: true } })
+    plugins: [observe, ...(mutation ? [viewportMutation] : [])], worker: { format: 'es', plugins: () => [observe] }, build: { target: 'esnext', outDir: compiled, emptyOutDir: true } })
+  if (mutation) assert.equal(receipt.mutation?.name, mutation)
   for (const file of ['SessionPane.tsx', 'SessionTakeoverSurface.tsx', 'AgentRegionHeader.tsx', 'AgentMenuContent.tsx', 'session-takeover.ts', 'session-takeover.css', 'store.ts'])
     assert.ok(Object.keys(inputs).some(path => path.endsWith('/' + file)), 'The actual flow consumer is compiled: ' + file)
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
@@ -70,7 +81,7 @@ try {
   // The compiled private candidate remains fixed while peers work. Only changes
   // to the exercised UI/selection and spatial-file owner invalidate this proof;
   // retain other source drift rather than rerunning for unrelated services.
-  const critical = ['SessionTakeoverSurface.tsx', 'AgentOperationFeedback.tsx', 'MoteTaskAction.tsx', 'mote-task-handoff.ts', 'launcher.css', 'AgentExecutorPicker.tsx', 'SelectionField.tsx', 'WindowOverlayHost.tsx',
+  const critical = ['SessionTakeoverSurface.tsx', 'SessionPane.tsx', 'AgentRegionHeader.tsx', 'FocusContextMenu.tsx', 'AgentSessionComposer.tsx', 'SessionMailbox.tsx', 'AgentOperationFeedback.tsx', 'MoteTaskAction.tsx', 'mote-task-handoff.ts', 'launcher.css', 'AgentExecutorPicker.tsx', 'SelectionField.tsx', 'WindowOverlayHost.tsx',
     'agent-new-tab-destination.ts', 'session-takeover.ts', 'session-takeover.css', 'agent-promotion-jade.jpg', 'use-agent-promotion.tsx',
     'overlays.css', 'native-overlay-regions.ts', 'browser-stage-geometry.ts', 'spatial-state.ts', 'spatial-graph.ts', 'spatial-store-codec.ts']
   receipt.stableSourceScope = critical
