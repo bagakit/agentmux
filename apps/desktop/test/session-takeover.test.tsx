@@ -29,6 +29,8 @@ let nameOwner: AgentMuxSpatialStateStore, ownerDirectory: string
 const creations = new Map<string, Awaited<ReturnType<typeof api.sessions.creation>>>()
 const diagnostic = 'Original diagnostic ' + 'all retained details; '.repeat(100)
 vi.mock('electron', () => ({ app: {}, nativeImage: {} }))
+// These cases exercise the containing SessionPane and original operation UI.
+vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div /> }))
 function emptyProviderCatalog(options: { observation: true }): Promise<ProviderCatalogObservation>
 function emptyProviderCatalog(): Promise<AgentCatalogEntry[]>
 async function emptyProviderCatalog(options?: { observation: true }): Promise<ProviderCatalogObservation | AgentCatalogEntry[]> {
@@ -170,8 +172,9 @@ it('a custom new-agent action creates its own Agent from the same source with it
   const report = await takeOverSession({ ...source, derived }, 'fixture', () => true)
   expect(report.outcome, JSON.stringify(report.issues)).toBe('opened'); expect(report.requestId).toBe(derivedId)
   const prompt = launch.mock.calls[0]![0].prompt!
-  expect(prompt).toContain('Your task (Review this work):\nReview the changes and list concrete bugs.')
-  expect(prompt).toContain("agent context --host 'local' --session 'original'")
+  expect(prompt).toContain('<amux:ref kind="agent-context"')
+  expect(prompt).toContain('Read Host: local\nOriginal Agent Session: original')
+  expect(prompt.split('</amux:ref>').at(-1)?.trim()).toBe(derived.instruction)
   expect(prompt).not.toContain('Take over the unfinished work')
   await vi.waitFor(() => expect(useAppStore.getState().agentNames[report.agent!.agentSessionId]).toBe('Original Agent - Review this work'))
   expect(launch).toHaveBeenCalledTimes(1)
