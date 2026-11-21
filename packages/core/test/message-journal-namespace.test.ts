@@ -79,14 +79,27 @@ it('genuinely fresh concurrent owners keep one original mutex and one copy of ea
 })
 
 
-it('a real initializer crash after SQLite publication retains the original pair as unknown without reverse acknowledgement',async()=>{
+it.each(['pristine', 'legacy'] as const)('resumes the exact %s initialization after a real crash following journal publication', async source => {
  const r=await root(),path=join(r,'crash.sqlite'),loader=fileURLToPath(new URL('./helpers/message-journal-crash-loader.mjs',import.meta.url)),module=fileURLToPath(new URL('../src/agent-global-message-queue.ts',import.meta.url))
+ if (source === 'legacy') {
+  const seed = new DurableAgentMuxMessageQueue(join(r, 'source.sqlite'))
+  await seed.append(input('legacy'))
+  await writeFile(path, (await seed.readJournal()).map(record => JSON.stringify(record)).join('\n') + '\n', { mode: 0o600 })
+ }
  const script=`const{DurableAgentMuxMessageQueue}=await import(${JSON.stringify(module)});await new DurableAgentMuxMessageQueue(process.argv[1]).readJournal()`
  const child=spawn(process.execPath,['--no-warnings','--experimental-loader',loader,'--input-type=module','-e',script,path],{env:Object.fromEntries(Object.entries(process.env).filter(([key])=>!/^(AGENTMUX_|CTXMUX_)/u.test(key))),stdio:['ignore','pipe','pipe']})
  const timeout=setTimeout(()=>child.kill('SIGKILL'),10000)
  try{await Promise.race([once(child.stdout,'data').then(([bytes])=>expect(String(bytes)).toBe('published')),once(child,'exit').then(()=>{throw new Error('Initializer exited before publication fault point')})]);const exited=once(child,'exit');child.kill('SIGKILL');await exited}finally{clearTimeout(timeout);if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL')}
- const main=await readFile(path),mutex=await readFile(path+'.mutex.sqlite'),queue=new DurableAgentMuxMessageQueue(path)
- for(let retry=0;retry<2;retry++)await expect(queue.readJournal()).rejects.toMatchObject({code:'MESSAGE_QUEUE_UNAVAILABLE'})
- expect(await readFile(path)).toEqual(main);expect(await readFile(path+'.mutex.sqlite')).toEqual(mutex)
- const db=new DatabaseSync(path,{readOnly:true});try{expect(db.prepare('SELECT COUNT(*) AS n FROM records').get()?.n).toBe(0)}finally{db.close()}
+ const mutexPath = path + '.mutex.sqlite', main = await readFile(path), mutex = await readFile(mutexPath), queue = new DurableAgentMuxMessageQueue(path)
+ const [mainInode, mutexInode] = [(await lstat(path)).ino, (await lstat(mutexPath)).ino]
+ const key = { kind: 'prompt', agentSessionId: 'recipient', expectedRun: { runId: 'recipient-run' }, submissionId: 'absent' } as const
+ await expect(queue.observeInput({ key })).rejects.toMatchObject({ code: 'MESSAGE_QUEUE_UNAVAILABLE' })
+ expect(await readFile(path)).toEqual(main);expect(await readFile(mutexPath)).toEqual(mutex)
+ const reopened = new DurableAgentMuxMessageQueue(path)
+ await expect(reopened.append(input('new'))).resolves.toMatchObject({ messageId: 'new', sequence: source === 'legacy' ? 2 : 1 })
+ await reopened.append(input('new'))
+ expect((await reopened.listAfter()).map(message => message.envelope.messageId)).toEqual(source === 'legacy' ? ['legacy', 'new'] : ['new'])
+ expect((await lstat(path)).ino).toBe(mainInode)
+ expect((await lstat(mutexPath)).ino).toBe(mutexInode)
+ expect((await readdir(r)).filter(name => name.startsWith('crash.sqlite.') && name.endsWith('.tmp'))).toEqual([])
 })

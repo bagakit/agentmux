@@ -53,14 +53,25 @@ async function tests(label, pattern) {
     runtimeErrors: parsed.numRuntimeErrorTestSuites ?? 0, failures: failures.map(value => ({ name: value.fullName, messages: value.failureMessages })),
     results, loads }
 }
-function green(result) { if (result.code !== 0 || result.total !== 34 || result.passed !== 34 || result.failed !== 0 || result.runtimeErrors) throw Error('Message source gate was not a nonempty 34/34 pass: ' + JSON.stringify(result)) }
+function green(result) { if (result.code !== 0 || result.total !== 35 || result.passed !== 35 || result.failed !== 0 || result.runtimeErrors) throw Error('Message source gate was not a nonempty 35/35 pass: ' + JSON.stringify(result)) }
 function replace(source, from, to) { if (source.split(from).length !== 2) throw Error('Mutation anchor changed: ' + from); return source.replace(from, to) }
 const mutations = [
-  {id:'create-replacement-original-mutex',path:journalPath,pattern:'second-process original writer',edit:s=>replace(s,"if((await header(path))?.equals(sqliteHeader)||await hasOriginalMessageArchive(path))throw",'if(false)throw')},
-  {id:'reverse-ack-used-SQLite-main',path:journalPath,pattern:'existing unconfirmed mutex|real initializer crash',edit:s=>replace(s,"if(completed===undefined)throw new Error('The used SQLite journal", "if(false)throw new Error('The used SQLite journal")},
-  {id:'guess-empty-initialization-fresh',path:journalPath,pattern:'unconfirmed empty first-pair',edit:s=>replace(s,'if(prefix===null&&!freshMutex)throw','if(false)throw')},
-  {id:'block-original-complete-legacy',path:journalPath,pattern:'complete legacy source',edit:s=>replace(s,"  if (prefix?.equals(sqliteHeader)) {\n    if(completed===undefined)","  if(prefix!==null&&completed===undefined)throw new Error('incorrect legacy refusal')\n  if (prefix?.equals(sqliteHeader)) {\n    if(completed===undefined)")},
-  {id:'discard-confirmed-cutover-on-body-rejection',path:queuePath,pattern:'historical message with no proof',edit:s=>replace(s,"mutex?.exec(initializedMutex?'COMMIT':'ROLLBACK')","mutex?.exec('ROLLBACK')")},
+  {id:'create-replacement-original-mutex',path:journalPath,pattern:'second-process original writer',edit:s=>replace(s,"if (prefix?.equals(sqliteHeader) || await hasOriginalMessageArchive(path)) {",'if (false) {')},
+  {id:'reverse-ack-used-SQLite-main',path:journalPath,pattern:'existing unconfirmed mutex',edit:s=>replace(s,
+    "if (prefix?.equals(sqliteHeader)) throw new Error('The used SQLite journal has no confirmed original mutex. Initialization or lock ownership remains unknown.')", `if (prefix?.equals(sqliteHeader)) {
+      const used = new DatabaseSync(path, { readOnly: true }); const incarnation = validateMessageJournalIdentity(used); used.close()
+      mutex.exec('CREATE TABLE journal_format (incarnation TEXT PRIMARY KEY)')
+      mutex.prepare('INSERT INTO journal_format VALUES (?)').run(incarnation); mutex.exec('COMMIT'); return
+    }`)},
+  {id:'guess-empty-initialization-fresh',path:journalPath,pattern:'unconfirmed empty first-pair',edit:s=>replace(s,
+    "if (prefix === null) throw new AgentMuxError('The original message pair initialization is unconfirmed; its existing mutex is retained.', 'MESSAGE_QUEUE_BACKPRESSURE', 'unknown')",
+    "if (prefix === null) { reserveJournalBootstrap(mutex, { incarnation: mintObjectId(), source: 'pristine' }); mutex.exec('COMMIT'); return }")},
+  {id:'block-original-complete-legacy',path:journalPath,pattern:'complete legacy source',edit:s=>replace(s,
+    'const bootstrap = readJournalBootstrap(mutex)', "const bootstrap = readJournalBootstrap(mutex)\n  if (prefix && !prefix.equals(sqliteHeader)) throw new Error('incorrect legacy refusal')")},
+  {id:'discard-confirmed-cutover-on-body-rejection',path:journalPath,pattern:'historical message with no proof',edit:s=>replace(s,
+    "mutex.exec('DROP TABLE journal_bootstrap; COMMIT')", "mutex.exec('DELETE FROM journal_format; DROP TABLE journal_bootstrap; COMMIT')")},
+  {id:'strand-original-publication-after-crash',path:journalPath,pattern:'resumes the exact',edit:s=>replace(s,
+    'const candidate = new DatabaseSync(path, { readOnly: true })', "throw new Error('pending original publication may never resume')\n    const candidate = new DatabaseSync(path, { readOnly: true })")},
   { id: 'raw-copy-uncommitted-journal', path: journalPath, pattern: 'spilled uncommitted SQLite', edit: source => {
     const from = `          const bytes = BigInt(Number(db.prepare('PRAGMA page_size').get()!.page_size)) * BigInt(Number(db.prepare('PRAGMA page_count').get()!.page_count))
           await requireRecoverySpace(directory, bytes)
@@ -89,7 +100,7 @@ try {
   await writeFile(asset, "import {register} from 'node:module';register(new URL('../test/helpers/prompt-receipt-source-loader.mjs',import.meta.url),import.meta.url);const {DurableAgentMuxMessageQueue}=await import('../src/agent-global-message-queue.ts');export {DurableAgentMuxMessageQueue};\n", { mode: 0o600 })
   const types = await run('types', ['node_modules/typescript/bin/tsc', '--project', 'packages/core/test/tsconfig.message-journal-recovery.json', '--pretty', 'false'])
   if (types.code !== 0) throw Error('Narrow storage RPC type check failed.')
-  const baseline = await tests('baseline'); green(baseline); receipt.tests.push(baseline); console.log('baseline: 34/34 source-bound message recovery tests passed')
+  const baseline = await tests('baseline'); green(baseline); receipt.tests.push(baseline); console.log('baseline: 35/35 source-bound message recovery tests passed')
   for (const mutation of mutations) {
     const path = join(root, mutation.path), original = sources.get(mutation.path)
     if (await readFile(path, 'utf8') !== original) throw Error('Candidate changed before mutation: ' + path)
@@ -103,7 +114,7 @@ try {
   }
   const restored = await tests('restored'); green(restored); receipt.tests.push(restored)
   for (const [path, source] of sources) if (await readFile(join(root, path), 'utf8') !== source) throw Error('Source was not restored: ' + path)
-  receipt.verdict = 'pass'; console.log('restored: 34/34; '+mutations.length+'/'+mutations.length+' causal mutations rejected')
+  receipt.verdict = 'pass'; console.log('restored: 35/35; '+mutations.length+'/'+mutations.length+' causal mutations rejected')
 } catch (error) { receipt.verdict = 'fail'; receipt.failure = error.stack ?? String(error); process.exitCode = 1; console.error(receipt.failure) }
 finally {
   for (const path of [queuePath, journalPath]) if (await readFile(join(root, path), 'utf8') !== sources.get(path)) await writeFile(join(root, path), sources.get(path))

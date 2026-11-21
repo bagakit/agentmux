@@ -218,6 +218,25 @@ it.each(['journal-open', 'full'] as const)('continues the first Unix input submi
   ])
 })
 
+it.each(['journal-open', 'full'] as const)('continues the first Unix input across pristine journal bootstrap %s', async fault => {
+  const h = await fixture(), id = 'pristine-first-send'
+  await expect(lstat(h.queue.path)).rejects.toMatchObject({ code: 'ENOENT' })
+  await expect(lstat(h.queue.path + '.mutex.sqlite')).rejects.toMatchObject({ code: 'ENOENT' })
+  h.connect()
+  const probe = await messageJournalIo()
+  cleanup.push(() => probe.close())
+  probe.target(join(await realpath(dirname(h.queue.path)), basename(h.queue.path)))
+  probe.fault(fault)
+  const { authorHuman: _authorHuman, ...input } = h.input(id)
+  await expect(h.rpc.call('agent.input.submit', input)).resolves.toMatchObject({ key: h.key(id), input: { persistence: 'confirmed' } })
+  expect(probe.stats().failures).toBe(1)
+  await h.settled()
+  expect(await h.read(id)).toMatchObject({ key: h.key(id), status: 'terminal-confirmed', ref: { waitGeneration: 1 } })
+  expect(h.writes.mock.calls.map(([run, request]) => [run, request.data])).toEqual([
+    [h.original.run.runId, '\u001b[200~' + input.prompt + '\u001b[201~'], [h.original.run.runId, '\r']
+  ])
+})
+
 it('continues the original first save through real CLI argument parsing and transport', async () => {
   const h = await fixture(), id = 'first-save-source-cli'
   await h.queue.readJournal()

@@ -37,7 +37,7 @@ vi.mock('node:fs/promises', async importOriginal => {
       const handle = await fs.open(...args), path=String(args[0])
       return new Proxy(handle, {get(target, key) {
         if (key === 'sync') return async () => {
-          if (path === io.path || path.startsWith(`${io.path}.`) && !path.includes('.original-') && path.endsWith('.tmp')) consume('file-sync')
+          if (path === io.path || path.startsWith(`${io.path}.`) && !path.includes('.original-') && !path.includes('.mutex.sqlite.') && path.endsWith('.tmp')) consume('file-sync')
           if (path === dirname(io.path)) consume('dir-sync')
           return target.sync()
         }
@@ -86,6 +86,25 @@ describe('journal persistence under isolated resource pressure', () => {
     expect(await reopened.readJournal()).toEqual(original)
     const added=await reopened.append(input('two')); expect(added.sequence).toBe(3)
     expect((await reopened.listAfter())[0]).toMatchObject({envelope:first.envelope,promptCondition:condition})
+  })
+
+  it.each(['journal-open', 'full'] as const)('continues the pristine journal after SQLite %s before first publication', async kind => {
+    const q = await queue(), mutexPath = q.path + '.mutex.sqlite'
+    probe.fault(kind)
+    await expect(q.append(input())).rejects.toMatchObject({ code: 'MESSAGE_QUEUE_UNAVAILABLE',
+      storageFailure: { stage: 'open', sqlitePrimaryCode: kind === 'full' ? 13 : 14, transactionOutcome: 'not_started' } })
+    expect(probe.stats().failures).toBe(1)
+    const inode = (await stat(mutexPath)).ino, reserved = await readFile(mutexPath)
+    await expect(stat(q.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    const reopened = new DurableAgentMuxMessageQueue(q.path)
+    const key = { kind: 'prompt', agentSessionId: 'recipient', expectedRun: condition.expectedRun, submissionId: 'absent' } as const
+    await expect(reopened.inspectInput({ key })).rejects.toMatchObject({ code: 'MESSAGE_QUEUE_UNAVAILABLE' })
+    expect(await readFile(mutexPath)).toEqual(reserved)
+    await expect(stat(q.path)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(reopened.append(input())).resolves.toMatchObject({ messageId: 'message-one', sequence: 1 })
+    await reopened.append(input())
+    expect((await reopened.readJournal()).filter(record => record.kind === 'message')).toHaveLength(1)
+    expect((await stat(mutexPath)).ino).toBe(inode)
   })
 
   it.each(['file-sync','rename'] as const)('does not publish an interrupted original-format cutover at %s', async kind => {
@@ -332,7 +351,7 @@ describe('journal persistence under isolated resource pressure', () => {
     const script=`import {DatabaseSync,StatementSync} from 'node:sqlite';import fs from 'node:fs/promises';import {syncBuiltinESMExports} from 'node:module';
       const phase=process.env.PHASE;const pause=()=>{process.send('crash-point');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0)};
       if(phase==='before-commit'){const run=StatementSync.prototype.run;StatementSync.prototype.run=function(...args){const value=run.apply(this,args);if(this.sourceSQL.startsWith('INSERT INTO records'))pause();return value}}
-      if(phase==='after-commit'||phase==='cutover-commit'){const exec=DatabaseSync.prototype.exec;DatabaseSync.prototype.exec=function(sql){const value=exec.call(this,sql);if(sql==='COMMIT')pause();return value}}
+      if(phase==='after-commit'||phase==='cutover-commit'){const exec=DatabaseSync.prototype.exec;DatabaseSync.prototype.exec=function(sql){const value=exec.call(this,sql);if(sql==='COMMIT'&&(phase!=='cutover-commit'||this.prepare('PRAGMA database_list').all().some(db=>db.file.startsWith(process.env.QUEUE_PATH+'.')&&!db.file.includes('.mutex.sqlite.'))))pause();return value}}
       if(phase==='cutover-rename'){const rename=fs.rename;fs.rename=async(from,to)=>{await rename(from,to);if(to===process.env.QUEUE_PATH)pause()};syncBuiltinESMExports()}
       const {DurableAgentMuxMessageQueue}=await import(${JSON.stringify(modulePath)});await new DurableAgentMuxMessageQueue(process.env.QUEUE_PATH).append(JSON.parse(process.env.QUEUE_INPUT));`
     const child=spawn(process.execPath,['--input-type=module','-e',script],{env:{...process.env,PHASE:phase,QUEUE_PATH:q.path,QUEUE_INPUT:JSON.stringify(input('two'))},stdio:['ignore','ignore','pipe','ipc']})

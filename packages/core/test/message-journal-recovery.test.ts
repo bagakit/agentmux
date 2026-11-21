@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { spawn } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, writeFile, copyFile, lstat, rm, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 
@@ -24,7 +25,7 @@ import { DurableAgentMuxMessageQueue, type AgentMuxMessageAppendInput } from '..
 const roots: string[] = []
 afterEach(async () => { control.beforeBackup = undefined; control.afterStat = undefined; control.directoryFailure = ''; vi.restoreAllMocks()
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
-async function fixture() { const root = await mkdtemp('/tmp/amux-journal-recovery-'); roots.push(root)
+async function fixture() { const root = await mkdtemp(join(tmpdir(), 'amux-journal-recovery-')); roots.push(root)
   return { root, queue: new DurableAgentMuxMessageQueue(join(root, 'messages.ndjson')) } }
 function input(id = 'original-message'): AgentMuxMessageAppendInput { return { messageId: id, operationId: 'operation-' + id, createdAt: 1,
   sender: { kind: 'agent-session', agentSessionId: 'sender' }, recipient: { kind: 'agent-session', agentSessionId: 'reader' },
