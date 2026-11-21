@@ -7,6 +7,8 @@ import { openDemandStore } from '../src/demand-store.js'
 import { seedStoredDemand } from '../../../test/fixtures/stored-demand.mjs'
 import type { DemandDelegationIntent } from '../src/delegations.js'
 import { goalPlanDelegationIssue, goalPlanState, projectGoalPlan, type GoalPlanNodeInput } from '../src/goal-plan.js'
+import { goalAdvancement } from '../src/goal-patrol.js'
+import { demandExecutionReferences, demandResponsibilityScope } from '../src/responsibility.js'
 
 /**
  * A Goal plan is a dependency graph inside one Goal. Node state comes only from the plan, this
@@ -44,6 +46,44 @@ beforeEach(async () => {
   await store.proposeAlignment('goal', { summary: 'Plan inside the Goal', criteria, openQuestions: [] })
 })
 afterEach(async () => { await fs.rm(root, { recursive: true, force: true }) })
+
+it('derives advancement from exact reports, verified waiting and independent ready Tickets', async () => {
+  const get = async () => (await store.get('goal'))!
+  await tickets.revise('goal', { operationId: 'active-plan', expectedRevision: 0, alignmentRevision: 1,
+    nodes: [node('a'), node('b'), node('downstream', ['a'])] }, supervisor)
+  const author = { ...supervisor, hostId: 'local', runtimeId: tickets.owner.runtimeId }
+  await store.confirmAlignment('goal', 1, undefined, { author, operationId: 'supervisor-confirmation' })
+  const ready = goalAdvancement(await get())!
+  expect(ready.first).toMatchObject({ nodeId: tickets.id('a'), kind: 'assign', attempt: null })
+  expect(goalAdvancement({ ...await get(), status: 'in_review' })).toBeUndefined()
+  expect(goalAdvancement({ ...await get(), status: 'done' })).toBeUndefined()
+  expect(goalAdvancement({ ...await get(), supervisorSessionId: 'worker-a' })).toBeUndefined()
+  expect(goalAdvancement({ ...await get(), description: 'Unrelated discussion' })?.scope).toBe(ready.scope)
+
+  const task = delegation('a')
+  await deliver(task)
+  const delivered = await get(), execution = demandExecutionReferences(delivered)[0]!
+  expect(goalAdvancement(delivered)?.first).toMatchObject({ nodeId: tickets.id('a'), kind: 'collect', attempt: task.operationId })
+  const wait = { execution, phase: 'waiting-external' as const, summary: 'Wait for the original verification environment',
+    evidence: ['environment:original'], nextAction: 'Resume after the environment is restored',
+    waiting: { reference: 'environment:original', resumeWhen: 'The environment accepts the original check' } }
+  const basis = { stateEnteredAt: Date.now(), activityRevision: null, inputSubmissionId: null }
+  await store.recordProgress('goal', { ...wait, operationId: 'worker-declared-wait', expectedScope: demandResponsibilityScope(delivered) },
+    { basis, author: { kind: 'agent', id: task.workerAgentSessionId }, reportingRunId: task.workerRunId })
+  expect(goalAdvancement(await get())?.first.kind).toBe('collect')
+  await store.recordProgress('goal', { ...wait, operationId: 'supervisor-verified-wait', expectedScope: demandResponsibilityScope(await get()) },
+    { basis, author: supervisor, reportingRunId: task.ownerRunId, runtimeId: author.runtimeId })
+  expect(goalAdvancement(await get())?.actions).toMatchObject([{ nodeId: tickets.id('b'), kind: 'assign' }])
+  const { waiting: _waiting, ...resumed } = wait
+  await store.recordProgress('goal', { ...resumed, operationId: 'verified-resumption', phase: 'executing', expectedScope: demandResponsibilityScope(await get()) },
+    { basis, author: supervisor, reportingRunId: task.ownerRunId, runtimeId: author.runtimeId })
+  expect(goalAdvancement(await get())?.first.kind).toBe('collect')
+  await store.collectDelegationReport('goal', task.operationId,
+    { operationId: 'collected-a', replyMessageId: report(task).replyMessageId }, supervisor)
+  expect(goalAdvancement(await get())?.first).toMatchObject({ nodeId: tickets.id('a'), kind: 'review' })
+  await tickets.review('goal', pass('a', task.operationId), { kind: 'agent', id: 'reviewer' })
+  expect(goalAdvancement(await get())?.actions).toMatchObject([{ nodeId: tickets.id('b') }, { nodeId: tickets.id('downstream') }])
+})
 
 describe('plan revision', () => {
   it('records each revision once, in order, with its author', async () => {

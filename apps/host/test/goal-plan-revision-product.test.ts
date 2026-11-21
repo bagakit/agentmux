@@ -1,9 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { DemandStore } from '@agentmux/demand'
+import { AgentMuxControlServer, type AgentMuxClientEvent } from '@agentmux/core'
+import { join } from 'node:path'
 import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
+import { GoalAdvanceObserver } from '../src/goal-advance-observer.js'
 
 const cleanup: CrossHostCleanup = []
-afterEach(async () => { for (const release of cleanup.splice(0).reverse()) await release(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
+afterEach(async () => { vi.useRealTimers(); for (const release of cleanup.splice(0).reverse()) await release(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 async function fixture() {
   const owner = await crossHostOwner(cleanup, 'plan-revision-owner', ['supervisor', 'worker-a', 'worker-b', 'reviewer'])
   const goalId = (await owner.call('supervisor', ['goal', 'create', '--title', 'Keep original plan work', '--status', 'in_progress', '--session', 'supervisor',
@@ -16,6 +19,144 @@ async function fixture() {
   const read = () => owner.call('supervisor', ['goal', 'plan', '--goal', goalId])
   return { owner, goalId, node: published.plan.nodes[0] as typeof node, revision, read }
 }
+
+it('wakes the idle Supervisor for an exact actionable goal without a manual loop', async () => {
+  const { owner, goalId, node, read } = await fixture()
+  let occupation: 'clear' | 'occupied' | 'unknown' = 'occupied'
+  const reads = vi.fn()
+  const desktop = new AgentMuxControlServer({ socketPath: join(owner.original.root, 'absent-desktop.sock'), coreClients: () => [],
+    execute: async request => {
+      if (request.operation !== 'message.pending.ls') throw Error('Only exact input observation is available')
+      reads(request)
+      return { operation: request.operation, agentSessionId: request.agentSessionId, messages: [],
+        occupation: { runId: request.closeoutRunId!, state: occupation } }
+    } })
+  await desktop.start(); cleanup.push(() => desktop.stop())
+  const setState = async (state: 'working' | 'done' | 'waiting', turn: string) => {
+    const previous = (await owner.original.store.readMetadata('supervisor'))!, at = Date.now(), core = owner.client()
+    const next = { ...previous, updatedAt: at, semanticStatus: {
+      state, source: 'native-hook' as const, observedAt: at, stateEnteredAt: at, nativeTurnId: turn,
+    } }
+    await owner.original.store.compareAndSwapMetadata(previous, next)
+    const internal = core as unknown as {
+      registry: { load(host: string): Promise<void> }
+      publisher: { publish(event: AgentMuxClientEvent): void }
+    }
+    await internal.registry.load('local')
+    internal.publisher.publish({ type: 'agent-status', agentSessionId: 'supervisor', state,
+      evidence: { source: 'native-hook', observedAt: at } })
+  }
+  const original = owner.client(), submitOriginal = original.submitAgentPrompt.bind(original)
+  const timers = vi.spyOn(GoalAdvanceObserver.prototype as unknown as {
+    scheduleAdvance(goalId: string, candidate: unknown, delay: number): void
+  }, 'scheduleAdvance')
+  vi.spyOn((original as unknown as { screenEvidence: { wait(): Promise<number> } }).screenEvidence, 'wait').mockResolvedValue(0)
+  const submitted = vi.spyOn(original, 'submitAgentPrompt').mockImplementation(async (...args) => {
+    await submitOriginal(...args)
+    throw Error('The original Host lost this exact reply from Core.')
+  })
+  const { plan, ticketLinks } = await owner.call('supervisor', ['goal', 'plan', 'revise', '--input', '-'], {
+    goalId, revision: { operationId: 'idle-frontier', expectedRevision: 1, alignmentRevision: 1,
+      nodes: [node, ...['nav', 'groups', 'pins', 'join', 'validate'].map(id => ({
+        ...node, id, title: id, executor: null, dependsOn: id === 'join' || id === 'validate' ? [node.id] : [],
+      }))] },
+  })
+  const before = await read()
+  expect(before.planState.nodes.map((item: { state: string; attempts: number }) => [item.state, item.attempts])).toEqual([
+    ['ready', 0], ['ready', 0], ['ready', 0], ['ready', 0], ['waiting', 0], ['waiting', 0],
+  ])
+  await setState('done', 'original-idle')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  await owner.call(null, ['goal', 'confirm', '--goal', goalId, '--revision', '1'])
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(submitted).not.toHaveBeenCalled()
+  // Confirmation alone by a person does not request input. Use a current Supervisor confirmation of a new scope.
+  await owner.call(null, ['goal', 'update', '--goal', goalId, '--alignment', JSON.stringify({
+    summary: 'Current independently checkable scope',
+    criteria: [{ id: 'original', text: 'The original criterion remains independently checkable.' }], openQuestions: [],
+  })])
+  await owner.call('supervisor', ['goal', 'confirm', '--goal', goalId, '--revision', '2'])
+  await vi.waitFor(() => expect(reads).toHaveBeenCalled(), { timeout: 8_000, interval: 20 })
+  expect(reads).toHaveBeenCalledWith(expect.objectContaining({ agentSessionId: 'supervisor', closeoutRunId: 'run-supervisor' }))
+  expect(submitted).not.toHaveBeenCalled()
+  await setState('waiting', 'original-permission')
+  occupation = 'clear'
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(submitted).not.toHaveBeenCalled()
+  const oldReads = reads.mock.calls.length
+  await setState('done', 'idle-after-permission')
+  await vi.waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(oldReads), { timeout: 8_000, interval: 20 })
+  await vi.waitFor(() => expect(timers.mock.calls.some(([id, , delay]) => id === goalId && delay > 28_000 && delay <= 30_000)).toBe(true),
+    { timeout: 5_000, interval: 20 })
+  await vi.advanceTimersByTimeAsync(28_000)
+  expect(submitted).not.toHaveBeenCalled()
+  await setState('working', 'another-task')
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(submitted).not.toHaveBeenCalled()
+  await setState('done', 'idle-after-other-work')
+  const lastReads = reads.mock.calls.length
+  await vi.waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(lastReads), { timeout: 8_000, interval: 20 })
+  await vi.advanceTimersByTimeAsync(31_000)
+  await vi.waitFor(() => expect(submitted).toHaveBeenCalledOnce(), { timeout: 8_000, interval: 20 })
+  const readDelivery = () => owner.rpc.call('goal.delegations', { goalId })
+  await vi.waitFor(async () => expect((await readDelivery()).patrolObservations).toContainEqual(expect.objectContaining({
+    state: 'delivered', reason: expect.stringContaining('Ticket progress'),
+  })), { timeout: 8_000, interval: 20 })
+  const submission = submitted.mock.calls[0]![0]
+  expect(submission).toMatchObject({ agentSessionId: 'supervisor', expectedRun: { runId: 'run-supervisor' } })
+  expect(submission.agentMuxNote).toContain(ticketLinks[0])
+  expect(submission.agentMuxNote).toContain(`Confirmed proposal 2, plan revision ${plan.revision}`)
+  expect(submission.agentMuxNote).toContain('original plan records this Ticket as ready')
+  expect((await readDelivery()).planState?.done).toBe(0)
+  const { goal, goalContinuations } = await owner.call('supervisor', ['goal', 'inspect', '--goal', goalId])
+  expect(goalContinuations).toEqual([])
+  expect(goal.patrols.filter((item: { purpose?: string }) => item.purpose === 'advance')).toHaveLength(1)
+  expect(goal.dispatches ?? []).toEqual([])
+  expect(owner.native.input).toHaveBeenCalled()
+  const writes = owner.native.input.mock.calls.length
+  await owner.stop(); await owner.start()
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect((await readDelivery()).patrolObservations).toContainEqual(expect.objectContaining({ operationId: submission.operationId, state: 'delivered' }))
+  expect(owner.native.input).toHaveBeenCalledTimes(writes)
+
+  // The same Supervisor may hold another Goal. Its pauses and operation create no input for the first one.
+  const second = (await owner.call('supervisor', ['goal', 'create', '--title', 'An independent managed result', '--status', 'blocked',
+    '--session', 'supervisor', '--assignees', JSON.stringify(['supervisor', 'worker-a']), '--supervisor', 'supervisor',
+    '--risk', 'low', '--confirm', 'user', '--operation-id', 'independent-goal'])).goal.id
+  await owner.call(null, ['goal', 'update', '--goal', second, '--alignment', JSON.stringify({
+    summary: 'Independent work', criteria: [{ id: 'original', text: 'Check only this other goal.' }], openQuestions: [],
+  })])
+  const secondPlan = await owner.call('supervisor', ['goal', 'plan', 'revise', '--input', '-'], { goalId: second,
+    revision: { operationId: 'other-plan', expectedRevision: 0, alignmentRevision: 1, nodes: [{ ...node, id: 'other-ticket' }] } })
+  await setState('done', 'idle-for-independent-goal')
+  await owner.call('supervisor', ['goal', 'confirm', '--goal', second, '--revision', '1'])
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect((await owner.rpc.call('goal.delegations', { goalId: second })).patrolObservations ?? []).toEqual([])
+  expect(owner.native.input).toHaveBeenCalledTimes(writes)
+
+  const unconfirmed = vi.spyOn(owner.client(), 'submitAgentPrompt').mockRejectedValue(Error('Core receipt unavailable before observation'))
+  const secondReads = reads.mock.calls.length
+  await owner.call(null, ['goal', 'update', '--goal', second, '--status', 'in_progress'])
+  await vi.waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(secondReads), { timeout: 8_000, interval: 20 })
+  await owner.call(null, ['goal', 'update', '--goal', second, '--supervisor', 'worker-a'])
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(unconfirmed).not.toHaveBeenCalled()
+  await owner.call(null, ['goal', 'update', '--goal', second, '--supervisor', 'supervisor'])
+  await vi.waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(secondReads + 1), { timeout: 8_000, interval: 20 })
+  await vi.advanceTimersByTimeAsync(32_000)
+  await vi.waitFor(() => expect(unconfirmed).toHaveBeenCalledOnce(), { timeout: 8_000, interval: 20 })
+  const secondInput = unconfirmed.mock.calls[0]![0]
+  expect(secondInput.operationId).not.toBe(submission.operationId)
+  expect(secondInput.agentMuxNote).toContain(secondPlan.ticketLinks[0])
+  expect(secondInput.agentMuxNote).not.toContain(ticketLinks[0])
+  const secondReceipt = () => owner.rpc.call('goal.delegations', { goalId: second })
+  const originalUnknown = expect.objectContaining({ operationId: secondInput.operationId, state: 'unknown' })
+  expect((await secondReceipt()).patrolObservations).toContainEqual(originalUnknown)
+  await owner.stop(); await owner.start()
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect((await secondReceipt()).patrolObservations).toContainEqual(originalUnknown)
+  expect(owner.native.input).toHaveBeenCalledTimes(writes)
+}, 120_000)
 
 it('public CLI revision replay compares the full original input and rejects newly written invalid criteria without losing the current plan', async () => {
   const f = await fixture(), before = await f.read()

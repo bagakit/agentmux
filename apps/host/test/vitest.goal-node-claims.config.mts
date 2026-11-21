@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import crossHost from './vitest.goal-cross-host.config.mts'
 
 const changes = {
+  'skip-goal-idle-grace': { path: 'apps/host/src/goal-advance-observer.ts', from: 'const advanceGraceMs = 30_000', to: 'const advanceGraceMs = 1_000' },
   'omit-original-report-host': { path: 'apps/host/src/goals.ts',
     from: "'message.dispatch.read', { hostId: 'local', sourceMessageId }, { principal: person }",
     to: "'message.dispatch.read', { sourceMessageId }, { principal: person }" },
