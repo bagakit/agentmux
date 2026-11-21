@@ -9,6 +9,10 @@ const root = resolve(import.meta.dirname, '../../..')
 const changes = {
   'unknown-live': ['packages/editor-extensions/src/engines/media-player.ts', "if (!window) return 'unknown'", "if (!window) return 'at-live'"],
   'pointer-speed': ['packages/editor-extensions/src/ui/MediaPlayer.tsx', 'direction: 1, wrap: true', 'direction: 1, wrap: false'],
+  'touch-toggles-picture': ['packages/editor-extensions/src/ui/MediaPlayer.tsx', "if (!pictureTouch.current) run({ kind: 'toggle-play' }, 'pointer')",
+    "run({ kind: 'toggle-play' }, 'pointer')"],
+  'touch-leave-hides-controls': ['packages/editor-extensions/src/ui/MediaPlayer.tsx', "playing && event.pointerType !== 'touch') markActive(false)",
+    'playing) markActive(false)'],
   'seek-every-request': ['packages/editor-extensions/src/engines/media-player.ts', 'if (open && flight === null) {', 'if (open) {'],
   'seek-oldest-waiting': ['packages/editor-extensions/src/engines/media-player.ts', "next = time\n      return 'queued'", "next ??= time\n      return 'queued'"],
   'seek-landing-keeps-waiting': ['packages/editor-extensions/src/engines/media-player.ts', 'next = null\n      if (time === flight', 'if (time === flight'],
@@ -68,6 +72,6 @@ export default defineConfig({ ...original,
   } }],
   test: { ...original.test, globalSetup: [], passWithNoTests: false, include: [
     'apps/desktop/test/workspace-media-streams.test.ts', 'apps/desktop/test/workspace-media-playlists.test.ts',
-    'apps/desktop/test/media-player.test.tsx'
+    'apps/desktop/test/media-player.test.tsx', 'apps/desktop/test/file-media-touch.test.tsx'
   ] }
 })

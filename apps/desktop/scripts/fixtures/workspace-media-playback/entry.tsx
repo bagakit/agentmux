@@ -5,7 +5,7 @@ import { FileExplorer } from '../../../src/renderer/src/components/FileExplorer'
 import { WindowOverlayHost } from '../../../src/renderer/src/components/WindowOverlayHost'
 import { useAppStore, prepareRendererUpdate } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
-import { addWorkbenchRegion, fileTabId } from '../../../src/renderer/src/lib/workbench-tabs'
+import { addWorkbenchRegion, documentKey, fileTabId } from '../../../src/renderer/src/lib/workbench-tabs'
 import '../../../src/renderer/src/styles/index.css'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 
@@ -24,14 +24,14 @@ useAppStore.setState({ toolsOpen: false })
 const restored = useAppStore.getState()
 const beforeFixture = boot.phase === 'restart' ? { tabs: structuredClone(restored.tabs), layouts: structuredClone(restored.layouts), activeWorkspaceId: restored.activeWorkspaceId } : null
 // A first File gives the Workspace a layout before the workbench mounts, as an opened project has.
-if (boot.phase === 'capture') {
+if (boot.phase !== 'restart') {
   // A fresh profile has no active project; choose it the way a person does before opening files.
   await useAppStore.getState().selectWorkspace(workspaceId)
 }
 const root = createRoot(document.getElementById('root')!)
 function Shell() { return <><aside id="fixture-tree"><FileExplorer /></aside><div id="fixture-workbench"><WorkspaceWorkbench workspaceId={workspaceId} /></div><WindowOverlayHost /></> }
 flushSync(() => root.render(<Shell />))
-if (boot.phase === 'capture') {
+if (boot.phase !== 'restart') {
   // The mounted workbench gives the project its first layout; files open into it like a person's click.
   for (let attempt = 0; attempt < 50 && !useAppStore.getState().layouts[workspaceId]; attempt++) await new Promise(resolve => setTimeout(resolve, 100))
   const opened = await useAppStore.getState().openFile('notes.md', undefined, undefined, workspaceId)
@@ -106,6 +106,16 @@ const probe = {
       : addWorkbenchRegion(tab, regionId, 'right', { regionId: `media-neighbor-${Object.keys(state.tabs).indexOf(tabId)}`, kind: 'file', workspaceId, path: neighbor })
     if (next.layout.root.type === 'split') next = { ...next, layout: { ...next.layout, root: { ...next.layout.root, ratio }, activeRegionId: regionId } }
     flushSync(() => useAppStore.setState({ tabs: { ...state.tabs, [tabId]: next } }))
+  },
+  async editNeighbor(path: string, neighbor: string, content: string) {
+    const state = useAppStore.getState(), tabId = fileTabId(workspaceId, path)
+    const region = Object.values(state.tabs[tabId]!.regions).find(item => item.kind === 'file' && item.path === neighbor)
+    if (!region) throw new Error('The original neighboring File is required')
+    await state.updateDocument(tabId, content, region.regionId)
+  },
+  draft(path: string) {
+    const state = useAppStore.getState(), key = documentKey(workspaceId, path)
+    return { doc: state.documents[key], dirty: state.dirtyDocuments[key] }
   },
   player(path: string) {
     const region = regionOf(path), player = region?.querySelector<HTMLElement>('.media-player'), media = player?.querySelector<HTMLMediaElement>('video, audio')

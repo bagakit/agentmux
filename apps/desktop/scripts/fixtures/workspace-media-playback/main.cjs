@@ -22,6 +22,7 @@ async function wait(code, timeout = 20000) {
   report.waitTimeout = await evaluate(`({ tree: [...document.querySelectorAll('[data-tree-path]')].map(e=>e.getAttribute('data-tree-path')).slice(0,20), body: document.body.innerText.slice(0,400) })`).catch(error => String(error))
   assert.fail('Missing actual Renderer fact: ' + code)
 }
+const touchOperations = { opens: [], releases: [], writes: [] }
 async function paint() { await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))'); await sleep(120) }
 async function frame(name, settled = true) { if (settled) await paint(); const file = name + '.png'; await fs.writeFile(path.join(evidence, file), (await win.webContents.capturePage()).toPNG()); report.frames.push({ name, file }) }
 const player = file => evaluate(`mediaPlaybackProbe.player(${JSON.stringify(file)})`)
@@ -660,6 +661,188 @@ async function restart() {
   report.durable = { passed: true }
 }
 
+async function captureTouchControls() {
+  const file = 'portrait.mp4', q = JSON.stringify(file), note = 'notes.md'
+  const selector = '.media-player__stage > video'
+  const cdp = win.webContents.debugger
+  await win.webContents.debugger.attach('1.3')
+  await cdp.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await wait('Boolean(window.mediaPlaybackProbe)')
+  await evaluate(`mediaPlaybackProbe.open(${q})`)
+  await wait(`mediaPlaybackProbe.player(${q})?.decode === 'ready'`)
+  await evaluate(`mediaPlaybackProbe.split(${q}, "notes.md", 0.5)`)
+  await wait("Boolean(mediaPlaybackProbe.draft('notes.md').doc)")
+  const originalDraft = '# Notes\n\nUnwritten draft beside the video.\n'
+  await evaluate(`mediaPlaybackProbe.editNeighbor(${q}, ${JSON.stringify(note)}, ${JSON.stringify(originalDraft)})`)
+  const draft = await evaluate("mediaPlaybackProbe.draft('notes.md')")
+  assert.equal(draft.dirty, true)
+  assert.match(draft.doc.content, /Unwritten draft/)
+  await evaluate(`(() => {
+    window.originalTouchMedia = document.querySelector(${JSON.stringify(selector)})
+    window.touchPlayEvents = []
+    for (const name of ['play', 'pause']) originalTouchMedia.addEventListener(name, () => touchPlayEvents.push(name))
+  })()`)
+  report.checks.nativeTextTracks = await evaluate(`[...originalTouchMedia.textTracks].map(track => {
+    track.mode = 'showing'
+    return { kind: track.kind, label: track.label, mode: track.mode }
+  })`)
+
+  async function hit(target) {
+    const found = await evaluate(`(() => {
+      const element = document.querySelector(${JSON.stringify(target)})
+      if (!element) return null
+      const rect = element.getBoundingClientRect(), fraction = element.tagName === 'VIDEO' ? 0.25 : 0.5
+      const x = rect.x + rect.width * fraction, y = rect.y + rect.height * fraction
+      return { x, y, width: rect.width, height: rect.height, hit: element.contains(document.elementFromPoint(x, y)) }
+    })()`)
+    assert.ok(found?.hit, 'Actual media target is visible and reachable: ' + target + ' ' + JSON.stringify(found))
+    return found
+  }
+
+  async function tap(target, touch, minimum = 0) {
+    const { x, y, height } = await hit(target)
+    assert.ok(height >= minimum, 'Actual hit target has the required height: ' + target + ' ' + height)
+    if (touch) {
+      await cdp.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] })
+      await cdp.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    } else {
+      for (const type of ['mousePressed', 'mouseReleased']) await cdp.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+    }
+    await paint()
+  }
+
+  async function key(value, code, number) {
+    for (const type of ['keyDown', 'keyUp']) await cdp.sendCommand('Input.dispatchKeyEvent', { type, key: value, code,
+      windowsVirtualKeyCode: number, ...(type === 'keyDown' ? { text: value } : {}) })
+  }
+  const waitState = paused => wait(`mediaPlaybackProbe.player(${q})?.paused === ${paused}`)
+  const inBar = label => '.media-player__bar button[aria-label="' + label + '"]'
+  async function awaitFullscreen() {
+    await wait("document.fullscreenElement?.classList.contains('media-player') && document.fullscreenElement.dataset.fullscreen === 'true'")
+    // Electron's host transition can still move the targets after the DOM fullscreen change.
+    await paint()
+    await sleep(500)
+  }
+  async function geometry() {
+    await wait(`(() => {
+      const video = originalTouchMedia, picture = video.getBoundingClientRect(), stage = video.parentElement.getBoundingClientRect()
+      const scale = Math.min(stage.width / video.videoWidth, stage.height / video.videoHeight)
+      return Math.abs(picture.width - video.videoWidth * scale) <= 2 && Math.abs(picture.height - video.videoHeight * scale) <= 2
+    })()`)
+    const result = await evaluate(`(() => {
+      const stage = document.querySelector('.media-player__stage'), bounds = stage.getBoundingClientRect()
+      const picture = originalTouchMedia.getBoundingClientRect().toJSON()
+      const controls = [...stage.querySelectorAll('.media-player__bar button, .media-player__slider')].filter(node => node.getClientRects().length)
+        .map(node => {
+          const box = node.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2
+          return { label: node.getAttribute('aria-label'), height: box.height, inside: box.left >= bounds.left - 1 && box.right <= bounds.right + 1 &&
+            box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1, reached: node.contains(document.elementFromPoint(x, y)) }
+        })
+      return { stage: bounds.toJSON(), picture, controls, time: stage.querySelector('.media-player__time')?.innerText,
+        centerPlay: stage.querySelector('.media-player__start')?.checkVisibility() ?? false,
+        letterboxed: picture.width < bounds.width - 4 || picture.height < bounds.height - 4,
+        timelineRow: stage.querySelector('.media-player__slider')?.getBoundingClientRect().bottom <=
+          stage.querySelector('.media-player__bar button').getBoundingClientRect().top + 1 }
+    })()`)
+    for (const label of [/^(Play|Pause)$/, /^(Mute|Unmute)$/, /time$/, /full screen$/i]) {
+      assert.ok(result.controls.some(control => label.test(control.label ?? '') && control.reached && control.inside && control.height >= 44),
+        'Original coarse pointer action remains in this picture: ' + label + ' ' + JSON.stringify(result))
+    }
+    const slider = result.controls.find(control => control.label === 'Seek')
+    assert.ok(slider?.reached && slider.inside && slider.height >= 44, 'The original timeline is visible and reachable: ' + JSON.stringify(result))
+    assert.match(result.time, /\d:\d\d.*\d:\d\d/s)
+    if (result.stage.width <= 399) assert.equal(result.timelineRow, true)
+    return result
+  }
+
+  // Fine pointer and focused keyboard still control the original media.
+  await tap(selector, false); await waitState(false)
+  await tap(selector, false); await waitState(true)
+  const mousePoint = await hit(selector)
+  for (const clickCount of [1, 2]) {
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.sendCommand('Input.dispatchMouseEvent', {
+      type, x: mousePoint.x, y: mousePoint.y, button: 'left', clickCount
+    })
+  }
+  await awaitFullscreen()
+  await waitState(true)
+  await evaluate(`mediaPlaybackProbe.focusPlayer(${q})`)
+  await key('f', 'KeyF', 70)
+  await wait('document.fullscreenElement === null')
+  report.checks.mouseDoubleClickFullScreen = { entered: true, exited: true, originalFinalPauseState: true }
+  await evaluate(`mediaPlaybackProbe.focusPlayer(${q})`)
+  await key('k', 'KeyK', 75); await waitState(false)
+  await key('k', 'KeyK', 75); await waitState(true)
+  await cdp.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+  await wait("matchMedia('(pointer: coarse)').matches && matchMedia('(any-pointer: coarse)').matches")
+  report.checks.touchControls = []
+
+  for (const [width, height, theme] of [[390, 620, 'dark'], [320, 420, 'light']]) {
+    win.setContentSize(990, height)
+    await evaluate(`mediaPlaybackProbe.theme(${JSON.stringify(theme)})`)
+    await paint()
+    const available = await evaluate("document.querySelector('#fixture-workbench').getBoundingClientRect().width")
+    await evaluate(`mediaPlaybackProbe.split(${q}, 'notes.md', ${width / available})`)
+    await paint()
+    const measured = await player(file)
+    assert.ok(Math.abs(measured.region.width - width) < 12, 'Requested original File Region width: ' + JSON.stringify(measured.region))
+    await wait(`originalTouchMedia === document.querySelector(${JSON.stringify(selector)}) && originalTouchMedia.paused &&
+      document.querySelector(${JSON.stringify(inBar('Play'))}) !== null`)
+    await tap(inBar('Play'), true, 44); await waitState(false)
+    // The keyboard part leaves a focus-visible control in the simulated touchscreen.
+    // Release that focus to exercise the idle, pointer-only scene.
+    await evaluate('document.activeElement?.blur()')
+    await wait(`mediaPlaybackProbe.player(${q})?.controls === 'hidden' &&
+      Number(getComputedStyle(document.querySelector('.media-player__controls')).opacity) <= 0.01`)
+    const before = await player(file), startEvents = await evaluate('touchPlayEvents.length')
+    await frame('touch-' + width + '-hidden')
+    await tap(selector, true)
+    await wait(`mediaPlaybackProbe.player(${q})?.controls === 'visible'`)
+    await wait(`mediaPlaybackProbe.player(${q})?.currentTime > ${before.currentTime + 0.1}`)
+    assert.deepEqual(await evaluate(`touchPlayEvents.slice(${startEvents})`), [], 'Touch wake does not pause or play')
+    assert.equal((await player(file)).paused, false)
+    const narrow = await geometry()
+    await frame('touch-' + width + '-revealed')
+
+    let fullscreen = null
+    if (width === 320) {
+      await tap(inBar('Full screen'), true, 44)
+      await awaitFullscreen()
+      fullscreen = await geometry()
+      assert.equal(fullscreen.letterboxed, true, 'The fullscreen portrait video remains proportional')
+      await frame('touch-320-fullscreen')
+      await tap(inBar('Exit full screen'), true, 44)
+      await wait('document.fullscreenElement === null')
+    }
+    if ((await player(file)).controls === 'hidden') await tap(selector, true)
+    await tap(inBar('Pause'), true, 44); await waitState(true)
+    assert.deepEqual(await evaluate(`touchPlayEvents.slice(${startEvents})`), ['pause'], 'Only the explicit pause control paused')
+    assert.equal(await evaluate(`originalTouchMedia === document.querySelector(${JSON.stringify(selector)})`), true)
+    assert.equal((await player(file)).src, before.src)
+    assert.deepEqual(await evaluate("mediaPlaybackProbe.draft('notes.md')"), draft)
+    await frame('touch-' + width + '-paused')
+    report.checks.touchControls.push({ width, height, theme, region: measured.region, narrow, fullscreen,
+      oneExplicitPause: true, sameMediaAndDraft: true })
+  }
+  const seekStart = (await player(file)).currentTime
+  await tap('.media-player__slider', true, 44)
+  await wait(`mediaPlaybackProbe.player(${q})?.currentTime >= 16 && mediaPlaybackProbe.player(${q})?.paused === true`)
+  report.checks.touchSeek = { before: seekStart, after: (await player(file)).currentTime, paused: true }
+  assert.ok(report.checks.touchSeek.after > seekStart + 5)
+  win.setContentSize(990, 260)
+  await paint()
+  report.checks.shortFrame = await geometry()
+  assert.equal(report.checks.shortFrame.letterboxed, true, 'When the fitted picture is too narrow, its controls use the same File frame')
+  assert.equal(report.checks.shortFrame.centerPlay, false, 'The explicit bar action replaces the overlapping center button')
+  await frame('touch-320-short-frame')
+  assert.equal(touchOperations.opens.length, 1)
+  assert.equal(touchOperations.opens[0].path, file)
+  assert.equal(touchOperations.releases.length, 0)
+  assert.deepEqual(touchOperations.writes, [])
+  assert.ok(requestsFor(file).some(entry => entry.status === 206 && entry.bytes > 0), 'Original Main lease supplied real video bytes')
+  report.checks.touchOwner = touchOperations
+}
+
 app.whenReady().then(async () => { try {
   report.isolation = Object.fromEntries(Object.keys(privatePaths).map(name => [name, app.getPath(name)]))
   assert.deepEqual(report.isolation, privatePaths, 'Electron keeps all four private profile paths')
@@ -679,17 +862,27 @@ app.whenReady().then(async () => { try {
   ipcMain.on('fixture:boot', event => { event.returnValue = { config, phase } })
   ipcMain.handle('git:status', () => ({ kind: 'not-a-git-repository', hostId: 'local', workspacePath }))
   for (const [channel, method] of [['files:readDirectory', 'readDirectory'], ['files:read', 'read'], ['files:readPreview', 'readPreview'], ['files:write', 'write']])
-    ipcMain.handle(channel, async (_event, id, input, options) => await files[method](workspace(id), input, options))
+    ipcMain.handle(channel, async (_event, id, input, options) => {
+      if (phase === 'touch-controls' && method === 'write') touchOperations.writes.push({ id, input })
+      return await files[method](workspace(id), input, options)
+    })
   ipcMain.handle('files:observe', async (event, id, file) => { const key = id + '\0' + file; if (!observed.has(key)) observed.set(key, await files.observe(workspace(id), file, () => event.sender.send(WORKSPACE_FILE_INVALIDATED_CHANNEL, { workspaceId: id, path: file }))) })
   ipcMain.handle('files:unobserve', async (_event, id, file) => { const key = id + '\0' + file; await observed.get(key)?.(); observed.delete(key) })
-  ipcMain.handle('files:openMediaStream', async (_event, id, file) => await streams.open(workspace(id), file))
-  ipcMain.handle('files:releaseMediaStream', async (_event, id) => { streams.release(id) })
+  ipcMain.handle('files:openMediaStream', async (_event, id, file) => {
+    const result = await streams.open(workspace(id), file)
+    if (phase === 'touch-controls') touchOperations.opens.push({ path: file, status: result.status })
+    return result
+  })
+  ipcMain.handle('files:releaseMediaStream', async (_event, id) => {
+    if (phase === 'touch-controls') touchOperations.releases.push(id)
+    streams.release(id)
+  })
   ipcMain.handle('files:mediaStreamStatus', async (_event, id) => streams.status(id))
   ipcMain.handle('files:reveal', () => { throw Error('Capture does not open system UI') }); ipcMain.handle('files:openSystem', () => { throw Error('Capture does not open system applications') })
   win = new BrowserWindow({ show: false, width: 1180, height: 820, webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required', preload: path.join(__dirname, 'preload.cjs') } })
   win.webContents.on('console-message', (_event, _level, message) => { report.consoleMessages.push(message) })
   await win.loadFile(html, { query: { phase } })
-  if (phase === 'restart') await restart(); else await capture()
+  if (phase === 'restart') await restart(); else if (phase === 'touch-controls') await captureTouchControls(); else await capture()
   assert.equal(report.consoleMessages.some(message => message.includes('Content Security Policy')), false, 'No media request is blocked by the production CSP')
   report.passed = true
 } catch (error) { report.failure = { name: error.name, message: error.message, stack: error.stack } }

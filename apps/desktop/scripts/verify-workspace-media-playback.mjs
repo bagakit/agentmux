@@ -17,13 +17,15 @@ const require = createRequire(import.meta.url), { build } = await import('vite')
 const desktop = resolve(import.meta.dirname, '..'), repository = resolve(desktop, '../..'), fixture = join(desktop, 'scripts/fixtures/workspace-media-playback')
 const arg = name => process.argv.find(value => value.startsWith(name + '='))?.slice(name.length + 1)
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
-const evidence = arg('--output') ? resolve(repository, arg('--output')) : join(repository, '.tmp/workspace-media-playback')
-const review = arg('--review') ? resolve(repository, arg('--review')) : join(evidence, 'visual-review.json')
 const receiptOnly = process.argv.includes('--receipt')
+const touchControls = process.argv.includes('--touch-controls')
+const evidence = arg('--output') ? resolve(repository, arg('--output'))
+  : join(repository, '.tmp', touchControls ? 'workspace-media-touch-controls' : 'workspace-media-playback')
+const review = arg('--review') ? resolve(repository, arg('--review')) : join(evidence, 'visual-review.json')
 // Every file whose change can alter playback or a captured frame, so a review is never reused across them.
 const sourceFiles = ['apps/desktop/src/main/workspace-media-streams.ts', 'apps/desktop/src/main/workspace-files.ts', 'apps/desktop/src/main/preview-paths.ts',
   'apps/desktop/src/preload/index.ts', 'apps/desktop/src/renderer/index.html',
-  'packages/editor-extensions/src/ui/MediaPlayer.tsx', 'packages/editor-extensions/src/ui/MediaTimeline.tsx', 'apps/desktop/src/renderer/src/components/FilePreviewPane.tsx',
+  'packages/editor-extensions/src/ui/MediaPlayer.tsx', 'packages/editor-extensions/src/ui/MediaTimeline.tsx', 'apps/desktop/src/renderer/src/components/FilePreviewPane.tsx', 'apps/desktop/src/renderer/src/components/FileSurfaceView.tsx',
   'apps/desktop/src/renderer/src/components/file-preview/PlaylistFilePreview.tsx', 'packages/editor-extensions/src/engines/media-player.ts',
   'apps/desktop/src/renderer/src/lib/use-workspace-media-stream.ts', 'packages/editor-extensions/src/styles/media-player.css', 'packages/editor-extensions/src/styles/preview-common.css', 'packages/editor-extensions/src/format-file-bytes.ts',
   'apps/desktop/src/renderer/src/styles/tokens.css', 'apps/desktop/src/shared/workspace-file-preview.ts', 'packages/editor-extensions/src/catalog.ts',
@@ -53,6 +55,12 @@ if (receiptOnly) {
   assert.equal(verdict.mustFix?.length ?? 1, 0, 'Independent image review has no must-fix items')
   assert.deepEqual([...verdict.reviewed].sort(), receipt.frames.map(frame => frame.sha256).sort(), 'The review covers exactly these frames')
   const checks = receipt.processes[0].render.checks
+  if (touchControls) {
+    assert.equal(receipt.processes[0].phase, 'touch-controls')
+    assert.equal(checks.touchControls.length, 2)
+    console.log(JSON.stringify({ passed: true, frames: receipt.frames.length, checks }))
+    process.exit(0)
+  }
   for (const key of ['previewVisibility', 'previewCrossing', 'previewWindows', 'previewPositions', 'previewCentre', 'previewReturn', 'previewRelease', 'previewMainUnchanged',
     'previewBytes', 'previewStatus', 'previewFirst', 'previewEdge', 'previewSweep', 'sweepMain', 'previewIdleRelease', 'drag', 'pressAccuracy', 'previewReduced',
     'previewShort', 'previewTooShort', 'previewNarrow', 'hlsDrag', 'frameCallbacks']) assert.ok(checks[key] !== undefined, 'The capture recorded ' + key)
@@ -75,14 +83,22 @@ const workspace = join(privateRoot, 'workspace'), profile = join(privateRoot, 'p
 const result = { schema: 'agentmux.workspace-media-playback.v1', passed: false, sources: await sources(), frames: [], processes: [] }
 try {
   await rm(evidence, { recursive: true, force: true }); await mkdir(evidence, { recursive: true })
-  await mkdir(join(workspace, 'hls'), { recursive: true }); await mkdir(join(workspace, 'live'), { recursive: true })
-  const source = arg('--video') ? resolve(arg('--video')) : null
-  if (source) await copyFile(source, join(workspace, 'promo.mp4'))
-  else ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=330', '-t', '90', '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', '5M', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', join(workspace, 'promo.mp4')])
-  // Large enough that the player cannot have buffered its end before the file is removed.
-  ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30', '-t', '60', '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', '6M', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', join(workspace, 'doomed.mp4')])
-  ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', '-c:a', 'aac', join(workspace, 'tone.m4a')])
-  ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=550', '-t', '24', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-f', 'hls', '-hls_time', '4', '-hls_playlist_type', 'vod', join(workspace, 'hls/index.m3u8')])
+  if (touchControls) {
+    await mkdir(workspace, { recursive: true })
+    const subtitles = join(privateRoot, 'portrait.srt')
+    await writeFile(subtitles, '1\n00:00:00,000 --> 00:00:39,000\nOriginal subtitle sample\n')
+    ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=size=360x640:rate=24', '-i', subtitles, '-t', '40', '-c:v', 'libx264', '-preset', 'veryfast',
+      '-pix_fmt', 'yuv420p', '-c:s', 'mov_text', '-movflags', '+faststart', join(workspace, 'portrait.mp4')])
+  } else {
+    await mkdir(join(workspace, 'hls'), { recursive: true }); await mkdir(join(workspace, 'live'), { recursive: true })
+    const source = arg('--video') ? resolve(arg('--video')) : null
+    if (source) await copyFile(source, join(workspace, 'promo.mp4'))
+    else ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=330', '-t', '90', '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', '5M', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', join(workspace, 'promo.mp4')])
+    // Large enough that the player cannot have buffered its end before the file is removed.
+    ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30', '-t', '60', '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', '6M', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', join(workspace, 'doomed.mp4')])
+    ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', '-c:a', 'aac', join(workspace, 'tone.m4a')])
+    ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=550', '-t', '24', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-f', 'hls', '-hls_time', '4', '-hls_playlist_type', 'vod', join(workspace, 'hls/index.m3u8')])
+  }
   await writeFile(join(workspace, 'notes.md'), '# Notes\n\nA neighbour File for the narrow Region.\n')
 
   // The fixture page carries the production CSP verbatim, so a blocked media request here is blocked in the app.
@@ -104,15 +120,15 @@ try {
   const env = privatePackageSmokeEnvironment(process.env, { userData: join(profile, 'user-data'),
     runtimeRoot: join(privateRoot, 'runtime'), readyFile: join(privateRoot, 'ready.json') })
   for (const directory of [env.HOME, env.TMPDIR, join(profile, 'app-data')]) await mkdir(directory, { recursive: true })
-  for (const phase of ['capture', 'restart']) {
-    const lines = [], outcome = await runProbeProcess(require('electron'), [main, join(outDir, 'index.html'), profile, evidence, phase, nativeModule, workspace, process.execPath], { temporaryRoot: privateRoot, cwd: repository, env, timeoutMs: 480000, onLine: line => lines.push(line) })
+  for (const phase of touchControls ? ['touch-controls'] : ['capture', 'restart']) {
+    const lines = [], outcome = await runProbeProcess(require('electron'), [main, join(outDir, 'index.html'), profile, evidence, phase, nativeModule, workspace, process.execPath], { temporaryRoot: privateRoot, cwd: repository, env, timeoutMs: touchControls ? 90000 : 480000, onLine: line => lines.push(line) })
     await writeFile(join(evidence, phase + '-process.log'), lines.join('\n'))
     const render = JSON.parse(await readFile(join(evidence, phase + '-render.json'), 'utf8'))
     result.processes.push({ phase, outcome, render: { ...render, requests: undefined, requestCount: render.requests.length } })
     assert.equal(outcome.exitCode, 0, render.failure?.message); assert.equal(render.passed, true)
     for (const frame of render.frames) result.frames.push({ ...frame, phase, sha256: sha(await readFile(join(evidence, frame.file))) })
   }
-  assert.notEqual(result.processes[0].render.pid, result.processes[1].render.pid)
+  if (!touchControls) assert.notEqual(result.processes[0].render.pid, result.processes[1].render.pid)
   assert.deepEqual(await sources(), result.sources, 'Relevant source did not change during capture')
   result.passed = true
 } catch (error) { result.failure = { name: error.name, message: error.message, stack: error.stack } }
