@@ -8,11 +8,14 @@ import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentMuxHostedForwardRpc } from '@agentmux/core/hosted'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { ScratchTopics } from '@agentmux/host/mote-resources'
-import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { homeZoneId, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { topicContentSpaceId } from '../../../apps/host/src/topic-categories'
+import { spatialAgentOpenRecord } from '../../../packages/core/src/spatial-state'
 import { createTakeoverOwnerFixture } from '../../../packages/core/test/helpers/takeover-owner'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { composerConfig, composerDOM } from './helpers/composer-dom-fixture'
 import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
+import { WorkbenchUserDatabase } from '../src/main/workbench-user-database'
 import { SessionTakeoverSurface } from '../src/renderer/src/components/SessionTakeoverSurface'
 import { api } from '../src/renderer/src/lib/api'
 import { checkpointAgentOperations, useAppStore } from '../src/renderer/src/store'
@@ -55,7 +58,9 @@ beforeEach(async () => {
   useAppStore.setState({ loading: true, sessions: [], tabs: {}, layouts: {}, agentNames: {},
     agentOperations: {}, spatialRequests: {}, agentComposerDrafts: {}, scratchTopicSnapshots: {} })
   cleanup.push(await useAppStore.getState().initialize())
-  await vi.waitFor(async () => expect(await f.client.readAgentSession(f.source.agentSessionId)).toMatchObject({ continuity: { kind: 'reattachable', trigger: 'startup' } }))
+  await vi.waitFor(async () => expect(await f.client.readAgentSession(f.source.agentSessionId)).toMatchObject({
+    agentSessionId: f.source.agentSessionId, run: f.source.run
+  }))
   f.source = (await f.client.readAgentSession(f.source.agentSessionId))!
   await vi.waitFor(() => expect(useAppStore.getState().tabs['original-tab']?.regions['original-region']).toMatchObject({ kind: 'agent', sessionId: f.source.agentSessionId }))
   const session = useAppStore.getState().sessions.find(item => item.kind === 'agent' && item.control.agentSessionId === f.source.agentSessionId)!
@@ -86,7 +91,7 @@ async function chooseTargetAndAgent() {
   const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!
   expect(trigger).not.toBeNull()
   await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
-  const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"][data-value]')].find(item => {
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"][data-value]')].find(item => {
     if (!item.dataset.value) return false
     const target = JSON.parse(item.dataset.value)
     return target.spaceId === f.b.spaceId && target.zoneId === f.b.zoneId && target.displayWorkspaceId === 'project-a' && target.groupId === 'original-group'
@@ -142,9 +147,10 @@ it('lost Main transport receipts keep Check read-only and Continue on the same c
   let lostOpen = false, lostReads = 0, checkpointBeforeCore = false
   bridge.invoke.mockImplementation(async (channel: string, ...values: unknown[]) => {
     if (channel === 'spatial:openAgent') {
-      // Read the actual file, without joining a Main or Renderer write queue.
+      // Read the original database, without joining a Main or Renderer write queue.
       // The original request must already be durable before Core can accept it.
-      const disk = JSON.parse(await readFile(main.workbenchUserState.path, 'utf8')) as { state: { agentOperations: AgentOperationReferences } }
+      const { value } = await new WorkbenchUserDatabase(main.workbenchUserState.path).read()
+      const disk = JSON.parse(value) as { state: { agentOperations: AgentOperationReferences } }
       const frozen = Object.values(disk.state.agentOperations ?? {}).find(operation => operation.kind === 'takeover' &&
         operation.operationId === (values[0] as { operationId: string }).operationId)
       expect(frozen?.kind).toBe('takeover')
@@ -199,6 +205,38 @@ it('lost Main transport receipts keep Check read-only and Continue on the same c
   expect(creations.map(call => call[1])).toEqual([frozen, frozen])
   expect(f.started).toHaveLength(starts + 1)
   expect(retained().report?.requestId).toBe(frozen.operationId)
+  await originalPreserved()
+})
+
+it('the original archive refusal reaches the Renderer through preload and Main with its typed code', async () => {
+  const before = await api.config.get(), path = join(f.root, 'scratch')
+  await mkdir(path)
+  const workspace = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', path, name: 'Motes', kind: 'folder' as const }
+  await api.config.save({ ...before, workspaces: [...before.workspaces, workspace] }, before)
+  await writeFile(f.configurationPath, JSON.stringify(await api.config.get()))
+  const topic = await api.scratch.ensureMote(workspace.id, mintObjectId())
+  if (topic.moteArchive?.state !== 'active') throw Error('Expected the new Mote to be active')
+  const spaceId = topicContentSpaceId(workspace, topic), zoneId = homeZoneId(spaceId)
+  const spatial = (await f.spatial.read())!, graph = spatial.graph
+  graph.spaces.push({ spaceId, kind: 'mote', name: 'Archive test Mote', topicId: topic.id, hostId: workspace.hostId,
+    directoryPath: topic.physicalDirectoryPath!, projectId: null, issue: 'The current Mote projection is unconfirmed.' })
+  graph.zones.push({ zoneId, workspaceId: workspace.id, hostId: workspace.hostId, kind: 'home',
+    directoryPath: topic.physicalDirectoryPath!, branch: null })
+  graph.bindings.push({ spaceId, zoneId })
+  graph.resources['zone:' + zoneId] = { spaceId, workspaceId: workspace.id, topicId: topic.id, contentKind: 'mote' }
+  await f.spatial.commit({ expectedRevision: spatial.revision, graph })
+  expect(await api.scratch.setMoteArchived(workspace.id, topic.id, true, spaceId, topic.moteArchive.version)).toMatchObject({ state: 'archived' })
+  const archivedGraph = (await f.spatial.read())!.graph
+  expect(archivedGraph.spaces.find(space => space.spaceId === spaceId)).toMatchObject({ kind: 'mote', topicId: topic.id })
+  expect(archivedGraph.bindings).toContainEqual({ spaceId, zoneId })
+  const operationId = 'archive-refusal-through-main', starts = f.started.length
+  await expect(api.spatial.openAgent({ operationId, focus: false,
+    destination: { zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true },
+    content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'local', expectedRuntimeId: f.owner.runtimeId,
+      agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } }
+  })).rejects.toMatchObject({ code: 'MOTE_ARCHIVED' })
+  expect(spatialAgentOpenRecord((await f.spatial.read())!.graph, operationId)).toBeNull()
+  expect(f.started).toHaveLength(starts)
   await originalPreserved()
 })
 

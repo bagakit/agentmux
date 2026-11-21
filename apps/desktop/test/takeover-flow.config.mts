@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config'
 import source from '../scripts/fixtures/agent-information-card/vitest.owning.config.mts'
 import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { relative } from 'node:path'
+import { relative, resolve } from 'node:path'
 const mutations = {
   'ignore-saved-result': ['lib/session-takeover.ts', "const historyReceipt = source.kind === 'saved'", "const historyReceipt = false && source.kind === 'saved'"],
   'resume-default-missing': ['components/SessionTakeoverSurface.tsx', 'return exact.length === 1 ? exact[0]!.destination : undefined', 'return undefined'],
@@ -17,8 +17,8 @@ const mutations = {
   'prepared-topic-reminted': ['store.ts', 'const topicId = preparation?.topicId ?? mintObjectId()', 'const topicId = mintObjectId()'],
   'closed-preparation-reopened': ['store.ts', "(!preparation || preparation.createPresentation === true)", 'true'],
   'promotion-default-dropped': ['components/SessionTakeoverSurface.tsx', 'clubExecutors.find(executor => executor.id === source.executorId)?.id ??', ''],
-  'promotion-archive-leaks': ['components/SessionTakeoverSurface.tsx', "space?.kind !== 'mote' || topic?.moteArchive?.state === 'archived'", "space?.kind !== 'mote'"],
-  'promotion-archive-admitted': ['lib/session-takeover.ts', "if (target?.moteArchive?.state === 'archived')", 'if (false)'],
+  'promotion-archive-leaks': ['mote-directory.ts', "&& topic.moteArchive?.state !== 'archived'", ''],
+  'promotion-archive-admitted': ['promotion-policy.ts', "archive.state === 'archived' && !await admitted()", 'false'],
   'promotion-art-dropped': ['components/SessionTakeoverSurface.tsx', '{promotion ? <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : null}', '{null}'],
   'promotion-target-called-club': ['components/SessionTakeoverSurface.tsx', "'Continue in a Mote.'", "'Continue in a Club.'"],
   'promotion-celebration-without-receipt': ['components/SessionTakeoverSurface.tsx', "report.agent.initialPrompt === 'confirmed'", "report.agent.initialPrompt !== 'confirmed'"],
@@ -32,7 +32,11 @@ const mutations = {
 } as const
 const mutation = process.env.TAKEOVER_FLOW_MUTANT as keyof typeof mutations | undefined
 if (mutation && !mutations[mutation]) throw Error('Choose an exact Takeover flow mutation')
-export default defineConfig({ ...source, plugins: [...source.plugins ?? [], {
+export default defineConfig({ ...source, resolve: { ...source.resolve, alias: [
+  { find: /^@agentmux\/host\/mote-model$/u, replacement: resolve(source.root!, 'apps/host/src/mote-model.ts') },
+  { find: /^@agentmux\/host\/mote-resources$/u, replacement: resolve(source.root!, 'apps/host/src/mote-resources.ts') },
+  ...(Array.isArray(source.resolve?.alias) ? source.resolve.alias : []),
+] }, plugins: [...source.plugins ?? [], {
   name: 'takeover-flow-loaded-owner', enforce: 'pre', transform(original, id) {
     const path = relative(source.root!, id.split('?')[0]!)
     if (!path.startsWith('apps/desktop/src/') && !path.startsWith('packages/core/src/') && !path.startsWith('apps/host/src/')) return

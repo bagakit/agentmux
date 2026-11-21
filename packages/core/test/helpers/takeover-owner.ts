@@ -15,7 +15,7 @@ import type { AgentMuxClient } from '../../src/client.js'
 export async function createTakeoverOwnerFixture(cleanup: Array<() => unknown | Promise<unknown>>, options: {
   authoritySocketPath?: string; postLaunch?: boolean; runtimeId?: string
   motePorts?(owner: { root: string; client: AgentMuxClient; spatial: AgentMuxSpatialStateStore; configurationPath: string }):
-    Pick<AgentMuxRpcServiceOptions, 'moteDialogue' | 'moteQuickPreferences'>
+    Pick<AgentMuxRpcServiceOptions, 'moteDialogue' | 'moteQuickPreferences' | 'topics'>
 } = {}) {
   const h = await creationInputOwner(options.postLaunch); cleanup.push(() => h.close())
   const runtimeId = options.runtimeId ?? 'original-takeover-core', owner = { runtimeId, ownerInstanceId: 'original-takeover-instance', protocolVersion: 2 as const, processId: process.pid, ctxmux: null, availability: 'connected' as const }

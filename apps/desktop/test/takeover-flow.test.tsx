@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { webcrypto } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { execFile } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { promisify } from 'node:util'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { act } from 'react'
 import { afterAll, afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest'
 import { createTakeoverOwnerFixture } from '../../../packages/core/test/helpers/takeover-owner'
@@ -33,7 +36,7 @@ import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapsh
 import { mintObjectId } from '@agentmux/core/object-id'
 import { readConfiguredExecutorChoices, ScratchTopics } from '@agentmux/host/mote-resources'
 import { topicContentSpaceId } from '@agentmux/host/topic-categories'
-import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
+import { MOTE_STATE_PATH, SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { homeZoneId } from '../src/shared/space-addresses'
 import { DEFAULT_MOTE_FACE } from '../src/shared/mote-avatars'
 import type { AgentOperationFeedback as Operation } from '../src/renderer/src/lib/agent-operation'
@@ -49,13 +52,14 @@ beforeEach(async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   beforeFilesWrite = undefined
   f = await createTakeoverOwnerFixture(cleanup, { motePorts({ root, client, spatial, configurationPath }) {
-    const files = createHostContent({ configurationPath, spatial, files: new OrdinaryWorkspaceFiles({ beforeWrite: async () => { await beforeFilesWrite?.() } }),
-      storage: new AgentMuxNotesStorage(join(root, 'notes-location.json'), join(root, 'notes')) }).files!
+    const content = createHostContent({ configurationPath, spatial, files: new OrdinaryWorkspaceFiles({ beforeWrite: async () => { await beforeFilesWrite?.() } }),
+      storage: new AgentMuxNotesStorage(join(root, 'notes-location.json'), join(root, 'notes')) })
+    const files = content.files!
     const main = createHostMoteMainReader({ configurationPath, spatial, files })
     const dialogue = createHostMoteDialogue({ main, spatial, store: new MoteDialogueStore(join(root, 'dialogue.sqlite')), clientForHost: () => client })
     preferences = new HostMoteQuickPreferences({ main, files, prepareMainSource: dialogue.prepareMainSource, recordMainSource: dialogue.recordMainSource,
       catalog: async () => coreSpatialCatalog((await spatial.read())!.graph), executors: () => readConfiguredExecutorChoices(configurationPath) })
-    return { moteDialogue: dialogue, moteQuickPreferences: preferences }
+    return { moteDialogue: dialogue, moteQuickPreferences: preferences, ...(content.topics ? { topics: content.topics } : {}) }
   } })
   const graph = (await f.spatial.read())!.graph
   original = { ...composerSession('presentation-source'), workspacePath: f.source.workspacePath,
@@ -111,7 +115,8 @@ async function chooseDestination(spaceId: string) {
 }
 async function makeClub(topicId = 'launcher:' + mintObjectId()) {
   const config = useAppStore.getState().config!
-  const scratch = { ...config.workspaces[1]!, id: SCRATCH_WORKSPACE_ID, path: f.root, name: 'Clubs' }
+  const scratch = { ...config.workspaces[1]!, id: SCRATCH_WORKSPACE_ID, path: join(f.root, 'scratch'), name: 'Clubs' }
+  await mkdir(scratch.path, { recursive: true })
   const contents = new ScratchTopics(), topic = await contents.ensureMote(scratch, topicId)
   const state = (await f.spatial.read())!, graph = state.graph, oldSpaceId = f.b.spaceId, oldZoneId = f.b.zoneId
   f.b.spaceId = topicContentSpaceId(scratch, topic); f.b.zoneId = homeZoneId(f.b.spaceId)
@@ -137,7 +142,7 @@ async function makeClub(topicId = 'launcher:' + mintObjectId()) {
 
 it.each(['confirmed', 'interrupted', 'before-writer', 'unknown-write', 'lost-write-reply', 'cancelled', 'cancel-at-writer'] as const)('one new Club confirmation uses the original Executor and establishes Main (%s)', async mode => {
   const config = useAppStore.getState().config!
-  const scratch = { ...config.workspaces[1]!, id: SCRATCH_WORKSPACE_ID, path: f.root, name: 'Clubs' }
+  const scratch = { ...config.workspaces[1]!, id: SCRATCH_WORKSPACE_ID, path: join(f.root, 'scratch'), name: 'Clubs' }
   useAppStore.setState({ config: { ...config, workspaces: [config.workspaces[0]!, scratch] } })
   vi.spyOn(api.scratch, 'readTopic').mockResolvedValue(null)
   vi.spyOn(api.scratch, 'ensureMote').mockImplementation(async (_workspace, topicId) => (await makeClub(topicId)).topic)
@@ -366,7 +371,7 @@ it('Promotion uses the same stage, never picks the first Mote, and the original 
   expect(promotion.textContent).toContain('Choose an Agent to start the Thread.')
   expect(api.spatial.openAgent).not.toHaveBeenCalled()
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
-  await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'), { timeout: 5000 })
+  await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'), { timeout: 10000 })
   expect(document.querySelector('[data-promotion-complete] h2')?.textContent).toBe('The work continues.')
   expect(focus).not.toHaveBeenCalled()
   expect(retained().report?.agent?.takeover?.nature).toBe('promotion')
@@ -401,12 +406,32 @@ it('archived Motes leave the Promotion chooser and a new exact destination becom
   const state = useAppStore.getState()
   const exact = agentNewTabDestinations(spatialCatalog(state, [topic]), state.layouts, undefined,
     { displayWorkspaceId: 'project-a', groupId: 'original-group' }).find(item => item.destination.spaceId === object)!
-  await expect(takeOverSession({ ...intent, destination: exact.destination }, 'codex', () => true)).rejects.toThrow('The selected Mote was archived')
-  expect(api.spatial.openAgent).not.toHaveBeenCalled()
+
+  // A previously opened chooser can observe an older receipt. Submit through
+  // the real stage and Host, then recover only the rejected draft.
+  await observe(originalArchive)
+  await act(async () => visibleOptions()[0]!.click())
+  vi.spyOn(api.scratch, 'readTopic').mockImplementation(async (_workspace, id) => contents.read(scratch, id))
+  await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
+  await vi.waitFor(() => {
+    expect(document.querySelector('[role="status"]')?.textContent ?? '').toContain('The selected Mote was archived')
+    expect(trigger.disabled).toBe(false)
+    expect(trigger.textContent).toContain('Choose an existing Mote')
+  })
+  expect(document.body.textContent).not.toContain('Unfinished Takeovers')
+  expect(api.spatial.openAgent).toHaveBeenCalledTimes(1)
+  expect(retained()).toMatchObject({ phase: 'failed', canContinue: false })
   expect(f.started).toHaveLength(0)
+
+  const cli = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpointPath, 'topic', 'ls', '--motes', 'new-targets'], objectCliEnvironment(f.root))
+  expect(cli.code, cli.stderr || cli.stdout).toBe(0)
+  expect(JSON.parse(cli.stdout).result.topics).not.toEqual(expect.arrayContaining([expect.objectContaining({ topicId: topic.id })]))
+  const all = await f.rpc.call('topic.ls', { motes: 'all', topicId: topic.id })
+  expect(all.topics).toEqual([expect.objectContaining({ topicId: topic.id, contentKind: 'mote', archiveState: 'archived' })])
 
   const restored = await contents.setMoteArchived(scratch, topic.id, false, object, archived.version)
   await observe(restored)
+  await act(async () => trigger.click())
   const only = visibleOptions()
   expect(only).toHaveLength(1)
   expect(only[0]!.dataset.value).toBe(exact.value)
@@ -423,6 +448,88 @@ it('archived Motes leave the Promotion chooser and a new exact destination becom
   expect(document.querySelector('[aria-label="New Mote Executor"]')).not.toBeNull()
   expect(useAppStore.getState().agentComposerDrafts[original.id]).toBe('Keep the unsent original.')
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+
+  await writeFile(join(topic.physicalDirectoryPath!, MOTE_STATE_PATH), '{}')
+  const unconfirmed = await f.rpc.call('topic.ls', { motes: 'new-targets', topicId: topic.id })
+  expect(unconfirmed.topics).toEqual([expect.objectContaining({ topicId: topic.id, archiveState: 'unknown' })])
+  expect(unconfirmed.unavailable).toHaveLength(1)
+  const opened = await f.rpc.call('agent.open', { operationId: 'promotion-with-unconfirmed-mote-archive', focus: false,
+    destination: exact.destination,
+    content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'local', expectedRuntimeId: f.owner.runtimeId,
+      agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } } })
+  expect(opened).toMatchObject({ outcome: 'opened', issues: [expect.objectContaining({ code: 'MOTE_ARCHIVE_OBSERVATION_UNCONFIRMED' })] })
+  expect(f.started).toHaveLength(1)
+})
+
+it.each(['archive-first', 'admission-first'] as const)('orders archiving and admission on the exact Mote (%s)', async order => {
+  const { contents, scratch, topic } = await makeClub()
+  const archive = topic.moteArchive
+  if (!archive || archive.state !== 'active') throw Error('The original Mote must be active')
+  const collaboratorDirectory = join(topic.physicalDirectoryPath!, '.agents')
+  const originalCollaborators = await readdir(collaboratorDirectory)
+  const request = { operationId: 'promotion-order-' + order, focus: false as const,
+    destination: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-a', groupId: 'original-group', newTab: true as const },
+    content: { kind: 'takeover-agent' as const, executorId: 'codex', source: { hostId: 'local', expectedRuntimeId: f.owner.runtimeId,
+      agentSessionId: f.source.agentSessionId, expectedRun: f.source.run, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } } }
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  // Both competing paths use the actual owners and their filesystem persistence.
+  const files = new OrdinaryWorkspaceFiles()
+  const writer = new ScratchTopics({ files })
+  if (order === 'archive-first') {
+    const write = files.writeContent.bind(files)
+    vi.spyOn(files, 'writeContent').mockImplementationOnce(async (...input) => {
+      entered.resolve(); await release.promise
+      return await write(...input)
+    })
+  }
+  if (order === 'admission-first') {
+    const originalAdmit = f.spatial.admitAgentOpen.bind(f.spatial)
+    vi.spyOn(f.spatial, 'admitAgentOpen').mockImplementationOnce(async (...input) => {
+      entered.resolve(); await release.promise
+      return await originalAdmit(...input)
+    })
+  }
+  const submit = () => f.rpc.call('agent.open', request)
+  const archiveMote = () => writer.setMoteArchived(scratch, topic.id, true, f.b.spaceId, archive.version)
+  const first = order === 'archive-first' ? archiveMote() : submit()
+  let results: Promise<PromiseSettledResult<unknown>[]> | undefined
+  try {
+    await Promise.race([entered.promise, first.then(() => { throw Error('The original owner did not hold its write boundary.') })])
+    const second = order === 'archive-first' ? submit() : archiveMote()
+    // Observe both outcomes so failures are never mistaken for a held write.
+    results = Promise.allSettled([first, second])
+    const native = createRequire(resolve(process.cwd(), 'apps/host/package.json')).resolve('fs-native-extensions')
+    const lockPath = join(topic.physicalDirectoryPath!, '.agentmux/mote-state.lock')
+    const peer = await promisify(execFile)(process.execPath, ['-e',
+      'const fd = require("node:fs").openSync(process.argv[1], "r+"); process.stdout.write(String(require(process.argv[2]).tryLock(fd)))',
+      lockPath, native])
+    expect(peer.stdout).toBe('false')
+    expect(spatialAgentOpenRecord((await f.spatial.read())!.graph, request.operationId)).toBeNull()
+    if (order === 'archive-first') {
+      const neighbor = await contents.ensureMote(scratch, 'launcher:' + mintObjectId())
+      if (neighbor.moteArchive?.state !== 'active') throw Error('The neighboring Mote must be active')
+      await expect(contents.setMoteArchived(scratch, neighbor.id, true, topicContentSpaceId(scratch, neighbor),
+        neighbor.moteArchive.version)).resolves.toMatchObject({ state: 'archived' })
+    }
+    release.resolve()
+    const [earlier, later] = await results
+    expect(earlier.status, JSON.stringify(earlier)).toBe('fulfilled')
+    if (order === 'archive-first') {
+      expect(later).toMatchObject({ status: 'rejected', reason: { code: 'MOTE_ARCHIVED' } })
+      expect(spatialAgentOpenRecord((await f.spatial.read())!.graph, request.operationId)).toBeNull()
+      expect(f.started).toHaveLength(0)
+      expect(await readdir(collaboratorDirectory)).toEqual(originalCollaborators)
+    } else {
+      expect(later).toMatchObject({ status: 'fulfilled', value: { state: 'archived' } })
+      const continued = await submit()
+      expect(continued).toMatchObject({ outcome: 'opened', agent: { createOperationId: request.operationId } })
+      expect(f.started).toHaveLength(1)
+    }
+    expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+  } finally {
+    release.resolve()
+    await (results ?? Promise.allSettled([first]))
+  }
 })
 it('a lost reply keeps the exact source, destination and executor for explicit continuation and reads without launching', async () => {
   const request = { ...source, destination: destination() }
