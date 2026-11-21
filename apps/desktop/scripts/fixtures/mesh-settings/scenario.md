@@ -8,7 +8,7 @@ Use capture.cjs with the private preview URL, absolute or relative private userD
 
 `--gateway-join` follows the original connection, confirmation, and in-place identity setup in wide and narrow Settings. The isolated identity receipt is controlled. The driver samples an active intermediate animation, checks the original gateway selection after the identity becomes ready, then emulates reduced motion and verifies the signal has no active animations. A real Host restart, configuration receipt, and identity fence are tested independently.
 
-`--gateway-check` opens the saved code disclosure and presses Check connection in the production Settings page. The private probe holds the observation while it captures the press and waiting states, then releases the same unchanged result. In narrow Settings with reduced motion, it checks that the waiting label remains visible and that the authenticated result replaces it.
+`--gateway-check` opens the saved code disclosure and presses Check connection in the production Settings page. The private probe holds the observation while it captures the press and waiting states, then releases the controlled HTTP 403 dial result. It opens technical details in wide and narrow Settings. In narrow Settings with reduced motion, it checks that the waiting label remains visible and that the authenticated result replaces the refusal.
 
 `--cluster-settings` captures Mesh, its machine section, all four Node panels, and Quick’s landing and journeys. It also checks the 430 px section picker and horizontal overflow, then verifies that reduced motion removes the task entrance animation.
 

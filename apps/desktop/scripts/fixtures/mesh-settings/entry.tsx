@@ -49,7 +49,17 @@ api.mesh.call = (async (method: string, params: any) => {
  if (state === 'runtime-identity' || state === 'runtime-identity-blocked') throw Error('The original Runtime identity is unavailable.')
  if (state === 'unavailable') throw Object.assign(Error('This original Core has no durable Mesh settings owner.'), { code: 'MESH_OWNER_UNAVAILABLE' })
  if (state === 'settings-error' && method === 'settings.mesh.inspect') throw Error('The original settings reader is unavailable. The authenticated network is still observed.')
- if (method === 'mesh.inspect') { await gatewayObservation?.pending; const result = observation(); if (params.target) result.owner = { runtimeId: params.target.expectedRuntimeId, ownerInstanceId: 'managed-gateway-instance' }; return settings.configuration.role === 'disabled' ? { ...result, apply: { state: 'disabled' }, gateway: { state: 'disabled' }, network: null, coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true } } : result }
+ if (method === 'mesh.inspect') {
+  await gatewayObservation?.pending
+  const result = observation()
+  if (params.target) result.owner = { runtimeId: params.target.expectedRuntimeId, ownerInstanceId: 'managed-gateway-instance' }
+  if (params.peerId) {
+   const endpoint = settings.configuration.peers.find(peer => peer.peerId === params.peerId)?.endpoints[0]
+   result.peerDial = { peerId: params.peerId, lastFailure: state === 'gateway-join' && endpoint
+    ? { endpoint, stage: 'websocket-upgrade', httpStatus: 403, observedAt: Date.now() } : null }
+  }
+  return settings.configuration.role === 'disabled' ? { ...result, apply: { state: 'disabled' }, gateway: { state: 'disabled' }, network: null, coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true } } : result
+ }
  if (method === 'settings.mesh.inspect') return params.target ? { ...settings, owner: { runtimeId: params.target.expectedRuntimeId, ownerInstanceId: 'managed-gateway-instance' } } : settings
  if (method === 'mesh.link') { const offer = { ...params.offer, relay: { endpoint: 'cn1.example.com', useTls: true } }; return { offer, url: connectionLinkUrl('https://cn1.example.com', offer), observation: { owner: settings.owner, identity: own, activeRevision: 'saved-8', observedAt: Date.now(), route: observation().network!.routes[0], ingress: offer.relay } } }
  if (method === 'settings.mesh.configure') {

@@ -175,12 +175,26 @@ it('shows the result of the manual gateway check even when a network read is alr
       peers: [{ peerId: 'office-gateway', endpoints: [{ endpoint: 'relay.example:8444', useTls: true }] }] }
   }
   let pause: Promise<void> | undefined
+  let dialPause: Promise<void> | undefined
   let networkError = ''
-  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async method => {
+  let dialError = ''
+  let connected = false
+  const call = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
     if (method === 'mesh.inspect') {
       await pause
       if (networkError) throw Error(networkError)
-      return observation(joined) as never
+      if ('peerId' in params) {
+        if (dialError) throw Error(dialError)
+        await dialPause
+        return { ...observation(joined), peerDial: { peerId: params.peerId, lastFailure: {
+          endpoint: { endpoint: 'relay.example:8444', useTls: true }, stage: 'websocket-upgrade', httpStatus: 403, observedAt: Date.now()
+        } } } as never
+      }
+      return { ...observation(joined), network: connected ? {
+        protocol: 1, state: 'active', networkId: joined.configuration.networkId, identity: joined.identity,
+        peers: [{ peerId: 'office-gateway', state: 'connected', connectionId: 'confirmed-link', rttMs: 10 }],
+        records: [], routes: [], circuits: []
+      } : null } as never
     }
     return joined as never
   })
@@ -203,27 +217,47 @@ it('shows the result of the manual gateway check even when a network read is alr
   expect(check.textContent).toBe('Checking…')
   expect(check.getAttribute('aria-busy')).toBe('true')
   expect(document.activeElement).toBe(check)
-  expect(call.mock.calls).toHaveLength(pendingCalls)
-  expect(call.mock.calls.at(-1)).toEqual(['mesh.inspect', {}, { expectedOwner: joined.owner, signal: expect.any(AbortSignal) }])
+  expect(call.mock.calls).toHaveLength(pendingCalls + 1)
+  expect(call.mock.calls.at(-2)).toEqual(['mesh.inspect', {}, { expectedOwner: joined.owner, signal: expect.any(AbortSignal) }])
+  expect(call.mock.calls.at(-1)).toEqual(['mesh.inspect', { peerId: 'office-gateway' }, { expectedOwner: joined.owner, signal: expect.any(AbortSignal) }])
 
   await act(async () => { release() })
   expect(dom.container.querySelector('.mesh-join-result strong')?.textContent).toBe('Checked. Gateway connection is still unconfirmed')
-  expect(dom.container.querySelector('.mesh-join-result p')?.textContent).toContain('reach the gateway address above')
-  expect(dom.container.querySelector('.mesh-join-result p')?.textContent).toContain('approve this Mac’s current identity')
+  expect(dom.container.querySelector('.mesh-join-result p')?.textContent).toContain('WebSocket upgrade (HTTP 403)')
+  expect(dom.container.querySelector('.mesh-join-result p')?.textContent).toContain('verify this Mac’s connection code')
+  expect(dom.container.querySelector('.mesh-join-result details')?.textContent).toContain('wss://relay.example:8444/mesh')
   expect(check.getAttribute('aria-busy')).toBeNull()
   expect(check.textContent).toBe('Check connection')
   expect(document.activeElement).toBe(check)
   expect(codeField.value).toBe(gatewayCode)
 
+  dialError = 'The selected dial details are unavailable.'
+  await act(async () => { check.click() })
+  expect(dom.container.querySelector('.mesh-join-result strong')?.textContent).toBe('Checked. Gateway connection is still unconfirmed')
+  expect(dom.container.querySelector('.mesh-join-result details')?.textContent).toContain('latest dial details couldn’t be read')
+
+  dialError = ''
   networkError = 'The network observation was unavailable.'
   await act(async () => { check.click() })
   expect(dom.container.querySelector('.mesh-join-result strong')?.textContent).toBe('Connection check unavailable')
   expect(dom.container.querySelector('.mesh-join-result details')?.textContent).toContain(networkError)
 
   networkError = ''
-  pause = new Promise<void>(resolve => { release = resolve })
+  dialPause = new Promise<void>(resolve => { release = resolve })
   await act(async () => { check.click() })
-  expect(check.getAttribute('aria-busy')).toBe('true')
+  connected = true
+  await act(async () => { poll() })
+  expect(dom.container.querySelector('.mesh-join-result strong')?.textContent).toBe('Connected to gateway')
+  await act(async () => { release() })
+  connected = false
+  await act(async () => { poll() })
+  expect(dom.container.querySelector('.mesh-join-result strong')?.textContent).toBe('Gateway connection not yet confirmed')
+  expect(dom.container.querySelector('.mesh-join-result')?.textContent).not.toContain('HTTP 403')
+
+  const resumedCheck = dom.container.querySelector<HTMLButtonElement>('.mesh-join-check')!
+  pause = new Promise<void>(resolve => { release = resolve })
+  await act(async () => { resumedCheck.click() })
+  expect(resumedCheck.getAttribute('aria-busy')).toBe('true')
   const originalSignal = call.mock.calls.at(-1)?.[2]?.signal
   await input('Gateway connection code', 'an unfinished edit')
   expect(originalSignal?.aborted).toBe(true)
@@ -515,6 +549,12 @@ it('the production gateway join saves through Renderer and Main into two real Un
     expect(savedB.configuration.peers).toEqual([{peerId:initialA.identity.peerId,endpoints:savedA.configuration.advertisedIngress}])
     expect(savedB.configuration.endpointAccess.allowedClientKeys).toEqual([])
     await settled(() => dom.container.textContent?.includes('Gateway connection not yet confirmed') ?? false)
+    const selection = { peerId: initialA.identity.peerId }
+    await wait(() => b.client.call('mesh.inspect', selection), value => value.peerDial?.lastFailure?.httpStatus === 403)
+    await dom.click('.mesh-join-check')
+    await settled(() => dom.container.textContent?.includes('WebSocket upgrade (HTTP 403)') ?? false)
+    expect(calls.findLast(row => row.method === 'mesh.inspect' && row.params.peerId)).toMatchObject({ core: initialB.owner, params: selection })
+    expect(dom.container.querySelector('.mesh-join-result details')?.textContent).toContain(origin.replace('http://', 'ws://') + '/mesh')
     expect(calls.filter(row => row.method === 'settings.mesh.configure')).toHaveLength(beforeJoin + 1)
     const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
     await dom.click('.mesh-join-result button:last-child')
@@ -537,6 +577,7 @@ it('the production gateway join saves through Renderer and Main into two real Un
     expect((await b.client.call('settings.mesh.inspect',{})).configuration.listen).toBeUndefined()
     bridge.mockRestore();bridge=connect(b);await dom.render(<Editor active join key="real-b-confirmed"/>);
     await settled(() => dom.container.textContent?.includes('Connected to gateway') ?? false)
+    expect(dom.container.textContent).not.toContain('HTTP 403')
     bridge.mockRestore();bridge=connect(b);await dom.render(<Editor active key="real-b-allow-device"/>);await ready()
     await input('Mesh device public keys',b.devicePublicKey);await dom.click('[data-settings-save-bar] button')
     await settled(()=>dom.container.textContent?.includes('Mesh settings saved') ?? false)

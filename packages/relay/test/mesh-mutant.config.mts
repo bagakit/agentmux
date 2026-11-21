@@ -12,6 +12,7 @@ const mutations:Record<string,[string,string]>={
   'reciprocal-edge':['ab.connectionId!==ba.connectionId||',''],
   'circuit-origin':['!verifyMesh({purpose:\'agentmux-relay-mesh-circuit/1\',networkId:config.networkId,circuitId:p.circuitId,route,edges},p.signature,origin.publicKey)','false'],
   'peer-proof':['!verifyMesh(this.proofBody(link),frame.signature,config.members.find(m=>m.peerId===link.peerId)!.publicKey)','false'],
+  'lost-dial-evidence':['this.dialFailures.set(peerId, { ...issue, endpoint: link.endpoint, observedAt: Date.now() });','void issue;'],
   'stale-revision':['if(prior && (record.epoch<prior.epoch || record.epoch===prior.epoch && record.revision<=prior.revision))return','if(false)return'],
   'duplicate-opening':['this.openings.has(open.circuitId)','false'],
   'adjacency-budget':['const index = c.path.indexOf(self); return c.path[index - 1] === id || c.path[index + 1] === id;','return c.path.includes(id);'],

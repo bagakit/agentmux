@@ -9,7 +9,7 @@ import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { connect as connectSocket } from 'node:net';
 import { afterEach, expect, it, vi } from 'vitest';
-import { WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { createClientChannel, exportPublicKey, generateKeyPair, type Transport } from '../src/e2ee.js';
 import { createRelayGateway, createRelayMeshIdentity, hashPublisherToken, startRelayGateway, type RelayMeshConfiguration } from '../src/gateway.js';
 import { startRelayTransport, type RelayLogger } from '../src/server-transport.js';
@@ -29,6 +29,57 @@ afterEach(async ({ task }) => {
 });
 const logger: RelayLogger = { child: () => logger, info() { }, warn() { }, debug() { } };
 const keys = () => ({ ...createRelayMeshIdentity(), epoch: 1 });
+it('reports the actual outbound upgrade refusal and clears it when the same peer authenticates', async () => {
+  const [device, gateway] = [keys(), keys()];
+  const members = [device, gateway].map(({ peerId, publicKey }) => ({ peerId, publicKey }));
+  const base = { networkId: 'pairing-diagnostics', members };
+  const receiver = await startRelayGateway({ port: 0, publishers: [], mesh: { ...base, identity: gateway, peers: [] } });
+  cleanup.push(() => receiver.stop());
+  const endpoint = { endpoint: `127.0.0.1:${receiver.port}`, useTls: false };
+  const dialer = createRelayGateway({ publishers: [], mesh: { ...base, identity: device, peers: [{ peerId: gateway.peerId, endpoints: [endpoint] }] } });
+  cleanup.push(() => dialer.stop());
+  await vi.waitFor(() => expect(dialer.inspectMeshDialFailure(gateway.peerId)).toEqual({
+    stage: 'websocket-upgrade', httpStatus: 403, endpoint, observedAt: expect.any(Number)
+  }));
+  expect(dialer.inspectMeshDialFailure(device.peerId)).toBeNull();
+  expect(dialer.inspectMesh().peers[0]?.state).not.toBe('connected');
+  await receiver.configure({ publishers: [], mesh: { ...base, identity: gateway, peers: [{ peerId: device.peerId, endpoints: [] }] } });
+  await vi.waitFor(() => expect(dialer.inspectMesh().peers[0]?.state).toBe('connected'), { timeout: 4000 });
+  expect(dialer.inspectMeshDialFailure(gateway.peerId)).toBeNull();
+});
+
+it('distinguishes transport failure and post-upgrade Mesh failure for the selected endpoint', async () => {
+  const [device, gateway] = [keys(), keys()];
+  const members = [device, gateway].map(({ peerId, publicKey }) => ({ peerId, publicKey }));
+  const unreachable = createServer();
+  await new Promise<void>(resolve => unreachable.listen(0, '127.0.0.1', resolve));
+  const address = unreachable.address();
+  if (!address || typeof address === 'string') throw Error('Private dial address missing');
+  await new Promise<void>(resolve => unreachable.close(() => resolve()));
+  const first = { endpoint: `127.0.0.1:${address.port}`, useTls: false };
+  const config = { networkId: 'pairing-diagnostics', identity: device, members, peers: [{ peerId: gateway.peerId, endpoints: [first] }] };
+  const dialer = createRelayGateway({ publishers: [], mesh: config });
+  cleanup.push(() => dialer.stop());
+  await vi.waitFor(() => expect(dialer.inspectMeshDialFailure(gateway.peerId)).toMatchObject({
+    stage: 'transport', reason: 'error', systemCode: 'ECONNREFUSED', endpoint: first
+  }));
+  const webSocketServer = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  cleanup.push(() => new Promise<void>(resolve => {
+    for (const socket of webSocketServer.clients) socket.terminate();
+    webSocketServer.close(() => resolve());
+  }));
+  webSocketServer.on('connection', socket => socket.send(JSON.stringify({ type: 'hello', networkId: 'wrong-network' })));
+  await once(webSocketServer, 'listening');
+  const upgraded = webSocketServer.address();
+  if (!upgraded || typeof upgraded === 'string') throw Error('Private WebSocket address missing');
+  const second = { endpoint: `127.0.0.1:${upgraded.port}`, useTls: false };
+  await dialer.configure({ publishers: [], mesh: { ...config, peers: [{ peerId: gateway.peerId, endpoints: [second] }] } });
+  expect(dialer.inspectMeshDialFailure(gateway.peerId)).toBeNull();
+  await vi.waitFor(() => expect(dialer.inspectMeshDialFailure(gateway.peerId)).toMatchObject({
+    stage: 'mesh-authentication', reason: 'invalid-protocol', endpoint: second
+  }));
+});
+
 async function topology(cEpoch = 1) {
   const identities = [keys(), keys(), keys()];
   identities[2]!.epoch = cEpoch;

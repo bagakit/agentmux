@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import { createServer } from 'node:net'
 import { afterEach, expect, it } from 'vitest'
 import { exportPublicKey, generateKeyPair } from '@agentmux/relay/e2ee'
+import { createRelayMeshIdentity, startRelayGateway } from '@agentmux/relay/gateway'
 import { parseConnectionOfferUrl } from '@agentmux/relay/offer'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client.js'
 import { loadOrCreateRelayKeyPair } from '../../../packages/core/src/rpc-relay-keypair.js'
@@ -26,6 +27,41 @@ afterEach(async () => {
   if (errors.length) throw new AggregateError(errors, 'Private Mesh Core topology cleanup failed')
 })
 async function port() { const server = createServer(); await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve)); const address = server.address(); if (!address || typeof address === 'string') throw Error('Private port missing'); await new Promise<void>(resolve => server.close(() => resolve())); return address.port }
+
+it('reports a real rejected dial through the original Mesh inspect RPC and CLI', async () => {
+  const original = await headlessFixture({ cli: true })
+  cleanup.push(() => original.cleanup())
+  roots.push(original.root)
+  processes.push(original.ownerProcess.pid!, original.nativeProcessId!)
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: original.socketPath } })
+  cleanup.push(() => rpc.dispose())
+  const settings = await until(() => rpc.call('settings.mesh.inspect', {}), value => value.identity !== null, 'original dialer identity')
+  const networkId = 'private-dial-diagnostics'
+  const identity = { ...createRelayMeshIdentity(), epoch: 1 }
+  const gatewayMember = { peerId: identity.peerId, publicKey: identity.publicKey }
+  const local = { peerId: settings.identity!.peerId, publicKey: settings.identity!.publicKey }
+  const server = await startRelayGateway({ port: 0, publishers: [], mesh: { networkId, identity, members: [gatewayMember], peers: [] } })
+  cleanup.push(() => server.stop())
+  const endpoint = { endpoint: `127.0.0.1:${server.port}`, useTls: false }
+  const saved = await rpc.call('settings.mesh.configure', {
+    expectedRevision: settings.revision, operationId: 'initial-private-dial',
+    configuration: { ...settings.configuration, role: 'participant', networkId, members: [local, gatewayMember],
+      peers: [{ peerId: identity.peerId, endpoints: [endpoint] }] }
+  })
+  expect(saved.diskDurability).toBe('confirmed')
+  const inspect = () => rpc.call('mesh.inspect', { peerId: identity.peerId })
+  const rejected = await until(inspect, value => value.peerDial?.lastFailure !== null && value.peerDial !== undefined, 'actual WebSocket response')
+  expect(rejected.peerDial).toMatchObject({ peerId: identity.peerId, lastFailure: { stage: 'websocket-upgrade', httpStatus: 403, endpoint, observedAt: expect.any(Number) } })
+  expect((await rpc.call('mesh.inspect', {}))).not.toHaveProperty('peerDial')
+  expect((await rpc.call('mesh.inspect', { peerId: local.peerId })).peerDial).toEqual({ peerId: local.peerId, lastFailure: null })
+  const cli = await runCompiledObjectCli(['--endpoint', 'unix:' + original.socketPath, 'mesh', 'inspect', '--peer', identity.peerId],
+    objectCliEnvironment(original.root, { HOME: original.env.HOME! }))
+  expect(cli.code, cli.stderr).toBe(0)
+  expect(JSON.parse(cli.stdout).result.peerDial).toMatchObject({ peerId: identity.peerId, lastFailure: { stage: 'websocket-upgrade', httpStatus: 403, endpoint } })
+  await server.configure({ publishers: [], mesh: { networkId, identity, members: [gatewayMember, local], peers: [{ peerId: local.peerId, endpoints: [] }] } })
+  const connected = await until(inspect, value => value.network?.peers.some(peer => peer.peerId === identity.peerId && peer.state === 'connected') === true, 'same peer authenticates')
+  expect(connected.peerDial).toEqual({ peerId: identity.peerId, lastFailure: null })
+})
 
 it('actual headless CLI settings publish an original Host through three Mesh participants without legacy outbound configuration', async () => {
   const root = await mkdtemp(join(tmpdir(), 'amux-mesh-joined-')); roots.push(root); cleanup.push(() => rm(root, { recursive: true, force: true }))

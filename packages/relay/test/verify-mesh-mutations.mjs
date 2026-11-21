@@ -10,6 +10,7 @@ await writeFile(resolve(directory,'receipt.json'),JSON.stringify({passed:false,s
 const cases=[
   ['origin-signature','rejects a forged origin'],['reciprocal-edge','rejects a forged origin'],['stale-revision','rejects a forged origin'],
   ['circuit-origin','rejects replayed peer'],['peer-proof','rejects replayed peer'],
+  ['lost-dial-evidence','reports the actual outbound upgrade refusal'],
   ['duplicate-opening','atomically claims pending'],['adjacency-budget','charges a frozen path'],['guard-bypass','a held explicit recovery'],
   ['revoked-circuit','revokes a remote member'],['frozen-path','freezes existing circuits'],
 ]
