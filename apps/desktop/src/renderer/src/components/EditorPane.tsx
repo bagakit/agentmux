@@ -82,6 +82,7 @@ export function EditorPane({
   visible = true,
   preview,
   onTogglePreview,
+  comparison,
   previewReadsSavedFile = false,
   extraActions
 }: {
@@ -91,6 +92,7 @@ export function EditorPane({
   visible?: boolean
   preview?: ReactNode
   onTogglePreview?: () => void
+  comparison?: { split: boolean; controls: ReactNode }
   previewReadsSavedFile?: boolean
   extraActions?: ReactNode
 }) {
@@ -160,7 +162,8 @@ export function EditorPane({
   const conflict = issue?.kind === 'changed' || issue?.kind === 'deleted'
   const sourceViewState = useRef<FileEditorViewState | null>(null)
   const [sourceShown, setSourceShown] = useState<string | null>(null)
-  useEffect(() => { if (note && visible && regionMode === 'edit') setSourceShown(key) }, [note, visible, regionMode, key])
+  const retainsSource = note || Boolean(comparison)
+  useEffect(() => { if (retainsSource && visible && regionMode === 'edit') setSourceShown(key) }, [retainsSource, visible, regionMode, key])
 
   const [formatResult, setFormatResult] = useState<FileFormatResult | { status: 'formatting'; message: string } | null>(null)
   const formatRequest = useRef(0)
@@ -252,7 +255,7 @@ export function EditorPane({
     <NoteViewToolbarContext.Provider value={note && previewing && visible && !released && presentation.active && noteToolbar?.documentKey === key ? noteToolbar : null}>
     <Dialog.Root modal={false} open={drawerOpen} onOpenChange={open => { if (!open) { setDrawer(null); setExpanded(false) } }}>
     <section ref={frame}
-      className={`editor-pane ${note ? 'note-document-frame' : ''} ${onTogglePreview || extraActions ? 'editor-pane--format' : ''}`}
+      className={`editor-pane ${note ? 'note-document-frame' : ''} ${onTogglePreview || extraActions || comparison ? 'editor-pane--format' : ''}`}
       data-file-state={issue?.kind ?? (saving ? 'saving' : dirty ? 'dirty' : 'clean')}
     >
       <header className="editor-header">
@@ -281,13 +284,24 @@ export function EditorPane({
         </div>
       </header>
       <div className="editor-file-notices">
+        {comparison?.controls}
         {formatResult?.message ? <div className="editor-file-notice" role={formatResult.status === 'failed' ? 'alert' : 'status'}>{formatResult.message}</div> : null}
         {note ? <NoteRecoverySummary surface={surface} observation={observation} onView={element => openActivity('drafts', element)} /> : <>{recoveryNotices}<RetainedDocumentDraftNotice tabId={tabId} surface={surface} /></>}
       </div>
       <div className="editor-workspace">
-      <div className="editor-canvas" inert={drawerOpen && expanded}>
+      <div className={comparison ? 'editor-canvas editor-canvas--markdown-comparison' : 'editor-canvas'} inert={drawerOpen && expanded}>
         <Suspense fallback={<FullPageLoadingSurface scope="region" phase="loading" visible={visible} title="Loading editor" detail="Preparing the editor" />}>
-        {note ? <>
+        {comparison ? <>
+          <div className="file-markdown-comparison" data-split={comparison.split} hidden={regionMode === 'diff'} inert={regionMode === 'diff'}>
+            <div className="file-markdown-comparison__pane" role="region" aria-label="Markdown source" hidden={regionMode !== 'edit'} inert={regionMode !== 'edit'}>
+              {regionMode === 'edit' || sourceShown === key ? <FileSourceEditor key={key} tabId={tabId} surface={surface} visible={visible && regionMode === 'edit'} viewState={sourceViewState} /> : null}
+            </div>
+            <div className="file-markdown-comparison__pane" role="region" aria-label="Markdown preview" hidden={!previewing && !comparison.split} inert={!previewing && !comparison.split}>
+              {preview}
+            </div>
+          </div>
+          {regionMode === 'diff' ? <GitDiffCanvas diff={regionDiff} wordWrap={wordWrap} language={detectLanguage(document.path)} theme={monacoTheme} /> : null}
+        </> : note ? <>
           <div className="note-document-projection" hidden={!previewing} inert={!previewing}>
             <WorkbenchPresentationContext.Provider value={{ ...presentation, active: presentation.active && visible && previewing }}>{preview}</WorkbenchPresentationContext.Provider>
           </div>

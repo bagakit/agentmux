@@ -1,4 +1,4 @@
-import { lazy, useEffect, useState } from 'react'
+import { lazy, useEffect, useState, type ReactNode } from 'react'
 import { AgentMarkdown } from '@agentmux/client-ui/components/AgentMarkdown'
 import { ReadingFind } from '@agentmux/client-ui/components/ReadingFind'
 import type { WorkspaceSourcePreview } from '@agentmux/editor-extensions/catalog'
@@ -7,6 +7,7 @@ import { WorkspaceImage } from '../WorkspaceImage'
 import { MarkdownRemoteImage } from '@agentmux/client-ui/components/MarkdownRemoteImage'
 import { parseHttpLinkUrl } from '@agentmux/client-ui/link-url'
 import { useMarkdownReadingLayout } from '../../lib/markdown-reading-layout'
+import { RecallKnowledgeCard } from '../RecallKnowledgeCard'
 
 const FileDataPreview = lazy(async () => ({ default: (await import('@agentmux/editor-extensions/ui/FileDataPreview')).FileDataPreview }))
 const HtmlFilePreview = lazy(async () => ({ default: (await import('../HtmlFilePreview')).HtmlFilePreview }))
@@ -45,6 +46,7 @@ export type SourceFilePreviewProps = {
   workspaceId: string
   workspaceRoot: string
   visible: boolean
+  recallCards?: boolean
   openReference(path: string, location?: { line: number; column?: number }): void
   openHttpLink(url: string): void
 }
@@ -75,10 +77,15 @@ export function SourceFilePreview(props: SourceFilePreviewProps) {
 }
 
 /** The Markdown document reads its layout from the one Desktop preference owner. */
-function MarkdownFilePreview({ content, path, workspaceId, workspaceRoot, visible, openReference, openHttpLink }: SourceFilePreviewProps) {
+function MarkdownFilePreview({ content, path, workspaceId, workspaceRoot, visible, recallCards, openReference, openHttpLink }: SourceFilePreviewProps) {
   const readingLayout = useMarkdownReadingLayout()
   return <ReadingFind source={JSON.stringify([workspaceId, path])} active={visible} label="loaded Markdown preview"
       bodySelector=".file-markdown-preview" scrollSelector=".file-markdown-preview"><AgentMarkdown documentMode outline className="file-markdown-preview" content={content} workspaceRoot={workspaceRoot} sourcePath={path}
+      {...(recallCards ? { renderCard: renderRecallCard } : {})}
       renderWorkspaceImage={(image, alt, linked) => <WorkspaceImage key={`${workspaceId}:${image}`} workspaceId={workspaceId} path={image} alt={alt} linked={Boolean(linked)} openFile={() => openReference(image)} />}
       renderImage={renderRemoteDocumentImage} openWorkspaceFile={openReference} openHttpLink={openHttpLink} {...(readingLayout ? { readingLayout } : {})} /></ReadingFind>
+}
+
+function renderRecallCard(id: string, children: ReactNode) {
+  return <RecallKnowledgeCard title={id} showTitle={false} reference={null}>{children}</RecallKnowledgeCard>
 }

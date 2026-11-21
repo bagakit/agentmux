@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useRef } from 'react'
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { RovingToolbar, RovingToolbarButton } from '@agentmux/client-ui/components/RovingToolbar'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { WORKSPACE_FILE_MAX_BYTES } from '@agentmux/host/workspace-file-bytes'
 import { workspaceFileFormat } from '@agentmux/editor-extensions/catalog'
@@ -48,6 +49,16 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
   const regionMode = useAppStore(state => effectiveFileRegionMode(state.editorRegionModes, surface.regionId, surface.path, binary, Boolean(state.documents[key] && state.dirtyDocuments[key])))
   const setRegionMode = useAppStore(state => state.setEditorRegionMode)
   const previewing = regionMode === 'preview'
+  const comparison = markdown && (presentation.surface === 'survey' || presentation.projection?.presentationId === 'survey-workbench')
+  const [splitKey, setSplitKey] = useState<string | null>(null)
+  const [previewStyle, setPreviewStyle] = useState<{ key: string; value: 'markdown' | 'recall' }>()
+  const split = comparison && regionMode === 'edit' && splitKey === key
+  const compareStyle = previewStyle?.key === key ? previewStyle.value : 'markdown'
+  const showPreview = previewing || split
+  const comparisonDraft = useMemo(() => comparison && showPreview && visible && !released && doc ? { key, content: doc.content } : null,
+    [comparison, showPreview, visible, released, key, doc?.content])
+  const deferredDraft = useDeferredValue(comparisonDraft)
+  const previewContent = deferredDraft?.key === key ? deferredDraft.content : doc?.content
   const retainedNotePreview = useRef<{ key: string; overBudget: boolean } | null>(null)
   useEffect(() => {
     if (!visible || released) return
@@ -79,13 +90,14 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
   useEffect(() => { if (note && noteReveal) void setRegionMode(surface.regionId, surface.workspaceId, surface.path, 'preview') },
     [note, noteReveal, setRegionMode, surface.regionId, surface.workspaceId, surface.path])
   const overBudget = useMemo(() => {
-    if (!visible || released || !previewing || !doc || !format.sourcePreview) return false
-    if (doc.content.length > WORKSPACE_FILE_MAX_BYTES) return true
+    if (!visible || released || !showPreview || !doc || !format.sourcePreview) return false
+    const content = comparison ? previewContent ?? doc.content : doc.content
+    if (content.length > WORKSPACE_FILE_MAX_BYTES) return true
     // UTF-8 needs at most three bytes per UTF-16 unit. Encode only up to the preview ceiling.
-    const bytes = new Uint8Array(Math.min(WORKSPACE_FILE_MAX_BYTES + 1, doc.content.length * 3))
-    const result = new TextEncoder().encodeInto(doc.content, bytes)
-    return result.written > WORKSPACE_FILE_MAX_BYTES || result.read < doc.content.length
-  }, [visible, released, previewing, doc?.content, format.sourcePreview, note])
+    const bytes = new Uint8Array(Math.min(WORKSPACE_FILE_MAX_BYTES + 1, content.length * 3))
+    const result = new TextEncoder().encodeInto(content, bytes)
+    return result.written > WORKSPACE_FILE_MAX_BYTES || result.read < content.length
+  }, [visible, released, showPreview, doc?.content, format.sourcePreview, comparison, previewContent])
 
   if (savedBook && previewing) {
     return <FilePreviewPane tabId={tabId} surface={surface} visible={visible && !released} hasUnsavedSource={dirty}
@@ -139,18 +151,31 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
     ? retainedNotePreview.current.overBudget ? previewBudgetNotice
       : <NoteFileSurfaceView tabId={tabId} surface={surface} visible={visible && previewing} />
     : null
-    : doc && visible && !released && previewing ? overBudget ? previewBudgetNotice
+    : doc && visible && !released && showPreview ? overBudget ? previewBudgetNotice
     : format.sourcePreview
-    ? <SourceFilePreview key={key} regionId={surface.regionId} kind={format.sourcePreview} content={doc.content} path={surface.path}
+    ? <SourceFilePreview key={key} regionId={surface.regionId} kind={format.sourcePreview}
+      content={comparison ? previewContent ?? doc.content : doc.content} {...(comparison && compareStyle === 'recall' ? { recallCards: true } : {})} path={surface.path}
       workspaceId={surface.workspaceId} workspaceRoot={workspaceRoot} visible={visible} openReference={openReference}
       openHttpLink={(url) => {
         if (!reference) { reportError(new Error('The original File display position is unconfirmed. Its content is retained.')); return }
         void useAppStore.getState().openHttpLink({ workspaceId: reference.displayWorkspaceId, tabGroupId: reference.groupId, tabId, regionId: surface.regionId }, url, 'tab').catch(reportError)
       }} /> : null : null
+  const compareControls = comparison ? <div className="survey-markdown-controls">
+    <RovingToolbar aria-label="Markdown view">{(['Source', 'Preview', 'Split'] as const).map(mode =>
+      <RovingToolbarButton key={mode} type="button" aria-pressed={mode === 'Split' ? split : mode === 'Preview' ? previewing : regionMode === 'edit' && !split}
+        onClick={() => { setSplitKey(mode === 'Split' ? key : null); void setRegionMode(surface.regionId, surface.workspaceId, surface.path, mode === 'Preview' ? 'preview' : 'edit') }}>{mode}</RovingToolbarButton>
+    )}</RovingToolbar>
+    {showPreview ? <RovingToolbar aria-label="Preview style">{(['markdown', 'recall'] as const).map(style =>
+      <RovingToolbarButton key={style} type="button" aria-pressed={compareStyle === style} onClick={() => setPreviewStyle({ key, value: style })}>
+        {style === 'markdown' ? 'Markdown' : 'Recall'}
+      </RovingToolbarButton>
+    )}</RovingToolbar> : null}
+  </div> : null
   return <Suspense fallback={<FullPageLoadingSurface scope="region" phase="loading" eyebrow="File" title="Loading file" detail="Loading file content" />}>
     <EditorPane tabId={tabId} surface={surface} released={released} visible={visible}
       {...(savedBook ? { previewReadsSavedFile: true } : {})}
-      {...(format.sourcePreview || savedBook ? { preview, onTogglePreview: () => { void setRegionMode(surface.regionId, surface.workspaceId, surface.path, previewing ? 'edit' : 'preview') } } : {})}
+      {...(compareControls ? { preview, comparison: { split, controls: compareControls } }
+        : format.sourcePreview || savedBook ? { preview, onTogglePreview: () => { void setRegionMode(surface.regionId, surface.workspaceId, surface.path, previewing ? 'edit' : 'preview') } } : {})}
       {...(html ? { extraActions: <>
         <DropdownMenu.Item className="tab-context-menu__item" title="Open the saved file in Browser; keep the current source draft" disabled={!isLocal} onSelect={() => void previewSavedHtml(false)}><ThemeActionRevealIcon size={13} />Preview saved file</DropdownMenu.Item>
         {dirty ? <DropdownMenu.Item className="tab-context-menu__item" disabled={saving || !isLocal} onSelect={() => void previewSavedHtml(true)}><ThemeActionSaveIcon size={13} />Save & Preview</DropdownMenu.Item> : null}

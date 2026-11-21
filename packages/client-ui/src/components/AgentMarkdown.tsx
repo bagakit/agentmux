@@ -70,6 +70,7 @@ type InlineContext = {
   embedIdentity?: string | undefined
   inLink?: boolean
   renderObjectLink?: ClientUiPlatform['renderObjectLink']
+  renderCard?: ((id: string, body: ReactNode) => ReactNode) | undefined
 }
 
 function FileReference({ text, reference, openWorkspaceFile }: {
@@ -355,8 +356,11 @@ function Block({ node, context, path, topLevel = false }: { node: BlockNode; con
   }
   if (node.kind === 'quote') return <blockquote className="md-quote">{node.children.map((child, index) => <Block key={index} node={child} context={context} path={`${path}:quote:${index}`} />)}</blockquote>
   if (node.kind === 'rule') return <hr className="md-rule" />
-  if (node.kind === 'container') return <div className="md-container" {...(node.align ? { 'data-align': node.align } : {})} {...(node.indent ? { 'data-indent': '' } : {})}>
-    {node.children.map((child, index) => <Block key={index} node={child} context={context} path={`${path}:container:${index}`} />)}</div>
+  if (node.kind === 'container') {
+    const children = node.children.map((child, index) => <Block key={index} node={child} context={context} path={`${path}:container:${index}`} />)
+    if (node.cardId && context.renderCard) return <>{context.renderCard(node.cardId, children)}</>
+    return <div className="md-container" {...(node.align ? { 'data-align': node.align } : {})} {...(node.indent ? { 'data-indent': '' } : {})}>{children}</div>
+  }
   if (node.kind === 'html-table') return <MarkdownHtmlTable node={node} context={context} path={path} />
   if (node.kind === 'details') return <details className="md-details" open={node.open || undefined}>
     <summary className="md-details__summary"><Inline nodes={node.summary} context={context} /></summary>
@@ -387,6 +391,8 @@ type AgentMarkdownProps = {
   homeDir?: string
   sourcePath?: string
   documentMode?: boolean
+  /** An explicit document preview may render candidate card ranges; normal Markdown keeps their source markers. */
+  renderCard?: ((id: string, body: ReactNode) => ReactNode) | undefined
   /** Incoming Markdown keeps source heading markers and compact body-sized typography. */
   inputMode?: boolean
   /** File document navigation. Conversations and inert previews never mount an outline. */
@@ -409,12 +415,13 @@ type AgentMarkdownProps = {
 export function AgentMarkdown(props: AgentMarkdownProps) {
   const { content, className, openHttpLink = defaultOpenHttpLink, openWorkspaceFile, readPastedImage,
     workspaceRoot = '', homeDir = '', sourcePath, documentMode = false, inputMode = false, readOnly = false,
-    readOnlyImages = false, renderWorkspaceImage, renderImage, outline = false, visible = true, reveal = false, embedIdentity, readingLayout } = props
+    readOnlyImages = false, renderWorkspaceImage, renderImage, outline = false, visible = true, reveal = false, embedIdentity, readingLayout, renderCard } = props
   const renderObjectLink = useObjectLinkRenderer()
   const hasDiagramRenderer = Boolean(useMarkdownDiagramRenderer())
   const embedCapsules = Boolean(useCapsuleEmbedRenderer() && embedIdentity && !readOnly && !documentMode)
   const isInput = inputMode && !documentMode
-  const parseMode = documentMode && outline && !readOnly ? 'document' : documentMode || isInput ? 'blocks' : 'auto'
+  const previewCards = documentMode && Boolean(renderCard)
+  const parseMode = documentMode && (outline && !readOnly || previewCards) ? 'document' : documentMode || isInput ? 'blocks' : 'auto'
   const parse = useMemo(() => {
     let evaluated = false
     let value: { document: ReturnType<typeof parseAgentMarkdownDocument> | null; blocks: BlockNode[] } | null = null
@@ -422,14 +429,14 @@ export function AgentMarkdown(props: AgentMarkdownProps) {
       if (!evaluated) {
         evaluated = true
         if (parseMode !== 'auto' || looksLikeMarkdown(content) || embedCapsules && splitObjectLinkReferences(content).some(segment => segment.kind === 'object' && segment.reference.target.kind === 'capsule')) {
-          const document = parseMode === 'document' ? parseAgentMarkdownDocument(content) : null
+          const document = parseMode === 'document' ? parseAgentMarkdownDocument(content, { previewCards }) : null
           value = { document, blocks: document?.blocks ?? parseAgentMarkdown(content) }
         }
       }
       return value
     }
-  }, [content, parseMode, embedCapsules])
-  const context: InlineContext = { openHttpLink, workspaceRoot, homeDir, documentMode, inputMode: isInput, readOnly, readOnlyImages, visible, hasDiagramRenderer, embedCapsules, embedIdentity, decorateText: props.decorateText,
+  }, [content, parseMode, embedCapsules, previewCards])
+  const context: InlineContext = { openHttpLink, workspaceRoot, homeDir, documentMode, inputMode: isInput, readOnly, readOnlyImages, visible, hasDiagramRenderer, embedCapsules, embedIdentity, decorateText: props.decorateText, renderCard,
     ...(!readOnly && !documentMode && renderObjectLink ? { renderObjectLink } : {}),
     ...(sourcePath ? { sourcePath } : {}), ...(!readOnly && openWorkspaceFile ? { openWorkspaceFile } : {}),
     ...((!readOnly || readOnlyImages) && readPastedImage ? { readPastedImage } : {}), ...(!readOnly && renderWorkspaceImage ? { renderWorkspaceImage } : {}),

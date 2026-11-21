@@ -39,7 +39,7 @@ export type BlockNode =
   | { kind: 'table'; align: TableAlign[]; header: InlineNode[][]; rows: InlineNode[][][] }
   | { kind: 'footnotes'; items: MarkdownFootnote[] }
   /** `<div align>` and definition bodies: grouping with an alignment or indent, no other meaning. */
-  | { kind: 'container'; align?: HtmlAlign; indent?: boolean; children: BlockNode[] }
+  | { kind: 'container'; align?: HtmlAlign; indent?: boolean; cardId?: string; children: BlockNode[] }
   /** A layout table has only `td` cells (README cards); a data table has a header. */
   | { kind: 'html-table'; layout: boolean; caption?: InlineNode[]; rows: HtmlTableRow[] }
   | { kind: 'details'; open: boolean; summary: InlineNode[]; children: BlockNode[] }
@@ -256,8 +256,38 @@ function blocksFrom(nodes: readonly RootContent[], context: ParseContext, projec
   return out
 }
 
+/** Group complete candidate cards after ordinary Markdown has identified code, HTML and nested blocks. */
+function cardPreviewBlocks(nodes: readonly RootContent[], context: ParseContext): BlockNode[] {
+  const groups: { id: string; start: number; end: number }[] = []
+  const counts = new Map<string, number>()
+  let open: { id: string; start: number } | undefined
+  let depth = 0, nested = false
+  for (const [index, node] of nodes.entries()) {
+    if (node.type !== 'paragraph') continue
+    const marker = context.source.slice(node.position?.start.offset, node.position?.end.offset).trimEnd()
+    const id = /^:::card\{#([\p{L}\p{N}][\p{L}\p{N}_.-]*)\}$/u.exec(marker)?.[1]
+    if (id) {
+      if (depth++ === 0) { open = { id, start: index }; nested = false }
+      else nested = true
+    } else if (marker === ':::' && depth > 0 && --depth === 0 && open && !nested) {
+      groups.push({ ...open, end: index })
+      counts.set(open.id, (counts.get(open.id) ?? 0) + 1)
+    }
+  }
+  const result: BlockNode[][] = []
+  let from = 0
+  for (const { id, start, end } of groups) {
+    if (counts.get(id) !== 1) continue
+    result.push(blocksFrom(nodes.slice(from, start), context),
+      [{ kind: 'container', cardId: id, children: blocksFrom(nodes.slice(start + 1, end), context) }])
+    from = end + 1
+  }
+  result.push(blocksFrom(nodes.slice(from), context))
+  return result.flat()
+}
+
 /** Malformed source stays readable; parsing never repairs content or creates HTML. */
-function parseMarkdown(source: string, collectHeadings: boolean): MarkdownDocument {
+function parseMarkdown(source: string, collectHeadings: boolean, previewCards = false): MarkdownDocument {
   const headings: MarkdownHeading[] = []
   try {
     const tree = readingGrammar.parse(source)
@@ -266,7 +296,8 @@ function parseMarkdown(source: string, collectHeadings: boolean): MarkdownDocume
       anchors: new Set(), nextAnchorSuffix: new Map(), headings: collectHeadings ? headings : null, alertsAllowed: true, outline: true
     }
     collectDefinitions(tree, context)
-    const blocks = blocksFrom(tree.children, context), notes: MarkdownFootnote[] = []
+    const blocks = previewCards ? cardPreviewBlocks(tree.children, context) : blocksFrom(tree.children, context)
+    const notes: MarkdownFootnote[] = []
     // Map iteration includes references introduced by a footnote; each definition is projected once.
     for (const [identifier, reference] of context.references) {
       notes.push({ identifier, number: reference.number, references: 0, children: blocksFrom(context.footnotes.get(identifier)!.children, { ...context, alertsAllowed: false }) })
@@ -284,8 +315,8 @@ export function parseAgentMarkdown(source: string): BlockNode[] {
 }
 
 /** File outlines retain the original heading nodes during the same grammar projection. */
-export function parseAgentMarkdownDocument(source: string): MarkdownDocument {
-  return parseMarkdown(source, true)
+export function parseAgentMarkdownDocument(source: string, options?: { previewCards: boolean }): MarkdownDocument {
+  return parseMarkdown(source, true, options?.previewCards)
 }
 
 /** Only an open outline needs a plain label; anchors remain owned by the original parse. */
