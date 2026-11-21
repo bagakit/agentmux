@@ -1,8 +1,9 @@
 import { fixturePath } from './helpers/fixture-values.js'
 import { AgentMuxControlServer } from '../dist/control-host.js'
 import { agentPromptCondition } from '../src/agent-prompt-condition.js'
+import { agentTurnCompletionIdentity } from '../src/agent-session-identity.js'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { chmod, mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -313,6 +314,8 @@ describe('actual built amux deliveries CLI', () => {
     const root = await privateRoot()
     const runtime = join(root, 'runtime')
     const captures = join(root, 'captures')
+    const codexHome = join(root, 'codex')
+    const sessionDirectory = join(codexHome, 'sessions')
     await Promise.all([runtime, captures].map(async (path) => await mkdir(path, { recursive: true, mode: 0o700 })))
     const queuePath = join(root, 'global-messages.ndjson')
     const storePath = join(root, 'sessions.json')
@@ -320,6 +323,9 @@ describe('actual built amux deliveries CLI', () => {
       PATH: process.env.PATH, AGENTMUX_RUNTIME_DIRECTORY: runtime, AGENTMUX_STATE_DIRECTORY: join(runtime, 'durable'),
       AGENTMUX_AGENT_SESSION_STORE: storePath, AGENTMUX_MESSAGE_QUEUE_PATH: queuePath
     }
+    const executorEnv = { ...env, AMUX_TEST_CAPTURE: captures, CODEX_HOME: codexHome,
+      AGENTMUX_FAKE_NATIVE_RECORD: '1', AGENTMUX_FAKE_NATIVE_RECORD_DIRECTORY: sessionDirectory,
+      AGENTMUX_FAKE_NATIVE_PRESERVE: '1', AGENTMUX_FAKE_NATIVE_LAUNCH_INPUT: '1' } as Record<string, string>
     for (const [key, value] of Object.entries(env)) if (value !== undefined) vi.stubEnv(key, value)
     const daemonPath = fileURLToPath(new URL('../vendor/ctxmux/darwin-arm64/bin/ctxmuxd', import.meta.url))
     const daemon = spawn(daemonPath, ['--socket', join(runtime, 'ctxmux.sock'), '--state-dir', join(runtime, 'state'), '--readiness-fd', '3'], {
@@ -363,7 +369,7 @@ describe('actual built amux deliveries CLI', () => {
     for (const agentSessionId of ['reader-one', 'reader-two', 'reader-three']) {
       sessions.push(await client.createAgent({ agentSessionId, providerId: 'codex', executorId: 'codex',
         commandOverride: script, workspacePath: root,
-        injectAgentMuxGuide: false, env: { ...env, AMUX_TEST_CAPTURE: captures } as Record<string, string> }))
+        injectAgentMuxGuide: false, env: executorEnv }))
     }
     const credentials = new Map<string, { pid: number; capability: string; queuePath: string; storePath: string }>()
     for (const session of sessions) {
@@ -375,6 +381,8 @@ describe('actual built amux deliveries CLI', () => {
       expect(value.queuePath).toBe(queuePath)
       expect(value.storePath).toBe(storePath)
     }
+    const oldCapability = credentials.get('reader-one')!.capability
+    const oldRun = sessions[0]!.run
     const queue = new DurableAgentMuxMessageQueue(queuePath)
     await queue.append(envelope('one'))
     await queue.append(envelope('other', 'reader-two'))
@@ -432,31 +440,77 @@ describe('actual built amux deliveries CLI', () => {
     expect((await invoke('reader-three', ['check', '--limit', '1'])).receipt.result).toEqual(third.receipt.result)
     expect((await queue.listAfter()).slice(0, deliveryBefore.length)).toEqual(deliveryBefore)
     const after = await client.statusAgent('reader-one')
+    expect(after.run.runId).toBe(oldRun.runId)
     expect(after.run.pid).toBe(statusBefore.run.pid)
     expect(after.run.acceptedInputBytes).toBe(statusBefore.run.acceptedInputBytes)
     expect(after.run.state).toBe('running')
-    await client.submitAgentPrompt({ ...agentPromptCondition(client.agentSession('reader-one')), agentSessionId: 'reader-one', expectedRun: sessions[0]!.run,
-      operationId: 'healthy-typed-input', prompt: 'Synthetic input remains usable' })
+    const originalSession = await waitFor(async () => {
+      const session = client.agentSession('reader-one')
+      return session.run.runId === oldRun.runId && session.nativeHandle?.kind === 'provider' &&
+        session.semanticStatus?.source === 'native-transcript' && agentTurnCompletionIdentity(session) !== undefined
+        ? session : undefined
+    }, 'confirmed native turn completion of the original Inbox reader')
+    const originalRecord = await realpath(join(sessionDirectory, 'rollout-reader-one.jsonl'))
+    const originalHandle = { kind: 'provider', providerId: 'codex',
+      sessionId: 'native-reader-one', transcriptPath: originalRecord }
+    expect(originalSession.nativeHandle).toEqual(originalHandle)
+    const recordBeforeInput = await readFile(originalRecord, 'utf8')
+    const typedPrompt = 'Synthetic input remains usable'
+    await client.submitAgentPrompt({ ...agentPromptCondition(originalSession), agentSessionId: 'reader-one',
+      expectedRun: oldRun, operationId: 'healthy-typed-input', prompt: typedPrompt, authorHuman: true })
     if (after.run.acceptedInputBytes === null) throw new Error('Expected the fixture owner-confirmed input fence')
     expect((await client.statusAgent('reader-one')).run.acceptedInputBytes).toBeGreaterThan(after.run.acceptedInputBytes)
-    const oldCapability = credentials.get('reader-one')!.capability
-    const oldRun = sessions[0]!.run
+    const beforeResume = await waitFor(async () => {
+      const record = await readFile(originalRecord, 'utf8')
+      expect(record.startsWith(recordBeforeInput)).toBe(true)
+      const received = record.slice(recordBeforeInput.length).split('\n').filter(Boolean).map(line => JSON.parse(line))
+      return received.some(event => event.type === 'response_item' && event.payload?.type === 'message' &&
+        event.payload.role === 'user' && event.payload.content?.some((part: { type: string; text: string }) =>
+          part.type === 'input_text' && part.text === typedPrompt)) ? record : undefined
+    }, 'original Provider consuming the exact input after Inbox recovery')
+    expect(beforeResume).toContain('"type":"session_meta"')
     // Interrupt only the PID issued by our private daemon and captured by our own executor.
     // This simulates process loss; public stopAgent would intentionally retire the Session.
     expect(statusBefore.run.pid).toBe(credentials.get('reader-one')!.pid)
     process.kill(statusBefore.run.pid!, 'SIGTERM')
-    await waitFor(async () => (await client.statusAgent('reader-one')).run.state === 'exited' ? true : undefined,
-      'private original Run exit without Session retirement')
-    sessions[0] = await client.resumeAgent({ agentSessionId: 'reader-one', operationId: 'synthetic-reader-resume',
-      prompt: 'Synthetic resume without a model', commandOverride: script,
-      env: { ...env, AMUX_TEST_CAPTURE: captures } as Record<string, string> })
-    expect(sessions[0]!.run).not.toEqual(oldRun)
+    await waitFor(async () => {
+      const observed = await client.statusAgent('reader-one')
+      return observed.run.runId === oldRun.runId && observed.run.state === 'exited' ? observed : undefined
+    }, 'private original Run exit without Session retirement')
+    const resumePrompt = 'Synthetic resume without a model'
+    const resumed = await client.resumeAgent({ agentSessionId: 'reader-one',
+      operationId: 'synthetic-reader-resume', prompt: resumePrompt, commandOverride: script, env: executorEnv })
+    sessions[0] = resumed
+    expect(resumed.agentSessionId).toBe('reader-one')
+    expect(resumed.run).not.toEqual(oldRun)
+    expect(resumed.nativeHandle).toEqual(originalHandle)
+    expect(resumed.continuity).toMatchObject({ kind: 'resumed', previousRun: oldRun, newRun: resumed.run, nativeTarget: originalHandle })
+    const workspacePath = await realpath(root)
+    const resumedEvents = await waitFor(async () => {
+      const record = await readFile(originalRecord, 'utf8')
+      expect(record.startsWith(beforeResume)).toBe(true)
+      const events = record.slice(beforeResume.length).split('\n').filter(Boolean).map(line => JSON.parse(line))
+      return events.some(event => event.type === 'fixture_launch_input') ? events : undefined
+    }, 'replacement Provider consuming the requested input in the retained native record')
+    expect(resumedEvents.filter(event => event.type === 'fixture_resume')).toEqual([
+      { type: 'fixture_resume', payload: { id: originalHandle.sessionId, cwd: workspacePath } }
+    ])
+    expect(resumedEvents.filter(event => event.type === 'fixture_launch_input')).toEqual([
+      { type: 'fixture_launch_input', payload: expect.objectContaining({
+        nativeSessionId: originalHandle.sessionId, carrier: 'launch-argv',
+        prompt: expect.stringMatching(new RegExp(`\\n\\n${resumePrompt}$`, 'u'))
+      }) }
+    ])
     const newCredential = await waitFor(async () => {
       const value = JSON.parse(await readFile(join(captures, 'reader-one.json'), 'utf8'))
       return value.capability !== oldCapability ? value : undefined
     }, 'replacement issued capability')
     credentials.set('reader-one', newCredential)
     ownedAgentPids.add(newCredential.pid)
+    expect(newCredential.pid).not.toBe(statusBefore.run.pid)
+    expect((await client.statusAgent('reader-one')).run).toMatchObject({
+      runId: resumed.run.runId, pid: newCredential.pid, state: 'running'
+    })
     const takeover = await invoke('reader-one', ['check', '--limit', '1'])
     expect(takeover.receipt.result!.readerRun).toEqual(sessions[0]!.run)
     expect(takeover.receipt.result!.generation).toBe(next.receipt.result!.generation + 1)
