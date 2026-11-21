@@ -240,16 +240,16 @@ it('keeps the static Automation object distinct from its observed progress statu
   expect(icon.getAttribute('aria-hidden')).toBe('true'); expect(entry.querySelector('[data-icon-animation]')).toBeNull()
   const status = document.getElementById(entry.getAttribute('aria-describedby')!)!
   expect(status.textContent).toBe('Not enabled')
-  for (const [state, semantic, label] of [['active', 'action.repeat', 'Running'], ['paused', 'action.pause', 'Paused'], ['unconfirmed', 'status.unknown', 'Status unknown']] as const) {
+  for (const [state, label] of [['active', 'Running'], ['paused', 'Paused'], ['unconfirmed', 'Status unknown']] as const) {
     await act(async () => observer.mock.calls.at(-1)![0]({ loopId: 'observed-loop', hostId: session.hostId, agentSessionId: session.id,
       providerId: session.providerId, workspacePath: session.workspacePath, intervalMs: 60_000, prompt: 'Keep the original task.', nextCheckAt: 60_000,
       status: state === 'active' ? 'active' : 'paused', ...(state === 'unconfirmed' ? { lastOutcome: 'unknown' as const } : {}) }))
     await flush()
     expect(entry.querySelector('svg')).toBe(icon)
     expect(status.textContent).toBe(label); expect(status.getAttribute('data-status')).toBe(state)
-    const progress = dom.container.querySelector('.composer__mailbox .composer-mailbox__progress')!
-    expect(progress.getAttribute('data-semantic-icon')).toBe(semantic)
-    expect(progress.getAttribute('width')).toBe('10'); expect(progress.getAttribute('height')).toBe('10')
+    const trigger = dom.container.querySelector('.composer__mailbox')!
+    expect(trigger.getAttribute('aria-label')).toContain('Automation: ' + label)
+    expect(trigger.querySelector('.composer-mailbox__progress')).toBeNull()
   }
   expect(dom.draft()).toBe('Keep my draft'); expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
 })

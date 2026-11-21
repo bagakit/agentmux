@@ -46,7 +46,7 @@ beforeEach(() => useAppStore.setState({ sessions: [session()], noticeReadReceipt
   timelines: { 'agent-1': { agentSessionId: 'agent-1', revision: 0, items: [] } } }))
 const trigger = () => dom.container.querySelector<HTMLButtonElement>('.composer__mailbox')!
 const mailbox = () => dom.container.querySelector<HTMLDivElement>('.composer-mailbox')!
-const unread = () => String(Boolean(trigger().querySelector('.composer-mailbox__unread, .composer-mailbox__attention')))
+const unread = () => String(/Agent messages [1-9]\d* unread|Notices [1-9]\d* need attention/.test(trigger().title))
 const progressLoop = (status: 'active' | 'paused' = 'active'): ContinuousProgressLoop => ({
   loopId: 'mailbox-loop', hostId: 'local', agentSessionId: 'agent-1', providerId: 'codex', workspacePath: _hygiene_fixturePath("repo"),
   intervalMs: 60_000, prompt: 'Continue', nextCheckAt: _reshape_fixtureEpoch(0, 0, 60_000), status
@@ -156,15 +156,14 @@ it.each([0, 1, 9, 10, 12, 99, 100, 123])('shows %i Inbox unread separately from 
   const progressStatus = count > 25 ? 'Running' : 'Checking…'
   const label = `Mailbox: Agent messages ${count} unread in loaded messages, Inputs 2 pending, Notices 1 need attention. Automation: ${progressStatus}`
   await vi.waitFor(() => {
-    expect(trigger().dataset.progressState).toBe(count > 25 ? 'active' : 'checking')
     expect(trigger().getAttribute('aria-label')).toBe(label)
   })
   const badge = trigger().querySelector('.composer-mailbox__unread')
   if (count === 0) expect(badge).toBeNull()
   else { expect(badge).not.toBeNull(); expect(badge!.textContent).toBe(count > 99 ? '99+' : String(count)) }
   expect(trigger().title).toBe(label)
-  expect(trigger().querySelector('.composer-mailbox__attention')).not.toBeNull()
-  expect(Boolean(trigger().querySelector('.composer-mailbox__progress'))).toBe(count > 25)
+  expect(Boolean(trigger().querySelector('.composer-mailbox__attention'))).toBe(count === 0)
+  expect(trigger().querySelector('.composer-mailbox__progress')).toBeNull()
   expect(trigger().querySelector(':scope > span:not([class])')).toBeNull()
   expect(mailbox().querySelector('[id$="-user-tab"]')!.getAttribute('aria-label')).toBe('Inputs: 2 pending')
   expect(mailbox().querySelector('[id$="-user-tab"] .composer-mailbox__count')!.textContent).toBe('2')
@@ -794,7 +793,7 @@ it('reads Automation on mailbox open and distinguishes pending, empty and failed
     { operationId: 'manual', runId: 'run-agent-1', text: 'Manual pending', status: 'queued' }
   ] } })
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
-  expect(trigger().dataset.progressState).toBe('checking')
+  expect(trigger().title).toContain('Automation: Checking…')
   expect(list).not.toHaveBeenCalled()
   expect(scheduled).not.toHaveBeenCalled()
   await toggle('open')
@@ -802,10 +801,9 @@ it('reads Automation on mailbox open and distinguishes pending, empty and failed
   expect(list).toHaveBeenCalledExactlyOnceWith(target)
   expect(scheduled).toHaveBeenCalledExactlyOnceWith({ target })
   await act(async () => resolveLoops([]))
-  expect(trigger().dataset.progressState).toBe('checking')
+  expect(trigger().title).toContain('Automation: Checking…')
   expect(trigger().querySelector('.composer-mailbox__progress')).toBeNull()
   await act(async () => resolveSchedules({ schedules: [], executionScope: 'connected-host' }))
-  expect(trigger().dataset.progressState).toBe('not-configured')
   expect(trigger().title).toContain('Automation: Not set up')
   expect(trigger().title).toContain('Inputs 1 pending')
   expect(mailbox().querySelector('[aria-selected="true"]')?.getAttribute('aria-label')).toBe('Inputs: 1 pending')
@@ -817,7 +815,6 @@ it('reads Automation on mailbox open and distinguishes pending, empty and failed
   list.mockRejectedValueOnce(new Error('Original progress unavailable'))
   scheduled.mockResolvedValueOnce({ schedules: [], executionScope: 'connected-host' })
   await toggle('open')
-  expect(trigger().dataset.progressState).toBe('unconfirmed')
   expect(trigger().title).toContain('Automation: Status unknown')
   expect(trigger().title).toContain('Inputs 1 pending')
 })
@@ -841,7 +838,7 @@ it('scopes an original scheduled message save to its Session from the mailbox th
   try {
     await dom.render(<AgentSessionComposer sessionId={original.id} />)
     expect(trigger().title).toContain('Automation: scheduled message save unconfirmed')
-    expect(trigger().querySelector('.composer-mailbox__progress')).not.toBeNull()
+    expect(trigger().querySelector('.composer-mailbox__progress')).toBeNull()
     expect(mailbox().querySelector('[data-automation-view="overview"]')).toBeNull()
     await toggle('open')
     expect(mailbox().querySelector('.composer-mailbox__automation-status')?.textContent).toBe('Save unconfirmed')

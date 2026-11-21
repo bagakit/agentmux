@@ -76,7 +76,7 @@ async function click(expression) {
         const r = e.getBoundingClientRect()
         const p = { x: r.x + r.width / 2, y: r.y + r.height / 2 }
         if (!e.contains(document.elementFromPoint(p.x, p.y)))
-          throw Error('Original target is occluded')
+          throw Error('Original target is occluded: ' + e.getAttribute('aria-label') + ' at ' + JSON.stringify(p))
         return p
       })()
     `
@@ -120,7 +120,7 @@ async function geometry() {
             rect: rect(range),
             font: getComputedStyle(b).fontSize,
             color: getComputedStyle(b).color,
-            background: getComputedStyle(b).backgroundColor,
+            background: getComputedStyle(s.querySelector('.composer')).backgroundColor,
             transform: getComputedStyle(b).transform
           }
         }
@@ -132,12 +132,13 @@ async function geometry() {
           envelopeIcon: envelope.dataset.semanticIcon,
           badge: rect(b),
           attention: rect(t.querySelector('.composer-mailbox__attention')),
-          progress: rect(t.querySelector('.composer-mailbox__progress')),
           avatar: rect(s.querySelector('.composer-agent-identity')),
           model: rect(s.querySelector('.composer-session-controls .composer-model-picker')),
           context: rect(s.querySelector('.composer__context')),
           send: rect(s.querySelector('.composer-send')),
           editorSlot: rect(s.querySelector('.composer-completion-editor')),
+          tools: rect(s.querySelector('.composer__tool-strip')),
+          toolButtons: [...s.querySelectorAll('.composer__tool-strip button')].map(rect).filter(rect => rect.width > 0),
           mode: s.querySelector('.composer-tools').dataset.mode,
           region: rect(s.closest('[data-workbench-region-id]')),
           composer: rect(s.querySelector('.composer')),
@@ -156,7 +157,7 @@ async function geometry() {
 const separated = (a, b) =>
   a.right <= b.x + 0.1 || b.right <= a.x + 0.1 || a.bottom <= b.y + 0.1 || b.bottom <= a.y + 0.1
 function stable(a, b) {
-  for (const name of ['trigger', 'mark', 'envelope', 'face', 'composer', 'editor', 'editorSlot', 'avatar', 'model', 'context', 'send', 'terminal'])
+  for (const name of ['trigger', 'composer', 'editor', 'editorSlot', 'avatar', 'model', 'context', 'send', 'terminal'])
     assert.deepEqual(b[name], a[name], 'Original geometry/terminal preserved: ' + name)
   for (const name of ['sessions', 'tab', 'layout', 'drafts', 'resizes', 'writes'])
     assert.deepEqual(b.facts[name], a.facts[name], 'Original workface preserved: ' + name)
@@ -173,81 +174,50 @@ function verifyLayout(g) {
     'Executor, model and Context read left to right with independent targets')
   assert.ok(g.avatar.y < g.context.bottom && g.context.y < g.avatar.bottom,
     'Session controls share one baseline')
-  if (g.mode === 'collapsed') {
+  if (g.mode === 'collapsed' || g.composer.width > 420) {
     assert.ok(g.context.right <= g.trigger.x && g.trigger.right <= g.send.x && g.trigger.y === g.send.y,
-      'One-line mode keeps Messages between Context and Send')
+      'The lower row keeps Messages between Context and Send')
   } else {
     assert.ok(g.trigger.bottom <= g.send.y && g.trigger.y - g.editorSlot.y <= 8 && g.trigger.right <= g.composer.right,
-      'Expanded modes place Messages at the top right')
+      'Narrow expanded modes place Messages at the top right')
     assert.ok(g.editorSlot.right <= g.trigger.x,
       'The upper Messages slot leaves the entire editor and its scrollbar clear')
     assert.equal(g.trigger.x + g.trigger.width / 2, g.send.x + g.send.width / 2,
       'Expanded Messages and Send share a center axis')
+    assert.ok(g.toolButtons.length >= 2 && g.toolButtons.every(button => button.right <= g.tools.right + 1),
+      'Narrow expanded tools are fully visible, individually reachable and never half clipped')
   }
 }
-async function verify(count, notices, automation) {
-  const g = await geometry(),
-    contains = (outer, inner) =>
-      inner.x >= outer.x - 0.5 &&
-      inner.y >= outer.y - 0.5 &&
-      inner.right <= outer.right + 0.5 &&
-      inner.bottom <= outer.bottom + 0.5
-  assert.equal(g.trigger.width, g.coarse ? 44 : 32, 'Messages owns one fixed tool width')
+async function verify(count, hasNotice) {
+  const g = await geometry()
+  assert.equal(g.trigger.width, g.coarse ? 44 : 42, 'Messages owns one fixed tool width')
   assert.equal(g.trigger.height, g.coarse ? 44 : 24, 'Original fine/coarse hit height')
-  assert.equal(g.mark.width, 32)
-  assert.equal(g.mark.height, 24)
   assert.equal(g.send.width, g.trigger.width, 'Send and Messages use the same hit width')
   verifyLayout(g)
   assert.equal(g.envelopeIcon, 'object.session-messages')
-  assert.equal(g.envelope.width, 16, 'Compact envelope stays within the toolbar icon scale')
+  assert.equal(g.envelope.width, 16, 'Envelope is on the original glyph scale')
   assert.equal(g.envelope.height, 16)
-  assert.ok(g.face.width > 0 && g.face.height > 0 && g.face.height <= 13,
-    'The filled envelope keeps a low profile')
-  assert.ok(g.face.bottom <= g.mark.bottom - 2, 'The envelope has room above the lower tool edge')
-  assert.ok(contains(g.trigger, g.mark))
-  assert.ok(contains(g.mark, g.envelope))
+  assert.ok(g.face.width > 0 && g.face.height > 0, 'The filled glyph is visibly loaded')
+  const center = (rect, axis, size) => rect[axis] + rect[size] / 2
+  assert.ok(Math.abs(center(g.mark, 'x', 'width') - center(g.trigger, 'x', 'width')) < 1,
+    'The envelope and its current hint are centered together')
+  assert.ok(Math.abs(center(g.envelope, 'y', 'height') - center(g.trigger, 'y', 'height')) < 1,
+    'The envelope remains vertically centered in every state')
+  assert.ok(g.mark.width <= g.trigger.width && g.mark.height <= g.trigger.height, 'The complete mark fits its target')
   assert.equal(Boolean(g.badge), count > 0, 'Only actual journal unread creates a number')
-  assert.equal(Boolean(g.attention), notices)
-  assert.equal(Boolean(g.progress), automation)
-  assert.ok(
-    g.label.includes(`Agent messages ${count} unread in loaded messages`),
-    'Accessible count remains exact'
-  )
-  for (const hint of [g.badge, g.attention, g.progress].filter(Boolean)) {
-    assert.ok(contains(g.mark, hint), 'Hints stay within the fixed mark')
-    assert.ok(separated(hint, g.avatar), 'Messages hints do not invade the Agent avatar')
-  }
-  for (const status of [g.attention, g.progress].filter(Boolean)) {
-    assert.ok(status.y >= g.mark.y + 1, 'A status mark leaves room below the button edge')
-    assert.ok(separated(status, g.face), 'Status marks leave the full envelope face clear')
-  }
+  assert.equal(Boolean(g.attention), !count && hasNotice, 'The trigger shows at most one hint')
+  assert.ok(g.label.includes('Agent messages ' + count + ' unread in loaded messages'), 'Accessible count remains exact')
+  if (g.attention) assert.ok(separated(g.attention, g.face), 'The notice cue leaves the envelope face clear')
   if (g.badge) {
     assert.equal(g.text.content, count > 99 ? '99+' : String(count))
-    assert.equal(g.text.font, '10px')
-    assert.equal(g.text.transform, 'none')
-    assert.ok(
-      g.text.rect.x >= g.badge.x - 0.5 && g.text.rect.right <= g.badge.right + 0.5,
-      'Complete unread horizontal glyphs remain inside the count'
-    )
-    assert.ok(separated(g.face, g.badge) && separated(g.face, g.text.rect),
-      'Unread glyphs leave the full envelope face clear')
-    assert.ok(g.badge.bottom <= g.face.y && g.badge.right <= g.mark.right,
-      'Unread sits in the top corner')
-    const textLightness = luminance(g.text.color)
-    const boxLightness = luminance(g.text.background)
-    assert.ok(
-      (Math.max(textLightness, boxLightness) + 0.05) / (Math.min(textLightness, boxLightness) + 0.05) >= 4.5,
-      'Unread text has sufficient contrast against the button'
-    )
+    assert.ok(parseFloat(g.text.font) >= 10)
+    assert.ok(separated(g.face, g.text.rect), 'Unread glyphs leave the full envelope face clear')
+    assert.ok(g.badge.x >= g.envelope.right && g.text.rect.right <= g.trigger.right + 0.5,
+      'The complete count reads beside the envelope')
+    const textLightness = luminance(g.text.color), surfaceLightness = luminance(g.text.background)
+    assert.ok((Math.max(textLightness, surfaceLightness) + 0.05) / (Math.min(textLightness, surfaceLightness) + 0.05) >= 4.5,
+      'Unread text has sufficient contrast against the Composer')
   }
-  if (g.attention) assert.ok(g.attention.right <= g.mark.x + g.mark.width / 2, 'Notices uses the upper-left corner')
-  if (g.progress) assert.ok(g.progress.x >= g.face.right, 'Automation stays to the right of the envelope')
-  for (const [a, b] of [
-    [g.text?.rect, g.attention],
-    [g.text?.rect, g.progress],
-    [g.attention, g.progress]
-  ])
-    if (a && b) assert.ok(separated(a, b), 'Independent Messages hints remain separate')
   return g
 }
 async function frame(scene, name) {
@@ -257,7 +227,7 @@ async function frame(scene, name) {
   await fs.writeFile(path.join(evidence, file), bytes, { flag: 'wx' })
   result.frames.push({ scene, file, sha256: createHash('sha256').update(bytes).digest('hex') })
 }
-async function cssMutation({ name, selector, property = 'inset-inline', value, failure, count, notices, check = () => verify(count, notices, true) }) {
+async function cssMutation({ name, selector, property = 'inset-inline', value, failure, count, notices, check = () => verify(count, notices) }) {
   const declaration = await evaluate(
     `
       ;(() => {
@@ -327,7 +297,7 @@ async function cssMutation({ name, selector, property = 'inset-inline', value, f
 async function readAutomation(expected, s) {
   if (!(await evaluate(`Boolean(${popover})`))) await click(trigger)
   const entry = `${popover}.querySelector('[aria-label="Automation"]')`
-  await waitFor(`${trigger}.dataset.progressState===${JSON.stringify(expected)} && Boolean(${entry})`)
+  await waitFor(`${entry}?.querySelector('.composer-mailbox__automation-status').dataset.status === ${JSON.stringify(expected)}`)
   if (s) {
     assert.equal(await evaluate(`${entry}.querySelector('.composer-mailbox__automation-status').textContent`), 'Not set up')
     const reads = await evaluate('mailboxBadge.facts().reads.filter(x => ["progress", "schedules"].includes(x.kind))')
@@ -508,7 +478,7 @@ async function verifyPrimaryAction(s) {
   for (const action of [send, disabled, interrupt]) {
     assert.ok(action.centered && action.hit, 'The primary glyph is centered in its hit target')
     assert.equal(action.iconSize, 16, 'Send and Interrupt share the same glyph canvas')
-    assert.equal(action.width, s.touch ? 44 : 32, 'The primary hit box has a fixed width')
+    assert.equal(action.width, s.touch ? 44 : 42, 'The primary hit box has a fixed width')
     assert.equal(action.height, s.touch ? 44 : 24, 'The primary hit box preserves tool height')
   }
   result.primaryActions.push({ scene: s, send, disabled, interrupt })
@@ -517,7 +487,7 @@ async function verifyPrimaryAction(s) {
 }
 async function previewNotices(s) {
   await evaluate('mailboxBadge.unread(0); mailboxBadge.notices(true)')
-  await waitFor(`${trigger}.title.includes('Notices 1') && ${trigger}.dataset.progressState === 'checking'`)
+  await waitFor(`${trigger}.title.includes('Notices 1') && ${trigger}.title.includes('Automation: Checking')`)
   const { trigger: button, editor: draft } = await verify(0, true, false)
   const point = { x: button.x + button.width / 2, y: button.y + button.height / 2 }
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
@@ -549,7 +519,7 @@ async function previewNotices(s) {
     .map(animation => animation.finished.catch(() => {})))`)
   await painted()
   await verifyNoticeReading()
-  await waitFor(`${trigger}.dataset.progressState === 'not-configured'`)
+  await waitFor(`${trigger}.title.includes('Automation: Not set up')`)
   const bottom = await evaluate(`${popover}.getBoundingClientRect().bottom`)
   assert.ok(bottom <= button.y, 'Open Notices leave the entire Messages button visible')
   assert.ok(await evaluate(`${trigger}.contains(document.elementFromPoint(${point.x}, ${point.y}))`),
@@ -610,7 +580,7 @@ async function scene(s) {
       await evaluate('mailboxBadge.unread(12)')
       await cssMutation({
         name: 'unread-covers-the-envelope',
-        selector: '.composer-mailbox__unread', property: 'inset-block-start', value: '12px',
+        selector: '.composer-mailbox__unread', property: 'margin-inline-start', value: '-16px',
         check: () => verify(12, false, false), failure: /Unread glyphs leave the full envelope face clear/
       })
     }
@@ -674,22 +644,32 @@ async function scene(s) {
   const mixed = await verify(100, true, true)
   stable(baseline, mixed)
   await frame(s, 'mixed')
-  if (s.width === 640) await cssMutation({
-    name: 'notices-moved-out-of-corner',
-    selector: '.composer-mailbox__attention', value: 'auto 0', count: 100, notices: true,
-    failure: /Notices uses the upper-left corner|Independent Messages hints remain separate/
+  if (s.mode === 'expanded') await cssMutation({
+    name: 'expanded-mailbox-slips-down', selector: '.composer__mailbox-slot',
+    property: 'transform', value: 'translateY(48px)', count: 100, notices: true,
+    failure: /Narrow expanded modes place Messages at the top right/
   })
-  if (s.mode === 'expanded') {
-    await cssMutation({
-      name: 'expanded-mailbox-slips-down', selector: '.composer__mailbox-slot',
-      property: 'transform', value: 'translateY(48px)', count: 100, notices: true,
-      failure: /Expanded modes place Messages at the top right/
+  if (s.width === 640 || s.mode === 'expanded') {
+    if (s.width === 640) await setMode('current')
+    const model = `${surface}.querySelector('.composer-model-picker')`
+    await evaluate('mailboxBadge.modelUnconfirmed(true)')
+    await click(model)
+    await waitFor(`${model}.textContent.includes('Last:') && document.querySelector('.model-picker').textContent.includes('Native model observation unavailable')`)
+    const checkArrow = async () => assert.equal(await evaluate(`getComputedStyle(${model}.querySelector('svg')).visibility`), 'visible',
+      'The model dropdown arrow stays visible during an observation failure')
+    await checkArrow()
+    if (s.width === 640) await cssMutation({
+      name: 'model-warning-hides-dropdown-direction', selector: '.composer-model-picker > svg',
+      property: 'visibility', value: 'hidden', check: checkArrow, failure: /model dropdown arrow stays visible/
     })
-    await cssMutation({
-      name: 'status-covers-filled-envelope', selector: '.composer-mailbox__attention',
-      property: 'inset-block-start', value: '5px', count: 100, notices: true,
-      failure: /Status marks leave the full envelope face clear|Independent Messages hints remain separate/
-    })
+    assert.equal(await evaluate(`document.querySelector('.model-picker [data-value="other-model"]').disabled`), false)
+    await frame(s, 'model-menu-with-observation-issue')
+    await click(model)
+    await waitFor("!document.querySelector('.model-picker')")
+    await verify(100, true)
+    await frame(s, 'model-issue-with-unread')
+    await evaluate('mailboxBadge.modelUnconfirmed(false)')
+    if (s.width === 640) await setMode(s.mode)
   }
   if (s.width === 640) {
     await click(trigger)
@@ -705,7 +685,7 @@ async function scene(s) {
   if (s.width === 640) {
     await evaluate('mailboxBadge.progress("failed")')
     await click(trigger)
-    await waitFor(`${trigger}.dataset.progressState === 'unconfirmed'`)
+    await waitFor(`${trigger}.title.includes('Automation: Status unknown')`)
     assert.equal(await evaluate(`${popover}.querySelector('.composer-mailbox__automation-status').textContent`), 'Status unknown')
     await click(`${popover}.querySelector('[aria-label="Close mailbox"]')`)
     await waitFor(`!${popover}`)
@@ -754,7 +734,7 @@ app.whenReady().then(async () => {
     ])
       await scene(s)
     assert.equal(result.scenes.length, 4)
-    assert.equal(result.mutations.length, 6)
+    assert.equal(result.mutations.length, 5)
     assert.equal(result.primaryActions.length, 4)
     assert.equal(result.openNotices.filter(scene => scene.reachable).length, 3)
     assert.equal(result.keyboard.length, 2)

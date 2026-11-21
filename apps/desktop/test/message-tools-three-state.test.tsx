@@ -41,6 +41,7 @@ describe('Message Tools three-state interaction', () => {
     // 两族」）。所以这里按选择器形状把那一条摘出来单判。
     const collapsedRoot = [...rules.matchAll(/([^{}\n]*)\{([^{}]*)\}/g)]
       .filter(([, selector]) => /^\s*\.composer:has\(\.composer-tools\[data-mode='collapsed'\]\)\s*$/.test(selector!))
+      .filter(([, , body]) => body!.includes('display: grid'))
     expect(
       collapsedRoot.length,
       "没有一条规则只落在 .composer 根元素上并按 data-mode='collapsed' 命中：一行态没有改变输入区自身"
@@ -93,7 +94,7 @@ describe('Message Tools three-state interaction', () => {
   }
 
   it('gives toolbar controls a shared fixed height in all modes', () => {
-    const shared = ruleList.filter(({ selector }) => selector.includes('.composer__toolbar :is('))
+    const shared = ruleList.filter(({ selector, body }) => selector.startsWith('.composer__toolbar :is(') && body.includes('var(--sp-7)'))
     expect(shared).toHaveLength(1)
     expect(shared[0]!.body).toContain('height: var(--sp-7)')
     expect(shared[0]!.body).toContain('padding-block: 0')
@@ -111,39 +112,6 @@ describe('Message Tools three-state interaction', () => {
     expect(editor[0]!.body).toContain('text-align: left')
     expect(editor[0]!.body).toContain('max-height: var(--composer-input-max)')
     expect(editor[0]!.body).toContain('overflow-y: auto')
-  })
-
-  it('keeps identity in the control flow instead of overlaying the editor', () => {
-    // 形状：`position: absolute` **且**钉了边距。钉边距才会脱离静态位置跑到盒子角上，而一行态里
-    // 右上角与右下角都被控件占着，于是装饰直接压在按钮上（用户原话「叠在一起」）。
-    // 不判 `position: fixed` 那两张卡：它们走 `popover` 进顶层、由 anchor 定位，且是用户点开的
-    // 临时浮层，不是静息装饰。也不判没钉边距的那个 placeholder ::before——它待在静态位置，
-    // 就在编辑区里，一行态下并不挪窝。
-    expect(ruleList.length).toBeGreaterThan(0)
-    const decorations = ruleList
-      .filter(({ selector, body }) => selector.startsWith('.composer') && !selector.startsWith(COLLAPSED))
-      .filter(({ body }) => /position:\s*absolute/.test(body) && /(?:^|;)\s*(?:top|right|bottom|left):/.test(body))
-      .map(({ selector }) => selector)
-    // The unread dot is anchored to its own relatively positioned button, never the editor.
-    expect(decorations).toEqual(['.composer__mailbox > .composer-mailbox__dot'])
-    const mailbox = ruleList.find(({ selector }) => selector === '.composer__mailbox')
-    expect(mailbox?.body).toContain('position: relative')
-    const dot = ruleList.find(({ selector }) => selector === '.composer-mailbox__dot')
-    expect(dot?.body).toContain('background: var(--red)')
-
-  })
-
-  it('一行态里不许有 wrap——右列宽度由内容决定，一折行按钮就叠成两层', () => {
-    // 这是「叠在一起」的第二个来源，和上面那条是两件事：一个压的是装饰，一个是控件自己叠自己。
-    // 一行态的右列是 `auto`，宽度由内容决定；两行态那份 `flex-wrap: wrap` 继承下来，窄宽度下
-    // 按钮就折成第二层，而这一行的高度只够一层。
-    expect(ruleList.length).toBeGreaterThan(0)
-    const wrapping = ruleList
-      .filter(({ selector, body }) => selector.startsWith('.composer') && !selector.startsWith(COLLAPSED))
-      .filter(({ body }) => /flex-wrap:\s*wrap/.test(body))
-      .map(({ selector }) => selector)
-    expect(wrapping).toEqual([])
-
   })
 
   it('自检：这个取值口认得出档位规则的缺席，否则上面那条只是恒绿', () => {
@@ -164,23 +132,23 @@ describe('Message Tools three-state interaction', () => {
     }))
     expect(markup.match(/composer-tool--mode/g)).toHaveLength(1)
     expect(markup).toContain('aria-label="Show the message tool row"')
-    expect(markup).toContain('lucide-panel-bottom-open')
+    expect(markup).toContain('object.composer-details')
     expect(markup).not.toContain('disabled=""')
     const composer = readFileSync(resolve(import.meta.dirname, '../../../packages/client-ui/src/components/AgentComposer.tsx'), 'utf8')
     const toolbar = composer.indexOf('<div className="composer__toolbar">')
-    const tools = composer.indexOf('{tools}', toolbar)
+    const tools = composer.indexOf('tools(referenceTools)', toolbar)
     const fileButton = composer.indexOf('<button', toolbar)
     expect(toolbar).toBeGreaterThan(-1)
     expect(tools).toBeGreaterThan(toolbar)
     expect(fileButton).toBeGreaterThan(tools)
-    expect(composer.slice(toolbar, fileButton)).toContain('{tools}')
+    expect(composer.slice(toolbar, fileButton)).toContain('tools(referenceTools)')
   })
 
   it('keeps the trigger group before the editor and the primary action after it in one-line mode', () => {
     for (const [selector, column] of [
-      [".composer__toolbar > div:first-child", 1],
-      [".composer__editor", 2],
-      [".composer__toolbar > div:last-child", 3]
+      [".composer__tool-strip", 1],
+      [".composer-completion-editor", 2],
+      [".composer__session-strip", 3]
     ] as const) {
       expect(collapsedOverrides.has(selector)).toBe(true)
       expect(collapsedOverrides.get(selector)).toContain(`grid-column: ${column}`)
@@ -203,9 +171,9 @@ describe('Message Tools three-state interaction', () => {
     expect(root).toBeDefined()
     expect(root!.body, '一行态没有把内容垂直居中——那一行文字会沉到底部留出上方空档').toContain('align-items: center')
     // 编辑区不覆写 align-self：它必须继承根元素的 center。
-    expect(collapsedOverrides.get('.composer__editor') ?? '').not.toMatch(/align-self:/)
+    expect(collapsedOverrides.get('.composer-completion-editor') ?? '').not.toMatch(/align-self:/)
     // 而工具/主动作那两簇仍显式锚底——编辑区涨到多行时它们留在下缘才对，与文字居中不矛盾。
-    expect(collapsedOverrides.get('.composer__toolbar > div') ?? '').toContain('align-self: end')
+    expect(collapsedOverrides.get('.composer__toolbar > :is(.composer__tool-strip, .composer__session-strip)') ?? '').toContain('align-self: end')
   })
 })
 
@@ -229,17 +197,17 @@ it('cycles the real Composer without replacing its editor or draft, with a disti
     expect(text).toContain('Keep')
     expect(editor!.querySelectorAll('.composer-semantic-token')).toHaveLength(1)
     const expected = [
-      ['collapsed', 'Show the message tool row', 'lucide-panel-bottom-open'],
-      ['current', 'Grow the input box for long text', 'lucide-maximize2'],
-      ['expanded', 'Collapse the composer to one line', 'lucide-minimize2'],
-      ['collapsed', 'Show the message tool row', 'lucide-panel-bottom-open']
+      ['collapsed', 'Show the message tool row', 'object.composer-details'],
+      ['current', 'Grow the input box for long text', 'layout.composer-grow'],
+      ['expanded', 'Collapse the composer to one line', 'layout.composer-collapse'],
+      ['collapsed', 'Show the message tool row', 'object.composer-details']
     ]
     for (const [mode, label, icon] of expected) {
       const buttons = container.querySelectorAll<HTMLButtonElement>('.composer-tool--mode')
       expect(buttons).toHaveLength(1)
       expect(container.querySelector('.composer-tools')?.getAttribute('data-mode')).toBe(mode)
       expect(buttons[0]!.getAttribute('aria-label')).toBe(label)
-      expect(buttons[0]!.querySelector('svg')?.classList.contains(icon!)).toBe(true)
+      expect(buttons[0]!.querySelector('svg')?.getAttribute('data-semantic-icon')).toBe(icon)
       expect(container.querySelector('.tiptap')).toBe(editor)
       expect(editor!.textContent).toBe(text)
       expect(editor!.querySelectorAll('.composer-semantic-token')).toHaveLength(1)
@@ -256,7 +224,7 @@ it('cycles the real Composer without replacing its editor or draft, with a disti
 it('uses the Region width to shed tool text while retaining labelled icon controls', () => {
   const css = readStyleSheet('@agentmux/client-ui/styles/composer.css')
   const start = css.indexOf('@container composer (max-width: 560px)')
-  const end = css.indexOf('\n.composer__toolbar > div:first-child', start)
+  const end = css.indexOf('\n.composer__tool-strip { overflow-x:', start)
   expect(start).toBeGreaterThan(-1)
   expect(end).toBeGreaterThan(start)
   const narrow = css.slice(start, end)

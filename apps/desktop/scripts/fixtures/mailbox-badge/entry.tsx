@@ -41,7 +41,8 @@ api.sessions.onEvent = (listener) => {
 let journal: DurableAgentMuxMessage[] = [],
   loop: ContinuousProgressLoop | null = null,
   progressMode: 'empty' | 'active' | 'inactive' | 'failed' = 'empty',
-  noticeRevision = 0
+  noticeRevision = 0,
+  unconfirmedModel = false
 api.continuousProgress.list = async (target) => {
   reads.push({ kind: 'progress', target })
   if (progressMode === 'failed' && target.agentSessionId === base.sessionId) throw Error('Original progress observation failed')
@@ -63,7 +64,8 @@ api.sessions.inspectConfiguration = async (control) => {
     snapshot: {
       revision: 'private-badge-model',
       observation: { nativeSessionId: session.nativeHandle?.sessionId ?? 'private-badge-native',
-        sourceId: 'private-badge-model', observedAt: Date.now(), state: 'confirmed' },
+        sourceId: 'private-badge-model', observedAt: Date.now(), state: unconfirmedModel ? 'unconfirmed' : 'confirmed',
+        ...(unconfirmedModel ? { issue: { code: 'observation-unavailable', message: 'Native model observation unavailable' } } : {}) },
       options: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'original-model',
         choices: [{ value: 'original-model', name: 'Original Model' }, { value: 'other-model', name: 'Other Model' }] }]
     }
@@ -149,6 +151,7 @@ const probe = {
       delivery: { state: 'delivered', at: index + 1 }
     }))
     progressMode = 'empty'
+    unconfirmedModel = false
     loop = {
       loopId: 'private-badge-automation',
       hostId: owner.hostId,
@@ -239,6 +242,9 @@ const probe = {
         )
       }))
     )
+  },
+  modelUnconfirmed(value: boolean) {
+    unconfirmedModel = value
   },
   progress(value: typeof progressMode) {
     progressMode = value
