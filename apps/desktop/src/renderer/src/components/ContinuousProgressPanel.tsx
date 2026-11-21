@@ -10,11 +10,10 @@ const decisionLabels: Record<Extract<ContinuousProgressDecision, { kind: 'skip' 
   working: 'The Agent is still working. No continuation is needed yet.',
   'stale-working': 'The Agent was last seen working. Its current activity is unconfirmed.',
   'interaction-pending': 'The Agent is waiting for a reply or permission. Respond in the original conversation.',
-  'readiness-unconfirmed': 'The Agent’s readiness is unconfirmed. Check its original conversation.',
   'completion-consumed': 'This completed turn has already been used by an input. Waiting for the next completed turn.',
   'duplicate-tick': 'This check has already been handled.',
   'user-input-changed': 'Your input takes priority. Automatic continuation was skipped.',
-  'unknown-status': 'A completed, ready Agent turn could not be confirmed. This check sent no continuation.'
+  'unknown-status': 'The Agent’s idle input window could not be confirmed. This check sent no continuation.'
 }
 
 export function describeContinuousProgressDecision(decision: string): string {

@@ -1169,7 +1169,7 @@ export class ContinuousProgressLoopManager {
         return
       }
       // An idle observation only avoids a needless attempt. Core still fences the actual write.
-      if (!observed.inputOccupied && observed.observation.process === 'running' && observed.observation.readiness === 'ready' && observed.observation.semantic === 'idle') {
+      if (!observed.inputOccupied && observed.observation.process === 'running' && observed.observation.semantic === 'idle') {
         await this.goals?.continueInitial?.(loop, { signal, assertCurrent: async () => {
           signal.throwIfAborted()
           const source = await this.goalSource(this.require(loop.loopId))

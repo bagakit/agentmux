@@ -23,7 +23,7 @@ export type ContinuousProgressObservation = {
 
 export type ContinuousProgressDecision =
   | { kind: 'send'; tickId: string; completionId: string }
-  | { kind: 'skip'; reason: 'working' | 'stale-working' | 'interaction-pending' | 'readiness-unconfirmed' | 'completion-consumed' | 'duplicate-tick' | 'user-input-changed' | 'unknown-status' }
+  | { kind: 'skip'; reason: 'working' | 'stale-working' | 'interaction-pending' | 'completion-consumed' | 'duplicate-tick' | 'user-input-changed' | 'unknown-status' }
 export type FutureProgressDecision = ContinuousProgressDecision | { kind: 'send'; tickId: string; completionId?: never }
 
 /**
@@ -41,7 +41,7 @@ export function decideContinuousProgress(observation: ContinuousProgressObservat
   if (observation.inputByte === null) return { kind: 'skip', reason: 'unknown-status' }
   if (current.process !== 'running') return { kind: 'skip', reason: 'unknown-status' }
   if (agentInteractionActiveRequest(session.pendingInteraction) || current.semantic === 'awaiting-input') return { kind: 'skip', reason: 'interaction-pending' }
-  if (current.readiness !== 'ready') return { kind: 'skip', reason: 'readiness-unconfirmed' }
+  // Keyboard capability observation belongs to the terminal transport. Native idle and the actual input fence qualify this operation.
   if (current.semantic === 'active') return { kind: 'skip', reason: 'working' }
   // Decayed working is an observation limit, not a completed turn. Freshness belongs
   // to the shared observation owner; the clock must not invent another threshold.
@@ -63,7 +63,7 @@ export function decideFutureProgress(observation: ContinuousProgressObservation,
   if (result.kind === 'skip' && result.reason === 'unknown-status' && activity?.state === 'idle' &&
       activity.key.agentSessionId === session.agentSessionId && activity.key.expectedRun.runId === session.run.runId &&
       observation.inputByte !== null && !observation.inputOccupied && observation.observation.process === 'running' &&
-      observation.observation.readiness === 'ready' && !agentInteractionActiveRequest(session.pendingInteraction) &&
+      !agentInteractionActiveRequest(session.pendingInteraction) &&
       observation.observation.semantic !== 'active' && observation.observation.semantic !== 'awaiting-input' &&
       session.semanticStatus?.state !== 'working' && (observation.session.promptCompletionAdmission === undefined || agentPromptNotApplied(observation.session))) return { kind: 'send', tickId: observation.tickId }
   return result

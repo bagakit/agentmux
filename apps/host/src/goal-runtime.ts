@@ -197,7 +197,7 @@ export function createGoalRuntime(options: {
         inputByte: value.run.acceptedInputBytes, ...(inputOccupied === undefined ? {} : { inputOccupied }), tickId, now }
       const decision = decideContinuousProgress(base)
       const needsInitialObservation = target.futureIntentId && decision.kind === 'skip' && decision.reason === 'unknown-status' &&
-        base.inputByte !== null && base.observation.process === 'running' && base.observation.readiness === 'ready' &&
+        base.inputByte !== null && base.observation.process === 'running' &&
         (base.session.promptCompletionAdmission === undefined || agentPromptNotApplied(base.session))
       const futureInputActivity = needsInitialObservation ? await exact(target.hostId).readAgentInputActivity({ kind: 'prompt',
         agentSessionId: target.agentSessionId, expectedRun: value.session.run, submissionId: tickId }) : undefined
