@@ -24,7 +24,8 @@ const saved = (): ContinuousProgressLoop => ({ ...target, loopId: 'own-arrangeme
   creationOperationId: 'original-create', futureIntentId: 'original-future' })
 beforeEach(() => {
   seedMoteWorkface(); useLauncherState.setState({ drafts: {}, persistenceIssue: null })
-  vi.spyOn(api.schedule, 'list').mockImplementation(async query => ({ schedules: query.mote ? [] : [saved()], executionScope: 'connected-host' }))
+  vi.spyOn(api.schedule, 'list').mockImplementation(async () => ({ schedules: [saved()], executionScope: 'connected-host',
+    moteScope: { status: 'confirmed', moteId: topic.id, directoryPaths: [target.workspacePath] } }))
   vi.spyOn(api.schedule, 'history').mockImplementation(async ({ scheduleId, from, to, bucketStarts }) => ({
     scheduleId, from, to, executionScope: 'connected-host', coverage: 'recorded-inputs', entries: [], nextCursor: null, ...(bucketStarts ? { buckets: [] } : {}),
   }))

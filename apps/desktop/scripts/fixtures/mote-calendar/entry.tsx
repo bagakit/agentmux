@@ -8,7 +8,7 @@ import type { AgentMuxRpcParams, AgentMuxRpcResult, ContinuousProgressLoop, Cont
   MoteDirectParamsMap, MoteGroupMessage, MoteGroupParamsMap, MoteGroupSummary, ScheduleParamsMap } from '@agentmux/core'
 import { parseMoteGroupResult } from '@agentmux/core/mote/group'
 import { parseMoteDirectResult } from '../../../../../packages/core/src/mote/direct'
-import { moteScheduleInputOperationId, scheduleRequestDigest, validateScheduleRpcResult, type ScheduleHistoryEntry, type ScheduleHistoryBucket } from '@agentmux/core/schedule-rpc'
+import { moteScheduleInputOperationId, scheduleRequestDigest, matchesScheduleList, validateScheduleRpcResult, type ScheduleHistoryEntry, type ScheduleHistoryBucket } from '@agentmux/core/schedule-rpc'
 import { continuousProgressRequestDigest } from '@agentmux/core/continuous-progress-scheduler'
 import { parseMoteChatResult } from '@agentmux/core/mote-chat'
 import { parseConnectionResult } from '@agentmux/core/connections'
@@ -233,14 +233,11 @@ if (subscriptionProof) {
 api.schedule.list = async params => {
   calls.push({ method: 'schedule.list', params: clone(params) })
   if (listUnknown) throw new Error('The connected Host could not confirm saved arrangements. Original discussions and drafts remain available.')
-  if (params.scope) {
-    if (params.scope.hostId !== workspace.hostId || params.scope.workspacePath !== topic.directoryPath) throw new Error('PRIVATE_FIXTURE_SCOPE_MISMATCH')
-    return validateScheduleRpcResult('schedule.list', { schedules: clone(records.filter(record => record.moteWork?.kind !== 'internal')), executionScope: 'connected-host' }, params)
-  }
   if (params.mote) {
-    const mote = params.mote
-    return validateScheduleRpcResult('schedule.list', { schedules: clone(records.filter(record => record.moteWork &&
-      sameMotePreferencesTarget(record.moteWork.mote, mote))), executionScope: 'connected-host' }, params)
+    if (!sameMotePreferencesTarget(params.mote, assignmentMote)) throw new Error('PRIVATE_FIXTURE_MOTE_MISMATCH')
+    const moteScope = { status: 'confirmed' as const, moteId: topic.id, directoryPaths: [topic.directoryPath] }
+    return validateScheduleRpcResult('schedule.list', { schedules: clone(records.filter(record => matchesScheduleList(record, params, moteScope))),
+      executionScope: 'connected-host', moteScope }, params)
   }
   if (params.target) assertTarget(params.target)
   return validateScheduleRpcResult('schedule.list', { schedules: clone(params.target ? records.filter(item => item.agentSessionId === params.target!.agentSessionId) : records), executionScope: 'connected-host' }, params)

@@ -95,6 +95,9 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
   process.stderr.write('[presence-stage] default schedule active\n')
   const second=await core.connectAgentMuxRpc({endpoint:{transport:'unix',path:f.socketPath}});cleanup.push(()=>second.dispose())
   expect((await second.call('schedule.list',{})).schedules.filter(v=>v.managedSource?.sourceId===schedule.managedSource!.sourceId)).toHaveLength(1)
+  const calendar = await cli(f, ['schedule', 'list'], { mote: target })
+  expect(calendar).toMatchObject({ moteScope: { status: 'confirmed', moteId: topic.id,
+    directoryPaths: expect.arrayContaining([topic.physicalDirectoryPath]) }, schedules: [expect.objectContaining({ loopId: schedule.loopId })] })
   const handlers=new Map<string,Function>(), wrongOwner=vi.fn(async()=>{throw new Error('A quick preference cannot be sent through a connector or Renderer writer')})
   registerMotePreferencesIpc({socketPath:join(f.root,'absent-desktop-business.sock'),handleWithEvent:(channel,handler)=>{handlers.set(channel,handler)},assertTrusted:()=>{},runtime:{callOriginalCore:async(hostId:string,method:any,params:any)=>{expect(hostId).toBe('local');return await second.call(method,params)},connectionHostingTarget:wrongOwner,callConnectionHost:wrongOwner} as any})
   expect(await handlers.get('motePreferences:read')!({}, {kind:'quick',target})).toMatchObject({status:'ready',maintenance:{schedule:{loopId:schedule.loopId}}})
@@ -112,6 +115,11 @@ it('actual headless Host and CLI save original preferences, share one schedule, 
   // Exercise the actual Host cadence and its unchanged delivery port, not an onTick stub.
   const dueMessage = 'Private exact due heartbeat consumer witness'
   const scheduled = await cli(f,['schedule','create'],{target:{hostId:'local',agentSessionId:sid,providerId:original.session.providerId,workspacePath:original.session.workspacePath},afterMs:50,prompt:dueMessage,operationId:'private-due-consumer'})
+  const arrangements = await cli(f, ['schedule', 'list'], { mote: target })
+  expect(arrangements.schedules).toEqual(expect.arrayContaining([
+    expect.objectContaining({ loopId: schedule.loopId }),
+    expect.objectContaining({ loopId: scheduled.schedule.loopId, agentSessionId: sid })
+  ]))
   // This private terminal executable has no native queue. Only the original Core claim owner
   // can confirm that its preparation failed before claiming input; the Host keeps it due.
   const attempted = await until(()=>rpc.call('schedule.inspect',{scheduleId:scheduled.schedule.loopId}),value=>value.schedule?.lastOutcome==='skipped','actual Host due input reached original Core preparation',10000)

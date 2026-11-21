@@ -9,7 +9,9 @@ import { moteScheduleInputOperationId, type ScheduleHistoryEntry } from '@agentm
 import type { FutureProgressInputOwner } from '@agentmux/host/continuous-progress-loop-manager'
 import { DateTime } from 'luxon'
 import * as scheduleCalendar from '@agentmux/core/schedule-calendar'
-import { MoteCalendar, moteScheduleQueries } from '../src/renderer/src/components/MoteCalendar'
+import { MoteCalendar } from '../src/renderer/src/components/MoteCalendar'
+import { motePresenceSourceId } from '@agentmux/core/mote-preferences'
+import { MoteUpcoming } from '../src/renderer/src/components/MoteUpcoming'
 import { MoteDetailsPanel } from '../src/renderer/src/components/MoteDetailsPanel'
 import { MoteScheduledThreads } from '../src/renderer/src/components/MoteScheduledThreads'
 import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
@@ -48,6 +50,7 @@ afterEach(async () => { await fixture?.dispose(); fixture = undefined })
 async function owner(records: ContinuousProgressLoop[], readHistory?: FutureProgressInputOwner['readHistory']) {
   fixture = await createScheduleRpcFixture({ records, now: () => now, futureInputs: { authorizeFutureIntent: async () => {}, saveFutureIntent: async () => {}, ...(readHistory ? { readHistory } : {}) } })
   const rpc = fixture.rpc, manager = fixture.manager
+  manager.setMoteScheduleScope(async () => ({ moteId: topic.id, directoryPaths: [target.workspacePath] }))
   manager.setMoteScheduleThreads({
     resource: async () => ({ path: target.workspacePath, executors: () => [] }),
     dispatch: async () => { throw new Error('Calendar has no live Thread executor.') },
@@ -362,15 +365,14 @@ describe('Mote calendar original schedule consumer', () => {
     await vi.waitFor(() => expect(point('care')?.querySelector('[data-semantic-icon="object.heartbeat"]')).toBeTruthy())
     expect(point('care')!.getAttribute('aria-label')).toContain('Mote heartbeat')
     expect(point('care')!.textContent).not.toContain('Mote heartbeat')
-    expect(point('other')?.textContent).toContain('Other automation')
+    expect(point('other')).toBeNull()
     expect(point('manual')?.textContent).toContain('Mote heartbeat')
-    expect(point('other')?.hasAttribute('data-heartbeat')).toBe(false)
     expect(point('manual')?.hasAttribute('data-heartbeat')).toBe(false)
     await button('Day')
     await vi.waitFor(() => expect(dom.container.querySelector('.mote-calendar__rate[data-heartbeat] svg')).toBeTruthy())
     await button('Upcoming')
     await vi.waitFor(() => expect(dom.container.querySelector('[data-schedule-id="care"] .schedule-arrangement__mark svg')?.getAttribute('data-semantic-icon')).toBe('object.heartbeat'))
-    expect(dom.container.querySelector('[data-schedule-id="other"] .schedule-arrangement__message')?.textContent).toBe('Other automation')
+    expect(dom.container.querySelector('[data-schedule-id="other"]')).toBeNull()
   })
 
   it('filters selected-period receipt actions and reads along with their original schedules', async () => {
@@ -455,8 +457,7 @@ describe('Mote calendar original schedule consumer', () => {
   it('opens the exact earlier assignment from the calendar instead of its latest publication', async () => {
     const day = DateTime.fromMillis(now, { zone: 'UTC' })
     const firstAt = day.startOf('day').plus({ hours: 1 }).toMillis()
-    const mote = { spaceId: 'mote', zoneId: 'home', expectedResource: { hostId: 'local', workspaceId: 'scratch', workspacePath: '/scratch' } }
-    const work = { kind: 'group' as const, mote, groupId: 'work-group', recipients: [{ moteId: 'peer', generation: 'original' }] }
+    const work = { kind: 'group' as const, mote: moteTarget, groupId: 'work-group', recipients: [{ moteId: 'peer', generation: 'original' }] }
     const publication = (occurrenceAt: number, messageId: string) => ({ conversationId: work.groupId, messageId, occurrenceAt,
       operationId: `scheduled/assignment/${occurrenceAt}` })
     const first = publication(firstAt, 'morning-assignment'), second = publication(firstAt + 3600000, 'later-assignment')
@@ -564,22 +565,38 @@ describe('Mote calendar original schedule consumer', () => {
       if (folded !== undefined) expect(windows.get(folded)!.to - windows.get(folded)!.from).toBe(7_200_000)
     }
   })
-  it('uses exact owner addresses, including confirmed aliases, and never infers a container or prefix', () => {
-    expect(moteScheduleQueries(scope)).toEqual([{ scope: { hostId: target.hostId, workspacePath: target.workspacePath } }])
-    expect(moteScheduleQueries({ ...scope, topic: { ...topic, confirmedDirectoryPaths: [new URL("old/home", new URL('/', import.meta.url)).pathname, new URL("new/home", new URL('/', import.meta.url)).pathname] } })).toEqual([
-      { scope: { hostId: target.hostId, workspacePath: new URL("new/home", new URL('/', import.meta.url)).pathname } }, { scope: { hostId: target.hostId, workspacePath: new URL("old/home", new URL('/', import.meta.url)).pathname } }])
-    const { physicalDirectoryPath: _, confirmedDirectoryPaths: __, ...unconfirmed } = topic
-    expect(moteScheduleQueries({ ...scope, topic: unconfirmed })).toEqual([])
-    expect(moteScheduleQueries({ ...scope, issue: 'Discovery unavailable' })).toEqual([])
+  it('uses one original Mote scope for Calendar and Coming up', async () => {
+    const alias = target.workspacePath + '-confirmed-alias'
+    const otherMote = { ...moteTarget, spaceId: 'other-mote', zoneId: 'other-home' }
+    const work = { kind: 'internal' as const, mote: moteTarget, thread: 'reuse' as const }
+    const source = (moteId: string) => ({ sourceId: motePresenceSourceId({ hostId: target.hostId, moteId }), revision: 'binding' })
+    await owner([
+      saved('original-group-session', { workspacePath: alias, prompt: 'Original group session' }),
+      saved('explicit-original', { workspacePath: target.workspacePath + '-elsewhere', agentSessionId: '', providerId: '', futureIntentId: undefined, moteWork: work, prompt: 'Explicit original Mote' }),
+      saved('foreign-shared-directory', { agentSessionId: '', providerId: '', futureIntentId: undefined, moteWork: { ...work, mote: otherMote }, prompt: 'Foreign Mote' }),
+      saved('foreign-care', { managedSource: source('other-mote') }),
+      saved('own-care', { workspacePath: target.workspacePath + '-elsewhere', managedSource: source(topic.id) }),
+      saved('other-host', { hostId: 'other-host', workspacePath: alias }),
+      saved('prefix-only', { workspacePath: alias + '/child' })
+    ])
+    fixture!.manager.setMoteScheduleScope(async () => ({ moteId: topic.id, directoryPaths: [target.workspacePath, alias] }))
+    const query = { mote: moteTarget }
+    const expected = ['explicit-original', 'original-group-session', 'own-care']
+    expect((await fixture!.rpc.call('schedule.list', query)).schedules.map(record => record.loopId).sort()).toEqual(expected)
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Upcoming')
+    await vi.waitFor(() => expect([...dom.container.querySelectorAll<HTMLElement>('[data-schedule-id]')].map(row => row.dataset.scheduleId).sort()).toEqual(expected))
+    await dom.render(<MoteUpcoming scope={scope} active onOpenCalendar={vi.fn()} />)
+    await vi.waitFor(() => expect([...dom.container.querySelectorAll<HTMLElement>('[data-upcoming-id]')].map(row => row.dataset.upcomingId).sort()).toEqual(expected))
+    expect(vi.mocked(api.schedule.list).mock.calls.map(([selected]) => selected)).toEqual([query, query])
   })
   it('actual Mote Renderer list and original control traverse typed API, public RPC, Main and private Store', async () => {
     const calls = await owner([saved('countdown'), saved('other-discussion', { agentSessionId: neighborAgent.control.agentSessionId }), saved('neighbor', { workspacePath: target.workspacePath + '-other' }), saved('remote', { hostId: 'another-host' })])
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     await button('Upcoming')
     await vi.waitFor(() => expect(dom.container.querySelectorAll('[data-schedule-id]')).toHaveLength(2))
-    expect(api.schedule.list).toHaveBeenCalledWith({ scope: { hostId: target.hostId, workspacePath: target.workspacePath } })
     expect(api.schedule.list).toHaveBeenCalledWith({ mote: moteTarget })
-    expect(calls).toHaveBeenCalledWith('schedule.list', { scope: { hostId: target.hostId, workspacePath: target.workspacePath } }, expect.objectContaining({ transport: 'unix' }))
+    expect(calls).toHaveBeenCalledWith('schedule.list', { mote: moteTarget }, expect.objectContaining({ transport: 'unix' }))
     expect(dom.container.textContent).toContain('Countdown')
     await button('Pause arrangement')
     await vi.waitFor(() => expect(dom.container.textContent).toContain('Paused'))
@@ -665,65 +682,46 @@ describe('Mote calendar original schedule consumer', () => {
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     await vi.waitFor(() => expect(dom.container.querySelector('[data-calendar-schedule-id="countdown"]')).not.toBeNull())
     await openForm(); await edit('Arranged message', 'Keep my arrangement draft')
+    fixture!.manager.setMoteScheduleScope(async () => { throw new Error('Directory unavailable') })
     await dom.render(<MoteCalendar scope={{ ...scope, issue: 'Directory unavailable' }} reference={reference} active />)
-    expect(api.schedule.list).toHaveBeenCalledTimes(2)
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    await vi.waitFor(() => expect(dom.container.textContent).toContain('Directory unavailable'))
     expect(dom.container.querySelector('[data-calendar-schedule-id="countdown"]')).not.toBeNull()
     expect(dom.container.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('Keep my arrangement draft')
     expect(dom.container.textContent).toContain('Directory unavailable')
   })
-  it('keeps a healthy Calendar scope updating while another exact scope is pending or failed', async () => {
-    await owner([saved('original-directory')])
+  it('keeps a healthy Calendar scope updating when original directories are unconfirmed', async () => {
+    const alias = target.workspacePath + '-alias'
+    await owner([saved('original-directory'), saved('original-alias', { workspacePath: alias })])
     const rpc = fixture!.rpc
-    const create = async (operationId: string) => {
-      const result = await rpc.call('schedule.create', {
-        operationId, mote: { target: moteTarget, thread: 'reuse' }, afterMs: 90_000, prompt: 'Follow up in the original Mote'
-      })
-      return result.schedule.loopId
-    }
-    const row = (id: string) => dom.container.querySelector('[data-schedule-id="' + id + '"]')
-    const refresh = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
-    const list = vi.mocked(api.schedule.list)
-    let finishInitialDirectory: () => void = () => {}
-    const initialDirectory = new Promise<void>(resolve => { finishInitialDirectory = resolve })
-    list.mockImplementationOnce(async params => {
-      if (params.scope) await initialDirectory
-      return rpc.call('schedule.list', params)
+    const issue = 'Original directory reader is temporarily unavailable'
+    let directories: string[] | undefined = [target.workspacePath, alias]
+    fixture!.manager.setMoteScheduleScope(async () => {
+      if (!directories) throw new Error(issue)
+      return { moteId: topic.id, directoryPaths: directories }
     })
+    const row = (id: string) => dom.container.querySelector('[data-schedule-id="' + id + '"]')
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     await button('Upcoming')
-    await act(async () => { await list.mock.results[list.mock.calls.findIndex(([query]) => query.mote !== undefined)]?.value })
-    expect(dom.container.textContent).not.toContain('Time for a first arrangement')
-    await act(async () => { finishInitialDirectory() })
-    await vi.waitFor(() => expect(row('original-directory')).toBeTruthy())
+    await vi.waitFor(() => expect(row('original-alias')).toBeTruthy())
 
-    let rejectDirectory: (error: Error) => void = () => {}
-    const pendingDirectory = new Promise<Awaited<ReturnType<typeof api.schedule.list>>>((_, reject) => { rejectDirectory = reject })
-    let issue = 'Original directory reader is temporarily unavailable'
-    list.mockImplementation(params => params.scope && issue
-      ? Promise.reject(new Error(issue))
-      : rpc.call('schedule.list', params))
-    list.mockImplementationOnce(params => params.scope ? pendingDirectory : rpc.call('schedule.list', params))
-
-    const first = await create('healthy-scope-first')
-    await refresh()
-    await vi.waitFor(() => expect(row(first)).toBeTruthy())
-    const second = await create('healthy-scope-second')
-    await refresh()
-    await vi.waitFor(() => expect(row(second)).toBeTruthy())
+    directories = undefined
+    const { schedule } = await rpc.call('schedule.create', {
+      operationId: 'explicit-during-partial', mote: { target: moteTarget, thread: 'reuse' },
+      afterMs: 90_000, prompt: 'Follow up in the original Mote'
+    })
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    await vi.waitFor(() => expect(row(schedule.loopId)).toBeTruthy())
     expect(row('original-directory')).toBeTruthy()
-    await act(async () => { rejectDirectory(new Error(issue)) })
-    await vi.waitFor(() => expect(dom.container.textContent).toContain(issue))
-
-    const third = await create('healthy-scope-third')
-    await refresh()
-    await vi.waitFor(() => expect(row(third)).toBeTruthy())
-    expect(row('original-directory')).toBeTruthy()
+    expect(row('original-alias')).toBeTruthy()
     expect(dom.container.textContent).toContain(issue)
-    const previousIssue = issue
-    issue = ''
+
+    directories = [target.workspacePath]
     await button('Retry arrangements')
-    await vi.waitFor(() => expect(dom.container.textContent).not.toContain(previousIssue))
+    await vi.waitFor(() => expect(dom.container.textContent).not.toContain(issue))
     expect(row('original-directory')).toBeTruthy()
+    expect(row(schedule.loopId)).toBeTruthy()
+    expect(row('original-alias')).toBeNull()
   })
   it('a draft written before first home discovery survives confirmed metadata and a remount', async () => {
     await owner([])
@@ -827,7 +825,8 @@ describe('Mote calendar original schedule consumer', () => {
     await vi.waitFor(() => expect(dom.container.textContent).toContain('Delivery unconfirmed'))
     await dom.render(<MoteCalendar scope={scope} reference={reference} active={false} />)
     // A later authoritative snapshot can finish delivery without a control-revision bump.
-    vi.mocked(api.schedule.list).mockImplementation(async query => ({ schedules: query.mote ? [] : [saved('countdown', { status: 'stopped', lastTickAt: now, lastOutcome: 'sent' })], executionScope: 'connected-host' }))
+    vi.mocked(api.schedule.list).mockImplementation(async () => ({ schedules: [saved('countdown', { status: 'stopped', lastTickAt: now, lastOutcome: 'sent' })],
+      executionScope: 'connected-host', moteScope: { status: 'confirmed', moteId: topic.id, directoryPaths: [target.workspacePath] } }))
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     await button('Upcoming')
     await vi.waitFor(() => expect(dom.container.textContent).toContain('Show ended (1)'))
@@ -1085,7 +1084,7 @@ it('the floating page bar opens its original calendar in place and restores the 
   await nav('calendar')
   await button('Upcoming')
   await vi.waitFor(() => expect(dom.container.querySelector('[data-schedule-id="floating-calendar"]')).not.toBeNull())
-  expect(api.schedule.list).toHaveBeenCalledWith({ scope: { hostId: target.hostId, workspacePath: target.workspacePath } })
+  expect(api.schedule.list).toHaveBeenCalledWith({ mote: moteTarget })
   expect(field.closest('.mote-composer-stage')?.hasAttribute('hidden')).toBe(true)
   expect(dom.container.querySelector('.mote-composer-surface')?.hasAttribute('hidden')).toBe(true)
   expect(dom.container.querySelector('.mote-main-slot')).toBeNull()

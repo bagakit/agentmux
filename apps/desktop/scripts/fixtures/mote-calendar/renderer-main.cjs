@@ -172,7 +172,7 @@ app.whenReady().then(async () => {
       await until(`!!(${button('Calendar')})`, 'Original Mote Calendar tab')
       await click(button('Calendar'), 'Calendar')
       await until(`!!(${button('Upcoming')})&&!!(${button('Month')})`, 'Upcoming and Month modes')
-      await until(`window.moteCalendarScene.facts().calls.some(c=>c.method==='schedule.list'&&c.params.scope)`, 'Mote-wide scope read')
+      await until(`window.moteCalendarScene.facts().calls.some(c=>c.method==='schedule.list'&&c.params.mote)`, 'Mote-wide scope read')
     }
     await until('!!window.moteCalendarScene&&!!document.querySelector("[data-mote-details]")', 'Original Mote frame')
     if (personalityOnly) {

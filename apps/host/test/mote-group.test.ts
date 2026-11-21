@@ -119,7 +119,7 @@ async function fixture(retainedRoot?: string, initialSessions: string[] = []) {
       dispatch: (work, body, operationId, assertCurrent) => work.kind === 'group'
         ? port.dispatchWork(work, body, operationId, assertCurrent) : direct.dispatchWork(work, body, operationId, assertCurrent),
       readHistory: (work, query, latest) => (work.kind === 'group' ? groupStore : directStore).scheduledHistory(query, latest),
-      owns: (work, caller) => ownsMoteWork(main, f.client, work, caller)
+      owns: (mote, caller) => ownsMoteWork(main, f.client, mote, caller)
     })
     const server = new core.AgentMuxControlServer({ socketPath, coreClients: f.coreClients, moteGroups: port, fileUploads,
       ...(direct ? { moteDirect: direct } : {}), ...(schedules ? { schedules } : {}) })
@@ -748,6 +748,7 @@ it('publishes a due Group assignment to the selected original membership generat
   try {
     await expect(outsider.call('schedule.inspect', { scheduleId: schedule.loopId })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
     expect((await outsider.call('schedule.list', {})).schedules.some(item => item.loopId === schedule.loopId)).toBe(false)
+    await expect(outsider.call('schedule.list', { mote: a })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   } finally { await outsider.dispose() }
 
   const removed = await rpc.call('space.mote.group.members.remove', { groupId: group.id, expectedRevision: group.revision,
