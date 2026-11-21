@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { findGroup, groupIds, regionIds } from '@agentmux/layout'
+import { Button } from '@agentmux/client-ui/components/Button'
 import { useMoteDialogue } from '@agentmux/client-ui/use-mote-dialogue'
 import type { MoteDialogueLink } from '@agentmux/core/mote-dialogue'
 import { MoteWorkThreads, moteWorkEvents, type MoteWorkReader, type MoteThreadView } from '@agentmux/client-ui/components/MoteConversationThreads'
@@ -19,10 +21,56 @@ import { FocusListLine } from './FocusListLine'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { copyMoteAddress } from '../lib/mote-address-copy'
 import { sessionPresentationById } from '../lib/session-presentation'
+import { workbenchTabDisplayName } from '../lib/workbench-tab-presentation'
+import { nameMetadataForTab, recordForWorkbenchTab } from '../lib/workbench-session-subscriptions'
 import { handsonOperation } from '../lib/mote-handson'
 import { MoteHandsonThreads } from './MoteHandsonThreads'
+import { isSessionSurface } from '../lib/workbench-surface-kinds'
 
 type WorkSource = Extract<MoteDialogueLink, { kind: 'work' }>
+type OriginalLocationChoice = { reference: WorkbenchProjectionSelection; title: string; detail: string }
+
+function originalLocationChoices(references: WorkbenchProjectionSelection[]): OriginalLocationChoice[] {
+  const state = useAppStore.getState()
+  const sessions = sessionPresentationById(state.sessions)
+  const choices = references.map(reference => {
+    const tab = state.tabs[reference.tabId]
+    const tabSessions = Object.values(tab?.regions ?? {}).flatMap(surface => {
+      if (!isSessionSurface(surface)) return []
+      const session = sessions.get(surface.sessionId)
+      return session ? [session] : []
+    })
+    const title = tab ? workbenchTabDisplayName(tab, tabSessions, recordForWorkbenchTab(state.agentNames, tab),
+      recordForWorkbenchTab(state.timelines, tab), nameMetadataForTab(state, tab)) : '原工作面名称待确认'
+    const workspace = state.config?.workspaces.find(project => project.id === reference.displayWorkspaceId)
+    return { reference, title, tab, workspace }
+  })
+  return choices.map(({ reference, title, tab, workspace }) => {
+    const { displayWorkspaceId, groupId, tabId, regionId } = reference
+    const layout = state.layouts[displayWorkspaceId]
+    const sameTitle = choices.filter(other => other.title === title)
+    const neighbors = sameTitle.filter(other => other.reference.displayWorkspaceId === displayWorkspaceId).map(other => other.reference)
+    const detail = [workspace?.name ?? '项目未确认']
+    if (workspace && sameTitle.some(other => other.workspace?.id !== displayWorkspaceId && other.workspace?.name === workspace.name)) {
+      const host = state.config?.hosts.find(host => host.id === workspace.hostId)
+      if (host?.label) detail.push(host.label)
+      detail.push(workspace.path)
+    }
+    if (neighbors.some(other => other.groupId !== groupId)) {
+      const number = layout ? groupIds(layout.root).indexOf(groupId) + 1 : 0
+      detail.push(number ? `组 ${number}` : '组待确认')
+    }
+    if (neighbors.some(other => other.groupId === groupId && other.tabId !== tabId)) {
+      const number = (layout ? findGroup(layout, groupId)?.tabOrder.indexOf(tabId) ?? -1 : -1) + 1
+      detail.push(number ? `页签 ${number}` : '页签位置待确认')
+    }
+    if (neighbors.some(other => other.groupId === groupId && other.tabId === tabId && other.regionId !== regionId)) {
+      const number = tab ? regionIds(tab.layout.root).indexOf(regionId) + 1 : 0
+      detail.push(number ? `分区 ${number}` : '分区待确认')
+    }
+    return { reference, title, detail: detail.join(' · ') }
+  })
+}
 
 /** Threads reads original work sources even when the Main native conversation is unavailable. */
 export function MoteThreadsPanel({ scope, active, observe = active, onSelect, onOpenOriginal, onOpenProject = onOpenOriginal, requestedEvent, view, externalKind, onViewChange, onCount }: {
@@ -50,7 +98,7 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
     spaceZoneBindings: state.spaceZoneBindings, topicCategories: state.topicCategories, projectGroups: state.projectGroups,
     scratchTopicSnapshots: state.scratchTopicSnapshots })))
   const members = useMemo(() => dialogue?.target ? moteMembers(workbenchSelectionCatalog(useAppStore.getState()), dialogue.target.spaceId) : [], [facts, dialogue?.target?.spaceId])
-  const [issue, setIssue] = useState(''), [locations, setLocations] = useState<{ source: WorkSource; references: WorkbenchProjectionSelection[] } | null>(null)
+  const [issue, setIssue] = useState(''), [locations, setLocations] = useState<{ source: WorkSource; choices: OriginalLocationChoice[] } | null>(null)
   const readWork = useCallback<MoteWorkReader>(async source => {
     const result = await api.sessions.dispatch({ hostId: source.origin.hostId, agentSessionId: source.main.agentSessionId }, source.origin.messageId)
     if (result.hostId !== source.origin.hostId) throw new Error('工作来源的 Host 未能核对。原引用仍保留。')
@@ -81,7 +129,7 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
     if (reference) {
       if (onOpenOriginal(reference)) { setIssue(''); setLocations(null) }
       else setIssue('原工作位置尚未确认。原对话和工作来源仍保留；请重读同一位置。')
-    } else if (!selected && references.length) { setIssue(''); setLocations({ source, references }) }
+    } else if (!selected && references.length) { setIssue(''); setLocations({ source, choices: originalLocationChoices(references) }) }
     else setIssue('这个原执行成员的位置暂未确认。原工作仍可读；请重读原空间位置。')
   }
   if (!dialogue) return null
@@ -97,9 +145,21 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
         source: name => <FocusListLine identity={<SemanticIcon name="object.agent" size={16} />} title={name}
           trailing={<SemanticIcon name="navigation.forward" size={13} />} />
       }}
-      renderEventActions={event => dialogue.target ? <button type="button" className="mote-conversation__link" aria-label="复制 thread 链接" onClick={() => {
-        void copyMoteAddress({ spaceId: dialogue.target!.spaceId, eventId: event.id }, useAppStore.getState().reportError)
-      }}>复制 thread 链接</button> : null}
+      renderEventActions={event => <>
+        {locations?.source.eventId === event.id ? <div className="mote-threads-panel__locations" role="group" aria-label="选择原工作位置">
+          <strong className="mote-threads-panel__location-heading">继续原工作</strong>
+          <div className="mote-threads-panel__location-options">
+            {locations.choices.map(({ reference, title, detail }) => <Button key={JSON.stringify(reference)}
+              className="mote-threads-panel__location" onClick={() => openOriginal(locations.source, reference)}>
+              <strong>{title}</strong><small>{detail}</small>
+            </Button>)}
+          </div>
+          <Button onClick={() => setLocations(null)}>取消</Button>
+        </div> : null}
+        {dialogue.target ? <button type="button" className="mote-conversation__link" aria-label="复制 thread 链接" onClick={() => {
+          void copyMoteAddress({ spaceId: dialogue.target!.spaceId, eventId: event.id }, useAppStore.getState().reportError)
+        }}>复制 thread 链接</button> : null}
+      </>}
       memberName={source => members.find(member => member.hostId === source.origin.hostId && member.agentSessionId === source.origin.recipientSessionId)?.regions.find(region => region.title)?.title ?? source.origin.recipientSessionId}
       onRefresh={() => work?.refresh()} onOlder={() => void work?.older()}
       privateChats={visible => <MoteExternalThreads key={JSON.stringify(dialogue.target)} scope={scope}
@@ -107,10 +167,6 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
       groupThreads={visible => <DesktopMoteThreadGroups moteId={dialogue.target?.spaceId} active={visible} observe={observe} onCount={groupCount} />}
       members={{ count: null, content: visible => <MoteCooperation scope={scope} active={visible} presentation="threads" onSelect={onSelect} /> }} onOpenWork={source => openOriginal(source)} />
     {!handsonPage && issue ? <p role="status" className="mote-conversation__issue">{issue}</p> : null}
-    {!handsonPage && locations ? <div className="mote-threads-panel__locations" role="group" aria-label="选择原工作位置">
-      {locations.references.map((reference, index) => <button type="button" key={JSON.stringify(reference)} onClick={() => openOriginal(locations.source, reference)}>
-        位置 {index + 1} · {facts.config?.workspaces.find(workspace => workspace.id === reference.displayWorkspaceId)?.name ?? '项目未确认'}</button>)}
-      <button type="button" onClick={() => setLocations(null)}>取消</button>
-    </div> : null}
+
   </div>
 }

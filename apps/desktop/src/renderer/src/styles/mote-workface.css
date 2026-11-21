@@ -29,7 +29,21 @@
 .mote-startup-status dd { margin: 0; overflow-wrap: anywhere; }
 .mote-startup-status .agent-interaction-card { min-width: 0; }
 .mote-threads-panel > .mote-threads:is([data-view="private"], [data-view="members"]) { display: flex; flex-direction: column; overflow: hidden; }
-.mote-threads-panel__locations { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; }
+.mote-threads-panel__locations {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 8px;
+  margin: 4px 0 8px; padding: 4px 0 0;
+}
+.mote-threads-panel__location-heading { color: var(--text); font-size: var(--fs-meta); font-weight: 600; }
+.mote-threads-panel__locations > .small-button {
+  grid-column: 2; grid-row: 1; background: transparent; box-shadow: none; font-weight: 400;
+}
+.mote-threads-panel__location-options { display: grid; grid-column: 1 / -1; grid-row: 2; min-width: 0; gap: 4px; }
+.mote-threads-panel__location.small-button {
+  display: grid; justify-items: start; justify-content: stretch; gap: 2px; padding: 6px 10px;
+  height: auto; min-width: 0; text-align: start; white-space: normal; overflow-wrap: anywhere;
+}
+.mote-threads-panel__location > strong { color: var(--text); font-weight: 600; }
+.mote-threads-panel__location > small { color: var(--text-2); font-size: var(--fs-meta); font-weight: 400; }
 .mote-cooperation--threads { border: 0; padding: 0; }
 .mote-cooperation--threads .mote-cooperation__team-body { max-height: none; }
 .mote-space-frame, .mote-workface { position: relative; }

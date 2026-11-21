@@ -33,7 +33,7 @@ export function useWorkbenchTabSessions(tab: WorkbenchTab | undefined) {
   }))
 }
 
-function nameMetadataForTab(state: Pick<ReturnType<typeof useAppStore.getState>, 'sessions' | 'sessionNameMetadata' | 'pendingAgentLaunches'>, tab: WorkbenchTab | undefined) {
+export function nameMetadataForTab(state: Pick<ReturnType<typeof useAppStore.getState>, 'sessions' | 'sessionNameMetadata' | 'pendingAgentLaunches'>, tab: WorkbenchTab | undefined) {
   return sessionNamesForReferences(state.sessionNameMetadata, tab ? Object.values(tab.regions).flatMap(region => {
     if (region.kind !== 'agent') return []
     const session = sessionPresentationById(state.sessions).get(region.sessionId)
