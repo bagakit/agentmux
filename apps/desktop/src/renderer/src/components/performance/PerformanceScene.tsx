@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { MetricsObservation, RendererAllocationsResult, RendererPerformanceScene } from '@agentmux/core/control'
+import { RENDERER_ALLOCATION_ATTRIBUTION_GAP, type MetricsObservation, type RendererAllocationsResult, type RendererPerformanceScene } from '@agentmux/core/control'
 import type { PerformanceSceneState } from '../../lib/use-performance-scene'
 import { CaptureResult, currentPerformanceCaptureTarget } from './PerformanceCapture'
 import { downloadPerformanceJSON, downloadPerformanceTrace } from './performance-export'
@@ -8,6 +8,7 @@ const bytes = (value: number) => value >= 1048576 ? `${(value / 1048576).toFixed
 const time = (value: number) => new Date(value).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
 function AllocationStacks({ result }: { result: RendererAllocationsResult }) {
+  const attribution = result.issues.find(issue => issue.code === RENDERER_ALLOCATION_ATTRIBUTION_GAP)
   const top = useMemo(() => {
     const profile = result.profile
     if (!profile) return []
@@ -24,10 +25,11 @@ function AllocationStacks({ result }: { result: RendererAllocationsResult }) {
   }, [result.profile])
   return <>
     {result.status !== 'completed' ? <p className="performance-state" data-tone="warning">Allocation capture is {result.status}; source or cleanup may be unconfirmed. Inspect the original capture stages before drawing conclusions.</p> : null}
+    {attribution ? <p className="performance-state" data-tone="warning">{attribution.message}</p> : null}
     <p className="performance-note">Estimated sampled allocations still alive when sampling stopped. This excludes older objects and is not a retaining path, an RSS breakdown or a leak verdict.</p>
     {top.length ? <ol className="performance-allocation-list" aria-label="Sampled allocation stacks">{top.map(row => <li key={row.id}>
       <span title={`${row.url}:${row.line + 1}`}><strong>{row.name}</strong><small>{row.url ? `${row.url.split(/[\\/]/u).at(-1)}:${row.line + 1}` : '(no script)'}</small></span><b>{bytes(row.size)}</b>
-    </li>)}</ol> : <p className="performance-state">No surviving allocations with a positive sampled size in this interval.</p>}
+    </li>)}</ol> : <p className="performance-state">No positive sizes were attributed to the returned call stacks.</p>}
   </>
 }
 
@@ -80,7 +82,7 @@ export function PerformanceScene({ state, observation, externalBusy = false }: {
       <div className="performance-capture-actions">
         <button type="button" onClick={() => exportJSON({ scene, persistence }, 'performance-scene.json')}>Export scene</button>
         {scene.cpu.result?.profile ? <button type="button" onClick={() => exportJSON(scene.cpu.result!.profile, 'renderer.cpuprofile')}>CPU profile</button> : null}
-        {allocationResult?.profile ? <button type="button" onClick={() => exportJSON(allocationResult.profile, 'renderer.heapprofile')}>Allocation profile</button> : null}
+        {allocationResult?.profile ? <button type="button" onClick={() => exportJSON(allocationResult.profile, 'renderer.heapprofile')}>Export allocation profile</button> : null}
         {scene.timeline.result?.trace ? <button type="button" onClick={() => { downloadPerformanceTrace(scene.timeline.result!.trace!); setExported(true) }}>Timeline</button> : null}
       </div>
       {exported ? <p className="performance-note" role="status">Download requested. Check your selected destination for the saved file.</p> : null}
