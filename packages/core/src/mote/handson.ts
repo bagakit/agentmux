@@ -3,7 +3,7 @@ import { rpcRecord } from '../rpc-data.js'
 import type { AgentMuxSpaceAddress } from '../space-control.js'
 import type { AgentMuxSpatialAgentOpenRequest } from '../spatial-agent-open-contract.js'
 import type { AgentMuxRpcResult } from '../public-rpc.js'
-import { parseMotePreferencesReadInput, sameMotePreferencesTarget, type MotePreferencesTarget } from './preferences.js'
+import { parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from './preferences.js'
 
 export type MoteHandsonProject = { spaceId: string; zoneId: string; displayWorkspaceId: string; groupId: string | null }
 export type MoteHandsonAgent = { hostId: string; agentSessionId: string }
@@ -41,7 +41,6 @@ function positive(value: unknown, code: string): number {
   if (!Number.isSafeInteger(value) || Number(value) < 1) return invalid(code)
   return Number(value)
 }
-function mote(value: unknown) { return parseMotePreferencesReadInput({ kind: 'quick', target: value }).target }
 function project(value: unknown, code: string): MoteHandsonProject {
   const fields = ['spaceId', 'zoneId', 'displayWorkspaceId', 'groupId'] as const, record = rpcRecord(value, fields, code)
   return { spaceId: text(record.spaceId, code), zoneId: text(record.zoneId, code),
@@ -77,7 +76,7 @@ export function parseMoteHandsonParams<M extends MoteHandsonMethod>(method: M, v
   if (method === 'space.mote.dialogue.handson.open') {
     const base = rpcRecord(value, undefined, code)
     const p = rpcRecord(value, base.kind === 'create' ? ['kind', 'target', 'operationId', 'title', 'prompt', 'executorId', 'project'] : ['kind', 'target', 'operationId'], code)
-    const target = mote(p.target), operationId = text(p.operationId, code)
+    const target = parseMotePreferencesTarget(p.target, code), operationId = text(p.operationId, code)
     if (p.kind === 'continue') return { kind: p.kind, target, operationId } as MoteHandsonParamsMap[M]
     if (p.kind !== 'create') return invalid(code)
     return { kind: p.kind, target, operationId, title: text(p.title, code), prompt: text(p.prompt, code, true),
@@ -87,7 +86,7 @@ export function parseMoteHandsonParams<M extends MoteHandsonMethod>(method: M, v
   const pagination = { ...(p.before === undefined ? {} : { before: positive(p.before, code) }), ...(p.limit === undefined ? {} : { limit: positive(p.limit, code) }) }
   if (pagination.limit !== undefined && pagination.limit > 100) return invalid(code)
   if (method === 'space.mote.dialogue.handson.origins') return { agent: agent(p.agent, code), ...pagination } as MoteHandsonParamsMap[M]
-  return { target: mote(p.target), ...(p.operationId === undefined ? {} : { operationId: text(p.operationId, code) }), ...pagination } as MoteHandsonParamsMap[M]
+  return { target: parseMotePreferencesTarget(p.target, code), ...(p.operationId === undefined ? {} : { operationId: text(p.operationId, code) }), ...pagination } as MoteHandsonParamsMap[M]
 }
 
 export function parseMoteHandsonThread(value: unknown): MoteHandsonThread {
@@ -105,7 +104,7 @@ export function parseMoteHandsonThread(value: unknown): MoteHandsonThread {
   const state = p.state
   if (state !== 'pending' && state !== 'unconfirmed' && state !== 'ready' || state === 'ready' && (!address || !receiver || p.issue !== null) ||
     state === 'pending' && (address || receiver || p.issue !== null) || state === 'unconfirmed' && p.issue === null) return invalid(code)
-  return { sequence: positive(p.sequence, code), target: mote(p.target), operationId: text(p.operationId, code), title: text(p.title, code),
+  return { sequence: positive(p.sequence, code), target: parseMotePreferencesTarget(p.target, code), operationId: text(p.operationId, code), title: text(p.title, code),
     project: targetProject, state, address, agent: receiver, issue: p.issue === null ? null : text(p.issue, code, true) }
 }
 
