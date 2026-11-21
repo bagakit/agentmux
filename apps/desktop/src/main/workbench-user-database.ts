@@ -3,6 +3,7 @@ import { link, lstat, mkdir, mkdtemp, open, readFile, rm, unlink, writeFile } fr
 import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { durableWriteFile, DurableWriteError, snapshotRecoverySqlite } from '@agentmux/core'
 import { parseWorkbenchInputQueueDelta, workbenchInputArchiveEligible,
@@ -323,7 +324,7 @@ export class WorkbenchUserDatabase {
 
   async write(value: string, document: Document): Promise<Metadata> {
     let repeated = false
-    const result = await this.use(database => transaction(database, () => {
+    const write = () => this.use(database => transaction(database, () => {
       const previous = metadata(database)
       if (previous.contentDigest === digest(value) && previous.sizeBytes === Buffer.byteLength(value)) {
         repeated = true
@@ -335,6 +336,19 @@ export class WorkbenchUserDatabase {
         'A complete original document is required to replace existing archived records. Original data is retained.', 'WORKBENCH_INPUT_ARCHIVE_REPLACE')
       return writeDocument(database, value, document)
     }))
+    // A competing connection can briefly hold a lock, including a reader
+    // while COMMIT takes the exclusive lock. Retry only after SQLite rolls the
+    // transaction back and its connection has closed. Yield Electron Main.
+    let result: Metadata
+    for (let pause = 16; ; pause *= 2) {
+      try { result = await write(); break }
+      catch (error) {
+        const sqlite = error as { code?: unknown; errcode?: unknown }
+        if (sqlite?.code !== 'ERR_SQLITE_ERROR' || sqlite.errcode !== 5) throw error
+        if (pause > 256) throw issue('Desktop storage is busy. Try the same save again.', 'WORKBENCH_USER_DATABASE_BUSY')
+        await delay(pause)
+      }
+    }
     try {
       if (repeated) await syncFile(this.path)
       await this.confirm(result.incarnation)
