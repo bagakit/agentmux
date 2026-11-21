@@ -250,7 +250,7 @@ it('saves the exact message text inside the card in one original write and displ
 })
 
 it('writes structured Reading Point Markdown and preserves source identity when the plain title is edited', async () => {
-  const exactText = '## Decision\n\n- Keep the original.\n- Preserve the exact route.\n\n```text\nLiteral code text.\n```'
+  const exactText = '## Decision\n\n- Keep the original.\n  - Preserve the exact route.\n\n```text\nLiteral code text.\n```'
   const conversation = originalConversation([{ kind: 'text', text: exactText }])
   vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(conversation.client.readAgentConversation)
   vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(conversation.client.releaseConversationView)
@@ -264,6 +264,9 @@ it('writes structured Reading Point Markdown and preserves source identity when 
   expect(markdown).toMatch(/\n- /u)
   expect(markdown).toContain('Keep the original.')
   expect(markdown).toContain('```text')
+  const source = markdown.slice(markdown.indexOf(':::card{#'))
+  expect(source).toContain('- Keep the original.\n  - Preserve the exact route.')
+  expect(source).not.toMatch(/(?:^|\n)[ \t]*\^|<!--amux-item:/u)
   const edited = markdown.replace('### Routing decision', '### Routing decision · revised')
   files.set(path, edited)
   const parsed = readNoteDocument(edited)
@@ -273,6 +276,7 @@ it('writes structured Reading Point Markdown and preserves source identity when 
   expect(occurrence!.body?.map(block => block.type)).toEqual(['heading', 'bulletList', 'codeBlock'])
   expect(occurrence!.body?.[2]?.content?.[0]?.text).toBe('Literal code text.')
   const observed = await originalObservation.graph(catalog, {})
+  expect(observed.observations[0]?.blockIds).toEqual(['source-block', saved.blockId])
   expect(observed.recallCards).toEqual([{ source: { noteId: saved.page.noteId, blockId: saved.blockId }, card: occurrence!.card }])
 })
 

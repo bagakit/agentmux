@@ -136,7 +136,8 @@ it('the actual executable CLI edits Markdown and observes the same saved authors
   const port = new FileReadOwner({ files: { read: f.writer.read.bind(f.writer), write: f.writer.write.bind(f.writer), listFiles: f.files.listFiles.bind(f.files) }, workspace: () => f.workspace,
     catalog: async () => ({ zones: [{ zoneId: 'original-zone', workspaceId: f.workspace.id, kind: 'directory', hostId: 'local', directoryPath: f.root }], bindings: [] }) as never })
   const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), files: port, notebookStore: f.store, notebookObservation: f.observation,
-    coreClients: () => [{ hostId: 'local', client: { authorizeRetainedAgentCaller: async () => ({ agentSessionId: actor.id, hostId: 'local', run: { runId: 'fixture-authenticated-run' } }) } } as never] })
+    coreClients: () => [{ hostId: 'local', client: { readAgentSession: async (id: string) => id === actor.id ? { agentSessionId: id } : null,
+      authorizeRetainedAgentCaller: async () => ({ agentSessionId: actor.id, hostId: 'local', run: { runId: 'fixture-authenticated-run' } }) } } as never] })
   await server.start(); cleanups.push(() => server.stop())
   const cli = (args: string[], input = '') => runCompiledObjectCli(['--endpoint', 'unix:' + server.path, ...args], objectCliEnvironment(f.root, { AGENTMUX_AGENT_SESSION_ID: actor.id, AGENTMUX_AGENT_CAPABILITY: 'fixture-original-authority' }), input)
   const read = await cli(['file', 'read', '--zone', 'original-zone', '--path', f.path, '--host', 'local', '--workspace', f.workspace.id, '--workspace-path', f.root])
@@ -159,4 +160,28 @@ it('the actual executable CLI edits Markdown and observes the same saved authors
   const resolved = await cli(['notebook', 'resolve', '--link', '[[Target #^target-block]]'])
   expect(resolved.code).toBe(0)
   expect(JSON.parse(resolved.stdout).result.result).toEqual({ status: 'resolved', target: { noteId: target.noteId, blockId: 'target-block' } })
+
+  const card = [
+    ':::card{#source-card}', '', '### On demand', '', 'See [[Target #^target-block]].', '',
+    '- Original list', '  - Nested evidence', '', '> Quoted evidence.', '',
+    'Independent finding. ^independent', '', ':::'
+  ].join('\n')
+  const cardSave = await cli(['file', 'write', '--zone', 'original-zone', '--path', f.path, '--resource', JSON.stringify(original.resource),
+    '--expected-revision', receipt.revision], body.content + '\n' + card + '\n')
+  expect(cardSave.code).toBe(0)
+  expect(JSON.parse(cardSave.stdout).result.result.status).toBe('written')
+  const cardRead = await cli(['notebook', 'inspect', '--note', f.note.noteId, '--content'])
+  const cardBody = JSON.parse(cardRead.stdout).result.content
+  expect(cardBody.blockIds).toEqual(['first-block', 'untouched-block', 'source-card', 'independent'])
+  expect(cardBody.unanchoredBlockCount).toBe(0)
+  expect(cardBody.content).toContain('- Original list\n  - Nested evidence')
+  expect(cardBody.content).toContain('> Quoted evidence.')
+  const cardGraph = JSON.parse((await cli(['notebook', 'graph', '--note', target.noteId])).stdout).result
+  expect(cardGraph.completeness).toBe('complete')
+  expect(cardGraph.references).toContainEqual(expect.objectContaining({ source: { noteId: f.note.noteId, blockId: 'source-card' },
+    target: { kind: 'block', noteId: target.noteId, blockId: 'target-block' }, resolution: 'resolved' }))
+  const nested = JSON.parse((await cli(['notebook', 'scan', '--workspace', f.workspace.id, '--path', '.', '--query', 'Nested evidence'])).stdout).result
+  expect(nested.search.hits).toEqual([expect.objectContaining({ noteId: f.note.noteId, blockId: 'source-card' })])
+  const anchored = JSON.parse((await cli(['notebook', 'resolve', '--link', '[[Original #^independent]]'])).stdout).result
+  expect(anchored.result).toEqual({ status: 'resolved', target: { noteId: f.note.noteId, blockId: 'independent' } })
 }, 30_000)
