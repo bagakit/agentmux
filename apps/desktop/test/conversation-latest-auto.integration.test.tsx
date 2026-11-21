@@ -41,11 +41,31 @@ function Reading({ visible = true, identity = control.run.runId, facts = stored,
   conversationReading={{ reference: control, identity, enabled: visible, opened, nativeSourceFacts: facts }} /></Profiler>
 }
 async function flush() { for (let i = 0; i < 8; i++) await act(async () => { await Promise.allSettled([...reads]); await new Promise(resolve => setTimeout(resolve, 15)) }) }
-async function render(visible = true, identity = control.run.runId, facts: AgentNativeSourceFacts = stored, opened = false) { await act(async () => root.render(<Reading visible={visible} identity={identity} facts={facts} opened={opened} />)); await flush() }
+const sample = () => inspectConversationConsumers({ hostId: 'local', agentSessionId: sid }).consumers[0]
+async function waitReading(assertion: () => void) {
+ await vi.waitFor(async () => { await act(async () => { await Promise.allSettled([...reads]) }); assertion() }, { timeout: 8000 })
+}
+async function mountReading(visible = true, identity = control.run.runId, facts: AgentNativeSourceFacts = stored, opened = false) {
+ await act(async () => root.render(<Reading visible={visible} identity={identity} facts={facts} opened={opened} />))
+}
+async function render(visible = true, identity = control.run.runId, facts: AgentNativeSourceFacts = stored, opened = false) {
+ const prior = sample()
+ await mountReading(visible, identity, facts, opened)
+ if (visible && prior?.readingIdentity === identity && prior.accepted) await flush()
+ else if (visible) await waitReading(() => {
+  expect(ids().length).toBeGreaterThan(0)
+  expect(sample()).toMatchObject({ readingIdentity: identity, dirty: false, inFlight: false,
+   accepted: expect.any(Object), watch: { bound: true, closed: false } })
+ })
+}
 async function publish(from: number, count = 100, makeRecord = record) {
  await appendFile(transcript, Array.from({ length: count }, (_, n) => JSON.stringify(makeRecord(from + n))).join('\n') + '\n')
  expectedTranscript = await readFile(transcript)
  await act(async () => observation?.({ agentSessionId: sid, source: { providerId: 'claude', nativeSessionId: native }, kind: 'invalidated' })); await flush()
+}
+async function publishReadable(from: number, count = 100) {
+ await publish(from, count)
+ await waitReading(() => expect(ids().at(-1)).toBe(`original-${from + count - 1}`))
 }
 function ids() { return [...container.querySelectorAll<HTMLElement>('[data-native-record-id]')].map(node => node.dataset.nativeRecordId!) }
 function viewport() { const node = container.querySelector<HTMLElement>('.activity-feed')!; expect(node).not.toBeNull(); return node }
@@ -83,7 +103,7 @@ async function shortenNativeTail() {
  rows.at(-1).message.content = [{ type: 'text', text: 'Shorter actual source reply' }]
  await appendFile(transcript, JSON.stringify(rows.at(-1)) + '\n'); expectedTranscript = await readFile(transcript)
  await act(async () => observation?.({ agentSessionId: sid, source: { providerId: 'claude', nativeSessionId: native }, kind: 'invalidated' })); await flush()
- expect(container.textContent).toContain('Shorter actual source reply')
+ await waitReading(() => expect(container.textContent).toContain('Shorter actual source reply'))
 }
 
 async function collapseLastTraceAtTail() {
@@ -176,12 +196,93 @@ it('automatically accepts all 60 retained and 100 appended same-source records w
  await render(); expect(ids()).toHaveLength(60); expect(ids().at(-1)).toBe('original-59')
  await followAt(900); const before = requests.filter(input => input.limit === 100).length
  await publish(60)
- expect(ids().at(-1), 'the latest actual native reply should be readable without clicking Current').toBe('original-159')
+ await waitReading(() => expect(ids().at(-1), 'the latest actual native reply should be readable without clicking Current').toBe('original-159'))
  expect(ids()).toEqual(Array.from({ length: 160 }, (_, n) => `original-${n}`)); expect(currentButton()).toBeNull()
  expect(requests.filter(input => input.limit === 100), 'same-source changes do not reopen a raw latest page').toHaveLength(before)
  const count = requests.length; await render(); await render()
  expect(requests).toHaveLength(count)
 })
+
+it('a slow view watch keeps the exact first window readable and permits Earlier while the original source stays connected', async () => {
+ await publish(60, 65)
+ const observe = vi.mocked(api.conversation.observeConversation)
+ const originalObserve = observe.getMockImplementation()!
+ let finishOpening!: () => void
+ const delayed = new Promise<void>(resolve => { finishOpening = resolve })
+ let sourceClosed: AbortSignal | undefined
+ let openingReached = false
+ observe.mockImplementation(async (...args) => {
+  const handle = await originalObserve(...args)
+  if (!args[0].view) sourceClosed = handle.closed
+  else if (!openingReached) { openingReached = true; await delayed }
+  return handle
+ })
+ try {
+  await mountReading()
+  await waitReading(() => { expect(openingReached).toBe(true); expect(ids().at(-1)).toBe('original-124') })
+  expect(sample()!.watch.binding).toBe(true)
+  const accepted = sample()!.accepted!
+  expect(accepted.recordCount).toBe(100)
+  expect(sourceClosed?.aborted).toBe(false)
+  const originalBody = container.querySelector<HTMLElement>('[data-native-record-id="original-25"] .log-turn__body')!
+  expect(originalBody).not.toBeNull()
+  const earlier = [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Earlier')!
+  expect(earlier).toBeDefined()
+  expect(earlier.disabled, 'A readable first view may page while its observation is still opening').toBe(false)
+  await act(async () => earlier.click())
+  await waitReading(() => expect(ids()[0]).toBe('original-0'))
+  expect(ids()).toHaveLength(125)
+  expect(sample()?.accepted?.id).toBe(accepted.id)
+  expect(container.querySelector('[data-native-record-id="original-25"] .log-turn__body')).toBe(originalBody)
+  expect(sourceClosed?.aborted, 'Paging in the same view cannot release the original source witness').toBe(false)
+  expect(observe.mock.calls.map(([input]) => Boolean(input.view))).toEqual([false, true])
+
+  await publish(125, 1)
+  await act(async () => finishOpening())
+  await waitReading(() => expect(ids().at(-1)).toBe('original-125'))
+  expect(ids()).toEqual(Array.from({ length: 126 }, (_, index) => `original-${index}`))
+  expect(sample()?.accepted?.id).toBe(accepted.id)
+  expect(sample()?.watch).toMatchObject({ bound: true, binding: false, closed: false })
+  expect(sourceClosed?.aborted).toBe(true)
+  expect(observe.mock.calls.map(([input]) => Boolean(input.view))).toEqual([false, true])
+ } finally { finishOpening() }
+})
+
+it('disposes a late first view watch after the actual reader changes identity', async () => {
+ const observe = vi.mocked(api.conversation.observeConversation)
+ const originalObserve = observe.getMockImplementation()!
+ let finishOpening!: () => void
+ const delayed = new Promise<void>(resolve => { finishOpening = resolve })
+ let oldOpening: AbortSignal | undefined, oldSource: AbortSignal | undefined
+ const lateDisposal = vi.fn()
+ observe.mockImplementation(async (...args) => {
+  const handle = await originalObserve(...args)
+  if (!args[0].view && !oldSource) oldSource = handle.closed
+  if (!args[0].view || oldOpening) return handle
+  oldOpening = args[2]?.signal
+  await delayed
+  return { ...handle, dispose: () => { lateDisposal(); handle.dispose() } }
+ })
+ try {
+  await mountReading()
+  await waitReading(() => { expect(ids().at(-1)).toBe('original-59'); expect(oldOpening?.aborted).toBe(false) })
+  const oldView = sample()!.accepted!.id
+  await publish(60, 1)
+  await render(true, 'replacement-reading-identity')
+  expect(ids().at(-1)).toBe('original-60')
+  expect(oldOpening?.aborted).toBe(true)
+  expect(oldSource?.aborted).toBe(true)
+  const replacement = sample()!.accepted!.id
+  expect(replacement).not.toBe(oldView)
+  await act(async () => finishOpening()); await flush()
+  expect(lateDisposal).toHaveBeenCalledOnce()
+  expect(sample()?.readingIdentity).toBe('replacement-reading-identity')
+  expect(sample()?.accepted?.id).toBe(replacement)
+  expect(sample()?.watch).toMatchObject({ bound: true, binding: false, closed: false, windowId: replacement })
+  expect(ids()).toEqual(Array.from({ length: 61 }, (_, index) => `original-${index}`))
+ } finally { finishOpening() }
+})
+
 it('keeps upward reading and its original expanded body/scroll while accepting a non-destructive append', async () => {
  await render()
  await vi.waitFor(async () => { await flush(); expect(container.querySelector('[data-native-record-id="original-1"] .log-turn__body')).not.toBeNull() })
@@ -190,7 +291,7 @@ it('keeps upward reading and its original expanded body/scroll while accepting a
  expect(container.querySelector('[data-native-record-id="original-1"] .log-turn__body')).toBe(body)
  const details = body.querySelector<HTMLDetailsElement>('details')!; await act(async () => { details.open = true })
  const before = ids(), count = requests.filter(input => input.limit === 100).length
- await publish(60)
+ await publishReadable(60)
  expect(ids()).toEqual([...before, ...Array.from({ length: 100 }, (_, n) => `original-${60+n}`)]); expect(body.isConnected).toBe(true); expect(details.open).toBe(true)
  expect(viewport().scrollTop).toBe(300); expect(currentButton()).not.toBeNull()
  expect(requests.filter(input => input.limit === 100)).toHaveLength(count)
@@ -201,7 +302,7 @@ it('a non-destructive append keeps the original noncollapsed Range without forci
  const body = container.querySelector<HTMLElement>('[data-native-record-id="original-1"] .log-turn__body p')!
  const range = document.createRange(); range.selectNodeContents(body); const selection = window.getSelection()!; selection.addRange(range)
  expect(selection.toString()).toBe('Original reply 1')
- const count = requests.filter(input => input.limit === 100).length; await publish(60)
+ const count = requests.filter(input => input.limit === 100).length; await publishReadable(60)
  expect(body.isConnected).toBe(true); expect(selection.getRangeAt(0)).toBe(range); expect(selection.toString()).toBe('Original reply 1')
  expect(ids().at(-1)).toBe('original-159'); expect(requests.filter(input => input.limit === 100)).toHaveLength(count)
  await act(async () => { selection.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) }); await flush()
@@ -212,7 +313,7 @@ it('selection clear in the same event batch as upward scrolling cannot reuse sta
  await render(); await followAt(900)
  const body = container.querySelector<HTMLElement>('[data-native-record-id="original-1"] .log-turn__body p')!
  const range = document.createRange(); range.selectNodeContents(body); const selection = window.getSelection()!; selection.addRange(range)
- await publish(60); const count = requests.filter(input => input.limit === 100).length
+ await publishReadable(60); const count = requests.filter(input => input.limit === 100).length
  await act(async () => { viewport().scrollTop = 300; viewport().dispatchEvent(new Event('scroll')); selection.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) }); await flush()
  expect(ids().at(-1)).toBe('original-159'); expect(body.isConnected).toBe(true); expect(viewport().scrollTop).toBe(300)
  expect(requests.filter(input => input.limit === 100), 'selection clear must read the current follow intent before effect cleanup').toHaveLength(count)
@@ -220,7 +321,7 @@ it('selection clear in the same event batch as upward scrolling cannot reuse sta
 it('resumes the original tail on visible return after hidden native updates without a click', async () => {
  await render(); await followAt(900); await render(false)
  const count = requests.length; await publish(60); expect(requests).toHaveLength(count); expect(ids().at(-1)).toBe('original-59')
- await render(); expect(ids().at(-1), 'visible return at the retained current tail should catch up automatically').toBe('original-159')
+ await render(); await waitReading(() => expect(ids().at(-1), 'visible return at the retained current tail should catch up automatically').toBe('original-159'))
  expect(currentButton()).toBeNull()
 })
 it('discards an actual delayed changes reply while hidden and resumes once through the retained view', async () => {
@@ -233,13 +334,13 @@ it('discards an actual delayed changes reply while hidden and resumes once throu
   return page
  })
  try {
-  await publish(60); await vi.waitFor(() => expect(held).toBe(true))
+  await publish(60); await waitReading(() => expect(held).toBe(true))
   const retainedView = vi.mocked(api.conversation.readConversationChanges).mock.calls.at(-1)?.[0].view
   expect(retainedView).toBeTypeOf('string')
   await render(false); await act(async () => release()); await flush()
   expect(ids().at(-1)).toBe('original-59')
   const before = requests.filter(input => !input.view).length
-  await render(); await vi.waitFor(async () => { await flush(); expect(ids().at(-1)).toBe('original-159') })
+  await render(); await waitReading(() => expect(ids().at(-1)).toBe('original-159'))
   expect(consumerRequests.at(-1)?.view, 'resume names the original accepted public Reader view').toBe(retainedView)
   expect(requests.filter(input => !input.view), 'resume replays the accepted view rather than opening a raw latest page').toHaveLength(before)
   const done = requests.length; await render(); expect(requests).toHaveLength(done)
@@ -255,20 +356,20 @@ it('a genuine public changes failure retains the original frame, avoids render r
   return original(...args)
  })
  await publish(60)
- await vi.waitFor(async () => { await flush(); expect(container.textContent).toContain('Actual latest read unavailable') })
+ await waitReading(() => expect(container.textContent).toContain('Actual latest read unavailable'))
  expect(ids().at(-1)).toBe('original-59'); expect(attempts).toBe(1)
  await render(); await render(); expect(attempts).toBe(1)
  const retry = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Retry conversation records')!
  expect(retry).toBeDefined(); fail = false
  await act(async () => retry.click()); await flush()
- await vi.waitFor(async () => { await flush(); expect(ids().at(-1)).toBe('original-159') })
+ await waitReading(() => expect(ids().at(-1)).toBe('original-159'))
  expect(container.textContent).not.toContain('Actual latest read unavailable')
  expect(inspectConversationConsumers({ hostId: 'local', agentSessionId: sid }).consumers[0]?.accepted?.recordCount).toBe(160)
 })
 it('new source facts never relabel accepted original-source records or grant another native identity', async () => {
  await render(); await followAt(900); const count = requests.filter(input => input.limit === 100).length
  const newFacts: AgentNativeSourceFacts = { nativeHandle: { kind: 'provider', providerId: 'claude', sessionId: 'different-native-source' } }
- await render(true, control.run.runId, newFacts); await publish(60)
+ await render(true, control.run.runId, newFacts); await publishReadable(60)
  expect(ids().at(-1)).toBe('original-159'); expect(requests.filter(input => input.limit === 100)).toHaveLength(count)
  const accepted = inspectConversationConsumers({ hostId: 'local', agentSessionId: sid }).consumers[0]!.accepted!
  expect(accepted.scope.sources.find(item => item.kind === 'native')).toMatchObject({ providerId: 'claude', nativeSessionId: native })
@@ -285,11 +386,11 @@ it('a late actual changes reply cannot overwrite a newly established reading ide
   return page
  })
  try {
-  await publish(60, 2); await vi.waitFor(() => expect(held).toBe(true))
+  await publish(60, 2); await waitReading(() => expect(held).toBe(true))
   await appendFile(transcript, Array.from({ length: 2 }, (_, n) => JSON.stringify(record(62 + n))).join('\n') + '\n')
   expectedTranscript = await readFile(transcript)
   await render(true, 'new-reading-identity')
-  await vi.waitFor(async () => { await flush(); expect(ids().at(-1)).toBe('original-63') })
+  await waitReading(() => expect(ids().at(-1)).toBe('original-63'))
   const accepted = ids(), frame = inspectConversationConsumers({ hostId: 'local', agentSessionId: sid }).consumers[0]!.accepted!
   await act(async () => release()); await flush()
   expect(ids()).toEqual(accepted)
@@ -315,9 +416,9 @@ it('ordinary same-tail, overlapping and non-overlapping updates never flash a la
  const updated = record(59); updated.message.content = [{ type: 'text', text: 'The same original reply grows in place.' }]
  await appendFile(transcript, JSON.stringify(updated) + '\n'); expectedTranscript = await readFile(transcript)
  await act(async () => observation?.({ agentSessionId: sid, source: { providerId: 'claude', nativeSessionId: native }, kind: 'invalidated' })); await flush()
- expect(container.textContent).toContain('The same original reply grows in place.')
- await publish(60, 2); expect(ids().at(-1)).toBe('original-61')
- await publish(62); expect(ids().at(-1)).toBe('original-161')
+ await waitReading(() => expect(container.textContent).toContain('The same original reply grows in place.'))
+ await publishReadable(60, 2)
+ await publishReadable(62)
  expect(commits.length).toBeGreaterThan(3)
  expect(commits, 'every actual React commit stays free of a false scroll prompt while following').not.toContain(true)
  expect(currentButton()).toBeNull()
@@ -326,7 +427,7 @@ it('ordinary same-tail, overlapping and non-overlapping updates never flash a la
 it('off-tail updates keep the same scroll control and reading position until explicit navigation', async () => {
  await render(); await followAt(900); await followAt(300)
  const button = currentButton(); expect(button).not.toBeNull(); commits = []
- await publish(60, 2); await publish(62, 2)
+ await publishReadable(60, 2); await publishReadable(62, 2)
  expect(currentButton()).toBe(button); expect(viewport().scrollTop).toBe(300)
  expect(commits.length).toBeGreaterThan(0); expect(commits).not.toContain(false)
  const before = requests.length
@@ -340,8 +441,8 @@ it('retaining earlier records does not turn a return to the loaded current tail 
  await writeFile(transcript, Array.from({ length: 150 }, (_, n) => JSON.stringify(record(n))).join('\n') + '\n'); expectedTranscript = await readFile(transcript)
  await render(); await followAt(900)
  const earlier = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Earlier')!
- expect(earlier).toBeDefined(); await act(async () => earlier.click()); await flush()
- expect(ids()).toHaveLength(150); expect(ids().at(-1)).toBe('original-149')
+ expect(earlier).toBeDefined(); await act(async () => earlier.click())
+ await waitReading(() => expect(ids()).toHaveLength(150)); expect(ids().at(-1)).toBe('original-149')
  await followAt(300); const button = currentButton(); expect(button).not.toBeNull()
  const before = requests.length
  await act(async () => button!.click()); await flush()
@@ -383,7 +484,7 @@ it('actual ResizeObserver callbacks hide at the tail without scroll or page chan
  resizeGeometry(1500); await resizeReadingViewport()
  expect(viewport().scrollTop).toBe(300); expect(tailDistance()).toBeGreaterThan(64); expect(currentButton()).not.toBeNull()
  expect(requests).toHaveLength(before)
- await publish(60, 2)
+ await publishReadable(60, 2)
  expect(ids().at(-1)).toBe('original-61'); expect(viewport().scrollTop, 'geometry updates do not resume the original detached follow intent').toBe(300)
  expect(currentButton()).not.toBeNull()
 })
@@ -394,7 +495,7 @@ it('a detached loaded tail accepts the complete append without silently granting
  const before = requests.length
  // The source now occupies additional layout, independently of the fixed source sequence.
  resizeGeometry(2000)
- await publish(60)
+ await publishReadable(60)
  expect(ids()).toEqual(Array.from({ length: 160 }, (_, n) => `original-${n}`))
  expect(viewport().scrollTop).toBe(900); expect(tailDistance()).toBe(500)
  expect(currentButton()).not.toBeNull(); expect(requests).toHaveLength(before)
@@ -419,7 +520,7 @@ it.each(['same display text', 'foreign source', 'duplicate original position'] a
   return { ...page, items: [...page.items, page.items[0]!], window: { ...page.window, itemCount: page.window.itemCount + 1 } }
  })
  await publish(60, 2)
- await vi.waitFor(async () => { await flush(); expect(inspectConversationConsumers({ hostId: 'local', agentSessionId: sid }).consumers[0]?.error).not.toBeNull() })
+ await waitReading(() => expect(sample()?.error).toBeTruthy())
  const failed = inspectConversationConsumers({ hostId: 'local', agentSessionId: sid }).consumers[0]!
  expect(failed.accepted).toMatchObject({ id: before.id, revision: before.revision, recordCount: 60 })
  expect(ids().at(-1)).toBe('original-59'); expect(body.isConnected).toBe(true)
@@ -428,6 +529,6 @@ it.each(['same display text', 'foreign source', 'duplicate original position'] a
  const retry = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Retry conversation records')!
  expect(retry).toBeDefined(); failing = false
  await act(async () => retry.click())
- await vi.waitFor(async () => { await flush(); expect(ids().at(-1)).toBe('original-61') })
+ await waitReading(() => expect(ids().at(-1)).toBe('original-61'))
  expect(inspectConversationConsumers({ hostId: 'local', agentSessionId: sid }).consumers[0]!.error).toBeNull()
 })
