@@ -431,7 +431,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   useEffect(() => {
     if (!focusView.current || membersOpen) return
     focusView.current = false
-    viewTabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
+    viewTabs.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus()
   }, [membersOpen, moteId])
 
   async function change(next: MoteGroupDraft) {
