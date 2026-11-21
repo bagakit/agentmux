@@ -663,6 +663,33 @@ describe('Conversation reading state through current Core and presentation owner
     expect(feed.scrollTop).toBe(100)
     expect(original.getBoundingClientRect().top - feed.getBoundingClientRect().top).toBe(20)
   })
+  it('Activity latest displays the original body while input projection waits', async () => {
+    const f = await fixture([native('readable-before-input-projection')])
+    let release!: () => void
+    let entered = false
+    const held = new Promise<void>(resolve => { release = resolve })
+    const original = f.store.readInputConversationProjection.bind(f.store)
+    vi.spyOn(f.store, 'readInputConversationProjection').mockImplementation(async (...args) => {
+      entered = true
+      await held
+      return original(...args)
+    })
+    await f.publishCaptured([{ id: 'already-committed', agentSessionId: controlA.agentSessionId, kind: 'user_message', source: 'user',
+      status: 'complete', title: 'Original input', content: 'Already committed original input', createdAt: 1000, updatedAt: 1000 }])
+    try {
+      await f.render()
+      await wait(() => {
+        expect(entered).toBe(true)
+        expect(sample().accepted).toMatchObject({ recordCount: 2, checkpoint: { frontier: { inputProjection: 'committed' } } })
+        expect(turn('readable-before-input-projection').querySelector('.log-turn__body p')?.textContent).toContain('Message readable-before-input-projection')
+        expect(host.textContent).toContain('Already committed original input')
+      })
+      expect(vi.mocked(api.conversation.readAgentConversation).mock.calls[0]?.[0]).toMatchObject({
+        agentSessionId: controlA.agentSessionId, inputProjection: 'committed'
+      })
+    } finally { release() }
+    expect((await f.store.readMetadata(controlA.agentSessionId))?.run).toEqual(f.actualControl.run)
+  })
   it('an Activity wheel reads the healthy older captured page while the native source is unavailable', async () => {
     const f = await fixture([])
     f.nativeRead.mockRejectedValue(Object.assign(new Error('Original native source unavailable for this read'), { code: 'CONTROL_UNAVAILABLE' }))
@@ -722,8 +749,15 @@ describe('Conversation reading state through current Core and presentation owner
         items: [native('replacement-body')], nextCursor: null }
       : readNative(...args))
     await f.render(true, controlA.run.runId, sourceFacts)
-    expect(host.textContent).toContain(retention === 'retained' ? 'Previous native source' : 'Native source changed. The original window is retained')
+    if (retention === 'retained') expect(host.textContent).toContain('Previous native source')
+    else {
+      // The exact observation failure is shown ahead of the generic binding
+      // notice. The accepted reading below still belongs to the original source.
+      expect(sample().observationError?.message).toBeTruthy()
+      expect([...host.querySelectorAll('.conversation-read-issues__source p')].map(reason => reason.textContent)).toContain(sample().observationError?.message)
+    }
     const before = sample().accepted!, requests = vi.mocked(api.conversation.readAgentConversation), count = requests.mock.calls.length
+    expect(before.scope.sources).toContainEqual({ kind: 'native', ...nativeSource })
     const nativeReads = f.nativeRead.mock.calls.length
     const { feed } = geometry()
     feed.scrollTop = 0

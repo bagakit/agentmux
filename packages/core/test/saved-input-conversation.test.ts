@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { join, resolve } from 'node:path'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import * as core from '../src/index.js'
+import { jsonl, nativeHistoryFixture } from './fixtures/native-history-session.js'
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 
@@ -87,6 +89,119 @@ it('journal-first capture failure recovers original membership before a new cut 
   expect(capturedCut.kind === 'captured' && item.order.kind === 'captured-stream' && capturedCut.sequence < item.order.firstSequence).toBe(true)
   expect((await reader.readAgentInputMailbox({ agentSessionId: 'recipient' })).items).toHaveLength(1)
   expect(f.inner.kernel.input).not.toHaveBeenCalled()
+})
+
+it('committed conversation reads deliver native history and live changes while original input projection waits', async () => {
+  const transcript = (id: string, second: number, text: string) => ({ uuid: id, type: 'assistant', sessionId: 'native-main',
+    timestamp: new Date(fixtureEpoch(0, 0, second)).toISOString(), message: { role: 'assistant', content: [{ type: 'text', text }] } })
+  const f = await nativeHistoryFixture('claude', jsonl([transcript('native-original', 1, 'Original native body')]))
+  cleanup.push(f.close)
+  const agentSessionId = f.session.agentSessionId, ref = { hostId: 'local', agentSessionId }
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: { id: 'captured-original', agentSessionId,
+    kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Original captured record', content: 'Committed captured body',
+    createdAt: fixtureEpoch(0, 0, 2), updatedAt: fixtureEpoch(0, 0, 2) } })
+  const savedKey: core.AgentPromptInputKey = { kind: 'prompt', agentSessionId, expectedRun: f.session.run, submissionId: 'unprojected-original' }
+  const queue = Reflect.get(f.client, 'messageQueue') as core.DurableAgentMuxMessageQueue
+  await queue.savePromptInput({ key: savedKey, admissionIntent: { kind: 'manual-actor', expectedRun: f.session.run }, execution: 'immediate',
+    environment: { providerId: 'claude', executorId: 'claude' }, source: { kind: 'prompt', authorHuman: true, prompt: 'Previously saved original input' } })
+  const birth = await queue.readConversationInputCut(agentSessionId)
+  const rpc = new core.AgentMuxRpcService({ coreClients: () => [{ hostId: 'local', client: f.client }] })
+  cleanup.push(() => rpc.dispose())
+
+  let releaseProjection!: () => void, enterProjection!: () => void
+  const held = new Promise<void>(resolve => { releaseProjection = resolve })
+  const entered = new Promise<void>(resolve => { enterProjection = resolve })
+  const projection = f.store.readInputConversationProjection.bind(f.store)
+  const projectionRead = vi.spyOn(f.store, 'readInputConversationProjection').mockImplementation(async (...args) => {
+    enterProjection(); await held; return projection(...args)
+  })
+  const outstanding: Promise<unknown>[] = []
+  const start = <T>(result: Promise<T>) => {
+    const request = { result, settled: false }
+    outstanding.push(result.then(() => { request.settled = true }, () => { request.settled = true }))
+    return request
+  }
+  const settleBeforeRelease = async <T>(request: { result: Promise<T>; settled: boolean }, label: string) => {
+    await vi.waitFor(() => expect(request.settled, label).toBe(true), { timeout: 8000 })
+    return request.result
+  }
+  const captureCut = (page: core.AgentConversationReadPage) => page.window.checkpoint.frontier.cuts.find(cut => cut.kind === 'captured')!
+  const originalIds = (page: core.AgentConversationReadPage) => records(page).map(record => record.original.item.id)
+  const committed = { ...ref, inputProjection: 'committed' as const }
+
+  try {
+    const seed = await settleBeforeRelease(start(rpc.call('agent.conversation.inspect', committed)), 'The committed view can seed independently')
+    expect(projectionRead).not.toHaveBeenCalled()
+    const observed = vi.fn()
+    const watch = await settleBeforeRelease(start(rpc.subscribe('agent.conversation.watch', { ...ref, view: seed.window.view! }, observed)),
+      'The exact accepted view can open its original observation while input projection is held')
+    cleanup.push(() => watch.dispose())
+    await watch.start?.()
+    expect(watch.initial.scope).toEqual(seed.scope)
+    await settleBeforeRelease(start(entered), 'The exact observation starts real input recovery without a synchronized caller')
+
+    const synchronized = start(rpc.call('agent.conversation.inspect', ref))
+    const frozen = start(rpc.call('agent.conversation.checkpoint', ref))
+    const opening = start(rpc.call('agent.conversation.inspect', committed))
+    const direct = start(f.client.readAgentConversation(committed))
+    const opened = await settleBeforeRelease(opening, 'The public committed page is readable while original input projection is held')
+    const directPage = await settleBeforeRelease(direct, 'The local SDK uses the same committed source policy')
+    for (const page of [opened, directPage]) {
+      expect(originalIds(page).sort()).toEqual(['captured-original', 'native-original'])
+      expect(records(page).find(record => record.original.item.id === 'native-original')?.original).toMatchObject({
+        kind: 'native', item: { contentParts: [expect.objectContaining({ text: 'Original native body' })] } })
+      expect(records(page).find(record => record.original.item.id === 'captured-original')?.original).toMatchObject({
+        kind: 'captured', item: { content: 'Committed captured body' } })
+      expect(captureCut(page)).toMatchObject({ kind: 'captured', epoch: expect.any(String), sequence: 1 })
+      expect(captureCut(page)).not.toHaveProperty('inputJournal')
+    }
+    expect(opened.window.checkpoint.frontier.cuts).toContainEqual(expect.objectContaining({ kind: 'native', checkpoint: expect.objectContaining({ cursor: expect.any(String) }) }))
+    expect(synchronized.settled).toBe(false)
+    expect(frozen.settled).toBe(false)
+
+    await appendFile(f.path, jsonl([transcript('native-append', 3, 'Same native source appended while projection waits')]))
+    await f.store.applyTimelineMutation({ type: 'append', agentSessionId, item: { id: 'captured-append', agentSessionId,
+      kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'New captured record', content: 'New committed captured body',
+      createdAt: fixtureEpoch(0, 0, 4), updatedAt: fixtureEpoch(0, 0, 4) } })
+    const appendRequest = { ...ref, view: seed.window.view!, checkpoint: seed.window.checkpoint }
+    const appended = await settleBeforeRelease(start(rpc.call('agent.conversation.changes', appendRequest)),
+      'Native and captured appends reach the same signed view while original input projection is held')
+    const directAppend = await settleBeforeRelease(start(f.client.readConversationChanges({ ...committed,
+      view: directPage.window.view!, checkpoint: directPage.window.checkpoint })), 'The local SDK changes read uses the same committed policy')
+    expect(appended.window.id).toBe(seed.window.id)
+    expect(appended.scope).toEqual(seed.scope)
+    expect(originalIds(appended).sort()).toEqual(['captured-append', 'captured-original', 'native-append', 'native-original'])
+    expect(originalIds(directAppend).sort()).toEqual(originalIds(appended).sort())
+    expect(captureCut(appended)).toEqual({ ...captureCut(seed), sequence: 2 })
+    expect(synchronized.settled).toBe(false)
+    expect(frozen.settled).toBe(false)
+
+    releaseProjection()
+    const strict = await synchronized.result, cut = await frozen.result
+    expect(originalIds(strict)).toContain(`prompt:${savedKey.submissionId}`)
+    expect(cut.checkpoint.frontier.cuts.find(value => value.kind === 'captured')).toMatchObject({ inputJournal: birth })
+    const originalCaptured = seed.scope.sources.find(source => source.kind === 'captured')!
+    await vi.waitFor(() => expect(observed).toHaveBeenCalledWith(expect.objectContaining({ type: 'snapshot',
+      data: expect.objectContaining({ ...ref, kind: 'invalidated', source: originalCaptured }) })), { timeout: 8000 })
+    const recovered = await rpc.call('agent.conversation.changes', { ...committed, view: appended.window.view!, checkpoint: appended.window.checkpoint })
+    expect(recovered.window.id).toBe(seed.window.id)
+    expect(recovered.scope).toEqual(seed.scope)
+    expect(inputs(recovered).map(record => record.original.item)).toEqual([expect.objectContaining({
+      id: `prompt:${savedKey.submissionId}`, content: 'Previously saved original input', inputRef: savedKey, inputOrigin: birth })])
+    expect(originalIds(recovered).sort()).toEqual(['captured-append', 'captured-original', 'native-append', 'native-original', `prompt:${savedKey.submissionId}`])
+
+    const strictView = { ...ref, view: strict.window.view!, checkpoint: strict.window.checkpoint }
+    await expect(rpc.call('agent.conversation.changes', { ...strictView, inputProjection: committed.inputProjection })).rejects.toBeInstanceOf(core.AgentMuxError)
+    await expect(rpc.call('agent.conversation.checkpoint', committed)).rejects.toBeInstanceOf(core.AgentMuxError)
+    const frozenRange = { ...ref, checkpoint: cut.checkpoint, through: cut.checkpoint }
+    await expect(rpc.call('agent.conversation.changes', { ...frozenRange, inputProjection: committed.inputProjection })).rejects.toBeInstanceOf(core.AgentMuxError)
+    await expect(rpc.call('agent.conversation.changes', frozenRange)).resolves.toMatchObject({ items: [] })
+    expect((await f.store.readMetadata(agentSessionId))?.run).toEqual(f.session.run)
+    expect(f.controls.every(control => control.mock.calls.length === 0)).toBe(true)
+  } finally {
+    releaseProjection()
+    await Promise.allSettled(outstanding)
+  }
 })
 
 it('an input projection failure preserves unrelated captured reading and never turns an unqualified caller into human speech', async () => {
