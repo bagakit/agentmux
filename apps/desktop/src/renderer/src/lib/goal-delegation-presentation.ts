@@ -41,11 +41,12 @@ export function goalDelegationRows(goal: Pick<DemandRecord, 'delegations' | 'del
       const accepted = goal.grounding?.acceptedAt != null && goal.grounding.submissionId === delegation.collection.groundingSubmissionId
       const review = observation?.workflowReview?.state
       const next = review === 'confirmed' ? 'Collected · Awaiting independent verdict'
-        : review === 'prepared' ? 'Collected · Reviewer input pending' : review === 'unknown' ? 'Collected · Reviewer input unconfirmed' : 'Collected · Awaiting your review'
+        : review === 'prepared' ? 'Collected · Reviewer input pending' : review === 'unknown' ? 'Collected · Reviewer input unconfirmed'
+          : delegation.planNodeId ? 'Collected · Independent review needed' : 'Collected · Awaiting your review'
       return { ...original, state: accepted ? 'accepted' : 'collected', next: accepted ? 'Result accepted' : next,
         replyMessageId: delegation.collection.replyMessageId }
     }
-    if (report) return { ...original, state: 'report', next: 'Report ready to collect', replyMessageId: report.replyMessageId }
+    if (report) return { ...original, state: 'report', next: delegation.planNodeId ? 'Report ready · Supervisor to collect' : 'Report ready to collect', replyMessageId: report.replyMessageId }
     if (!delegation.linkedAt) return { ...original, state: 'unknown', next: 'Delegation observation unknown' }
     const ownerReplies = (observation?.communication?.replies ?? []).filter(reply =>
       reply.envelope.sender.kind === 'agent-session' && reply.envelope.sender.agentSessionId === delegation.ownerAgentSessionId &&
@@ -70,11 +71,11 @@ export function goalDelegationRows(goal: Pick<DemandRecord, 'delegations' | 'del
         next: 'Reply prepared · Delivery unconfirmed', replyMessageId: awaiting.replyMessageId }
       return { ...original, state: answered && awaiting.kind === 'question' ? 'working' : 'question',
         next: answered ? awaiting.kind === 'question' ? 'Task owner replied · Awaiting worker' : 'Follow-up sent · Blocker needs verification'
-          : awaiting.kind === 'question' ? 'Question needs a reply' : 'Blocked · Needs follow-up', replyMessageId: awaiting.replyMessageId }
+          : awaiting.kind === 'question' ? 'Question needs a reply' : delegation.planNodeId ? 'Blocked · Supervisor to follow up' : 'Blocked · Needs follow-up', replyMessageId: awaiting.replyMessageId }
     }
     if (!observation?.communication || issue || !observation.workerRun || observation.workerRun.runId !== delegation.workerRunId)
       return { ...original, state: 'unknown', next: 'Delegation observation unknown' }
-    return { ...original, state: 'working', next: 'Working · No result report' }
+    return { ...original, state: 'working', next: delegation.planNodeId ? 'Dispatched · Awaiting worker report' : 'Working · No result report' }
   })
 }
 

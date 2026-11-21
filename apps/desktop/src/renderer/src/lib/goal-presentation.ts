@@ -25,6 +25,7 @@ export type GoalNextStepSource =
   | ({ kind: 'start'; operationId: string; runId?: string } & ({ hostId?: string; agentSessionId: string; agentReference?: never } | { agentReference: DemandSpaceMemberReference; hostId?: never; agentSessionId?: never }))
   | { kind: 'delegation'; operationId: string; sourceMessageId: string; hostId: string; agentSessionId: string; runId: string; replyMessageId?: string }
   | { kind: 'patrol'; operationId: string }
+  | { kind: 'plan' }
   | { kind: 'goal' }
 export type GoalNextStepFact = { stage: GoalStage; text: string; source: GoalNextStepSource; mark?: 'unknown' }
 type GoalNextStepInput = Pick<DemandRecord, 'id' | 'alignment' | 'grounding' | 'closures' | 'status' | 'supervisorSessionId' | 'delegations' | 'delegationObservations' | 'delegationObservationIssue' | 'dispatches' | 'startObservations' | 'patrols' | 'patrolObservations' | 'plan' | 'planState'>
@@ -52,6 +53,10 @@ export function goalHasOriginalWork(demand: Pick<DemandRecord, 'id' | 'dispatche
 /** Display the owner facts. Business status is not an acknowledgement. */
 export function goalNextStep(demand: GoalNextStepInput): string {
   return goalNextStepFact(demand).text
+}
+
+export function goalReadyTickets(planState: GoalNextStepInput['planState']) {
+  return planState?.nodes.filter(node => node.state === 'ready') ?? []
 }
 
 /** One branch decides both the sentence and its stage, so they cannot drift apart. */
@@ -120,10 +125,17 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
     if (planState) {
       if (planReview === 'awaiting-report') text = 'Plan complete · Awaiting result report'
       else {
-        const ready = planState.nodes.find(node => node.state === 'ready')
-        const nextTicket = ready && demand.plan?.nodes.find(node => node.id === ready.id)
-        if (nextTicket) text = nextTicket.claimOpen ? 'Waiting for an Agent to claim a Ticket'
-          : nextTicket.executor ? 'Waiting for Supervisor to dispatch a Ticket' : 'Waiting for Ticket assignment'
+        const ready = goalReadyTickets(planState)
+        const nextTicket = ready[0] && demand.plan?.nodes.find(node => node.id === ready[0]?.id)
+        if (nextTicket) {
+          const action = nextTicket.claimOpen ? 'Open for Agent claim'
+            : !demand.supervisorSessionId ? 'Choose a Supervisor'
+              : nextTicket.executor ? 'Supervisor to dispatch' : 'Supervisor to assign'
+          const unrecorded = planState.nodes.every(node => node.attempts === 0) ? ' · No attempts recorded' : ''
+          return { stage: demand.supervisorSessionId || nextTicket.claimOpen ? 'agents' : 'attention',
+            text: `${ready.length} ${ready.length === 1 ? 'Ticket' : 'Tickets'} ready${unrecorded} · ${action}`,
+            source: { kind: 'plan' } }
+        }
       }
     }
     return { stage: 'agents', text, source: { kind: 'goal' } }

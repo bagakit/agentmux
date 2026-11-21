@@ -26,7 +26,7 @@ import { useGoalDiscussionRecipient } from '../lib/goal-discussion-recipient'
 import { editGoalDraft, saveGoalDrafts } from '../lib/goal-edit-drafts'
 import { GoalActivity } from './GoalActivity'
 import { GoalAcknowledgementRecovery, GoalAlignment, type GoalAcknowledgementFeedback } from './GoalAlignment'
-import { goalNextStepFact } from '../lib/goal-presentation'
+import { goalNextStepFact, goalReadyTickets } from '../lib/goal-presentation'
 import { GOAL_GROUP_LABELS, GoalStageMark } from '../lib/goal-groups'
 import type { GoalQueuePosition } from '../lib/goal-navigation'
 import type { GoalStage } from '../lib/goal-presentation'
@@ -281,6 +281,7 @@ export function GoalDetail({ demand, freshness, onClose, onOpenMote, onGrill, on
   const deliveries = useMemo(() => goalPlanDeliveries(projection), [projection])
   const currentDelivery = deliveries[0]
   const currentWork = !acknowledgementFeedback.failure && (fact.source.kind === 'start' || fact.source.kind === 'delegation' || fact.source.kind === 'patrol') ? fact.source : null
+  const parallelReady = currentWork?.kind === 'delegation' ? goalReadyTickets(demand.planState).length : 0
   const currentDelegation = currentWork?.kind === 'delegation'
     ? demand.delegations?.find(attempt => attempt.operationId === currentWork.operationId) : undefined
   const plan = <div ref={planRef} tabIndex={-1} className="goals-detail__plan" data-goal-reading-section="plan" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>
@@ -350,6 +351,9 @@ export function GoalDetail({ demand, freshness, onClose, onOpenMote, onGrill, on
               {projection.progress ? <span className="goals-detail__progress" data-goal-meta-plan={`${projection.progress.done}/${projection.progress.total}`}>
                 {projection.progress.done} of {projection.progress.total} Tickets passed</span> : null}
               {currentDelivery ? <Button variant="primary" onClick={event => revealAttempt(currentDelivery.node.id, currentDelivery.delegation.operationId, event.currentTarget)}>View delivery<ThemeNavigationForwardIcon size={13} aria-hidden="true" /></Button> : null}
+              {!acknowledgementFeedback.failure && (fact.source.kind === 'plan' || parallelReady > 0) ? <Button type="button" onClick={() => revealWork(planRef.current)}>
+                {parallelReady ? `View ${parallelReady} ready ${parallelReady === 1 ? 'Ticket' : 'Tickets'}` : 'View plan'}<ThemeNavigationForwardIcon size={13} aria-hidden="true" />
+              </Button> : null}
               {(readReport || readDefinition && !reviewFromPlan) && !acknowledgementFeedback.failure
                 ? <Button type="button" variant={reviewResults && !currentDelivery ? 'primary' : 'secondary'} onClick={() => revealGoalReview(readDefinition)}>{reviewResults ? 'Review results' : readReport ? 'Read results' : demand.alignment?.criteria.length ? 'Read success criteria' : 'Read proposal'}</Button> : null}
               {queue && queue.total > 1 ? <span className="goals-detail__queue" data-goal-queue><span>{GOAL_GROUP_LABELS[queue.stage]} · {queue.index} of {queue.total}</span>{queue.nextId ? <Button type="button" data-goal-queue-next aria-label={`Next goal that ${QUEUE_NAMES[queue.stage]}`} onClick={() => onOpenGoal?.(queue.nextId!)}>Next<ThemeNavigationForwardIcon size={13} /></Button> : null}</span> : null}
