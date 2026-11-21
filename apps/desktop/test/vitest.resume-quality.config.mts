@@ -16,7 +16,7 @@ export default defineConfig({
   root, resolve: { alias: [...uiAliases, ...sourceAliases] }, define: { __AGENTMUX_WEB_PREVIEW__: 'true' },
   test: {
     include: ['apps/desktop/test/launcher-resume-previews.test.tsx', 'apps/desktop/test/launcher-resume-picker.test.tsx',
-      'apps/desktop/test/launcher-resume-actions.test.tsx', 'apps/desktop/test/session-takeover.test.tsx'],
+      'apps/desktop/test/launcher-resume-actions.test.tsx', 'apps/desktop/test/session-takeover.test.tsx', 'apps/desktop/test/launcher-native-resume.test.tsx'],
     setupFiles: [resolve(root, 'vitest.setup.ts')], passWithNoTests: false,
     maxWorkers: 1, fileParallelism: false, testTimeout: 20000
   }

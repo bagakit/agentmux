@@ -38,6 +38,10 @@ function button(label: string | RegExp): HTMLButtonElement {
 }
 async function click(target: HTMLElement) { await act(async () => target.click()) }
 async function open() { await act(async () => root.render(<LauncherResumePicker workspace={workspace} />)); await click(button('Resume')) }
+async function filterExecutor(id: string) {
+ const select = document.querySelector<HTMLSelectElement>('select[aria-label="Filter by Executor"]')!
+ await act(async () => { select.value = id; select.dispatchEvent(new Event('change', { bubbles: true })) })
+}
 
 function nativePage(input: NativeAgentHistoryInput, text = 'The original saved answer'): NativeAgentHistoryResult {
  return { hostId: input.hostId, executorId: input.executorId, nativeSource: input.source,
@@ -45,6 +49,55 @@ function nativePage(input: NativeAgentHistoryInput, text = 'The original saved a
   items: [{ id: 'saved-question', kind: 'user-message', contentParts: [{ kind: 'text', text: 'What did we decide previously?' }] },
    { id: 'saved-answer', kind: 'assistant-message', contentParts: [{ kind: 'text', text }] }], nextCursor: null }
 }
+
+it('filters live and closed Sessions by their original Executor and keeps shared native history selectable on either route', async () => {
+ const shared = catalog({ hostId: 'local', executorId: 'codex' }).sessions[0]!
+ const closed = { ...shared, title: 'Closed on Codex', source: { ...shared.source,
+  nativeHandle: { ...shared.source.nativeHandle, sessionId: 'closed-native' } },
+  managed: { agentSessionId: 'closed-original', executorId: 'codex', run: { runId: 'closed-run' }, state: 'retired' as const, retiredAt: 500 } }
+ const outside = { ...shared, title: 'Outside this project', source: { ...shared.source, workspacePath: _tail_fixturePath("other"),
+  nativeHandle: { ...shared.source.nativeHandle, sessionId: 'other-native' } } }
+ const discovery = vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => ({
+  ...catalog(input), sessions: input.executorId === 'another' ? [shared, closed, outside] : [shared, closed]
+ }))
+ const history = vi.spyOn(api.sessions, 'nativeHistoryPage').mockImplementation(async input => nativePage(input))
+ const resume = vi.fn<typeof initial.resumeNativeSession>().mockResolvedValue(undefined)
+ const original = { ...candidate('live-another', 'live-native'), executorId: 'another' }
+ seed({ config: { ...config, workspaces: [...config.workspaces, { ...workspace, id: 'other', name: 'Other', path: outside.source.workspacePath }],
+  executors: { ...config.executors, another: { ...config.executors.codex!, label: 'Another Executor' } } },
+  recoveryCandidates: [original], resumeNativeSession: resume })
+ await open()
+ const rows = () => [...document.querySelectorAll('[data-resume-key]')].map(row => row.textContent ?? '')
+ expect(rows()).toHaveLength(3)
+ expect(rows().find(row => row.includes('Saved original'))).toContain('Codex')
+ await filterExecutor('another')
+ expect(rows()).toHaveLength(2)
+ expect(rows().find(row => row.includes('Saved original'))).toContain('Another Executor')
+ expect(rows().join(' ')).toContain('live-another')
+ expect(button(/^This project/).textContent).toContain('2')
+ expect(button(/^All projects/).textContent).toContain('3')
+ await click(button(/^Saved original/))
+ expect(history.mock.calls.at(-1)?.[0]).toMatchObject({ executorId: 'another', source: shared.source })
+ expect(discovery).toHaveBeenCalledTimes(2)
+ await click(button(/^All projects/))
+ expect(rows()).toHaveLength(3)
+ const search = document.querySelector<HTMLInputElement>('input[aria-label="Search saved Sessions"]')!
+ async function searchFor(value: string) { await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value); search.dispatchEvent(new Event('input', { bubbles: true })) }) }
+ await searchFor('closed-native')
+ expect(rows()).toHaveLength(0)
+ expect(document.body.textContent).toContain('No matching Sessions')
+ await searchFor('Saved original')
+ await click(button('Resume Session'))
+ expect(resume.mock.calls[0]?.[0]).toMatchObject({ executorId: 'another', nativeResumeSource: shared.source })
+ await filterExecutor('codex')
+ await click(button('Check original resume'))
+ expect(resume.mock.calls[1]?.[0]).toEqual(resume.mock.calls[0]?.[0])
+ expect(resume.mock.calls[1]?.[4]).toBe(true)
+ await searchFor('')
+ expect(rows()).toHaveLength(2)
+ expect(rows().join(' ')).toContain('Closed on Codex')
+ expect(rows().join(' ')).not.toContain('live-another')
+})
 
 it.each(['codex', 'claude'] as const)('keeps the original closed %s Agent name in the list, detail and search', async providerId => {
  const native = catalog({ hostId: 'local', executorId: providerId }).sessions[0]!
