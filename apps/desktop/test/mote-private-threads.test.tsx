@@ -214,9 +214,19 @@ it('members directly read their exact original Sessions without navigating and o
   await settleMoteApp()
   expect(vi.mocked(api.conversation.readAgentConversation).mock.calls.slice(readsBefore).some(([input]) => input.agentSessionId === neighborAgent.id)).toBe(false)
   await selectMoteThreadCategory(app.container, 'members')
-  const promoted = app.container.querySelector(`.mote-cooperation--threads [data-mote-member="${otherId}"]`)!
-  expect(promoted.textContent).toContain('晋升接手 · 原项目 设计系统')
-  expect(promoted.textContent).not.toContain('执行项目')
+  const internalRow = (id: string) => app.container.querySelector(`.mote-cooperation--threads [data-mote-member="${id}"]`)!
+  expect(internalRow(otherId).textContent).toContain('晋升接手 · 原项目 设计系统')
+  expect(internalRow(otherId).textContent).not.toContain('执行项目')
+  expect(internalRow(neighborAgent.id).textContent).not.toContain('晋升接手')
+  const creation = other.creation!
+  const takeover = creation.takeover!
+  await act(async () => useAppStore.setState(state => ({
+    sessions: state.sessions.map(session => session.id === otherId
+      ? { ...session, creation: { ...creation, takeover: { ...takeover, source: { ...takeover.source, organization: null } } } }
+      : session),
+  })))
+  expect(internalRow(otherId).textContent).toContain('晋升接手')
+  expect(internalRow(otherId).textContent).not.toContain('原项目')
   await act(async () => app.container.querySelector<HTMLElement>(`.mote-cooperation--threads [data-mote-member="${neighborAgent.id}"]`)?.closest('button')?.click())
   await wait(() => expect(app.container.querySelector('.mote-cooperation--threads .mote-session-conversation')?.textContent).toContain('小脏手的原完整回复'))
   expect(useAppStore.getState().tabs).toBe(tabs)
