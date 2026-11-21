@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 const status = 'packages/providers/src/grok/session-status.ts', source = 'packages/providers/src/grok/native-source.ts'
 export const mutations = {
   'omit-live-locator': [status, [['await grokProcessSource(context, signal)', 'undefined']], '^the exact private OS Run'],
+  'accept-old-terminal-startup': [status, [['timestamp * 1000 < startedAt', 'false']], '^confirms terminal startup only.*old-run'],
   'omit-native-prompt-binding': [status, [['submittedTurn ?? meta?.promptId', 'meta?.promptId']], '^the original prompt-submit'],
   'keep-idle-at-prompt-marker': [status, [['unknown(update.prompt_id ?? previousTurn)', 'void 0']], '^a pending native prompt marker'],
   'ignore-prompt-counter-gap': [status, [['sequence === pending.sequence + 1', 'true']], '^counter-gap'],

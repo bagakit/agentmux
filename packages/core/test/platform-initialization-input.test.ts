@@ -208,6 +208,28 @@ it('native trust config true or hooks present cannot manufacture a first input c
   expect(invocation.profile).toBe('original-profile')
 })
 
+it('an exact resumed startup witness wakes the saved Core input once without a Hook', async () => {
+  const f = await startingFixture('post-resume'), key = f.key('startup-witness-input')
+  const current = (await f.store.readMetadata('recipient'))!
+  await f.store.compareAndSwapMetadata(current, { ...current,
+    nativeHandle: { kind: 'provider', providerId: 'grok', sessionId: 'original-native' },
+    nativeBinding: { source: 'semantic-resume-target', run: current.run, observedAt: current.updatedAt } })
+  await f.inner.registry.refresh('recipient', current.run)
+  const startup = Promise.withResolvers<{ nativeSessionId: string; assertCurrent(): Promise<void> }>()
+  const reader = vi.spyOn(f.client.providers.get('grok'), 'readTerminalStartup').mockReturnValue(startup.promise)
+  const send = () => f.client.submitAgentPrompt({ agentSessionId: key.agentSessionId, expectedRun: key.expectedRun,
+    operationId: key.submissionId, prompt: 'Preserve this group input', admissionIntent: { kind: 'session-conversation' }, execution: 'immediate', authorHuman: true })
+  await send()
+  await vi.waitFor(() => expect(reader).toHaveBeenCalledTimes(1))
+  expect((await f.client.inspectAgentInput({ key }))?.status).toBe('waiting')
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  startup.resolve({ nativeSessionId: 'original-native', assertCurrent: async () => {} })
+  await vi.waitFor(async () => expect(await f.client.inspectAgentInput({ key })).toMatchObject({ key, status: 'terminal-confirmed' }))
+  await send()
+  expect(f.inner.kernel.input).toHaveBeenCalledTimes(1)
+  expect((await f.store.readMetadata('recipient'))?.nativeBinding).toMatchObject({ source: 'process-witness', run: key.expectedRun })
+})
+
 it('missing original Runtime environment remains unknown without borrowing current Host defaults or executor overrides', async () => {
   const f = await startingFixture('first-start'), key = f.key('original-environment-unknown')
   vi.stubEnv('HOME', join(f.root, 'unrelated-host-home'))
@@ -248,6 +270,10 @@ it('Grok inspect preserves original argv/env and refuses input-bearing or unknow
   }
   const invocations = (await readFile(f.native.log, 'utf8')).trim().split('\n').map(value => JSON.parse(value))
   expect(invocations).toHaveLength(2); expect(invocations[1]).toMatchObject({ home: f.root, nativeHome: f.root })
+  const resumed = await readGrokInputInitialization({ ...context, args: ['--resume', 'old-native', '--model', 'private-model', '--', 'saved prompt'],
+    nativeHandle: { kind: 'provider', providerId: 'grok', sessionId: 'old-native' } })
+  expect(resumed).toMatchObject({ state: 'pending', reason: 'directory-trust' })
+  expect(JSON.parse((await readFile(f.native.log, 'utf8')).trim().split('\n').at(-1)!).args).toEqual(['--model', 'private-model', 'inspect', '--json'])
   await mkdir(join(f.root, '.grok'))
   await writeFile(join(f.root, '.grok/native-config.json'), JSON.stringify({ cwd: f.root, projectTrusted: false }))
   expect(await readGrokInputInitialization({ ...context, env: { HOME: f.root } })).toEqual({

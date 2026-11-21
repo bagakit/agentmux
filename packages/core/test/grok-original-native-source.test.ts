@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { afterEach, expect, it, vi } from 'vitest'
-import { observeGrokSessionStatus, readGrokPromptExecutionEvidence } from '../src/providers/grok-history.js'
+import { observeGrokSessionStatus, readGrokPromptExecutionEvidence, readGrokTerminalStartup } from '../src/providers/grok-history.js'
 import * as nativeProcess from '../src/agent-native-process.js'
 import { NativeJsonlHistoryReader } from '../src/native-jsonl-history-reader.js'
 import * as nativeHistory from '../src/native-jsonl-history-reader.js'
@@ -72,6 +72,30 @@ it('the exact private OS Run writable primary events descriptor locates the orig
   const { transcriptPath: _path, ...nativeHandle } = f.context.nativeHandle
   await expect(readGrokPromptExecutionEvidence({ ...f.context, nativeHandle, processId })).resolves.toMatchObject({ state: 'ended', nativeTurnId: TURN })
 })
+
+it.each(['current', 'old-run', 'replayed', 'foreign', 'blocked', 'ended'] as const)(
+  'confirms terminal startup only from the exact live writer (%s)', async shape => {
+    const f = await source(), processId = await writer(f.events), signal = new AbortController().signal
+    const startedAt = nativeProcess.nativeProcessStartedAt(await nativeProcess.nativeProcessBirth(processId, signal))!
+    const marker = wire({ sessionUpdate: 'hook_execution', event_name: 'session_start',
+      runs: [{ name: 'original-start', status: { status: 'success', elapsed_ms: 0 } },
+        { name: 'additional-start', status: { status: 'failed', elapsed_ms: 1, blocked: shape === 'blocked' } }] }, undefined, '_x.ai/session/update')
+    marker.timestamp = shape === 'old-run' ? Math.ceil(startedAt / 1000) - 1 : Math.ceil(startedAt / 1000)
+    if (shape === 'replayed') Object.assign(marker.params._meta, { isReplay: true })
+    if (shape === 'foreign') marker.params.sessionId = 'foreign-native'
+    await appendFile(f.path, jsonl([marker, ...(shape === 'ended'
+      ? [wire({ sessionUpdate: 'hook_execution', event_name: 'session_end' }, undefined, '_x.ai/session/update')] : [])]))
+    const ready = await readGrokTerminalStartup({ ...f.context, processId, signal })
+    if (shape !== 'current') {
+      expect(ready).toBeNull()
+      return
+    }
+    expect(ready?.nativeSessionId).toBe(NATIVE)
+    await ready!.assertCurrent()
+    await rename(f.path, f.path + '.retained')
+    await writeFile(f.path, jsonl([marker]))
+    await expect(ready!.assertCurrent()).rejects.toMatchObject({ code: 'AGENT_NATIVE_STATUS_SOURCE_CHANGED' })
+  })
 
 it('a pending native prompt marker withholds old idle across cuts until its exact counted user arrives', async () => {
   const f = await source([prompt('old-turn'), user(6), activity('old-turn'), end('old-turn')]), watch = await observed(f)
