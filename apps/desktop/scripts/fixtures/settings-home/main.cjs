@@ -1153,7 +1153,7 @@ app.whenReady().then(async () => {
           await fill('.prompt-editor__name input','Compact review draft')
           await captureSegments('page-prompts-compact-editor-'+color,id,color)
           await fill('.prompt-editor__name input',original)
-          await click(node('[data-settings-pane="prompts"] .prompt-editor__back'))
+          await click(node('.settings-content__back'))
           await capture('page-prompts-compact-return-'+color,id,color,'return to original prompt list')
         }
       }

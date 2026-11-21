@@ -33,7 +33,7 @@ app.whenReady().then(async()=>{try{
      const body = pane.querySelector('.cluster-workspace').getBoundingClientRect()
      const title = document.querySelector('.settings-content__title').getBoundingClientRect()
      const actions = document.querySelector('.settings-content__actions').getBoundingClientRect()
-     const subtitle = document.querySelector('.settings-content__title p')
+     const subtitle = document.querySelector('.settings-content__description')
      return {
        viewport: innerWidth, contentWidth: body.width,
        leftDifference: Math.abs(title.left - body.left), rightDifference: Math.abs(actions.right - body.right),

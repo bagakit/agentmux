@@ -109,7 +109,7 @@ app.whenReady().then(async () => {
         await press('Enter')
         await until(`document.querySelector(${JSON.stringify(nameSelector)})?.checkVisibility() && document.activeElement===document.querySelector(${JSON.stringify(nameSelector)})`)
         result.interactions.push({ kind: 'native-renderer-keyboard-manual-selection', keys: ['ArrowDown', 'Enter'], keyboard, target: second })
-        await click(`${pane} .settings-resource-back`)
+        await click(section === 'agents' ? '.settings-content__back' : `${pane} .settings-resource-back`)
         await click(`${pane} .settings-pane-toolbar > .small-button`)
         const created = await read(`document.querySelector(${JSON.stringify(pane + ' [data-resource-editor]')}).dataset.resourceEditor`)
         const createdFocus = await read(factsOf(nameSelector))
@@ -184,7 +184,7 @@ app.whenReady().then(async () => {
         }
       }
       if (width < 720) {
-        await click(`${pane} .settings-resource-back`)
+        await click(section === 'agents' ? '.settings-content__back' : `${pane} .settings-resource-back`)
         const row = `${pane} [data-resource-row="${target}"]`
         const back = await read(factsOf(row)); assert.equal(back.focused, true, 'Narrow Back returns focus to the accurate connected resource row')
         assert.equal(back.visible, true)
