@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -94,8 +94,6 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
   const [cancelIssue, setCancelIssue] = useState<Error | null>(null)
   const stop = useSessionStop(active)
   const reader = useRef({}), latest = useRef(operation)
-  const trigger = useRef<HTMLElement>(null), content = useRef<HTMLDivElement>(null)
-  const panelId = useId()
   latest.current = operation
   const key = agentOperationKey(operation)
   const cancellation = operation.kind === 'takeover' ? operation.cancellation : undefined
@@ -116,7 +114,6 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
     ? '未能确认原工作区。' : '未能准备取消请求。'
   const showSaveGap = cancellation?.result?.outcome !== 'unconfirmed' && cancellation?.result?.diskDurability === 'unconfirmed'
   function changeOpen(next: boolean) {
-    if (!next && !compact && content.current?.contains(content.current.ownerDocument.activeElement)) trigger.current?.focus({ preventScroll: true })
     trackFeedback(readers, key, reader.current, next)
     setOpen(next)
     if (!next) dismissDecoration(operation)
@@ -163,7 +160,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
       {canContinueCancel ? '继续取消' : cancelPreparationIssue || cancellation?.dispatch === 'not-submitted' ? '重试取消' : '取消接手'}
     </Button> : null}
   </> : null
-  const detail = <div ref={content} id={panelId} className="agent-operation-feedback__detail" inert={!open} aria-hidden={!open}>
+  const detail = <div className="agent-operation-feedback__detail">
     {takeover ? <p className="agent-operation-feedback__summary">{phase === 'cancelled' ? '原会话与草稿已保留。'
       : created ? cancellation?.result?.initialInput === 'held' ? '新 Agent 已创建。尚未发送的接手步骤已撤销。' : '新 Agent 已保留。首条输入按原回执核对。'
       : cancellation?.pending ? '等待原工作区确认取消。'
@@ -191,7 +188,6 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
             stop.requestStop(session, session.label ?? agent.agentSessionId, origin)
           }).catch(cause => useAppStore.getState().reportError(cause))
         }}>停止接手 Agent…</Button> : null}
-      {operation.kind !== 'takeover' && (!compact || operation.phase === 'succeeded') ? <Button onClick={() => changeOpen(false)}>收起</Button> : null}
     </div>
     <details className="agent-operation-feedback__technical"><summary>{takeover ? '技术信息' : '操作详情'}</summary>
       {operation.kind === 'takeover' && operation.message ? <p>原接手反馈：{operation.message}</p> : null}
@@ -207,16 +203,17 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
       </> : null}
     </details>
   </div>
-  if (compact || takeover) return <>
-    <div className={`agent-operation-feedback__item${!compact ? ' agent-operation-feedback__takeover' : ''}`}
-      data-kind={operation.kind} data-phase={phase} data-detail-open={open} data-takeover-created={created || undefined}
+  const showTakeoverRail = !compact && Boolean(takeover) && !retainedOnly
+  return <>
+    <div className={`agent-operation-feedback__item${!compact && takeover ? ' agent-operation-feedback__takeover' : ''}`}
+      data-kind={operation.kind} data-operation-id={operation.operationId} data-phase={phase} data-detail-open={open} data-takeover-created={created || undefined}
       data-result-settling={cancellation?.settlingFeedback}>
       <div className="agent-operation-feedback__rail">
-        {!compact && !retainedOnly ? <span className="agent-operation-feedback__label agent-operation-feedback__readout" onAnimationEnd={onAnimationEnd}>{status}</span> : null}
+        {showTakeoverRail ? <span className="agent-operation-feedback__label agent-operation-feedback__readout" onAnimationEnd={onAnimationEnd}>{status}</span> : null}
         <div className="agent-operation-feedback__quick-actions">
-          {!compact && !retainedOnly ? quickActions : null}
+          {showTakeoverRail ? quickActions : null}
           <CompactOperationDetail operation={operation} active={active} open={open} onOpenChange={changeOpen} status={status}
-            iconOnly={!compact} retainedOnly={retainedOnly} onAnimationEnd={onAnimationEnd}>{detail}</CompactOperationDetail>
+            iconOnly={showTakeoverRail} retainedOnly={retainedOnly} onAnimationEnd={onAnimationEnd}>{detail}</CompactOperationDetail>
           {!compact && takeover && canDismissTakeoverCardFeedback(takeover) ? <button type="button" className="icon-button" aria-label="关闭接手提示" title="关闭接手提示"
             onClick={() => { dismissTakeoverCardFeedback(takeover); onCardDismiss?.() }}><CloseIcon size={14} /></button> : null}
         </div>
@@ -227,11 +224,6 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
     </div>
     {stop.dialog}
   </>
-  return <><details className="agent-operation-feedback__item" data-kind={operation.kind} data-phase={phase} data-detail-open={open} open={open}>
-    <summary ref={trigger} className="agent-operation-feedback__label" onAnimationEnd={onAnimationEnd} aria-controls={panelId} aria-expanded={open}
-      onClick={event => { event.preventDefault(); changeOpen(!open) }}>{status}</summary>
-    {detail}
-  </details>{stop.dialog}</>
 }
 
 function CompactOperationDetail({ operation, active, open, onOpenChange, status, iconOnly, retainedOnly, onAnimationEnd, children }: {

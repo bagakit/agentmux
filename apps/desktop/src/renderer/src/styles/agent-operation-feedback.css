@@ -9,7 +9,6 @@
 .agent-operation-feedback__label > :is(svg, .semantic-icon-motion) { flex: none; color: var(--operation-accent); }
 .agent-operation-feedback__label:hover { color: var(--text); background: var(--surface-2); }
 .agent-operation-feedback__label:active { box-shadow: inset 0 1px 2px var(--scrim-1); }
-.agent-operation-feedback__label::-webkit-details-marker { display: none; }
 .agent-operation-feedback__label > [role='status'] { position: relative; display: inline-block; }
 .agent-operation-feedback__item[data-phase='pending'] .agent-operation-feedback__label > [role='status']::after {
   content: attr(data-text) / ''; position: absolute; inset: 0; pointer-events: none; color: transparent;
@@ -22,7 +21,6 @@
 .agent-operation-feedback__item:is([data-phase='succeeded'], [data-result-settling='true']) .agent-operation-feedback__label { --operation-accent: var(--success); animation: agent-operation-settle var(--dur-exit) var(--ease-enter) 1; }
 .agent-operation-feedback__item[data-detail-open='true'] .agent-operation-feedback__label { animation: none; }
 .agent-operation-feedback__detail { padding: var(--sp-2); color: var(--text-2); white-space: normal; overflow-wrap: anywhere; }
-.agent-operation-feedback__item[open] > .agent-operation-feedback__detail { animation: agent-operation-detail-enter var(--dur-enter) var(--ease-enter) both; }
 .agent-operation-feedback__detail p { margin: var(--sp-1) 0; }
 .agent-operation-feedback__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .agent-operation-feedback__actions .agent-button { gap: var(--sp-1); min-height: 28px; padding: var(--sp-1) var(--sp-2); font: inherit; line-height: 1.4; }
@@ -32,7 +30,7 @@
 .agent-operation-feedback--compact button.agent-operation-feedback__label { padding: var(--sp-1); border: 0; background: transparent; box-shadow: none; font: inherit; }
 .agent-operation-feedback__label:focus-visible { outline: 1px solid currentColor; outline-offset: 3px; border-radius: 2px; }
 .agent-operation-feedback__popover { position: fixed; z-index: var(--layer-popover); box-sizing: border-box; width: 320px; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow: auto; padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-1); box-shadow: var(--elev-3), var(--hl-strong); color: var(--text); font-size: var(--fs-meta); }
-.agent-operation-feedback__popover-header { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.agent-operation-feedback__popover-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-bottom: var(--sp-2); background: var(--surface-1); }
 .agent-operation-feedback__popover-title { margin: 0; font: inherit; font-weight: 600; }
 .agent-operation-feedback__popover-header .icon-button { flex: none; width: 24px; height: 24px; }
 .focus-communication-feedback { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; padding: var(--sp-1) var(--sp-3); color: var(--text-2); font-size: var(--fs-micro); line-height: 1.4; }
@@ -42,11 +40,10 @@
 .focus-communication-feedback[data-motion-active='true'] .focus-communication-feedback__mark { animation-play-state: running; }
 @keyframes focus-list-communication-arrive { from { opacity: .45; transform: translateX(var(--activity-offset, -4px)); } to { opacity: 1; transform: none; } }
 @keyframes agent-operation-shine { from { background-position: 100% 0; } to { background-position: 0% 0; } }
-@keyframes agent-operation-detail-enter { from { opacity: .5; transform: translateY(-2px); } to { opacity: 1; transform: none; } }
 @keyframes agent-operation-settle { from { opacity: .65; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .agent-operation-feedback__item[data-phase='pending'] .agent-operation-feedback__label > [role='status']::after { display: none; animation: none; }
-  .focus-communication-feedback__mark, .agent-operation-feedback__item[open] > .agent-operation-feedback__detail { animation: none; }
+  .focus-communication-feedback__mark { animation: none; }
   .agent-operation-feedback__label { transition: none; }
   .agent-operation-feedback__item:is([data-phase='succeeded'], [data-result-settling='true']) .agent-operation-feedback__label { animation-duration: 0s; }
 }
