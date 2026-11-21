@@ -27,6 +27,23 @@ async function page(archive: ClientIncidentArchive, recent = {}) {
   return (await archive.read({ domain: 'client.incident', hostId: 'local', recent }, bounds())).data as AgentMuxClientIncidentPage
 }
 
+it('archives and finds a follow-up read failure for its exact Session and Run', async () => {
+  const archive = new ClientIncidentArchive(await directory())
+  await archive.flush()
+  const original = report({ kind: 'follow-up-read-failed', stage: 'follow-up-read', code: 'AGENT_SESSION_HISTORY_TIMEOUT',
+    metadata: {}, stages: [] })
+  const receipt = archive.enqueue(original, producer())
+  expect(receipt.accepted).toBe(true)
+  await archive.flush()
+  const query = { kind: original.kind, agentSessionId: original.agentSessionId, runId: original.runId }
+  const discovered = await page(archive, query)
+  expect(discovered.items).toHaveLength(1)
+  expect(discovered.items[0]).toMatchObject({ code: original.code, recordRef: { logId: receipt.logId } })
+  expect((await page(archive, { ...query, runId: 'other-run' })).items).toEqual([])
+  expect(await archive.read({ domain: 'client.incident', hostId: 'local', logId: receipt.logId! }, bounds()))
+    .toMatchObject({ availability: 'found', persistence: 'confirmed', data: { report: original } })
+})
+
 it('preserves the first failure and a separately correlated refresh receipt with durable exact references', async () => {
   const archive = new ClientIncidentArchive(await directory())
   await archive.flush()

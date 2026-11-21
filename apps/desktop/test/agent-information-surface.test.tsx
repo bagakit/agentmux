@@ -3,11 +3,12 @@ import { act } from 'react'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { AgentConfigurationInspection, AgentConfigurationReceipt, AgentConfigurationSnapshot, AgentConfigurationTarget, AgentInformationInspection, AgentInformationSnapshot } from '@agentmux/core'
+import type { AgentConfigurationInspection, AgentConfigurationReceipt, AgentConfigurationSnapshot, AgentConfigurationTarget, AgentInformationInspection, AgentInformationSnapshot, AgentSessionHistoryReadPage } from '@agentmux/core'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { AgentNativeInformation } from '../src/renderer/src/components/AgentNativeInformation'
 import { NativeConfigurationPicker } from '../src/renderer/src/components/PosturePicker'
 import { useAgentNativeConfiguration } from '../src/renderer/src/lib/use-agent-native-configuration'
+import { clientIncidentDispatcher } from '../src/renderer/src/lib/client-incident-recorder'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { modelStateMainClient } from './helpers/model-state-main-client'
@@ -51,6 +52,57 @@ function modelText() { return dom.container.querySelector('.composer-model-picke
 beforeEach(() => {
   vi.spyOn(api.sessions, 'inspectConfiguration').mockImplementation(async control => inspection({ ...composerSession(), id: control.agentSessionId, control }))
   vi.spyOn(api.sessions, 'inspectInformation').mockResolvedValue(informationInspection())
+})
+
+it.each(['empty', 'failed', 'wrong-source', 'cancelled', 'suggestions'] as const)('keeps follow-up read %s local to the original Composer', async mode => {
+  const base = composerSession()
+  const original = { ...base, capabilities: { ...base.capabilities, followUpPrompts: 'assistant-reply' as const },
+    status: { state: 'done', source: 'native-hook', observedAt: 10 } as const,
+    nativeHandle: { kind: 'provider', providerId: base.providerId, sessionId: 'native-original' } as const }
+  const history = deferred<AgentSessionHistoryReadPage>()
+  const readOriginal = api.sessions.readHistory
+  const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation((...args) =>
+    args[1].source === 'native' && args[1].limit === 12 ? history.promise : readOriginal(...args))
+  const followUpReads = () => read.mock.calls.filter(([, options]) => options.source === 'native' && options.limit === 12)
+  const publish = vi.spyOn(clientIncidentDispatcher(), 'send').mockImplementation(() => {})
+  const followUpReports = () => publish.mock.calls.flatMap(([report]) => report.kind === 'follow-up-read-failed' ? [report] : [])
+  useAppStore.setState({ sessions: [original] })
+  await dom.render(<AgentSessionComposer sessionId={original.id} />)
+  expect(followUpReads()).toEqual([[{ hostId: 'local', agentSessionId: base.id }, { source: 'native', limit: 12 },
+    { signal: expect.any(AbortSignal) }]])
+  const editor = dom.container.querySelector<HTMLElement>('[contenteditable="true"]')!
+  await act(async () => editor.focus())
+  expect(dom.container.querySelector('.composer-follow-ups__anchor')).toBeNull()
+  expect(followUpReports()).toEqual([])
+  if (mode === 'cancelled') {
+    await act(async () => useAppStore.setState({ sessions: [base] }))
+    expect(followUpReads()[0]?.[2]?.signal?.aborted).toBe(true)
+  }
+  await act(async () => {
+    if (mode === 'failed' || mode === 'cancelled') {
+      history.reject(Object.assign(new Error('private native reply and file path'), { code: 'AGENT_SESSION_HISTORY_TIMEOUT' }))
+    } else {
+      history.resolve({ hostId: 'local', agentSessionId: base.id, source: 'native', revision: 'a'.repeat(64),
+        availability: 'available', order: 'chronological-page', nextCursor: null, budgetBytes: 65536,
+        nativeSource: { providerId: base.providerId, nativeSessionId: mode === 'wrong-source' ? 'native-other' : 'native-original' },
+        items: [{ kind: 'item', item: { id: 'reply', kind: 'assistant-message', messagePhase: 'final',
+          contentParts: [{ kind: 'text', text: 'Private original reply' }],
+          ...(mode === 'empty' ? {} : { followUpPrompts: ['Check the original reply'] }) } }] })
+    }
+  })
+  if (mode === 'suggestions') expect(dom.container.querySelector('.composer-follow-ups__choice')?.textContent).toBe('Check the original reply')
+  else expect(dom.container.querySelector('.composer-follow-ups__anchor')).toBeNull()
+  expect(document.activeElement).toBe(editor)
+  expect(dom.draft()).toBe('Keep my draft')
+  expect(followUpReads()).toHaveLength(1)
+  if (mode === 'failed' || mode === 'wrong-source') {
+    expect(followUpReports()).toEqual([expect.objectContaining({
+      kind: 'follow-up-read-failed', stage: 'follow-up-read', hostId: 'local', agentSessionId: base.id, runId: base.control.run.runId,
+      code: mode === 'failed' ? 'AGENT_SESSION_HISTORY_TIMEOUT' : 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'
+    })])
+    expect(JSON.stringify(followUpReports())).not.toContain('private native reply')
+    expect(JSON.stringify(followUpReports())).not.toContain('Check the original reply')
+  } else expect(followUpReports()).toEqual([])
 })
 
 it('the real visible Composer reads model configuration without reading account information; its avatar reads the account separately', async () => {
