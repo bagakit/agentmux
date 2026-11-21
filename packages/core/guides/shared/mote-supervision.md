@@ -45,6 +45,12 @@ original report/input references and bounded page coverage. Compare those Agent
 statements with the item's current authoritative facts; a previous summary is not proof
 of completion, current responsibility or permission.
 
+When a dedicated schedule owns a recurring operation, read its latest original receipt and next opportunity.
+Leave the routine action with that schedule, including skipped, paused, and unconfirmed occurrences.
+Investigate a verified exception, report a needed decision, or take a distinct authorized next step.
+Use an explicit instruction and the original schedule operation for any requested rerun.
+Determine overlap from the exact work and original references.
+
 Choose a concrete original item and one useful next action within its existing authority.
 Carry that action through its original owner and check the actual result and receipt;
 an ordinary liveness check alone does not establish progress on the item. Do not repeat completed
