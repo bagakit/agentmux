@@ -232,6 +232,44 @@ async function assertFrozenPromptKeepsInput(client, session, input) {
   assert.deepEqual((await client.sessionTimeline(session.agentSessionId)).items.filter(item => item.kind === 'user_message'), beforeMessages)
 }
 
+async function assertUnverifiedTerminalSubmission(client, session, operationId, prompt) {
+  const before = await client.statusAgent(session.agentSessionId)
+  const plan = client.providers.get('codex').planPromptInput(prompt)
+  assert.equal(plan.kind, 'render-then-submit')
+  await client.submitAgentPrompt({
+    ...agentPromptCondition(client.agentSession(session.agentSessionId)),
+    agentSessionId: session.agentSessionId, operationId, prompt
+  })
+  const after = await client.statusAgent(session.agentSessionId)
+  const payloadEnd = before.run.acceptedInputBytes + Buffer.byteLength(plan.payload)
+  const submitEnd = payloadEnd + Buffer.byteLength(plan.submit)
+  assert.equal(after.run.runId, before.run.runId)
+  assert.equal(after.run.pid, before.run.pid)
+  assert.equal(after.run.state, 'running')
+  assert.equal(after.run.acceptedInputBytes, submitEnd)
+
+  const persisted = (await new AgentMuxFileAgentSessionStore().load()).find(item => item.agentSessionId === session.agentSessionId)
+  assert.deepEqual(persisted.run, session.run)
+  const submission = persisted.terminalPromptSubmission
+  assert.equal(submission.submissionId, operationId)
+  assert.ok(submission.payload.operationId && submission.submit.operationId)
+  assert.notEqual(submission.payload.operationId, submission.submit.operationId)
+  assert.equal(submission.payload.acknowledged, true)
+  assert.deepEqual(submission.payload.inputByteRange, { startByte: before.run.acceptedInputBytes, endByte: payloadEnd })
+  assert.equal(submission.submit.acknowledged, true)
+  assert.deepEqual(submission.submit.inputByteRange, { startByte: payloadEnd, endByte: submitEnd })
+  const original = await client.inspectAgentPromptSubmission({ kind: 'prompt', agentSessionId: session.agentSessionId,
+    expectedRun: session.run, submissionId: operationId })
+  assert.deepEqual(original?.run, session.run)
+  assert.deepEqual(original?.terminalPromptSubmission, submission)
+  const delivery = persisted.terminalPromptDelivery
+  assert.equal(delivery.state, 'unverified')
+  assert.equal(delivery.mode, 'degraded')
+  assert.equal(delivery.reason, 'prompt-render-timeout')
+  assert.equal(delivery.submissionId, operationId)
+  assert.deepEqual(delivery.run, session.run)
+}
+
 async function assertMissingComposerDoesNotBlockHealthyRuns() {
   const client = await connectLocalAgentMux()
   const events = [], sessions = []
@@ -248,38 +286,17 @@ async function assertMissingComposerDoesNotBlockHealthyRuns() {
       })
       sessions.push(session)
       await reattachAgentWithReplay(client, session.agentSessionId, events)
-      await waitFor(`native Stop without composer (${mode})`, () => {
-        const readiness = client.agentSession(session.agentSessionId).terminalPromptReadiness
-        return readiness?.source === 'native-stop' && readiness.readyThroughByte === undefined &&
-          output(events, session.run.runId).includes('codex-controlled-ready-pending')
-      })
+      await waitFor(`controlled composer withheld after the Stop callback (${mode})`, () =>
+        output(events, session.run.runId).includes('codex-controlled-ready-pending'))
+      const observed = await client.refreshAgentSession(session.agentSessionId, session.run)
+      assert.equal(observed.terminalPromptReadiness?.source, 'initial-composer')
+      assert.equal(observed.terminalPromptReadiness?.readyThroughByte, undefined)
+      assert.notEqual(observed.hookReceipt?.lifecycleEvent, 'turn-end')
     }
     const submissions = await Promise.allSettled(sessions.map(async session => {
-      const before = await client.statusAgent(session.agentSessionId)
       const prompt = `native-input-without-composer-${session.agentSessionId}`
       const operationId = `packed-${session.agentSessionId}-submit`
-      await client.submitAgentPrompt({
-        ...agentPromptCondition(client.agentSession(session.agentSessionId)),
-        agentSessionId: session.agentSessionId, operationId, prompt
-      })
-      const after = await client.statusAgent(session.agentSessionId)
-      assert.equal(after.run.runId, before.run.runId)
-      assert.equal(after.run.pid, before.run.pid)
-      assert.equal(after.run.state, 'running')
-      assert.equal(after.run.acceptedInputBytes, before.run.acceptedInputBytes + Buffer.byteLength(prompt) + 1)
-      const persisted = (await new AgentMuxFileAgentSessionStore().load()).find(item => item.agentSessionId === session.agentSessionId)
-      assert.equal(persisted.terminalPromptSubmission.submissionId, operationId)
-      assert.equal(persisted.terminalPromptSubmission.submit.acknowledged, true)
-      assert.equal(persisted.terminalPromptDelivery.state, 'unverified')
-      assert.equal(persisted.terminalPromptDelivery.mode, 'degraded')
-      assert.equal(persisted.terminalPromptDelivery.reason, 'prompt-render-timeout')
-      assert.equal(persisted.terminalPromptDelivery.submissionId, operationId)
-      await waitFor(`unverified native input reached fake (${session.agentSessionId})`, () => (
-        output(events, session.run.runId).includes('codex-dropped-pre-ready-payload') &&
-        output(events, session.run.runId).includes('codex-ignored-early-enter')
-      ))
-      // Native accepted the bytes; this fixture deliberately drops them before its composer exists.
-      assert.equal(output(events, session.run.runId).includes(`codex-submit:${prompt}:accepted`), false)
+      await assertUnverifiedTerminalSubmission(client, session, operationId, prompt)
     }))
     assert.equal(submissions.length, 2)
     for (const submission of submissions) {
@@ -1108,9 +1125,9 @@ assert.equal(pendingInitialReadiness?.readyThroughByte, undefined)
 await waitFor('fake Codex waiting before initial composer', () => (
   output(noStopEvents, noStop.run.runId).includes('codex-controlled-ready-pending')
 ))
-await assertUnconfirmedTurnKeepsInput(noStopClient, noStop, 'packed-no-stop-too-early', 'must-not-reach-pty-before-composer')
 assert.equal((await noStopClient.statusAgent(noStop.agentSessionId)).run.acceptedInputBytes, 5)
-assert.equal(output(noStopEvents, noStop.run.runId).includes('codex-dropped-pre-ready-payload'), false)
+await assertUnverifiedTerminalSubmission(noStopClient, noStop, 'packed-no-stop-first-unverified', 'original-first-prompt-without-composer')
+await assertUnconfirmedTurnKeepsInput(noStopClient, noStop, 'packed-no-stop-next-before-native-ends', 'must-keep-exact-predecessor')
 await noStopClient.dispose()
 
 const noStopReconnected = await connectLocalAgentMux()
