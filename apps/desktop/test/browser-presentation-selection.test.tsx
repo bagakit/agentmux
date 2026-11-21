@@ -3,6 +3,7 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { appendFile } from 'node:fs/promises'
+import { previewFrame, previewMedia } from './helpers/browser-preview-media'
 import { selectedBrowserPresentationId } from '../src/renderer/src/lib/browser-presentation-selection'
 import type { WorkbenchBrowserPresentation } from '../src/renderer/src/components/BrowserPresentationStage'
 
@@ -54,6 +55,137 @@ function Workface({ inputSelected, two = false, visible = true }: { inputSelecte
 }
 const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(yes => { resolve = yes }); return { promise, resolve } }
 const render = async (next: boolean, two = false) => { selected = next; await act(async () => root.render(createElement(Workface, { inputSelected: selected, two }))) }
+it('confirms a presented page only after a playable first frame and keeps playback retry available while waiting', async () => {
+  const { stream } = previewMedia('first-frame-track')
+  capture.mockResolvedValue(stream)
+  vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(function () {
+    Object.defineProperties(this, { readyState: { configurable: true, value: 0 },
+      videoWidth: { configurable: true, value: 0 }, videoHeight: { configurable: true, value: 0 } })
+    return Promise.resolve()
+  })
+  await render(false)
+  await vi.waitFor(() => expect(container.querySelector('video')?.srcObject).toBe(stream))
+  expect(bridge.ackPresentationCapture).toHaveBeenCalledWith('capture', { outcome: 'ready', trackIds: ['first-frame-track'] })
+  expect(bridge.ackPresentationCapture).not.toHaveBeenCalledWith('capture', expect.objectContaining({ outcome: 'presented' }))
+  const disclosure = container.querySelector<HTMLButtonElement>('.browser-presentation-notice .service-disclosure__trigger')
+  if (disclosure) await act(async () => disclosure.click())
+  const retry = Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Retry playback')
+  expect(retry).toBeDefined()
+  expect(retry!.disabled).toBe(false)
+  vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(function () { previewFrame(this); return Promise.resolve() })
+  await act(async () => retry!.click())
+  await vi.waitFor(() => expect(bridge.ackPresentationCapture).toHaveBeenCalledWith('capture', { outcome: 'presented', trackIds: ['first-frame-track'] }))
+  expect(capture).toHaveBeenCalledTimes(1)
+})
+it('reacquires for a still-visible reader when the former reader revocation arrives after its geometry update', async () => {
+  const original = previewMedia('former-track'), next = previewMedia('current-track')
+  capture.mockResolvedValueOnce(original.stream).mockResolvedValue(next.stream)
+  await render(false)
+  await vi.waitFor(() => expect(container.querySelector('video')?.srcObject).toBe(original.stream))
+  bridge.armPresentationCapture.mockResolvedValue({ captureId: 'current-capture', browserId: 'browser' })
+  await act(async () => events({ type: 'capture-revoked', browserId: 'browser', captureId: 'capture', reason: 'no-visible-presentations' }))
+  await vi.waitFor(() => expect(container.querySelector('video')?.srcObject).toBe(next.stream))
+  expect(original.track.stop).toHaveBeenCalledTimes(1)
+  expect(next.track.stop).not.toHaveBeenCalled()
+  expect(bridge.activatePresentation).not.toHaveBeenCalled()
+})
+it('keeps a failed receiver local while another Stage confirms the shared original frame', async () => {
+  const { stream, track } = previewMedia('shared-page-track')
+  capture.mockResolvedValue(stream)
+  vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(function () {
+    if (this.closest('[data-browser-presentation-id]')?.getAttribute('data-browser-presentation-id') === 'space') return Promise.reject(new Error('This receiver could not play'))
+    previewFrame(this); return Promise.resolve()
+  })
+  function Readers() {
+    const media = useBrowserPresentationCapture('browser')
+    return createElement('div', null, ...['space', 'survey'].map(surface => createElement(BrowserPresentationStage, {
+      key: surface, browserId: 'browser', navigationId: 'nav', presentation: make(surface as 'space' | 'survey'), inputSelected: false, blocked: false, media
+    })))
+  }
+  await act(async () => root.render(createElement(Readers)))
+  await vi.waitFor(() => expect(bridge.ackPresentationCapture).toHaveBeenCalledWith('capture', { outcome: 'presented', trackIds: ['shared-page-track'] }))
+  expect(bridge.ackPresentationCapture.mock.calls.filter(([, ack]) => ack.outcome === 'presented')).toHaveLength(1)
+  expect(track.stop).not.toHaveBeenCalled()
+  expect(container.querySelector('[data-browser-presentation-id="survey"] video')?.srcObject).toBe(stream)
+  expect(capture).toHaveBeenCalledTimes(1)
+})
+it('retries an unconfirmed presented acknowledgement without replacing a readable stream', async () => {
+  const { stream, track } = previewMedia('readable-track')
+  capture.mockResolvedValue(stream)
+  let unavailable = true
+  bridge.ackPresentationCapture.mockImplementation(async (_id, ack) => {
+    if (ack.outcome === 'presented' && unavailable) throw new Error('Original frame confirmation unavailable')
+  })
+  await render(false)
+  await vi.waitFor(() => expect(container.textContent).toContain('Original frame confirmation unavailable'))
+  expect(container.querySelector('video')?.srcObject).toBe(stream)
+  expect(track.stop).not.toHaveBeenCalled()
+  const retry = Array.from(document.querySelectorAll('button')).find(button => button.textContent === 'Retry preview')
+  expect(retry?.disabled).toBe(false)
+  unavailable = false
+  await act(async () => retry!.click())
+  await vi.waitFor(() => expect(container.textContent).not.toContain('Original frame confirmation unavailable'))
+  expect(bridge.ackPresentationCapture.mock.calls.filter(([, ack]) => ack.outcome === 'presented')).toHaveLength(2)
+  expect(capture).toHaveBeenCalledTimes(1)
+  expect(track.stop).not.toHaveBeenCalled()
+})
+it('admits another Browser while the first page still waits for its first frame', async () => {
+  const slow = previewMedia('slow-track'), ready = previewMedia('other-track')
+  capture.mockResolvedValueOnce(slow.stream).mockResolvedValue(ready.stream)
+  bridge.armPresentationCapture.mockImplementation(async leaseId => ({ captureId: leaseId, browserId: leaseId }))
+  vi.mocked(HTMLMediaElement.prototype.play).mockImplementation(function () {
+    if (this.closest('[data-native-browser-stage]')?.getAttribute('data-native-browser-stage') === 'slow') {
+      Object.defineProperties(this, { readyState: { configurable: true, value: 0 }, videoWidth: { configurable: true, value: 0 }, videoHeight: { configurable: true, value: 0 } })
+    } else previewFrame(this)
+    return Promise.resolve()
+  })
+  function Reader({ id }: { id: 'slow' | 'other' }) {
+    const media = useBrowserPresentationCapture(id), presentation = make('survey')
+    presentation.occurrence.presentationId = id
+    return createElement(BrowserPresentationStage, { browserId: id, navigationId: 'nav', presentation, inputSelected: false, blocked: false, media })
+  }
+  await act(async () => root.render(createElement('div', null, createElement(Reader, { id: 'slow' }), createElement(Reader, { id: 'other' }))))
+  await vi.waitFor(() => expect(bridge.ackPresentationCapture).toHaveBeenCalledWith('lease-other', { outcome: 'presented', trackIds: ['other-track'] }))
+  expect(bridge.ackPresentationCapture).toHaveBeenCalledWith('lease-slow', { outcome: 'ready', trackIds: ['slow-track'] })
+  expect(bridge.ackPresentationCapture).not.toHaveBeenCalledWith('lease-slow', expect.objectContaining({ outcome: 'presented' }))
+  expect(slow.track.stop).not.toHaveBeenCalled()
+  expect(capture).toHaveBeenCalledTimes(2)
+})
+it.each([false, true])('resumes the original Agent-owned preview when hide revokes capture before its arm reply (return first: %s)', async returnBeforeReply => {
+  const armed = deferred<{ captureId: string; browserId: string }>()
+  const { stream, track } = previewMedia('returned-track')
+  bridge.armPresentationCapture.mockImplementationOnce(() => armed.promise)
+    .mockResolvedValue({ captureId: 'returned-capture', browserId: 'browser' })
+  capture.mockImplementation(async () => {
+    if (bridge.armPresentationCapture.mock.calls.length === 1) throw new Error('Browser presentation capture is no longer authorized')
+    return stream
+  })
+  function AgentPreview({ visible }: { visible: boolean }) {
+    const media = useBrowserPresentationCapture('browser')
+    return createElement('div', { 'data-capture-phase': media.capturePhase },
+      createElement(BrowserPresentationStage, { browserId: 'browser', navigationId: 'nav',
+        presentation: { ...make('survey'), visible }, inputSelected: false, blocked: false, media }))
+  }
+  const show = (visible: boolean) => act(async () => root.render(createElement(AgentPreview, { visible })))
+  await show(true)
+  await vi.waitFor(() => expect(bridge.armPresentationCapture).toHaveBeenCalledTimes(1))
+  await show(false)
+  // Main has already armed this exact source. Its visibility revocation can
+  // precede delivery of the arm response to the original Renderer consumer.
+  await act(async () => events({ type: 'capture-revoked', browserId: 'browser', captureId: 'late-capture', reason: 'no-visible-presentations' }))
+  if (returnBeforeReply) await show(true)
+  await act(async () => armed.resolve({ captureId: 'late-capture', browserId: 'browser' }))
+  if (!returnBeforeReply) await show(true)
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(container.querySelector('[data-capture-phase]')?.getAttribute('data-capture-phase')).toBe('ready')
+    expect(container.querySelector('video')?.srcObject).toBe(stream)
+  })
+  expect(bridge.activatePresentation).not.toHaveBeenCalled()
+  expect(bridge.ackPresentationCapture).not.toHaveBeenCalledWith('late-capture', expect.objectContaining({ outcome: 'ready' }))
+  expect(track.stop).not.toHaveBeenCalled()
+  expect(container.textContent).not.toContain('no longer authorized')
+})
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); vi.clearAllMocks(); selected = false; width = 640
   bridge.registerPresentation.mockReset().mockImplementation(async request => ({ leaseId: 'lease-' + request.occurrence.presentationId }))
@@ -65,7 +197,7 @@ beforeEach(() => {
   capture = vi.fn().mockRejectedValue(new Error('Timeout starting video source'))
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getDisplayMedia: capture } })
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => new DOMRect(10, 40, width, 320))
-  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function () { previewFrame(this); return Promise.resolve() })
   container = document.createElement('div'); document.body.append(container); root = createRoot(container)
 })
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -104,14 +236,14 @@ it('acknowledges stopped tracks on capture revocation without touching a later c
     await act(async () => { window.dispatchEvent(new Event('load')); await new Promise(resolve => setTimeout(resolve, 0)) })
     await ready('capture', stream, track.id); originalReady = true
     bridge.ackPresentationCapture.mockClear()
-    await act(async () => events({ type: 'capture-revoked', browserId: 'browser', captureId: 'capture', reason: 'no-visible-presentations' }))
-    expect(track.stop).toHaveBeenCalledOnce()
-    retiredAck = bridge.ackPresentationCapture.mock.calls.length === 1 && bridge.ackPresentationCapture.mock.calls[0]?.[1]?.outcome === 'stopped'
-    expect(bridge.ackPresentationCapture.mock.calls, 'ready capture retirement must acknowledge its actual stopped tracks').toEqual([['capture', { outcome: 'stopped', trackIds: [track.id] }]])
-    expect(container.querySelector('video')).toBeNull()
-
     bridge.armPresentationCapture.mockResolvedValue({ captureId: 'next-capture', browserId: 'browser' })
     capture.mockResolvedValue(nextStream)
+    await act(async () => events({ type: 'capture-revoked', browserId: 'browser', captureId: 'capture', reason: 'no-visible-presentations' }))
+    expect(track.stop).toHaveBeenCalledOnce()
+    const stopped = bridge.ackPresentationCapture.mock.calls.filter(([, ack]) => ack.outcome === 'stopped')
+    retiredAck = stopped.length === 1 && stopped[0]?.[0] === 'capture'
+    expect(stopped, 'ready capture retirement must acknowledge its actual stopped tracks').toEqual([['capture', { outcome: 'stopped', trackIds: [track.id] }]])
+
     width += 1
     await act(async () => window.dispatchEvent(new Event('resize')))
     await ready('next-capture', nextStream, next.id); laterReady = true

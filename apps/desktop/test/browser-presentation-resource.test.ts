@@ -238,9 +238,10 @@ it('keeps failed hidden source return observable without destroying the original
   const capture = f.manager.armPresentationCapture(f.app as never, f.frame as never, lease.leaseId)
   f.request()
   const failure = new Error('Native preparation placement failed')
+  f.manager.ackPresentationCapture(f.app as never, f.frame as never, capture.captureId, { outcome: 'ready', trackIds: ['video'] })
   f.addChildView.mockImplementationOnce(() => { throw failure })
   expect(() => f.manager.ackPresentationCapture(f.app as never, f.frame as never, capture.captureId,
-    { outcome: 'ready', trackIds: ['video'] })).toThrow(AggregateError)
+    { outcome: 'presented', trackIds: ['video'] })).toThrow(AggregateError)
   expect(f.coverage().at(-1)).toBeNull()
   expect(f.source.webContents.dead).toBe(false)
 })
@@ -279,7 +280,12 @@ it('prepares a never-selected source in a hidden native shell without covering t
   expect(f.source.webContents.focus).not.toHaveBeenCalled()
   expect(f.events()).toEqual([])
   expect(f.request()).toEqual({ video: f.source.webContents.mainFrame })
+  expect(() => f.manager.ackPresentationCapture(f.app as never, f.frame as never, capture.captureId,
+    { outcome: 'presented', trackIds: ['video'] })).toThrow('must be admitted')
   f.manager.ackPresentationCapture(f.app as never, f.frame as never, capture.captureId, { outcome: 'ready', trackIds: ['video'] })
+  expect(f.source.getVisible()).toBe(true)
+  expect(shell.destroy).not.toHaveBeenCalled()
+  f.manager.ackPresentationCapture(f.app as never, f.frame as never, capture.captureId, { outcome: 'presented', trackIds: ['video'] })
   expect(f.source.getVisible()).toBe(false)
   expect(shell.views).toEqual([])
   expect(shell.destroy).toHaveBeenCalledOnce()
@@ -501,6 +507,7 @@ it('keeps capture authorized through the original source reload and new URL navi
   expect(f.events()).toEqual([])
   expect(f.request()).toEqual({ video: f.source.webContents.mainFrame })
   f.manager.ackPresentationCapture(f.app as never, f.frame as never, capture.captureId, { outcome: 'ready', trackIds: ['video'] })
+  f.manager.ackPresentationCapture(f.app as never, f.frame as never, capture.captureId, { outcome: 'presented', trackIds: ['video'] })
   expect(f.views).toEqual([f.source]); expect(f.source.webContents.getURL()).toBe('https://generic.example/two')
 })
 it('hides/removes one lease without revoking another visible consumer or closing the entity', async () => {
