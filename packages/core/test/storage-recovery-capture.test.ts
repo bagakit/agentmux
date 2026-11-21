@@ -1,13 +1,18 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, unlink, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { chmod, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { basename, dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 
-const control = vi.hoisted(() => ({ directoryFailure: '', beforeBackup: undefined as undefined | (() => Promise<void>) }))
+const control = vi.hoisted(() => ({ directoryFailure: '', availableBytes: undefined as bigint | undefined,
+  beforeBackup: undefined as undefined | (() => Promise<void>) }))
 vi.mock('node:fs/promises', async original => {
   const fs = await original<typeof import('node:fs/promises')>()
-  return { ...fs, open: async (path: any, ...args: any[]) => {
+  return { ...fs, statfs: (...args: Parameters<typeof fs.statfs>) => control.availableBytes === undefined ? fs.statfs(...args)
+    : Promise.resolve({ bavail: control.availableBytes, bsize: 1n }), open: async (path: any, ...args: any[]) => {
     const file = await (fs.open as any)(path, ...args)
     if (String(path) === control.directoryFailure && (await file.stat()).isDirectory()) file.sync = async () => { throw Object.assign(Error('controlled directory EIO'), { code: 'EIO' }) }
     return file
@@ -18,7 +23,7 @@ vi.mock('node:sqlite', async original => {
   return { ...sqlite, backup: async (...args: any[]) => { await control.beforeBackup?.(); return (sqlite.backup as any)(...args) } }
 })
 
-import { AgentMuxStorageRecovery, snapshotRecoveryFile, type RecoverySource } from '../src/storage-recovery.js'
+import { AgentMuxStorageRecovery, snapshotRecoveryFile, restoreMissingRecoveryFile, type RecoverySource } from '../src/storage-recovery.js'
 import { sessionRecoverySource } from '../src/storage-recovery-sources.js'
 import { AgentMuxFileAgentSessionStore, normalizeStoredAgentSession } from '../src/agent-session-store.js'
 import { claudeRecoveryFiles } from '../src/providers/claude-native-sources.js'
@@ -26,6 +31,9 @@ import { AgentProviderRegistry } from '../src/agent-provider.js'
 import { grokRecoveryFiles } from '../src/providers/grok-history.js'
 import { recoveryDirectorySource, hashRecoveryFile } from '../src/storage-recovery.js'
 import { semanticRecoverySource } from '../src/storage-recovery-sources.js'
+import { mintObjectId } from '../src/object-id.js'
+import { AgentMuxControlServer } from '../src/public-rpc-server.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 
 const roots: string[] = [], owners: AgentMuxStorageRecovery[] = []
 async function root() { const path = await realpath(await mkdtemp(join(tmpdir(), 'amx-backup-'))); roots.push(path); return path }
@@ -38,7 +46,7 @@ function fileSource(id: string, path: string) {
   return { id, capture }
 }
 afterEach(async () => {
-  control.directoryFailure = ''; control.beforeBackup = undefined
+  control.directoryFailure = ''; control.availableBytes = undefined; control.beforeBackup = undefined
   for (const value of owners.splice(0)) await value.dispose()
   for (const path of roots.splice(0)) await rm(path, { recursive: true, force: true })
 })
@@ -90,7 +98,7 @@ it('automatic capture updates only changed owners and retains original cuts for 
   await writeFile(first, 'draft-1'); await writeFile(second, 'native-original')
   const draft = fileSource('draft', first), native = fileSource('native', second), recovery = owner(path, [draft, native])
   const before = await recovery.capture(), initial = (await recovery.readManifest(before.generationId)).manifest
-  await writeFile(first, 'draft-2'); recovery.changed('draft')
+  await writeFile(first, 'draft-2-with-edits'); recovery.changed('draft')
   const after = await recovery.capture({ changedOnly: true }), result = (await recovery.readManifest(after.generationId)).manifest
   expect(draft.capture).toHaveBeenCalledTimes(2); expect(native.capture).toHaveBeenCalledTimes(1)
   expect(result.sources.find(source => source.id === 'native')).toEqual(initial.sources.find(source => source.id === 'native'))
@@ -244,4 +252,185 @@ it('the Session source observes another valid Store writer rather than only its 
     await Promise.race([observed, new Promise((_resolve, reject) => { const timer = setTimeout(() => reject(Error('Original Session source did not observe the independent writer.')), 2000); timer.unref() })])
     expect((await first.readMetadata(session.agentSessionId))?.run.runId).toBe('original-run')
   } finally { stop() }
+})
+
+
+it('reclaims a killed capture through the real Unix backup owner while retaining published and prepared bytes', async () => {
+  const path = await root(), original = join(path, 'original')
+  const source = { ...fileSource('owner', original), async prepareRestore(members, output) {
+    await mkdir(output, { mode: 0o700 })
+    const file = join(output, 'prepared')
+    await snapshotRecoveryFile(members[0]!.file, file)
+    return { state: 'prepared' as const, members: [{ ...members[0]!, file }] }
+  }, restoreMissing: member => restoreMissingRecoveryFile(member.file, member.target, member.sha256) } satisfies RecoverySource
+  await writeFile(original, 'original-bytes')
+  const recovery = owner(path, [source]), published = await recovery.capture()
+  await unlink(original)
+  const restore = { generationId: published.generationId, manifestHash: published.manifestHash, operationId: 'prepared-original' }
+  await expect(recovery.restorePreflight(restore)).resolves.toMatchObject({ state: 'prepared' })
+  const child = spawn(process.execPath, ['--no-warnings', '--experimental-loader',
+    fileURLToPath(new URL('./helpers/prompt-receipt-source-loader.mjs', import.meta.url)),
+    fileURLToPath(new URL('./helpers/storage-recovery-staging-writer.mjs', import.meta.url)), recovery.directory],
+  { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+  const exited = once(child, 'exit')
+  const socket = join(path, 'control.sock')
+  const server = new AgentMuxControlServer({ socketPath: socket, storageRecovery: recovery })
+  let client: Awaited<ReturnType<typeof connectAgentMuxRpc>> | undefined
+  try {
+    const stage = await Promise.race([
+      once(child, 'message').then(([name]) => String(name)),
+      exited.then(([code]) => { throw new Error('Capture exited before staging: ' + code) })
+    ])
+    const pending = join(recovery.directory, 'pending')
+    const unrelated = join(pending, 'operator-notes')
+    const alias = join(pending, mintObjectId())
+    await mkdir(unrelated, { mode: 0o700 })
+    await writeFile(join(unrelated, 'notes'), 'retained')
+    await symlink(unrelated, alias)
+    const unconfirmed = join(pending, mintObjectId())
+    await mkdir(unconfirmed); await chmod(unconfirmed, 0o755)
+    await server.start()
+    client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socket } })
+    await expect(client.call('storage.backup.create', {})).rejects.toMatchObject({ code: 'STORAGE_RECOVERY_BUSY' })
+    expect(await readFile(join(stage, 'unfinished'), 'utf8')).toBe('unpublished-snapshot')
+    expect(child.kill('SIGKILL')).toBe(true)
+    expect(await exited).toEqual([null, 'SIGKILL'])
+    const inspected = await client.call('storage.backup.inspect', { generationId: published.generationId })
+    expect(inspected.generation.manifestHash).toBe(published.manifestHash)
+    expect(await readdir(pending)).toContain(basename(dirname(stage)))
+    await client.call('storage.backup.create', {})
+    expect((await readdir(pending)).sort()).toEqual([unrelated, alias, unconfirmed].map(file => basename(file)).sort())
+    expect(await readFile(join(alias, 'notes'), 'utf8')).toBe('retained')
+    await expect(client.call('storage.restore.apply', { operationId: restore.operationId })).resolves.toMatchObject({ operation: { state: 'complete' } })
+    expect(await readFile(original, 'utf8')).toBe('original-bytes')
+    const staleBeforeRestore = mintObjectId()
+    await mkdir(join(pending, staleBeforeRestore), { mode: 0o700 })
+    control.availableBytes = 512n
+    await expect(client.call('storage.restore.inspect', { operationId: restore.operationId })).resolves.toMatchObject({ operation: { state: 'complete' } })
+    expect(await readdir(pending)).toContain(staleBeforeRestore)
+    await expect(client.call('storage.restore.preflight', { ...restore, operationId: 'recheck-original' }))
+      .resolves.toMatchObject({ operation: { state: 'prepared', items: [{ state: 'same' }] } })
+    expect(await readdir(pending)).not.toContain(staleBeforeRestore)
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    await exited.catch(() => {})
+    await client?.dispose()
+    await server.stop()
+  }
+})
+
+it('reclaims stale staging before backup yields to low headroom and resumes on its own timer', async () => {
+  const path = await root(), file = join(path, 'original')
+  await writeFile(file, 'original')
+  const first = fileSource('owner', file), recovery = owner(path, [first])
+  const previous = await recovery.capture()
+  const stage = join(recovery.directory, 'pending', mintObjectId())
+  await mkdir(stage, { mode: 0o700 })
+  control.availableBytes = 512n
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    recovery.start()
+    await expect(recovery.capture()).rejects.toMatchObject({ code: 'RECOVERY_SPACE_UNAVAILABLE' })
+    expect(await readdir(join(recovery.directory, 'pending'))).toEqual([])
+    expect(first.capture).toHaveBeenCalledTimes(1)
+    expect(recovery.status()).toMatchObject({ state: 'unavailable', pending: true, issue: 'RECOVERY_SPACE_UNAVAILABLE' })
+    await expect(recovery.inspect(previous.generationId)).resolves.toMatchObject({ manifestHash: previous.manifestHash })
+    control.availableBytes = undefined
+    vi.advanceTimersByTime(30_000)
+    expect(recovery.status().state).toBe('capturing')
+    await expect(recovery.capture({ changedOnly: true })).resolves.toMatchObject({ memberCount: 1, gaps: [] })
+    expect(first.capture).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
+})
+
+it('releases one source staging cut before starting the next and verifies the published object', async () => {
+  const path = await root(), file = join(path, 'first')
+  await writeFile(file, 'first-original')
+  const first = fileSource('first', file)
+  let firstStage: string | undefined, remainedAtNextSource: boolean | undefined
+  const recovery = owner(path, [{ ...first, async capture(output) {
+    firstStage = output
+    return await first.capture(output)
+  } }, { id: 'second', async capture() {
+    remainedAtNextSource = await readdir(firstStage!).then(() => true, error => {
+      if (error.code === 'ENOENT') return false
+      throw error
+    })
+    return { revision: 'no-members', members: [], gaps: [] }
+  } }])
+  const generation = await recovery.capture()
+  expect(remainedAtNextSource).toBe(false)
+  expect(generation.gaps).toEqual([])
+  const firstCopy = (await recovery.readManifest(generation.generationId)).manifest.sources[0]!.members[0]!
+  expect(await readFile(recovery.blobPath(firstCopy.sha256), 'utf8')).toBe('first-original')
+})
+
+it('keeps an offline original selected through an alias until its import is confirmed', async () => {
+  const path = await root(), store = new AgentMuxFileAgentSessionStore(join(path, 'current.sqlite'))
+  const recovery = owner(path, [sessionRecoverySource(store)])
+  const stage = join(recovery.directory, 'pending', mintObjectId())
+  await mkdir(stage, { recursive: true, mode: 0o700 })
+  const original = join(stage, 'original.sqlite'), database = new DatabaseSync(original)
+  try { database.exec("CREATE TABLE identity (incarnation TEXT); INSERT INTO identity VALUES ('selected-original')") }
+  finally { database.close() }
+  await chmod(original, 0o600)
+  const alias = join(path, 'selected-original')
+  await symlink(stage, alias)
+  const { sha256 } = await hashRecoveryFile(original)
+  const imported = recovery.importSessionBackup({ sourcePath: join(alias, 'original.sqlite'), sha256 })
+  await imported.catch(() => {})
+  const retained = await hashRecoveryFile(original).catch(error => {
+    if (error.code === 'ENOENT') return null
+    throw error
+  })
+  expect(retained).toMatchObject({ sha256 })
+  await expect(imported).resolves.toMatchObject({ memberCount: 1 })
+  expect(await hashRecoveryFile(recovery.blobPath(sha256))).toMatchObject({ sha256 })
+})
+
+it('keeps a substituted staging root outside the recovery write and cleanup paths', async () => {
+  const path = await root(), original = join(path, 'original')
+  await writeFile(original, 'original')
+  const recovery = owner(path, [fileSource('owner', original)])
+  const previous = await recovery.capture()
+  const pending = join(recovery.directory, 'pending')
+  const external = join(path, 'external'), existing = mintObjectId()
+  await mkdir(join(external, existing), { recursive: true, mode: 0o700 })
+  await rm(pending, { recursive: true })
+  await symlink(external, pending)
+  await expect(recovery.capture()).rejects.toMatchObject({ code: 'RECOVERY_STAGING_UNCONFIRMED' })
+  expect(await readdir(external)).toEqual([existing])
+  await expect(recovery.inspect(previous.generationId)).resolves.toMatchObject({ manifestHash: previous.manifestHash })
+})
+
+
+it('resumes a capacity-gapped original source while reusing its completed neighbor', async () => {
+  const path = await root(), firstFile = join(path, 'first'), secondFile = join(path, 'second')
+  await writeFile(firstFile, 'first-original')
+  await writeFile(secondFile, 'second-original')
+  const first = fileSource('first', firstFile), second = fileSource('second', secondFile)
+  first.capture.mockImplementationOnce(async output => {
+    // Model another writer consuming the headroom while the first cut is staged.
+    const file = join(output, 'original'), revision = await snapshotRecoveryFile(firstFile, file)
+    control.availableBytes = 512n
+    return { revision, members: [{ id: 'original', file, target: firstFile, kind: 'file', capturedAt: Date.now(), revision }], gaps: [] }
+  })
+  const recovery = owner(path, [first, second])
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const partial = await recovery.capture()
+    expect(partial).toMatchObject({ memberCount: 1, gaps: [{ sourceId: 'second', code: 'RECOVERY_SPACE_UNAVAILABLE' }] })
+    expect(second.capture).not.toHaveBeenCalled()
+    expect(recovery.status()).toMatchObject({ state: 'unavailable', pending: true })
+    const before = (await recovery.readManifest(partial.generationId)).manifest.sources[0]
+    control.availableBytes = undefined
+    vi.advanceTimersByTime(30_000)
+    expect(recovery.status().state).toBe('capturing')
+    const resumed = await recovery.capture({ changedOnly: true })
+    expect(resumed).toMatchObject({ memberCount: 2, gaps: [] })
+    expect((await recovery.readManifest(resumed.generationId)).manifest.sources[0]).toEqual(before)
+    expect(first.capture).toHaveBeenCalledTimes(1)
+    expect(second.capture).toHaveBeenCalledTimes(1)
+    expect(recovery.status()).toMatchObject({ state: 'idle', pending: false })
+  } finally { vi.useRealTimers() }
 })
