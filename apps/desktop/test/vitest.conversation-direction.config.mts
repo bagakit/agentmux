@@ -8,7 +8,8 @@ const mutation = process.env.AGENTMUX_CONVERSATION_DIRECTION_MUTATION
 const navigation = '/renderer/src/lib/session-conversation-window.ts'
 const reader = '/client-ui/src/lib/use-conversation-view.ts'
 const regression = {
-  'global-error': [navigation, 'reading?.enabled && !view.held && !bindingChanged', 'reading?.enabled && !view.held && !bindingChanged && !view.error'],
+  'global-error': [navigation, 'reading?.enabled && !view.held && window?.navigation', 'reading?.enabled && !view.held && !view.error && window?.navigation'],
+  'block-prior-reading': [navigation, 'reading?.enabled && !view.held && window?.navigation', 'reading?.enabled && !view.held && !bindingChanged && window?.navigation'],
   'retry-stalled-direction': [navigation, '(stalled?.id !== window.id || stalled?.revision !== window.revision)', 'true'],
   'settle-foreign-read': [reader, 'return current.inFlight === initiated ? settle() : null', 'return settle()']
 } as const

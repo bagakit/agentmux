@@ -12,6 +12,7 @@ import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import type { AgentSessionControl, SessionSnapshot } from '../src/shared/contracts'
+import type { AgentNativeSourceFacts } from '../src/shared/agent-native-source'
 import { api } from '../src/renderer/src/lib/api'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 import { useAppStore } from '../src/renderer/src/store'
@@ -183,12 +184,13 @@ async function fixture(items: AgentSessionHistoryItem[], control = controlA) {
   if (!stored) throw new Error('The original fixture Session metadata was not found')
   expect(stored).toMatchObject({ kind: 'agent', hostId: control.hostId, agentSessionId: control.agentSessionId })
   const actualControl: AgentSessionControl = { ...control, run: stored.run }
-  const render = (enabled = true, identity = control.run.runId) =>
-    act(async () =>
-      root.render(
-        <ActivityView {...activityReadingProps({ control: actualControl, visible: enabled, readingKey: identity })} />,
-      ),
-    )
+  const render = (enabled = true, identity = control.run.runId, nativeSourceFacts?: AgentNativeSourceFacts) =>
+    act(async () => {
+      const props = activityReadingProps({ control: actualControl, visible: enabled, readingKey: identity })
+      root.render(<ActivityView {...props} {...(nativeSourceFacts && {
+        conversationReading: { ...props.conversationReading!, nativeSourceFacts }
+      })} />)
+    })
   const current = async () => {
     let cursor: string | undefined, pending: ConversationWindowAssembly | undefined
     for (let index = 0; index < 20; index++) {
@@ -692,6 +694,62 @@ describe('Conversation reading state through current Core and presentation owner
       expect(host.querySelector('[data-message-id="captured:cross-source-119"]')).toBe(retained)
       expect(sample().sourceError?.code).toBe('AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE')
     })
+  })
+  it.each(['retained', 'unretained'] as const)('an Activity wheel checks the original %s source after the current native binding changes', async retention => {
+    const f = await fixture(Array.from({ length: 150 }, (_, index) => native('original-' + index)))
+    const session = (await f.store.readMetadata(controlA.agentSessionId))!
+    const originalHandle = session.nativeHandle!
+    expect(originalHandle.kind).toBe('provider')
+    await f.render(true, controlA.run.runId, { nativeHandle: originalHandle })
+    await earlierReady()
+    await wait(() => expect(sample()).toMatchObject({ loading: false, dirty: false, watch: { bound: true, binding: false } }))
+    const body = turn('original-149').querySelector('.log-turn__body p')!.firstChild!
+    const range = document.createRange()
+    range.setStart(body, 0); range.setEnd(body, 8)
+    await act(async () => {
+      getSelection()!.addRange(range)
+      useAppStore.setState({ agentComposerDrafts: { [controlA.agentSessionId]: 'Keep the original unsent draft' } })
+    })
+    const nativeHandle = { kind: 'provider' as const, providerId: nativeSource.providerId, sessionId: 'replacement-native-source' }
+    const timestamp = session.updatedAt + 1
+    const nativeConfirmation = retention === 'retained' ? { operationId: 'replacement-source-confirmation', run: session.run, nativeHandle,
+      previousNativeHandle: originalHandle, observedAt: timestamp, candidateObservedAt: timestamp } : undefined
+    const sourceFacts = { nativeHandle, ...(nativeConfirmation && { nativeConfirmation }) }
+    await f.store.compareAndSwap(session, { ...session, ...sourceFacts, updatedAt: timestamp })
+    const readNative = f.nativeRead.getMockImplementation()!
+    f.nativeRead.mockImplementation(async (...args) => args[2]?.nativeSessionId === nativeHandle.sessionId
+      ? { agentSessionId: session.agentSessionId, source: { providerId: nativeHandle.providerId, nativeSessionId: nativeHandle.sessionId },
+        items: [native('replacement-body')], nextCursor: null }
+      : readNative(...args))
+    await f.render(true, controlA.run.runId, sourceFacts)
+    expect(host.textContent).toContain(retention === 'retained' ? 'Previous native source' : 'Native source changed. The original window is retained')
+    const before = sample().accepted!, requests = vi.mocked(api.conversation.readAgentConversation), count = requests.mock.calls.length
+    const nativeReads = f.nativeRead.mock.calls.length
+    const { feed } = geometry()
+    feed.scrollTop = 0
+    const wheel = () => act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -120 })))
+    await wheel()
+    await wait(() => expect(requests.mock.calls.slice(count).some(([request]) => Boolean(request.cursor))).toBe(true))
+    if (retention === 'retained') {
+      await wait(() => expect(nativeIds()).toHaveLength(150))
+      expect(f.nativeRead.mock.calls.slice(nativeReads).some(([, input, source]) =>
+        Boolean(input?.cursor) && input?.nativeSource === 'previous' && source?.nativeSessionId === nativeSource.nativeSessionId)).toBe(true)
+      expect(sample().accepted!.revision).toBeGreaterThan(before.revision)
+    } else {
+      await wait(() => expect(sample().error?.code).toBe('AGENT_SESSION_HISTORY_SOURCE_CHANGED'))
+      expect(f.nativeRead.mock.calls).toHaveLength(nativeReads)
+      expect(sample().accepted).toEqual(before)
+      const failureCount = requests.mock.calls.length
+      await wheel()
+      expect(requests.mock.calls).toHaveLength(failureCount)
+    }
+    expect(sample().accepted).toMatchObject({ id: before.id, scope: before.scope })
+    expect(turn('original-149').querySelector('.log-turn__body p')!.firstChild).toBe(body)
+    expect(getSelection()!.getRangeAt(0)).toBe(range)
+    expect(getSelection()!.toString()).toBe('Message ')
+    expect(host.querySelector('[data-native-record-id="replacement-body"]')).toBeNull()
+    expect(useAppStore.getState().agentComposerDrafts[controlA.agentSessionId]).toBe('Keep the original unsent draft')
+    expect((await f.store.readMetadata(controlA.agentSessionId))?.run).toEqual(session.run)
   })
   it('a direction without a cursor never receives another in-flight read receipt', async () => {
     await fixture([native('original-only')])
