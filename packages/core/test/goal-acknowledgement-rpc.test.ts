@@ -24,14 +24,21 @@ function original(request: AgentMuxControlRequest): AgentMuxControlResult {
   }
   if (request.operation === 'demand.discuss') return { operation: request.operation, demand: goal, receipt: { demandId: goal.id, requestId: request.requestId, route: 'discussion', mode: request.mode, tabId: 'original-tab', regionId: 'original-region', hostId: null, agentSessionId: null } }
   if (request.operation === 'demand.confirm') return { operation: request.operation, demand: goal, receipt: { demandId: goal.id, confirmedRevision: 3, confirmedAt: 5 } }
-  if (request.operation === 'demand.accept') return { operation: request.operation, demand: goal, receipt: { demandId: goal.id, alignmentRevision: 3, submissionId: 'exact-report', acceptedAt: 7, acceptedWithGaps: false } }
+  if (request.operation === 'demand.accept') {
+    const closure = request.finish ? { operationId: request.requestId, expectedUpdatedAt: 7, recordedAt: 8, reason: 'Verified result',
+      by: { kind: 'user' as const, id: 'private-human' },
+      result: { expectedWorkRound: request.expectedWorkRound!, alignmentRevision: 3, submissionId: 'exact-report', acceptedAt: 7,
+        acceptGaps: false, acceptedWithGaps: false } } : undefined
+    return { operation: request.operation, demand: { ...goal, ...(closure ? { closures: [closure] } : {}) }, receipt: {
+      demandId: goal.id, alignmentRevision: 3, submissionId: 'exact-report', acceptedAt: 7, acceptedWithGaps: false, ...(closure ? { closure } : {}) } }
+  }
   throw new Error('Unexpected original request ' + request.operation)
 }
 
 it.each(['goal.confirm', 'goal.accept'] as const)('%s rejects unverified principals before forwarding or execution', async method => {
   const forward = vi.fn(), execute = vi.fn()
   const service = new AgentMuxRpcService({ forwardControl: forward, execute, coreClients: () => [] })
-  const input = method === 'goal.confirm' ? { goalId: goal.id, expectedRevision: 3 } : { goalId: goal.id, expectedAlignmentRevision: 3, expectedSubmissionId: 'exact-report', acceptGaps: false, finish: true }
+  const input = method === 'goal.confirm' ? { goalId: goal.id, expectedRevision: 3 } : { goalId: goal.id, expectedAlignmentRevision: 3, expectedSubmissionId: 'exact-report', acceptGaps: false, finish: true, expectedWorkRound: 0, operationId: 'finish-original' }
   for (const context of [{}, { principal: { kind: 'user', id: '' } }, { principal: { kind: 'device', id: '  ' } }, { principal: { kind: 'user', id: 'bad\0id' } }, { principal: { kind: 'user', id: {} } }, { principal: { kind: 'agent', id: 'claim' } }]) {
     await expect(service.call(method, input as any, context as any)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   }
@@ -86,7 +93,7 @@ it.each([
   ['goal.discuss', { goalId: goal.id, mode: 'open' }, (r: any) => { r.receipt.hostId = 'unrelated-execution-host' }],
   ['goal.confirm', { goalId: goal.id, expectedRevision: 3 }, (r: any) => { r.receipt.confirmedRevision = 4 }],
   ['goal.confirm', { goalId: goal.id, expectedRevision: 3 }, (r: any) => { r.goal.id = 'another-goal' }],
-  ['goal.accept', { goalId: goal.id, expectedAlignmentRevision: 3, expectedSubmissionId: 'exact-report', acceptGaps: false, finish: true }, (r: any) => { r.goal.status = 'in_progress' }],
+  ['goal.accept', { goalId: goal.id, expectedAlignmentRevision: 3, expectedSubmissionId: 'exact-report', acceptGaps: false, finish: true, expectedWorkRound: 0, operationId: 'finish-original' }, (r: any) => { r.receipt.closure.result.expectedWorkRound = 1 }],
   ['goal.accept', { goalId: goal.id, expectedAlignmentRevision: 3, expectedSubmissionId: 'exact-report', acceptGaps: false }, (r: any) => { r.receipt.submissionId = 'another-result' }],
   ['goal.accept', { goalId: goal.id, expectedAlignmentRevision: 3, expectedSubmissionId: 'exact-report', acceptGaps: false }, (r: any) => { r.goal.grounding.acceptedAt = 9 }]
   , ['goal.create', { title: 'Untitled goal', risk: 'low', confirmation: 'user' }, (r: any) => { r.receipt.goalId = 'another-original' }],
@@ -125,31 +132,34 @@ it('actual CLI and SDK distinguish accepting from finishing through the original
   const submission = report.demand.grounding!.submissionId
   const execute = vi.fn(async (request: AgentMuxControlRequest): Promise<AgentMuxControlResult> => {
     if (request.operation !== 'demand.accept') throw new Error('Only original acceptance is expected')
-    const result = await store.acceptGrounding(request.demandId, request.expectedAlignmentRevision, request.expectedSubmissionId, request.acceptGaps, request.finish)
+    const result = await store.acceptGrounding(request.demandId, request.expectedAlignmentRevision, request.expectedSubmissionId, request.acceptGaps,
+      request.finish ? { operationId: request.requestId, expectedWorkRound: request.expectedWorkRound!, by: { kind: 'user', id: 'fixture-person' } } : undefined)
+    const closure = result.demand.closures?.find(item => item.operationId === request.requestId)
     return { operation: request.operation, demand: { ...result.demand, source: 'session' }, receipt: { demandId: result.demand.id,
       alignmentRevision: result.demand.grounding!.alignmentRevision, submissionId: result.demand.grounding!.submissionId,
-      acceptedAt: result.demand.grounding!.acceptedAt!, acceptedWithGaps: request.acceptGaps } }
+      acceptedAt: result.demand.grounding!.acceptedAt!, acceptedWithGaps: request.acceptGaps, ...(closure ? { closure } : {}) } }
   })
   const server = new AgentMuxControlServer({ socketPath, coreClients: () => [], execute })
   await server.start(); cleanups.push(async () => { await server.stop(); await rm(root, { recursive: true, force: true }) })
   const env = objectCliEnvironment(root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + socketPath })
   const args = ['goal', 'accept', '--goal', 'finish-goal', '--revision', '1', '--submission', submission, '--accept-gaps']
+  const finish = ['--finish', '--work-round', '0', '--operation-id', 'original-finish']
   const help = await runCompiledObjectCli(['goal', 'accept', '--help'], env)
   expect(help.code, help.stderr).toBe(0); expect(help.stdout).toContain('--finish')
   const before = await store.snapshot()
-  const denied = await runCompiledObjectCli([...args, '--finish'], { ...env, AGENTMUX_AGENT_SESSION_ID: 'managed-agent', AGENTMUX_AGENT_CAPABILITY: 'managed-capability' })
+  const denied = await runCompiledObjectCli([...args, ...finish], { ...env, AGENTMUX_AGENT_SESSION_ID: 'managed-agent', AGENTMUX_AGENT_CAPABILITY: 'managed-capability' })
   expect(denied.code).not.toBe(0); expect(execute).not.toHaveBeenCalled()
   expect(await store.snapshot()).toEqual(before)
   const accepted = await runCompiledObjectCli(args, env)
   expect(accepted.code, accepted.stderr).toBe(0)
   expect(JSON.parse(accepted.stdout)).toMatchObject({ result: { goal: { status: 'in_progress' }, receipt: { acceptedWithGaps: true } } })
   const first = (await store.get('finish-goal'))!
-  const finished = await runCompiledObjectCli([...args, '--finish'], env)
+  const finished = await runCompiledObjectCli([...args, ...finish], env)
   expect(finished.code, finished.stderr).toBe(0)
   expect(execute.mock.calls.at(-1)![0]).toMatchObject({ operation: 'demand.accept', finish: true, acceptGaps: true })
   expect(JSON.parse(finished.stdout)).toMatchObject({ result: { goal: { status: 'done', grounding: first.grounding }, receipt: { acceptedAt: first.grounding!.acceptedAt, acceptedWithGaps: true } } })
   const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } }); cleanups.push(() => client.dispose())
-  const repeated = await client.call('goal.accept', { goalId: 'finish-goal', expectedAlignmentRevision: 1, expectedSubmissionId: submission, acceptGaps: true, finish: true })
+  const repeated = await client.call('goal.accept', { goalId: 'finish-goal', expectedAlignmentRevision: 1, expectedSubmissionId: submission, acceptGaps: true, finish: true, expectedWorkRound: 0, operationId: 'original-finish' })
   const restored = (await openDemandStore({ root: join(root, 'goals') }).get('finish-goal'))!
   expect(repeated.goal).toMatchObject({ status: 'done', sessionIds: ['original-session'], grounding: first.grounding })
   expect(restored.grounding).toEqual(first.grounding)

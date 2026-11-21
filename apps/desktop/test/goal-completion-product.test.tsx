@@ -36,7 +36,7 @@ function accepts() {
     ? [(({ schemaVersion: _schema, requestId: _id, ...body }) => body)(request as Record<string, unknown>)] : [])
 }
 const accepted = (submission: string, acceptGaps: boolean, finish?: boolean) => ({ operation: 'demand.accept', demandId: 'goal', expectedAlignmentRevision: 1,
-  expectedSubmissionId: submission, acceptGaps, ...(finish === undefined ? {} : { finish }) })
+  expectedSubmissionId: submission, acceptGaps, ...(finish === undefined ? {} : { finish, ...(finish ? { expectedWorkRound: 0 } : {}) }) })
 function noLifecycleChange() {
   return [vi.spyOn(api.sessions, 'stop'), vi.spyOn(api.sessions, 'restart'), vi.spyOn(api.sessions, 'interrupt')]
 }
@@ -208,12 +208,13 @@ it('an explicit closure sends a retained Done Goal to History without accepting 
 it('the original public closure receipt survives reopen and cannot be replayed by a different author or payload', async () => {
   const rpc = hostService
   const actor = { principal: { kind: 'user' as const, id: 'fixture-human' } }
-  const before = (await demands.get('goal'))!
-  const request = { goalId: 'goal', expectedUpdatedAt: before.updatedAt, operationId: 'fixture-closure', reason: 'Work was cancelled outside the Goal.' }
+  const before = await rpc.call('goal.inspect', { goalId: 'goal' }, actor)
+  const request = { goalId: 'goal', expectedBasis: before.goal!.closureBasis!, operationId: 'fixture-closure', reason: 'Work was cancelled outside the Goal.' }
   await expect(rpc.call('goal.close', request, {})).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
-  await expect(rpc.call('goal.close', { ...request, expectedUpdatedAt: before.updatedAt - 1 }, actor)).rejects.toThrow('Goal changed')
+  await expect(rpc.call('goal.close', { ...request, expectedBasis: 'stale-basis' }, actor)).rejects.toThrow('closure basis changed')
   await expect(rpc.call('goal.close', { ...request, activityId: 'foreign' }, actor)).rejects.toThrow('original closure activity')
   expect((await demands.get('goal'))!.closures).toBeUndefined()
+  await demands.addActivity('goal', { kind: 'board', message: 'An unrelated activity was recorded.', actorId: null })
   const first = await rpc.call('goal.close', request, actor)
   expect(first.goal.status).toBe('done')
   expect(first.receipt.closure).toMatchObject({ operationId: request.operationId, by: actor.principal })
@@ -237,8 +238,8 @@ it('the Source CLI saves and inspects the same public closure on the Unix Host',
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_')))
     const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath,
       [sourceCli, '--endpoint', 'unix:' + server.path, 'goal', ...args], { env, timeout: 10_000 })).stdout)
-    const before = (await demands.get('goal'))!
-    const saved = await cli('close', '--goal', 'goal', '--expected-updated-at', String(before.updatedAt),
+    const before = await cli('inspect', '--goal', 'goal')
+    const saved = await cli('close', '--goal', 'goal', '--basis', before.result.goal.closureBasis,
       '--reason', '  The requested work was withdrawn.  ', '--operation-id', 'cli-closure')
     expect(saved).toMatchObject({ ok: true, result: { receipt: { goalId: 'goal',
       closure: { operationId: 'cli-closure', reason: 'The requested work was withdrawn.' } } } })
@@ -246,3 +247,52 @@ it('the Source CLI saves and inspects the same public closure on the Unix Host',
     expect(inspected.result.goal.closures).toEqual([saved.result.receipt.closure])
   } finally { await server.stop() }
 }, 15_000)
+
+it('retains the original Finish receipt after reopening without accepting or closing the new round', async () => {
+  const actor = { principal: { kind: 'user' as const, id: 'fixture-human' } }
+  const original = await demands.proposeGrounding('goal', report())
+  const request = { goalId: 'goal', expectedAlignmentRevision: 1, expectedSubmissionId: original.demand.grounding!.submissionId,
+    acceptGaps: false, finish: true, expectedWorkRound: 0, operationId: 'finish-original-round' }
+  const first = await hostService.call('goal.accept', request, actor)
+  expect(first.goal.status).toBe('done')
+  expect(first.receipt.closure?.result).toMatchObject({ expectedWorkRound: 0, submissionId: request.expectedSubmissionId })
+  await demands.update('goal', { status: 'in_progress' })
+  const current = await demands.proposeGrounding('goal', { ...report(), summary: 'Second round evidence' })
+  const replay = await hostService.call('goal.accept', request, actor)
+  expect(replay.receipt.closure).toEqual({ ...first.receipt.closure, reopenedAt: expect.any(Number) })
+  expect(replay.goal).toMatchObject({ status: 'in_progress', workRound: 1, grounding: current.demand.grounding })
+  await expect(hostService.call('goal.accept', { ...request, operationId: 'stale-round' }, actor)).rejects.toThrow(/work round changed/u)
+  await expect(hostService.call('goal.accept', request, { principal: { kind: 'user', id: 'other-person' } })).rejects.toThrow(/different request or author/u)
+  expect((await demands.get('goal'))!.grounding).toEqual(current.demand.grounding)
+})
+
+it.each(['done', 'cancelled'] as const)('refuses new Start against an ended %s round while preserving the report', async status => {
+  const actor = { principal: { kind: 'user' as const, id: 'fixture-human' } }
+  const submitted = await demands.proposeGrounding('goal', report())
+  await demands.update('goal', { status })
+  const before = await demands.get('goal')
+  await expect(hostService.call('goal.start', { goalId: 'goal', sessionId: session.agentSessionId, operationId: 'new-start' }, actor)).rejects.toThrow(/Reopen/u)
+  if (status === 'cancelled') {
+    await expect(hostService.call('goal.accept', { goalId: 'goal', expectedAlignmentRevision: 1, expectedSubmissionId: submitted.demand.grounding!.submissionId,
+      acceptGaps: false, finish: true, expectedWorkRound: 0, operationId: 'finish-cancelled' }, actor)).rejects.toThrow(/already closed/u)
+  }
+  expect(await demands.get('goal')).toEqual(before)
+})
+
+it('lists only the latest activity for the board and reads earlier entries on the original Goal', async () => {
+  const actor = { principal: { kind: 'user' as const, id: 'fixture-human' } }
+  const message = 'Long historical activity '.repeat(128)
+  for (const index of [1, 2, 3]) await demands.addActivity('goal', { kind: 'board', actorId: null, message: message + index })
+  const list = await hostService.call('goal.ls', { all: true, activity: 'latest' }, actor)
+  const row = list.goals.find(goal => goal.id === 'goal')!
+  expect(row.activityScope).toBe('latest')
+  expect(row.activities?.map(entry => entry.message)).toEqual([message + '3'])
+  expect(row.activityLog).toBeUndefined()
+  const latest = await hostService.call('goal.inspect', { goalId: 'goal', activity: 'latest' }, actor)
+  expect(latest.goal?.activities).toEqual(row.activities)
+  expect(latest.goal?.activityScope).toBe('latest')
+  const { goal } = await hostService.call('goal.inspect', { goalId: 'goal' }, actor)
+  expect(goal?.activities?.slice(-3).map(entry => entry.message)).toEqual([message + '1', message + '2', message + '3'])
+  expect(goal?.activityScope).toBeUndefined()
+  expect(JSON.stringify(row).length).toBeLessThan(JSON.stringify(goal).length / 3)
+})

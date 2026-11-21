@@ -136,20 +136,22 @@ describe('durable Goal alignment and result acceptance', () => {
     expect(await store.snapshot()).toEqual(before)
   }, 30_000)
 
+  const finish = { operationId: 'finish-operation', expectedWorkRound: 0, by: { kind: 'user' as const, id: 'reviewer' } }
   it('finishes only by explicit acceptance, retaining original relationships and the same acceptance across owner restarts', async () => {
     const { root, store } = await owner()
     await store.proposeAlignment('goal', goal); await store.confirmAlignment('goal', 1)
     const submitted = await store.proposeGrounding('goal', result), submission = submitted.demand.grounding!.submissionId
-    const accepted = await store.acceptGrounding('goal', 1, submission, false, false)
+    const accepted = await store.acceptGrounding('goal', 1, submission, false)
     expect(accepted.demand.status).toBe('in_progress')
-    const finished = await openDemandStore({ root }).acceptGrounding('goal', 1, submission, false, true)
+    const finished = await openDemandStore({ root }).acceptGrounding('goal', 1, submission, false, finish)
     expect(finished.demand.status).toBe('done')
     expect(finished.demand.grounding).toEqual(accepted.demand.grounding)
     expect(finished.demand.sessionIds).toEqual(accepted.demand.sessionIds)
     expect(finished.demand.assigneeSessionIds).toEqual(accepted.demand.assigneeSessionIds)
     expect(finished.demand.activities.filter(activity => activity.kind === 'results-accepted')).toHaveLength(1)
-    expect(finished.demand.activities).toHaveLength(accepted.demand.activities.length + 1)
-    const repeated = await openDemandStore({ root }).acceptGrounding('goal', 1, submission, false, true)
+    expect(finished.demand.activities).toEqual(accepted.demand.activities)
+    expect(finished.demand.closures).toMatchObject([{ operationId: finish.operationId, result: { submissionId: submission } }])
+    const repeated = await openDemandStore({ root }).acceptGrounding('goal', 1, submission, false, finish)
     expect(repeated.demand.activities).toEqual(finished.demand.activities)
     expect(repeated.demand.grounding).toEqual(finished.demand.grounding)
     const output = await execute(process.execPath, [cli, '--root', root, 'show', '--id', 'goal'])
@@ -161,11 +163,11 @@ describe('durable Goal alignment and result acceptance', () => {
     await store.proposeAlignment('goal', goal); await store.confirmAlignment('goal', 1)
     const gap = { ...result, checks: [{ ...result.checks[0]!, outcome: 'gap' as const, note: 'A known limitation remains.' }] }
     const submitted = await store.proposeGrounding('goal', gap), before = await store.snapshot()
-    await expect(store.acceptGrounding('goal', 1, submitted.demand.grounding!.submissionId, false, true)).rejects.toThrow(/remaining gaps/u)
+    await expect(store.acceptGrounding('goal', 1, submitted.demand.grounding!.submissionId, false, finish)).rejects.toThrow(/remaining gaps/u)
     expect(await store.snapshot()).toEqual(before)
-    const accepted = await store.acceptGrounding('goal', 1, submitted.demand.grounding!.submissionId, true, true)
+    const accepted = await store.acceptGrounding('goal', 1, submitted.demand.grounding!.submissionId, true, finish)
     expect(accepted.demand).toMatchObject({ status: 'done', grounding: { checks: gap.checks, acceptedAt: expect.any(Number) } })
-    const repeated = await store.acceptGrounding('goal', 1, submitted.demand.grounding!.submissionId, true, true)
+    const repeated = await store.acceptGrounding('goal', 1, submitted.demand.grounding!.submissionId, true, finish)
     expect(repeated.demand.activities).toEqual(accepted.demand.activities)
   })
 
@@ -176,16 +178,16 @@ describe('durable Goal alignment and result acceptance', () => {
     if (changed === 'results') await store.proposeGrounding('goal', { ...result, summary: 'Revised report requiring a new review' })
     else await store.proposeAlignment('goal', { ...goal, summary: 'A different outcome' })
     const before = await store.snapshot()
-    await expect(store.acceptGrounding('goal', 1, submitted.demand.grounding!.submissionId, false, true)).rejects.toThrow(/changed/u)
+    await expect(store.acceptGrounding('goal', 1, submitted.demand.grounding!.submissionId, false, finish)).rejects.toThrow(/changed/u)
     expect(await store.snapshot()).toEqual(before)
     expect((await store.get('goal'))!.status).toBe('in_progress')
   })
 
-  it('rejects a non-boolean finish without acknowledging or changing status', async () => {
+  it('rejects a malformed finish without acknowledging or changing status', async () => {
     const { store } = await owner()
     await store.proposeAlignment('goal', goal); await store.confirmAlignment('goal', 1)
     const submitted = await store.proposeGrounding('goal', result), before = await store.snapshot()
-    await expect(store.acceptGrounding('goal', 1, submitted.demand.grounding!.submissionId, false, 'yes' as unknown as boolean)).rejects.toThrow()
+    await expect(store.acceptGrounding('goal', 1, submitted.demand.grounding!.submissionId, false, 'yes' as never)).rejects.toThrow()
     expect(await store.snapshot()).toEqual(before)
   })
 

@@ -161,7 +161,8 @@ it('signs original Tickets, claims and completions through the public CLI', asyn
   expect(historical.plan.history.at(-1).claim.proof).toEqual(childProof)
   expect(historical.plan.reviews[0]).toMatchObject({ deliveryHash, reviewer: { id: 'reviewer' } })
   expect((await responsibilities()).responsibility.executions).toMatchObject([{ phase: 'closed', alert: null }])
-  const accept = (submissionId: string) => ['goal', 'accept', '--goal', goalId, '--revision', '1', '--submission', submissionId, '--finish']
+  const accept = (submissionId: string, finish = true) => ['goal', 'accept', '--goal', goalId, '--revision', '1', '--submission', submissionId,
+    ...(finish ? ['--finish', '--work-round', '0', '--operation-id', 'finish-reviewed-work'] : [])]
   expect((await owner.cli('reviewer', accept(collected.grounding.submissionId))).code).toBe(1)
   const incomplete = await owner.cli(null, accept(collected.grounding.submissionId))
   expect(incomplete.code).toBe(1)
@@ -176,7 +177,7 @@ it('signs original Tickets, claims and completions through the public CLI', asyn
   expect((await inspect()).goal.status).toBe('in_review')
   const list = await owner.call(null, ['goal', 'ls', '--status', 'in_review'])
   expect(list.goals.map((goal: { id: string }) => goal.id)).toContain(goalId)
-  const original = await owner.call(null, accept(remaining.grounding.submissionId).slice(0, -1))
+  const original = await owner.call(null, accept(remaining.grounding.submissionId, false))
   const acceptedAt = original.goal.grounding.acceptedAt
   const append = await owner.call('supervisor', ['goal', 'plan', 'append', '--goal', goalId, '--alignment-revision', '1',
     '--operation-id', 'append-after-acceptance', '--input', '-'], {
@@ -229,16 +230,17 @@ it('records a person’s exact decision to finish with irrecoverable unknowns th
   const accept = ['goal', 'accept', ...target, '--revision', '1', '--submission', submissionId]
   const checks = [{ criterionId: 'composer', reason: 'The original Desktop had no durable sample' },
     { criterionId: 'queue', reason: 'The original Run was retired before the queue was sampled' }]
+  const finish = ['--finish', '--work-round', '0', '--operation-id', 'finish-with-unknown']
   const dispose = (records: typeof checks) => ['--close-with-unknown', JSON.stringify(records)]
-  expect((await owner.cli(null, [...accept, '--finish', '--accept-gaps'])).code).toBe(1)
+  expect((await owner.cli(null, [...accept, ...finish, '--accept-gaps'])).code).toBe(1)
   expect((await owner.cli(null, [...accept, ...dispose(checks)])).code).toBe(1)
-  expect((await owner.cli(null, [...accept, '--finish', ...dispose(checks.slice(0, 1))])).code).toBe(1)
-  expect((await owner.cli('supervisor', [...accept, '--finish', ...dispose(checks)])).code).toBe(1)
-  const result = await owner.call(null, [...accept, '--finish', ...dispose(checks)])
+  expect((await owner.cli(null, [...accept, ...finish, ...dispose(checks.slice(0, 1))])).code).toBe(1)
+  expect((await owner.cli('supervisor', [...accept, ...finish, ...dispose(checks)])).code).toBe(1)
+  const result = await owner.call(null, [...accept, ...finish, ...dispose(checks)])
   expect(result.goal).toMatchObject({ status: 'done', grounding: { submissionId, checks: [{ outcome: 'unknown' }, { outcome: 'unknown' }],
     unknownDecision: { by: { kind: 'user', id: expect.any(String) }, checks } } })
-  expect((await owner.call(null, [...accept, '--finish', ...dispose(checks)])).goal.updatedAt).toBe(result.goal.updatedAt)
-  expect((await owner.cli(null, [...accept, '--finish', ...dispose([{ ...checks[0]!, reason: 'A different decision' }, checks[1]!])])).code).toBe(1)
+  expect((await owner.call(null, [...accept, ...finish, ...dispose(checks)])).goal.updatedAt).toBe(result.goal.updatedAt)
+  expect((await owner.cli(null, [...accept, ...finish, ...dispose([{ ...checks[0]!, reason: 'A different decision' }, checks[1]!])])).code).toBe(1)
   await owner.stop(); await owner.start()
   expect((await owner.call(null, ['goal', 'inspect', ...target])).goal.grounding).toEqual(result.goal.grounding)
 })

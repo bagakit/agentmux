@@ -173,7 +173,7 @@ export function objectCliSeedFixtures(input: string): Record<string, string[]> {
     'goal.update': ['--goal', ids.goal, '--description', '--help'], 'goal.delete': ['--goal', ids.goal, '--confirm', 'delete'],
     'goal.assign': ['--goal', ids.goal, '--assignees', '["SID"]'], 'goal.start': ['--goal', ids.goal], 'goal.handoff': ['--goal', ids.goal],
     'goal.discuss': ['--goal', ids.goal, '--mode', 'open'], 'goal.confirm': ['--goal', ids.goal, '--revision', '1'], 'goal.accept': ['--goal', ids.goal, '--revision', '1', '--submission', 'report'],
-    'goal.close': ['--goal', ids.goal, '--expected-updated-at', '1', '--reason', 'Work stopped', '--operation-id', 'close-operation'],
+    'goal.close': ['--goal', ids.goal, '--basis', 'original-basis', '--reason', 'Work stopped', '--operation-id', 'close-operation'],
     'goal.focus': ['--goal', ids.goal], 'goal.link-session': ['--goal', ids.goal, '--session', ids.agent],
     'goal.link-project': ['--goal', ids.goal, '--project', 'P'], 'goal.decisions': ['--goal', ids.goal], 'goal.activity': [],
     'goal.activity.append': ['--goal', ids.goal, '--kind', 'review', '--message', 'Original evidence', '--operation-id', 'ACTIVITY'],

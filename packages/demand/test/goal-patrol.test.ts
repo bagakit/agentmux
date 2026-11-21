@@ -73,3 +73,14 @@ it('preserves a late inspection under the frozen criteria while human acknowledg
   await expect(bad.store.recordPatrolReport('goal', 'patrol', { ...bad.report(), grounding: { ...bad.report().grounding!, checks: [] } }, { agentSessionId: 'manager', runId: 'manager-run' }, bad.bases)).rejects.toThrow(/each frozen criterion/)
   await expect(bad.store.recordPatrolReport('goal', 'patrol', { ...bad.report(), progress: [{ ...bad.report().progress[0]!, execution: { ...bad.execution, operationId: 'invented' } }] }, { agentSessionId: 'manager', runId: 'manager-run' }, bad.bases)).rejects.toThrow(/exact original execution/)
 })
+
+it('retains a report from before close and reopen without updating the new work round', async () => {
+  const f = await fixture(); await f.prepare()
+  await f.store.update('goal', { status: 'cancelled' })
+  await f.store.update('goal', { status: 'in_progress' })
+  const receipt = await openDemandStore({ root: f.root }).recordPatrolReport('goal', 'patrol', f.report(),
+    { agentSessionId: 'manager', runId: 'manager-run' }, f.bases)
+  expect(receipt.demand).toMatchObject({ workRound: 1, status: 'in_progress', patrols: [{ report: { applied: false } }] })
+  expect(receipt.demand.grounding).toBeUndefined()
+  expect(receipt.demand.progressUpdates).toBeUndefined()
+})
