@@ -47,37 +47,45 @@
 .session-takeover__issue p { margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .session-takeover__issue-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
+.promotion-window-scrim[data-state='open'] { background: var(--surface-0); animation: none; backdrop-filter: none; }
+.promotion-window {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  outline: none;
+  background: var(--surface-0);
+}
+.promotion-window .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
 .session-takeover--promotion {
+  --promotion-gutter: clamp(20px, 7cqi, 96px);
   container: agent-promotion / inline-size;
-  padding: clamp(12px, 3vw, 36px);
-  background: radial-gradient(ellipse at 50% 36%, var(--surface-2), transparent 75%), var(--surface-0);
+  inset: 0;
+  padding: 0;
+  justify-content: flex-start;
+  background: var(--surface-0);
 }
-.agent-surface:has(> .session-takeover--promotion[data-state='open']:not([hidden])) > .agent-region-header-home {
-  visibility: hidden;
-}
-.session-takeover--promotion .session-takeover__content {
-  width: min(752px, 100%);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface-1);
-  box-shadow: var(--elev-2);
-}
+.session-takeover--promotion .session-takeover__content { width: 100%; }
 .session-takeover--promotion .session-takeover__heading {
   position: relative;
   isolation: isolate;
   align-items: center;
-  min-block-size: 244px;
+  min-block-size: clamp(260px, 35cqi, 440px);
   margin: 0;
-  padding: 24px clamp(16px, 4cqi, 32px);
+  padding: clamp(46px, 8cqi, 88px) max(var(--promotion-gutter), calc((100cqi - 1200px) / 2));
   overflow: hidden;
-  border-radius: calc(var(--radius-lg) - 1px) calc(var(--radius-lg) - 1px) 0 0;
   color: #f6f5ee;
-  background: linear-gradient(115deg, #222520, #111210 74%);
+  background: radial-gradient(ellipse at 22% 40%, #263027, #151915 45%, #0e100f 76%);
 }
 .session-takeover__promotion-art {
   position: absolute;
-  inset: 50% 0 auto auto;
-  inline-size: min(68%, 434px);
+  inset: 50% max(0px, calc((100cqi - 1440px) / 2)) auto auto;
+  inline-size: min(66%, 840px);
   block-size: auto;
   transform: translateY(-50%);
   mask-image: linear-gradient(90deg, transparent, black 36%),
@@ -99,9 +107,9 @@
 .session-takeover--promotion .session-takeover__heading h2 {
   max-inline-size: 14ch;
   color: inherit;
-  font-size: clamp(28px, 6.8cqi, 53px);
+  font-size: clamp(32px, 5.8cqi, 78px);
   font-weight: 610;
-  letter-spacing: -.064em;
+  letter-spacing: -.052em;
   line-height: .99;
   text-wrap: balance;
 }
@@ -114,12 +122,12 @@
 }
 .session-takeover--promotion .session-takeover__cancel {
   position: absolute;
-  inset: 12px 12px auto auto;
+  inset: 14px 16px auto auto;
   color: #eeeae2;
   background: #272a25;
 }
 .session-takeover--promotion .session-takeover__cancel:hover { background: #42463d; }
-.session-takeover--promotion .session-takeover__body { padding: 18px clamp(16px, 4cqi, 32px); }
+.session-takeover--promotion .session-takeover__body { width: 100%; padding: clamp(18px, 4cqi, 42px) max(var(--promotion-gutter), calc((100cqi - 1200px) / 2)); }
 .session-takeover--promotion .session-takeover__origin {
   padding-block-end: 14px;
   margin-block-end: 16px;
@@ -156,17 +164,60 @@
 .session-takeover__promotion-history .session-takeover__retained { margin: 0; }
 .session-takeover__promotion-history .session-takeover__retained > summary { color: var(--text-2); }
 @container agent-promotion (max-width: 590px) {
-  .session-takeover--promotion .session-takeover__heading { min-block-size: 184px; }
+  .session-takeover--promotion .session-takeover__heading { min-block-size: 220px; }
   .session-takeover--promotion .session-takeover__heading-copy { max-inline-size: 58%; }
+  .session-takeover--promotion .session-takeover__heading p { max-inline-size: 22ch; }
+  .session-takeover__promotion-art { inline-size: 60%; }
   .session-takeover__club-create { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .session-takeover__club-intro { grid-column: 1 / -1; }
 }
 @container agent-promotion (max-width: 350px) {
-  .session-takeover--promotion .session-takeover__heading { min-block-size: 156px; padding-block: 16px; }
+  .session-takeover--promotion .session-takeover__heading { min-block-size: 205px; padding-block: 40px 24px; }
   .session-takeover--promotion .session-takeover__heading-copy { max-inline-size: 58%; }
   .session-takeover__promotion-art { inline-size: 64%; }
   .session-takeover__club-create { grid-template-columns: minmax(0, 1fr); }
 }
+
+.session-takeover--promotion[data-promotion-complete] .session-takeover__heading { min-block-size: 100dvh; }
+.session-takeover__promotion-result { display: grid; justify-items: start; gap: 16px; }
+.session-takeover__promotion-result > p { margin: 0; overflow-wrap: anywhere; }
+.session-takeover__promotion-result > h2:focus-visible { outline-offset: 6px; }
+.session-takeover__promotion-seal {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  color: #f5dbac;
+  border: 1px solid #ad8e5d;
+  background: #322b21;
+}
+.session-takeover__promotion-seal::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid #d9ba7f;
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+}
+.session-takeover--promotion[data-promotion-complete] .session-takeover__heading::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(112deg, transparent 18%, #e4b86b21 44%, #fdf3cc52 50%, transparent 59%);
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .session-takeover__promotion-seal { animation: promotion-seal 620ms var(--ease-enter) both; }
+  .session-takeover__promotion-seal::after { animation: promotion-ring 850ms var(--ease-enter) 90ms both; }
+  .session-takeover--promotion[data-promotion-complete] .session-takeover__heading::before { animation: promotion-light 880ms var(--ease-enter) both; }
+}
+@keyframes promotion-seal { from { transform: scale(.76); } to { transform: none; } }
+@keyframes promotion-ring { 15% { opacity: .9; } to { opacity: 0; transform: scale(1.85); } }
+@keyframes promotion-light { from { opacity: 0; transform: translateX(-44%); } 38% { opacity: 1; } to { opacity: 0; transform: translateX(50%); } }
 
 @keyframes takeover-enter { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
 @keyframes takeover-leave { to { opacity: 0; transform: translateY(4px); } }

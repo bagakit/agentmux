@@ -99,7 +99,11 @@ export function observeNativeOverlayRegions(
       if (styleOf(node).pointerEvents === 'none') nodes.push(...node.querySelectorAll(OPEN_FLOAT))
     }
     // A menu's checked item also has data-state=open. Capture its mounted Content once.
-    const unique = [...new Set(nodes)]
+    // A replacement workface hides this document's Browser stages via the
+    // existing geometry lease. Do not project its UI (or attached menus) back
+    // over a retiring native view while the visibility acknowledgement arrives.
+    const windowWorkface = nodes.some(node => node.matches('[data-overlay-window-workface][data-state="open"]') && !node.closest('[hidden]'))
+    const unique = windowWorkface ? [] : [...new Set(nodes)]
     const candidates = unique.filter(node => {
       const style = styleOf(node)
       if (style.display === 'none' || style.visibility === 'hidden' || node.getAttribute('data-state') === 'closed') return false

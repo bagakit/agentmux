@@ -5,14 +5,13 @@ import { focusAgentMenuLocation, requireFocusAgentMenuLocation } from './focus-a
 import { agentMenuRunMatches, agentMenuSession } from './agent-menu-target'
 import type { TakeoverSource } from './session-takeover'
 import { SessionTakeoverSurface } from '../components/SessionTakeoverSurface'
-import { FocusWorkspaceStage } from '../components/FocusWorkspaceStage'
 import { useAppStore } from '../store'
 
 /** Promotion selects a Mote in the original Takeover surface; it has no separate creation path. */
 export function useAgentPromotion(session: Extract<SessionSnapshot, { kind: 'agent' }> | null | undefined,
   title: string, reference?: WorkbenchProjectionSelection, regionId?: string) {
-  const [source, setSource] = useState<TakeoverSource | null>(null)
-  function open() {
+  const [selection, setSelection] = useState<{ source: TakeoverSource; trigger: HTMLElement | null } | null>(null)
+  function open(trigger?: HTMLElement) {
     if (!session) return
     try {
       const state = useAppStore.getState(), current = agentMenuSession(state.sessions, session)
@@ -27,12 +26,12 @@ export function useAgentPromotion(session: Extract<SessionSnapshot, { kind: 'age
           runId: current.control.run.runId, actionId: 'mote-promotion' })
         return
       }
-      setSource({ kind: 'session', agentSessionId: current.control.agentSessionId, presentationSessionId: current.id,
+      setSelection({ trigger: trigger ?? null, source: { kind: 'session', agentSessionId: current.control.agentSessionId, presentationSessionId: current.id,
         hostId: current.control.hostId, expectedRun: { ...current.control.run }, cwd: current.workspacePath,
         executorId: current.executorId, label: title, diagnostic: current.status.detail ?? '',
-        origin: { sessionId: current.id }, destinationKind: 'club' })
+        origin: { sessionId: current.id }, destinationKind: 'club' } })
     } catch (cause) { useAppStore.getState().reportError(cause) }
   }
   return { open: session ? open : undefined, feedback: null,
-    dialog: source ? <FocusWorkspaceStage><SessionTakeoverSurface source={source} active onClose={() => setSource(null)} /></FocusWorkspaceStage> : null }
+    dialog: selection ? <SessionTakeoverSurface source={selection.source} returnTrigger={selection.trigger} active onClose={() => setSelection(null)} /> : null }
 }

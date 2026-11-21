@@ -9,6 +9,10 @@
  * visible, stabilize mounted floats before their final overlap can be measured. */
 [data-native-overlay-motion='static'] { animation: none !important; }
 
+/* An opaque replacement workface uses this window's Renderer. Zero geometry
+   yields the backing Browser presentation while keeping its original lease. */
+body:has(> #agentmux-window-overlay-host [data-overlay-modal-scope]:not([hidden]) [data-overlay-window-workface][data-state='open']) [data-native-browser-stage] { display: none; }
+
 /* One material for task dialogs; each caller owns its layout and behavior. */
 .dialog-scrim { position: fixed; z-index: var(--layer-dialog); inset: 0; background: var(--scrim-2); backdrop-filter: blur(4px); pointer-events: auto; }
 .dialog-surface {

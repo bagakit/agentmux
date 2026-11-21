@@ -259,24 +259,25 @@ export async function inspectTakeoverOperation(source: TakeoverSource, requestId
 }
 
 /** Renderer navigation consumes a confirmed result, including later inspection. */
-export function focusTakeoverResult(source: TakeoverSource, report: AgentMuxSpaceMutationReport): void {
+export function focusTakeoverResult(source: TakeoverSource, report: AgentMuxSpaceMutationReport): boolean {
   const provenance = report.agent?.takeover?.source
   const historyReceipt = source.kind === 'saved' && !source.origin.regionId && source.agentSessionId &&
     provenance?.hostId === source.hostId && provenance?.agentSessionId === source.agentSessionId &&
     (!source.expectedRuntimeId || provenance.runtimeId === source.expectedRuntimeId)
-  if (!['opened', 'partial'].includes(report.outcome) || !report.to || !report.agent || (!historyReceipt && !ownsTakeoverRegion(source))) return
+  if (!['opened', 'partial'].includes(report.outcome) || !report.to || !report.agent || (!historyReceipt && !ownsTakeoverRegion(source))) return false
   const state = useAppStore.getState()
   const exact = { ...source, hostId: source.hostId ?? report.agent.hostId, cwd: source.cwd ?? report.agent.cwd }
-  if (!historyReceipt && (state.sessions.some(item => item.id === source.agentSessionId) || (source.agentSessionId && state.pendingAgentLaunches[source.agentSessionId]?.request)) && !ownsTakeoverSource(exact)) return
+  if (!historyReceipt && (state.sessions.some(item => item.id === source.agentSessionId) || (source.agentSessionId && state.pendingAgentLaunches[source.agentSessionId]?.request)) && !ownsTakeoverSource(exact)) return false
   const target = report.to, region = state.tabs[target.tabId]?.regions[target.regionId]
-  if (region?.kind !== 'agent') return
+  if (region?.kind !== 'agent') return false
   const session = state.sessions.find(session => session.id === region.sessionId)
   const original = currentCoreSpatialGraph()?.regions.find(item => item.regionId === target.regionId && item.tabId === target.tabId)
   if (session ? session.kind !== 'agent' || session.control.hostId !== report.agent.hostId || session.control.agentSessionId !== report.agent.agentSessionId
     : historyReceipt || source.coreRequest ? original?.agentSessionId !== report.agent.agentSessionId || original.execution?.hostId !== report.agent.hostId
-      : region.sessionId !== report.agent.agentSessionId) return
+      : region.sessionId !== report.agent.agentSessionId) return false
   state.activateTab(target.displayWorkspaceId, target.groupId, target.tabId)
   state.focusRegion(target.displayWorkspaceId, target.tabId, target.regionId, 'pointer', target.groupId)
+  return true
 }
 
 export async function takeOverSession(source: TakeoverSource, executorId: string, current: () => boolean, previousRequestId?: string,
