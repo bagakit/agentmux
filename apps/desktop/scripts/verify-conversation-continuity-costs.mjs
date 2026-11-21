@@ -5,12 +5,27 @@ import path from 'node:path'
 import { draft } from './fixtures/conversation-progressive-reading/scene.mjs'
 
 const scenes = ['dense', 'longbody']
-const harnessFiles = ['apps/desktop/scripts/verify-conversation-progressive-reading.mjs',
-  ...['entry.tsx', 'main.ts', 'scene.mjs', 'directional-input.mjs', 'earlier-frame.mjs'].map(file => `apps/desktop/scripts/fixtures/conversation-progressive-reading/${file}`)]
+const fixtureDirectory = 'apps/desktop/scripts/fixtures/conversation-progressive-reading/'
+const requiredFixtureInputs = [
+  ...['entry.tsx', 'main.ts', 'scene.mjs', 'directional-input.mjs', 'earlier-frame.mjs', 'task-observation.mjs', 'bootstrap.mjs']
+    .map(file => fixtureDirectory + file),
+  ...['verify-conversation-progressive-reading.mjs', 'candidate-package-resolve.mjs', 'probe-process.mjs', 'package-smoke-context.mjs']
+    .map(file => 'apps/desktop/scripts/' + file),
+  'apps/desktop/test/helpers/local-runtime-connector.ts', 'packages/core/test/fixtures/fake-codex-cli.mjs', 'test/fixture-values.mjs',
+]
 
 function quantile(samples, p) {
   const ordered = [...samples].sort((a, b) => a - b)
   return ordered[Math.ceil(p * ordered.length) - 1] ?? null
+}
+
+function fixtureInputs(receipt) {
+  const inputs = receipt.inputs ?? {}
+  const paths = new Set([...requiredFixtureInputs, ...Object.keys(inputs).filter(file => file.startsWith(fixtureDirectory))])
+  return Object.fromEntries([...paths].map(file => {
+    assert.match(inputs[file] ?? '', /^[0-9a-f]{64}$/, `Missing or invalid reading fixture digest for ${file}`)
+    return [file, inputs[file]]
+  }))
 }
 
 function verifyCandidate(receipt) {
@@ -24,11 +39,11 @@ function verifyCandidate(receipt) {
   assert.deepEqual(receipt.cleanup.errors, [])
   assert.equal(receipt.cleanup.privateRootRemoved, true)
   assert.ok(receipt.loaded.some(module => module.path.endsWith('/ActivityView.tsx') && module.loadedSHA256 === module.fileSHA256))
-  for (const file of harnessFiles) assert.match(receipt.inputs?.[file] ?? '', /^[0-9a-f]{64}$/)
 }
 
 export function verifyConversationRestart(receipt, candidate) {
   verifyCandidate(receipt)
+  fixtureInputs(receipt)
   assert.equal(receipt.candidate, candidate, 'Restart and cost evidence must use the same original candidate')
   assert.equal(receipt.directionInput, true)
   assert.deepEqual(receipt.phases.map(phase => [phase.scene, phase.phase, phase.exit.exitCode]),
@@ -49,7 +64,6 @@ export function verifyConversationRestart(receipt, candidate) {
 }
 
 function trial(receipt, scene) {
-  verifyCandidate(receipt)
   assert.equal(receipt.continuity, true)
   assert.deepEqual(receipt.phases.map(phase => [phase.scene, phase.phase, phase.exit.exitCode]), scenes.map(name => [name, 'seed', 0]))
   const { actual } = receipt.phases.find(phase => phase.scene === scene)
@@ -99,7 +113,7 @@ function trial(receipt, scene) {
   assert.ok(Object.values(costs).every(value => Number.isFinite(value) && value >= 0))
   assert.ok(Number.isFinite(olderReservePx) && olderReservePx >= 0)
   return { candidate: receipt.candidate, startedAt: receipt.startedAt, completedAt: receipt.completedAt,
-    harness: harnessFiles.map(file => receipt.inputs[file]), electron, pid: actual.pid,
+    electron, pid: actual.pid,
     costs, olderReservePx, longTasks, records: [latest.recordId, live.recordId, older.recordId] }
 }
 
@@ -122,6 +136,11 @@ async function compare(input, expectedCandidate) {
   const receipts = await Promise.all(pairs.map(pair => Promise.all([pair.baseline, pair.candidate].map(async file =>
     JSON.parse(await readFile(path.resolve(path.dirname(input), file), 'utf8'))))))
   const executions = receipts.flat().sort((left, right) => left.startedAt - right.startedAt)
+  const harness = fixtureInputs(executions[0])
+  for (const execution of executions) {
+    verifyCandidate(execution)
+    assert.deepEqual(fixtureInputs(execution), harness, 'Paired executions must use the same reading fixture inputs')
+  }
   for (let index = 1; index < executions.length; index++) {
     assert.ok(executions[index - 1].completedAt <= executions[index].startedAt,
       'Each paired trial must come from a distinct execution with a non-overlapping interval')
@@ -130,22 +149,27 @@ async function compare(input, expectedCandidate) {
   assert.equal(new Set(receipts.map(([, candidate]) => candidate.candidate)).size, 1)
   const candidateCommit = receipts[0][1].candidate
   if (expectedCandidate) assert.equal(candidateCommit, expectedCandidate, 'The candidate receipts must belong to the current checkout HEAD')
-  const restored = verifyConversationRestart(JSON.parse(await readFile(path.resolve(path.dirname(input), restart), 'utf8')), candidateCommit)
+  const restartReceipt = JSON.parse(await readFile(path.resolve(path.dirname(input), restart), 'utf8'))
+  const restored = verifyConversationRestart(restartReceipt, candidateCommit)
+  assert.deepEqual(fixtureInputs(restartReceipt), harness, 'Restart and paired executions must use the same reading fixture inputs')
   const summary = scenes.map(scene => {
     const trials = receipts.map(([original, revised]) => {
       const baseline = trial(original, scene), candidate = trial(revised, scene)
       assert.notEqual(candidate.candidate, baseline.candidate)
-      assert.deepEqual(candidate.harness, baseline.harness)
-      assert.equal(candidate.electron, baseline.electron)
       return { baseline, candidate }
     })
+    const electron = trials[0].baseline.electron
+    assert.ok(typeof electron === 'string' && electron.length > 0)
+    for (const pair of trials) for (const trial of [pair.baseline, pair.candidate]) {
+      assert.equal(trial.electron, electron, 'All paired executions must use the same Electron version')
+    }
     assert.ok(trials.some(pair => pair.baseline.startedAt < pair.candidate.startedAt) &&
       trials.some(pair => pair.candidate.startedAt < pair.baseline.startedAt), 'Use repeated trials in both execution orders')
     const metrics = distributions(trials)
     return { scene, trials, metrics, regressions: Object.keys(metrics).filter(metric => metrics[metric].sustainedRegression) }
   })
   return { schema: 'agentmux.conversation-continuity-costs.v1', passed: summary.every(scene => !scene.regressions.length),
-    scenes: summary, restored, boundary: 'Nearest-rank percentiles over local controlled trials. Latest entry timing starts at the exact App rendering intent for the prepared Activity. Latest read timing also reports the original request-to-reply and request-to-visible intervals. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision.' }
+    scenes: summary, restored, fixtureInputs: harness, boundary: 'Nearest-rank percentiles over local controlled trials. Latest entry timing starts at the exact App rendering intent for the prepared Activity. Latest read timing also reports the original request-to-reply and request-to-visible intervals. Frame timing uses the final read reply; DOM timing uses the original exposed record and accepted revision.' }
 }
 
 if (import.meta.main) {
