@@ -107,6 +107,27 @@ function mergeTabLayout(key: string, before: TabLayout | undefined, middle: TabL
   return { ...remote, root, activeRegionId: leaves.includes(active) ? active : leaves.includes(remote.activeRegionId) ? remote.activeRegionId : leaves[0]! };
 }
 
+/** A new placement and its Tab/Region facts must survive the same merge. */
+function tabsPlacedDuringRemoval(base: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph, remote: AgentMuxSpatialGraph): Set<string> {
+  const remaining = new Map(local.tabs.map(tab => [tab.tabId, tab.regionIds]));
+  const unplacedRemovals = new Set(base.tabs.filter(tab => {
+    const after = remaining.get(tab.tabId);
+    if (!after || after.length < tab.regionIds.length) return true;
+    if (after.length === tab.regionIds.length && after.every((id, index) => id === tab.regionIds[index])) return false;
+    const ids = new Set(after);
+    return tab.regionIds.some(id => !ids.has(id));
+  }).map(tab => tab.tabId));
+  if (!unplacedRemovals.size) return unplacedRemovals;
+  for (const layout of Object.values(base.layouts)) for (const group of layout.groups)
+    for (const id of group.tabOrder) unplacedRemovals.delete(id);
+  if (!unplacedRemovals.size) return unplacedRemovals;
+  const present = new Set(remote.tabs.map(tab => tab.tabId));
+  const retained = new Set<string>();
+  for (const layout of Object.values(remote.layouts)) for (const group of layout.groups)
+    for (const id of group.tabOrder) if (unplacedRemovals.has(id) && present.has(id)) retained.add(id);
+  return retained;
+}
+
 /**
  * Rebase local intent onto the committed remote graph. Every key merges independently; a conflict on one
  * key keeps the remote value for that key, is returned by name, and never blocks the other keys.
@@ -114,6 +135,12 @@ function mergeTabLayout(key: string, before: TabLayout | undefined, middle: TabL
 export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentMuxSpatialGraph, remote: AgentMuxSpatialGraph,
   intermediate: AgentMuxSpatialGraph = base): SpatialMerge {
   const result = structuredClone(remote), conflicts: SpatialConflict[] = [];
+  const retainedTabs = tabsPlacedDuringRemoval(base, local, remote), retainedRegions = new Set<string>();
+  if (retainedTabs.size) {
+    for (const graph of [base, local, remote, intermediate]) for (const region of graph.regions)
+      if (retainedTabs.has(region.tabId)) retainedRegions.add(region.regionId);
+    for (const id of retainedTabs) conflicts.push({ key: 'tabs:' + id + ':new-placement' });
+  }
   for (const [field, key] of ENTITY_FIELDS) {
     if (field === 'projectGroups' && !base.projectGroups && !local.projectGroups && !remote.projectGroups && !intermediate.projectGroups) continue;
     const identity = (value: unknown) => key ? String((value as Record<string, unknown>)[key])
@@ -122,6 +149,7 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
     const original = index(base[field]), changed = index(local[field]), current = index(remote[field]);
     const between = intermediate === base ? original : index(intermediate[field]);
     for (const id of new Set([...original.keys(), ...changed.keys(), ...between.keys()])) {
+      if (field === 'tabs' && retainedTabs.has(id) || field === 'regions' && retainedRegions.has(id)) continue;
       let before = original.get(id), after = changed.get(id), middle = between.get(id);
       // A name has its own exact label revision and a Tab's Regions follow its merged split tree, so
       // neither decides the Tab entity: the rebase keeps the confirmed remote name and projects the Regions.
@@ -140,6 +168,8 @@ export function reconcileSpatialGraphs(base: AgentMuxSpatialGraph, local: AgentM
   for (const field of ['layouts', 'tabLayouts', 'resources'] as const) {
     for (const id of new Set([...Object.keys(base[field]), ...Object.keys(local[field]), ...Object.keys(intermediate[field])])) {
       if (field === 'resources' && (id === AGENTMUX_DISPLAY_LABEL_RESOURCE || id === AGENTMUX_SPATIAL_AGENT_OPEN_RESOURCE)) continue;
+      if (field === 'tabLayouts' && retainedTabs.has(id) || field === 'resources' &&
+        (id.startsWith('tab:') && retainedTabs.has(id.slice(4)) || id.startsWith('region:') && retainedRegions.has(id.slice(7)))) continue;
       const before = base[field][id], after = local[field][id], middle = intermediate[field][id], current = remote[field][id];
       if (field === 'layouts' && after && current && !sameSpatialValue(after, current)) {
         result.layouts[id] = mergeLayout(`layout:${id}`, before as Layout | undefined, middle as Layout | undefined, after as Layout, current as Layout, tabs, conflicts);

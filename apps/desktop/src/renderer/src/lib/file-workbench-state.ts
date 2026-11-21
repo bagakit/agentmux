@@ -605,7 +605,8 @@ export function preserveNoteInputConflict(document: FileDocument | undefined, cu
 
 export function reconcileWorkbenchFileProjection(
   state: FileWorkbenchState,
-  topology: Pick<FileWorkbenchState, 'tabs' | 'layouts'>
+  topology: Pick<FileWorkbenchState, 'tabs' | 'layouts'>,
+  retainedDocumentKeys?: ReadonlySet<string>
 ): FileWorkbenchState {
   const documents = { ...state.documents }
   const dirtyDocuments = { ...state.dirtyDocuments }
@@ -619,6 +620,7 @@ export function reconcileWorkbenchFileProjection(
     ))
   )))
   for (const key of fileDocumentConsumerKeys()) openDocumentKeys.add(key)
+  for (const key of retainedDocumentKeys ?? []) openDocumentKeys.add(key)
   for (const [key, document] of Object.entries(documents)) if (document.noteEditing?.share || document.noteEditing?.shareUndo) openDocumentKeys.add(key)
   // Only File occurrences removed by this close carry its discard intent.
   // Consumer/cache cleanup cannot discard a draft already retained without a View.
