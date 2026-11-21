@@ -1120,6 +1120,16 @@ it.each(['temporary receipt failure', 'recorded input absent'] as const)('reconc
     expect(replacement.send).not.toHaveBeenCalled()
     expect(replacement.created).not.toHaveBeenCalled()
     expect(await inspect({ key })).toMatchObject({ key, status: 'waiting', admission: null })
+    fault.mockRestore()
+    const pending = (await checkpoint.delivery(group.id, message.id, a.spaceId))!
+    await checkpoint.saveDelivery(message.id, { ...pending, delivery: parked.messages[0]!.deliveries[0]! })
+    const rejoin = vi.spyOn(replacement.client, 'rejoinAgentInputWaiting').mockRejectedValueOnce(
+      new core.AgentMuxError('Current original membership approval is unavailable.', 'CONTROL_PERMISSION_DENIED'))
+    const settled = await restarted.rpc.call('space.mote.group.retry', { groupId: group.id, messageId: message.id, memberId: a.spaceId })
+    expect(settled.delivery).toMatchObject({ operationId: core.agentPromptInputId(key), status: 'unknown' })
+    expect(settled.delivery.continuation).toBeUndefined()
+    expect(rejoin).toHaveBeenCalledTimes(1)
+    expect(replacement.send).not.toHaveBeenCalled()
     return
   }
   await vi.waitFor(async () => expect(await inspect({ key })).toMatchObject({ key, status: 'admitted' }), { timeout: 9000 })

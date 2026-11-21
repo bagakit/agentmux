@@ -92,6 +92,9 @@ it.each(['current', 'old-run', 'replayed', 'foreign', 'blocked', 'ended'] as con
     }
     expect(ready?.nativeSessionId).toBe(NATIVE)
     await ready!.assertCurrent()
+    await appendFile(f.path, jsonl([wire({ sessionUpdate: 'hook_execution', event_name: 'session_end' }, undefined, '_x.ai/session/update')]))
+    await expect(ready!.assertCurrent()).rejects.toMatchObject({ code: 'AGENT_NATIVE_STATUS_SOURCE_CHANGED' })
+    expect(await readGrokTerminalStartup({ ...f.context, processId, signal })).toBeNull()
     await rename(f.path, f.path + '.retained')
     await writeFile(f.path, jsonl([marker]))
     await expect(ready!.assertCurrent()).rejects.toMatchObject({ code: 'AGENT_NATIVE_STATUS_SOURCE_CHANGED' })
