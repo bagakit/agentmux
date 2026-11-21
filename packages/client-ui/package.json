@@ -268,6 +268,11 @@
       "browser": "./src/components/ConversationToolTrace.tsx",
       "import": "./dist/components/ConversationToolTrace.js"
     },
+    "./components/ConversationLatestButton": {
+      "types": "./src/components/ConversationLatestButton.tsx",
+      "browser": "./src/components/ConversationLatestButton.tsx",
+      "import": "./dist/components/ConversationLatestButton.js"
+    },
     "./components/ConversationView": {
       "types": "./src/components/ConversationView.tsx",
       "browser": "./src/components/ConversationView.tsx",
@@ -837,6 +842,11 @@
       "types": "./src/lib/use-conversation-record-layout.ts",
       "browser": "./src/lib/use-conversation-record-layout.ts",
       "import": "./dist/lib/use-conversation-record-layout.js"
+    },
+    "./use-conversation-reading-position": {
+      "types": "./src/lib/use-conversation-reading-position.ts",
+      "browser": "./src/lib/use-conversation-reading-position.ts",
+      "import": "./dist/lib/use-conversation-reading-position.js"
     },
     "./use-conversation-view": {
       "types": "./src/lib/use-conversation-view.ts",

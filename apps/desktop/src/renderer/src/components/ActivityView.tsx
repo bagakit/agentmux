@@ -45,6 +45,7 @@ import { RULER_WINDOWS, conversationRulerRecords, type RulerRecord, type RulerWi
 import { projectAgentActivityHistory } from '@agentmux/core/timeline'
 import type { DescribeSpeaker } from './ConversationAxis'
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
+import { ConversationLatestButton } from '@agentmux/client-ui/components/ConversationLatestButton'
 import type { ConversationProcessMember, ConversationProcessProps } from '@agentmux/client-ui/components/ConversationRecordSequence'
 import { renderConversationQuestionNotice } from './ConversationQuestionNotice'
 import type { ConversationAnnotationSelection } from '@agentmux/client-ui/conversation-annotation'
@@ -65,7 +66,6 @@ import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
 import { api } from '../lib/api'
 
 const ThemeNavigationUpIcon = semanticIconComponent('navigation.up')
-const ThemeActionCurrentIcon = semanticIconComponent('action.current')
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeLayoutCollapseAllIcon = semanticIconComponent('layout.collapse-all')
 
@@ -871,12 +871,9 @@ export function ActivityView({
   const latestControl = needsReturnToLatest ? (
     <div className="activity-feed__latest-layer" data-conversation-current-entry>
 
-      <button type="button" className="activity-feed__jump" data-message-tool-control="jump-to-latest"
-        aria-label={currentActionLabel} disabled={!readingEnabled}
+      <ConversationLatestButton className="activity-feed__jump" label={currentActionLabel} disabled={!readingEnabled}
         title={readingWindow.held ? '原阅读位置和选区已保留，取消选择或移开当前阅读位置后可滚动到最新' : currentActionLabel}
-        onMouseDown={event => event.preventDefault()} onClick={returnToLatest}>
-        <ThemeActionCurrentIcon size={12} aria-hidden="true" />{currentActionLabel}
-      </button>
+        onClick={returnToLatest} />
     </div>
   ) : null
 

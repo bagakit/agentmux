@@ -21,7 +21,7 @@
 .mote-session-conversation__footer > details { min-width: 0; color: var(--text-3); font-size: var(--fs-meta); }
 .mote-session-conversation__footer > details > summary { cursor: pointer; padding-block: var(--sp-1); }
 .mote-session-conversation__footer > details > code { overflow-wrap: anywhere; }
-.mote-session-conversation__latest { position: absolute; inset-block-end: var(--sp-3); inset-inline-end: var(--sp-3); z-index: 2; max-width: calc(100% - 24px); box-shadow: var(--elev-1); background: var(--surface-2); }
+.mote-session-conversation__latest { position: absolute; inset-block-end: var(--sp-3); inset-inline-end: var(--sp-3); z-index: 2; max-width: calc(100% - 24px); }
 .mote-conversation-browser__list > p { margin: var(--sp-2) var(--sp-3) var(--sp-3); font-size: var(--fs-meta); color: var(--text-3); line-height: 1.5; }
 .mote-conversation-browser__list > .mote-chat-actions { margin-top: var(--sp-3); }
 .mote-conversation-browser__locations { flex: none; position: relative; color: var(--text-3); font-size: var(--fs-meta); }

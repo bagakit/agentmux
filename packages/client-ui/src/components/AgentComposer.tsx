@@ -19,6 +19,7 @@ export type AgentComposerProps = ComposerCompletionProps & {
   hasPendingContent?: boolean
   readPastedImage?: ReadPastedImage
   disabled: boolean
+  editorLabel?: string
   placeholder: string
   activeFile?: string
   contextUsage?: ReactNode
@@ -61,6 +62,7 @@ export function AgentComposer({
   hasPendingContent = false,
   readPastedImage,
   disabled,
+  editorLabel = 'Message Agent',
   placeholder,
   activeFile,
   tools,
@@ -73,6 +75,8 @@ export function AgentComposer({
   skills = [],
   references = [],
   onSelectSuggestion,
+  onSuggestionApplied,
+  suggestionListLabel,
   completionConfig,
   onCompletionQuery,
   completionFeedback,
@@ -134,7 +138,7 @@ export function AgentComposer({
       {/* The maintained editor owns composition, selection and undo; the host owns the draft. */}
       <ComposerCompletionEditor
         active={active}
-        aria-label="Message Agent"
+        aria-label={editorLabel}
         {...(insertionRef ? { insertionRef } : {})}
         disabled={disabled}
         value={value}
@@ -146,6 +150,8 @@ export function AgentComposer({
         {...(onCompletionQuery ? { onCompletionQuery } : {})}
         {...(completionFeedback ? { completionFeedback } : {})}
         {...(onSelectSuggestion ? { onSelectSuggestion } : {})}
+        {...(onSuggestionApplied ? { onSuggestionApplied } : {})}
+        {...(suggestionListLabel ? { suggestionListLabel } : {})}
         onKeyDown={(event, caret, selectionEmpty, suggestionsOpen) => {
           // No !isWorking guard: a running Agent can be steered. Enter submits whenever the surface allows
           // a submit and there is text; delivery (and codex's mid-turn refusal) is Core's call, not the

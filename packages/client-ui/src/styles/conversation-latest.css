@@ -1,0 +1,18 @@
+.conversation-latest-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 28px;
+  padding: var(--sp-1) var(--sp-3);
+  border: 0;
+  border-radius: 999px;
+  color: var(--text);
+  background: var(--surface-2);
+  box-shadow: var(--elev-1);
+  font-size: var(--fs-meta);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.conversation-latest-button:hover { background: var(--surface-3); }
+.conversation-latest-button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 2px; }
+@media (pointer: coarse) { .conversation-latest-button { min-height: 44px; } }

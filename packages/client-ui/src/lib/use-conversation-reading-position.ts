@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { initFollowState, onContentChange, onScroll, type ScrollGeometry } from '@agentmux/client-ui/activity-autoscroll'
-import { markProgrammaticReadingScroll, consumeProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
-import { conversationReadingAnchor, restoreConversationAnchor } from '@agentmux/client-ui/conversation-reading-anchor'
-import type { ConversationReadingGeometry } from '@agentmux/client-ui/conversation-body-work'
-import type { ConversationRecord } from '@agentmux/client-ui/conversation-records'
+import { initFollowState, onContentChange, onScroll, type ContentSignature, type ScrollGeometry } from './activity-autoscroll.js'
+import { markProgrammaticReadingScroll, consumeProgrammaticReadingScroll } from './reading-scroll.js'
+import { conversationReadingAnchor, restoreConversationAnchor } from './conversation-reading-anchor.js'
+import type { ConversationReadingGeometry } from './conversation-body-work.js'
 
-/** DOM reading intent for this exact mounted Session; the original Reader owns all messages. */
-export function useMoteSessionReading(identity: string, active: boolean) {
+export type ConversationReadingPosition = { anchor: ReturnType<typeof conversationReadingAnchor>; following: boolean }
+
+/** One mounted reading position. The caller owns its records, pagination and saved position. */
+export function useConversationReadingPosition(identity: string, active: boolean, saved?: ConversationReadingPosition,
+  onPosition?: (position: ConversationReadingPosition) => void) {
   const viewport = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null), tail = useRef<HTMLDivElement>(null)
-  const state = useRef(initFollowState()), source = useRef(identity)
-  const anchor = useRef<ReturnType<typeof conversationReadingAnchor>>(null), physical = useRef<ScrollGeometry | null>(null)
+  const state = useRef({ ...initFollowState(), following: saved?.following ?? true }), source = useRef(identity)
+  const anchor = useRef(saved?.anchor ?? null), physical = useRef<ScrollGeometry | null>(null)
+  const positionChanged = useRef(onPosition); positionChanged.current = onPosition
   const releaseHeld = useRef<() => void>(() => {}), resumeAtBottom = useRef<() => void>(() => {})
   const [atTail, setAtTail] = useState(true)
   if (source.current !== identity) {
-    source.current = identity; state.current = initFollowState(); anchor.current = null; physical.current = null
+    source.current = identity; state.current = { ...initFollowState(), following: saved?.following ?? true }; anchor.current = saved?.anchor ?? null; physical.current = null
   }
+  const save = useCallback(() => positionChanged.current?.({ anchor: anchor.current, following: state.current.following }), [])
   const readingHeight = useCallback((node: HTMLElement) => Math.max(node.clientHeight, tail.current
     ? node.scrollTop + tail.current.getBoundingClientRect().top - node.getBoundingClientRect().top : node.scrollHeight), [])
   const atMessageTail = useCallback(() => {
@@ -47,7 +51,7 @@ export function useMoteSessionReading(identity: string, active: boolean) {
     state.current = { ...state.current, lastScrollTop: node.scrollTop }
     physical.current = rawGeometry(); syncPosition()
   }, [rawGeometry, readingHeight, syncPosition])
-  const detach = useCallback(() => { state.current = { ...state.current, following: false }; capture(); syncPosition() }, [capture, syncPosition])
+  const detach = useCallback(() => { state.current = { ...state.current, following: false }; capture(); syncPosition(); save() }, [capture, syncPosition, save])
   const latest = useCallback(() => {
     const node = viewport.current, selection = node?.ownerDocument.defaultView?.getSelection()
     if (node && selected() && selection?.rangeCount) {
@@ -55,8 +59,8 @@ export function useMoteSessionReading(identity: string, active: boolean) {
       if (!node.contains(range.startContainer) || !node.contains(range.endContainer)) return false
       selection.removeAllRanges()
     }
-    anchor.current = null; state.current = { ...state.current, following: true }; pin(); return true
-  }, [pin, selected])
+    anchor.current = null; state.current = { ...state.current, following: true }; pin(); save(); return true
+  }, [pin, selected, save])
   const beforeCommit = useCallback(() => {
     if (selected()) { detach(); return false }
     if (!state.current.following) capture()
@@ -87,7 +91,11 @@ export function useMoteSessionReading(identity: string, active: boolean) {
           : onScroll(state.current, readable)
       const tailAbove = tail.current && tail.current.getBoundingClientRect().top < node.getBoundingClientRect().top - 1
       if (selected() || tailAbove || !wasFollowing && !atMessageTail()) state.current = { ...state.current, following: false }
-      if (programmatic !== 'restore') capture()
+      if (programmatic !== 'restore') {
+        if (state.current.following) anchor.current = null
+        else capture()
+        save()
+      }
       syncPosition()
       if (!wasFollowing && state.current.following && !programmatic && !clamp) resumeAtBottom.current()
     }
@@ -99,18 +107,20 @@ export function useMoteSessionReading(identity: string, active: boolean) {
     node.addEventListener('scroll', scroll, { passive: true }); node.addEventListener('click', disclose, true)
     node.ownerDocument.addEventListener('selectionchange', selection)
     return () => { node.removeEventListener('scroll', scroll); node.removeEventListener('click', disclose, true); node.ownerDocument.removeEventListener('selectionchange', selection) }
-  }, [active, identity, rawGeometry, readingHeight, atMessageTail, capture, detach, selected, syncPosition])
-  const committed = useCallback((records: readonly ConversationRecord[]) => {
+  }, [active, identity, rawGeometry, readingHeight, atMessageTail, capture, detach, selected, syncPosition, save])
+  const committed = useCallback((signature: ContentSignature) => {
     if (!active) return
-    const end = records.at(-1)
-    const decision = onContentChange(state.current, { itemCount: records.length, lastItemId: end?.id ?? null,
-      lastItemLength: end?.contentParts.reduce((length, part) => length + Object.values(part).reduce<number>((size, value) => size + (typeof value === 'string' ? value.length : 0), 0), 0) ?? 0 })
+    const decision = onContentChange(state.current, signature)
     state.current = decision.state
     if (selected()) detach()
     else if (decision.scrollToBottom) pin()
     else if (!state.current.following) restore()
     syncPosition()
   }, [active, selected, detach, pin, restore, syncPosition])
-  useLayoutEffect(() => { if (active && state.current.following) pin(); else if (active) syncPosition() }, [identity, active, pin, syncPosition])
-  return { viewport, content, tail, readingGeometry, beforeCommit, releaseHeld, resumeAtBottom, committed, atTail, detach, latest }
+  const layoutChanged = useCallback(() => {
+    if (state.current.following && !selected()) pin()
+    else restore()
+  }, [pin, restore, selected])
+  useLayoutEffect(() => { if (active && state.current.following) pin(); else if (active) restore() }, [identity, active, pin, restore])
+  return { viewport, content, tail, readingGeometry, beforeCommit, releaseHeld, resumeAtBottom, committed, layoutChanged, atTail, detach, latest }
 }
