@@ -12,6 +12,7 @@ import { createClientUiRoot } from './helpers/client-ui-render'
 import { activityReadingProps } from './helpers/activity-reading-props'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { api } from '../src/renderer/src/lib/api'
+import { activityCapability } from '../src/renderer/src/lib/agent-observation'
 
 const closes: Array<() => unknown | Promise<unknown>> = []
 afterEach(async () => { window.getSelection()?.removeAllRanges(); for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
@@ -46,6 +47,21 @@ async function fixture() {
   }
   return { ...f, host, root, item, draw, openGroup, copied }
 }
+
+it('shows structured Run activity independently of the default Provider timeline', async () => {
+  const f = await fixture()
+  const original = (await api.sessions.snapshot()).sessions.find(session => session.kind === 'agent')!
+  const capabilities = { ...original.capabilities, timeline: 'unavailable' as const }
+  const draw = async (structuredPromptInput: true | undefined) => act(async () => f.root.render(
+    <ActivityView {...activityReadingProps({ control: { hostId: 'local', agentSessionId: f.item.agentSessionId } })}
+      capability={activityCapability({ capabilities, ...(structuredPromptInput ? { structuredPromptInput } : {}) })} />))
+  await draw(undefined)
+  await f.openGroup()
+  expect(f.host.textContent).toContain('This executor does not provide structured activity.')
+  await draw(true)
+  expect(f.host.textContent).not.toContain('This executor does not provide structured activity.')
+  expect(f.host.querySelector('[data-observation-step-id]')).not.toBeNull()
+})
 
 it.each([true, false])('reads the same original process through %s Desktop/shared renderer, with bounded diff and complete Copy', async desktop => {
   const f = await fixture(); await f.draw(desktop); await f.openGroup()
