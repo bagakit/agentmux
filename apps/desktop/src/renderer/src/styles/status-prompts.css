@@ -76,8 +76,10 @@
 .agent-native-information__session dd { margin: 0; color: var(--text); font-size: var(--fs-meta); font-weight: 560; overflow-wrap: anywhere; }
 .agent-native-information small { display: block; color: var(--text-3); font-size: var(--fs-micro); font-weight: 400; }
 .agent-native-information__limits { display: grid; gap: var(--sp-3); padding-block: var(--sp-1); }
-.agent-native-information__limits h3 { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-2); margin: 0; color: var(--text-3); font-size: var(--fs-micro); font-weight: 500; }
-.agent-native-information__limits h3 strong { min-width: 0; color: var(--text-2); font-weight: 560; text-align: end; overflow-wrap: anywhere; }
+.agent-native-information__limits h3, .agent-native-information__goal h3 { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-2); margin: 0; color: var(--text-3); font-size: var(--fs-micro); font-weight: 500; }
+.agent-native-information__limits h3 strong, .agent-native-information__goal h3 strong { min-width: 0; color: var(--text-2); font-weight: 560; text-align: end; overflow-wrap: anywhere; }
+.agent-native-information__goal { display: grid; gap: var(--sp-1); min-width: 0; padding-block: var(--sp-1); }
+.agent-native-information__goal p { margin: 0; color: var(--text); font-size: var(--fs-meta); white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-native-information__limit { display: grid; gap: var(--sp-1); }
 .agent-native-information__limit > div { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-3); font-size: var(--fs-meta); }
 .agent-native-information__limit > div > span { min-width: 0; overflow-wrap: anywhere; }

@@ -9903,13 +9903,16 @@ export class AgentMuxClient {
         if (!matchesProviderNativeSessionTarget(handle, current.nativeHandle) || !isDeepStrictEqual(current.nativeActor, session.nativeActor)) return current
         const latest = this.retainedNativeInformation(current)
         const recoveryInformation = latest && latest.snapshot.observedAt > observed.observedAt ? latest : {
-          run: current.run, snapshot: observed, ...(current.nativeActor ? { actorId: current.nativeActor.actorId } : {}) }
+          run: current.run, snapshot: keepGoal ? { ...observed, nativeGoal: lastGoal } : observed,
+          ...(current.nativeActor ? { actorId: current.nativeActor.actorId } : {}) }
         return { ...current, recoveryInformation }
       })
       current = saved
       snapshot = this.retainedNativeInformation(saved)?.snapshot ?? null
     } else if (failed) issue = { code: 'AGENT_INFORMATION_READ_UNAVAILABLE', message: 'Native information could not be refreshed. Any retained sample keeps its original observation time.' }
     this.publishSession(current)
+        const lastGoal = latest?.snapshot.sourceId === observed.sourceId ? latest.snapshot.nativeGoal : undefined
+        const keepGoal = lastGoal && !observed.nativeGoal && observed.issues.some(issue => issue.field === 'nativeGoal')
     return structuredClone<AgentInformationInspection>({ kind: 'information', target, snapshot, configuration: this.retainedNativeConfiguration(current), ...(issue ? { issue } : {}) })
   }
 

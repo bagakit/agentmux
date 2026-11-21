@@ -1,4 +1,4 @@
-import type { AgentConfigurationSnapshot, AgentContextWindowUsage, AgentInformationLimit, AgentInformationSnapshot, AgentTurnUsage } from '@agentmux/core'
+import type { AgentConfigurationSnapshot, AgentContextWindowUsage, AgentInformationLimit, AgentInformationNativeGoal, AgentInformationSnapshot, AgentTurnUsage } from '@agentmux/core'
 import { agentCurrentModel, agentModelOption } from '@agentmux/core/agent-information'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentSessionControl } from '../../../shared/contracts'
@@ -7,6 +7,11 @@ import { useAgentNativeInformation } from '../lib/use-agent-native-information'
 
 const RefreshIcon = semanticIconComponent('action.refresh')
 const quotaPercent = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
+const counts = new Intl.NumberFormat()
+const goalStatus: Record<NonNullable<AgentInformationNativeGoal['goal']>['status'], string> = {
+  active: 'Active', paused: 'Paused', blocked: 'Blocked', usageLimited: 'Usage limited',
+  budgetLimited: 'Budget limited', complete: 'Complete'
+}
 
 function sampleAge(observedAt: number, now: number) {
   const minutes = Math.floor((now - observedAt) / 60_000)
@@ -40,9 +45,14 @@ export function AgentNativeInformation({ information: retained, configuration, c
     ? { id: option.currentValue, name: option.choices.find(choice => choice.value === option.currentValue)?.name }
     : !model && information?.issues.some(item => item.field === 'model') ? information.model : undefined
   const context = contextWindowUsage ?? usage?.context, used = contextUsedPercent(context)
-  const missing = information?.issues.filter(item => item.field !== 'configuration' && !(lastModel && item.field === 'model')) ?? []
+  const missing = information?.issues.filter(item => item.field !== 'configuration' && item.field !== 'nativeGoal' && !(lastModel && item.field === 'model')) ?? []
   const limits = information?.limits ?? []
   const observed = information && new Date(information.observedAt)
+  const goalSample = information?.nativeGoal
+  const goalIssue = information?.issues.find(item => item.field === 'nativeGoal')
+  const lastGoal = goalSample && (goalIssue || issue) ? new Date(goalSample.observedAt) : undefined
+  const goal = goalSample?.goal
+  const goalState = goal && goalStatus[goal.status]
   return <section className="agent-native-information" aria-label="Native Agent information" aria-busy={loading}>
     <dl className="agent-native-information__session">
       <div><dt>{lastModel ? 'Last model' : 'Model'}</dt><dd title={model?.id ?? lastModel?.id}>{model ? model.name ?? model.id : lastModel ? lastModel.name ?? lastModel.id : loading ? 'Reading…' : 'Not reported'}
@@ -50,6 +60,16 @@ export function AgentNativeInformation({ information: retained, configuration, c
       <div><dt>Context</dt><dd>{context && used !== null ? <><span>{used}% used</span>
         <small>{formatTokenCount(context.usedTokens)} / {formatTokenCount(context.capacityTokens)} tokens</small></> : 'Not reported'}</dd></div>
     </dl>
+    {goalSample || goalIssue ? <section className="agent-native-information__goal" aria-label="Native Goal">
+      <h3>Native Goal{goalState ? <strong>{lastGoal ? `Last seen ${goalState.toLowerCase()}` : goalState}</strong> : null}</h3>
+      {goal ? <>
+        <p>{goal.objective}</p>
+        <small>{counts.format(goal.tokensUsed)}{goal.tokenBudget === null ? ' tokens used' : ` / ${counts.format(goal.tokenBudget)} tokens`}</small>
+      </> : goalSample ? <small>{lastGoal ? 'No Goal on last read' : 'No Goal set'}</small> : null}
+      {lastGoal ? <small role="status" title={goalIssue?.message}>{goalIssue ? 'Refresh failed · ' : ''}Sampled{' '}
+        <time dateTime={lastGoal.toISOString()} title={lastGoal.toLocaleString()}>{sampleAge(lastGoal.getTime(), now)}</time></small> : null}
+      {goalIssue && !goalSample ? <small role="status">{goalIssue.message}</small> : null}
+    </section> : null}
     {information?.plan || limits.length ? <section className="agent-native-information__limits" aria-label="Account limits">
       <h3>Account limits{information?.plan ? <strong title="Subscription plan">{information.plan.name}</strong> : null}</h3>
       {limits.map(limit => {
@@ -72,7 +92,7 @@ export function AgentNativeInformation({ information: retained, configuration, c
       <span>{observed ? <>{loading ? 'Refreshing account' : 'Account snapshot'} <time dateTime={observed.toISOString()} title={observed.toLocaleString()}>{sampleAge(observed.getTime(), now)}</time></>
         : loading ? 'Reading account…' : 'Account snapshot unavailable'}</span>
       {control ? <button type="button" className="agent-native-information__refresh" aria-disabled={loading} data-loading={loading}
-        onClick={() => void refresh()} aria-label="Refresh Agent information" title={loading ? 'Reading account…' : 'Refresh account snapshot'}><RefreshIcon size={13} /></button> : null}
+        onClick={() => void refresh()} aria-label="Refresh Agent information" title={loading ? 'Reading Agent information…' : 'Refresh Agent information'}><RefreshIcon size={13} /></button> : null}
     </footer>
   </section>
 }

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { AgentProvider } from '../agent-provider.js'
-import type { AgentInformationIssue, AgentInformationLimit, AgentInformationSnapshot } from '../agent-information.js'
+import { parseAgentInformationNativeGoal, type AgentInformationIssue, type AgentInformationLimit, type AgentInformationNativeGoal, type AgentInformationSnapshot } from '../agent-information.js'
 import { connectCodexSessionControl } from './codex-session-control.js'
 
 const text = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && !/[\0\r\n]/u.test(value)
@@ -32,6 +32,28 @@ function rateWindows(value: unknown): AgentInformationLimit[] {
     }
   }
   return rows
+}
+
+type GoalRead = { sample: AgentInformationNativeGoal } | { issue: AgentInformationIssue }
+
+async function readThreadGoal(connection: Awaited<ReturnType<typeof connectCodexSessionControl>>, nativeSessionId: string): Promise<GoalRead> {
+  let value: unknown
+  try {
+    value = await connection.request('thread/goal/get', { threadId: nativeSessionId })
+  } catch (error) {
+    return record(error) && error.code === -32601
+      ? { issue: issue('nativeGoal', 'unsupported', 'AGENT_NATIVE_GOAL_UNSUPPORTED', 'The original native server does not provide Goal reads.') }
+      : { issue: issue('nativeGoal', 'unavailable', 'AGENT_NATIVE_GOAL_READ_FAILED', 'Reading the original native thread Goal failed.') }
+  }
+  try {
+    const observedAt = Date.now()
+    if (record(value) && value.goal === null) return { sample: { observedAt, goal: null } }
+    if (record(value) && record(value.goal) && value.goal.threadId === nativeSessionId) {
+      const { objective, status, tokenBudget, tokensUsed, timeUsedSeconds } = value.goal
+      return { sample: parseAgentInformationNativeGoal({ observedAt, goal: { objective, status, tokenBudget, tokensUsed, timeUsedSeconds } }) }
+    }
+  } catch { /* A malformed native reply is only a gap in the Goal observation. */ }
+  return { issue: issue('nativeGoal', 'unconfirmed', 'AGENT_NATIVE_GOAL_INVALID', 'The original native Goal response could not be confirmed.') }
 }
 
 export const readCodexInformation: NonNullable<AgentProvider['readInformation']> = async (context, nativeSessionId) => {
@@ -68,9 +90,19 @@ export const readCodexInformation: NonNullable<AgentProvider['readInformation']>
       }
     }
     const thread = await connection.assertCurrent()
+    const observedAt = Date.now()
     const model = text(thread.model) ? { id: thread.model, scope: 'next-turn' as const } : undefined
     if (!model) issues.push(issue('model', 'unconfirmed', 'AGENT_NATIVE_MODEL_UNCONFIRMED', 'The loaded original native thread has no confirmed model selection.'))
-    return { nativeSessionId, sourceId: connection.sourceId, observedAt: Date.now(),
-      ...(model ? { model } : {}), ...(plan ? { plan } : {}), ...(limits ? { limits } : {}), issues }
+    // Qualify the existing information first. An optional Goal read can contend for the
+    // same thread's native lane, so it must not consume their observation window.
+    let goal = await readThreadGoal(connection, nativeSessionId)
+    if ('sample' in goal) {
+      try { await connection.assertCurrent() }
+      catch { goal = { issue: issue('nativeGoal', 'unconfirmed', 'AGENT_NATIVE_GOAL_SOURCE_UNCONFIRMED', 'The original native Goal source could not be rechecked.') } }
+    }
+    if ('issue' in goal) issues.push(goal.issue)
+    return { nativeSessionId, sourceId: connection.sourceId, observedAt,
+      ...(model ? { model } : {}), ...(plan ? { plan } : {}), ...(limits ? { limits } : {}),
+      ...('sample' in goal ? { nativeGoal: goal.sample } : {}), issues }
   } finally { connection.dispose() }
 }

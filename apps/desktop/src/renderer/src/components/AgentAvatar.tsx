@@ -277,6 +277,7 @@ export function AgentAvatar({ label, onOpen, providerId, state, appearance, coun
     const region = anchor.closest('[data-workbench-region-id]')
     const composer = anchor.closest('.composer')
     const terminal = surface?.querySelector('.terminal-view__xterm')
+    const maxHeight = 400
     let frame = 0
     const place = () => {
       frame = 0
@@ -291,7 +292,7 @@ export function AgentAvatar({ label, onOpen, providerId, state, appearance, coun
       const maxRight = Math.min(window.innerWidth - 8, (regionBounds?.right ?? window.innerWidth) - 8)
       const width = Math.min(296, Math.max(0, maxRight - minLeft))
       face.style.width = `${width}px`
-      face.style.maxHeight = '360px'
+      face.style.maxHeight = `${maxHeight}px`
       delete face.dataset.compact
       const naturalHeight = face.getBoundingClientRect().height
       // Prefer the slot adjacent to the Composer if it fits. Short lower Regions may borrow room above.
@@ -299,7 +300,7 @@ export function AgentAvatar({ label, onOpen, providerId, state, appearance, coun
       const far = { top: farTop, bottom: farBottom }
       const slot = near && (near.bottom - near.top >= naturalHeight || near.bottom - near.top > far.bottom - far.top) ? near : far
       const availableHeight = Math.max(0, slot.bottom - slot.top)
-      face.style.maxHeight = `${Math.min(360, availableHeight)}px`
+      face.style.maxHeight = `${Math.min(maxHeight, availableHeight)}px`
       face.dataset.compact = String(availableHeight < 160)
       const bounds = face.getBoundingClientRect()
       face.style.left = `${Math.min(Math.max(minLeft, triggerBounds.right - bounds.width), maxRight - bounds.width)}px`
