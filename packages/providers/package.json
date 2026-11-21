@@ -12,6 +12,10 @@
     "node": ">=24.0.0"
   },
   "exports": {
+    "./acp/launch-options": {
+      "types": "./dist/acp/launch-options.d.ts",
+      "import": "./dist/acp/launch-options.js"
+    },
     "./antigravity/hook-response": {
       "types": "./dist/antigravity/hook-response.d.ts",
       "import": "./dist/antigravity/hook-response.js"
@@ -187,6 +191,18 @@
     "./hermes/provider": {
       "types": "./dist/hermes/provider.d.ts",
       "import": "./dist/hermes/provider.js"
+    },
+    "./pi/launch-options": {
+      "types": "./dist/pi/launch-options.d.ts",
+      "import": "./dist/pi/launch-options.js"
+    },
+    "./pi/rpc": {
+      "types": "./dist/pi/rpc.d.ts",
+      "import": "./dist/pi/rpc.js"
+    },
+    "./pi/rpc-actor": {
+      "types": "./dist/pi/rpc-actor.d.ts",
+      "import": "./dist/pi/rpc-actor.js"
     },
     "./pi/native-history": {
       "types": "./dist/pi/native-history.d.ts",
