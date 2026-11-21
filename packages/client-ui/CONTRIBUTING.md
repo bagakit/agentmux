@@ -28,6 +28,8 @@ Keep the dependency direction visible in both code and types. The application im
 
 ## Verify the experience
 
+Review each component being adopted in the library through the complete task in its real hosts, including behavior-preserving migrations. Check what people read first, whether the next action and its consequence are clear, and whether disclosure, cancellation, and recovery preserve focus, reading position, and unsaved input where applicable. Motion should clarify the change and settle when it ends. Record the behavior worth sharing and the differences that the host task needs.
+
 | When changing | Exercise | Inspect the result |
 | --- | --- | --- |
 | Input, focus or selection | Use the real consumer with its keyboard path. Exercise pointer, touch or IME composition where applicable. Open, cancel, reopen and change the subject mid-interaction. | Inspect the active element, selection, draft, accessible name and number of actions received by the caller. |
