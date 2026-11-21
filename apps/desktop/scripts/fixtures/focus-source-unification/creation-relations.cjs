@@ -32,15 +32,21 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   const expectReadableRoutes = async () => {
     await settle()
     assert.ok((await lines()).some(line => line.curve), 'The actual selected relationships use Bezier curves')
-    assert.deepEqual(await routeCollisions(), [], 'These routes have space to leave card text and headings clear')
     const approaches = await read(`[...document.querySelectorAll('.focus-creation-line')].map(line => {
       const length = line.getTotalLength()
-      const tip = line.getPointAtLength(length), stem = line.getPointAtLength(length - 12)
-      const dx = Math.abs(tip.x - stem.x), dy = Math.abs(tip.y - stem.y)
-      return { to: line.dataset.focusCreationTo, straight: Math.min(dx, dy) < .1 && Math.max(dx, dy) >= 11.9 }
+      const tip = line.getPointAtLength(length), before = line.getPointAtLength(length - .4)
+      const origin = line.ownerSVGElement.getBoundingClientRect()
+      const target = [...document.querySelectorAll('[data-focus-card-key]')].find(card => card.dataset.focusCardKey === line.dataset.focusCreationTo)
+      const box = target?.getBoundingClientRect(), x = tip.x + origin.left, y = tip.y + origin.top
+      const dx = tip.x - before.x, dy = tip.y - before.y
+      const sides = box && [[Math.abs(x - box.left), dx], [Math.abs(x - box.right), -dx], [Math.abs(y - box.top), dy], [Math.abs(y - box.bottom), -dy]]
+      const landing = sides?.sort((a, b) => a[0] - b[0])[0]
+      const curved = line.getAttribute('d').match(/[MCL]/g).at(-1) === 'C'
+      return { to: line.dataset.focusCreationTo, curved, facesTarget: landing?.[0] < 1 && landing?.[1] > .32 }
     })`)
-    assert.ok(approaches.length > 0 && approaches.every(approach => approach.straight),
-      'Each visible arrow has a distinct readable approach before its tip: ' + JSON.stringify(approaches))
+    assert.ok(approaches.length > 0 && approaches.every(approach => approach.curved && approach.facesTarget),
+      'Each visible arrow ends on a curve with a tangent aimed at the target edge: ' + JSON.stringify(approaches))
+    assert.deepEqual(await routeCollisions(), [], 'These routes have space to leave card text and headings clear')
   }
   const key = async (value, code) => {
     for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {

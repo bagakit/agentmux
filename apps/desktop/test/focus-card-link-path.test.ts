@@ -23,8 +23,11 @@ it('bows visibly between facing ports and points from the creator to the child',
   const path = focusCardLinkPath(creator, child, view, view, [])
   const samples = sampleDirectCurve(path)
   expect(samples[0]?.x).toBe(creator.left)
-  expect(samples.at(-1)?.x).toBeGreaterThanOrEqual(child.right + 12)
-  expect(path).toMatch(/ L 197 83$/)
+  expect(samples.at(-1)).toEqual({ x: child.right, y: 83 })
+  const [, , , , , , lastControlX, lastControlY] = path!.split(' ').map(Number)
+  expect(lastControlX).toBeGreaterThan(child.right)
+  expect(lastControlY).toBe(83)
+  expect(path).not.toContain(' L ')
   expect(Math.abs(samples[20]!.y - samples[0]!.y)).toBeGreaterThan(5)
 })
 
