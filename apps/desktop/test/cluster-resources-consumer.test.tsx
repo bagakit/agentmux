@@ -8,6 +8,7 @@ import type { HostRouteEdge } from '@agentmux/core/host-route'
 import { api } from '../src/renderer/src/lib/api.js'
 import { ClusterMachinesPane } from '../src/renderer/src/components/settings/ClusterMachinesPane.js'
 import { nodeTrendPoints } from '../src/renderer/src/components/settings/node-resource-view.js'
+import { useAppStore } from '../src/renderer/src/store.js'
 import { clusterResourceFixture } from './helpers/cluster-resource-fixture.js'
 
 const directory = resolve(process.env.AGENTMUX_CLUSTER_RESOURCE_EVIDENCE ?? '.local/state/mesh-cluster-overview/resources-proof')
@@ -167,6 +168,22 @@ it('shows the observed opening on its original saved Devices row without probing
   expect(diagnostics()).toBeNull()
   facts.push({ adopted: 'Gateway', failedCandidate: 'Direct LAN', phase: 'subscription', outcome: 'unconfirmed',
     resourceRequests: read.mock.calls.length, reorderedOpeningCleared: true })
+})
+
+it('confirms the original Runtime from a single saved device link without probing', async () => {
+  const link = 'https://gateway.example/'
+  const state = useAppStore.getState().meshDeviceLinks
+  cleanup.push(() => useAppStore.setState({ meshDeviceLinks: state }))
+  useAppStore.setState({ meshDeviceLinks: { draft: '', saved: [link] } })
+  const device = { id: 'saved-device', serverId: 'original-device', alias: 'Paired device',
+    routes: [{ url: link, gateway: 'Gateway' }] }
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ runtimeId: 'original-runtime', link })
+  const read = vi.spyOn(api.nodePublishing, 'call')
+  await act(async () => root.render(createElement(ClusterMachinesPane, { hosts: [], active: false, devices: [device] })))
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remote View for Paired device"]')!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith({ deviceLinks: [link] })
+  expect(useAppStore.getState().meshDeviceLinks.bindings?.[device.id]).toMatchObject({ runtimeId: 'original-runtime' })
+  expect(read).not.toHaveBeenCalled()
 })
 
 it('rejects a foreign resource revision after real Main sampling and keeps the original last sample and unrelated machine', async () => {

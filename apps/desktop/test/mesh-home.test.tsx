@@ -571,13 +571,14 @@ it('the Devices page opens the exact Remote View across saved Relay, SSH and Tai
   await dom.click('[data-cluster-host="selected-farm"] [aria-label^="Remote View for"]')
   open.mockRejectedValueOnce(new Error('Tailcat authentication needs its original key.'))
   await dom.click('[data-cluster-host="tailcat-device"] [aria-label^="Remote View for"]')
-  expect(open.mock.calls).toEqual([[url], [{ hostId: 'selected-farm' }], [{ hostId: 'tailcat-device' }]])
+  expect(open.mock.calls).toEqual([[{ deviceLinks: [url], expectedRuntimeId: 'neighbor-original-runtime' }],
+    [{ hostId: 'selected-farm' }], [{ hostId: 'tailcat-device' }]])
   expect(dom.container.querySelector('[data-cluster-host="tailcat-device"] [role="status"]')?.textContent).toContain('original key')
   await dom.click('.cluster-add-device')
   await dom.click('[data-mesh-add="relay"]')
   expect(dom.container.querySelector('.cluster-machines [aria-label="Device access link"]')).not.toBeNull()
   await dom.click('[data-mesh-add="tailcat"]')
-  expect(dom.container.querySelector('[data-resource-editor]')?.textContent).toContain('Tailcat address')
+  await vi.waitFor(() => expect(dom.container.querySelector('input[aria-label="Tailcat address"]')).not.toBeNull())
   expect(close).not.toHaveBeenCalled()
 })
 
