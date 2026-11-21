@@ -22,6 +22,6 @@ export default defineConfig({ ...owning, root,
     return source === code ? undefined : { code, map: null }
   } }],
   cacheDir: resolve(root, '.cache/survey-agent-return'),
-  test: { ...owning.test, globalSetup: [], include: ['apps/desktop/test/browser-presentation-resource.test.ts', 'apps/desktop/test/browser-presentation-selection.test.tsx'], passWithNoTests: false,
+  test: { ...owning.test, globalSetup: [], include: ['apps/desktop/test/browser-presentation-resource.test.ts', 'apps/desktop/test/browser-presentation-selection.test.tsx', 'apps/desktop/test/browser-initial-document.test.ts'], passWithNoTests: false,
     maxWorkers: 1, fileParallelism: false }
 })

@@ -16,7 +16,7 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const evidence = join(root, '.artifacts/survey-agent-return/native-runs', crypto.randomUUID())
 await mkdir(evidence, { recursive: true })
 const receipt = { schema: 'agentmux.survey-agent-return.native.v1', passed: false, evidence, sourceHead: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-  boundary: 'Private actual BrowserViewManager + production preload/API + BrowserPresentationStage/capture hook. Exact presentation IPC delegation; not whole App/GUI navigation, OS focus, VNC, compositor or installed application.', sources: {}, compiled: {}, frames: [] }
+  boundary: 'Private actual BrowserViewManager + production preload/API + BrowserPresentationStage/capture hook. Exact presentation IPC delegation; not whole App/GUI navigation, OS focus, VNC, compositor or installed application.', sources: {}, loadedSources: {}, compiled: {}, frames: [] }
 const inputs = new Map(), logs = []
 let temporary
 try {
@@ -44,7 +44,14 @@ try {
     builder.onLoad({ filter: /\.[cm]?[jt]sx?$/ }, async ({ path }) => {
       if (!path.startsWith(root + '/') || path.includes('/node_modules/')) return
       const bytes = await readFile(path); inputs.set(path, sha(bytes))
-      return { contents: bytes.toString(), loader: path.endsWith('.tsx') ? 'tsx' : path.endsWith('.ts') ? 'ts' : 'js' }
+      let code = bytes.toString()
+      const mutation = process.env.SURVEY_RETURN_MUTATION ? JSON.parse(process.env.SURVEY_RETURN_MUTATION) : null
+      if (mutation?.file === relative(root, path)) {
+        assert.equal(code.split(mutation.before).length, 2, 'One exact Native bearing mutation anchor required')
+        code = code.replace(mutation.before, mutation.after)
+      }
+      receipt.loadedSources[relative(root, path)] = sha(code)
+      return { contents: code, loader: path.endsWith('.tsx') ? 'tsx' : path.endsWith('.ts') ? 'ts' : 'js' }
     })
   } })
   const main = join(temporary, 'main.mjs'), preload = join(temporary, 'preload.cjs'), renderer = join(temporary, 'renderer.js')
@@ -62,14 +69,14 @@ try {
   const env = privatePackageSmokeEnvironment(process.env, { userData: join(temporary, 'user-data'), runtimeRoot: temporary, readyFile: join(temporary, 'ready.json') })
   delete env.AGENTMUX_DESKTOP_EXIT_AFTER_READY
   receipt.process = await runProbeProcess(require('electron'), [main, html, temporary, preload, evidence,
-    ...process.argv.slice(2).filter(argument => ['--http-only', '--arm-response-race', '--diagnose-physical'].includes(argument))], { cwd: root, env, temporaryRoot: temporary, timeoutMs: 60000, onLine: line => { logs.push(line); console.error(line) } })
+    ...process.argv.slice(2).filter(argument => ['--http-only', '--arm-response-race', '--diagnose-physical', '--agent-first'].includes(argument))], { cwd: root, env, temporaryRoot: temporary, timeoutMs: 60000, onLine: line => { logs.push(line); console.error(line) } })
   receipt.native = JSON.parse(await readFile(join(evidence, 'native.json'), 'utf8'))
   receipt.frames = await Promise.all(receipt.native.frames.map(async frame => {
     const bytes = await readFile(join(evidence, frame.file)); return { ...frame, sha256: sha(bytes), bytes: bytes.length }
   }))
   receipt.sourceAfter = Object.fromEntries(await Promise.all([...inputs].map(async ([file]) => [relative(root, file), sha(await readFile(file))])))
   assert.deepEqual(receipt.sourceAfter, receipt.sources, 'Actual loaded Source remains exactly this candidate')
-  assert.equal(receipt.process.exitCode, 0, 'Native producer exit'); assert.equal(receipt.native.passed, true, 'Two actual returned pixel protocols')
+  assert.equal(receipt.process.exitCode, 0, 'Native producer exit'); assert.equal(receipt.native.passed, true, 'Actual original page pixel protocols')
   receipt.passed = true
 } catch (error) { receipt.failure = { message: error.message, stack: error.stack, ...(error.probe ? { process: error.probe } : {}) } }
 finally {

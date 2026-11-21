@@ -304,6 +304,50 @@ it('prepares a never-selected source in a hidden native shell without covering t
   expect(f.addChildView).toHaveBeenLastCalledWith(f.source, 1)
   expect(f.views).toEqual([f.source])
 })
+it.each([true, false])('preserves the first passive Agent page size and its original background policy (%s)', async policy => {
+  const f = await fixture(), originalBounds = { ...f.source.getBounds() }
+  const entry = (f.manager as any).entries.get('browser')
+  entry.agent = { hostId: 'local', agentSessionId: 'original-agent' }
+  await f.manager.returnControl('browser')
+  await vi.waitFor(() => expect(f.manager.target('browser')?.control?.inputIsolation).toBe('isolated'))
+  const control = f.manager.target('browser')!.control
+  vi.spyOn(f.source.webContents, 'getBackgroundThrottling').mockReturnValue(policy)
+  const lease = f.register('agent-first')
+  const capture = f.manager.armPresentationCapture(f.app as never, f.frame as never, lease.leaseId)
+  expect(f.source.getBounds()).toMatchObject({ width: originalBounds.width, height: originalBounds.height })
+  expect(f.manager.target('browser')!.control).toEqual(control)
+  expect(f.source.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(policy)
+  expect(f.manager.nativeOwner('browser')).toBeUndefined()
+  expect(f.source.webContents.focus).not.toHaveBeenCalled()
+  f.request()
+  f.manager.ackPresentationCapture(f.app as never, f.frame as never, capture.captureId, { outcome: 'ready', trackIds: ['original-track'] })
+  f.manager.ackPresentationCapture(f.app as never, f.frame as never, capture.captureId, { outcome: 'presented', trackIds: ['original-track'] })
+  expect(f.source.getBounds()).toMatchObject({ width: originalBounds.width, height: originalBounds.height })
+  expect(f.manager.target('browser')!.control).toEqual(control)
+})
+
+it.each(['human', 'agent'] as const)('resizes an explicit layout host only while the original page is human-controlled (%s)', async owner => {
+  const f = await fixture(), originalBounds = { ...f.source.getBounds() }
+  if (owner === 'agent') {
+    const entry = (f.manager as any).entries.get('browser')
+    entry.agent = { hostId: 'local', agentSessionId: 'original-agent' }
+    await f.manager.returnControl('browser')
+    await vi.waitFor(() => expect(f.manager.target('browser')?.control?.inputIsolation).toBe('isolated'))
+  }
+  const control = f.manager.target('browser')!.control
+  const lease = f.manager.registerPresentation(f.app as never, f.frame as never,
+    { browserId: 'browser', occurrence: { ...occurrence('explicit-host'), layoutHost: true }, geometry }, f.identity())
+  const expected = owner === 'agent' ? originalBounds : geometry.bounds
+  expect(f.source.getBounds()).toMatchObject({ width: expected.width, height: expected.height })
+  const resized = { ...geometry.bounds, width: 320, height: 180 }
+  f.manager.updatePresentation(f.app as never, f.frame as never, lease.leaseId, { visible: true, bounds: resized })
+  const after = owner === 'agent' ? originalBounds : resized
+  expect(f.source.getBounds()).toMatchObject({ width: after.width, height: after.height })
+  expect(f.manager.target('browser')!.control).toEqual(control)
+  expect(f.manager.nativeOwner('browser')).toBeUndefined()
+  expect(f.source.webContents.focus).not.toHaveBeenCalled()
+})
+
 it('keeps the original Agent input shield with its physical capture parent and returns both to the logical workface', async () => {
   const f = await fixture(), lease = f.register('shield-parent')
   await f.manager.activatePresentation(f.app as never, f.frame as never, lease.leaseId, { kind: 'select', focus: 'preserve' })

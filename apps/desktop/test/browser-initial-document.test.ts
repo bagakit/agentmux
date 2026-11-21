@@ -144,6 +144,61 @@ const url='https://fixture.invalid/original'
 async function started(f:ReturnType<typeof fixture>) { await vi.waitFor(()=>expect(f.entry().activity.operation?.steps.length).toBeGreaterThan(0)) }
 
 describe('the original initial Browser document',()=>{
+  it('synchronizes after initial document readiness while keeping raw recovery available', async () => {
+    const f = fixture(), load = deferred()
+    native.Contents.beforeLoad = (_contents, requested) => requested === url ? load.promise : Promise.resolve()
+    await f.manager.create('original-browser', url, 'workspace')
+    const source = f.entry().view.webContents as InstanceType<typeof native.Contents>
+    source.setBackgroundThrottling.mockClear()
+    f.sendCommand.mockImplementation(async method => {
+      if (method === 'Runtime.evaluate') expect(source.setBackgroundThrottling.mock.calls).toEqual([[true]])
+      return { result: { value: 'original-document' } }
+    })
+    const pending = f.manager.runScript('original-browser', 'await cdp("Page.stopLoading"); return await js("original")')
+    await vi.waitFor(() => expect(f.sendCommand).toHaveBeenCalledWith('Page.stopLoading', {}))
+    expect(source.setBackgroundThrottling).not.toHaveBeenCalled()
+    load.resolve()
+    expect((await pending).outcome.kind).toBe('completed')
+    expect(source.setBackgroundThrottling).toHaveBeenCalledOnce()
+  })
+  it.each([true, false])('synchronizes the original policy once before admitted page calls (%s)', async policy => {
+    const f = fixture()
+    await f.manager.create('original-browser', url, 'workspace')
+    const source = f.entry().view.webContents as InstanceType<typeof native.Contents>
+    vi.spyOn(source, 'getBackgroundThrottling').mockReturnValue(policy)
+    source.setBackgroundThrottling.mockClear()
+    f.sendCommand.mockImplementation(async () => {
+      expect(source.setBackgroundThrottling.mock.calls).toEqual([[policy]])
+      return { result: { value: 'original-page' } }
+    })
+    const result = await f.manager.runScript('original-browser', 'await js("first"); return await js("second")')
+    expect(result.outcome.kind).toBe('completed')
+    expect(f.sendCommand).toHaveBeenCalledTimes(2)
+    expect(source.setBackgroundThrottling.mock.calls).toEqual([[policy]])
+  })
+  it.each(['get', 'set'] as const)('retains the original program and reports a native synchronization %s failure', async failed => {
+    const f = fixture()
+    await f.manager.create('original-browser', url, 'workspace')
+    const original = f.entry().view, source = original.webContents as InstanceType<typeof native.Contents>
+    const failure = () => { throw new Error('Original native policy synchronization unavailable') }
+    if (failed === 'get') vi.spyOn(source, 'getBackgroundThrottling').mockImplementationOnce(failure)
+    else source.setBackgroundThrottling.mockImplementationOnce(failure)
+    const report = await f.manager.runScript('original-browser', 'return await js("original")')
+    expect(report.outcome.kind).toBe('completed')
+    expect(report.runOperation.warning).toContain('Native viewport synchronization could not be confirmed')
+    expect(f.entry().activity.warning).toContain('Native viewport synchronization could not be confirmed')
+    const recorded = await f.manager.getOperation(report.runOperation.id)
+    expect(recorded?.warning).toContain('Native viewport synchronization could not be confirmed')
+    expect(recorded?.phase).toBe('completed')
+    expect(f.entry().view).toBe(original)
+    expect(source.dead).toBe(false)
+    expect(f.entry().runInFlight).toBe(false)
+    expect(f.entry().activeRun).toBeUndefined()
+    expect(f.session.detach).toHaveBeenCalledOnce()
+    expect(f.sendCommand).toHaveBeenCalledOnce()
+    expect((await f.manager.runScript('original-browser', 'return await js("next")')).outcome.kind).toBe('completed')
+    expect(f.entry().view).toBe(original)
+  })
   it.each([
     { name: 'responsive', viewport: 'responsive' as const },
     { name: 'custom', viewport: { width: 820, height: 1180, screenPosition: 'mobile' as const } }

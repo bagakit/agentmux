@@ -13,6 +13,7 @@ for (const [key, suffix] of [['home', 'home'], ['appData', 'app-data'], ['userDa
 app.on('window-all-closed', () => {})
 ipcMain.on('ui:themeBootstrap', event => { event.returnValue = null })
 const receipt: any = { passed: false, pid: process.pid, protocols: [], events: [], ipc: [], frames: [],
+  scenario: process.argv.includes('--agent-first') ? 'agent-first' : 'human-selected-return',
   boundary: 'Actual source BrowserPresentationStage + useBrowserPresentationCapture, original preload and BrowserViewManager. Narrow presentation IPC delegates original manager with exact sender/frame; not full App navigator/registerIpc or OS/compositor/hardware focus. Actual Browser program, real HTTP/file documents; no Session/Run or user pages.' }
 const diagnosePhysical = process.argv.includes('--diagnose-physical')
 const inspect = (read: () => unknown): any => { try { return read() } catch (error: any) { return { unavailable: error.message } } }
@@ -35,8 +36,9 @@ if (diagnosePhysical) {
   })
 }
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms))
-const document = `<!doctype html><meta charset="utf-8"><title>Original Agent-owned document</title><style>body{margin:0;background:rgb(220,40,60);color:white;font:22px system-ui}#paint{height:260px;padding:28px}input{font:20px system-ui;margin:16px;width:400px}</style><div id="paint">Original page · phase <span id="phase">0</span></div><input id="draft" aria-label="Original unsent input"><script>window.phase=0;window.setPhase=n=>{phase=n;document.querySelector('#phase').textContent=n;document.body.style.background=n%2?'rgb(30,180,90)':'rgb(220,40,60)'};</script>`
+const document = `<!doctype html><meta charset="utf-8"><title>Original Agent-owned document</title><style>body{margin:0;background:rgb(220,40,60);color:white;font:22px system-ui}#paint{height:260px;padding:28px}input{font:20px system-ui;margin:16px;width:400px}</style><div id="paint">Original page · phase <span id="phase">0</span></div><input id="draft" aria-label="Original unsent input"><script>window.phase=0;window.setPhase=n=>{phase=n;document.querySelector('#phase').textContent=n;document.body.style.background=n%2?'rgb(30,180,90)':'rgb(220,40,60)'};</script>` + (diagnosePhysical ? `<script>window.viewportTrace=[];const trace=name=>viewportTrace.push({name,at:Date.now(),time:performance.now(),innerWidth,innerHeight,devicePixelRatio,hidden:document.hidden});trace('bootstrap');for(const name of ['DOMContentLoaded','load','resize'])addEventListener(name,()=>trace(name));visualViewport?.addEventListener('resize',()=>trace('visualViewport.resize'));</script>` : '')
 let win: BrowserWindow, manager: BrowserViewManager, server: ReturnType<typeof createServer>, journal: BrowserOperationJournal
+let releaseInitialHttp: (() => void) | null = null
 let holdNextArm = false, releaseArm: (() => void) | null = null
 let heldArm: any = null
 const until = async (name: string, read: () => Promise<any>, timeout = 7000) => {
@@ -46,7 +48,11 @@ const until = async (name: string, read: () => Promise<any>, timeout = 7000) => 
 }
 app.whenReady().then(async () => {
   try {
-    server = createServer((_request, response) => { response.setHeader('Content-Type', 'text/html'); response.end(document) })
+    server = createServer((request, response) => {
+      const send = () => { response.setHeader('Content-Type', 'text/html'); response.end(document) }
+      if (process.argv.includes('--agent-first') && request.url === '/source') releaseInitialHttp = send
+      else send()
+    })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
     const port = (server.address() as any).port
     await writeFile(join(root!, 'source.html'), document)
@@ -78,7 +84,7 @@ app.whenReady().then(async () => {
           const result = method === 'registerPresentation'
             ? await manager.prepareForConsumption(args[0].browserId).then(() => manager.registerPresentation(event.sender, frame, args[0], { processId: frame.processId, frameToken: frame.frameToken }))
             : await (manager[method] as any).call(manager, event.sender, frame, ...args)
-          row.result = result; row.after = nativeState(args[0]?.browserId ?? currentId)
+          row.completedAt = Date.now(); row.result = result; row.after = nativeState(args[0]?.browserId ?? currentId)
           if (method === 'armPresentationCapture' && holdNextArm) {
             holdNextArm = false
             heldArm = { at: Date.now(), capture: result, originalArmCompleted: true, native: nativeState(currentId) }
@@ -95,7 +101,8 @@ app.whenReady().then(async () => {
     assert.equal(await win.webContents.executeJavaScript('Boolean(window.agentmux?.browser && window.agentmux?.ui)'), true, 'Original preload is available before the presentation scene')
     const protocols = process.argv.includes('--http-only') ? ['http'] : ['http', 'file']
     for (const protocol of protocols) {
-      try { await runProtocol(protocol, protocol === 'http' ? `http://127.0.0.1:${port}/source` : pathToFileURL(join(root!, 'source.html')).href) }
+      try { await (process.argv.includes('--agent-first') ? runAgentFirstProtocol : runProtocol)(protocol,
+        protocol === 'http' ? `http://127.0.0.1:${port}/source` : pathToFileURL(join(root!, 'source.html')).href) }
       catch (error: any) { receipt.protocols.at(-1).failure = { message: error.message, stack: error.stack } }
     }
     receipt.passed = receipt.protocols.length === protocols.length && receipt.protocols.every((row: any) => row.passed)
@@ -145,6 +152,151 @@ function shieldFacts(shield: any) {
       rawInputIsolation: entry?.inputIsolation ?? null, entryStillOwnsShield: entry?.inputShield === shield,
       currentSurfaceStillOwnsShield: manager ? (manager as any).inputSurfaces.get(shield.page)?.shield === shield : null }
   })
+}
+async function runAgentFirstProtocol(protocol: string, url: string) {
+  const id = currentId = `agent-first-${protocol}`, ipcStart = receipt.ipc.length
+  const row: any = { protocol, url, scenario: 'agent-first', passed: false, samples: [], frameChecks: [] }
+  receipt.protocols.push(row)
+  await manager.create(id, url, 'private-workspace', 'private-profile')
+  const entry = (manager as any).entries.get(id), source = entry.view.webContents, originalSession = source.session
+  const pageFacts = `({href:location.href,phase:window.phase,innerWidth,innerHeight,devicePixelRatio,
+    visualViewport:window.visualViewport?{width:visualViewport.width,height:visualViewport.height,scale:visualViewport.scale}:null,
+    draft:{value:document.querySelector('#draft').value,start:document.querySelector('#draft').selectionStart,end:document.querySelector('#draft').selectionEnd}})`
+  try {
+    row.created = nativeState(id)
+    assert.equal(row.created.bounds, null, 'Creation has no earlier native presentation bounds')
+    assert.equal(row.created.visible, false); assert.equal(row.created.inputLeaseId, null)
+    assert.equal(entry.presentationLeaseIds.size, 0, 'No Viewer precedes the Agent program')
+    const program = manager.runScript(id, `return await js(${JSON.stringify(`(()=>{const input=document.querySelector('#draft');input.value=${JSON.stringify(`unsent ${protocol} original`)};input.setSelectionRange(4,9);return ${pageFacts}})()`)})`)
+    if (protocol === 'http') {
+      await until('original program waiting for its initial HTTP document', async () =>
+        releaseInitialHttp && entry.initialDocument && entry.activity.operation?.steps.some((step: any) => step.method === 'js') ? true : null)
+      row.initialResponseHeldUntilProgramWaiting = true
+      releaseInitialHttp!(); releaseInitialHttp = null
+    }
+    row.program = await program
+    row.before = nativeState(id)
+    row.executionBefore = await source.executeJavaScript(pageFacts)
+    row.identity = { profileId: entry.storage.profileId, workspaceId: entry.workspaceId }
+    assert.equal(row.before.bounds, null, 'The Agent starts without prior setBounds')
+    assert.equal(row.before.visible, false); assert.equal(row.before.inputLeaseId, null)
+    assert.equal(row.before.control.owner, 'agent'); assert.equal(row.before.control.inputIsolation, 'isolated')
+    assert.equal(receipt.ipc.length, ipcStart, 'No presentation IPC or native selection preceded runScript')
+    assert.deepEqual(row.program.result, row.executionBefore, 'The original Agent program returns the original execution viewport and draft')
+    let state = { id, navigationId: entry.navigationId, control: manager.target(id)?.control, protocol,
+      visible: true, passive: false, inputSelected: false, viewerSize: { width: 720, height: 420 },
+      passiveLayoutHost: true, passiveSize: { width: 480, height: 240 } }
+    const show = () => win.webContents.executeJavaScript(`agentReturn.show(${JSON.stringify(state)})`)
+    const observeViewer = async (name: string, presentationId: string, expected: { width: number; height: number }, capture: boolean) => {
+      const facts = () => win.webContents.executeJavaScript(`agentReturn.facts(${JSON.stringify(presentationId)})`)
+      const geometry = await until(`${name} original Stage geometry ACK`, async () => {
+        const renderer = await facts()
+        const lease: any = [...(manager as any).presentationLeases.values()].find((value: any) =>
+          value.entry === entry && value.occurrence.presentationId === presentationId && value.geometry.visible)
+        return renderer.stage?.width === expected.width && renderer.stage?.height === expected.height &&
+          lease?.geometry.bounds.width === expected.width && lease.geometry.bounds.height === expected.height
+          ? { leaseId: lease.id, occurrence: lease.occurrence, geometry: lease.geometry, renderer } : null
+      })
+      // Observe the original static phase0 before any source JS or repaint after this Viewer change.
+      const firstFrame: any = { ready: false, beforeAnySourceReadOrMutation: true, samples: [] }
+      const deadline = Date.now() + 2200
+      do {
+        const observed = await facts(), video = observed.video, pixel = video?.pixel
+        const ready = video?.visible && video.rect.width > 0 && video.rect.height > 0 && video.readyState >= 2 && video.width > 0 &&
+          pixel && pixel[0] > 170 && pixel[1] < 100
+        firstFrame.samples.push({ at: Date.now(), ready: !!ready, observed })
+        if (ready) { firstFrame.ready = true; break }
+        await pause(60)
+      } while (Date.now() < deadline)
+      const sample: any = { name, at: Date.now(), ...geometry, firstFrame, native: nativeState(id) }
+      if (capture) {
+        sample.paint = await Promise.race([win.webContents.executeJavaScript('agentReturn.nextPaint()'), pause(2200).then(() => ({ twoFramesUnconfirmed: true }))])
+        const picture = await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })
+        const filename = `${protocol}-agent-first-${name}.png`
+        await writeFile(join(evidence!, filename), picture.toPNG())
+        const renderer = await facts(), size = picture.getSize(), bounds = win.getContentBounds(), stage = renderer.stage
+        const x = Math.round((stage.x + stage.width * .5) * size.width / bounds.width)
+        const y = Math.round((stage.y + stage.height * .2) * size.height / bounds.height)
+        const bitmap = picture.toBitmap(), offset = (y * size.width + x) * 4
+        sample.visibleFrame = { imageSize: size, windowContentBounds: bounds, point: { x, y },
+          rgba: [bitmap[offset + 2], bitmap[offset + 1], bitmap[offset], bitmap[offset + 3]], renderer }
+        receipt.frames.push({ file: filename, pid: process.pid, document: win.webContents.id, originalGuest: source.id,
+          presentationId, method: 'Actual Renderer capturePage after original two rAF and static Receiver oracle; non-OS/non-composited' })
+      }
+      sample.document = await source.executeJavaScript(pageFacts)
+      row.samples.push(sample)
+      row.frameChecks.push({ name, matched: firstFrame.ready })
+      return sample
+    }
+    await show()
+    await observeViewer('passive', `survey:${id}`, state.viewerSize, true)
+    // This is the same explicit layoutHost contract used by ConversationCapsule.
+    // It registers only after the ordinary passive arm, so it cannot mask the null-bounds branch.
+    state = { ...state, visible: false, passive: true }
+    await show()
+    const layoutHost = await observeViewer('layout-host', `passive:${id}`, state.passiveSize, false)
+    const resizeIpcStart = receipt.ipc.length
+    state = { ...state, passiveSize: { width: 360, height: 180 } }
+    await show()
+    const resized = await observeViewer('layout-host-resized', `passive:${id}`, state.passiveSize, true)
+    row.layoutHostResize = { sameLease: layoutHost.leaseId === resized.leaseId,
+      updates: receipt.ipc.slice(resizeIpcStart).filter((call: any) => call.method === 'updatePresentation' && call.args[0] === layoutHost.leaseId) }
+    state = { ...state, passive: false }
+    await show()
+    await until('Agent-first viewers release their capture', async () => !entry.captureId)
+    row.after = nativeState(id)
+    row.afterDocument = await source.executeJavaScript(pageFacts)
+    if (diagnosePhysical) row.pageTrace = await source.executeJavaScript('window.viewportTrace')
+    row.original = { sameContents: source.id === row.before.contents, sameSession: source.session === originalSession,
+      sameProfile: entry.storage.profileId === row.identity.profileId, sameWorkspace: entry.workspaceId === row.identity.workspaceId }
+    row.presentationCalls = receipt.ipc.slice(ipcStart)
+    row.preparations = row.presentationCalls.filter((call: any) => call.method === 'armPresentationCapture' && call.after?.physical.capture?.preparingSource)
+      .map((call: any) => ({ at: call.at, captureId: call.result.captureId, native: call.after }))
+    assert.ok(Object.values(row.original).every(value => value === true), 'Passive Viewers retain the original Browser, session and resource identity')
+    assert.equal(row.presentationCalls.some((call: any) => call.method === 'activatePresentation'), false, 'Passive Viewers never select native input')
+    assert.equal(row.layoutHostResize.sameLease, true, 'Viewer resize updates the same explicit layout host lease')
+    assert.ok(row.layoutHostResize.updates.some((call: any) => call.args[1]?.visible && call.args[1].bounds.width === 360 && call.args[1].bounds.height === 180),
+      'The actual Stage ResizeObserver updates the original layoutHost through production IPC')
+    assert.equal(layoutHost.occurrence.layoutHost, true, 'An explicit layoutHost reaches the original manager')
+    assert.notDeepEqual(row.samples[0].geometry.bounds, layoutHost.geometry.bounds)
+    assert.notDeepEqual(layoutHost.geometry.bounds, resized.geometry.bounds)
+    const size = (bounds: any) => ({ width: bounds.width, height: bounds.height })
+    // Responsive capture can change the page's observed DPR with its actual track density.
+    // Keep that raw observation; it is separate from layout, viewport policy and draft preservation.
+    const layout = ({ devicePixelRatio: _density, ...facts }: any) => facts
+    row.densityObservations = { before: row.executionBefore.devicePixelRatio, after: row.afterDocument.devicePixelRatio,
+      viewers: row.samples.map((sample: any) => ({ name: sample.name, page: sample.document.devicePixelRatio,
+        tracks: sample.firstFrame.samples.at(-1)?.observed.video?.tracks })) }
+    const originalShield = row.before.physical.shield.shield.contents
+    assert.ok(row.preparations.length > 0, 'The original Agent-owned capture preparation is observed')
+    for (const prepared of row.preparations) {
+      const physical = prepared.native.physical, shield = physical.shield, parent = physical.source.parents[0]
+      assert.equal(physical.rawInputIsolation, 'isolated'); assert.equal(shield.isolated, true)
+      assert.equal(prepared.native.control.inputIsolation, 'isolated'); assert.equal(shield.shield.contents, originalShield)
+      assert.equal(physical.source.parents.length, 1); assert.equal(shield.shield.parents.length, 1)
+      assert.equal(parent.id, physical.capture.preparationWindow.id); assert.equal(shield.shield.parents[0].id, parent.id)
+      assert.equal(shield.shield.parents[0].index, parent.index + 1)
+      assert.deepEqual(size(prepared.native.viewBounds), size(row.before.viewBounds), 'Capture uses the original Agent native size, not the first Viewer')
+    }
+    for (const sample of [...row.samples, { name: 'viewers-hidden', native: row.after, document: row.afterDocument }]) {
+      assert.deepEqual(size(sample.native.viewBounds), size(row.before.viewBounds), `${sample.name}: original native execution dimensions`)
+      assert.deepEqual(layout(sample.document), layout(row.executionBefore), `${sample.name}: original CSS viewport, draft and caret`)
+      assert.deepEqual(sample.native.control, row.before.control, `${sample.name}: original Agent control and isolation`)
+      assert.equal(sample.native.navigationId, row.before.navigationId); assert.deepEqual(sample.native.viewport, row.before.viewport)
+      assert.equal(sample.native.zoomFactor, row.before.zoomFactor); assert.equal(sample.native.inputLeaseId, null)
+      assert.equal(sample.native.visible, false, 'A passive Viewer does not become the native input presentation')
+      assert.equal(sample.native.physical.shield.shield.contents, originalShield); assert.equal(sample.native.physical.shield.isolated, true)
+      assert.equal(sample.native.physical.rawInputIsolation, 'isolated')
+      assert.equal(sample.native.physical.source.backgroundThrottling, row.before.physical.source.backgroundThrottling, 'Viewer size does not change page policy')
+      if (sample.firstFrame) assert.equal(sample.firstFrame.ready, true, `${sample.name}: original static Receiver pixels before source reads`)
+      if (sample.visibleFrame) assert.ok(sample.visibleFrame.rgba[0] > 170 && sample.visibleFrame.rgba[1] < 100,
+        `${sample.name}: the actual Renderer PNG contains the original red document`)
+    }
+    row.passed = true
+  } finally {
+    await win.webContents.executeJavaScript('agentReturn.show(null)'); await pause(200)
+    await manager.close(id)
+  }
 }
 async function runProtocol(protocol: string, url: string) {
   const id = currentId = `original-${protocol}`, row: any = { protocol, url, passed: false, phases: [], frameChecks: [] }
