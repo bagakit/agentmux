@@ -331,11 +331,13 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
       </dl>}
     </div>}
     <div id={detailsId} className="cluster-machine-details" hidden={!expanded}>
-      {expanded && <>
+      {expanded && <div className="cluster-machine-detail-surface">
         <div className="cluster-machine-detail-grid">
           <section aria-label="Connections">
-            <h4>Connections</h4>
-            {observedOpening && usedCarrier ? <dl aria-label="Remote View opening" className="cluster-machine-facts">
+            <header className="cluster-machine-detail-heading">
+              <h4><SemanticIcon name="object.network" size={15} aria-hidden="true" />Connections</h4>
+            </header>
+            {observedOpening && usedCarrier ? <dl aria-label="Remote View opening" className="cluster-machine-facts cluster-machine-opening">
               <dt>Remote View used</dt><dd>{usedCarrier}</dd>
               {observedOpening.failures?.map(failure => {
                 const route = routeLabels[failure.candidate]
@@ -348,7 +350,7 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
               {machine.hosts.map(connection => <li className="cluster-machine-path" key={connection.id}>
                 <span><strong>{hostTransportLabel(connection)}</strong><small>{hostConnectionSummary(connection)}</small></span>
                 <div className="cluster-machine-path-actions">
-                  {onConnections ? <Button data-manage-connection={connection.id} aria-label={`Manage ${connection.label}`} onClick={() => onConnections(connection.id)}>Manage</Button> : null}
+                  {onConnections ? <Button className="cluster-machine-detail-quiet" data-manage-connection={connection.id} aria-label={`Manage ${connection.label}`} onClick={() => onConnections(connection.id)}>Manage</Button> : null}
                   {connection.kind === 'ssh' && (mixed || connection !== host || primaryLink) ? <Button disabled={opening}
                     onClick={() => void openRemoteView(hostTarget(connection))}>Remote View via {hostTransportLabel(connection)}</Button> : null}
                 </div>
@@ -366,11 +368,13 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
             </ul>
           </section>
           <section aria-label="Resources">
-            <header className="cluster-machine-resource-heading"><h4>Resources</h4>
-              <Button disabled={reading} onClick={onRefresh} aria-label={`Refresh ${label}`}>{reading ? 'Reading…' : 'Refresh'}</Button></header>
+            <header className="cluster-machine-detail-heading"><h4><SemanticIcon name="object.performance" size={15} aria-hidden="true" />Resources</h4>
+              <Button className="cluster-machine-detail-quiet" disabled={reading} onClick={onRefresh} aria-label={`Refresh ${label}`}>
+                <SemanticIcon name="action.refresh" size={13} aria-hidden="true" />{reading ? 'Reading…' : 'Refresh'}
+              </Button></header>
             {reply?.status === 'withheld' ? <p>This device does not publish system resources.</p> : null}
             {hostIssue ? <p className="cluster-machine-detail-issue">{hostIssue}</p> : null}
-            {sample ? <dl className="cluster-machine-facts">
+            {sample ? <dl className="cluster-machine-facts cluster-machine-resource-facts">
               <dt>CPU</dt><dd>{cpu != null ? `${cpu.toFixed(1)}%` : sample.cpu.state === 'unavailable' ? 'CPU source unavailable' : 'Waiting for a compatible CPU interval'}</dd>
               <dt>Memory</dt><dd>{memory ? `${bytes(memory.totalBytes - memory.freeBytes)} of ${bytes(memory.totalBytes)} used` : 'Memory source unavailable'}</dd>
               <dt>Storage</dt><dd>{volume ? `${bytes(volume.availableBytes)} available of ${bytes(volume.totalBytes)}` : 'Volume source unavailable'}</dd>
@@ -394,7 +398,7 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
           {row?.read?.earlierIssue ? <p>Earlier resource route: {row.read.earlierIssue}</p> : null}
           {details.map((value, index) => <p key={index}>{value.state === 'unavailable' ? value.message : ''}</p>)}
         </details>
-      </>}
+      </div>}
     </div>
   </article>
 }
