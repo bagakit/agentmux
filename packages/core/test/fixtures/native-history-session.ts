@@ -35,7 +35,17 @@ export async function nativeHistoryFixture(
     physicalReads.push(reading)
     return reading
   })
-  const client = new core.AgentMuxClient({ store })
+  // The public queue override takes precedence over an explicitly supplied
+  // Session store. Bind the fixture's queue during synchronous construction.
+  const inheritedQueue = process.env.AGENTMUX_MESSAGE_QUEUE_PATH
+  let client: InstanceType<typeof core.AgentMuxClient>
+  try {
+    process.env.AGENTMUX_MESSAGE_QUEUE_PATH = join(root, 'global-messages.ndjson')
+    client = new core.AgentMuxClient({ store })
+  } finally {
+    if (inheritedQueue === undefined) delete process.env.AGENTMUX_MESSAGE_QUEUE_PATH
+    else process.env.AGENTMUX_MESSAGE_QUEUE_PATH = inheritedQueue
+  }
   const kernel = (client as unknown as { kernel: CtxmuxRunAdapter }).kernel
   const controls = ['start', 'input', 'resize', 'stop', 'attach', 'status'].map((name) => vi.spyOn(kernel, name as 'start'))
   return { root, path, storePath, store, session, client, controls, before,
