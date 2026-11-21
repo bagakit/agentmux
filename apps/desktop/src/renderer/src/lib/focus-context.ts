@@ -49,6 +49,7 @@ export type FocusContext = {
   recap: LauncherRecap | null | undefined
   detailIsRecap: boolean
   detailKind?: 'activity' | 'message' | 'service' | 'observation'
+  sourceIssueLabel?: string
   interruptionOnly?: true
   activitySemantic?: AgentObservation['semantic']
 }
@@ -422,7 +423,8 @@ function createFocusProjectionCache() {
         conversation = deferred ? undefined : focusConversationFacts(timeline, old)
         const next = agentContextWithConversation(session, timeline, name, workspace, topicId, conversation)
         if (lane === null) {
-          next.detail = 'Mote identity is not confirmed · ' + next.detail
+          next.sourceIssueLabel = 'Mote identity is not confirmed'
+          next.detail = `${next.sourceIssueLabel} · ${next.detail}`
           next.detailIsRecap = false
           next.detailKind = 'service'
           delete next.interruptionOnly

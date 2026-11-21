@@ -46,23 +46,24 @@ export function AgentContextContent({ context, metadata, identity, headingAccess
   // from a current reply or a working Agent.
   const recap = context.bucket !== 'attention' ? context.recap : null
   const interrupted = scanCard && context.interruptionOnly && !context.access
-  const quietObservation = scanCard && context.detailKind === 'observation' && !context.runUnobserved && !context.access?.issue
-    && context.processState === 'running'
-  const showActivity = !interrupted && !quietObservation && showsActivity(context, presentation)
+  const sourceIssue = context.sourceIssueLabel ?? (context.access?.issue ? 'Source unconfirmed' : undefined)
+  const service = context.detailKind === 'service', observation = context.detailKind === 'observation'
+  const recoveryStatus = interrupted || context.runUnobserved || Boolean(sourceIssue)
+  const statusOnly = scanCard && context.bucket !== 'attention' && (recoveryStatus || observation)
+  const showActivity = !scanCard && showsActivity(context, presentation)
   const mandatory = mandatoryAgentContextDetails(context, presentation)
   const status = mandatory ? 1 : disclosure?.status ?? 1, summary = mandatory ? 1 : disclosure?.summary ?? 1
   const avatar = identity ?? <AgentContextAvatar context={context} />
   const mode = context.kind === 'agent' && !context.access ? <AgentWorkModeBadge source={context} embedded /> : null
-  const shortStatus = interrupted || !recap && quietObservation
+  const shortStatus = scanCard && (service || recoveryStatus || observation)
   const stateHint = interrupted ? `Open session to view recovery options. ${context.detail}` :
-    context.detailKind === 'observation' ? context.detail : context.stateLabel
+    service || observation ? context.detail : context.stateLabel
   const state = <span className="focus-context__state" style={disclosure ? { opacity: status } : undefined} title={stateHint} aria-hidden={context.detailKind === 'observation' ? undefined : true}>
     <FocusContextStateMark context={context} animate={scanCard && animate} />
-    <small className={shortStatus ? 'focus-context__state-short' : undefined}>{presentation !== 'card' && context.detailKind === 'observation' ? context.detail : context.stateLabel}</small>
+    <small className={shortStatus ? 'focus-context__state-short' : undefined}>{scanCard && sourceIssue ? sourceIssue : presentation !== 'card' && observation ? context.detail : context.stateLabel}</small>
     {interrupted ? <span className="focus-context__recovery-route"><span>Open session</span><OpenWorkfaceIcon size={11} /></span> : null}
   </span>
-  const detail = interrupted || quietObservation ? null :
-    presentation !== 'card' && context.detailKind === 'observation' ? context.stateLabel : context.detail
+  const detail = statusOnly ? null : presentation !== 'card' && observation ? context.stateLabel : context.detail
   return <>
     {presentation === 'row' ? avatar : null}
     <span className="focus-context__copy">

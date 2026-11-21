@@ -213,7 +213,7 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
         <div className="agent-operation-feedback__quick-actions">
           {showTakeoverRail ? quickActions : null}
           <CompactOperationDetail operation={operation} active={active} open={open} onOpenChange={changeOpen} status={status}
-            iconOnly={showTakeoverRail} retainedOnly={retainedOnly} onAnimationEnd={onAnimationEnd}>{detail}</CompactOperationDetail>
+            align={compact ? 'end' : 'start'} iconOnly={showTakeoverRail} retainedOnly={retainedOnly} onAnimationEnd={onAnimationEnd}>{detail}</CompactOperationDetail>
           {!compact && takeover && canDismissTakeoverCardFeedback(takeover) ? <button type="button" className="icon-button" aria-label="关闭接手提示" title="关闭接手提示"
             onClick={() => { dismissTakeoverCardFeedback(takeover); onCardDismiss?.() }}><CloseIcon size={14} /></button> : null}
         </div>
@@ -226,9 +226,9 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
   </>
 }
 
-function CompactOperationDetail({ operation, active, open, onOpenChange, status, iconOnly, retainedOnly, onAnimationEnd, children }: {
+function CompactOperationDetail({ operation, active, open, onOpenChange, status, align, iconOnly, retainedOnly, onAnimationEnd, children }: {
   operation: Operation; active: boolean; open: boolean; onOpenChange(open: boolean): void; status: ReactNode;
-  iconOnly: boolean; retainedOnly: boolean; onAnimationEnd(event: { animationName: string }): void; children: ReactNode
+  align: 'start' | 'end'; iconOnly: boolean; retainedOnly: boolean; onAnimationEnd(event: { animationName: string }): void; children: ReactNode
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [content, setContent] = useState<HTMLDivElement | null>(null)
@@ -240,7 +240,7 @@ function CompactOperationDetail({ operation, active, open, onOpenChange, status,
     if (!open || !active || !anchor || !content) return
     let current = true
     const position = async () => {
-      const result = await computePosition(anchor, content, { strategy: 'fixed', placement: 'bottom-end',
+      const result = await computePosition(anchor, content, { strategy: 'fixed', placement: `bottom-${align}`,
         middleware: [offset(6), flip(), shift({ padding: 12 }), size({ padding: 12, apply: ({ availableHeight, availableWidth }) => {
           if (current) Object.assign(content.style, { maxHeight: Math.max(0, availableHeight) + 'px', maxWidth: Math.max(0, availableWidth) + 'px' })
         } })] })
@@ -255,7 +255,7 @@ function CompactOperationDetail({ operation, active, open, onOpenChange, status,
     }
     const release = autoUpdate(anchor, content, () => { void position() })
     return () => { current = false; release() }
-  }, [open, active, anchor, content])
+  }, [open, active, anchor, content, align])
   return <Dialog.Root modal={false} open={open && active} onOpenChange={next => { focusOnPlace.current = next; onOpenChange(next) }}>
       <Dialog.Trigger asChild><button ref={setAnchor} type="button" data-operation-action="details"
         className={retainedOnly ? 'agent-button' : iconOnly ? 'icon-button agent-operation-feedback__more' : 'agent-operation-feedback__label'} onAnimationEnd={onAnimationEnd}

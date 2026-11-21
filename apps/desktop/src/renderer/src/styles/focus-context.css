@@ -123,11 +123,10 @@
 .focus-project-lanes__groups > .focus-context-group { grid-column: 1; margin-inline-start: var(--focus-group-offset, 0px); }
 .focus-project-lanes__groups .focus-context-card { content-visibility: auto; contain-intrinsic-block-size: auto var(--focus-card-track-height, 52px); }
 .focus-context-group { min-width: min(100%, 180px); flex: 0 0 auto; width: min(100%, var(--focus-group-width, 180px)); }
-.focus-context-group__cards { display: grid; align-content: start; gap: var(--sp-1); }
-.focus-context-group__cards { grid-template-columns: repeat(var(--focus-card-columns, 1), minmax(0, 1fr)); }
-.focus-context-group__cards > .focus-context { max-width: 320px; }
+.focus-context-group__cards { display: grid; align-content: start; align-items: start; gap: var(--sp-1); grid-template-columns: repeat(var(--focus-card-columns, 1), minmax(0, 1fr)); }
+.focus-context-group__cards > :is(.focus-context, .focus-context-card) { max-width: 320px; }
 .focus-context-group[data-focus-sparse='true'] { width: min(100%, 640px); }
-.focus-context-group[data-focus-sparse='true'] > .focus-context-group__cards > .focus-context { max-width: none; }
+.focus-context-group[data-focus-sparse='true'] > .focus-context-group__cards > :is(.focus-context, .focus-context-card) { max-width: none; }
 .focus-context-group__cards > .focus-recovery-toggle { grid-column: 1 / -1; }
 .focus-context-group__header { display: flex; min-height: 24px; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); color: var(--text-3); font-size: var(--fs-micro); }
 .focus-context-group__header[data-position-pending='true'] { flex-wrap: wrap; }
@@ -201,14 +200,24 @@
   display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; min-width: 0;
   color: var(--text-3); font-size: var(--fs-micro); line-height: 1.35;
 }
-.focus-context__scan-meta .focus-context__state { max-width: 100%; gap: 4px; }
+.focus-context__scan-meta .focus-context__state { min-width: 0; max-width: 100%; gap: 4px; }
 .focus-context__scan-meta .focus-context__state-short {
-  position: static; width: auto; height: auto; clip-path: none; white-space: normal; font-size: inherit;
+  position: static; width: auto; height: auto; clip-path: none; white-space: nowrap; text-overflow: ellipsis; font-size: inherit;
 }
-.focus-context__recovery-route { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 3px; color: var(--text-2); }
+.focus-context__recovery-route { display: inline-flex; flex: none; align-items: center; gap: 3px; margin-inline-start: 3px; color: var(--text-2); }
 .focus-context__recovery-route > span { white-space: nowrap; }
 .focus-context__scan-meta time { margin-inline-start: auto; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .focus-context-card > [data-focus-scan-card] ~ .focus-goal__trigger { right: var(--sp-2); }
+.focus-context-card > [data-focus-scan-card] ~ .agent-operation-feedback { padding-top: 0; font-size: var(--fs-micro); }
+.focus-context-card > [data-focus-scan-card] ~ .agent-operation-feedback button.agent-operation-feedback__label {
+  min-height: 22px; padding: 0 4px; gap: 4px; border: 0; background: transparent; box-shadow: none; font: inherit;
+}
+.focus-context-card > [data-focus-scan-card] ~ .agent-operation-feedback button.agent-operation-feedback__label:is(:hover, [aria-expanded='true']) {
+  background: var(--surface-3);
+}
+.focus-context-card > [data-focus-scan-card] ~ .agent-operation-feedback .agent-operation-feedback__label:focus-visible {
+  outline: 1px solid var(--focus-line); outline-offset: 0;
+}
 [data-focus-scan-card]:active { background-color: color-mix(in srgb, var(--surface-2) 82%, var(--text)); }
 @container focus-scan-card (max-width: 190px) {
   .focus-context__recovery-route > span { display: none; }
