@@ -70,8 +70,18 @@ async function exercise() {
     if (process.env.AGENTMUX_REMOTE_VIEW_SCOPE === 'live-continuity') {
       window.destroy()
       const expectedRuntimeId = qualifications.runtimeId
-      const receipt = await openRemoteView({}, { expectedRuntimeId, deviceLinks: [url, directLink] }, join(work, 'mobile'))
-      assert.deepEqual(receipt, { runtimeId: expectedRuntimeId, link: url })
+      let directDials = 0, receipt
+      partition.webRequest.onBeforeRequest({ urls: ['ws://' + directOffer.relay.endpoint + '/*'] }, (_request, respond) => {
+        directDials++
+        respond({ cancel: true })
+      })
+      try {
+        receipt = await openRemoteView({}, { expectedRuntimeId, deviceLinks: [directLink, url] }, join(work, 'mobile'))
+      } finally { partition.webRequest.onBeforeRequest(null) }
+      assert.equal(directDials, 1, 'reporting connection stages does not add dials')
+      assert.deepEqual(receipt, { runtimeId: expectedRuntimeId, link: url,
+        failures: [{ candidate: 0, phase: 'transport', outcome: 'failed' }] }, 'the original opening carries the failed primary stage and adopted Gateway')
+      console.log('Remote View opening reported the failed primary stage and adopted Gateway')
       window = existingMeshDeviceWindow(url)
       const originalId = window.id
       await waitFor("document.body.innerText.includes('Original device agent')", 'original Agent in the default Remote View')
@@ -120,7 +130,8 @@ async function exercise() {
       const started = performance.now()
       const receipt = await openRemoteView({}, { expectedRuntimeId: qualifications.runtimeId, deviceLinks: [directLink, url] }, join(work, 'mobile'))
       const elapsed = Math.round(performance.now() - started)
-      assert.deepEqual(receipt, { runtimeId: qualifications.runtimeId, link: url })
+      assert.deepEqual(receipt, { runtimeId: qualifications.runtimeId, link: url,
+        failures: [{ candidate: 0, phase: 'initial-state', outcome: 'unconfirmed' }] })
       assert.ok(elapsed < 15_000, 'renderer confirms a qualified alternate inside Main opening budget')
       console.log(`Remote View confirmed the cold alternate after ${elapsed} ms`)
       window = existingMeshDeviceWindow(url)

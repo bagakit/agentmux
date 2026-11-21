@@ -64,6 +64,7 @@ try {
     'no-window-reuse': ['const reused = findDeviceWorkface(observed, opening, signal)', 'const reused = Promise.resolve(null)'],
     'serial-reuse': ['const original = await Promise.race([reused, wait(EXISTING_WORKFACE_HEAD_START_MS, null, { signal }).catch(() => null)])', 'const original = await reused'],
     'sort-opening-intent': ['JSON.stringify([device, opening.expectedRuntimeId, opening.links])', 'JSON.stringify([device, opening.expectedRuntimeId, [...opening.links].sort()])'],
+    'drop-opening-stages': ['resolve({ runtimeId, link, ...(failures?.length ? { failures } : {}) })', 'resolve({ runtimeId, link })'],
   }
   assert(!mutant || Object.hasOwn(mutations, mutant), 'Unknown Remote View mutant')
   let mutated = false

@@ -28,7 +28,8 @@ afterEach(async ({ task }) => {
   const processes = pids.splice(0).map(pid => ({ pid, exited: !alive(pid) }))
   if (rootFacts.some(root => !root.absent) || processes.some(process => !process.exited)) errors.push(Error('Private Cluster resource processes remain'))
   await mkdir(directory, { recursive: true })
-  const receipt = task.name.startsWith('rejects') ? 'foreign-consumer.json' : task.name.startsWith('Relay') ? 'relay-consumer.json' : 'resources-consumer.json'
+  const receipt = task.name.startsWith('shows') ? 'opening-diagnostics-consumer.json' : task.name.startsWith('rejects')
+    ? 'foreign-consumer.json' : task.name.startsWith('Relay') ? 'relay-consumer.json' : 'resources-consumer.json'
   await writeFile(join(directory, receipt), JSON.stringify({ test: task.name, facts: facts.splice(0), cleanup: { roots: rootFacts, processes, errors: errors.map(String) } }, null, 2) + '\n')
   if (errors.length) throw new AggregateError(errors, 'Private Cluster resource cleanup')
 })
@@ -46,8 +47,19 @@ const state = (id: string) => card(id)?.querySelector('.cluster-machine-state')?
 const render = async (f: Awaited<ReturnType<typeof fixture>>, active = true, relayEdges?: HostRouteEdge[]) => {
   await act(async () => root.render(createElement(ClusterMachinesPane, { hosts: f.hosts, active, ...(relayEdges ? { relayEdges } : {}) })))
 }
-const settled = async () => { await vi.waitFor(() => expect(container.querySelector<HTMLButtonElement>('.cluster-machines-heading button')?.disabled).toBe(false), { timeout: 20000, interval: 40 }) }
-const refresh = async (id: string) => { await act(async () => card(id).querySelector<HTMLButtonElement>('.cluster-machine-footer button')!.click()); await settled() }
+const settled = async () => {
+  await vi.waitFor(() => expect([...container.querySelectorAll<HTMLButtonElement>('.cluster-machines-actions button')]
+    .find(button => /Refresh resources|Reading resources/.test(button.textContent ?? ''))?.disabled).toBe(false), { timeout: 20000, interval: 40 })
+}
+const expand = async (id: string) => {
+  if (card(id).dataset.expanded !== 'true')
+    await act(async () => card(id).querySelector<HTMLButtonElement>('.cluster-machine-disclosure')!.click())
+}
+const refresh = async (id: string) => {
+  await expand(id)
+  await act(async () => card(id).querySelector<HTMLButtonElement>('.cluster-machine-resource-heading button')!.click())
+  await settled()
+}
 function measurements(f: Awaited<ReturnType<typeof fixture>>, hostId: string, method: string): Array<Extract<NodeResources, { status: 'available' }>> {
   return f.calls.filter(call => call.hostId === hostId && call.method === method).flatMap(call => {
     const value = call.result as NodeResources | undefined
@@ -69,6 +81,7 @@ it('Relay keeps the same Machines row readable when SSH fails and respects the o
   expect(container.querySelectorAll('article.cluster-machine')).toHaveLength(2)
   expect(state('local')).toBe('Sampled')
   expect(state('published-device')).toBe('Sampled')
+  await expand('published-device')
   expect(card('published-device').textContent).toContain('Relay connected')
   expect(card('published-device').textContent).toContain(String(target.processId))
   const reads = measurements(f, 'local', 'node.resources')
@@ -91,7 +104,9 @@ it('Machines consume real private and published Core OS samples through Renderer
   expect(f.calls.some(call => call.method === 'settings.node.resources' || call.method === 'node.resources')).toBe(false)
   await render(f); await settled()
   expect(state('local')).toBe('Sampled'); expect(state('published-device')).toBe('Sampled')
+  await expand('local')
   expect(card('local').textContent).toContain('Private owner view')
+  await expand('published-device')
   expect(card('published-device').textContent).toContain('Published resources')
   const privateSamples = measurements(f, 'local', 'settings.node.resources'), publicSamples = measurements(f, 'published-device', 'node.resources')
   expect(privateSamples).toHaveLength(2); expect(publicSamples).toHaveLength(2)
@@ -107,8 +122,9 @@ it('Machines consume real private and published Core OS samples through Renderer
     expect(samples[1]!.sample.observedAt - samples[0]!.sample.observedAt).toBeGreaterThanOrEqual(550)
     const expected = nodeTrendPoints(samples.map(reply => ({ at: reply.sample.observedAt, sample: reply.sample }))).at(-1)!
     expect(expected.hostCpu).not.toBeNull()
-    const hostId = f.hosts[index]!.id, cpu = [...card(hostId).querySelectorAll('.cluster-machine-meter')].find(node => node.querySelector('span')?.textContent === 'Host CPU')!
+    const hostId = f.hosts[index]!.id, cpu = [...card(hostId).querySelectorAll('.cluster-machine-meter')].find(node => node.querySelector('span')?.textContent === 'CPU')!
     expect(cpu.querySelector('strong')?.textContent).toBe(expected.hostCpu!.toFixed(1) + '%')
+    await expand(hostId)
     expect(card(hostId).querySelector('.cluster-machine-details')?.textContent).toContain(String(owner.processId))
   }
   const ownCli = cliResult(await f.cli(0, ['settings', 'node', 'resources']))
@@ -127,6 +143,31 @@ it('Machines consume real private and published Core OS samples through Renderer
   await expect(f.renderer.call('node.resources', { hostId: 'published-device', expectedRuntimeId: f.originals[0]!.owner.runtimeId })).rejects.toMatchObject({ code: 'NODE_RUNTIME_MISMATCH' })
   facts.push({ originalOwners: f.originals.map(original => original.owner), actualLoadedOwners: await f.loadedOriginalOwners(), desktopSocket: f.desktop.path, privateSamples, publicSamples, ownCli, publicCli, withheld, actualIntervalMs: privateSamples[1]!.sample.observedAt - privateSamples[0]!.sample.observedAt, devicePrivateDenied: true, cliSameOriginalProcess: true, unrelatedPrivateReadCountRetained: privateCount })
 }, 90000)
+
+it('shows the observed opening on its original saved Devices row without probing', async () => {
+  const primary = 'http://direct.example/', standby = 'https://gateway.example/'
+  const device = { id: 'saved-device', serverId: 'original-device', runtimeId: 'original-runtime', alias: 'Paired device',
+    routes: [{ url: primary, gateway: 'Direct LAN' }, { url: standby, gateway: 'Gateway' }] }
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ runtimeId: device.runtimeId, link: standby,
+    failures: [{ candidate: 0, phase: 'subscription', outcome: 'unconfirmed' }] })
+  const read = vi.spyOn(api.nodePublishing, 'call')
+  const show = (routes = device.routes) => act(async () => root.render(createElement(ClusterMachinesPane, {
+    hosts: [], active: false, devices: [{ ...device, routes }],
+  })))
+  await show([device.routes[0]!, device.routes[0]!, device.routes[1]!])
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remote View for Paired device"]')!.click())
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Details for Paired device"]')!.click())
+  const diagnostics = () => container.querySelector('[aria-label="Remote View opening"]')
+  expect([...diagnostics()!.children].map(node => node.textContent)).toEqual([
+    'Remote View used', 'Gateway', 'Direct LAN', 'Workface subscription unconfirmed',
+  ])
+  expect(open).toHaveBeenCalledExactlyOnceWith({ expectedRuntimeId: device.runtimeId, deviceLinks: [primary, standby] })
+  expect(read).not.toHaveBeenCalled()
+  await show([...device.routes].reverse())
+  expect(diagnostics()).toBeNull()
+  facts.push({ adopted: 'Gateway', failedCandidate: 'Direct LAN', phase: 'subscription', outcome: 'unconfirmed',
+    resourceRequests: read.mock.calls.length, reorderedOpeningCleared: true })
+})
 
 it('rejects a foreign resource revision after real Main sampling and keeps the original last sample and unrelated machine', async () => {
   const f = await fixture(); await f.setupPublication(true); await render(f); await settled()
