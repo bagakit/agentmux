@@ -344,6 +344,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
         mkdir(packWorkspace),
         mkdir(consumerDirectory, { recursive: true }),
         mkdir(join(consumerDirectory, 'bin'), { recursive: true }),
+        mkdir(join(root, 'helpers')),
         mkdir(runtimeDirectory, { mode: 0o700 })
       ])
       await writeFile(join(consumerDirectory, 'package.json'), JSON.stringify({
@@ -465,6 +466,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
       })
       await Promise.all([
         cp(packedConsumerFixture, join(consumerDirectory, 'packed-consumer.mjs')),
+        cp(new URL('./helpers/fixture-epoch.mjs', import.meta.url), join(root, 'helpers', 'fixture-epoch.mjs')),
         cp(new URL('./fixtures/desktop-focus-facts.ts', import.meta.url), join(consumerDirectory, 'desktop-focus-facts.ts')),
         cp(new URL('./fixtures/packed-public-rpc.mjs', import.meta.url), join(consumerDirectory, 'packed-public-rpc.mjs')),
         cp(compatibleRuntimeFixture, join(consumerDirectory, 'ctxmux-compatible-runtime.mjs')),
