@@ -1,3 +1,4 @@
+import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { ContinuousProgressTarget } from '@agentmux/core'
@@ -17,8 +18,8 @@ const EditIcon = semanticIconComponent('action.edit')
 const BackIcon = semanticIconComponent('navigation.back')
 
 /** Session and sourced-Idea arrangements share the same rows, form and operation owner. */
-export function CalendarScheduleControl({ target, onStatusChange, initialMessage, initialMessageContext, onMessageChange, presented = true, observing = presented, detailsPresented = true, unified, progress, progressForm, progressConfigured }: {
-  target: ContinuousProgressTarget; onStatusChange?: (status: CalendarScheduleStatus) => void
+export function CalendarScheduleControl({ target, mote, onStatusChange, initialMessage, initialMessageContext, onMessageChange, presented = true, observing = presented, detailsPresented = true, unified, progress, progressForm, progressConfigured }: {
+  target?: ContinuousProgressTarget | undefined; mote?: { target: MotePreferencesTarget | null; title: string; path?: string | undefined } | undefined; onStatusChange?: (status: CalendarScheduleStatus) => void
   initialMessage?: string; initialMessageContext?: string; onMessageChange?: (message: string) => void
   presented?: boolean
   observing?: boolean
@@ -29,7 +30,7 @@ export function CalendarScheduleControl({ target, onStatusChange, initialMessage
   progressForm?: ReactNode
   progressConfigured?: boolean
 }) {
-  const draftKey = useMemo(() => 'schedule-create:' + (initialMessageContext ? 'source:' : '') + JSON.stringify(target), [target, !!initialMessageContext])
+  const draftKey = useMemo(() => 'schedule-create:' + (initialMessageContext ? 'source:' : '') + JSON.stringify(target ?? mote?.target), [target, mote?.target, !!initialMessageContext])
   const [creationKind, setCreationKind] = useState<'schedule' | 'progress'>('schedule')
   const [opened, setOpened] = useState<{ mode: AutomationEditor; draftKey: string } | null>(null)
   const editor = opened?.draftKey === draftKey ? opened.mode : null
@@ -53,7 +54,7 @@ export function CalendarScheduleControl({ target, onStatusChange, initialMessage
       restoreFocus?.focus({ preventScroll: true })
     })
   }
-  const source = useScheduleRecords([{ target }], observing)
+  const source = useScheduleRecords(mote ? mote.target ? [{ mote: mote.target }] : [] : target ? [{ target }] : [], observing)
   const now = useScheduleClock(presented)
   const pendingCreation = useLauncherState(state => state.drafts[draftKey]?.schedule?.pending?.action === 'create')
   const status: CalendarScheduleStatus = pendingCreation ? 'save-unconfirmed' : source.error || source.records.some(record => record.lastOutcome === 'unknown')
@@ -82,7 +83,7 @@ export function CalendarScheduleControl({ target, onStatusChange, initialMessage
           {progressConfigured ? <button type="button" ref={editButton} className="automation-button automation-progress-edit" aria-label="Edit continuous progress" onClick={() => openEditor('progress')}><EditIcon size={13} aria-hidden="true" />Edit</button> : null}
         </div> : null}
         {source.records.length > 0 && renderArrangements()}
-        {empty && !unified && <p className="continuous-progress-control__help automation-empty">No saved arrangements for this Agent.</p>}
+        {empty && !unified && <p className="continuous-progress-control__help automation-empty">{mote ? 'No saved arrangements for this Mote.' : 'No saved arrangements for this Agent.'}</p>}
         {empty && unified && !pendingCreation && !progress && <div className="automation-empty">
           <strong>No automations yet</strong><p className="continuous-progress-control__help">Schedule a message or set up continuous progress.</p>
         </div>}
@@ -100,11 +101,11 @@ export function CalendarScheduleControl({ target, onStatusChange, initialMessage
           <label><input type="radio" name={typeName} value="progress" checked={creationKind === 'progress'} onChange={() => setCreationKind('progress')} /><span>{progressConfigured ? 'Continue work · Edit' : 'Continue work'}</span></label>
         </fieldset>
         {editor !== 'request' ? <p className="continuous-progress-control__help">{creationKind === 'schedule' ? 'Sent to this Agent when due and input is available.' : 'Continue after completed work. Busy checks are skipped.'}</p> : null}
-        <div hidden={creationKind !== 'schedule'}><ScheduleCreateForm key={draftKey} draftKey={draftKey} target={target} onReceipt={source.accept} records={source.records}
+        <div hidden={creationKind !== 'schedule'}><ScheduleCreateForm key={draftKey} draftKey={draftKey} target={target} mote={mote} onReceipt={source.accept} records={source.records}
           initialMessage={initialMessage} initialMessageContext={initialMessageContext} onMessageChange={onMessageChange} embedded reviewOriginal={editor === 'request'} /></div>
         <div hidden={creationKind !== 'progress'}>{progressForm}</div>
       </div>
-    </div> : <ScheduleCreateForm key={draftKey} draftKey={draftKey} target={target} onReceipt={source.accept} records={source.records}
+    </div> : <ScheduleCreateForm key={draftKey} draftKey={draftKey} target={target} mote={mote} onReceipt={source.accept} records={source.records}
       initialMessage={initialMessage} initialMessageContext={initialMessageContext} onMessageChange={onMessageChange} />}
   </section>
 }

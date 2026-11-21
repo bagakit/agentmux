@@ -1,9 +1,11 @@
+import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { MoteScheduleThreadChoice } from './MoteScheduleThreadChoice'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { parseScheduleRpcParams, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
-import type { ContinuousProgressLoop, ContinuousProgressTarget, ScheduleCatalogEntry } from '@agentmux/core'
+import type { ContinuousProgressLoop, ScheduleCatalogEntry } from '@agentmux/core'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../lib/api'
@@ -21,14 +23,10 @@ const Search = semanticIconComponent('action.search')
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const sourceOptions = [{ value: 'all', text: 'All schedules' }, { value: 'official', text: 'Official' }, { value: 'third-party', text: 'Third-party' }] as const
 const key = (value: ScheduleCatalogEntry['reference']) => JSON.stringify([value.pluginId, value.scheduleId, value.version, value.digest])
-export type ScheduleSubscriptionTarget = { label: string; target: ContinuousProgressTarget }
-export const subscriptionTargetKey = (target: ContinuousProgressTarget) => JSON.stringify([target.hostId, target.workspacePath, target.agentSessionId, target.providerId])
-
-export function ScheduleSubscriptionDialog({ draftKey, records, targets, original, timezone, trigger, onClose, onReceipt }: {
+export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, trigger, onClose, onReceipt }: {
   draftKey: string
   records: readonly ContinuousProgressLoop[]
-  targets: readonly ScheduleSubscriptionTarget[]
-  original: ContinuousProgressTarget | undefined
+  mote: { target: MotePreferencesTarget | null; title: string; path?: string | undefined }
   timezone: string
   trigger: RefObject<HTMLButtonElement | null>
   onClose(): void
@@ -46,10 +44,9 @@ export function ScheduleSubscriptionDialog({ draftKey, records, targets, origina
   const [search, setSearch] = useState('')
   const [sourceFilter, setSourceFilter] = useState<(typeof sourceOptions)[number]['value']>('all')
   const saved = useLauncherState(state => state.drafts[draftKey]?.schedule?.subscriptionForm)
-  const [fallback] = useState<ScheduleSubscriptionDraft>(() => ({ targetKey: original ? subscriptionTargetKey(original) : '',
-    cadence: 'default', clock: '09:00', weekday: 1, minutes: '60', zone: timezone }))
+  const [fallback] = useState<ScheduleSubscriptionDraft>(() => ({ thread: 'reuse', cadence: 'default', clock: '09:00', weekday: 1, minutes: '60', zone: timezone }))
   const form = saved ?? fallback
-  const { selected, targetKey, cadence, clock, weekday, minutes, zone } = form
+  const { selected, thread = 'reuse', cadence, clock, weekday, minutes, zone } = form
   const update = (patch: Partial<ScheduleSubscriptionDraft>) => useLauncherState.getState().setScheduleDraft(draftKey, { subscriptionForm: { ...form, ...patch } })
   const searchField = useRef<HTMLInputElement>(null)
   const confirmationHeading = useRef<HTMLHeadingElement>(null)
@@ -66,13 +63,13 @@ export function ScheduleSubscriptionDialog({ draftKey, records, targets, origina
     else searchField.current?.focus()
   }, [selected])
 
-  const target = targets.find(choice => subscriptionTargetKey(choice.target) === targetKey)?.target
+  const target = mote.target
   const normalized = search.trim().toLocaleLowerCase()
   const definitions = (catalog?.definitions ?? []).filter(entry => (sourceFilter === 'all' || sourceFilter === entry.source) &&
     (!normalized || [entry.title, entry.description, entry.reference.pluginId].some(value => value.toLocaleLowerCase().includes(normalized))))
   const subscribed = (entry: ScheduleCatalogEntry) => records.some(schedule => schedule.status !== 'stopped' &&
     schedule.subscription && key(schedule.subscription.definition.reference) === key(entry.reference) &&
-    subscriptionTargetKey(schedule) === targetKey)
+    target && schedule.moteWork?.kind === 'internal' && sameMotePreferencesTarget(schedule.moteWork.mote, target))
 
   async function subscribe() {
     if (!target || !selected) return
@@ -80,7 +77,7 @@ export function ScheduleSubscriptionDialog({ draftKey, records, targets, origina
       { calendar: { kind: cadence, time: clock, timezone: zone, ...(cadence === 'weekly' ? { weekday } : {}),
         policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } } }
     try {
-      const params = parseScheduleRpcParams('schedule.subscribe', { target, definition: selected.reference, operationId: mintObjectId(), ...(timing ? { timing } : {}) })
+      const params = parseScheduleRpcParams('schedule.subscribe', { mote: { target, thread }, definition: selected.reference, operationId: mintObjectId(), ...(timing ? { timing } : {}) })
       setFormError(undefined)
       await operation.perform({ action: 'subscribe', params })
     } catch (failure) {
@@ -96,7 +93,7 @@ export function ScheduleSubscriptionDialog({ draftKey, records, targets, origina
           <Dialog.Title>{selected && !operation.pending ? 'Configure subscription' : 'Subscribe to a schedule'}</Dialog.Title>
           <Dialog.Close className="icon-button" aria-label="Close schedule subscriptions"><Close size={16} aria-hidden /></Dialog.Close>
         </header>
-        <Dialog.Description className="schedule-subscription-dialog__description">Choose a schedule and the Agent that will run it.</Dialog.Description>
+        <Dialog.Description className="schedule-subscription-dialog__description">Choose a schedule and how this Mote will organize its work.</Dialog.Description>
         <ScheduleOperationNotice operation={operation} />
         {selected && !operation.pending ? <form className="schedule-subscription-dialog__form" onSubmit={event => { event.preventDefault(); void subscribe() }}>
           <div className="schedule-subscription-dialog__setup">
@@ -105,15 +102,14 @@ export function ScheduleSubscriptionDialog({ draftKey, records, targets, origina
             <h3 ref={confirmationHeading} tabIndex={-1}>{selected.title}</h3>
             <p>{selected.description}</p>
             <small>{selected.source === 'official' ? 'AgentMux' : selected.reference.pluginId} · {selected.reference.version}</small>
-            {target ? <small className="schedule-subscription-dialog__scope" title={target.workspacePath}>{target.workspacePath}</small> : null}
-            <p>Scheduled work uses this Agent’s existing permissions.</p>
+            {mote.path ? <details className="schedule-subscription-dialog__scope">
+              <summary>Execution directory</summary><code>{mote.path}</code>
+            </details> : null}
           </aside>
           <div className="schedule-subscription-dialog__fields">
-          <label>Agent<select required value={targetKey} onChange={event => update({ targetKey: event.target.value })}>
-            <option value="">Choose an Agent</option>
-            {targets.map(option => <option key={subscriptionTargetKey(option.target)} value={subscriptionTargetKey(option.target)}>{option.label}</option>)}
-          </select></label>
-          {!targets.length ? <p role="status">No Agent is confirmed in this Mote. You can still browse the catalog.</p> : null}
+          <div className="schedule-subscription-dialog__mote"><small>Mote</small><strong>{mote.title}</strong></div>
+          {!target ? <p role="status">The original Mote is unconfirmed. You can still browse the catalog.</p> : null}
+          <MoteScheduleThreadChoice value={thread} onChange={thread => update({ thread })} />
           <label>Timing<select value={cadence} onChange={event => update({ cadence: event.target.value as typeof cadence })}>
             <option value="default">Default · {scheduleRuleLabel(selected.defaultTiming)}</option>
             <option value="daily">Every day</option><option value="weekly">Every week</option><option value="every">Repeat by interval</option>

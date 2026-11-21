@@ -43,7 +43,7 @@ export function MotePublishedAssignment({ schedule, publication = schedule.lastM
   schedule: ContinuousProgressLoop; publication?: MoteWorkPublication
 }) {
   const work = schedule.moteWork
-  if (!work || !publication) return null
+  if (!work || work.kind === 'internal' || !publication) return null
   const address = { conversationId: publication.conversationId, messageId: publication.messageId, read: api.moteGroup.call }
   return <MoteAssignmentButton target={work.kind === 'direct'
     ? { kind: 'direct', mote: work.mote, ...address } : { kind: 'group', ...address }} />
@@ -65,6 +65,7 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
   }), [timezone])
   const at = schedule.nextCheckAt
   const work = schedule.moteWork
+  const thread = work?.kind === 'internal' ? schedule.lastMotePublication : undefined
   const date = formats.short.format(at)
   const phase = scheduleStateLabel(schedule, now)
   const nextLabel = phase === 'Active' ? 'Next planned' : phase === 'Due' ? 'Due since' : 'Original due'
@@ -101,16 +102,19 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
           {phase !== 'Active' && phase !== 'Due' ? <span className="schedule-arrangement__state">{phase}</span> : null}
         </div> : null}
         <dl className="schedule-arrangement__times">
-          <div><dt>{work ? 'Last assignment published' : 'Last input accepted'}</dt><dd>{schedule.lastOccurrenceAt === undefined ? '—' : <time dateTime={new Date(schedule.lastOccurrenceAt).toISOString()}>{formats.short.format(schedule.lastOccurrenceAt)}</time>}</dd></div>
+          <div><dt>{work && work.kind !== 'internal' ? 'Last assignment published' : 'Last input accepted'}</dt><dd>{schedule.lastOccurrenceAt === undefined ? '—' : <time dateTime={new Date(schedule.lastOccurrenceAt).toISOString()}>{formats.short.format(schedule.lastOccurrenceAt)}</time>}</dd></div>
           {schedule.status !== 'stopped' ? <div><dt>{nextLabel}</dt><dd><time dateTime={new Date(at).toISOString()}>{date}</time></dd></div> : null}
         </dl>
       </> : null}
       {quickActions && schedule.status !== 'stopped' ? <button type="button" className="automation-button schedule-arrangement__toggle" disabled={operation.busy || !!operation.pending || schedule.revision === undefined} onClick={() => mutate(schedule.status === 'active' ? 'pause' : 'resume')}>{schedule.status === 'active' ? 'Pause' : 'Resume'}</button> : null}
     </div>
-    {work && schedule.lastMotePublication ? <div className="calendar-schedules__actions"><MotePublishedAssignment schedule={schedule} /></div> : null}
+    {work && work.kind !== 'internal' && schedule.lastMotePublication ? <div className="calendar-schedules__actions"><MotePublishedAssignment schedule={schedule} /></div> : null}
     {schedule.lastOutcome === 'skipped' ? <p className="schedule-arrangement__outcome">Last attempt skipped</p> : null}
     <details className="schedule-arrangement__details" onToggle={event => setDetailsOpen(event.currentTarget.open)}>
       <summary>Details and controls</summary>
+      {schedule.subscription && thread ? <ScheduleResultPanel open={detailsOpen} timezone={timezone}
+        agent={thread.agentSessionId ?? 'Original Thread'} reference={{ scheduleId: schedule.loopId,
+          occurrenceAt: thread.occurrenceAt, inputOperationId: thread.messageId }} /> : null}
       {schedule.subscription && schedule.lastInputRef ? <ScheduleResultPanel open={detailsOpen} timezone={timezone}
         agent={discussion ?? schedule.agentSessionId} reference={{ scheduleId: schedule.loopId,
         occurrenceAt: schedule.lastInputRef.futureIntent.occurrenceAt, inputOperationId: agentPromptInputId(schedule.lastInputRef.inputKey) }} /> : null}
@@ -123,7 +127,7 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
       {schedule.lastDecision ? <p className="calendar-schedules__notice">{describeContinuousProgressDecision(schedule.lastDecision)}</p> : null}
       <div className="calendar-schedules__actions">
         <Button type="button" onClick={() => void inspectSaved()}>Check original arrangement</Button>
-        {onOpenDiscussion ? <Button type="button" onClick={() => onOpenDiscussion(schedule)}>Open original discussion</Button> : null}
+        {onOpenDiscussion && (work?.kind !== 'internal' || thread) ? <Button type="button" onClick={() => onOpenDiscussion(schedule)}>{work?.kind === 'internal' ? 'Open original Thread' : 'Open original discussion'}</Button> : null}
         {schedule.status !== 'stopped' ? <>
           {!quickActions ? <Button type="button" disabled={operation.busy || !!operation.pending || schedule.revision === undefined}
             onClick={() => mutate(schedule.status === 'active' ? 'pause' : 'resume')}>{schedule.status === 'active' ? 'Pause arrangement' : 'Resume arrangement'}</Button> : null}
@@ -131,7 +135,7 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
         </> : null}
       </div>
       {inspection ? <p role="status">{inspection}</p> : null}
-      <dl className="schedule-arrangement__identity"><dt>Arrangement</dt><dd>{schedule.loopId}</dd><dt>Original Agent</dt><dd>{schedule.agentSessionId}</dd></dl>
+      <dl className="schedule-arrangement__identity"><dt>Arrangement</dt><dd>{schedule.loopId}</dd>{work?.kind === 'internal' ? <><dt>Thread</dt><dd>{thread?.conversationId ?? 'Created on first run'}</dd></> : <><dt>Original Agent</dt><dd>{schedule.agentSessionId}</dd></>}</dl>
     </details>
     <ScheduleOperationNotice operation={operation} />
   </li>

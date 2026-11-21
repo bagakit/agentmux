@@ -38,7 +38,7 @@ function eventDetails(event: CalendarEvent, heartbeatSourceId: string, now: numb
   const state = planned?.kind === 'next-due' ? scheduleStateLabel(record, now) : undefined
   const result = receipt?.nativeResult.state
   const nativeStatus = result && turnLabel(result)
-  const publication = 'publication' in event ? event.publication : record.lastMotePublication?.occurrenceAt === at ? record.lastMotePublication : undefined
+  const publication = 'publication' in event ? event.publication : record.moteWork?.kind !== 'internal' && record.lastMotePublication?.occurrenceAt === at ? record.lastMotePublication : undefined
   const status = publication ? 'Assignment published' : receipt ? nativeStatus ?? deliveryLabel(receipt.delivery)
     : planned?.kind === 'last-accepted' ? 'Input accepted'
     : planned?.repeat && planned.repeat.count > 1 ? formatCount.format(planned.repeat.count) + ' planned'
@@ -84,7 +84,7 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
   now: number
   active: boolean
   onOpenRule(scheduleId: string): void
-  onOpenDiscussion(record: ContinuousProgressLoop): void
+  onOpenDiscussion(record: ContinuousProgressLoop, occurrenceSessionId?: string): void
 }) {
   const { from, to } = window
   // Read only the selected period. A new operation in that period refreshes
@@ -207,11 +207,11 @@ export function MoteCalendarEvents({ heartbeatSourceId, window, schedules, items
     if (!receipt) return null
     return <div className="mote-calendar__recap mote-calendar__reveal" hidden={!disclosure.open} inert={!disclosure.open}>
       {record.subscription ? <ScheduleResultPanel open={disclosure.open} timezone={timezone}
-        agent={schedules.get(record.loopId)?.discussion ?? record.agentSessionId} reference={{ scheduleId: record.loopId,
+        agent={receipt.agentSessionId ?? schedules.get(record.loopId)?.discussion ?? record.agentSessionId} reference={{ scheduleId: record.loopId,
         occurrenceAt: receipt.occurrenceAt, inputOperationId: receipt.operationId }} /> : null}
       <div><strong>{record.subscription ? 'Original input' : 'Recap'}</strong><small>{deliveryLabel(receipt.delivery)}{nativeStatus ? ' · ' + nativeStatus : ''}</small></div>
       <p>{receipt.recap ? receipt.recap.text + (receipt.recap.truncated ? '…' : '') : 'Original input text is unavailable.'}</p>
-      <Button type="button" onClick={() => onOpenDiscussion(record)}>Open original discussion</Button>
+      <Button type="button" onClick={() => onOpenDiscussion(record, receipt.agentSessionId)}>{receipt.threadId ? 'Open original Thread' : 'Open original discussion'}</Button>
     </div>
   }
   function eventRow(event: EventDetails) {

@@ -136,9 +136,11 @@
   border-radius: var(--radius);
   background: var(--surface-2);
 }
-.schedule-subscription-dialog__preview p:last-child { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line-soft); font-size: 0.82rem; }
-.schedule-subscription-dialog__scope { overflow-wrap: anywhere; font-size: 0.75rem; }
+.schedule-subscription-dialog__scope { overflow-wrap: anywhere; color: var(--text-2); font-size: 0.75rem; }
+.schedule-subscription-dialog__scope summary { width: fit-content; cursor: pointer; }
+.schedule-subscription-dialog__scope code { display: block; margin-top: 4px; }
 .schedule-subscription-dialog__fields { grid-column: 1; grid-row: 1; display: grid; align-content: start; gap: 12px; min-width: 0; }
+.schedule-subscription-dialog__mote { display: grid; gap: 3px; }
 .schedule-subscription-dialog__form label { display: grid; gap: 4px; min-width: 0; }
 .schedule-subscription-dialog__form footer,
 .schedule-subscription-dialog__time { display: flex; gap: var(--sp-3); }
@@ -149,7 +151,9 @@
 @media (max-width: 500px) {
   .schedule-subscription-dialog { inset: auto 0 0; transform: none; width: 100%; max-height: calc(100dvh - 1rem); }
   .schedule-subscription-dialog__setup { display: flex; flex-direction: column; gap: 12px; }
-  .schedule-subscription-dialog__preview { align-self: stretch; }
+  .schedule-subscription-dialog__preview { align-self: stretch; padding: 9px 12px; gap: 4px; }
+  .schedule-subscription-dialog__preview > .schedule-subscription-dialog__mark { display: none; }
+  .schedule-subscription-dialog__form, .schedule-subscription-dialog__fields { gap: 9px; }
   .schedule-subscription-dialog__list li { column-gap: 8px; }
 }
 @media (pointer: coarse) {

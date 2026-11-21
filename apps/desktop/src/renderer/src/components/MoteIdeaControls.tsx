@@ -1,3 +1,6 @@
+import { useAppStore } from '../store'
+import { moteConnectionTarget } from '../lib/mote-connection-default'
+import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { ComposerTextarea } from '@agentmux/client-ui/input'
 import { useEffect, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -31,6 +34,9 @@ export function MoteIdeaControls({ scope, reference, material, onOpenPath, activ
   const persistenceIssue = useLauncherState(state => state.persistenceIssue)
   const [pending, setPending] = useState(false), [issue, setIssue] = useState<string | null>(null), [status, setStatus] = useState<string | null>(null)
   const arrangement = input.arrangement
+  const bindings = useAppStore(state => state.spaceZoneBindings)
+  const currentMote = moteConnectionTarget(scope, bindings)
+  const arrangementMote = arrangement?.mote && currentMote && !sameMotePreferencesTarget(arrangement.mote, currentMote) ? null : currentMote
   const arranged = useRef<HTMLDivElement>(null)
   const request = useRef<HTMLDetailsElement>(null)
   const lifetime = useRef<object | null>(null), current = useRef({ input, material, reference }); current.current = { input, material, reference }
@@ -84,7 +90,7 @@ export function MoteIdeaControls({ scope, reference, material, onOpenPath, activ
     </details>
     {arrangement ? <div ref={arranged} className="mote-idea-controls__arrangement">
       <p className="mote-details__hint">Prepared sources · {arrangement.sources.length ? arrangement.sources.map(source => source.path.split('/').at(-1)).join(' · ') : 'No saved source confirmed'}</p>
-      <CalendarScheduleControl target={arrangement.target} initialMessage={arrangement.message} initialMessageContext={arrangement.frozenContext}
+      <CalendarScheduleControl target={arrangement.target} mote={{ target: arrangementMote, title: scope.topic.title, path: scope.topic.physicalDirectoryPath }} initialMessage={arrangement.message} initialMessageContext={arrangement.frozenContext}
         onMessageChange={direction => update({ ...current.current.input, direction })} presented={active} />
     </div> : null}
     {status ? <p role="status" className="mote-details__hint">{status}</p> : null}

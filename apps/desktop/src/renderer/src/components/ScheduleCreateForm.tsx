@@ -1,3 +1,5 @@
+import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { MoteScheduleThreadChoice } from './MoteScheduleThreadChoice'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { useEffect, useId, useRef, useState, type RefObject } from 'react'
 import { ComposerTextarea, TextInput } from '@agentmux/client-ui/input'
@@ -34,9 +36,9 @@ function draftWhen(form: ScheduleFormDraft) {
   return `${repeat} · ${form.time} ${form.timezone}`
 }
 
-export function ScheduleCreateForm({ draftKey, target, onReceipt, initialMessage, initialMessageContext, onMessageChange, initialDate, records = [],
+export function ScheduleCreateForm({ draftKey, target, mote, onReceipt, initialMessage, initialMessageContext, onMessageChange, initialDate, records = [],
   defaultKind = 'daily', calendarEditor, onShowSaved, embedded = false, reviewOriginal = false }: {
-  draftKey: string; target?: ContinuousProgressTarget | undefined; onReceipt(record: ContinuousProgressLoop): void
+  draftKey: string; target?: ContinuousProgressTarget | undefined; mote?: { target: MotePreferencesTarget | null; title: string } | undefined; onReceipt(record: ContinuousProgressLoop): void
   initialMessage?: string | undefined; initialMessageContext?: string | undefined; onMessageChange?: ((value: string) => void) | undefined
   initialDate?: string; defaultKind?: ScheduleFormDraft['kind']
   records?: readonly ContinuousProgressLoop[]
@@ -103,8 +105,10 @@ export function ScheduleCreateForm({ draftKey, target, onReceipt, initialMessage
   function create() {
     if (locked || !form.prompt.trim()) return
     const exact = form.target ?? target
-    if (!exact) { setNotice('Choose an exact Mote discussion before saving. Existing arrangements remain available.'); return }
-    if (form.timing === 'calendar' && form.checkIn && records.some(record => record.checkIn && record.status !== 'stopped' &&
+    if (mote ? !mote.target : !exact) {
+      setNotice(mote ? 'The original Mote is unconfirmed. Your arrangement draft is kept.' : 'Choose an exact discussion before saving.'); return
+    }
+    if (!mote && exact && form.timing === 'calendar' && form.checkIn && records.some(record => record.checkIn && record.status !== 'stopped' &&
       record.hostId === exact.hostId && record.agentSessionId === exact.agentSessionId && record.providerId === exact.providerId && record.workspacePath === exact.workspacePath)) {
       setNotice('A quiet follow-up is already saved for this Agent. Review or cancel that arrangement before saving another.'); return
     }
@@ -118,11 +122,12 @@ export function ScheduleCreateForm({ draftKey, target, onReceipt, initialMessage
           ...(form.kind === 'monthly' || form.kind === 'yearly' ? { day: Number(form.day) } : {}),
           ...(form.kind === 'yearly' ? { month: Number(form.month) } : {}),
           policies: { gap: 'skip', fold: form.fold, monthEnd: 'clamp', overdue: 'latest' } }),
-          ...(form.checkIn ? { checkIn: form.checkInPolicy } : {}) }
+          ...(!mote && form.checkIn ? { checkIn: form.checkInPolicy } : {}) }
       setNotice(undefined)
       setSavedArrangement(undefined)
-      update({ target: exact })
-      void operation.perform({ action: 'create', params: { target: exact, ...timing,
+      if (!mote) update({ target: exact })
+      const destination = mote?.target ? { mote: { target: mote.target, thread: form.thread ?? 'reuse' as const } } : { target: exact! }
+      void operation.perform({ action: 'create', params: { ...destination, ...timing,
         prompt: form.context ? form.prompt + '\n\n' + form.context : form.prompt, operationId: 'schedule-' + mintObjectId() } })
     } catch (error) { setNotice(error instanceof Error ? error.message : String(error)) }
   }
@@ -130,7 +135,7 @@ export function ScheduleCreateForm({ draftKey, target, onReceipt, initialMessage
   const targetMatches = targetFields.every(key => exact?.[key] === target?.[key])
   const discussion = targetMatches && calendarEditor?.discussion || exact?.agentSessionId
   const messageField = <label>Message<ComposerTextarea syntax="markdown" aria-label="Arranged message" rows={calendarEditor ? 2 : 3} value={form.prompt} disabled={locked}
-    placeholder={calendarEditor ? 'What should this discussion do?' : undefined} onValueChange={prompt => update({ prompt })} /></label>
+    placeholder={mote ? 'What should this Mote do?' : calendarEditor ? 'What should this discussion do?' : undefined} onValueChange={prompt => update({ prompt })} /></label>
   const moveDraft = openRequest && (form.timing !== 'calendar' || form.kind !== 'once' || form.date !== openRequest.date || form.timezone !== openRequest.timezone ||
     (openRequest.time !== undefined && form.time !== openRequest.time))
   const checkInField = <>
@@ -177,9 +182,9 @@ export function ScheduleCreateForm({ draftKey, target, onReceipt, initialMessage
             {form.kind === 'monthly' || form.kind === 'yearly' ? <label>Day<TextInput aria-label="Arrangement day" type="number" min="1" max="31" value={form.day} required disabled={locked} onChange={event => update({ day: event.target.value })} /></label> : null}
             {form.kind === 'yearly' ? <label>Month<TextInput aria-label="Arrangement month" type="number" min="1" max="12" value={form.month} required disabled={locked} onChange={event => update({ month: event.target.value })} /></label> : null}
           </div>
-          {!calendarEditor ? checkInField : null}
+          {!mote && !calendarEditor ? checkInField : null}
           <details className="calendar-schedules__rules"><summary>{calendarEditor ? 'Options' : 'Time rules'} · {form.timezone}</summary>
-            {calendarEditor ? checkInField : null}
+            {!mote && calendarEditor ? checkInField : null}
             <label>IANA time zone<TextInput aria-label="Arrangement time zone" value={form.timezone} required disabled={locked} onChange={event => update({ timezone: event.target.value })} /></label>
             <label>Repeated DST time<select aria-label="Repeated DST time" value={form.fold} disabled={locked} onChange={event => update({ fold: event.target.value as 'earlier' | 'later' })}><option value="earlier">Earlier occurrence</option><option value="later">Later occurrence</option></select></label>
             <p className="continuous-progress-control__help">Nonexistent DST times are skipped. Short months use their last day. After a delay, only the latest due occurrence is eligible.</p>
@@ -187,14 +192,15 @@ export function ScheduleCreateForm({ draftKey, target, onReceipt, initialMessage
         </>}
         {!calendarEditor ? messageField : null}
         {form.context ? <details className="calendar-schedules__rules"><summary>Request context</summary><p className="calendar-schedules__context">{form.context}</p></details> : null}
-        {!form.target && !target ? <p className="continuous-progress-control__help">Choose an exact discussion to create an arrangement.</p> : null}
-        {form.target && !embedded && !calendarEditor ? <p className="continuous-progress-control__help">Original discussion · {form.target.agentSessionId}</p> : null}
-        {target && form.target && !targetMatches ? <Button type="button" disabled={locked} onClick={() => update({ target })}>Use selected discussion</Button> : null}
+        {mote ? <MoteScheduleThreadChoice disabled={locked} value={form.thread ?? 'reuse'} onChange={thread => update({ thread })} /> : null}
+        {!mote && !form.target && !target ? <p className="continuous-progress-control__help">Choose an exact discussion to create an arrangement.</p> : null}
+        {!mote && form.target && !embedded && !calendarEditor ? <p className="continuous-progress-control__help">Original discussion · {form.target.agentSessionId}</p> : null}
+        {!mote && target && form.target && !targetMatches ? <Button type="button" disabled={locked} onClick={() => update({ target })}>Use selected discussion</Button> : null}
         {notice ? <p className="calendar-schedules__notice" role="status">{notice}</p> : null}
         {!calendarEditor || form.timing === 'afterMs' ? <p className="continuous-progress-control__help automation-runtime-note">The Host must be running.{form.timing === 'afterMs' ? ' Countdown pause does not stop the clock.' : ''}</p> : null}
       </div>
       <div className={calendarEditor ? 'schedule-create-popover__footer' : 'schedule-create__fields'}>
-        {calendarEditor && exact ? <span title={exact.agentSessionId}>To · {discussion}</span> : null}
+        {mote ? <span>To · {mote.title}</span> : calendarEditor && exact ? <span title={exact.agentSessionId}>To · {discussion}</span> : null}
         <button type="submit" className={embedded ? "automation-button automation-button--primary automation-submit" : calendarEditor ? "agent-button primary-button" : "small-button"} disabled={locked || !form.prompt.trim()}>Save arrangement</button>
       </div>
     </form>

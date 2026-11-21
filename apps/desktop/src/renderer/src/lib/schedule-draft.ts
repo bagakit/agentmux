@@ -1,3 +1,4 @@
+import type { MoteScheduleThreadPolicy } from '@agentmux/core/schedule-rpc'
 import type { ContinuousProgressTarget } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleCatalogEntry, ScheduleParamsMap } from '@agentmux/core'
 import type { AgentScheduleCheckInPolicy } from '@agentmux/core/schedule'
@@ -16,10 +17,11 @@ export type ScheduleFormDraft = {
   delay: string; delayUnit: 'seconds' | 'minutes' | 'hours'
   prompt: string; checkIn: boolean; checkInPolicy: AgentScheduleCheckInPolicy; context?: string
   target?: ContinuousProgressTarget | undefined
+  thread?: MoteScheduleThreadPolicy
 }
 export type ScheduleSubscriptionDraft = {
   selected?: ScheduleCatalogEntry | undefined
-  targetKey: string
+  thread?: MoteScheduleThreadPolicy
   cadence: 'default' | 'daily' | 'weekly' | 'every'
   clock: string
   weekday: number

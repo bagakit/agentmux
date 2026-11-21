@@ -1,3 +1,5 @@
+import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { moteConnectionTarget } from './mote-connection-default'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { AgentSessionHistoryPage, ContinuousProgressTarget, FileDocument } from '@agentmux/core'
 import type { Demand } from '@agentmux/demand'
@@ -13,7 +15,7 @@ import { fileNavigationSelection, useAppStore } from '../store'
 export type MoteIdeaInput = { direction: string; includeDiscussion: boolean }
 export type MoteIdeaFeedback = { vote: '' | 'useful' | 'less-useful'; comment: string }
 export type MoteIdeaSchedulePreparation = {
-  target: ContinuousProgressTarget; message: string; frozenContext: string; sources: readonly MoteCooperationSource[]
+  target?: ContinuousProgressTarget; mote?: MotePreferencesTarget; message: string; frozenContext: string; sources: readonly MoteCooperationSource[]
 }
 export type MoteIdeaSources = {
   scope: MoteWorkfaceScope; direction: string; soul: FileDocument | null; material: FileDocument | null
@@ -43,19 +45,16 @@ export function moteIdeaRequestText(sources: MoteIdeaSources): string {
 
 /** One read-only source preparation for both manual questions and explicit calendar opt-in. */
 async function readMoteIdeaSources(scope: MoteWorkfaceScope, reference: WorkbenchProjectionSelection | null | undefined,
-  input: MoteIdeaInput, material: FileDocument | null, stillCurrent: () => boolean, requireTarget: boolean) {
+  input: MoteIdeaInput, material: FileDocument | null, stillCurrent: () => boolean, scheduled: boolean) {
   if (!input.direction.trim()) throw new Error('Write your own direction before preparing an idea request.')
   if (material && (!fileExplorerContains(scope.rootPath, material.path) || material.path === scope.rootPath))
     throw new Error('Choose an original saved material in this Mote. Your direction is kept.')
   const state = useAppStore.getState(), exact = confirmedMoteReference(state, scope, { reference })
-  const empty = !exact && !requireTarget ? emptyMoteDestination(state, scope, { reference }) : null
-  if (!stillCurrent() || !exact && !empty) throw new Error('The exact original Mote discussion is unconfirmed. Your direction and existing work are kept.')
+  const empty = !exact && !scheduled ? emptyMoteDestination(state, scope, { reference }) : null
+  const mote = scheduled ? moteConnectionTarget(scope, state.spaceZoneBindings) : null
+  if (!stillCurrent() || (scheduled ? !mote : !exact && !empty)) throw new Error('The exact original Mote discussion is unconfirmed. Your direction and existing work are kept.')
   const tab = exact ? state.tabs[exact.tabId] : undefined, region = exact ? tab?.regions[exact.regionId] : undefined
   const session = region?.kind === 'agent' ? state.sessions.find(session => session.id === region.sessionId && session.kind === 'agent') : undefined
-  const target = session?.kind === 'agent' ? { hostId: session.control.hostId, agentSessionId: session.control.agentSessionId,
-    providerId: session.providerId, workspacePath: session.workspacePath } : null
-  if (requireTarget && (!target || Object.values(target).some(value => !value.trim())))
-    throw new Error('Choose the exact Agent discussion for this arrangement. Manual idea questions remain available.')
   const paths = [...new Set([scope.rootPath + '/' + MOTE_SOUL_PATH, ...(material ? [material.path] : [])])]
   const navigation = fileNavigationSelection(state), sourceRead = captureMoteSourceRead(scope, paths)
   let changed = false
@@ -63,9 +62,11 @@ async function readMoteIdeaSources(scope: MoteWorkfaceScope, reference: Workbenc
     const workspace = current.config?.workspaces.find(item => item.id === scope.workspace.id)
     const currentRegion = exact ? current.tabs[exact.tabId]?.regions[exact.regionId] : undefined
     const currentSession = currentRegion?.kind === 'agent' ? current.sessions.find(item => item.id === currentRegion.sessionId && item.kind === 'agent') : undefined
+    const latestMote = scheduled ? moteConnectionTarget(scope, current.spaceZoneBindings) : null
     if (fileNavigationSelection(current) !== navigation || !sourceRead.current() ||
         workspace?.hostId !== scope.workspace.hostId || workspace.path !== scope.workspace.path ||
-        (exact ? !confirmedMoteReference(current, scope, { reference: exact }) : !emptyMoteDestination(current, scope, { reference })) ||
+        (scheduled ? !mote || !latestMote || !sameMotePreferencesTarget(mote, latestMote)
+          : exact ? !confirmedMoteReference(current, scope, { reference: exact }) : !emptyMoteDestination(current, scope, { reference })) ||
         (session?.kind === 'agent' && (currentSession?.kind !== 'agent' || currentSession.id !== session.id ||
           currentSession.control.hostId !== session.control.hostId || currentSession.control.agentSessionId !== session.control.agentSessionId ||
           currentSession.providerId !== session.providerId || currentSession.workspacePath !== session.workspacePath ||
@@ -100,7 +101,7 @@ async function readMoteIdeaSources(scope: MoteWorkfaceScope, reference: Workbenc
     const verified = !changed && stillCurrent() && await sourceRead.verify(observations)
     if (changed || !stillCurrent() || !verified) throw new Error('The original selection or your later input changed during the read. Selected saved sources must also remain current. Your inputs and existing work are kept; review them and retry.')
   } finally { unsubscribe() }
-  return { sources, observations, target, reference: exact }
+  return { sources, observations, mote, reference: exact }
 }
 
 /** The visible question stays user-authored; technical context travels in the original launch note. */
@@ -116,7 +117,7 @@ export async function prepareMoteIdeaDraft(scope: MoteWorkfaceScope, reference: 
 export async function prepareMoteIdeaSchedule(scope: MoteWorkfaceScope, reference: WorkbenchProjectionSelection | null | undefined,
   input: MoteIdeaInput, material: FileDocument | null, stillCurrent: () => boolean): Promise<MoteIdeaSchedulePreparation> {
   const prepared = await readMoteIdeaSources(scope, reference, input, material, stillCurrent, true)
-  if (!prepared.target) throw new Error('The original arrangement target is unconfirmed. Your direction is kept.')
+  if (!prepared.mote) throw new Error('The original Mote is unconfirmed. Your direction is kept.')
   const context = [
     'Original Mote: ' + scope.topic.id + '\nSource Host: ' + scope.workspace.hostId + '\nSource Workspace: ' + scope.workspace.id + '\nSource Workspace path: ' + scope.workspace.path + '\nOriginal Mote folder: ' + scope.rootPath,
     'Source observations made while preparing this arrangement (not a claim that an Agent used them):',
@@ -136,7 +137,7 @@ export async function prepareMoteIdeaSchedule(scope: MoteWorkfaceScope, referenc
     ] : ['Discussion history and linked Goals are not included.']),
     ...(prepared.sources.unknown.length ? ['Unconfirmed observations: ' + prepared.sources.unknown.join(' ')] : []),
   ].join('\n\n')
-  return { target: prepared.target, message: input.direction, frozenContext: renderAmuxProtocol('mote-task', 'idea-schedule', { knowledge: ideaKnowledgeGuidance, sources: context }), sources: prepared.observations }
+  return { mote: prepared.mote, message: input.direction, frozenContext: renderAmuxProtocol('mote-task', 'idea-schedule', { knowledge: ideaKnowledgeGuidance, sources: context }), sources: prepared.observations }
 }
 
 export function moteIdeaFeedbackText(material: FileDocument, feedback: MoteIdeaFeedback): string {

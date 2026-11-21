@@ -4,17 +4,14 @@ import { requestDesktopFocusWorkfaceReveal } from '../lib/desktop-presentation'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { DateTime } from 'luxon'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import type { ContinuousProgressLoop, ContinuousProgressTarget } from '@agentmux/core/continuous-progress-scheduler'
+import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import { projectScheduleOccurrences, sliceScheduleOccurrences } from '@agentmux/core/schedule-calendar'
 import { automationCalendarTimezone, resolveAutomationPreferences } from '../../../shared/automation-preferences'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import type { MoteWorkfaceScope } from '../lib/mote-workface'
 import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
-import { confirmedMoteReference } from '../lib/mote-materials-actions'
-import { executionFocusPresentation } from '../lib/focus-tab-projection'
-import { spatialCatalog } from '../lib/space-agent-control'
-import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
-import { agentSessionPresentationIndex, sessionPresentationById } from '../lib/session-presentation'
+import { locateScheduleDiscussion, matchesScheduleDiscussion } from '../lib/mote-schedule-discussion'
+import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { useScheduleClock } from '../lib/schedule-clock'
 import { useScheduleRecords, type ScheduleQuery } from '../lib/schedule-controller'
 import { useAppStore } from '../store'
@@ -27,7 +24,8 @@ import { ScheduleCreateForm, type CalendarCreateSelection } from './ScheduleCrea
 import '../styles/mote-calendar-filter.css'
 import { MoteCalendarTimes } from './MoteCalendarTimes'
 import { MoteCalendarEvents } from './MoteCalendarEvents'
-import { ScheduleSubscriptionDialog, subscriptionTargetKey, type ScheduleSubscriptionTarget } from './ScheduleSubscriptionDialog'
+import { ScheduleSubscriptionDialog } from './ScheduleSubscriptionDialog'
+import { moteConnectionTarget } from '../lib/mote-connection-default'
 
 const Search = semanticIconComponent('action.search')
 const ChevronLeft = semanticIconComponent('navigation.back')
@@ -46,12 +44,6 @@ export function moteScheduleQueries(scope: MoteWorkfaceScope): ScheduleQuery[] {
   const paths = scope.topic.confirmedDirectoryPaths ?? (scope.topic.physicalDirectoryPath ? [scope.topic.physicalDirectoryPath] : [])
   return [...new Set(paths)].sort().map(workspacePath => ({ scope: { hostId: scope.workspace.hostId, workspacePath } }))
 }
-function matchesTarget(session: SessionSnapshot | undefined, target: ContinuousProgressTarget) {
-  return session?.kind === 'agent' && session.control.kind === 'agent' && session.hostId === target.hostId &&
-    session.control.hostId === target.hostId && session.providerId === target.providerId && session.workspacePath === target.workspacePath &&
-    session.control.agentSessionId === target.agentSessionId
-}
-
 export function MoteCalendar({ scope, reference, active, openRequest, onSelectDiscussion }: {
   scope: MoteWorkfaceScope; reference?: WorkbenchProjectionSelection | null | undefined; active: boolean
   onSelectDiscussion?: (reference: WorkbenchProjectionSelection) => boolean
@@ -59,7 +51,11 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
 }) {
   const heartbeatSourceId = useMemo(() => motePresenceSourceId({ hostId: scope.workspace.hostId, moteId: scope.topic.id }), [scope.workspace.hostId, scope.topic.id])
   const contentPresentation = useSpaceContentPresentation()
-  const queries = moteScheduleQueries(scope)
+  const bindings = useAppStore(state => state.spaceZoneBindings)
+  const legacyQueries = moteScheduleQueries(scope)
+  const mote = { target: scope.issue || scope.topic.readError ? null : moteConnectionTarget(scope, bindings),
+    title: scope.topic.title, path: scope.topic.physicalDirectoryPath }
+  const queries: ScheduleQuery[] = mote.target ? [...legacyQueries, { mote: mote.target }] : legacyQueries
   const retained = useRef(queries)
   if (queries.length) retained.current = queries
   const source = useScheduleRecords(queries.length ? queries : retained.current, active && queries.length > 0)
@@ -80,7 +76,6 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const [subscriptionsOpen, setSubscriptionsOpen] = useState(false)
   const [catalogScope, setCatalogScope] = useState<string>()
   const [hiddenSubscriptions, setHiddenSubscriptions] = useState<ReadonlySet<string>>(() => new Set())
-  const [subscriptionTargets, setSubscriptionTargets] = useState<ScheduleSubscriptionTarget[]>([])
   const subscribeTrigger = useRef<HTMLButtonElement>(null)
   const scheduleScopeKey = JSON.stringify([scope.workspace.hostId, scope.workspace.id, scope.workspace.path, scope.topic.id])
   const searchTrigger = useRef<HTMLButtonElement>(null)
@@ -96,68 +91,31 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const weekScroll = useRef<HTMLDivElement>(null), weekViewport = useRef<{ period: number; top: number } | undefined>(undefined)
   const visible = useRef(active); visible.current = active
   useEffect(() => () => { if (focusFrame.current !== undefined) cancelAnimationFrame(focusFrame.current) }, [])
-  // Spatial membership and live Session labels have separate inputs. A Session update
-  // cannot move this original Region, but can change its target or discussion labels.
-  const queryKey = JSON.stringify(queries)
-  const related = useAppStore(useMemo(() => {
-    let previous: readonly unknown[] | undefined
+  const labels = useAppStore(useMemo(() => {
     let sessions: readonly SessionSnapshot[] | undefined
-    let confirmed: WorkbenchProjectionSelection | null = null
-    let result: { target?: ContinuousProgressTarget; discussion?: string; labels: (string | undefined)[] } = { labels: [] }
+    let labels: (string | undefined)[] = []
     return (state: ReturnType<typeof useAppStore.getState>) => {
-      if (!active) return result
-      const facts = [state.config, state.tabs, state.layouts, state.spaceZoneBindings,
-        state.scratchTopicSnapshots, state.workbenchSpaceSelection, state.activeWorkspaceId, state.topicCategories, state.projectGroups]
-      const spatialChanged = !previous || facts.some((fact, index) => fact !== previous![index])
-      if (!spatialChanged && sessions === state.sessions) return result
-      if (spatialChanged) {
-        confirmed = confirmedMoteReference(state, scope, { reference })
-        previous = facts
-      }
+      if (!active || sessions === state.sessions || source.records.length === 0) return labels
       sessions = state.sessions
-      const region = confirmed ? state.tabs[confirmed.tabId]?.regions[confirmed.regionId] : undefined
-      const current = region?.kind === 'agent' ? sessionPresentationById(state.sessions).get(region.sessionId) : undefined
-      const target = current?.kind === 'agent' && current.control.kind === 'agent' && current.control.hostId === current.hostId && queries.some(query =>
-        query.scope?.hostId === current.hostId && query.scope.workspacePath === current.workspacePath)
-        ? { hostId: current.control.hostId, workspacePath: current.workspacePath, agentSessionId: current.control.agentSessionId, providerId: current.providerId } : undefined
       const index = agentSessionPresentationIndex(state.sessions)
-      const labels = source.records.map(record => {
-        const candidates = index.get(record.agentSessionId)?.filter(session => matchesTarget(session, record)) ?? []
+      const next = source.records.map(record => {
+        if (record.moteWork?.kind === 'internal') return undefined
+        const candidates = index.get(record.agentSessionId)?.filter(session => matchesScheduleDiscussion(session, record)) ?? []
         return candidates.length === 1 ? candidates[0]!.label : undefined
       })
-      if (target?.hostId === result.target?.hostId && target?.workspacePath === result.target?.workspacePath &&
-        target?.agentSessionId === result.target?.agentSessionId && target?.providerId === result.target?.providerId &&
-        current?.label === result.discussion && labels.length === result.labels.length && labels.every((label, index) => label === result.labels[index])) return result
-      result = { ...(target ? { target } : {}), ...(current?.label ? { discussion: current.label } : {}), labels }
-      return result
+      if (next.length !== labels.length || next.some((label, i) => label !== labels[i])) labels = next
+      return labels
     }
-  }, [active, scope, reference, queryKey, source.records]))
-  const { target, labels } = related
+  }, [active, source.records]))
   const subscriptions = useMemo(() => source.records.flatMap((record, index) => record.subscription && record.status !== 'stopped'
-    ? [{ record, title: record.subscription.definition.title, discussion: labels[index] ?? record.agentSessionId }] : []), [source.records, labels])
-  function openCatalog() {
-    const choices = new Map<string, ScheduleSubscriptionTarget>()
-    for (const session of useAppStore.getState().sessions) {
-      if (session.kind !== 'agent' || session.control.kind !== 'agent' || session.hostId !== session.control.hostId ||
-          !queries.some(query => query.scope?.hostId === session.hostId && query.scope?.workspacePath === session.workspacePath)) continue
-      const candidate = { hostId: session.hostId, agentSessionId: session.control.agentSessionId, providerId: session.providerId, workspacePath: session.workspacePath }
-      choices.set(subscriptionTargetKey(candidate), { label: session.label || candidate.agentSessionId, target: candidate })
-    }
-    setSubscriptionTargets([...choices.values()])
-    setCatalogScope(scheduleScopeKey)
-  }
-  function openDiscussion(record: ContinuousProgressLoop) {
+    ? [{ record, title: record.subscription.definition.title, discussion: record.moteWork?.kind === 'internal'
+      ? record.moteWork.thread === 'reuse' ? 'Dedicated Thread' : 'New Thread each time' : labels[index] ?? record.agentSessionId }] : []), [source.records, labels])
+  function openCatalog() { setCatalogScope(scheduleScopeKey) }
+  function openDiscussion(record: ContinuousProgressLoop, occurrenceSessionId?: string) {
     const state = useAppStore.getState()
-    const candidates = agentSessionPresentationIndex(state.sessions).get(record.agentSessionId)?.filter(session => matchesTarget(session, record)) ?? []
-    if (candidates.length !== 1) { setNavigationIssue('The original discussion is not confirmed in this workface. Its arrangement and identity are kept.'); return }
-    const sessionId = candidates[0]!.id
-    const original = reference ? state.tabs[reference.tabId]?.regions[reference.regionId] : undefined
-    const located = executionFocusPresentation({ sessionId, history: [],
-      ...(reference && original?.kind === 'agent' && original.sessionId === sessionId ? { reference } : {}) },
-      state.tabs, spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? []), () => {}, 'tab', candidates[0]!.control.agentSessionId)
-    const location = located.projection?.selection[0]
-    if (!location || !(onSelectDiscussion ? onSelectDiscussion(location) : state.selectMainRegion(location, state.workbenchSpaceSelection))) {
-      setNavigationIssue(located.issue ?? 'The original discussion could not be focused. Its arrangement is kept.'); return
+    const original = locateScheduleDiscussion(state, record, reference, occurrenceSessionId)
+    if (!original.location || !(onSelectDiscussion ? onSelectDiscussion(original.location) : state.selectMainRegion(original.location, state.workbenchSpaceSelection))) {
+      setNavigationIssue(original.issue ?? 'The original discussion could not be focused. Its arrangement is kept.'); return
     }
     setNavigationIssue(undefined)
     if (onSelectDiscussion) return
@@ -168,7 +126,9 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const byId = useMemo(() => {
     const rows = new Map<string, { record: ContinuousProgressLoop; discussion: string | undefined }>()
     source.records.forEach((record, index) => {
-      const discussion = labels[index]
+      const discussion = record.moteWork?.kind === 'internal'
+        ? record.moteWork.thread === 'reuse' ? 'Dedicated Thread' : 'New Thread each time'
+        : labels[index]
       if (statusFilter !== 'all' && record.status !== statusFilter) return
       const heartbeat = isMoteHeartbeatSchedule(record, heartbeatSourceId)
       if (hideHeartbeat && heartbeat) return
@@ -221,14 +181,14 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   }
   function lineTitle(line: CalendarCellLine) {
     const heartbeat = isMoteHeartbeatSchedule(line.record, heartbeatSourceId)
-    if (!line.recorded || heartbeat || line.record.moteWork) return scheduleCalendarLabel(line.record, heartbeat)
+    if (!line.recorded || heartbeat || line.record.moteWork && line.record.moteWork.kind !== 'internal') return scheduleCalendarLabel(line.record, heartbeat)
     return line.originalLabel ? scheduleCalendarLabel({ ...line.record, prompt: line.originalLabel }) : 'Scheduled input'
   }
   const localTime = useMemo(() => new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit' }), [timezone])
   function lineText(line: CalendarCellLine) {
     if (line.planned && line.planned > 1) return formatCount.format(line.planned) + ' planned'
     const time = localTime.format(line.at)
-    if (line.record.moteWork && line.recorded && line.recorded > 1) return formatCount.format(line.recorded) + ' published'
+    if (line.record.moteWork && line.record.moteWork.kind !== 'internal' && line.recorded && line.recorded > 1) return formatCount.format(line.recorded) + ' published'
     if (line.recorded && line.recorded > 1) return line.text + ' ×' + formatCount.format(line.recorded)
     return time + ' · ' + line.text
   }
@@ -434,7 +394,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     {emptyFilter ? <div role="status" className="mote-calendar__filter-empty">No matching arrangements {!searchOpen ? <button type="button" onClick={clearFilters}>Show all</button> : null}</div> : null}
     {!queries.length || source.error ? <div className="calendar-schedules__notice" role="status"><p>{!queries.length ? scope.issue || scope.topic.readError || 'The current arrangement scope is unconfirmed.' : source.error} Last confirmed arrangements are kept.</p>{queries.length ? <Button type="button" onClick={source.refresh}>Retry arrangements</Button> : null}</div> : null}
     {navigationIssue ? <p role="status" className="calendar-schedules__notice">{navigationIssue}</p> : null}
-    {mode !== 'upcoming' && queries.length > 0 && !source.error && source.observed && !source.records.length ? <div className="mote-calendar__empty"><strong>No arrangements yet</strong><p>Choose a date and prepare a reminder for an original discussion.</p></div> : null}
+    {mode !== 'upcoming' && queries.length > 0 && !source.error && source.observed && !source.records.length ? <div className="mote-calendar__empty"><strong>No arrangements yet</strong><p>Choose a date to schedule work for this Mote.</p></div> : null}
     {mode === 'upcoming' ? <section aria-label="Upcoming arrangements">
       {ordered.length ? <ol className="calendar-schedules__list" aria-label="Upcoming arrangements">{ordered.map(record => row(record))}</ol>
         : emptyFilter ? null : queries.length > 0 && !source.error && source.observed ? <div className="mote-calendar__empty"><strong>{ended ? 'No upcoming arrangements' : 'Time for a first arrangement'}</strong><p>{ended ? 'Ended arrangements are available below.' : 'Save a reminder or countdown for a Mote discussion. It will appear here.'}</p></div>
@@ -524,9 +484,9 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     </div>}
     </div></div></div>
     {active && catalogScope === scheduleScopeKey ? <ScheduleSubscriptionDialog key={scheduleScopeKey} draftKey={'mote-schedule-subscribe:' + scheduleScopeKey}
-      records={source.records} targets={subscriptionTargets} original={target} timezone={timezone} trigger={subscribeTrigger}
+      records={source.records} mote={mote} timezone={timezone} trigger={subscribeTrigger}
       onClose={() => setCatalogScope(undefined)} onReceipt={record => { source.accept(record); setSubscriptionsOpen(true); showSaved(record) }} /> : null}
     <ScheduleCreateForm draftKey={'mote-schedule-create:' + scheduleScopeKey}
-      target={target} onReceipt={source.accept} records={source.records} initialDate={selected} defaultKind="once" calendarEditor={{ active, selection: createRequest, trigger: createTrigger, discussion: related.discussion }} onShowSaved={showSaved} />
+      mote={mote} onReceipt={source.accept} records={source.records} initialDate={selected} defaultKind="once" calendarEditor={{ active, selection: createRequest, trigger: createTrigger }} onShowSaved={showSaved} />
   </div>
 }

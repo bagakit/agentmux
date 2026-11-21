@@ -1,3 +1,4 @@
+import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isAgentSchedule, type ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleParamsMap } from '@agentmux/core'
@@ -10,6 +11,8 @@ import type { ScheduleRequest } from './schedule-draft'
 export type ScheduleQuery = ScheduleParamsMap['schedule.list']
 export function matchesScheduleQuery(schedule: ContinuousProgressLoop, query: ScheduleQuery): boolean {
   if (!isAgentSchedule(schedule)) return false
+  if (query.mote) return !!schedule.moteWork && sameMotePreferencesTarget(schedule.moteWork.mote, query.mote)
+  if ((query.target || query.scope) && schedule.moteWork?.kind === 'internal') return false
   const target = query.target ?? query.scope
   return !target || Object.entries(target).every(([key, value]) => schedule[key as keyof ContinuousProgressLoop] === value)
 }
@@ -115,7 +118,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     const token = { key: draftKey }; flight.current = token; setBusyKey(draftKey); setError(undefined)
     if(original)request=original
     try {
-      if(!original&&(request.action==='create'||request.action==='subscribe')&&request.params.inputEpoch===undefined){
+      if(!original&&(request.action==='create'||request.action==='subscribe')&&request.params.target&&request.params.inputEpoch===undefined){
         let inputEpoch:string|undefined
         try{inputEpoch=await api.sessions.readInputEpoch(request.params.target.hostId)??undefined}catch{/* Keep this exact original request with missing qualification; never guess or renew it on retry. */}
         if (inputEpoch !== undefined) request = request.action === 'create'
@@ -143,7 +146,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     try {
       const receipt = await api.schedule.inspect({ operationId: request.params.operationId })
       const sameIdentity = receipt.schedule && (request.action === 'create' || request.action === 'subscribe'
-        ? receipt.schedule.creationOperationId === request.params.operationId && matchesScheduleQuery(receipt.schedule, { target: request.params.target })
+        ? receipt.schedule.creationOperationId === request.params.operationId && matchesScheduleQuery(receipt.schedule, request.params.mote ? { mote: request.params.mote.target } : { target: request.params.target })
         : receipt.schedule.loopId === request.params.scheduleId)
       if (sameIdentity && isCurrent()) accept(receipt.schedule!)
       // Inspection reports current facts, not the durable confirmation of a past write.
