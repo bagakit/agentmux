@@ -10,6 +10,35 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   const view = '.focus-project-lanes__rows'
   const scrollTop = () => read(`document.querySelector(${JSON.stringify(view)}).scrollTop = 0`)
   const descendants = () => read(`[...document.querySelectorAll(${JSON.stringify(focus + ' [data-focus-creation-depth]')})].map(node => [node.dataset.focusPresentationSession, Number(node.dataset.focusCreationDepth)])`)
+  const relatedCards = () => read(`[...document.querySelectorAll(${JSON.stringify(focus + ' [data-focus-creation-related]')})].map(node => node.dataset.focusPresentationSession).sort()`)
+  const expectRelatedPaint = async (selected, related) => {
+    const paint = await read(`(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 1
+      const pixels = canvas.getContext('2d', { willReadFrequently: true })
+      const color = value => {
+        pixels.clearRect(0, 0, 1, 1)
+        pixels.fillStyle = value
+        pixels.fillRect(0, 0, 1, 1)
+        return [...pixels.getImageData(0, 0, 1, 1).data]
+      }
+      return [${JSON.stringify(slot(selected))}, ${JSON.stringify(slot(related))}].map(selector => {
+        const card = document.querySelector(selector), style = getComputedStyle(card)
+        const base = color(style.getPropertyValue('--surface-1'))
+        const fill = color(style.backgroundColor)
+        return { selected: card.querySelector('button.focus-context').getAttribute('aria-pressed'),
+          tint: Math.hypot(...fill.slice(0, 3).map((value, channel) => value - base[channel])),
+          opacity: fill[3], outline: color(style.outlineColor)[3] }
+      })
+    })()`)
+    const [main, neighbor] = paint
+    assert.equal(main.selected, 'true')
+    assert.equal(neighbor.selected, 'false', 'Relationship paint does not claim selection')
+    assert.ok(neighbor.opacity === 255 && neighbor.tint > 1 && neighbor.tint < main.tint &&
+      neighbor.outline > 20 && neighbor.outline < main.outline,
+    'The rendered neighbor has weaker fill and outline than the selected card: ' + JSON.stringify(paint))
+    return paint
+  }
   const lines = () => read(`[...document.querySelectorAll('.focus-creation-line')].map(line => ({from: JSON.parse(line.dataset.focusCreationFrom)[1], to: JSON.parse(line.dataset.focusCreationTo)[1], start: Boolean(line.getAttribute('marker-start')), end: Boolean(line.getAttribute('marker-end')), curve: line.getAttribute('d').includes(' C '), dash: getComputedStyle(line).strokeDasharray}))`)
   const hasLine = (from, to) => lines().then(edges => edges.some(edge => edge.from === from && edge.to === to))
   const routeCollisions = () => read(`(() => {
@@ -96,6 +125,7 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   }
   assert.equal(await layout(), 'cards')
   assert.deepEqual(await lines(), [])
+  assert.deepEqual(await relatedCards(), [])
   const marks = id => read(`[...document.querySelectorAll(${JSON.stringify(slot(id) + ' .focus-creation-mark')})].map(mark => {
     const icon = mark.querySelector('svg'), art = icon.querySelector('use').getBBox()
     return { id: icon.dataset.semanticIcon, title: mark.title, ink: art.width > 0 && art.height > 0, top: mark.getBoundingClientRect().top }
@@ -158,6 +188,10 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   assert.equal(await read(`getComputedStyle(document.querySelector('.focus-creation-connections')).pointerEvents`), 'none')
   result.cardOutgoing = await lines()
   await capture('cards-creation-outgoing.png', 'Selected creator links to visible Agents, with a start dot and arrowheads')
+  const renderedOutgoing = ['coverage', 'permission', 'reviews']
+  if (await read(`Boolean(document.querySelector(${JSON.stringify(slot('mobile'))}))`)) renderedOutgoing.push('mobile')
+  assert.deepEqual(await relatedCards(), renderedOutgoing.sort(), 'All rendered direct children are marked, excluding grandchildren and unknown owners')
+  const outgoingPaint = await expectRelatedPaint('working', 'coverage')
 
   await click(button('coverage'))
   await until('the selected child shows the incoming and staggered outgoing relations', async () => await hasLine('working', 'coverage') && await hasLine('coverage', 'audit'))
@@ -170,6 +204,8 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   assert.ok(!(await lines()).some(line => line.from === 'coverage' && line.to === 'working'))
   await expectReadableRoutes()
   await capture('cards-creation-incoming.png', 'The staggered Results link follows the available gutter')
+  assert.deepEqual(await relatedCards(), ['audit', 'working'], 'Selection change marks the direct creator and child and clears the previous group')
+  const incomingPaint = await expectRelatedPaint('coverage', 'audit')
   result.cardIncoming = await lines()
 
   const edge = `[...document.querySelectorAll('.focus-creation-line')].find(line => JSON.parse(line.dataset.focusCreationFrom)[1] === 'coverage' && JSON.parse(line.dataset.focusCreationTo)[1] === 'audit')`
@@ -224,6 +260,7 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   await until('keyboard focus reads the same relation', async () => await preview() === hintText)
   assert.equal(await read(`(${edge}).parentElement.querySelector('.focus-creation-pulse').getAnimations().length`), 0)
   await capture('cards-creation-keyboard-reduced.png', 'Keyboard focus reads the same relation in a narrower light pane with reduced motion')
+  const lightPaint = await expectRelatedPaint('coverage', 'audit')
   await key('Escape', 27)
   await until('Escape dismisses the relation preview', async () => await preview() === null)
   assert.deepEqual(await read('window.taskLayoutProof.topology()'), topology)
@@ -233,8 +270,14 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   win.setContentSize(1440, 900)
   await settle()
 
+  await click(button('reading'))
+  await until('unrelated card is selected', () => read(`document.querySelector(${JSON.stringify(slot('reading'))}).dataset.focusAgentSelected === 'true'`))
+  assert.deepEqual(await relatedCards(), [], 'Selecting a card without relations clears every previous neighbor')
+  result.relatedCards = { outgoing: renderedOutgoing, incomingAndOutgoing: ['audit', 'working'], outgoingPaint, incomingPaint, lightPaint, cleared: true }
+
   await controls.choose('list')
   await until('mounted compact List creation subtree', async () => await layout() === 'list' && (await descendants()).length === tree.length)
+  assert.deepEqual(await relatedCards(), [])
   assert.deepEqual(await descendants(), tree)
   assert.equal(await read(`document.querySelector(${JSON.stringify(button('audit'))}).dataset.bucket`), 'results', 'The child retains its own status inside the subtree')
   assert.equal(await read(`document.querySelectorAll(${JSON.stringify(button('mobile'))}).length`), 1, 'The other project keeps one original task row')
