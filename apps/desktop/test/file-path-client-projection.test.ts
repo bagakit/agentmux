@@ -40,7 +40,18 @@ it.runIf(!native)('runs the shipping UserState consumer in its own private proce
   expect(code, log).toBe(0); expect(log).toMatch(/[1-9]\d* passed/)
 }, 180000)
 
-async function fixture(options: { sharedProject?: boolean; scratch?: boolean } = {}, existing?: Awaited<ReturnType<typeof sourceFilesHosts>>) {
+type FileClientSeed = {
+  sources: Awaited<ReturnType<typeof sourceFilesHosts>>['sources']
+  runtime: Awaited<ReturnType<typeof sourceFilesHosts>>['runtime']
+  bridge: ReturnType<typeof sourceFilesIpcBridge>
+  store: typeof import('../src/renderer/src/store.js')['useAppStore']
+  workspace: AppConfig['workspaces'][number]
+  spatial: AgentMuxSpatialStateStore
+  user: WorkbenchUserStateStore
+}
+
+async function fixture(options: { sharedProject?: boolean; scratch?: boolean } = {}, existing?: Awaited<ReturnType<typeof sourceFilesHosts>>,
+  seed?: (state: FileClientSeed) => Promise<void>) {
   vi.resetModules(); window.localStorage.clear(); vi.stubGlobal('crypto', webcrypto)
   const f = existing ?? await sourceFilesHosts(cleanup, options), source = f.sources[1]!, bridge = sourceFilesIpcBridge(f.runtime, cleanup)
   const { api } = await import('../src/renderer/src/lib/api.js'), { useAppStore: store } = await import('../src/renderer/src/store.js')
@@ -52,6 +63,7 @@ async function fixture(options: { sharedProject?: boolean; scratch?: boolean } =
   const spatial = new AgentMuxSpatialStateStore(join(f.root, 'desktop-spatial.json'))
   if (!await spatial.read()) await spatial.commit({ expectedRevision: 0, graph: desktopSpatialGraph(store.getState(), []) })
   const user = new WorkbenchUserStateStore(join(f.root, 'desktop-user.json'))
+  await seed?.({ ...f, bridge, store, workspace, spatial, user })
   vi.spyOn(api.ui, 'readWorkbenchState').mockImplementation(() => user.read())
   vi.spyOn(api.ui, 'importWorkbenchState').mockImplementation(value => user.importIfAbsent(value))
   vi.spyOn(api.ui, 'writeWorkbenchState').mockImplementation(value => user.write(value))
@@ -80,7 +92,7 @@ async function fixture(options: { sharedProject?: boolean; scratch?: boolean } =
   vi.spyOn(api.files, 'observe').mockResolvedValue(undefined)
   vi.spyOn(api.files, 'unobserve').mockResolvedValue(undefined)
   const dispose = await store.getState().initialize(); cleanup.push(dispose)
-  return { ...f, source, bridge, api, store, workspace, user, watchReady: () => watchReady }
+  return { ...f, source, bridge, api, store, workspace, user, spatial, dispose, watchReady: () => watchReady }
 }
 
 async function visualScene(f: Awaited<ReturnType<typeof fixture>>, name: string, title: string, extra?: import('react').ReactNode) {
@@ -196,6 +208,112 @@ async function connectFolder(f: Awaited<ReturnType<typeof fixture>>) {
   if (original.status !== 'registration-required') throw new Error('Original directory packet required')
   expect((await f.store.getState().useFilesSourceFolder(f.workspace.id, original.registration)).status).toBe('located')
 }
+
+it.runIf(business)('recovers and saves same-path editors independently on their original Source owners', async () => {
+  const path = 'original.txt', tabId = 'shared-path-tab', left = 'left-file', right = 'right-file', mirror = 'mirrored-file'
+  const f = await fixture({}, undefined, async ({ sources, runtime, bridge, store, workspace, spatial, user }) => {
+    const { addWorkbenchRegion, createWorkbenchTab, documentKey, fileViewPointerKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
+    const { desktopSpatialGraph } = await import('../src/renderer/src/lib/desktop-spatial-state.js')
+    const locations = await Promise.all(sources.map(async source => {
+      const carrier = { hostId: source.id, expectedRuntimeId: source.identity.runtimeId }
+      const offered = await bridge.files.resolve(carrier, { kind: 'directory', path: source.project })
+      if (offered.status !== 'registration-required') throw new Error('Expected original folder registration')
+      const registration = await runtime.registerFolderSpace(source.id, offered.registration)
+      const target = { hostId: source.id, reference: registration.reference }
+      const query = { spaceId: registration.reference.spaceId, zoneId: registration.zoneId, path,
+        expectedResource: { hostId: 'local', workspaceId: registration.workspaceId, workspacePath: source.project } }
+      const { result } = await bridge.files.call(target, 'file.read', query)
+      if (result.result.status !== 'read' || !result.resource) throw new Error('Expected a complete original read')
+      return { document: result.result.document, source: { target, query, resource: result.resource } }
+    }))
+    const surface = (regionId: string) => ({ kind: 'file' as const, workspaceId: workspace.id, path, regionId })
+    const draft = { ...locations[0]!.document, content: 'Original left draft', readSource: locations[0]!.source }
+    const key = documentKey(workspace.id, path)
+    const tab = addWorkbenchRegion(addWorkbenchRegion(createWorkbenchTab(tabId, surface(left)), left, 'right', surface(right)), left, 'down', surface(mirror))
+    const graph = desktopSpatialGraph({ ...store.getState(), tabs: { [tabId]: tab }, layouts: { [workspace.id]: createWorkspaceLayout('file-group', [tabId]) } }, [])
+    const previous = await spatial.read()
+    await spatial.commit({ expectedRevision: previous?.revision ?? 0, graph })
+    await user.importIfAbsent(JSON.stringify({ version: 1, state: {
+      activeWorkspaceId: workspace.id, documents: { [key]: draft }, dirtyDocuments: { [key]: true },
+      retainedDocumentDrafts: { [key]: [{ path, content: 'Earlier draft with an unknown source', revision: draft.revision }] },
+      sourceFilesInputs: { selections: {}, pending: {}, creations: {}, folderRequests: {},
+        readSources: Object.fromEntries([left, right, mirror].map((regionId, index) => [fileViewPointerKey(tabId, regionId),
+          { workspaceId: workspace.id, path, source: locations[index === 1 ? 1 : 0]!.source }])) }
+    } }))
+  })
+  const { fileDocumentKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
+  const { EditorPane } = await import('../src/renderer/src/components/EditorPane.js')
+  const { createClientUiRoot } = await import('./helpers/client-ui-render.js')
+  const { prepareRendererUpdate } = await import('../src/renderer/src/store.js')
+  const file = (regionId: string) => {
+    const region = f.store.getState().tabs[tabId]?.regions[regionId]
+    if (region?.kind !== 'file') throw Error('Expected the original File Region')
+    return region
+  }
+  const leftView = file(left), rightView = file(right)
+  expect(leftView.workspaceId).toBe(f.workspace.id)
+  expect(rightView.workspaceId).toBe(f.workspace.id)
+  const leftKey = fileDocumentKey(leftView), rightKey = fileDocumentKey(rightView)
+  expect(leftKey).not.toBe(rightKey)
+  expect(fileDocumentKey(file(mirror))).toBe(leftKey)
+  expect(f.store.getState().documents[leftKey]?.content).toBe('Original left draft')
+  expect(f.store.getState().documents[rightKey]).toBeUndefined()
+
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const container = document.createElement('div'), ui = createClientUiRoot(container)
+  document.body.append(container)
+  const unmount = async () => { await act(async () => ui.unmount()); container.remove() }
+  await act(async () => ui.render(createElement(Fragment, null,
+    createElement(EditorPane, { tabId, surface: leftView }), createElement(EditorPane, { tabId, surface: rightView }))))
+  await act(async () => {
+    await vi.waitFor(() => expect(f.store.getState().documents[rightKey]?.content).toBe('source-b original body'))
+    expect(container.textContent).toContain('Earlier draft with an unknown source')
+    f.store.getState().updateDocument(tabId, 'Independent right draft', right)
+  })
+  expect(f.store.getState().documents[leftKey]?.content).toBe('Original left draft')
+  await unmount()
+  await prepareRendererUpdate('reload')
+  const graph = (await f.spatial.read())!.graph
+  expect(graph.regions.filter(region => region.tabId === tabId).map(region => region.file?.workspaceId)).toEqual([f.workspace.id, f.workspace.id, f.workspace.id])
+  f.dispose()
+  vi.restoreAllMocks()
+  const reopened = await fixture({}, f)
+  const restored = reopened.store.getState()
+  expect(restored.tabs[tabId]?.regions).toMatchObject({ [left]: leftView, [right]: rightView })
+  expect(restored.dirtyDocuments).toMatchObject({ [leftKey]: true, [rightKey]: true })
+  const { captureWorkbenchClose } = await import('../src/renderer/src/lib/workbench-close-owner.js')
+  const closing = captureWorkbenchClose(restored, { operationId: 'close-source-editors',
+    target: { kind: 'tab-occurrence', displayWorkspaceId: f.workspace.id, groupId: 'file-group', tabId }, keepAgentSessions: true })
+  expect(closing.drafts.map(draft => [draft.document.hostId, draft.regionIds.sort()]).sort()).toEqual([
+    ['source-a', [left, mirror]], ['source-b', [right]],
+  ])
+  await Promise.all([restored.saveDocument(tabId, left), restored.saveDocument(tabId, right)])
+  expect(await Promise.all(f.sources.map(source => readFile(join(source.project, path), 'utf8'))))
+    .toEqual(['Original left draft', 'Independent right draft'])
+  expect(reopened.store.getState().dirtyDocuments).toMatchObject({ [leftKey]: false, [rightKey]: false })
+  expect((await restored.resolveFilesSource(f.workspace.id)).status).toBe('located')
+  const selected = reopened.store.getState().sourceFilesInputs.selections[f.workspace.id]
+  expect(await restored.openFileAndReveal(path, 'file-group', undefined, f.workspace.id, undefined, selected)).toBe(true)
+  expect(reopened.store.getState().workbenchSpaceSelection?.regionId).toBe(right)
+  expect(Object.keys(reopened.store.getState().documents).sort()).toEqual([leftKey, rightKey].sort())
+  expect(reopened.store.getState().tabs[tabId]?.regions[right]).toMatchObject({ workspaceId: f.workspace.id, path })
+  const moved = 'renamed-source-file.txt'
+  await restored.renamePath(path, moved, f.workspace.id)
+  expect(await readFile(join(f.sources[0]!.project, path), 'utf8')).toBe('Original left draft')
+  expect(await readFile(join(f.sources[1]!.project, moved), 'utf8')).toBe('Independent right draft')
+  expect(reopened.store.getState().tabs[tabId]?.regions).toMatchObject({
+    [left]: { path }, [mirror]: { path }, [right]: { path: moved },
+  })
+  reopened.store.getState().updateDocument(tabId, 'Draft after the original rename', right)
+  const { prepareRendererUpdate: checkpoint } = await import('../src/renderer/src/store.js')
+  await checkpoint('reload')
+  reopened.dispose()
+  vi.restoreAllMocks()
+  const again = await fixture({}, f), workface = again.store.getState().tabs[tabId]?.regions[right]
+  if (workface?.kind !== 'file') throw Error('Expected the renamed File Region')
+  expect(workface).toMatchObject({ path: moved, workspaceId: f.workspace.id, documentScope: rightView.documentScope })
+  expect(again.store.getState().documents[fileDocumentKey(workface)]?.content).toBe('Draft after the original rename')
+}, 60000)
 
 it.runIf(business)('same-Source copies replace pending directory readers and a new tree root recomputes depth', async () => {
   const f = await fixture(); await connectFolder(f)
