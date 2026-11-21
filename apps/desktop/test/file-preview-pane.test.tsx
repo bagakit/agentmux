@@ -739,16 +739,27 @@ describe('remote original file', () => {
   it('opens and rechecks distinct trailing-space, carriage return, and newline files without substituting a neighbor', async () => {
     const f = await attachRemote('report.txt ')
     try {
-      const samples = [['report.txt', 'Neighbor text'], [' report.txt', 'Leading-space text'],
-        ['report.txt ', 'Trailing-space text'], ['report.txt\r', 'Carriage-return text'], ['report.txt\n', 'Newline text']] as const
+      const samples = [
+        ['report.txt', 'Neighbor text', undefined, undefined],
+        [' report.txt', 'Leading-space text', '␠', 'space'],
+        ['report.txt ', 'Trailing-space text', '␠', 'space'],
+        ['report.txt\r', 'Carriage-return text', '␍', 'carriage return'],
+        ['report.txt\n', 'Newline text', '␊', 'line feed'],
+        ['report.txt\t', 'Tab text', '␉', 'tab'],
+        ['report.txt␠', 'Actual symbol', undefined, undefined]
+      ] as const
       for (const [name, body] of samples) await writeFile(join(f.workspace.path, name), body)
-      for (const [name, body] of samples) {
+      for (const [name, body, symbol, spoken] of samples) {
         await act(async () => { await useAppStore.getState().openFile(name, 'group', undefined, f.workspace.id) })
         const surfaceId = fileTabId(f.workspace.id, name)
         const original = useAppStore.getState().tabs[surfaceId]!.regions[initialWorkbenchRegionId(surfaceId)] as FileWorkbenchSurface
         expect(original.path).toBe(name)
         await render(<FileSurfaceView tabId={surfaceId} surface={original} />)
         expect(container.querySelector('textarea')?.value).toBe(body)
+        const fileName = container.querySelector('.file-path-label')!
+        expect(fileName.getAttribute('title')).toBe(name)
+        expect(fileName.querySelector('.file-name-text__mark [aria-hidden]')?.textContent).toBe(symbol)
+        expect(fileName.querySelector('.file-name-text__spoken')?.textContent?.trim()).toBe(spoken)
         expect(useAppStore.getState().documents[documentKey(f.workspace.id, name)]?.revision).toBe('sha256:' + createHash('sha256').update(body).digest('hex'))
       }
       expect(f.write).not.toHaveBeenCalled()
