@@ -76,7 +76,7 @@ function hostService(storePath: string, socketPath: string, executable: string, 
     ...(configuration ? { configuration } : {}), ...(configuration?.environment ? { environment: configuration.environment } : {}) })
 }
 
-export async function ensureDesktopHost(storePath: string, socketPath: string, configuration?: HostConfiguration): Promise<void> {
+async function checkInstalledDesktopHost(storePath: string, socketPath: string, configuration?: HostConfiguration): Promise<void> {
   const installed = configuration?.installedHost
   if (installed) {
     installed.check ??= (async () => {
@@ -88,6 +88,10 @@ export async function ensureDesktopHost(storePath: string, socketPath: string, c
     })
     await installed.check
   }
+}
+
+export async function ensureDesktopHost(storePath: string, socketPath: string, configuration?: HostConfiguration): Promise<void> {
+  await checkInstalledDesktopHost(storePath, socketPath, configuration)
   const liveness = await probeSocketLiveness(socketPath)
   if (liveness !== 'dead') return
   let launching = launches.get(socketPath)
@@ -172,12 +176,18 @@ async function connectOriginalDesktopHost(config: HostConfig, store: AgentMuxAge
 }
 
 export const connectDesktopAgentMuxHost: DesktopRuntimeConnector = (config, store) => connectOriginalDesktopHost(config, store)
-export function configuredDesktopAgentMuxHost(configurationPath: string, connectorDirectory: string, installed = false): DesktopRuntimeConnector {
+export function configuredDesktopAgentMuxHost(configurationPath: string, connectorDirectory: string, installed = false) {
   const executable = process.execPath
   const expected = [join('/Applications', 'AgentMux.app/Contents/MacOS/AgentMux'), join(homedir(), 'Applications', 'AgentMux.app/Contents/MacOS/AgentMux')]
   const configuration: HostConfiguration = { path: configurationPath, connectorDirectory,
     ...(installed && expected.includes(executable) ? { installedHost: { executable } } : {}) }
-  return (config, store) => connectOriginalDesktopHost(config, store, configuration)
+  const connect: DesktopRuntimeConnector = (config, store) => connectOriginalDesktopHost(config, store, configuration)
+  return Object.assign(connect, {
+    async confirmInstalledForRecovery(storePath: string, socketPath: string): Promise<void> {
+      await checkInstalledDesktopHost(storePath, socketPath, configuration)
+      if (configuration.installedHost?.issue) throw new AgentMuxError(configuration.installedHost.issue, 'DESKTOP_RECOVERY_HOST_BUILD_UNCONFIRMED')
+    }
+  })
 }
 
 export function desktopBusinessSocketPath(): string {

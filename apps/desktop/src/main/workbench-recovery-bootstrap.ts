@@ -7,7 +7,8 @@ import type { WorkbenchCloseOwner } from './workbench-close-owner.js'
 import type { DesktopStorageRecoveryExports } from './storage-recovery-exports.js'
 
 type Options = { storePath: string; stateDirectory: string; socketPath: string; desktopSocketPath: string;
-  user: WorkbenchUserStateStore; windows: WorkbenchWindowStore; close: WorkbenchCloseOwner; exports: DesktopStorageRecoveryExports }
+  user: WorkbenchUserStateStore; windows: WorkbenchWindowStore; close: WorkbenchCloseOwner; exports: DesktopStorageRecoveryExports;
+  confirmInstalledForRecovery?: (storePath: string, socketPath: string) => Promise<void> }
 export type WorkbenchRecoveryBootstrap = { state: 'unchanged' | 'restored' | 'not-created' | 'unavailable'; operationId?: string; generationId?: string; issue?: string }
 const missing = async (path: string) => { try { await lstat(path); return false } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true; throw error } }
 const sourceId = 'desktop.workbench'
@@ -43,6 +44,9 @@ export async function recoverWorkbenchBeforeLoad(options: Options): Promise<Work
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'RECOVERY_OWNER_NOT_CREATED') return { state: 'not-created' }
       if ((error as NodeJS.ErrnoException).code !== 'RUNTIME_OWNER_BUSY') throw error
+      // A live Host from the previous installed image can have another source
+      // protocol. Reuse the original installation check before any source call.
+      await options.confirmInstalledForRecovery?.(options.storePath, options.socketPath)
       // The original App's same private source owner is available before its
       // full UI service. Standard publication refuses another live endpoint.
       server = new AgentMuxControlServer({ socketPath: options.desktopSocketPath, storageRecoveryExports: options.exports,
@@ -70,6 +74,6 @@ export async function recoverWorkbenchBeforeLoad(options: Options): Promise<Work
     return retain(typeof code === 'string' && /^[A-Z0-9_-]{1,100}$/u.test(code) ? code : 'DESKTOP_RECOVERY_UNAVAILABLE')
   } finally {
     try { try { await server?.stop() } finally { try { await rpc?.dispose() } finally { await owner?.close() } } }
-    catch { return retain('DESKTOP_RECOVERY_CLEANUP_UNCONFIRMED') }
+    catch (error) { console.warn('The original workbench recovery cleanup is unconfirmed.', error) }
   }
 }

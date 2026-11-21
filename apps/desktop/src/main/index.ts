@@ -126,7 +126,8 @@ function startPrimaryInstance(): void {
   const recoverWorkbench = () => recoveryBootstrap ??= recoverWorkbenchBeforeLoad({
     ...runtimeLocation,
     socketPath: defaultAgentMuxControlSocketPath(), desktopSocketPath: `${defaultAgentMuxControlSocketPath()}.desktop`,
-    user: workbenchUserState, windows: workbenchWindowStore, close: workbenchCloseOwner, exports: storageRecoveryExports })
+    user: workbenchUserState, windows: workbenchWindowStore, close: workbenchCloseOwner, exports: storageRecoveryExports,
+    confirmInstalledForRecovery: connectHost.confirmInstalledForRecovery })
   const performanceScene = new PerformanceSceneOwner(join(app.getPath('userData'), 'performance-scene.json'))
   const appMemory = new AppMemoryEvidenceOwner(join(app.getPath('userData'), 'app-memory-evidence.json'))
   void app.whenReady().then(() => appMemory.start()).catch(error => console.error('Application memory observation failed:', error))
@@ -138,10 +139,9 @@ function startPrimaryInstance(): void {
   const configStore = new ConfigStore()
   const sessionStore = new AgentMuxFileAgentSessionStore(storePath)
   const runtime = new RuntimeController(
-    sessionStore,
-    configuredDesktopAgentMuxHost(configStore.filePath, process.env.AGENTMUX_DESKTOP_USER_DATA === undefined
-      ? join(homedir(), '.agentmux', 'connectors') : join(app.getPath('userData'), 'connectors'), app.isPackaged),
-    scratchTopics
+  const connectHost = configuredDesktopAgentMuxHost(configStore.filePath, process.env.AGENTMUX_DESKTOP_USER_DATA === undefined
+    ? join(homedir(), '.agentmux', 'connectors') : join(app.getPath('userData'), 'connectors'), app.isPackaged)
+    sessionStore, connectHost, scratchTopics
   )
   const applicationAccess = createDesktopApplicationAccessOwner(runtime, join(app.getPath('userData'), 'application-access.sqlite'))
   const windowGeometryStore = new WindowGeometryStore()
