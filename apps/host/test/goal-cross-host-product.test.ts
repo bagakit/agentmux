@@ -390,7 +390,9 @@ it.each(['active original Supervisor', 'retired original Supervisor', 'active or
   if (managed) {
     const before = await host.call('supervisor', [...args, '--inspect'])
     expect(before).toMatchObject({ state: 'observed', stop: { phase: 'not-requested' },
-      observations: { handoff: 'collected', ticketState: resumed ? 'done' : 'review' } })
+      observationIssue: 'No original pre-Stop observation was recorded for this operation.' })
+    expect(before).not.toHaveProperty('observations')
+    expect(host.native.stop).not.toHaveBeenCalled()
     const unauthorized = await host.cli('reviewer', args)
     expect(unauthorized.code).toBe(1)
     expect(unauthorized.stderr).toContain('CONTROL_PERMISSION_DENIED')
@@ -411,13 +413,15 @@ it.each(['active original Supervisor', 'retired original Supervisor', 'active or
         handoff: 'collected', ticketState: resumed ? 'done' : 'review', otherGoalWork: true, desktopInput: resumed ? 'draft' : 'unknown' } })
     expect(drafts.worker).toBe('original unsent draft')
     expect(desktopAdmitted.size).toBe(0)
-    expect(await host.call('supervisor', [...args, '--inspect'])).toMatchObject({ state: 'observed', stop: { phase: 'retired', operationIdMatched: true } })
+    expect(await host.call('supervisor', [...args, '--inspect'])).toMatchObject({ state: 'observed',
+      stop: { phase: 'retired', operationIdMatched: true }, observations: stopped.observations })
     expect(host.native.stop).toHaveBeenCalledTimes(1)
     expect(host.native.stop).toHaveBeenCalledWith(expect.objectContaining({ runId: workerRun }))
     const historical = await host.call('supervisor', ['goal', 'plan', '--goal', goalId])
     expect(historical.delegations[0]).toMatchObject({ report: signed, collection: { operationId: 'closeout-collection' } })
     await host.stop(); await host.start()
-    expect(await host.call('supervisor', [...args, '--inspect'])).toMatchObject({ state: 'observed', stop: { phase: 'retired', operationIdMatched: true } })
+    expect(await host.call('supervisor', [...args, '--inspect'])).toMatchObject({ state: 'observed',
+      stop: { phase: 'retired', operationIdMatched: true }, observations: stopped.observations })
     expect(await host.original.store.readMetadata('worker')).toBeNull()
     return
   }
