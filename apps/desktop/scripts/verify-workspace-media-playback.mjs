@@ -19,8 +19,10 @@ const arg = name => process.argv.find(value => value.startsWith(name + '='))?.sl
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const receiptOnly = process.argv.includes('--receipt')
 const touchControls = process.argv.includes('--touch-controls')
+const fineControls = process.argv.includes('--fine-controls')
+const focusedPhase = touchControls ? 'touch-controls' : fineControls ? 'fine-controls' : null
 const evidence = arg('--output') ? resolve(repository, arg('--output'))
-  : join(repository, '.tmp', touchControls ? 'workspace-media-touch-controls' : 'workspace-media-playback')
+  : join(repository, '.tmp', `workspace-media-${focusedPhase ?? 'playback'}`)
 const review = arg('--review') ? resolve(repository, arg('--review')) : join(evidence, 'visual-review.json')
 // Every file whose change can alter playback or a captured frame, so a review is never reused across them.
 const sourceFiles = ['apps/desktop/src/main/workspace-media-streams.ts', 'apps/desktop/src/main/workspace-files.ts', 'apps/desktop/src/main/preview-paths.ts',
@@ -55,9 +57,10 @@ if (receiptOnly) {
   assert.equal(verdict.mustFix?.length ?? 1, 0, 'Independent image review has no must-fix items')
   assert.deepEqual([...verdict.reviewed].sort(), receipt.frames.map(frame => frame.sha256).sort(), 'The review covers exactly these frames')
   const checks = receipt.processes[0].render.checks
-  if (touchControls) {
-    assert.equal(receipt.processes[0].phase, 'touch-controls')
-    assert.equal(checks.touchControls.length, 2)
+  if (focusedPhase) {
+    assert.equal(receipt.processes[0].phase, focusedPhase)
+    if (touchControls) assert.equal(checks.touchControls.length, 2)
+    else assert.equal(checks.fineControls.length, 2)
     console.log(JSON.stringify({ passed: true, frames: receipt.frames.length, checks }))
     process.exit(0)
   }
@@ -89,6 +92,10 @@ try {
     await writeFile(subtitles, '1\n00:00:00,000 --> 00:00:39,000\nOriginal subtitle sample\n')
     ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=size=360x640:rate=24', '-i', subtitles, '-t', '40', '-c:v', 'libx264', '-preset', 'veryfast',
       '-pix_fmt', 'yuv420p', '-c:s', 'mov_text', '-movflags', '+faststart', join(workspace, 'portrait.mp4')])
+  } else if (fineControls) {
+    await mkdir(workspace, { recursive: true })
+    ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-t', '40', '-c:v', 'libx264', '-preset', 'veryfast',
+      '-pix_fmt', 'yuv420p', '-movflags', '+faststart', join(workspace, 'promo.mp4')])
   } else {
     await mkdir(join(workspace, 'hls'), { recursive: true }); await mkdir(join(workspace, 'live'), { recursive: true })
     const source = arg('--video') ? resolve(arg('--video')) : null
@@ -120,15 +127,15 @@ try {
   const env = privatePackageSmokeEnvironment(process.env, { userData: join(profile, 'user-data'),
     runtimeRoot: join(privateRoot, 'runtime'), readyFile: join(privateRoot, 'ready.json') })
   for (const directory of [env.HOME, env.TMPDIR, join(profile, 'app-data')]) await mkdir(directory, { recursive: true })
-  for (const phase of touchControls ? ['touch-controls'] : ['capture', 'restart']) {
-    const lines = [], outcome = await runProbeProcess(require('electron'), [main, join(outDir, 'index.html'), profile, evidence, phase, nativeModule, workspace, process.execPath], { temporaryRoot: privateRoot, cwd: repository, env, timeoutMs: touchControls ? 90000 : 480000, onLine: line => lines.push(line) })
+  for (const phase of focusedPhase ? [focusedPhase] : ['capture', 'restart']) {
+    const lines = [], outcome = await runProbeProcess(require('electron'), [main, join(outDir, 'index.html'), profile, evidence, phase, nativeModule, workspace, process.execPath], { temporaryRoot: privateRoot, cwd: repository, env, timeoutMs: focusedPhase ? 90000 : 480000, onLine: line => lines.push(line) })
     await writeFile(join(evidence, phase + '-process.log'), lines.join('\n'))
     const render = JSON.parse(await readFile(join(evidence, phase + '-render.json'), 'utf8'))
     result.processes.push({ phase, outcome, render: { ...render, requests: undefined, requestCount: render.requests.length } })
     assert.equal(outcome.exitCode, 0, render.failure?.message); assert.equal(render.passed, true)
     for (const frame of render.frames) result.frames.push({ ...frame, phase, sha256: sha(await readFile(join(evidence, frame.file))) })
   }
-  if (!touchControls) assert.notEqual(result.processes[0].render.pid, result.processes[1].render.pid)
+  if (!focusedPhase) assert.notEqual(result.processes[0].render.pid, result.processes[1].render.pid)
   assert.deepEqual(await sources(), result.sources, 'Relevant source did not change during capture')
   result.passed = true
 } catch (error) { result.failure = { name: error.name, message: error.message, stack: error.stack } }

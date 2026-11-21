@@ -22,7 +22,8 @@ async function wait(code, timeout = 20000) {
   report.waitTimeout = await evaluate(`({ tree: [...document.querySelectorAll('[data-tree-path]')].map(e=>e.getAttribute('data-tree-path')).slice(0,20), body: document.body.innerText.slice(0,400) })`).catch(error => String(error))
   assert.fail('Missing actual Renderer fact: ' + code)
 }
-const touchOperations = { opens: [], releases: [], writes: [] }
+const controlOperations = { opens: [], releases: [], writes: [] }
+const observeControls = phase === 'touch-controls' || phase === 'fine-controls'
 async function paint() { await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))'); await sleep(120) }
 async function frame(name, settled = true) { if (settled) await paint(); const file = name + '.png'; await fs.writeFile(path.join(evidence, file), (await win.webContents.capturePage()).toPNG()); report.frames.push({ name, file }) }
 const player = file => evaluate(`mediaPlaybackProbe.player(${JSON.stringify(file)})`)
@@ -442,15 +443,13 @@ async function previewPhase(size) {
     const tiny = await roomFor(70, 8)
     assert.ok(tiny.room < 120, 'A Region too short for a readable frame: ' + tiny.room)
     await evaluate(`mediaPlaybackProbe.showControls(${q})`)
-    // Pointed at the last visible part of the timeline, the time alone would cross the picture's side unless it stops there too.
-    // So small a picture lets the control bar overflow it, so the timeline's own end may lie past the side, clipped.
+    // At the seek edge, the time alone would cross the picture's side unless it stops there too.
     const tinyX = pixelAt(tiny, 0, Math.min(tiny.left + tiny.width, tiny.stage.right) - 6), tinyCentre = Math.min(tinyX, tiny.left + tiny.width - tiny.thumb / 2)
     pointer.move(tinyX, tiny.y); await sleep(1000)
     const timeOnly = await previewOf(file)
     checks.previewTooShort = { room: tiny.room, decoder: timeOnly.decoder !== null, frame: timeOnly.frame, bubble: timeOnly.bubble, idle: timeOnly.idle, box: timeOnly.box, stage: tiny.stage, inset: tiny.inset,
       unclampedRight: timeOnly.box ? tinyCentre + (timeOnly.box.right - timeOnly.box.left) / 2 : null, pointer: tinyX, timeline: { left: tiny.left, width: tiny.width } }
     assert.ok(!timeOnly.decoder && !timeOnly.frame && timeOnly.bubble && !timeOnly.idle, 'Too short a Region points at the time only: ' + JSON.stringify(checks.previewTooShort))
-    // Recorded, not judged: which controls a picture this small can hold is still an open rule.
     checks.previewTooShort.bar = await barOf(file)
     assert.ok(checks.previewTooShort.unclampedRight > tiny.stage.right - tiny.inset, 'Centred on the pointer the time would cross the side, so its stop is exercised: ' + JSON.stringify(checks.previewTooShort))
     assert.ok(timeOnly.box.left >= tiny.stage.left + tiny.inset - 0.5 && timeOnly.box.right <= tiny.stage.right - tiny.inset + 0.5, 'The time alone stays inside the picture with the inset: ' + JSON.stringify(checks.previewTooShort))
@@ -835,12 +834,115 @@ async function captureTouchControls() {
   assert.equal(report.checks.shortFrame.letterboxed, true, 'When the fitted picture is too narrow, its controls use the same File frame')
   assert.equal(report.checks.shortFrame.centerPlay, false, 'The explicit bar action replaces the overlapping center button')
   await frame('touch-320-short-frame')
-  assert.equal(touchOperations.opens.length, 1)
-  assert.equal(touchOperations.opens[0].path, file)
-  assert.equal(touchOperations.releases.length, 0)
-  assert.deepEqual(touchOperations.writes, [])
+  report.checks.touchOwner = assertControlOwner(file)
+}
+
+function assertControlOwner(file) {
+  assert.deepEqual(controlOperations.opens, [{ path: file, status: 'ready' }])
+  assert.deepEqual(controlOperations.releases, [])
+  assert.deepEqual(controlOperations.writes, [])
   assert.ok(requestsFor(file).some(entry => entry.status === 206 && entry.bytes > 0), 'Original Main lease supplied real video bytes')
-  report.checks.touchOwner = touchOperations
+  return controlOperations
+}
+
+async function captureFineControls() {
+  const file = 'promo.mp4', q = JSON.stringify(file), video = '.media-player__stage > video'
+  const selector = label => `.media-player__bar button[aria-label="${label}"]`
+  const cdp = win.webContents.debugger
+  cdp.attach('1.3')
+  await cdp.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await wait('Boolean(window.mediaPlaybackProbe)')
+  assert.equal(await evaluate("matchMedia('(any-pointer: coarse)').matches"), false)
+  await evaluate(`mediaPlaybackProbe.open(${q})`)
+  await wait(`mediaPlaybackProbe.player(${q})?.decode === 'ready'`)
+  await evaluate(`mediaPlaybackProbe.split(${q}, 'notes.md', 0.34)`)
+  await paint()
+  await evaluate(`window.fineMedia = document.querySelector(${JSON.stringify(video)}); mediaPlaybackProbe.showControls(${q}); mediaPlaybackProbe.watch(${q})`)
+  report.checks.finePreview = []
+  for (const [width, height, windowHeight] of [[301, 169, 820], [270, 152, 267]]) {
+    win.setContentSize(1180, windowHeight)
+    await paint()
+    const wide = await timelineOf(file)
+    assert.ok(Math.abs(wide.stage.width - width) <= 2 && Math.abs(wide.stage.height - height) <= 2, 'Original wider stage: ' + JSON.stringify(wide.stage))
+    const previewX = pixelAt(wide, 0.85), previewTime = timeAt(wide, previewX)
+    pointer.move(previewX, wide.y)
+    const preview = await until(() => previewOf(file), view => view.frame && arrived(view.decoder, previewTime, 0.0005), 8000)
+    assert.ok(preview.ms !== null && preview.value.box.right <= wide.stage.right, 'The wider fine-pointer stage keeps its pointed frame')
+    const radius = await evaluate("getComputedStyle(document.querySelector('.media-player__preview-frame')).borderTopLeftRadius")
+    report.checks.finePreview.push({ stage: wide.stage, box: preview.value.box, time: previewTime, radius })
+    await frame('fine-' + width + '-preview-dark')
+    await releasePreview(file, wide)
+  }
+
+  win.setContentSize(1180, 252)
+  await paint()
+  const intermediate = await timelineOf(file), intermediateBar = await barOf(file)
+  report.checks.intermediate = { stage: intermediate.stage, bar: intermediateBar }
+
+  win.setContentSize(1180, 215)
+  await paint()
+  const g = await timelineOf(file)
+  assert.ok(Math.abs(g.stage.width - 177) <= 2 && Math.abs(g.stage.height - 100) <= 2, 'Exact compact fine-pointer stage: ' + JSON.stringify(g.stage))
+  const essential = [/^(Play|Pause)$/, /^(Mute|Unmute)$/, /time$/, /^Full screen$/]
+  report.checks.fineControls = []
+
+  async function hit(target, at = 0.5) {
+    return evaluate(`(() => {
+      const element = document.querySelector(${JSON.stringify(target)})
+      const box = element.getBoundingClientRect(), x = Math.round(box.left + box.width * ${at}), y = Math.round((box.top + box.bottom) / 2)
+      return { x, y, left: box.left, right: box.right, hit: element.contains(document.elementFromPoint(x, y)) }
+    })()`)
+  }
+  async function click(target, at) {
+    const point = await hit(target, at)
+    assert.ok(point.hit, 'Actually reached at ' + target + ' ' + JSON.stringify(point))
+    pointer.down(point.x, point.y); pointer.up(point.x, point.y)
+  }
+  async function press(key) {
+    for (const type of ['keyDown', 'keyUp']) await cdp.sendCommand('Input.dispatchKeyEvent', {
+      type, key, code: 'Key' + key.toUpperCase(), windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), ...(type === 'keyDown' ? { text: key } : {})
+    })
+  }
+
+  for (const theme of ['dark', 'light']) {
+    await evaluate(`mediaPlaybackProbe.theme('${theme}'); mediaPlaybackProbe.showControls(${q})`)
+    await paint()
+    const bar = await barOf(file), seek = await hit('.media-player__slider', 0.96)
+    const center = await evaluate("document.querySelector('.media-player__start')?.checkVisibility() ?? false")
+    report.checks.fineControls.push({ theme, stage: g.stage, bar, seek, center })
+    assert.ok(essential.every(pattern => bar.some(button => pattern.test(button.label) && button.inside && button.reached)) &&
+      seek.hit && seek.right <= g.stage.right, 'All tiny player controls and the seek end are reachable: ' + JSON.stringify({ bar, seek }))
+    assert.equal(center, false, 'The bottom play control remains clear')
+    const x = pixelAt(g, 0, g.left + g.width - 8)
+    pointer.move(x, g.y)
+    const edge = await until(() => previewOf(file), view => view.bubble && !view.idle, 2000)
+    const unclampedRight = x + (edge.value.box?.right - edge.value.box?.left) / 2
+    assert.ok(edge.ms !== null && !edge.value.decoder && !edge.value.frame && unclampedRight > g.stage.right - g.inset &&
+      edge.value.box.left >= g.stage.left + g.inset - 0.5 && edge.value.box.right <= g.stage.right - g.inset + 0.5,
+      'The time alone stays inside the picture at the seek edge: ' + JSON.stringify(edge.value))
+    await frame('fine-177-' + theme)
+  }
+  assert.ok(intermediate.stage.width >= 235 && intermediate.stage.width <= 250 &&
+    intermediate.left + intermediate.width <= intermediate.stage.right && intermediateBar.every(button => button.inside && button.reached),
+  'The controls also fit between the reported tiny stage and the wider thumbnail stage')
+
+  await click(selector('Play'))
+  await wait('!fineMedia.paused && fineMedia.currentTime > 0.1')
+  await press('k')
+  await wait('fineMedia.paused')
+  await click('.media-player__slider', 0.82)
+  await wait('fineMedia.paused && fineMedia.currentTime > 28 && !fineMedia.seeking')
+  await click(selector('Full screen'))
+  await wait("document.fullscreenElement === fineMedia.closest('.media-player')")
+  const fullscreenButton = JSON.stringify(selector('Exit full screen'))
+  assert.equal(await evaluate(`document.activeElement === document.querySelector(${fullscreenButton})`), true, 'The clicked button keeps focus into fullscreen')
+  await paint()
+  await press('f')
+  await wait('document.fullscreenElement === null')
+  assert.equal(await evaluate(`document.activeElement === document.querySelector(${JSON.stringify(selector('Full screen'))}) &&
+    fineMedia === document.querySelector(${JSON.stringify(video)}) && fineMedia.paused`), true, 'The original button and media keep their identity after fullscreen')
+  report.checks.finePosition = (await player(file)).currentTime
+  report.checks.fineOwner = assertControlOwner(file)
 }
 
 app.whenReady().then(async () => { try {
@@ -863,18 +965,18 @@ app.whenReady().then(async () => { try {
   ipcMain.handle('git:status', () => ({ kind: 'not-a-git-repository', hostId: 'local', workspacePath }))
   for (const [channel, method] of [['files:readDirectory', 'readDirectory'], ['files:read', 'read'], ['files:readPreview', 'readPreview'], ['files:write', 'write']])
     ipcMain.handle(channel, async (_event, id, input, options) => {
-      if (phase === 'touch-controls' && method === 'write') touchOperations.writes.push({ id, input })
+      if (observeControls && method === 'write') controlOperations.writes.push({ id, input })
       return await files[method](workspace(id), input, options)
     })
   ipcMain.handle('files:observe', async (event, id, file) => { const key = id + '\0' + file; if (!observed.has(key)) observed.set(key, await files.observe(workspace(id), file, () => event.sender.send(WORKSPACE_FILE_INVALIDATED_CHANNEL, { workspaceId: id, path: file }))) })
   ipcMain.handle('files:unobserve', async (_event, id, file) => { const key = id + '\0' + file; await observed.get(key)?.(); observed.delete(key) })
   ipcMain.handle('files:openMediaStream', async (_event, id, file) => {
     const result = await streams.open(workspace(id), file)
-    if (phase === 'touch-controls') touchOperations.opens.push({ path: file, status: result.status })
+    if (observeControls) controlOperations.opens.push({ path: file, status: result.status })
     return result
   })
   ipcMain.handle('files:releaseMediaStream', async (_event, id) => {
-    if (phase === 'touch-controls') touchOperations.releases.push(id)
+    if (observeControls) controlOperations.releases.push(id)
     streams.release(id)
   })
   ipcMain.handle('files:mediaStreamStatus', async (_event, id) => streams.status(id))
@@ -882,7 +984,7 @@ app.whenReady().then(async () => { try {
   win = new BrowserWindow({ show: false, width: 1180, height: 820, webPreferences: { sandbox: true, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required', preload: path.join(__dirname, 'preload.cjs') } })
   win.webContents.on('console-message', (_event, _level, message) => { report.consoleMessages.push(message) })
   await win.loadFile(html, { query: { phase } })
-  if (phase === 'restart') await restart(); else if (phase === 'touch-controls') await captureTouchControls(); else await capture()
+  if (phase === 'restart') await restart(); else if (phase === 'touch-controls') await captureTouchControls(); else if (phase === 'fine-controls') await captureFineControls(); else await capture()
   assert.equal(report.consoleMessages.some(message => message.includes('Content Security Policy')), false, 'No media request is blocked by the production CSP')
   report.passed = true
 } catch (error) { report.failure = { name: error.name, message: error.message, stack: error.stack } }
