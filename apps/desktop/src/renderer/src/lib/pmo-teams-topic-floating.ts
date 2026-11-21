@@ -16,6 +16,7 @@ import { scratchTopicKind, scratchTopicsForWorkspace } from './scratch-topic-sna
 import { showMoteConversation } from './mote-conversation-mode'
 import { desktopUserFragments } from './desktop-user-state'
 import { emptyMoteInboxGroups, parseMoteInboxGroups, type MoteInboxGroups } from './mote-inbox-organization'
+import { parseLinkedMotes, type LinkedMote } from './linked-mote-contract'
 
 export const PMO_FLOATING_TAB_SLOT_PREFIX = 'mote-floating-tab-slot'
 
@@ -57,6 +58,7 @@ export type PmoTeamsTopicFloatingState = {
   groupSelection?: { groupId: string; moteId?: string | undefined; members?: boolean | undefined } | undefined
   railMode?: 'cards' | 'avatars' | undefined
   inboxGroups?: MoteInboxGroups | undefined
+  linkedMotes?: readonly LinkedMote[] | undefined
   size?: PmoTeamsTopicFloatingSize | undefined
   /** Focus Chat recipient: absent follows floating; null retains an unconfirmed saved choice. */
   focusChatTopicId?: string | null | undefined
@@ -107,6 +109,7 @@ function readState(): PmoTeamsTopicFloatingState {
       } } : {}),
       ...(value.railMode === 'cards' || value.railMode === 'avatars' ? { railMode: value.railMode } : {}),
       inboxGroups: parseMoteInboxGroups(value.inboxGroups),
+      linkedMotes: parseLinkedMotes(value.linkedMotes),
       ...(validSize(value.size) ? { size: value.size } : {}),
       ...(invalidChoice ? { focusChatTopicId: null, preferenceIssue: 'The saved Chat recipient is unconfirmed. Select a Mote to confirm the recipient.' } : typeof value.focusChatTopicId === 'string' ? { focusChatTopicId: value.focusChatTopicId.trim() } : {}) }
   } catch { return { ...CLOSED, focusChatTopicId: null, preferenceIssue: 'Mote preferences could not be read. Select a Mote to confirm the Chat recipient; reload the app to retry the saved choice and size.' } }
@@ -120,7 +123,7 @@ function update(next: Partial<PmoTeamsTopicFloatingState>, persist = true): void
   if (persist && !desktopUserFragments.ready('moteFloating')) unreadPreferences.push(() => next)
   const current = snapshot()
   const explicitChoice = Object.hasOwn(next, 'focusChatTopicId') && Boolean(next.focusChatTopicId?.trim())
-  const editPreference = Object.hasOwn(next, 'inboxGroups')
+  const editPreference = Object.hasOwn(next, 'inboxGroups') || Object.hasOwn(next, 'linkedMotes')
   const retryPreference = Boolean(current.preferenceIssue && (explicitChoice || Object.hasOwn(next, 'size') || editPreference))
   const retargeted = (Object.hasOwn(next, 'targetTopicId') && next.targetTopicId !== current.targetTopicId) ||
     (Object.hasOwn(next, 'targetTabId') && next.targetTabId !== current.targetTabId) ||
@@ -128,7 +131,7 @@ function update(next: Partial<PmoTeamsTopicFloatingState>, persist = true): void
   const resolved = { ...current, ...(retargeted && !Object.hasOwn(next, 'reference') ? { reference: undefined } : {}),
     ...(retargeted && !Object.hasOwn(next, 'targetAgent') ? { targetAgent: undefined } : {}), ...next }
   const groupChanged = JSON.stringify(resolved.groupSelection) !== JSON.stringify(current.groupSelection)
-  const inboxChanged = resolved.inboxGroups !== current.inboxGroups
+  const inboxChanged = resolved.inboxGroups !== current.inboxGroups || resolved.linkedMotes !== current.linkedMotes
   if (!groupChanged && !inboxChanged && resolved.open === current.open && resolved.preview === current.preview &&
     resolved.targetTopicId === current.targetTopicId && resolved.targetTabId === current.targetTabId &&
     JSON.stringify(resolved.reference) === JSON.stringify(current.reference) && JSON.stringify(resolved.targetAgent) === JSON.stringify(current.targetAgent) &&
@@ -140,7 +143,7 @@ function update(next: Partial<PmoTeamsTopicFloatingState>, persist = true): void
   if (persist && (groupChanged || inboxChanged || resolved.open !== current.open || JSON.stringify(resolved.agentTarget) !== JSON.stringify(current.agentTarget) || resolved.targetTopicId !== current.targetTopicId || resolved.targetTabId !== current.targetTabId || JSON.stringify(resolved.reference) !== JSON.stringify(current.reference) || JSON.stringify(resolved.targetAgent) !== JSON.stringify(current.targetAgent) || resolved.railMode !== current.railMode || !sameSize(resolved.size, current.size) || resolved.focusChatTopicId !== current.focusChatTopicId || retryPreference)) {
     try { desktopUserFragments.write('moteFloating', JSON.stringify({ open: resolved.open, agentTarget: resolved.agentTarget,
       targetTopicId: resolved.targetTopicId, targetTabId: resolved.targetTabId, targetAgent: resolved.targetAgent, reference: resolved.reference, groupSelection: resolved.groupSelection, railMode: resolved.railMode, size: resolved.size, focusChatTopicId: resolved.focusChatTopicId,
-      inboxGroups: resolved.inboxGroups }))
+      inboxGroups: resolved.inboxGroups, linkedMotes: resolved.linkedMotes }))
       state = { ...resolved, preferenceIssue: undefined }
     } catch { state = { ...resolved, preferenceIssue: 'Mote preferences could not be saved. This window keeps the current choices; change a preference to retry.' } }
   }
@@ -163,6 +166,7 @@ export async function initializeMoteFloatingPreferences(): Promise<void> {
     const value = JSON.parse(raw)
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Original Mote preferences are invalid. Their bytes are retained.')
     parseMoteInboxGroups(value.inboxGroups)
+    parseLinkedMotes(value.linkedMotes)
   })
   state = readState()
   for (const edit of unreadPreferences.splice(0)) update(edit(snapshot()))

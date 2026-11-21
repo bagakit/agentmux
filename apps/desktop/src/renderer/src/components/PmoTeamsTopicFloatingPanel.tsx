@@ -41,6 +41,8 @@ import { MoteRenameDialog } from './MoteRenameDialog'
 import { SpaceObjectContextMenu } from './SpaceObjectContextMenu'
 import { MoteInboxMenuActions, MoteInboxOrganizer, type MoteInboxOrganizationIntent } from './MoteInboxOrganizer'
 import { emptyMoteInboxGroups, groupMoteInbox, MOTE_INBOX_PIN_SCOPE, moteInboxKey, type MoteInboxGroups } from '../lib/mote-inbox-organization'
+import { linkedMoteKey, type LinkedMote } from '../lib/linked-mote-contract'
+import { DesktopLinkedMoteRow, LinkMoteAction } from './DesktopLinkedMote'
 import { MoteArchiveNotice, useMoteArchiveAction } from './MoteArchiveNotice'
 import { primaryMoteHasBot } from '../lib/primary-mote-executor'
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
@@ -68,6 +70,7 @@ const ThemeNavigationSpaceIcon = semanticIconComponent('navigation.space')
 const ThemeInboxFolderIcon = semanticIconComponent('object.folder')
 const ThemeInboxPinIcon = semanticIconComponent('action.pin')
 const ThemeInboxChevronIcon = semanticIconComponent('navigation.down')
+const noLinkedMotes: readonly LinkedMote[] = []
 
 /** The shared workbench presents the exact original Agent, including Project Agents. */
 function OriginalAgentConversation({ floating, target, projectionState, visible, onSelect }: {
@@ -308,11 +311,12 @@ function MoteIdentityTip({ anchor }: { anchor: HTMLButtonElement }) {
   return <div ref={ref} role="tooltip" className="mote-chooser__identity">{label}</div>
 }
 
-const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode, onToggleMode, onSelect, onClose, onArchive, pending, container, onRename, onAvatar, onOpenMoteSpace, catalog, reference, targetAgent, onReferenceSelect, groups, selectedGroupId, openGroup, renderGroupMoteAvatar, groupFooter, groupActions, groupActive, inbox = emptyMoteInboxGroups }: {
+const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode, onToggleMode, onSelect, onClose, onArchive, pending, container, onRename, onAvatar, onOpenMoteSpace, catalog, reference, targetAgent, onReferenceSelect, groups, selectedGroupId, openGroup, renderGroupMoteAvatar, groupFooter, groupActions, groupActive, inbox = emptyMoteInboxGroups, linkedMotes = noLinkedMotes }: {
   groups: readonly MoteGroupSummary[]; selectedGroupId: string | undefined; groupFooter?: React.ReactNode; groupActions?: React.ReactNode; groupActive: boolean
   openGroup(groupId: string, members: boolean, trigger: HTMLButtonElement): void
   renderGroupMoteAvatar: Parameters<typeof DesktopMoteGroupRow>[0]['renderMoteAvatar']
   inbox?: MoteInboxGroups | undefined
+  linkedMotes?: readonly LinkedMote[] | undefined
   catalog?: AgentMuxSpaceCatalog | null | undefined; reference?: WorkbenchProjectionSelection | null | undefined
   targetAgent?: PmoTeamsTopicFloatingState['targetAgent']
   onReferenceSelect(topicId: string, reference: WorkbenchProjectionSelection): void
@@ -341,8 +345,12 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
       const key = moteInboxKey({ kind: 'group', groupId: group.id })
       return { kind: 'group' as const, group, key, name: group.name,
         pinned: pinnedInbox?.includes(key) === true, at: group.lastMessage?.createdAt ?? 0, priority: 0 }
+    }),
+    ...linkedMotes.map(entry => {
+      const key = linkedMoteKey(entry)
+      return { kind: 'linked-mote' as const, entry, key, name: entry.name, pinned: pinnedInbox?.includes(key) === true, at: 0, priority: 0 }
     })
-  ].sort((a, b) => b.priority - a.priority || b.at - a.at), [groups, latest, pinnedMotes, pinnedInbox, showArchived, topics])
+  ].sort((a, b) => b.priority - a.priority || b.at - a.at), [groups, latest, linkedMotes, pinnedMotes, pinnedInbox, showArchived, topics])
   const sections = useMemo(() => groupMoteInbox(rows, inbox), [rows, inbox])
   const focusItem = useCallback((key: string, onPin = false) => {
     const item = Array.from(rail.current?.querySelectorAll<HTMLElement>('[data-mote-inbox-item]') ?? []).find(element => element.dataset.moteInboxItem === key)
@@ -369,6 +377,8 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
     const inboxActions = <MoteInboxMenuActions pinned={row.pinned}
       onPin={() => togglePin(row.key)}
       onMove={() => openMove(row.key, row.name)} />
+    if (row.kind === 'linked-mote') return <DesktopLinkedMoteRow entry={row.entry} avatars={railMode === 'avatars'} container={container}
+      inboxActions={inboxActions} onOpened={() => requestPmoTeamsTopicFloatingClose({ restoreFocus: false })} />
     return row.kind === 'group'
       ? <DesktopMoteGroupRow group={row.group} selected={selectedGroupId === row.group.id} avatars={railMode === 'avatars'}
         renderMoteAvatar={renderGroupMoteAvatar} open={openGroup} container={container} inboxActions={inboxActions} />
@@ -417,6 +427,7 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
     </div>
     <div className="mote-chooser__actions">
       {groupActions}
+      <LinkMoteAction container={container} />
       <button ref={organizationButton} type="button" aria-label="管理会话分组" title="管理会话分组" onClick={() => {
         pinPmoTeamsTopicFloating()
         setOrganizationIntent({ kind: 'manage' })
@@ -952,7 +963,7 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
         setFloating({ size: { width: horizontal ? dimensions.width : preferred.width,
           height: horizontal ? preferred.height : dimensions.height } })
       }} /> : null}
-    {visible ? <MoteChooser onReferenceSelect={selectFileReference} catalog={projectionState?.catalog} reference={floating.reference} targetAgent={floating.targetAgent} topics={motes} topicId={target.topicId} tabId={floating.targetTabId === null ? null : target.tabId} railMode={railMode} inbox={floating.inboxGroups}
+    {visible ? <MoteChooser onReferenceSelect={selectFileReference} catalog={projectionState?.catalog} reference={floating.reference} targetAgent={floating.targetAgent} topics={motes} topicId={target.topicId} tabId={floating.targetTabId === null ? null : target.tabId} railMode={railMode} inbox={floating.inboxGroups} linkedMotes={floating.linkedMotes}
       onToggleMode={() => { pinPmoTeamsTopicFloating(); setFloating({ railMode: railMode === 'cards' ? 'avatars' : 'cards' }) }}
       groupActive={showingGroup}
       groups={groupDirectory.groups} selectedGroupId={creatingGroup ? undefined : groupSelection?.groupId} renderGroupMoteAvatar={renderGroupMoteAvatar} openGroup={openGroup}
