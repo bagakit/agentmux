@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import { consumeConversationWindowPage, parseConversationChangesPage, parseConversationCheckpointPage,
-  parseConversationReadPage, parseConversationWatchOpening, type ConversationWatchOpening } from '../src/conversation-changes.js'
+  parseConversationReadPage, parseConversationWatchOpening, type AgentConversationReadPage, type ConversationWatchOpening } from '../src/conversation-changes.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { transientHistoryFixture } from './helpers/transient-history-fixture.js'
@@ -25,11 +25,10 @@ function originalContent(page: Parameters<typeof consumeConversationWindowPage>[
   return result.snapshot.units.flatMap(unit => unit.records.map(record => record.original.item))
 }
 
-function expectSavedScopeGap(opening: ConversationWatchOpening, scope: ConversationWatchOpening['scope']) {
-  expect(opening.scope).toEqual(scope)
-  expect(opening.coverage.find(value => value.source.kind === 'native')).toMatchObject({
-    source: { kind: 'native', providerId: 'claude', nativeSessionId: 'retained-old' }, current: 'unavailable',
-    gaps: [expect.objectContaining({ code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })] })
+function expectSavedScope(opening: ConversationWatchOpening, saved: AgentConversationReadPage) {
+  expect(opening.scope).toEqual(saved.scope)
+  expect(opening.coverage).toEqual(saved.coverage)
+  expect(opening.scope.sources).toContainEqual({ kind: 'native', providerId: 'claude', nativeSessionId: 'retained-old' })
 }
 
 async function fixture() {
@@ -98,7 +97,7 @@ it('original Unix RPC keeps transient inspect checkpoint changes and fixed-view 
     const fixedOpening = vi.fn()
     subscriptions.push(await f.rpc.subscribe('agent.conversation.watch', { ...f.ref, view: saved.window.view! }, {
       onInitial: fixedOpening, onEvent() {} }))
-    expectSavedScopeGap(fixedOpening.mock.calls[0]![0], saved.scope)
+    expectSavedScope(fixedOpening.mock.calls[0]![0], saved)
     f.fail('witness'); f.invalidate()
     await vi.waitFor(() => expect(events).toHaveBeenCalledWith({ type: 'snapshot', data: {
       ...f.ref, sourceHostId: 'local', source: { kind: 'native', ...f.source }, kind: 'unavailable',
@@ -117,7 +116,8 @@ it('original Unix RPC keeps transient inspect checkpoint changes and fixed-view 
       checkpoint: expect.objectContaining({ source: f.source }) }))
     const replay = await f.rpc.call('agent.conversation.inspect', { ...f.ref, view: saved.window.view! })
     expect(replay.scope).toEqual(saved.scope); expect(originalIds(replay)).toEqual(['old'])
-    expect(f.observe).toHaveBeenCalledOnce(); expect(f.discover).toHaveBeenCalledOnce()
+    expect(f.observe.mock.calls.map(([context]) => context.source.nativeSessionId)).toEqual(['native-main', 'retained-old'])
+    expect(f.discover).toHaveBeenCalledOnce()
     await expect(f.client.writeAgent({ agentSessionId: f.ref.agentSessionId, expectedRun: f.retained.run, source: 'user', data: 'x' }))
       .resolves.toMatchObject({ appliedByteRange: { startByte: 0, endByte: 1 } })
     expect(f.input).toHaveBeenCalledOnce(); await f.unchangedIdentity()
@@ -125,7 +125,7 @@ it('original Unix RPC keeps transient inspect checkpoint changes and fixed-view 
     try { for (const subscription of subscriptions.reverse()) await subscription.dispose() }
     finally { await f.close() }
   }
-  expect(f.released).toHaveBeenCalledOnce()
+  expect(f.released).toHaveBeenCalledTimes(2)
 })
 
 it('compiled CLI current watch owns the transient witness through independent RPC windows and honest fixed-view coverage', async () => {
@@ -147,9 +147,9 @@ it('compiled CLI current watch owns the transient witness through independent RP
     expect(current.window.view).not.toBe(rpcCurrent.window.view)
     expect(current.window.checkpoint.frontier).toEqual(rpcCurrent.window.checkpoint.frontier)
     fixedWatch = cliWatch(f, saved.window.view!)
-    expectSavedScopeGap(await fixedWatch.opening(), saved.scope)
+    expectSavedScope(await fixedWatch.opening(), saved)
     await fixedWatch.close(); fixedWatch = undefined
-    expect(f.released).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(f.released).toHaveBeenCalledOnce())
     await f.append(); f.invalidate()
     await vi.waitFor(() => expect(currentWatch!.frames().flatMap(frame =>
       frame.params?.method === 'agent.conversation.watch' ? [frame.params.event] : [])).toContainEqual({ type: 'snapshot', data: {
@@ -183,9 +183,10 @@ it('compiled CLI current watch owns the transient witness through independent RP
       expect(exactSource).toHaveLength(1)
       expect(exactSource[0]).toEqual(expected)
     }
-    expect(f.observe).toHaveBeenCalledOnce(); expect(f.discover).toHaveBeenCalledOnce()
+    expect(f.observe.mock.calls.map(([context]) => context.source.nativeSessionId)).toEqual(['native-main', 'retained-old'])
+    expect(f.discover).toHaveBeenCalledOnce()
     await currentWatch.close(); currentWatch = undefined
-    await vi.waitFor(() => expect(f.released).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(f.released).toHaveBeenCalledTimes(2))
     const retained = parseConversationReadPage(await f.cli(inspectArgs), f.ref)
     expect(originalIds(retained)).toEqual(['old'])
     expect(f.discover).toHaveBeenCalledOnce(); expect(f.input).not.toHaveBeenCalled()

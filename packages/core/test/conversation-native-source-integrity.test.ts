@@ -115,34 +115,58 @@ it('a fresh public current observation and its first unified read share the orig
   } finally { bound?.dispose(); observer?.dispose(); await f.close() }
 })
 
-it('an accepted original view never advertises a healthy native watch for a different discovered source', async () => {
+it('an accepted original view keeps its exact saved watch while another current observation owns a different source', async () => {
   const f = await transientHistoryFixture()
   const metadata = await f.store.loadMetadata()
   const ref = { hostId: 'local', agentSessionId: f.retained.agentSessionId }
-  let observer: Awaited<ReturnType<typeof f.client.observeConversation>> | undefined
+  let observer: Awaited<ReturnType<typeof f.client.observeConversation>> | undefined, current: typeof observer
+  const observations: ConversationObservation[] = []
   try {
     const initial = await f.client.readAgentConversation(ref)
     expect(originals(complete(initial))).toEqual(['old'])
     expect(f.discover).not.toHaveBeenCalled()
     expect(f.kernel.status).not.toHaveBeenCalled()
-    observer = await f.client.observeConversation({ ...ref, view: initial.window.view! }, () => {})
+    current = await f.client.observeConversation(ref, () => {})
+    expect(current.scope.sources).toContainEqual({ kind: 'native', ...f.source })
+    observer = await f.client.observeConversation({ ...ref, view: initial.window.view! }, value => observations.push(value))
     expect(observer.scope).toEqual(initial.scope)
-    expect(f.observe).toHaveBeenCalledOnce()
-    const observedSource = f.observe.mock.calls[0]![0].source
-    const native = initial.scope.sources.find(source => source.kind === 'native')!
-    expect(native.kind).toBe('native')
-    if (native.kind !== 'native') throw new Error('The retained fixture has an original native source')
-    const sameSource = native.providerId === observedSource.providerId && native.nativeSessionId === observedSource.nativeSessionId
-    const coverage = observer.coverage.find(value => value.source.kind === 'native' &&
-      value.source.providerId === native.providerId && value.source.nativeSessionId === native.nativeSessionId)
-    const sourceMismatchExposed = coverage?.current === 'unavailable' &&
-      coverage.gaps.some(gap => gap.code === 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
-    expect(sameSource || sourceMismatchExposed, JSON.stringify({ native, observedSource, coverage })).toBe(true)
+    expect(f.observe.mock.calls.map(([context]) => context.source.nativeSessionId)).toEqual(['native-main', 'retained-old'])
+    const [savedWatch] = f.observe.mock.calls[1]!
+    savedWatch.onChange({ kind: 'invalidated', source: savedWatch.source })
+    expect(observations).toEqual([expect.objectContaining({ kind: 'invalidated', source: { kind: 'native', ...savedWatch.source } })])
+    expect(observer.coverage.find(value => value.source.kind === 'native')?.current).not.toBe('unavailable')
+    expect(f.discover).toHaveBeenCalledOnce()
     expect(f.client.agentSession(ref.agentSessionId).run).toEqual(f.retained.run)
     expect(f.client.agentSession(ref.agentSessionId).nativeHandle).toEqual(f.retained.nativeHandle)
     expect(f.input).not.toHaveBeenCalled()
     expect(await f.store.loadMetadata()).toEqual(metadata)
-  } finally { observer?.dispose(); await f.close() }
+  } finally { observer?.dispose(); current?.dispose(); await f.close() }
+})
+
+it('a new current observation rediscovers its source after the exact view takes custody of the previous witness', async () => {
+  const f = await transientHistoryFixture()
+  const ref = { hostId: 'local', agentSessionId: f.retained.agentSessionId }
+  let exact: Awaited<ReturnType<typeof f.client.observeConversation>> | undefined, current: typeof exact
+  try {
+    current = await f.client.observeConversation(ref, () => {})
+    const page = await f.client.readAgentConversation(ref)
+    expect(originals(complete(page))).toEqual(['original'])
+    exact = await f.client.observeConversation({ ...ref, view: page.window.view! }, () => {})
+    current.dispose()
+    expect(f.observe).toHaveBeenCalledOnce()
+    expect(f.released).not.toHaveBeenCalled()
+
+    const saved = f.retained.nativeHandle
+    if (saved?.kind !== 'provider') throw new Error('The fixture requires a saved native locator')
+    f.discover.mockResolvedValueOnce({ handle: saved, assertCurrent: f.witness })
+    current = await f.client.observeConversation(ref, () => {})
+    expect(f.discover).toHaveBeenCalledTimes(2)
+    expect(current.scope.sources).toContainEqual({ kind: 'native', providerId: saved.providerId, nativeSessionId: saved.sessionId })
+    expect(f.observe.mock.calls.map(([context]) => context.source.nativeSessionId)).toEqual(['native-main', 'retained-old'])
+    expect(originals(complete(await f.client.readAgentConversation({ ...ref, view: page.window.view! })))).toEqual(['original'])
+    expect(exact.closed.aborted).toBe(false)
+    expect(f.input).not.toHaveBeenCalled()
+  } finally { exact?.dispose(); current?.dispose(); await f.close() }
 })
 
 it('an active current witness cannot redirect an accepted view, signed replay, exact record, or original changes cut', async () => {

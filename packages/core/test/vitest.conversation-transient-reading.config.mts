@@ -10,8 +10,8 @@ const mutations: Record<string, { owner: string; from: string; to: string }> = {
   'omit-active-transient-binding': { owner: 'packages/core/src/client.ts',
     from: 'const active = this.activeNativeHistoryBinding(agentSessionId, source)', to: 'const active = undefined' },
   'omit-view-watch-source-qualification': { owner: 'packages/core/src/client.ts',
-    from: 'if (native.source.providerId !== source.providerId || native.source.nativeSessionId !== source.nativeSessionId) {',
-    to: 'if (false) {' },
+    from: 'const reuse = exact && current?.providerId === exact.providerId && current.nativeSessionId === exact.nativeSessionId ? currentKey : undefined',
+    to: 'const reuse = exact ? currentKey : undefined' },
   'skip-current-acquisition-after-prior': { owner: 'packages/client-ui/src/lib/use-conversation-view.ts',
     from: "if (kind === 'latest' && !request.nativeSource && !request.record && !request.anchor) {",
     to: "if (kind === 'latest' && !prior && !request.nativeSource && !request.record && !request.anchor) {" },
@@ -21,7 +21,9 @@ const mutations: Record<string, { owner: string; from: string; to: string }> = {
 const selected = process.env.AGENTMUX_TRANSIENT_READING_MUTATION ?? ''
 if (selected && !Object.hasOwn(mutations, selected)) throw new Error('Unknown transient reading mutation: ' + selected)
 
+const conditions = ['module', 'node', 'import', 'default']
 export default defineConfig({ ...base, root, cacheDir: resolve(root, '.cache/conversation-transient-reading-' + (selected || 'positive')),
+  resolve: { ...base.resolve, conditions }, ssr: { ...base.ssr, resolve: { ...base.ssr?.resolve, conditions } },
   plugins: [...base.plugins ?? [], { name: 'original-transient-reading-inputs', enforce: 'pre', transform(source, id) {
     const file = id.split('?')[0]!
     if (!isAbsolute(file)) return

@@ -32,7 +32,7 @@ export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }
   const file = id.split('?')[0]!; if (!file.startsWith(root + '/apps/desktop/src/') && !file.startsWith(root + '/packages/') && file !== resolve(root, 'apps/desktop/test/conversation-latest-auto.integration.test.tsx')) return
   let code = source
   const mutation = process.env.AGENTMUX_LATEST_CONTROL_MUTATION
-  if (mutation && !['disable-visible-resume', 'serialize-first-view-watch'].includes(mutation) && file === resolve(root, 'apps/desktop/src/renderer/src/components/ActivityView.tsx')) {
+  if (mutation && !['disable-visible-resume', 'serialize-first-view-watch', 'watch-before-confirmed-page'].includes(mutation) && file === resolve(root, 'apps/desktop/src/renderer/src/components/ActivityView.tsx')) {
    const replacements: Record<string, [string, string]> = {
     'transient-visibility': ['const needsReturnToLatest = showJump && (!atLoadedTail || readingWindow.currentOutside) || readingWindow.historical', 'const needsReturnToLatest = conversationReading?.opened || showJump || readingWindow.historical || readingWindow.newerOutside'],
     'loaded-return-refresh': ['if (readingWindow.historical || readingWindow.newerOutside || readingWindow.held) {', 'if (conversationReading?.opened || readingWindow.historical || readingWindow.hasEarlierNavigation || readingWindow.newerOutside || readingWindow.held) {'],
@@ -51,6 +51,11 @@ export default defineConfig({ root, define: { __AGENTMUX_WEB_PREVIEW__: 'true' }
    const anchor = 'void openFirstViewWatch(complete, attempt.id, originalSource)'
    if (source.split(anchor).length !== 2) throw Error('Non-unique first view observation mutation')
    code = source.replace(anchor, 'await openFirstViewWatch(complete, attempt.id, originalSource)')
+  }
+  if (mutation === 'watch-before-confirmed-page' && file === resolve(root, 'packages/client-ui/src/lib/use-conversation-view.ts')) {
+   const anchor = 'const observedCurrent = prior ? await ready : undefined'
+   if (source.split(anchor).length !== 2) throw Error('Non-unique current observation before read mutation')
+   code = source.replace(anchor, 'const observedCurrent = await ready')
   }
   const log = process.env.AGENTMUX_UNIFIED_LOADED
   if (log) appendFileSync(log, JSON.stringify({ path: relative(root, file), bytes: Buffer.byteLength(code), sha256: createHash('sha256').update(code).digest('hex'),

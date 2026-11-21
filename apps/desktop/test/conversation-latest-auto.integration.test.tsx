@@ -203,6 +203,35 @@ it('automatically accepts all 60 retained and 100 appended same-source records w
  expect(requests).toHaveLength(count)
 })
 
+it('renders the confirmed original page before a slow current-source watch completes', async () => {
+ const provider = client.providers.get('claude'), originalChanges = provider.readConversationChanges!.bind(provider)
+ let release!: () => void
+ const delayed = new Promise<void>(resolve => { release = resolve })
+ let opening = false
+ vi.spyOn(provider, 'readConversationChanges').mockImplementation(async context => {
+  if (context.tail) { opening = true; await delayed }
+  return originalChanges(context)
+ })
+ try {
+  await mountReading()
+  await waitReading(() => expect(opening).toBe(true))
+  await waitReading(() => expect(ids().at(-1), 'The original readable DOM must precede auxiliary source discovery').toBe('original-59'))
+  const accepted = sample()!.accepted!
+  expect(accepted.scope.sources).toContainEqual({ kind: 'native', providerId: 'claude', nativeSessionId: native })
+  expect(sample()?.loading).toBe(false)
+  const last = container.querySelector('[data-native-record-id="original-59"]')!
+  await act(async () => release())
+  await waitReading(() => expect(sample()?.watch).toMatchObject({ bound: true, windowId: accepted.id }))
+  await publishReadable(60, 1)
+  expect(last.isConnected).toBe(true)
+  expect(sample()?.accepted?.id).toBe(accepted.id)
+  expect(consumerRequests.filter(input => !input.cursor && !input.view)).toHaveLength(1)
+ } finally {
+  release()
+  await waitReading(() => expect(ids()).toContain('original-59'))
+ }
+})
+
 it('a slow view watch keeps the exact first window readable and permits Earlier while the original source stays connected', async () => {
  await publish(60, 65)
  const observe = vi.mocked(api.conversation.observeConversation)
@@ -219,7 +248,7 @@ it('a slow view watch keeps the exact first window readable and permits Earlier 
  })
  try {
   await mountReading()
-  await waitReading(() => { expect(openingReached).toBe(true); expect(ids().at(-1)).toBe('original-124') })
+  await waitReading(() => { expect(openingReached).toBe(true); expect(sourceClosed).toBeDefined(); expect(ids().at(-1)).toBe('original-124') })
   expect(sample()!.watch.binding).toBe(true)
   const accepted = sample()!.accepted!
   expect(accepted.recordCount).toBe(100)

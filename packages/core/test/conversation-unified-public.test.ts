@@ -160,11 +160,10 @@ it('a repeated source operation and its route-budget replay return the same froz
 })
 
 it('the original native page cut prevents an overlapping changes prefix from replacing its newer accepted version', async () => {
-  const f = await fixture(), checkpoint = f.client.sessionHistoryCheckpoint.bind(f.client)
-  vi.spyOn(f.client, 'sessionHistoryCheckpoint').mockImplementationOnce(async (...args) => {
-    const before = await checkpoint(...args)
+  const f = await fixture(), read = f.client.readSessionHistoryPage.bind(f.client)
+  vi.spyOn(f.client, 'readSessionHistoryPage').mockImplementationOnce(async (...args) => {
     await appendFile(f.path, jsonl([row('overlapping', _historyFixtureEpoch(0, 0, 200), 'intermediate version'), row('overlapping', _historyFixtureEpoch(0, 0, 300), 'accepted newest version')]))
-    return before
+    return read(...args)
   })
   const page = await f.client.readAgentConversation({ ...ref, limit: 1 })
   expect(page.items[0]).toMatchObject({ kind: 'item', item: { records: [{ original: { item: { contentParts: [{ text: 'accepted newest version' }] } } }] } })
@@ -178,12 +177,11 @@ it('the original native page cut prevents an overlapping changes prefix from rep
 
 it('the saved canonical Provider shares the same exact page-to-changes cut under a concurrent append', async () => {
   const f = await savedQuestionFixture([], { unifiedCapturedRead: true }); release.push(f.close)
-  const reference = { hostId: 'local', agentSessionId: f.session.agentSessionId }, checkpoint = f.client.sessionHistoryCheckpoint.bind(f.client)
+  const reference = { hostId: 'local', agentSessionId: f.session.agentSessionId }, read = f.client.readSessionHistoryPage.bind(f.client)
   const native = (text: string) => ({ type: 'response_item', payload: { type: 'message', id: 'overlapping', role: 'assistant', content: [{ type: 'output_text', text }] } })
-  vi.spyOn(f.client, 'sessionHistoryCheckpoint').mockImplementationOnce(async (...args) => {
-    const before = await checkpoint(...args)
+  vi.spyOn(f.client, 'readSessionHistoryPage').mockImplementationOnce(async (...args) => {
     await appendFile(f.transcriptPath, jsonl([native('intermediate version'), native('accepted newest version')]))
-    return before
+    return read(...args)
   })
   const page = await f.client.readAgentConversation({ ...reference, limit: 1 })
   const changes = await f.client.readConversationChanges({ ...reference, limit: 1, checkpoint: page.window.checkpoint, view: page.window.view! })
@@ -191,9 +189,34 @@ it('the saved canonical Provider shares the same exact page-to-changes cut under
   expect(changes.more).toBe(false)
 })
 
+it('a fresh native page failure keeps captured reading and does not borrow a cut from a separate checkpoint', async () => {
+  const ids = (page: AgentConversationReadPage) => page.items.flatMap(entry => entry.kind === 'item' ? entry.item.records.map(record => record.original.item.id) : [])
+  const f = await fixture(), capturedBody = captured('captured-ready', _historyFixtureEpoch(0, 0, 150))
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: ref.agentSessionId, item: capturedBody })
+  const frozen = await f.client.conversationCheckpoint(ref)
+  const checkpoint = vi.spyOn(f.client.providers.get('claude'), 'readConversationChanges')
+  vi.spyOn(f.client, 'readSessionHistoryPage').mockRejectedValueOnce(new AgentMuxError('The original native page could not be read.', 'AGENT_SESSION_HISTORY_UNAVAILABLE'))
+  const page = await f.client.readAgentConversation(ref)
+  expect(ids(page)).toEqual(['captured-ready'])
+  expect(page.coverage.find(value => value.source.kind === 'native')).toMatchObject({ current: 'unavailable', gaps: [expect.objectContaining({ code: 'AGENT_SESSION_HISTORY_UNAVAILABLE' })] })
+  expect(page.window.checkpoint.frontier.cuts.map(cut => cut.kind)).toEqual(['captured'])
+  expect(checkpoint).not.toHaveBeenCalled()
+
+  const older = page.window.navigation.older
+  expect(older).toBeTypeOf('string')
+  const recovered = await f.client.readAgentConversation({ ...ref, cursor: older! })
+  expect(ids(recovered)).toEqual(expect.arrayContaining(['captured-ready', 'native']))
+  expect(recovered.window.id).toBe(page.window.id)
+  expect(recovered.window.checkpoint.frontier.cuts.some(cut => cut.kind === 'native')).toBe(true)
+
+  await appendFile(f.path, jsonl([row('after-freeze', _historyFixtureEpoch(0, 0, 250))]))
+  const changes = await f.client.readConversationChanges({ ...ref, checkpoint: frozen.checkpoint })
+  expect(ids(changes)).toEqual(['after-freeze'])
+})
+
 it('a Provider without a page cut preserves its original readable window and reports the changes join as unknown', async () => {
-  const f = await fixture(), original = f.client.sessionHistoryPage.bind(f.client)
-  vi.spyOn(f.client, 'sessionHistoryPage').mockImplementation(async (...args) => { const { changesCursor: _unestablished, ...page } = await original(...args); return page })
+  const f = await fixture(), original = f.client.readSessionHistoryPage.bind(f.client)
+  vi.spyOn(f.client, 'readSessionHistoryPage').mockImplementation(async (...args) => { const { changesCursor: _unestablished, ...page } = await original(...args); return page })
   const page = await f.client.readAgentConversation(ref)
   expect(page.items).toHaveLength(1)
   expect(page.window.checkpoint.frontier.cuts.every(cut => cut.kind !== 'native')).toBe(true)

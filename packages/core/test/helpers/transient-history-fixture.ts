@@ -12,11 +12,12 @@ export const historyRow = (id: string) => ({ uuid: id, type: 'assistant', sessio
   message: { role: 'assistant', content: [{ type: 'text', text: `${id} native reply remains readable.` }] }, timestamp: fixtureDay(1) + "T" + fixtureClock(0, 0, 0) + "Z" })
 
 /** Real Core binding and built-in file reader; only native event/witness and adapter facts are controlled. */
-export async function transientHistoryFixture() {
+export async function transientHistoryFixture(options: { capturedOnly?: boolean } = {}) {
   const f = await nativeHistoryFixture('claude', jsonl([historyRow('original')]))
   const oldPath = join(f.root, 'retained-old.jsonl')
   await writeFile(oldPath, jsonl([{ ...historyRow('old'), sessionId: 'retained-old' }]))
-  const retained = { ...f.session, nativeHandle: { ...f.session.nativeHandle!, sessionId: 'retained-old', transcriptPath: oldPath } }
+  const { nativeHandle, ...original } = f.session
+  const retained = { ...original, ...(options.capturedOnly ? {} : { nativeHandle: { ...nativeHandle!, sessionId: 'retained-old', transcriptPath: oldPath } }) }
   await f.store.compareAndSwap(f.session, retained)
   const before = await readFile(f.storePath)
   const kernel = Reflect.get(f.client, 'kernel') as CtxmuxRunAdapter
@@ -26,17 +27,21 @@ export async function transientHistoryFixture() {
   vi.spyOn(kernel, 'identity').mockReturnValue({ daemonInstanceId: 'private-transient-history', buildIdentity: 'private', protocolVersion: 18 } as ReturnType<CtxmuxRunAdapter['identity']>)
   const run = { runId: retained.run.runId, workspacePath: f.root, pid: process.pid, state: { type: 'running' as const }, acceptedInputBytes: 0 }
   vi.mocked(kernel.status).mockResolvedValue(run as Awaited<ReturnType<CtxmuxRunAdapter['status']>>)
-  const input = vi.mocked(kernel.input).mockResolvedValue({ run: { ...run, acceptedInputBytes: 1 }, appliedByteRange: { startByte: 0, endByte: 1 } } as Awaited<ReturnType<CtxmuxRunAdapter['input']>>)
+  const input = vi.fn(async () => ({ appliedByteRange: { startByte: 0, endByte: 1 } }))
+  vi.spyOn(kernel, 'openInput').mockResolvedValue({ run: run as Awaited<ReturnType<CtxmuxRunAdapter['status']>>,
+    waitWritable: async () => {}, input })
   const provider = f.client.providers.get('claude') as AgentProvider & Required<Pick<AgentProvider, 'discoverNativeSession' | 'observeSessionHistory'>>, source = { providerId: 'claude', nativeSessionId: 'native-main' }
   const witness = vi.fn(async () => {})
   const discover = vi.spyOn(provider, 'discoverNativeSession').mockResolvedValue({
     handle: { kind: 'provider', providerId: 'claude', sessionId: source.nativeSessionId, transcriptPath: f.path }, assertCurrent: witness })
   // The source is confirmed, but its durable locator cannot be published. Core must own a transient witness.
   vi.spyOn(f.store, 'compareAndSwapMetadata').mockRejectedValue(Object.assign(new Error('Private locator save unavailable'), { code: 'ENOSPC' }))
-  let context!: AgentProviderSessionHistoryObservationContext
+  const contexts = new Map<string, AgentProviderSessionHistoryObservationContext>()
   const released = vi.fn()
   const observe = vi.spyOn(provider, 'observeSessionHistory').mockImplementation(async value => {
-    context = value; return { source: value.source, dispose: released }
+    const id = value.source.nativeSessionId
+    contexts.set(id, value)
+    return { source: value.source, dispose: () => { if (contexts.get(id) === value) contexts.delete(id); released() } }
   })
   const changes: AgentSessionHistoryObservation[] = []
   const originalObserve = f.client.observeSessionHistory.bind(f.client)
@@ -46,8 +51,8 @@ export async function transientHistoryFixture() {
   const readMetadata = f.store.readMetadata.bind(f.store)
   const metadata = vi.spyOn(f.store, 'readMetadata').mockImplementation(readMetadata)
   return { ...f, retained, before, kernel, run, input, source, witness, discover, released, observe, changes, metadata,
-    invalidate: () => context.onChange({ kind: 'invalidated', source }),
-    report: (observation: Parameters<AgentProviderSessionHistoryObservationContext['onChange']>[0]) => context.onChange(observation),
+    invalidate: () => contexts.get(source.nativeSessionId)!.onChange({ kind: 'invalidated', source }),
+    report: (observation: Parameters<AgentProviderSessionHistoryObservationContext['onChange']>[0]) => contexts.get(source.nativeSessionId)!.onChange(observation),
     append: async (id = 'later') => appendFile(f.path, jsonl([historyRow(id)])),
     fail: (kind: 'metadata' | 'witness') => {
       if (kind === 'metadata') metadata.mockRejectedValueOnce(Object.assign(new Error('Private metadata read EIO'), { code: 'EIO' }))

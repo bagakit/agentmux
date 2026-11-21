@@ -1,23 +1,26 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { appendFile } from 'node:fs/promises'
 import { connectHostedAgentMux } from '../../../packages/core/src/hosted-client.js'
 import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service.js'
 import { hostedTestOwner } from '../../../packages/core/test/helpers/hosted-runtime-port.js'
-import { transientHistoryFixture } from '../../../packages/core/test/helpers/transient-history-fixture.js'
-import { AgentMuxError } from '../../../packages/core/src/errors.js'
+import { historyRow, transientHistoryFixture } from '../../../packages/core/test/helpers/transient-history-fixture.js'
+import { jsonl } from '../../../packages/core/test/fixtures/native-history-session.js'
 import type { AgentProvider } from '../../../packages/core/src/agent-provider.js'
 import type { AgentMuxHostedRpcPort, AgentMuxHostedStreamInitial, AgentMuxHostedStreamMethod } from '../../../packages/core/src/hosted-client-contract.js'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { activityReadingProps } from './helpers/activity-reading-props'
+import { api } from '../src/renderer/src/lib/api'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 
-vi.setConfig({ testTimeout: 20_000 })
+vi.setConfig({ testTimeout: 30_000 })
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
 })
+const waitOriginal = (assertion: () => void) => vi.waitFor(assertion, { timeout: 8000 })
 const natives: Array<Awaited<ReturnType<typeof transientHistoryFixture>>> = []
 afterEach(async () => { for (const native of natives.splice(0)) await native.close(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
@@ -25,9 +28,18 @@ function hasNativeHistoryPage(provider: AgentProvider): provider is AgentProvide
   return typeof provider.readSessionHistoryPage === 'function'
 }
 
-async function fixture(beforeRender?: (native: Awaited<ReturnType<typeof transientHistoryFixture>>) => void) {
-  const native = await transientHistoryFixture(), core = native.client
-  beforeRender?.(native)
+function delayDiscovery() {
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  return { release, hold(native: Awaited<ReturnType<typeof transientHistoryFixture>>) {
+    const discover = native.discover.getMockImplementation()!
+    native.discover.mockImplementationOnce(async (...args) => { await delayed; return discover(...args) })
+  } }
+}
+
+async function fixture(options: { currentFirst?: boolean; capturedOnly?: boolean; beforeRender?(native: Awaited<ReturnType<typeof transientHistoryFixture>>): Promise<void> | void } = {}) {
+  const native = await transientHistoryFixture({ ...(options.capturedOnly ? { capturedOnly: true } : {}) }), core = native.client
+  await options.beforeRender?.(native)
   const originalSessions = await native.store.loadMetadata()
   natives.push(native)
   const service = new AgentMuxHostedRuntimeService(core, native.storePath, () => hostedTestOwner(core))
@@ -46,7 +58,21 @@ async function fixture(beforeRender?: (native: Awaited<ReturnType<typeof transie
   const control = { hostId: 'local', agentSessionId: native.retained.agentSessionId, kind: 'agent' as const, run: native.retained.run }
   const bridgeCloses: Array<() => unknown | Promise<unknown>> = []
   await desktopConversationReadBridge({ root: native.root, client }, bridgeCloses)
-  const currentWatch = vi.spyOn(core, 'observeConversation')
+  const watch = core.observeConversation.bind(core), currentWatch = vi.spyOn(core, 'observeConversation')
+  if (options.currentFirst) {
+    let currentOpening!: () => void
+    const currentSource = new Promise<void>(resolve => { currentOpening = resolve })
+    const read = core.readAgentConversation.bind(core)
+    currentWatch.mockImplementation(async (input, ...args) => {
+      try { return await watch(input, ...args) }
+      finally { if (!input.view) currentOpening() }
+    })
+    vi.spyOn(core, 'readAgentConversation').mockImplementation(async (input, ...args) => {
+      // Exercise the ordering in which discovery has already qualified B.
+      if (!input.view && !input.cursor && !input.anchor && !input.record && !input.nativeSource) await currentSource
+      return read(input, ...args)
+    })
+  }
   const provider = core.providers.get('claude')
   if (!hasNativeHistoryPage(provider)) throw new Error('The original built-in Provider must own native history page reading')
   const historyPage = vi.spyOn(provider, 'readSessionHistoryPage')
@@ -61,20 +87,22 @@ async function fixture(beforeRender?: (native: Awaited<ReturnType<typeof transie
 }
 
 it.each(['metadata', 'witness'] as const)('recovers the mounted original reader after a real Core transient-binding %s failure through Hosted and SDK', async kind => {
-  const f = await fixture()
+  const f = await fixture({ currentFirst: true })
   try {
-    await vi.waitFor(() => expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull())
+    await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull())
+    await waitOriginal(() => expect(f.reading()).toMatchObject({ dirty: false, inFlight: false, watch: { bound: true, closed: false } }))
     const original = f.host.querySelector('[data-native-record-id="original"]')!
     expect(f.reading()?.accepted?.scope.sources).toContainEqual({ kind: 'native', ...f.source })
     const range = document.createRange(); range.selectNodeContents(original)
     const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range)
-    const reads = f.historyPage.mock.calls.length
+    const reads = f.historyPage.mock.calls.length, unavailable = f.reading()!.watch.unavailable
     expect(reads).toBeGreaterThan(0)
     expect(f.historyPage.mock.calls.every(([input]) => input.source.providerId === f.source.providerId &&
       input.source.nativeSessionId === f.source.nativeSessionId)).toBe(true)
     await act(async () => { f.fail(kind); f.invalidate() })
-    await vi.waitFor(() => expect(f.reading()?.observationError?.message).toContain(kind === 'metadata' ? 'metadata read EIO' : 'witness is busy'))
-    expect(f.changes).toEqual([expect.objectContaining({ kind: 'unavailable', source: f.source })])
+    await waitOriginal(() => expect(f.reading()?.observationError).toMatchObject({
+      message: expect.stringContaining(kind === 'metadata' ? 'metadata read EIO' : 'witness is busy') }))
+    expect(f.reading()?.watch.unavailable).toBe(unavailable + 1)
     expect(f.released).not.toHaveBeenCalled(); expect(f.historyPage).toHaveBeenCalledTimes(reads)
     expect(f.host.querySelector('[data-native-record-id="original"]')).toBe(original)
     expect(f.input).not.toHaveBeenCalled()
@@ -83,7 +111,7 @@ it.each(['metadata', 'witness'] as const)('recovers the mounted original reader 
     expect(f.input).toHaveBeenCalledOnce()
     await f.append()
     await act(async () => { f.invalidate(); await new Promise(resolve => setTimeout(resolve, 100)) })
-    await vi.waitFor(() => expect(f.host.querySelector('[data-native-record-id="later"]')?.textContent).toContain('later native reply'))
+    await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="later"]')?.textContent).toContain('later native reply'))
     expect(f.reading()?.observationError).toBeNull()
     expect(f.host.querySelector('[data-native-record-id="original"]')).toBe(original)
     expect(range.startContainer).toBe(original)
@@ -96,10 +124,10 @@ it.each(['metadata', 'witness'] as const)('recovers the mounted original reader 
 })
 
 it('the first mounted current reader hands its original no-view watch to its accepted view with one physical native observation', async () => {
-  const f = await fixture()
+  const f = await fixture({ currentFirst: true })
   try {
-    await vi.waitFor(() => expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull())
-    await vi.waitFor(() => expect(f.reading()?.watch).toMatchObject({ binding: false, bound: true, closed: false }))
+    await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull())
+    await waitOriginal(() => expect(f.reading()?.watch).toMatchObject({ binding: false, bound: true, closed: false }))
     expect(f.reading()?.accepted?.scope.sources).toContainEqual({ kind: 'native', ...f.source })
     expect(f.currentWatch.mock.calls).toHaveLength(2)
     expect(f.currentWatch.mock.calls[0]![0]).toEqual({ hostId: 'local', agentSessionId: f.control.agentSessionId })
@@ -113,33 +141,48 @@ it('the first mounted current reader hands its original no-view watch to its acc
   expect(f.released).toHaveBeenCalledOnce()
 })
 
-it('explicit Current recovers an accepted saved frame after its original native watch resolved a different current source', async () => {
-  const f = await fixture(native => native.observe.mockRejectedValueOnce(
-    new AgentMuxError('Original current observation is temporarily unavailable', 'AGENT_SESSION_HISTORY_OBSERVATION_UNAVAILABLE')))
+it('keeps the accepted saved frame live when current discovery finishes on another native source and switches only through explicit Current', async () => {
+  const delayed = delayDiscovery()
+  const f = await fixture({ beforeRender: delayed.hold })
   try {
-    await vi.waitFor(() => expect(f.host.querySelector('[data-native-record-id="old"]')).not.toBeNull())
-    await vi.waitFor(() => expect(f.reading()?.observationError?.code).toBe('AGENT_SESSION_HISTORY_SOURCE_CHANGED'))
+    await waitOriginal(() => { expect(f.discover).toHaveBeenCalledOnce(); expect(f.host.querySelector('[data-native-record-id="old"]')).not.toBeNull() })
     const saved = f.host.querySelector('[data-native-record-id="old"]')!
+    const accepted = f.reading()!.accepted!
     expect(f.reading()?.accepted?.scope.sources).toContainEqual({ kind: 'native', providerId: 'claude', nativeSessionId: 'retained-old' })
     expect(saved.isConnected).toBe(true)
     expect(f.host.querySelector('[data-native-record-id="original"]')).toBeNull()
-    expect(f.observe).toHaveBeenCalledTimes(2); expect(f.discover).toHaveBeenCalledTimes(2)
+    await act(async () => delayed.release())
+    await waitOriginal(() => expect(f.reading()?.observationError?.code).toBe('AGENT_SESSION_HISTORY_SOURCE_CHANGED'))
+    await waitOriginal(() => expect(f.released).toHaveBeenCalledOnce())
+    const watched = f.observe.mock.calls.map(([context]) => context.source.nativeSessionId)
+    expect(watched).toEqual(['retained-old', 'native-main'])
+    expect(f.discover).toHaveBeenCalledOnce()
+    expect(f.reading()?.accepted?.id).toBe(accepted.id)
+    const old = f.retained.nativeHandle
+    if (old?.kind !== 'provider' || !old.transcriptPath) throw new Error('The fixture requires the original saved transcript')
+    await appendFile(old.transcriptPath, jsonl([{ ...historyRow('old-later'), sessionId: old.sessionId }]))
+    const [oldWatch] = f.observe.mock.calls[0]!
+    await act(async () => oldWatch.onChange({ kind: 'invalidated', source: oldWatch.source }))
+    await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="old-later"]')).not.toBeNull())
+    expect(saved.isConnected).toBe(true)
+    expect(f.reading()?.accepted?.id).toBe(accepted.id)
+    expect(f.reading()?.observationError?.code).toBe('AGENT_SESSION_HISTORY_SOURCE_CHANGED')
     expect(f.released).toHaveBeenCalledOnce()
     const current = f.host.querySelector<HTMLButtonElement>('button[data-message-tool-control="jump-to-latest"]')
     expect(current).not.toBeNull()
     await act(async () => current!.click())
-    await vi.waitFor(() => expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull())
-    await vi.waitFor(() => expect(f.reading()?.observationError).toBeNull())
+    await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull())
+    await waitOriginal(() => expect(f.reading()?.observationError).toBeNull())
     const original = f.host.querySelector('[data-native-record-id="original"]')!
     expect(f.reading()?.accepted?.scope.sources).toContainEqual({ kind: 'native', ...f.source })
     expect(f.host.querySelector('[data-native-record-id="old"]')).toBeNull()
-    expect(f.observe).toHaveBeenCalledTimes(3); expect(f.discover).toHaveBeenCalledTimes(3)
-    expect(f.released).toHaveBeenCalledOnce()
+    expect(f.observe).toHaveBeenCalledTimes(3); expect(f.discover).toHaveBeenCalledTimes(2)
+    expect(f.released).toHaveBeenCalledTimes(2)
     const range = document.createRange(); range.selectNodeContents(original)
     const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range)
     await f.append()
     await act(async () => { f.invalidate(); await new Promise(resolve => setTimeout(resolve, 100)) })
-    await vi.waitFor(() => expect(f.host.querySelector('[data-native-record-id="later"]')?.textContent).toContain('later native reply'))
+    await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="later"]')?.textContent).toContain('later native reply'))
     expect(f.host.querySelector('[data-native-record-id="original"]')).toBe(original)
     expect(range.startContainer).toBe(original)
     await expect(f.client.writeAgent({ agentSessionId: f.control.agentSessionId, expectedRun: f.control.run, source: 'user', data: 'x' }))
@@ -148,5 +191,66 @@ it('explicit Current recovers an accepted saved frame after its original native 
     expect(f.core.agentSession(f.control.agentSessionId).run).toEqual(f.control.run)
     expect(f.core.agentSession(f.control.agentSessionId).nativeHandle?.sessionId).toBe('retained-old')
     expect(await f.store.loadMetadata()).toEqual(f.originalSessions)
-  } finally { window.getSelection()?.removeAllRanges(); await f.close() }
+  } finally { delayed.release(); window.getSelection()?.removeAllRanges(); await f.close() }
+})
+
+it.each([false, true])('shows original captured records before native discovery and respects an intervening Earlier action (%s)', async navigate => {
+  const delayed = delayDiscovery(), count = navigate ? 102 : 1
+  let releaseNewWatch!: () => void, newWatchOpening = false
+  const delayedNewWatch = new Promise<void>(resolve => { releaseNewWatch = resolve })
+  const f = await fixture({ capturedOnly: true, beforeRender: async native => {
+    delayed.hold(native)
+    for (let index = 0; index < count; index++) {
+      const agentSessionId = native.retained.agentSessionId, content = `Original captured answer ${index}`
+      await native.store.applyTimelineMutation({ type: 'append', agentSessionId, item: { id: `captured-${index}`, agentSessionId,
+        kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Original captured reply', content, createdAt: index + 1, updatedAt: index + 1 } })
+    }
+  } })
+  try {
+    await waitOriginal(() => { expect(f.discover).toHaveBeenCalledOnce(); expect(f.host.textContent).toContain(`Original captured answer ${count - 1}`) })
+    const seed = f.reading()!.accepted!
+    expect(seed.scope.sources).toContainEqual({ kind: 'native-unavailable', providerId: f.source.providerId })
+    expect(seed.scope.sources.some(source => source.kind === 'native')).toBe(false)
+    expect(f.host.querySelector('[data-native-record-id="original"]')).toBeNull()
+    if (navigate) {
+      const earlier = [...f.host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Earlier')
+      expect(earlier).toBeDefined()
+      await act(async () => earlier!.click())
+      await waitOriginal(() => expect(f.host.textContent).toContain('Original captured answer 0'))
+    } else {
+      const observe = vi.mocked(api.conversation.observeConversation), original = observe.getMockImplementation()!
+      observe.mockImplementation(async (...args) => {
+        const handle = await original(...args)
+        if (args[0].view && handle.scope.sources.some(source => source.kind === 'native' && source.nativeSessionId === f.source.nativeSessionId)) {
+          newWatchOpening = true
+          await delayedNewWatch
+        }
+        return handle
+      })
+    }
+    await act(async () => delayed.release())
+    if (navigate) {
+      await waitOriginal(() => expect(f.reading()?.observationError?.code).toBe('AGENT_SESSION_HISTORY_SOURCE_CHANGED'))
+      expect(f.reading()?.accepted?.id).toBe(seed.id)
+      expect(f.host.querySelector('[data-native-record-id="original"]')).toBeNull()
+    } else {
+      await waitOriginal(() => { expect(newWatchOpening).toBe(true); expect(f.host.querySelector('[data-native-record-id="original"]')).not.toBeNull() })
+      expect(f.reading()?.loading).toBe(false)
+      expect(f.reading()?.watch.binding).toBe(true)
+      expect(f.reading()?.accepted?.scope.sources).toContainEqual({ kind: 'native', ...f.source })
+      expect(f.host.textContent).toContain('Original captured answer 0')
+      expect(f.observe).toHaveBeenCalledOnce()
+      expect(f.released).not.toHaveBeenCalled()
+      const liveFrame = f.reading()!.accepted!.id
+      await f.append()
+      await act(async () => f.invalidate())
+      await act(async () => releaseNewWatch())
+      await waitOriginal(() => expect(f.host.querySelector('[data-native-record-id="later"]')).not.toBeNull())
+      expect(f.reading()?.accepted?.id).toBe(liveFrame)
+    }
+    expect(f.core.agentSession(f.control.agentSessionId).run).toEqual(f.control.run)
+    expect(f.core.agentSession(f.control.agentSessionId).nativeHandle).toBeUndefined()
+    expect(await f.store.loadMetadata()).toEqual(f.originalSessions)
+    expect(f.input).not.toHaveBeenCalled()
+  } finally { delayed.release(); releaseNewWatch(); await f.close() }
 })
