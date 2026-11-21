@@ -433,7 +433,7 @@ export function GlobalSystemNotices({ nativeOverlayWarning }: { nativeOverlayWar
       for (const record of projection.current) {
         const operation = record.context?.runtimeOperation
         const lifecycle = record.context?.lifecycle
-        const notice = lifecycle ? agentLifecycleFailureNotice(lifecycle, record.message) : {
+        const notice = lifecycle ? agentLifecycleFailureNotice(lifecycle, record.message, record.context?.storageCapacity) : {
           kind: 'indeterminate' as const, notice: {
             step: record.context?.summary ?? 'Operation needs attention', mode: record.message,
             restore: 'Review the original operation before retrying.'

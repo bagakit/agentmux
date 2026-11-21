@@ -220,7 +220,7 @@ import { currentExecutorDetection, executorDetectionMatches, executorDetectionKe
 export { executorDetectionKey } from './lib/executor-detection'
 import { executorsForHost, hostExecutorInventoryMatches } from './lib/executors'
 import { sameHostConnectionConfiguration } from '@agentmux/host/host-configuration'
-import { lifecycleFeedbackOwnerKey, type AgentLifecycleFailure, type AgentLifecycleFeedbackOwner } from './lib/agent-lifecycle-feedback'
+import { lifecycleFeedbackOwnerKey, resumeFeedbackConfirmed, type AgentLifecycleFailure, type AgentLifecycleFeedbackOwner } from './lib/agent-lifecycle-feedback'
 import { compactNotificationIdentity, ownedNotificationIdentity, normalizeNotificationReadReceipts } from './lib/notification-read-identity'
 import { notificationDeliveryNotice } from './lib/notification-delivery-notice'
 import { persist } from 'zustand/middleware'
@@ -621,6 +621,7 @@ export type ErrorNoticeContext = {
   /** An exact absent-main diagnostic may settle from this Session's later confirmed binding. */
   cause?: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED'
   lifecycle?: AgentLifecycleFailure
+  storageCapacity?: import('@agentmux/core/delivery-attempt').DeliveryFailure['storageCapacity']
   /** Only this producer may settle its original missing-facts notice, never a later error. */
   startupSessionSnapshot?: {
     sessionIds: readonly string[]
@@ -662,7 +663,11 @@ export function notificationSourceOwner(context: ErrorNoticeContext | null | und
 export function notificationEventIdentity(message: string, context: ErrorNoticeContext | null | undefined): string {
   if (context?.runtimeOperation) return compactNotificationIdentity(runtimeOperationOwner(context.runtimeOperation))
   const owner = notificationSourceOwner(context)
-  if (owner) return ownedNotificationIdentity(owner, context?.kind ?? 'indeterminate', errorIdentity(message))
+  if (owner) {
+    const operationId = context?.lifecycle?.step === 'resume' ? context.lifecycle.operationId : undefined
+    const cause = errorIdentity(message)
+    return ownedNotificationIdentity(owner, context?.kind ?? 'indeterminate', operationId ? JSON.stringify([cause, operationId]) : cause)
+  }
   const subject = context?.subject
   const event = context?.event
   if (event) return compactNotificationIdentity(JSON.stringify(['event', event.source, event.key,
@@ -679,15 +684,26 @@ function observeRuntimeOperation(state: Pick<AppState, 'notificationEvents' | 'n
   if (event.event.type !== 'agent-lifecycle-observed') return {}
   const core = event.event, resolved = runtimeOperationOwner({ hostId: event.hostId, agentSessionId: core.agentSessionId,
     lifecycle: core.lifecycle, observedAt: core.evidence.observedAt })
+  const { lifecycle } = core
+  const resumed = lifecycle.kind === 'resume' && lifecycle.phase === 'prepared-run' && lifecycle.operationId && lifecycle.expectedRun && core.evidence.run
+    ? state.notificationEvents.find(record => {
+        const failure = record.context?.lifecycle
+        return failure?.step === 'resume' && failure.operationId === lifecycle.operationId &&
+          failure.subject.hostId === event.hostId && failure.subject.agentSessionId === core.agentSessionId &&
+          failure.subject.run.runId === lifecycle.expectedRun!.runId
+      })
+    : undefined
+  const settled = resumed ? settleNotificationRecords(state, [resumed]) : {}
+  const next = { ...state, ...settled }
   let changed = false
-  const notificationEvents = state.notificationEvents.map(record => {
+  const notificationEvents = next.notificationEvents.map(record => {
     const original = record.context?.runtimeOperation
     if (!original || original.resolvedAt !== undefined || runtimeOperationOwner(original) !== resolved) return record
     changed = true
     return { ...record, context: { ...record.context!, runtimeOperation: { ...original, resolvedAt: core.evidence.observedAt } } }
   })
   // A settled operation joins Activity here, so the same bound applies as for a new event.
-  return changed ? retainActivity(state, notificationEvents) : {}
+  return changed ? { ...settled, ...retainActivity(next, notificationEvents) } : settled
 }
 
 // Membership reconciliation replays the same envelope for projection. That is
@@ -792,6 +808,16 @@ function retainActivity(state: Pick<AppState, 'notificationEvents' | 'notificati
 }
 
 function projectErrorObservation(current: AppState, error: unknown, context?: ErrorNoticeContext): Partial<AppState> {
+  const lifecycle = context?.lifecycle
+  if (context && lifecycle) {
+    if (lifecycle.step === 'resume' && lifecycle.operationId) {
+      const original = current.sessions.find(session => session.kind === 'agent' &&
+        session.control.hostId === lifecycle.subject.hostId && session.control.agentSessionId === lifecycle.subject.agentSessionId)
+      if (resumeFeedbackConfirmed(lifecycle, original)) return current
+    }
+    const storageCapacity = deliveryFailure(error).storageCapacity
+    if (storageCapacity) context = { ...context, storageCapacity }
+  }
   const message = presentError(error)
   // Without an original producer or exact subject, identical prose is not proof of one failure.
   // Mint once at intake and keep that receipt on both the latest error and its history record.
@@ -857,15 +883,33 @@ function nativeIdentityNoticeResolved(sessions: readonly SessionSnapshot[], noti
   return true
 }
 
-function resolvedNativeIdentityNotices(state: Pick<AppState, 'sessions' | 'notificationEvents' | 'noticeReadReceipts'>, observed?: SessionControl):
+function resolvedSessionNotices(state: Pick<AppState, 'sessions' | 'notificationEvents' | 'noticeReadReceipts'>, observed?: SessionControl,
+  previousRun?: AgentSessionControl['run']):
   Partial<Pick<AppState, 'notificationEvents' | 'noticeReadReceipts'>> {
   const projection = projectNotifications(state.notificationEvents)
   const owner = observed?.kind === 'agent' ? notificationSourceOwner({ kind: 'indeterminate',
     cause: 'AGENT_NATIVE_IDENTITY_UNCONFIRMED', subject: observed }) : undefined
   const record = owner ? projection.owners.get(owner) : undefined
-  const candidates = observed ? (record ? [record] : [])
+  const identityCandidates = observed ? (record ? [record] : [])
     : projection.current.filter(item => item.context?.cause === 'AGENT_NATIVE_IDENTITY_UNCONFIRMED')
-  return settleNotificationRecords(state, candidates.filter(item => nativeIdentityNoticeResolved(state.sessions, item.context)))
+  const resolved = identityCandidates.filter(item => nativeIdentityNoticeResolved(state.sessions, item.context))
+  if (observed?.kind === 'agent') {
+    const currentFailure = lifecycleNotification(state.notificationEvents, { subject: observed })
+    const previousFailure = previousRun && previousRun.runId !== observed.run.runId
+      ? lifecycleNotification(state.notificationEvents, { subject: { ...observed, run: previousRun } }) : undefined
+    if (currentFailure || previousFailure) {
+      const session = state.sessions.find(item => sessionOwnsControl(item, observed))
+      for (const failure of [currentFailure, previousFailure]) {
+        if (failure && resumeFeedbackConfirmed(failure.context?.lifecycle, session)) resolved.push(failure)
+      }
+    }
+  } else if (!observed) {
+    for (const failure of projection.current) {
+      const context = failure.context?.lifecycle
+      if (context?.step === 'resume' && state.sessions.some(session => resumeFeedbackConfirmed(context, session))) resolved.push(failure)
+    }
+  }
+  return settleNotificationRecords(state, resolved)
 }
 
 // Persistent user intent uses one operation ID across retries and restarts. Run binding prevents
@@ -4133,7 +4177,7 @@ function startSessionMembershipResync(
               ? facts : { ...facts, [event.hostId]: event.hostTransport }
           }, snapshot.hostTransports ?? {})
           const next = { ...reconciled, hostTransports, localHome: snapshot.localHome ?? state.localHome, sessionNameMetadata: snapshot.sessionNameMetadataWarning ? state.sessionNameMetadata : sessionNameMetadataRecord(snapshot.sessionNameMetadata ?? [], state.sessionNameMetadata), sessionNameMetadataWarning: snapshot.sessionNameMetadataWarning ?? null, sessions: projectRuntimeEndpointSessions(reconciled.sessions, runtimeEndpointWarnings), ...resolvedStartupNotice, runtimeEndpointWarnings, runtimeOwnershipWarnings: snapshot.runtimeOwnershipWarnings ?? [], environmentWarning: snapshot.environmentWarning ?? null, appIconIssue: snapshot.appIconIssue === undefined ? state.appIconIssue : snapshot.appIconIssue }
-          return { ...next, ...resolvedNativeIdentityNotices({ sessions: next.sessions, notificationEvents: state.notificationEvents,
+          return { ...next, ...resolvedSessionNotices({ sessions: next.sessions, notificationEvents: state.notificationEvents,
             noticeReadReceipts: next.noticeReadReceipts ?? state.noticeReadReceipts }) }
         })
         reconcileRetainedQuestionReplies()
@@ -8071,7 +8115,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
             const failure = error as { controlFailure?: import('@agentmux/core').AgentMuxControlFailure; code?: unknown } | null
             if (failure?.controlFailure?.disposition !== 'not_applied') set(current => reducePendingAgentLaunchIssue(current, input.agentSessionId,
               { hostId: input.hostId, createOperationId: input.createOperationId },
-              { message: presentError(error), code: typeof failure?.code === 'string' ? failure.code : null,
+              { message: presentError(error), code: typeof failure?.code === 'string' ? failure.code : null, storageCapacity: deliveryFailure(error).storageCapacity,
                 ...((error as { executionRecovery?: import('../../shared/contracts').AgentExecutionRecoveryReference })?.executionRecovery
                   ? { executionRecovery: (error as { executionRecovery: import('../../shared/contracts').AgentExecutionRecoveryReference }).executionRecovery } : {}) }))
             throw error
@@ -12364,16 +12408,17 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (dispatchStarted && (creationObserved || ownerFailure?.controlFailure?.disposition !== 'not_applied')) {
         // A rejected invoke can arrive after start. Only a structured owner not_applied fact
         // permits a new-launch surface; accepted creation survives later display failures.
+        const storageCapacity = deliveryFailure(error).storageCapacity
         const retained = Object.assign(new Error(`${presentError(error)} Original creation ${createOperationId}, Session ${sessionId}. Inspect this identity without starting or sending again.`),
           { code: (error as { code?: string } | null)?.code ?? 'AGENT_CREATION_UNCONFIRMED',
-            agentSessionId: sessionId, createOperationId,
+            agentSessionId: sessionId, createOperationId, storageCapacity,
             controlFailure: ownerFailure?.controlFailure?.disposition === 'unknown' ? ownerFailure.controlFailure
               : { disposition: 'unknown' as const, confirmedInputBytes: null } })
         set(current => reducePendingAgentLaunchIssue(current, sessionId, { hostId: executionHostId, createOperationId },
-          { message: presentError(error), code: typeof retained.code === 'string' ? retained.code : null,
+          { message: presentError(error), code: typeof retained.code === 'string' ? retained.code : null, storageCapacity,
             ...((error as { executionRecovery?: import('../../shared/contracts').AgentExecutionRecoveryReference })?.executionRecovery
               ? { executionRecovery: (error as { executionRecovery: import('../../shared/contracts').AgentExecutionRecoveryReference }).executionRecovery } : {}) }))
-        get().reportError(retained, { kind: 'indeterminate', lifecycle: { step: 'launch', regionId, tabId } })
+        get().reportError(retained, { kind: 'indeterminate', lifecycle: { step: 'launch', regionId, tabId, hostId: executionHostId } })
         throw retained
       }
       if (!ownsSessionLaunch(findWorkbenchRegion(get().tabs, regionId)?.surface, 'agent', sessionId)) {
@@ -12382,7 +12427,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       set((current) => reduceSessionLaunchFailed(current, regionId, 'agent', sessionId,
         launcherSurface?.kind === 'launcher' ? launcherSurface : undefined))
-      get().reportError(error, { kind: 'indeterminate', lifecycle: { step: 'launch', regionId, tabId } })
+      get().reportError(error, { kind: 'indeterminate', lifecycle: { step: 'launch', regionId, tabId, hostId: executionHostId } })
       throw error
     }
   },
@@ -14717,9 +14762,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (options?.stillCurrent && !options.stillCurrent()) return
       const live = get().sessions.find(item => item.id === sessionId)
       if (!live || !sessionOwnsControl(live, current.control)) return
+      const lifecycle = current.kind === 'agent' ? { step: 'resume' as const, subject: current.control,
+        lastProcessState: current.processState, ...(!options?.input ? { operationId: recoveryOperationId } : {}) } : undefined
       get().reportError(error, current.kind === 'agent' ? {
         kind: 'indeterminate', subject: current.control,
-        lifecycle: { step: 'resume', subject: current.control, lastProcessState: current.processState }
+        ...(lifecycle ? { lifecycle } : {})
       } : undefined)
     }
   },
@@ -14988,10 +15035,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         : projected
       return core.type === 'agent-session' ? { ...next,
         ...projectResumeInputReceipts({ agentSteerQueues: state.agentSteerQueues, sessions: next.sessions }, core.session.agentSessionId),
-        ...resolvedNativeIdentityNotices({ sessions: next.sessions, notificationEvents: state.notificationEvents,
+        ...resolvedSessionNotices({ sessions: next.sessions, notificationEvents: state.notificationEvents,
           noticeReadReceipts: next.noticeReadReceipts ?? state.noticeReadReceipts }, {
           kind: 'agent', hostId: event.hostId, agentSessionId: core.session.agentSessionId, run: core.session.run
-        }) } : next
+        }, core.session.continuity?.previousRun) } : next
     })
     if (core.type === 'agent-session' && eventSourceId && get().questionReplies?.[core.session.agentSessionId])
       reconcileRetainedQuestionReplies([eventSourceId])

@@ -2,6 +2,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useState, type ReactNode } from 'react'
 import type { AgentAvatarAppearance, AgentExecutorConfig, SessionHistoryReference } from '../../../shared/contracts'
 import type { PendingAgentLaunch } from '../lib/session-state'
+import { storageCapacityNotice } from '../lib/agent-lifecycle-feedback'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { AgentAvatar } from './AgentAvatar'
@@ -34,7 +35,8 @@ export function SessionConnectingSurface({ phase, surfaceKind, request, requestI
   const [copying, setCopying] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState('')
-  const title = creationRecovery?.title ?? (requestIssue ? 'Creation status is unconfirmed' : creationRecovery ? creationRecovery.waiting ? 'Waiting for storage' : 'Creation status is unconfirmed'
+  const storage = storageCapacityNotice(requestIssue?.storageCapacity, request?.hostId)
+  const title = creationRecovery?.title ?? storage?.title ?? (requestIssue ? 'Creation status is unconfirmed' : creationRecovery ? creationRecovery.waiting ? 'Waiting for storage' : 'Creation status is unconfirmed'
     : unknownTerminalCreation ? 'Terminal creation is unconfirmed' : phase === 'launch' ? 'Starting your agent' : phase === 'restore' ? 'Restoring your session' : 'Connecting to this session')
   const detail = unknownTerminalCreation ? '' : phase === 'launch'
     ? ''
@@ -59,11 +61,11 @@ export function SessionConnectingSurface({ phase, surfaceKind, request, requestI
     phase={requestIssue || unknownTerminalCreation || creationRecovery && !creationRecovery.waiting ? 'parked' : phase === 'restore' ? 'recovering' : 'loading'}
     eyebrow={unknownTerminalCreation ? 'Terminal retained' : phase === 'launch' ? 'Launch request' : 'Session connection'}
     title={title}
-    description={creationRecovery?.description ?? (requestIssue ? <><span>{requestIssue.message}</span><span className="session-connecting__status">The request returned an error. Its original creation result is still unconfirmed; check the original without starting or sending again.</span></> : undefined)}
+    description={creationRecovery?.description ?? (requestIssue ? <><span>{storage?.instruction ?? requestIssue.message}</span><span className="session-connecting__status">The original creation result is still unconfirmed. Check the original request.</span></> : undefined)}
     detail={detail}
     actions={actions}
     supplement={<div className="session-connecting__body">
-      {creationRecovery?.title && requestIssue ? <details className="surface-state__details"><summary>Last attempt</summary><p>{requestIssue.message}</p></details> : null}
+      {(creationRecovery?.title || storage) && requestIssue ? <details className="surface-state__details"><summary>Last attempt</summary><p>{requestIssue.message}</p></details> : null}
       {requestIssue ? <div className="session-connecting__diagnostic">
         <p>Host: {request?.hostId ?? 'Unknown'}</p><p>Creation: {request?.createOperationId ?? 'Unknown'}</p><p>Session: {session?.agentSessionId ?? 'Unknown'}</p>
       </div> : null}

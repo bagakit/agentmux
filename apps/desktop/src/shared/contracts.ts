@@ -1226,6 +1226,7 @@ export type SessionInputOperationResult<T> = { ok: true; value: T } | { ok: fals
 /** Launch outcome crosses Electron as data; a rejected invoke alone cannot prove no start. */
 export type SessionAgentLaunchResult = { ok: true; result: AgentLaunchResult } | { ok: false; error: {
   code: string; message: string; detail?: string; controlFailure: AgentMuxControlFailure
+  storageCapacity?: import('@agentmux/core/delivery-attempt').DeliveryFailure['storageCapacity']
   agentSessionId?: string; createOperationId?: string
   executionRecovery?: AgentExecutionRecoveryReference
 } }

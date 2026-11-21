@@ -6,12 +6,13 @@ import type { RenderableServiceNotice } from '../lib/service-window-notice'
 import type { ServiceNoticeItem } from '../lib/use-service-notices'
 import { ServiceNoticeDisclosure } from './ServiceNoticeDisclosure'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
+import { AgentLifecycleNoticeActions, useAgentLifecycleNotice, type AgentLifecycleFeedbackProps } from './AgentLifecycleFeedback'
 
 /** Only this Terminal's existing facts. No classifier, subscription, recovery action or error owner. */
 export function TerminalServiceNotices({ scope, visible = true, available = true,
   reveal, replayGeometry, viewportSync, continuation,
   attachment, writeObservation, sessionRefresh, sessionObservation, hookIngress, hookDelivery, causes = {}, historyNotice, historyContent,
-  refreshingObservation = false, onRefreshObservation, storageControl, continuationReason, connectionObservations = [] }: {
+  refreshingObservation = false, onRefreshObservation, storageControl, continuationReason, connectionObservations = [], resumeFeedback }: {
   scope: string
   visible?: boolean
   available?: boolean
@@ -32,20 +33,28 @@ export function TerminalServiceNotices({ scope, visible = true, available = true
   storageControl?: SessionControl
   continuationReason?: string | undefined
   connectionObservations?: readonly ServiceNoticeItem[]
+  resumeFeedback?: AgentLifecycleFeedbackProps
   onRefreshObservation?(): void
 }) {
-  const notices: ServiceNoticeItem[] = (Object.entries({ attachment, writeObservation, sessionRefresh, sessionObservation, hookIngress, hookDelivery, reveal, replayGeometry, viewportSync, continuation }) as
+  const resume = useAgentLifecycleNotice(resumeFeedback?.owner)
+  const terminal: ServiceNoticeItem[] = (Object.entries({ attachment, writeObservation, sessionRefresh, sessionObservation, hookIngress, hookDelivery, reveal, replayGeometry, viewportSync, continuation }) as
     [keyof typeof causes, RenderableServiceNotice | null | undefined][]).flatMap(([id, notice]) => notice
       ? [{ id, notice, ...(causes[id] ? { cause: causes[id] } : {}) }] : [])
-  if (historyNotice) notices.push(historyNotice)
-  notices.push(...connectionObservations)
+  if (historyNotice) terminal.push(historyNotice)
+  terminal.push(...connectionObservations)
+  const notices = resume ? [resume, ...terminal] : terminal
   // Keep the public receipt owner mounted even with no current notices: confirmed recovery clears
   // acknowledgements, while an unavailable observation retains them. No empty track is rendered.
   return <ServiceNoticeDisclosure scope={scope} visible={visible} available={available} notices={notices}
-    className="terminal-service-window"
-    title={notices.length === 1 ? (continuation ? 'Terminal state unconfirmed' : notices[0]!.notice.notice.step) : 'Terminal service notices'}
-    actions={onRefreshObservation && notices.length ? <Button type="button" disabled={refreshingObservation}
-      onClick={onRefreshObservation}>{refreshingObservation ? 'Refreshing observation…' : 'Refresh observation'}</Button> : null}>
+    compact className="terminal-service-window session-status-float" detailsTitle="Session notices"
+    title={notices.length === 1 ? notices[0]!.notice.notice.step : `Session notices (${notices.length})`}
+    actions={<>
+      {resume && resumeFeedback ? <AgentLifecycleNoticeActions owner={resumeFeedback.owner}
+        {...(resumeFeedback.retry ? { retry: resumeFeedback.retry } : {})} busy={resumeFeedback.busy ?? false} /> : null}
+      {onRefreshObservation && (terminal.length || resume) ? <Button type="button" disabled={refreshingObservation}
+        onClick={onRefreshObservation}>{refreshingObservation ? 'Refreshing observation…' : 'Refresh observation'}</Button> : null}
+    </>}>
+    <ServiceWindowNotice notice={resume?.notice ?? null} />
     <ServiceWindowNotice notice={attachment ?? null} />
     <ServiceWindowNotice notice={writeObservation ?? null} />
     <ServiceWindowNotice notice={sessionRefresh ?? null} />

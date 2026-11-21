@@ -24,6 +24,28 @@
 .service-disclosure__inline-actions { display: flex; align-items: center; gap: var(--sp-1); flex: none; }
 .service-disclosure__actions .small-button, .service-disclosure__inline-actions .small-button { min-height: 26px; padding: 0 var(--sp-2); border: 0; color: var(--text-2); background: transparent; box-shadow: none; font-weight: 400; }
 .service-disclosure__actions .small-button:hover, .service-disclosure__inline-actions .small-button:hover { color: var(--text); background: var(--surface-3); }
+.agent-surface { position: relative; }
+.agent-resume-notice { display: contents; }
+.session-status-float {
+  position: absolute; z-index: 42; inset: var(--sp-1) auto auto var(--sp-2);
+  min-height: 0; padding: 0;
+}
+.session-status-float > .service-disclosure__trigger {
+  height: 24px; min-width: 26px; justify-content: center; gap: var(--sp-1); padding-inline: var(--sp-2);
+  border: 1px solid var(--line-soft); border-radius: 999px; background: var(--surface-1); box-shadow: var(--elev-1);
+}
+.session-status-float[data-unread='true'] > .service-disclosure__trigger { color: var(--text-2); }
+.session-status-float[data-unread='true'][data-kind='indeterminate'] > .service-disclosure__trigger > svg { color: var(--text-2); }
+.session-status-float > .service-disclosure__trigger:is(:hover, [aria-expanded='true']) {
+  color: var(--text); background: var(--surface-3);
+}
+.session-status-float .service-disclosure__count { font-variant-numeric: tabular-nums; }
+.session-status-float > .service-disclosure__details:popover-open { animation: session-status-show 140ms var(--ease-enter); }
+@keyframes session-status-show { from { opacity: 0; translate: 0 -3px; } }
+@media (prefers-reduced-motion: reduce) {
+  .session-status-float > .service-disclosure__details:popover-open { animation: none; }
+}
+.agent-surface:has(.session-status-float) > .agent-region-header-home { max-width: calc(100% - 54px); }
 .composer-notice .service-window { margin: 0; padding: 0; background: transparent; }
 
 /* Window failures occupy existing chrome; expanded diagnostics scroll in the shared popover. */

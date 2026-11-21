@@ -1,4 +1,5 @@
 import type { AgentLaunchInput, AgentLaunchResult, SessionAgentLaunchResult } from './contracts'
+import { deliveryFailure } from '@agentmux/core/delivery-attempt'
 
 type Identity = Pick<AgentLaunchInput, 'agentSessionId' | 'createOperationId'>
 type Failure = Extract<SessionAgentLaunchResult, { ok: false }>['error']
@@ -6,10 +7,12 @@ function failure(input: Identity, error: unknown, transport = false): Failure {
   const source = error instanceof Error ? error as Error & Partial<Failure> : undefined
   const agentSessionId = transport ? input?.agentSessionId : source?.agentSessionId ?? input?.agentSessionId
   const createOperationId = transport ? input?.createOperationId : source?.createOperationId ?? input?.createOperationId
+  const storageCapacity = !transport && deliveryFailure(error).storageCapacity
   return {
     code: transport ? 'AGENT_CREATION_UNCONFIRMED' : source?.code ?? 'AGENT_CREATION_UNCONFIRMED',
     message: source?.message ?? String(error),
     ...(source?.detail === undefined ? {} : { detail: source.detail }),
+    ...(storageCapacity ? { storageCapacity } : {}),
     ...(!transport && source?.executionRecovery ? { executionRecovery: source.executionRecovery } : {}),
     // A channel rejection may happen after start; only the structured owner outcome can be certain.
     controlFailure: !transport && source?.controlFailure ? source.controlFailure : { disposition: 'unknown', confirmedInputBytes: null },

@@ -7,6 +7,7 @@ import { isImeCompositionKeyDown } from '../lib/ime-composition-keyboard-event'
 
 const ThemeStatusInfoIcon = semanticIconComponent('status.info')
 const ThemeNavigationCollapseIcon = semanticIconComponent('navigation.up')
+const ThemeActionCloseIcon = semanticIconComponent('action.close')
 
 
 /** A presentation/read receipt owner. It never clears, retries or reclassifies the supplied facts. */
@@ -40,8 +41,12 @@ export function ServiceNoticeDisclosure({ scope, notices, available = true, comp
   const detailHeading = detailsTitle ?? (notices.length === 1 && heading === notices[0]?.notice.notice.step ? 'Details' : heading)
   const identity = JSON.stringify([scope, notices.map(item => [item.id, serviceNoticeFingerprint(item)])])
   useEffect(() => {
-    if (!notices.length || !visible) { panel.current?.hidePopover?.(); setOpen(false) }
-  }, [notices.length, visible])
+    if (!notices.length || !visible) {
+      panel.current?.hidePopover?.(); setOpen(false)
+      if (visible && open && document.activeElement === document.body && previousFocus.current?.isConnected)
+        previousFocus.current.focus({ preventScroll: true })
+    }
+  }, [notices.length, visible, open, document])
   useEffect(() => { panel.current?.hidePopover?.(); setOpen(false) }, [scope])
   useEffect(() => {
     if (openedIdentity.current !== null && openedIdentity.current !== identity) {
@@ -139,7 +144,7 @@ export function ServiceNoticeDisclosure({ scope, notices, available = true, comp
       }}>
       <div className="service-disclosure__heading"><strong>{detailHeading}</strong>
         <button type="button" className="service-disclosure__close" aria-label={`Collapse service details: ${heading}`}
-          title="Collapse service details" onClick={collapse}><ThemeNavigationCollapseIcon size={14} /></button>
+          title="Collapse service details" onClick={collapse}><ThemeActionCloseIcon size={14} /></button>
       </div>
       <div className="service-disclosure__content">
         {children}

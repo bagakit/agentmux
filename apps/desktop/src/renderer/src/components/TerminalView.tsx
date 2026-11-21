@@ -202,6 +202,7 @@ const UNCONFIRMED_SOURCE_FILES: SessionProjectFileContext = { kind: 'unconfirmed
 
 type TerminalViewProps = {
   session: TerminalSessionSnapshot
+  resumeFeedback?: import('./AgentLifecycleFeedback').AgentLifecycleFeedbackProps
   themeId: TerminalThemeId
   // The terminal font size in CSS pixels. Absent falls back to the shipped default (a caller that has
   // not yet read config renders at the same size the terminal always used). A change reaches an already
@@ -264,7 +265,8 @@ function TerminalViewOwner({
   linkOrigin,
   onObservationRefresh,
   onRefreshSession,
-  sessionSource
+  sessionSource,
+  resumeFeedback
 }: Omit<TerminalViewProps, 'session'> & { session: TerminalSessionFacts }) {
   const sessions = sessionSource?.sessions ?? api.sessions
   const services = sessionSource?.services ?? runServiceProjection
@@ -2520,6 +2522,7 @@ function TerminalViewOwner({
               判定全在 lib/terminal-reveal.ts，这里只渲染结果。没有告示就连容器都不挂，
               否则一个空壳会盖在画布上吃掉指针事件。 */}
           <TerminalServiceNotices scope={noticeScope} visible={visible} available={!hydrating}
+            {...(resumeFeedback ? { resumeFeedback } : {})}
             reveal={revealNotice} replayGeometry={replayGeometryNotice}
             viewportSync={viewportSyncNotice} continuation={continuationNotice}
             causes={{

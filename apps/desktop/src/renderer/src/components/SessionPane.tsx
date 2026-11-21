@@ -52,6 +52,7 @@ import { SessionRecoveryActions } from './SessionRecoveryActions'
 import { unobservedRecoveryReference, rereadUnobservedSession, type RecoverySource } from '../lib/session-recovery-actions'
 import { errorIdentity, presentError } from '@agentmux/client-ui/error-presentation'
 import { AgentLifecycleFeedback } from './AgentLifecycleFeedback'
+import { storageCapacityNotice } from '../lib/agent-lifecycle-feedback'
 import { AgentInteractionCard } from '@agentmux/client-ui/components/AgentInteractionCard'
 import { desktopQuestionReplyState, editConversationQuestionDraft, sendConversationQuestionReply } from '../lib/conversation-question'
 import { ActivityView } from './ActivityView'
@@ -312,6 +313,7 @@ export function SessionPane({
     pendingLaunch, !session && surfaceKind === 'agent' && visible)
   const storageDiagnostic = !session ? pendingAgentLaunchResourceDiagnostic(pendingLaunch, sessionId) : undefined
   const storageWait = storageDiagnostic?.code === 'AGENT_CREATION_WAITING_FOR_STORAGE'
+  const storageCapacity = storageCapacityNotice(storageDiagnostic?.failure?.storageCapacity, pendingLaunch?.request?.hostId)
   const retainedStorageCause = storageDiagnostic && !storageWait ? pendingLaunch?.events.slice().reverse().find(value =>
     value.hostId === pendingLaunch.request?.hostId && value.event.type === 'agent-error' &&
     value.event.agentSessionId === sessionId && value.event.code === 'AGENT_CREATION_WAITING_FOR_STORAGE')?.event : undefined
@@ -867,15 +869,18 @@ export function SessionPane({
   async function recover(trigger: 'manual' | 'startup' = 'manual'): Promise<void> {
     if (recovering) return
     setRecovering(true)
+    let operationId: string | undefined
     try {
       if (!pendingResume && recoverableFrontendNotice && session?.kind === 'agent') {
         const scope = JSON.stringify([session.control.hostId, session.id, session.control.run.runId, session.terminalFrontend?.frontendId])
         if (frontendRecoveryIntent.current?.scope !== scope) frontendRecoveryIntent.current = { scope, operationId: originalFrontendRecovery(session)?.operationId ?? mintObjectId() }
-        await recoverSession(sessionId, frontendRecoveryIntent.current.operationId)
+        operationId = frontendRecoveryIntent.current.operationId
+        await recoverSession(sessionId, operationId)
       } else await recoverSession(sessionId, undefined, { trigger })
     } catch (error) {
       useAppStore.getState().reportError(error, session?.kind === 'agent' ? { kind: 'indeterminate', subject: session.control,
-        ...(frontendSurface ? { lifecycle: { step: 'resume', subject: session.control, lastProcessState: session.processState } as const } : {}) } : undefined)
+        ...(frontendSurface ? { lifecycle: { step: 'resume', subject: session.control, lastProcessState: session.processState,
+          ...(operationId ? { operationId } : {}) } as const } : {}) } : undefined)
     } finally { setRecovering(false) }
   }
 
@@ -1108,7 +1113,8 @@ export function SessionPane({
           {...(recovery && mailboxOrigin.tabId && mailboxOrigin.regionId ? { recovery, origin: { tabId: mailboxOrigin.tabId!, regionId: mailboxOrigin.regionId!, agentSessionId: sessionId } } : {})}
           phase={pendingLaunch ? 'launch' : recoveryCandidate && !unobservedIdentity ? 'restore' : 'connect'}
           unknownTerminalCreation={!session && pendingTerminal}
-          creationRecovery={storageDiagnostic ? { waiting: creationWaiting, description: <>
+          creationRecovery={storageDiagnostic ? { waiting: creationWaiting, ...(storageCapacity ? { title: storageCapacity.title } : {}), description: <>
+            {storageCapacity ? <span>{storageCapacity.instruction}</span> : null}
             {creationWaiting ? 'Your request is kept. It will continue automatically when storage is available.'
               : 'The original request and initial prompt are kept. Check the original creation status.'}
             {currentCreationFeedback?.status === 'woken' ? <span className="session-connecting__status">{currentCreationFeedback.message}</span> : null}
@@ -1343,6 +1349,14 @@ export function SessionPane({
                 supplement={<>{frontendDiagnostic}{identityNotice}{originalReadNotice}{session.kind === 'agent' && !frontendSurface ? <SessionRecap session={session.control} visible={visible && !historyOpen} context /> : null}</>}
                 details={{ summary: frontendSurface ? frontendNotice.kind === 'initialization' ? 'Session and startup details' : 'Session and failure details' : 'Retained session', content: retainedDetailsAt() }} />
 
+  const terminalNoticeSurface = viewMode === 'terminal' && !historyOpen && !inlineHistory &&
+    ((!frontendSurface && !pendingAgentRestore) || readingRetainedOutput)
+  const resumeFeedback = session.kind === 'agent' ? {
+    owner: { subject: session.control }, visible, busy: recovering || refreshing,
+    ...(projectionPolicy.allowsRecovery ? { retry: () => void recover() } : {}),
+    ...(observationMounted ? { refreshObservation: () => void refresh(true) } : {})
+  } : undefined
+
   return (
     <>
     {session.kind === 'agent' && renderPresentationFrame ? presentations.map(target => <SessionActivityPresentation
@@ -1375,9 +1389,7 @@ export function SessionPane({
       {takeoverSurface}
       {launchNotice}
       {session.kind === 'agent' ? <ContinuitySupervisionNotice key={activitySourceKey} session={session} readOnly={!projectionPolicy.allowsRecovery} /> : null}
-      {session.kind === 'agent' ? <AgentLifecycleFeedback owner={{ subject: session.control }} visible={visible}
-        busy={recovering || refreshing} retry={() => void recover()}
-        {...(observationMounted ? { refreshObservation: () => void refresh(true) } : {})} /> : null}
+      {resumeFeedback && !terminalNoticeSurface ? <AgentLifecycleFeedback {...resumeFeedback} /> : null}
       {frontendObservationNotice}
       {session.kind === 'agent' && session.toolExecution ? <AgentToolExecutionNotice session={session} visible={visible} /> : null}
       {session.kind === 'agent' && mailboxOrigin.tabId && mailboxOrigin.regionId ? <SourceCoordinatorRequests active={visible} coordinatorControls={!pendingLaunch} origin={{ tabId: mailboxOrigin.tabId, regionId: mailboxOrigin.regionId }} /> : null}
@@ -1398,10 +1410,11 @@ export function SessionPane({
                 themeId={terminalThemeId}
                 fontSize={terminalFontSize}
                 interactiveResize={!readingRetainedOutput && projectionPolicy.interactiveResize && interactiveResize}
-                visible={visible && !historyOpen && viewMode === 'terminal' && (!frontendSurface || readingRetainedOutput)}
+                visible={visible && terminalNoticeSurface}
                 readOnly={frontendSurface || readingRetainedOutput || !projectionPolicy.acceptsInput}
                 linkOrigin={linkOrigin}
                 onObservationRefresh={bindObservationRefresh}
+                {...(resumeFeedback && terminalNoticeSurface ? { resumeFeedback } : {})}
               /> : null}
               </div>
             )

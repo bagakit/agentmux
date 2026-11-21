@@ -1,36 +1,46 @@
 import { Button } from '@agentmux/client-ui/components/Button'
 import { lifecycleNotification, useAppStore } from '../store'
 import { agentLifecycleFailureNotice, lifecycleFeedbackOwnerKey, type AgentLifecycleFeedbackOwner } from '../lib/agent-lifecycle-feedback'
+import { ServiceNoticeDisclosure } from './ServiceNoticeDisclosure'
 import { ServiceWindowNotice } from './ServiceWindowNotice'
 
-/** Local recovery and the global inbox consume the same source-owned failure record. */
-export function AgentLifecycleFeedback({ owner, retry, busy = false, refreshObservation, visible = true }: {
+export type AgentLifecycleFeedbackProps = {
   owner: AgentLifecycleFeedbackOwner
-  retry(): void
+  retry?(): void
   busy?: boolean
   refreshObservation?(): void
   visible?: boolean
-}) {
-  const record = useAppStore(state => lifecycleNotification(state.notificationEvents, owner))
+}
+
+export function useAgentLifecycleNotice(owner?: AgentLifecycleFeedbackOwner) {
+  const record = useAppStore(state => owner ? lifecycleNotification(state.notificationEvents, owner) : undefined)
   const failure = record?.context?.lifecycle
-  const message = record?.message
+  if (!owner || !record || !failure) return null
+  return { id: 'lifecycle', cause: record.id, readKey: record.id, readScope: 'global:events' as const,
+    readOrigin: { scope: `local:lifecycle:${lifecycleFeedbackOwnerKey(owner)}`, id: 'lifecycle' },
+    notice: agentLifecycleFailureNotice(failure, record.message, record.context?.storageCapacity) }
+}
+
+export function AgentLifecycleNoticeActions({ owner, retry, busy = false, refreshObservation }: AgentLifecycleFeedbackProps) {
+  return <>
+    {refreshObservation ? <Button type="button" disabled={busy} onClick={refreshObservation}>Refresh observation</Button> : null}
+    {retry ? <Button type="button" disabled={busy} onClick={retry}>Retry {'regionId' in owner ? 'Start agent' : 'Resume'}</Button> : null}
+  </>
+}
+
+/** Local recovery and the global inbox consume the same source-owned failure record. */
+export function AgentLifecycleFeedback(props: AgentLifecycleFeedbackProps) {
+  const { owner, visible = true } = props
+  const item = useAgentLifecycleNotice(owner)
   const loading = useAppStore(state => state.loading)
   const identity = lifecycleFeedbackOwnerKey(owner)
-  const current = message && failure ? { failure, message } : null
-  const notice = current ? agentLifecycleFailureNotice(current.failure, current.message) : null
-  return <div className={current ? 'agent-launch-notice' : 'service-disclosure-home'}>
-    <ServiceWindowNotice notice={notice} disclosure={{ scope: `local:lifecycle:${identity}`, id: 'lifecycle',
-      ...(record ? { readKey: record.id, readScope: 'global:events' as const,
-        readOrigin: { scope: `local:lifecycle:${identity}`, id: 'lifecycle' } } : {}),
-      cause: record?.id ?? '', visible, available: !loading || Boolean(current) }}
-      {...(current && notice ? { summary: { step: notice.notice.step,
-      mode: current.failure.step === 'launch' ? 'Agent availability unconfirmed; draft and workbench kept.'
-        : `Run last observed ${current.failure.lastProcessState}; availability unconfirmed. Session, workbench and draft kept.`,
-      restore: current.failure.step === 'launch' ? 'Review details; retry Start agent with the preserved draft.'
-        : 'Review details; retry Resume for this same Session.' } } : {})}
-      actions={current ? <>
-        {refreshObservation ? <Button type="button" disabled={busy} onClick={refreshObservation}>Refresh observation</Button> : null}
-        <Button type="button" disabled={busy} onClick={retry}>Retry {current.failure.step === 'launch' ? 'Start agent' : 'Resume'}</Button>
-      </> : null} />
+  const scope = `local:lifecycle:${identity}`
+  const launch = 'regionId' in owner
+  return <div className={launch ? (item ? 'agent-launch-notice' : 'service-disclosure-home') : 'agent-resume-notice'}>
+    <ServiceNoticeDisclosure scope={scope} notices={item ? [item] : []} visible={visible} available={!loading || Boolean(item)}
+      {...(launch ? {} : { compact: true, className: 'session-status-float', detailsTitle: 'Session recovery' })}
+      actions={item ? <AgentLifecycleNoticeActions {...props} /> : null}>
+      <ServiceWindowNotice notice={item?.notice ?? null} />
+    </ServiceNoticeDisclosure>
   </div>
 }
