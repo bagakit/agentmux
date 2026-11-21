@@ -557,15 +557,15 @@ Survey 与 Recall 各自可以整面打开到一个独立窗口，让用户在�
 - Tab 保持稳定可读宽度和单行名称；窄 Tab Group 使用自身横向 overflow、左右导航和自动滚入可见区。
 - Active Run 的 Stop 是 Tabbar 内的图标动作，继续使用统一确认和 Core stop owner。
 - `Split` 拆分当前 Tab 的内容；移动整张 Tab 使用独立命令和拖拽落点，两种预览和结果不能混用。
-- **切回已打开的 Tab 保留原实例，不重复恢复与重放。** 非活动 Tab 保持挂载并隐藏，不能因切换卸载原 xterm 与内容子树。保活须满足以下边界：
-  - 保住实例的额外代价必须为零：不可见 Region 里的终端与原生表面一律停工，不 fit、不 resize、不渲染，也不新增常驻定时器或监听；否则每多一张隐藏 Tab 就多一份持续开销。画面正确不能证明这一点，必须显式验证，方法见[测试策略](../../testing/strategy.md#资源与故障证据)。
-  - 实例的存活边界等于 Region 的存活边界：关闭 Region 即销毁实例。不建终端实例缓存池，否则会出现第二套无人负责回收的终端生命周期，与 Region 作为展示身份的唯一来源冲突。
+- **切回已打开的 Tab 接续原工作面。** 保留原 Tab、Region、内容身份与布局，回访近期工作面时直接显示原内容。保活须满足以下边界：
+  - 不可见 Region 里的展示实例停止测量、fit 和渲染。隐藏终端不向原 Run 发起尺寸修改，仍按序消费该 Run 的权威尺寸事实，直到满足显示停放条件。不为隐藏展示新增常驻定时器或监听；资源开销须沿[测试策略](../../testing/strategy.md#资源与故障证据)实测。
+  - Region 管理其展示实例的生命周期，关闭 Region 时释放资源。终端的显示停放与原 Run、读位、输入保护见[终端阅读](terminal-reading.md#terminal-连续向上阅读历史)。
   - 恢复态不删：真的没有内容可显示时（首次 attach、断连重连、replay 有缺口），仍如实显示正在恢复，不用空白终端代替说明。
   - 隐藏格保留可测量的尺寸且不占文档流：切回时直接按原行列数显示，不先额外 fit 一帧；隐藏格不能挤压活动格。当前实现机制见[Terminal 运行时《隐藏工作面与冷停》](../../architecture/terminal-runtime.md#4-隐藏工作面与冷停cold-park)。
-- **切换 Project 或显示 Workspace 也遵守同一保活合同。** 所有已打开显示 Workspace 的工作面（代码名 Workbench）由窗口级 owner 保持挂载；非当前的只隐藏并停工，不卸载其 Session Region。切换回来不得重新 attach、重新 loading TUI 或从 replay 起点重放。只有工作面真的关闭、Region 被删除或用户明确停止 Session 时，才释放对应实例与 attachment。
+- **切换 Project 或显示 Workspace 也遵守同一保活合同。** 窗口级 owner 保留所有已打开的工作面与 Session Region。回访近期工作面应直接接续原内容。关闭工作面、删除 Region 和明确停止 Session 各自沿原 owner 释放对应资源。
 - **阅读保护只处理该工作面实际持有的阅读与输入。** 没有本地选区、也无需恢复原输入焦点时，普通内容更新不反复检查全窗口选区。原有选区、滚动与迁移后的输入恢复仍须保留，后来的人类选择优先。
 - **保活不等于无限常驻重资源。** 活动显示 Workspace 与近期访问的工作面保持 warm，回访不触发恢复态；长期隐藏、超出明确热保留数量的 Terminal、Monaco 与 Browser surface 可以停放（cold-park），前提是该 surface 有可验证的重建或 replay 路径，且停放不切断 Core Session/Run 事实。停放必须有闲置时限、数量上限与冷却期，避免在项目来回切换时反复卸载和挂载；语义 Session、Topic/Region 布局和可恢复的 attachment 归属不得因内存预算被删除。
-- **切换项目或 Topic 本身不触发 Terminal 与 Monaco 的停放。** 不属于当前显示 Workspace 与所选 Topic 的 Terminal 与 Monaco 虽然隐藏，仍受保活合同保护；只有当前显示 Workspace 与所选 Topic 内长期隐藏且满足重建条件的非活动 Tab 才能停放，因此切换项目或 Topic 后立即回来不会因停放计时卸载终端与 attachment、凭空制造 replay gap。Browser 的闲置回收覆盖全部导航位置，离开项目或 Topic 不是永久保留的理由，规则只见[Browser 工作面](browser-workface.md#browser-工作面-1)的闲置回收与停放约束。真正关闭工作面、删除 Region 或用户明确停止 Session 的释放边界不变。
+- **切换项目或 Topic 本身不触发资源停放。** Monaco 仍只在当前显示 Workspace 与所选 Topic 内停放满足重建条件的长期隐藏非活动 Tab。终端按[终端阅读](terminal-reading.md#terminal-连续向上阅读历史)判断实际读者与重建条件。Browser 的闲置回收覆盖全部导航位置，规则见[Browser 工作面](browser-workface.md#browser-工作面-1)。
 
 ### Agent Region 关闭与身份入口
 
