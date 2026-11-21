@@ -2,6 +2,7 @@ const { app, BrowserWindow, Menu } = require('electron')
 const fs = require('node:fs/promises'), path = require('node:path'), assert = require('node:assert/strict')
 const [html, privateRoot, evidence] = process.argv.slice(2)
 const peopleOnly = process.argv.includes('--people-only')
+const groupModes = process.argv.includes('--group-reply-modes')
 app.setPath('userData', path.join(privateRoot, 'userData'))
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const result = { passed: false, images: [], operations: [] }
@@ -10,7 +11,7 @@ app.whenReady().then(async () => {
   try {
     Menu.setApplicationMenu(null)
     win = new BrowserWindow({ width: 1080, height: 850, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } })
-    await win.loadFile(html, { query: { workspacePath: path.join(privateRoot, 'workspace'), ...(peopleOnly ? { 'people-only': '1' } : {}) } })
+    await win.loadFile(html, { query: { workspacePath: path.join(privateRoot, 'workspace'), ...(peopleOnly ? { 'people-only': '1' } : {}), ...(groupModes ? { 'group-reply-modes': '1' } : {}) } })
     const read = script => win.webContents.executeJavaScript(script)
     const until = async script => { for (let i = 0; i < 180; i++) { if (await read(script)) return; await pause(30) }; throw Error('Expected original UI state: ' + script) }
     const click = async selector => {
@@ -30,6 +31,28 @@ app.whenReady().then(async () => {
     await until(`!!window.privateChatPreview && document.querySelector('.mote-profile__preferences > summary')`)
     await click('.mote-profile__preferences > summary')
     await until(`document.querySelector('[data-mote-chat-saved="on"]') && document.querySelector('.mote-chat-activity')?.textContent.includes('interrupted')`)
+    if (groupModes) {
+      await click('[data-mote-group-preferences] > summary')
+      const row = '[data-mote-chat-generation="original-external-group"]', mode = '[data-mote-group-reply-policy]', select = mode + ' select'
+      await until(`document.querySelector(${JSON.stringify(row)})?.checkVisibility()`)
+      await click(row)
+      await until(`document.querySelector(${JSON.stringify(select)})?.value === 'mention'`)
+      assert.deepEqual(await read(`[...document.querySelector(${JSON.stringify(select)}).options].map(option=>option.value)`), ['all','relevant','mention','adaptive'])
+      await read('privateChatPreview.theme(false)'); await capture('group-policy-wide-dark', '[data-mote-group-preferences]')
+      win.setContentSize(420, 850); await until('innerWidth===420'); await read('privateChatPreview.theme(true)')
+      await read(`(()=>{const n=document.querySelector(${JSON.stringify(select)});n.value='adaptive';n.dispatchEvent(new Event('change',{bubbles:true}));})()`)
+      await until(`document.querySelector(${JSON.stringify(mode + ' button')})?.textContent==='保存回复方式'`)
+      await capture('group-policy-draft-narrow-light', mode)
+      await click(mode + ' button')
+      await until(`document.querySelector(${JSON.stringify(mode + ' [role=status]')})?.textContent==='已保存' && document.querySelector(${JSON.stringify(select)})?.value==='adaptive'`)
+      await capture('group-policy-saved-narrow-light', mode)
+      const saved = await read(`privateChatPreview.facts().reads.filter(r=>r.method==='space.mote.chat.group-policy'&&r.input.save)`)
+      assert.equal(saved.length, 1)
+      assert.equal(saved[0].input.externalConversationId, 'original-feishu-group')
+      assert.equal(saved[0].input.save.mode, 'adaptive')
+      assert.equal(saved[0].input.save.expectedRevision, null)
+      result.passed = true; return
+    }
     if (peopleOnly) {
       await click('.mote-private-chat__people > summary'); await until('document.querySelectorAll("[data-mote-chat-person]").length===2')
       await read('privateChatPreview.theme(false)'); await capture('people-wide-dark', '.mote-private-chat__people')

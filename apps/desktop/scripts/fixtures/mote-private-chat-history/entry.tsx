@@ -1,5 +1,5 @@
 import '../mote-companion-workflows/persona-entry'
-import { MOTE_CHAT_DEFAULT_VALUES, moteChatDiagnosisKey, type MoteChatConfiguration, type MoteChatDiagnosis } from '@agentmux/core/mote-chat'
+import { MOTE_CHAT_DEFAULT_VALUES, moteChatDiagnosisKey, type MoteChatConfiguration, type MoteChatDiagnosis, type MoteGroupPolicy, type MoteGroupPolicyInput } from '@agentmux/core/mote-chat'
 import type { AgentInputMailboxPage } from '@agentmux/core/agent-input-mailbox'
 import type { AgentInputSubmissionReceipt } from '@agentmux/core'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
@@ -11,6 +11,9 @@ const at = fixtureEpoch(1, 120), owner = { hostId: 'chat-host', runtimeId: 'chat
 const application = { domain: 'open.feishu.cn', appId: 'private-bot' }, actor = { application, idType: 'open_id', userId: 'original-person' }
 const connection = { connectionId: 'private-connection', application }, agentSessionId = 'original-private-agent'
 const peopleOnly = new URLSearchParams(location.search).has('people-only')
+const groupModes = new URLSearchParams(location.search).has('group-reply-modes')
+const externalConversationId = 'original-feishu-group'
+let groupPolicy: MoteGroupPolicy | undefined
 const guest = { ...actor, userId: 'original-guest-research-and-engineering-collaboration' }
 const run = { runId: 'original-private-run' }, key = { kind: 'message' as const, agentSessionId, expectedRun: run, messageId: 'original-message' }, ref = { key, waitGeneration: 1 }
 const receipt: AgentInputSubmissionReceipt = { key, ref, originalControlOperationId: 'original-control', persistence: 'confirmed',
@@ -51,12 +54,26 @@ api.moteChat.call = async (method, input, target) => {
   if (method === 'space.mote.chat.audience') return { people: [{ actor, name: 'Ava Chen', creator: true, revision: 1, total: null, used: 3, remaining: null },
     ...(peopleOnly ? [{ actor: guest, name: null, creator: false, revision: 1, total: 8, used: 3, remaining: 5 }] : [])], next: null } as never
   if (method === 'space.mote.chat.history') {
+    if (groupModes && 'conversationKind' in input && input.conversationKind === 'group') return { generations: [{
+      generationId: 'original-external-group', target: chatTarget, application, actor, conversationKind: 'group', conversationName: '产品支持飞书群',
+      externalConversationId, executionHostId: 'execution-host', agentSessionId, createOperationId: 'create-group', phase: 'ready', createdAt: at, lastActivityAt: at
+    }], next: null } as never
     if (!('actor' in input) || JSON.stringify(input.actor) !== JSON.stringify(actor)) throw Error('Read one exact person')
     if (historyState === 'unavailable') throw Error('The original hosting connection is temporarily unavailable.')
     if (historyState === 'loading') await new Promise<void>(resolve => { finishHistory = resolve })
     return { generations: [0, 1].map(index => ({ generationId: 'conversation-' + index, target: chatTarget, application,
       actor, externalConversationId: 'original-private-chat', executionHostId: 'execution-host', agentSessionId: index ? 'earlier-private-agent' : agentSessionId,
       createOperationId: 'create-private-' + index, phase: 'ready', createdAt: at - index * 60000, lastActivityAt: at - index * 30000 })), next: null } as never
+  }
+  if (groupModes && method === 'space.mote.chat.group-policy') {
+    const { save, ...scope } = input as MoteGroupPolicyInput
+    if (scope.externalConversationId !== externalConversationId || scope.application.appId !== application.appId) throw Error('Expected the original group policy scope')
+    groupPolicy ??= { ...scope, revision: null, operationId: null, mode: 'mention' }
+    if (save) {
+      if (save.expectedRevision !== groupPolicy.revision) throw Error('Expected the original policy revision')
+      groupPolicy = { ...scope, revision: (groupPolicy.revision ?? 0) + 1, operationId: save.operationId, mode: save.mode }
+    }
+    return groupPolicy as never
   }
   forbidden.push(method); throw Error('Read-only Profile fixture cannot perform ' + method)
 }
