@@ -541,6 +541,7 @@ export class DurableAgentMuxMessageQueue {
       json_extract(original.json, '$.envelope.recipientSessionId') AS recipient_id,
       json_extract(original.json, '$.envelope.recipientRunId') AS run_id,
       json_extract(original.json, '$.envelope.recipientInputEpoch') AS input_epoch,
+      json_extract(original.json, '$.envelope.application.schema') AS application_schema,
       json_extract(original.json, '$.deliveryMode') AS delivery_mode, json_extract(original.json, '$.inboxOnly') AS inbox_only,
       m.message_sequence, position.notification_id, position.submitted FROM messages m
       JOIN records original ON original.sequence=m.message_sequence
@@ -740,14 +741,15 @@ export class DurableAgentMuxMessageQueue {
           .get(input.agentSessionId, condition.expectedRun.runId)
         return active ? this.notification(String(active.notification_id))! : null
       }
-      const references: { senderSessionId: string; messageId: string }[] = []
+      const references: Parameters<typeof renderAgentMuxMessageReferences>[0][number][] = []
       let wire = ''
       for (const position of positions) {
         const original = this.messageReference(String(position.message_id))
         if (original && Number(original.message_sequence) <= this.restoredInputFrontier()) this.refuseRestoredInput()
         if (!original || typeof original.sender_id !== 'string') throw new AgentMuxError('An original peer message is required.', 'MESSAGE_NOT_FOUND')
         if(!input.messageIds && (original.input_epoch??undefined)!==condition.inputEpoch)this.refuseRestoredInput()
-        const candidate = { senderSessionId: original.sender_id, messageId: String(position.message_id) }
+        const candidate = { senderSessionId: original.sender_id, messageId: String(position.message_id),
+          ...(typeof original.application_schema === 'string' ? { applicationSchema: original.application_schema } : {}) }
         const candidateWire = renderAgentMuxMessageReferences([...references, candidate], AGENTMUX_A2A_REFERENCE_REMINDER)
         let selectedWire = candidateWire
         // Optional guidance must not displace one otherwise deliverable reference.

@@ -1,5 +1,5 @@
 import { encodeAmuxText, renderAmuxProtocol } from './amux-protocol.js'
-import { moteGroupDiscussionGuidance } from './mote/group-discussion.js'
+import { MOTE_GROUP_DISCUSSION_SCHEMA, moteGroupDiscussionGuidance } from './mote/group-discussion.js'
 import { sameConnectionApplication } from './connections-contract.js'
 import { DOMParser, onWarningStopParsing, type Element } from '@xmldom/xmldom'
 import type { AgentMuxMessageEnvelope } from './agent-message-envelope.js'
@@ -154,13 +154,17 @@ export type AgentMuxMessagePacket = {
 }
 
 /** Only a reading wire; the caller owns the original records and notice input identity. */
-export function renderAgentMuxMessageReferences(references: readonly { senderSessionId: string; messageId: string }[], reminder?: string): string {
+export function renderAgentMuxMessageReferences(references: readonly { senderSessionId: string; messageId: string; applicationSchema?: string }[], reminder?: string): string {
   if (references.length === 0) return ''
   const single = references.length === 1 && reminder === undefined
   const items = references.map(reference => renderAmuxProtocol('a2a-reference', single ? 'wire' : 'row',
     { sender: attributeText(reference.senderSessionId), mid: attributeText(reference.messageId) }))
   if (single) return items[0]!
-  if (reminder !== undefined) items.push(reminderText(reminder))
+  if (reminder !== undefined) {
+    const guidance = references.some(reference => reference.applicationSchema === MOTE_GROUP_DISCUSSION_SCHEMA)
+      ? '\n\n' + renderAmuxProtocol('mote-group', 'reference') : ''
+    items.push(reminderText(reminder + guidance))
+  }
   return renderAmuxProtocol('a2a-reference', 'batch', { items: items.join('\n') })
 }
 

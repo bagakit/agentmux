@@ -335,7 +335,8 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "invitation": "You joined this AgentMux Group. Read amux mote --skill for Group work. No reply is needed to the invitation.\n\n{{announcement}}",
     "addressed": "<amux:mote-group>\n{{original}}\n</amux:mote-group>\nRead the Group section of amux mote --skill. When asked to discuss or compare together, consult a relevant member with amux space mote group discuss using the original groupId and messageId. Ask a specific question or share a concrete point for them to challenge. Use amux space mote group reply with inputOperationId and operationId for the public conclusion.\n{{quote}}",
     "contextual": "<amux:mote-group>\n{{original}}\n</amux:mote-group>\nRead the Group section of amux mote --skill. This request went to the Group without individual mentions. If the person asks you to discuss or compare together, actively consult a relevant Group Thread with amux space mote group discuss. Read relevant prior messages, ask a specific question or offer a point worth testing, and use the same Group and message for later exchanges. If you have no useful contribution to an ordinary message, finish quietly. Publish substantive conclusions with amux space mote group reply using the original inputOperationId and operationId.\n{{quote}}",
-    "peer": "<amux:mote-group>\n{{original}}\n</amux:mote-group>\nThis A2A message is private to the two original Group Threads. Continue with amux space mote group discuss, using the same groupId and messageId and the original sender's moteId as recipientMoteId. Read the Group section of amux mote --skill. Keep interim discussion in these Threads. Publish a conclusion only under your own original Group reply reference."
+    "peer": "<amux:mote-group>\n{{original}}\n</amux:mote-group>\nThis A2A message is private to the two original Group Threads. Continue with amux space mote group discuss, using the same groupId and messageId and the original sender's moteId as recipientMoteId. Read the Group section of amux mote --skill. Keep interim discussion in these Threads. Publish a conclusion only under your own original Group reply reference.",
+    "reference": "For a Group discussion reference, read its original application data and the Group section of amux mote --skill. Use amux space mote group discuss to continue privately from this Group Thread."
   },
   "mote-task": {
     "ordinary": "Use amux mote --skill for this workface and its current role. Answer the original request. When you are the confirmed Main, coordinate the work entrusted to you and report verified progress.",
@@ -725,7 +726,8 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     ],
     "peer": [
       "original"
-    ]
+    ],
+    "reference": []
   },
   "mote-task": {
     "ordinary": [],
