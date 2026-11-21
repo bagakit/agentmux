@@ -23,7 +23,7 @@ Grok 默认使用 Terminal。在 **Interaction** 选择 ACP 时，原 Executor �
 
 Antigravity 的探测回执保留 CLI 报告的协议版本号。已观测到早期原生服务使用 ACP v1 响应结构并报告版本 2，同一结构化通道可以接入。
 
-原 ACP 连接接入后，当前 Run 的状态会显示可观察的 Activity 和原生权限回答能力。运行中的 Activity 和磁盘保有的历史分别读取。ACP 写入有独立回执，回合完成仍以原 prompt 回包为准。
+原 ACP 连接接入后，当前 Run 的状态会显示可观察的 Activity 和原生权限回答能力。运行中的 Activity 和磁盘保有的历史分别读取。ACP 写入有独立回执，原 prompt 回包报告该次请求的终态。原生拒绝或 JSON-RPC 错误会留下已有输出及失败状态。AGY Terminal 的托管输入用括号粘贴传送多行正文，PTY 回执记录字节投递。
 
 Antigravity 的原生单选问题在原 Session 的问答入口作答。回合结束后，来自同一原生会话的后续输出和已知工具更新继续进入 Activity，并保留原回合的完成记录。
 
@@ -38,6 +38,8 @@ Grok 的原生提问在同一个入口处理。Oh My Pi 的选项及自填表单
 重开 Desktop 或 Core 时接回健康 Run。原生进程已结束时，恢复沿保存的 Session 和原生 ID，等待 `session/resume` 或已声明的 `session/load` 确认再接入后续工作。取消的终局来自原 `session/prompt` 回包。原权限请求使用它自己提供的选项和对应的原生请求 ID。
 
 Antigravity 的 ACP 历史按原回执中的原生 ID 和原启动 Profile 读取。`--gemini-dir`（或 `--gemini_dir`）可指定绝对路径，也可相对原进程 HOME；`--app-data-dir`（或 `--app_data_dir`）指定其下的应用数据子目录。`--cli_dir_name` 只影响设置与日志。无法确认目录时，历史来源保持待确认，原 ACP 会话仍可使用。原生提问、分支和压缩须各自验证；ACP 适配声明本身不表示可调用。
+
+已绑定的 AGY transcript 决定对话里的新增顺序。精简日志的新增记录可在当前对话窗口跟进。如果完整文件晚于精简日志补写，重新读取历史可取回同一记录的完整字段。
 
 Oh My Pi 的 ACP 运行与冷恢复沿原生句柄。磁盘历史仍待确认。原生会话响应不提供当前持久文件的定位符，扩展可以在维持同一个 ACP 句柄时替换或移动磁盘会话。
 
