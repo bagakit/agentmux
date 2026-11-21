@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { AgentSessionHistoryItem } from '@agentmux/core'
+import { parseAgentMuxControlReceipt, type AgentMuxControlRequest, type AgentSessionHistoryItem } from '@agentmux/core'
 import { applyNotebookChange, DEFAULT_NOTEBOOK_ID, emptyNotebookState, type NoteResource } from '@agentmux/core/notebook-catalog'
 import { parseNotebookGraph, readRecallCard, recallCardBlocks, recallCardHref, type RecallCard } from '@agentmux/core/notebook-observation'
 import { fileUploadRevision } from '@agentmux/core/files'
@@ -19,6 +19,10 @@ import { createRecallDaily, recallDailyAddress } from '../src/renderer/src/lib/r
 import { recallBacklinks } from '../src/renderer/src/lib/recall-card-navigation'
 import { restoreRecallCardIntents } from '../src/renderer/src/lib/recall-card-intent'
 import { ConversationRecallCard } from '../src/renderer/src/components/ConversationRecallCard'
+import { NotebookDirectoryContextMenu } from '../src/renderer/src/components/NotebookDirectoryContextMenu'
+import { openDesktopObjectLink } from '../src/main/desktop-object-link'
+import { SpatialLinkIngress } from '../src/main/spatial-link-ingress'
+import { installDesktopPresentationOwner } from '../src/renderer/src/lib/desktop-presentation'
 import { GlobalRecallSurface } from '../src/renderer/src/components/GlobalRecallSurface'
 import { NoteFileView } from '../src/renderer/src/components/NoteFileView'
 import { useNotebookLibrary } from '../src/renderer/src/lib/notebook-library'
@@ -733,4 +737,102 @@ it('keeps the Reading Point connected to its original card in a confirmed shared
   expect(container!.querySelector('.recall-knowledge-card')?.textContent).toContain('Card content moved with its identity.')
   expect(container!.querySelector('.recall-knowledge-card__reference')?.textContent).toBe('Shared Note')
   expect(read).toHaveBeenCalledExactlyOnceWith(note.noteId, { signal: expect.any(AbortSignal) })
+})
+
+it('copies exact Note and saved card URLs from their Recall controls', async () => {
+  const saved = await saveRecallCard(card, catalog.pages['selected-note']!, date)
+  const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
+  vi.spyOn(api.notebooks, 'content').mockImplementation(noteId => originalObservation.content(catalog, noteId))
+  const page = saved.page
+  await display(<NotebookDirectoryContextMenu pages={[page]}><div><button data-note-id={page.noteId}>Research Note</button></div></NotebookDirectoryContextMenu>)
+  const trigger = container!.querySelector('button')!
+  await act(async () => trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+  const menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(row => row.textContent === 'Copy Note link')
+  expect(menu).toBeDefined()
+  await act(async () => menu!.click())
+  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/note/' + page.noteId)
+
+  const actual = read(path)
+  if (actual.status !== 'read') throw new Error('Fixture Note is unavailable')
+  await display(<NoteFileView document={actual.document} resource={page.resource} knowledge={noteKnowledge([])}
+    onChange={() => {}} onSave={() => {}} onOpen={() => {}} />)
+  const copy = container!.querySelector<HTMLButtonElement>('[aria-label="Copy card link"]')
+  expect(copy?.closest('[data-note-card]')).toBeTruthy()
+  await act(async () => copy!.click())
+  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/card/' + page.noteId + '/' + saved.blockId)
+  expect(copy?.getAttribute('aria-label')).toBe('Card link copied')
+  expect(api.files.writePublic).toHaveBeenCalledTimes(1)
+})
+
+it('opens the copied Recall link through Desktop and reveals the exact saved block after a file move', async () => {
+  const renamedPath = 'moved.note.md'
+  const note = newNoteDocument('Ordinary note text.', 'selected-note', 'intro', 'Reading Note')
+  note.content.content!.push({ type: 'noteCard', attrs: { blockId: 'my-card' }, content: [
+    { type: 'paragraph', content: [{ type: 'text', text: 'This exact card.' }] }
+  ] })
+  files.set(renamedPath, serializeNoteDocument(note))
+  const page = catalog.pages[note.noteId]!
+  catalog = { ...catalog, pages: { ...catalog.pages, [note.noteId]: { ...page, title: 'Renamed Note', resource: resource(renamedPath) } } }
+  vi.spyOn(api.notebooks, 'content').mockImplementation(noteId => originalObservation.content(catalog, noteId))
+  vi.spyOn(api.files, 'read').mockImplementation(async (_, requested) => read(requested))
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 200))
+  const clipboardOpen = { currentCapsuleAddress: vi.fn() }
+  const owner = installDesktopPresentationOwner(() => ({ loading: false, floating: null, overlays: { settings: false, quickSwitcher: false } }))
+  const state = workbench.useAppStore.getState()
+  const navigation = { displayWorkspaceId: workspace.id, regionId: 'recall-file', tabId: 'recall-tab', groupId: 'notes-group' }
+  let verified = false
+  const openFile: typeof state.openFile = async (requested, _, reveal) => {
+    expect(requested).toBe(renamedPath)
+    const selection = workbench.useAppStore.getState().recallZoneSelection!
+    workbench.useAppStore.setState({ recallZoneSelection: { ...selection, active: navigation } })
+    const stored = read(requested)
+    if (stored.status !== 'read') return false
+    await display(<main data-desktop-surface="recall"><section data-knowledge-surface="recall"><div data-workbench-region-id={navigation.regionId}>
+      <NoteFileView document={stored.document} resource={resource(requested)} knowledge={noteKnowledge([])}
+        {...(reveal?.noteBlock ? { revealBlock: reveal.noteBlock } : {})}
+        onRevealed={() => { verified = true }} onChange={() => {}} onSave={() => {}} onOpen={() => {}} />
+    </div></section></main>)
+    return true
+  }
+  workbench.useAppStore.setState({ loading: false, mainSurface: 'board', recallNotebookId: null, recallNoteId: null, recallZoneSelection: null, openFile,
+    setMainSurface: mainSurface => workbench.useAppStore.setState({ mainSurface }),
+    setRecallNotebook: (recallNotebookId, recallNoteId) => workbench.useAppStore.setState({ recallNotebookId, recallNoteId: recallNoteId ?? null }),
+    setRecallZoneSelection: recallZoneSelection => workbench.useAppStore.setState({ recallZoneSelection }),
+    prepareWorkbenchLayout: () => createWorkspaceLayout('notes-group', []) })
+  try {
+    const ingress = new SpatialLinkIngress()
+    const execute = vi.fn(async (request: AgentMuxControlRequest, signal: AbortSignal) => {
+      const response = await workbench.useAppStore.getState().executeControl(request, signal)
+      const { operation, ...result } = response
+      parseAgentMuxControlReceipt({ schemaVersion: 5, requestId: request.requestId, ok: true, operation, result })
+      return response
+    })
+    ingress.ready(execute, vi.fn())
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/card/selected-note/my-card')).resolves.toBeUndefined()
+    expect(verified).toBe(true)
+    expect(container!.querySelector('[data-recall-revealed-block="my-card"]')).toBeTruthy()
+    const before = workbench.useAppStore.getState().recallZoneSelection
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/card/selected-note/intro')).rejects.toThrow(/no card/u)
+    expect(workbench.useAppStore.getState().recallZoneSelection).toBe(before)
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/note/selected-note')).resolves.toBeUndefined()
+    expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ target: { kind: 'recall', noteId: 'selected-note' } })
+  } finally {
+    owner()
+    await display(null)
+    workbench.useAppStore.setState(state, true)
+  }
+})
+
+it('opens a Markdown Recall link from a Note through the desktop object-link adapter', async () => {
+  const uri = 'amux://recall/note/selected-note'
+  const note = newNoteDocument('See the original Note', 'selected-note', 'source-block', 'Research Note')
+  note.content.content![0]!.content![0]!.marks = [{ type: 'link', attrs: { href: uri } }]
+  const content = serializeNoteDocument(note)
+  const open = vi.spyOn(api.ui, 'openObjectLink').mockResolvedValue(undefined)
+  await display(<NoteFileView document={{ path, content, revision: revision(content) }} resource={resource(path)} knowledge={noteKnowledge([])}
+    onChange={() => {}} onSave={() => {}} onOpen={() => {}} />)
+  const anchor = container!.querySelector(`a[href="${uri}"]`)
+  expect(anchor).toBeTruthy()
+  await act(async () => anchor!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })))
+  expect(open).toHaveBeenCalledExactlyOnceWith(uri, undefined)
 })

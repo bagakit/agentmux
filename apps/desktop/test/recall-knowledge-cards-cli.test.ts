@@ -157,3 +157,24 @@ it('finds and connects hand-written cards from new file revisions through the or
     expect(await readFile(join(root, 'experiment.note.md'), 'utf8')).toBe(changed)
   } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }
 })
+
+it('opens Recall URIs through the existing public app.focus request without rewriting the original identity', async () => {
+  const { ObjectCliProbe } = await import('../../../packages/core/test/helpers/object-cli-rpc')
+  const { formatAmuxObjectLink, parseAmuxObjectLink } = await import('@agentmux/core')
+  const target = { kind: 'recall' as const, noteId: '研究/笔记', blockId: 'finding-a' }
+  const uri = formatAmuxObjectLink(target)
+  expect(uri).toBe('amux://recall/card/%E7%A0%94%E7%A9%B6%2F%E7%AC%94%E8%AE%B0/finding-a')
+  expect(parseAmuxObjectLink(uri)).toEqual(target)
+  for (const bad of [uri + '?open=true', uri + '#other', 'amux://recall/card/only-note', 'amux://recall/note/..', 'amux://recall/note/%00'])
+    expect(() => parseAmuxObjectLink(bad)).toThrow()
+  const probe = new ObjectCliProbe()
+  try {
+    await probe.start()
+    const result = await probe.run(['app', 'focus', '--recall', uri])
+    expect(JSON.parse(result.stderr).error.code).toBe('CLI_ROUTE_PROBE')
+    expect(probe.requests).toEqual([expect.objectContaining({ method: 'app.focus', params: expect.objectContaining({ target, inputPolicy: 'preserve' }) })])
+    const mixed = await probe.run(['app', 'focus', '--recall', uri, '--surface', 'survey'])
+    expect(JSON.parse(mixed.stderr).error.code).toBe('INVALID_CLI_ARGUMENT')
+    expect(probe.requests).toHaveLength(1)
+  } finally { await probe.stop() }
+})
