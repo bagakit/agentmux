@@ -100,7 +100,7 @@ async function capture(options) {
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const options = parseOptions(process.argv.slice(2))
-    if (options.help) console.log('Usage: node apps/desktop/scripts/capture-settings-evaluation.mjs [--check-schema] [--assert all|first-screen,type,language,jargon] [--sections ID,...] [--sizes 1280x860,640x860] [--modes dark,light] [--output EMPTY_DIRECTORY]\nEvery selected section is rendered through the real SettingsPanel with preview APIs. Business state is unverified; state-unavailable sections are named in the receipt. Capture is not aesthetic review.')
+    if (options.help) console.log('Usage: node apps/desktop/scripts/capture-settings-evaluation.mjs [--check-schema] [--assert all|first-screen,type,language,jargon,layout] [--sections ID,...] [--sizes 1280x860,640x860] [--modes dark,light] [--output EMPTY_DIRECTORY]\nEvery selected section is rendered through the real SettingsPanel with preview APIs. Business state is unverified; state-unavailable sections are named in the receipt. Capture is not aesthetic review.')
     else await capture(options)
   } catch (error) { console.error(error.stack ?? error); process.exitCode = 1 }
 }

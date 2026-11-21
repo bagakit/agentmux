@@ -1,5 +1,5 @@
 /** Presentation oracles from the Settings SSOT, not a product score or a business-state check. */
-export const dimensions = ['first-screen', 'type', 'language', 'jargon']
+export const dimensions = ['first-screen', 'type', 'language', 'jargon', 'layout']
 export const archetypes = ['preference', 'library', 'console', 'reference']
 
 export function selectSections(registered, requested) {
@@ -40,4 +40,26 @@ export function validateCapture(report, selected, variants) {
       || !['bodyFontSizes', 'smallBody', 'cjk', 'jargon', 'introductions', 'saveBars'].every(key => Array.isArray(facts[key]))
       || typeof facts.overflowX !== 'boolean' || !(facts.firstControl === null || Number.isFinite(facts.firstControl?.top))) throw new Error(`Incomplete Renderer metrics: ${section.id}`)
   }
+}
+
+/** Compare observed scope peers within one fixed window. */
+export function layoutIssues(layout, reference = layout) {
+  const issues = []
+  if (![layout.titleX, layout.bodyX, layout.closeX].every(Number.isFinite) || !layout.title || !layout.closeReachable || layout.overlaps) {
+    issues.push('The Settings title and Close must be visible, usable and separate.')
+  }
+  if (Math.abs(layout.titleX - layout.bodyX) > 1) issues.push('The title and body start at different positions.')
+  if (Math.abs(layout.titleX - reference.titleX) > 1 || Math.abs(layout.closeX - reference.closeX) > 1) {
+    issues.push('The Settings title or Close moved while switching pages in the same window.')
+  }
+  return issues
+}
+
+export function deviceColumnIssues(devices) {
+  if (!devices?.rows.length) return ['The Devices directory did not render a device row.']
+  if (devices.columns === null) {
+    return ['CPU', 'Memory', 'Storage'].every(label => devices.compactLabels.includes(label)) ? [] : ['Compact device metrics must show their labels.']
+  }
+  return devices.columns.length === 5 && devices.rows.every(row => row.length === 5 &&
+    row.every((left, index) => Math.abs(left - devices.columns[index]) <= 1)) ? [] : ['A Devices column heading does not line up with its data rows.']
 }

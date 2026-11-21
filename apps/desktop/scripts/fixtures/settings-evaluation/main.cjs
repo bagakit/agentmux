@@ -22,7 +22,7 @@ const unavailable = {
 }
 app.whenReady().then(async () => {
   const analysis = await import(pathToFileURL(join(__dirname, 'analysis.mjs')).href)
-  const win = new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { contextIsolation: true } })
+  const win = new BrowserWindow({ width: 1280, height: 860, show: false, webPreferences: { contextIsolation: true, backgroundThrottling: false } })
   win.webContents.debugger.attach('1.3')
   const evaluate = async expression => {
     const result = await win.webContents.debugger.sendCommand('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
@@ -35,6 +35,8 @@ app.whenReady().then(async () => {
     await wait(100)
   }
   report.registered = await evaluate('settingsEvaluation.registered')
+  const checkLayout = options.assertions.includes('layout')
+  if (checkLayout || options.sections?.includes('overview')) report.registered.unshift({ id: 'overview', title: 'Overview', archetype: 'reference' })
   const selected = analysis.selectSections(report.registered, options.sections)
   const variants = options.modes.flatMap(mode => options.sizes.map(([width, height]) => ({ mode, width, height })))
   for (const variant of variants) {
@@ -42,11 +44,22 @@ app.whenReady().then(async () => {
     win.setContentSize(width, height)
     await evaluate(`settingsEvaluation.appearance(${JSON.stringify(mode)})`)
     await wait(100)
+    let firstLayout
     for (const section of selected) {
       try {
         await evaluate(`settingsEvaluation.show(${JSON.stringify(section.id)})`)
         await wait(450)
+        if (checkLayout && section.id === 'devices') {
+          for (let attempts = 0; !(await evaluate('Boolean(document.querySelector(".cluster-machine-disclosure"))')); attempts++) {
+            if (attempts >= 100) throw new Error('The original Devices directory did not render.')
+            await wait(30)
+          }
+        }
         const facts = await evaluate(`settingsEvaluation.measure(${JSON.stringify(section.id)})`)
+        const layout = checkLayout ? await evaluate('settingsEvaluation.layout()') : undefined
+        if (layout) firstLayout ??= layout
+        const layoutIssues = layout ? analysis.layoutIssues(layout, firstLayout) : []
+        if (layout && section.id === 'devices') layoutIssues.push(...analysis.deviceColumnIssues(layout.devices))
         const screenshot = `${mode}-${width}x${height}-${section.id}.jpg`
         const image = (await win.webContents.capturePage()).resize({ width, height, quality: 'best' })
         let bytes = image.toJPEG(75)
@@ -55,11 +68,15 @@ app.whenReady().then(async () => {
         writeFileSync(join(out, screenshot), bytes)
         report.rows.push({ section: section.id, title: section.title, archetype: section.archetype, mode, viewport: { width, height },
           status: unavailable[section.id] ? 'state-unavailable' : 'measured', ...(unavailable[section.id] ? { stateUnavailable: unavailable[section.id] } : {}),
-          screenshot, facts, issues: analysis.presentationIssues(section, facts, { width, height }) })
+          screenshot, facts, layout, issues: [...analysis.presentationIssues(section, facts, { width, height }),
+            ...layoutIssues.map(message => ({ dimension: 'layout', message }))] })
       } catch (error) {
         report.rows.push({ section: section.id, mode, viewport: { width, height }, status: 'render-failed', error: String(error.stack ?? error) })
       }
     }
+  }
+  if (checkLayout) {
+    report.layoutInteraction = await require('./layout.cjs').verifySettingsLayout({ win, evaluate, analysis, out })
   }
   analysis.validateCapture(report, selected, variants)
   const failures = report.rows.flatMap(row => row.issues.filter(issue => options.assertions.includes(issue.dimension)).map(issue => ({ section: row.section, mode: row.mode, viewport: row.viewport, ...issue })))

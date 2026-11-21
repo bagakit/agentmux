@@ -36,7 +36,7 @@ function show(section: string) {
 
 function measure(section: string) {
   if (errors.length || document.querySelector('[data-capture-failed]')) throw new Error(errors.join('\n') || 'The Settings editor failed to render.')
-  const pane = [...document.querySelectorAll<HTMLElement>('[data-settings-pane]')].find(element => element.dataset.settingsPane === section && !element.hidden)
+  const pane = section === 'overview' ? document.querySelector<HTMLElement>('[data-settings-overview]') : [...document.querySelectorAll<HTMLElement>('[data-settings-pane]')].find(element => element.dataset.settingsPane === section && !element.hidden)
   if (!pane) throw new Error(`The real SettingsPanel did not mount ${section}.`)
   pane.scrollTop = 0
   const visible = settingsElementVisible
@@ -85,8 +85,41 @@ function measure(section: string) {
   }
 }
 
+function layout() {
+  const page = document.querySelector('.settings-page')!
+  const pane = page.querySelector<HTMLElement>('[data-settings-search-results], [data-settings-overview], [data-settings-pane]:not([hidden])')!
+  const title = page.querySelector<HTMLElement>('.settings-content__title')!
+  const close = page.querySelector<HTMLElement>('.settings-content__close')!
+  const t = title.getBoundingClientRect(), c = close.getBoundingClientRect()
+  const heading = pane.querySelector('.cluster-machines-column-headings')
+  const rows = [...pane.querySelectorAll<HTMLElement>('.cluster-machine-disclosure')]
+  const cellPositions = (element: Element) => [...element.children].slice(0, 5).map(cell => cell.getBoundingClientRect().left)
+  return {
+    title: title.innerText, titleX: t.left, closeX: c.right,
+    bodyX: pane.getBoundingClientRect().left + Number.parseFloat(getComputedStyle(pane).paddingLeft),
+    closeReachable: close.contains(document.elementFromPoint(c.x + c.width / 2, c.y + c.height / 2)),
+    overlaps: t.right > c.x,
+    devices: heading ? {
+      columns: settingsElementVisible(heading) ? cellPositions(heading) : null,
+      rows: rows.map(cellPositions),
+      compactLabels: [...pane.querySelectorAll<HTMLElement>('.cluster-machine-meter__label')]
+        .filter(settingsElementVisible).filter(element => getComputedStyle(element).position !== 'absolute').map(element => element.innerText)
+    } : null
+  }
+}
+
+async function prepareRecycledProfiles() {
+  const { profiles, revision } = await api.browser.readProfiles()
+  const source = profiles[0]
+  if (!source) throw new Error('The preview requires an original Profile record.')
+  api.browser.readProfileTrash = async () => ({ revision, sequence: revision, legacyPendingDeletes: [], entries: [{
+    id: 'settings-preview-archive', revision: 'preview', archivedAt: 1_296_000 * 1_000, dataOwner: 'original-partition',
+    profile: { ...source, id: 'preview-night-reading', label: 'Night reading', isDefault: false, notes: 'Saved pages and sign-ins for evening reading.' }
+  }] })
+}
+
 show('profile')
 Object.assign(window, { settingsEvaluation: {
-  registered: settingsModules.map(({ id, group, title, archetype }) => ({ id, group, title, archetype })), show, measure,
+  registered: settingsModules.map(({ id, group, title, archetype }) => ({ id, group, title, archetype })), show, measure, layout, prepareRecycledProfiles,
   appearance: (mode: 'dark' | 'light') => updateThemeSelection({ ...config.appearance, appAppearance: mode })
 } })
