@@ -41,7 +41,7 @@ export type InputMailboxRecordProps = {
   item: AgentInputMailboxItem; hostId: string; failed?: AgentInputMailboxItem | undefined
   reading?: ConversationReadingProps | undefined; onCopy?: ((text: string) => Promise<boolean>) | undefined
   compact?: boolean; expanded?: boolean; externalSelection?: boolean; detailOnly?: boolean
-  group?: SessionInputGroup | undefined; local?: ReactNode; related?: ReactNode
+  group?: SessionInputGroup | undefined; local?: ReactNode; related?: ReactNode; receiptActions?: ReactNode
   onOpen?(key: string, event: MouseEvent<HTMLButtonElement>): void
   onExpand?(expanded: boolean): void
 }
@@ -55,7 +55,7 @@ function OriginalInputFacts({ item, failed }: Pick<InputMailboxRecordProps, 'ite
 
 /** One original journal row or its detail; source reads and selection stay with the containing surface. */
 export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, compact = false, expanded = false,
-  externalSelection = false, detailOnly = false, group, local, related, onOpen, onExpand }: InputMailboxRecordProps) {
+  externalSelection = false, detailOnly = false, group, local, related, receiptActions, onOpen, onExpand }: InputMailboxRecordProps) {
   const id = useId(), platform = useClientUiPlatform()
   const key = inputMailboxItemKey(hostId, item), view = inputMailboxPresentation(item)
   if (group) view.speaker = group.author.kind === 'system' ? { role: 'system', id: AGENTMUX_SYSTEM_SPEAKER_ID } : speakerOfUserMessage({ author: group.author })
@@ -81,8 +81,10 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
         <dt>Source</dt><dd>{view.source}{channelContext}</dd>{item.kind === 'submission' ? <><dt>Recorded state</dt><dd>{view.state}</dd></> : null}<dt>Time</dt><dd>{observed.toLocaleString()}</dd>
       </dl>{item.kind === 'submission' ? originalFacts : null}</> } : {})} /> : null}
     {item.kind === 'controlled' ? compact
-      ? <MessageDeliveryDisclosure label={state ?? view.state}><MessageDeliveryFailure embedded error={item.failure ?? null} inputReceipt={item.receipt ?? undefined}
-          originalRecord={originalFacts} copyText={onCopy ?? (text => platform.copyText(text, () => {}))} /></MessageDeliveryDisclosure>
+      ? <MessageDeliveryDisclosure label={state ?? view.state} preserveOnClose={Boolean(receiptActions)}>
+          <MessageDeliveryFailure embedded error={item.failure ?? null} inputReceipt={item.receipt ?? undefined}
+            originalActions={receiptActions} originalRecord={originalFacts} copyText={onCopy ?? (text => platform.copyText(text, () => {}))} />
+        </MessageDeliveryDisclosure>
       : <MessageDeliveryFailure compact error={item.failure ?? null} inputReceipt={item.receipt ?? undefined} copyText={onCopy ?? (text => platform.copyText(text, () => {}))} /> : null}
     {item.kind === 'submission' && item.failure ? <p role="status">{item.failure.message}</p> : null}
     {local ? <details><summary>此设备的保留操作</summary>{local}</details> : null}

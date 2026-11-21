@@ -16,11 +16,16 @@ export type MessageDeliveryFailureProps = MessageDeliveryDiagnostic & {
 }
 
 /** A recorded input owns the short status; the open detail owns its explanation. */
-export function MessageDeliveryDisclosure({ label, children }: { label: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false)
-  return <details className="message-delivery-disclosure" onToggle={event => setOpen(event.currentTarget.open)}>
+export function MessageDeliveryDisclosure({ label, children, preserveOnClose = false }: { label: string; children: ReactNode; preserveOnClose?: boolean }) {
+  const [view, setView] = useState<'initial' | 'open' | 'closed'>('initial')
+  const open = view === 'open'
+  return <details className="message-delivery-disclosure" onToggle={event => {
+    const expanded = event.currentTarget.open
+    setView(previous => expanded ? 'open' : previous === 'initial' ? previous : 'closed')
+  }}>
     <summary><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /><span>{label}</span></summary>
-    {open ? <div className="message-delivery-disclosure__body">{children}</div> : null}
+    {open || preserveOnClose && view === 'closed'
+      ? <div className="message-delivery-disclosure__body" hidden={!open}>{children}</div> : null}
   </details>
 }
 

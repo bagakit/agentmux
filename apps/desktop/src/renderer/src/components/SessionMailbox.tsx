@@ -589,11 +589,12 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
   function renderJournal(row: Extract<MailboxInputRow, { kind: 'journal' }>, detailOnly = false) {
     const observationId = row.item.kind === 'controlled' ? row.item.receipt?.moteObservationId : row.item.moteObservationId
     const memberId = row.item.kind === 'controlled' ? row.item.intent.key.agentSessionId : row.item.key.agentSessionId
+    const receiptActions = detailOnly && row.local.length === 0 && row.item.kind === 'controlled' && row.item.receipt
+      ? <OriginalInputWaitingControl hostId={inputMailboxHost} receipt={row.item.receipt} onRefresh={inputMailbox.refresh} /> : undefined
     return <InputMailboxRecord key={row.key} compact externalSelection expanded={detailOnly} detailOnly={detailOnly}
       hostId={inputMailboxHost} item={row.item} group={row.group} failed={journalFailures.get(row.key)}
-      reading={reading} onCopy={onCopyQueued} onOpen={selectRecord}
-      related={detailOnly ? <>{observationId ? <MoteInputReceipt reference={{ hostId: inputMailboxHost, agentSessionId: memberId }} observationId={observationId} /> : null}{!row.local.length && row.item.kind === 'controlled' && row.item.receipt ? <OriginalInputWaitingControl
-        hostId={inputMailboxHost} receipt={row.item.receipt} onRefresh={inputMailbox.refresh} /> : null}{renderOriginalHistory(row.group.messages)}</> : null}
+      reading={reading} onCopy={onCopyQueued} onOpen={selectRecord} receiptActions={receiptActions}
+      related={detailOnly ? <>{observationId ? <MoteInputReceipt reference={{ hostId: inputMailboxHost, agentSessionId: memberId }} observationId={observationId} /> : null}{renderOriginalHistory(row.group.messages)}</> : null}
       local={detailOnly && row.local.length ? <ol className="composer-mailbox__messages"><ComposerOutbox {...queueRecordProps()}
         queued={row.local} selectedId={selectedQueue?.id ?? row.local[0]!.id} rowsOnly retainedActionsOnly={inputMailboxPresentation(row.item).text !== null}
         onSelect={() => {}}
