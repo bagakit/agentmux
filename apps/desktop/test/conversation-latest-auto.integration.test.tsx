@@ -206,6 +206,15 @@ it('automatically accepts all 60 retained and 100 appended same-source records w
 
 it('renders the confirmed original page before a slow current-source watch completes', async () => {
  const provider = client.providers.get('claude'), originalChanges = provider.readConversationChanges!.bind(provider)
+ const readNative = provider.readSessionHistoryPage!.bind(provider)
+ let releaseFirst!: () => void
+ const firstHeld = new Promise<void>(resolve => { releaseFirst = resolve })
+ let firstPageReady = false
+ vi.spyOn(provider, 'readSessionHistoryPage').mockImplementation(async context => {
+  const page = await readNative(context)
+  if (!firstPageReady) { firstPageReady = true; await firstHeld }
+  return page
+ })
  let release!: () => void
  const delayed = new Promise<void>(resolve => { release = resolve })
  let opening = false
@@ -215,6 +224,10 @@ it('renders the confirmed original page before a slow current-source watch compl
  })
  try {
   await mountReading()
+  await vi.waitFor(() => expect(firstPageReady, 'The physical Provider page is independently obtained').toBe(true), { timeout: 8000 })
+  expect(vi.mocked(api.conversation.observeConversation).mock.calls, 'Discovery must not compete with the held first legal page').toEqual([])
+  expect(opening).toBe(false)
+  await act(async () => releaseFirst())
   await waitReading(() => expect(opening).toBe(true))
   await waitReading(() => expect(ids().at(-1), 'The original readable DOM must precede auxiliary source discovery').toBe('original-59'))
   const accepted = sample()!.accepted!
@@ -228,9 +241,97 @@ it('renders the confirmed original page before a slow current-source watch compl
   expect(sample()?.accepted?.id).toBe(accepted.id)
   expect(consumerRequests.filter(input => !input.cursor && !input.view)).toHaveLength(1)
  } finally {
-  release()
+  releaseFirst(); release()
   await waitReading(() => expect(ids()).toContain('original-59'))
  }
+})
+
+it('keeps the accepted frame while an explicit Current discovers its original native source', async () => {
+ const facts: AgentNativeSourceFacts = { nativeConfirmation: { operationId: 'original-native-confirmation', run: stored.run,
+  nativeHandle: stored.nativeHandle!, candidateObservedAt: 1, observedAt: 2, basis: 'run-main-candidate' } }
+ await render(true, control.run.runId, facts)
+ const accepted = sample()!.accepted!, last = container.querySelector('[data-native-record-id="original-59"]')!
+ const observe = vi.mocked(api.conversation.observeConversation), originalObserve = observe.getMockImplementation()!
+ let release!: () => void, discoveryReady = false
+ const held = new Promise<void>(resolve => { release = resolve })
+ observe.mockImplementation(async (...args) => {
+  const handle = await originalObserve(...args)
+  if (!args[0].view) { discoveryReady = true; await held }
+  return handle
+ })
+ const count = consumerRequests.length
+ try {
+  const current = [...container.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Current source')!
+  expect(current).toBeDefined()
+  await act(async () => current.click())
+  await waitReading(() => expect(discoveryReady, 'Explicit Current with an accepted frame asks the real current source').toBe(true))
+  expect(consumerRequests).toHaveLength(count)
+  expect(sample()?.accepted?.id).toBe(accepted.id)
+  expect(last.isConnected).toBe(true)
+  await act(async () => release())
+  await waitReading(() => {
+   expect(sample()?.accepted?.id).not.toBe(accepted.id)
+   expect(ids().at(-1)).toBe('original-59')
+  })
+  expect(consumerRequests.at(-1)?.nativeSource).toEqual({ providerId: 'claude', nativeSessionId: native })
+ } finally { release() }
+})
+
+it.each(['watch catch-up', 'original append'] as const)('keeps the original automatic Earlier active until %s is resolved', async trigger => {
+ const denseRecord = (index: number) => ({ ...record(index), timestamp: new Date(_hygiene_fixtureTime(-37225600000) + index * 60_000).toISOString() })
+ await writeFile(transcript, Array.from({ length: 150 }, (_, index) => JSON.stringify(denseRecord(index))).join('\n') + '\n')
+ expectedTranscript = await readFile(transcript)
+ const observe = vi.mocked(api.conversation.observeConversation), originalObserve = observe.getMockImplementation()!
+ let releaseWatch!: () => void, releaseEarlier!: () => void
+ const watchHeld = new Promise<void>(resolve => { releaseWatch = resolve })
+ const earlierHeld = new Promise<void>(resolve => { releaseEarlier = resolve })
+ let watchReady = false, earlierReady = false, earlierSignal: AbortSignal | undefined
+ observe.mockImplementation(async (...args) => {
+  const handle = await originalObserve(...args)
+  if (args[0].view && !watchReady) { watchReady = true; await watchHeld }
+  return handle
+ })
+ const inspect = vi.mocked(api.conversation.readAgentConversation), originalInspect = inspect.getMockImplementation()!
+ inspect.mockImplementation(async (...args) => {
+  const page = await originalInspect(...args)
+  if (args[0].preserveCurrent && !earlierReady) { earlierReady = true; earlierSignal = args[1]?.signal; await earlierHeld }
+  return page
+ })
+ const freshReads = () => consumerRequests.filter(input => !input.cursor && !input.view)
+ try {
+  await mountReading()
+  await waitReading(() => {
+   expect(watchReady).toBe(true); expect(earlierReady).toBe(true)
+   expect(ids()).toHaveLength(100); expect(ids().at(-1)).toBe('original-149')
+  })
+  const accepted = sample()!.accepted!
+  const last = container.querySelector('[data-native-record-id="original-149"]')!
+  expect(earlierSignal?.aborted).toBe(false)
+  await act(async () => releaseWatch())
+  await waitReading(() => expect(sample()?.watch).toMatchObject({ bound: true, windowId: accepted.id }))
+  expect(earlierSignal?.aborted, 'A prepared watch catch-up must not cancel the already issued Earlier read').toBe(false)
+  expect(freshReads()).toHaveLength(1)
+  expect(sample()?.accepted?.id).toBe(accepted.id)
+  expect(last.isConnected).toBe(true)
+  if (trigger === 'original append') {
+   await publish(150, 1, denseRecord)
+   await waitReading(() => expect(ids().at(-1), 'A real native append is readable before the held Earlier reply').toBe('original-150'))
+   expect(earlierSignal?.aborted).toBe(true)
+   expect(freshReads()).toHaveLength(2)
+   const next = sample()?.accepted?.id
+   expect(next).not.toBe(accepted.id)
+   await act(async () => releaseEarlier())
+   await flush()
+   expect(sample()?.accepted?.id).toBe(next)
+  } else {
+   await act(async () => releaseEarlier())
+   await waitReading(() => expect(ids()[0]).toBe('original-0'))
+   expect(ids()).toHaveLength(150)
+   expect(sample()?.accepted?.id).toBe(accepted.id)
+   expect(last.isConnected).toBe(true)
+   expect(freshReads()).toHaveLength(1)
+  }
+ } finally { releaseWatch(); releaseEarlier() }
 })
 
 it('a slow view watch keeps the exact first window readable and permits Earlier while the original source stays connected', async () => {
