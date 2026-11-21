@@ -622,7 +622,7 @@ const NATIVE_FIELDS = {
   'message.dispatch.read': ['sourceMessageId', 'hostId', 'participantSessionId', 'participantRuntimeId'],
   'message.dispatch.ls': ['hostId', 'participantSessionId', 'participantRuntimeId', 'afterSourceMessageId', 'limit'],
   'message.dispatch.report': ['sourceMessageId', 'replyMessageId', 'kind'],
-  'app.search': ['mode', 'query', 'hostId', 'agentSessionId', 'source', 'limit', 'scanLimit', 'maxBytes', 'cursor'],
+  'app.search': ['mode', 'query', 'hostId', 'agentSessionId', 'source', 'kind', 'limit', 'scanLimit', 'maxBytes', 'cursor'],
   'app.snapshot': ['projectId', 'workspaceId', 'topicId', 'agentSessionId', 'goalId', 'executorId', 'assigneeSessionId', 'supervisorSessionId', 'status', 'since', 'limit', 'include'],
   'goal.activity.history': ['goalId', 'limit', 'cursor'],
   'goal.activity': ['goalId', 'projectId', 'agentSessionId', 'assigneeSessionId', 'supervisorSessionId', 'status', 'since', 'limit'],

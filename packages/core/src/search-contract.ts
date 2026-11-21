@@ -4,6 +4,8 @@ import type { AgentMuxSearchLocation, AgentMuxSearchMetadata } from './search-me
 
 export type AgentMuxSearchInput = {
   mode: 'metadata' | 'history'; query: string
+  /** History projects original user messages when selected; the default is all recorded text. */
+  kind?: 'text' | 'user-message'
   /** Host is the exact endpoint route; a Session selector also requires that Host. */
   hostId?: string; agentSessionId?: string; source?: 'captured' | 'native'
   limit?: number; scanLimit?: number; maxBytes?: number; cursor?: string
@@ -23,7 +25,7 @@ export type AgentMuxSearchHit = AgentMuxSearchObjectHit | AgentMuxSearchHistoryH
 export type AgentMuxSearchIssue = { source: string; hostId?: string; agentSessionId?: string; code: string; message: string; recovery: string }
 export type AgentMuxSearchPage = {
   mode: AgentMuxSearchInput['mode']; query: string
-  scope: Pick<AgentMuxSearchInput, 'hostId' | 'agentSessionId' | 'source'>
+  scope: Pick<AgentMuxSearchInput, 'hostId' | 'agentSessionId' | 'source' | 'kind'>
   hits: AgentMuxSearchHit[]; nextCursor: string | null; budgetBytes: number
   coverage: {
     complete: boolean; examined: number; totalSources: number; completedSources: number; remainingSources: number

@@ -218,7 +218,7 @@ import { agentCreationNotAppliedError, finishAgentCreationCleanup } from './agen
 import { parseSessionHistoryResourceOptions, SESSION_HISTORY_IMAGE_MAX_BYTES } from './session-history-resource.js'
 import { readRecordedFile, readRecordedImage, readRecordedMarkdownImage } from './session-history-resource-read.js'
 import { nativeContentSnapshotBacking, nativeContentSnapshotBacked, isNativeContentReference, nativeContentNeedsRevalidation, readNativeContentResource, revalidateNativeContentReference } from './native-history-content.js'
-import { readAgentSessionHistory, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage } from './session-history-reader.js'
+import { isUserMessageHistoryRead, readAgentSessionHistory, type AgentSessionHistoryReadInput, type AgentSessionHistoryReadPage } from './session-history-reader.js'
 import { deriveAgentSessionId, mintAgentSessionId } from './agent-session-id.js'
 import { AgentMuxFileAgentSessionStore, AgentMuxSessionDurabilityError, loadAgentSessionMetadata, loadSessionHistorySources, type AgentMuxAgentSessionStore, type AgentMuxMetadataTimelineResult, type AgentMuxLifecycleReservation, type AgentMuxPreparedCreation } from './agent-session-store.js';
 import { normalizeAgentInteractionRequest, parseAgentCreationSpatialIntent } from "./agent-session-codec.js";
@@ -3443,7 +3443,13 @@ export class AgentMuxClient {
       // is distinct from the execution Host retained in its own durable descriptor.
       const descriptor = input.hostId === 'local' ? await this.historyDescriptor(input.agentSessionId) : undefined
       const page = await readAgentSessionHistory(this, descriptor ? { ...input, hostId: descriptor.hostId } : input,
-        { ...options, resolveSource: id => this.historyDescriptor(id), readCapturedHistory: (id, query) => this.store.readCapturedHistory(id, query),
+        { ...options, resolveSource: id => this.historyDescriptor(id), readCapturedHistory: async (id, query) => {
+          if (!isUserMessageHistoryRead(input) || input.cursor || query?.throughSequence !== undefined) return this.store.readCapturedHistory(id, query)
+          const { inputJournal, failure } = await this.readInputConversationCut(id, options.signal)
+          const captured = await this.store.readCapturedHistory(id, query)
+          return { ...captured, stream: { ...captured.stream, ...(inputJournal ? { inputJournal } : {}),
+            gaps: [...captured.stream.gaps, ...(failure ? [failure] : [])] } }
+        },
           ...(input.expectedRun ? { qualifyFollowUp: (item, source) => this.currentFollowUpReply(input, item, source) } : {}) })
       return descriptor ? { ...page, hostId: input.hostId } : page
     })
@@ -3700,18 +3706,7 @@ export class AgentMuxClient {
     if (previous && history) descriptor = { ...descriptor, history: { ...history, nativeHandle: history.previousNativeHandle! } }
     const source = selected ?? (descriptor.history?.nativeHandle?.kind === 'provider'
       ? { providerId: descriptor.history.nativeHandle.providerId, nativeSessionId: descriptor.history.nativeHandle.sessionId } : undefined)
-    const captureInputCut = async () => {
-      try { return { inputJournal: await this.syncInputConversation(input.agentSessionId, options.signal) } }
-      catch (error) {
-        options.signal?.throwIfAborted()
-        const failure = { code: 'AGENT_INPUT_CONVERSATION_UNCONFIRMED', message: error instanceof Error ? error.message : String(error) }
-        // A capture failure cannot move the original input birth past a later
-        // sharing cut. Preserve the independently readable journal frontier.
-        try { return { inputJournal: await this.messageQueue.readConversationInputCut(input.agentSessionId), failure } }
-        catch { return { failure } }
-      }
-    }
-    let captureInput: ReturnType<typeof captureInputCut> | undefined
+    let captureInput: ReturnType<AgentMuxClient['readInputConversationCut']> | undefined
     return { reference, port: { state: this.conversationReadState, descriptor, committedInput, nativeRecordAvailable: source ? typeof this.providers.list().find(provider => provider.id === source.providerId)?.readSessionHistoryRecord === 'function' : false, readHostId: input.hostId, ...(options.signal ? { signal: options.signal } : {}),
       captured: async query => {
         if (committedInput) {
@@ -3721,7 +3716,7 @@ export class AgentMuxClient {
         }
         // The opening cut and its bounded page use the same original input
         // journal observation, including any uncertainty at that cut.
-        const { inputJournal, failure } = await (captureInput ??= captureInputCut())
+        const { inputJournal, failure } = await (captureInput ??= this.readInputConversationCut(input.agentSessionId, options.signal))
         const page = await this.store.readCapturedHistory(input.agentSessionId, query)
         return { ...page, stream: { ...page.stream, ...(inputJournal ? { inputJournal } : {}), gaps: [...page.stream.gaps, ...(failure ? [failure] : [])] } }
       },
@@ -8109,6 +8104,18 @@ export class AgentMuxClient {
     return { key: saved.intent.key, ref: saved.control.ref, control: saved.control, persistence, status, admission, observation,
       ...(admissionFailure ? { admissionFailure } : {}), ...(continuation ? { continuation } : {}),
       ...(saved.intent.source.kind === 'message' ? { originalControlOperationId: saved.intent.source.originalControlOperationId } : {}) }
+  }
+
+  private async readInputConversationCut(agentSessionId: string, signal?: AbortSignal) {
+    try { return { inputJournal: await this.syncInputConversation(agentSessionId, signal) } }
+    catch (error) {
+      signal?.throwIfAborted()
+      const failure = { code: 'AGENT_INPUT_CONVERSATION_UNCONFIRMED', message: error instanceof Error ? error.message : String(error) }
+      // A capture failure cannot move the original input birth past a later
+      // sharing cut. Preserve the independently readable journal frontier.
+      try { return { inputJournal: await this.messageQueue.readConversationInputCut(agentSessionId), failure } }
+      catch { return { failure } }
+    }
   }
 
   /** Materialize the original journal into the existing captured source, never another input owner. */

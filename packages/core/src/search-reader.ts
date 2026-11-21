@@ -19,7 +19,7 @@ export type AgentMuxSearchOwner<C extends AgentMuxSearchReadContext = AgentMuxSe
 }
 type Stream = { kind: 'history'; source: AgentMuxSearchSource } | { kind: 'metadata'; hits: AgentMuxSearchObjectHit[]; examined: number } | { kind: 'unavailable'; issue: AgentMuxSearchIssue }
 type View = { id: string; scope: string; streams: readonly Stream[]; touchedAt: number; bytes: number }
-type Position = { index: number; offset: number; completed: number; unavailable: number; sourceCursor: string | null }
+type Position = { index: number; offset: number; completed: number; unavailable: number; sourceCursor: string | null; sourceIncomplete: boolean }
 type Cursor = Position & { version: 1; viewId: string; scope: string }
 // Authenticated outer cursor (64 KiB) plus three bounded original reference IDs
 // and framing (16 KiB); the original source page already budgets its own cursor.
@@ -42,8 +42,9 @@ export function createAgentMuxSearchReader<C extends AgentMuxSearchReadContext =
       const [body, mac, extra] = value.split('.'); if (!body || !mac || extra) return changed()
       const expected = createHmac('sha256', key).update(body).digest(), actual = Buffer.from(mac, 'base64url')
       if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return changed()
-      const c = rpcRecord(JSON.parse(Buffer.from(body, 'base64url').toString('utf8')), ['version', 'viewId', 'scope', 'index', 'offset', 'completed', 'unavailable', 'sourceCursor'])
+      const c = rpcRecord(JSON.parse(Buffer.from(body, 'base64url').toString('utf8')), ['version', 'viewId', 'scope', 'index', 'offset', 'completed', 'unavailable', 'sourceCursor', 'sourceIncomplete'])
       if (c.version !== 1 || c.scope !== scope || typeof c.viewId !== 'string' || !['index', 'offset', 'completed', 'unavailable'].every(k => Number.isSafeInteger(c[k]) && (c[k] as number) >= 0) ||
+        typeof c.sourceIncomplete !== 'boolean' ||
         !(c.sourceCursor === null || typeof c.sourceCursor === 'string' && c.sourceCursor.length > 0 && c.sourceCursor.length <= 32768)) return changed()
       return c as Cursor
     } catch { return changed() }
@@ -67,7 +68,8 @@ export function createAgentMuxSearchReader<C extends AgentMuxSearchReadContext =
     if (input.cursor) {
       const cursor = decode(input.cursor, scope), saved = views.get(cursor.viewId)
       if (!saved || saved.scope !== scope || Date.now() - saved.touchedAt > 5 * 60_000) return changed()
-      view = saved; position = { index: cursor.index, offset: cursor.offset, completed: cursor.completed, unavailable: cursor.unavailable, sourceCursor: cursor.sourceCursor }
+      view = saved; position = { index: cursor.index, offset: cursor.offset, completed: cursor.completed, unavailable: cursor.unavailable,
+        sourceCursor: cursor.sourceCursor, sourceIncomplete: cursor.sourceIncomplete }
     } else {
       const streams: Stream[] = []
       if (input.mode === 'metadata') {
@@ -126,7 +128,7 @@ export function createAgentMuxSearchReader<C extends AgentMuxSearchReadContext =
       }
       context.signal?.throwIfAborted()
       view = { id: mintObjectId(), scope, streams, touchedAt: Date.now(), bytes: size(streams) }; retain(view)
-      position = { index: 0, offset: 0, completed: 0, unavailable: 0, sourceCursor: null }
+      position = { index: 0, offset: 0, completed: 0, unavailable: 0, sourceCursor: null, sourceIncomplete: false }
     }
     if (position.index > view.streams.length || position.completed + position.unavailable !== position.index) return changed()
     view.touchedAt = Date.now(); retain(view)
@@ -175,23 +177,36 @@ export function createAgentMuxSearchReader<C extends AgentMuxSearchReadContext =
       }
       const sourceBudget = Math.max(4096, Math.min(16 * 1024 * 1024, available)), source = stream.source
       try {
-        const sourceInput: AgentSessionHistoryReadInput = { hostId: source.hostId, agentSessionId: source.agentSessionId, source: source.source, kind: 'text', query: input.query,
+        const kind = input.kind ?? 'text'
+        const sourceInput: AgentSessionHistoryReadInput = { hostId: source.hostId, agentSessionId: source.agentSessionId, source: source.source, kind, query: input.query,
           limit: 1, scanLimit: Math.min(1000, remaining), maxBytes: sourceBudget, ...(position.sourceCursor ? { cursor: position.sourceCursor } : {}) }
         const page = parseAgentSessionHistoryReadPage(await owner.history(sourceInput, context), sourceInput)
         context.signal?.throwIfAborted()
-        if (page.hostId !== source.hostId || page.agentSessionId !== source.agentSessionId || page.source !== source.source || page.kind !== 'text' || !page.scan ||
+        if (page.hostId !== source.hostId || page.agentSessionId !== source.agentSessionId || page.source !== source.source || page.kind !== kind || !page.scan ||
+          kind === 'user-message' && page.sourceHostId !== source.sourceHostId ||
           source.source === 'native' && (!source.nativeSource || page.nativeSource?.providerId !== source.nativeSource.providerId || page.nativeSource.nativeSessionId !== source.nativeSource.nativeSessionId)) {
           throw new AgentMuxError('The history result names another original conversation and was not accepted; retry this source with a fresh search.', 'AGENTMUX_SEARCH_SOURCE_CHANGED')
         }
         if (page.nextCursor && page.nextCursor === position.sourceCursor) throw new AgentMuxError('The original history continuation did not advance.', 'CONTROL_PROTOCOL_ERROR')
         result.coverage.examined += page.scan.examined
-        if (page.items.length) {
+        if (page.items.length || page.userMessages?.length) {
           const hit = { kind: 'history' as const, reference: { hostId: source.hostId, sourceHostId: source.sourceHostId, agentSessionId: source.agentSessionId, source: source.source }, page }
           if (size({ ...result, hits: [...result.hits, hit], nextCursor: cursor() }) > maxBytes) throw new AgentMuxError('The original source exceeded its negotiated search envelope.', 'CONTROL_PROTOCOL_ERROR')
           result.hits.push(hit)
         }
+        if (kind === 'user-message' && source.source === 'captured' &&
+          (page.capturedStream?.origin !== 'beginning' || page.capturedStream.gaps.length > 0)) position.sourceIncomplete = true
         if (page.nextCursor) position.sourceCursor = page.nextCursor
-        else { position.index++; position.completed++; position.sourceCursor = null }
+        else {
+          if (position.sourceIncomplete) {
+            const gap = page.capturedStream?.gaps[0]
+            result.coverage.unavailable.push({ source: source.source, hostId: source.hostId, agentSessionId: source.agentSessionId,
+              code: gap?.code ?? 'AGENT_SESSION_HISTORY_CAPTURE_UNCONFIRMED', message: gap?.message ?? 'Some original captured inputs could not be read.',
+              recovery: 'Refresh the original source to check its history coverage. Readable records remain available.' })
+            position.unavailable++
+          } else position.completed++
+          position.index++; position.sourceCursor = null; position.sourceIncomplete = false
+        }
       } catch (error) {
         context.signal?.throwIfAborted()
         const recovery = sessionHistoryQueryBudgetRecovery(error, sourceBudget)
@@ -205,7 +220,7 @@ export function createAgentMuxSearchReader<C extends AgentMuxSearchReadContext =
           if (result.hits.length || result.coverage.unavailable.length) return finish()
           budget(size(result) + size(issue) + 8192)
         }
-        result.coverage.unavailable.push(issue); position.index++; position.unavailable++; position.sourceCursor = null
+        result.coverage.unavailable.push(issue); position.index++; position.unavailable++; position.sourceCursor = null; position.sourceIncomplete = false
       }
     }
     context.signal?.throwIfAborted()
