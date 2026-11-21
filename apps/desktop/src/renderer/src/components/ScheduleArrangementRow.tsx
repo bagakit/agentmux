@@ -14,7 +14,11 @@ const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satur
 const HeartbeatIcon = semanticIconComponent('object.heartbeat')
 const ScheduleIcon = semanticIconComponent('object.schedule')
 export function scheduleRuleLabel(schedule: Pick<ContinuousProgressLoop, 'everyMs' | 'calendar' | 'afterMs'>): string {
-  if (schedule.everyMs !== undefined) return schedule.everyMs === 60000 ? 'Every minute' : 'Every ' + schedule.everyMs / 60000 + ' minutes'
+  if (schedule.everyMs !== undefined) {
+    if (schedule.everyMs === 86_400_000) return 'Every day'
+    if (schedule.everyMs === 604_800_000) return 'Every week'
+    return schedule.everyMs === 60_000 ? 'Every minute' : 'Every ' + schedule.everyMs / 60_000 + ' minutes'
+  }
   if (!schedule.calendar) return 'One-shot countdown'
   const rule = schedule.calendar
   const cadence = rule.kind === 'once' ? rule.date : rule.kind === 'daily' ? 'Every day' : rule.kind === 'weekly'
@@ -26,7 +30,7 @@ export function scheduleStateLabel(schedule: ContinuousProgressLoop, now: number
     : schedule.status === 'paused' ? 'Paused' : schedule.nextCheckAt <= now ? 'Due' : 'Active'
 }
 export function scheduleDisplayTitle(schedule: ContinuousProgressLoop): string {
-  return schedule.prompt.trim().split('\n')[0]!
+  return schedule.subscription?.definition.title ?? schedule.prompt.trim().split('\n')[0]!
 }
 export function scheduleCalendarLabel(schedule: ContinuousProgressLoop, heartbeat = false): string {
   if (heartbeat) return 'Mote heartbeat'
@@ -117,7 +121,7 @@ export function ScheduleArrangementRow({ schedule, timezone, now, onReceipt, dis
         {schedule.status !== 'stopped' ? <>
           {!quickActions ? <Button type="button" disabled={operation.busy || !!operation.pending || schedule.revision === undefined}
             onClick={() => mutate(schedule.status === 'active' ? 'pause' : 'resume')}>{schedule.status === 'active' ? 'Pause arrangement' : 'Resume arrangement'}</Button> : null}
-          <Button type="button" disabled={operation.busy || !!operation.pending || schedule.revision === undefined} onClick={() => mutate('cancel')}>Cancel arrangement</Button>
+          <Button type="button" disabled={operation.busy || !!operation.pending || schedule.revision === undefined} onClick={() => mutate('cancel')}>{schedule.subscription ? 'Cancel subscription' : 'Cancel arrangement'}</Button>
         </> : null}
       </div>
       {inspection ? <p role="status">{inspection}</p> : null}

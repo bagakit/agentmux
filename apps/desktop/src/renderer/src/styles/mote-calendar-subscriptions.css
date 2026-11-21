@@ -1,0 +1,94 @@
+.mote-calendar__content, .mote-calendar__board { display: flex; flex: 1; min-block-size: 0; min-inline-size: 0; }
+.mote-calendar__board { flex-direction: column; }
+.mote-calendar__subscribe-tools { display: flex; min-width: 0; gap: var(--sp-1); }
+.mote-calendar__subscriptions {
+  flex: 0 0 clamp(165px, 20cqi, 220px);
+  overflow-y: auto;
+  padding: var(--sp-3);
+  background: var(--surface-2);
+  border-inline-end: 1px solid var(--line-soft);
+}
+.mote-calendar__subscriptions h4 { margin: 0 0 var(--sp-2); font-size: 0.8rem; }
+.mote-calendar__subscriptions ul { padding: 0; margin: 0; list-style: none; }
+.mote-calendar__subscriptions li { display: flex; align-items: flex-start; gap: var(--sp-2); padding-block: var(--sp-2); }
+.mote-calendar__subscriptions li > div { display: grid; min-width: 0; }
+.mote-calendar__subscriptions li button { padding: 0; text-align: start; overflow-wrap: anywhere; }
+.mote-calendar__subscriptions :is(small, p) { color: var(--text-2); }
+
+@container mote-calendar (max-width: 650px) {
+  .mote-calendar__content { flex-direction: column; }
+  .mote-calendar__subscriptions { flex: 0 1 auto; max-block-size: 40%; border-inline-end: 0; border-block-end: 1px solid var(--line-soft); }
+}
+
+.schedule-subscription-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(590px, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  padding: 0;
+}
+
+.schedule-subscription-dialog__overlay { position: fixed; inset: 0; }
+.schedule-subscription-dialog__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.schedule-subscription-dialog__heading h2 { margin: 0; font-size: 1rem; }
+.schedule-subscription-dialog__description {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.schedule-subscription-dialog__list, .schedule-subscription-dialog__form {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+.schedule-subscription-dialog :is(input, select) {
+  min-width: 0;
+  inline-size: 100%;
+  min-height: 34px;
+  box-sizing: border-box;
+  padding: var(--sp-2) var(--sp-3);
+  color: inherit;
+  font: inherit;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+}
+.schedule-subscription-dialog :is(h3, p) { margin: 0; }
+.schedule-subscription-dialog p, .schedule-subscription-dialog small { color: var(--text-2); }
+.schedule-subscription-dialog__list section + section { margin-block-start: 4px; }
+.schedule-subscription-dialog__list h3 { font-size: 0.8rem; color: var(--text-2); margin-block-end: 6px; }
+.schedule-subscription-dialog__list ul { list-style: none; padding: 0; margin: 0; }
+.schedule-subscription-dialog__list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  align-items: center;
+  padding-block: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+.schedule-subscription-dialog__list li p { margin-block-start: 3px; font-size: 0.86rem; line-height: 1.35; }
+.schedule-subscription-dialog__list li button { min-block-size: 34px; padding-inline: 10px; }
+.schedule-subscription-dialog__form label { display: grid; gap: var(--sp-1); }
+.schedule-subscription-dialog__form footer,
+.schedule-subscription-dialog__time { display: flex; gap: var(--sp-3); }
+.schedule-subscription-dialog__form footer { justify-content: flex-end; }
+.schedule-subscription-dialog__time label:last-child { flex: 1; }
+.schedule-subscription-dialog > .calendar-schedules__notice { margin: var(--sp-3) var(--sp-5) 0; }
+
+@media (max-width: 500px) {
+  .schedule-subscription-dialog { inset: auto 0 0; transform: none; width: 100%; max-height: calc(100dvh - 1rem); }
+}
+@media (pointer: coarse) {
+  .schedule-subscription-dialog__list li button { min-block-size: 44px; }
+}

@@ -40,7 +40,7 @@
 /* The compact Mote card and the Space share one calendar workface. */
 .mote-calendar.calendar-schedules { container: mote-calendar / inline-size; display: flex; flex-direction: column; padding: 0; gap: 0; overflow: hidden; scrollbar-gutter: auto; }
 .mote-calendar__surface { display: flex; flex: 1; min-height: 0; flex-direction: column; overflow: hidden; background: var(--surface-1); }
-.mote-calendar__surface > :is(.calendar-schedules__notice, section) { padding: var(--sp-4); }
+.mote-calendar__board > :is(.calendar-schedules__notice, section) { padding: var(--sp-4); }
 .mote-calendar__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); min-height: 54px; padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line-soft); background: var(--surface-2); }
 .mote-calendar__toolbar > .surface-mode-switch { margin: 0 0 0 auto; min-width: 0; max-width: 100%; overflow-x: auto; padding: 2px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-1); }
 .mote-calendar__toolbar > .surface-mode-switch button { flex: none; min-height: 28px; padding-inline: var(--sp-3); white-space: nowrap; }
@@ -50,7 +50,7 @@
 .mote-calendar__navigation > button:hover { background: var(--surface-3); }
 .mote-calendar__navigation > .mote-calendar__today { padding-inline: var(--sp-4); border-color: var(--line-soft); font-size: var(--fs-meta); }
 .mote-calendar__create { flex: none; min-height: 34px; padding: var(--sp-2) var(--sp-4); }
-.mote-calendar__surface > section { overflow: auto; min-height: 0; }
+.mote-calendar__board > section { overflow: auto; min-height: 0; }
 .mote-calendar__workspace { --calendar-period-exit: 160ms; display: grid; flex: 1; min-height: 0; min-width: 0; overflow: hidden; position: relative; }
 .mote-calendar__canvas { container: calendar-canvas / inline-size; --mote-time-axis: 46px; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .mote-calendar__grid[data-view="month"] { flex: 1; min-height: 0; overflow-y: auto; grid-auto-rows: minmax(min-content, 1fr); }

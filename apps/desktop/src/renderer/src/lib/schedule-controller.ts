@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isAgentSchedule, type ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleParamsMap } from '@agentmux/core'
-import { scheduleMatchesCreation, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
+import { scheduleMatchesCreation, scheduleMatchesSubscription, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from './api'
 import { useLauncherState, checkpointLauncherState, initializeLauncherState } from './launcher-state'
@@ -82,6 +82,8 @@ function sameRequest(a: ScheduleRequest | undefined, b: ScheduleRequest) {
 function requestMatches(request: ScheduleRequest, record: ContinuousProgressLoop): boolean {
   if (request.action === 'create') return scheduleMatchesCreation(record, request.params) &&
     (record.pause?.reason !== 'preparation' || record.lastMutation !== undefined || record.lastTickId !== undefined)
+  if (request.action === 'subscribe') return scheduleMatchesSubscription(record, request.params) &&
+    (record.pause?.reason !== 'preparation' || record.lastMutation !== undefined || record.lastTickId !== undefined)
   return record.loopId === request.params.scheduleId && record.lastMutation?.operationId === request.params.operationId &&
     record.lastMutation.action === request.action && record.lastMutation.expectedRevision === request.params.expectedRevision &&
     (!('phase' in record.lastMutation) || record.lastMutation.phase !== 'prepared') &&
@@ -113,16 +115,19 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     const token = { key: draftKey }; flight.current = token; setBusyKey(draftKey); setError(undefined)
     if(original)request=original
     try {
-      if(!original&&request.action==='create'&&request.params.inputEpoch===undefined){
+      if(!original&&(request.action==='create'||request.action==='subscribe')&&request.params.inputEpoch===undefined){
         let inputEpoch:string|undefined
         try{inputEpoch=await api.sessions.readInputEpoch(request.params.target.hostId)??undefined}catch{/* Keep this exact original request with missing qualification; never guess or renew it on retry. */}
-        request={...request,params:{...request.params,...(inputEpoch===undefined?{}:{inputEpoch})}}
+        if (inputEpoch !== undefined) request = request.action === 'create'
+          ? { action: 'create', params: { ...request.params, inputEpoch } }
+          : { action: 'subscribe', params: { ...request.params, inputEpoch } }
       }
       if(!isCurrent())return null
       remember(request)
       await checkpointLauncherState()
       const receipt = request.action === 'create' ? await api.schedule.create(request.params)
-        : await api.schedule[request.action](request.params)
+        : request.action === 'subscribe' ? await api.schedule.subscribe(request.params)
+          : await api.schedule[request.action](request.params)
       validateScheduleRpcResult(`schedule.${request.action}`, receipt, request.params)
       if (isCurrent()) accept(receipt.schedule)
       onConfirmed?.(receipt.schedule, request)
@@ -137,7 +142,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     const token = { key: draftKey }; flight.current = token; setBusyKey(draftKey)
     try {
       const receipt = await api.schedule.inspect({ operationId: request.params.operationId })
-      const sameIdentity = receipt.schedule && (request.action === 'create'
+      const sameIdentity = receipt.schedule && (request.action === 'create' || request.action === 'subscribe'
         ? receipt.schedule.creationOperationId === request.params.operationId && matchesScheduleQuery(receipt.schedule, { target: request.params.target })
         : receipt.schedule.loopId === request.params.scheduleId)
       if (sameIdentity && isCurrent()) accept(receipt.schedule!)
