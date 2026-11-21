@@ -3,7 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import type { NotebookPage } from '@agentmux/core/notebook-catalog'
 import { NoteFileContext } from '@agentmux/client-ui/components/NoteFileContext'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useRecallNote } from '../lib/recall-note-read'
+import { useSavedNote } from '../lib/saved-note-read'
 import { useNoteSourceTitle } from '../lib/note-source-name'
 import { useNoteLinkNavigation } from '../lib/use-note-link-navigation'
 import type { recallDailyPages } from '../lib/recall-daily'
@@ -59,12 +59,12 @@ function DailyPage({ page, active, estimatedHeight, sourceName, openLink, openSo
   page: NotebookPage; active: boolean; estimatedHeight: number; sourceName: ReturnType<typeof useNoteSourceTitle>
   openLink: ReturnType<typeof useNoteLinkNavigation>['openLink']; openSource: ReturnType<typeof useRecallSourceNavigation>['open']
 }) {
-  const { result, retry } = useRecallNote(page, active)
+  const { result, retry } = useSavedNote(page, active)
   const initialHeight = useRef(estimatedHeight)
   if (!result) return <p className="recall-daily-status" role="status" style={{ minHeight: Math.max(0, initialHeight.current - 96) }}>Reading saved Daily…</p>
   if ('issue' in result) return <p className="recall-daily-status" role="status">{result.issue} <button type="button" className="note-text-button" onClick={retry}>Retry Daily</button></p>
   return <NoteFileContext.Provider value={page.resource}>
-    <NoteReferenceScope knowledge={result.knowledge} sourceName={sourceName} onOpenLink={openLink} onOpenRecall={openSource}
+    <NoteReferenceScope active={active} knowledge={result.knowledge} sourceName={sourceName} onOpenLink={openLink} onOpenRecall={openSource}
       onOpenTarget={target => { void openLink({ text: target.noteId, target }) }}
       onOpen={(source, blockId) => { void openLink({ text: sourceName(source) ?? source.location.path, target: { noteId: source.note.noteId, blockId } }) }}>
       <ReadOnlyBlock content={result.note.content} label="Daily Note, read only" />

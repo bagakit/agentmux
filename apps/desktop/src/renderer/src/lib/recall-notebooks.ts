@@ -21,7 +21,7 @@ function catalogNow() {
   return spatialCatalog(state, scratchTopicsForWorkspace(state.scratchTopicSnapshots, state.config?.workspaces.find(w => w.id === SCRATCH_WORKSPACE_ID)) ?? [])
 }
 
-export function resolveNotebookPageWorkface(page: NotebookPage): NotebookPage {
+export function resolveNotebookPageWorkface<Page extends Pick<NotebookPage, 'resource' | 'workface'>>(page: Page) {
   const state = useAppStore.getState()
   const topics = scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? []
   const { zoneId } = noteResourceReadParams(state, topics, page.resource, page.workface)

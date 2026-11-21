@@ -21,13 +21,15 @@ import { NoteSnapshotSync } from '@agentmux/client-ui/note/note-snapshot-sync'
 import type { NoteInlineLinkAttributes, NoteLinkTarget } from '@agentmux/core/note-links'
 import { bindNoteWikiLink, noteInlineLinkContent, noteWikiTextTokens } from '@agentmux/client-ui/note/note-wikilinks'
 import { useNoteWikiCompletion } from './NoteWikiCompletion'
-import { serializeNoteDocument, type NoteInclude, type NoteBlockReference, type NoteBlockTarget, type NoteDocument } from '@agentmux/client-ui/note/note-document'
+import { recallOriginsForNote, serializeNoteDocument, type NoteInclude, type NoteBlockReference, type NoteBlockTarget, type NoteDocument } from '@agentmux/client-ui/note/note-document'
 import { noteRichContentExtensions } from '@agentmux/client-ui/components/NoteRichContent'
 import { NoteInsertMenu } from '@agentmux/client-ui/components/NoteInsertMenu'
 import { NoteTableTools } from '@agentmux/client-ui/components/NoteTableTools'
 import { NoteBlockAuthors } from '@agentmux/client-ui/components/NoteBlockAuthors'
 import { useAppStore } from '../store'
 import { noteBacklinks, resolveNoteBlock, type NoteKnowledge, type NoteSource } from '../lib/note-knowledge'
+import { useNotebookLibrary } from '../lib/notebook-library'
+import { useSavedNote } from '../lib/saved-note-read'
 import { useNoteSourceTitle } from '../lib/note-source-name'
 import { MONACO_THEME_ID } from '../lib/monaco-theme'
 import { noteRecallCardView } from '../lib/note-recall-card-view'
@@ -46,11 +48,11 @@ const ThemeActionOutdentIcon = semanticIconComponent('action.outdent')
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 
 
-type ReferenceContextValue = { knowledge: NoteKnowledge; trail: readonly string[]; sourceName: (source: NoteSource) => string | undefined; onOpen: (source: NoteSource, blockId: string) => void; onOpenLink?: ((link: NoteLinkOpenRequest) => void) | undefined; onOpenRecall?: ((card: RecallCard) => void) | undefined; onOpenTarget?: (target: NoteBlockTarget) => void }
+type ReferenceContextValue = { active?: boolean | undefined; knowledge: NoteKnowledge; trail: readonly string[]; sourceName: (source: NoteSource) => string | undefined; onOpen: (source: NoteSource, blockId: string) => void; onOpenLink?: ((link: NoteLinkOpenRequest) => void) | undefined; onOpenRecall?: ((card: RecallCard) => void) | undefined; onOpenTarget?: (target: NoteBlockTarget) => void }
 const ReferenceContext = createContext<ReferenceContextValue | null>(null)
 export function NoteReferenceScope({ children, ...scope }: Omit<ReferenceContextValue, 'trail'> & { children: ReactNode }) {
   const parent = useContext(ReferenceContext)
-  return <ReferenceContext.Provider value={{ ...scope, onOpenRecall: scope.onOpenRecall ?? parent?.onOpenRecall, trail: [] }}>{children}</ReferenceContext.Provider>
+  return <ReferenceContext.Provider value={{ ...scope, active: scope.active ?? parent?.active, onOpenRecall: scope.onOpenRecall ?? parent?.onOpenRecall, trail: [] }}>{children}</ReferenceContext.Provider>
 }
 const targetKey = (target: NoteBlockTarget) => JSON.stringify([target.noteId, target.blockId])
 function referenceExtension() {
@@ -94,25 +96,41 @@ function NoteReferenceView({ node }: NodeViewProps) {
   const context = useContext(ReferenceContext)
   const parentResource = useNoteFileResource()
   const reference = node.attrs as NoteBlockReference
-  if (!context) return <NodeViewWrapper className="note-reference" contentEditable={false}>Reference scope is not available.</NodeViewWrapper>
-  if (!reference.target) return <NodeViewWrapper className="note-reference" contentEditable={false}><p className="note-knowledge-notice" role="status">
-    The pasted reference target is unconfirmed. The canonical Note is preserved. Undo or remove this block to continue saving valid content.
-  </p></NodeViewWrapper>
   const target = reference.target
-  const resolution = resolveNoteBlock(context.knowledge, target), key = targetKey(target)
-  const cycle = context.trail.includes(key)
-  const writtenSources = context.knowledge.sources.filter(source => source.note.noteId === target.noteId)
-  const navigationSource = writtenSources.length === 1 ? writtenSources[0]! : resolution.status === 'resolved' ? resolution.source : undefined
+  const page = useNotebookLibrary(state => target ? state.state?.pages[target.noteId] : undefined)
+  const key = target ? targetKey(target) : ''
+  const cycle = context?.trail.includes(key) ?? false
+  const initial = context && target ? resolveNoteBlock(context.knowledge, target) : undefined
+  const writtenSources = context?.knowledge.sources.filter(source => source.note.noteId === target?.noteId) ?? []
+  const showDirectContent = reference.mode === 'embed' || !context?.trail.length
+  const needsRead = Boolean(showDirectContent && context && context.active !== false && !cycle && initial?.status === 'unknown' && writtenSources.length === 0 && page)
+  const { result: observed, retry } = useSavedNote(page, needsRead)
+  if (!context || !initial) return <NodeViewWrapper className="note-reference" contentEditable={false}>
+    <p className="note-knowledge-notice" role="status">{!context ? 'Reference scope is not available.' : 'The pasted reference target is unconfirmed. Its original target is kept.'}</p>
+  </NodeViewWrapper>
+  const original = needsRead && observed && 'knowledge' in observed ? observed.knowledge : undefined
+  const resolution = original ? resolveNoteBlock(original, target) : initial
+  const navigationSource = writtenSources.length === 1 ? writtenSources[0] : resolution.status === 'resolved' ? resolution.source : undefined
+  const knowledge = original ? { ...context.knowledge, sources: [...context.knowledge.sources, ...original.sources],
+    references: [...context.knowledge.references, ...original.references] } : context.knowledge
+  const legacyContainer = resolution.status === 'resolved' && showDirectContent
+    ? recallOriginsForNote(resolution.source.note).get(resolution.block.blockId)?.legacyContainerId : undefined
+  const legacyCard = resolution.status === 'resolved' && legacyContainer ? resolution.source.blocks.get(legacyContainer) : undefined
   return <NodeViewWrapper className={`note-reference note-reference--${reference.mode}`} contentEditable={false}>
     <div className="note-reference__source"><ThemeObjectLinkIcon size={13} /><span>{reference.mode === 'embed' ? 'Embedded block' : 'Block reference'}</span>
       {resolution.status === 'resolved' ? <button type="button" className="note-text-button" title={`${(navigationSource ?? resolution.source).location.workspaceId} · ${(navigationSource ?? resolution.source).location.path} · ${target.blockId}`} aria-label={`Open original block in ${(navigationSource ?? resolution.source).location.workspaceId} · ${(navigationSource ?? resolution.source).location.path} · ${target.blockId}`}
         onClick={() => context.onOpen(navigationSource ?? resolution.source, target.blockId)}>{context.sourceName(navigationSource ?? resolution.source) ?? (navigationSource ?? resolution.source).location.path}<ThemeObjectLinkIcon size={12} /></button>
-        : resolution.status === 'unknown' && context.onOpenTarget ? <button type="button" className="note-text-button" onClick={() => context.onOpenTarget?.(target)}>Open original block <ThemeObjectLinkIcon size={12} /></button> : null}
+        : resolution.status === 'unknown' && (context.onOpenTarget || context.onOpenLink) ? <button type="button" className="note-text-button" onClick={() => {
+          if (context.onOpenTarget) context.onOpenTarget(target)
+          else context.onOpenLink?.({ text: page?.title ?? target.noteId, target })
+        }}>{page?.title ?? 'Open original block'} <ThemeObjectLinkIcon size={12} /></button> : null}
     </div>
     {cycle ? <p className="note-knowledge-notice" role="status">This reference is circular. The original reference is preserved.</p>
-      : resolution.status !== 'resolved' ? <p className="note-knowledge-notice" role="status">{resolution.message}</p>
-      : reference.mode === 'embed' || resolution.block.content.type === 'noteInclude' ? <ReferenceContext.Provider value={{ ...context, trail: [...context.trail, key] }}>
-        <NoteFileContext.Provider value={resolveNoteSourceResource(parentResource, resolution.source.location)}><ReadOnlyBlock content={resolution.block.content} /></NoteFileContext.Provider>
+      : resolution.status !== 'resolved' ? <p className="note-knowledge-notice" role="status">
+        {needsRead && !observed ? 'Reading original block…' : observed && needsRead && 'issue' in observed ? <>{observed.issue} <button type="button" onClick={retry}>Retry original block</button></> : resolution.message}
+      </p>
+      : reference.mode === 'embed' || resolution.block.content.type === 'noteInclude' || showDirectContent && resolution.block.content.type === 'noteCard' || legacyCard ? <ReferenceContext.Provider value={{ ...context, knowledge, trail: [...context.trail, key] }}>
+        <NoteFileContext.Provider value={resolveNoteSourceResource(parentResource, resolution.source.location)}><ReadOnlyBlock content={legacyCard?.content ?? resolution.block.content} /></NoteFileContext.Provider>
       </ReferenceContext.Provider> : <p className="note-reference__excerpt">{resolution.block.text || 'Empty block'}</p>}
   </NodeViewWrapper>
 }
@@ -416,7 +434,7 @@ export function NoteBlockEditor({ note, knowledge, onChange, onOpen, onSave, onI
     else showBlockAction(editor.state.selection.from)
   }
   useEffect(() => { if (editor && !editor.isDestroyed && editor.view.hasFocus()) showSelectedAction() }, [editor, formatting?.from, formatting?.to])
-  return <NoteReferenceScope knowledge={shared?.knowledge ?? knowledge} sourceName={sourceName} onOpen={onOpen} onOpenLink={onOpenLink} onOpenRecall={openRecall.current}><div className="note-editor" data-note-empty={note.content.content?.length === 1 && note.content.content[0]?.type === 'paragraph' && !note.content.content[0].content?.length}>
+  return <NoteReferenceScope active={active} knowledge={shared?.knowledge ?? knowledge} sourceName={sourceName} onOpen={onOpen} onOpenLink={onOpenLink} onOpenRecall={openRecall.current}><div className="note-editor" data-note-empty={note.content.content?.length === 1 && note.content.content[0]?.type === 'paragraph' && !note.content.content[0].content?.length}>
     {mappingIssue && <section className="note-knowledge-notice" aria-label="Incoming update recovery">
       <p>Both drafts are kept. If blocks moved or cannot be matched reliably, compare the drafts and choose which one to continue editing.</p>
       <Button type="button" onClick={() => snapshot.current?.retry()}>Retry incoming update</Button>
