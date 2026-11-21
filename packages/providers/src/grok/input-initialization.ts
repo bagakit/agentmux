@@ -5,15 +5,16 @@ import { isAbsolute } from 'node:path'
 
 const execute = promisify(execFile)
 // Preserve the original argv. Only these root options are known to leave `inspect`
-// as a read-only subcommand; single/resume/prompt/custom wrapper forms stay unknown.
+// as a read-only subcommand. The verified resume target is excluded with the prompt.
 const flags = new Set(['--always-approve', '--no-alt-screen', '--fullscreen', '--minimal', '--no-plan', '--no-subagents', '--disable-web-search', '--verbatim'])
 const values = new Set(['--model', '-m', '--reasoning-effort', '--effort', '--permission-mode', '--leader-socket', '--cwd', '--add-dir'])
-function inspectionArgs(original: readonly string[]): readonly string[] | undefined {
+function inspectionArgs(original: readonly string[], nativeSessionId?: string): readonly string[] | undefined {
   // buildArgs carries its initial prompt in exactly one final `--`, prompt pair.
   // That is launch input, not configuration for a read-only subcommand.
   const separator = original.indexOf('--')
   if (separator >= 0 && separator !== original.length - 2) return
-  const args = separator < 0 ? original : original.slice(0, separator)
+  let args = separator < 0 ? original : original.slice(0, separator)
+  if (nativeSessionId && args[0] === '--resume' && args[1] === nativeSessionId) args = args.slice(2)
   for (let i = 0; i < args.length; i++) {
     const value = args[i]!, split = value.indexOf('='), name = split < 0 ? value : value.slice(0, split)
     if (flags.has(value)) continue
@@ -28,10 +29,12 @@ export async function readGrokInputInitialization(context: {
   args: readonly string[]
   workspacePath: string
   processId?: number
+  nativeHandle?: Readonly<{ kind: string; providerId?: string; sessionId: string }>
   env: Readonly<Record<string, string | undefined>>
   signal?: AbortSignal
 }) {
-  const args = inspectionArgs(context.args)
+  const args = inspectionArgs(context.args, context.nativeHandle?.kind === 'provider' && context.nativeHandle.providerId === 'grok'
+    ? context.nativeHandle.sessionId : undefined)
   const home = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
   // Core supplies the original process environment. An unset optional root belongs
   // to the native CLI; never fill it from the observing Host after reconfiguration.

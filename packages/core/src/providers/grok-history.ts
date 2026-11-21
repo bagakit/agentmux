@@ -34,10 +34,12 @@ export const { grokRecoveryFiles, resolveGrokUpdatesPath, verifyGrokSummaryIdent
   observeGrokSessionHistory, readGrokSessionHistoryPage, readGrokConversationChanges, readGrokSessionHistoryRecord } = history
 
 const status: { readGrokPromptExecutionEvidence: NonNullable<AgentProvider['readPromptExecutionEvidence']>;
-  observeGrokSessionStatus: NonNullable<AgentProvider['observeSessionStatus']> } = grokNativeStatus({
+  observeGrokSessionStatus: NonNullable<AgentProvider['observeSessionStatus']>;
+  readGrokTerminalStartup: NonNullable<AgentProvider['readTerminalStartup']> } = grokNativeStatus({
   AgentMuxError, nativeProcessBirth: (...args) => nativeProcess.nativeProcessBirth(...args),
+  nativeProcessStartedAt: (...args) => nativeProcess.nativeProcessStartedAt(...args),
   nativeProcessFiles: (...args) => nativeProcess.nativeProcessFiles(...args),
   readNativeHistoryBytes: (...args) => nativeHistory.readNativeHistoryBytes(...args), historyTimeoutMs: SESSION_HISTORY_TIMEOUT_MS,
   resolveGrokUpdatesPath, openGrokReader, verifyGrokSummaryIdentity, observeNativeJsonlHistory
 })
-export const { readGrokPromptExecutionEvidence, observeGrokSessionStatus } = status
+export const { readGrokPromptExecutionEvidence, observeGrokSessionStatus, readGrokTerminalStartup } = status

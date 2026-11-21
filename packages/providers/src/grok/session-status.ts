@@ -33,6 +33,7 @@ type NativeJsonlHistoryReader = {
 }
 
 export function grokNativeStatus(services: GrokProcessServices & {
+  nativeProcessStartedAt?(birth: string): number | undefined
   resolveGrokUpdatesPath(input: GrokHistoryTarget): Promise<string>
   openGrokReader(input: AgentProviderSessionHistoryContext): Promise<NativeJsonlHistoryReader>
   observeNativeJsonlHistory(input: AgentProviderSessionHistoryContext & { onChange(value: { kind: 'invalidated' } | { kind: 'unavailable'; code: string; message: string }): void }):
@@ -203,6 +204,50 @@ export function grokNativeStatus(services: GrokProcessServices & {
     return ((await reader.readBeforeChanges())?.end ?? 0) === reader.sourceSizeBytes
   }
 
+  /** Independently recover the original native startup event when its live Hook was missed. */
+  async function readGrokTerminalStartup(context: GrokExecutionContext & { signal: AbortSignal }) {
+    const { nativeHandle, processId, signal } = context
+    if (!processId || nativeHandle?.kind !== 'provider' || nativeHandle.providerId !== 'grok' || !services.nativeProcessStartedAt) return null
+    const birth = await services.nativeProcessBirth(processId, signal), startedAt = services.nativeProcessStartedAt(birth)
+    if (startedAt === undefined) return null
+    const witness = await grokProcessSource({ ...context, nativeHandle }, signal)
+    const original = await source({ ...context, nativeHandle: { ...nativeHandle, transcriptPath: witness.path } }, signal)
+    const reader = await openGrokReader(original.input)
+    try {
+      assertOpenedSource(reader, original)
+      const extent = reader.sourceSizeBytes
+      if (!await completeCut(reader)) return null
+      let before = extent
+      for (let index = 0; index < 64 && before > 0; index++) {
+        const entry = await reader.readBefore(before)
+        if (!entry) break
+        before = entry.start
+        const { params, method, timestamp } = entry.value
+        if (method !== '_x.ai/session/update' || !object(params) || !object(params.update) || params.update.sessionUpdate !== 'hook_execution') continue
+        const update = params.update
+        if (update.event_name !== 'session_start' && update.event_name !== 'session_end') continue
+        const meta = object(params._meta) ? params._meta : undefined
+        if (params.sessionId !== nativeHandle.sessionId || meta?.isReplay === true ||
+            eventSequence(meta, nativeHandle.sessionId) === undefined || update.event_name !== 'session_start' ||
+            typeof timestamp !== 'number' || !Number.isFinite(timestamp) || timestamp * 1000 < startedAt ||
+            !Array.isArray(update.runs) || !update.runs.some(run => object(run) && object(run.status) && run.status.status === 'success') ||
+            update.runs.some(run => !object(run) || !object(run.status) || run.status.blocked === true ||
+              !['success', 'failed', 'skipped'].includes(String(run.status.status)))) return null
+        await reader.verifyUnchanged()
+        if (extent !== reader.sourceSizeBytes) return null
+        const assertCurrent = async (): Promise<void> => {
+          await witness.assertCurrent()
+          const current = await lstat(original.path, { bigint: true })
+          if (!current.isFile() || current.dev !== original.stat.dev || current.ino !== original.stat.ino ||
+              await services.nativeProcessBirth(processId, signal) !== birth) throw new AgentMuxError(
+            'The original native startup source changed.', 'AGENT_NATIVE_STATUS_SOURCE_CHANGED')
+        }
+        return { nativeSessionId: nativeHandle.sessionId, assertCurrent }
+      }
+      return null
+    } finally { await reader.close() }
+  }
+
   async function source(context: GrokExecutionContext, signal: AbortSignal) {
     const handle = context.nativeHandle
     if (handle?.kind !== 'provider' || handle.providerId !== 'grok') throw new AgentMuxError(
@@ -320,5 +365,5 @@ export function grokNativeStatus(services: GrokProcessServices & {
       return { dispose }
     } catch (error) { dispose(); throw error }
   }
-  return { readGrokPromptExecutionEvidence, observeGrokSessionStatus }
+  return { readGrokPromptExecutionEvidence, observeGrokSessionStatus, readGrokTerminalStartup }
 }

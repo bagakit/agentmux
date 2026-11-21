@@ -23,7 +23,7 @@ import { droidNativeHistory } from '@agentmux/providers/droid/native-history'
 import { geminiProvider } from '@agentmux/providers/gemini/provider'
 import { grokAcp, grokProvider } from '@agentmux/providers/grok/provider'
 import { observeGrokSessionHistory, readGrokSessionHistoryPage, readGrokConversationChanges, readGrokSessionHistoryRecord, grokRecoveryFiles,
-  observeGrokSessionStatus, readGrokPromptExecutionEvidence } from './grok-history.js'
+  observeGrokSessionStatus, readGrokPromptExecutionEvidence, readGrokTerminalStartup } from './grok-history.js'
 import { readGrokInputInitialization } from '@agentmux/providers/grok/input-initialization'
 import { createHermesProvider } from './hermes.js'
 import { kimiProvider } from '@agentmux/providers/kimi/provider'
@@ -97,6 +97,7 @@ export function createBuiltInAgentProviders(defineAgentProvider: ProviderFactory
       observeSessionHistory: observeGrokSessionHistory,
       readConversationChanges: readGrokConversationChanges,
       readInputInitialization: readGrokInputInitialization,
+      readTerminalStartup: readGrokTerminalStartup,
       observeSessionStatus: observeGrokSessionStatus,
       readPromptExecutionEvidence: readGrokPromptExecutionEvidence }, {
       ...grokAcp, ownerEntry: new URL('./grok-acp-owner.js', import.meta.url), supportsSteering: true

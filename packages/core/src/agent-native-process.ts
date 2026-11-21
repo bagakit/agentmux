@@ -206,6 +206,14 @@ export async function nativeProcessBirth(processId: number, signal: AbortSignal)
   return processBirthReceipt(value, processId, 'native-process-identity')
 }
 
+/** Compare native lifecycle records to the start time of their kernel-identified writer. */
+export function nativeProcessStartedAt(birth: string): number | undefined {
+  const [platform, , , sec, usec] = JSON.parse(birth) as unknown[]
+  if (platform !== 'darwin' || typeof sec !== 'string' || typeof usec !== 'string') return
+  const at = Number(sec) * 1000 + Math.ceil(Number(usec) / 1000)
+  return Number.isSafeInteger(at) && at > 0 ? at : undefined
+}
+
 function processBirthReceipt(value: unknown, processId: number, type: 'native-process-identity' | 'native-socket-peer' | 'native-process-environment'): string {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw unavailable('The kernel process identity receipt is incomplete.')
   const identity = value as Record<string, unknown>

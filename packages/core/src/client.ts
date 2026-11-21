@@ -8445,6 +8445,37 @@ export class AgentMuxClient {
         operation.agentSessionId === session.agentSessionId && operation.newRun && sameRun(operation.newRun, session.run)))
   }
 
+  private async confirmResumedTerminalStartup(session: AgentMuxAgentSession, run: CtxmuxAdapterRun, signal: AbortSignal): Promise<boolean> {
+    const reader = this.providers.get(session.providerId).readTerminalStartup
+    const handle = session.nativeHandle
+    if (!reader || session.hostId !== 'local' || run.pid === null || run.state.type !== 'running' ||
+        handle?.kind !== 'provider' || session.nativeBinding?.source !== 'semantic-resume-target') return false
+    const epoch = this.connectionEpoch
+    const witness = await reader({ ...this.providerLaunch(session, run), nativeHandle: handle,
+      workspacePath: session.workspacePath, processId: run.pid, signal })
+    if (witness?.nativeSessionId !== handle.sessionId) return false
+    const qualify = async () => {
+      await witness.assertCurrent()
+      const live = await this.kernel.status(run.runId)
+      signal.throwIfAborted()
+      return this.connectionEpoch === epoch && live.state.type === 'running' && live.pid === run.pid
+    }
+    if (!await qualify()) return false
+    let promoted = false
+    const current = await this.registry.update(session.agentSessionId, session.run, saved => {
+      promoted = false
+      if (this.connectionEpoch !== epoch || signal.aborted || !sameNativeHandle(saved.nativeHandle, handle) ||
+          saved.nativeBinding?.source !== 'semantic-resume-target' ||
+          saved.observedNativeHandle && !sameNativeHandle(saved.observedNativeHandle, handle) ||
+          saved.nativeSourceObservation && saved.nativeSourceObservation.state !== 'unknown') return saved
+      const observedAt = Math.max(Date.now(), saved.updatedAt + 1)
+      promoted = true
+      return { ...saved, nativeBinding: { source: 'process-witness', run: { ...saved.run }, observedAt }, updatedAt: observedAt }
+    }, signal)
+    if (promoted) this.publishSession(current)
+    return promoted
+  }
+
   /** Explain only this original startup wait. Native channel/binding facts remain the
    * admission owner; an optional configuration read can never manufacture readiness. */
   private async initialInputWait(session: AgentMuxAgentSession, run: CtxmuxAdapterRun,
@@ -8462,6 +8493,9 @@ export class AgentMuxClient {
     })
     let observed: import('./agent-provider.js').AgentProviderInputInitialization
     try {
+      const started = await observePromptInput(observationSignal,
+        () => this.confirmResumedTerminalStartup(session, run, observationSignal)).catch(() => false)
+      if (started) return null
       observed = await observePromptInput(observationSignal, async () => {
         const frontend = this.terminalFrontendWatches.get(session.agentSessionId)?.frontend
         if (frontend?.run.runId === session.run.runId && frontend.initialization?.blocker) return structuredClone(frontend.initialization.blocker)

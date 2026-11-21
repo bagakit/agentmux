@@ -307,6 +307,11 @@ export type AgentProvider = {
   readPromptExecutionEvidence?(context: AgentProviderPromptExecutionContext): Promise<AgentPromptExecutionEvidence | null>
   /** Optional read-only explanation while the original native start remains unconfirmed. */
   readInputInitialization?(context: AgentProviderInputInitializationContext): Promise<AgentProviderInputInitialization>
+  /** Prove a completed startup event on the exact live process and retained native conversation. */
+  readTerminalStartup?(context: AgentProviderPromptExecutionContext & { signal: AbortSignal }): Promise<{
+    nativeSessionId: string
+    assertCurrent(): Promise<void>
+  } | null>
   /** null is unknown, never unsupported. Retain original activity time; this read does not renew it. */
   readResumedTurnInterruption?(context: AgentProviderResumedTurnInterruptionContext): Promise<AgentPromptExecutionEvidence | null>
   observeSessionStatus?(context: AgentProviderSessionStatusObservationContext): Promise<{ dispose(): void }>
@@ -374,6 +379,7 @@ export type AgentProviderDefinition = {
   preparePromptExecutionTransport?: AgentProvider['preparePromptExecutionTransport']
   readPromptExecutionEvidence?: (context: AgentProviderPromptExecutionContext) => Promise<AgentPromptExecutionEvidence | null>
   readInputInitialization?: (context: AgentProviderInputInitializationContext) => Promise<AgentProviderInputInitialization>
+  readTerminalStartup?: AgentProvider['readTerminalStartup']
   readResumedTurnInterruption?: AgentProvider['readResumedTurnInterruption']
   observeSessionStatus?: (context: AgentProviderSessionStatusObservationContext) => Promise<{ dispose(): void }>
   interaction?: AgentTerminalInteractionProtocol
@@ -615,6 +621,7 @@ export function defineAgentProvider(definition: AgentProviderDefinition): AgentP
     ...(definition.preparePromptExecutionTransport ? { preparePromptExecutionTransport: definition.preparePromptExecutionTransport } : {}),
     ...(definition.readPromptExecutionEvidence ? { readPromptExecutionEvidence: definition.readPromptExecutionEvidence } : {}),
     ...(definition.readInputInitialization ? { readInputInitialization: definition.readInputInitialization } : {}),
+    ...(definition.readTerminalStartup ? { readTerminalStartup: definition.readTerminalStartup } : {}),
     ...(definition.readResumedTurnInterruption ? { readResumedTurnInterruption: definition.readResumedTurnInterruption } : {}),
     ...(definition.observeTerminalFrontend ? { observeTerminalFrontend: definition.observeTerminalFrontend } : {}),
     ...(definition.observeConfiguration ? { observeConfiguration: definition.observeConfiguration } : {}),
