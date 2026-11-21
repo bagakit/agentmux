@@ -140,3 +140,7 @@ JSON, source identity and receipt remain for independent review.
 `node apps/mobile/scripts/fixtures/mobile-product-redesign/capture-ui.mjs --mote-groups` 从实际 MobileApp 的 Mote 目录打开公开群聊，并从群头或 Threads 进入同一个原群内会话。用 390px 暗色及 332px 短浅色检查群名单、建群视图、群消息与引用、受众和写入区。切换成员时核对原会话阅读区，回到公屏时核对原草稿。关闭私有 Chromium 再起一个进程，从原 Threads 位置重新打开同一群，核对主对话和群草稿都从实际 Device 记录恢复。受控数据提供群、消息和成员回执。实际 MobileApp 发送通过公开 Core Unix RPC 和 Host SQLite 的消费者证据见 `test/mobile-mote-groups.test.tsx`。
 
 `--mutation=mote-groups-missing-threads-entry` 只在私有 Renderer 编译中移除 Threads 的群聊入口。公开群视图仍可读，原 Mote 入口检查须失败。
+
+### Topics 管理草稿与原目标
+
+运行 `node apps/mobile/scripts/fixtures/mobile-product-redesign/capture-ui.mjs --topic-organization`。实际私有 MobileApp 中保留「产品与研究」的分类改名草稿后点击「移动 Topic」，核对选择画面同时显示原动作和新目标，再显式切换到原 Topic 的移动表单。由「资料整理」继续原新建草稿时，查看被冻结的「产品与研究」保存目标。采图使用受控目录与 CDP 触摸，不发送保存。准确 RPC、未知提交和真实私有 owner 回读由 `apps/mobile/test/mobile-topic-organization.config.mts` 的实际 App 用例验证。

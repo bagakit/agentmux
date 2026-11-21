@@ -5,7 +5,7 @@ import base from './mobile-web.config.mts'
 
 const root = resolve(import.meta.dirname, '../../..'), mutant = process.env.MOBILE_FORM_MUTANT, report = process.env.MOBILE_FORM_LOADED
 const variants: Record<string, { file: string; before: string; after: string }> = {
-  'ignore-topic-operation': { file: 'apps/mobile/src/topics/MobileTopicOrganization.tsx', before: 'if (local.current.busy || local.current.unknown)', after: 'if (false)' },
+  'ignore-topic-operation': { file: 'apps/mobile/src/topics/MobileTopicOrganization.tsx', before: "if (current.phase === 'saving' || current.phase === 'unknown')", after: 'if (false)' },
   'ignore-original-request': { file: 'apps/mobile/src/recovery/device-workface.ts', before: "if (!sameValue(original, captured)) throw new Error('这个操作标识已用于另一个请求，记录没有被覆盖。')", after: "if (false) throw new Error('这个操作标识已用于另一个请求，记录没有被覆盖。')" },
   'ignore-late-receipt': { file: 'apps/mobile/src/recovery/device-workface.ts', before: "if (!sameValue(original, captured)) throw new Error('操作记录已在别处更新，这次结果没有覆盖它。')\n      if (confirmation === 'confirmed')", after: "if (false) throw new Error('操作记录已在别处更新，这次结果没有覆盖它。')\n      if (confirmation === 'confirmed')" },
   'ignore-unpreserved': { file: 'apps/mobile/src/goals/goal-operation-recovery.tsx', before: "if (!item.saved || current.issue || (current.record.recordId ?? null) !== item.recordId || !record || item.confirmed && record.confirmation !== 'confirmed') return", after: "if (false) return" },

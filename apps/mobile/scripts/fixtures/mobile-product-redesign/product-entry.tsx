@@ -107,6 +107,8 @@ const topicDirectoryRework = new URLSearchParams(location.search).has('topic-dir
 const topicDirectoryPlaceholders = new URLSearchParams(location.search).has('topic-directory-placeholders')
 const topicDirectoryConfidenceOrder = new URLSearchParams(location.search).has('topic-directory-confidence-order')
 const category = { categoryId: 'category-original', title: '产品与研究', hostId: 'host-original', spaceId: 'category-space', directoryPath: fixturePath(topicDirectoryRework ? '实验设计/分类' : 'category'), revision: 'category-revision' }
+const organizationFixture = new URLSearchParams(location.search).has('topic-organization')
+const organizationCategory = { ...category, categoryId: 'category-review', title: '资料整理', spaceId: 'category-review-space' }
 const topic = { topicId: 'topic-original', title: '让小实验更容易开始', summary: '保留依据，把讨论变成可以验证的一步。', hostId: 'host-original', zoneId: 'zone-other', directoryPath: fixturePath('other'), categorySpaceIds: ['category-space'], chatIds: ['tab-result'], spatialRevision: 1 }
 const recoveredDirectoryTopic = { ...topic, title: '小实验的新结论', summary: '依据已经复核。' }
 const topicDirectoryFixture = topicDirectoryRework || topicDirectoryPlaceholders || topicDirectoryConfidenceOrder || new URLSearchParams(location.search).has('topic-directory-search')
@@ -599,6 +601,7 @@ const client = {
           content: '# 合作方式\n\n我们围绕你的原始目标继续讨论，先把事实和未知分清，再选本周能验证的一小步。\n\n- 保留原对象、历史和草稿。\n- 需要你回应时说明具体决定。\n- 结果可阅读、可追溯，再由你决定是否接受。' } } }
     }
     if (method === 'topic.category.ls') {
+      if (organizationFixture) return { categories: [category, organizationCategory], unavailable: [] }
       if (categoryDirectoryObservation === 'pending') await new Promise<void>(resolve => { releaseCategoryDirectory = resolve })
       if (categoryDirectoryObservation === 'unknown') throw Error('原分类目录的连接暂时不可用。')
       if (categoryDirectoryObservation === 'placeholder') {
@@ -612,7 +615,7 @@ const client = {
       return { categories: topicDirectoryFixture ? [category, sameNameCategory] : [category], unavailable: [] }
     }
     if (method === 'topic.ls') {
-      if (!topicDirectoryFixture) return { topics: [topic], unavailable: [] }
+      if (!topicDirectoryFixture) return { topics: organizationFixture && params.categoryId === organizationCategory.categoryId ? [] : [topic], unavailable: [] }
       if (params.categoryId && categoryDirectoryObservation === 'placeholder') throw Error('The exact Topic Category is unavailable. Existing Topics remain available through topic ls.')
       if (params.categoryId) {
         if (scopedTopicDirectoryObservation === 'pending') await new Promise<void>(resolve => { releaseScopedTopicDirectory = resolve })

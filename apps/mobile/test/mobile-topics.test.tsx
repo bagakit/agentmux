@@ -358,7 +358,7 @@ describe('original Topic mobile consumers', () => {
   })
   it('moves the exact Topic at its observed spatial revision to the selected category', async () => {
     const rpc = rpcMock(async () => ({ topic, diskDurability: 'confirmed' })), changed = vi.fn()
-    const { element } = await mount(<MobileTopicOrganization rpc={rpc} category={category} categories={[category]} topic={topic} onChanged={changed} />)
+    const { element } = await mount(<MobileTopicOrganization rpc={rpc} category={category} categories={[category]} topic={{ topic, rpc }} onChanged={changed} />)
     await click(button(element, '移动 Topic'))
     expect(element.querySelector('.mobile-topic-organization > .mobile-topics-actions')).toBeNull()
     await act(async () => { const select = element.querySelector('select')!; select.value = category.categoryId; select.dispatchEvent(new Event('change', { bubbles: true })) })
@@ -373,7 +373,7 @@ describe('original Topic mobile consumers', () => {
     expect(changed).toHaveBeenCalledOnce()
   })
   it('checks an unconfirmed create by its original new Topic ID and allows explicit continuation without inventing another identity', async () => {
-    const rpc = rpcMock(async (method, params) => { if (method === 'topic.create') throw new Error('response lost'); return { topic: { ...topic, topicId: params.topicId }, unavailable: [] } })
+    const rpc = rpcMock(async (method, params) => { if (method === 'topic.create') throw new Error('response lost'); return { topic: null, unavailable: [] } })
     const { element } = await mount(<MobileTopicOrganization rpc={rpc} category={category} categories={[category]} topic={null} onChanged={vi.fn()} />)
     await click(button(element, '新建 Topic')); await input(element.querySelector('input')!, '新 Topic'); await click(button(element, '确认保存'))
     const original = vi.mocked(rpc).mock.calls[0]![1] as { topicId: string }
