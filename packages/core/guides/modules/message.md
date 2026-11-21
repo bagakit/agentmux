@@ -28,7 +28,11 @@ Core owns authenticated messages, ordered delivery, inbox generations and origin
 dispatch threads. Use message ls --direction incoming|outgoing for bounded original metadata
 and body previews; message read --message-id ID retrieves one original body, without
 creating a delivery batch or advancing ack. Keep nextBeforeSequence with the same Host,
-participant and direction. message read --operation-id retains original intake lookup.
+participant and direction. To look up replies to your original outgoing message, use
+`message ls --direction incoming --reply-to MID`. Keep that same MID with the page cursor.
+This reads direct replies from the original peer and thread that have reached this Host.
+Read a returned reply's full body by its own MID.
+message read --operation-id retains original intake lookup.
 Its derived inputOrigin is the exact direct input's original queue position, or null when
 membership cannot be confirmed. It uses only frozen original Run facts, never the current Run;
 reference-only Inbox messages have no direct input position. A notification's separate prompt-key
