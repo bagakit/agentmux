@@ -2,7 +2,10 @@ import { expect, it, vi } from 'vitest'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { AgentMuxError, DurableAgentMuxMessageQueue, connectAgentMuxRpc } from '@agentmux/core'
+import { runSourceObjectCli } from '../../core/test/helpers/source-object-cli.js'
+import { objectCliEnvironment } from '../../core/test/helpers/object-cli-rpc.js'
 import { MoteChatStore } from '../src/mote-chat-store.js'
+import { feishuReactions } from './fixtures/feishu-reactions.js'
 import { moteChatJourneyFixture as journey } from './fixtures/mote-chat-journey.js'
 
 const fixture = (bound = true) => journey(4, 60_000, 'headless', false, 'grok', undefined, bound ? 'bound' : 'unbound')
@@ -42,11 +45,49 @@ it('delivers the authenticated creator to the original logical Main once and kee
   await f.reply('original-main', 'unrelated-main-reply', 'This internal work must stay in the App')
   await f.services.publication!.refresh()
   await new Promise(resolve => setTimeout(resolve, 50))
-  expect(f.feishu!.messageCalls()).toEqual([])
+  expect(f.feishu!.messageCalls().filter(call => !call.path.includes('/reactions'))).toEqual([])
   expect(await f.wire.post(f.message('creator-main'))).toBe(202)
   await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
   expect((await f.records())).toHaveLength(1)
 })
+
+it('adds waiting and delivered reactions to the exact creator input without exporting Main', async () => {
+  const remote = feishuReactions()
+  const f = await journey(4, 60_000, 'headless', false, 'grok', remote.handle, 'bound')
+  const submit = f.submission.getMockImplementation()!
+  const held = Promise.withResolvers<void>()
+  f.submission.mockImplementation(async (...args) => { await held.promise; return await submit(...args) })
+  const event = f.message('main-creator-feedback')
+  const path = '/open-apis/im/v1/messages/message%2Fmain-creator-feedback/reactions'
+  const unrelated = remote.seed(path, 'THUMBSUP', { operator_type: 'user', operator_id: 'another-person' })
+  const posts = () => remote.created.map(reaction => [reaction.path, reaction.reaction_type.emoji_type])
+  expect(await f.wire.post(event)).toBe(202)
+  const record = await f.claimed('main-creator-feedback')
+  const audience = { connectionId: record.connectionId, bindingId: record.input!.author.bindingId, bindingRevision: record.input!.author.bindingRevision }
+  const deliveries = () => f.sdk.call('connection.delivery.ls', audience)
+  try {
+    await vi.waitFor(async () => expect((await deliveries()).deliveries).toMatchObject([{ queryFeedback: { stage: 'received', ingressId: record.ingressId, messageId: record.externalMessageId }, receipt: { state: 'confirmed' } }]), { timeout: 4000 })
+    expect(f.inner.kernel.input).not.toHaveBeenCalled()
+    expect(posts()).toEqual([[path, 'OneSecond']])
+  } finally { held.resolve() }
+  await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledOnce())
+  await vi.waitFor(() => expect(posts()).toEqual([[path, 'OneSecond'], [path, 'Get']]), { timeout: 7000 })
+  await vi.waitFor(() => expect(remote.calls.filter(call => call.method === 'DELETE').map(call => call.path)).toEqual([path + '/reaction-2']), { timeout: 7000 })
+  expect(remote.active).toEqual([unrelated, remote.created[1]])
+  const delivered = (await deliveries()).deliveries.find(effect => effect.queryFeedback?.stage === 'dispatched')!
+  expect(await f.sdk.call('connection.delivery.inspect', { operationId: delivered.operationId })).toMatchObject({
+    delivery: { queryFeedback: { stage: 'dispatched', messageId: record.externalMessageId }, mapping: { reactionId: 'reaction-3' }, receipt: { state: 'confirmed' } }
+  })
+  const result = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpoint.path, 'connection', 'delivery', 'inspect', '--operation-id', delivered.operationId],
+    objectCliEnvironment(f.root), '', 20_000, new URL('../../core/test/fixtures/a2a-resumed-inbox/source-loader.mjs', import.meta.url))
+  expect(result.code, result.stdout + result.stderr).toBe(0)
+  expect(JSON.parse(result.stdout).result.delivery).toMatchObject({ operationId: delivered.operationId, mapping: { reactionId: 'reaction-3' } })
+  expect(await f.wire.post(event)).toBe(202)
+  await f.reply('original-main', 'unrelated-main-after-feedback', 'This unrelated reply stays local')
+  await f.services.publication!.refresh()
+  expect(f.feishu!.messageCalls()).toEqual(remote.calls)
+  expect(posts()).toHaveLength(2)
+}, 30000)
 
 it('starts one Main for concurrent original creator messages and skips a missing first Executor', async () => {
   const f = await fixture(false)
