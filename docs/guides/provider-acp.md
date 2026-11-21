@@ -11,9 +11,15 @@ amux agent provider probe --host HOST --runtime RUNTIME --executor EXECUTOR \
 
 Antigravity 新建 Agent 的 **Interaction** 选项提供 **Terminal** 和 **ACP**，默认是 Terminal。使用 CLI 时，将 `{"interaction":"acp"}` 作为 `agent open --launch-options` 的 JSON 输入，使用原 Executor 和明确的显示位置。用 `amux agent open --help` 查看该位置可用的参数。
 
+DeepSeek Harness 使用 `dsh --profile acp` 启动。Kiro CLI 和 Oh My Pi 默认以 Terminal 启动，也可在 **Interaction** 选择 ACP，对应 `kiro-cli acp` 和 `omp --mode acp`。各 Provider 使用原 Executor 的命令、配置和账号环境。[DeepSeek Harness CLI](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) · [Kiro CLI](https://kiro.dev/docs/reference/cli-commands/) · [Oh My Pi CLI](https://github.com/can1357/oh-my-pi/blob/main/docs/cli-reference.md)
+
+注册包装命令时，如果它只接收 Terminal，在 `settings executors register` 的 `config` 中声明 `"terminalOnly": true`。原 Host 的 Executor 发现会回读该限制，只给这个 Executor 保留 Terminal 和仍适用的启动选项。Provider 目录继续列出该 Provider 自身提供的通道。该声明只约束新建 Agent，已保存会话沿原启动配置恢复。
+
 ### 运行与恢复
 
 选择 ACP 启动后，沿原 Session 的输入、权限和 Activity 入口使用。首次登录前 `agent provider probe` 可以确认原可执行文件的握手能力，并另外返回会话服务的认证状态。未确认的开场消息保留原输入记录，采用后可从原操作查询回执。
+
+原 ACP 连接接入后，当前 Run 的状态会显示可观察的 Activity 和原生权限回答能力。运行中的 Activity 和磁盘保有的历史分别读取。ACP 写入有独立回执，回合完成仍以原 prompt 回包为准。
 
 会话提供模型、推理力度或模式等选项时，输入框的 **Session settings** 显示原生当前值和可选项。切换完成以原会话返回的整组配置为准。CLI 可用 `amux agent configuration inspect --host HOST --session SESSION --run RUN` 读取原选项和修订，用 `amux agent configuration set --input FILE` 提交该原 Run 的选择。回执未知时，用 `inspect --operation-id OPERATION` 查询原操作。
 
