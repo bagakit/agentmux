@@ -21,7 +21,7 @@ if (process.env.SCHEDULE_PROBE_COMMAND_DIR) watch(process.env.SCHEDULE_PROBE_COM
     const dataPath = path.replace('.request.json','.data.json'); await writeFile(dataPath,JSON.stringify(request.params))
     let response
     try {
-      const result = await runCli(process.execPath, [process.env.SCHEDULE_PROBE_CLI, 'schedule', request.action, '--data', dataPath], {
+      const result = await runCli(process.execPath, [process.env.SCHEDULE_PROBE_CLI, 'schedule', ...request.action.split(' '), '--data', dataPath], {
         env: { ...process.env, AGENTMUX_RPC_ENDPOINT: process.env.SCHEDULE_PROBE_ENDPOINT }, timeout: 15000
       })
       response = { code: 0, body: JSON.parse(result.stdout.trim().split('\n').at(-1)) }

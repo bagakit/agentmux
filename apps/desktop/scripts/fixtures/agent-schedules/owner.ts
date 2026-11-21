@@ -52,7 +52,11 @@ const loops = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(
   const outcome = await deliverContinuousProgress(runtime, ...args)
   if (process.env.SCHEDULE_PROBE_DROP_RECEIPT === '1') return 'unknown'
   return outcome
-}, () => Number(process.env.SCHEDULE_PROBE_NOW), (loop, tickId, now, signal) => runtime.observeContinuousProgress(loop, tickId, now, signal), { saveFutureIntent: (loop, active, context) => runtime.saveFutureIntent(loop, active, context), authorizeFutureIntent: (target, context) => runtime.authorizeFutureIntent(target, context) }, undefined, () => readSchedulePlugins(state))
+}, () => Number(process.env.SCHEDULE_PROBE_NOW), (loop, tickId, now, signal) => runtime.observeContinuousProgress(loop, tickId, now, signal), {
+  saveFutureIntent: (loop, active, context) => runtime.saveFutureIntent(loop, active, context),
+  authorizeFutureIntent: (target, context) => runtime.authorizeFutureIntent(target, context),
+  ...(runtime.readHistory ? { readHistory: runtime.readHistory } : {})
+}, undefined, () => readSchedulePlugins(state))
 await loops.start()
 const server = new AgentMuxControlServer({ socketPath: join(process.env.AGENTMUX_RUNTIME_DIRECTORY!, 'schedule.sock'), schedules: loops, coreClients: () => [{ hostId: 'local', client }] })
 await server.start()

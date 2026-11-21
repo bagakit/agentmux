@@ -13,9 +13,10 @@ const root = resolve(import.meta.dirname, '../../..'), fixture = join(root, 'app
 const taskIndex = process.argv.indexOf('--task'), task = taskIndex < 0 ? 'calendar' : process.argv[taskIndex + 1]
 if (task === 'presentation' || task === 'ui') { await (await import('./verify-agent-schedules-ui.mjs')).verifyScheduleUi(); process.exit(process.exitCode ?? 0) }
 if (task === 'checkin') { await (await import('./verify-agent-schedules-check-in.mjs')).verifyScheduleCheckIn(); process.exit(process.exitCode ?? 0) }
-assert(['calendar', 'timers', 'subscriptions'].includes(task), 'Choose calendar, timers, or subscriptions.')
+assert(['calendar', 'timers', 'subscriptions', 'subscription-results'].includes(task), 'Choose calendar, timers, subscriptions or subscription-results.')
 const timerTask = task === 'timers'
-const subscriptionTask = task === 'subscriptions'
+const resultTask = task === 'subscription-results'
+const subscriptionTask = resultTask || task === 'subscriptions'
 const evidence = join(root, '.tmp/agent-schedules', task); await mkdir(evidence, { recursive: true })
 const sha = text => createHash('sha256').update(text).digest('hex')
 const vitest = join(require.resolve('vitest/package.json'), '..', 'vitest.mjs'), config = join(fixture, 'vitest.config.mjs')
@@ -39,6 +40,7 @@ async function tests(label, filter, mutationEnv = {}) {
 }
 const sourceFiles = ['packages/core/src/types.ts','packages/core/src/client.ts','packages/core/src/prompt-submission.ts','packages/core/src/agent-session-store.ts','packages/core/src/hosted-client-contract.ts','packages/core/src/hosted-client.ts','packages/core/src/hosted-runtime-service.ts','packages/core/src/headless-runtime.ts','packages/core/src/public-rpc-client.ts','packages/core/src/public-rpc-server.ts','packages/core/src/continuous-progress.ts','packages/core/src/continuous-progress-scheduler.ts','packages/core/src/agent-schedule.ts','packages/core/src/public-rpc-schedules.ts','packages/core/src/schedule-cli.ts','packages/core/src/public-rpc.ts','packages/core/src/public-rpc-service.ts','packages/core/src/rpc-native-codec.ts','packages/core/src/agentmux-cli-commands.ts','packages/core/src/index.ts','packages/core/src/schedule-calendar.ts','apps/host/src/continuous-progress-loop-manager.ts','apps/host/src/continuous-progress-loop-store.ts','apps/host/src/continuous-progress-delivery.ts','apps/host/src/goal-runtime.ts','apps/host/src/goals.ts','apps/host/src/host.ts','apps/desktop/src/main/runtime-controller.ts','apps/desktop/src/main/desktop-host.ts','apps/desktop/src/main/index.ts','apps/desktop/src/main/ipc.ts','apps/desktop/src/main/ipc-sender-trust.ts','apps/desktop/src/renderer/src/components/ContinuousProgressControl.tsx','apps/desktop/src/renderer/src/lib/api.ts','apps/desktop/src/preload/index.ts','apps/desktop/src/shared/contracts.ts']
 if (subscriptionTask) sourceFiles.push('packages/core/src/agent-plugin.ts', 'packages/core/src/agent-schedule-plugin.ts', 'packages/core/protocols/schedule-input.amux.prompt.md', 'apps/host/src/schedule-plugins.ts')
+if (resultTask) sourceFiles.push('packages/core/src/schedule-result.ts', 'packages/core/src/scheduled-prompt-history.ts', 'apps/host/src/scheduled-input-source.ts')
 const sourceBindings = await Promise.all(sourceFiles.map(async path => ({ path, sha256: sha(await readFile(join(root,path))) })))
 const testFiles = ['apps/desktop/test/agent-schedules.test.ts','apps/desktop/test/continuous-progress-loop-manager.test.ts','apps/desktop/test/continuous-progress-loop-store.test.ts','packages/core/test/client-submit-prompt-run-binding.test.ts','packages/core/test/continuous-progress.test.ts','packages/core/test/continuous-progress-scheduler.test.ts','packages/core/test/schedule-cli-discovery.test.ts','packages/core/test/helpers/object-cli-rpc.ts','apps/desktop/scripts/fixtures/agent-schedules/vitest.config.mjs','apps/desktop/scripts/fixtures/agent-schedules/isolate-core.mjs','apps/desktop/scripts/fixtures/agent-schedules/owner.ts','apps/desktop/scripts/fixtures/agent-schedules/native-agent.mjs','apps/desktop/scripts/fixtures/agent-schedules/electron.ts','apps/desktop/scripts/fixtures/agent-schedules/cli.ts','tsconfig.base.json','apps/desktop/tsconfig.json','packages/core/package.json']
 const testBindings = await Promise.all(testFiles.map(async path => ({ path, sha256: sha(await readFile(join(root,path))) })))
@@ -80,6 +82,10 @@ const subscriptionMutations = [
     to: 'const definition = registry.scheduleDefinition(registry.scheduleCatalog().find(entry => entry.reference.scheduleId === request.definition.scheduleId)?.reference ?? request.definition)',
     filter: 'exact offered definition snapshot', name: 'subscription-definition-identity' }
 ]
+if (resultTask) subscriptionMutations.push({
+  file: 'apps/host/src/continuous-progress-loop-manager.ts', from: '|| input.runId !== reporter.runId)', to: ')',
+  filter: 'publishes a result only for the confirmed original reporting Run', name: 'subscription-result-wrong-run'
+})
 for (const mutation of privateOnly ? [] : subscriptionTask ? subscriptionMutations : timerTask ? mutations.filter(mutation => mutation.name.startsWith('relative-') || mutation.name.startsWith('minute-')) : mutations) {
   const path = join(root, mutation.file), source = await readFile(path, 'utf8')
   assert.equal(source.split(mutation.from).length, 2, 'Exact production mutation must be unique: ' + mutation.name)
@@ -156,7 +162,7 @@ const stop = async child => { if (child && child.exitCode === null && child.sign
 const boot = async env => { owner = spawn(process.execPath, [join(evidence, 'owner.mjs')], { env, stdio: ['ignore','pipe','pipe','ipc'] }); return await waitReady(owner) }
 const cliJournal = []
 const cli = async (env, action, data, fail = false) => {
-  const args = [shippingCli, 'schedule', action]
+  const args = [shippingCli, 'schedule', ...action.split(' ')]
   if (data !== undefined) {
     const input = join(privateRoot, 'request-' + globalThis.crypto.randomUUID() + '-' + action + '.json')
     await writeFile(input, JSON.stringify(data))
@@ -168,12 +174,13 @@ const cli = async (env, action, data, fail = false) => {
 }
 const check = async checkAt => { const reply = once(owner, 'message'); owner.send(checkAt === undefined ? 'check' : { checkAt }); return (await reply)[0] }
 const managedCliJournal = []
-const managedCli = async (action, params) => {
+const managedCli = async (action, params, fail = false) => {
   const prefix = join(state,'actions',String(managedCliJournal.length)), pending = prefix+'.pending.json', requestPath = prefix+'.request.json', responsePath = prefix+'.response.json'
   await writeFile(pending,JSON.stringify({ action,params })); await rename(pending,requestPath)
   const deadline=Date.now()+20000; let response
   while (!response) { try { response=JSON.parse(await readFile(responsePath,'utf8')) } catch(error) { if(error.code!=='ENOENT' && !(error instanceof SyntaxError)) throw error; if(Date.now()>deadline) throw new Error('Private native managed CLI receipt timed out'); await new Promise(r=>setTimeout(r,20)) } }
-  assert.equal(response.code,0,'Actual authenticated Agent CLI result'); managedCliJournal.push({ action,params,result:response.body }); return response.body
+  assert.equal(response.code === 0, !fail, 'Actual authenticated Agent CLI result: ' + JSON.stringify(response.body))
+  managedCliJournal.push({ action,params,result:response.body }); return response.body
 }
 let restart
 try {
@@ -225,10 +232,31 @@ try {
   const originalOperation = unknown.result.schedule.pendingCompletion.operationId
   const nativeBefore = await readFile(join(state, 'native-input.ndjson'), 'utf8')
   assert(nativeBefore.includes(marker), 'Real private native provider received the original input'); await writeFile(join(evidence,'native-input.ndjson'),nativeBefore)
+  let occurrenceResult
+  if (resultTask) {
+    assert(nativeBefore.includes('amux schedule result publish --help'), 'The original scheduled Agent received its AMUX result guide')
+    const input = unknown.result.schedule.lastInputRef
+    assert(input, 'The original input reference was retained')
+    const reference = { scheduleId: schedule.loopId, occurrenceAt: input.futureIntent.occurrenceAt,
+      inputOperationId: input.inputKey.attemptId ?? input.inputKey.submissionId }
+    const report = { reference, result: { kind: 'method-candidate', problem: 'A stale project decision was applied.',
+      method: 'Read the latest confirmed decision within the current workface before acting.',
+      scope: 'Project decisions recorded in this workface.', falsifier: 'A similar decision in another workface must not change the current work.',
+      sources: ['work-evidence.md#decision-3'] } }
+    assert.equal((await cli(overdue, 'result publish', report, true)).error.code, 'CONTROL_PERMISSION_DENIED')
+    assert.equal((await managedCli('result publish', { ...report, reference: { ...reference, inputOperationId: 'other-input' } }, true)).error.code, 'SCHEDULE_INPUT_SOURCE_UNCONFIRMED')
+    occurrenceResult = (await managedCli('result publish', report)).result.record
+    assert.deepEqual(occurrenceResult.reference, reference)
+    assert.deepEqual(occurrenceResult.result, report.result)
+    assert.equal(occurrenceResult.author.runId, savedSession.run.runId)
+    assert.deepEqual((await managedCli('result publish', report)).result.record, occurrenceResult)
+    assert.equal((await managedCli('result publish', { ...report, result: { kind: 'no-candidate', reason: 'Changed result' } }, true)).error.code, 'SCHEDULE_RESULT_CONFLICT')
+  }
   await stop(owner)
   const c = await boot({ ...overdue, SCHEDULE_PROBE_DROP_RECEIPT: '' }); assert.notEqual(b.pid, c.pid)
   assert.equal(c.borrowed, true); assert.equal(b.hostedOwner.runtimeId, c.hostedOwner.runtimeId); assert.notEqual(b.hostedOwner.ownerInstanceId, c.hostedOwner.ownerInstanceId)
   const recovered = await cli(overdue, 'inspect', { operationId: originalOperation }); assert.equal(recovered.result.schedule.pendingCompletion.operationId, originalOperation); assert.equal(recovered.result.schedule.status, 'paused')
+  if (occurrenceResult) assert.deepEqual((await cli(overdue, 'result read', occurrenceResult.reference)).result.record, occurrenceResult)
   await check(); assert.equal(await readFile(join(state, 'native-input.ndjson'), 'utf8'), nativeBefore, 'Unknown receipt restart never blindly resends')
   await cli(overdue, 'resume', { scheduleId: schedule.loopId, expectedRevision: 1, operationId: 'private-resume' }); await check()
   assert.equal(await readFile(join(state, 'native-input.ndjson'), 'utf8'), nativeBefore, 'Explicit original-operation reconciliation does not duplicate native input')
@@ -281,6 +309,7 @@ try {
     await cli(overdue, 'resume', { scheduleId: schedule.loopId, expectedRevision: 4, operationId: 'private-rejected' }, true)
   }
   const hostedWire = await readFile(join(state, 'hosted-invocations.ndjson'), 'utf8'), invocations = hostedWire.trim().split('\n').map(line => JSON.parse(line))
+  if (occurrenceResult) assert.deepEqual((await cli(overdue, 'result read', occurrenceResult.reference)).result.record, occurrenceResult, 'Cancelled subscriptions retain the original result')
   assert(invocations.some(item => item.method === 'saveAgentFuturePromptIntent' && item.args[0].intentId === schedule.futureIntentId && item.args[0].active === true), 'Actual Main borrowed client delegates the saved intent')
   assert(invocations.some(item => item.method === 'submitAgentPrompt' && item.args[0].expectedFutureIntent?.intentId === schedule.futureIntentId), 'Actual Main borrowed client delegates the same future occurrence')
   assert(invocations.some(item => item.method === 'saveAgentFuturePromptIntent' && item.args[0].intentId === schedule.futureIntentId && item.args[0].active === false), 'Cancel converges the original Host admission')

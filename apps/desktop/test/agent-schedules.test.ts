@@ -21,7 +21,8 @@ const stamp = (text: string) => Date.parse(text)
 const managers: ContinuousProgressLoopManager[] = [], dirs: string[] = []
 afterEach(async () => { await Promise.all(managers.splice(0).map(m => m.stop())); await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))) })
 function deferred() { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r }); return { promise, resolve } }
-async function owner(onTick: LoopTickHandler = async () => 'sent', save = async (_loop: ContinuousProgressLoop, _active: boolean, _context?: AgentMuxRpcCallContext) => {}, authorize = async () => {}, inspectInput?: FutureProgressInputOwner['inspectInput'], readPlugins?: () => Promise<{ registry: ReturnType<typeof createDefaultAgentMuxPluginRegistry>; issues: string[] }>) {
+async function owner(onTick: LoopTickHandler = async () => 'sent', save = async (_loop: ContinuousProgressLoop, _active: boolean, _context?: AgentMuxRpcCallContext) => {}, authorize = async () => {}, inspectInput?: FutureProgressInputOwner['inspectInput'], readPlugins?: () => Promise<{ registry: ReturnType<typeof createDefaultAgentMuxPluginRegistry>; issues: string[] }>,
+  readHistory?: FutureProgressInputOwner['readHistory']) {
   const dir = await mkdtemp(_hygiene_fixturePath("tmp/am-schedule-unit-")); dirs.push(dir)
   const store = new ContinuousProgressLoopStore(join(dir, 'loops.json'))
   const intents: Record<string, { operationId: string; prompt: string; message: { userContent: string }; active: boolean }> = {}
@@ -31,7 +32,7 @@ async function owner(onTick: LoopTickHandler = async () => 'sent', save = async 
     return { session: { ...target, run: { runId: 'run' }, promptCompletionAdmission: { submissionId: 'old-input', completionId: '["run",1]', operationId: 'old-input', startByte: 0, endByte: 1 }, semanticStatus: status, futurePromptIntents: intents, ...(permission ? { pendingInteraction: pendingPermission } : {}) },
       observation: observeAgent({ process: 'running', status, timelineCapability: 'complete-events', awaitingRequest: permission, terminalCapabilityUnverified: false }, now), inputOccupied: occupied, inputByte: missing ? null : 0, tickId, now }
   }
-  const inputs: FutureProgressInputOwner = { saveFutureIntent: async (loop, active, context) => { await save(loop, active, context); intents[loop.futureIntentId!] = { operationId: loop.creationOperationId!, prompt: loop.prompt, message: { userContent: loop.prompt }, active } }, authorizeFutureIntent: authorize,
+  const inputs: FutureProgressInputOwner = { saveFutureIntent: async (loop, active, context) => { await save(loop, active, context); intents[loop.futureIntentId!] = { operationId: loop.creationOperationId!, prompt: loop.prompt, message: { userContent: loop.prompt }, active } }, authorizeFutureIntent: authorize, ...(readHistory ? { readHistory } : {}),
     ...(inspectInput ? { inspectInput, inspectFutureIntent: async (loop: ContinuousProgressLoop) => ({ active: intents[loop.futureIntentId!]?.active === true }) } : {}),
     observeCheckIn: async (_target, at) => ({ known: true, human: { id: 'original-human', createdAt: at - 36 * 3_600_000 } }) }
   const open = (storage: ContinuousProgressLoopStore) => {
@@ -64,6 +65,39 @@ describe('civil calendar', () => {
 })
 
 describe('original schedule owner', () => {
+  it('publishes a result only for the confirmed original reporting Run and preserves it across restart', async () => {
+    const knownRun = 'exact-result-run'
+    const h = await owner(undefined, undefined, undefined, undefined, undefined, async (_loop, { from }) => ({
+      coverage: 'recorded-inputs', nextCursor: null,
+      entries: [{ occurrenceAt: from, operationId: 'original-work-input', runId: knownRun, delivery: 'native-admitted',
+        nativeResult: { state: 'unknown' }, recap: null }]
+    }))
+    const catalog = await h.manager.call('schedule.catalog', {})
+    const definition = catalog.definitions[0]!.reference
+    const { schedule } = await h.manager.call('schedule.subscribe', { target, definition, operationId: 'result-subscription' })
+    const reference = { scheduleId: schedule.loopId, occurrenceAt: schedule.nextCheckAt, inputOperationId: 'original-work-input' }
+    const request = { reference, result: { kind: 'method-candidate' as const, problem: 'The stale work index misrouted a task.',
+      method: 'Open the latest confirmed source for the exact work.', scope: 'Decisions for this workface.', falsifier: 'Replay a similarly named decision from another workface.',
+      sources: ['work-evidence.md#decision-3'] } }
+    const reader = { principal: { kind: 'user' as const, id: 'person' } }
+    const reporter = (runId: string) => ({ caller: { agentSessionId: target.agentSessionId, capability: 'fixture' },
+      scheduleReporter: { agentSessionId: target.agentSessionId, hostId: target.hostId, runId } })
+    const wrong = await h.manager.call('schedule.result.publish', request, reporter('replacement-run')).then(() => 'accepted', error => error.code)
+    expect(wrong).toBe('SCHEDULE_INPUT_SOURCE_UNCONFIRMED')
+    await expect(h.manager.call('schedule.result.publish', request, reader)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+    const savedResult = await h.manager.call('schedule.result.publish', request, reporter(knownRun))
+    expect(savedResult).toMatchObject({ diskDurability: 'confirmed', record: { ...request, definition, author: { runId: knownRun } } })
+    await expect(h.manager.call('schedule.result.publish', { ...request, result: { kind: 'no-candidate', reason: 'Changed result' } }, reporter(knownRun)))
+      .rejects.toMatchObject({ code: 'SCHEDULE_RESULT_CONFLICT' })
+    expect(await h.manager.call('schedule.result.publish', request, reporter(knownRun))).toEqual(savedResult)
+    await h.manager.call('schedule.cancel', { scheduleId: schedule.loopId, expectedRevision: 1, operationId: 'cancel-result-subscription' })
+    await h.manager.stop()
+    const reopened = h.reopen()
+    await reopened.start()
+    expect(await reopened.call('schedule.result.read', reference, reader)).toEqual({ record: savedResult.record })
+    expect(await reopened.call('schedule.result.read', { ...reference, inputOperationId: 'another-input' }, reader)).toEqual({ record: null })
+  })
+
   it('only subscribes the exact offered definition snapshot and retains original retry after a plugin change', async () => {
     const definition = { id: 'review', title: 'A third-party review', description: 'Review open work.', defaultTiming: { everyMs: 60_000 }, prompt: 'Review the original work.' }
     let version = '1.0.0'
