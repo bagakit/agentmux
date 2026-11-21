@@ -76,7 +76,7 @@ export async function preparePrivateNotesIsolation({ root, privateHome, environm
   return { locator, directory: notes.directory }
 }
 
-export function desktopFixture({ desktopRoot, root, privateHome, environment, children, connections, waitFor, packagedApplication, beforeRuntimePrepare }) {
+export function desktopFixture({ desktopRoot, root, privateHome, environment, children, connections, waitFor, packagedApplication, unpackedExecutable, beforeRuntimePrepare }) {
   const require = createRequire(join(desktopRoot, 'package.json'))
   return async function launch(label, seed, { expectRuntimeUnavailable } = {}) {
     await preparePrivateNotesIsolation({ root, privateHome, environment })
@@ -90,7 +90,7 @@ export function desktopFixture({ desktopRoot, root, privateHome, environment, ch
       assert.equal(process.env[name], undefined, `Private launch inherited ${name}`)
     }
     const readyFile = join(root, `ready-${label}.json`), report = join(root, 'seed-report.json')
-    const executable = packagedApplication ? join(packagedApplication, 'Contents/MacOS/AgentMux') : require('electron')
+    const executable = packagedApplication ? join(packagedApplication, 'Contents/MacOS/AgentMux') : unpackedExecutable ?? require('electron')
     const args = ['--inspect-brk=0', ...(packagedApplication ? [] : [join(desktopRoot, 'out/main/index.js')]), '--remote-debugging-port=0', `--user-data-dir=${environment.AGENTMUX_DESKTOP_USER_DATA}`]
     const child = spawn(executable, args, {
       cwd: desktopRoot, detached: true, stdio: ['ignore', 'ignore', 'pipe'],

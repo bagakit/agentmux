@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
@@ -10,28 +11,45 @@ import { click, desktopFixture } from './fixtures/settings-cli/desktop.mjs'
 import { fixturePath } from './lib/fixture-values.mjs'
 import { readPackageIdentity } from './package-identity.mjs'
 import { listProbeProcesses, signalOwnedProbeProcess, stopProbeProcesses } from './probe-process.mjs'
+import { copyRuntimePayload, inspectRuntimeApplicationPayload } from './runtime-application-payload.mjs'
 
 const [appInput, expectedCommit, evidenceInput] = process.argv.slice(2)
 assert.ok(appInput && /^[0-9a-f]{40}$/u.test(expectedCommit) && evidenceInput,
-  'Pass one signed AgentMux.app, its complete source commit, and a new evidence directory.')
-const executable = 'Contents/MacOS/AgentMux'
-const app = await realpath(appInput)
-const identity = await readPackageIdentity(app)
-assert.equal(identity.sourceCommit, expectedCommit)
+  'Pass a signed AgentMux.app or --built, its complete source commit, and a new evidence directory.')
+const built = appInput === '--built'
+const app = built ? undefined : await realpath(appInput)
+const repository = resolve(import.meta.dirname, '../../..')
 const exec = promisify(execFile)
+const git = async (...args) => (await exec('git', args, { cwd: repository })).stdout.trim()
+const hashFile = async file => createHash('sha256').update(await readFile(file)).digest('hex')
+const desktopBuild = join(repository, 'apps/desktop')
+const buildIdentity = async () => {
+  assert.equal(await git('status', '--porcelain'), '', 'Use a clean verification checkout')
+  const rendererDirectory = join(desktopBuild, 'out/renderer')
+  const renderer = JSON.parse(await readFile(join(rendererDirectory, 'release.json'), 'utf8'))
+  const files = Object.keys(renderer.files).filter(file => /\.(?:css|html|js)$/u.test(file))
+  assert.ok(files.includes('index.html') && files.some(file => file.endsWith('.css')) && files.some(file => file.endsWith('.js')),
+    'The normal Renderer build includes its entry, styles and scripts')
+  for (const file of files) assert.equal(await hashFile(join(rendererDirectory, file)), renderer.files[file], file)
+  return { sourceCommit: await git('rev-parse', 'HEAD'), rendererRelease: renderer.id,
+    mainSha256: await hashFile(join(desktopBuild, 'out/main/index.js')), rendererFiles: Object.fromEntries(files.map(file => [file, renderer.files[file]])) }
+}
+const identity = built ? await buildIdentity() : await readPackageIdentity(app)
+assert.equal(identity.sourceCommit, expectedCommit)
 const evidence = resolve(evidenceInput)
 await mkdir(resolve(evidence, '..'), { recursive: true })
 await mkdir(evidence)
 const root = await realpath(await mkdtemp(fixturePath('tmp/amx-cr-')))
-const candidate = join(root, 'AgentMux.app'), desktopRoot = join(candidate, 'Contents/Resources/app')
+const candidate = built ? undefined : join(root, 'AgentMux.app')
+const desktopRoot = built ? join(root, 'payload') : join(candidate, 'Contents/Resources/app')
 const privateHome = join(root, 'home'), userData = join(root, 'user-data'), runtime = join(root, 'runtime')
 const codexHome = join(privateHome, 'codex')
 const workspace = join(root, 'work'), workspaceId = 'private-composer', cli = join(root, 'private-agent')
 const draft = 'Original unsent Composer draft survives restart'
 const children = new Set(), connections = new Set()
 const q = JSON.stringify
-const receipt = { package: identity, passed: false, processes: [], phase: 'prepare',
-  boundary: 'Two ordinary Desktop generations from one signed package, private workbench and real ctxmux Run. The CLI is a private fixture, not a vendor TUI. The user App and its profile are outside this proof.' }
+const receipt = { ...(built ? { build: identity } : { package: identity }), passed: false, processes: [], phase: 'prepare',
+  boundary: `Two ordinary Desktop generations from one ${built ? 'local production build' : 'signed package'}, private workbench and real ctxmux Run. The CLI is a private fixture, not a vendor TUI. The user App and its profile are outside this proof.` }
 const waitFor = async (label, read) => {
   const until = Date.now() + 20_000
   while (Date.now() < until) {
@@ -41,10 +59,10 @@ const waitFor = async (label, read) => {
   }
   throw new Error(`Private Composer proof timed out: ${label}`)
 }
-let rpc, hosted
+let rpc, hosted, executable
 
 async function quit(probe) {
-  try { await probe.main.evaluate("process.getBuiltinModule('module').createRequire(process.resourcesPath + '/app/package.json')('electron').app.quit()") }
+  try { await probe.main.evaluate(`process.getBuiltinModule('module').createRequire(${q(join(desktopRoot, 'package.json'))})('electron').app.quit()`) }
   catch (error) { receipt.quitReply = error.message }
   probe.main.close(); probe.cdp.close()
   await waitFor('ordinary Main exit', () => probe.child.exitCode !== null || probe.child.signalCode !== null)
@@ -60,7 +78,7 @@ async function unregisterPrivateHost() {
   assert.equal(definitions.length, 1, 'The private proof must have a single Host registration')
   const definition = JSON.parse((await exec('/usr/bin/plutil', ['-convert', 'json', '-o', '-', join(userData, definitions[0])])).stdout)
   assert.equal(definitions[0], `${definition.Label}.plist`)
-  assert.deepEqual(definition.ProgramArguments, [join(candidate, executable), join(desktopRoot, 'out/main/agentmux-host.js'), '--store', join(userData, 'agent-sessions.json')])
+  assert.deepEqual(definition.ProgramArguments, [executable, join(desktopRoot, 'out/main/agentmux-host.js'), '--store', join(userData, 'agent-sessions.json')])
   assert.equal(definition.EnvironmentVariables.AGENTMUX_RUNTIME_DIRECTORY, runtime)
   assert.equal((await exec('/bin/launchctl', ['managername'])).stdout.trim(), 'Aqua')
   assert.equal((await exec('/bin/launchctl', ['manageruid'])).stdout.trim(), String(process.getuid()))
@@ -73,10 +91,21 @@ async function unregisterPrivateHost() {
 }
 
 try {
-  await exec('/bin/cp', ['-cR', app, candidate], { timeout: 90_000 })
-  assert.deepEqual(await readPackageIdentity(candidate), identity)
-  await exec('/usr/bin/codesign', ['--verify', '--deep', '--strict', candidate], { timeout: 45_000 })
-  receipt.executableSha256 = createHash('sha256').update(await readFile(join(candidate, executable))).digest('hex')
+  if (built) {
+    await mkdir(desktopRoot)
+    await copyRuntimePayload(await inspectRuntimeApplicationPayload(repository), desktopRoot,
+      { commit: identity.sourceCommit, tree: await git('rev-parse', 'HEAD^{tree}') })
+    assert.equal(await hashFile(join(desktopRoot, 'out/main/index.js')), identity.mainSha256)
+    for (const [file, digest] of Object.entries(identity.rendererFiles)) {
+      assert.equal(await hashFile(join(desktopRoot, 'out/renderer', file)), digest, file)
+    }
+  } else {
+    await exec('/bin/cp', ['-cR', app, candidate], { timeout: 90_000 })
+    assert.deepEqual(await readPackageIdentity(candidate), identity)
+    await exec('/usr/bin/codesign', ['--verify', '--deep', '--strict', candidate], { timeout: 45_000 })
+  }
+  executable = built ? createRequire(join(desktopBuild, 'package.json'))('electron') : join(candidate, 'Contents/MacOS/AgentMux')
+  receipt.executableSha256 = await hashFile(executable)
   for (const dir of [privateHome, userData, workspace, runtime]) await mkdir(dir)
   await mkdir(codexHome)
   await writeFile(cli, '#!/bin/sh\nif [ "$1" = --version ]; then echo "codex-cli 0.159.2"; exit 0; fi\nstty -echo -icanon\nprintf "Private Composer shell ready\\r\\n"\nexec /bin/cat\n', { mode: 0o700 })
@@ -89,6 +118,7 @@ try {
   // Clear caller, endpoint, debug and injection variables before the existing proof launcher starts a private App.
   const sandboxEnvironment = Object.fromEntries(Object.keys(process.env).filter(name => /^(AGENTMUX_|CTXMUX_|ELECTRON_)|^NODE_OPTIONS$/u.test(name)).map(name => [name, undefined]))
   const launch = desktopFixture({ desktopRoot, root, privateHome, children, connections, waitFor, packagedApplication: candidate,
+    unpackedExecutable: built ? executable : undefined,
     environment: { ...sandboxEnvironment, HOME: privateHome, CODEX_HOME: codexHome,
       AGENTMUX_DESKTOP_USER_DATA: userData, AGENTMUX_RUNTIME_DIRECTORY: runtime, AGENTMUX_STATE_DIRECTORY: join(runtime, 'state'),
       AGENTMUX_MESSAGE_QUEUE_PATH: join(root, 'messages.ndjson') } })
@@ -145,6 +175,13 @@ try {
   const restoredRun = await observeRun()
   assert.equal(restoredRun.pid, originalRun.pid, 'A new process cannot substitute for the original healthy Run')
   receipt.restored = { draft, healthyRun: { runId: restoredRun.runId, pid: restoredRun.pid } }
+  const actions = `${scope} [role="group"][aria-label="Message actions"]`
+  assert.equal(await second.cdp.evaluate(`(() => {
+    const group = document.querySelector(${q(actions)})
+    const targets = group && [...group.querySelectorAll(':scope > button')]
+    return targets?.length === 2 && targets.every(target => target.getClientRects().length > 0)
+  })()`), true, 'Original workface shows both action segments after restart')
+  receipt.restored.messageActionSegments = 2
   const mailbox = `${scope} .composer__mailbox`
   await click(second.cdp, mailbox)
   const panel = `${scope} .composer-mailbox:popover-open`
@@ -167,6 +204,7 @@ try {
   const { owner } = await rpc.call('runtime.owner.identity', { expectedRuntimeId: originalOwner.runtimeId })
   assert.ok((await listProbeProcesses(-1, root)).includes(owner.processId), 'The private Runtime endpoint must name a process owned by this proof')
   receipt.restored.runtimeId = owner.runtimeId
+  if (built) assert.deepEqual(await buildIdentity(), identity)
   receipt.phase = 'cleanup'
   receipt.passed = true
 } catch (error) {
@@ -187,6 +225,9 @@ try {
     receipt.cleanup.remaining = await listProbeProcesses(-1, root)
     if (!receipt.passed) {
       for (const file of await readdir(root)) if (file.endsWith('-desktop.stderr.txt')) await copyFile(join(root, file), join(evidence, file))
+      await copyFile(join(userData, 'agentmux-host.log'), join(evidence, 'agentmux-host.log')).catch(error => {
+        if (error.code !== 'ENOENT') throw error
+      })
     }
     if (!errors.length && !receipt.cleanup.remaining.length) {
       await rm(root, { recursive: true })
