@@ -210,9 +210,9 @@ it.each(['local', 'external'] as const)('Goal progress reads only its changed Go
     }
     expect(synchronousCancellation).toBe(true)
     release.resolve()
-    expect(await outcome).toMatchObject({ error: { name: 'AbortError' } })
+    expect(await outcome).toMatchObject({ error: { message: 'Goal goal-a: blocked; review the original Goal.' } })
     expect(nativeInputs).toBe(0)
-    expect(await manager.listGoals('goal-a')).toMatchObject([{ loopId: loop.loopId, status: 'paused' }])
+    expect(await manager.listGoals('goal-a')).toMatchObject([{ loopId: loop.loopId, status: 'paused', lastDecision: 'Goal goal-a: blocked; review the original Goal.' }])
     expect(manager.list({ hostId: 'local', agentSessionId: 'unrelated-session' })).toMatchObject([{ loopId: unrelated.loopId, status: 'active' }])
   } finally { release.resolve(); off() }
 })

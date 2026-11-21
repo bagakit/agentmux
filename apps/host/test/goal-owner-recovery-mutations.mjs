@@ -39,7 +39,7 @@ export const goalOwnerRecoveryMutations = {
   'memory-ack': { pattern: 'public create retries', edits: [[manager,
     '          await this.persist(original.loopId)\n          return { loop: this.require(original.loopId), diskDurability:',
     '          return { loop: this.require(original.loopId), diskDurability:']] },
-  'startup-rejection-latched': { pattern: 'repaired load|failed startup saves', edits: [[manager,
+  'startup-rejection-latched': { pattern: 'repaired load|failed startup loads', edits: [[manager,
     'if (this.started === starting) this.started = undefined', 'if (false && this.started === starting) this.started = undefined']] },
   'unrelated-index-scan': { pattern: 'without reading unrelated published history|Goal progress reads only', edits: [
     ...observers.map(path => [path, 'const complete = this.revision < 0 || !changes || snapshot.revision !== this.revision + 1', 'const complete = true']),

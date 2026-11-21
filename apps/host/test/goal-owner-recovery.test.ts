@@ -164,12 +164,12 @@ it('a repaired load is retried through the same public owner without restarting 
   expect(f.submitAgentPrompt).not.toHaveBeenCalled()
 })
 
-it('failed startup saves can retry while concurrent and successful starts share one scheduler', async () => {
+it('failed startup loads can retry while concurrent and successful starts share one scheduler without rewriting unchanged loops', async () => {
   const root = await directory(), store = ContinuousProgressLoopStore.forUserData(root)
   const entered = deferred(), release = deferred(), originalLoad = store.load.bind(store)
-  const load = vi.spyOn(store, 'load').mockImplementation(async () => { entered.resolve(); await release.promise; return originalLoad() })
-  const originalSave = store.save.bind(store), unavailable = new Error('Initial save unavailable')
-  const save = vi.spyOn(store, 'save').mockRejectedValueOnce(unavailable).mockImplementation(originalSave)
+  const unavailable = new Error('Initial load unavailable')
+  const load = vi.spyOn(store, 'load').mockImplementationOnce(async () => { entered.resolve(); await release.promise; throw unavailable }).mockImplementation(originalLoad)
+  const save = vi.spyOn(store, 'save')
   const timer = vi.spyOn(globalThis, 'setInterval'), tick = vi.fn(async () => 'skipped' as const)
   const manager = new ContinuousProgressLoopManager(store, tick, () => 0, async () => ({}) as ContinuousProgressObservation)
   cleanup.push(() => manager.stop())
@@ -182,7 +182,7 @@ it('failed startup saves can retry while concurrent and successful starts share 
   expect(manager.start()).toBe(recovered)
   await expect(recovered).resolves.toBeUndefined()
   expect(manager.start()).toBe(recovered)
-  expect(load).toHaveBeenCalledTimes(2); expect(save).toHaveBeenCalledTimes(2)
+  expect(load).toHaveBeenCalledTimes(2); expect(save).not.toHaveBeenCalled()
   expect(timer).toHaveBeenCalledTimes(1); expect(tick).not.toHaveBeenCalled()
 })
 
@@ -190,11 +190,16 @@ it.each(['never-started', 'failed-load', 'failed-save'] as const)('stop releases
   const root = await directory(), store = ContinuousProgressLoopStore.forUserData(root), release = vi.fn()
   const original = new Error('Original startup failure')
   if (mode === 'failed-load') vi.spyOn(store, 'load').mockRejectedValue(original)
-  if (mode === 'failed-save') vi.spyOn(store, 'save').mockRejectedValue(original)
+  if (mode === 'failed-save') vi.spyOn(store, 'save').mockRejectedValueOnce(original)
   const manager = new ContinuousProgressLoopManager(store, async () => 'skipped', () => 0, async () => ({}) as ContinuousProgressObservation, undefined,
     { read: async () => null, subscribe: () => release, inspectInitial: async () => 'unconfirmed' })
   cleanup.push(() => manager.stop())
-  if (mode !== 'never-started') await expect(manager.start()).rejects.toBe(original)
+  if (mode === 'failed-load') await expect(manager.start()).rejects.toBe(original)
+  if (mode === 'failed-save') {
+    await manager.start()
+    await expect(manager.stop()).rejects.toBe(original)
+    expect(release).toHaveBeenCalledTimes(1)
+  }
   await expect(manager.stop()).resolves.toBeUndefined()
   await manager.stop()
   expect(release).toHaveBeenCalledTimes(1)
