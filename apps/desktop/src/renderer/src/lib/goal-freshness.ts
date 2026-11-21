@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { isCurrentGroundingAccepted } from '@agentmux/demand/goals'
 import type { GoalFreshnessPreferences } from '@agentmux/host/goals-preferences'
 import type { DemandRecord } from './global-demand-board'
 
@@ -13,8 +14,8 @@ export type GoalFreshness = {
 
 export const GOAL_FRESHNESS_LABELS = { fresh: 'Fresh', aging: 'Aging', stale: 'Stale', history: 'In history' } as const
 
-export function goalFreshness(goal: Pick<DemandRecord, 'createdAt' | 'updatedAt' | 'status' | 'plan' | 'planState'>, policy: GoalFreshnessPreferences, now: number): GoalFreshness {
-  const finished = goal.status === 'done' || goal.status === 'cancelled'
+export function goalFreshness(goal: Pick<DemandRecord, 'createdAt' | 'updatedAt' | 'status' | 'alignment' | 'grounding' | 'plan' | 'planState'>, policy: GoalFreshnessPreferences, now: number): GoalFreshness {
+  const finished = goal.status === 'cancelled' || (goal.status === 'done' && isCurrentGroundingAccepted(goal.alignment, goal.grounding))
   const start = finished ? goal.updatedAt : goal.createdAt
   const tickets = goal.planState?.total ?? goal.plan?.nodes.filter(node => !node.cancelled).length ?? 1
   const extraDays = Math.ceil(policy.daysPerDoubling * Math.log2(Math.max(1, tickets)))

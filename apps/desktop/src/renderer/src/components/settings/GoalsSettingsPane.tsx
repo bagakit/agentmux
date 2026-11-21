@@ -9,7 +9,6 @@ import { useGoalsPrompts } from './GoalsPromptDrafts'
 import { GoalsCommonActionsSettings } from './GoalsCommonActionsSettings'
 import '../../styles/settings-workflows.css'
 
-
 const freshnessFields = [
   ['agingDays', 'Aging after'],
   ['staleDays', 'Stale after'],
@@ -88,8 +87,8 @@ export function GoalsSettingsPane({ config, preferences, onSave, onSaveFreshness
           <span>{choice === 'list' ? 'List' : 'Board'}</span>
         </label>)}
       </fieldset>
-      <label className="browser-automation-toggle" data-settings-field="finished-goals"><Switch checked={finished.value} onChange={event => finished.setValue(event.target.checked)} aria-label="Show finished goals by default" />
-        <span><strong>Show finished goals by default</strong><small>Open the Goals view with the first page of older finished goals already visible.</small></span>
+      <label className="browser-automation-toggle" data-settings-field="finished-goals"><Switch checked={finished.value} onChange={event => finished.setValue(event.target.checked)} aria-label="Expand history by default" />
+        <span><strong>Expand history by default</strong><small>Open the Goals view with the first page of older finished goals already visible.</small></span>
       </label>
     </section>
     <section className="settings-group" data-settings-field="goal-supervisor">

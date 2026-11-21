@@ -49,7 +49,7 @@ export const goalsSettingsModule = {
   subpages: [{ field: 'goal-workflows', title: 'Workflows', description: 'Choose a plan template, reviewer and dispatch limits.' }],
   searchTargets: [
     { id: 'starting-view', title: 'Starting view', keywords: 'goals default list board' },
-    { id: 'finished-goals', title: 'Show finished goals by default', keywords: 'done cancelled history' },
+    { id: 'finished-goals', title: 'Expand history by default', keywords: 'show finished done cancelled history' },
     { id: 'goal-freshness', title: 'Goal freshness', keywords: 'corruption aging stale retention archive history days complexity' },
     { id: 'goal-supervisor', title: 'Supervisor for new goals', keywords: 'requesting agent PMO supervisor requester' },
     { id: 'goals-common-actions', title: 'Goals common actions', keywords: 'default custom requests order reference collapsed expanded prompt library' },
@@ -57,6 +57,6 @@ export const goalsSettingsModule = {
     { id: 'goal-workflow-reviewer', title: 'Independent Ticket review', keywords: 'reviewer Host Runtime Session delivery' },
     { id: 'goal-workflow-budget', title: 'Workflow dispatch limits', keywords: 'budget concurrency attempts slots' },
   ],
-  savedSummary: config => { const saved = resolveGoalsPreferences(config.goals); return `${saved.defaultView === 'board' ? 'Board' : 'List'} · ${saved.showFinished ? 'Including finished' : 'Active goals'}` },
+  savedSummary: config => { const saved = resolveGoalsPreferences(config.goals); return `${saved.defaultView === 'board' ? 'Board' : 'List'} · ${saved.showFinished ? 'History expanded' : 'History collapsed'}` },
   Pane: GoalsPane
 } as const satisfies SettingsModule

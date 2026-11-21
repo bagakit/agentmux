@@ -91,18 +91,18 @@ export function GlobalBoardSurface() {
   const filteredDemands = useMemo(() => scopedDemands.filter(demand => freshness.get(demand.id)?.stage !== 'history'), [scopedDemands, freshness])
   const allGroups = useMemo(() => groupGoals(scopedDemands, id => Boolean(acknowledgementFeedback[id]?.failure), id => retainedStarts[id]), [scopedDemands, acknowledgementFeedback, retainedStarts])
   const defaultGroups = useMemo(() => {
-    if (filteredDemands === scopedDemands) return allGroups
     const visible = new Set(filteredDemands)
     return allGroups.map(group => ({ ...group, goals: group.goals.filter(goal => visible.has(goal)) })).filter(group => group.goals.length)
-  }, [allGroups, scopedDemands, filteredDemands])
+  }, [allGroups, filteredDemands])
   // Finished keeps its discoverable total; older matches render only in the paged history.
   const workflowGroups = useMemo(() => allGroups.flatMap(group => group.stage === 'finished' ? [group] : defaultGroups.filter(item => item.stage === group.stage)), [allGroups, defaultGroups])
   const groups = useMemo(() => stageFilter ? defaultGroups.filter(group => group.stage === stageFilter) : defaultGroups, [defaultGroups, stageFilter])
   const visibleDemands = stageFilter ? groups[0]?.goals ?? [] : filteredDemands
   const history = useMemo(() => (stageFilter ? allGroups.find(group => group.stage === stageFilter)?.goals ?? [] : scopedDemands)
     .filter(goal => freshness.get(goal.id)?.stage === 'history'), [allGroups, freshness, scopedDemands, stageFilter])
-  const shownHistory = useMemo(() => history.slice(0, historyLimit), [history, historyLimit])
-  function loadHistory() { setHistoryLimit(limit => Math.min(history.length, limit + historyPageSize)) }
+  const firstHistoryPage = stageFilter === 'finished' || statusFilter === 'done' || statusFilter === 'cancelled' || goalQuery.trim() ? historyPageSize : 0
+  const shownHistory = useMemo(() => history.slice(0, Math.max(historyLimit, firstHistoryPage)), [history, historyLimit, firstHistoryPage])
+  function loadHistory() { setHistoryLimit(limit => Math.min(history.length, Math.max(limit, firstHistoryPage) + historyPageSize)) }
   function loadHistoryFromButton() {
     const first = history[shownHistory.length]
     loadHistory()
@@ -204,7 +204,7 @@ export function GlobalBoardSurface() {
         onShowGoals={() => { setView('list'); queueMicrotask(() => surfaceRef.current?.querySelector<HTMLButtonElement>('[data-surface-mode="list"]')?.focus()) }}
         onClearConditions={clearConditions} /> : <>
         {view === 'board' && projectedDemands.length > 0 ? <GoalBoardWorkflow groups={workflowGroups} selected={stageFilter}
-          onSelect={value => { setStageFilter(current => current === value ? null : value); if (value === 'finished') setHistoryLimit(limit => Math.max(limit, historyPageSize)) }} /> : null}
+          onSelect={value => setStageFilter(current => current === value ? null : value)} /> : null}
         <div className={`goals-collection goals-collection--${view}`} role="region" aria-label="Global goals" onScroll={event => {
           const scroller = event.currentTarget
           if (scroller.scrollTop > 0 && shownHistory.length < history.length && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 100) loadHistory()
