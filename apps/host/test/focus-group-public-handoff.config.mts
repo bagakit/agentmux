@@ -12,9 +12,9 @@ export default defineConfig({ ...original, plugins: [...(original.plugins ?? [])
     if (inverse && inverse !== 'omit-focus-note') throw Error('Unknown Focus public source inverse')
     let loaded = source
     if (inverse && path === 'packages/core/src/agent-input-submit.ts') {
-      const anchor = 'input.focusTask ? focusTaskHandoffNote(input.focusTask) : undefined'
+      const anchor = 'return focusTaskHandoffNote(input.focusTask)'
       if (source.split(anchor).length !== 2) throw Error('Expected one original Focus note combiner')
-      loaded = source.replace(anchor, 'undefined')
+      loaded = source.replace(anchor, "return ''")
     }
     if (process.env.AGENTMUX_FOCUS_GROUP_PUBLIC_FACTS) appendFileSync(process.env.AGENTMUX_FOCUS_GROUP_PUBLIC_FACTS,
       JSON.stringify({ kind: 'loaded-production-prompt', path, sha256: createHash('sha256').update(source).digest('hex'),
