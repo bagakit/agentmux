@@ -47,14 +47,14 @@ function createAntigravityProvider(defineAgentProvider: ProviderFactory): AgentP
   const { catalog: seed, planLocalHooks, ...provider } = antigravityProvider({
     formatHookToolOutput, hookToolFields, hookCommandTimeout, runScopedHookCommand
   })
-  const { assertAntigravityHistorySource, readAntigravitySessionHistoryPage, readAntigravityConversationChanges } =
+  const { readAntigravitySessionHistoryPage, readAntigravityConversationChanges } =
     antigravityNativeHistory<NativeText, AgentProviderSessionHistoryContext, AgentSessionHistoryItem,
       ProviderConversationChangesContext, ProviderConversationChangesPage, NativeJsonlHistoryReader>({
       ...historyServices, nativeTextHasSpeech, nativeTextTrim, nativeTextBetween, readNativeConversationChanges
     })
   const { discoverAntigravityNativeSession, observeAntigravitySessionHistory } =
     antigravityNativeSession<AgentProviderSessionHistoryObservation, AgentProviderSessionHistoryObservationContext>({
-      AgentMuxError, nativeProcessBirth, nativeProcessFiles, observeNativeJsonlHistory, assertAntigravityHistorySource
+      AgentMuxError, nativeProcessBirth, nativeProcessFiles, observeNativeJsonlHistory
     })
   return defineAgentProvider(withManagedAcp({
     ...provider,

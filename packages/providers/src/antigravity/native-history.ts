@@ -1,33 +1,8 @@
-import { basename, dirname, join } from 'node:path'
 import type {
   NativeHistoryItem, NativeHistoryPart, NativeHistoryReadBudget, NativeHistoryReaderContext, NativeHistoryTarget,
   NativeHistoryText, NativeJsonlHistoryReader, NativeJsonlHistoryServices
 } from '../jsonl-history-services.js'
-
-const ANTIGRAVITY_COMPACT_TRANSCRIPT_FILE = 'transcript.jsonl'
-const ANTIGRAVITY_FULL_TRANSCRIPT_FILE = 'transcript_full.jsonl'
-const ANTIGRAVITY_SYSTEM_DIR = '.system_generated'
-const ANTIGRAVITY_LOGS_DIR = 'logs'
-
-export function antigravityConversationIdFromTranscriptPath(filePath: string): string | null {
-  const segments = filePath.split(/[\\/]+/).filter(Boolean)
-  const transcriptIndex = segments.length - 1
-  const filename = segments[transcriptIndex]
-  if (
-    (filename !== ANTIGRAVITY_COMPACT_TRANSCRIPT_FILE && filename !== ANTIGRAVITY_FULL_TRANSCRIPT_FILE) ||
-    segments[transcriptIndex - 1] !== ANTIGRAVITY_LOGS_DIR ||
-    segments[transcriptIndex - 2] !== ANTIGRAVITY_SYSTEM_DIR
-  ) {
-    return null
-  }
-  return segments[transcriptIndex - 3] ?? null
-}
-
-export function antigravityFullTranscriptCompanion(path?: string): string | undefined {
-  if (path && basename(path) === ANTIGRAVITY_COMPACT_TRANSCRIPT_FILE) {
-    return join(dirname(path), ANTIGRAVITY_FULL_TRANSCRIPT_FILE)
-  }
-}
+import { antigravityTranscriptSource } from './transcript-source.js'
 
 type HistoryTarget = Pick<NativeHistoryTarget, 'source'> & { transcriptPath?: string }
 type HistoryContext = HistoryTarget & { limit: number; signal: AbortSignal }
@@ -47,12 +22,6 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
 }) {
   const { AgentMuxError, NativeJsonlHistoryReader, isNativeText, nativeJsonStringify, nativeTextConcat, nativeTextHasSpeech,
     nativeTextTrim, nativeTextBetween, readNativeConversationChanges } = services
-
-  function assertAntigravityHistorySource(context: HistoryTarget): void {
-    if (context.transcriptPath && antigravityConversationIdFromTranscriptPath(context.transcriptPath) !== context.source.nativeSessionId) {
-      throw new AgentMuxError('Antigravity transcript does not establish this exact native Session.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
-    }
-  }
 
   async function extractAntigravityUserRequest(content: NativeHistoryText<Text>, signal: AbortSignal): Promise<NativeHistoryText<Text>> {
     return nativeTextTrim(await nativeTextBetween(content, '<USER_REQUEST>', '</USER_REQUEST>', signal))
@@ -276,8 +245,7 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
     context: Context
   ) {
     const budget: NativeHistoryReadBudget = { bytesRead: 0, startedAt: Date.now() }
-    assertAntigravityHistorySource(context)
-    const fullPath = antigravityFullTranscriptCompanion(context.transcriptPath)
+    const { companion: fullPath } = antigravityTranscriptSource(context, AgentMuxError)
 
     const primaryReader = await NativeJsonlHistoryReader.open(context, budget)
     try {
@@ -287,8 +255,7 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
       while (rawEntries.length < context.limit) {
         const entry = await primaryReader.readPrevious()
         if (!entry) break
-        if (!entry.value || typeof entry.value !== 'object' || Array.isArray(entry.value)) continue
-        const record = entry.value as Record<string, unknown>
+        const record = entry.value
         rawEntries.push({ record, start: entry.start })
 
         const truncated = Array.isArray(record.truncated_fields) && record.truncated_fields.length > 0
@@ -332,7 +299,6 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
         if (fullReader) {
           try {
             while (resolvedFull.size < neededFullSteps.size) {
-              context.signal.throwIfAborted()
               let fullEntry: { value: Record<string, unknown>; start: number } | null
               try {
                 fullEntry = await fullReader.readPrevious()
@@ -414,9 +380,8 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
   }
 
   async function readAntigravityConversationChanges(context: Changes): Promise<ChangesPage> {
-    assertAntigravityHistorySource(context)
     // A compact page can depend on a second file. A single append cut only describes the full source.
-    if (!context.transcriptPath || antigravityFullTranscriptCompanion(context.transcriptPath)) {
+    if (antigravityTranscriptSource(context, AgentMuxError).companion) {
       throw new AgentMuxError('This Antigravity source does not establish a single full transcript changes cut. Existing history and Agent input remain available.', 'AGENT_CONVERSATION_CHANGES_UNSUPPORTED')
     }
     const reader = await NativeJsonlHistoryReader.open(context)
@@ -426,5 +391,5 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
     } finally { await reader.close() }
   }
 
-  return { assertAntigravityHistorySource, readAntigravitySessionHistoryPage, readAntigravityConversationChanges }
+  return { readAntigravitySessionHistoryPage, readAntigravityConversationChanges }
 }

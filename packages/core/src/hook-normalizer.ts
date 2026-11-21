@@ -158,6 +158,8 @@ export type AgentNativeHookSpecification = {
     sessionIdKeys: readonly string[]
     transcriptPathKeys?: readonly string[]
     requireTranscriptPath?: boolean
+    /** Another native representation of this Session; only the existing locator remains bound. */
+    matchesTranscriptCompanion?: (retained: string, reported: string, nativeSessionId: string) => boolean
   }
   /**
    * **这个 Provider 的事件名从哪来。** 声明原生 hook、且由 AgentMux 写配置（`explicit-managed`）的
@@ -328,27 +330,6 @@ function toolAwaitsUser(specification: AgentNativeHookSpecification, toolName: s
       (rule.state === 'waiting' || rule.state === 'blocked') &&
       (rule.toolNames?.includes(lower) ?? false)
   )
-}
-
-function nativeHandle(
-  providerId: AgentProviderId,
-  specification: AgentNativeHookSpecification,
-  payload: Record<string, unknown>
-): AgentNativeSessionHandle | undefined {
-  const definition = specification.nativeHandle
-  if (!definition) return undefined
-  const sessionId = sessionIdField(payload, definition.sessionIdKeys)
-  if (!sessionId) return undefined
-  const transcriptPath = definition.transcriptPathKeys
-    ? transcriptPathField(payload, definition.transcriptPathKeys)
-    : undefined
-  if (definition.requireTranscriptPath && !transcriptPath) return undefined
-  return {
-    kind: 'provider',
-    providerId: providerId,
-    sessionId,
-    ...(transcriptPath ? { transcriptPath } : {})
-  }
 }
 
 function timelineItem(
@@ -595,9 +576,14 @@ export function normalizeNativeHook(
   const childSubject = declaredSubject ? declaredSubject.kind === 'child' : nativeHookHasSubagentSubject(specification, eventName, payload)
   // The payload's own child identity says who spoke, even before roster membership confirms the child.
   const childSpeaker = childSubject || nativeHookHasSubagentSubject(specification, eventName, payload)
-  const incomingId = sessionIdField(payload, specification.nativeHandle?.sessionIdKeys ?? [])
-  const incomingPath = transcriptPathField(payload, specification.nativeHandle?.transcriptPathKeys ?? [])
+  const locator = specification.nativeHandle
+  const incomingId = sessionIdField(payload, locator?.sessionIdKeys ?? [])
+  const reportedPath = transcriptPathField(payload, locator?.transcriptPathKeys ?? [])
   const currentHandle = context.nativeHandle
+  const retainedPath = currentHandle?.kind === 'provider' && currentHandle.providerId === envelope.providerId &&
+    currentHandle.sessionId === incomingId ? currentHandle.transcriptPath : undefined
+  const incomingPath = incomingId && reportedPath && retainedPath && reportedPath !== retainedPath &&
+    locator?.matchesTranscriptCompanion?.(retainedPath, reportedPath, incomingId) ? retainedPath : reportedPath
   const knownLocatorChanged = currentHandle !== undefined && (
     currentHandle.kind !== 'provider' || currentHandle.providerId !== envelope.providerId ||
     (incomingId !== undefined && incomingId !== currentHandle.sessionId) ||
@@ -645,7 +631,10 @@ export function normalizeNativeHook(
     // 诊断带的是**原始**事件名：一条 Core 没认出来的事件，唯一有用的线索就是 Provider 到底叫它什么。
     detail: eventName
   }
-  const handle = mainSubject ? nativeHandle(envelope.providerId, specification, payload) : undefined
+  const handle = mainSubject && incomingId && (!locator?.requireTranscriptPath || incomingPath)
+    ? { kind: 'provider' as const, providerId: envelope.providerId, sessionId: incomingId,
+      ...(incomingPath ? { transcriptPath: incomingPath } : {}) }
+    : undefined
   // usage 由 hook 命令进程读 transcript 后并进 payload；normalizer 只把它校验回结构化用量，绝不自己读文件。
   // 缺席（Provider 不报 usage、非收尾事件、读失败）时它就是 undefined，一路缺席到 UI。
   const turnUsage = mainSubject ? parseTurnUsage(payload[HOOK_PAYLOAD_USAGE_KEY]) ?? undefined : undefined

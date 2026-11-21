@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { ANTIGRAVITY_LAUNCH_OPTIONS } from './launch-options.js'
+import { sameAntigravityTranscriptPair } from './transcript-source.js'
 
 export function acceptsAntigravityV1VersionTwo(result: Readonly<Record<string, unknown>>): boolean {
   const identity = result.agentInfo
@@ -68,7 +69,8 @@ function nativeHook(services: ProviderHookServices<'antigravity'>) {
     ],
     nativeHandle: {
       sessionIdKeys: ['conversationId', 'conversation_id', 'session_id', 'sessionId'],
-      transcriptPathKeys: ['transcript_path', 'transcriptPath']
+      transcriptPathKeys: ['transcript_path', 'transcriptPath'],
+      matchesTranscriptCompanion: sameAntigravityTranscriptPair
     }
   } as const
 }

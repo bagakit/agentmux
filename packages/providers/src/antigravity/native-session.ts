@@ -1,8 +1,9 @@
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import { antigravityFullTranscriptCompanion } from './native-history.js'
-type DiscoveryContext = { processId: number; signal: AbortSignal }
+import { antigravityTranscriptPath, antigravityTranscriptSource, sameAntigravityTranscriptPair } from './transcript-source.js'
+type DiscoveryContext = { processId: number; signal: AbortSignal
+  nativeHandle?: { kind: string; providerId?: string; sessionId: string; transcriptPath?: string } | undefined }
 type NativeProcessFile = {
   processId: number
   processGroup: number
@@ -17,10 +18,6 @@ type ObserverHandle = { dispose(): void }
 const conversationId = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const presenceName = new RegExp('^(' + conversationId + ')\\.lock$', 'iu')
 const nativeId = new RegExp('^' + conversationId + '$', 'iu')
-
-function nativeTranscriptPath(root: string, id: string): string {
-  return join(root, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl')
-}
 
 /** The original ACP startup selects its native profile before returning the conversation ID. */
 export function antigravityAcpTranscriptPath(home: string, args: readonly string[], id: string): string | undefined {
@@ -39,7 +36,7 @@ export function antigravityAcpTranscriptPath(home: string, args: readonly string
   }
   if (isAbsolute(appDirectory)) return undefined
   const geminiRoot = isAbsolute(geminiDirectory) ? geminiDirectory : join(home, geminiDirectory || '.gemini')
-  return nativeTranscriptPath(join(geminiRoot, appDirectory || 'antigravity-cli'), id)
+  return antigravityTranscriptPath(join(geminiRoot, appDirectory || 'antigravity-cli'), id)
 }
 
 export function antigravityNativeSession<Event extends { kind: string }, Context extends HistoryTarget & {
@@ -50,9 +47,8 @@ export function antigravityNativeSession<Event extends { kind: string }, Context
   nativeProcessBirth(processId: number, signal: AbortSignal): Promise<string>
   nativeProcessFiles(processId: number, signal: AbortSignal): Promise<NativeProcessFile[]>
   observeNativeJsonlHistory(context: Context): Promise<ObserverHandle>
-  assertAntigravityHistorySource(context: HistoryTarget): void
 }) {
-  const { AgentMuxError, nativeProcessBirth, nativeProcessFiles, observeNativeJsonlHistory, assertAntigravityHistorySource } = services
+  const { AgentMuxError, nativeProcessBirth, nativeProcessFiles, observeNativeJsonlHistory } = services
 
   function unavailable(message: string) {
     return new AgentMuxError(message, 'AGENT_SESSION_HISTORY_IDENTITY_UNAVAILABLE')
@@ -93,13 +89,18 @@ export function antigravityNativeSession<Event extends { kind: string }, Context
       throw unavailable('The native process changed during discovery. Refresh can retry; the Run is kept.')
     }
     context.signal.throwIfAborted()
-    return { ...original, birth, transcriptPath: nativeTranscriptPath(dirname(dirname(original.file.path)), original.id) }
+    return { ...original, birth, transcriptPath: antigravityTranscriptPath(dirname(dirname(original.file.path)), original.id) }
   }
 
   async function discoverAntigravityNativeSession(context: DiscoveryContext) {
     const original = await locate(context)
     if (!original) return null
-    return { handle: { kind: 'provider' as const, providerId: 'antigravity', sessionId: original.id, transcriptPath: original.transcriptPath },
+    const retained = context.nativeHandle
+    const transcriptPath = retained?.kind === 'provider' && retained.providerId === 'antigravity' &&
+      retained.sessionId === original.id && retained.transcriptPath &&
+      sameAntigravityTranscriptPair(retained.transcriptPath, original.transcriptPath, original.id)
+      ? retained.transcriptPath : original.transcriptPath
+    return { handle: { kind: 'provider' as const, providerId: 'antigravity', sessionId: original.id, transcriptPath },
       async assertCurrent() {
         // A descriptor is a replaceable handle; the original owner and file object must remain.
         const current = await locate(context)
@@ -114,11 +115,8 @@ export function antigravityNativeSession<Event extends { kind: string }, Context
   /** Observe the bound file and any companion that can enrich its truncated records. */
   async function observeAntigravitySessionHistory(context: Context) {
     context.signal.throwIfAborted()
-    assertAntigravityHistorySource(context)
-    if (!context.transcriptPath) throw new AgentMuxError('Native transcript path has not been established.', 'AGENT_SESSION_HISTORY_LOCATOR_UNAVAILABLE')
-    const paths = [context.transcriptPath]
-    const fullPath = antigravityFullTranscriptCompanion(context.transcriptPath)
-    if (fullPath) paths.push(fullPath)
+    const { path, companion } = antigravityTranscriptSource(context, AgentMuxError)
+    const paths = companion ? [path, companion] : [path]
     const handles: ObserverHandle[] = []
     let disposed = false
     const dispose = (): void => {
