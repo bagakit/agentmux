@@ -126,7 +126,7 @@ export function GoalContinuationControl({ demand, onRefresh, onChooseSupervisor,
           || (loop ? !enabled && (loop.agentSessionId !== supervisorId || loop.initialDelivery?.state !== 'confirmed') : !eligible || !isGoalLoopDefaults(value))}
           onChange={() => { if (loop) mutate(loop, enabled ? 'pause' : 'resume'); else start() }} />
       </label>
-      <Button type="button" disabled={busy} onClick={() => void run(() => inspect())}>Check</Button>
+      <Button type="button" disabled={busy} onClick={() => void run(() => inspect())}>Refresh status</Button>
     </div>
     {error ? <p className="goals-service" role="status">{error}</p> : null}
     {observedGoal !== demand.id && !error ? <p className="goals-service">Checking the original continuation…</p> : null}
