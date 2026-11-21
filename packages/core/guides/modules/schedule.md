@@ -65,6 +65,11 @@ The official package publishes the same JSON resource. A catalog entry with
 This system entry represents that Mote's standing arrangement and can be managed there.
 Its controls use the original Mote and schedule receipts.
 
+A new schedule authored by an authenticated Agent records `createdByAgent: {hostId, agentSessionId}`
+in its receipt. Use that original author in list or inspect results to identify its personal calendar.
+The field is optional for historical or user-authored work. The exact execution target and schedule
+control continue to come from their original receipts.
+
 A subscription retains its complete original definition reference and input. A due subscription
 requires the exact definition. If a confirmed catalog change removes it, restore that version
 and resume the original schedule. The saved input and occurrence history remain inspectable.
