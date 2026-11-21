@@ -152,6 +152,41 @@ describe('OpenDestinationPopover', () => {
     await click(target); expect(target.getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('keeps both group headings intact while the link toolbar is hovered and navigated', async () => {
+    const select = vi.fn()
+    await render(<OpenDestinationPopover request={request} canSplit onSelect={select} onDismiss={vi.fn()} />)
+    const toolbar = document.querySelector<HTMLElement>('[role="toolbar"]')!
+    expect(document.activeElement).toBe(toolbar)
+    await pointer(button('down'), 'pointermove')
+    expect(document.activeElement).toBe(toolbar)
+    expect(rowLabel('New region').textContent).toBe('New region')
+    await key(toolbar, 'ArrowDown')
+    expect(document.activeElement).toBe(button('system'))
+    expect(rowLabel('Open in').textContent).toBe('Open in')
+    await key(button('system'), 'ArrowDown')
+    expect(document.activeElement).toBe(button('left'))
+    await key(button('left'), 'ArrowRight')
+    expect(document.activeElement).toBe(button('right'))
+    expect(rowLabel('New region').textContent).toBe('New region')
+    expect(select).not.toHaveBeenCalled()
+  })
+
+  it('describes the focused link action in a tooltip ahead of a different hovered action', async () => {
+    const select = vi.fn()
+    await render(<OpenDestinationPopover request={request} canSplit onSelect={select} onDismiss={vi.fn()} />)
+    const toolbar = document.querySelector<HTMLElement>('[role="toolbar"]')!
+    await pointer(button('down'), 'pointermove')
+    const description = () => document.querySelector<HTMLElement>('[role="tooltip"]')
+    expect(description()?.textContent).toBe('Open in a split below')
+    await focus(button('right'))
+    expect(description()?.textContent).toBe('Open in a split on the right')
+    expect(button('right').getAttribute('aria-describedby')).toBe(description()?.id)
+    await pointer(row('New region'), 'pointerout', toolbar)
+    await focus(toolbar)
+    expect(description()).toBeNull()
+    expect(select).not.toHaveBeenCalled()
+  })
+
   it('explains unavailable directions outside their disabled controls and removes the explanation when addressable', async () => {
     const props = { request, onSelect: vi.fn(), onDismiss: vi.fn() }
     await render(<OpenDestinationPopover {...props} canSplit={false} />)
