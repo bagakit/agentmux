@@ -25,10 +25,9 @@ function Measurement({ label, value, ratio, note }: { label: string; value: stri
   return <div className="cluster-machine-meter"><span>{label}</span><div className="cluster-machine-meter__track" aria-hidden="true">{ratio !== undefined ? <i style={{ width: `${Math.max(0, Math.min(100, ratio))}%` }} /> : null}</div><strong>{value}</strong>{note ? <small>{note}</small> : null}</div>
 }
 
-export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices = noDevices, reachableRelay = false, relayIssue, active, onAddDevice, onShareDevice, addDeviceContent, onConnections, onRefreshRoutes }: {
+export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices = noDevices, relayIssue, active, onAddDevice, onShareDevice, addDeviceContent, onConnections, onRefreshRoutes }: {
   hosts: HostConfig[]; active: boolean
   relayEdges?: readonly HostRouteEdge[]
-  reachableRelay?: boolean
   relayIssue?: string
   devices?: readonly SavedDevice[]
   addDeviceContent?: ReactNode
@@ -159,7 +158,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
   })
   return <section ref={section} className="cluster-machines" id="cluster-machine-resources" tabIndex={-1} aria-label="Cluster machine resources" data-settings-field="mesh-machines">
     <header className="cluster-machines-heading">
-      <div><h3>Devices</h3><div className="cluster-machines-coverage" role="status">{observed} / {machines.length} sampled <span>· Saved connections</span></div></div>
+      <div className="cluster-machines-coverage" role="status">{observed} / {machines.length} sampled <span>· Saved connections</span></div>
       <div className="cluster-machines-actions">
         <TextInput type="search" aria-label="Filter saved devices" value={query} onChange={event => setQuery(event.target.value)} placeholder="Find a device" />
         <Button type="button" disabled={reading} onClick={() => { onRefreshRoutes?.(); request.current() }}>{reading ? 'Reading resources…' : 'Refresh resources'}</Button>
@@ -168,8 +167,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
       </div>
     </header>
     {addDeviceContent}
-    {relayIssue ? <details className="field-hint"><summary>Some saved connections could not be read.</summary>{relayIssue}</details>
-      : reachableRelay && !machines.some(machine => machine.relay || machine.devices.length) ? <p className="field-hint">Mesh is connected. Add a device access link to open a device through the gateway.</p> : null}
+    {relayIssue ? <details className="field-hint"><summary>Saved Relay routes could not be read.</summary>{relayIssue}</details> : null}
     <div className="cluster-machines-toolbar" role="group" aria-label="Machine status filter">{(['all', 'observed', 'attention'] as const).map(value => <button type="button" className="small-button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value === 'all' ? 'All hosts' : value === 'observed' ? 'With samples' : 'Needs attention'}</button>)}</div>
     {shown.length ? <div className="cluster-machines-column-headings" aria-hidden="true"><span>Device / saved connection</span><span>CPU</span><span>Memory</span><span>Storage</span><span>Sample</span><span /></div> : null}
     <div className="cluster-machines-grid">{shown.map(({ machine, row }) => <MachineCard key={machine.id} machine={machine} row={row} onRefresh={() => request.current(machine.id)} onConnections={onConnections} />)}</div>

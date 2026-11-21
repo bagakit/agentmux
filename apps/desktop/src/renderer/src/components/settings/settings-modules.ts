@@ -18,6 +18,7 @@ import { automationSettingsModule } from './modules/automation'
 import { profileSettingsModule } from './modules/profile'
 import { focusSettingsModule } from './modules/focus'
 import { networkNodeSettingsModule } from './modules/network-node'
+import { devicesSettingsModule } from './modules/devices'
 import { hostsSettingsModule } from './modules/hosts'
 import { remoteExecutionSettingsModule } from './modules/remote-execution'
 import { mobileSettingsModule } from './modules/mobile'
@@ -61,6 +62,7 @@ export const settingsModules = [
   notesSettingsModule,
   toolkitSettingsModule,
   hostsSettingsModule,
+  devicesSettingsModule,
   networkNodeSettingsModule,
   remoteExecutionSettingsModule,
   inappConversationSettingsModule,

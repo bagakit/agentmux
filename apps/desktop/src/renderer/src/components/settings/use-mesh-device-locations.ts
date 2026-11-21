@@ -10,6 +10,30 @@ import { SAVED_CLIENT_ID, savedHostId } from './MeshSavedConnections'
 
 type NodeRead = NodePublishingResults['node.location']
 
+/** Read one saved device at a time through its original paired workface. */
+export async function observeSavedMeshDevices(links: readonly string[], signal: AbortSignal, onRead?: (id: string, reply: NodeRead) => void) {
+  const seen = new Set<string>()
+  for (const link of links) {
+    if (signal.aborted) return
+    try {
+      const id = meshDeviceMapId(readMeshDeviceLink(link).offer)
+      if (seen.has(id)) continue
+      const reply = await api.nodePublishing.deviceLocation(link, signal)
+      if (signal.aborted) return
+      if (!reply) continue
+      seen.add(id)
+      setAuthoredWorkbench(state => {
+        const original = state.meshDeviceLinks
+        const previous = original.bindings?.[id]
+        const { runtimeId, alias } = reply.node
+        if (!original.saved.includes(link) || previous && (previous.runtimeId !== runtimeId || previous.alias === alias)) return state
+        return { meshDeviceLinks: { ...original, bindings: { ...original.bindings, [id]: { runtimeId, alias } } } }
+      })
+      onRead?.(id, reply)
+    } catch { if (signal.aborted) return }
+  }
+}
+
 function mapPoints(replies: ReadonlyMap<string, NodeRead>, networkId?: string | null) {
   const points = new Map<string, MeshDeviceLocation>()
   const origins = new Map<string, string | null>()
@@ -67,30 +91,10 @@ export function useMeshDeviceLocations(hosts: readonly HostConfig[], active: boo
       }
     }
     for (let index = 0; index < Math.min(hosts.length, 3); index++) void read()
-    // A saved access link may be this device’s only carrier. Read its own pin inside the paired device partition.
-    // Only one additional partition is read at a time. Viewing another settings page releases it.
-    void (async () => {
-      for (const link of links) {
-        if (cancel.signal.aborted) return
-        try {
-          const id = meshDeviceMapId(readMeshDeviceLink(link).offer)
-          if (replies.has(id)) continue
-          const reply = await api.nodePublishing.deviceLocation(link, cancel.signal)
-          if (cancel.signal.aborted) return
-          if (reply) {
-            replies.set(id, reply)
-            setAuthoredWorkbench(state => {
-              const original = state.meshDeviceLinks
-              const previous = original.bindings?.[id]
-              const { runtimeId, alias } = reply.node
-              if (!original.saved.includes(link) || previous && (previous.runtimeId !== runtimeId || previous.alias === alias)) return state
-              return { meshDeviceLinks: { ...original, bindings: { ...original.bindings, [id]: { runtimeId, alias } } } }
-            })
-          }
-        } catch { if (cancel.signal.aborted) return }
-        update()
-      }
-    })()
+    void observeSavedMeshDevices(links, cancel.signal, (id, reply) => {
+      replies.set(id, reply)
+      update()
+    })
     return () => cancel.abort()
   }, [active, key, refresh])
   const replies = observed?.key === key ? observed.replies : empty
