@@ -40,19 +40,27 @@
 .agent-state-face__facts dd small { display: block; color: var(--text-3); }
 .agent-state-face__provider { color: var(--text-3); font-size: var(--fs-micro); text-align: right; }
 .agent-state-face__input-notice { flex-basis: 100%; }
-.composer-follow-ups { display: flex; flex: none; flex-direction: column-reverse; min-width: 0; padding: var(--sp-1) var(--sp-2); }
+.composer-follow-ups__anchor { position: relative; flex: none; block-size: 0; z-index: var(--layer-popover); pointer-events: none; }
+.composer-follow-ups, .composer-follow-ups__retry {
+  position: absolute; inset-block-end: var(--sp-2); inset-inline-start: 0;
+  inline-size: max-content; max-inline-size: min(100%, 26rem);
+}
+.composer-follow-ups:has(.composer-follow-ups__more) { min-inline-size: min(100%, 16rem); }
 .composer-follow-ups__row { display: flex; gap: var(--sp-1); }
-.composer-follow-ups ul:not([hidden]) { display: grid; gap: var(--sp-1); list-style: none; margin: 0 0 var(--sp-1); padding: 0; }
+.composer-follow-ups ul:not([hidden]) {
+  position: absolute; inset-inline: 0; inset-block-end: calc(100% + var(--sp-1));
+  display: grid; gap: var(--sp-1); list-style: none; margin: 0; padding: 0;
+  max-block-size: min(12rem, 40vh); overflow: auto; overscroll-behavior: contain;
+}
 .composer-follow-ups button, .composer-follow-ups__retry {
   display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2);
   min-height: var(--sp-8); padding: var(--sp-1) var(--sp-2);
   color: var(--text-2); background: var(--surface-1); border: 1px solid var(--line-soft);
-  border-radius: var(--radius-sm); text-align: start; font: inherit; font-size: var(--fs-meta); cursor: pointer;
+  border-radius: var(--radius-sm); text-align: start; font: inherit; font-size: var(--fs-meta); cursor: pointer; pointer-events: auto;
 }
 .composer-follow-ups__choice { flex: 1; min-width: 0; width: 100%; }
 .composer-follow-ups__more { flex: none; }
 .composer-follow-ups__more[aria-expanded='true'] svg { transform: rotate(-90deg); }
-.composer-follow-ups__retry { flex: none; align-self: flex-start; margin: var(--sp-1) var(--sp-2); }
 .composer-follow-ups button:hover, .composer-follow-ups button:focus-visible, .composer-follow-ups__retry:hover { background: var(--surface-3); }
 .composer-follow-ups button:focus-visible, .composer-follow-ups__retry:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
 .composer-follow-ups button span { min-width: 0; overflow-wrap: anywhere; }

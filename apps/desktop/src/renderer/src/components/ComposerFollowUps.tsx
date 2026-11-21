@@ -59,11 +59,13 @@ export function ComposerFollowUps({ source, onEmptyRetry }: {
     else onEmptyRetry()
   }, [result, onEmptyRetry])
 
-  if (result.kind === 'failed' || result.kind === 'retrying') return <button ref={retryButton} type="button" className="composer-follow-ups__retry" aria-disabled={result.kind === 'retrying'} onClick={() => {
-    if (result.kind === 'retrying') return
-    setResult({ kind: 'retrying' })
-    setRetry(value => value + 1)
-  }}>{result.kind === 'retrying' ? 'Checking follow-ups…' : 'Follow-ups unavailable · Retry'}</button>
+  if (result.kind === 'failed' || result.kind === 'retrying') return <div className="composer-follow-ups__anchor">
+    <button ref={retryButton} type="button" className="composer-follow-ups__retry" aria-disabled={result.kind === 'retrying'} onClick={() => {
+      if (result.kind === 'retrying') return
+      setResult({ kind: 'retrying' })
+      setRetry(value => value + 1)
+    }}>{result.kind === 'retrying' ? 'Checking follow-ups…' : 'Follow-ups unavailable · Retry'}</button>
+  </div>
   if (result.kind !== 'ready') return null
   const [first, ...extra] = result.prompts
   if (first === undefined) return null
@@ -71,22 +73,24 @@ export function ComposerFollowUps({ source, onEmptyRetry }: {
     ref={primary ? firstSuggestion : undefined} aria-label={`Add to draft: ${text}`} title="Add to draft" onClick={() => {
       void source.insert(text).then(inserted => { if (inserted) setExpanded(false) })
     }}><span dir="auto">{text}</span><InsertIcon size={14} aria-hidden="true" /></button>
-  return <section className="composer-follow-ups" aria-label="Suggested follow-ups" onKeyDown={event => {
-    if (event.key !== 'Escape' || !expanded) return
-    event.preventDefault()
-    event.stopPropagation()
-    setExpanded(false)
-    moreButton.current?.focus()
-  }}>
-    <div className="composer-follow-ups__row">
-      {choice(first, true)}
-      {extra.length ? <button ref={moreButton} type="button" className="composer-follow-ups__more" aria-label="More follow-up suggestions"
-        aria-expanded={expanded} aria-controls={extraId} onClick={() => setExpanded(value => !value)}>
-        <span>More</span><MoreIcon size={12} aria-hidden="true" />
-      </button> : null}
-    </div>
-    {extra.length ? <ul id={extraId} hidden={!expanded}>
-      {extra.map(text => <li key={text}>{choice(text)}</li>)}
-    </ul> : null}
-  </section>
+  return <div className="composer-follow-ups__anchor">
+    <section className="composer-follow-ups" aria-label="Suggested follow-ups" onKeyDown={event => {
+      if (event.key !== 'Escape' || !expanded) return
+      event.preventDefault()
+      event.stopPropagation()
+      setExpanded(false)
+      moreButton.current?.focus()
+    }}>
+      <div className="composer-follow-ups__row">
+        {choice(first, true)}
+        {extra.length ? <button ref={moreButton} type="button" className="composer-follow-ups__more" aria-label="More follow-up suggestions"
+          aria-expanded={expanded} aria-controls={extraId} onClick={() => setExpanded(value => !value)}>
+          <span>More</span><MoreIcon size={12} aria-hidden="true" />
+        </button> : null}
+      </div>
+      {extra.length ? <ul id={extraId} hidden={!expanded}>
+        {extra.map(text => <li key={text}>{choice(text)}</li>)}
+      </ul> : null}
+    </section>
+  </div>
 }
