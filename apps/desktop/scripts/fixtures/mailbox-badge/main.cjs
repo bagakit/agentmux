@@ -258,8 +258,8 @@ async function verify(count, notices, automation) {
     if (a && b) assert.ok(separated(a, b), 'Independent Messages hints remain separate')
   return g
 }
-async function frame(scene, name, settle = true) {
-  if (settle) await painted()
+async function frame(scene, name) {
+  await painted()
   const file = `${scene.width}-${scene.appearance}-${scene.touch ? 'coarse' : 'fine'}-${name}.png`,
     bytes = (await win.webContents.capturePage()).toPNG()
   await fs.writeFile(path.join(evidence, file), bytes, { flag: 'wx' })
@@ -432,10 +432,27 @@ async function previewNotices(s) {
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
   await waitFor(`${popover}?.querySelector('[aria-label="Current service notices"]')`)
   if (s.width === 640) {
-    assert.ok(await evaluate(`${popover}.querySelector('[id$="-system"]').getAnimations()
-      .some(animation => animation.animationName === 'composer-mailbox-page-arrive' && animation.playState === 'running')`),
-      'The native preview enters through a painted motion frame')
-    await frame(s, 'notices-opening', false)
+    await waitFor(`${popover}.dataset.state === 'open'`)
+    const sampled = await evaluate(`
+      ;(() => {
+        const panel = ${popover}
+        const page = panel.querySelector('[id$="-system"]')
+        const entrance = page.getAnimations().find(animation => animation.animationName === 'composer-mailbox-page-arrive')
+        if (entrance?.playState !== 'running') return false
+        const reveal = panel.getAnimations().find(animation =>
+          animation.effect.getKeyframes().some(frame => frame.clipPath))
+        globalThis.noticeOpeningFrame = reveal ? [entrance, reveal] : [entrance]
+        for (const animation of noticeOpeningFrame) {
+          animation.pause()
+          animation.currentTime = animation.effect.getComputedTiming().duration * 0.55
+        }
+        const opacity = Number(getComputedStyle(page).opacity)
+        return opacity > 0 && opacity < 1 && Number(getComputedStyle(panel).opacity) > 0
+      })()
+    `)
+    assert.ok(sampled, 'The actual opening animation has a visible intermediate frame')
+    await frame(s, 'notices-opening')
+    await evaluate('noticeOpeningFrame.forEach(animation => animation.play()); delete globalThis.noticeOpeningFrame')
   }
   await evaluate(`Promise.all(${popover}.getAnimations({ subtree: true })
     .map(animation => animation.finished.catch(() => {})))`)
