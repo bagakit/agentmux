@@ -204,6 +204,8 @@ it.each(['joined', 'split', 'refusal', 'rpc-error'])('keeps the original ACP que
     const trace = join(scope.root, 'native-requests.ndjson')
     const release = join(scope.root, 'ready')
     await writeFile(release, '')
+    const stateDirectory = scope.env.AGENTMUX_STATE_DIRECTORY!
+    if (background === 'refusal') await writeFile(join(stateDirectory, 'force-acp-reply-before-ack'), '')
     const executorId = 'agy-structured-fixture'
     await core.configureHostExecutor({ executorId, config: {
       providerId: 'antigravity', label: 'AGY structured', command: entry('./fixtures/acp-run-cli.mjs'),
@@ -225,8 +227,8 @@ it.each(['joined', 'split', 'refusal', 'rpc-error'])('keeps the original ACP que
     const promptFile = join(scope.root, 'prompt.json')
     await writeFile(promptFile, JSON.stringify({ prompt: 'Original prompt', expectedRun: run,
       execution: 'immediate', admissionIntent: { kind: 'session-conversation' } }))
-    await exec(process.execPath, [...cli, 'agent', 'input', 'submit', '--session', agentSessionId,
-      '--operation-id', 'original-prompt', '--input', promptFile], { env: scope.env })
+    const submitted = JSON.parse((await exec(process.execPath, [...cli, 'agent', 'input', 'submit', '--session', agentSessionId,
+      '--operation-id', 'original-prompt', '--input', promptFile], { env: scope.env })).stdout).result
     const question = await until(async () => (await core.readAgentSession(agentSessionId))?.pendingInteraction?.request,
       request => request !== undefined, 'the original native question')
     expect(question).toMatchObject({ kind: 'question', nativeToolCallId: 'interaction_9960062f', evidence: {
@@ -235,11 +237,12 @@ it.each(['joined', 'split', 'refusal', 'rpc-error'])('keeps the original ACP que
       options: [{ id: '1', label: 'Same label' }, { id: '2', label: 'Same label' },
         ...(background === 'split' ? [{ id: '3', label: '3' }] : [])] }] })
     const readTimeline = () => core.sessionTimeline(agentSessionId)
+    const replyStatus = background === 'rpc-error' || background === 'refusal' ? 'failed' : 'complete'
     const timeline = await until(readTimeline, snapshot =>
-      snapshot.items.some(item => item.content?.includes('Later update')), 'post-turn output of the original AGY Session')
+      snapshot.items.some(item => item.content?.includes('Later update')) &&
+        snapshot.items.some(item => item.content === 'Prompt reply' && item.status === replyStatus), 'post-turn output of the original AGY Session')
     expect(timeline.items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ content: 'Prompt reply', kind: 'assistant_message',
-        status: background === 'rpc-error' || background === 'refusal' ? 'failed' : 'complete' }),
+      expect.objectContaining({ content: 'Prompt reply', kind: 'assistant_message', status: replyStatus }),
       expect.objectContaining({ content: 'Later update', kind: 'assistant_message' }),
       expect.objectContaining({ title: 'Background tool', kind: 'tool_call', status: 'complete' })
     ]))
@@ -266,12 +269,28 @@ it.each(['joined', 'split', 'refusal', 'rpc-error'])('keeps the original ACP que
       await until(() => core.statusAgent(agentSessionId), status => status.observation.semantic === 'idle',
         'post-turn output does not keep the original Agent working')
     }
+    const inspectPrompt = () => rpc.call('agent.input.inspect', { key: submitted.key })
+    if (background === 'refusal') {
+      expect((await rpc.call('agent.input.inspect', { key: { ...submitted.key, submissionId: 'unsubmitted-operation' } })).record).toBeNull()
+      expect(await readFile(join(stateDirectory, 'acp-reply-before-ack'), 'utf8')).toBe('claimed')
+    } else {
+      expect((await inspectPrompt()).record?.nativeResult?.state).toBe('unknown')
+    }
     const restarted = JSON.parse((await exec(process.execPath, [...cli, 'agent', 'restart', '--session', agentSessionId,
       '--run', runId, '--operation-id', 'resume-structured-agy'], { env: scope.env })).stdout).result.session
     started = restarted
     expect(restarted).toMatchObject({ agentSessionId, nativeHandle: original!.nativeHandle })
     expect(restarted.run.runId).not.toBe(runId)
     const requests: RecordedRequest[] = (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    if (background === 'refusal') {
+      const keyFile = join(scope.root, 'inspect-original-prompt.json')
+      await writeFile(keyFile, JSON.stringify({ key: submitted.key }))
+      const inspected = await exec(process.execPath, [...cli, 'agent', 'input', 'inspect', '--input', keyFile], { env: scope.env })
+      expect(JSON.parse(inspected.stdout).result.record.nativeResult, 'native refusal for the original input operation').toMatchObject({
+        state: 'failed', run, nativeSessionId: 'fixture-original-acp-session',
+        nativeTurnId: requests[2]!.id, correlation: { kind: 'native-request-end' }
+      })
+    }
     expect(requests.map(item => item.method)).toEqual(['initialize', 'session/new', 'session/prompt', 'client-response', 'initialize', 'session/resume'])
     expect(requests[3]).toMatchObject({ id: 49, result: { outcome: { outcome: 'selected', optionId: '2' } } })
     expect(requests[5]!.params).toMatchObject({ sessionId: 'fixture-original-acp-session', cwd: scope.root })
@@ -551,6 +570,13 @@ it('opens and rejoins one ACP Session, then awaits an exact resume before bindin
     expect(resumed.agentSessionId).toBe(session.agentSessionId)
     expect(resumed.run.runId).not.toBe(session.run.runId)
     expect(resumed.nativeHandle).toEqual(saved?.nativeHandle)
+    const inspectedPromptFile = join(scope.root, 'inspect-cancelled-prompt.json')
+    await writeFile(inspectedPromptFile, JSON.stringify({ key: promptResult.key }))
+    const inspectedPrompt = await exec(process.execPath, [...cli, 'agent', 'input', 'inspect', '--input', inspectedPromptFile], { env: scope.env })
+    expect(JSON.parse(inspectedPrompt.stdout).result.record.nativeResult).toMatchObject({
+      state: 'interrupted', run: session.run, nativeSessionId: 'fixture-original-acp-session',
+      nativeTurnId: promptRequest.id, correlation: { kind: 'native-request-end' }
+    })
     expect((await readUsageThroughCli()).contextWindowUsage).toBeUndefined()
     expect(await calls()).toEqual(resumedCalls)
 

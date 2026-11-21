@@ -1,5 +1,6 @@
 import { access, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { startAgentMuxHost } from '../../../../apps/host/src/host.ts'
 import { AgentMuxFileAgentSessionStore, AgentMuxSpatialStateStore, defaultAgentMuxControlSocketPath } from '../../dist/index.js'
 
@@ -17,7 +18,31 @@ catch (error) {
 }
 const spatial = new AgentMuxSpatialStateStore(join(state, 'spatial-state.json'))
 await spatial.registerFolder(workspace)
-const host = await startAgentMuxHost({ store: new AgentMuxFileAgentSessionStore(storePath), configurationPath,
+const store = new AgentMuxFileAgentSessionStore(storePath)
+const settle = store.settlePromptAdmission.bind(store)
+const forceEarlyReply = join(state, 'force-acp-reply-before-ack'), replySaved = join(state, 'acp-reply-before-ack')
+const exists = path => access(path).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })
+let busyOnce = true
+store.settlePromptAdmission = async (expected, next, signal) => {
+  if (expected.admission?.submissionId !== 'original-prompt' || !await exists(forceEarlyReply)) return await settle(expected, next, signal)
+  if (next.nativeResult?.correlation?.kind === 'native-request-end') {
+    if (busyOnce) {
+      busyOnce = false
+      throw Object.assign(new Error('Injected temporary ACP receipt write failure'), { code: 'AGENT_SESSION_STORE_BUSY' })
+    }
+    await settle(expected, next, signal)
+    await writeFile(replySaved, expected.admission.native.outcome)
+    return
+  }
+  if (next.admission?.native?.outcome === 'admitted') {
+    for (let attempt = 0; !await exists(replySaved); attempt++) {
+      if (attempt === 150) throw new Error('The ACP refusal was not retained before the sender ACK.')
+      await delay(20)
+    }
+  }
+  await settle(expected, next, signal)
+}
+const host = await startAgentMuxHost({ store, configurationPath,
   socketPath, desktopSocketPath: socketPath + '.desktop' })
 const { owner } = await host.hosted.call('runtime.owner.identity', {})
 process.stdout.write(JSON.stringify({ owner, socketPath }) + '\n')

@@ -115,6 +115,30 @@ function callbacks(
 }
 
 describe('AgentMux ACP adapter boundary', () => {
+  it('drains a received prompt reply to its original binding after live observation detaches', async () => {
+    const binding = new FakeBinding(), run = { runId: 'original-run' }
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+    const onPromptEnd = vi.fn(), onError = vi.fn()
+    const bridge = new AgentMuxAcpBridge(callbacks({
+      async onEvent() { started.resolve(); await release.promise }, onPromptEnd, onError
+    }))
+    await bridge.bind('original', binding, run, { providerId: 'fixture', actorId: 'original-actor' })
+    try {
+      binding.emit({ type: 'status', state: 'working' })
+      await started.promise
+      const reply = { type: 'prompt-ended', requestId: 'exact-request', clientCorrelation: 'original-correlation', endReason: 'failed' } as const
+      binding.emit(reply)
+      const closing = bridge.unbind('original')
+      expect(onPromptEnd).not.toHaveBeenCalled()
+      release.resolve()
+      await closing
+      expect(onPromptEnd).toHaveBeenCalledExactlyOnceWith('original', reply, expect.objectContaining({
+        source: 'acp', run, acpSessionId: binding.sessionId, acpBindingId: 'original-actor'
+      }))
+      expect(onError).not.toHaveBeenCalled()
+    } finally { release.resolve(); await bridge.dispose() }
+  })
+
   it('a failed old initialization cannot remove the replacement binding', async () => {
     let started!: () => void, release!: () => void
     const waiting = new Promise<void>(resolve => { started = resolve })
