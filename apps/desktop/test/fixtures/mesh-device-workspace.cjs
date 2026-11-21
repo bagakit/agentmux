@@ -83,16 +83,14 @@ async function exercise() {
       await waitFor(hasDraft, 'saved original draft before the carrier cut')
       await ev("document.querySelector('[aria-label=\"查看终端\"]').click()")
       const terminal = "document.querySelector('.xterm')"
-      const content = "document.querySelector('.xterm-rows')?.textContent"
-      const waitForOutput = (phase, description) => waitFor(`(() => {
-        document.querySelector('[aria-label="最新输出"]')?.click()
-        return ${content}?.includes('remote-view-output-' + ${JSON.stringify(phase)} + '-')
-      })()`, description).catch(async error => {
+      const content = `${terminal}?.readContinuityBuffer?.()`
+      const waitForOutput = (phase, description) => waitFor(
+        `${content}?.includes('remote-view-output-' + ${JSON.stringify(phase)} + '-')`, description).catch(async error => {
         await ev("document.querySelector('[aria-label=\"终端阅读与状态\"]')?.click()")
-        throw Error(error.message + '\nTerminal rows: ' + await ev(`${content}?.slice(-1100)`) +
+        throw Error(error.message + '\nTerminal buffer: ' + await ev(`${content}?.slice(-1100)`) +
           '\nReading status: ' + await ev("document.querySelector('.mobile-terminal-reading')?.innerText ?? document.body.innerText.slice(-850)"))
       })
-      await waitFor(`Boolean(${terminal})`, 'original terminal canvas')
+      await waitFor(`typeof ${terminal}?.readContinuityBuffer === 'function'`, 'original terminal buffer')
       await ev(`(window.continuityTerminal = ${terminal}, true)`)
       const output = once(process, 'message')
       process.send({ terminalReady: true })

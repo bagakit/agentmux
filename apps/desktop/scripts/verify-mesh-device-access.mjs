@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { mobileWebFixture } from '../../host/test/helpers/mobile-web-fixture.ts'
 import { headlessFixture, until } from '../../../packages/core/test/helpers/headless-runtime-fixture.ts'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client.ts'
@@ -26,8 +27,35 @@ const scoped = Boolean(scope)
 let failed
 try {
   await symlink(join(root, 'packages/core/node_modules'), join(work, 'node_modules'), 'dir')
-  const builder = spawn(process.execPath, [join(dirname(vite), 'bin/vite.js'), 'build', '--outDir', join(work, 'mobile')], { cwd: mobile, stdio: 'inherit' })
-  assert.equal((await once(builder, 'exit'))[0], 0, 'Actual device client build')
+  if (scope === 'live-continuity') {
+    const { build: buildMobile } = await import(pathToFileURL(join(dirname(vite), 'dist/node/index.js')).href)
+    const viewer = join(mobile, 'src/terminal/MobileTerminalViewer.tsx')
+    let observed = false
+    await buildMobile({ root: mobile, build: { outDir: join(work, 'mobile') }, plugins: [{
+      name: 'original-terminal-buffer-proof', enforce: 'pre',
+      transform(source, id) {
+        if (id !== viewer) return
+        const anchor = 'canvas.open(container.current)'
+        assert.equal(source.split(anchor).length, 2, 'The actual terminal buffer needs one observation seam')
+        observed = true
+        // The renderer may draw through Canvas/WebGL. Read the original xterm buffer
+        // without moving the live viewport or changing its output or reader.
+        return source.replace(anchor, `${anchor}
+          Object.defineProperty(canvas.element, 'readContinuityBuffer', { value: () => {
+            const buffer = canvas.buffer.active
+            const output = []
+            for (let line = Math.max(0, buffer.length - canvas.rows * 2); line < buffer.length; line++) {
+              output.push(buffer.getLine(line)?.translateToString(true) ?? '')
+            }
+            return output.join('\\n')
+          } })`)
+      }
+    }] })
+    assert.equal(observed, true, 'The real Renderer must load the original terminal buffer observation')
+  } else {
+    const builder = spawn(process.execPath, [join(dirname(vite), 'bin/vite.js'), 'build', '--outDir', join(work, 'mobile')], { cwd: mobile, stdio: 'inherit' })
+    assert.equal((await once(builder, 'exit'))[0], 0, 'Actual device client build')
+  }
   const snapshot = await loadMobileSnapshot(join(work, 'mobile'))
   assert(!snapshot.files.has('device.html'), 'The private local document stays outside Web service')
   const mutant = process.env.AGENTMUX_REMOTE_VIEW_MUTANT
