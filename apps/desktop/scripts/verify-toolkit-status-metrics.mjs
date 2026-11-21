@@ -7,7 +7,8 @@ const renderer = 'apps/desktop/test/toolkit-status-metrics.test.tsx'
 const owners = {
   builtins: ['apps/desktop/test/host-resource-public.test.ts', 'apps/desktop/test/toolkit-phone-result-chain.test.tsx'],
   custom: ['apps/desktop/test/toolkit-custom-document.test.ts', 'apps/desktop/test/toolkit-local-package.test.ts'],
-  agent: []
+  agent: [],
+  'save-receipt': []
 }
 assert.ok(Object.hasOwn(owners, scope), 'Choose a Toolkit metric verification scope')
 const root = fileURLToPath(new URL('../../../', import.meta.url))
@@ -27,6 +28,7 @@ function run(files, pattern, mutation) {
     assert.match(output, /TOOLKIT_STATUS_METRIC_MUTATED=/u)
     assert.match(output, /AssertionError/u)
     assert.match(output, /1 failed/u)
+    if (mutation === 'save-receipt') assert.match(output, /Toolkit data is invalid or exceeds its budget/u)
   }
 }
 

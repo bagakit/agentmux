@@ -17,6 +17,11 @@ const mutations: Record<string, { path: string; before: string; after: string }>
     path: 'apps/desktop/src/renderer/src/components/toolkit/agent-turn-throughput.ts',
     before: "item.turnId !== completion.turnId || item.metrics?.scope !== 'turn'",
     after: "item.metrics?.scope !== 'turn'"
+  },
+  'save-receipt': {
+    path: 'apps/desktop/src/main/toolkit-bundled.ts',
+    before: 'const { enabled, statusBar } = resolveMobileConnectionPreferences(config)\n  const fields = { id: manifest.id, name: manifest.name, icon: manifest.icon, enabled, statusBar,',
+    after: 'const preferences = resolveMobileConnectionPreferences(config)\n  const fields = { id: manifest.id, name: manifest.name, icon: manifest.icon, ...preferences,'
   }
 }
 const mutation = process.env.AGENTMUX_STATUS_METRIC_MUTATION

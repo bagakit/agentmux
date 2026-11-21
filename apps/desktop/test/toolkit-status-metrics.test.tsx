@@ -1,15 +1,27 @@
 // @vitest-environment happy-dom
+import { execFile } from 'node:child_process'
+import { dirname, join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { AgentSessionHistoryReadPage } from '@agentmux/core'
+import { AgentMuxControlServer, type AgentSessionHistoryReadPage } from '@agentmux/core'
 import { parseToolkitResultDocument, type ToolkitConfirmedResult, type ToolkitInlineToolConfiguration } from '@agentmux/core/control'
+import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc'
+import { compileRendererProfileCli } from '../../../packages/core/test/helpers/renderer-profile-cli'
 import { deepMetricsSnapshot } from '../../../packages/core/test/helpers/toolkit-metrics'
+import { executeSettingsControl } from '../src/main/settings-control'
+import { ToolkitOwner } from '../src/main/toolkit-owner'
 import { ToolkitStatusBar } from '../src/renderer/src/components/toolkit/ToolkitStatusBar'
 import { BuiltinPerformanceSettings } from '../src/renderer/src/components/settings/BuiltinPerformanceSettings'
+import { toolkitSettingsModule } from '../src/renderer/src/components/settings/modules/toolkit'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
+import { sessionInputOperationResult, unwrapSessionInputOperationResult } from '../src/shared/session-input-result'
+import { AGENT_OBSERVATION_TOOL_ID, MOBILE_CONNECTION_TOOL_ID } from '../src/shared/toolkit-preferences'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { configOwnerFixture } from './helpers/config-owner-fixture'
+
+vi.mock('electron', async () => ({ app: { getPath: (await import('node:os')).tmpdir } }))
 
 const dom = composerDOM()
 let resize: () => void
@@ -152,3 +164,74 @@ it('agent shows only native output and elapsed time joined on the same completed
   await act(async () => useAppStore.setState({ sessions: [{ ...session, semanticStatus: { state: 'done', source: 'native-hook', observedAt: 21, nativeTurnId: 'new' } }] }))
   expect(metricIn('builtin:agent-observation', 'throughput')?.textContent).toBe('Turn—')
 })
+
+it('save-receipt confirms the first Toolkit save with an explicit Mobile device count preference', async () => {
+  const tool: ToolkitInlineToolConfiguration = { id: 'saved-tool', revision: 'original-revision', name: 'Saved tool', icon: 'terminal',
+    statusBar: 'icon', enabled: false, workspacePath: process.cwd(), script: 'console.log("Ready")', args: [], showStatusMetric: true }
+  const f = await configOwnerFixture({ toolkit: { mobileConnection: { showActiveDevices: false }, tools: [tool] } })
+  const directory = dirname(f.store.filePath)
+  const cliEntry = resolve('packages/core/dist/agentmux.js')
+  const openRunPort = vi.fn(async () => { throw new Error('Settings and discovery should not start a Run') })
+  const toolkit = new ToolkitOwner({ config: f.owner, enabled: () => true, openRunPort,
+    receiptPath: join(directory, 'toolkit-receipts.json'), launch: () => ({ runner: process.execPath, cli: cliEntry,
+      script: resolve('apps/desktop/resources/toolkit/performance.mjs'), cwd: directory, env: {} }) })
+  const publish = f.publish.getMockImplementation()!
+  f.publish.mockImplementation(saved => {
+    publish(saved)
+    toolkit.configurationChanged()
+    useAppStore.getState().setConfig(saved)
+  })
+  const save = vi.spyOn(api.config, 'save').mockImplementation(async (next, expected) =>
+    unwrapSessionInputOperationResult(await sessionInputOperationResult(() => f.owner.edit(expected, next))))
+  useAppStore.setState({ config: f.owner.current, loading: false })
+  const Pane = toolkitSettingsModule.Pane
+  function Settings() {
+    const config = useAppStore(state => state.config)!
+    return <Pane active config={config} toolId={AGENT_OBSERVATION_TOOL_ID} />
+  }
+
+  const server = new AgentMuxControlServer({ socketPath: join(directory, 'control.sock'), coreClients: () => [], toolkit,
+    execute: request => {
+      if (request.operation === 'settings.get' || request.operation === 'settings.set') return executeSettingsControl(request, f.owner)
+      throw new Error('Unexpected settings operation')
+    } })
+  try {
+    await dom.render(<Settings />)
+    const observation = 'section[aria-label="Agent observation"]'
+    const saveBar = `${observation} + [data-settings-save-bar]`
+    const toggle = dom.container.querySelector<HTMLInputElement>(`${observation} input`)!
+    expect(toggle.checked).toBe(false)
+    await act(async () => toggle.click())
+    expect(toggle.checked).toBe(true)
+    expect(dom.container.querySelector<HTMLButtonElement>(`${saveBar} button`)?.disabled).toBe(false)
+    await dom.click(`${saveBar} button`)
+    expect(save).toHaveBeenCalledOnce()
+    await act(async () => { await save.mock.results[0]!.value.catch(() => {}) })
+    expect((await f.store.readSaved()).toolkit).toMatchObject({ agentObservation: { enabled: true }, mobileConnection: { showActiveDevices: false } })
+    expect(dom.container.querySelector(`${saveBar} [role="alert"]`)?.textContent ?? null, 'First save must acknowledge the already durable value').toBeNull()
+    expect(dom.container.querySelector(`${saveBar} [role="status"]`)?.textContent).toContain('Changes saved')
+
+    await server.start()
+    const cli = await compileRendererProfileCli(process.cwd(), directory, {})
+    const call = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath, [cli, ...args], {
+      env: objectCliEnvironment(directory), timeout: 10_000 })).stdout)
+    const listed = await call('toolkit', 'ls')
+    expect(listed).toMatchObject({ ok: true, result: { tools: expect.arrayContaining([
+      expect.objectContaining({ toolId: MOBILE_CONNECTION_TOOL_ID, name: 'Phone connection', readonly: true }),
+      expect.objectContaining({ toolId: tool.id, readonly: false, revision: tool.revision, showStatusMetric: true })
+    ]) } })
+    const first = await call('toolkit', 'inspect', MOBILE_CONNECTION_TOOL_ID)
+    expect(first).toMatchObject({ ok: true, result: { snapshot: { definition: { revision: expect.any(String) } } } })
+    await act(async () => {
+      expect(await call('settings', 'set', 'toolkit.mobileConnection.showActiveDevices', 'true')).toMatchObject({ ok: true, result: { entry: { value: true } } })
+    })
+    expect((await f.store.readSaved()).toolkit).toMatchObject({ agentObservation: { enabled: true }, mobileConnection: { showActiveDevices: true } })
+    const current = await call('toolkit', 'inspect', MOBILE_CONNECTION_TOOL_ID)
+    expect(current.result.snapshot.definition).toEqual(first.result.snapshot.definition)
+    expect(current.result.snapshot.definition).not.toHaveProperty('showActiveDevices')
+    expect(openRunPort).not.toHaveBeenCalled()
+  } finally {
+    await server.stop()
+    await toolkit.dispose()
+  }
+}, 30_000)
