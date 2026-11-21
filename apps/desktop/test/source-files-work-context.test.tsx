@@ -5,6 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { webcrypto } from 'node:crypto'
 import { act, createElement } from 'react'
 import { createClientUiRoot as createRoot } from './helpers/client-ui-render'
+import { installFileTreeGeometry } from './helpers/file-tree-geometry'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { AgentMuxControlServer, connectAgentMuxRpc, readSpaceSnapshot } from '@agentmux/core'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
@@ -80,6 +81,48 @@ async function fixture() {
   return { ...hosts, source, saved, workspace, store, api, bridge, publicApi,
     focus: (zoneId: string) => publicApi.call('app.focus', { target: { kind: 'space', spaceId: saved.reference.spaceId, zoneId }, inputPolicy: 'preserve' }) }
 }
+
+it('distinguishes an invalid Explorer name from a refused write at the original Source', async () => {
+  const f = await fixture()
+  await expect(f.store.getState().resolveFilesSource(f.workspace.id)).resolves.toMatchObject({ status: 'located' })
+  const { FileExplorer } = await import('../src/renderer/src/components/FileExplorer')
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  installFileTreeGeometry()
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  cleanup.push(async () => { await act(async () => root.unmount()); container.remove() })
+  await act(async () => root.render(createElement(FileExplorer, { workspaceId: f.workspace.id })))
+  const label = await vi.waitFor(() => {
+    const button = container.querySelector<HTMLButtonElement>('[data-tree-path="original.txt"] .tree-row__label')
+    expect(button).not.toBeNull()
+    return button!
+  })
+  await act(async () => label.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+  const input = container.querySelector<HTMLInputElement>('.tree-inline-input')!
+  expect(document.activeElement).toBe(input)
+  const writeCount = () => vi.mocked(f.api.sourceFiles.call).mock.calls.filter(call => call[1] === 'file.move').length
+  async function submit(value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  }
+  await submit('..')
+  expect(input.getAttribute('aria-invalid')).toBe('true')
+  expect(writeCount()).toBe(0)
+  await submit('next.txt')
+  await vi.waitFor(() => expect(container.querySelector('.inline-rename-field__error')?.textContent).toBeTruthy())
+  expect(input.value).toBe('next.txt')
+  expect(input.hasAttribute('aria-invalid')).toBe(false)
+  expect(writeCount()).toBe(1)
+  const search = container.querySelector<HTMLInputElement>('.file-search input')!
+  await act(async () => search.focus())
+  expect(writeCount()).toBe(1)
+  expect(await readFile(join(f.source.project, 'original.txt'), 'utf8')).toBe(f.source.id + ' original body')
+  expect(await readFile(join(f.source.project, 'next.txt'), 'utf8')).toBe('Another file in the original resource')
+}, 60000)
 
 it.each([false, true])('public Work navigation changes Files while an opened document retains its original Source; visible consumer=%s', async automatic => {
   const f = await fixture(), id = f.workspace.id
