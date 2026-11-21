@@ -55,6 +55,7 @@ export function MoteGroupSettingsFields({ value, members, topicCandidates, rende
   const unavailableTopic = value.topic && !topicCandidates.some(candidate => candidate.target.spaceId === value.topic?.spaceId)
   return <div className="mote-group-settings__fields">
     {members.length > 0 ? <fieldset disabled={disabled}><legend>群头像</legend>
+      <p className="mote-group-settings__field-hint">选择 1–4 位成员，或保留默认群标记。</p>
       <div className="mote-group-settings__faces">
         <MoteGroupAvatar memberIds={value.avatarMoteIds} members={members} renderMoteAvatar={renderMoteAvatar} />
         <div className="mote-group-settings__picks" role="group" aria-label="构成群头像的 Mote">
@@ -69,14 +70,22 @@ export function MoteGroupSettingsFields({ value, members, topicCandidates, rende
         </div>
       </div>
     </fieldset> : null}
-    <label className="mote-group__field">群公告<textarea value={value.announcement} rows={3} maxLength={4096} disabled={disabled}
-      placeholder="告诉新成员这个群要做什么" onChange={event => onChange({ ...value, announcement: event.target.value })} /></label>
-    <label className="mote-group__field">群文件所在的 Topic<select value={value.topic?.spaceId ?? ''} disabled={disabled}
-      onChange={event => onChange({ ...value, topic: topicCandidates.find(candidate => candidate.target.spaceId === event.target.value)?.target ?? null })}>
-      <option value="">未绑定</option>
-      {unavailableTopic ? <option value={value.topic!.spaceId}>已绑定的 Topic · 等待原来源</option> : null}
-      {topicCandidates.map(candidate => <option key={candidate.target.spaceId} value={candidate.target.spaceId}>{candidate.name}</option>)}
-    </select></label>
+    <label className="mote-group__field">
+      <span className="mote-group-settings__field-title">群公告</span>
+      <span className="mote-group-settings__field-hint">向成员说明这个群的用途与约定。</span>
+      <textarea value={value.announcement} rows={3} maxLength={4096} disabled={disabled}
+        placeholder="告诉新成员这个群要做什么" onChange={event => onChange({ ...value, announcement: event.target.value })} />
+    </label>
+    <label className="mote-group__field">
+      <span className="mote-group-settings__field-title">群文件</span>
+      <span className="mote-group-settings__field-hint">绑定一个已有 Topic，作为群文件入口。</span>
+      <select value={value.topic?.spaceId ?? ''} disabled={disabled}
+        onChange={event => onChange({ ...value, topic: topicCandidates.find(candidate => candidate.target.spaceId === event.target.value)?.target ?? null })}>
+        <option value="">未绑定 Topic</option>
+        {unavailableTopic ? <option value={value.topic!.spaceId}>已绑定的 Topic · 等待原来源</option> : null}
+        {topicCandidates.map(candidate => <option key={candidate.target.spaceId} value={candidate.target.spaceId}>{candidate.name}</option>)}
+      </select>
+    </label>
   </div>
 }
 
@@ -95,10 +104,9 @@ function changedSettings({ baseline, value }: SettingsEdit): Partial<MoteGroupSe
 }
 const activeMember = (member: MoteGroupMember) => member.state === 'active'
 const invitationLabel = { pending: '入群通知待送', accepted: '已收到入群通知', failed: '入群通知未送达', unknown: '入群通知待核对' } as const
-function memberSummary(member: MoteGroupMember) {
+function memberStatus(member: MoteGroupMember) {
   if (member.state === 'left') return '已退群'
   if (member.state === 'removed') return '已移出'
-  if (member.role === 'admin') return '管理员'
   if (member.invitation) return invitationLabel[member.invitation.status]
   return member.thread ? '查看群内会话' : '尚未参与发言'
 }
@@ -169,11 +177,18 @@ export function MoteGroupDetails({ group, candidates, topicCandidates, call, onR
       {awaitingRevision ? '群资料已更新，正在读取新版本。' : '已读取新版本，请按最新成员和群资料确认本次操作。'}
     </Notice> : null}
     {page === 'members' ? <>
-      <div className="mote-group-settings__members">{group.members.map(member => <div className="mote-group-settings__member" key={member.moteId}>
-        <button type="button" onClick={() => onPerspective(member.moteId)}>
+      <div className="mote-group-settings__section-heading">
+        <div><h3>群成员 <span>{active.length}</span></h3><p>选择成员查看群内会话</p></div>
+      </div>
+      <div className="mote-group-settings__members">{group.members.map(member => <div className="mote-group-settings__member" data-state={member.state} key={member.moteId}>
+        <button className="mote-group-settings__member-identity" type="button" onClick={() => onPerspective(member.moteId)}>
           <MoteGroupMemberAvatar member={member} render={renderMoteAvatar} />
-          <strong>{member.name}</strong>
-          <span title={member.invitation?.issue} aria-description={member.invitation ? invitationLabel[member.invitation.status] : undefined}>{memberSummary(member)}</span>
+          <span className="mote-group-settings__member-copy">
+            <span className="mote-group-settings__member-name"><strong>{member.name}</strong>
+              {member.role === 'admin' ? <span className="mote-group-settings__member-role">管理员</span> : null}</span>
+            <span className="mote-group-settings__member-status" title={member.invitation?.issue}
+              aria-description={member.invitation ? invitationLabel[member.invitation.status] : undefined}>{memberStatus(member)}</span>
+          </span>
         </button>
         {ready && activeMember(member) ? <div className="mote-group-settings__member-actions">
           <Button disabled={changing} onClick={() => {
@@ -181,18 +196,26 @@ export function MoteGroupDetails({ group, candidates, topicCandidates, call, onR
             if (member.role !== 'admin') adminMoteIds.push(member.moteId)
             void submit({ method: 'space.mote.group.update', input: { ...base(), adminMoteIds } })
           }}>{member.role === 'admin' ? '撤下管理员' : '设为管理员'}</Button>
-          <Button disabled={changing} onClick={() => void submit({ method: 'space.mote.group.members.remove',
+          <Button className="mote-group-settings__remove" disabled={changing} onClick={() => void submit({ method: 'space.mote.group.members.remove',
             input: { ...base(), memberIds: [member.moteId] } })}>移出</Button>
         </div> : null}
       </div>)}</div>
       {ready && available.length > 0 ? <details className="mote-group-settings__invite">
-        <summary>邀请 Mote</summary>
-        <div className="mote-group-settings__invite-options">{available.map(candidate => <label key={candidate.target.spaceId}>
-          <input type="checkbox" disabled={changing} checked={invite.includes(candidate.target.spaceId)} onChange={event => setInvite(
-            event.target.checked ? [...invite, candidate.target.spaceId] : invite.filter(id => id !== candidate.target.spaceId))} />
-          {candidate.name}</label>)}</div>
-        <Button variant="primary" disabled={changing || !selectedInvitees.length} onClick={() => void submit({ method: 'space.mote.group.members.add',
-          input: { ...base(), members: selectedInvitees.map(candidate => candidate.target) } })}>邀请成员</Button>
+        <summary><span>邀请 Mote</span><span className="mote-group-settings__invite-count">{available.length} 位可邀请</span></summary>
+        <div className="mote-group-settings__invite-options">{available.map(candidate => {
+          const selected = invite.includes(candidate.target.spaceId)
+          return <label key={candidate.target.spaceId} data-selected={selected || undefined}>
+            <input type="checkbox" disabled={changing} checked={selected} onChange={event => setInvite(
+              event.target.checked ? [...invite, candidate.target.spaceId] : invite.filter(id => id !== candidate.target.spaceId))} />
+            <MoteGroupMemberAvatar member={{ moteId: candidate.target.spaceId, name: candidate.name, target: candidate.target }} render={renderMoteAvatar} size="small" />
+            <span>{candidate.name}</span>
+          </label>
+        })}</div>
+        <div className="mote-group-settings__invite-footer">
+          <span aria-live="polite">{selectedInvitees.length ? `已选 ${selectedInvitees.length} 位` : '选择要邀请的 Mote'}</span>
+          <Button variant="primary" disabled={changing || !selectedInvitees.length} onClick={() => void submit({ method: 'space.mote.group.members.add',
+            input: { ...base(), members: selectedInvitees.map(candidate => candidate.target) } })}>邀请成员</Button>
+        </div>
       </details> : null}
     </> : <>
       {staleEdit && !changing ? <Notice tone="warning" density="compact" messageRole="status"
@@ -209,7 +232,7 @@ export function MoteGroupDetails({ group, candidates, topicCandidates, call, onR
       <MoteGroupSettingsFields value={edit?.value ?? current} members={active} topicCandidates={topicCandidates} renderMoteAvatar={renderMoteAvatar}
         disabled={changing} onChange={value => setEdit(previous => previous
           ? { ...previous, value } : { revision: group.revision, baseline: current, value })} />
-      <Button variant="primary" disabled={!edit || changing || staleEdit} onClick={() => {
+      <Button className="mote-group-settings__save" variant="primary" disabled={!edit || changing || staleEdit} onClick={() => {
         if (!edit) return
         const { announcement, ...changes } = changedSettings(edit)
         if (announcement === undefined && !Object.keys(changes).length) { setEdit(null); return }
