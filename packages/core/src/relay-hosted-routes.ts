@@ -1,4 +1,5 @@
 import { generateKeyPair } from '@agentmux/relay/e2ee'
+import { parseConnectionOffer, type ConnectionOffer } from '@agentmux/relay/offer'
 import { randomClientRequestId } from './client-request-id.js'
 import { AgentMuxError } from './errors.js'
 import { parseHostedRuntimeOwnerIdentity } from './hosted-value.js'
@@ -27,45 +28,84 @@ async function confirmsRuntime(relay: AgentMuxRpcRelayClient, runtimeId: string,
 }
 
 const unavailable = () => new AgentMuxError('No known Relay address currently confirms the original Runtime. The original Sessions are retained.', 'CONTROL_UNAVAILABLE')
+type RelayAddress = ConnectionOffer['relay']
+const sameAddress = (left: RelayAddress, right: RelayAddress) => left.endpoint === right.endpoint && left.useTls === right.useTls
+
+export type HostedRelayRouteOptions = AgentMuxRpcRelayOptions & {
+  readSameOriginDescription?: (signal: AbortSignal) => Promise<ConnectionOffer>
+}
 
 /** Selects only a carrier. The Hosted client retains the consumer, leases and reconnect policy. */
-export function createHostedRelayRoutes(options: AgentMuxRpcRelayOptions): AgentMuxRpcRelayClient & { pinRuntime(runtimeId: string): void } {
-  const { alternateRelays, ...offer } = options.offer
-  const keyPair = options.keyPair ?? generateKeyPair()
-  const relays = [offer.relay, ...(alternateRelays ?? [])].map(relay => createAgentMuxRpcRelayClient({
-    ...options, keyPair, offer: { ...offer, relay }
-  }))
+export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...offer }, readSameOriginDescription,
+  keyPair = generateKeyPair(), createWebSocket }: HostedRelayRouteOptions): AgentMuxRpcRelayClient & { pinRuntime(runtimeId: string): void } {
+  const relays = new Map<string, AgentMuxRpcRelayClient>()
+  const relayFor = (relay: RelayAddress) => {
+    const key = JSON.stringify([relay.useTls, relay.endpoint])
+    let value = relays.get(key)
+    if (!value) {
+      value = createAgentMuxRpcRelayClient({ keyPair, ...(createWebSocket ? { createWebSocket } : {}), offer: { ...offer, relay } })
+      relays.set(key, value)
+    }
+    return value
+  }
   const closing = new AbortController()
   let runtimeId: string | undefined
-  let current = { index: 0 }
+  let current = { address: offer.relay }
   let interrupted = false
   let checking: Promise<typeof current> | undefined
+  let alternates = offered ?? []
+  let reading: Promise<void> | undefined
+
+  const readAlternates = async (read: NonNullable<HostedRelayRouteOptions['readSameOriginDescription']>) => {
+    const signal = AbortSignal.any([closing.signal, AbortSignal.timeout(3_000)])
+    try {
+      const description = parseConnectionOffer(await observeRead(read(signal), signal))
+      if (signal.aborted || description.serverId !== offer.serverId || description.daemonPublicKeyB64 !== offer.daemonPublicKeyB64 ||
+          !sameAddress(description.relay, offer.relay)) return
+      // A route-aware Host returns an array, including when it has no alternates.
+      if (description.alternateRelays !== undefined) alternates = description.alternateRelays
+    } catch { /* A failed description read leaves the original routes available. */ }
+  }
 
   const select = async (expectedRuntimeId: string) => {
-    const preferred = current.index
-    for (const index of [preferred, ...[...relays.keys()].filter(value => value !== preferred)]) {
+    const preferred = current.address
+    const confirm = async (address: RelayAddress) => {
       closing.signal.throwIfAborted()
       const signal = AbortSignal.any([closing.signal, AbortSignal.timeout(2_000)])
-      const confirmed = await confirmsRuntime(relays[index]!, expectedRuntimeId, signal)
+      const confirmed = await confirmsRuntime(relayFor(address), expectedRuntimeId, signal)
       closing.signal.throwIfAborted()
       if (!interrupted) return current
-      if (!confirmed) continue
+      if (!confirmed) return undefined
       interrupted = false
-      return current = { index }
+      return current = { address }
+    }
+    const retained = await confirm(preferred)
+    if (retained) return retained
+    await reading
+    if (!interrupted) return current
+    if (!alternates.length) return current
+    for (const address of [offer.relay, ...alternates]) {
+      if (sameAddress(address, preferred)) continue
+      const next = await confirm(address)
+      if (next) return next
     }
     throw unavailable()
   }
 
   return {
-    pinRuntime(value) { runtimeId ??= value },
+    pinRuntime(value) {
+      if (runtimeId !== undefined) return
+      runtimeId = value
+      if (readSameOriginDescription) reading = readAlternates(readSameOriginDescription).finally(() => { reading = undefined })
+    },
     async open(request, onFrame, onEnd, signal, stream) {
       signal.throwIfAborted()
       closing.signal.throwIfAborted()
-      const route = interrupted && runtimeId !== undefined
+      const route = interrupted && runtimeId !== undefined && (reading !== undefined || alternates.length > 0)
         ? await observeRead(checking ??= select(runtimeId).finally(() => { checking = undefined }), signal) : current
       signal.throwIfAborted()
       closing.signal.throwIfAborted()
-      return relays[route.index]!.open(request, frame => {
+      return relayFor(route.address).open(request, frame => {
         // Another authenticated reader can confirm that this route is still reachable.
         if (current === route) interrupted = false
         onFrame(frame)
@@ -79,7 +119,7 @@ export function createHostedRelayRoutes(options: AgentMuxRpcRelayOptions): Agent
       if (closing.signal.aborted) return
       closing.abort()
       const errors: unknown[] = []
-      for (const relay of relays) try { relay.dispose() } catch (error) { errors.push(error) }
+      for (const relay of relays.values()) try { relay.dispose() } catch (error) { errors.push(error) }
       if (errors.length) throw new AggregateError(errors, 'Hosted Relay routes reported errors during release.')
     }
   }

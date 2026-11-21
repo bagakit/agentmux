@@ -156,7 +156,11 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
           if (controller.signal.aborted) return
         }
         const name = deviceAccess ? 'AgentMux Desktop' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android' : '浏览器'
-        const value = await connectRelayHostedClient({ offer: selected!, keyPair, name, signal: controller.signal, sessions: 'summary', waitForReady: false })
+        const selectedOffer = selected!
+        const savedSameOrigin = !native && !deviceAccess && !updating && !pin && !offer &&
+          selectedOffer.relay.endpoint === location.host && selectedOffer.relay.useTls === (location.protocol === 'https:')
+        const value = await connectRelayHostedClient({ offer: selectedOffer, keyPair, name, signal: controller.signal, sessions: 'summary', waitForReady: false,
+          ...(savedSameOrigin ? { readSameOriginDescription: (signal: AbortSignal) => readPinnedConnectionOffer(pinOrigin, selectedOffer, signal) } : {}) })
         if (controller.signal.aborted) { await value.dispose(); return }
         if (pin) {
           if (!pinSourceCurrent()) { pinAwaitingRetry = true; await value.dispose(); throw new Error('连接期间原工作面或连接记录已变化，请核对后重新读取。') }

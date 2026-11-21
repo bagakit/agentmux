@@ -5,14 +5,14 @@ import type { AgentMuxHostedSessionProjection } from './hosted-session-summary.j
 import type { AgentMuxHostedClient } from './hosted-client-contract.js'
 import { AgentMuxError, AgentMuxRpcError, parseRpcRequest, parseRpcResponse, rpcRecord,
   rpcResponseError } from './public-rpc-http.js'
-import { createAgentMuxRpcRelayClient, type AgentMuxRpcRelayClient, type AgentMuxRpcRelayOptions, type AgentMuxRpcRelayReader } from './public-rpc-relay.js'
+import { createAgentMuxRpcRelayClient, type AgentMuxRpcRelayClient, type AgentMuxRpcRelayReader } from './public-rpc-relay.js'
 import type { AgentMuxRpcMethod, AgentMuxRpcParams, AgentMuxRpcResult, AgentMuxRpcStreamMethod, AgentMuxRpcStreamParams, AgentMuxRpcStreamInitial, AgentMuxRpcStreamEvent } from './public-rpc.js'
 import type { AgentMuxRpcSubscriptionOptions, AgentMuxRpcSubscription } from './public-rpc-client.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { randomClientRequestId } from './client-request-id.js'
 import { parseAgentMuxRpcDeviceResult } from './public-rpc-device.js'
 import { parseConnectionOffer } from '@agentmux/relay/offer'
-import { createHostedRelayRoutes } from './relay-hosted-routes.js'
+import { createHostedRelayRoutes, type HostedRelayRouteOptions } from './relay-hosted-routes.js'
 
 type RuntimeSubscription = Parameters<AgentMuxHostedRpcPort['subscribe']>
 type OutputSubscription = Parameters<AgentMuxHostedOutputRpcPort['subscribe']>
@@ -30,10 +30,10 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
   private readonly relay: AgentMuxRpcRelayClient
   private readonly routes?: ReturnType<typeof createHostedRelayRoutes>
   private readonly hostId: string
-  constructor(options: AgentMuxRpcRelayOptions) {
+  constructor(options: HostedRelayRouteOptions) {
     const offer = parseConnectionOffer(options.offer)
     this.hostId = offer.serverId
-    if (offer.alternateRelays?.length) this.routes = createHostedRelayRoutes({ ...options, offer })
+    if (offer.alternateRelays?.length || options.readSameOriginDescription) this.routes = createHostedRelayRoutes({ ...options, offer })
     this.relay = this.routes ?? createAgentMuxRpcRelayClient(options)
   }
   pinRuntime(runtimeId: string): void { this.routes?.pinRuntime(runtimeId) }
@@ -185,7 +185,7 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
   }
 }
 
-export async function connectRelayHostedClient<P extends AgentMuxHostedSessionProjection = 'full'>(options: AgentMuxRpcRelayOptions & { name: string; signal: AbortSignal; sessions?: P; waitForReady?: boolean }) {
+export async function connectRelayHostedClient<P extends AgentMuxHostedSessionProjection = 'full'>(options: HostedRelayRouteOptions & { name: string; signal: AbortSignal; sessions?: P; waitForReady?: boolean }) {
   const rpc = new HostedRelayRpcPort(options)
   let client: AgentMuxHostedClient<P> | undefined
   const abort = () => rpc.dispose()

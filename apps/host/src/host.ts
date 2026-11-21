@@ -362,7 +362,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
                 if (endpoint === offer.relay.endpoint || (endpoint === gateway?.endpoint && !gateway.useTls)) continue
                 alternateRelays.push({ endpoint, useTls: false })
               }
-              if (alternateRelays.length) offer.alternateRelays = alternateRelays
+              offer.alternateRelays = alternateRelays
             }
             response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
             response.end(JSON.stringify(offer))
