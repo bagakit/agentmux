@@ -8,6 +8,8 @@ export interface ToolkitRunPort {
   attach(ref: AgentMuxRunRef, afterByte: number, onEvent?: (event: AgentMuxClientEvent) => void): Promise<AgentMuxRunAttachment>
   replay(ref: AgentMuxRunRef, afterByte: number): Promise<AgentMuxRunAttachment>
   status(ref: AgentMuxRunRef): Promise<AgentMuxRun | null>
+  /** Confirm absence of the previously published Run in its original persistent Runtime. */
+  confirmRemoved?(ref: AgentMuxRunRef, createOperationId: string): Promise<boolean>
   release(ref: AgentMuxRunRef): Promise<void>
   stop(ref: AgentMuxRunRef): Promise<void>
   remove(ref: AgentMuxRunRef): Promise<void>

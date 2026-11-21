@@ -567,14 +567,23 @@ export class PerformanceToolkitOwner implements AgentMuxToolkitPort {
   private async reconcileUnknown(): Promise<void> {
     const execution = this.execution
     if (this.value.state !== 'unknown' || !execution?.ref || execution.creationPending) return
+    const ref = execution.ref
     try {
       execution.port ??= await this.args.openRunPort()
-      const run = await execution.port.status(execution.ref)
-      if (run?.state === 'exited' || run?.state === 'interrupted') {
-        execution.terminalConfirmed = true
-        await this.quiesce(true)
+      let removed = false
+      let run: Awaited<ReturnType<ToolkitRunPort['status']>> = null
+      try { run = await execution.port.status(ref) }
+      catch (error) {
+        if (!(error instanceof AgentMuxError) || error.code !== 'CTXMUX_run_not_found') throw error
+        removed = await execution.port.confirmRemoved?.(ref, execution.id) ?? false
+        if (!removed) throw error
       }
+      if (this.execution !== execution || this.value.state !== 'unknown') return
+      execution.cleanupConfirmed ||= removed
+      execution.terminalConfirmed ||= run?.state === 'exited' || run?.state === 'interrupted'
+      if (execution.cleanupConfirmed || execution.terminalConfirmed) await this.quiesce(true)
     } catch (error) {
+      if (this.execution !== execution || this.value.state !== 'unknown') return
       this.value.diagnostics.cleanupIssue = this.issue('stop', error)
       this.value.reason = 'Previous Run status or cleanup is unconfirmed: ' + String(error instanceof Error ? error.message : error).slice(0,4000)
       this.publish()

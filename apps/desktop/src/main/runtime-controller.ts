@@ -1800,6 +1800,24 @@ export class RuntimeController {
       },
       replay: async (ref, afterByte) => await client.readRunReplay(ref, afterByte, 'raw'),
       status: async ref => (await client.runtimeSubject({ kind: 'terminal-run', runId: ref.runId })).run,
+      confirmRemoved: async (ref, createOperationId) => {
+        const { admission } = await client.inspectTerminalCreation({ hostId, operationId: createOperationId })
+        const observed = admission?.observation.runtime
+        if (!observed || admission?.phase !== 'published' || admission.run?.runId !== ref.runId ||
+            admission.observation.availability !== 'not-observed' || observed.runtimeId !== admission.runtime.runtimeId) return false
+
+        try {
+          await client.runtimeSubject({ kind: 'terminal-run', runId: ref.runId })
+          return false
+        } catch (error) {
+          if (!(error instanceof AgentMuxError) || error.code !== 'CTXMUX_run_not_found') throw error
+        }
+        const current = await client.terminalCreationRuntimeIdentity()
+        if (this.configuredClient(hostId) !== client || current.runtimeId !== observed.runtimeId ||
+            current.instanceId !== observed.instanceId) return false
+        this.toolkitRuns.delete(terminalInputKey(hostId, ref.runId))
+        return true
+      },
       release: async ref => await client.releaseRunAttachment(ref),
       stop: async ref => await client.stopTerminal(ref),
       remove: async ref => {
