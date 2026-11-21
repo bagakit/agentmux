@@ -67,13 +67,6 @@ const originalFiles = new FileResourceOwner({
   }
 })
 const settle = async () => { await act(async () => { await Promise.resolve() }) }
-async function openSavedContent(open = true) {
-  const disclosure = container!.querySelector<HTMLDetailsElement>('.recall-knowledge-card details')!
-  await act(async () => {
-    disclosure.open = open
-    disclosure.dispatchEvent(new Event('toggle'))
-  })
-}
 function originalConversation(parts: AgentSessionHistoryItem['contentParts']) {
   const conversation = conversationFixture()
   const reference = card.reference
@@ -172,8 +165,7 @@ it('writes the chosen original file and projects one exact card from the Noteboo
   await display(<NoteFileView document={actual.document} resource={resource(path)} knowledge={{ scope: 'complete', sources: [], invalid: [], references: [] }}
     onChange={() => {}} onSave={() => {}} onOpen={() => {}} />)
   await settle()
-  expect(container!.querySelector('.recall-knowledge-card__reference')?.textContent).toBe('Original message')
-  expect(container!.querySelector('.recall-knowledge-card')?.textContent).toContain(card.title)
+  expect(container!.querySelector('.note-recall-heading')?.textContent).toBe(card.title + 'Original message')
   const session = composerSession(card.reference.agentSessionId)
   const focus = vi.fn(() => true), reveal = vi.fn(async () => ({ kind: 'located' as const }))
   const navigation = workbench.useAppStore.getState()
@@ -229,10 +221,11 @@ it('saves the exact message text inside the card in one original write and displ
 
   await display(<NoteFileView document={document.document} resource={resource(path)} knowledge={{ scope: 'complete', sources: [], invalid: [], references: [] }}
     onChange={() => {}} onSave={() => {}} onOpen={() => {}} />)
-  expect(container!.querySelector('.recall-knowledge-card .note-embedded-content')).toBeNull()
-  await openSavedContent()
-  await vi.waitFor(() => expect(container!.querySelector('.recall-knowledge-card .note-embedded-content')?.textContent).toContain('A later edit'))
-  expect(container!.querySelector('.recall-knowledge-card__reference')?.getAttribute('aria-label')).toBe('Open original message')
+  const inline = container!.querySelector('.note-block-content .note-recall-card')
+  expect(inline?.textContent).toContain('A later edit')
+  expect(inline?.querySelector('.note-recall-origin')?.getAttribute('aria-label')).toBe('Open original message')
+  expect(container!.querySelector('[aria-label="Knowledge cards"]')).toBeNull()
+  expect(container!.textContent!.match(/A later edit/gu)).toHaveLength(1)
 })
 
 it('opens a reference in a saved card body using the original Note citation scope', async () => {
@@ -251,8 +244,7 @@ it('opens a reference in a saved card body using the original Note citation scop
   const open = vi.fn()
   await display(<NoteFileView document={original} resource={resource(path)} knowledge={knowledge}
     onChange={() => {}} onSave={() => {}} onOpen={open} />)
-  await openSavedContent()
-  const preview = container!.querySelector('.recall-knowledge-card .note-reference')
+  const preview = container!.querySelector('.note-recall-card .note-reference')
   expect(preview?.querySelector('.note-reference__excerpt')?.textContent).toBe('Keep the original evidence.')
   await act(async () => preview!.querySelector('button')!.click())
   expect(open).toHaveBeenCalledWith(expect.objectContaining({ location: { workspaceId: workspace.id, path: supportingPath } }), target.blockId)
