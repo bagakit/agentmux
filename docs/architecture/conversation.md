@@ -112,6 +112,8 @@ Hook 的活动查重沿原 Session、captured 流及活动 ID 核对一个已提
 
 Hook、Permission、Usage 与问题回答各自单独声明；history reader 可用不代表它们已接入。
 
+历史页为完整内容引用记录原生字节区间与校验值。同一块源数据的转换、块校验和正文校验在一次读取中完成。后续读取引用时独立检查准确源、原记录、块校验与偏移，保留可验证的完整正文。
+
 ### Provider 的原生格式差异
 
 公开消息的 `messagePhase` 由各 Provider 解释，公共 `agent.history`、`agent.conversation.inspect/changes` 与共同 UI 直接消费这些记录与阶段，不按厂商另分消息呈现，也不从正文推断完成：
