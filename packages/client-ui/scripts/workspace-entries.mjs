@@ -78,8 +78,6 @@ export const workspaceSources = {
     'NoteRichContent',
     'NoteTableTools',
     'ReadingFind',
-    'RovingToolbar',
-    'SelectionField',
     'SpaceAppearanceIcon',
     'StaticMarkupPreview',
     'WorkflowObservation'
@@ -229,7 +227,6 @@ export const workspaceSources = {
     'note-rich-content.css',
     'note-static-markup.css',
     'reading-find.css',
-    'selection-field.css',
     'theme-transition.css',
     'workflow-observation.css',
     'workflow-status.css'

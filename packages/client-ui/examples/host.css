@@ -49,3 +49,16 @@ button:not([class]) {
 button:not([class]):disabled { color: var(--text-3); }
 button:not([class]):focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 fieldset :where(p, ul) { margin-block: 0; }
+
+.example-action-group { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
+.example-action-group + .example-action-group { margin-block-start: .35rem; }
+.example-action-group button:disabled { opacity: .55; }
+.example-section-tabs { display: flex; flex-wrap: wrap; gap: .25rem; }
+.example-section-tabs [role='tab'] { border-color: transparent; background: transparent; }
+.example-section-tabs [aria-selected='true'] {
+  background: var(--surface-2);
+  box-shadow: inset 0 -2px var(--line-strong, var(--text-3));
+  font-weight: 600;
+}
+.example-control-group { display: grid; gap: .3rem; }
+.example-control-group > span { color: var(--text-2); font-size: .875rem; }

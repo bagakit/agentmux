@@ -14,7 +14,8 @@ export const supportedExamples = {
   actions: {
     entries: {
       './components/Button': 'components/Button.tsx',
-      './components/IconButton': 'components/IconButton.tsx'
+      './components/IconButton': 'components/IconButton.tsx',
+      './components/RovingToolbar': 'components/RovingToolbar.tsx'
     },
     styles: [actionStyles]
   },
@@ -29,9 +30,10 @@ export const supportedExamples = {
     entries: {
       './components/Tabs': 'components/Tabs.tsx',
       './components/SegmentedControl': 'components/SegmentedControl.tsx',
-      './components/SelectionIndicator': 'components/SelectionIndicator.tsx'
+      './components/SelectionIndicator': 'components/SelectionIndicator.tsx',
+      './components/SelectionField': 'components/SelectionField.tsx'
     },
-    styles: ['./styles/segmented-control.css', './styles/selection-indicator.css']
+    styles: [fieldStyles, semanticIcons, './styles/segmented-control.css', './styles/selection-indicator.css', './styles/selection-field.css']
   },
   overlays: {
     entries: {

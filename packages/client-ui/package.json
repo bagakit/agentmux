@@ -16,6 +16,11 @@
       "browser": "./src/components/IconButton.tsx",
       "import": "./dist/components/IconButton.js"
     },
+    "./components/RovingToolbar": {
+      "types": "./src/components/RovingToolbar.tsx",
+      "browser": "./src/components/RovingToolbar.tsx",
+      "import": "./dist/components/RovingToolbar.js"
+    },
     "./styles/buttons.css": "./src/styles/buttons.css",
     "./input": {
       "types": "./src/input/index.ts",
@@ -43,8 +48,15 @@
       "browser": "./src/components/SelectionIndicator.tsx",
       "import": "./dist/components/SelectionIndicator.js"
     },
+    "./components/SelectionField": {
+      "types": "./src/components/SelectionField.tsx",
+      "browser": "./src/components/SelectionField.tsx",
+      "import": "./dist/components/SelectionField.js"
+    },
+    "./styles/semantic-icons.css": "./src/styles/semantic-icons.css",
     "./styles/segmented-control.css": "./src/styles/segmented-control.css",
     "./styles/selection-indicator.css": "./src/styles/selection-indicator.css",
+    "./styles/selection-field.css": "./src/styles/selection-field.css",
     "./components/Modal": {
       "types": "./src/components/Modal.tsx",
       "browser": "./src/components/Modal.tsx",
@@ -81,7 +93,6 @@
       "browser": "./src/components/InlineRenameField.tsx",
       "import": "./dist/components/InlineRenameField.js"
     },
-    "./styles/semantic-icons.css": "./src/styles/semantic-icons.css",
     "./styles/inline-rename-field.css": "./src/styles/inline-rename-field.css",
     "./styles/notice.css": "./src/styles/notice.css",
     "./widgets/search-choice": {
@@ -239,6 +250,11 @@
       "browser": "./src/components/ConversationInputDetails.tsx",
       "import": "./dist/components/ConversationInputDetails.js"
     },
+    "./components/ConversationLatestButton": {
+      "types": "./src/components/ConversationLatestButton.tsx",
+      "browser": "./src/components/ConversationLatestButton.tsx",
+      "import": "./dist/components/ConversationLatestButton.js"
+    },
     "./components/ConversationMessage": {
       "types": "./src/components/ConversationMessage.tsx",
       "browser": "./src/components/ConversationMessage.tsx",
@@ -273,11 +289,6 @@
       "types": "./src/components/ConversationToolTrace.tsx",
       "browser": "./src/components/ConversationToolTrace.tsx",
       "import": "./dist/components/ConversationToolTrace.js"
-    },
-    "./components/ConversationLatestButton": {
-      "types": "./src/components/ConversationLatestButton.tsx",
-      "browser": "./src/components/ConversationLatestButton.tsx",
-      "import": "./dist/components/ConversationLatestButton.js"
     },
     "./components/ConversationView": {
       "types": "./src/components/ConversationView.tsx",
@@ -458,16 +469,6 @@
       "types": "./src/components/ReadingFind.tsx",
       "browser": "./src/components/ReadingFind.tsx",
       "import": "./dist/components/ReadingFind.js"
-    },
-    "./components/RovingToolbar": {
-      "types": "./src/components/RovingToolbar.tsx",
-      "browser": "./src/components/RovingToolbar.tsx",
-      "import": "./dist/components/RovingToolbar.js"
-    },
-    "./components/SelectionField": {
-      "types": "./src/components/SelectionField.tsx",
-      "browser": "./src/components/SelectionField.tsx",
-      "import": "./dist/components/SelectionField.js"
     },
     "./components/SpaceAppearanceIcon": {
       "types": "./src/components/SpaceAppearanceIcon.tsx",
@@ -839,15 +840,15 @@
       "browser": "./src/lib/use-agent-input-mailbox.ts",
       "import": "./dist/lib/use-agent-input-mailbox.js"
     },
-    "./use-conversation-record-layout": {
-      "types": "./src/lib/use-conversation-record-layout.ts",
-      "browser": "./src/lib/use-conversation-record-layout.ts",
-      "import": "./dist/lib/use-conversation-record-layout.js"
-    },
     "./use-conversation-reading-position": {
       "types": "./src/lib/use-conversation-reading-position.ts",
       "browser": "./src/lib/use-conversation-reading-position.ts",
       "import": "./dist/lib/use-conversation-reading-position.js"
+    },
+    "./use-conversation-record-layout": {
+      "types": "./src/lib/use-conversation-record-layout.ts",
+      "browser": "./src/lib/use-conversation-record-layout.ts",
+      "import": "./dist/lib/use-conversation-record-layout.js"
     },
     "./use-conversation-view": {
       "types": "./src/lib/use-conversation-view.ts",
@@ -1034,7 +1035,6 @@
     "./styles/note-rich-content.css": "./src/styles/note-rich-content.css",
     "./styles/note-static-markup.css": "./src/styles/note-static-markup.css",
     "./styles/reading-find.css": "./src/styles/reading-find.css",
-    "./styles/selection-field.css": "./src/styles/selection-field.css",
     "./styles/theme-transition.css": "./src/styles/theme-transition.css",
     "./styles/workflow-observation.css": "./src/styles/workflow-observation.css",
     "./styles/workflow-status.css": "./src/styles/workflow-status.css"
