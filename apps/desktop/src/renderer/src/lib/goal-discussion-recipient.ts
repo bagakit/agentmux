@@ -18,7 +18,7 @@ export function goalRequestFirstDestination(goal: DemandRecord, original: Demand
   if (!original || original.attempts.length || original.report || !original.supervisorAgentSessionId ||
     original.supervisorAgentSessionId !== goal.supervisorSessionId || !manager?.agentSessionId || manager.agentSessionId !== original.supervisorAgentSessionId ||
     !manager.hostId || !manager.runId || ['ended', 'unknown', 'missing'].includes(manager.state)) return null
-  const scope = { ...goal, supervisorSessionId: goal.supervisorSessionId ?? null }
+  const scope = { ...goal, supervisorSessionId: goal.supervisorSessionId, assigneeSessionIds: goal.assigneeSessionIds ?? [] }
   const currentScope = original.purpose === 'plan' ? demandPatrolScope(scope, 'plan') : demandResponsibilityScope(scope)
   if (original.expectedScope !== currentScope) return null
   return { agentSessionId: manager.agentSessionId, hostId: manager.hostId, runId: manager.runId }

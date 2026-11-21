@@ -39,8 +39,11 @@ function participantIdentity(author: Pick<GoalPlanReviewer, 'kind' | 'id'> | und
 }
 
 const approvalDecision = { approved: 'Approved', denied: 'Denied', cancelled: 'Cancelled', recorded: 'Response recorded' }
-const approvalDelivery = { saved: 'Response saved', unknown: 'Delivery unconfirmed', 'bytes-accepted': 'Input accepted',
-  'hook-written': 'Response written to Provider connection', 'acp-acknowledged': 'Provider acknowledged receipt' }
+const approvalDelivery: Record<ApprovalObservation['delivery'], string> = {
+  saved: 'Response saved', unknown: 'Delivery unconfirmed', 'bytes-accepted': 'Input accepted',
+  'hook-written': 'Response written to Provider connection', 'acp-acknowledged': 'Provider acknowledged receipt',
+  'native-rpc-written': 'Response written to Provider RPC'
+}
 
 function OriginalApproval({ approval }: { approval: ApprovalObservation }) {
   const [reading, setReading] = useState<'idle' | 'loading' | 'unavailable' | { delivery: ApprovalObservation['delivery']; nativeCompleted: boolean }>('idle')
