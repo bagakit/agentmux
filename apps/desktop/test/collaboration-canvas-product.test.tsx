@@ -2448,15 +2448,19 @@ it('keeps local route diagnostics inspectable and retries only the failed origin
   const issue = dom.container.querySelector('.collaboration-canvas__issue')!
   // A corner service window inside the HUD, not a banner across the map.
   expect(issue.parentElement?.classList.contains('collaboration-canvas__hud')).toBe(true)
-  expect(issue.querySelector(':scope > span')?.textContent).toBe('1 connection could not be drawn. Original records remain readable.')
   expect(issue.querySelector('details')?.hasAttribute('open')).toBe(false)
-  // It collapses to a visible count and expands again; it has no close action while the line is missing.
-  expect([...issue.querySelectorAll('button')].map(button => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Retry layout', 'Collapse layout notice'])
-  await act(async () => issue.querySelector<HTMLButtonElement>('[aria-label="Collapse layout notice"]')!.click())
-  const chip = dom.container.querySelector<HTMLButtonElement>('.collaboration-canvas__issue-chip')!
-  expect(chip.textContent).toBe('1 not drawn'); expect(chip.getAttribute('aria-label')).toBe('1 connection could not be drawn. Original records remain readable.')
+  const toggle = issue.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!
+  const layoutRequests = requests.length
+  toggle.focus()
+  await act(async () => toggle.click())
+  expect(issue.querySelector('button[aria-expanded="false"]')).toBe(toggle)
+  expect(document.activeElement).toBe(toggle)
+  expect(toggle.textContent).toBe('1 connection not drawn')
   expect(dom.container.querySelector('.collaboration-canvas__issue details')).toBeNull()
-  await act(async () => chip.click())
+  await act(async () => toggle.click())
+  expect(issue.querySelector('button[aria-expanded="true"]')).toBe(toggle)
+  expect(document.activeElement).toBe(toggle)
+  expect(requests).toHaveLength(layoutRequests)
   expect(dom.container.querySelector('.collaboration-canvas__issue details p')?.textContent).toBe(diagnostic)
   expect(captured.nodes).toHaveLength(28)
   const originals = captured.nodes
@@ -2466,7 +2470,7 @@ it('keeps local route diagnostics inspectable and retries only the failed origin
   await act(async () => card.dispatchEvent(new MouseEvent('click', { bubbles: true })))
   expect(select).toHaveBeenCalledWith({ kind: 'agent', id: subject('canvas-0') })
   failing = false
-  await act(async () => dom.container.querySelector<HTMLButtonElement>('.collaboration-canvas__issue button')!.click())
+  await act(async () => issue.querySelector<HTMLButtonElement>('.collaboration-canvas__issue-actions button')!.click())
   await settleCollaborationCanvas(() => expect(dom.container.querySelector('.collaboration-canvas__issue')).toBeNull())
   const retry = requests.at(-1)!
   expect(retry.type).toBe('route'); if (retry.type !== 'route') throw Error('Original connection retry required')
