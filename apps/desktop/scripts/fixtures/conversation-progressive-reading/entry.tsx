@@ -21,7 +21,7 @@ import { observeReadingTasks } from './task-observation.mjs'
 import { mailboxMessageKey } from '../../../src/renderer/src/lib/session-mailbox-messages'
 import { conversationMessageSourceKey } from '@agentmux/client-ui/conversation-message-location'
 import { markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
-import type { ConversationReadWindow } from '@agentmux/core/conversation'
+import type { ConversationReadWindow, ConversationTimelineReadInput } from '@agentmux/core/conversation'
 import '../../../src/renderer/src/styles/index.css'
 
 const boundary = (window as any).readingBoundary, request = boundary.request
@@ -264,14 +264,16 @@ function nativeReadingWitness(recordId: string, inViewport: boolean) {
 function directionState() {
   const consumer = readingConsumer(), accepted = consumer?.accepted
   if (!accepted || !consumer.matchesExpectedRun || !consumer.watch.bound || consumer.watch.binding ||
-    consumer.inFlight || consumer.loading || consumer.dirty || consumer.held) return null
-  const entry = (reads as { window: ConversationReadWindow }[]).findLast(({ window }) =>
+    consumer.inFlight || consumer.loading || consumer.dirty || consumer.held || ('directionalReadPending' in consumer && consumer.directionalReadPending)) return null
+  const activityReads = reads as { window: ConversationReadWindow; method: string; input: ConversationTimelineReadInput }[]
+  const entry = activityReads.findLast(({ window }) =>
     window.complete && window.id === accepted.id && window.revision === accepted.revision)
   if (!entry) return null
   const originals = [...feed()?.querySelectorAll<HTMLElement>('[data-native-record-id]') ?? []]
     .flatMap(node => node.dataset.nativeRecordId?.startsWith(`${setup.scene}-answer-`) ? [node.dataset.nativeRecordId] : [])
   return { id: accepted.id, revision: accepted.revision, count: accepted.recordCount, navigation: entry.window.navigation,
-    originals, readIndex: reads.length, eventIndex: events.length }
+    originals, readIndex: reads.length, eventIndex: events.length, navigationReadCount: activityReads.filter(({ method, input }) =>
+      method === 'readAgentConversation' && input.cursor && !input.preserveCurrent).length }
 }
 function prepareDirection(direction: 'older' | 'newer', focusRecord: boolean) {
   const viewport = feed()!

@@ -14,12 +14,14 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
   const state = () => ready('readingProof.directionState()')
   const frame = () => read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
   const demand = async (direction, kind) => {
-    const before = await state()
-    const cursor = before.navigation[direction]
-    assert.ok(cursor, `The exact original view exposes a ${direction} cursor before ${kind}`)
+    const idle = await state()
     const point = await read(`readingProof.prepareDirection(${JSON.stringify(direction)},${kind === 'keyboard'})`)
     await frame()
-    assert.equal((await state()).readIndex, before.readIndex, 'Positioning before the gesture cannot start another read')
+    const before = await state()
+    assert.equal(before.id, idle.id)
+    assert.equal(before.navigationReadCount, idle.navigationReadCount, 'Positioning before the gesture cannot start another direction read')
+    const cursor = before.navigation[direction]
+    assert.ok(cursor, `The exact original view exposes a ${direction} cursor before ${kind}`)
     if (kind === 'keyboard') {
       const key = { key: 'PageUp', code: 'PageUp', windowsVirtualKeyCode: 33 }
       await native('Input.dispatchKeyEvent', { type: 'keyDown', ...key })
