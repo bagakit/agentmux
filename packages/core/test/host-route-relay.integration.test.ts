@@ -127,12 +127,37 @@ it('reads published Node resources over a saved Relay edge without a delegated r
     configuration: { routes: [], grants: [{ id: 'workface-read-only', actor, delegator: identity,
       destination: target, scopes: ['runtime.bootstrap'] }] } })
   await expect(source.rpc.call('route.call', bootstrap)).resolves.toMatchObject({ value: { owner }, observation: { actor, route: adoptedRoute } })
+  const admission = { ...bootstrap, expectedActor: actor, call: { ...bootstrap.call, runtimeFence: fence, workfaceAccess: true as const } }
+  await expect(source.rpc.call('route.call', admission)).resolves.toMatchObject({ observation: {
+    actor, workfaceAccess: { events: false, promptInput: false, terminalInput: false },
+  } })
+  const inspected = await runCompiledObjectCli(['--endpoint', 'unix:' + source.scope.socketPath, 'route', 'call', '--input', '-'],
+    source.scope.env, JSON.stringify(admission))
+  expect(inspected.code, inspected.stderr).toBe(0)
+  expect(JSON.parse(inspected.stdout)).toMatchObject({ result: { observation: {
+    actor, workfaceAccess: { events: false, promptInput: false, terminalInput: false },
+  } } })
+  await expect(source.rpc.call('route.call', { ...admission, expectedActor: { ...actor, id: 'another-original-actor' } }))
+    .rejects.toMatchObject({ code: 'HOST_ROUTE_ACTOR_REQUIRED' })
   const write = { routeId, adoptedRoute, requestId: 'write-outside-read-grant',
     call: { method: 'runtime.invoke', params: { consumerId, fence, invocation: { method: 'writeAgent', args: [{
       agentSessionId: 'private-absent-agent', expectedRun: { runId: 'private-absent-run' }, source: 'user', data: 'private-test',
     }] } } } }
   await expect(source.rpc.call('route.call', write)).rejects.toMatchObject({ code: 'HOST_ROUTE_NOT_DELEGATED' })
   await expect(source.rpc.call('node.resources', read)).resolves.toMatchObject({ status: 'available', node: { runtimeId: target.runtimeId } })
+
+  await receiver.scope.restart()
+  const restarted = receiver.scope.owner
+  expect(restarted.runtimeId).toBe(fence.runtimeId)
+  expect(restarted.ownerInstanceId).not.toBe(fence.ownerInstanceId)
+  const resumedFence = { runtimeId: restarted.runtimeId, ownerInstanceId: restarted.ownerInstanceId }
+  const resumed = { ...admission, call: { ...admission.call, runtimeFence: resumedFence,
+    params: { ...admission.call.params, fence: resumedFence } } }
+  await until(() => source.rpc.call('route.call', resumed).catch(() => null), result => !!result,
+    'the current original receiver accepts the same actor and route after restart')
+  // The new bootstrap parameters cannot give a separate old signed owner fence new authority.
+  await expect(source.rpc.call('route.call', { ...resumed, call: { ...resumed.call, runtimeFence: fence } }))
+    .rejects.toMatchObject({ code: 'RUNTIME_OWNER_CHANGED' })
 
   const device = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer: reverse },
     relayKeyPair: await loadOrCreateRelayKeyPair(join(receiver.scope.env.HOME!, '.agentmux', 'relay-client-keypair.json')) })
