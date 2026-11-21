@@ -24,6 +24,7 @@ export type PublicationContentOptions = {
   selected?: ConversationContentRef
   /** A new operation carries original typed attribution separately from authored text. */
   attributed?: boolean
+  quietGroupResponse?(text: string): boolean
 }
 export const publicationPartKey = (part: Pick<ConversationContentRef, 'record' | 'selector'>) => {
   const selector = part.selector.kind === 'native-part' ? { kind: 'native-part', partIndex: part.selector.partIndex } : { kind: 'captured-field', field: part.selector.field }
@@ -119,6 +120,8 @@ export function publicationContent(unit: ConversationUnit, binding: Pick<RoomBin
     let value: string | undefined, segments: PublicationMarkdown['segments'] | undefined
     if (original.kind === 'native' && slot.selector.kind === 'native-part') {
       const raw = original.item.contentParts[slot.selector.partIndex]!, body = options.resolved.get(key) ?? raw
+      if (unit.event.author.kind === 'agent' && original.item.kind === 'assistant-message' && original.item.messagePhase !== 'progress' &&
+        raw.kind === 'text' && options.quietGroupResponse?.(raw.text)) { excluded.push(part); continue }
       if (narrow && body.kind !== 'text' && body.kind !== 'markdown' && !(body.kind === 'resource' && body.content?.kind === 'text')) { excluded.push(part); continue }
       phase ??= original.item.messagePhase
       if ((body.kind === 'image-unavailable' || body.kind === 'file-unavailable')) { gap('resource-unavailable'); continue }

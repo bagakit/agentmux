@@ -19,6 +19,7 @@ import type { ConnectionHost } from './connection-host.js'
 import type { DurableIngressHost, IngressApplicationMessage } from './durable-ingress.js'
 import { MoteChatStore, type MoteChatGenerationRow, type MoteChatPersonRow, type MoteChatPreparedLaunch, type MoteChatMainAdmission, type MoteChatReplySource } from './mote-chat-store.js'
 import { readMoteChatDiagnosis, type MoteChatDiagnosisOwner } from './mote-chat-diagnosis.js'
+import type { MoteGroupInputGuidance, MoteGroupPolicy, MoteGroupPolicyInput } from '@agentmux/core/mote-chat'
 
 export type { MoteChatPreparedLaunch } from './mote-chat-store.js'
 export type MoteChatCreatedAgent = { executionHostId: string; agentSessionId: string; regionId?: string }
@@ -51,7 +52,7 @@ export type MoteChatHostOptions = {
   assertTarget(target: MoteChatTarget): Promise<void>
   assertReady?: NonNullable<MoteChatDiagnosisOwner['assertReady']>
   publication?(): PublicationHost | undefined
-  ingress?(): Pick<DurableIngressHost, 'readMessage' | 'queryAuthorized' | 'listMoteChatIntake' | 'inspect' | 'inspectInputRuntime' | 'listApplication' | 'countApplication' | 'newestApplication'> | undefined
+  ingress?(): Pick<DurableIngressHost, 'readMessage' | 'queryAuthorized' | 'listMoteChatIntake' | 'inspect' | 'inspectInputRuntime' | 'listApplication' | 'countApplication' | 'newestApplication' | 'knownGroup'> | undefined
   /** Host spatial fact: this exact Host Session is one of the Mote's own Agents. Unknown is refusal, never membership. */
   member?(target: MoteChatTarget, agent: { hostId: string; agentSessionId: string }): Promise<boolean>
   now?: () => number
@@ -366,7 +367,31 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
   groupAtIntake(input: Pick<ConnectionIngressMessage, 'application' | 'externalConversationId'>): NonNullable<ConnectionIngressMessage['group']>['mote'] {
     if (!this.options.ordinaryAudience || this.options.ordinaryAudience(input)) return undefined
     const config = this.store.route(input.application, 'group')
-    return config ? { spaceId: config.target.spaceId, configurationRevision: config.revision } : undefined
+    return config ? { spaceId: config.target.spaceId, configurationRevision: config.revision,
+      mode: this.store.groupPolicy(groupLaneKey(config.target.spaceId, input))?.mode ?? 'mention' } : undefined
+  }
+  async groupPolicy(value: MoteGroupPolicyInput, context: MoteChatCallContext): Promise<MoteGroupPolicy> {
+    management(context)
+    const input = parseMoteChatParams('space.mote.chat.group-policy', value), { save, ...scope } = input
+    const lane = groupLaneKey(scope.target.spaceId, scope), intent = encode({ input, actor: context.actor })
+    await this.options.assertTarget(scope.target); await context.assertCurrent?.()
+    return this.store.transaction(() => {
+      const retained = save ? this.store.groupPolicyOperation(save.operationId) : null
+      if (retained) {
+        if (retained.intent !== intent) fail('MOTE_CHAT_OPERATION_CONFLICT', 'This operation already belongs to a different group policy change.')
+        return retained.policy
+      }
+      const current = this.store.groupPolicy(lane)
+      if (!current && !this.intake().knownGroup(scope)) fail('MOTE_CHAT_GROUP_UNCONFIRMED', 'No authenticated intake identifies this original group for the selected application.')
+      const configuration = this.exact(scope.target)
+      if (!same(configuration?.values.connection?.application, scope.application)) fail('MOTE_CHAT_CONNECTION_CHANGED', 'This group belongs to a different original application.')
+      if (!save) return current ?? { ...scope, mode: 'mention', revision: null, operationId: null }
+      if (!this.options.ordinaryAudience || this.options.ordinaryAudience(scope)) fail('MOTE_CHAT_GROUP_ORDINARY_BINDING', 'The original ordinary group binding owns routing for this group.')
+      if ((current?.revision ?? null) !== save.expectedRevision) fail('MOTE_CHAT_REVISION_CONFLICT', 'This group policy has changed. Read its current revision before saving again.')
+      const policy = { ...scope, mode: save.mode, revision: (save.expectedRevision ?? 0) + 1, operationId: save.operationId }
+      this.store.saveGroupPolicy(lane, intent, policy)
+      return policy
+    })
   }
   private groupAuthority(config: MoteChatConfiguration, actor: ConnectionActor) {
     if (same(config.creator, actor)) return { kind: 'creator' as const }
@@ -382,6 +407,26 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     this.options.connections.assertServiceEnabled(connection.config.adapterId)
     if (!this.groupAuthority(original, incoming.actor)) fail('INGRESS_ACTOR_NOT_AUTHORIZED', 'This member has no input authority for the original group request.')
     return original
+  }
+  async groupInputGuidance(incoming: ConnectionIngressMessage, mentioned: boolean): Promise<Omit<MoteGroupInputGuidance, 'ingressId'>> {
+    const configuration = this.groupConfiguration(incoming), mode = incoming.group?.mote?.mode
+    if (mentioned) return { reply: 'required', readGroupContext: true }
+    if (mode === 'all' || mode === 'relevant') return { reply: mode === 'all' ? 'required' : 'if-relevant', readGroupContext: false }
+    if (mode === 'adaptive') {
+      const connectionId = configuration.values.connection!.connectionId, connection = this.options.connections.readConfiguration(connectionId)!
+      const result = await this.options.connections.rooms?.get?.({ connectionId, expectedConnectionRevision: connection.revision, externalConversationId: incoming.externalConversationId })
+      const room = result?.room, counts = room?.participantCounts
+      if (result?.observation.state !== 'ready' || !same(result.application, incoming.application) || room?.state !== 'active' || !counts)
+        fail('MOTE_CHAT_GROUP_PARTICIPANTS_UNCONFIRMED', 'The platform has not confirmed the original group members. Its mention path remains available.')
+      if (counts.users === 1 && counts.bots === 1) return { reply: 'required', readGroupContext: false }
+    }
+    return fail('INGRESS_INPUT_OUTSIDE_SCOPE', 'This group accepts only original mentions in its current mode.')
+  }
+  quietGroupResponse(bindingId: string, text: string): boolean {
+    const ingressId = /^<amux:group-no-reply ingress="([A-Za-z0-9]+)" \/>$/u.exec(text.trim())?.[1]
+    if (!ingressId || !this.store.generationByBinding(bindingId)) return false
+    const record = this.options.ingress?.()?.readMessage(ingressId)
+    return !!record?.input && record.state === 'claimed' && record.group?.mote?.guidance?.reply === 'if-relevant' && record.input.author.bindingId === bindingId
   }
   async prepareGroup(incoming: ConnectionIngressMessage): Promise<RoomBinding> {
     const original = this.groupConfiguration(incoming)

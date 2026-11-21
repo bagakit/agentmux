@@ -66,7 +66,8 @@ export async function createConnectionServices(options: { directory: string | un
         const secrets = new ConnectionSecrets(database)
         const connections = new ConnectionHost({ database, secrets, adapters })
         connections.onChannelMetadataChanged(relayMetadata)
-        const publicationStore: PublicationStore | undefined = options.publication ? new PublicationStore(database, { readExact: (id, revision) => routing?.readExact(id, revision) ?? null }) : undefined
+        const publicationStore: PublicationStore | undefined = options.publication ? new PublicationStore(database, { readExact: (id, revision) => routing?.readExact(id, revision) ?? null },
+          (bindingId, text) => moteChat?.quietGroupResponse(bindingId, text) === true) : undefined
         const bindings: RoomBindingHost | undefined = options.bindings ? new RoomBindingHost({ ...options.bindings, connections, ...(publicationStore ? { lifecycle: publicationStore } : {}) }) : undefined
         const moteChat = options.moteChat ? new MoteChatHost({ connections, sharedAudience: reference => { if (!bindings) throw new Error('Original publication owner unavailable'); return bindings.listCurrent(reference) }, ...(bindings ? { ordinaryAudience: reference => bindings.audience(reference) } : {}), ...(options.bindings?.executionRuntimeId ? { executionRuntimeId: options.bindings.executionRuntimeId } : {}), publication: () => publication, ...(options.moteChat.replyAtOriginalOwner ? { replyAtOriginalOwner: options.moteChat.replyAtOriginalOwner } : {}), ...(options.moteChat.main ? { main: options.moteChat.main } : {}),
           session: async (hostId, sessionId, executionRuntimeId) => options.ingress?.core(hostId, executionRuntimeId)?.readAgentSession(sessionId, executionRuntimeId) ?? null, agents: options.moteChat.agents, assertTarget: options.moteChat.assertTarget,
@@ -106,14 +107,15 @@ export async function createConnectionServices(options: { directory: string | un
           ...(moteChat ? { moteGroupAtIntake: input => moteChat.groupAtIntake(input), ...(bindings ? { groupBindingAtIntake: input => bindings.findActiveAudience(input) } : {}),
           inputRoute: record => moteChat.inputRoute(record.ingressId), inputTarget: (record, binding) => (record.conversationKind === 'direct' || record.group?.mote) && moteChat.hasAdmission(record.ingressId, binding.bindingId, record.actor)
             ? { kind: 'session-conversation' as const } : undefined,
-          prepareInput: async (record: import('@agentmux/core/connections').ConnectionIngressMessage) => {
+          prepareInput: async (record, selection) => {
             if (record.group?.mote && !record.group.target) {
               try {
+                const guidance = record.group.mote.mode ? await moteChat.groupInputGuidance(record, selection === 'mention') : undefined
                 const groupBinding = await moteChat.prepareGroup(record)
                 publication?.refresh()
-                return { state: 'ready' as const, groupBinding }
+                return { state: 'ready' as const, groupBinding, ...(guidance ? { guidance } : {}) }
               } catch (error) {
-                if (error instanceof AgentMuxError && ['INGRESS_ACTOR_NOT_AUTHORIZED', 'MOTE_CHAT_ROUTE_CHANGED'].includes(error.code)) return { state: 'refused' as const, code: error.code }
+                if (error instanceof AgentMuxError && ['INGRESS_ACTOR_NOT_AUTHORIZED', 'MOTE_CHAT_ROUTE_CHANGED', 'INGRESS_INPUT_OUTSIDE_SCOPE', 'MOTE_CHAT_GROUP_PARTICIPANTS_UNCONFIRMED'].includes(error.code)) return { state: 'refused' as const, code: error.code }
                 throw error
               }
             }
@@ -183,6 +185,7 @@ export async function createConnectionServices(options: { directory: string | un
       })().finally(() => { backingUp = undefined })
     },
     ...(options.moteChat ? { moteChat: {
+      groupPolicy: async (input, context) => (await ensure()).moteChat!.groupPolicy(input, context),
       reply: async (input, context) => (await ensure()).moteChat!.reply(input, context),
       configure: async (input, context) => {
         const owner = (await ensure()).moteChat!

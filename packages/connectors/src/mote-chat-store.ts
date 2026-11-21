@@ -5,6 +5,7 @@ import { parseConnectionGrant, parseRoomBinding, type ConnectionActor, type Conn
 import type { MoteDialogueIdentity } from '@agentmux/core/mote-dialogue'
 import type { MoteDefaultConversation } from '@agentmux/core/mote-preferences'
 import type { DatabaseSync } from 'node:sqlite'
+import type { MoteGroupPolicy } from '@agentmux/core/mote-chat'
 
 /** Prior frozen full launches retain their exact operation. New Host launches use its saved Executor. */
 export type MoteChatPreparedLaunch =
@@ -74,7 +75,24 @@ export class MoteChatStore {
       CREATE UNIQUE INDEX IF NOT EXISTS mote_chat_main_grant ON mote_chat_admission(json_extract(snapshot_json,'$.grant.grantId')) WHERE json_extract(snapshot_json,'$.kind')='main';
       CREATE TABLE IF NOT EXISTS mote_chat_reply (operation_id TEXT PRIMARY KEY, snapshot_json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS mote_chat_review (space_id TEXT PRIMARY KEY, snapshot_json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS mote_chat_group_policy (lane_key TEXT NOT NULL, revision INTEGER NOT NULL, operation_id TEXT NOT NULL UNIQUE, intent_json TEXT NOT NULL, snapshot_json TEXT NOT NULL, PRIMARY KEY(lane_key,revision));
     `))
+  }
+  groupPolicy(key: string): MoteGroupPolicy | null {
+    return this.safe(() => {
+      const row = this.database.prepare('SELECT snapshot_json FROM mote_chat_group_policy WHERE lane_key=? ORDER BY revision DESC LIMIT 1').get(key)
+      return row ? parseMoteChatResult('space.mote.chat.group-policy', JSON.parse(String(row.snapshot_json))) : null
+    })
+  }
+  groupPolicyOperation(id: string): { intent: string; policy: MoteGroupPolicy } | null {
+    return this.safe(() => {
+      const row = this.database.prepare('SELECT intent_json,snapshot_json FROM mote_chat_group_policy WHERE operation_id=?').get(id)
+      return row ? { intent: String(row.intent_json), policy: parseMoteChatResult('space.mote.chat.group-policy', JSON.parse(String(row.snapshot_json))) } : null
+    })
+  }
+  saveGroupPolicy(key: string, intent: string, policy: MoteGroupPolicy): void {
+    this.database.prepare('INSERT INTO mote_chat_group_policy(lane_key,revision,operation_id,intent_json,snapshot_json) VALUES(?,?,?,?,?)')
+      .run(key, policy.revision, policy.operationId, intent, json(policy))
   }
   reviewMark(spaceId: string): MoteChatReviewMark | null {
     return this.safe(() => {

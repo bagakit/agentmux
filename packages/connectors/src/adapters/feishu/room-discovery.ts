@@ -39,6 +39,7 @@ function summary(value: unknown): RoomSummary {
   const p = object(value)
   return { externalConversationId: feishuIdentity(p.chat_id), name: text(p.name, true), state: p.chat_status === 'normal' ? 'active' : p.chat_status === 'dissolved' || p.chat_status === 'dissolved_save' ? 'dissolved' : 'unknown' }
 }
+const participantCount = (value: unknown): number | null => typeof value === 'string' && /^\d+$/u.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : null
 function page(value: unknown, observe: ReturnType<typeof observeFeishuRoomProfiles>): RoomAdapterPage {
   const response = object(value)
   if (response.code !== 0) return { observation: failure(response), rooms: [], next: null }
@@ -69,7 +70,9 @@ export function createFeishuRoomDiscovery(withClient: WithClient): RoomDiscovery
         const p = data(response)
         // Native group_message_type identifies threaded groups; optional metadata cannot discard a confirmed name.
         const mode = p.chat_mode === 'p2p' ? 'direct' : p.chat_mode === 'topic' || p.group_message_type === 'thread' ? 'topic' : p.chat_mode === 'group' ? 'group' : 'unknown'
-        const room: RoomDetails = { ...summary({ ...p, chat_id: input.externalConversationId }), mode, membershipApproval: p.membership_approval === 'approval_required' ? 'required' : p.membership_approval === 'no_approval_required' ? 'not-required' : 'unknown' }
+        const users = participantCount(p.user_count), bots = participantCount(p.bot_count)
+        const room: RoomDetails = { ...summary({ ...p, chat_id: input.externalConversationId }), mode, membershipApproval: p.membership_approval === 'approval_required' ? 'required' : p.membership_approval === 'no_approval_required' ? 'not-required' : 'unknown',
+          ...(users !== null && bots !== null ? { participantCounts: { users, bots } } : {}) }
         observe(input.externalConversationId, p)
         return { observation: ready, room }
       }, signal) } catch { return { observation: unknown, room: null } }

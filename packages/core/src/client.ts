@@ -9460,6 +9460,7 @@ export class AgentMuxClient {
           inputEnvironment: recovered?.environment ?? this.inputSavedEnvironment(recipient), originalClaimAbsent: claimsAbsent,
           ...(input.conversationKind === undefined ? {} : { conversationKind: input.conversationKind }),
           ...(input.moteReply ? { moteReply: input.moteReply } : {}),
+          ...(input.moteGroup ? { moteGroup: input.moteGroup } : {}),
           ...(context?.requestSignal ? { requestSignal: context.requestSignal } : {}),
           onUnconfirmedControlledCommit: receipt => { queued = receipt }
         } : undefined)

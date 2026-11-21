@@ -27,9 +27,12 @@ export function parseRoomDiscoveryParams<M extends RoomDiscoveryMethod>(method: 
     ...(targeted ? { externalConversationId: text(p.externalConversationId) } : {}), ...(method === 'connection.room.search' ? { query: text(p.query, 64) } : {}), ...(method === 'connection.room.link.create' ? { operationId: id(p.operationId) } : {}) } as RoomDiscoveryParamsMap[M]
 }
 function summary(value: unknown, detailed = false): RoomSummary | RoomDetails {
-  const p = object(value, ['externalConversationId', 'name', 'state', ...(detailed ? ['mode', 'membershipApproval'] : [])])
+  const p = object(value, ['externalConversationId', 'name', 'state', ...(detailed ? ['mode', 'membershipApproval', 'participantCounts'] : [])])
+  const counts = detailed && p.participantCounts !== undefined ? object(p.participantCounts, ['users', 'bots']) : null
+  if (counts && (!Number.isSafeInteger(counts.users) || Number(counts.users) < 0 || !Number.isSafeInteger(counts.bots) || Number(counts.bots) < 0)) fail()
   return { externalConversationId: text(p.externalConversationId), name: p.name === null ? null : text(p.name), state: choice(p.state, ['active', 'dissolved', 'unknown']),
-    ...(detailed ? { mode: choice(p.mode, ['group', 'topic', 'direct', 'unknown']), membershipApproval: choice(p.membershipApproval, ['required', 'not-required', 'unknown']) } : {}) }
+    ...(detailed ? { mode: choice(p.mode, ['group', 'topic', 'direct', 'unknown']), membershipApproval: choice(p.membershipApproval, ['required', 'not-required', 'unknown']),
+      ...(counts ? { participantCounts: { users: Number(counts.users), bots: Number(counts.bots) } } : {}) } : {}) }
 }
 export function parseRoomLinkOperation(value: unknown): RoomLinkOperation {
   const p = object(value, ['operationId', 'input', 'application', 'authorizedBy', 'state', 'reason', 'link'])

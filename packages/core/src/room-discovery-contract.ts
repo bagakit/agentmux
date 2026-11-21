@@ -12,7 +12,7 @@ export type RoomDiscoveryObservation = { state: 'ready' } | { state: 'unknown' |
 export type RoomReadResult = { connectionId: string; connectionRevision: number; application: ConnectionApplication | null; observation: RoomDiscoveryObservation }
 /** A visible room is not proof of membership, sharing or Agent input authority. */
 export type RoomSummary = { externalConversationId: string; name: string | null; state: 'active' | 'dissolved' | 'unknown' }
-export type RoomDetails = RoomSummary & { mode: 'group' | 'topic' | 'direct' | 'unknown'; membershipApproval: 'required' | 'not-required' | 'unknown' }
+export type RoomDetails = RoomSummary & { mode: 'group' | 'topic' | 'direct' | 'unknown'; membershipApproval: 'required' | 'not-required' | 'unknown'; participantCounts?: { users: number; bots: number } }
 /** Platform user accounts, never a guessed local creator or a chat grant. */
 export type RoomDiscoveredMember = RoomMember & { name: string | null }
 export type RoomListResult = RoomReadResult & { rooms: RoomSummary[]; next: string | null }

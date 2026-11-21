@@ -53,7 +53,8 @@ export type ConnectionIngressMessage = {
     /** Original owner-qualified publication boundary at intake, before an input is claimed. */
     publicationRevision?: number;
     authoritySource?: import('./external-author.js').AgentExternalAuthoritySource } | null;
-    mote?: { spaceId: string; configurationRevision: number };
+    mote?: { spaceId: string; configurationRevision: number; mode?: import('./mote/chat-contract.js').MoteGroupReplyMode;
+      guidance?: Omit<import('./mote/chat-contract.js').MoteGroupInputGuidance, 'ingressId'> };
     recorded?: import('./external-conversation.js').AgentExternalConversationReceipt; recording?: { state: 'unavailable' | 'refused'; code: string } }
   state: 'received' | 'refused' | 'claimed'
   /** Refusal reason, or the latest recoverable preparation observation while still received. */

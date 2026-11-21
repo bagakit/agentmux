@@ -250,7 +250,8 @@ const rateLimitAvailable = (alias: string) => `NOT EXISTS (
 export class PublicationStore {
   private readonly decisionWrite: StatementSync
 
-  constructor(readonly database: DatabaseSync, private readonly bindings?: Pick<RoomBindingReadPort, 'readExact'>) {
+  constructor(readonly database: DatabaseSync, private readonly bindings?: Pick<RoomBindingReadPort, 'readExact'>,
+    private readonly quietGroupResponse?: (bindingId: string, text: string) => boolean) {
     database.exec(`
       CREATE TABLE IF NOT EXISTS connector_publication_native_version_gap (
         binding_id TEXT NOT NULL, binding_revision INTEGER NOT NULL, record_key TEXT NOT NULL, revision TEXT NOT NULL,
@@ -995,7 +996,7 @@ export class PublicationStore {
     const page = parseConversationChangesPageForWindow(value, { ...ref(boundary), checkpoint: after, limit: 100, maxBytes: value.budgetBytes })
     const units = this.nativeRecoveryUnits(boundary, parseConversationUnitsForPage(options.units, page))
     const recovering = !!page.nativeRecoveryRange && same(page.nativeRecoveryRange, this.nativeRecovery(boundary)?.range)
-    const decisions = units.map(unit => ({ unit, plan: publicationContent(unit, boundary, page.checkpoint, { resolved: options.resolvedText, origin: id => this.origin(boundary, unit, id), ...(options.speakers?.has(unit.event.id) ? { attributed: true } : {}) }) }))
+    const decisions = units.map(unit => ({ unit, plan: publicationContent(unit, boundary, page.checkpoint, { resolved: options.resolvedText, origin: id => this.origin(boundary, unit, id), quietGroupResponse: text => this.quietGroupResponse?.(boundary.bindingId, text) === true, ...(options.speakers?.has(unit.event.id) ? { attributed: true } : {}) }) }))
     const questionRecords = units.flatMap(unit => unit.records.flatMap(record => {
       const reference = record.reference
       if (record.original.kind !== 'native' || reference?.source.kind !== 'native') return []
@@ -1404,7 +1405,7 @@ export class PublicationStore {
     const event = gap.event
     const unit = parseConversationUnit(original, { hostId: gap.anchor.frontier.sourceHostId, agentSessionId: boundary.agentSessionId }, gap.anchor.frontier.frontier.scope)
     if (!unit.records.some(r => r.id === conversationRecordId(gap.part!.record) && r.revision === gap.part!.recordRevision)) return false
-    const plan = publicationContent(unit, boundary, gap.anchor.frontier, { resolved: resolvedText, origin: id => this.origin(boundary, unit, id), ...(speaker ? { attributed: true } : {}) })
+    const plan = publicationContent(unit, boundary, gap.anchor.frontier, { resolved: resolvedText, origin: id => this.origin(boundary, unit, id), quietGroupResponse: text => this.quietGroupResponse?.(boundary.bindingId, text) === true, ...(speaker ? { attributed: true } : {}) })
     return this.transaction(() => {
       if (!authorized()) throw new AgentMuxError('Original audience no longer authorizes this content.', 'PUBLICATION_NOT_AUTHORIZED')
       const row = this.database.prepare("SELECT rowid,decision_json FROM connector_publication_decision WHERE binding_id=? AND binding_revision=? AND source_key='unified' AND record_id=? AND json_extract(decision_json,'$.state')='unresolved'").get(...scopeKey(boundary), gap.gapId)

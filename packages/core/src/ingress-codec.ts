@@ -85,9 +85,18 @@ export function parseConnectionIngressRecord(value: unknown): ConnectionIngressR
     const g = object(p.group, ['target', 'recorded', 'recording', 'mote'])
     let mote: NonNullable<import('./ingress-contract.js').ConnectionIngressMessage['group']>['mote']
     if (g.mote !== undefined) {
-      const source = object(g.mote, ['spaceId', 'configurationRevision'])
+      const source = object(g.mote, ['spaceId', 'configurationRevision', 'mode', 'guidance'])
       if (!Number.isSafeInteger(source.configurationRevision) || Number(source.configurationRevision) < 1) fail()
-      mote = { spaceId: text(source.spaceId), configurationRevision: source.configurationRevision as number }
+      const mode = source.mode as import('./mote/chat-contract.js').MoteGroupReplyMode | undefined
+      if (mode !== undefined && !['all', 'relevant', 'mention', 'adaptive'].includes(mode)) fail()
+      let guidance: NonNullable<typeof mote>['guidance']
+      if (source.guidance !== undefined) {
+        const g = object(source.guidance, ['reply', 'readGroupContext'])
+        if (!mode || !['required', 'if-relevant'].includes(String(g.reply)) || typeof g.readGroupContext !== 'boolean' ||
+          g.reply === 'if-relevant' && (mode !== 'relevant' || g.readGroupContext)) fail()
+        guidance = { reply: g.reply as 'required' | 'if-relevant', readGroupContext: g.readGroupContext as boolean }
+      }
+      mote = { spaceId: text(source.spaceId), configurationRevision: Number(source.configurationRevision), ...(mode === undefined ? {} : { mode }), ...(guidance ? { guidance } : {}) }
     }
     let recording: NonNullable<import('./ingress-contract.js').ConnectionIngressMessage['group']>['recording']
     if (g.recording !== undefined) { const r = object(g.recording, ['state', 'code']); if (!['unavailable', 'refused'].includes(String(r.state))) fail(); recording = { state: r.state as 'unavailable' | 'refused', code: text(r.code) } }

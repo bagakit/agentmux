@@ -1,5 +1,5 @@
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from './amux-protocol.js'
-import type { MoteChatReplyReference } from './mote/chat-contract.js'
+import type { MoteChatReplyReference, MoteGroupInputGuidance } from './mote/chat-contract.js'
 import { sameConnectionApplication } from './connections-contract.js'
 import type { AgentMuxMessageEnvelope } from './agent-message-envelope.js'
 import { renderAgentMuxMessageEnvelope, channelQuoteWireMatchesEnvelope, parseAgentMuxMessagePrefix } from './agent-message-render.js'
@@ -27,7 +27,7 @@ const CONVERSATION_NOTE: Readonly<Record<string, string>> = {
 }
 
 function reminder(envelope: AgentMuxMessageEnvelope, body: AgentMessageInputRepresentation['body'], quote: AgentMessageInputRepresentation['quote'],
-  conversationKind?: ConnectionIngressMessage['conversationKind'], moteReply?: MoteChatReplyReference): string {
+  conversationKind?: ConnectionIngressMessage['conversationKind'], moteReply?: MoteChatReplyReference, moteGroup?: MoteGroupInputGuidance): string {
   const note = conversationKind === undefined ? undefined : CONVERSATION_NOTE[conversationKind]
   return [
     renderAmuxProtocol('channel-input', 'mid', { mid: envelope.messageId }),
@@ -39,6 +39,10 @@ function reminder(envelope: AgentMuxMessageEnvelope, body: AgentMessageInputRepr
     }) : undefined,
     body === 'reference' || quote === 'reference' ? getAmuxProtocolTemplate('channel-input', 'read-entry') : undefined,
     note,
+    moteGroup?.readGroupContext ? renderAmuxProtocol('channel-input', 'mote-group-context', { mid: envelope.messageId }) : undefined,
+    moteGroup?.reply === 'required' ? getAmuxProtocolTemplate('channel-input', 'mote-group-required') : moteGroup ? renderAmuxProtocol('channel-input', 'mote-group-conditional', {
+      quiet: renderAmuxProtocol('channel-input', 'mote-group-quiet', { ingress: moteGroup.ingressId })
+    }) : undefined,
     moteReply ? renderAmuxProtocol('channel-input', 'private-reply', {
       ingress: moteReply.ingressId, route: getAmuxProtocolTemplate('channel-input',
         moteReply.route === 'unconfirmed' ? 'private-unconfirmed' : 'private-confirmed')
@@ -56,11 +60,11 @@ export function renderMessageInputRepresentation(envelope: AgentMuxMessageEnvelo
 }
 
 /** Only called for a newly accepted external message. Existing input recipes stay original. */
-export function prepareMessageInputRepresentation(envelope: AgentMuxMessageEnvelope, conversationKind?: ConnectionIngressMessage['conversationKind'], moteReply?: MoteChatReplyReference): { promptWire: string; representation: AgentMessageInputRepresentation } {
+export function prepareMessageInputRepresentation(envelope: AgentMuxMessageEnvelope, conversationKind?: ConnectionIngressMessage['conversationKind'], moteReply?: MoteChatReplyReference, moteGroup?: MoteGroupInputGuidance): { promptWire: string; representation: AgentMessageInputRepresentation } {
   let body: AgentMessageInputRepresentation['body'] = 'inline'
-  let quote: AgentMessageInputRepresentation['quote'] = envelope.channelQuote ? 'inline' : 'absent'
+  let quote: AgentMessageInputRepresentation['quote'] = envelope.channelQuote ? moteGroup?.readGroupContext ? 'reference' : 'inline' : 'absent'
   const selected = () => {
-    const representation = { body, quote, reminder: reminder(envelope, body, quote, conversationKind, moteReply) }
+    const representation = { body, quote, reminder: reminder(envelope, body, quote, conversationKind, moteReply, moteGroup) }
     return { representation, promptWire: renderMessageInputRepresentation(envelope, representation) }
   }
   let value = selected()

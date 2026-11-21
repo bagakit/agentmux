@@ -6,6 +6,12 @@ import type { MoteChatDiagnosis, MoteChatDiagnosisInput } from './chat-diagnosis
 
 /** Chat policy is owned once by the connector Host, separately from MOTE.md group defaults. */
 export type MoteChatTarget = MotePreferencesTarget
+export const MOTE_GROUP_REPLY_MODES = ['all', 'relevant', 'mention', 'adaptive'] as const
+export type MoteGroupReplyMode = typeof MOTE_GROUP_REPLY_MODES[number]
+export type MoteGroupPolicyScope = { target: MoteChatTarget; application: ConnectionApplication; externalConversationId: string }
+export type MoteGroupPolicyInput = MoteGroupPolicyScope & { save?: { operationId: string; expectedRevision: number | null; mode: MoteGroupReplyMode } }
+export type MoteGroupPolicy = MoteGroupPolicyScope & { mode: MoteGroupReplyMode; revision: number | null; operationId: string | null }
+export type MoteGroupInputGuidance = { ingressId: string; reply: 'required' | 'if-relevant'; readGroupContext: boolean }
 export type MoteChatValues = {
   enabled: boolean
   /** An existing enabled chat route also accepts groups unless explicitly turned off. */
@@ -126,6 +132,7 @@ export type MoteChatEventsPage = {
 export type MoteChatReviewInput = { target: MoteChatTarget; through: number }
 export type MoteChatReviewResult = { reviewed: MoteChatReviewMark }
 export type MoteChatParamsMap = {
+  'space.mote.chat.group-policy': MoteGroupPolicyInput
   'space.mote.chat.reply': MoteChatReplyInput
   'space.mote.chat.configure': MoteChatConfigure
   'space.mote.chat.inspect': MoteChatInspect
@@ -137,6 +144,7 @@ export type MoteChatParamsMap = {
   'space.mote.chat.review': MoteChatReviewInput
 }
 export type MoteChatResultMap = {
+  'space.mote.chat.group-policy': MoteGroupPolicy
   'space.mote.chat.reply': MoteChatReplyResult
   'space.mote.chat.configure': Extract<MoteChatOperation, { action: 'configure' }>
   'space.mote.chat.inspect': MoteChatInspection
@@ -156,6 +164,7 @@ export type MoteChatCallContext = ConnectionEnrollmentCallContext & {
   agentSourceRuns?: readonly string[]
 }
 export interface MoteChatPort {
+  groupPolicy(input: MoteGroupPolicyInput, context: MoteChatCallContext): Promise<MoteGroupPolicy>
   reply(input: MoteChatReplyInput, context: MoteChatCallContext): Promise<MoteChatReplyResult>
   configure(input: MoteChatConfigure, context: MoteChatCallContext): Promise<MoteChatResultMap['space.mote.chat.configure']>
   inspect(input: MoteChatInspect, context?: MoteChatCallContext): Promise<MoteChatInspection>

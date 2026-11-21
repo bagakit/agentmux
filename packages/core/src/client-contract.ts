@@ -150,6 +150,7 @@ export type AgentMuxAgentMessageSubmission = {
   conversationKind?: import('./ingress-contract.js').ConnectionIngressMessage['conversationKind']
   /** Original Host-selected reply capability; frozen guidance never routes or authorizes an effect. */
   moteReply?: import('./mote/chat-contract.js').MoteChatReplyReference
+  moteGroup?: import('./mote/chat-contract.js').MoteGroupInputGuidance
 } & ({ condition?: never; admissionIntent?: never; execution?: 'default'; scope?: never } |
   { condition: AgentPromptCondition; admissionIntent?: never; scope?: never } |
   { condition?: never; admissionIntent: Exclude<AgentPromptAdmissionIntent, { kind: 'exact-condition' }>; execution: 'immediate';

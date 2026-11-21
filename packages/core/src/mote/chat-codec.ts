@@ -4,9 +4,10 @@ import { parseMoteConnectionValues, parseMotePreferencesTarget, sameMotePreferen
 import { parseConnectionDelivery } from '../connection-delivery-codec.js'
 import { parseConnectionActor, parseRoomBinding } from '../room-binding-codec.js'
 import { parseMoteChatDiagnosis } from './chat-diagnosis.js'
-import type { MoteChatConfiguration, MoteChatEvent, MoteChatGeneration, MoteChatMethod, MoteChatOperation, MoteChatParamsMap, MoteChatPerson, MoteChatResultMap, MoteChatReviewMark, MoteChatValues } from './chat-contract.js'
+import { MOTE_GROUP_REPLY_MODES, type MoteChatConfiguration, type MoteChatEvent, type MoteChatGeneration, type MoteChatMethod, type MoteChatOperation, type MoteChatParamsMap, type MoteChatPerson, type MoteChatResultMap, type MoteChatReviewMark, type MoteChatValues, type MoteGroupReplyMode, type MoteGroupPolicyScope } from './chat-contract.js'
 
 export const MOTE_CHAT_RPC_METHODS = {
+  'space.mote.chat.group-policy': 'short',
   'space.mote.chat.configure': 'long', 'space.mote.chat.inspect': 'short', 'space.mote.chat.history': 'short',
   'space.mote.chat.audience': 'short', 'space.mote.chat.allocate': 'short', 'space.mote.chat.diagnose': 'short',
   'space.mote.chat.reply': 'long', 'space.mote.chat.events': 'short', 'space.mote.chat.review': 'short'
@@ -34,6 +35,14 @@ const count = (v: unknown, code: Code, min = 0): number => {
 const revision = (v: unknown, code: Code) => v === null ? null : count(v, code, 1)
 const actor = (v: unknown, code: Code) => { try { return parseConnectionActor(v) } catch { return fail(code) } }
 const target = (v: unknown, code: Code) => parseMotePreferencesTarget(v, code)
+export function parseMoteGroupReplyMode(value: unknown, code: Code = 'CONTROL_PROTOCOL_ERROR'): MoteGroupReplyMode {
+  if (!MOTE_GROUP_REPLY_MODES.includes(value as MoteGroupReplyMode)) fail(code)
+  return value as MoteGroupReplyMode
+}
+const groupScopeKeys = ['target', 'application', 'externalConversationId']
+function groupScope(p: Record<string, unknown>, code: Code): MoteGroupPolicyScope {
+  return { target: target(p.target, code), application: application(p.application, code), externalConversationId: text(p.externalConversationId, code) }
+}
 function application(v: unknown, code: Code) {
   const a = fields(v, ['domain', 'appId', 'issuer'], ['domain', 'appId'], code)
   const ref = parseMoteConnectionValues({ connection: { connectionId: 'application', application: a } }, code).connection!
@@ -132,6 +141,12 @@ function operation(v: unknown, code: Code): MoteChatOperation {
 export function parseMoteChatParams<M extends MoteChatMethod>(method: M, value: unknown): MoteChatParamsMap[M] {
   const code: Code = 'INVALID_CONTROL_REQUEST'
   if (!isMoteChatMethod(method)) fail(code)
+  if (method === 'space.mote.chat.group-policy') {
+    const p = fields(value, [...groupScopeKeys, 'save'], groupScopeKeys, code), scope = groupScope(p, code)
+    if (p.save === undefined) return scope as MoteChatParamsMap[M]
+    const keys = ['operationId', 'expectedRevision', 'mode'], save = fields(p.save, keys, keys, code)
+    return { ...scope, save: { operationId: text(save.operationId, code), expectedRevision: revision(save.expectedRevision, code), mode: parseMoteGroupReplyMode(save.mode, code) } } as MoteChatParamsMap[M]
+  }
   if (method === 'space.mote.chat.reply') {
     const p = fields(value, ['operationId', 'ingressId', 'body', 'sourceMessageId'], ['operationId', 'ingressId', 'body'], code)
     if (typeof p.body !== 'string' || !p.body.trim()) fail(code)
@@ -175,6 +190,15 @@ export function parseMoteChatParams<M extends MoteChatMethod>(method: M, value: 
 export function parseMoteChatResult<M extends MoteChatMethod>(method: M, value: unknown, input?: MoteChatParamsMap[M]): MoteChatResultMap[M] {
   const code: Code = 'CONTROL_PROTOCOL_ERROR'
   if (!isMoteChatMethod(method)) fail(code)
+  if (method === 'space.mote.chat.group-policy') {
+    const keys = [...groupScopeKeys, 'mode', 'revision', 'operationId'], p = fields(value, keys, keys, code), scope = groupScope(p, code)
+    const mode = parseMoteGroupReplyMode(p.mode, code), rev = revision(p.revision, code), operationId = p.operationId === null ? null : text(p.operationId, code)
+    const i = input as MoteChatParamsMap['space.mote.chat.group-policy'] | undefined
+    if ((rev === null) !== (operationId === null) || rev === null && mode !== 'mention' || i &&
+      (!sameMotePreferencesTarget(scope.target, i.target) || JSON.stringify(scope.application) !== JSON.stringify(i.application) || scope.externalConversationId !== i.externalConversationId ||
+        i.save && (mode !== i.save.mode || rev !== (i.save.expectedRevision ?? 0) + 1 || operationId !== i.save.operationId))) fail(code)
+    return { ...scope, mode, revision: rev, operationId } as MoteChatResultMap[M]
+  }
   if (method === 'space.mote.chat.diagnose') return parseMoteChatDiagnosis(value, input as MoteChatParamsMap['space.mote.chat.diagnose'] | undefined) as MoteChatResultMap[M]
   if (method === 'space.mote.chat.reply') {
     const p = fields(value, ['operation', 'deliveries'], ['operation', 'deliveries'], code), o = operation(p.operation, code)

@@ -1701,7 +1701,8 @@ export class AgentMuxRpcService {
       const actor = caller ? { kind: 'agent' as const, id: caller.agentSessionId } : { kind: context.principal!.kind as 'user' | 'device', id: context.principal!.id }
       const administration = { actor, ...(caller ? { agentHostId: caller.hostId, agentSourceRuns: sessionSemanticResumeSourceRuns(caller.session) } : {}), ...(context.signal ? { signal: context.signal } : {}), assertCurrent: async () => { context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context); if (caller) await this.authenticated(context) } }
       await administration.assertCurrent()
-      const result = method === 'space.mote.chat.reply' ? await owner.reply(parseMoteChatParams(method, params), administration)
+      const result = method === 'space.mote.chat.group-policy' ? await owner.groupPolicy(parseMoteChatParams(method, params), administration)
+        : method === 'space.mote.chat.reply' ? await owner.reply(parseMoteChatParams(method, params), administration)
         : method === 'space.mote.chat.configure' ? await owner.configure(parseMoteChatParams(method, params), administration)
         : method === 'space.mote.chat.inspect' ? await owner.inspect(parseMoteChatParams(method, params), administration)
         : method === 'space.mote.chat.history' ? await owner.history(parseMoteChatParams(method, params), administration)

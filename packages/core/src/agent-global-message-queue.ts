@@ -1622,6 +1622,7 @@ export class DurableAgentMuxMessageQueue {
 
   async append(input: AgentMuxMessageAppendInput, newMessage?: { deliveryMode?: 'reference' | 'outbox'; inboxOnly?: true; provenance?: AgentMuxMessageProvenance; reauthorize?: () => Promise<void>; admissionIntent?: AgentPromptAdmissionIntent; inputEnvironment?: AgentInputJournalIntent['environment']; originalClaimAbsent?: () => Promise<boolean>;
     conversationKind?: import('./ingress-contract.js').ConnectionIngressMessage['conversationKind']; moteReply?: import('./mote/chat-contract.js').MoteChatReplyReference;
+    moteGroup?: import('./mote/chat-contract.js').MoteGroupInputGuidance;
     requestSignal?: AbortSignal; onUnconfirmedControlledCommit?: (receipt: AgentMuxMessageReceipt) => void }): Promise<AgentMuxMessageReceipt> {
     let selected: AgentMuxMessageReceipt | undefined
     let firstAppendFailed = false
@@ -1680,7 +1681,7 @@ export class DurableAgentMuxMessageQueue {
           if (!this.db.prepare('SELECT 1 FROM input_intents WHERE input_id=?').get(agentInputJournalKey(key))) await this.appendRecord({ kind: 'input-intent', sequence: this.nextSequence, at: envelope.createdAt,
             intent: { key, admissionIntent: frozenIntent, execution: 'immediate', environment: structuredClone(environment!),
               source: { kind: 'message', messageId, originalControlOperationId: envelope.operationId,
-                ...(envelope.sender.kind === 'external' ? prepareMessageInputRepresentation(envelope, newMessage?.conversationKind, newMessage?.moteReply)
+                ...(envelope.sender.kind === 'external' ? prepareMessageInputRepresentation(envelope, newMessage?.conversationKind, newMessage?.moteReply, newMessage?.moteGroup)
                   : envelope.channelQuote ? { promptWire: renderAgentMuxMessageEnvelope(envelope) } : {}) } } })
         }
       } catch (error) { firstAppendFailed = claimsAbsent && Boolean(newMessage?.originalClaimAbsent); throw error }
