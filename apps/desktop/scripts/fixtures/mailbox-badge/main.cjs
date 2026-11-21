@@ -17,6 +17,7 @@ const result = {
   scenes: [],
   mutations: [],
   keyboard: [],
+  primaryActions: [],
   openNotices: [],
   console: []
 }
@@ -24,6 +25,7 @@ const surface = `document.querySelector('[data-workbench-region-id="result-input
   trigger = `${surface}.querySelector('.composer__mailbox')`,
   mailbox = `${surface}.querySelector('.composer-mailbox')`,
   popover = `${surface}.querySelector('.composer-mailbox:popover-open')`,
+  primary = `${surface}.querySelector('.composer-send')`,
   editor = `${surface}.querySelector('.composer [role="textbox"]')`,
   modeButton = `${surface}.querySelector('.composer-tool--mode')`,
   mode = `${surface}.querySelector('.composer-tools').dataset.mode`
@@ -424,6 +426,72 @@ async function verifyNoticeReading() {
       'Primary tab text stays fully within its target')
   }
 }
+async function verifyPrimaryAction(s) {
+  const read = () => evaluate(`
+    ;(() => {
+      const button = ${primary}
+      const glyph = button.querySelector('svg')
+      const rect = button.getBoundingClientRect()
+      const symbol = glyph.getBoundingClientRect()
+      return {
+        width: rect.width, height: rect.height,
+        centered: Math.abs(symbol.x + symbol.width / 2 - rect.x - rect.width / 2) < 0.5 &&
+          Math.abs(symbol.y + symbol.height / 2 - rect.y - rect.height / 2) < 0.5,
+        iconSize: symbol.width,
+        hit: button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+        background: getComputedStyle(button).backgroundColor,
+        icon: glyph.dataset.semanticIcon
+      }
+    })()
+  `)
+  const transparent = 'rgba(0, 0, 0, 0)'
+  const capture = (name) => s.width === 320 && !s.touch ? frame(s, name) : Promise.resolve()
+  await waitFor(`${primary}.classList.contains('composer-send--working') && !${primary}.disabled`)
+  const interrupt = await read()
+  await capture('primary-interrupt')
+  if (s.width === 640) {
+    await click(primary)
+    await waitFor('mailboxBadge.facts().interrupts.length === 1')
+    const route = await evaluate(`
+      ;(() => {
+        const { sessions, interrupts } = mailboxBadge.facts()
+        return { sent: interrupts[0], original: sessions.find(session => session.id === mailboxBadge.sessionId).control }
+      })()
+    `)
+    assert.deepEqual(route.sent, route.original, 'Only the original Session and Run receive Interrupt')
+  }
+  await evaluate('resultReady.done(); mailboxBadge.draft("")')
+  await waitFor(`!${primary}.classList.contains('composer-send--working') && ${primary}.disabled`)
+  const checkQuiet = async () => {
+    assert.equal((await read()).background, transparent, 'Disabled Send has no separate filled tile')
+  }
+  await checkQuiet()
+  if (s.width === 640) await cssMutation({
+    name: 'disabled-send-regains-a-filled-tile', selector: '.composer-send:disabled',
+    property: 'background', value: 'var(--surface-2)', check: checkQuiet,
+    failure: /Disabled Send has no separate filled tile/
+  })
+  const disabled = await read()
+  await capture('primary-send-disabled')
+  await evaluate(`mailboxBadge.draft(${JSON.stringify(s.draft)})`)
+  await waitFor(`!${primary}.disabled && !${primary}.classList.contains('composer-send--working')`)
+  const send = await read()
+  await capture('primary-send-enabled')
+  assert.equal(disabled.icon, send.icon, 'The same Send glyph reflects either availability')
+  assert.equal(send.icon, 'conversation.send-draft')
+  assert.equal(interrupt.icon, 'conversation.interrupt-turn')
+  assert.notEqual(send.background, transparent, 'Available Send has an accent surface')
+  assert.notEqual(send.background, interrupt.background, 'Interrupt keeps a neutral surface')
+  for (const action of [send, disabled, interrupt]) {
+    assert.ok(action.centered && action.hit, 'The primary glyph is centered in its hit target')
+    assert.equal(action.iconSize, 16, 'Send and Interrupt share the same glyph canvas')
+    assert.equal(action.width, s.touch ? 44 : 24, 'The primary hit box has a fixed width')
+    assert.equal(action.height, action.width, 'The primary hit box stays square')
+  }
+  result.primaryActions.push({ scene: s, send, disabled, interrupt })
+  await evaluate('resultReady.working()')
+  await waitFor(`${primary}.classList.contains('composer-send--working')`)
+}
 async function previewNotices(s) {
   await evaluate('mailboxBadge.unread(0); mailboxBadge.notices(true)')
   await waitFor(`${trigger}.title.includes('Notices 1') && ${trigger}.dataset.progressState === 'unconfirmed'`)
@@ -507,6 +575,7 @@ async function scene(s) {
   }
   await setMode(s.mode)
   await waitFor(`${trigger}&&${trigger}.title.includes('Agent messages 25 unread')`)
+  await verifyPrimaryAction(s)
   if (!s.touch) await previewNotices(s)
   if (s.width === 640 || (!s.touch && s.appearance === 'light')) {
     await evaluate('mailboxBadge.unread(1)')
@@ -653,7 +722,8 @@ app.whenReady().then(async () => {
     ])
       await scene(s)
     assert.equal(result.scenes.length, 4)
-    assert.equal(result.mutations.length, 6)
+    assert.equal(result.mutations.length, 7)
+    assert.equal(result.primaryActions.length, 4)
     assert.equal(result.openNotices.filter(scene => scene.reachable).length, 3)
     assert.equal(result.keyboard.length, 2)
     result.passed = true

@@ -25,6 +25,8 @@ api.sessions.attach = async (...args) => {
         : attached.terminal
   }
 }
+const interrupts: Parameters<typeof api.sessions.interrupt>[0][] = []
+api.sessions.interrupt = async (control) => { interrupts.push(control) }
 const reads: unknown[] = [],
   listeners = new Set<Parameters<typeof api.sessions.onEvent>[0]>()
 const subscribe = api.sessions.onEvent
@@ -245,6 +247,7 @@ const probe = {
       ...base.facts(),
       receipts: useAppStore.getState().noticeReadReceipts,
       reads,
+      interrupts,
       journalCount: journal.length
     }
   },

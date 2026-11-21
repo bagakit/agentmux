@@ -143,7 +143,7 @@ try {
   assert.equal(result.process.exitCode, 0, result.render.failure?.message)
   assert.equal(result.render.passed, true)
   assert.deepEqual(result.render.keyboard.map(check => check.fromEditor), [false, true])
-  assert.equal(result.render.mutations.length, 6)
+  assert.equal(result.render.mutations.length, 7)
   for (const mutation of result.render.mutations) {
     assert.equal(mutation.failed.name, 'AssertionError')
     assert.equal(mutation.restored, 'same-page geometry green')
