@@ -201,6 +201,7 @@ import {
   beginPromptPreparationPhase,
   completePromptPreparationPhase,
   promptPreparationObservationDetail,
+  type AgentPromptInputControl,
   type AgentPromptTransportQualification,
   type AgentPromptProtocolInputBoundary
 } from './prompt-submission.js'
@@ -510,6 +511,19 @@ type InputWaitingContext = {
   backgroundOrder: 'ordinary' | 'priority' | 'protected'
   storageRetries?: number
   storageRetry?: ReturnType<typeof setTimeout> | undefined
+}
+
+type WaitingPromptControls = Pick<AgentPromptInputControl, 'authorizeDispatch' | 'nativeIdleOnly' | 'handoff' | 'assertTerminalStartup'> & {
+  sourceKey?: AgentPromptInputKey
+  deliveryKey?: AgentPromptInputKey
+  frozen?: NonNullable<AgentMuxStoredAgentSession['promptCompletionAdmission']>['intent']
+}
+
+class TerminalStartupPending extends AgentMuxError {
+  constructor() {
+    super('The original terminal is still initializing.', 'AGENT_TERMINAL_STARTUP_PENDING', undefined,
+      { disposition: 'not_applied', confirmedInputBytes: 0 })
+  }
 }
 
 export class AgentMuxClient {
@@ -1455,14 +1469,7 @@ export class AgentMuxClient {
       } else if (event.type === 'agent-session') {
         const session = event.session, ids = this.inputWaitingByRecipient.get(session.agentSessionId)
         if (!ids) return
-        // Status/token publications do not read the journal or reschedule input.
-        // The current Run's first Hook or source observation releases an input held for its native start.
-        const target = JSON.stringify([session.run, session.providerId, session.executorId,
-          session.nativeHandle, session.nativeBinding?.source, session.nativeBinding?.run,
-          session.continuity && [session.continuity.operationId, session.continuity.kind, session.continuity.previousRun,
-            session.continuity.newRun, session.continuity.nativeTarget],
-          Boolean(session.hookReceipt && sameRun(session.hookReceipt.run, session.run)),
-          Boolean(session.nativeSourceObservation && sameRun(session.nativeSourceObservation.run, session.run))])
+        const target = this.inputWaitingTarget(session)
         let requested = false
         for (const id of ids) {
           const value = this.inputWaitingContexts.get(id)
@@ -8265,6 +8272,18 @@ export class AgentMuxClient {
     return work
   }
 
+  /** Only changes relevant to this Session's input target reawaken its queue. */
+  private inputWaitingTarget(session: AgentMuxAgentSession): string {
+    const { run, nativeSourceObservation, continuity } = session
+    const frontend = this.terminalFrontendWatches.get(session.agentSessionId)?.frontend
+    return JSON.stringify([run, session.providerId, session.executorId, session.nativeHandle, session.nativeBinding?.source, session.nativeBinding?.run,
+      continuity && [continuity.operationId, continuity.kind, continuity.previousRun, continuity.newRun, continuity.nativeTarget],
+      currentNativeMainHook(session) !== undefined,
+      nativeSourceObservation && sameRun(nativeSourceObservation.run, run) ? nativeSourceObservation.state : null,
+      frontend && sameRun(frontend.run, run) ? frontend.initialization?.phase : null,
+      this.acp.hasBinding(session.agentSessionId, run)])
+  }
+
   /** Automatic semantic text must never answer an unknown native setup screen. A live Hook
    * binding and elapsed time are observation conditions, not input permission. Exact native
    * transports qualify themselves in the Provider; an explicitly manual terminal intent keeps
@@ -8557,23 +8576,20 @@ export class AgentMuxClient {
           if (receipt) await this.publishInputReceipt(receipt)
           return
         }
-        const initializationWait = this.nativeSessionStarting(current, saved.intent.admissionIntent) && await this.initialInputWait(current, await this.kernel.status(current.run.runId),
-          saved.intent.admissionIntent, 'conversation-start', context.controller.signal)
-        if (initializationWait) {
-          await waiting(initializationWait)
-          const receipt = await this.inspectAgentInput({ key })
-          if (receipt) await this.publishInputReceipt(receipt)
-          return
-        }
         preparationPhase = 'input-coordination'
         if (context.continueGate && saved.control.handoff?.carrier.kind === 'launch') {
           await this.recovery.continuePreparedMessageInput(context.ref, saved.control.handoff.carrier)
           release(); return
         }
+        context.observedTarget ??= this.inputWaitingTarget(current)
+        context.sessionWake = true
         const frozen = saved.control.retry ? (await this.inspectAgentPromptSubmission(saved.control.retry.previousKey))?.admission?.intent : undefined
         if (saved.control.retry && !frozen) throw new AgentMuxError('The exact previous input recipe is unavailable. Its successor remains waiting.', 'AGENT_INPUT_READ_UNCONFIRMED')
         await this.submitPromptInternal({ ...context.input, operationId: agentPromptInputId(deliveryKey), expectedRun: deliveryKey.expectedRun, signal: context.controller.signal }, context.authorAgentSessionId, assertTarget, undefined, authority, context.producer,
           { sourceKey: key, deliveryKey, ...(frozen ? { frozen } : {}), ...(context.continueGate ? { handoff: saved.control.handoff! } : {}),
+            assertTerminalStartup: session => {
+              if (this.nativeSessionStarting(session, saved.intent.admissionIntent)) throw new TerminalStartupPending()
+            },
             ...(saved.intent.source.kind === 'prompt' && saved.intent.source.backgroundPriority ? { nativeIdleOnly: true } : {}), authorizeDispatch: async (lease, carrier) => {
             const link = await this.messageQueue.authorizeInputDispatch(context.ref, context.controller.signal, { key: deliveryKey,
               claimsAbsent: async () => {
@@ -8595,6 +8611,32 @@ export class AgentMuxClient {
       } catch (error) {
         const controlled = await this.messageQueue.inspectInput({ key })
         const admission = await this.inspectAgentPromptSubmission(controlled ? agentInputDeliveryKey(controlled.control) : key)
+        const terminalStartup = error instanceof TerminalStartupPending
+        const nativeStartupCandidate = error instanceof AgentMuxError &&
+          (error.code === 'AGENT_NATIVE_INPUT_UNAVAILABLE' || error.code === 'AGENT_ACP_ACTOR_UNCONFIRMED') &&
+          error.controlFailure?.disposition === 'not_applied'
+        const mayObserveStartup = !admission && !context.controller.signal.aborted && !authorizationFailed && this.kernel.isConnected() &&
+          (controlled?.control.state === 'enabled' && (terminalStartup || nativeStartupCandidate) ||
+            terminalStartup && context.continueGate && controlled?.control.handoff?.carrier.kind === 'pty')
+        if (mayObserveStartup) try {
+          const current = await this.currentStoredAgentSession(key.agentSessionId)
+          if (sameRun(current.run, attemptRun)) {
+            const initialization = this.nativeSessionStarting(current, saved.intent.admissionIntent) && await this.initialInputWait(
+              current, await this.kernel.status(attemptRun.runId), saved.intent.admissionIntent, 'conversation-start', context.controller.signal)
+            if (initialization) {
+              await waiting(initialization)
+              const receipt = await this.inspectAgentInput({ key })
+              if (receipt) await this.publishInputReceipt(receipt)
+              return
+            }
+            if (terminalStartup) {
+              // Startup settled between carrier selection and reading its diagnostic.
+              context.requested = true
+              void this.scheduleInputWaiting(key.agentSessionId)
+              return
+            }
+          }
+        } catch (observationError) { error = observationError }
         if (admission || controlled?.control.state !== 'enabled') {
           release()
           // The original stop/gate/Native outcome remains unchanged. An
@@ -8749,7 +8791,7 @@ export class AgentMuxClient {
   private async submitPromptInternal(input: AgentMuxAgentPromptInput, authorAgentSessionId?: string,
     assertSession?: (session: AgentMuxAgentSession) => void, assertInput?: () => void,
     authority?: import('./prompt-submission.js').AgentPromptInputAuthority, producer: 'prompt' | 'message' = 'prompt',
-    inputControl?: Pick<import('./prompt-submission.js').AgentPromptInputControl, 'authorizeDispatch' | 'nativeIdleOnly' | 'handoff'> & { sourceKey?: AgentPromptInputKey; deliveryKey?: AgentPromptInputKey; frozen?: NonNullable<AgentMuxStoredAgentSession['promptCompletionAdmission']>['intent'] },
+    inputControl?: WaitingPromptControls,
     questionReply?: AgentPromptMessageContent['questionReply'], platformNotification?: AgentMuxMessageNotification): Promise<void> {
     const startedAt = Date.now()
     const id = (value: unknown): string | null => typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\0\r\n]/u.test(value) ? value : null
@@ -8768,6 +8810,7 @@ export class AgentMuxClient {
       assertInput?.()
       await this.performPromptSubmission(input, authorAgentSessionId, assertSession, value => { stage = value }, authority, producer, inputControl, questionReply, platformNotification)
     } catch (error) {
+      if (error instanceof TerminalStartupPending) throw error
       // All observations below come from this invocation's failure boundary. Missing
       // projections stay missing; they do not authorize replay of the logical message.
       const { operationId, agentSessionId } = captured
@@ -8803,7 +8846,7 @@ export class AgentMuxClient {
   private async performPromptSubmission(input: AgentMuxAgentPromptInput, authorAgentSessionId?: string,
     assertSession?: (session: AgentMuxAgentSession) => void, stage: (value: string) => void = () => {},
     authority?: import('./prompt-submission.js').AgentPromptInputAuthority, producer: 'prompt' | 'message' = 'prompt',
-    inputControl?: Pick<import('./prompt-submission.js').AgentPromptInputControl, 'authorizeDispatch' | 'nativeIdleOnly' | 'handoff'> & { sourceKey?: AgentPromptInputKey; deliveryKey?: AgentPromptInputKey; frozen?: NonNullable<AgentMuxStoredAgentSession['promptCompletionAdmission']>['intent'] },
+    inputControl?: WaitingPromptControls,
     questionReply?: AgentPromptMessageContent['questionReply'], platformNotification?: AgentMuxMessageNotification): Promise<void> {
     stage('connection')
     this.requireConnected()

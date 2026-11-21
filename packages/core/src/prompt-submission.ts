@@ -9,7 +9,7 @@ import { AGENTMUX_RPC_MAX_MESSAGE_BYTES } from './public-rpc-frame.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentProviderRegistry, type AgentProviderPromptExecutionContext, type AgentProviderPromptImage, type AgentProviderPreparedPromptTransport } from './agent-provider.js'
 import { agentTurnCompletionIdentity, agentTurnEndBoundary, cloneSession, sameNativeHandle, sameRun } from './agent-session-identity.js'
-import { hasCurrentNativeMainBinding, hasSelectedNativeTarget } from './agent-native-source.js'
+import { hasSelectedNativeTarget } from './agent-native-source.js'
 import { agentHasActiveSubagents, subagentScopeMatches } from './agent-subagent-state.js'
 import { invalidateAgentIdleEvidence } from './agent-semantic-state.js'
 import { AgentMuxAgentSessionRegistry } from './agent-session-registry.js'
@@ -254,6 +254,7 @@ export type AgentPromptInputAuthority = Readonly<{
 export type AgentPromptInputControl = {
   authority?: AgentPromptInputAuthority
   authorizeDispatch?: (lease: AgentInputClaimLease, carrier: AgentInputCarrier) => Promise<import('./agent-input-wait.js').AgentInputDispatchLink | null>
+  assertTerminalStartup?: (session: AgentMuxAgentSession) => void
   handoff?: AgentInputHandoff
   claimLease?: AgentInputClaimLease
   onlyIfUnclaimed?: boolean
@@ -830,8 +831,7 @@ export class AgentPromptSubmissionCoordinator {
           current.nativeBinding && !sameRun(current.nativeBinding.run, current.run) ||
           !selected && (current.observedNativeHandle && !sameNativeHandle(current.observedNativeHandle, handle) ||
             current.nativeSourceObservation && sameRun(current.nativeSourceObservation.run, current.run) &&
-              !(current.nativeSourceObservation.state === 'unknown' && (hasCurrentNativeMainBinding(current) ||
-                control?.onlyIfUnclaimed && control.requiredNativeSource)))) return undefined
+              current.nativeSourceObservation.state !== 'unknown')) return undefined
       const source = { providerId: handle.providerId, nativeSessionId: handle.sessionId }
       if (control?.requiredNativeSource && !isDeepStrictEqual(source, control.requiredNativeSource)) return undefined
       return source
@@ -1014,6 +1014,7 @@ export class AgentPromptSubmissionCoordinator {
     } catch (error) { throw nativePreparationFailure(error) } }
     if (plan.kind === 'native-rpc' || carrier?.kind === 'launch') throw new AgentMuxError(
       'The original carrier is unavailable; its input cannot use another transport.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+    control?.assertTerminalStartup?.(session)
     const intent = freezeIntent(plan)
     const assertTurnBoundary = (current: AgentMuxAgentSession, hasPreviousPrompt: boolean): boolean => {
       // Native cancellation ends a turn without completing it successfully. Both input
