@@ -21,6 +21,13 @@
 .session-takeover__retained > summary { padding-block: 8px; cursor: pointer; }
 .session-takeover__retained > button { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; margin-block: 6px; }
 .session-takeover__retained code { overflow: hidden; text-overflow: ellipsis; max-width: 22ch; }
+.agent-promotion-recovery { overflow-wrap: anywhere; }
+.agent-promotion-recovery > summary { color: var(--text-2); }
+.agent-promotion-recovery > summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; border-radius: var(--radius-sm); }
+.agent-promotion-recovery[open] .agent-promotion-recovery__collapsed-progress,
+.agent-promotion-recovery[data-continuing]:not([open]) > summary > span:first-child { display: none; }
+.agent-promotion-recovery > button[aria-disabled='true'] { cursor: progress; }
+.agent-promotion-recovery__status { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
 /* The exact instruction the new Agent receives: a labelled card, collapsible when long. */
 .session-takeover__instruction { margin: -8px 0 24px; border-radius: var(--radius); background: var(--surface-1); box-shadow: var(--hl); }
 .session-takeover__instruction > summary { display: flex; align-items: baseline; gap: 10px; padding: 10px 14px; cursor: pointer; list-style: none; color: var(--text-2); font-size: var(--fs-meta); font-weight: 550; }
