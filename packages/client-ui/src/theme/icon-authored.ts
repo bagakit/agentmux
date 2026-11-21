@@ -43,6 +43,23 @@ export const AUTHORED_ICON_DEFINITIONS = {
       motion: { kind: "still", animation: "none", description: "对象轮廓与连接保持静止，当前活动由独立状态槽表达。", trigger: "原Workflow对象或目的地显示；不表示当前执行、阶段数或进度。" }
     }
   },
+  "composer-send-up": {
+    shapes: [["path", {
+      d: "M10.9 3.3Q12 2.2 13.1 3.3L20.6 10.8Q21.25 11.45 20.95 12.2Q20.65 13 19.7 13H15V19.6Q15 21 13.6 21H10.4Q9 21 9 19.6V13H4.3Q3.35 13 3.05 12.2Q2.75 11.45 3.4 10.8Z",
+      fill: "currentColor", stroke: "none"
+    }]],
+    design: {
+      rest: "向上的实心箭头，宽箭肩和短杆在小尺寸下仍可分辨。",
+      motion: { kind: "still", animation: "none", description: "箭头保持静止。", trigger: "Composer 的发送草稿操作。" }
+    }
+  },
+  "composer-interrupt-square": {
+    shapes: [["rect", { x: "6", y: "6", width: "12", height: "12", rx: "1.5", fill: "currentColor", stroke: "none" }]],
+    design: {
+      rest: "微圆角实心方块，居中与同一按钮格中的发送箭头相配。",
+      motion: { kind: "still", animation: "none", description: "方块保持静止。", trigger: "Composer 的中断当前回复操作。" }
+    }
+  },
   "messages-envelope": {
     shapes: [
       ["path", {

@@ -575,6 +575,8 @@ export const SEMANTIC_ICON_CATALOG = {
   'conversation.tool-call': { label: 'Tool call', glyph: 'tool-invoke' },
   'conversation.tool-result': { label: 'Tool result', glyph: 'tool-return' },
   'conversation.message-queue': { label: 'Message queue', glyph: 'list-ordered' },
+  'conversation.send-draft': { label: 'Send draft', glyph: 'composer-send-up' },
+  'conversation.interrupt-turn': { label: 'Interrupt current reply', glyph: 'composer-interrupt-square' },
   'conversation.message-tools': { label: 'Message tools', glyph: 'input-tools' },
   'status.completed': { label: 'Completed', glyph: 'circle-check' },
   'status.failed': { label: 'Failed', glyph: 'circle-x' },
