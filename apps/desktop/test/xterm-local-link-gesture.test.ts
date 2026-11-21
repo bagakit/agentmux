@@ -26,6 +26,20 @@ afterEach(() => {
   document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
+it('reads user and protocol origins through the actual browser xterm entry', async () => {
+  const terminal = new Terminal({ allowProposedApi: true })
+  releases.push(() => terminal.dispose())
+  const received = vi.fn()
+  const input = subscribeTerminalInput(terminal, received)
+  releases.push(() => input.dispose())
+
+  terminal.input('first', true)
+  await new Promise<void>(resolve => terminal.write('\x1b[5n', resolve))
+  terminal.input('second', true)
+
+  expect(received.mock.calls).toEqual([['first', 'user'], ['\x1b[0n', 'terminal-protocol'], ['second', 'user']])
+})
+
 async function open(provider: 'bare' | 'osc8', encoding: 'sgr' | 'legacy') {
   const activate = vi.fn(), hover = vi.fn(), url = 'https://example.test/local'
   const terminal = new Terminal({ cols: 80, rows: 24, allowProposedApi: true,

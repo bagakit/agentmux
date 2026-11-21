@@ -10,6 +10,7 @@ import { createRendererPerformance, rendererPerformance } from '../src/renderer/
 import { useAppStore } from '../src/renderer/src/store'
 import { createTerminalInteractionObservation } from '../src/renderer/src/lib/terminal-interaction-observation'
 import { parseMetricsRendererResult, parseRendererPerformanceSnapshot } from '../../../packages/core/src/metrics'
+import { isWorkbenchCloseRendererRequest } from '../src/shared/workbench-close-control'
 
 declare const __AGENTMUX_RENDERER_STORE_SOURCE__: string
 declare const __AGENTMUX_TERMINAL_VIEW_SOURCE__: string
@@ -31,6 +32,29 @@ function observed(costs: Costs) {
   return { off, emit }
 }
 afterEach(() => { vi.restoreAllMocks() })
+
+it('counts fast terminal writes without materializing slow-event details', () => {
+  let mono = 0
+  const costs = createRendererPerformance(() => mono)
+  const details = terminalWriteContextFixture()
+  const snapshotContext = vi.fn(Reflect.ownKeys)
+  const context = new Proxy(details, { ownKeys: snapshotContext })
+  const bytes = new Uint8Array(4)
+
+  mono = 49
+  for (let index = 0; index < 1_000; index++) costs.terminalWrite(false, bytes, 0, context)
+  expect(snapshotContext).not.toHaveBeenCalled()
+  mono = 50
+  costs.terminalWrite(true, '中文', 0, context)
+
+  const snapshot = parseRendererPerformanceSnapshot(costs.snapshot())
+  expect(snapshotContext).toHaveBeenCalledTimes(1)
+  expect(snapshot.terminalWrites).toEqual({ hidden: { count: 1_000, totalMs: 49_000, maxMs: 49 },
+    visible: { count: 1, totalMs: 50, maxMs: 50 }, bytes: 4_000, stringCodeUnits: 2 })
+  expect(snapshot.timingEpochs.current.timings['terminal-write']).toEqual({ count: 1_001, totalMs: 49_050, maxMs: 50 })
+  expect(snapshot.slowEvents).toHaveLength(1)
+  expect(snapshot.slowEvents[0]!.terminal).toEqual({ ...details, payload: { unit: 'string-code-units', length: 2 } })
+})
 
 it('keeps rare observer categories under an actual hidden-write flood with exact per-kind omissions', () => {
   let mono = 0
@@ -246,8 +270,8 @@ it('executes the actual Store metrics.renderer callback and strict result parser
   expect(callback).toBeDefined()
   const expression = ts.transpileModule('const invoke = ' + callback!.getText(file), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
   const counts = { monacoEditors: null, monacoModels: null, documents: 0, runtimeSubscriptions: 4, terminalViews: 0, terminalAddons: 0, terminalListeners: 0 }
-  const invoke = new Function('readContinuousProgressInput', 'get', 'readRendererResourceOwnerCounts', 'rendererPerformance', 'api', expression + ';return invoke')(
-    () => { throw new Error('wrong branch') }, () => { throw new Error('wrong branch') }, () => counts, rendererPerformance, { readRendererMemory: () => rendererMemoryFixture() })
+  const invoke = new Function('isWorkbenchCloseRendererRequest', 'readContinuousProgressInput', 'get', 'readRendererResourceOwnerCounts', 'rendererPerformance', 'api', expression + ';return invoke')(
+    isWorkbenchCloseRendererRequest, () => { throw new Error('wrong branch') }, () => { throw new Error('wrong branch') }, () => counts, rendererPerformance, { readRendererMemory: () => rendererMemoryFixture() })
   rendererPerformance.sessionEvent('must-not-leak', rendererPerformance.start())
   rendererPerformance.terminalWrite(false, 'must-not-leak', rendererPerformance.start() - 80, terminalWriteContextFixture())
   const request = { operation: 'metrics.renderer', window: { windowId: 1, webContentsId: 1, generation: 1 } }
