@@ -83,6 +83,10 @@ it('organizes original group and Mote rows from their real menus while keeping w
   expect(item(groupKey)).toBe(groupRow)
   expect(item(groupKey).dataset.moteInboxParent).toBe(section.dataset.moteInboxGroup)
 
+  await menu(groupKey, '组内置顶')
+  expect(item(groupKey).nextElementSibling).toBe(item(localKey))
+  expect(item(groupKey).dataset.moteInboxGroupPin).toBe('true')
+
   await menu(groupKey, '置顶')
   expect(item(groupKey).dataset.moteInboxPlaced).toBe('pinned')
   await moteClick(section)
@@ -93,12 +97,21 @@ it('organizes original group and Mote rows from their real menus while keeping w
   await menu(groupKey, '取消置顶')
   expect(item(groupKey).hidden).toBe(true)
   expect(item(groupKey).dataset.moteInboxParent).toBe(section.dataset.moteInboxGroup)
+  expect(item(groupKey).dataset.moteInboxGroupPin).toBe('true')
   await moteClick(section)
+  expect(item(groupKey).nextElementSibling).toBe(item(localKey))
   await menu(localKey, '置顶')
   expect(useAppStore.getState().pinnedItems[SCRATCH_WORKSPACE_ID]).toEqual([customMoteId])
   expect(item(localKey).dataset.moteInboxPlaced).toBe('pinned')
   expect(item(groupKey).dataset.moteInboxPlaced).toBe('group')
   expect(choice(localKey).getAttribute('aria-label')).toContain(moteTopics.find(topic => topic.id === customMoteId)!.title)
+
+  await menu(groupKey, '移到分组…')
+  await nameGroup('另外一组', '创建并移动')
+  expect(item(groupKey).dataset.moteInboxGroupPin).toBeUndefined()
+  await menu(groupKey, '移到分组…')
+  await moteClick(button('研究事项', dialog()))
+  expect(item(groupKey).dataset.moteInboxGroupPin).toBeUndefined()
 
   expect(useAppStore.getState().tabs).toBe(original.tabs)
   expect(useAppStore.getState().sessions).toBe(original.sessions)
@@ -112,10 +125,11 @@ it('restores grouping and collapse from the original Desktop document and remove
   await open()
   await menu(localKey, '移到分组…')
   await nameGroup('稍后阅读', '创建并移动')
+  await menu(localKey, '组内置顶')
   await moteClick(button('稍后阅读', app.panel()))
   await menu(groupKey, '置顶')
   const saved = JSON.parse(localStorage.getItem(DESKTOP_FRAGMENT_KEYS.moteFloating)!)
-  expect(saved.inboxGroups).toMatchObject({ groups: [{ name: '稍后阅读', collapsed: true }],
+  expect(saved.inboxGroups).toMatchObject({ groups: [{ name: '稍后阅读', collapsed: true, pinned: [localKey] }],
     membership: { [localKey]: saved.inboxGroups.groups[0].id } })
   const persistedPins = useAppStore.persist.getOptions().partialize!(useAppStore.getState()).pinnedItems
   expect(persistedPins?.[MOTE_INBOX_PIN_SCOPE]).toEqual([groupKey])
@@ -129,6 +143,7 @@ it('restores grouping and collapse from the original Desktop document and remove
   await settleMoteApp()
   expect(button('稍后阅读', app.panel()).getAttribute('aria-expanded')).toBe('false')
   expect(item(localKey).hidden).toBe(true)
+  expect(item(localKey).dataset.moteInboxGroupPin).toBe('true')
   expect(item(groupKey).dataset.moteInboxPlaced).toBe('pinned')
 
   await moteClick(button('管理会话分组', app.panel()))
