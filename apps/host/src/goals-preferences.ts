@@ -22,7 +22,20 @@ export type GoalWorkflowPreferences = {
 export type ResolvedGoalWorkflowPreferences = Required<GoalWorkflowPreferences>
 export type GoalWorkflowReviewer = { hostId: string; runtimeId: string; sessionId: string }
 export type ResolvedGoalsPreferences = { defaultView: GoalsView; showFinished: boolean; requesterAsSupervisor: boolean }
-export type GoalsPreferences = Partial<ResolvedGoalsPreferences> & { workflow?: GoalWorkflowPreferences }
+export type GoalFreshnessPreferences = { agingDays: number; staleDays: number; historyDays: number; daysPerDoubling: number }
+export const DEFAULT_GOAL_FRESHNESS: GoalFreshnessPreferences = { agingDays: 7, staleDays: 30, historyDays: 30, daysPerDoubling: 0 }
+export type GoalsPreferences = Partial<ResolvedGoalsPreferences> & { workflow?: GoalWorkflowPreferences; freshness?: GoalFreshnessPreferences }
+
+export function isGoalFreshnessPreferences(value: unknown): value is GoalFreshnessPreferences {
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 4) return false
+  const { agingDays, staleDays, historyDays, daysPerDoubling } = value as GoalFreshnessPreferences
+  return [agingDays, staleDays, historyDays, daysPerDoubling].every(days => Number.isInteger(days) && days >= 0 && days <= 3650)
+    && agingDays >= 1 && staleDays > agingDays && historyDays >= 1
+}
+
+export function resolveGoalFreshness(value?: GoalFreshnessPreferences): GoalFreshnessPreferences {
+  return value ?? DEFAULT_GOAL_FRESHNESS
+}
 
 export function resolveGoalWorkflowPreferences(value?: GoalWorkflowPreferences): ResolvedGoalWorkflowPreferences {
   return { template: value?.template ?? 'off', reviewerHostId: value?.reviewerHostId ?? 'local',

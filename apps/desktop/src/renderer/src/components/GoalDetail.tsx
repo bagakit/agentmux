@@ -1,3 +1,4 @@
+import { GOAL_FRESHNESS_LABELS, type GoalFreshness } from '../lib/goal-freshness'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import dialogueArtworkUrl from '@agentmux/client-ui/brand/illustrations/goals/demand-dialogue.png'
@@ -40,7 +41,7 @@ const QUEUE_NAMES: Record<GoalStage, string> = { you: 'needs you', attention: 'n
 const SupervisorPaneIcon = semanticIconComponent('layout.open-right')
 const CopyLinkIcon = semanticIconComponent('action.copy-address')
 
-export function GoalDetail({ demand, onClose, onOpenMote, onGrill, onGrounding, onPlan, acknowledgementFeedback, onAcknowledgementFeedbackChange, motePending = null, moteError, onRetryMote, queue = null, onOpenGoal }: { queue?: GoalQueuePosition | null; onOpenGoal?: (id: string) => void; demand: DemandProjection; onClose: () => void; onOpenMote: () => void; onGrill: () => void; onGrounding: () => void; onPlan: () => void; acknowledgementFeedback: GoalAcknowledgementFeedback; onAcknowledgementFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; moteError: { message: string; mode: 'open' | 'grill' | 'grounding' | 'plan' } | null; onRetryMote: () => void }) {
+export function GoalDetail({ demand, freshness, onClose, onOpenMote, onGrill, onGrounding, onPlan, acknowledgementFeedback, onAcknowledgementFeedbackChange, motePending = null, moteError, onRetryMote, queue = null, onOpenGoal }: { freshness?: GoalFreshness | undefined; queue?: GoalQueuePosition | null; onOpenGoal?: (id: string) => void; demand: DemandProjection; onClose: () => void; onOpenMote: () => void; onGrill: () => void; onGrounding: () => void; onPlan: () => void; acknowledgementFeedback: GoalAcknowledgementFeedback; onAcknowledgementFeedbackChange: (patch: Partial<GoalAcknowledgementFeedback>) => void; motePending?: 'open' | 'grill' | 'grounding' | 'plan' | null; moteError: { message: string; mode: 'open' | 'grill' | 'grounding' | 'plan' } | null; onRetryMote: () => void }) {
   const updateDemand = useAppStore((state) => state.updateDemand)
   const deleteDemand = useAppStore((state) => state.deleteDemand)
   const draft = useAppStore(useShallow(state => { const drafts = state.goalEditDrafts[demand.id]; return { title: drafts?.title, description: drafts?.description, tags: drafts?.tags } }))
@@ -340,6 +341,10 @@ export function GoalDetail({ demand, onClose, onOpenMote, onGrill, onGrounding, 
             </div>
             <p className="goals-detail__edit-status" aria-live="polite">{hasEditDraft ? draftIssue ? 'Edits kept · Save unconfirmed' : 'Unsaved edits' : null}</p>
           </header>
+          {freshness && freshness.stage !== 'fresh' ? <p className="goal-freshness-banner" data-goal-freshness={freshness.stage}>
+            <strong>{GOAL_FRESHNESS_LABELS[freshness.stage]}</strong>
+            <span>{freshness.stage === 'history' ? 'This finished goal is in History.' : freshness.finished ? 'Based on the last saved change.' : freshness.stage === 'stale' ? 'Open past its freshness window.' : 'Approaching its stale threshold.'}</span>
+          </p> : null}
           {copyIssue ? <p className="goals-service" role="status">Link could not be copied. {copyIssue}</p> : null}
           {moteError?.mode !== 'open' ? requestFeedback : null}
           {acknowledgementFeedback.failure ? <GoalAcknowledgementRecovery goalId={demand.id} feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange} /> : null}

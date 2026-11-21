@@ -54,3 +54,7 @@
 .settings-notes-directory { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); }
 .settings-notes-directory > span { display: grid; gap: var(--sp-1); }
 .settings-notes-directory input { width: 100%; min-width: 0; padding-inline: var(--sp-4); text-align: left; }
+
+.settings-goals-freshness { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: var(--sp-3); }
+.settings-goals-freshness label { display: grid; align-content: start; gap: var(--sp-1); color: var(--text-2); font-size: var(--fs-meta); }
+.settings-goals-freshness input { width: 100%; min-width: 0; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text); background: var(--surface-1); font: inherit; }

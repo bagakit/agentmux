@@ -1,5 +1,5 @@
 import { DEFAULT_GOALS_COMMON_ACTIONS, GOALS_VIEW_IDS, GOAL_WORKFLOW_TEMPLATE_IDS, isGoalWorkflowAddressPart, resolveGoalWorkflowPreferences,
-  resolveGoalWorkflowReviewer, resolveGoalsCommonActions, resolveGoalsPreferences, type GoalWorkflowPreferences, type GoalWorkflowReviewer } from '@agentmux/host/goals-preferences'
+  resolveGoalWorkflowReviewer, resolveGoalsCommonActions, resolveGoalsPreferences, isGoalFreshnessPreferences, resolveGoalFreshness, type GoalWorkflowPreferences, type GoalWorkflowReviewer } from '@agentmux/host/goals-preferences'
 import type { AppConfig } from '../../../shared/contracts.js'
 import { booleanSetting, enumSetting, invalid, parseIntegerSettingValue, type ScalarSetting } from '../scalar-setting.js'
 
@@ -46,7 +46,23 @@ const workflowReviewer: ScalarSetting = {
   }
 }
 
+const freshnessKey = 'goals.freshness'
+const freshnessSetting: ScalarSetting = {
+  key: freshnessKey,
+  entry: config => ({ key: freshnessKey, kind: 'string', value: JSON.stringify(resolveGoalFreshness(config.goals?.freshness)), default: JSON.stringify(resolveGoalFreshness()) }),
+  apply(config, text) {
+    let value: unknown
+    try { value = JSON.parse(text) } catch { throw invalid(freshnessKey, text) }
+    if (!isGoalFreshnessPreferences(value)) throw invalid(freshnessKey, text)
+    const current = resolveGoalFreshness(config.goals?.freshness)
+    return current.agingDays === value.agingDays && current.staleDays === value.staleDays &&
+      current.historyDays === value.historyDays && current.daysPerDoubling === value.daysPerDoubling
+      ? config : { ...config, goals: { ...config.goals, freshness: value } }
+  }
+}
+
 export const goalsSettings = [
+  freshnessSetting,
   enumSetting('goals.defaultView', GOALS_VIEW_IDS, resolveGoalsPreferences(undefined).defaultView,
     config => resolveGoalsPreferences(config.goals).defaultView,
     (config, defaultView) => ({ ...config, goals: { ...config.goals, defaultView } })),

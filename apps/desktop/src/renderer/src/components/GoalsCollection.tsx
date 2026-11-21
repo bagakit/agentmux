@@ -11,6 +11,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { currentDemandIndex, currentDemandKey } from '../lib/goal-current-work'
 import { goalNextStepFact, type GoalNextStepSource, type GoalStage } from '../lib/goal-presentation'
+import { GOAL_FRESHNESS_LABELS, type GoalFreshness } from '../lib/goal-freshness'
 import { GOAL_GROUP_LABELS, GoalStageMark, type GoalGroup } from '../lib/goal-groups'
 import { DEMAND_STATUS_LABELS, type DemandProjection, type DemandStatus } from '../lib/global-demand-board'
 import { useAppStore } from '../store'
@@ -79,8 +80,10 @@ function BoardNextOwner({ row, demand }: { row: GoalResponsibilityRow; demand: D
 }
 
 /** One Goal reading unit shared by the list and board. */
-export function GoalRow({ demand, selected, selectedSessionId, acknowledgementFailed, stageChanged, onSelect, compact = false, board = false }: { board?: boolean; demand: DemandProjection; selected: boolean; selectedSessionId: string | null; acknowledgementFailed: boolean; stageChanged: boolean; onSelect: () => void; compact?: boolean }) {
-  const teamDescriptionId = useId()
+export function GoalRow({ demand, freshness, selected, selectedSessionId, acknowledgementFailed, stageChanged, onSelect, compact = false, board = false }: { board?: boolean; demand: DemandProjection; freshness?: GoalFreshness | undefined; selected: boolean; selectedSessionId: string | null; acknowledgementFailed: boolean; stageChanged: boolean; onSelect: () => void; compact?: boolean }) {
+  const teamDescriptionId = useId(), freshnessId = useId()
+  const freshnessStage = freshness?.stage === 'fresh' ? undefined : freshness?.stage
+  const descriptions = [demand.supervisorSessionId || demand.assigneeSessionIds?.length ? teamDescriptionId : undefined, freshnessStage ? freshnessId : undefined].filter(Boolean).join(' ') || undefined
   const anchor = useRef<HTMLDivElement>(null)
   const [copiedLink, setCopiedLink] = useState<string>()
   const link = demand.address?.goalUrl
@@ -107,7 +110,7 @@ export function GoalRow({ demand, selected, selectedSessionId, acknowledgementFa
   const stage = acknowledgementFailed ? 'you' : fact.stage
   const original = board && !acknowledgementFailed ? boardExecution(fact.source) : undefined
   const responsibility = original && demand.responsibility?.executions.find(row => sameDemandExecution(original, row.execution))
-  const row = <div ref={anchor} role="button" tabIndex={0} className={`goals-row${!demand.alignment ? ' goals-row--undefined' : ''}${selected ? ' goals-row--selected' : ''}${compact ? ' goals-row--compact' : ''}`} data-demand-id={demand.id} data-demand-status={demand.status} {...(stageChanged ? { 'data-goal-stage-changed': true } : {})} {...(execution.context === 'Current execution' ? { 'data-session-context': true } : {})} aria-pressed={selected} aria-describedby={demand.supervisorSessionId || demand.assigneeSessionIds?.length ? teamDescriptionId : undefined} aria-label={`Open goal ${demand.title}. ${nextStep}`} onClick={onSelect} onKeyDown={(event) => {
+  const row = <div ref={anchor} role="button" tabIndex={0} className={`goals-row${!demand.alignment ? ' goals-row--undefined' : ''}${selected ? ' goals-row--selected' : ''}${compact ? ' goals-row--compact' : ''}`} data-demand-id={demand.id} data-demand-status={demand.status} data-goal-freshness={freshness?.stage} {...(stageChanged ? { 'data-goal-stage-changed': true } : {})} {...(execution.context === 'Current execution' ? { 'data-session-context': true } : {})} aria-pressed={selected} aria-describedby={descriptions} aria-label={`Open goal ${demand.title}. ${nextStep}`} onClick={onSelect} onKeyDown={(event) => {
     if (event.target !== event.currentTarget) return
     if (board && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) {
       event.preventDefault()
@@ -123,6 +126,7 @@ export function GoalRow({ demand, selected, selectedSessionId, acknowledgementFa
       {board ? <GoalPlanThumbnail demand={demand} /> : null}
       <div className="goals-row__footer">
         <div className="goals-row__facts">
+          {freshnessStage ? <span id={freshnessId} className="goal-freshness-mark">{GOAL_FRESHNESS_LABELS[freshnessStage]}</span> : null}
           {responsibility ? <BoardNextOwner row={responsibility} demand={demand} /> : null}
           <GoalPlanRing demand={demand} />
           {demand.projectName ? <span className="goals-row__project" title={demand.projectName}>{demand.projectName}</span> : null}
@@ -152,17 +156,18 @@ export function GoalRow({ demand, selected, selectedSessionId, acknowledgementFa
 }
 
 /** The grouped list, the work-status board and the empty states of the same filtered collection. */
-export function GoalsCollectionBody({ view, groups, columns, visibleStatuses, hasGoals, hasMatches, query, filterCount, hideStart, onClearConditions, onShowFinished, renderRow }: {
+export function GoalsCollectionBody({ view, groups, columns, visibleStatuses, hasGoals, hasMatches, hasHistory, query, filterCount, hideStart, onClearConditions, renderRow }: {
   view: 'list' | 'board'; groups: readonly GoalGroup[]; columns: Record<DemandStatus, DemandProjection[]>; visibleStatuses: readonly DemandStatus[]
-  hasGoals: boolean; hasMatches: boolean; query: string; filterCount: number; hideStart: boolean
-  onClearConditions(): void; onShowFinished(): void; renderRow(demand: DemandProjection): ReactNode
+  hasGoals: boolean; hasMatches: boolean; hasHistory: boolean; query: string; filterCount: number; hideStart: boolean
+  onClearConditions(): void; renderRow(demand: DemandProjection): ReactNode
 }) {
   const occupied = visibleStatuses.filter(status => columns[status].length > 0)
   const empty = visibleStatuses.filter(status => columns[status].length === 0)
   if (!hasMatches) {
+    if (hasHistory) return null
     if (hasGoals) return <SurfaceState layout="inline" className="goals-empty" title="No goals match this view."
       description={query.trim() ? `No match for “${query.trim()}”${filterCount ? ' with the current filters' : ''}.` : 'The current filters hide these goals.'}
-      actions={query.trim() || filterCount ? <Button type="button" onClick={onClearConditions}>Clear search & filters</Button> : <Button type="button" onClick={onShowFinished}>Show finished</Button>} />
+      actions={query.trim() || filterCount ? <Button type="button" onClick={onClearConditions}>Clear search & filters</Button> : undefined} />
     return <div className="goals-empty">{hideStart ? null : <div className="goals-empty__start">
       <img src={goalsArtUrl} alt="" aria-hidden="true" draggable={false} onError={event => { event.currentTarget.hidden = true }} />
       <div><strong>No goals yet</strong><p>Start from a common action above, or create a goal and shape it with the agent in its own discussion.</p></div>

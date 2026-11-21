@@ -1,6 +1,6 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useLayoutEffect, useState } from 'react'
-import { resolveGoalsPreferences, type ResolvedGoalsPreferences, type ResolvedGoalWorkflowPreferences } from '@agentmux/host/goals-preferences'
+import { resolveGoalsPreferences, type GoalFreshnessPreferences, type ResolvedGoalsPreferences, type ResolvedGoalWorkflowPreferences } from '@agentmux/host/goals-preferences'
 import { GoalsSettingsPane } from '../GoalsSettingsPane'
 import { GoalWorkflowsSettingsPane } from '../GoalWorkflowsSettingsPane'
 import type { SettingsModule, SettingsPaneProps } from '../settings-catalog'
@@ -17,6 +17,10 @@ async function saveWorkflow(workflow: ResolvedGoalWorkflowPreferences, expected:
   await saveConfigSlice((current, value: ResolvedGoalWorkflowPreferences) => ({ ...current, goals: { ...current.goals, workflow: value } }), workflow, expected)
 }
 
+async function saveFreshness(freshness: GoalFreshnessPreferences, expected: GoalFreshnessPreferences): Promise<void> {
+  await saveConfigSlice((current, value: GoalFreshnessPreferences) => ({ ...current, goals: { ...current.goals, freshness: value } }), freshness, expected)
+}
+
 function GoalsPane({ config, onNavigate, navigationRequest, onSubpageChange }: SettingsPaneProps) {
   const [lastView, setLastView] = useState(false)
   const workflow = navigationRequest ? navigationRequest.field?.startsWith('goal-workflow') === true : lastView
@@ -29,7 +33,7 @@ function GoalsPane({ config, onNavigate, navigationRequest, onSubpageChange }: S
   }, [onSubpageChange, workflow])
   return <>
     {(visited.preferences || !workflow) ? <div hidden={workflow} inert={workflow}>
-      <GoalsSettingsPane config={config} preferences={config.goals} onSave={saveGoals} onOpenPrompts={() => onNavigate('prompts')} />
+      <GoalsSettingsPane config={config} preferences={config.goals} onSave={saveGoals} onSaveFreshness={saveFreshness} onOpenPrompts={() => onNavigate('prompts')} />
     </div> : null}
     {(visited.workflows || workflow) ? <div hidden={!workflow} inert={!workflow}>
       <GoalWorkflowsSettingsPane config={config} onSave={saveWorkflow} />
@@ -46,6 +50,7 @@ export const goalsSettingsModule = {
   searchTargets: [
     { id: 'starting-view', title: 'Starting view', keywords: 'goals default list board' },
     { id: 'finished-goals', title: 'Show finished goals by default', keywords: 'done cancelled history' },
+    { id: 'goal-freshness', title: 'Goal freshness', keywords: 'corruption aging stale retention archive history days complexity' },
     { id: 'goal-supervisor', title: 'Supervisor for new goals', keywords: 'requesting agent PMO supervisor requester' },
     { id: 'goals-common-actions', title: 'Goals common actions', keywords: 'default custom requests order reference collapsed expanded prompt library' },
     { id: 'goal-workflow-template', title: 'Goal workflow template', keywords: 'execution review evidence synthesis' },

@@ -1,4 +1,3 @@
-import { isCurrentGroundingAccepted } from '@agentmux/demand/goals'
 import { demandAgentReferenceKey, demandAgentReferenceLabel, mergeDemandAgentReferences } from '@agentmux/demand/relations'
 import { SearchInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -14,6 +13,7 @@ import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { useAppStore } from '../store'
 import { executionFocusSessionId } from '../lib/agent-focus'
 import { DEMAND_STATUS_IDS, DEMAND_STATUS_LABELS, demandColumns, projectDemands, type DemandProjection, type DemandStatus } from '../lib/global-demand-board'
+import { useGoalFreshness } from '../lib/goal-freshness'
 import { requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
 import { DIRECT_GOAL_TITLE, directGoalRequest, retryDirectGoal, saveDirectGoal, startDirectGoal, subscribeDirectGoalRequest } from '../lib/goals-direct-pmo'
 import { GoalActiveTickets } from './GoalActiveTickets'
@@ -24,7 +24,7 @@ import { GoalsCommonActions } from './GoalsCommonActions'
 import { GlobalGoalPatrolControl } from './GlobalGoalPatrolControl'
 import { SelectionField } from './SelectionField'
 import { SurfaceModeSwitch } from './SurfaceModeSwitch'
-import { resolveGoalsPreferences } from '@agentmux/host/goals-preferences'
+import { resolveGoalFreshness, resolveGoalsPreferences } from '@agentmux/host/goals-preferences'
 import goalsHeaderArtUrl from '@agentmux/client-ui/brand/illustrations/goals/goals-companions-header.png'
 
 const ThemeActionClearIcon = semanticIconComponent('action.clear')
@@ -33,6 +33,7 @@ const ThemeObjectListIcon = semanticIconComponent('object.list')
 const ThemeLayoutColumns3Icon = semanticIconComponent('layout.columns-3')
 const ThemeActionCreateIcon = semanticIconComponent('action.create')
 const ThemeObjectGoalIcon = semanticIconComponent('object.goal')
+const historyPageSize = 20
 
 
 export function GlobalBoardSurface() {
@@ -62,7 +63,7 @@ export function GlobalBoardSurface() {
   }))
   const assigneeIds = assigneeEntries.filter((_value, index) => index % 2 === 0)
   const assigneeName = (id: string) => { const index = assigneeIds.indexOf(id); return index < 0 ? `${id} · Unavailable` : assigneeEntries[index * 2 + 1]! }
-  const [showHistory, setShowHistory] = useState(() => resolveGoalsPreferences(config?.goals).showFinished)
+  const [historyLimit, setHistoryLimit] = useState(() => resolveGoalsPreferences(config?.goals).showFinished ? historyPageSize : 0)
   const [moteErrors, setMoteErrors] = useState<Record<string, { message: string; mode: 'open' | 'grill' | 'grounding' | 'plan' }>>({})
   const [motePending, setMotePending] = useState<Record<string, 'open' | 'grill' | 'grounding' | 'plan'>>({})
   const [acknowledgementFeedback, setAcknowledgementFeedback] = useState<Record<string, GoalAcknowledgementFeedback>>({})
@@ -73,6 +74,7 @@ export function GlobalBoardSurface() {
   const selectedRowRef = useRef<HTMLElement | null>(null)
   const surfaceRef = useRef<HTMLElement>(null)
   const projectedDemands = useMemo(() => projectDemands(config, [], demands), [demands, config])
+  const freshness = useGoalFreshness(projectedDemands, resolveGoalFreshness(config?.goals?.freshness))
   const retainedStartsSelector = useMemo(() => createGoalRetainedStartsSelector(projectedDemands), [projectedDemands])
   const retainedStarts = useAppStore(useShallow(retainedStartsSelector))
   const selectedDemand = projectedDemands.find((demand) => demand.id === selectedDemandId) ?? null
@@ -86,19 +88,26 @@ export function GlobalBoardSurface() {
     })
   }, [assigneeFilter, projectFilter, goalQuery, routingFilter, statusFilter, projectedDemands])
   const acknowledgementFailed = (id: string) => Boolean(acknowledgementFeedback[id]?.failure)
-  const filteredDemands = useMemo(() => showHistory || statusFilter !== 'all' ? scopedDemands : scopedDemands.filter(demand =>
-    demand.status !== 'cancelled' && (demand.status !== 'done' || !isCurrentGroundingAccepted(demand.alignment, demand.grounding))),
-  [showHistory, statusFilter, scopedDemands])
+  const filteredDemands = useMemo(() => scopedDemands.filter(demand => freshness.get(demand.id)?.stage !== 'history'), [scopedDemands, freshness])
   const allGroups = useMemo(() => groupGoals(scopedDemands, id => Boolean(acknowledgementFeedback[id]?.failure), id => retainedStarts[id]), [scopedDemands, acknowledgementFeedback, retainedStarts])
   const defaultGroups = useMemo(() => {
     if (filteredDemands === scopedDemands) return allGroups
     const visible = new Set(filteredDemands)
     return allGroups.map(group => ({ ...group, goals: group.goals.filter(goal => visible.has(goal)) })).filter(group => group.goals.length)
   }, [allGroups, scopedDemands, filteredDemands])
-  // Selecting Finished explicitly opens the matching history, preserving the default view when returning to All.
+  // Finished keeps its discoverable total; older matches render only in the paged history.
   const workflowGroups = useMemo(() => allGroups.flatMap(group => group.stage === 'finished' ? [group] : defaultGroups.filter(item => item.stage === group.stage)), [allGroups, defaultGroups])
-  const groups = useMemo(() => stageFilter ? workflowGroups.filter(group => group.stage === stageFilter) : defaultGroups, [workflowGroups, defaultGroups, stageFilter])
+  const groups = useMemo(() => stageFilter ? defaultGroups.filter(group => group.stage === stageFilter) : defaultGroups, [defaultGroups, stageFilter])
   const visibleDemands = stageFilter ? groups[0]?.goals ?? [] : filteredDemands
+  const history = useMemo(() => (stageFilter ? allGroups.find(group => group.stage === stageFilter)?.goals ?? [] : scopedDemands)
+    .filter(goal => freshness.get(goal.id)?.stage === 'history'), [allGroups, freshness, scopedDemands, stageFilter])
+  const shownHistory = useMemo(() => history.slice(0, historyLimit), [history, historyLimit])
+  function loadHistory() { setHistoryLimit(limit => Math.min(history.length, limit + historyPageSize)) }
+  function loadHistoryFromButton() {
+    const first = history[shownHistory.length]
+    loadHistory()
+    if (first) requestAnimationFrame(() => surfaceRef.current?.querySelector<HTMLElement>(`[data-demand-id="${CSS.escape(first.id)}"]`)?.focus())
+  }
   const columns = useMemo(() => demandColumns(visibleDemands), [visibleDemands])
   const summaryGroups = groups.filter(group => group.stage !== 'finished')
   // A Goal that was already shown and moved group because its facts changed gets one short cue.
@@ -111,7 +120,8 @@ export function GlobalBoardSurface() {
   }, [workflowGroups])
   const queue = selectedDemandId && !tickets ? goalQueuePosition(groups, selectedDemandId) : null
   function moveFocus(from: HTMLElement, step: 1 | -1) {
-    const id = adjacentGoalId(groups, from.dataset.demandId ?? null, step)
+    const navigation = shownHistory.length ? [...groups, { stage: 'finished' as const, goals: shownHistory }] : groups
+    const id = adjacentGoalId(navigation, from.dataset.demandId ?? null, step)
     if (id) surfaceRef.current?.querySelector<HTMLElement>(`[data-demand-id="${CSS.escape(id)}"]`)?.focus()
   }
   const visibleStatuses = statusFilter === 'all' ? DEMAND_STATUS_IDS : [statusFilter]
@@ -149,7 +159,7 @@ export function GlobalBoardSurface() {
     if (projectFilter !== 'all' && !project) setProjectFilter('all')
     void startDirectGoal(project)
   }
-  function renderRow(demand: DemandProjection) { return <GoalRow key={demand.id} board={view === 'board' && !selectedDemandId} demand={demand} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={Boolean(selectedDemandId)} onSelect={() => { selectedRowRef.current = document.activeElement as HTMLElement; setSelectedDemand(demand.id) }} /> }
+  function renderRow(demand: DemandProjection) { return <GoalRow key={demand.id} board={view === 'board' && !selectedDemandId} demand={demand} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={Boolean(selectedDemandId)} onSelect={() => { selectedRowRef.current = document.activeElement as HTMLElement; setSelectedDemand(demand.id) }} /> }
 
   return <section ref={surfaceRef} data-desktop-goals-view className={`global-board-surface goals-surface${selectedDemandId ? ' goals-surface--detail-open' : ''}`} onKeyDown={(event) => {
     const row = (event.target as HTMLElement).closest<HTMLElement>('.goals-collection [data-demand-id]')
@@ -180,7 +190,7 @@ export function GlobalBoardSurface() {
         {!selectedDemandId ? <SurfaceModeSwitch value={view} onChange={setView} active ariaLabel="Goal view" options={[{ value: 'list', label: <ThemeObjectListIcon size={14} />, ariaLabel: 'List view' }, { value: 'board', label: <ThemeLayoutColumns3Icon size={14} />, ariaLabel: 'Board view' }, { value: 'tickets', label: 'Tickets' }]} /> : null}
       </header>
       {filtersOpen ? <div id="goals-filters" className="goals-filters" aria-label={tickets ? 'Filter tickets' : 'Filter goals'}>
-        {!tickets ? <label>Work status<SelectionField label="Filter work status" value={statusFilter} onValueChange={value => setStatusFilter(value as typeof statusFilter)} options={[{ value: 'all', label: showHistory ? 'All statuses' : 'All active' }, ...DEMAND_STATUS_IDS.map(value => ({ value, label: DEMAND_STATUS_LABELS[value] }))]} /></label> : null}
+        {!tickets ? <label>Work status<SelectionField label="Filter work status" value={statusFilter} onValueChange={value => setStatusFilter(value as typeof statusFilter)} options={[{ value: 'all', label: 'All statuses' }, ...DEMAND_STATUS_IDS.map(value => ({ value, label: DEMAND_STATUS_LABELS[value] }))]} /></label> : null}
         <label>Project<SelectionField label="Filter project" value={projectFilter} onValueChange={setProjectFilter} options={[{ value: 'all', label: 'All projects' }, ...(projectFilter !== 'all' && !projects.some(project => project.id === projectFilter) ? [{ value: projectFilter, label: 'Project unavailable', disabled: true }] : []), ...projects.map(project => ({ value: project.id, label: project.name }))]} /></label>
         {!tickets ? <label>Routing<SelectionField label="Filter routing" value={routingFilter} onValueChange={value => setRoutingFilter(value as typeof routingFilter)} options={[{ value: 'all', label: 'All routing' }, { value: 'unassigned', label: 'Needs routing' }, { value: 'assigned', label: 'Assigned' }]} /></label> : null}
         {!tickets ? <label>Assignee<SelectionField label="Filter assignee" value={assigneeFilter} onValueChange={setAssigneeFilter} options={[{ value: 'all', label: 'Any assignee' }, ...assigneeIds.map(value => ({ value, label: assigneeName(value) }))]} /></label> : null}
@@ -194,16 +204,25 @@ export function GlobalBoardSurface() {
         onShowGoals={() => { setView('list'); queueMicrotask(() => surfaceRef.current?.querySelector<HTMLButtonElement>('[data-surface-mode="list"]')?.focus()) }}
         onClearConditions={clearConditions} /> : <>
         {view === 'board' && projectedDemands.length > 0 ? <GoalBoardWorkflow groups={workflowGroups} selected={stageFilter}
-          onSelect={value => setStageFilter(current => current === value ? null : value)} /> : null}
-        <div className={`goals-collection goals-collection--${view}`} role="region" aria-label="Global goals">
-          <GoalsCollectionBody view={view} groups={groups} columns={columns} visibleStatuses={visibleStatuses} hasGoals={projectedDemands.length > 0} hasMatches={visibleDemands.length > 0} query={query} filterCount={appliedFilters.length} hideStart={creation?.phase === 'save' && !creation.notSaved} onClearConditions={clearConditions} onShowFinished={() => setShowHistory(true)} renderRow={renderRow} />
+          onSelect={value => { setStageFilter(current => current === value ? null : value); if (value === 'finished') setHistoryLimit(limit => Math.max(limit, historyPageSize)) }} /> : null}
+        <div className={`goals-collection goals-collection--${view}`} role="region" aria-label="Global goals" onScroll={event => {
+          const scroller = event.currentTarget
+          if (scroller.scrollTop > 0 && shownHistory.length < history.length && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 100) loadHistory()
+        }}>
+          <GoalsCollectionBody view={view} groups={groups} columns={columns} visibleStatuses={visibleStatuses} hasGoals={projectedDemands.length > 0} hasMatches={visibleDemands.length > 0} hasHistory={history.length > 0} query={query} filterCount={appliedFilters.length} hideStart={creation?.phase === 'save' && !creation.notSaved} onClearConditions={clearConditions} renderRow={renderRow} />
+          {history.length ? <section className="goals-history" aria-labelledby="goals-history-heading">
+            <header><h2 id="goals-history-heading">History</h2><span>{shownHistory.length} of {history.length}</span></header>
+            {shownHistory.map(renderRow)}
+            {shownHistory.length < history.length ? <button className="small-button" type="button" onClick={loadHistoryFromButton}>{shownHistory.length ? 'Load more history' : 'Show goal history'}</button> : null}
+          </section> : null}
         </div>
-        <footer className="goals-footer"><span>{visibleDemands.length} of {projectedDemands.length} goals{view === 'board' ? ' · Work status' : ''}</span><button type="button" aria-pressed={showHistory} onClick={() => setShowHistory(!showHistory)}>{showHistory ? 'Hide finished' : 'Show finished'}</button></footer>
+        <footer className="goals-footer"><span>{visibleDemands.length} current goals{history.length ? ` · ${history.length} in history` : ''}</span></footer>
       </>}
     </div>
     {selectedDemand ? <GoalDetail
       key={selectedDemand.id}
       demand={selectedDemand}
+      freshness={freshness.get(selectedDemand.id)}
       acknowledgementFeedback={acknowledgementFeedback[selectedDemand.id] ?? EMPTY_GOAL_ACKNOWLEDGEMENT}
       onAcknowledgementFeedbackChange={(patch) => setAcknowledgementFeedback(current => ({ ...current, [selectedDemand.id]: { ...(current[selectedDemand.id] ?? EMPTY_GOAL_ACKNOWLEDGEMENT), ...patch } }))}
       onClose={closeDetail}

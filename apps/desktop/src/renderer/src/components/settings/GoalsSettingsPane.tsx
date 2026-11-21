@@ -1,8 +1,8 @@
 import { Switch } from '@agentmux/client-ui/input'
 import { useId, useRef } from 'react'
-import { GOALS_VIEW_IDS, resolveGoalsPreferences, type GoalsPreferences, type ResolvedGoalsPreferences } from '@agentmux/host/goals-preferences'
+import { GOALS_VIEW_IDS, isGoalFreshnessPreferences, resolveGoalFreshness, resolveGoalsPreferences, type GoalFreshnessPreferences, type GoalsPreferences, type ResolvedGoalsPreferences } from '@agentmux/host/goals-preferences'
 import { SettingsSaveBar, useSettingsSave } from './SettingsSaveBar'
-import { useSettingDraft } from './use-setting-draft'
+import { useSettingDraft, useSettingDraftRecord } from './use-setting-draft'
 import { GoalsIntroduction } from './SettingsConceptIntro'
 import type { AppConfig } from '../../../../shared/contracts'
 import { useGoalsPrompts } from './GoalsPromptDrafts'
@@ -10,10 +10,45 @@ import { GoalsCommonActionsSettings } from './GoalsCommonActionsSettings'
 import '../../styles/settings-workflows.css'
 
 
-export function GoalsSettingsPane({ config, preferences, onSave, onOpenPrompts }: {
+const freshnessFields = [
+  ['agingDays', 'Aging after'],
+  ['staleDays', 'Stale after'],
+  ['historyDays', 'Move finished to history after'],
+  ['daysPerDoubling', 'Extra days per doubling of Tickets'],
+] as const
+
+function FreshnessSettings({ preferences, onSave }: {
+  preferences?: GoalFreshnessPreferences | undefined
+  onSave(value: GoalFreshnessPreferences, expected: GoalFreshnessPreferences): Promise<void>
+}) {
+  const draft = useSettingDraftRecord(resolveGoalFreshness(preferences))
+  const save = useSettingsSave()
+  const valid = isGoalFreshnessPreferences(draft.value)
+  async function submit() {
+    if (!valid) return
+    const submitted = draft.beginSave()
+    submitted.finish(await save.run(() => onSave(submitted.value, submitted.expected)))
+  }
+  return <section className="settings-group" data-settings-field="goal-freshness">
+    <header><span>Goal freshness</span><small>Days</small></header>
+    <p className="settings-workflows__note">Older active goals stay visible. Finished goals move to the history below your current work.</p>
+    <div className="settings-goals-freshness">
+      {freshnessFields.map(([field, label]) => <label key={field}>{label}
+        <input type="number" aria-label={label} min={field === 'daysPerDoubling' ? 0 : 1} max={3650} step={1}
+          value={Number.isNaN(draft.value[field]) ? '' : draft.value[field]} onChange={event => draft.setField(field, event.currentTarget.valueAsNumber)} />
+      </label>)}
+    </div>
+    <p className="settings-workflows__note">Use 0 extra days for fixed thresholds. With 2 extra days, a four-Ticket Goal gets 4 more days at every threshold.</p>
+    <SettingsSaveBar save={save} dirty={draft.dirty} resolution={draft} scopeLabel="Goal freshness" label="Save freshness"
+      blocked={valid ? undefined : 'Use whole days up to 3,650. Aging must be at least one day and earlier than stale; history must retain at least one day.'} onSave={() => void submit()} />
+  </section>
+}
+
+export function GoalsSettingsPane({ config, preferences, onSave, onSaveFreshness, onOpenPrompts }: {
   config: AppConfig
   preferences?: GoalsPreferences | undefined
   onSave(preferences: ResolvedGoalsPreferences, expectedPreferences: ResolvedGoalsPreferences): Promise<void>
+  onSaveFreshness(value: GoalFreshnessPreferences, expected: GoalFreshnessPreferences): Promise<void>
   onOpenPrompts(): void
 }) {
   const owner = useGoalsPrompts(), disclosure = useRef<HTMLDetailsElement>(null)
@@ -54,7 +89,7 @@ export function GoalsSettingsPane({ config, preferences, onSave, onOpenPrompts }
         </label>)}
       </fieldset>
       <label className="browser-automation-toggle" data-settings-field="finished-goals"><Switch checked={finished.value} onChange={event => finished.setValue(event.target.checked)} aria-label="Show finished goals by default" />
-        <span><strong>Show finished goals by default</strong><small>Include Done and Cancelled goals when you open a new view.</small></span>
+        <span><strong>Show finished goals by default</strong><small>Open the Goals view with the first page of older finished goals already visible.</small></span>
       </label>
     </section>
     <section className="settings-group" data-settings-field="goal-supervisor">
@@ -65,5 +100,6 @@ export function GoalsSettingsPane({ config, preferences, onSave, onOpenPrompts }
       <p className="settings-workflows__note">Existing goals and your manual choices stay as saved. Without a confirmed source, choose a Supervisor in the goal.</p>
     </section>
     <SettingsSaveBar scopeLabel="Goals preferences" label="Save Goals preferences" save={saveState} dirty={view.dirty || finished.dirty || supervisor.dirty} resolution={{ useSaved: () => { for (const field of [view, finished, supervisor]) field.useSaved() }, keepMine: () => { for (const field of [view, finished, supervisor]) field.keepMine() } }} onSave={() => void save()} />
+    <FreshnessSettings preferences={preferences?.freshness} onSave={onSaveFreshness} />
   </div>
 }
