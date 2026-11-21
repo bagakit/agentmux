@@ -1,13 +1,15 @@
 import type { Demand, DemandStatus } from './demand-types.js'
-import { parseAlignment, parseGroundingProposal, type DemandAlignment, type DemandGroundingProposal } from './goals.js'
+import { alignmentConfirmationIssue, parseAlignment, parseGroundingProposal, type DemandAlignment, type DemandGroundingProposal } from './goals.js'
+import { delegationWorkerHostId } from './delegations.js'
+import { projectGoalPlan } from './goal-plan.js'
 import { demandExecutionReferences, parseDemandExecutionReference, parseDemandProgressInput, sameDemandExecution,
-  demandResponsibilityScope, type DemandExecutionReference, type DemandProgressInput } from './responsibility.js'
+  demandExecutionKey, demandProgressBusinessCurrent, demandResponsibilityScope, latestDemandProgress, type DemandExecutionReference, type DemandProgressInput } from './responsibility.js'
 
-export type DemandPatrolTarget = { agentSessionId: string; hostId: string; runId: string; providerId: string; workspacePath: string }
+export type DemandPatrolTarget = { agentSessionId: string; hostId: string; runId: string; providerId: string; workspacePath: string; runtimeId?: string }
 export type GoalConfirmationRecipient = Pick<DemandPatrolTarget, 'agentSessionId' | 'hostId'>
-type DemandPatrolPurpose = 'plan' | 'confirmation'
+type DemandPatrolPurpose = 'plan' | 'confirmation' | 'advance'
 export type DemandPatrolAttempt = { operationId: string; actionOperationId: string; intentId: string; target: DemandPatrolTarget; agentMuxNote: string;
-  preparedAt: number; attemptedAt?: number; supersededAt?: number }
+  preparedAt: number; attemptedAt?: number; supersededAt?: number; inputEpoch?: string }
 export type DemandPatrolReportInput = { operationId: string; summary: string; grounding?: DemandGroundingProposal;
   progress: DemandProgressInput[]; status?: Exclude<DemandStatus, 'done' | 'cancelled'>;
   nextOwner: { kind: 'agent' | 'human' | 'external' | 'unassigned'; agentSessionId: string | null; action: string } }
@@ -16,8 +18,8 @@ export type DemandPatrolReport = DemandPatrolReportInput & { authorAgentSessionI
 export type DemandPatrol = { purpose?: DemandPatrolPurpose; planRevision?: number; recipientHostId?: string; requestOperationIds?: string[]; operationId: string; expectedScope: string; executions: DemandExecutionReference[]; alignment?: DemandAlignment;
   supervisorAgentSessionId: string | null; context: string; requestedBy: { kind: 'agent' | 'user' | 'device'; id: string };
   requestedAt: number; attempts: DemandPatrolAttempt[]; report?: DemandPatrolReport }
-export type DemandPatrolPreparation = Omit<DemandPatrol, 'requestedAt' | 'attempts' | 'report' | 'alignment' | 'purpose' | 'recipientHostId'> & {
-  purpose?: 'plan'; attempt?: Omit<DemandPatrolAttempt, 'preparedAt' | 'attemptedAt' | 'supersededAt'>
+export type DemandPatrolPreparation = Omit<DemandPatrol, 'requestedAt' | 'attempts' | 'report' | 'alignment' | 'purpose'> & {
+  purpose?: 'plan' | 'advance'; attempt?: Omit<DemandPatrolAttempt, 'preparedAt' | 'attemptedAt' | 'supersededAt'>
 }
 
 function obj(value: unknown, keys: readonly string[]): Record<string, unknown> {
@@ -31,13 +33,15 @@ export function parseGoalConfirmationRecipient(value: unknown): GoalConfirmation
   return { agentSessionId: text(p.agentSessionId), hostId: text(p.hostId) }
 }
 export function parseDemandPatrolTarget(value: unknown): DemandPatrolTarget {
-  const p = obj(value, ['agentSessionId', 'hostId', 'runId', 'providerId', 'workspacePath'])
-  return { agentSessionId: text(p.agentSessionId), hostId: text(p.hostId), runId: text(p.runId), providerId: text(p.providerId), workspacePath: text(p.workspacePath) }
+  const p = obj(value, ['agentSessionId', 'hostId', 'runId', 'providerId', 'workspacePath', 'runtimeId'])
+  return { agentSessionId: text(p.agentSessionId), hostId: text(p.hostId), runId: text(p.runId), providerId: text(p.providerId), workspacePath: text(p.workspacePath),
+    ...(p.runtimeId === undefined ? {} : { runtimeId: text(p.runtimeId) }) }
 }
 export function parseDemandPatrolAttempt(value: unknown): DemandPatrolAttempt {
-  const p = obj(value, ['operationId', 'actionOperationId', 'intentId', 'target', 'agentMuxNote', 'preparedAt', 'attemptedAt', 'supersededAt'])
+  const p = obj(value, ['operationId', 'actionOperationId', 'intentId', 'target', 'agentMuxNote', 'preparedAt', 'attemptedAt', 'supersededAt', 'inputEpoch'])
   return { operationId: text(p.operationId), actionOperationId: text(p.actionOperationId), intentId: text(p.intentId), target: parseDemandPatrolTarget(p.target), agentMuxNote: text(p.agentMuxNote),
-    preparedAt: time(p.preparedAt), ...(p.attemptedAt === undefined ? {} : { attemptedAt: time(p.attemptedAt) }), ...(p.supersededAt === undefined ? {} : { supersededAt: time(p.supersededAt) }) }
+    preparedAt: time(p.preparedAt), ...(p.attemptedAt === undefined ? {} : { attemptedAt: time(p.attemptedAt) }), ...(p.supersededAt === undefined ? {} : { supersededAt: time(p.supersededAt) }),
+    ...(p.inputEpoch === undefined ? {} : { inputEpoch: text(p.inputEpoch) }) }
 }
 export function parseDemandPatrolReportInput(value: unknown): DemandPatrolReportInput {
   const p = obj(value, ['operationId', 'summary', 'grounding', 'progress', 'status', 'nextOwner'])
@@ -57,12 +61,12 @@ export function parseDemandPatrols(value: unknown): DemandPatrol[] {
   return value.map(value => {
     const p = obj(value, ['purpose', 'planRevision', 'recipientHostId', 'requestOperationIds', 'operationId', 'expectedScope', 'executions', 'alignment', 'supervisorAgentSessionId', 'context', 'requestedBy', 'requestedAt', 'attempts', 'report'])
     if (!Array.isArray(p.executions) || !Array.isArray(p.attempts)) throw new Error('Patrol requires its frozen executions and input attempts')
-    if (p.purpose !== undefined && p.purpose !== 'plan' && p.purpose !== 'confirmation' || p.planRevision !== undefined && (!Number.isSafeInteger(p.planRevision) || Number(p.planRevision) < 0 || p.purpose !== 'plan')) throw new Error('Goal request purpose or plan revision is invalid')
+    if (p.purpose !== undefined && p.purpose !== 'plan' && p.purpose !== 'confirmation' && p.purpose !== 'advance' || p.planRevision !== undefined && (!Number.isSafeInteger(p.planRevision) || Number(p.planRevision) < 0 || p.purpose !== 'plan')) throw new Error('Goal request purpose or plan revision is invalid')
     if (p.purpose === 'plan' && (p.planRevision === undefined || p.report !== undefined || p.executions.length)) throw new Error('Planning retains its original plan revision and has no inspection executions or report')
     const alignment = p.alignment === undefined ? undefined : parseAlignment(p.alignment)
     const supervisor = p.supervisorAgentSessionId === null ? null : text(p.supervisorAgentSessionId)
-    const recipientHostId = p.purpose === 'confirmation' ? text(p.recipientHostId) : undefined
-    if (p.purpose === 'confirmation' ? !supervisor || !alignment?.confirmedAt || p.report !== undefined || p.executions.length
+    const recipientHostId = p.purpose === 'confirmation' || p.purpose === 'advance' ? text(p.recipientHostId) : undefined
+    if (recipientHostId ? !supervisor || !alignment?.confirmedAt || p.report !== undefined || p.executions.length
       : p.recipientHostId !== undefined) throw new Error('Goal confirmation notice requires its confirmed revision and original recipient')
     const requestOperationIds = p.requestOperationIds === undefined ? undefined : (() => {
       if (!Array.isArray(p.requestOperationIds) || p.purpose !== 'plan') throw new Error('Planning request aliases must be original operation IDs')
@@ -83,10 +87,11 @@ export function parseDemandPatrols(value: unknown): DemandPatrol[] {
     })()
     const attempts = p.attempts.map(parseDemandPatrolAttempt)
     if (new Set(attempts.map(a => a.operationId)).size !== attempts.length || attempts.slice(0, -1).some(a => !a.supersededAt || a.attemptedAt)) throw new Error('Patrol input history is invalid')
-    if (recipientHostId && attempts.some(entry => entry.target.hostId !== recipientHostId || entry.target.agentSessionId !== supervisor))
+    if (recipientHostId && attempts.some(entry => entry.target.hostId !== recipientHostId || entry.target.agentSessionId !== supervisor) ||
+        p.purpose === 'advance' && (attempts.length !== 1 || !attempts[0]!.target.runtimeId || attempts[0]!.supersededAt))
       throw new Error('The confirmation input must use its original recipient')
     return { ...(p.purpose === 'plan' ? { purpose: 'plan' as const, planRevision: p.planRevision as number, ...(requestOperationIds ? { requestOperationIds } : {}) }
-      : recipientHostId ? { purpose: 'confirmation' as const, recipientHostId } : {}), operationId, expectedScope: text(p.expectedScope),
+      : recipientHostId ? { purpose: p.purpose === 'advance' ? 'advance' as const : 'confirmation' as const, recipientHostId } : {}), operationId, expectedScope: text(p.expectedScope),
       executions: p.executions.map(parseDemandExecutionReference), ...(alignment ? { alignment } : {}),
       supervisorAgentSessionId: supervisor, context: text(p.context),
       requestedBy: { kind: requested.kind as DemandPatrol['requestedBy']['kind'], id: text(requested.id) }, requestedAt: time(p.requestedAt), attempts, ...(report ? { report } : {}) }
@@ -100,11 +105,60 @@ export function assertPatrolExecutions(goal: Pick<Demand, 'dispatches' | 'delega
 
 /** Planning depends on its original proposal/manager, never unrelated execution history. */
 export function demandPatrolScope(goal: Parameters<typeof demandResponsibilityScope>[0] & Pick<Demand, 'plan'>, purpose?: DemandPatrolPurpose): string {
+  if (purpose === 'advance') return goalAdvancement(goal)?.scope ?? ''
   if (purpose === 'confirmation') return JSON.stringify([goal.id, goal.supervisorSessionId, goal.alignment?.revision, goal.alignment?.confirmedAt,
     ...(goal.workRound ? [goal.workRound] : [])])
   return purpose === 'plan' ? JSON.stringify({ purpose: 'plan', goalId: goal.id, supervisor: goal.supervisorSessionId,
     alignmentRevision: goal.alignment?.revision ?? null, planRevision: goal.plan?.revision ?? 0,
     ...(goal.workRound ? { workRound: goal.workRound } : {}) }) : demandResponsibilityScope(goal)
+}
+
+export function goalAdvancementAuthority(goal: Parameters<typeof demandResponsibilityScope>[0]) {
+  const { plan, alignment, supervisorSessionId } = goal
+  if (goal.status !== 'in_progress' || !plan || alignment?.confirmedAt == null || alignmentConfirmationIssue(alignment) ||
+      typeof supervisorSessionId !== 'string') return
+  const confirmer = alignment.confirmedBy
+  const notice = currentGoalConfirmationNotice(goal)
+  const continuation = notice?.supervisorAgentSessionId === supervisorSessionId && notice.expectedScope === demandPatrolScope(goal, 'confirmation')
+    ? notice : undefined
+  const author = confirmer?.kind === 'agent' ? confirmer.id === supervisorSessionId ? confirmer : undefined
+    : confirmer && continuation?.requestedBy.kind === confirmer.kind && continuation.requestedBy.id === confirmer.id ? confirmer : undefined
+  const hostId = author?.kind === 'agent' ? author.hostId : continuation?.recipientHostId
+  return author && hostId ? { author, hostId, supervisorSessionId, plan, alignment } : undefined
+}
+
+type GoalAdvanceAction = { nodeId: string; kind: 'assign' | 'dispatch' | 'rework' | 'collect' | 'review'; basis: string | readonly unknown[]; attempt: string | null }
+/** The original business work which can use a Supervisor input window. Acknowledgements are not progress. */
+export function goalAdvancement(goal: Parameters<typeof demandResponsibilityScope>[0]) {
+  const authority = goalAdvancementAuthority(goal)
+  if (!authority) return
+  const { author, hostId, supervisorSessionId, plan, alignment } = authority
+  const latest = latestDemandProgress(goal)
+  const definitionOperations = new Map<string, string>()
+  for (const entry of plan.history) for (const id of entry.changedNodes ?? []) definitionOperations.set(id, entry.operationId)
+  const current = projectGoalPlan(plan, goal.delegations ?? [], alignment.criteria, undefined, alignment.revision)
+  const actions = current.nodes.flatMap<GoalAdvanceAction>(({ node, state, delegation, predecessors }) => {
+    const update = delegation && latest.get(demandExecutionKey({ kind: 'delegation', operationId: delegation.operationId,
+      hostId: delegationWorkerHostId(delegation), agentSessionId: delegation.workerAgentSessionId, runId: delegation.workerRunId }))
+    if (update?.managerVerified && (!delegation?.report || update.recordedAt >= delegation.report.submittedAt) && demandProgressBusinessCurrent(goal, update) &&
+        (update.phase === 'waiting-external' || update.phase === 'blocked' || update.phase === 'handed-off')) return []
+    if (state === 'review' && delegation?.report?.delivery) {
+      if (!delegation.collection && delegation.attention) return [] // The earlier delivery reminder retains its original responsibility.
+      return [{ nodeId: node.id, kind: delegation.collection ? 'review' : 'collect', basis: delegation.report.delivery.hash,
+        attempt: delegation.operationId }]
+    }
+    if (state === 'changes' || state === 'ready' && !node.claimOpen)
+      return [{ nodeId: node.id, kind: state === 'changes' ? 'rework' : node.executor ? 'dispatch' : 'assign',
+        basis: [definitionOperations.get(node.id) ?? null, node.executor, predecessors?.map(item => item.completionHash ?? null), update?.operationId ?? null],
+        attempt: delegation?.operationId ?? null }]
+    return []
+  })
+  // A collection or review is a better first action than a new dispatch. The entire frontier is the deduplication basis.
+  const first = actions.find(action => action.kind === 'collect' || action.kind === 'review') ?? actions[0]
+  if (!first) return
+  return { supervisorSessionId, hostId, author, first, actions, planRevision: plan.revision, alignmentRevision: alignment.revision,
+    scope: JSON.stringify([goal.id, goal.workRound ?? 0, alignment.revision, alignment.confirmedAt, supervisorSessionId,
+      hostId, author, actions]) }
 }
 export function currentGoalConfirmationNotice(goal: Pick<Demand, 'patrols' | 'alignment'>): DemandPatrol | undefined {
   const { alignment } = goal

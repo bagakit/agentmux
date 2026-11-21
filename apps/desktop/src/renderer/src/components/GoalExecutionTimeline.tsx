@@ -91,6 +91,7 @@ function goalParticipationEvents(demand: TimelineSource): TimelineEvent[] {
   }
   const requests: TimelineEvent[] = []
   for (const request of demand.patrols ?? []) {
+    if (request.purpose === 'advance') continue // Automatic reminder is not participation by its authorizing actor.
     const key = `patrol:${request.operationId}`, original = { kind: 'coordination' as const, key }
     if (request.purpose === 'confirmation' && request.alignment && request.alignment.revision !== demand.alignment?.revision && !confirmations.has(request.alignment.revision))
       addConfirmation(request.alignment, { key, operationId: request.operationId })

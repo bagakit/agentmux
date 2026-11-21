@@ -5,7 +5,7 @@ import { demandAgentReferenceKey, type DemandSpaceMemberReference } from '@agent
 import { createHash } from 'node:crypto'
 import { mkdir, realpath } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { deriveBoundGoalId, formatAmuxObjectLink } from '@agentmux/core/sharing'
+import { deriveBoundGoalId, formatAmuxObjectLink, formatGoalTicketLink } from '@agentmux/core/sharing'
 import { assertNewGoalSourceRelations, goalSourceRpc } from './goal-source-relations.js'
 import { createHostGoalDiscussions } from './goal-discussions.js'
 import { resolveGoalsPreferences, type GoalsPreferences } from './goals-preferences.js'
@@ -186,7 +186,24 @@ export function createHostGoals(options: {
   attention = new GoalDelegationAttentionOwner(demands, runtime, delegations, changed)
   starts = new GoalStartResponsibilityOwner(demands, runtime, changed)
   responsibility = new GoalResponsibilityOwner(demands, runtime, readDelegations, changed)
-  patrol = new GoalPatrolOwner(demands, runtime, readDelegations, changed, () => readGoalWorkflowPlan(options.configurationPath))
+  patrol = new GoalPatrolOwner(demands, runtime, readDelegations, changed, () => readGoalWorkflowPlan(options.configurationPath), {
+    runtimeId: hostId => runtime.goalHostRuntimeId(hostId),
+    inputEpoch: hostId => runtime.readInputEpoch(hostId),
+    managed: async goal => (await progress.listGoals(goal.id)).some(loop =>
+      loop.taskSource?.kind === 'goal' && (loop.taskSource.workRound ?? 0) === (goal.workRound ?? 0)),
+    links: async (goal, nodeId) => {
+      const address = hostGoalAddress(goal, await planOwner())
+      return { goal: address.goalUrl, ticket: formatGoalTicketLink(goal.id, address, nodeId) }
+    },
+    inputClear: async (target, signal) => {
+      const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)])
+      if (target.hostId === 'local') return await options.desktopCloseoutOccupation?.(target.agentSessionId,
+        target.runId, { transport: 'unix', signal: bounded }) === 'clear'
+      const result = await options.coreCall(target.hostId, 'message.pending.ls', { agentSessionId: target.agentSessionId,
+        closeoutRunId: target.runId }, { principal: person, signal: bounded })
+      return result.agentSessionId === target.agentSessionId && result.occupation?.runId === target.runId && result.occupation.state === 'clear'
+    },
+  })
   let starting: Promise<void> | undefined
   const start = () => starting ??= (async () => {
     const outcomes = await Promise.allSettled([progress.start(), attention.start(), starts.start(), responsibility.start(), patrol.start(), workflowReview.start()])

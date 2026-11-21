@@ -73,8 +73,9 @@ function coordinationEntries(demand: DemandProjection): CoordinationEntry[] {
       label: 'Report collected', author: delegation.collection.collector, sourceKind: 'Operation', sourceId: delegation.collection.operationId, attempt })
   }
   for (const patrol of demand.patrols ?? []) {
-    entries.push({ key: `patrol:${patrol.operationId}`, at: patrol.requestedAt, label: patrol.purpose === 'plan' ? 'Plan requested' : patrol.purpose === 'confirmation' ? 'Continuation requested' : 'Inspection requested',
-      author: patrol.requestedBy, sourceKind: 'Operation', sourceId: patrol.operationId })
+    entries.push({ key: `patrol:${patrol.operationId}`, at: patrol.requestedAt, label: patrol.purpose === 'plan' ? 'Plan requested' : patrol.purpose === 'confirmation' ? 'Continuation requested'
+      : patrol.purpose === 'advance' ? 'Supervisor reminder prepared' : 'Inspection requested',
+      author: patrol.purpose === 'advance' ? null : patrol.requestedBy, sourceKind: 'Operation', sourceId: patrol.operationId })
     if (patrol.report) entries.push({ key: `patrol-report:${patrol.operationId}`, at: patrol.report.reportedAt,
       label: patrol.report.applied ? 'Inspection recorded' : 'Inspection reported · not applied',
       author: { kind: 'agent', id: patrol.report.authorAgentSessionId }, sourceKind: 'Operation', sourceId: patrol.report.operationId,

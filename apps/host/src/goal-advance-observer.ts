@@ -1,0 +1,184 @@
+import { createHash } from 'node:crypto'
+import { decideContinuousProgress } from '@agentmux/core'
+import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
+import { currentGoalConfirmationNotice, goalAdvancement, type Demand, type DemandPatrolAttempt, type DemandPatrolTarget, type DemandStore } from '@agentmux/demand'
+import { goalSupervisorRuntimeWitnesses } from '@agentmux/demand/relations'
+import type { GoalAgentControl, GoalRuntimePort } from './goal-runtime.js'
+import { goalSupervisorHost } from './goal-supervisor-identity.js'
+
+const key = (a: string, b: string) => JSON.stringify([a, b])
+const advanceGraceMs = 30_000
+type AdvanceScope = NonNullable<ReturnType<typeof goalAdvancement>>
+type AdvanceCheck = { scope: AdvanceScope; key: string; idle?: { key: string; dueAt: number }; timer?: ReturnType<typeof setTimeout>;
+  controller: AbortController; running?: true; again?: true; retryMs?: number }
+export type GoalAdvancePort = {
+  managed(goal: Demand): Promise<boolean>
+  links(goal: Demand, nodeId: string): Promise<{ goal: string; ticket: string }>
+  inputClear(target: DemandPatrolTarget, signal: AbortSignal): Promise<boolean>
+  runtimeId(hostId: string): Promise<string>
+  inputEpoch(hostId: string): Promise<string | undefined>
+}
+const advanceSteps: Record<AdvanceScope['first']['kind'], string> = {
+  assign: 'Check for existing delivery, then name an executor or open claim on this ready Ticket.',
+  dispatch: 'Check for existing delivery, then dispatch this ready Ticket to its recorded executor.',
+  rework: 'Read the original review and coordinate rework in this Ticket’s thread.',
+  collect: 'Read the original report and collect its exact reply with amux goal collect.',
+  review: 'Check for an existing reviewer receipt, then arrange independent review of the exact collected delivery if needed.',
+}
+
+export type GoalAdvanceQualification = { idleKey: string; signal: AbortSignal; target: string }
+
+/** Finds a confirmed idle interval from the original Goal and exact Core events. The patrol owner submits and retains the original input. */
+export class GoalAdvanceObserver {
+  private readonly advances = new Map<string, AdvanceCheck>()
+  private readonly advanceTargets = new Map<string, Set<string>>()
+
+  constructor(private readonly demands: DemandStore,
+    private readonly runtime: Pick<GoalRuntimePort, 'resolveGoalAgent' | 'observeContinuousProgress'>,
+    private readonly port: GoalAdvancePort,
+    private readonly submit: (goalId: string, operationId: string, qualification: GoalAdvanceQualification) => Promise<void>,
+    private readonly inspectInput: (attempt: DemandPatrolAttempt) => Promise<boolean>) {}
+
+  dispose(): void {
+    for (const id of this.advances.keys()) this.removeAdvance(id)
+  }
+
+  inputOccupied(control: GoalAgentControl): void {
+    for (const goalId of this.advanceTargets.get(key(control.hostId, control.agentSessionId)) ?? []) {
+      const candidate = this.advances.get(goalId)!
+      delete candidate.idle
+      this.scheduleAdvance(goalId, candidate, advanceGraceMs)
+    }
+  }
+
+  observe(host: string, sessionId: string | null, connectionChanged: boolean): void {
+    if (sessionId) for (const goalId of this.advanceTargets.get(key(host, sessionId)) ?? []) this.checkAdvance(goalId)
+    if (connectionChanged)
+      for (const [goalId, candidate] of this.advances) if (candidate.scope.hostId === host) this.checkAdvance(goalId)
+  }
+
+  private removeAdvance(goalId: string, cancel = true): void {
+    const previous = this.advances.get(goalId)
+    if (!previous) return
+    clearTimeout(previous.timer)
+    if (cancel) previous.controller.abort()
+    this.advances.delete(goalId)
+    const targets = this.advanceTargets.get(previous.key)!
+    targets.delete(goalId)
+    if (!targets.size) this.advanceTargets.delete(previous.key)
+  }
+
+  index(goalId: string, goal: Demand | null): void {
+    const scope = goal && goalAdvancement(goal)
+    const previous = this.advances.get(goalId)
+    const attempted = scope && goal?.patrols?.some(item => item.purpose === 'advance' && item.expectedScope === scope.scope && item.attempts[0]?.attemptedAt !== undefined)
+    if (!scope || attempted) {
+      // Marking this very attempt is the handoff to Core. The original final qualification still fences changes.
+      this.removeAdvance(goalId, !attempted)
+      return
+    }
+    if (previous?.scope.scope === scope.scope) return
+    this.removeAdvance(goalId)
+    const target = key(scope.hostId, scope.supervisorSessionId)
+    const ids = this.advanceTargets.get(target) ?? new Set()
+    ids.add(goalId)
+    this.advanceTargets.set(target, ids)
+    const candidate = { scope, key: target, controller: new AbortController() }
+    this.advances.set(goalId, candidate)
+    this.checkAdvance(goalId)
+  }
+
+  private scheduleAdvance(goalId: string, candidate: AdvanceCheck, delay: number): void {
+    if (candidate.controller.signal.aborted) return
+    clearTimeout(candidate.timer)
+    candidate.timer = setTimeout(() => this.checkAdvance(goalId), delay)
+    candidate.timer.unref?.()
+  }
+
+  private checkAdvance(goalId: string): void {
+    const candidate = this.advances.get(goalId)
+    if (!candidate) return
+    if (candidate.running) { candidate.again = true; return }
+    candidate.running = true
+    void this.prepareAdvance(goalId, candidate).catch(error => {
+      if (candidate.controller.signal.aborted) return
+      delete candidate.idle
+      if (candidate.retryMs === undefined) console.warn('The original Supervisor reminder is waiting for a confirmed input window.', error instanceof Error ? error.message : String(error))
+      candidate.retryMs = Math.min((candidate.retryMs ?? 1000) * 2, 60_000)
+      this.scheduleAdvance(goalId, candidate, candidate.retryMs)
+    }).finally(() => {
+      delete candidate.running
+      if (candidate.again) { delete candidate.again; this.checkAdvance(goalId) }
+    })
+  }
+
+  private async prepareAdvance(goalId: string, candidate: AdvanceCheck): Promise<void> {
+    const signal = candidate.controller.signal, port = this.port
+    const goal = await this.demands.get(goalId)
+    if (!goal || await port.managed(goal) || signal.aborted) return
+    const scope = goalAdvancement(goal)
+    if (!scope || scope.scope !== candidate.scope.scope) return
+    if (scope.author.kind !== 'agent') {
+      const confirmation = currentGoalConfirmationNotice(goal)?.attempts.at(-1)
+      if (!confirmation?.attemptedAt || !await this.inspectInput(confirmation)) return
+    }
+    const hostId = await goalSupervisorHost(goal, this.runtime)
+    if (hostId !== scope.hostId) throw new Error('The original Goal Supervisor Host is unconfirmed.')
+    const runtimeId = await port.runtimeId(hostId)
+    const witnesses = goalSupervisorRuntimeWitnesses(goal, scope.supervisorSessionId)
+    if (witnesses.size > 1 || witnesses.size === 1 && !witnesses.has(runtimeId) ||
+        scope.author.kind === 'agent' && runtimeId !== scope.author.runtimeId)
+      throw new Error('The original Goal Supervisor Runtime is unconfirmed.')
+    const { status: { session } } = await this.runtime.resolveGoalAgent(scope.supervisorSessionId, hostId)
+    const target = { hostId, runtimeId, agentSessionId: scope.supervisorSessionId, runId: session.run.runId,
+      providerId: session.providerId, workspacePath: session.workspacePath }
+    const operationId = advanceOperation(scope)
+    const now = Date.now()
+    const observation = await this.runtime.observeContinuousProgress(target, operationId, now, signal)
+    const decision = decideContinuousProgress(observation)
+    if (observation.session.run.runId !== target.runId || decision.kind !== 'send') {
+      delete candidate.idle
+      clearTimeout(candidate.timer)
+      return
+    }
+    if (!await port.inputClear(target, signal)) {
+      delete candidate.idle
+      this.scheduleAdvance(goalId, candidate, advanceGraceMs)
+      return
+    }
+    signal.throwIfAborted()
+    delete candidate.retryMs
+    const idleKey = JSON.stringify([target.runId, decision.completionId, observation.inputByte])
+    if (candidate.idle?.key !== idleKey) candidate.idle = { key: idleKey, dueAt: now + advanceGraceMs }
+    const remaining = candidate.idle.dueAt - Date.now()
+    if (remaining > 0) { this.scheduleAdvance(goalId, candidate, remaining); return }
+    const original = goal.patrols?.find(item => item.purpose === 'advance' && item.operationId === operationId)
+    if (original) {
+      if (original.attempts[0]?.target.runId !== target.runId) {
+        this.removeAdvance(goalId)
+        return
+      }
+      await this.submit(goalId, operationId, { idleKey, signal, target: candidate.key })
+      if (this.advances.get(goalId) === candidate) this.scheduleAdvance(goalId, candidate, advanceGraceMs)
+      return
+    }
+    const epoch = await port.inputEpoch(hostId)
+    const links = await port.links(goal, scope.first.nodeId)
+    const note = renderAmuxProtocol('goal-task', 'advance', { ...links, operation: operationId,
+      alignment: String(scope.alignmentRevision), plan: String(scope.planRevision),
+      basis: scope.first.attempt ? 'Original attempt ' + scope.first.attempt + (typeof scope.first.basis === 'string' ? ', delivery ' + scope.first.basis : '')
+        : 'The original plan records this Ticket as ready.',
+      step: advanceSteps[scope.first.kind] })
+    signal.throwIfAborted()
+    await this.demands.preparePatrol(goalId, { purpose: 'advance', recipientHostId: hostId, operationId, expectedScope: scope.scope,
+      supervisorAgentSessionId: scope.supervisorSessionId, executions: [], context: note, requestedBy: { kind: scope.author.kind, id: scope.author.id },
+      attempt: { operationId, actionOperationId: operationId, intentId: operationId, target, agentMuxNote: note,
+        ...(epoch === undefined ? {} : { inputEpoch: epoch }) } })
+    await this.submit(goalId, operationId, { idleKey, signal, target: candidate.key })
+    if (this.advances.get(goalId) === candidate) this.scheduleAdvance(goalId, candidate, advanceGraceMs)
+  }
+}
+
+function advanceOperation(scope: AdvanceScope): string {
+  return 'goal-advance-' + createHash('sha256').update(scope.scope).digest('hex')
+}

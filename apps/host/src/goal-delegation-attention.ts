@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { agentPromptCondition, decideFutureProgress, type AgentMuxClientEvent } from '@agentmux/core'
-import type { Demand, DemandStore, DemandStoreChanges, DemandStoreSnapshot } from '@agentmux/demand'
+import { goalAdvancementAuthority, type Demand, type DemandStore, type DemandStoreChanges, type DemandStoreSnapshot } from '@agentmux/demand'
 import { delegationWorkerHostId, type DemandDelegation, type DemandDelegationAttention } from '@agentmux/demand/delegations'
 import { goalPlanAttemptState, isClosedGoalPlanAttempt } from '@agentmux/demand/goal-plan'
 import type { GoalDelegationOwner } from './goal-delegation-owner.js'
@@ -18,9 +18,11 @@ function pendingAttention(goal: Demand | null | undefined, operationId?: string)
   if (!goal || goal.status === 'done' || goal.status === 'cancelled') return new Map()
   const pending = (goal.delegations ?? []).filter(delegation => !delegation.collection && (operationId === undefined || delegation.operationId === operationId))
   const { planState } = pending.some(delegation => delegation.planNodeId) ? hostGoalPlan(goal) : {}
+  const planOwnsReports = pending.some(item => item.planNodeId && item.report && !item.attention) && Boolean(goalAdvancementAuthority(goal))
   const nodes = new Map(planState?.nodes.map(node => [node.id, node]))
   const result = new Map<string, DemandDelegation>()
   for (const delegation of pending) {
+    if (planOwnsReports && delegation.planNodeId && delegation.report?.delivery && !delegation.attention) continue
     const node = delegation.planNodeId ? nodes.get(delegation.planNodeId) : undefined
     const state = goalPlanAttemptState(node, delegation.operationId)
     if (!isClosedGoalPlanAttempt(state) && state !== 'changes') result.set(delegation.operationId, delegation)

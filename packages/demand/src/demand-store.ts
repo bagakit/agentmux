@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { parseDemandAgentReference, parseDemandAgentReferences, demandAgentReferenceKey, mergeDemandAgentReferences, type DemandAgentReference } from './agent-reference.js'
 import { parseDemandDiscussionInput, parseDemandDiscussionInputs, parseDemandDiscussionIntent, type DemandDiscussionInput, type DemandDiscussionIntent } from './discussion.js'
-import { demandPatrolScope, completedGoalPlanRequest, currentGoalConfirmationNotice, assertPatrolExecutions, parseDemandPatrols, parseDemandPatrolAttempt, parseDemandPatrolReportInput, type DemandPatrolPreparation, type DemandPatrolAttempt, type DemandPatrolReportInput, type GoalConfirmationRecipient } from './goal-patrol.js'
+import { demandPatrolScope, goalAdvancement, completedGoalPlanRequest, currentGoalConfirmationNotice, assertPatrolExecutions, parseDemandPatrols, parseDemandPatrolAttempt, parseDemandPatrolReportInput, type DemandPatrolPreparation, type DemandPatrolAttempt, type DemandPatrolReportInput, type GoalConfirmationRecipient } from './goal-patrol.js'
 import { parseDemandDispatch, parseDemandDispatchIntent, parseDemandDispatchRequest, parseDemandDispatches, qualifiedDemandDispatch, runBoundDemandDispatch, sameDemandDispatchIntent, type DemandDispatch, type DemandDispatchIntent, type DemandDispatchRequest, type DemandDispatchRequestOrigin, type DemandDispatchRejection } from './dispatch.js'
 import { parseDemandDelegationRuntimeIdentity, type DemandDelegationRuntimeIdentity, parseDemandDelegationIntent, parseDemandDelegations, parseDemandDelegationReportInput, parseDemandDelegationCollectionInput, parseDemandDelegationCollector, sameDemandDelegationIntent, validateDemandDelegationReport,
   parseDemandDelegationAttentionInput, sameDemandDelegationAttention, delegationWorkerHostId, sameGoalPlanPredecessors,
@@ -673,7 +673,13 @@ export class DemandStore {
         goal.updatedAt = Math.max(Date.now(), goal.updatedAt + 1)
         return goal
       }
-      if (input.purpose !== 'plan') assertPatrolExecutions(goal, input)
+      if (input.purpose === 'advance') {
+        const scope = goalAdvancement(goal)
+        if (!scope || scope.hostId !== input.recipientHostId || scope.author.id !== input.requestedBy.id ||
+            scope.author.kind !== input.requestedBy.kind || !input.attempt ||
+            scope.author.kind === 'agent' && scope.author.runtimeId !== input.attempt.target.runtimeId)
+          this.rejectDelegation('The authenticated Goal advancement scope or exact Supervisor changed before reminder preparation.')
+      } else if (input.purpose !== 'plan') assertPatrolExecutions(goal, input)
       if (input.attempt && input.attempt.target.agentSessionId !== goal.supervisorSessionId) this.rejectDelegation('The original patrol target is not this Goal Supervisor.')
       const now = Date.now(), { attempt, ...request } = input
       const patrol = parseDemandPatrols([{ ...request, ...(goal.alignment ? { alignment: goal.alignment } : {}), requestedAt: now, attempts: attempt ? [{ ...attempt, preparedAt: now }] : [] }])[0]!
@@ -708,7 +714,7 @@ export class DemandStore {
         return { unchanged: goal }
       }
       const old = patrol.attempts.at(-1)
-      if (patrol.report || patrol.attempts.some(a => a.attemptedAt) || (old?.operationId ?? null) !== oldInputOperationId || old?.supersededAt ||
+      if (patrol.purpose === 'advance' || patrol.report || patrol.attempts.some(a => a.attemptedAt) || (old?.operationId ?? null) !== oldInputOperationId || old?.supersededAt ||
         patrol.supervisorAgentSessionId !== next.target.agentSessionId || goal.supervisorSessionId !== next.target.agentSessionId || demandPatrolScope(goal, patrol.purpose) !== patrol.expectedScope)
         this.rejectDelegation('The old request changed or may have attempted input. Keep its exact receipt; no new attempt is admitted.')
       if (old) old.supersededAt = next.preparedAt
@@ -725,6 +731,7 @@ export class DemandStore {
       const goal = findDemand(snapshot, id, this.storePath), patrol = goal.patrols?.find(p => p.operationId === patrolId)
       if (patrol?.purpose === 'plan') this.rejectDelegation('A planning request is completed by saving a Goal plan, not by an inspection report. Read goal plan and goal plan revise.')
       if (patrol?.purpose === 'confirmation') this.rejectDelegation('A confirmation notice is only an input request. Continue the original Goal and use its normal reporting path.')
+      if (patrol?.purpose === 'advance') this.rejectDelegation('An advancement reminder retains its input receipt. Record work, waiting or review against the original Ticket.')
       if (!patrol || patrol.supervisorAgentSessionId !== author.agentSessionId) this.rejectDelegation('Only the original PMO can return this retained inspection.')
       const duplicate = snapshot.demands.flatMap(g => g.patrols ?? []).find(p => p.report?.operationId === report.operationId)
       if (duplicate && duplicate !== patrol) this.rejectDelegation('This report operation belongs to another original patrol.')
