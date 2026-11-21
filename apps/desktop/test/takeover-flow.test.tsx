@@ -312,6 +312,7 @@ it('takes over a saved source without a Region and follows the exact Core result
   const saved: TakeoverSource = { kind: 'saved', agentSessionId: f.source.agentSessionId, hostId: 'local',
     cwd: f.source.workspacePath, executorId: 'codex', label: 'Saved original work', diagnostic: '', origin: {} }
   await dom.render(<SessionTakeoverSurface source={saved} active onClose={() => {}} />)
+  expect(document.querySelector('[aria-label="Take over this work"] header p')?.textContent).toBe('Choose where the next Agent takes over.')
   expect(document.querySelector('[aria-label="Takeover destination"]')).toBeNull()
   const display = document.querySelector<HTMLButtonElement>('[aria-label="Takeover display location"]')!
   await act(async () => display.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
@@ -345,6 +346,8 @@ it('Promotion uses the same stage, never picks the first Mote, and the original 
   expect(f.started).toHaveLength(0)
   await chooseDestination(f.b.spaceId)
   expect(document.querySelector('[aria-label="Takeover destination"] [data-space-icon-source="face"]')).not.toBeNull()
+  expect(promotion.querySelector('header p')?.textContent).toBe('Your work will continue as a Thread in the Mote you choose.')
+  expect(api.spatial.openAgent).not.toHaveBeenCalled()
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
   await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'), { timeout: 5000 })
   expect(retained().report?.agent?.takeover?.nature).toBe('promotion')
