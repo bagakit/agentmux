@@ -29,6 +29,7 @@ import { workbenchProjectionSlotId } from '../src/renderer/src/lib/workbench-pro
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { installNativePopover } from './fixtures/mote-workface'
 import { conversationPagePortFixture } from './helpers/conversation-page-port-fixture'
+import { createSessionProjectFileContextSelector } from '../src/renderer/src/lib/session-project-file-context'
 
 // The complete Pane → Activity → Conversation → Markdown chain, Store and File reducer stay real.
 // Unrelated terminal/composer leaves and remote I/O are bounded test doubles. Local reads use Main.
@@ -361,6 +362,17 @@ describe('current mapped Goal project links through the original mounted Pane', 
     await act(async () => { canonicalGraph = { ...canonicalGraph!, resources: {} }; useAppStore.setState(state => ({ demands: { ...state.demands } })) })
     expect(buttons()).toEqual([]); expect(container.textContent).toContain('Goal association')
     expect(vi.mocked(api.files.read).mock.calls).toEqual([]); retained()
+  })
+  it('keeps an observed Goal association when the first file read follows its disappearance', () => {
+    seed('Read src/a.ts.')
+    const state = useAppStore.getState()
+    const select = createSessionProjectFileContextSelector(origin.sessionId, origin, () => canonicalGraph)
+    select.observeAssociation(state)
+    canonicalGraph = { ...canonicalGraph!, resources: {} }
+    expect(select(state)).toMatchObject({
+      kind: 'unconfirmed',
+      issue: 'The Goal association for this PMO Tab is unavailable.'
+    })
   })
   it('reports an ordinary Session file miss through the original File owner and keeps the Session', async () => {
     seed('Read src/a.ts.', false)

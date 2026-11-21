@@ -74,6 +74,7 @@ import { terminalResourceOwnerCounts } from '../src/renderer/src/lib/terminal-re
 import { WorkbenchPresentationContext, type WorkbenchPresentation } from '../src/renderer/src/lib/workbench-presentation.js'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
 import * as sessionLinkOpening from '../src/renderer/src/lib/session-link-opening.js'
+import * as navigation from '../src/renderer/src/lib/workbench-navigation-catalog.js'
 import type { RuntimeEvent, SessionSnapshot } from '../src/shared/contracts.js'
 import { SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots.js'
@@ -442,6 +443,39 @@ describe('mounted Focus Terminal destinations', () => {
 })
 
 describe('mounted Terminal link exits', () => {
+  it('projects the original file scope only when the mounted terminal reads a link', async () => {
+    const projection = vi.spyOn(navigation, 'workbenchNavigationCatalog')
+    await act(async () => root.render(<TerminalView session={session} themeId="graphite" interactiveResize={false} linkOrigin={origin} visible={false} autoFocus={false} />))
+    for (const name of ['Updated project', 'Same project renamed']) {
+      await act(async () => useAppStore.setState(state => ({ config: {
+        ...state.config!, workspaces: state.config!.workspaces.map(workspace => ({ ...workspace, name }))
+      } })))
+    }
+    await act(async () => root.render(<TerminalView session={session} themeId="graphite" interactiveResize={false} linkOrigin={origin} visible autoFocus={false} />))
+    expect(projection).not.toHaveBeenCalled()
+
+    const link = await fileLink()
+    expect(projection).toHaveBeenCalled()
+    await act(async () => link.activate(pointer(), link.text, link.range))
+    expect(openFile).toHaveBeenCalledExactlyOnceWith('src/example.ts', origin.tabGroupId, { line: 3 }, origin.workspaceId,
+      undefined, expect.objectContaining({ resource: { hostId: session.hostId, path: session.workspacePath } }), undefined)
+    expect(renderer.Terminal.instances).toEqual([terminal])
+    expect(api.sessions.detach).not.toHaveBeenCalled()
+  })
+
+  it('rechecks a captured file link before using it in the same Store update', async () => {
+    const link = await fileLink()
+    await act(async () => {
+      const release = pointer()
+      useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [] } }))
+      link.activate(release, link.text, link.range)
+    })
+    expect(openFile).not.toHaveBeenCalled()
+    expect(reportError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('original file resource changed') }))
+    expect(api.sessions.detach).not.toHaveBeenCalled()
+    expect(renderer.Terminal.instances).toEqual([terminal])
+  })
+
   it.each(['text', 'OSC 8'] as const)('opens a root filename from %s in the original Workspace', async representation => {
     const filename = 'summary-report.md'
     const visible = representation === 'text' ? filename : 'Full report'
