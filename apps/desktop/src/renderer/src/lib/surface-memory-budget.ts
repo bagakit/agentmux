@@ -58,25 +58,15 @@ function compareRecentHidden(
   return left.id.localeCompare(right.id)
 }
 
-function eligible(
-  candidate: SurfaceMemoryCandidate,
-  policy: Required<Pick<SurfaceMemoryPolicy, 'nowMs' | 'releaseDelayMs'>> &
-    Pick<SurfaceMemoryPolicy, 'parkingEnabled' | 'measurementActive' | 'releaseCooldownUntilMs'>
-): boolean {
-  if (policy.parkingEnabled === false || policy.measurementActive === true) return false
+function reclaimableHiddenSince(candidate: SurfaceMemoryCandidate): number | null {
   if (
     candidate.visible ||
     (candidate.kind !== 'browser' && !candidate.navigationContextActive) ||
-    candidate.hiddenSinceMs === null ||
     !candidate.ownerPresent ||
     !candidate.canRebuild ||
     candidate.protected
-  ) return false
-  if (
-    policy.releaseCooldownUntilMs != null &&
-    policy.nowMs < policy.releaseCooldownUntilMs
-  ) return false
-  return policy.nowMs - candidate.hiddenSinceMs >= policy.releaseDelayMs
+  ) return null
+  return candidate.hiddenSinceMs
 }
 
 function selectForKind(
@@ -86,6 +76,7 @@ function selectForKind(
 ): Set<string> {
   if (kind === 'browser' && policy.browserAutomaticMemoryRelease === false) return new Set()
   if (policy.parkingEnabled === false || policy.measurementActive === true) return new Set()
+  if (policy.releaseCooldownUntilMs != null && policy.nowMs < policy.releaseCooldownUntilMs) return new Set()
   const releaseDelayMs = policy.releaseDelayMs ?? (
     kind === 'monaco' ? MONACO_MEMORY_RELEASE_DELAY_MS : BROWSER_MEMORY_RELEASE_DELAY_MS
   )
@@ -95,50 +86,36 @@ function selectForKind(
   const hotRetainLimit = Math.max(0, policy.hotRetainLimit ?? (
     kind === 'monaco' ? MONACO_MEMORY_HOT_RETAIN_LIMIT : BROWSER_MEMORY_HOT_RETAIN_LIMIT
   ))
-  const eligibleCandidates = candidates
-    .filter((candidate) => candidate.kind === kind)
-    .filter((candidate) => eligible(candidate, { ...policy, releaseDelayMs }))
-    .sort(compareRecentHidden)
-  if (eligibleCandidates.length === 0) return new Set()
-
   const released = new Set<string>()
   const retained: SurfaceMemoryCandidate[] = []
-  for (const candidate of eligibleCandidates) {
-    if (policy.nowMs - (candidate.hiddenSinceMs ?? policy.nowMs) >= hotRetainMs) {
+  for (const candidate of candidates) {
+    if (candidate.kind !== kind) continue
+    const hiddenSince = reclaimableHiddenSince(candidate)
+    if (hiddenSince === null) continue
+    const hiddenFor = policy.nowMs - hiddenSince
+    if (hiddenFor < releaseDelayMs) continue
+    if (hiddenFor >= hotRetainMs) {
       released.add(candidate.id)
     } else {
       retained.push(candidate)
     }
   }
-  for (const candidate of retained.slice(hotRetainLimit)) released.add(candidate.id)
+  if (retained.length > hotRetainLimit) {
+    retained.sort(compareRecentHidden)
+    for (const candidate of retained.slice(hotRetainLimit)) released.add(candidate.id)
+  }
   return released
-}
-
-/** Select Browser Regions only; Monaco and Browser budgets are deliberately independent. */
-function selectBrowserSurfaceReleases(
-  candidates: readonly SurfaceMemoryCandidate[],
-  policy: SurfaceMemoryPolicy
-): Set<string> {
-  return selectForKind(candidates, 'browser', policy)
-}
-
-/** Select Monaco Regions only; this does not import or call Terminal parking policy. */
-function selectMonacoSurfaceReleases(
-  candidates: readonly SurfaceMemoryCandidate[],
-  policy: SurfaceMemoryPolicy
-): Set<string> {
-  return selectForKind(candidates, 'monaco', policy)
 }
 
 /** Select both buckets while keeping each bucket's limit and TTL separate. */
 export function selectSurfaceMemoryReleases(
   candidates: readonly SurfaceMemoryCandidate[],
   policy: SurfaceMemoryPolicy
-): Set<string> {
-  return new Set([
-    ...selectMonacoSurfaceReleases(candidates, policy),
-    ...selectBrowserSurfaceReleases(candidates, policy)
-  ])
+): { monacoRegionIds: ReadonlySet<string>; browserRegionIds: ReadonlySet<string> } {
+  return {
+    monacoRegionIds: selectForKind(candidates, 'monaco', policy),
+    browserRegionIds: selectForKind(candidates, 'browser', policy)
+  }
 }
 
 function nextForKind(
@@ -154,22 +131,19 @@ function nextForKind(
   const hotRetainMs = policy.hotRetainMs ?? (
     kind === 'monaco' ? MONACO_MEMORY_HOT_RETAIN_MS : BROWSER_MEMORY_HOT_RETAIN_MS
   )
-  const deadlines = candidates.flatMap((candidate) => {
-    if (
-      candidate.kind !== kind ||
-      candidate.visible ||
-      (candidate.kind !== 'browser' && !candidate.navigationContextActive) ||
-      candidate.hiddenSinceMs === null ||
-      !candidate.ownerPresent ||
-      !candidate.canRebuild ||
-      candidate.protected
-    ) return []
-    const values = [candidate.hiddenSinceMs + releaseDelayMs, candidate.hiddenSinceMs + hotRetainMs]
-    if (policy.releaseCooldownUntilMs != null) values.push(policy.releaseCooldownUntilMs)
-    return values.filter((deadline) => deadline > policy.nowMs)
-  })
-  if (deadlines.length === 0) return null
-  return Math.max(1, Math.min(...deadlines) - policy.nowMs)
+  let next = Infinity
+  const cooldown = policy.releaseCooldownUntilMs
+  for (const candidate of candidates) {
+    if (candidate.kind !== kind) continue
+    const hiddenSince = reclaimableHiddenSince(candidate)
+    if (hiddenSince === null) continue
+    const releaseAt = hiddenSince + releaseDelayMs
+    const expiresAt = hiddenSince + hotRetainMs
+    if (releaseAt > policy.nowMs) next = Math.min(next, releaseAt)
+    if (expiresAt > policy.nowMs) next = Math.min(next, expiresAt)
+    if (cooldown != null && cooldown > policy.nowMs) next = Math.min(next, cooldown)
+  }
+  return next === Infinity ? null : Math.max(1, next - policy.nowMs)
 }
 
 /** Wake the coordinator at the soonest Browser or Monaco deadline. */
