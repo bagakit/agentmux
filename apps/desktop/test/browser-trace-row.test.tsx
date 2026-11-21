@@ -71,9 +71,11 @@ describe('compact browser operation rows', () => {
       await act(async () => root.render(createElement(BrowserOperationTimeline, { operation: { ...operation, warning } })))
       expect(host.querySelector('[role="status"]')!.textContent).toContain('The step failed. Review the page before retrying.')
       expect(host.textContent).not.toContain('private-worker-frame')
-      const details = host.querySelector<HTMLButtonElement>('[aria-label="Show browser warning details"]')!
+      const details = host.querySelector<HTMLButtonElement>('.browser-rsi-notice__line > button[aria-expanded]')!
       expect(details).not.toBeNull()
+      expect(details.textContent).toBe('Show details')
       await act(async () => details.click())
+      expect(details.textContent).toBe('Hide details')
       expect(host.querySelector('.browser-rsi-notice pre')!.textContent).toBe(warning)
       await act(async () => details.click())
       expect(host.querySelector('.browser-rsi-notice pre')).toBeNull()

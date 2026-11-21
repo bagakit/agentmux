@@ -8,6 +8,9 @@ import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import type { AgentMuxBrowserControl } from '@agentmux/core'
 import type { BrowserActivityState, BrowserOperation, BrowserOperationPhase } from '@agentmux/browser/model'
+import { BrowserTaskAssets, type BrowserTaskAssetStore } from '../src/main/browser-task-assets'
+import type { BrowserTaskAssetDocument } from '../src/shared/browser-task-assets'
+import { importTaskRecording } from './helpers/import-task-recording.js'
 import { BrowserOperationStatus, BrowserOperationTimeline, BrowserOperationWarning } from '../src/renderer/src/components/BrowserOperationSurface'
 
 vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -23,12 +26,12 @@ const currentControl = (owner: AgentMuxBrowserControl['owner'], activeOperationI
   agent: { hostId: 'local', agentSessionId: operation.operator.id }
 })
 type StatusProps = Parameters<typeof BrowserOperationStatus>[0]
-type Handlers = Pick<StatusProps, 'onStop' | 'onTakeControl' | 'onReturnControl' | 'onOpenTimeline'>
-async function renderStatus(activity: BrowserActivityState, control: AgentMuxBrowserControl | undefined, handlers: Handlers = {}, browserId = operation.browserId) {
+type StatusOptions = Pick<StatusProps, 'onStop' | 'onTakeControl' | 'onReturnControl' | 'onOpenTimeline' | 'onOpenTaskRun' | 'taskAssets'>
+async function renderStatus(activity: BrowserActivityState, control: AgentMuxBrowserControl | undefined, options: StatusOptions = {}, browserId = operation.browserId) {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  await act(async () => root.render(createElement(BrowserOperationStatus, { activity, browserId, control, ...handlers })))
+  await act(async () => root.render(createElement(BrowserOperationStatus, { activity, browserId, control, ...options })))
   return { host, root, trigger: host.querySelector<HTMLButtonElement>('[aria-label^="Browser activity:"]')!,
     async close() { await act(async () => root.unmount()); host.remove() } }
 }
@@ -55,6 +58,36 @@ describe('Browser operation status in existing controls', () => {
         expect(view.host.querySelector('.browser-operation-status__cue')?.textContent).toBe(cue)
       } finally { await view.close() }
     }
+  })
+
+  it('keeps the version a clean heading when the saved task name is empty', async () => {
+    let documentState: BrowserTaskAssetDocument | null = null
+    const store: BrowserTaskAssetStore = { load: async () => structuredClone(documentState), save: async next => { documentState = structuredClone(next) } }
+    const owner = new BrowserTaskAssets(store)
+    const { browserId, url } = operation
+    const imported = await importTaskRecording(owner, { id: 'recording', browserId, url, navigationId: 'navigation',
+      status: 'stopped', revision: 1, startedAt: 1, updatedAt: 2, steps: [] })
+    const edited = await owner.edit(imported.id, imported.revision, { ...imported.draft, name: '', steps: [
+      { id: 'checkpoint', kind: 'checkpoint', label: 'Check the page', url, reviewed: true },
+      { id: 'next', kind: 'navigate', url, reviewed: true }
+    ] })
+    const published = await owner.saveVersion(edited.id, edited.revision)
+    let control: 'agent' | 'human' = 'agent'
+    const run = await owner.run({ assetId: published.id, browserId, version: 1, parameters: {} },
+      { control: () => control, onRunPrepared: vi.fn(), yieldControl: () => { control = 'human' }, runScript: vi.fn() })
+    const restored = await new BrowserTaskAssets(store).state(browserId)
+    expect(restored.assets[0]!.versions[0]!.name).toBe('')
+    expect(restored.selectedRunId).toBe(run.id)
+    expect(run.status).toBe('waiting-human')
+    const view = await renderStatus({ operation: null, control: 'human' }, currentControl('human'),
+      { taskAssets: restored, onOpenTaskRun: vi.fn() })
+    try {
+      await act(async () => { view.trigger.focus(); view.trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+      const menu = document.querySelector('.browser-operation-menu')!
+      expect(menu.querySelector('.browser-operation-menu__identity strong')?.textContent).toBe('v1')
+      expect(view.trigger.getAttribute('aria-label')).toContain('Waiting for human checkpoint · v1 · Check the page')
+      expect(menu.querySelector('[aria-label="Review and continue task v1"]')).not.toBeNull()
+    } finally { await view.close() }
   })
 
   it('uses control ownership before a nonterminal phase projection catches up, and never calls unknown healthy', async () => {
@@ -194,8 +227,10 @@ describe('Browser operation status in existing controls', () => {
       await act(async () => root.render(createElement(BrowserOperationWarning, { activity: { operation: { ...operation, phase: 'failed', warning }, control: 'human', warning } })))
       expect(host.querySelector('[role="status"]')!.textContent).toContain(warning.split('\n')[0])
       expect(host.textContent).not.toContain('private diagnostic frame')
-      const details = host.querySelector<HTMLButtonElement>('[aria-label="Show browser warning details"]')!
+      const details = host.querySelector<HTMLButtonElement>('.browser-rsi-notice__line > button[aria-expanded]')!
+      expect(details.textContent).toBe('Show details')
       await act(async () => details.click())
+      expect(details.textContent).toBe('Hide details')
       expect(host.querySelector('pre')!.textContent).toBe(warning)
       await act(async () => details.click())
       expect(host.querySelector('pre')).toBeNull()
