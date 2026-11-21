@@ -438,4 +438,4 @@ CI 的定义见 [`.github/workflows`](.github/workflows)：Verify 在 ubuntu-24.
 
 仓库根目前没有统一的开源许可证，各包的许可以其 `package.json` 为准：9 个可发布包为 `UNLICENSED`，`packages/relay` 为 Apache-2.0，`apps/*` 与 `packages/client-ui` 为未声明许可的私有包。
 
-部分实现改编自或参考了 Orca（MIT）、Shotback（MIT）与 [Paseo](https://github.com/getpaseo/paseo)（Apache-2.0），并使用了 fs-native-extensions（Apache-2.0）与 resvg-js（MPL-2.0）。上游版本与改动见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 `packages/relay/NOTICE`；Desktop 随附的 draw.io viewer 许可见 [`packages/editor-extensions/vendor/drawio`](packages/editor-extensions/vendor/drawio/v32.4.1/LICENSE)。
+第三方代码的来源、版本、本地改动和许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [Relay 声明](packages/relay/NOTICE)。随 Desktop 分发的 draw.io viewer 有单独的[许可证](packages/editor-extensions/vendor/drawio/v32.4.1/LICENSE)。
