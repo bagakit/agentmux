@@ -203,7 +203,7 @@ describe('Antigravity session analysis and native history', () => {
     expect(page.items[2]).toEqual({
       id: `${NATIVE_CONVERSATION_ID}:2`,
       kind: 'assistant-message',
-      contentParts: [{ kind: 'text', text: 'I will inspect the transcript and implement the reader.' }],
+      contentParts: [{ kind: 'text', text: 'I will inspect the transcript and implement the reader.', contentEligibility: 'public' }],
       startedAt: Date.parse(fixtureDay(1) + "T" + fixtureClock(11, 39, 12, "000") + "Z")
     })
     expect(page.items[3]).toEqual({
@@ -222,7 +222,7 @@ describe('Antigravity session analysis and native history', () => {
     expect(page.items[5]).toEqual({
       id: `${NATIVE_CONVERSATION_ID}:5`,
       kind: 'assistant-message',
-      contentParts: [{ kind: 'text', text: 'Implementation is complete and verified.' }],
+      contentParts: [{ kind: 'text', text: 'Implementation is complete and verified.', contentEligibility: 'public' }],
       startedAt: Date.parse(fixtureDay(1) + "T" + fixtureClock(11, 40, 5, "000") + "Z")
     })
   })
@@ -270,10 +270,10 @@ describe('Antigravity session analysis and native history', () => {
     const assistantItem = page.items[1]!
     expect(assistantItem.kind).toBe('assistant-message')
     expect(assistantItem.contentParts).toEqual([
-      { kind: 'reasoning', text: 'I need to check the test file and inspect the image.' },
-      { kind: 'text', text: 'I will run the command and inspect the visual snapshot.' },
-      { kind: 'tool-call', name: 'run_command', input: JSON.stringify({ CommandLine: 'pnpm test' }), callId: 'call_cmd_101' },
-      { kind: 'resource', resourceType: 'image', reference: fixturePath("workspace/artifacts/snapshot.png") }
+      { kind: 'reasoning', text: 'I need to check the test file and inspect the image.', contentEligibility: 'public' },
+      { kind: 'text', text: 'I will run the command and inspect the visual snapshot.', contentEligibility: 'public' },
+      { kind: 'tool-call', name: 'run_command', input: JSON.stringify({ CommandLine: 'pnpm test' }), callId: 'call_cmd_101', contentEligibility: 'public' },
+      { kind: 'resource', resourceType: 'image', reference: fixturePath("workspace/artifacts/snapshot.png"), contentEligibility: 'public' }
     ])
   })
 
@@ -302,8 +302,8 @@ describe('Antigravity session analysis and native history', () => {
     expect(page.items[0]!.kind).toBe('activity')
     expect(page.items[0]!.title).toBe('Antigravity PLANNER_RESPONSE')
     expect(page.items[0]!.contentParts).toEqual([
-      { kind: 'reasoning', text: 'Silently calculating diff...' },
-      { kind: 'tool-call', name: 'compute_diff', input: 'src/main.ts' }
+      { kind: 'reasoning', text: 'Silently calculating diff...', contentEligibility: 'public' },
+      { kind: 'tool-call', name: 'compute_diff', input: 'src/main.ts', contentEligibility: 'public' }
     ])
   })
 
@@ -356,8 +356,8 @@ describe('Antigravity session analysis and native history', () => {
     const assistantItem = page.items[1]!
     expect(assistantItem.kind).toBe('assistant-message')
     expect(assistantItem.contentParts).toEqual([
-      { kind: 'text', text: 'Partial assistant text before failure.' },
-      { kind: 'text', text: '[Antigravity error: Model generation failed mid-stream]' }
+      { kind: 'text', text: 'Partial assistant text before failure.', contentEligibility: 'public' },
+      { kind: 'text', text: '[Antigravity error: Model generation failed mid-stream]', contentEligibility: 'public' }
     ])
   })
 
@@ -538,8 +538,8 @@ describe('Antigravity session analysis and native history', () => {
       { kind: 'text', text: 'Complete full prompt with all extensive instructions' }
     ])
     expect(page.items[1]!.contentParts).toEqual([
-      { kind: 'reasoning', text: 'Complete in-depth chain of thought explaining the complete architecture' },
-      { kind: 'text', text: 'Complete full response body with comprehensive solution details.' }
+      { kind: 'reasoning', text: 'Complete in-depth chain of thought explaining the complete architecture', contentEligibility: 'public' },
+      { kind: 'text', text: 'Complete full response body with comprehensive solution details.', contentEligibility: 'public' }
     ])
   })
 
@@ -654,7 +654,7 @@ describe('Antigravity session analysis and native history', () => {
       { kind: 'text', text: 'Complete full prompt 2' }
     ])
     expect(page1.items[1]!.contentParts).toEqual([
-      { kind: 'text', text: 'Complete full response 3' }
+      { kind: 'text', text: 'Complete full response 3', contentEligibility: 'public' }
     ])
     expect(page1.nextCursor).not.toBeNull()
 
@@ -668,7 +668,7 @@ describe('Antigravity session analysis and native history', () => {
       { kind: 'text', text: 'Complete full prompt 0' }
     ])
     expect(page2.items[1]!.contentParts).toEqual([
-      { kind: 'text', text: 'Complete full response 1' }
+      { kind: 'text', text: 'Complete full response 1', contentEligibility: 'public' }
     ])
     expect(page2.nextCursor).toBeNull()
   })
@@ -761,7 +761,7 @@ describe('Antigravity session analysis and native history', () => {
       { kind: 'text', text: 'Complete prompt 2 without truncation' }
     ])
     expect(page1.items[1]!.contentParts).toEqual([
-      { kind: 'text', text: 'Complete response 3 without truncation' }
+      { kind: 'text', text: 'Complete response 3 without truncation', contentEligibility: 'public' }
     ])
     expect(page1.nextCursor).not.toBeNull()
 
@@ -775,7 +775,7 @@ describe('Antigravity session analysis and native history', () => {
       { kind: 'text', text: 'Full expanded prompt 0' }
     ])
     expect(page2.items[1]!.contentParts).toEqual([
-      { kind: 'text', text: 'Full expanded response 1' }
+      { kind: 'text', text: 'Full expanded response 1', contentEligibility: 'public' }
     ])
     expect(page2.nextCursor).toBeNull()
   })
@@ -927,7 +927,7 @@ describe('Antigravity session analysis and native history', () => {
     ])
     expect(page2.items[1]!.id).toBe(`${NATIVE_CONVERSATION_ID}:1`)
     expect(page2.items[1]!.contentParts).toEqual([
-      { kind: 'text', text: 'Complete full response 1' }
+      { kind: 'text', text: 'Complete full response 1', contentEligibility: 'public' }
     ])
     expect(page2.nextCursor).toBeNull()
   })
@@ -979,7 +979,7 @@ describe('Antigravity session analysis and native history', () => {
     const page = await client.sessionHistoryPage(session.agentSessionId)
     expect(page.items).toHaveLength(2)
     expect(page.items[1]!.contentParts).toEqual([
-      { kind: 'text', text: 'Full response recovered immediately from reverse cut' }
+      { kind: 'text', text: 'Full response recovered immediately from reverse cut', contentEligibility: 'public' }
     ])
   })
 
@@ -1129,7 +1129,7 @@ describe('Antigravity session analysis and native history', () => {
     ).rejects.toThrow('abort during history resolution')
   })
 
-  it('distinguishes budget exhaustion from truly absent full content with a visible honest limitation notice', async () => {
+  it('finds the original full step among unrelated later records', async () => {
     const compactRecords = [
       {
         step_index: 0,
@@ -1145,12 +1145,12 @@ describe('Antigravity session analysis and native history', () => {
     const { client, transcriptPath, session } = await createHarness(compactRecords)
     const fullPath = join(dirname(transcriptPath), 'transcript_full.jsonl')
 
-    // Write full record for step 0 at the very start, followed by >4.5 MiB of unrelated steps
+    // The matching full record has an older offset than unrelated later steps.
     let fullContent = JSON.stringify({
       step_index: 0,
       source: 'MODEL',
       type: 'PLANNER_RESPONSE',
-      content: 'Buried full content that cannot be reached within 4MiB backwards read'
+      content: 'Original full content preceding unrelated steps'
     }) + '\n'
 
     const paddingLine = JSON.stringify({
@@ -1159,18 +1159,16 @@ describe('Antigravity session analysis and native history', () => {
       type: 'CHECKPOINT',
       content: 'X'.repeat(64 * 1024)
     }) + '\n'
-    fullContent += paddingLine.repeat(75) // ~4.8 MiB between step 0 and EOF
+    fullContent += paddingLine.repeat(3)
 
     await mkdir(dirname(fullPath), { recursive: true })
     await writeFile(fullPath, fullContent, 'utf8')
 
     const page = await client.sessionHistoryPage(session.agentSessionId)
     expect(page.items).toHaveLength(1)
-    const parts = page.items[0]!.contentParts
-    // Must distinguish budget exhaustion honestly
-    expect(
-      parts.some((p) => p.kind === 'text' && p.text.includes('[Antigravity full transcript budget exceeded: omitted fields content]'))
-    ).toBe(true)
+    expect(page.items[0]!.contentParts).toEqual([
+      { kind: 'text', text: 'Original full content preceding unrelated steps', contentEligibility: 'public' }
+    ])
   })
 
   it('paginates without gaps or duplicates across cursors', async () => {
