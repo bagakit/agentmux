@@ -247,7 +247,6 @@ function bySequence(messages: MoteGroupMessage[]) {
   return [...new Map(messages.map(message => [message.id, message])).values()].sort((left, right) => left.sequence - right.sequence)
 }
 
-const noMembers: readonly MoteGroupMember[] = []
 function mergeDiscussions(previous: Map<string, MoteGroupDiscussion[]>, entries: readonly MoteGroupDiscussion[], stored: boolean) {
   const bySource = new Map<string, MoteGroupDiscussion[]>()
   for (const entry of entries) {
@@ -260,6 +259,7 @@ function mergeDiscussions(previous: Map<string, MoteGroupDiscussion[]>, entries:
   return changes.length ? new Map([...previous, ...changes]) : previous
 }
 
+const noMembers: readonly MoteGroupMember[] = []
 
 const GroupMessageBody = memo(function GroupMessageBody({ message, members }: { message: MoteGroupMessage; members: readonly MoteGroupMember[] }) {
   const recipients = message.deliveries.map(delivery => delivery.moteId)
@@ -270,8 +270,8 @@ const GroupMessageBody = memo(function GroupMessageBody({ message, members }: { 
 })
 
 function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, initialMembers, onChanged, onClose, onPerspectiveChange, draft, renderThread, positions, candidates, topicCandidates = [], renderMoteAvatar, onOpenTopicFiles }: Props & { groupId: string }) {
-  const [group, setGroup] = useState<MoteGroupSummary | null>(initialGroup ?? null)
   const { renderMessageAvatar } = useClientUiPlatform()
+  const [group, setGroup] = useState<MoteGroupSummary | null>(initialGroup ?? null)
   const timelineId = useId()
   const [messages, setMessages] = useState<MoteGroupMessage[]>(initialGroup?.lastMessage ? [initialGroup.lastMessage] : [])
   const [viewerId, setViewerId] = useState<string>()
@@ -292,10 +292,10 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const reading = useRef<number | null>(null)
   const observingProgress = useRef(new Map<string | undefined, symbol>())
   const [observedProgress, setObservedProgress] = useState(new Map<string, MoteGroupMessage['deliveries']>())
-  const loaded = useRef(false)
   const [discussions, setDiscussions] = useState(new Map<string, MoteGroupDiscussion[]>())
   const hasRecentActivity = useRef(false)
   hasRecentActivity.current = messages.slice(-12).some(message => message.deliveries.length || discussions.has(message.id))
+  const loaded = useRef(false)
   const latestSequence = useRef<number | null>(null)
   const list = useRef<HTMLDivElement>(null)
   const composer = useRef<HTMLFormElement>(null)
@@ -334,8 +334,8 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
           JSON.stringify(previous.get(message.id)) !== JSON.stringify(message.deliveries))
         return changed.length ? new Map([...previous, ...changed.map(message => [message.id, message.deliveries] as const)]) : previous
       })
-    } catch {
       if (entries?.length) setDiscussions(previous => mergeDiscussions(previous, entries, false))
+    } catch {
       if (observingProgress.current.get(messageId) !== request) return
       // Current activity can lapse independently of retained delivery or a terminal result.
       setObservedProgress(previous => {
@@ -362,8 +362,8 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       const result = await call('space.mote.group.inspect', { groupId, limit: quiet ? 12 : 60,
         receiptProjection: 'stored', ...(beforeSequence === undefined ? {} : { beforeSequence }) })
       if (request !== observing.current) return
-      setGroup(known => {
       if (result.discussions?.length) setDiscussions(previous => mergeDiscussions(previous, result.discussions!, true))
+      setGroup(known => {
         if (!known || result.group.revision > known.revision) return result.group
         if (result.group.revision < known.revision) return known
         return JSON.stringify(result.group.members) === JSON.stringify(known.members) ? known : result.group
@@ -425,7 +425,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       focusMessage.current = null
       if (article) { keepTail.current = false; article.scrollIntoView({ block: 'nearest' }); article.focus({ preventScroll: true }) }
     }
-  }, [messages, moteId, membersOpen, positionKey, readingPositions])
+  }, [messages, discussions, observedProgress, moteId, membersOpen, positionKey, readingPositions])
 
   async function change(next: MoteGroupDraft) {
     setValue(next)
@@ -600,7 +600,11 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
             </div>
             {deliveries.length || discussions.has(message.id) ? <MoteGroupProgress deliveries={deliveries} discussions={discussions.get(message.id)} members={roster} replies={byReply.get(message.id)} contextual={message.participation === 'contextual'}
               renderAvatar={renderMoteAvatar} retrying={retrying !== null} onRetry={id => void retry(message.id, id)} onOpenReply={revealReply}
-              onObserve={() => void readProgress(message.id)} /> : null}
+              onObserve={() => {
+                void readProgress(message.id)
+                const viewport = list.current
+                if (viewport && keepTail.current && message.id === visibleMessages.at(-1)?.id) viewport.scrollTop = viewport.scrollHeight
+              }} /> : null}
             {!moteId && message.author.kind === 'mote' && message.deliveries.length > 0
               ? <MoteAssignmentButton target={{ kind: 'group', conversationId: groupId, messageId: message.id, read: call }} /> : null}
           </div>
