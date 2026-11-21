@@ -325,10 +325,9 @@ it('keeps Cluster metadata discoverable while the requested Settings pane is pre
 it('keeps later Settings focus when a cold Quick detail becomes ready', async () => {
   scene(4)
   await dom.render(<App />)
-  const request = await parseAgentMuxCliInvocation(['app', 'focus', '--settings-section', 'overview'])
-  await act(async () => {
-    void useAppStore.getState().executeControl(rpcControlRequest('app.focus', request.params))
-  })
+  const settings = dom.container.querySelector<HTMLButtonElement>('[data-settings-section="overview"]')!
+  expect(settings).not.toBeNull()
+  await act(async () => settings.click())
   const search = dom.container.querySelector<HTMLInputElement>('[aria-label="Search settings"]')!
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Share a device')
@@ -339,11 +338,13 @@ it('keeps later Settings focus when a cold Quick detail becomes ready', async ()
   surfaceLoad.held = 'Quick'
   await act(async () => { result.focus(); result.click() })
   expect(dom.container.querySelector('[data-settings-editor-state="loading"]')).not.toBeNull()
-  await act(async () => search.focus())
-  expect(document.activeElement).toBe(search)
+  const later = dom.container.querySelector<HTMLButtonElement>('[aria-label="Settings section"]')!
+  expect(later).not.toBe(document.activeElement)
+  await act(async () => later.focus())
+  expect(document.activeElement).toBe(later)
   await act(async () => { surfaceLoad.release!(); await vi.dynamicImportSettled() })
   expect(dom.container.querySelector('[data-quick-view="mesh-share"]')).not.toBeNull()
-  expect(document.activeElement).toBe(search)
+  expect(document.activeElement).toBe(later)
 })
 
 it.each([4, 88])('only observes global window controls in the current owner among %i mounted Workspaces', async count => {
