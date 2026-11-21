@@ -4,6 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { AgentConfigurationInspection, AgentConfigurationReceipt, AgentConfigurationSnapshot, AgentConfigurationTarget, AgentInformationInspection, AgentInformationSnapshot, AgentSessionHistoryReadPage } from '@agentmux/core'
+import type { ConversationObservation, ConversationObservationHandle } from '@agentmux/core/conversation'
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
 import { AgentNativeInformation } from '../src/renderer/src/components/AgentNativeInformation'
 import { NativeConfigurationPicker } from '../src/renderer/src/components/PosturePicker'
@@ -62,13 +63,13 @@ it.each(['empty', 'failed', 'wrong-source', 'cancelled', 'suggestions'] as const
   const history = deferred<AgentSessionHistoryReadPage>()
   const readOriginal = api.sessions.readHistory
   const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation((...args) =>
-    args[1].source === 'native' && args[1].limit === 12 ? history.promise : readOriginal(...args))
-  const followUpReads = () => read.mock.calls.filter(([, options]) => options.source === 'native' && options.limit === 12)
+    args[1].kind === 'follow-ups' ? history.promise : readOriginal(...args))
+  const followUpReads = () => read.mock.calls.filter(([, options]) => options.kind === 'follow-ups')
   const publish = vi.spyOn(clientIncidentDispatcher(), 'send').mockImplementation(() => {})
   const followUpReports = () => publish.mock.calls.flatMap(([report]) => report.kind === 'follow-up-read-failed' ? [report] : [])
   useAppStore.setState({ sessions: [original] })
   await dom.render(<AgentSessionComposer sessionId={original.id} />)
-  expect(followUpReads()).toEqual([[{ hostId: 'local', agentSessionId: base.id }, { source: 'native', limit: 12 },
+  expect(followUpReads()).toEqual([[{ hostId: 'local', agentSessionId: base.id }, { source: 'native', kind: 'follow-ups', limit: 12, expectedRun: base.control.run },
     { signal: expect.any(AbortSignal) }]])
   const editor = dom.container.querySelector<HTMLElement>('[contenteditable="true"]')!
   await act(async () => editor.focus())
@@ -82,12 +83,10 @@ it.each(['empty', 'failed', 'wrong-source', 'cancelled', 'suggestions'] as const
     if (mode === 'failed' || mode === 'cancelled') {
       history.reject(Object.assign(new Error('private native reply and file path'), { code: 'AGENT_SESSION_HISTORY_TIMEOUT' }))
     } else {
-      history.resolve({ hostId: 'local', agentSessionId: base.id, source: 'native', revision: 'a'.repeat(64),
-        availability: 'available', order: 'chronological-page', nextCursor: null, budgetBytes: 65536,
+      history.resolve({ hostId: 'local', agentSessionId: base.id, source: 'native', kind: 'follow-ups', revision: 'a'.repeat(64),
+        availability: mode === 'empty' ? 'empty' : 'available', order: 'chronological-page', nextCursor: null, budgetBytes: 65536,
         nativeSource: { providerId: base.providerId, nativeSessionId: mode === 'wrong-source' ? 'native-other' : 'native-original' },
-        items: [{ kind: 'item', item: { id: 'reply', kind: 'assistant-message', messagePhase: 'final',
-          contentParts: [{ kind: 'text', text: 'Private original reply' }],
-          ...(mode === 'empty' ? {} : { followUpPrompts: ['Check the original reply'] }) } }] })
+        items: [], ...(mode === 'empty' ? {} : { followUpReply: { recordId: 'reply', atHead: true, prompts: ['Check the original reply'] } }) })
     }
   })
   if (mode === 'suggestions') expect(dom.container.querySelector('.composer-follow-ups__choice')?.textContent).toBe('Check the original reply')
@@ -103,6 +102,54 @@ it.each(['empty', 'failed', 'wrong-source', 'cancelled', 'suggestions'] as const
     expect(JSON.stringify(followUpReports())).not.toContain('private native reply')
     expect(JSON.stringify(followUpReports())).not.toContain('Check the original reply')
   } else expect(followUpReports()).toEqual([])
+})
+
+it.each(['complete-through-cut', 'unavailable'] as const)('uses a working Terminal’s original tail for draft suggestions from %s coverage', async openingCoverage => {
+  const base = composerSession(), nativeSource = { providerId: 'antigravity', nativeSessionId: 'native-original' }
+  const original = { ...base, providerId: nativeSource.providerId, capabilities: { ...base.capabilities, followUpPrompts: 'assistant-reply' as const },
+    status: { state: 'working', source: 'native-hook', observedAt: 10 } as const,
+    nativeHandle: { kind: 'provider', providerId: nativeSource.providerId, sessionId: nativeSource.nativeSessionId } as const }
+  const dispose = vi.fn(), send = vi.spyOn(useAppStore.getState(), 'send')
+  const source = { kind: 'native', ...nativeSource } as const
+  let observe: ((value: ConversationObservation) => void) | undefined
+  vi.spyOn(api.conversation, 'observeConversation').mockImplementation(async (_reference, listener) => {
+    const followUpObserver = !observe
+    if (followUpObserver) observe = listener
+    return { hostId: 'local', sourceHostId: 'local', agentSessionId: base.id, scope: { sources: [source] },
+      coverage: [{ source, current: openingCoverage, earlier: 'unknown-before', origin: 'unknown', gaps: [] }],
+      closed: new AbortController().signal, dispose: followUpObserver ? dispose : () => {} } satisfies ConversationObservationHandle
+  })
+  const empty: AgentSessionHistoryReadPage = { hostId: 'local', agentSessionId: base.id, source: 'native', kind: 'follow-ups', revision: 'a'.repeat(64),
+    availability: 'empty', order: 'chronological-page', nextCursor: null, budgetBytes: 65536, nativeSource, items: [] }
+  const available: AgentSessionHistoryReadPage = { ...empty, availability: 'available', revision: 'b'.repeat(64), followUpReply: {
+    recordId: 'original-reply', atHead: true, prompts: ['Check the original reply'] } }
+  let answer = Promise.resolve(openingCoverage === 'unavailable' ? available : empty)
+  const readOriginal = api.sessions.readHistory
+  const read = vi.spyOn(api.sessions, 'readHistory').mockImplementation((...args) => args[1].kind === 'follow-ups' ? answer : readOriginal(...args))
+  const invalidate = async () => act(async () => observe?.({ kind: 'invalidated', source, hostId: 'local', sourceHostId: 'local', agentSessionId: base.id }))
+  const choice = () => dom.container.querySelector<HTMLButtonElement>('.composer-follow-ups__choice')
+  useAppStore.setState({ sessions: [original] })
+  await dom.render(<AgentSessionComposer sessionId={original.id} />)
+  expect(choice()).toBeNull()
+  expect(read.mock.calls.filter(([, input]) => input.kind === 'follow-ups')).toHaveLength(openingCoverage === 'unavailable' ? 0 : 1)
+  answer = Promise.resolve(available)
+  await invalidate()
+  expect(choice()?.textContent).toBe('Check the original reply')
+  expect(read.mock.calls.filter(([, input]) => input.kind === 'follow-ups').map(([, input]) => input.limit)).toEqual(openingCoverage === 'unavailable' ? [1] : [1, 1])
+  await click(choice()!)
+  expect(dom.draft()).toBe('Keep my draft\n\nCheck the original reply')
+  expect(send).not.toHaveBeenCalled()
+
+  const oldRead = deferred<AgentSessionHistoryReadPage>()
+  answer = oldRead.promise
+  await click(choice()!)
+  answer = Promise.resolve(empty)
+  await invalidate()
+  await act(async () => oldRead.resolve(available))
+  expect(choice()).toBeNull()
+  expect(dom.draft()).toBe('Keep my draft\n\nCheck the original reply')
+  await dom.render(<AgentSessionComposer sessionId={original.id} visible={false} />)
+  expect(dispose).toHaveBeenCalledOnce()
 })
 
 it('the real visible Composer reads model configuration without reading account information; its avatar reads the account separately', async () => {

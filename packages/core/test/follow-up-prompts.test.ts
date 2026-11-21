@@ -104,3 +104,37 @@ it('preserves a full original page when adding suggestions would exhaust its byt
   expect(projectFollowUpPage(page, originalBytes)).toBe(page)
   expect(projectFollowUpPage(page, originalBytes + 4096).items[0]).toMatchObject({ followUpPrompts: prompts })
 })
+
+it('selects the physical AGY tail before public history fragmentation and fences newer input', async () => {
+  const nativeId = '00000000-0000-4000-8000-000000000050'
+  const reply = (index: number, text: string, status = 'DONE') => ({ step_index: index, source: 'MODEL', type: 'PLANNER_RESPONSE', status,
+    content: text, created_at: new Date(index * 3000).toISOString() })
+  const fixture = await nativeHistoryFixture('antigravity', jsonl([
+    reply(1, 'Previous answer '.repeat(1500)), reply(2, output)
+  ]), { nativeSessionId: nativeId, relativePath: `brain/${nativeId}/.system_generated/logs/transcript_full.jsonl` })
+  closes.push(fixture.close)
+  const server = new AgentMuxControlServer({ socketPath: join(fixture.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: fixture.client }] })
+  await server.start(); closes.push(() => server.stop())
+  const request = ['agent', 'history', '--host', 'local', '--session', fixture.session.agentSessionId, '--source', 'native', '--max-bytes', '4096']
+  const load = async (kind?: string, runId?: string) => {
+    const result = await runCompiledObjectCli([...request, ...(kind ? ['--kind', kind] : []), ...(runId ? ['--run', runId] : [])], objectCliEnvironment(fixture.root))
+    expect(result.code, result.stderr).toBe(0)
+    return JSON.parse(result.stdout).result
+  }
+  expect((await load()).items[0].kind).toBe('fragment')
+  const suggested = await load('follow-ups')
+  expect(suggested).toMatchObject({ kind: 'follow-ups', items: [], nextCursor: null, followUpReply: { recordId: `${nativeId}:2`, atHead: true, prompts } })
+  const run = fixture.session.run
+  expect((await load('follow-ups', run.runId)).followUpReply).toEqual(suggested.followUpReply)
+  expect((await load('follow-ups', 'foreign-run')).followUpReply).toBeUndefined()
+  const stored = (await fixture.store.readMetadata(fixture.session.agentSessionId))!
+  await fixture.store.compareAndSwapMetadata(stored, { ...stored, latestNativeUserPrompt: { run, nativeSessionId: nativeId, observedAt: 9000 } })
+  expect((await load('follow-ups', run.runId)).followUpReply, 'an observed input fences the prior reply even before its native file append').toBeUndefined()
+  await appendFile(fixture.path, jsonl([{ step_index: 3, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>New input</USER_REQUEST>' }]))
+  expect((await load('follow-ups')).followUpReply).toBeUndefined()
+  await appendFile(fixture.path, jsonl([reply(4, output, 'RUNNING')]))
+  expect((await load('follow-ups')).followUpReply).toBeUndefined()
+  await appendFile(fixture.path, jsonl([reply(5, output), { step_index: 6, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', content: 'Background activity' }]))
+  expect((await load('follow-ups', run.runId)).followUpReply).toMatchObject({ recordId: `${nativeId}:5`, atHead: false, prompts })
+  for (const control of fixture.controls) expect(control).not.toHaveBeenCalled()
+})

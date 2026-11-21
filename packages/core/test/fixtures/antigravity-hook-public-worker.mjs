@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import {
   AgentMuxClient, AgentMuxFileAgentSessionStore, AgentProviderRegistry,
-  defaultAgentMuxHookPort, loadAgentSessions
+  loadAgentSessions
 } from '../../dist/index.js'
 
 // An ordinary consumer process with a private SDK transport. The real compiled Client,
@@ -54,6 +54,8 @@ const provider = {
   }
 }
 const client = new AgentMuxClient({ store, providers: [provider] })
+// Keep the real authenticated ingress on an ephemeral, OS-assigned test port.
+Object.assign(client.hookServer, { port: 0 })
 const forbidden = name => async () => {
   counts[name]++
   throw new Error(`Unexpected private ${name} operation`)
@@ -96,11 +98,12 @@ const published = []
 client.onEvent(event => published.push(event))
 try {
   await client.connect()
+  const { url } = await client.hookServer.start()
   const before = client.agentSessions()
   assert.equal(before.length, 1)
   const statuses = []
   for (const [index, hook] of (request.hooks ?? []).entries()) {
-    const response = await fetch(`http://127.0.0.1:${defaultAgentMuxHookPort()}/v1/events`, {
+    const response = await fetch(url, {
       method: 'POST',
       headers: { authorization: `Bearer ${hook.badToken ? 'invalid-private-token' : seed.hookToken}`, 'content-type': 'application/json' },
       body: JSON.stringify({ receiptId: `${request.label}-${index}`, eventName: hook.eventName, payload: hook.payload })

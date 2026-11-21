@@ -56,6 +56,21 @@ async function harness() {
 }
 
 describe('Antigravity actual built public Hook ingress', () => {
+  it('keeps the last original native input across later Tool hooks', async () => {
+    const h = await harness()
+    const result = await h.run('original-input', [
+      { eventName: 'UserPromptSubmit', payload: { ...h.common, prompt: 'Original private prompt' } },
+      { eventName: 'PreInvocation', payload: h.common },
+      { eventName: 'PreToolUse', payload: { ...h.common, toolCall: { name: 'read', args: {} } } }
+    ])
+    expect(result.statuses).toEqual([204, 204, 204])
+    expect(result.stored[0].hookReceipt.eventName).toBe('PreToolUse')
+    expect(result.stored[0].latestNativeUserPrompt).toMatchObject({ run: h.session.run, nativeSessionId: nativeId, observedAt: expect.any(Number) })
+    const restored = await h.run('restart', [])
+    expect(restored.stored[0].latestNativeUserPrompt).toEqual(result.stored[0].latestNativeUserPrompt)
+    await h.sourceUnchanged()
+  }, 30000)
+
   it.each(['transcript.jsonl', 'transcript_full.jsonl'])('keeps the original %s when an authenticated Hook reports its companion', async filename => {
     const h = await harness()
     const logs = dirname(h.common.transcriptPath)
