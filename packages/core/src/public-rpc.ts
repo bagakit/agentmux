@@ -1,4 +1,5 @@
 import { MOTE_GROUP_MEMBER_ORIGIN, type MoteGroupMemberOriginParams, type MoteGroupMemberOriginResult } from './mote/group-member-origin.js'
+import { MOTE_GROUP_THREAD_CALL, type MoteGroupThreadCall, type MoteGroupThreadResult } from './mote/group-thread-call.js'
 import { STORAGE_RECOVERY_METHODS, type StorageRecoveryParamsMap, type StorageRecoveryResultMap, type StorageRecoveryMethod } from './storage-recovery-rpc.js'
 import { CAPTURE_SEQUENCE_METHODS, type CaptureSequenceParams, type CaptureSequenceResults } from './capture-sequence.js'
 import { FOCUS_METHODS, type FocusMethod, type FocusParams, type FocusResults } from './focus-control.js'
@@ -283,6 +284,7 @@ export type AgentMuxRpcOutputInitial = {
   'run' | 'gap' | 'terminal' | 'resizeRevision'>
 type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & MeshNetworkParams & AgentPromotionParamsMap & NameControlParams & AgentOpenParams & import('./space-close.js').SpaceCloseParams & HostRouteParams & SpaceMemberParams & SpaceSessionsParams & SpaceFolderParams & SpaceAuthorityParams & NodeLocatorParamsMap & NodePublishingParams & MoteDialogueParamsMap & { 'capsule.input': import('./capsule-input.js').CapsuleInputRequest } & CapsuleRuntimeParamsMap & CapsuleParamsMap & ApplicationAccessParameterMap & AgentLearningParamsMap & MoteChatParamsMap & MoteGroupParamsMap & { [MOTE_GROUP_MEMBER_ORIGIN]: MoteGroupMemberOriginParams } & MoteDirectParamsMap & MoteConnectionParamsMap & ObjectAvatarParamsMap & GoalDelegationParamsMap & MoteAvatarParameterMap & TopicParameterMap & ConnectionParamsMap & TailcatConfigurationParamsMap & NotesStorageParamsMap & ProviderCatalogParamsMap & HostSettingsParameterMap & TailcatKeyParamsMap & HostMaintenanceParamsMap & FileParameterMap & GitParameterMap & AppWindowParamsMap & AppCaptureParamsMap & CaptureSequenceParams & ScheduleParamsMap & AgentProgressParams & ImageParamsMap & NativeDesktopParamsMap & AgentMuxRpcDeviceParameterMap & AgentMuxHostedRuntimeParameterMap & {
   'goal.input.epoch': import('./goal-input-epoch.js').GoalInputEpochInput
+  [MOTE_GROUP_THREAD_CALL]: MoteGroupThreadCall
   'system.metrics.host-profile.capture': import('./runtime-v8-profile.js').HostV8ProfileInput
   'goal.participation.confirm': import('./goal-participation.js').GoalParticipationConfirm
   'goal.watch': Record<string, never>
@@ -425,6 +427,7 @@ type NativeParams = StorageRecoveryParamsMap & FocusParams & SpaceLinkParams & M
 }
 type NativeResult = StorageRecoveryResultMap & FocusResults & SpaceLinkResult & MeshNetworkResults & AgentPromotionResultMap & NameControlResults & AgentOpenResults & import('./space-close.js').SpaceCloseResults & HostRouteResults & SpaceMemberResults & SpaceSessionsResults & SpaceFolderResults & SpaceAuthorityResults & NodeLocatorResultMap & NodePublishingResults & MoteDialogueResultMap & { 'capsule.input': import('./capsule-input.js').CapsuleInputResult } & CapsuleRuntimeResultMap & CapsuleResultMap & ApplicationAccessResultMap & AgentLearningResultMap & MoteChatResultMap & MoteGroupResultMap & { [MOTE_GROUP_MEMBER_ORIGIN]: MoteGroupMemberOriginResult } & MoteDirectResultMap & MoteConnectionResultMap & ObjectAvatarResultMap & GoalDelegationResultMap & MoteAvatarResultMap & TopicResultMap & ConnectionResultMap & TailcatConfigurationResultMap & NotesStorageResultMap & ProviderCatalogResultMap & HostSettingsResultMap & TailcatKeyResultMap & HostMaintenanceResultMap & FileResultMap & GitResultMap & AppWindowResultMap & AppCaptureResultMap & CaptureSequenceResults & ScheduleResultMap & AgentProgressResults & ImageResultMap & NativeDesktopResultMap & AgentMuxRpcDeviceResultMap & AgentMuxHostedRuntimeResultMap & {
   'goal.input.epoch': import('./goal-input-epoch.js').GoalInputEpoch
+  [MOTE_GROUP_THREAD_CALL]: MoteGroupThreadResult
   'system.metrics.host-profile.capture': import('./runtime-v8-profile.js').RuntimeV8ProfileResult
   'goal.participation.confirm': import('./goal-participation.js').GoalParticipationReceipt
   'goal.watch': never
@@ -594,6 +597,7 @@ export const AGENTMUX_RPC_NATIVE_METHODS = {
   ...MOTE_CHAT_RPC_METHODS,
   ...MOTE_GROUP_METHODS,
   [MOTE_GROUP_MEMBER_ORIGIN]: 'long',
+  [MOTE_GROUP_THREAD_CALL]: 'long',
   ...MOTE_DIRECT_METHODS,
   ...MOTE_CONNECTION_RPC_METHODS,
   ...GOAL_DELEGATION_METHODS,

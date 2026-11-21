@@ -15,6 +15,10 @@ export type MoteGroupMemberPin = {
   mote: SpaceAuthorityRef
   generation: string
 }
+export function moteGroupLinkedThreadIdentity({ group, mote }: MoteGroupMemberPin): { agentSessionId: string; createOperationId: string } {
+  const digest = createHash('sha256').update(JSON.stringify([group.runtimeId, group.groupId, mote.spaceId])).digest('hex')
+  return { agentSessionId: `mote-group-agent-${digest}`, createOperationId: `mote-group-create-${digest}` }
+}
 export type MoteGroupInputClaim = { source: { kind: 'message'; id: string } | { kind: 'invitation' }; digest: string }
 export type MoteGroupRoutedInput = { key: InputKey; body: string; note: string; inputEpoch?: string; authorHuman?: boolean }
 export function groupRoutedInputDigest(input: MoteGroupRoutedInput): string {

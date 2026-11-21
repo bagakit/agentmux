@@ -1,6 +1,7 @@
 import { deriveObjectId } from '../object-id.js'
 import { parseSpaceAuthorityRef, type SpaceAuthorityRef } from '../space-reference.js'
 import type { MoteGroupMemberPin } from './group-member-origin.js'
+import type { MoteGroupRemoteActorProof } from './group-thread-call.js'
 import type { HostRouteExecutionAuthorization } from '../host-route.js'
 import { AgentMuxError } from '../errors.js'
 import { rpcRecord } from '../rpc-data.js'
@@ -140,8 +141,11 @@ export const MOTE_GROUP_METHODS = {
 } as const satisfies Record<MoteGroupMethod, 'short' | 'long'>
 export const isMoteGroupMethod = (method: unknown): method is MoteGroupMethod =>
   typeof method === 'string' && Object.hasOwn(MOTE_GROUP_METHODS, method)
+export type MoteGroupAgentActor = { kind: 'agent'; agentSessionId: string; runId: string; sourceRuns: readonly string[] } & (
+  { hostId: string; remote?: never } | { remote: MoteGroupRemoteActorProof; hostId?: never })
+
 export type MoteGroupCallContext = Partial<MoteScheduleContext> & {
-  actor: { kind: 'human'; id: string } | { kind: 'agent'; agentSessionId: string; hostId: string; runId: string; sourceRuns: readonly string[] }
+  actor: { kind: 'human'; id: string } | MoteGroupAgentActor
   assertCurrent(): Promise<void>
   authorizeLinkedMember?(member: MoteGroupMemberPin, routeId: string): Promise<HostRouteExecutionAuthorization>
   sendPeer?(input: AgentMuxRpcParams<'agent.send'>, verifyMembership: () => Promise<void>): Promise<AgentMuxRpcResult<'agent.send'>>

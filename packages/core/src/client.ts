@@ -245,6 +245,8 @@ import type { AgentActivityObservation, AgentSemanticState, AgentActivityState, 
 import { normalizeSessionHistoryPage, SESSION_HISTORY_TIMEOUT_MS, watchSessionHistoryProgress } from './session-history.js'
 import type { GoalTicketSigner } from '@agentmux/demand/goal-ticket-crypto'
 import { AgentMuxCreationAuthority, agentCreationIntentDigest } from './agent-creation-authority.js'
+import { moteGroupLinkedThreadIdentity } from './mote/group-member-origin.js'
+import { moteGroupReplyInputDigest, type MoteGroupReplyInputReceipt, type MoteGroupThreadBinding, type MoteGroupThreadRequest } from './mote/group-thread-call.js'
 import { messagePacketDigest, parseSignedMessage, parseMessageApprovalCandidate, parseMessageReadAuthority, parseFederatedThread, parseSignedDispatchEvent, dispatchEventDigest,
   type AgentMuxSignedMessage, type AgentMuxMessageParticipant, type AgentMuxMessageReadAuthority, type AgentMuxFederatedThread,
   type AgentMuxSignedDispatchEvent, type AgentMuxDispatchEventSubmission, type AgentMuxRecipientInboxReceipt } from './agent-message-federation.js'
@@ -527,6 +529,33 @@ export class AgentMuxClient {
     return this.requireCreationAuthority().prepareGoalTicketSigner(owner)
   }
   async agentMessageAuthority() { return await this.requireCreationAuthority().identity() }
+  /** A linked Thread proves its own Group operation without exporting its capability or original input text. */
+  async attestMoteGroupThreadCall(input: { caller: { agentSessionId: string; capability: string }; binding: MoteGroupThreadBinding;
+    request: MoteGroupThreadRequest; expectedRun: AgentMuxRunRef }): Promise<import('./mote/group-thread-call.js').MoteGroupThreadProof> {
+    const { caller, binding, request, expectedRun } = input
+    const { agentSessionId, createOperationId } = moteGroupLinkedThreadIdentity(binding.member)
+    const author = await this.authorizeRetainedAgentCaller(caller.capability, caller.agentSessionId)
+    if (author.hostId !== 'local' || author.agentSessionId !== agentSessionId || author.creation?.createOperationId !== createOperationId ||
+        !sameRun(author.run, expectedRun) || request.params.groupId !== binding.member.group.groupId)
+      throw new AgentMuxError('This operation requires the original local Group Thread and Run.', 'CONTROL_PERMISSION_DENIED')
+    let inputReceipt: MoteGroupReplyInputReceipt | undefined
+    if (request.method === 'space.mote.group.reply') for (const runId of sessionSemanticResumeSourceRuns(author)) {
+      const key = { kind: 'prompt' as const, agentSessionId, expectedRun: { runId }, submissionId: request.params.inputOperationId }
+      // Missing or unreadable observation still permits A to read the same already committed reply.
+      // Only a confirmed original Core input qualifies a new publication.
+      const receipt = await this.inspectAgentInput({ key }, caller).catch(() => null)
+      const fact = receipt?.admission?.admission?.intent?.message ?? receipt?.admission?.launch?.message
+      if (receipt?.persistence === 'confirmed' && ['admitted', 'terminal-confirmed', 'launch-carried'].includes(receipt.status) &&
+          isDeepStrictEqual(receipt.key, key) && typeof fact?.userContent === 'string' && typeof fact.systemContext === 'string') {
+        inputReceipt = { key, contentDigest: moteGroupReplyInputDigest(fact.userContent, fact.systemContext) }
+        break
+      }
+    }
+    const current = await this.authorizeRetainedAgentCaller(caller.capability, caller.agentSessionId)
+    if (!sameRun(current.run, expectedRun)) throw new AgentMuxError('The original Group Thread changed during this request.', 'CONTROL_PERMISSION_DENIED')
+    return await this.requireCreationAuthority().attestMoteGroupThreadProof({ member: binding.member, target: binding.groupAuthority,
+      agentSessionId, runId: author.run.runId, method: request.method, requestDigest: agentCreationIntentDigest(request), ...(inputReceipt ? { inputReceipt } : {}) })
+  }
   async listTrustedMessageSources() { return this.requireCreationAuthority().listTrustedMessageSources() }
   async trustMessageSource(input: import('./agent-message-federation.js').AgentMuxMessageTrustInput, principal?: import('./agent-creation-admission.js').AgentMuxCreationUserPrincipal) {
     if (!principal) throw new AgentMuxError('Message-source trust requires the authenticated user at the original target.', 'AGENT_MESSAGE_TRUST_PERMISSION_REQUIRED')

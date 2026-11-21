@@ -8,6 +8,7 @@ import { durableWriteFile } from './durable-write.js'
 import { immutableIdentityFile } from './immutable-identity-file.js'
 import { parseHostRouteEnvelope, parseHostRouteCall, parseHostRouteExecutionAuthorization, type HostRouteExecutionAuthorization, type HostRouteEnvelope, type HostRouteIdentity, type HostRouteStatement, type HostRouteCall } from './host-route.js'
 import { assertExecutionChild, assertExecutionParent } from './host-route-execution.js'
+import { parseMoteGroupThreadProof, type MoteGroupThreadProof, type MoteGroupThreadRequest } from './mote/group-thread-call.js'
 import { parseMessageProvenance, parseMessageReadAuthority, parseRecipientInboxReceipt, type AgentMuxMessageParticipant, type AgentMuxMessageProvenance, type AgentMuxMessageReadAuthority, type AgentMuxMessageTrust, type AgentMuxRecipientInboxReceipt } from './agent-message-federation.js'
 import { parseAgentMuxCreationAdmission, parseAgentMuxCreationOrigin, parseAgentMuxCreationTrust, parseAgentMuxCreationTrustInput,
   type AgentMuxCreationAdmission, type AgentMuxCreationAuthorityIdentity, type AgentMuxCreationOrigin,
@@ -78,6 +79,19 @@ export function verifyAgentMessageInboxReceipt(value: AgentMuxRecipientInboxRece
   if (key.fingerprint !== receipt.keyFingerprint || bytes.toString('base64url') !== signature ||
     !verify(null, Buffer.from(JSON.stringify(payload)), key.key, bytes)) failure('The exact recipient Core inbox receipt signature is invalid.', 'AGENT_MESSAGE_RECEIPT_INVALID')
   return receipt
+}
+
+/** The caller must also match the verified signer to its saved Group membership. */
+export function verifyMoteGroupThreadProof(value: unknown, request: MoteGroupThreadRequest, target: HostRouteIdentity): MoteGroupThreadProof {
+  const proof = parseMoteGroupThreadProof(value), key = publicKey(proof.source.publicKey)
+  const { signature, ...payload } = proof, bytes = Buffer.from(signature, 'base64url')
+  if (agentCreationIntentDigest(proof.target) !== agentCreationIntentDigest(target) || proof.method !== request.method ||
+      proof.member.group.groupId !== request.params.groupId || proof.requestDigest !== agentCreationIntentDigest(request) ||
+      request.method === 'space.mote.group.reply' && proof.inputReceipt !== undefined && proof.inputReceipt.key.submissionId !== request.params.inputOperationId ||
+      key.fingerprint !== proof.source.fingerprint || bytes.toString('base64url') !== signature ||
+      !verify(null, Buffer.from(agentCreationIntentDigest(payload)), key.key, bytes))
+    failure('The signed Group Thread request names another actor, input or original Group owner.', 'MOTE_GROUP_THREAD_AUTHORITY_INVALID')
+  return proof
 }
 
 /** Publish a complete immutable identity/pin without replacing a concurrent winner. */
@@ -217,6 +231,14 @@ export class AgentMuxCreationAuthority {
   }
   /** Private composition locations; no source bytes or signing grants cross RPC. */
   recoveryPaths(): readonly string[] { return [this.identityPath, this.identityPath + '.original', this.trustDirectory, this.messageTrustDirectory] }
+  /** Sign only this exact request after the source Core has authenticated its Group Thread. */
+  async attestMoteGroupThreadProof(input: Omit<MoteGroupThreadProof, 'schema' | 'purpose' | 'source' | 'signature'>): Promise<MoteGroupThreadProof> {
+    const { identity, privateKey } = await this.loadIdentity()
+    const proof = parseMoteGroupThreadProof({ ...input, schema: 'agentmux.mote-group-thread-call.v1', purpose: 'mote-group-thread-call',
+      source: identity, signature: 'A'.repeat(86) })
+    const { signature: _unsigned, ...payload } = proof
+    return { ...payload, signature: sign(null, Buffer.from(agentCreationIntentDigest(payload)), privateKey).toString('base64url') }
+  }
   /** One exact routed call purpose, independent from creation/message trust. */
   async attestHostRoute(statement: HostRouteStatement): Promise<HostRouteEnvelope> {
     const { identity, privateKey } = await this.loadIdentity()

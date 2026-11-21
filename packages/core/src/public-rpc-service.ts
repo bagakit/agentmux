@@ -1,5 +1,7 @@
 import { MOTE_GROUP_MEMBER_ORIGIN, parseMoteGroupMemberOrigin, type MoteGroupMemberOriginParams, type MoteGroupMemberOriginResult } from './mote/group-member-origin.js'
 import { delegatedMoteGroupMember } from './host-route-gateway.js'
+import { MOTE_GROUP_THREAD_CALL, isMoteGroupThreadMethod, parseMoteGroupThreadRequest, type MoteGroupThreadBinding, type MoteGroupThreadRequest, type MoteGroupThreadResult } from './mote/group-thread-call.js'
+import { verifyMoteGroupThreadProof } from './agent-creation-authority.js'
 import { parseAgentInformationInspect, parseAgentInformationInspection } from './agent-information.js'
 import { originalConnectorRuntime } from './original-connector-runtime.js'
 import { parseGoalApprovalSelection } from './goal-approval.js'
@@ -227,6 +229,7 @@ export type AgentMuxRpcCorePort = import('./agent-execution-coordinator.js').Age
   'readDeliveryAttempt' | 'readReadingDiagnostic' | 'findReadingDiagnostics' | 'readAgentStartupDiagnostic' | 'findAgentStartupDiagnostics' | 'observeRunStorage' | 'runtimeDiagnostics' | 'runtimeResourceSnapshot' | 'runtimeIdentity' | 'agentCreationAuthority' | 'listTrustedCreationSources' | 'trustCreationSource' | 'agentMessageAuthority' | 'listTrustedMessageSources' | 'trustMessageSource' | 'prepareFederatedMessage' | 'intakeFederatedMessage' | 'prepareFederatedRead' | 'exportFederatedThread' | 'readFederatedOutbox' | 'recordFederatedDispatchEvent' | 'intakeFederatedDispatchEvent' | 'recordFederatedInboxReceipt' | 'listHostExecutors' | 'configureHostExecutor' | 'removeHostExecutor' | 'hostEnvironment'> & {
     maintainHostExecutorHooks?: AgentMuxClient['maintainHostExecutorHooks']
   approveFederatedMessage?: AgentMuxClient['approveFederatedMessage']
+    attestMoteGroupThreadCall?: AgentMuxClient['attestMoteGroupThreadCall']
     listHostProviderHooks?: AgentMuxClient['listHostProviderHooks']
     maintainHostProviderHooks?: AgentMuxClient['maintainHostProviderHooks']
     probeHostExecutorAcp?: AgentMuxClient['probeHostExecutorAcp']
@@ -284,7 +287,8 @@ export type AgentMuxRpcServiceOptions = Omit<Partial<AgentMuxControlHost>, 'exec
   moteDialogue?: MoteDialoguePort
   moteChat?: MoteChatPort
   moteGroups?: MoteGroupPort
-  moteGroupMemberOrigin?(input: MoteGroupMemberOriginParams, context: AgentMuxRpcCallContext): Promise<MoteGroupMemberOriginResult>
+  moteGroupMemberOrigin?(input: MoteGroupMemberOriginParams, context: AgentMuxRpcCallContext, groupAuthority: import('./host-route.js').HostRouteIdentity): Promise<MoteGroupMemberOriginResult>
+  moteGroupThreadBinding?(input: { groupId: string; agentSessionId: string; inputOperationId?: string }): Promise<MoteGroupThreadBinding | null>
   moteDirect?: MoteDirectPort
   /** Host-owned learning workflow; Core neither stores nor interprets its knowledge. */
   agentLearning?: AgentLearningPort
@@ -580,6 +584,7 @@ const NATIVE_FIELDS = {
   'agent.input.observation': ['agentSessionId','observationId'],
   'agent.input.stop': ['ref', 'cancelOperationId'], 'agent.input.rejoin': ['ref'],
   'agent.send': ['recipientInputEpoch', 'target', 'text', 'messageId', 'threadId', 'correlationId', 'replyTo', 'operationId', 'execution', 'expectedRun', 'sourceChannel', 'admissionIntent', 'application', 'expectedRecipientRuntimeId'],
+  [MOTE_GROUP_THREAD_CALL]: ['proof', 'request'],
   'agent.broadcast': ['recipientInputEpochs','operationId', 'recipientSessionIds', 'text', 'sourceChannel'],
   'agent.broadcast.inspect': ['operationId', 'hostId'],
   'agent.discuss': ['executorId', 'providerId', 'text', 'operationId'],
@@ -1044,6 +1049,45 @@ export class AgentMuxRpcService {
     const result = remote ? await remote.call(method, original, remoteCaller) : await this.call(method, original, context)
     if (result.operation && (result.operation.action !== 'reply' || result.operation.ingressId !== ingress.ingressId)) throw mismatch()
     return result
+  }
+
+  private async routeMoteGroupThread(request: MoteGroupThreadRequest, binding: MoteGroupThreadBinding,
+    caller: NonNullable<Awaited<ReturnType<AgentMuxRpcService['authenticated']>>>, context: AgentMuxRpcCallContext,
+    assertCurrent: () => Promise<void>): Promise<MoteGroupThreadResult> {
+    const runtimeId = binding.groupAuthority.runtimeId
+    const unavailable = () => new AgentMuxError('The exact original Group Core is unavailable by its approved connection. Keep the original operation.', 'CONTROL_UNAVAILABLE')
+    const matches = (await this.clients(undefined, { signal: context.signal })).filter(scope => scope.hostId !== 'local' &&
+      scope.client.runtimeOwnerIdentity?.()?.runtimeId === runtimeId)
+    const route = matches.length === 1 ? matches[0] : undefined
+    if (!route?.client.forwardRpc || this.endpointUnverified(route.client) || !caller.client.attestMoteGroupThreadCall) throw unavailable()
+    const owner = route.client.runtimeOwnerIdentity?.()
+    if (owner?.runtimeId !== runtimeId) throw unavailable()
+    await assertCurrent()
+    const proof = await caller.client.attestMoteGroupThreadCall({ caller: { agentSessionId: caller.agentSessionId, capability: caller.capability },
+      binding, request, expectedRun: caller.session.run })
+    await assertCurrent()
+    const result = await route.client.forwardRpc(MOTE_GROUP_THREAD_CALL, { proof, request }, { ...(context.signal ? { signal: context.signal } : {}) },
+      { runtimeId, ownerInstanceId: owner.ownerInstanceId })
+    return parseMoteGroupResult(request.method, result, request.params)
+  }
+
+  private async receiveMoteGroupThread(params: unknown, context: AgentMuxRpcCallContext): Promise<MoteGroupThreadResult> {
+    if (context.caller || context.routeDelegation || !context.principal || !['user', 'device'].includes(context.principal.kind))
+      throw new AgentMuxError('The original Group Thread proof requires an approved Host connection.', 'CONTROL_PERMISSION_DENIED')
+    const owner = this.ports.moteGroups
+    const locals = (await this.clients('local')).filter(scope => scope.hostId === 'local')
+    if (!owner || locals.length !== 1) throw new AgentMuxError('The original Group owner is unavailable.', 'CONTROL_UNAVAILABLE')
+    const p = rpcRecord(params, ['proof', 'request']), raw = rpcRecord(p.request, ['method', 'params'])
+    const request = parseMoteGroupThreadRequest(raw.method, raw.params)
+    const { member, source, inputReceipt, agentSessionId, runId } = verifyMoteGroupThreadProof(p.proof, request, await locals[0]!.client.agentMessageAuthority())
+    const assertCurrent = async () => {
+      context.signal?.throwIfAborted(); await context.assertCurrent?.(); await this.assertRuntimeFence(context)
+    }
+    await assertCurrent()
+    const actor: MoteGroupCallContext['actor'] = { kind: 'agent', agentSessionId, runId,
+      sourceRuns: inputReceipt ? [runId, inputReceipt.key.expectedRun.runId] : [runId], remote: { member, source, ...(inputReceipt ? { inputReceipt } : {}) } }
+    const result = await owner.call(request.method, request.params, { actor, assertCurrent })
+    return parseMoteGroupResult(request.method, result, request.params)
   }
 
   private requireCaller<T>(caller: T | undefined): T {
@@ -1527,12 +1571,14 @@ export class AgentMuxRpcService {
     }
     if (method === MOTE_GROUP_MEMBER_ORIGIN) {
       const member = delegatedMoteGroupMember(context)
-      if (context.caller || !member)
+      const groupAuthority = delegatedHostRouteActor(context)?.source
+      if (context.caller || !member || !groupAuthority || groupAuthority.runtimeId !== member.group.runtimeId)
         throw new AgentMuxError('The original Mote Base requires verified Group member authority.', 'CONTROL_PERMISSION_DENIED')
       const owner = this.ports.moteGroupMemberOrigin
       if (!owner) throw new AgentMuxError('The original Group member Base is unavailable.', 'CONTROL_UNAVAILABLE')
-      return await owner(parseMoteGroupMemberOrigin(params), context) as AgentMuxRpcResult<M>
+      return await owner(parseMoteGroupMemberOrigin(params), context, groupAuthority) as AgentMuxRpcResult<M>
     }
+    if (method === MOTE_GROUP_THREAD_CALL) return await this.receiveMoteGroupThread(params, context) as AgentMuxRpcResult<M>
     if (isMoteGroupMethod(method) || isMoteDirectMethod(method)) {
       const caller = context.caller ? await this.authenticated(context, true) : undefined
       const agentOnly = method === 'space.mote.group.reply' || method === 'space.mote.group.discuss' || method === 'space.mote.group.members.leave' ||
@@ -1554,6 +1600,12 @@ export class AgentMuxRpcService {
         }
       }
       await assertCurrent()
+      if (caller?.hostId === 'local' && this.ports.moteGroupThreadBinding && isMoteGroupThreadMethod(method)) {
+        const input = parseMoteGroupParams(method, params)
+        const binding = await this.ports.moteGroupThreadBinding({ groupId: input.groupId, agentSessionId: caller.agentSessionId,
+          ...('inputOperationId' in input ? { inputOperationId: input.inputOperationId } : {}) })
+        if (binding) return await this.routeMoteGroupThread(parseMoteGroupThreadRequest(method, input), binding, caller, context, assertCurrent) as AgentMuxRpcResult<M>
+      }
       const scheduleContext: import('./mote/scheduled-work.js').MoteScheduleContext = {
         schedule: (request, moteWork) => {
           if (!moteWork) return this.call('schedule.create', request, context)
