@@ -4,13 +4,18 @@ module.exports = async ({ win, panel, read, until, click, type, capture, theme, 
   const groupId = 'visual-mote-group'
   const key = JSON.stringify(['group', groupId])
   const starter = await read('window.closedTabProof.ids.customId')
+  win.webContents.debugger.attach('1.3')
+  const input = win.webContents.debugger
+  const press = async (key, windowsVirtualKeyCode, modifiers = 0) => {
+    for (const type of ['rawKeyDown', 'keyUp']) await input.sendCommand('Input.dispatchKeyEvent', { type, key, windowsVirtualKeyCode, modifiers })
+  }
+  const hover = (x, y) => input.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
   const openMenu = async choice => {
     await until('!document.querySelector(".tab-context-menu[role=menu]")', 'Previous shared menu completes close and focus return')
     await read(choice + '.focus()')
     await until('document.activeElement === ' + choice, 'Exact original row has keyboard focus')
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F10', modifiers: ['shift'] })
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'F10', modifiers: ['shift'] })
-    await until(panel + '.querySelector("[role=menu]")?.checkVisibility()', 'Actual conversation menu opens')
+    await press('F10', 121, 8)
+    await until('document.querySelector(".tab-context-menu[role=menu]")?.checkVisibility()', 'Actual conversation menu opens')
   }
   const byName = (selector, label) => 'js:Array.from(document.querySelectorAll(' + JSON.stringify(selector) +
     ')).find(node=>node.checkVisibility()&&(node.getAttribute("aria-label")===' + JSON.stringify(label) + '||node.textContent.trim()===' + JSON.stringify(label) + '))'
@@ -19,8 +24,7 @@ module.exports = async ({ win, panel, read, until, click, type, capture, theme, 
   const dialog = label => byName('.mote-inbox-organizer button', label)
   const submenu = async label => {
     await read(menu(label).slice(3) + '.focus()')
-    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Right' })
-    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Right' })
+    await press('ArrowRight', 39)
     await until('document.querySelector(".mote-inbox-submenu")?.checkVisibility()', 'Shared submenu opens from the actual keyboard')
   }
   const groupChoice = panel + '.querySelector("button[aria-label=协作体验研究]")'
@@ -77,7 +81,7 @@ module.exports = async ({ win, panel, read, until, click, type, capture, theme, 
   await openMenu(groupChoice)
   await click(menu('组内置顶'))
   assert.equal(await read(groupPlacement + '.nextElementSibling === ' + localPlacement), true)
-  win.webContents.sendInputEvent({ type: 'mouseMove', x: 20, y: 20 })
+  await hover(20, 20)
   await openMenu(localChoice)
   await until('document.querySelector("[role=menu]").textContent.includes("编辑自我设定")', 'Localized object actions with both pin levels')
   await capture('floating-conversation-menu-wide-dark')
@@ -106,22 +110,21 @@ module.exports = async ({ win, panel, read, until, click, type, capture, theme, 
   await until(panel + '.dataset.moteNavigation === "avatars"', 'The original compact rail is active')
   await click(byName('button', '分组操作 本周研究与交付'))
   await capture('inbox-group-actions-avatar-rail')
-  win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
-  win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+  await press('Escape', 27)
   await until('!document.querySelector(".mote-inbox-group-menu")', 'Escape closes the shared menu and keeps the float')
   await click(byName('button', 'Show Mote avatars only'))
   await until(panel + '.dataset.moteNavigation === "cards"', 'The original card rail is back')
   await click('js:' + section)
   await until(localPlacement + '.hidden', 'Collapsed section hides its own original entries')
   assert.equal(await read(groupPlacement + '.hidden'), false)
-  win.webContents.sendInputEvent({ type: 'mouseMove', x: 20, y: 20 })
+  await hover(20, 20)
   await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
   const footerButton = await read(`(() => {
     const button = ${panel}.querySelector('.mote-chooser__actions [aria-label="新建分组"]'), r = button.getBoundingClientRect();
     return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)}
   })()`)
   await until(`!!document.elementFromPoint(${footerButton.x}, ${footerButton.y})?.closest('[aria-label="新建分组"]')`, 'The newly laid out footer owns the pointer target')
-  win.webContents.sendInputEvent({ type: 'mouseMove', ...footerButton })
+  await hover(footerButton.x, footerButton.y)
   await until(panel + '.querySelector("[role=tooltip]")?.textContent === "新建分组"', 'Actual hover exposes the rail action')
   await capture('inbox-organized-narrow-light')
   await until('JSON.parse(localStorage.getItem("agentmux-workbench-v1") || "{}").state?.pinnedItems?.["mote-inbox"]?.includes(' + JSON.stringify(key) + ')', 'Existing pin owner writes the private profile')
