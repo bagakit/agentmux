@@ -67,6 +67,8 @@ export function sourceAgentLocations(catalog: AgentMuxSpaceCatalog, runtimeId: s
 }
 export type SpaceMountMethods = {
   resources: { input: { hostId: string }; result: SpaceMountResources }
+  linkedMote: { input: import('./linked-mote').LinkedMoteAddress; result: import('./linked-mote').LinkedMoteSource }
+  linkedMoteAvatar: { input: SpaceMountTarget & { avatar: import('./linked-mote').LinkedMoteAvatarTarget }; result: import('@agentmux/core/mote-avatar-write').MoteAvatarRead['image'] }
   agentLocations: { input: { hostId: string; expectedRuntimeId?: string; agentSessionIds: string[]; position?: AgentMuxSpaceCatalog['locations'][number] }; result: SourceAgentLocations }
   hostChoices: { input: SpaceMountSourceTarget; result: SpaceMountHostChoices }
   describe: { input: SpaceMountSourceTarget & Pick<import('@agentmux/core/agent-open-contract').AgentOpenParams['agent.open.describe'], 'execution' | 'executionOnly'>; result: import('@agentmux/core/agent-open-contract').AgentOpenDescription }

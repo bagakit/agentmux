@@ -7,6 +7,9 @@ import { connectSpaceMember, type SpaceMemberClient } from '@agentmux/core/space
 import { parseSpaceMemberTarget } from '@agentmux/core/space-member-codec'
 import { readSpaceSnapshot, observeSpace, type AgentMuxRpcClient } from '@agentmux/core'
 import type { SpaceMountSourceTarget, SpaceMountTarget, SpaceMountResources, SpaceMountWatch, SpaceMountEvent } from '../shared/space-mount.js'
+import type { LinkedMoteAddress } from '../shared/linked-mote.js'
+import { readLinkedMoteSource } from './linked-mote-source.js'
+import { parseMoteAvatarWriteResult } from '@agentmux/core/mote-avatar-write'
 import { SOURCE_AGENT_LOCATIONS_UNSUPPORTED, sourceAgentLocations, sourcePositionKey, type SpaceMountMethods } from '../shared/space-mount.js'
 import { SOURCE_FILES_METHODS, type SourceFilesMethod, type SourceFilesResult, type SourceFilesSelection } from '../shared/source-files.js'
 import { resolveSourceFiles } from './source-files.js'
@@ -2897,6 +2900,20 @@ export class RuntimeController {
     const { owner } = await rpc.call('runtime.owner.identity', {}, signal ? { signal } : {})
     const snapshot = await rpc.call('app.snapshot', { include: ['workspaces'] }, { ...(signal ? { signal } : {}), runtimeFence: { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId } })
     return { hostId, runtimeId: owner.runtimeId, workspaces: snapshot.workspaces }
+  }
+  async readMountedMoteLink(input: LinkedMoteAddress, signal?: AbortSignal) {
+    const host = this.hosts.get(input.hostId)?.config
+    if (!host || host.kind === 'local' || host.runtimeId !== undefined && host.runtimeId !== input.address.runtimeId)
+      throw new AgentMuxError('请选择这个链接的原设备连接。', 'RUNTIME_OWNER_MISMATCH')
+    const original = this.spaceMountHost(input.hostId)
+    const result = await readLinkedMoteSource(input, host.label, original.rpc, signal)
+    original.assertCurrent()
+    return result
+  }
+  async readMountedMoteAvatar(input: SpaceMountMethods['linkedMoteAvatar']['input'], signal?: AbortSignal) {
+    const { rpc, context } = await this.mountedSpaceControl(input, signal)
+    const params = { target: { ...input.avatar, objectKey: input.reference.spaceId } }
+    return parseMoteAvatarWriteResult('space.mote.avatar.read', await rpc.call('space.mote.avatar.read', params, context), params).image
   }
   async spaceMountAgentLocations({ hostId, agentSessionIds, expectedRuntimeId, position }: SpaceMountMethods['agentLocations']['input'], signal?: AbortSignal) {
     const carrier = this.spaceMountHost(hostId)

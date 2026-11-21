@@ -8,7 +8,7 @@ import type { IpcMainInvokeEvent } from 'electron'
 import { sourceWorkbenchClosePort, parseSourceWorkbenchCloseMember } from './source-workbench-close'
 import { parseSpaceCloseParams } from '@agentmux/core/space-close'
 import { parseFolderSpaceRegistration, parseFolderSpaceRegisterInput } from '@agentmux/core/space-folder'
-import { parseAgentExecutionReference, parseSpaceAuthorityRef, parseSpaceAuthorityParams, rpcControlRequest } from '@agentmux/core'
+import { parseAgentExecutionReference, parseSpaceAuthorityRef, parseSpaceAuthorityParams, parseSpaceLinkAddress, rpcControlRequest } from '@agentmux/core'
 import type { RuntimeController } from './runtime-controller.js'
 import { SessionHistoryReadOwners } from './session-history-read.js'
 import { sessionInputOperationResult } from '../shared/session-input-result.js'
@@ -31,7 +31,7 @@ export function sourceTarget(p: Record<string, unknown>): import('../shared/spac
 export function registerSpaceMountIpc(ports: {
   handle<T extends unknown[], R>(channel: string, listener: (event: IpcMainInvokeEvent, ...values: T) => R | Promise<R>): void
   config?(): AppConfig
-  runtime: Pick<RuntimeController, 'callOriginalCore' | 'subscribeOriginalCore' | 'openMountedSpaceMember' | 'spaceMountResources' | 'spaceMountAgentLocations' | 'describeMountedSpace' | 'mountedSpaceHostChoices' | 'mountedSpaceRouteChoices' | 'mountedSpaceRouteExecutors' | 'registerFolderSpace' | 'inspectFolderSpace' | 'readMountedSpace' | 'applyMountedSpace' | 'watchMountedSpace' | 'mountedSpaceExecutors' | 'openMountedSpace' | 'inspectMountedSpaceRequest' | 'continueMountedSpaceExecution' | 'watchMountedSpaceSessions' | 'inspectMountedMemberName' | 'changeMountedMemberName' | 'inspectOriginalAgentName' | 'changeOriginalAgentName'>
+  runtime: Pick<RuntimeController, 'callOriginalCore' | 'subscribeOriginalCore' | 'openMountedSpaceMember' | 'spaceMountResources' | 'readMountedMoteLink' | 'readMountedMoteAvatar' | 'spaceMountAgentLocations' | 'describeMountedSpace' | 'mountedSpaceHostChoices' | 'mountedSpaceRouteChoices' | 'mountedSpaceRouteExecutors' | 'registerFolderSpace' | 'inspectFolderSpace' | 'readMountedSpace' | 'applyMountedSpace' | 'watchMountedSpace' | 'mountedSpaceExecutors' | 'openMountedSpace' | 'inspectMountedSpaceRequest' | 'continueMountedSpaceExecution' | 'watchMountedSpaceSessions' | 'inspectMountedMemberName' | 'changeMountedMemberName' | 'inspectOriginalAgentName' | 'changeOriginalAgentName'>
 }) {
   const reads = new SessionHistoryReadOwners()
   const close = sourceWorkbenchClosePort(ports.runtime)
@@ -58,6 +58,15 @@ export function registerSpaceMountIpc(ports: {
     }
     return await reads.read(event.sender, token, async signal => {
     if (method === 'resources') { const p = fields(value, ['hostId']); return await ports.runtime.spaceMountResources(host(p.hostId), signal) }
+    if (method === 'linkedMote') {
+      const p = fields(value, ['hostId', 'address'])
+      return await ports.runtime.readMountedMoteLink({ hostId: host(p.hostId), address: parseSpaceLinkAddress(p.address) }, signal)
+    }
+    if (method === 'linkedMoteAvatar') {
+      const p = fields(value, ['hostId', 'reference', 'avatar']), avatar = fields(p.avatar, ['workspaceId', 'topicId'])
+      return await ports.runtime.readMountedMoteAvatar({ hostId: host(p.hostId), reference: parseSpaceAuthorityRef(p.reference),
+        avatar: { workspaceId: host(avatar.workspaceId), topicId: host(avatar.topicId) } }, signal)
+    }
     if (method === 'agentLocations') {
       const p = fields(value, ['hostId', 'agentSessionIds', 'expectedRuntimeId', 'position'])
       if (!Array.isArray(p.agentSessionIds) || !p.agentSessionIds.length) throw Error('Choose original Agent Sessions for this Source.')
