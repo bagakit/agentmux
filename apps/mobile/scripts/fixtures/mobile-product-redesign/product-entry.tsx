@@ -103,8 +103,28 @@ const joinedNotice = new URLSearchParams(location.search).get('mote-notice-join'
   recipient: main.agentSessionId, member: waiting.agentSessionId,
   source: { spaceId: 'mote-original', zoneId: 'zone-mote', tabId: 'tab-mote', regionId: 'region-waiting' }
 }) : null
-const category = { categoryId: 'category-original', title: '产品与研究', hostId: 'host-original', spaceId: 'category-space', directoryPath: fixturePath('category'), revision: 'category-revision' }
+const topicDirectoryRework = new URLSearchParams(location.search).has('topic-directory-rework')
+const topicDirectoryPlaceholders = new URLSearchParams(location.search).has('topic-directory-placeholders')
+const topicDirectoryConfidenceOrder = new URLSearchParams(location.search).has('topic-directory-confidence-order')
+const category = { categoryId: 'category-original', title: '产品与研究', hostId: 'host-original', spaceId: 'category-space', directoryPath: fixturePath(topicDirectoryRework ? '实验设计/分类' : 'category'), revision: 'category-revision' }
 const topic = { topicId: 'topic-original', title: '让小实验更容易开始', summary: '保留依据，把讨论变成可以验证的一步。', hostId: 'host-original', zoneId: 'zone-other', directoryPath: fixturePath('other'), categorySpaceIds: ['category-space'], chatIds: ['tab-result'], spatialRevision: 1 }
+const recoveredDirectoryTopic = { ...topic, title: '小实验的新结论', summary: '依据已经复核。' }
+const topicDirectoryFixture = topicDirectoryRework || topicDirectoryPlaceholders || topicDirectoryConfidenceOrder || new URLSearchParams(location.search).has('topic-directory-search')
+const sameNameCategory = { ...category, categoryId: 'category-other', spaceId: 'category-other-space', directoryPath: fixturePath('归档评估/分类') }
+const duplicateTopics = topicDirectoryRework ? [
+  { ...topic, topicId: 'topic-identical-original', title: '共同实验记录', summary: '同一行说明', categorySpaceIds: [category.spaceId] },
+  { ...topic, topicId: 'topic-identical-other', title: '共同实验记录', summary: '同一行说明', categorySpaceIds: [sameNameCategory.spaceId], zoneId: 'zone-mote', chatIds: ['tab-mote'] },
+] : []
+const directoryTopics = topicDirectoryFixture ? [...Array.from({ length: 44 }, (_, index) => ({
+  ...topic, topicId: 'topic-background-' + index, title: '背景资料 ' + (index + 1),
+  summary: '用于验证目录末端。', categorySpaceIds: [sameNameCategory.spaceId], chatIds: [],
+})), ...duplicateTopics, topic] : [topic]
+let topicDirectoryObservation: 'pending' | 'partial' | 'unknown' | 'complete' | 'placeholder' | 'recovered' = 'complete'
+let releaseTopicDirectory: (() => void) | null = null
+let scopedTopicDirectoryObservation: 'complete' | 'pending' | 'recovered' = 'complete'
+let releaseScopedTopicDirectory: (() => void) | null = null
+let categoryDirectoryObservation: 'pending' | 'unknown' | 'complete' | 'placeholder' | 'recovered' = topicDirectoryRework ? 'pending' : 'complete'
+let releaseCategoryDirectory: (() => void) | null = null
 const knowledge = { topicId: topic.topicId, entryId: '11111111-1111-4111-8111-111111111111', title: '第一周的实验依据', content: '# 从一个小实验开始\n\n先验证最不确定的假设，再扩大范围。\n\n- 保留原始材料和反例。\n- 用一次实际观察决定下一步。', form: 'reference', certainty: 'fact', revision: 'sha256:' + 'd'.repeat(64), updatedAt: 1,
   sources: [{ kind: 'survey', zoneId: 'zone-other', tabId: 'tab-result', regionId: 'region-result' }] }
 // Same SID occurs first outside the Mote and then at its intended original Mote location.
@@ -578,8 +598,43 @@ const client = {
         result: { status: 'read', document: { path: params.path, revision: 'sha256:' + 'c'.repeat(64),
           content: '# 合作方式\n\n我们围绕你的原始目标继续讨论，先把事实和未知分清，再选本周能验证的一小步。\n\n- 保留原对象、历史和草稿。\n- 需要你回应时说明具体决定。\n- 结果可阅读、可追溯，再由你决定是否接受。' } } }
     }
-    if (method === 'topic.category.ls') return { categories: [category], unavailable: [] }
-    if (method === 'topic.ls') return { topics: [topic], unavailable: [] }
+    if (method === 'topic.category.ls') {
+      if (categoryDirectoryObservation === 'pending') await new Promise<void>(resolve => { releaseCategoryDirectory = resolve })
+      if (categoryDirectoryObservation === 'unknown') throw Error('原分类目录的连接暂时不可用。')
+      if (categoryDirectoryObservation === 'placeholder') {
+        const readError = 'category.md 暂不可读。'
+        return { categories: [{ ...category, title: category.categoryId, revision: null, readError }], unavailable: [{
+          code: 'TOPIC_CONTENT_UNAVAILABLE', message: readError, recovery: '恢复原文件后重试。', source: category.categoryId,
+        }] }
+      }
+      if (categoryDirectoryObservation === 'recovered')
+        return { categories: [{ ...category, title: '复核项目', revision: 'recovered-revision' }], unavailable: [] }
+      return { categories: topicDirectoryFixture ? [category, sameNameCategory] : [category], unavailable: [] }
+    }
+    if (method === 'topic.ls') {
+      if (!topicDirectoryFixture) return { topics: [topic], unavailable: [] }
+      if (params.categoryId && categoryDirectoryObservation === 'placeholder') throw Error('The exact Topic Category is unavailable. Existing Topics remain available through topic ls.')
+      if (params.categoryId) {
+        if (scopedTopicDirectoryObservation === 'pending') await new Promise<void>(resolve => { releaseScopedTopicDirectory = resolve })
+        if (topicDirectoryObservation === 'recovered' || scopedTopicDirectoryObservation === 'recovered')
+          return { topics: params.categoryId === category.categoryId ? [recoveredDirectoryTopic] : [], unavailable: [] }
+        const spaceId = params.categoryId === category.categoryId ? category.spaceId : sameNameCategory.spaceId
+        return { topics: directoryTopics.filter(value => value.categorySpaceIds.includes(spaceId)), unavailable: [] }
+      }
+      if (topicDirectoryObservation === 'pending') await new Promise<void>(resolve => { releaseTopicDirectory = resolve })
+      if (topicDirectoryObservation === 'unknown') throw Error('原 Topics 目录连接暂时不可用。')
+      if (topicDirectoryObservation === 'recovered') return { topics: [recoveredDirectoryTopic], unavailable: [] }
+      if (topicDirectoryObservation === 'placeholder') {
+        const readError = 'topic.md 暂不可读。'
+        return { topics: [{ ...topic, title: topic.topicId, summary: '', readError }], unavailable: [{
+          code: 'TOPIC_CONTENT_UNAVAILABLE', message: readError, recovery: '恢复原文件后重试。', source: topic.topicId,
+        }] }
+      }
+      if (topicDirectoryObservation === 'partial') return { topics: topicDirectoryRework ? [] : [topic], unavailable: [{
+        code: 'TOPIC_SCOPE_UNCONFIRMED', message: '一个原目录暂未确认。', recovery: '恢复连接后重新查找。',
+      }] }
+      return { topics: directoryTopics, unavailable: [] }
+    }
     if (method === 'topic.inspect') return { topic, unavailable: [] }
     if (method === 'topic.knowledge.ls' || method === 'topic.knowledge.search') return { entries: responsiveWorkfaces ? [responsiveKnowledge(), responsiveSecondKnowledge()] : [knowledge], unavailable: [] }
     if (method === 'topic.knowledge.read') {
@@ -957,6 +1012,18 @@ function Scene() {
       return updateObservedTheme({ ...(values.theme as object), id: values.themeId } as ThemeDocument, mode, window).applied
     },
     setAppearance: (mode: 'dark' | 'light') => { appearanceSubscriber?.onEvent({ type: 'snapshot', data: appearanceSnapshot(mode) }) },
+    setTopicDirectoryObservation: (observation: typeof topicDirectoryObservation) => {
+      topicDirectoryObservation = observation
+      if (observation !== 'pending') { releaseTopicDirectory?.(); releaseTopicDirectory = null }
+    },
+    setScopedTopicDirectoryObservation: (observation: typeof scopedTopicDirectoryObservation) => {
+      scopedTopicDirectoryObservation = observation
+      if (observation !== 'pending') { releaseScopedTopicDirectory?.(); releaseScopedTopicDirectory = null }
+    },
+    setCategoryDirectoryObservation: (observation: typeof categoryDirectoryObservation) => {
+      categoryDirectoryObservation = observation
+      if (observation !== 'pending') { releaseCategoryDirectory?.(); releaseCategoryDirectory = null }
+    },
     offline: () => { connected = false; refresh(value => value + 1) },
     reconnect: () => { connected = true; refresh(value => value + 1) },
     setUnconfirmedClient: (value: boolean) => { connected = !value; setUnconfirmedClient(value) },

@@ -98,6 +98,22 @@ try {
     'avatar-oversize': { file: 'packages/client-ui/src/components/AgentAvatarFace.tsx', before: 'size = 18, mark', after: 'size = 28, mark' },
     'resource-leading-icon': { file: 'apps/mobile/src/mobile.css', before: '.mobile-session-list button > svg { flex: 0 0 auto;', after: '.mobile-session-list button > svg { margin-left: auto; flex: 0 0 auto;' },
     'duplicate-connection': { file: 'apps/mobile/src/MobileApp.tsx', before: '!conversationVisible ? connection.issue', after: 'true ? connection.issue' },
+    'topic-search-only-open-branches': { file: 'apps/mobile/src/topics/MobileTopicsSurface.tsx', before: "void rpc('topic.ls', {}).then(result => {", after: "void rpc('topic.ls', { categoryId: categoryId ?? 'category-other' }).then(result => {" },
+    'topic-search-discards-confirmed-branch': { file: 'apps/mobile/src/topics/MobileTopicsSurface.tsx',
+      before: 'for (const branch of Object.values(topicDirectories)) for (const topic of branch) indexed.set(topic.topicId, topic)',
+      after: 'indexed.clear()' },
+    'topic-search-overwrites-confirmed-copy': { file: 'apps/mobile/src/topics/MobileTopicsSurface.tsx',
+      before: 'const readableCopy = (value: KnowledgeTopic): TopicCopy => confirmedCopies?.get(topicOriginKey(value)) ?? value',
+      after: 'const readableCopy = (value: KnowledgeTopic): TopicCopy => value' },
+    'topic-search-prefers-failed-copy': { file: 'apps/mobile/src/topics/MobileTopicsSurface.tsx',
+      before: 'if (copy?.title === value.title && copy.summary === value.summary) continue',
+      after: 'if (copy) continue' },
+    'topic-search-prefers-historical-branch': { file: 'apps/mobile/src/topics/MobileTopicsSurface.tsx',
+      before: 'const readableCopy = (value: KnowledgeTopic): TopicCopy => confirmedCopies?.get(topicOriginKey(value)) ?? value',
+      after: `const readableCopy = (value: KnowledgeTopic): TopicCopy => {
+        const older = value.readError === undefined ? undefined : Object.values(topicDirectories).flat().find(topic => sameTopicOrigin(topic, value))
+        return older ?? confirmedCopies?.get(topicOriginKey(value)) ?? value
+      }` },
     'hide-unknown': { file: 'apps/mobile/src/conversation/MobileConversationSurface.tsx', before: "{attempt && (attempt.phase !== 'confirmed' || Boolean(attempt.logId)) ? renderPromptAttempt([draftKey, attempt]) : null}", after: "{attempt && attempt.phase === 'sending' ? renderPromptAttempt([draftKey, attempt]) : null}" },
     'persistent-confirmed-diagnostic': { file: 'apps/mobile/src/conversation/MobileConversationSurface.tsx', before: "{attempt && (attempt.phase !== 'confirmed' || Boolean(attempt.logId)) ? renderPromptAttempt([draftKey, attempt]) : null}", after: "{attempt && (attempt.phase !== 'confirmed' || attempt.manualInput) ? renderPromptAttempt([draftKey, attempt]) : null}" },
     'evidence-touch-target': { file: 'apps/mobile/src/goals/evidence.css', before: '.mobile-goal-evidence button { min-width: 44px; min-height: 44px; padding: 0 var(--sp-2);', after: '.mobile-goal-evidence button { width: 12px; min-width: 12px; min-height: 12px; height: 12px; padding: 0;' },
@@ -276,7 +292,7 @@ try {
   await fs.writeFile(path.join(compiled, 'index.html'), '<!doctype html><html><head><meta charset="UTF-8"><link rel="stylesheet" href="product-entry.css"></head><body><div id="root"></div><script type="module" src="product-entry.js"></script></body></html>')
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   const logs = []
-  const subset = ['topic-directory-search', 'question-receipts', 'pending-delivery', 'mailbox-current-observation', 'focus-availability', 'exact-first-read', 'density-workfaces', 'mote-composer', 'responsive-primary-workfaces', 'compact-navigation', 'wide-agent-workface', 'auxiliary-density', 'agent-locations', 'conversation-status', 'brand-attention', 'brand-refinement', 'chrome-motion', 'terminal-restore', 'mature-shell', 'mote-start', 'mote-main-retention', 'quiet-run-status', 'directory-notices', 'mote-discussion-restore', 'mote-main-setup', 'mote-dialogue', 'mote-direct', 'mote-groups', 'creation-update', 'mote-notice-join', 'mote-host-boundaries', 'mote-cooperation', 'creation-recovery', 'polish-followup', 'floating-tools', 'attachment-upload-exit', 'attachment-selection', 'focus-state', 'conversation-spacing', 'web-update', 'goal-recovery', 'goal-exit', 'chat-start', 'conversation-controls', 'conversation-attachments', 'conversation-density-hit', 'conversation-density', 'agent-menu-notice', 'agent-menu', 'mote-home', 'spatial-resources', 'commands-entry', 'notice-light', 'notice-center', 'parity-final', 'baseline', 'navigation', 'source-recovery', 'input-history'].find(value => process.argv.includes('--' + value))
+  const subset = ['topic-directory-search', 'topic-directory-rework', 'topic-directory-placeholders', 'topic-directory-confidence-order', 'question-receipts', 'pending-delivery', 'mailbox-current-observation', 'focus-availability', 'exact-first-read', 'density-workfaces', 'mote-composer', 'responsive-primary-workfaces', 'compact-navigation', 'wide-agent-workface', 'auxiliary-density', 'agent-locations', 'conversation-status', 'brand-attention', 'brand-refinement', 'chrome-motion', 'terminal-restore', 'mature-shell', 'mote-start', 'mote-main-retention', 'quiet-run-status', 'directory-notices', 'mote-discussion-restore', 'mote-main-setup', 'mote-dialogue', 'mote-direct', 'mote-groups', 'creation-update', 'mote-notice-join', 'mote-host-boundaries', 'mote-cooperation', 'creation-recovery', 'polish-followup', 'floating-tools', 'attachment-upload-exit', 'attachment-selection', 'focus-state', 'conversation-spacing', 'web-update', 'goal-recovery', 'goal-exit', 'chat-start', 'conversation-controls', 'conversation-attachments', 'conversation-density-hit', 'conversation-density', 'agent-menu-notice', 'agent-menu', 'mote-home', 'spatial-resources', 'commands-entry', 'notice-light', 'notice-center', 'parity-final', 'baseline', 'navigation', 'source-recovery', 'input-history'].find(value => process.argv.includes('--' + value))
   if (['brand-attention', 'brand-refinement'].includes(subset)) for (const name of ['brand-attention.cjs', ...(subset === 'brand-refinement' ? ['brand-goals.cjs'] : [])]) receipt.source[path.relative(root, path.join(fixture, name))] = sha(await fs.readFile(path.join(fixture, name)))
   if (subset === 'mote-composer') receipt.source[path.relative(root, path.join(fixture, 'mote-composer.cjs'))] = sha(await fs.readFile(path.join(fixture, 'mote-composer.cjs')))
   if (subset === 'agent-locations') receipt.source[path.relative(root, path.join(fixture, 'agent-locations.cjs'))] = sha(await fs.readFile(path.join(fixture, 'agent-locations.cjs')))
@@ -314,7 +330,7 @@ try {
     productPage = `http://127.0.0.1:${privateServer.address().port}/index.html?${subset}=1`
     receipt.privateOrigin = new URL(productPage).origin
   }
-  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'product-main.cjs'), productPage, directory, ...(subset ? [subset] : []), ...(process.argv.includes('--tool-action-pressed') ? ['tool-action-pressed'] : []), ...(process.argv.includes('--positions-only') ? ['positions-only'] : []), ...(process.argv.includes('--quiet-status-details-only') ? ['details-only'] : []), ...(process.argv.includes('--mote-start-visual-fixes') ? ['visual-fixes'] : [])],
+  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'product-main.cjs'), productPage, directory, ...(subset ? [subset] : []), ...(process.argv.includes('--tool-action-pressed') ? ['tool-action-pressed'] : []), ...(process.argv.includes('--positions-only') ? ['positions-only'] : []), ...(process.argv.includes('--quiet-status-details-only') ? ['details-only'] : []), ...(process.argv.includes('--mote-start-visual-fixes') ? ['visual-fixes'] : []), ...(process.argv.includes('--topic-confidence-scope-first') ? ['scope-first'] : []), ...(process.argv.includes('--topic-latest-readable') ? ['latest-readable'] : [])],
     { temporaryRoot: directory, cwd: root, env, timeoutMs: 90000, onLine: line => logs.push(line) })
   if (['exact-first-read', 'mote-composer', 'responsive-primary-workfaces', 'compact-navigation', 'wide-agent-workface', 'spatial-resources', 'chat-start', 'goal-recovery', 'terminal-restore', 'mote-discussion-restore', 'mote-groups'].includes(subset) && !process.argv.includes('--positions-only') && JSON.parse(await fs.readFile(path.join(directory, 'renderer-result.json'), 'utf8')).passed) {
     receipt.restartProcess = await runProbeProcess(require('electron'), [path.join(fixture, 'product-main.cjs'), productPage, directory, subset, 'restore'],
@@ -351,7 +367,7 @@ if (privateServer) await new Promise(resolve => privateServer.close(resolve))
 receipt.compiled = Object.fromEntries(await Promise.all((await fs.readdir(compiled)).map(async file => [file, sha(await fs.readFile(path.join(compiled, file)))])))
 await fs.writeFile(path.join(directory, 'receipt.json'), JSON.stringify(receipt, null, 2) + '\n')
 await fs.rm(compiled, { recursive: true, force: true })
-if (receipt.process?.exitConfirmed === true && (['pending-delivery', 'mailbox-current-observation'].includes(receipt.captureSubset) ||
+if (receipt.process?.exitConfirmed === true && (['pending-delivery', 'mailbox-current-observation', 'topic-directory-search', 'topic-directory-rework', 'topic-directory-placeholders', 'topic-directory-confidence-order'].includes(receipt.captureSubset) ||
     receipt.captureSubset === 'exact-first-read' && receipt.restartProcess?.exitConfirmed === true)) {
   await fs.rm(path.join(directory, 'userData'), { recursive: true, force: true })
   receipt.profileCleanup = { removed: true, reason: 'Private OS process exit confirmed; original raw evidence retained.' }

@@ -6,6 +6,16 @@
 
 Run `node apps/mobile/scripts/fixtures/mobile-product-redesign/capture-ui.mjs` from the repository root. `--baseline` records missing current-product actions while retaining the actual fallback selection as a baseline; it never signs candidate completion. The command prints a private receipt beneath `.tmp/mobile-product-redesign/`.
 
+`--topic-directory-search` 在真实 MobileApp 的未展开分类中查找位于原目录末尾的 Topic。两组同名分类按原 Space 归属区分。采集读取中、部分、未知、确认无命中、直接命中及原工作面，触摸清除及重查保原输入焦点。受控公共回执保留精确请求及返回事实，单次搜索只读一次跨分类目录。`--mutation=topic-search-only-open-branches` 用错误分类取代原全目录调用，实际产品必须在冷查询断言失败。公共服务与编译 CLI 的原目录缺口回执另由 `topic-knowledge-owner.test.ts` 验证。
+
+`--topic-directory-rework` 补测空查询的分类首次加载与重查、首次全目录部分回执中已读分类命中的保留，以及标题和摘要都相同的 Topic 如何用原分类来源区分。实际点击后核对保存的分类和 Topic 标识，窄屏与宽屏复拍并核对按键、返回和调整窗口均未新增原查询读取。宽屏保留打开的原工作面时再次遇到分类缺口，重查只补原分类读，原工作面仍挂载且可见。
+
+`--topic-directory-placeholders` 在实际 MobileApp 上依次返回同源 Topic 与 Category 的失败占位，再成功重查，核对保留的文案、原错误、原工作面和更新后的搜索标题。
+
+`--topic-directory-confidence-order` 在实际 MobileApp 并发读取分类和全目录，先释放全目录的失败占位，再释放原分类的成功确认。用 `--topic-confidence-scope-first` 交换回执顺序。两种顺序都核对旧关键词、当前覆盖、保留错误的准确结果，以及再次打开时原讨论工作面的 DOM 和位置。
+
+同一夹具加 `--topic-latest-readable` 验证镜像顺序。原分类先确认旧文案，全目录随后确认新文案，再次查找时全目录返回失败占位。验证新词依然命中、原错误仍可读、旧词失去匹配，实触打开原工作面且无额外的分类或目录读取。
+
 `--pending-delivery` 从真实 MobileApp 恢复已有对话，在私有 Chromium 中通过触摸显式发送，分别收到类型化的已保存等待与结果未知回执。390×844 和 320×480 采集明暗下的等待条目开合，两种短屏都实际触摸滚动并打开原回执与技术资料。键盘验证披露焦点，再采集未知回执和通信记录中的等待及终端字节确认。检查正文在短状态之前、原 operation／Session／Run 和后写草稿持续保留。开合没有查询输入或发起发送、接回、停止和运行控制。显式核对只查询原输入 key。受控 SDK 回执只证明客户端消费与操作边界。样式与原回执事实来自 [Message Tool 的等待与失败说明](../../../../../docs/design/presentation/agent-capabilities-and-messaging.md#message-tool-的等待与失败说明)。
 
 `--mailbox-current-observation` 在真实 MobileApp 打开通信记录。私有 SDK 先返回已停止的原回执，再在同一回执带入 typed `admissionFailure`，最后恢复。640 深色键盘与 320 浅色触摸均检查原行正文、既有确认、同一身份、只读刷新和保留草稿。原 Core 生成和公开 Hosted RPC 到消费者的事实另由挂载用例验证。

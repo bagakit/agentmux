@@ -36,6 +36,62 @@ async function fixture() {
 }
 
 describe('Topic knowledge content owner uses original files and Core membership', () => {
+  it('preserves original directory coverage issues alongside confirmed Topics through RPC and the shipping CLI', async () => {
+    const f = await fixture(), socketPath = join(f.root, 'partial.sock')
+    const server = new AgentMuxControlServer({ socketPath, spatialState: f.state, coreClients: () => [], topics: f.owner })
+    servers.push(server); await server.start()
+    const topicId = 'view:directory-coverage'
+    await f.owner.call('topic.create', { topicId, title: 'Readable topic' })
+    const motes = scratchTopicStorageRoots(f.workspace.path).motes
+    await mkdir(motes, { recursive: true })
+    const brokenEntry = join(motes, '1234567890abcdef')
+    await writeFile(brokenEntry, 'The short Mote directory is temporarily unreadable.')
+    const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
+    try {
+      const env = objectCliEnvironment(f.root, { AGENTMUX_RPC_ENDPOINT: 'unix:' + socketPath })
+      const result = await client.call('topic.ls', {})
+      expect(result.topics.map(value => value.topicId)).toEqual([topicId])
+      expect(result.unavailable).toEqual([expect.objectContaining({ code: 'TOPIC_SCOPE_UNCONFIRMED', message: expect.stringContaining('1234567890abcdef: The short Mote path is not a regular object.') })])
+      const listed = await runCompiledObjectCli(['topic', 'ls'], env)
+      expect(listed.code, listed.stderr).toBe(0)
+      expect(JSON.parse(listed.stdout).result).toEqual(result)
+      const help = await runCompiledObjectCli(['topic', 'ls', '--help'], env)
+      expect(help.stdout).toContain('Retry the same scope')
+      await rm(brokenEntry)
+      expect(await client.call('topic.ls', {})).toEqual({ topics: result.topics, unavailable: [] })
+    } finally { await client.dispose() }
+  }, 30000)
+
+  it('reports same-source Topic and Category placeholders through public RPC until their files recover', async () => {
+    const f = await fixture(), socketPath = join(f.root, 'placeholders.sock')
+    const server = new AgentMuxControlServer({ socketPath, spatialState: f.state, coreClients: () => [], topics: f.owner })
+    servers.push(server); await server.start()
+    const topicId = 'view:retained-original'
+    const { category } = await f.owner.call('topic.category.create', { categoryId: CATEGORY, title: 'Original category' })
+    const { topic } = await f.owner.call('topic.create', { topicId, title: 'Original topic', categoryId: CATEGORY })
+    const categoryFile = join(category.directoryPath, 'category.md'), topicFile = join(topic.directoryPath, 'topic.md')
+    await rm(categoryFile); await rm(topicFile)
+    const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
+    try {
+      const categories = await client.call('topic.category.ls', {})
+      const topics = await client.call('topic.ls', {})
+      const categoryOrigin = { categoryId: CATEGORY, hostId: category.hostId, spaceId: category.spaceId, directoryPath: category.directoryPath }
+      const topicOrigin = { topicId, hostId: topic.hostId, zoneId: topic.zoneId, directoryPath: topic.directoryPath, categorySpaceIds: [category.spaceId] }
+      expect(categories.categories).toContainEqual(expect.objectContaining({ ...categoryOrigin, title: CATEGORY, revision: null, readError: expect.any(String) }))
+      expect(categories.unavailable).toContainEqual(expect.objectContaining({ source: CATEGORY }))
+      expect(topics.topics).toContainEqual(expect.objectContaining({ ...topicOrigin, title: topicId, summary: '', readError: expect.stringContaining('topic.md') }))
+      expect(topics.unavailable).toContainEqual(expect.objectContaining({ source: topicId }))
+      await writeFile(categoryFile, '# Recovered category\n')
+      await writeFile(topicFile, '# Recovered topic\n\nRecovered summary.\n')
+      const recoveredCategories = await client.call('topic.category.ls', {})
+      const recoveredTopics = await client.call('topic.ls', {})
+      expect(recoveredCategories.categories).toContainEqual(expect.objectContaining({ ...categoryOrigin, title: 'Recovered category' }))
+      expect(recoveredCategories.unavailable).toEqual([])
+      expect(recoveredTopics.topics).toContainEqual(expect.objectContaining({ ...topicOrigin, title: 'Recovered topic', summary: 'Recovered summary.' }))
+      expect(recoveredTopics.unavailable).toEqual([])
+    } finally { await client.dispose() }
+  })
+
   it('round trips new short Category, Topic and entry IDs through original files, public RPC and the shipping CLI beside old IDs', async () => {
     const f = await fixture(), socketPath = join(f.root, 'short-ids.sock')
     const server = new AgentMuxControlServer({ socketPath, spatialState: f.state, coreClients: () => [], topics: f.owner })
