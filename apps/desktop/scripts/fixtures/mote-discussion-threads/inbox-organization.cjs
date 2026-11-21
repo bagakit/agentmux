@@ -114,10 +114,13 @@ module.exports = async ({ win, panel, read, until, click, type, capture, theme, 
   await click('js:' + section)
   await until(localPlacement + '.hidden', 'Collapsed section hides its own original entries')
   assert.equal(await read(groupPlacement + '.hidden'), false)
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: 20, y: 20 })
+  await read('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
   const footerButton = await read(`(() => {
     const button = ${panel}.querySelector('.mote-chooser__actions [aria-label="新建分组"]'), r = button.getBoundingClientRect();
     return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)}
   })()`)
+  await until(`!!document.elementFromPoint(${footerButton.x}, ${footerButton.y})?.closest('[aria-label="新建分组"]')`, 'The newly laid out footer owns the pointer target')
   win.webContents.sendInputEvent({ type: 'mouseMove', ...footerButton })
   await until(panel + '.querySelector("[role=tooltip]")?.textContent === "新建分组"', 'Actual hover exposes the rail action')
   await capture('inbox-organized-narrow-light')
