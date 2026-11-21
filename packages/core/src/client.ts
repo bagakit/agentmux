@@ -3684,18 +3684,23 @@ export class AgentMuxClient {
     if (previous && history) descriptor = { ...descriptor, history: { ...history, nativeHandle: history.previousNativeHandle! } }
     const source = selected ?? (descriptor.history?.nativeHandle?.kind === 'provider'
       ? { providerId: descriptor.history.nativeHandle.providerId, nativeSessionId: descriptor.history.nativeHandle.sessionId } : undefined)
+    const captureInputCut = async () => {
+      try { return { inputJournal: await this.syncInputConversation(input.agentSessionId, options.signal) } }
+      catch (error) {
+        options.signal?.throwIfAborted()
+        const failure = { code: 'AGENT_INPUT_CONVERSATION_UNCONFIRMED', message: error instanceof Error ? error.message : String(error) }
+        // A capture failure cannot move the original input birth past a later
+        // sharing cut. Preserve the independently readable journal frontier.
+        try { return { inputJournal: await this.messageQueue.readConversationInputCut(input.agentSessionId), failure } }
+        catch { return { failure } }
+      }
+    }
+    let captureInput: ReturnType<typeof captureInputCut> | undefined
     return { reference, port: { state: this.conversationReadState, descriptor, nativeRecordAvailable: source ? typeof this.providers.list().find(provider => provider.id === source.providerId)?.readSessionHistoryRecord === 'function' : false, readHostId: input.hostId, ...(options.signal ? { signal: options.signal } : {}),
       captured: async query => {
-        let inputJournal: import('./agent-input-conversation.js').AgentInputJournalCut | undefined
-        let failure: { code: string; message: string } | undefined
-        try { inputJournal = await this.syncInputConversation(input.agentSessionId, options.signal) }
-        catch (error) {
-          options.signal?.throwIfAborted()
-          failure = { code: 'AGENT_INPUT_CONVERSATION_UNCONFIRMED', message: error instanceof Error ? error.message : String(error) }
-          // A capture failure cannot move the original input birth past a later
-          // sharing cut. Preserve the independently readable journal frontier.
-          try { inputJournal = await this.messageQueue.readConversationInputCut(input.agentSessionId) } catch { /* The precise input source gap remains visible. */ }
-        }
+        // The opening cut and its bounded page use the same original input
+        // journal observation, including any uncertainty at that cut.
+        const { inputJournal, failure } = await (captureInput ??= captureInputCut())
         const page = await this.store.readCapturedHistory(input.agentSessionId, query)
         return { ...page, stream: { ...page.stream, ...(inputJournal ? { inputJournal } : {}), gaps: [...page.stream.gaps, ...(failure ? [failure] : [])] } }
       },
@@ -3815,12 +3820,13 @@ export class AgentMuxClient {
       if (!input.view) {
         try { native = await this.observeSessionHistory(input.agentSessionId, value => onNative(value), { signal: controller.signal }) }
         catch (error) { controller.signal.throwIfAborted(); nativeFailure = { error } }
-        owner = await this.conversationReader(input, { signal: controller.signal })
+        owner = await this.conversationReader(native ? { ...input, nativeSource: native.source } : input, { signal: controller.signal })
       }
-      const cut = await cutUnifiedConversation(ref, owner.port)
-      const scope = input.view ? this.conversationReadState.scope(input.view, ref, cut.scope) : cut.scope
+      // A qualified watch follows the read's signed scope and coverage. It
+      // cannot acquire another current source or take a new cut on its behalf.
+      const { scope, coverage } = input.view ? this.conversationReadState.observation(input.view, ref) : await cutUnifiedConversation(ref, owner.port)
       opening = parseConversationWatchOpening({ hostId: input.hostId, agentSessionId: input.agentSessionId, sourceHostId: ref.hostId, scope,
-        coverage: cut.coverage.filter(value => scope.sources.some(source => isDeepStrictEqual(source, value.source))) }, input)
+        coverage }, input)
       const source = opening.scope.sources.find(s => s.kind === 'native')
       if (source?.kind === 'native') {
         const checkpointCoverage = opening.coverage
@@ -3840,8 +3846,8 @@ export class AgentMuxClient {
             else emit({ ...ref, sourceHostId: ref.hostId, source, kind: observation.kind })
           }
           if (nativeFailure) throw nativeFailure.error
-          if (!native) native = await this.observeSessionHistory(input.agentSessionId, onNative, { signal: controller.signal, ...(owner.port.descriptor.history?.nativeHandle?.kind === 'provider' &&
-            source.nativeSessionId === owner.port.descriptor.history.previousNativeHandle?.sessionId ? { nativeSource: 'previous' as const } : {}) })
+          if (!native) native = await this.watchSessionHistory(input.agentSessionId, onNative, { signal: controller.signal, ...(owner.port.descriptor.history?.nativeHandle?.kind === 'provider' &&
+            source.nativeSessionId === owner.port.descriptor.history.previousNativeHandle?.sessionId ? { nativeSource: 'previous' as const } : {}) }, source)
           if (native.source.providerId !== source.providerId || native.source.nativeSessionId !== source.nativeSessionId) {
             native.dispose(); native = undefined
             throw new AgentMuxError('The native observation resolved another source. Its accepted scope and records are retained; explicitly refresh to inspect the current source.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
@@ -4170,7 +4176,7 @@ export class AgentMuxClient {
     purpose: 'read' | 'observe',
     source?: AgentSessionHistorySource
   ): Promise<NativeHistoryBinding> {
-    if (purpose === 'read' && !options.refreshNativeSource && !options.nativeSource) {
+    if ((purpose === 'read' || source) && !options.refreshNativeSource && !options.nativeSource) {
       const active = this.activeNativeHistoryBinding(agentSessionId, source)
       if (active) {
         const executorOptions = await this.sessionExecutorOptions(active.session, options, agentSessionId)
@@ -4725,6 +4731,11 @@ export class AgentMuxClient {
     listener: (observation: AgentSessionHistoryObservation) => void,
     options: AgentSessionHistoryObservationOptions = {}
   ): Promise<AgentSessionHistoryObservationHandle> {
+    return this.watchSessionHistory(agentSessionId, listener, options)
+  }
+
+  private async watchSessionHistory(agentSessionId: string, listener: (observation: AgentSessionHistoryObservation) => void,
+    options: AgentSessionHistoryObservationOptions, exact?: AgentSessionHistorySource): Promise<AgentSessionHistoryObservationHandle> {
     if (this.providerReadsDisposed) throw new AgentMuxError('History observer client was disposed.', 'AGENT_SESSION_HISTORY_CANCELLED')
     options.signal?.throwIfAborted()
     const invocation = {
@@ -4734,17 +4745,23 @@ export class AgentMuxClient {
       ...(options.env === undefined ? {} : { env: { ...options.env } })
     }
     // Missing overrides and explicit empty overrides have different Executor-owner semantics.
-    const key = JSON.stringify([agentSessionId, invocation.nativeSource ?? null, invocation.commandOverride ?? null, invocation.args ?? null,
-      invocation.env === undefined ? null : Object.entries(invocation.env).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)])
+    const owner = [agentSessionId, invocation.nativeSource ?? null, invocation.commandOverride ?? null, invocation.args ?? null,
+      invocation.env === undefined ? null : Object.entries(invocation.env).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)]
+    const currentKey = JSON.stringify(owner), current = this.historyObservationPool.source(currentKey)
+    const key = exact ? JSON.stringify([...owner, exact.providerId, exact.nativeSessionId]) : currentKey
+    // A view can borrow a known-same physical watch, but owns its own key.
+    // Releasing the last current subscriber lets a later Current probe discover again.
+    const reuse = exact && current?.providerId === exact.providerId && current.nativeSessionId === exact.nativeSessionId ? currentKey : undefined
     return await this.historyObservationPool.observe(key, listener, options.signal, (signal, notify, released) =>
-      this.acquireSessionHistoryObservation(agentSessionId, notify, { ...invocation, signal }, released))
+      this.acquireSessionHistoryObservation(agentSessionId, notify, { ...invocation, signal }, released, exact), reuse)
   }
 
   private async acquireSessionHistoryObservation(
     agentSessionId: string,
     listener: (observation: AgentSessionHistoryObservation) => void,
     options: AgentSessionHistoryObservationOptions,
-    onRelease: (reason: unknown) => void
+    onRelease: (reason: unknown) => void,
+    exact?: AgentSessionHistorySource
   ): Promise<AgentSessionHistoryObservationHandle> {
     options.signal?.throwIfAborted()
     const controller = new AbortController()
@@ -4791,7 +4808,7 @@ export class AgentMuxClient {
       }
     }
     try {
-      const binding = await Promise.race([this.nativeHistoryBinding(agentSessionId, options, controller.signal, 'observe'), cancelled])
+      const binding = await Promise.race([this.nativeHistoryBinding(agentSessionId, options, controller.signal, 'observe', exact), cancelled])
       const { session, provider, handle, matches } = binding
       options = { ...options, ...binding.executorOptions }
       if (!provider.observeSessionHistory) {

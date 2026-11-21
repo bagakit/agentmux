@@ -16,12 +16,14 @@ export type ConversationProcessDetailReader = (anchor: ConversationVersionedAnch
 type Operation = ConversationViewOperation
 export type ConversationSourceRead = { reference: ConversationRef; nativeSource: NonNullable<ConversationTimelineReadInput['nativeSource']> }
 type Selection = Pick<ConversationTimelineReadInput, 'nativeSource' | 'record' | 'anchor' | 'limit' | 'preserveCurrent'>
-type ViewReadOptions = ConversationReadOptions & { background?: boolean }
+type ViewReadOptions = ConversationReadOptions & { background?: boolean; sourceSupplement?: {
+  source: CurrentSourceObservation; capturedKey: string; transfer(): void
+} }
 type ObservedConversation = { view: ConversationWindowSnapshot['window']['view']; frame: ReturnType<typeof conversationDiagnosticFrame> }
 type PendingFrame = { snapshot: ConversationWindowSnapshot; historical: boolean; operation: Operation; selection: Selection;
   admission?: { accept(): void; cancel(): void } }
 type PreparedObservation = { install(): void; dispose(): void }
-type CurrentSourceObservation = { detachFromRead(): void; dispose(): void }
+type CurrentSourceObservation = { ready: Promise<ConversationObservationHandle | undefined>; intent: number; detachFromRead(): void; dispose(): void }
 type ReadAttempt = { id: string; operation: Operation; background: boolean; superseded: boolean; error: Error | null }
 type RetainedFrame = { client: ConversationViewClient; key: string; snapshot: ConversationWindowSnapshot; historical: boolean; pending: PendingFrame | null; releaseView(): void }
 type ViewState = { snapshot: ConversationWindowSnapshot | null; loading: boolean; operation: Operation | null; sourceRead: ConversationSourceRead | null; error: Error | null; errorOperation: Operation | null; sourceError: Error | null; observationError: Error | null; held: boolean; historical: boolean; newerAvailable: boolean }
@@ -59,6 +61,14 @@ function sourceReadError(snapshot: ConversationWindowSnapshot): Error | null {
   if (!failures.length) return null
   const message = failures.map(source => `${source.source.kind === 'captured' ? 'Captured' : 'Native'} conversation could not be read: ${source.gaps.map(gap => gap.message).join(' ')}`).join(' ')
   return Object.assign(new Error(`${message} Existing messages remain available.`), { code: 'AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE' })
+}
+
+function observedNativeSource(opening: ConversationObservationHandle | undefined, ref: ConversationRef & { sourceHostId: string }) {
+  if (!opening || opening.closed.aborted || opening.hostId !== ref.hostId || opening.sourceHostId !== ref.sourceHostId || opening.agentSessionId !== ref.agentSessionId) return
+  const source = opening.scope.sources.find(value => value.kind === 'native')
+  if (!source || source.kind !== 'native') return
+  const coverage = opening.coverage.find(value => conversationSourceKey(value.source) === conversationSourceKey(source))
+  if (coverage && coverage.current !== 'unavailable' && coverage.current !== 'unsupported') return source
 }
 
 function wouldLoseReadRecords(prior: ConversationWindowSnapshot, next: ConversationWindowSnapshot): boolean {
@@ -143,6 +153,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     const note = (event: ConversationDiagnosticEvent) => recorder?.record(event)
     const flush = (trigger: 'progress' | 'held' | 'failure' | 'recovered' | 'release') => recorder?.flush(trigger)
     let attempts = 0, watches = 0
+    let currentIntent = 0, sourceNotice: Error | null = null
     let firstViewWatch: { viewId: string; controller: AbortController } | null = null
     const retireFirstViewWatch = (replacementViewId: string) => {
       if (firstViewWatch && firstViewWatch.viewId !== replacementViewId) firstViewWatch.controller.abort()
@@ -161,6 +172,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       ? { ...value, loading: true, operation: parked ? 'resume' : 'latest', sourceRead: null } : { ...empty(), loading: true, operation: 'latest' })
     const signal = current.controller.signal
     const alive = () => owner.current === current && !signal.aborted
+    const reportObservationError = (observationError: Error | null) => setState(value => ({ ...value, observationError: observationError ?? sourceNotice }))
     let publishedDeferral: { reason: ReadingDiagnosticReason; operation: Operation; attemptId: string | null; watchId: string | null; windowId: string | undefined; revision: number | undefined } | null = null
     const deferred = (operation: Operation, reason: ReadingDiagnosticReason) => {
       const next = { reason, operation, attemptId: current.attempt?.id ?? null, watchId: current.diagnosticWatchId, windowId: current.snapshot?.window.id, revision: current.snapshot?.window.revision }
@@ -194,6 +206,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
     }
     const watchError = (failures: Map<string, Error>) => failures.size
       ? Object.assign(new Error([...failures.values()].map(error => error.message).join(' ')), { code: ([...failures.values()][0] as Error & { code?: string }).code }) : null
+    const reportSourceNotice = (message: string) => {
+      sourceNotice = Object.assign(new Error(message), { code: 'AGENT_SESSION_HISTORY_SOURCE_CHANGED' })
+      reportObservationError(watchError(current.failures))
+    }
     const bind = async (snapshot: ConversationWindowSnapshot, isCurrent: () => boolean, recover: boolean, attemptId: string,
       requestSignal: AbortSignal, deferInstallation: boolean): Promise<PreparedObservation | undefined> => {
       if (current.handle && !current.handle.closed.aborted && current.observed?.frame.windowId === snapshot.window.id && !(recover && current.failures.size)) return
@@ -228,7 +244,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             flush('failure')
             current.unavailable++
             failures.set(conversationSourceKey(observation.source), Object.assign(new Error(observation.message), { code: observation.code }))
-            if (!opening) setState(value => ({ ...value, observationError: watchError(failures) }))
+            if (!opening) reportObservationError(watchError(failures))
           } else {
             note({ phase: 'invalidation-received', watchId, ...frame, sourceHostId: observation.sourceHostId,
               ...conversationDiagnosticSource(observation.source) })
@@ -237,7 +253,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
             // unrelated captured update cannot clear a native observation gap.
             failures.delete(conversationSourceKey(observation.source))
             if (!opening) {
-              setState(value => ({ ...value, observationError: watchError(failures),
+              setState(value => ({ ...value, observationError: watchError(failures) ?? sourceNotice,
                 newerAvailable: current.historical || current.held || value.newerAvailable }))
               schedule()
             }
@@ -271,7 +287,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
         note({ phase: 'watch-closed', watchId, attemptId, reason: 'source-unavailable', ...conversationDiagnosticFrame(snapshot) })
         dispose()
         for (const [source, error] of failures) current.failures.set(source, error)
-        setState(value => ({ ...value, observationError: watchError(current.failures) }))
+        reportObservationError(watchError(current.failures))
         return
       }
       const installed = handle
@@ -281,7 +297,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           const error = errorOf(installed.closed.reason ?? 'The original conversation observation ended before presentation.')
           dispose()
           note({ phase: 'watch-closed', watchId, reason: 'source-unavailable', ...frame }); flush('failure')
-          setState(value => ({ ...value, observationError: error }))
+          reportObservationError(error)
           reconnect()
           return
         }
@@ -290,7 +306,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
         current.handle = installed; current.observed = { view: snapshot.window.view, frame }; current.failures = failures
         current.diagnosticWatchId = watchId
         note({ phase: 'watch-opened', watchId, attemptId, ...conversationDiagnosticFrame(snapshot) })
-        setState(value => ({ ...value, observationError: watchError(failures) }))
+        reportObservationError(watchError(failures))
         current.retryDelay = 100
         if (current.retryTimer) { clearTimeout(current.retryTimer); current.retryTimer = null }
         if (oldHandle && oldWatchId) note({ phase: 'watch-closed', watchId: oldWatchId, reason: 'navigation', ...oldObserved?.frame })
@@ -299,7 +315,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           if (alive() && current.handle === installed) {
             note({ phase: 'watch-closed', watchId, reason: 'source-unavailable', ...frame })
             flush('failure')
-            setState(value => ({ ...value, observationError: errorOf(installed.closed.reason ?? 'Conversation observation ended. The original window remains available.') }))
+            reportObservationError(errorOf(installed.closed.reason ?? 'Conversation observation ended. The original window remains available.'))
             reconnect()
           }
         }, { once: true })
@@ -309,33 +325,63 @@ export function useConversationView(client: ConversationViewClient | null, refer
       if (deferInstallation) return prepared
       prepared.install()
     }
-    const openFirstViewWatch = async (snapshot: ConversationWindowSnapshot, attemptId: string, source: CurrentSourceObservation | undefined) => {
+    const qualifyFirstSource = async (seed: Pick<ConversationWindowSnapshot, 'hostId' | 'sourceHostId' | 'agentSessionId' | 'scope'>,
+      source: CurrentSourceObservation, watch: Promise<unknown>) => {
+      let transferred = false
+      try {
+        const discovered = await source.ready
+        const accepted = current.snapshot
+        const next = observedNativeSource(discovered, seed)
+        if (!next || !discovered || !alive() || !accepted || accepted.sourceHostId !== seed.sourceHostId ||
+          accepted.scope.sources.length !== seed.scope.sources.length || !accepted.scope.sources.every(value =>
+            seed.scope.sources.some(original => conversationSourceKey(value) === conversationSourceKey(original)))) return
+        const original = seed.scope.sources.find(value => value.kind === 'native')
+        if (original && conversationSourceKey(original) === conversationSourceKey(next)) return
+        const captured = seed.scope.sources.find(value => value.kind === 'captured')
+        const capturedKey = captured ? conversationSourceKey(captured) : null
+        if (!original && capturedKey && source.intent === currentIntent && !current.historical && !current.held &&
+          discovered.scope.sources.some(value => conversationSourceKey(value) === capturedKey)) {
+          // Use the page and cut of the newly confirmed source through normal
+          // admission. Discovery cannot supply the visible records or selection.
+          await read('latest', { nativeSource: { providerId: next.providerId, nativeSessionId: next.nativeSessionId } }, false,
+            { sourceSupplement: { source, capturedKey, transfer() { transferred = true } } })
+          return
+        }
+        reportSourceNotice('The current native conversation differs from this window. Read Current to switch sources; the original records are retained.')
+      } finally {
+        await watch
+        if (!transferred) source.dispose()
+      }
+    }
+    const openFirstViewWatch = (snapshot: ConversationWindowSnapshot, attemptId: string, source: CurrentSourceObservation | undefined) => {
+      const { hostId, sourceHostId, agentSessionId, scope } = snapshot
+      const frame = conversationDiagnosticFrame(snapshot)
       const opening = { viewId: snapshot.window.id, controller: new AbortController() }
       firstViewWatch = opening
       const isCurrentView = () => alive() && firstViewWatch === opening && !opening.controller.signal.aborted
-      try {
-        await bind(snapshot, isCurrentView, false, attemptId, opening.controller.signal, false)
-      } catch (error) {
+      const watch = bind(snapshot, isCurrentView, false, attemptId, opening.controller.signal, false).catch(error => {
         if (isCurrentView()) {
-          note({ phase: 'watch-unavailable', reason: diagnosticErrorReason(error), ...conversationDiagnosticFrame(snapshot) }); flush('failure')
-          setState(value => ({ ...value, observationError: errorOf(error) })); reconnect()
+          note({ phase: 'watch-unavailable', reason: diagnosticErrorReason(error), ...frame }); flush('failure')
+          reportObservationError(errorOf(error)); reconnect()
         }
-      } finally {
+      }).finally(() => {
         const settle = isCurrentView()
         if (firstViewWatch === opening) firstViewWatch = null
-        source?.dispose()
         if (settle && current.dirty) schedule()
-      }
+      })
+      return source ? qualifyFirstSource({ hostId, sourceHostId, agentSessionId, scope }, source, watch) : watch
     }
     const read = (kind: Operation, selection: Selection = {}, recoverObservation = false, readOptions: ViewReadOptions = {}): Promise<void> => {
       if (!alive() || readOptions.signal?.aborted) return Promise.resolve()
       if (current.inFlight && (kind === 'changes' || kind === 'resume')) {
         // The cancelled page may already have advanced its Core view. A fresh
         // window of the accepted native source avoids reusing that stale cut.
-        if (kind === 'changes' && canYieldBackfill()) return read('reopen')
+        if (kind === 'changes' && canYieldBackfill()) return read('reopen', {}, false, { background: true })
         deferred(kind, 'in-flight'); return current.inFlight
       }
       if (kind !== 'latest' && !current.snapshot || kind === 'older' && !current.snapshot?.window.navigation.older || kind === 'newer' && !current.snapshot?.window.navigation.newer) return Promise.resolve()
+      if (kind !== 'changes' && kind !== 'resume' && !readOptions.background && !readOptions.sourceSupplement) currentIntent++
+      if (kind === 'latest' && sourceNotice) { sourceNotice = null; reportObservationError(watchError(current.failures)) }
       // An explicit navigation replaces only the related read, never its Run or
       // accepted frame. A late superseded reply cannot bind or commit a window.
       if (current.attempt && current.inFlight && !current.attempt.superseded) {
@@ -400,27 +446,35 @@ export function useConversationView(client: ConversationViewClient | null, refer
             // confirmed locator that could not yet be saved. Keep it alive
             // through this same consumer's current read→view-watch handoff.
             const sourceController = new AbortController()
+            const sourceSignal = AbortSignal.any([sourceController.signal, signal])
             const abortSource = () => sourceController.abort(requestSignal.reason)
             const detachFromRead = () => requestSignal.removeEventListener('abort', abortSource)
             let sourceHandle: ConversationObservationHandle | undefined
             requestSignal.addEventListener('abort', abortSource, { once: true })
-            currentSource = { detachFromRead, dispose: () => {
+            const ready = awaitObservation(client.observeConversation(ref, observation => {
+              if (!isCurrent()) return
+              if (observation.kind === 'unavailable') reportObservationError(Object.assign(new Error(observation.message), { code: observation.code }))
+              else current.dirty = true
+            }, { signal: sourceSignal }), sourceSignal).then(handle => {
+              if (sourceSignal.aborted) { handle.dispose(); return undefined }
+              sourceHandle = handle
+              return handle
+            }, error => {
+              // Observation uncertainty cannot take away retained saved reads.
+              if (isCurrent()) reportObservationError(errorOf(error))
+              return undefined
+            })
+            currentSource = { ready, intent: currentIntent, detachFromRead, dispose: () => {
               detachFromRead()
               if (sourceHandle) sourceHandle.dispose()
               else sourceController.abort()
             } }
-            try {
-              sourceHandle = await awaitObservation(client.observeConversation(ref, observation => {
-                if (!isCurrent()) return
-                if (observation.kind === 'unavailable') {
-                  setState(value => ({ ...value, observationError: Object.assign(new Error(observation.message), { code: observation.code }) }))
-                } else current.dirty = true
-              }, { signal: sourceController.signal }), sourceController.signal)
-            } catch (error) {
-              if (!isCurrent()) return
-              // Observation uncertainty cannot take away retained saved reads.
-              setState(value => ({ ...value, observationError: errorOf(error) }))
-            }
+            // Explicit Current can choose a newly discovered source. The
+            // first legal saved page is independent of that discovery.
+            const observedCurrent = prior ? await ready : undefined
+            const source = prior ? observedNativeSource(observedCurrent, prior) : undefined
+            if (source) request.nativeSource = { providerId: source.providerId, nativeSessionId: source.nativeSessionId }
+            if (!isCurrent()) return
           }
           let assembly: ConversationWindowAssembly | undefined, cursor: string | undefined
           let more = false
@@ -448,6 +502,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
             cursor = page.nextCursor
           } while (true)
           if (!isCurrent() || !complete) return
+          const supplement = readOptions.sourceSupplement
+          if (supplement && !complete.scope.sources.some(value => conversationSourceKey(value) === supplement.capturedKey)) {
+            reportSourceNotice('The captured conversation changed while opening the current native source. The original records are retained; read Current to switch.')
+            return
+          }
           if (selection.record && !complete.units.some(unit => unit.records.some(record => record.id === conversationRecordId(selection.record!))))
             throw Object.assign(new Error('The requested original record is absent from this complete location window. The displayed window is retained.'), { code: 'CONTROL_PROTOCOL_ERROR' })
           note({ phase: 'assembly-complete', attemptId: attempt.id, operation: kind, ...conversationDiagnosticFrame(complete) })
@@ -464,11 +523,11 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // that gap would remove records the reader already had.
           if (sourceError && prior && (kind === 'reopen' || kind === 'latest') && wouldLoseReadRecords(prior, complete)) throw sourceError
           const cancellableRecord = Boolean(selection.record && readOptions.signal)
-          const publishBeforeWatch = kind === 'latest' && !prior && !selection.record && !request.anchor && !continuation
+          const publishBeforeWatch = kind === 'latest' && (!prior || Boolean(supplement)) && !selection.record && !request.anchor && !continuation
           try { if (!continuation && !publishBeforeWatch && firstViewWatch?.viewId !== complete.window.id) prepared = await bind(complete, isCurrent, recoverObservation || kind === 'resume', attempt.id, requestSignal, cancellableRecord) }
           catch (error) { if (isCurrent()) {
             note({ phase: 'watch-unavailable', reason: diagnosticErrorReason(error), ...conversationDiagnosticFrame(complete) }); flush('failure')
-            setState(value => ({ ...value, observationError: errorOf(error) })); reconnect()
+            reportObservationError(errorOf(error)); reconnect()
           } }
           if (!isCurrent()) return
           current.snapshot = complete
@@ -546,8 +605,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // The first watch follows the accepted view while reading may advance its pages.
           // Keep the original source witness through the handoff, independent of later reads.
           if (publishBeforeWatch) {
-            const originalSource = currentSource
+            const originalSource = currentSource ?? supplement?.source
             currentSource = undefined
+            supplement?.transfer()
             originalSource?.detachFromRead()
             void openFirstViewWatch(complete, attempt.id, originalSource)
           }
@@ -583,7 +643,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           current.inFlight = null
           current.attempt = null
           setState(value => ({ ...value, loading: false, operation: null, sourceRead: null }))
-          if (reopenExpired) void read('reopen')
+          if (reopenExpired) void read('reopen', {}, false, { background: true })
           else if (current.dirty) schedule()
         }
       })()

@@ -63,10 +63,13 @@ export class ConversationReaderState {
     if (view.hostId !== ref.hostId || view.agentSessionId !== ref.agentSessionId || !same(view.scope, scope)) return fail('The original temporary reading window changed scope. Retain its displayed originals and exact anchor.')
     return view
   }
-  scope(token: string, ref: ConversationRef, available: ConversationFrontier['scope']): ConversationFrontier['scope'] {
+  observation(token: string, ref: ConversationRef): Pick<ConversationCheckpointPage, 'scope' | 'coverage'> {
     const cursor = decode(token, ref, 'inspect')
-    if (!cursor.viewId || !cursor.scope.sources.every(source => available.sources.some(value => same(source, value)))) return fail('The observation names another original reading scope.')
-    return this.get(cursor.viewId, ref, cursor.scope).scope
+    if (!cursor.viewId) return fail('The observation does not name an original reading scope.')
+    const view = this.get(cursor.viewId, ref, cursor.scope)
+    const frame = [...view.snapshots.values()].find(snapshot => snapshot.acceptedWindow && snapshot.revision === view.revision)
+    if (!frame) return fail('The original reading window no longer has an accepted frame.', 'AGENT_CONVERSATION_VIEW_EXPIRED')
+    return { scope: view.scope, coverage: frame.coverage }
   }
   release(token: string, ref: ConversationRef): { viewId: string; released: boolean } {
     const cursor = decode(token, ref, 'inspect')
@@ -505,10 +508,11 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     state = { ...ref, version: 1, mode, scope: checkpoint.scope, checkpoint, ...(through ? {through} : {}), ...('recover' in input && input.recover ? { recover: input.recover } : {}), position: {} }
   } else if ('anchor' in input && input.anchor) state = { ...ref, version: 1, mode, scope: input.anchor.frontier.frontier.scope, checkpoint: input.anchor.frontier.frontier, anchor: input.anchor, position: {} }
   else {
-    const opening = await conversationCheckpoint(ref, port), checkpoint = opening.checkpoint.frontier
-    const captured = checkpoint.cuts.find(cut => cut.kind === 'captured')
-    state = { ...ref, version: 1, mode, scope: checkpoint.scope, checkpoint, position: captured?.kind === 'captured'
-      ? { capturedCut: { epoch: captured.epoch, sequence: captured.sequence } } : { capturedBefore: null } }
+    const { scope, position } = await discover(ref, port)
+    const checkpoint: ConversationFrontier = { ...ref, scope, cuts: position.capturedCut ? [{ kind: 'captured', ...position.capturedCut }] : [] }
+    // The native page establishes its own boundary. A nearby tail probe
+    // cannot qualify that page or consume records before it is read.
+    state = { ...ref, version: 1, mode, scope, checkpoint, position }
   }
   if (input.cursor || input.view) {
     const prior = input.cursor ? state : decode(inputView!, ref, 'inspect')
@@ -590,7 +594,13 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       }
       const records = indexAccepted()
       // History navigation adds older or evicted originals; the view keeps the frontier live reading reached.
-      const frontier = mode === 'inspect' && state.pageIndex !== undefined ? view.checkpoint : loaded.batch.end ?? state.checkpoint!
+      // A successful retry of the initial physical native page may establish the still-missing native cut.
+      let frontier = loaded.batch.end ?? state.checkpoint!
+      if (mode === 'inspect' && state.pageIndex !== undefined) {
+        const firstNativeCut = state.position.native === undefined && loaded.nativePage?.changesCursor && !view.checkpoint.cuts.some(cut => cut.kind === 'native')
+          ? frontier.cuts.find(cut => cut.kind === 'native') : undefined
+        frontier = firstNativeCut ? { ...view.checkpoint, cuts: [...view.checkpoint.cuts, firstNativeCut] } : view.checkpoint
+      }
       if (mode === 'inspect' && !state.anchor && !previousPosition?.live) {
         if (pageIndex > history.length) return fail('The original page position is not adjacent to this window.')
         const page = 'nativePage' in loaded ? loaded.nativePage : undefined
