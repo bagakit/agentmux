@@ -12,6 +12,7 @@ import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 import { GRAPHITE_THEME, mountThemeRuntime, previewTheme } from '@agentmux/client-ui/theme'
 import { semanticIconHref } from '@agentmux/client-ui/icons'
+import { goalFreshness } from '../src/renderer/src/lib/goal-freshness'
 import { workspaceProjectId } from '../src/renderer/src/lib/workspace-projects'
 import { GlobalBoardSurface } from '../src/renderer/src/components/GlobalBoardSurface'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -157,7 +158,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
   it.each([
     ['absent proposal', undefined, false], ['unconfirmed proposal', proposal, false], ['confirmed proposal', proposal, true],
   ] as const)('calls a done goal with %s unverified when no report exists', async (_label, alignment, confirmed) => {
-    await save(alignment, confirmed); await useAppStore.getState().updateDemand('goal', { status: 'done' }); await mount(); await click('Show finished')
+    await save(alignment, confirmed); await useAppStore.getState().updateDemand('goal', { status: 'done' }); await mount()
     expect([...container.querySelectorAll('[data-demand-id]')].map(node => node.getAttribute('data-demand-id'))).toEqual(['goal'])
     expect(next()).toBe('Marked done · No verification report')
     expect(container.querySelector(confirmed ? '[data-goal-grounding]' : alignment ? '[data-goal-confirm]' : '[data-goal-grill]')?.classList.contains('primary-button')).toBe(true)
@@ -547,4 +548,48 @@ it('opens the Goal card context menu and copies its original link without select
   expect(card.querySelectorAll(pulse)).toHaveLength(1)
   expect(working.previousElementSibling).toBe(card.querySelector(pulse))
   expect(card.querySelector('[data-ticket-state="waiting"]')).not.toBeNull()
+})
+
+it('Goal freshness keeps stale work visible and pages old finished records', async () => {
+  const now = Date.now(), day = 86_400_000
+  const archived = Array.from({ length: 21 }, (_, index) => `older-${index}`)
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now - 40 * day)
+  try {
+    await seedStoredDemand(owner, { id: 'stale-active', title: 'Stale active', status: 'in_progress' })
+    await seedStoredDemand(owner, { id: 'unverified', title: 'Still needs review', status: 'done' })
+    await seedStoredDemand(owner, { id: 'older-0', title: 'An accepted delivery', status: 'in_progress' })
+    await owner.proposeAlignment('older-0', proposal)
+    await owner.confirmAlignment('older-0', 1)
+    const saved = await owner.proposeGrounding('older-0', report())
+    await owner.acceptGrounding('older-0', 1, saved.demand.grounding!.submissionId, false, true)
+    for (const id of archived.slice(1)) await seedStoredDemand(owner, { id, title: id, status: 'cancelled' })
+    clock.mockReturnValue(now - 10 * day)
+    await seedStoredDemand(owner, { id: 'aging-active', title: 'Aging active', status: 'backlog' })
+  } finally { clock.mockRestore() }
+  await seedStoredDemand(owner, { id: 'recent-done', title: 'Recently finished', status: 'done' })
+  const ids = ['stale-active', 'aging-active', 'recent-done', 'unverified', ...archived]
+  await Promise.all(ids.map(id => useAppStore.getState().refreshDemand(id)))
+  await mount()
+  await click('Board view', false)
+  expect(container.querySelector('[data-demand-id="stale-active"]')?.getAttribute('data-goal-freshness')).toBe('stale')
+  expect(container.querySelector('[data-demand-id="aging-active"]')?.getAttribute('data-goal-freshness')).toBe('aging')
+  expect(container.querySelector('[data-demand-id="recent-done"]')?.getAttribute('data-goal-freshness')).toBe('fresh')
+  expect(container.querySelector('.goals-board [data-demand-id="unverified"]')?.textContent).toContain('No verification report')
+  expect(container.querySelectorAll('.goals-history [data-demand-id]')).toHaveLength(0)
+  const list = container.querySelector('.goals-collection')!
+  Object.defineProperties(list, { scrollTop: { value: 450 }, scrollHeight: { value: 1000 }, clientHeight: { value: 500 } })
+  await act(async () => list.dispatchEvent(new Event('scroll')))
+  expect(container.querySelectorAll('.goals-history [data-demand-id]')).toHaveLength(20)
+  await click('Load more history', false)
+  expect(container.querySelectorAll('.goals-history [data-demand-id]')).toHaveLength(21)
+  const old = container.querySelector<HTMLElement>('[data-demand-id="older-0"]')!
+  await act(async () => old.click())
+  expect(container.querySelector('.goal-freshness-banner')?.textContent).toContain('In history')
+  expect((await owner.get('older-0'))?.status).toBe('done')
+  expect((await owner.get('stale-active'))?.status).toBe('in_progress')
+  const complex = { status: 'in_progress' as const, createdAt: now - 32 * day, updatedAt: now,
+    planState: { revision: 1, done: 0, total: 4, nodes: [], next: [] } }
+  const fixed = { agingDays: 7, staleDays: 30, historyDays: 30, daysPerDoubling: 0 }
+  expect(goalFreshness(complex, fixed, now).stage).toBe('stale')
+  expect(goalFreshness(complex, { ...fixed, daysPerDoubling: 2 }, now)).toMatchObject({ stage: 'aging', nextAt: now + 2 * day })
 })

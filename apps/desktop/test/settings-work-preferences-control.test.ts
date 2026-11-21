@@ -28,6 +28,7 @@ function settings(f: Awaited<ReturnType<typeof configOwnerFixture>>) {
 const defaults = [
   { key: 'notes.fontSize', kind: 'number', value: 13, default: 13, enum: Array.from({ length: 15 }, (_, index) => index + 10) },
   { key: 'notes.contentWidth', kind: 'string', value: 'standard', default: 'standard', enum: ['standard', 'wide'] },
+  { key: 'goals.freshness', kind: 'string', value: '{"agingDays":7,"staleDays":30,"historyDays":30,"daysPerDoubling":0}', default: '{"agingDays":7,"staleDays":30,"historyDays":30,"daysPerDoubling":0}' },
   { key: 'goals.defaultView', kind: 'string', value: 'list', default: 'list', enum: ['list', 'board'] },
   { key: 'goals.showFinished', kind: 'boolean', value: false, default: false },
   { key: 'goals.requesterAsSupervisor', kind: 'boolean', value: true, default: true },
@@ -36,6 +37,16 @@ const defaults = [
   { key: 'goals.workflow.maxConcurrent', kind: 'number', value: 0, default: 0 },
   { key: 'goals.workflow.maxAttempts', kind: 'number', value: 0, default: 0 }
 ] as const
+
+it('Goal freshness setting validates and saves the same policy through the public CLI and Main owner', async () => {
+  const f = await configOwnerFixture(), call = settings(f)
+  const value = { agingDays: 4, staleDays: 15, historyDays: 9, daysPerDoubling: 2 }
+  await call(['set', 'goals.freshness', JSON.stringify(value)])
+  expect((await new ConfigStore(f.store.filePath).readSaved()).goals?.freshness).toEqual(value)
+  const saved = await f.bytes()
+  await expect(call(['set', 'goals.freshness', JSON.stringify({ ...value, agingDays: 16 })])).rejects.toMatchObject({ code: 'INVALID_SETTING_VALUE' })
+  expect(await f.bytes()).toBe(saved)
+})
 
 it('CLI/RPC discover each actual Work field and its two domain prefixes without materializing defaults', async () => {
   const f = await configOwnerFixture(), call = settings(f), bytes = await f.bytes()

@@ -29,6 +29,22 @@ async function fill(label: string, value: string) {
 
 beforeEach(() => useAppStore.setState({ loading: false, error: null, detectExecutors: async () => {}, checkHost: async () => {} }))
 
+it('Goal freshness Preferences saves fixed and complexity-aware days together', async () => {
+  const f = await configOwnerFixture()
+  await act(async () => useAppStore.setState({ config: f.owner.current }))
+  let pending: ReturnType<typeof api.config.save> | undefined
+  vi.spyOn(api.config, 'save').mockImplementation((value, expected) => pending = f.owner.edit(expected!, value))
+  await dom.render(<SettingsPanel initialSection="goals" onClose={() => {}} />)
+  const save = '[data-settings-field="goal-freshness"] [data-settings-save-bar] button'
+  await fill('Aging after', '31')
+  expect(dom.container.querySelector<HTMLButtonElement>(save)?.disabled).toBe(true)
+  await fill('Aging after', '5')
+  await fill('Extra days per doubling of Tickets', '2')
+  await dom.click(save)
+  await act(async () => { await pending })
+  expect((await f.disk()).goals?.freshness).toEqual({ agingDays: 5, staleDays: 30, historyDays: 30, daysPerDoubling: 2 })
+})
+
 it('opens the real Goals submenu, keeps its draft, and saves exact reviewer and budget through the original owner', async () => {
   const f = await configOwnerFixture()
   await act(async () => useAppStore.setState({ config: f.owner.current }))

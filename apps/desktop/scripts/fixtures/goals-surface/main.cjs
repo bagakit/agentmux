@@ -36,7 +36,6 @@ app.whenReady().then(async()=>{
     assert.equal(result.frames.length,9);
     for (const mode of ['proposal','questions','confirmed','results','gap','unknown','stale','accepted','accepted-gaps','receipt-failure','done-no-alignment','done-unconfirmed','done-confirmed','done-with-unknowns','no-alignment-report','delivery-failure']) {
       await evaluate(`goalsVisual.seed(${JSON.stringify(mode)})`); await waitFor('Boolean(document.querySelector("[data-goal-id]"))'); await evaluate('document.querySelector(".goals-detail").scrollTop=0')
-      if(mode.startsWith('done-') && await evaluate(`${button('Show finished')} !== undefined`)) await click(button('Show finished'))
       if(mode==='delivery-failure') { await click('document.querySelector("[data-goal-grill]")'); await waitFor('Boolean([...document.querySelectorAll(".goals-service")].find(node=>node.textContent.includes("The discussion service is unavailable")))') }
       if(mode==='receipt-failure') { await click('document.querySelector("[data-goal-confirm]")'); await waitFor('Boolean(document.querySelector("[data-goal-acknowledgement-failure]"))') }
       if(mode==='done-with-unknowns') {

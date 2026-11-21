@@ -15,6 +15,7 @@ import { applyConfigEdit } from '../src/shared/config-edit'
 import type { DemandRecord } from '../src/renderer/src/lib/global-demand-board'
 import type { AppConfig } from '../src/shared/contracts'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
+import { chooseField } from './helpers/selection-field'
 
 const dom = composerDOM()
 const goal = (id: string, status: DemandRecord['status'] = 'todo'): DemandRecord => ({ id, title: `Goal ${id}`, description: `Original ${id} description`, priority: 'normal', status,
@@ -32,7 +33,12 @@ beforeEach(() => useAppStore.setState({ config: { ...structuredClone(composerCon
   agentFocus: EMPTY_AGENT_FOCUS, mainSurface: 'board', activeWorkspaceId: null, tabs: { 'original-tab': createWorkbenchTab('original-tab', surface) }, layouts: {}, loading: false, error: null, executorDetections: {},
   detectExecutors: async () => {}, checkHost: async () => {} }))
 const pane = (id: string) => dom.container.querySelector<HTMLElement>(`[data-settings-pane="${id}"]`)!
-async function save(id: string) { await dom.click(`[data-settings-pane="${id}"] [data-settings-save-bar] button`) }
+async function save(id: string) {
+  const buttons = [...pane(id).querySelectorAll<HTMLButtonElement>('[data-settings-save-bar] button')]
+  const button = id === 'goals' ? buttons.find(node => node.textContent === 'Save Goals preferences') : buttons[0]
+  expect(button).toBeDefined()
+  await act(async () => button!.click())
+}
 async function input(selector: string, value: string) {
   const node = dom.container.querySelector<HTMLInputElement>(selector)!
   expect(node, selector).not.toBeNull()
@@ -108,7 +114,7 @@ it('changing saved defaults keeps the current Goal view, search, finished choice
   await act(async () => useAppStore.setState({ config: { ...useAppStore.getState().config!, goals: { defaultView: 'list', showFinished: true } } }))
   expect(dom.container.querySelector('.goals-board')).not.toBeNull()
   expect(dom.container.querySelector<HTMLInputElement>('[aria-label="Search goals"]')!.value).toBe('active')
-  expect(dom.container.querySelector('.goals-footer button')?.getAttribute('aria-pressed')).toBe('false')
+  expect(dom.container.querySelector('.goals-history')).toBeNull()
   expect(useAppStore.getState().selectedDemandId).toBe(selected); expect(dom.container.querySelector('.goals-detail')).toBe(detail)
   expect(dom.container.querySelector('[aria-label="Goal description"]')).toBe(description)
   expect(description.value).toBe('Keep this unsaved Goal intention.')
@@ -120,9 +126,7 @@ it('explicit Done and Cancelled filters remain readable even when the new defaul
   await dom.render(<GlobalBoardSurface />); await dom.click('[aria-label="Goal filters"]')
   for (const [status, id] of [['done', 'finished'], ['cancelled', 'cancelled']] as const) {
     const trigger = dom.container.querySelector<HTMLButtonElement>('[aria-label="Filter work status"]')!
-    await act(async () => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
-    const choice = document.querySelector<HTMLElement>(`[role="menuitemradio"][data-value="${status}"]`)!
-    expect(choice).toBeDefined(); await act(async () => choice.click())
+    await chooseField(trigger, status)
     expect(visibleGoalIds()).toEqual([id])
   }
   expect(useAppStore.getState().demands.finished?.status).toBe('done'); expect(useAppStore.getState().demands.cancelled?.status).toBe('cancelled')
@@ -179,7 +183,7 @@ async function goalsView(choice: 'List' | 'Board') {
   expect(label, 'Actual native Goals view choice').toBeDefined()
   await act(async () => label!.querySelector<HTMLInputElement>('input')!.click())
 }
-const finishedChoice = () => pane('goals').querySelector<HTMLInputElement>('[aria-label="Show finished goals by default"]')!
+const finishedChoice = () => pane('goals').querySelector<HTMLInputElement>('[aria-label="Expand history by default"]')!
 
 it('Goals Settings saves authored starting view while preserving concurrent finished preference, empty actions and unrelated fields', async () => {
   const write = transaction()
@@ -197,7 +201,7 @@ it('Goals Settings saves authored starting view while preserving concurrent fini
 it('Goals failure retains the selected view and finished draft while clean external fields still reload', async () => {
   vi.spyOn(api.config, 'save').mockRejectedValue(new Error('Controlled Goals durability failure'))
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="goals" />)
-  await goalsView('Board'); await dom.click('[aria-label="Show finished goals by default"]')
+  await goalsView('Board'); await dom.click('[aria-label="Expand history by default"]')
   await save('goals')
   expect(pane('goals').querySelector('[role=alert]')?.textContent).toContain('Controlled Goals durability failure')
   expect(finishedChoice().checked).toBe(true)
@@ -209,12 +213,12 @@ it('pending Goals save retains the later native view choice and exact authored b
   let finish!: (saved: AppConfig) => void
   const write = vi.spyOn(api.config, 'save').mockImplementation(() => new Promise(resolve => { finish = resolve }))
   await dom.render(<SettingsPanel onClose={() => {}} initialSection="goals" />)
-  await goalsView('Board'); await dom.click('[aria-label="Show finished goals by default"]'); await save('goals')
+  await goalsView('Board'); await dom.click('[aria-label="Expand history by default"]'); await save('goals')
   await goalsView('List')
   const [submitted, expected] = write.mock.calls[0]!
   expect(submitted.goals).toEqual({ defaultView: 'board', showFinished: true, requesterAsSupervisor: true })
   expect(expected?.goals).toEqual({ defaultView: 'list', showFinished: false, requesterAsSupervisor: true })
   await act(async () => { useAppStore.setState({ config: submitted }); finish(submitted) })
   expect([...pane('goals').querySelectorAll<HTMLLabelElement>('fieldset label')].find(label => label.textContent?.trim() === 'List')!.querySelector<HTMLInputElement>('input')!.checked).toBe(true)
-  expect(pane('goals').textContent).toContain('Unsaved changes')
+  expect(pane('goals').textContent).toContain('Goals preferences: unsaved changes')
 })

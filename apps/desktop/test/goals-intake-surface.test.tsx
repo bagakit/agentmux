@@ -340,8 +340,6 @@ describe('Goals direct PMO creation and reading surface', () => {
   })
 
   it('defaults to a nonempty list, filters honestly and keeps the same identity in the horizontal board', async () => {
-    // Finished history holds a Done Goal whose current result was accepted; Done without acceptance stays visible
-    // and points at the missing verification (behavior SSOT goals-and-demand「状态、筛选与路由队列」).
     const criteria = [{ id: 'ac', text: 'Original result exists' }]
     useAppStore.setState({ demands: { 'goal:one': goal(), 'goal:done': { ...goal('goal:done'), title: 'Previously done', status: 'done',
       alignment: { summary: 'Original result', criteria, openQuestions: [], revision: 1, confirmedAt: _reshape_fixtureEpoch(0, 0, 3) },
@@ -353,9 +351,9 @@ describe('Goals direct PMO creation and reading surface', () => {
     await click('Back to goals'); await click('Board view'); expect(container.querySelector('.goals-board')).toBeTruthy()
     await act(async () => (container.querySelector('[data-demand-id="goal:one"]') as HTMLElement).click())
     expect(container.querySelector('[data-demand-id="goal:one"]')?.getAttribute('aria-pressed')).toBe('true')
-    expect(container.querySelector('.goals-board')).toBeNull()
+    expect(container.querySelector('[data-demand-id="goal:one"].goals-row--compact')).toBeTruthy()
     expect(useAppStore.getState().selectedDemandId).toBe('goal:one')
-    await click('Show finished'); expect([...container.querySelectorAll('[data-demand-id]')].map((node) => node.getAttribute('data-demand-id'))).toEqual(['goal:one', 'goal:done'])
+    await click('Show goal history'); expect([...container.querySelectorAll('[data-demand-id]')].map((node) => node.getAttribute('data-demand-id'))).toEqual(['goal:one', 'goal:done'])
     await edit('Search goals', 'previously'); expect([...container.querySelectorAll('[data-demand-id]')].map((node) => node.getAttribute('data-demand-id'))).toEqual(['goal:done'])
     expect(useAppStore.getState().selectedDemandId).toBe('goal:one')
     await click('Clear search'); await click('Back to goals'); await click('List view'); expect(container.querySelectorAll('[data-demand-id]')).toHaveLength(2)
