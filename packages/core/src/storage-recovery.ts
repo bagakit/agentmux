@@ -57,14 +57,18 @@ export async function hashRecoveryFile(path: string): Promise<{ sha256: string; 
 }
 const stamp = (value: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }) =>
   [value.dev, value.ino, value.size, value.mtimeNs, value.ctimeNs].join(':')
+async function syncPath(path: string): Promise<void> {
+  const handle = await open(path, 'r')
+  try { await handle.sync() } finally { await handle.close() }
+}
 async function syncFile(path: string): Promise<void> {
-  for (const target of [path, dirname(path)]) { const handle = await open(target, 'r'); try { await handle.sync() } finally { await handle.close() } }
+  for (const target of [path, dirname(path)]) await syncPath(target)
 }
 export async function confirmRecoveryDirectory(directory: string): Promise<void> {
   // A previous mkdir may be visible after a lost directory ACK. Confirm the
   // entire publication ancestry again, without interpreting existence as ACK.
   for (let path = directory; ; path = dirname(path)) {
-    const handle = await open(path, 'r'); try { await handle.sync() } finally { await handle.close() }
+    await syncPath(path)
     if (path === dirname(path)) break
   }
 }
@@ -297,6 +301,19 @@ export class AgentMuxStorageRecovery {
     try { await rm(path, { recursive: true, force: true }) }
     catch (error) { this.stagingIssue ??= issueCode(error) }
   }
+  private async requireCaptureSpace(importSource?: string): Promise<void> {
+    try { await requireRecoverySpace(this.directory, 0n) }
+    catch (error) {
+      if (issueCode(error) !== 'RECOVERY_SPACE_UNAVAILABLE') throw error
+      try { await this.reclaimUnpublishedObjects(importSource) }
+      catch (cleanupError) { this.stagingIssue ??= issueCode(cleanupError) }
+      if (!importSource) {
+        try { await this.restoreOperations.reclaimAbandonedPreparations() }
+        catch (cleanupError) { this.stagingIssue ??= issueCode(cleanupError) }
+      }
+      await requireRecoverySpace(this.directory, 0n)
+    }
+  }
   private manifestPath(id: string): string { if (!/^[A-Za-z0-9_-]{1,100}$/u.test(id)) invalid('An exact recovery generation is required.'); return join(this.directory, 'generations', id + '.json') }
   blobPath(hash: string): string { if (!/^[a-f0-9]{64}$/u.test(hash)) invalid('Invalid recovery digest.'); return join(this.directory, 'objects', hash) }
   private async verifyObject(member: Pick<RecoveryMember, 'sha256' | 'bytes'>, force = false): Promise<void> {
@@ -308,7 +325,7 @@ export class AgentMuxStorageRecovery {
     this.objectChecks.set(member.sha256, { stamp: stamp(after), bytes: actual.bytes })
   }
   private async captureGeneration(selected?: ReadonlySet<string>): Promise<RecoveryGeneration> {
-    await requireRecoverySpace(this.directory, 0n)
+    await this.requireCaptureSpace()
     const generationId = mintObjectId(), output = join(await this.captureStagingDirectory(), generationId)
     await mkdir(output, { recursive: true, mode: 0o700 })
     const manifest: RecoveryManifest = { schema: 'agentmux.recovery-generation.v1', generationId, namespace: this.namespace, createdAt: Date.now(), sources: [], gaps: [] }
@@ -346,7 +363,8 @@ export class AgentMuxStorageRecovery {
               const hashed = reused ? { sha256: cached.sha256, bytes: cached.bytes } : await hashRecoveryFile(member.file)
               const blob = this.blobPath(hashed.sha256)
               await mkdir(dirname(blob), { recursive: true, mode: 0o700 })
-              if (!reused) try { await link(member.file, blob) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+              // A cached digest still applies when another owner collected the old object.
+              try { await link(member.file, blob) } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
               const { file: _file, ...retained } = member
               members.push({ ...retained, ...hashed })
             }
@@ -405,7 +423,7 @@ export class AgentMuxStorageRecovery {
       for (const suffix of ['-wal', '-journal']) {
         try { if ((await lstat(request.sourcePath + suffix)).size > 0) invalid('The original has a live SQLite companion. Capture through its original owner instead.') } catch (error) { if (!absent(error)) throw error }
       }
-      await requireRecoverySpace(this.directory, 0n)
+      await this.requireCaptureSpace(request.sourcePath)
       const generationId = mintObjectId(), output = join(await this.captureStagingDirectory(), generationId)
       await mkdir(output, { recursive: true, mode: 0o700 })
       try {
@@ -445,6 +463,48 @@ export class AgentMuxStorageRecovery {
     }
     return results.sort((a, b) => b.createdAt - a.createdAt || b.generationId.localeCompare(a.generationId))
   }
+  private async reclaimUnpublishedObjects(importSource?: string): Promise<void> {
+    const generations = join(this.directory, 'generations')
+    const directory = await lstat(generations).catch(error => { if (absent(error)) return null; throw error })
+    if (directory && (!directory.isDirectory() || (directory.mode & 0o077) !== 0)) invalid('The recovery generation directory is not protected.')
+    const names = directory ? await readdir(generations) : []
+    const manifests = new Map<string, string>(), referenced = new Set<string>()
+    for (const name of names) if (name.endsWith('.json')) {
+      const { manifest, hash } = await this.readManifest(basename(name, '.json'), false, new Set())
+      manifests.set(manifest.generationId, hash)
+      for (const source of manifest.sources) for (const member of source.members) {
+        this.blobPath(member.sha256)
+        referenced.add(member.sha256)
+      }
+    }
+    for (const { generationId, manifestHash } of await this.restoreOperations.generationReferences()) {
+      if (manifests.get(generationId) !== manifestHash) invalid('A retained restore reference could not be confirmed.')
+    }
+    if (importSource) {
+      const original = await realpath(importSource)
+      const objects = await realpath(join(this.directory, 'objects')).catch(error => { if (absent(error)) return null; throw error })
+      if (dirname(original) === objects) referenced.add(basename(original))
+    }
+    await this.pruneUnreferencedObjects(referenced, directory ? generations : this.directory)
+  }
+  private async pruneUnreferencedObjects(referenced: ReadonlySet<string>, manifestDirectory: string): Promise<void> {
+    const objects = join(this.directory, 'objects')
+    const directory = await lstat(objects).catch(error => { if (absent(error)) return null; throw error })
+    if (!directory) return
+    if (!directory.isDirectory() || (directory.mode & 0o077) !== 0) invalid('The recovery object directory is not protected.')
+    let removed = false
+    for (const name of await readdir(objects)) {
+      if (!/^[a-f0-9]{64}$/u.test(name) || referenced.has(name)) continue
+      const path = this.blobPath(name), attributes = await lstat(path)
+      if (!attributes.isFile() || (attributes.mode & 0o077) !== 0) continue
+      // Confirm earlier manifest removals before their objects can disappear.
+      if (!removed) await syncPath(manifestDirectory)
+      await unlink(path)
+      this.objectChecks.delete(name)
+      removed = true
+    }
+    if (removed) await syncPath(objects)
+  }
   private async prune(): Promise<void> {
     const generations = await this.list()
     if (this.retainedVerificationIssue) throw new AgentMuxError('A retained generation is unconfirmed. Verified generations remain readable; original evidence was retained.', 'RECOVERY_RETAINED_GENERATION_UNAVAILABLE')
@@ -452,17 +512,10 @@ export class AgentMuxStorageRecovery {
     const retained = new Set(generations.slice(0, this.retainedGenerations).map(value => value.generationId))
     // An admitted recovery operation pins its immutable evidence across captures
     // and owner restarts, including an operation with an unknown apply reply.
-    let operations: string[] = []
-    try { operations = await readdir(join(this.directory, 'restore-operations')) } catch (error) { if (!absent(error)) throw error }
-    for (const id of operations) if (/^[A-Za-z0-9_-]{1,100}$/u.test(id)) {
-      const path = join(this.directory, 'restore-operations', id, 'operation.json')
-      try {
-        const attributes = await lstat(path)
-        if (!attributes.isFile() || (attributes.mode & 0o077) !== 0) invalid('A retained restore operation is not protected.')
-        const op = JSON.parse(await readFile(path, 'utf8')) as { schema?: string; namespace?: string; generationId?: string }
-        if (op.schema !== 'agentmux.restore-operation.v1' || op.namespace !== this.namespace || !op.generationId) invalid('A retained restore operation belongs to another owner.')
-        retained.add(op.generationId)
-      } catch (error) { if (!absent(error)) throw error }
+    const manifestHashes = new Map(generations.map(value => [value.generationId, value.manifestHash]))
+    for (const { generationId, manifestHash } of await this.restoreOperations.generationReferences()) {
+      if (manifestHashes.get(generationId) !== manifestHash) invalid('A retained restore reference could not be confirmed.')
+      retained.add(generationId)
     }
     const complete = generations.find(value => value.gaps.length === 0); if (complete) retained.add(complete.generationId)
     const latestManifest = generations[0] ? (await this.readManifest(generations[0].generationId)).manifest : undefined
@@ -481,9 +534,9 @@ export class AgentMuxStorageRecovery {
         retained.add(generation.generationId); covered.add(source.id)
       }
     }
-    for (const generation of generations) if (!retained.has(generation.generationId)) await unlink(this.manifestPath(generation.generationId))
     const referenced = new Set<string>()
     for (const id of retained) for (const source of (await this.readManifest(id)).manifest.sources) for (const member of source.members) referenced.add(member.sha256)
-    for (const name of await readdir(join(this.directory, 'objects'))) if (/^[a-f0-9]{64}$/u.test(name) && !referenced.has(name)) await unlink(this.blobPath(name))
+    for (const generation of generations) if (!retained.has(generation.generationId)) await unlink(this.manifestPath(generation.generationId))
+    await this.pruneUnreferencedObjects(referenced, join(this.directory, 'generations'))
   }
 }

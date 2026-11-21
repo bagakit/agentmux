@@ -1,10 +1,10 @@
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, readFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, readdir, rm } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { AgentMuxError } from './errors.js'
 import { durableWriteFile } from './durable-write.js'
 import { confirmRecoveryDirectory, hashRecoveryFile, recoveryDigest, type AgentMuxStorageRecovery, type RecoveryRestoreMember, type RecoverySource, type RecoveryInputSelector } from './storage-recovery.js'
-import { mintObjectId } from './object-id.js'
+import { isObjectId, mintObjectId } from './object-id.js'
 
 export type RecoverySelector = { sourceId: string; memberId: string }
 export type RestorePreflight = { operationId: string; generationId: string; manifestHash: string; selectors?: RecoverySelector[]; inputs?: RecoveryInputSelector[] }
@@ -15,6 +15,8 @@ export type RestoreObservation = {
 }
 type Item = RestoreObservation['items'][number] & { member: RecoveryRestoreMember; baseline: string | null; input?: RecoveryInputSelector; resultHash?: string; requiresInputCut?: boolean; publicationAttempted?: true; inputCutConfirmed?: true }
 type Operation = Omit<RestoreObservation, 'items'> & { schema: 'agentmux.restore-operation.v1'; namespace: string; requestHash: string; inputCutSourceSHA256: string; items: Item[] }
+const operationIdPattern = /^[A-Za-z0-9_-]{1,100}$/u
+const digestPattern = /^[a-f0-9]{64}$/u
 function invalid(message: string): never { throw new AgentMuxError(message, 'STORAGE_RECOVERY_INVALID') }
 const absent = (error: unknown) => (error as NodeJS.ErrnoException)?.code === 'ENOENT'
 const code = (error: unknown) => /^[A-Z0-9_-]{1,100}$/u.test(String((error as NodeJS.ErrnoException)?.code)) ? String((error as NodeJS.ErrnoException).code) : 'RECOVERY_RESTORE_UNKNOWN'
@@ -25,21 +27,63 @@ const observation = (op: Operation): RestoreObservation => ({ operationId: op.op
 /** One durable maintenance operation, composed with original owners. No Runtime connection or input dispatch. */
 export class StorageRestoreOperations {
   constructor(private readonly recovery: AgentMuxStorageRecovery, private readonly source: (id: string) => RecoverySource | undefined) {}
+  private get directory(): string { return join(this.recovery.directory, 'restore-operations') }
   private path(id: string): string {
-    if (!/^[A-Za-z0-9_-]{1,100}$/u.test(id)) invalid('An exact original recovery operation is required.')
-    return join(this.recovery.directory, 'restore-operations', id, 'operation.json')
+    if (!operationIdPattern.test(id)) invalid('An exact original recovery operation is required.')
+    return join(this.directory, id, 'operation.json')
   }
-  private async load(id: string): Promise<Operation> {
+  private async read(id: string): Promise<Operation> {
     const path = this.path(id), attrs = await lstat(path)
     if (!attrs.isFile() || (attrs.mode & 0o077) !== 0) invalid('The recovery operation is not a protected original file.')
     const op = JSON.parse(await readFile(path, 'utf8')) as Operation
-    if (op.schema !== 'agentmux.restore-operation.v1' || op.namespace !== this.recovery.namespace || op.operationId !== id || !Array.isArray(op.items)) invalid('The recovery operation belongs to another owner.')
+    if (op.schema !== 'agentmux.restore-operation.v1' || op.namespace !== this.recovery.namespace || op.operationId !== id ||
+        !Array.isArray(op.items) || typeof op.generationId !== 'string' || !operationIdPattern.test(op.generationId) ||
+        typeof op.manifestHash !== 'string' || !digestPattern.test(op.manifestHash))
+      invalid('The recovery operation belongs to another owner.')
+    return op
+  }
+  private async load(id: string): Promise<Operation> {
+    const op = await this.read(id), path = this.path(id)
     // An earlier durable write may have applied but lost its file/directory ACK.
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
     try { await file.sync() } finally { await file.close() }
     const parent = await open(dirname(path), 'r'); try { await parent.sync() } finally { await parent.close() }
     await confirmRecoveryDirectory(dirname(path))
     return op
+  }
+  private async privateDirectory(path: string): Promise<boolean> {
+    const attributes = await lstat(path).catch(error => { if (absent(error)) return null; throw error })
+    if (!attributes) return false
+    if (!attributes.isDirectory() || (attributes.mode & 0o077) !== 0) invalid('The recovery preparation directory is not protected.')
+    return true
+  }
+  private async operationIds(): Promise<string[]> {
+    if (!await this.privateDirectory(this.directory)) return []
+    return (await readdir(this.directory)).filter(id => operationIdPattern.test(id))
+  }
+  /** The caller holds the original recovery owner lock. */
+  async generationReferences(): Promise<Array<Pick<Operation, 'generationId' | 'manifestHash'>>> {
+    const references = []
+    for (const id of await this.operationIds()) {
+      const op = await this.read(id).catch(error => { if (absent(error)) return null; throw error })
+      if (op) references.push({ generationId: op.generationId, manifestHash: op.manifestHash })
+    }
+    return references
+  }
+  /** The caller holds the original recovery owner lock. */
+  async reclaimAbandonedPreparations(): Promise<void> {
+    for (const id of await this.operationIds()) await this.reclaimAbandonedPreparation(id)
+  }
+  private async reclaimAbandonedPreparation(id: string): Promise<void> {
+    const path = this.path(id), operation = dirname(path), prepared = join(operation, 'prepared')
+    if (!await this.privateDirectory(this.directory) || !await this.privateDirectory(operation) || !await this.privateDirectory(prepared)) return
+    // A readable record is a reference even when its original writer lost its ACK.
+    if (await lstat(path).catch(error => { if (absent(error)) return null; throw error })) return
+    for (const name of await readdir(prepared)) {
+      if (!digestPattern.test(name.slice(0, 64)) || name[64] !== '-' || !isObjectId(name.slice(65))) continue
+      const cut = join(prepared, name), attributes = await lstat(cut)
+      if (attributes.isDirectory() && (attributes.mode & 0o077) === 0) await rm(cut, { recursive: true, force: true })
+    }
   }
   private async save(op: Operation): Promise<void> {
     const path = this.path(op.operationId)
@@ -53,6 +97,14 @@ export class StorageRestoreOperations {
     const requestHash = recoveryDigest(JSON.stringify(request))
     try { const old = await this.load(request.operationId); if (old.requestHash !== requestHash) invalid('This operation ID already selects a different recovery source.'); return observation(old) }
     catch (error) { if (!absent(error)) throw error }
+    await this.reclaimAbandonedPreparation(request.operationId)
+    try { return await this.prepare(request, requestHash) }
+    catch (error) {
+      await this.reclaimAbandonedPreparation(request.operationId).catch(() => {})
+      throw error
+    }
+  }
+  private async prepare(request: RestorePreflight, requestHash: string): Promise<RestoreObservation> {
     const selected = request.selectors || request.inputs ? new Set([...(request.selectors ?? []).map(item => JSON.stringify([item.sourceId, item.memberId])), ...(request.inputs ? [JSON.stringify(['core.sessions', 'database'])] : [])]) : undefined
     const { manifest, hash } = await this.recovery.readManifest(request.generationId, true, selected)
     if (hash !== request.manifestHash) invalid('The selected recovery generation changed.')
@@ -105,6 +157,7 @@ export class StorageRestoreOperations {
         }
       })
       if (result.state === 'unavailable') {
+        await rm(directory, { recursive: true, force: true }).catch(() => {})
         for (const item of selected) {
           const reasons = result.selectors.filter(value => value.memberId === undefined || value.memberId === item.member.id).map(value => value.reason)
           item.state = 'unavailable'; item.code = [...new Set(reasons)].join(',') || (result.selectors.length ? 'RECOVERY_SOURCE_COHORT_UNAVAILABLE' : 'RECOVERY_RESTORE_UNAVAILABLE')
