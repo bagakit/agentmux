@@ -3,7 +3,7 @@ import { fileDocumentConsumerKeys, hasFileDocumentConsumer } from './file-docume
 import { hasOriginalSourceFileSurface, type OriginalSpaceSelectionState } from './original-space-navigation'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { FileDocument, WorkspaceFileReadResult, WorkspaceSshFileTarget } from '../../../shared/contracts'
-import { activateTab, addTab, addTabOccurrence, groupIds, removeTab, type WorkspaceLayout } from '@agentmux/layout'
+import { activateTab, addTab, addTabOccurrence, groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import {
   createWorkbenchTab,
   availableWorkbenchTabIdentity,
@@ -13,6 +13,7 @@ import {
   fileTabId,
   initialWorkbenchRegionId,
   removeWorkbenchRegion,
+  removeTabsFromLayouts,
   replaceWorkbenchRegion,
   tabGroupForTab,
   titleWorkbenchSurface,
@@ -888,7 +889,7 @@ export function reduceFileDelete(
     return regionIds.length > 0 ? [{ tab, regionIds }] : []
   })
   const tabs = { ...state.tabs }
-  let layout = state.layouts[workspaceId]
+  const removed: string[] = []
   for (const { tab, regionIds } of affectedTabs) {
     let nextTab: WorkbenchTab | null = tab
     for (const regionId of regionIds) {
@@ -899,10 +900,7 @@ export function reduceFileDelete(
       tabs[tab.id] = nextTab
     } else {
       delete tabs[tab.id]
-      if (layout) {
-        const groupId = tabGroupForTab(layout, tab.id)
-        if (groupId) layout = removeTab(layout, groupId, tab.id)
-      }
+      removed.push(tab.id)
     }
   }
   const documents = { ...state.documents }
@@ -934,7 +932,7 @@ export function reduceFileDelete(
     documentObservationGenerations,
     documentIssues,
     savingDocuments,
-    layouts: layout ? { ...state.layouts, [workspaceId]: layout } : state.layouts,
+    layouts: removeTabsFromLayouts(state.layouts, removed),
     lastActiveFileByWorkspace: {
       ...state.lastActiveFileByWorkspace,
       [workspaceId]: state.lastActiveFileByWorkspace[workspaceId] &&
