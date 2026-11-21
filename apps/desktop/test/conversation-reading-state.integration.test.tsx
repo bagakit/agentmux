@@ -8,6 +8,7 @@ import { consumeConversationWindowPage, type ConversationWindowAssembly } from '
 import { ConversationView } from '@agentmux/client-ui/components/ConversationView'
 import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { ConversationMessage } from '@agentmux/client-ui/components/ConversationMessage'
+import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { SessionPane } from '../src/renderer/src/components/SessionPane'
 import type { AgentSessionControl, SessionSnapshot } from '../src/shared/contracts'
@@ -100,7 +101,7 @@ const call = (callId: string, input = callId): AgentSessionHistoryContentPart =>
 })
 const body = (text: string): AgentSessionHistoryContentPart => ({ kind: 'text', text })
 const nativeIds = () =>
-  [...host.querySelectorAll<HTMLElement>('.conversation-native-thread > [data-native-record-id]')].map(
+  [...host.querySelectorAll<HTMLElement>('.conversation-native-thread > .conversation-detail-record > [data-native-record-id]')].map(
     (row) => row.dataset.nativeRecordId!,
   )
 const turn = (id: string, scope: ParentNode = host) => {
@@ -129,6 +130,17 @@ async function earlierReady() {
     expect(sample()).toMatchObject({ loading: false, inFlight: false, dirty: false, error: null })
     expect(action('Earlier').disabled).toBe(false)
   })
+}
+async function mountedReading() {
+  let view!: ReturnType<typeof useConversationView>
+  function Consumer() {
+    const reading = useConversationView(api.conversation, controlA, true)
+    useEffect(() => { view = reading })
+    return null
+  }
+  await act(async () => root.render(<Consumer />))
+  await wait(() => expect(view?.snapshot && !view.loading).toBe(true))
+  return () => view
 }
 async function headerObservationAction(scope: ParentNode, label: string) {
   await agentHistoryMenuEntry(scope)
@@ -649,6 +661,72 @@ describe('Conversation reading state through current Core and presentation owner
     expect(feed.scrollTop).toBe(100)
     expect(original.getBoundingClientRect().top - feed.getBoundingClientRect().top).toBe(20)
   })
+  it('an Activity wheel reads the healthy older captured page while the native source is unavailable', async () => {
+    const f = await fixture([])
+    f.nativeRead.mockRejectedValue(Object.assign(new Error('Original native source unavailable for this read'), { code: 'CONTROL_UNAVAILABLE' }))
+    await f.publishCaptured(Array.from({ length: 120 }, (_, index) => ({
+      id: 'cross-source-' + index, agentSessionId: controlA.agentSessionId,
+      kind: 'user_message', source: 'user', status: 'complete', title: 'Original input', content: 'Captured input ' + index,
+      createdAt: 1000 + index, updatedAt: 1000 + index,
+    })))
+    await f.render()
+    await wait(() => {
+      expect(sample().loading).toBe(false)
+      expect(sample().accepted?.recordCount).toBe(100)
+      expect(sample().sourceError?.code).toBe('AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE')
+      expect(action('Earlier').disabled).toBe(false)
+    })
+    const retained = host.querySelector('[data-message-id="captured:cross-source-119"]')
+    expect(retained).not.toBeNull()
+    const before = sample().accepted!
+    const read = vi.mocked(api.conversation.readAgentConversation)
+    const readCount = read.mock.calls.length
+    const { feed } = geometry()
+    feed.scrollTop = 0
+    await act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -120 })))
+    await wait(() => expect(read.mock.calls.slice(readCount).some(([input]) => Boolean(input.cursor))).toBe(true))
+    await wait(() => {
+      expect(sample().accepted).toMatchObject({ id: before.id, recordCount: 120 })
+      expect(sample().accepted!.revision).toBeGreaterThan(before.revision)
+      expect(host.querySelector('[data-message-id="captured:cross-source-0"]')).not.toBeNull()
+      expect(host.querySelector('[data-message-id="captured:cross-source-119"]')).toBe(retained)
+      expect(sample().sourceError?.code).toBe('AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE')
+    })
+  })
+  it('a direction without a cursor never receives another in-flight read receipt', async () => {
+    await fixture([native('original-only')])
+    const current = await mountedReading()
+    const displayed = current().snapshot!
+    expect(displayed.window.navigation.older).toBeNull()
+    const originalChanges = vi.mocked(api.conversation.readConversationChanges).getMockImplementation()!
+    let release!: () => void
+    const waiting = new Promise<void>(resolve => { release = resolve })
+    closes.push(() => release())
+    const changes = vi.mocked(api.conversation.readConversationChanges).mockImplementation(async (...args) => {
+      await waiting
+      return originalChanges(...args)
+    })
+    const count = changes.mock.calls.length
+    await act(async () => { void current().changes() })
+    await wait(() => expect(changes.mock.calls.length).toBeGreaterThan(count))
+    expect(current().readDirection('older', displayed)).toBeNull()
+    await act(async () => release())
+    await wait(() => expect(current().loading).toBe(false))
+  })
+  it('a direction superseded by Current never returns the replacement frame as its receipt', async () => {
+    await fixture(Array.from({ length: 101 }, (_, index) => native('original-' + index)))
+    const current = await mountedReading()
+    const displayed = current().snapshot!, page = holdNextRead(input => Boolean(input.cursor))
+    expect(displayed.window.navigation.older).toBeTruthy()
+    let earlier!: ReturnType<ReturnType<typeof useConversationView>['readDirection']>
+    await act(async () => { earlier = current().readDirection('older', displayed) })
+    expect(earlier).not.toBeNull()
+    await wait(() => expect(page.entered()).toBe(true))
+    await act(async () => { await current().refresh() })
+    expect(current().snapshot?.window.id).not.toBe(displayed.window.id)
+    await act(async () => page.release())
+    await expect(earlier).resolves.toBeNull()
+  })
   it('a real Earlier failure preserves its accepted frame and Retry repeats the original navigation token', async () => {
     const f = await fixture(Array.from({ length: 150 }, (_, index) => native('original-' + index)))
     await f.render()
@@ -666,11 +744,18 @@ describe('Conversation reading state through current Core and presentation owner
       }
       return original(input, options)
     })
-    await click('Earlier')
+    const { feed } = geometry()
+    feed.scrollTop = 0
+    const wheel = () => act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -120 })))
+    await wheel()
     await wait(() => expect(host.textContent).toContain('Network timeout loading older page'))
     expect(sample().accepted).toMatchObject({ id: before.id, revision: before.revision })
     expect(turn('original-149')).toBe(newest)
     expect(failedCursor).toBeTruthy()
+    const beforeRepeatedInput = read.mock.calls.length
+    await wheel()
+    await wheel()
+    expect(read.mock.calls).toHaveLength(beforeRepeatedInput)
     fail = false
     const count = read.mock.calls.length
     const retries = host.querySelectorAll<HTMLButtonElement>('[aria-label="Retry reading"]')
@@ -682,6 +767,37 @@ describe('Conversation reading state through current Core and presentation owner
     })
     expect(read.mock.calls.slice(count).some(([input]) => input.cursor === failedCursor)).toBe(true)
     expect(f.nativeRead.mock.calls.at(-1)![1]!.cursor).toBe('original:50')
+  })
+  it('a complete Earlier response with no readable progress waits for an explicit retry', async () => {
+    const f = await fixture(Array.from({ length: 150 }, (_, index) => native('original-' + index)))
+    await f.render()
+    await earlierReady()
+    await wait(() => expect(sample()).toMatchObject({ loading: false, dirty: false, watch: { bound: true, binding: false } }))
+    const nativeRead = f.nativeRead.getMockImplementation()!
+    let unavailable = true
+    f.nativeRead.mockImplementation(async (...args) => {
+      if (args[1]?.cursor && unavailable) throw Object.assign(new Error('Original Earlier source unavailable'), { code: 'CONTROL_UNAVAILABLE' })
+      return nativeRead(...args)
+    })
+    const before = sample().accepted!
+    const { feed } = geometry()
+    feed.scrollTop = 0
+    const wheel = () => act(async () => feed.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -120 })))
+    await wheel()
+    await wait(() => {
+      expect(sample().loading).toBe(false)
+      expect(sample().accepted).toMatchObject({ id: before.id, recordCount: 100 })
+      expect(sample().accepted!.revision).toBeGreaterThan(before.revision)
+      expect(sample().sourceError?.code).toBe('AGENT_CONVERSATION_SOURCE_READ_UNAVAILABLE')
+    })
+    const read = vi.mocked(api.conversation.readAgentConversation)
+    const attempts = read.mock.calls.length
+    await wheel()
+    await wheel()
+    expect(read.mock.calls).toHaveLength(attempts)
+    unavailable = false
+    await click('Earlier')
+    await wait(() => expect(sample().accepted?.recordCount).toBe(150))
   })
   it('actual captured append respects upward reading, and explicit loaded-tail navigation restores follow', async () => {
     const f = await fixture([])
