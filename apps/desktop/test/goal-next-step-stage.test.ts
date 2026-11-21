@@ -40,7 +40,7 @@ const cases: Array<[string, DemandRecord, GoalStage]> = [
   ['report with unknown results', { ...base, alignment: alignment(), grounding: grounding(['met', 'unknown']) }, 'attention'],
   ['report for an earlier revision', { ...base, alignment: alignment({ revision: 2 }), grounding: grounding(['met', 'met']) }, 'attention'],
   ['done without a report', { ...base, status: 'done', alignment: alignment() }, 'attention'],
-  ['accepted and open', { ...base, alignment: alignment(), grounding: grounding(['met', 'met'], { acceptedAt: 20 }) }, 'finished'],
+  ['accepted and open', { ...base, alignment: alignment(), grounding: grounding(['met', 'met'], { acceptedAt: 20 }) }, 'agents'],
   ['accepted and finished', { ...base, status: 'done', alignment: alignment(), grounding: grounding(['met', 'met'], { acceptedAt: 20 }) }, 'finished'],
   ['delegation working', { ...base, alignment: alignment(), delegations: [delegation], delegationObservations: [observed()] }, 'agents'],
   ['delegation report to collect', { ...base, alignment: alignment(), delegations: [{ ...delegation, report: { operationId: 'r', replyMessageId: 'reply',

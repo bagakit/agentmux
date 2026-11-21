@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
-import { bridge, demands, client, root, container, session, writes, manager } from './helpers/current-demand-product'
+import { bridge, demands, client, root, container, session, writes, manager, hostService, sourceCli, directory } from './helpers/current-demand-product'
+import { execFile } from 'node:child_process'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
 import { act, createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { openDemandStore } from '@agentmux/demand'
 import { AgentMuxRpcService } from '../../../packages/core/src/public-rpc-service'
+import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import type { DemandGroundingProposal } from '@agentmux/demand/goals'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
@@ -48,7 +52,7 @@ it('mounted original acceptance leaves work open, then explicit Finish goal uses
   const acceptedGoal = (await demands.get('goal'))!
   expect(acceptedGoal.status).toBe('todo')
   expect(accepts()).toEqual([accepted(expected.grounding!.submissionId, false)])
-  expect(row()?.querySelector('.goals-row__next')?.textContent).toBe('Accepted')
+  expect(row()?.querySelector('.goals-row__next')?.textContent).toBe('Accepted · Goal open')
   await click('Finish goal')
   await settled(async () => expect((await demands.get('goal'))!.status).toBe('done'))
   expect(accepts()).toEqual([accepted(expected.grounding!.submissionId, false), accepted(expected.grounding!.submissionId, false, true)])
@@ -93,7 +97,7 @@ it('a currently accepted report stays the list conclusion while original finite 
   const submitted = await demands.proposeGrounding('goal', report())
   await demands.acceptGrounding('goal', 1, submitted.demand.grounding!.submissionId)
   await publish(); await mount()
-  expect(row()?.querySelector('.goals-row__next')?.textContent).toBe('Accepted')
+  expect(row()?.querySelector('.goals-row__next')?.textContent).toBe('Accepted · Goal open')
   expect(useAppStore.getState().demands.goal!.dispatches).toEqual((await demands.get('goal'))!.dispatches)
   expect(container.querySelector('.goals-detail')?.textContent).toMatch(/Start|Original input/iu)
   expect(button('Finish goal')).toBeTruthy()
@@ -151,3 +155,94 @@ it('explicit finish stops the Goal follow-up while retaining the original Run an
   expect(writes).toEqual(before)
   for (const call of lifecycle) expect(call).not.toHaveBeenCalled()
 })
+
+it('an explicit closure sends a retained Done Goal to History without accepting its report', async () => {
+  await demands.proposeGrounding('goal', report())
+  await demands.update('goal', { status: 'done' })
+  const originalAt = Date.now() - 60 * 86_400_000
+  await demands.addActivity('goal', { id: 'old-closure', kind: 'closure', message: 'An original closure note.', actorId: 'agent', createdAt: originalAt })
+  const before = (await demands.get('goal'))!
+  await publish(); await mount()
+  expect(row()?.textContent).toContain('Marked done · Result not accepted')
+  const real = bridge.invoke.getMockImplementation()!
+  let closureRequests = 0
+  bridge.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+    const response = await real(channel, ...args)
+    if (channel === 'goals:execute' && (args[0] as { operation?: string }).operation === 'demand.close') {
+      closureRequests++
+      throw new Error('Original closure reply unavailable')
+    }
+    return response
+  })
+  const form = container.querySelector<HTMLFormElement>('.goals-detail__closure form')!
+  await act(async () => {
+    form.closest('details')!.open = true
+    const reason = form.querySelector('textarea')!
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(reason, 'Work was superseded.')
+    reason.dispatchEvent(new Event('input', { bubbles: true }))
+    const source = form.querySelector('select')!
+    source.value = 'old-closure'
+    source.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await click('Save closure decision')
+  await settled(async () => expect((await demands.get('goal'))?.closures).toHaveLength(1))
+  await settled(() => expect(button('Check closure receipt')).toBeTruthy())
+  await click('Check closure receipt')
+  const saved = (await openDemandStore({ root: demands.root }).get('goal'))!
+  expect(saved.closures![0]).toMatchObject({ reason: 'Work was superseded.', activityId: 'old-closure', originalAt,
+    expectedUpdatedAt: before.updatedAt, by: { kind: 'user' } })
+  expect(saved.grounding).toEqual(before.grounding)
+  expect(saved.activities).toEqual(before.activities)
+  expect(closureRequests).toBe(1)
+  await settled(() => expect(container.querySelector('[data-goal-detail-stage]')?.textContent).toBe('Closed'))
+  expect(container.querySelector('[aria-label="Goal closure"]')?.textContent).toContain('Work was superseded.')
+  expect(container.querySelector('[data-goal-finite-start]')).toBeNull()
+  expect(await import('../src/renderer/src/lib/mote-goals').then(mote => mote.moteCurrentGoals([useAppStore.getState().demands.goal!]))).toEqual([])
+  expect((await import('../../mobile/src/goals/presentation')).mobileGoalConclusion(saved)).toBe('已结案')
+  expect(row()).toBeNull()
+  await click('Show goal history')
+  expect(row()?.closest('.goals-history')).not.toBeNull()
+  expect(row()?.getAttribute('data-goal-freshness')).toBe('history')
+})
+
+it('the original public closure receipt survives reopen and cannot be replayed by a different author or payload', async () => {
+  const rpc = hostService
+  const actor = { principal: { kind: 'user' as const, id: 'fixture-human' } }
+  const before = (await demands.get('goal'))!
+  const request = { goalId: 'goal', expectedUpdatedAt: before.updatedAt, operationId: 'fixture-closure', reason: 'Work was cancelled outside the Goal.' }
+  await expect(rpc.call('goal.close', request, {})).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(rpc.call('goal.close', { ...request, expectedUpdatedAt: before.updatedAt - 1 }, actor)).rejects.toThrow('Goal changed')
+  await expect(rpc.call('goal.close', { ...request, activityId: 'foreign' }, actor)).rejects.toThrow('original closure activity')
+  expect((await demands.get('goal'))!.closures).toBeUndefined()
+  const first = await rpc.call('goal.close', request, actor)
+  expect(first.goal.status).toBe('done')
+  expect(first.receipt.closure).toMatchObject({ operationId: request.operationId, by: actor.principal })
+  await expect(rpc.call('goal.start', { goalId: 'goal', sessionId: session.agentSessionId, operationId: 'new-after-close' }, actor))
+    .rejects.toThrow('Reopen the closed Goal')
+  expect((await demands.get('goal'))!.dispatches).toEqual([])
+  await demands.update('goal', { status: 'todo' })
+  const replay = await rpc.call('goal.close', request, actor)
+  expect(replay.goal.status).toBe('todo')
+  expect(replay.receipt.closure).toEqual({ ...first.receipt.closure, reopenedAt: expect.any(Number) })
+  await expect(rpc.call('goal.close', { ...request, reason: 'Different reason.' }, actor)).rejects.toThrow('different request or author')
+  await expect(rpc.call('goal.close', request, { principal: { kind: 'user', id: 'someone-else' } })).rejects.toThrow('different request or author')
+  expect((await demands.get('goal'))!.closures).toEqual([replay.receipt.closure])
+})
+
+it('the Source CLI saves and inspects the same public closure on the Unix Host', async () => {
+  const server = new AgentMuxControlServer({ socketPath: join(directory, 'closure.sock'),
+    coreClients: () => [{ hostId: 'local', client }], goalControl: (request, context) => bridge.controlOptions.execute(request, context) })
+  await server.start()
+  try {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_')))
+    const cli = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath,
+      [sourceCli, '--endpoint', 'unix:' + server.path, 'goal', ...args], { env, timeout: 10_000 })).stdout)
+    const before = (await demands.get('goal'))!
+    const saved = await cli('close', '--goal', 'goal', '--expected-updated-at', String(before.updatedAt),
+      '--reason', '  The requested work was withdrawn.  ', '--operation-id', 'cli-closure')
+    expect(saved).toMatchObject({ ok: true, result: { receipt: { goalId: 'goal',
+      closure: { operationId: 'cli-closure', reason: 'The requested work was withdrawn.' } } } })
+    const inspected = await cli('inspect', '--goal', 'goal')
+    expect(inspected.result.goal.closures).toEqual([saved.result.receipt.closure])
+  } finally { await server.stop() }
+}, 15_000)

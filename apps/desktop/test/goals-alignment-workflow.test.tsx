@@ -117,7 +117,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     expect(host.bodies('demand.accept')).toEqual([accepted(submission, false)])
     const restored = (await openDemandStore({ root: temporaryRoot }).get('goal'))!
     expect(restored).toMatchObject({ description: intent, status: 'in_progress', sessionIds: ['healthy-run'], alignment: { revision: 1, confirmedAt: expect.any(Number) }, grounding: { submissionId: submission, acceptedAt: expect.any(Number), checks: report().checks } })
-    expect(container.querySelector('[data-goal-result-state]')?.getAttribute('data-goal-result-state')).toBe('accepted'); expect(next()).toBe('Accepted')
+    expect(container.querySelector('[data-goal-result-state]')?.getAttribute('data-goal-result-state')).toBe('accepted'); expect(next()).toBe('Accepted · Goal open')
   })
 
   it('shows the original intent and one clarification block without empty proposal or result sections', async () => {
@@ -218,7 +218,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     expect(container.querySelector('[data-goal-accept]')).toBeNull(); expect(next()).toContain('Results have known gaps')
     expect(container.textContent).toContain('Reported gap'); expect((await owner.get('goal'))!.grounding!.acceptedAt).toBeNull()
     const submission = (await owner.get('goal'))!.grounding!.submissionId
-    await click('Accept results, keep gaps'); await eventually(() => expect(next()).toBe('Accepted with gaps'))
+    await click('Accept results, keep gaps'); await eventually(() => expect(next()).toBe('Accepted with gaps · Goal open'))
     expect(host.bodies('demand.accept')).toEqual([accepted(submission, true)])
     expect((await owner.get('goal'))!.grounding!.checks).toEqual(report('gap').checks)
     expect(container.querySelector('[data-goal-result-state]')?.getAttribute('data-goal-result-state')).toBe('accepted-with-gaps')
@@ -303,7 +303,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     expect((await owner.get('goal'))!.grounding!.acceptedAt).toBeNull(); expect(useAppStore.getState().demands.goal!.grounding!.acceptedAt).toBeNull()
     expectReloadOnly(); await click('Reload current proposal')
     expect(host.executed('demand.accept')).toHaveLength(1); expect(button('Accept results')).toBeTruthy()
-    await click('Accept results'); await eventually(() => expect(next()).toBe('Accepted'))
+    await click('Accept results'); await eventually(() => expect(next()).toBe('Accepted · Goal open'))
     expect(host.bodies('demand.accept')).toEqual([accepted(submission, false), accepted(submission, false)])
   })
 
@@ -358,7 +358,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     await click('Reload current proposal')
     expect(container.querySelector('[data-goal-acknowledgement-failure]')).toBeNull()
     expect(kind === 'confirm' ? useAppStore.getState().demands.goal!.alignment!.confirmedAt : useAppStore.getState().demands.goal!.grounding!.acceptedAt).toBe(savedAt)
-    expect(next()).toBe(kind === 'confirm' ? 'Goal agreed · No result report' : 'Accepted')
+    expect(next()).toBe(kind === 'confirm' ? 'Goal agreed · No result report' : 'Accepted · Goal open')
     expect(container.textContent).toContain(kind === 'confirm' ? 'Goal confirmed' : 'Accepted by you')
     expect(container.querySelector('[data-goal-confirm], [data-goal-accept], [data-goal-accept-gaps]')).toBeNull()
     expect(host.executed('demand.confirm')).toHaveLength(kind === 'confirm' ? 1 : 0)
@@ -425,7 +425,7 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     expect(container.querySelector('[data-goal-acknowledgement-failure]')?.textContent).toContain('Receipt unavailable')
     expectReloadOnly(); await click('Reload current proposal')
     expect(host.executed('demand.accept')).toHaveLength(1); expect(button('Accept results')).toBeTruthy()
-    await click('Accept results'); await eventually(() => expect(next()).toBe('Accepted'))
+    await click('Accept results'); await eventually(() => expect(next()).toBe('Accepted · Goal open'))
     expect(host.bodies('demand.accept')).toEqual([accepted(submission, false), accepted(submission, false)])
   })
 
@@ -615,5 +615,8 @@ it('Goal freshness shows the original key times, keeps stale work visible and pa
   expect(goalFreshness(complex, { ...fixed, daysPerDoubling: 2 }, now)).toMatchObject({ stage: 'aging', threshold: { stage: 'stale', at: now + 2 * day, reached: false } })
   expect(goalFreshness({ ...complex, status: 'cancelled' }, { ...fixed, historyDays: 7 }, now)).toMatchObject({
     stage: 'fresh', threshold: { stage: 'history', at: now + 7 * day, reached: false }
+  })
+  expect(goalFreshness({ ...complex, status: 'cancelled', updatedAt: now - 32 * day }, { ...fixed, historyDays: 60 }, now)).toMatchObject({
+    stage: 'fresh', basis: { kind: 'last-saved' }, threshold: { stage: 'history', at: now + 28 * day, reached: false }
   })
 })
