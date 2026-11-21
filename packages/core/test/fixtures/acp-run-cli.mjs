@@ -12,12 +12,15 @@ if (process.env.ACP_RUN_INVOCATION) appendFileSync(process.env.ACP_RUN_INVOCATIO
 if (invocation !== JSON.stringify(expectedArgs) || !process.env.ACP_RUN_TRACE || !process.env.ACP_RUN_RELEASE) process.exit(2)
 if (process.env.AGENTMUX_ACP_ACTOR_TOKEN || process.env.AGENTMUX_HOOK_TOKEN) process.exit(3)
 const sessionId = process.env.ACP_RUN_NATIVE_HISTORY_ID ?? 'fixture-original-acp-session'
+const background = process.env.ACP_RUN_BACKGROUND
 const options = [
   { optionId: 'native-allow-exact', name: 'Allow once', kind: 'allow_once' },
   { optionId: 'native-deny-exact', name: 'Reject once', kind: 'reject_once' }
 ]
-const send = frame => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
-const update = update => send({ method: 'session/update', params: { sessionId, update } })
+const encodeFrame = frame => JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n'
+const send = frame => process.stdout.write(encodeFrame(frame))
+const updateFrame = update => ({ method: 'session/update', params: { sessionId, update } })
+const update = event => send(updateFrame(event))
 const permission = (id, toolCallId) => send({ id, method: 'session/request_permission',
   params: { sessionId, toolCall: { toolCallId, title: 'Original tool permission' }, options } })
 
@@ -36,7 +39,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line)
   appendFileSync(process.env.ACP_RUN_TRACE, JSON.stringify({ pid: process.pid, id, method: method ?? 'client-response', params, result }) + '\n')
   const reply = result => send({ id, result })
-  if (method === 'initialize') reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} },
+  if (method === 'initialize') reply({ protocolVersion: background ? 2 : 1,
+    ...(background ? { agentInfo: { name: 'antigravity-acp', version: 'agy_acp_server_1.1.1' } } : {}),
+    agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} },
     ...(process.env.ACP_RUN_IMAGES === 'enabled' ? { promptCapabilities: { image: true } } : {}) } })
   else if (method === 'session/new') {
     while (!existsSync(process.env.ACP_RUN_RELEASE)) await setTimeout(20)
@@ -62,6 +67,28 @@ for await (const line of createInterface({ input: process.stdin })) {
       configuration[2].currentValue = true
     } else process.exit(5)
     reply({ configOptions: configuration })
+  } else if (method === 'session/prompt' && params.sessionId === sessionId && typeof id === 'string' && background) {
+    update({ sessionUpdate: 'agent_message_chunk', messageId: 'native-message', content: { type: 'text', text: 'Prompt reply' } })
+    update({ sessionUpdate: 'tool_call', toolCallId: 'background-tool', title: 'Background tool', status: 'in_progress' })
+    const result = { id, result: { stopReason: 'end_turn' } }
+    const later = [
+      updateFrame({ sessionUpdate: 'tool_call_update', toolCallId: 'background-tool', status: 'completed' }),
+      updateFrame({ sessionUpdate: 'agent_message_chunk', messageId: 'native-message', content: { type: 'text', text: 'Later update' } }),
+      { id: 49, method: 'session/request_permission', params: { sessionId, toolCall: {
+        toolCallId: 'interaction_9960062f', title: 'Choose the next option'
+      }, options: [
+        { optionId: '1', name: 'Same label', kind: 'allow_once' },
+        { optionId: '2', name: 'Same label', kind: 'allow_once' },
+        ...(background === 'split' ? [{ optionId: '3', name: ' ', kind: 'allow_once' }] : [])
+      ] } }
+    ]
+    if (background === 'split') {
+      send(result)
+      await setTimeout(20)
+      process.stdout.write(later.map(encodeFrame).join(''))
+    } else process.stdout.write([result, ...later].map(encodeFrame).join(''))
+  } else if (method === undefined && background && id === 49) {
+    if (result?.outcome?.outcome !== 'selected' || result.outcome.optionId !== '2') process.exit(6)
   } else if (method === 'session/prompt' && params.sessionId === sessionId && typeof id === 'string' && !pendingPrompt) {
     const draft = params.prompt?.[0]?.text
     if (draft?.endsWith('Original creation draft') || draft?.endsWith('Original resumed draft') || draft?.startsWith('Read the original ')) {

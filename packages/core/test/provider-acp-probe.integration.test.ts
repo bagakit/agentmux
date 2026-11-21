@@ -59,11 +59,19 @@ it('observes the exact saved ACP invocation through built CLI, typed RPC and the
     await expect(rpc.call('agent.provider.probe', await target('bad-response'))).resolves.toMatchObject({
       handshake, service: { state: 'unconfirmed', stage: 'session/list', reason: 'invalid-response' }
     })
+    await expect(rpc.call('agent.provider.probe', await target('agy-v1-shape-two'))).resolves.toMatchObject({
+      handshake: { ...handshake, protocolVersion: 2 }, service: { state: 'ready', stage: 'session/list' }
+    })
+    for (const scenario of ['other-v1-shape-two', 'v2-shape']) {
+      await expect(rpc.call('agent.provider.probe', await target(scenario))).resolves.toMatchObject({
+        handshake: null, service: { state: 'unconfirmed', stage: 'initialize', reason: 'incompatible-protocol' }
+      })
+    }
     const initialize = { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'agentmux', version: '1' } }
     const cwd = await realpath(scope.root)
-    expect(await calls()).toEqual(['signed-out', 'ready', 'no-list', 'bad-response'].flatMap(scenario => [
+    expect(await calls()).toEqual(['signed-out', 'ready', 'no-list', 'bad-response', 'agy-v1-shape-two', 'other-v1-shape-two', 'v2-shape'].flatMap(scenario => [
       { scenario, cwd, method: 'initialize', params: initialize },
-      ...(scenario === 'no-list' ? [] : [{ scenario, cwd, method: 'session/list', params: { cwd: scope.root } }])
+      ...(['no-list', 'other-v1-shape-two', 'v2-shape'].includes(scenario) ? [] : [{ scenario, cwd, method: 'session/list', params: { cwd: scope.root } }])
     ]))
   } finally {
     await rpc.dispose()

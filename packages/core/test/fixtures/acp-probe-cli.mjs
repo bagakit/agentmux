@@ -10,9 +10,13 @@ for await (const line of createInterface({ input: process.stdin })) {
   appendFileSync(process.env.ACP_PROBE_TRACE, JSON.stringify({ scenario, cwd: process.cwd(), method, params }) + '\n')
   const reply = body => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...body }) + '\n')
   if (method === 'initialize') {
-    reply({ result: { protocolVersion: 1, agentCapabilities: { loadSession: true,
+    const surprisingVersion = scenario === 'agy-v1-shape-two' || scenario === 'other-v1-shape-two' || scenario === 'v2-shape'
+    reply({ result: { protocolVersion: surprisingVersion ? 2 : 1,
+      ...(surprisingVersion ? { agentInfo: { name: scenario === 'other-v1-shape-two' ? 'other-agent' : 'antigravity-acp', version: 'agy_acp_server_1.1.1' } } : {}),
+      ...(scenario === 'v2-shape' ? { info: { name: 'antigravity-acp' } } : {}),
+      agentCapabilities: { loadSession: true,
       sessionCapabilities: scenario === 'no-list' ? {} : { list: {}, resume: {} }, promptCapabilities: { image: true } } } })
-  } else if (method === 'session/list' && scenario === 'ready') {
+  } else if (method === 'session/list' && (scenario === 'ready' || scenario === 'agy-v1-shape-two')) {
     reply({ result: { sessions: [{ sessionId: 'private-session', cwd: process.cwd(), title: 'private title' }] } })
   } else if (method === 'session/list' && scenario === 'signed-out') {
     reply({ error: { code: -32000, message: 'private text from the native process', data: { token: 'private token' } } })

@@ -12,7 +12,7 @@ import type {
 } from '../src/types.js'
 
 function respondPermission(bridge: AgentMuxAcpBridge, request: AgentMuxPermissionRequest, decision: AgentMuxPermissionDecision) {
-  return bridge.preparePermissionResponse(request, decision)()
+  return bridge.prepareInteractionResponse(request, { kind: 'permission', requestId: request.id, decision })()
 }
 
 class FakeBinding implements AgentMuxAcpBinding {
@@ -301,7 +301,7 @@ describe('AgentMux ACP adapter boundary', () => {
     await vi.advanceTimersByTimeAsync(120_000)
     expect(aborted).toBe(false)
     expect(errors).not.toHaveBeenCalled()
-    expect(bridge.hasPendingPermission(published.mock.calls[0]![0])).toBe(true)
+    expect(bridge.hasPendingInteraction(published.mock.calls[0]![0])).toBe(true)
     await bridge.dispose()
     await assertion
     expect(aborted).toBe(true)
@@ -354,7 +354,7 @@ describe('AgentMux ACP adapter boundary', () => {
     await vi.advanceTimersByTimeAsync(120_000)
     expect(binding.responses, 'unanswered permission must not manufacture a decision').toEqual([])
     expect(settled).not.toHaveBeenCalled()
-    expect(bridge.hasPendingPermission(published.mock.calls[0]![0])).toBe(true)
+    expect(bridge.hasPendingInteraction(published.mock.calls[0]![0])).toBe(true)
     binding.emit({ type: 'status', state: 'working' })
     await vi.waitFor(() => expect(events).toHaveBeenCalledTimes(2))
     await respondPermission(bridge, published.mock.calls[0]![0], { outcome: 'selected', optionId: 'deny' })
@@ -426,7 +426,7 @@ describe('AgentMux ACP adapter boundary', () => {
     const original = requests[0]!
     expect(binding.responses).toEqual([])
     expect(binding.closed).toBe(false)
-    expect(bridge.hasPendingPermission(original)).toBe(true)
+    expect(bridge.hasPendingInteraction(original)).toBe(true)
     binding.emit({ type: 'status', state: 'working' })
     await vi.waitFor(() => expect(events).toHaveBeenCalledTimes(2))
     const decision = { outcome: 'selected' as const, optionId: 'allow' }
@@ -434,7 +434,7 @@ describe('AgentMux ACP adapter boundary', () => {
     expect(failed[0]!.status, 'an unpublished request must not dispatch an explicit choice').toBe('rejected')
     if (failed[0]!.status === 'rejected') expect(failed[0]!.reason).toMatchObject({ message: 'Original publication failed' })
     expect(binding.responses, 'failed publication must not dispatch or consume the explicit response').toEqual([])
-    expect(bridge.hasPendingPermission(original)).toBe(true)
+    expect(bridge.hasPendingInteraction(original)).toBe(true)
     const result = await Promise.allSettled([Promise.resolve().then(() => respondPermission(bridge, original, decision))])
     expect(result[0]!.status, 'the same original request must recover after its publication callback recovers').toBe('fulfilled')
     expect(requests).toHaveLength(3)
@@ -465,7 +465,7 @@ describe('AgentMux ACP adapter boundary', () => {
     await vi.waitFor(() => expect(errors).toHaveBeenCalledOnce())
     expect(firstOutcome, 'an unsent response must report its failed publication without stranding the original request').toBe('rejected')
     expect(binding.responses).toEqual([])
-    expect(bridge.hasPendingPermission(originalRequest)).toBe(true)
+    expect(bridge.hasPendingInteraction(originalRequest)).toBe(true)
     const recovered = await Promise.allSettled([Promise.resolve().then(() => respondPermission(bridge, originalRequest, { outcome: 'selected', optionId: 'allow' }))])
     expect(recovered[0]!.status, 'the same request must accept a new explicit response after an unsent attempt fails').toBe('fulfilled')
     expect(binding.responses).toEqual([{ requestId: 'synchronous-unsent', decision: { outcome: 'selected', optionId: 'allow' } }])

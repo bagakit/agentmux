@@ -193,6 +193,86 @@ it.each([
   }
 }, 30000)
 
+it.each(['joined', 'split'])('keeps the original ACP question and post-turn observations in %s transport frames', async background => {
+  const scope = await headlessFixture({ ownerEntry: entry('./fixtures/acp-spatial-host.mjs'),
+    ownerNodeArgs: ['--experimental-transform-types', '--import', entry('./fixtures/acp-spatial-host-loader.mjs')] })
+  const core = await scope.client()
+  const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: scope.socketPath } })
+  let started: { agentSessionId: string; run: AgentMuxRunRef } | undefined
+  try {
+    const trace = join(scope.root, 'native-requests.ndjson')
+    const release = join(scope.root, 'ready')
+    await writeFile(release, '')
+    const executorId = 'agy-structured-fixture'
+    await core.configureHostExecutor({ executorId, config: {
+      providerId: 'antigravity', label: 'AGY structured', command: entry('./fixtures/acp-run-cli.mjs'),
+      args: [], env: { ACP_RUN_TRACE: trace, ACP_RUN_RELEASE: release, ACP_RUN_RESUME_RELEASE: release,
+        ACP_RUN_BACKGROUND: background }, injectAgentMuxGuide: false
+    } })
+    const spatial = new AgentMuxSpatialStateStore(join(scope.env.AGENTMUX_STATE_DIRECTORY!, 'spatial-state.json'))
+    const { spaceId, zoneId } = (await spatial.read())!.graph.bindings[0]!
+    const options = join(scope.root, 'options.json')
+    await writeFile(options, JSON.stringify({ interaction: 'acp' }))
+    const cli = [entry('../bin/amux'), '--endpoint', `unix:${scope.socketPath}`]
+    const opened = await exec(process.execPath, [...cli, 'agent', 'open', '--space', spaceId, '--zone', zoneId,
+      '--new-tab', '--executor', executorId, '--launch-options', options, '--operation-id', 'create-native-question'], { env: scope.env })
+    const { agentSessionId, runId } = JSON.parse(opened.stdout).result.agent
+    const run = { runId }
+    started = { agentSessionId, run }
+    await core.refreshAgentSession(agentSessionId, run)
+    const original = await until(() => core.readAgentSession(agentSessionId), session => !!session?.nativeHandle, 'the original AGY conversation')
+    const promptFile = join(scope.root, 'prompt.json')
+    await writeFile(promptFile, JSON.stringify({ prompt: 'Original prompt', expectedRun: run,
+      execution: 'immediate', admissionIntent: { kind: 'session-conversation' } }))
+    await exec(process.execPath, [...cli, 'agent', 'input', 'submit', '--session', agentSessionId,
+      '--operation-id', 'original-prompt', '--input', promptFile], { env: scope.env })
+    const question = await until(async () => (await core.readAgentSession(agentSessionId))?.pendingInteraction?.request,
+      request => request !== undefined, 'the original native question')
+    expect(question).toMatchObject({ kind: 'question', nativeToolCallId: 'interaction_9960062f', evidence: {
+      source: 'acp', run, acpSessionId: 'fixture-original-acp-session'
+    }, questions: [{ id: 'interaction_9960062f', prompt: 'Choose the next option',
+      options: [{ id: '1', label: 'Same label' }, { id: '2', label: 'Same label' },
+        ...(background === 'split' ? [{ id: '3', label: '3' }] : [])] }] })
+    const readTimeline = () => core.sessionTimeline(agentSessionId)
+    const timeline = await until(readTimeline, snapshot =>
+      snapshot.items.some(item => item.content?.includes('Later update')), 'post-turn output of the original AGY Session')
+    expect(timeline.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ content: 'Prompt reply', kind: 'assistant_message', status: 'complete' }),
+      expect.objectContaining({ content: 'Later update', kind: 'assistant_message' }),
+      expect.objectContaining({ title: 'Background tool', kind: 'tool_call', status: 'complete' })
+    ]))
+    if (question?.kind !== 'question') throw new Error('The native question is not pending.')
+    await expect(rpc.call('agent.interaction.respond', { agentSessionId, expectedRun: run, expectedRequest: question,
+      operationId: 'wrong-choice-label', response: { kind: 'question', requestId: question.id, outcome: 'answered',
+        answers: [{ questionId: 'interaction_9960062f', optionId: 'Same label' }] }
+    })).rejects.toMatchObject({ code: 'INVALID_AGENT_INTERACTION_RESPONSE' })
+    const answer = join(scope.root, 'answer.json')
+    await writeFile(answer, JSON.stringify({ agentSessionId, expectedRun: run, expectedRequest: question,
+      operationId: 'answer-exact-choice', response: { kind: 'question', requestId: question?.id, outcome: 'answered',
+        answers: [{ questionId: 'interaction_9960062f', optionId: '2' }] } }))
+    const first = await exec(process.execPath, [...cli, 'agent', 'interaction', 'respond', '--input', answer], { env: scope.env })
+    const retried = await exec(process.execPath, [...cli, 'agent', 'interaction', 'respond', '--input', answer], { env: scope.env })
+    expect(JSON.parse(first.stdout).result).toMatchObject({ delivery: 'acp-acknowledged' })
+    expect(JSON.parse(retried.stdout).result).toEqual(JSON.parse(first.stdout).result)
+    await until(() => core.statusAgent(agentSessionId), status => status.observation.semantic === 'idle',
+      'post-turn output does not keep the original Agent working')
+    const restarted = JSON.parse((await exec(process.execPath, [...cli, 'agent', 'restart', '--session', agentSessionId,
+      '--run', runId, '--operation-id', 'resume-structured-agy'], { env: scope.env })).stdout).result.session
+    started = restarted
+    expect(restarted).toMatchObject({ agentSessionId, nativeHandle: original!.nativeHandle })
+    expect(restarted.run.runId).not.toBe(runId)
+    const requests: RecordedRequest[] = (await readFile(trace, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    expect(requests.map(item => item.method)).toEqual(['initialize', 'session/new', 'session/prompt', 'client-response', 'initialize', 'session/resume'])
+    expect(requests[3]).toMatchObject({ id: 49, result: { outcome: { outcome: 'selected', optionId: '2' } } })
+    expect(requests[5]!.params).toMatchObject({ sessionId: 'fixture-original-acp-session', cwd: scope.root })
+  } finally {
+    try {
+      if (started) await core.stopAgent(started.agentSessionId, started.run, { operationId: 'stop-original-agy' }).catch(() => {})
+      await rpc.dispose()
+    } finally { await scope.cleanup() }
+  }
+}, 30000)
+
 it('opens and rejoins one ACP Session, then awaits an exact resume before binding a replacement Run', async () => {
   const scope = await headlessFixture({ ownerEntry: entry('./fixtures/acp-spatial-host.mjs'),
     ownerNodeArgs: ['--experimental-transform-types', '--import', entry('./fixtures/acp-spatial-host-loader.mjs')] })
