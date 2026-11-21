@@ -58,7 +58,8 @@ it('derives advancement from exact reports, verified waiting and independent rea
   expect(goalAdvancement({ ...await get(), status: 'in_review' })).toBeUndefined()
   expect(goalAdvancement({ ...await get(), status: 'done' })).toBeUndefined()
   expect(goalAdvancement({ ...await get(), supervisorSessionId: 'worker-a' })).toBeUndefined()
-  expect(goalAdvancement({ ...await get(), description: 'Unrelated discussion' })?.scope).toBe(ready.scope)
+  const renamedDescription = { ...await get(), description: 'Unrelated discussion' }
+  expect(goalAdvancement(renamedDescription)?.scope).toBe(ready.scope)
 
   const task = delegation('a')
   await deliver(task)
@@ -83,6 +84,23 @@ it('derives advancement from exact reports, verified waiting and independent rea
   expect(goalAdvancement(await get())?.first).toMatchObject({ nodeId: tickets.id('a'), kind: 'review' })
   await tickets.review('goal', pass('a', task.operationId), { kind: 'agent', id: 'reviewer' })
   expect(goalAdvancement(await get())?.actions).toMatchObject([{ nodeId: tickets.id('b') }, { nodeId: tickets.id('downstream') }])
+})
+
+it('keeps self-owned Tickets readable and advances only admissible delegation targets', async () => {
+  await tickets.revise('goal', { operationId: 'participant-plan', expectedRevision: 0, alignmentRevision: 1, nodes: [
+    node('self', [], { executor: { hostId: 'local', agentSessionId: 'mote' } }),
+    node('same-name', [], { executor: { hostId: 'peer', agentSessionId: 'mote' } }),
+    node('unrelated', [], { executor: { hostId: 'local', agentSessionId: 'worker-a' } })
+  ] }, supervisor)
+  const author = { ...supervisor, hostId: 'local', runtimeId: tickets.owner.runtimeId }
+  await store.confirmAlignment('goal', 1, undefined, { author, operationId: 'confirmation' })
+
+  expect(await states()).toEqual({ self: 'ready', 'same-name': 'ready', unrelated: 'ready' })
+  expect(goalAdvancement((await store.get('goal'))!)?.actions.map(({ nodeId, kind }) => ({ nodeId, kind }))).toEqual([
+    { nodeId: tickets.id('same-name'), kind: 'dispatch' },
+    { nodeId: tickets.id('unrelated'), kind: 'dispatch' }
+  ])
+  await expect(store.prepareDelegation('goal', delegation('self', 'mote'), supervisor.id)).rejects.toThrow('distinct accurate assigned worker')
 })
 
 describe('plan revision', () => {
