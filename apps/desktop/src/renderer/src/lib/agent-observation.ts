@@ -21,9 +21,12 @@ export function canObserveCurrentSubagents(session: AgentSnapshot): boolean {
 
 /** Wake the existing presentation clocks at the first individual working expiry. */
 export function nativeSubagentRefreshDelay(session: AgentSnapshot, now: number): number {
+  return canObserveCurrentSubagents(session) ? workingSubagentRefreshDelay(observedNativeSubagents(session), now) : 0
+}
+
+export function workingSubagentRefreshDelay(roster: AgentSnapshot['nativeSubagents'], now: number): number {
   let next = 0
-  if (!canObserveCurrentSubagents(session)) return next
-  for (const child of observedNativeSubagents(session)?.sessions ?? []) {
+  for (const child of roster?.sessions ?? []) {
     if (child.phase !== 'running' || child.state !== 'working') continue
     const delay = msUntilSemanticStatusStale({ state: child.state, observedAt: child.observedAt }, now)
     if (delay > 0 && (!next || delay < next)) next = delay
@@ -41,27 +44,23 @@ export function nativeSubagentRefreshDelay(session: AgentSnapshot, now: number):
  *
  * 输入形状刻意收成一个 agent Session：终端 Session 没有语义活性这层概念，调用方在传入前已按 kind 收窄。
  */
-export function observeAgentSession(
-  session: AgentSnapshot,
-  now: number
-): AgentObservation {
+export function agentObservationInput(session: AgentSnapshot): Parameters<typeof observeAgent>[0] {
   const subagents = observedNativeSubagents(session)
-  return observeAgent(
-    {
-      process: session.processState,
-      status: session.status,
-      retainedStatus: session.semanticStatus,
-      currentActivity: session.currentActivity,
-      mainSessionActivity: session.mainSessionActivity,
-      ...(subagents ? { subagentSessions: subagents } : {}),
-      timelineCapability: activityCapability(session),
-      // 卡在一个待答的 typed 请求上：普通输入此刻送不进去（会被拒或被当成对请求的回答）。
-      awaitingRequest: session.pendingInteraction !== undefined,
-      // 终端能力尚未确认（握手降级）：Core 仍收输入，但就绪性诚实报 pending。
-      terminalCapabilityUnverified: session.terminalCapability !== undefined
-    },
-    now
-  )
+  return {
+    process: session.processState,
+    status: session.status,
+    retainedStatus: session.semanticStatus,
+    currentActivity: session.currentActivity,
+    mainSessionActivity: session.mainSessionActivity,
+    ...(subagents ? { subagentSessions: subagents } : {}),
+    timelineCapability: activityCapability(session),
+    awaitingRequest: session.pendingInteraction !== undefined,
+    terminalCapabilityUnverified: session.terminalCapability !== undefined
+  }
+}
+
+export function observeAgentSession(session: AgentSnapshot, now: number): AgentObservation {
+  return observeAgent(agentObservationInput(session), now)
 }
 
 /**
