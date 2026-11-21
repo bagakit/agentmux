@@ -124,9 +124,6 @@ it('opens old private conversations from actual Threads and renders both origina
   const privateReads = vi.mocked(api.conversation.readAgentConversation).mock.calls.filter(([input]) => input.agentSessionId !== defaultAgent.id)
   expect(privateReads.length).toBeGreaterThan(0)
   expect(privateReads.every(([input]) => input.hostId === 'local' && input.agentSessionId === core.session.agentSessionId)).toBe(true)
-  const reader = vi.mocked(api.conversation.readAgentConversation)
-  const originalIndex = reader.mock.calls.findIndex(([input]) => input.agentSessionId === core.session.agentSessionId)
-  await writeFile('.local/state/mote-conversation-pane-review/private-conversation-sample.json', JSON.stringify({ page: await reader.mock.results[originalIndex]!.value, generation: generation('original-generation'), target, hosting, actor }))
   const privatePanel = app.container.querySelector('[role="tabpanel"][aria-label="外部交互"]')!
   expect(privatePanel.textContent).not.toContain('Original work provenance unavailable')
   await click('委派工作'); await click('外部交互'); await wait(() => expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
