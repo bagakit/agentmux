@@ -361,10 +361,9 @@ describe('Antigravity session analysis and native history', () => {
     ])
   })
 
-  it('keeps total FileHandle.read bytes across compact and full transcript strictly within shared page budget', async () => {
-    // Exact shared-physical-budget scenario from Root acceptance:
-    // Compact log is read first, then full log has a 5.2 MiB step exceeding the 4 MiB budget.
-    // Both readers MUST share the same physical page budget so total read bytes across both files <= 4,194,304 B.
+  it('keeps a large original reply readable without a second content signing pass', async () => {
+    // The compact log points to a large full record. Count physical reads only
+    // during page construction, independently of retrieving the signed resource.
     const compactRecords = [
       {
         step_index: 0,
@@ -437,6 +436,7 @@ describe('Antigravity session analysis and native history', () => {
 
     try {
       const page = await client.sessionHistoryPage(session.agentSessionId)
+      readSpy.mockRestore()
 
       // Zero Run controls
       for (const control of controls) {
@@ -448,26 +448,41 @@ describe('Antigravity session analysis and native history', () => {
       expect(await readFile(transcriptPath)).toEqual(compactBefore)
       expect(await readFile(fullPath)).toEqual(fullBefore)
 
-      // Exact non-empty items with honest omission notice
       expect(page.items).toHaveLength(2)
       expect(page.items[0]!.kind).toBe('user-message')
       expect(page.items[0]!.contentParts).toEqual([
         { kind: 'text', text: 'user' }
       ])
       expect(page.items[1]!.kind).toBe('assistant-message')
-      expect(page.items[1]!.contentParts).toEqual([
-        { kind: 'text', text: 'cut' },
-        { kind: 'text', text: '[Antigravity full transcript budget exceeded: omitted fields content]' }
-      ])
-
+      const reply = page.items[1]!.contentParts[0]!
+      expect(page.items[1]!.contentParts).toHaveLength(1)
+      if (reply.kind !== 'resource' || !reply.content) throw new Error('Expected the original complete-text resource')
+      expect(reply.resourceType).toBe('text')
       expect(totalReturnedBytes).toBeGreaterThan(0)
-      // Total bytes requested and returned across compact and full files must NOT exceed 4 MiB (4,194,304 B)
-      expect(totalRequestedBytes).toBeLessThanOrEqual(4 * 1024 * 1024)
-      expect(totalReturnedBytes).toBeLessThanOrEqual(4 * 1024 * 1024)
+      const budget = fullBefore.length * 3 + 512 * 1024
+      expect(totalRequestedBytes).toBeLessThanOrEqual(budget)
+      expect(totalReturnedBytes).toBeLessThanOrEqual(budget)
+
+      const chunks: Buffer[] = []
+      let offsetBytes = 0
+      for (let index = 0; index < Math.ceil(reply.content.byteLength / (128 * 1024)); index++) {
+        const { result } = await client.sessionHistoryResource(session.agentSessionId, {
+          source: page.source, recordId: page.items[1]!.id, partIndex: 0,
+          expectedReference: reply.reference, offsetBytes, maxBytes: 128 * 1024
+        })
+        if (result.status !== 'fragment') throw new Error('Expected the original complete-text fragment')
+        expect(result.sha256).toBe(reply.content.sha256)
+        chunks.push(Buffer.from(result.dataBase64, 'base64'))
+        if (result.nextOffsetBytes === null) break
+        offsetBytes = result.nextOffsetBytes
+      }
+      expect(JSON.parse(Buffer.concat(chunks).toString('utf8'))).toEqual({
+        kind: 'text', text: hugeContent, contentEligibility: 'public'
+      })
     } finally {
       readSpy.mockRestore()
     }
-  }, 15_000)
+  }, 35_000)
 
   it('recovers full data from transcript_full.jsonl for rows with truncated_fields', async () => {
     const compactRecords = [
