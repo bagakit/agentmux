@@ -855,13 +855,19 @@ it.each([false, true])('mobile exact acceptance keeps the goal open or explicitl
   await owner.update('original-goal', { alignment: proposal }); await owner.confirmAlignment('original-goal', 1)
   await owner.update('original-goal', { grounding: { alignmentRevision: 1, summary: 'Verified original result', checks: [{ criterionId: 'c', outcome: 'met', evidence: ['proof.log'], note: '' }] } })
   const before = (await owner.get('original-goal'))!
-  const view = await mount(); await view.wait('Actual goal'); await view.click('Actual goal未分配项目 · 待检查')
+  const view = await mount(); await view.wait('Actual goal')
+  const title = [...view.element.querySelectorAll('.mobile-goals-list strong')].find(node => node.textContent === 'Actual goal')
+  expect(title?.closest('button')).not.toBeNull()
+  await act(async () => title?.closest('button')?.click())
   await view.click(finish ? '接受并结束目标' : '接受当前结果')
   await vi.waitFor(async () => expect((await owner.get('original-goal'))!.grounding!.acceptedAt).not.toBeNull())
   const saved = (await owner.get('original-goal'))!
   expect(saved.status).toBe(finish ? 'done' : 'in_review')
   expect(saved.grounding!.submissionId).toBe(before.grounding!.submissionId)
-  expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.accept')).toHaveLength(1)
+  expect(view.forwardRpc.mock.calls.filter(([method]) => method === 'goal.accept')).toEqual([['goal.accept', {
+    goalId: 'original-goal', expectedAlignmentRevision: 1, expectedSubmissionId: before.grounding!.submissionId,
+    acceptGaps: false, operationId: expect.any(String), ...(finish ? { finish: true, expectedWorkRound: 0 } : {}),
+  }]])
   await view.wait(finish ? '已验收，目标已结束。' : '已验收，目标仍开放。')
   expect(useAppStore.getState().sessions).toEqual([])
 })
