@@ -951,23 +951,24 @@ export class DurableIngressHost implements ConnectionIngressPort {
       return { ingress, authority: code === 'INGRESS_STORAGE_UNCONFIRMED' || code === 'INGRESS_SERVICE_UNCONFIRMED' || code === 'INGRESS_ADDRESSING_UNCONFIRMED' ? 'unavailable' : 'refused', code }
     }
   }
-  /** Frozen Runtime plus its current Session relationship; never follows a newer Runtime or reads output. */
-  async inspectInputRuntime(ingressId: string): Promise<ConnectionIngressRuntimeObservation | null> {
+  /** Observe the frozen input Run or the exact carrier from its Core launch receipt. */
+  async inspectInputRuntime(ingressId: string, carrierRunId?: string): Promise<ConnectionIngressRuntimeObservation | null> {
     const original = this.read(ingressId)
     if (!original?.input || original.kind === 'action') return null
-    const input = original.input, result: ConnectionIngressRuntimeObservation = { target: 'unavailable', state: 'unavailable', exitCode: null, continuity: 'unavailable' }
+    const input = original.input, runId = carrierRunId ?? input.expectedRun.runId
+    const result: ConnectionIngressRuntimeObservation = { target: 'unavailable', state: 'unavailable', exitCode: null, continuity: 'unavailable' }
     const client = this.options.core(input.hostId, input.author.authoritySource?.executionRuntimeId)
     if (!client) return result
     try {
       const session = await client.readAgentSession(input.agentSessionId, input.author.authoritySource?.executionRuntimeId)
       result.target = !session ? 'missing' : session.agentSessionId === input.agentSessionId && session.hostId === input.hostId &&
-        session.run.runId === input.expectedRun.runId ? 'original' : 'changed'
+        session.run.runId === runId ? 'original' : 'changed'
       if (session) result.continuity = session.agentSessionId === input.agentSessionId && session.hostId === input.hostId &&
-        sessionSemanticResumeSourceRuns(session).includes(input.expectedRun.runId) ? 'confirmed' : 'unconfirmed'
+        sessionSemanticResumeSourceRuns(session).includes(runId) ? 'confirmed' : 'unconfirmed'
     } catch { /* A failed metadata observation does not prove the original target changed. */ }
     try {
-      const subject = await client.runtimeSubject?.({ kind: 'terminal-run', runId: input.expectedRun.runId })
-      if (subject?.run.runId === input.expectedRun.runId) {
+      const subject = await client.runtimeSubject?.({ kind: 'terminal-run', runId })
+      if (subject?.run.runId === runId) {
         result.state = subject.run.state
         result.exitCode = subject.run.state === 'exited' && Number.isSafeInteger(subject.run.exitCode) ? subject.run.exitCode! : null
       }

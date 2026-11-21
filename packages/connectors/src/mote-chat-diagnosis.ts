@@ -117,11 +117,14 @@ export async function readMoteChatDiagnosis(target: MoteChatTarget, owner: MoteC
               waitObservation: receipt ? moteChatInputWaitObservation(receipt) : null,
               preparationReason: receipt ? moteChatPreparationReason(receipt) : null,
               failureCode: receipt ? moteChatInputFailureCode(receipt) : null, runtime: null }
-            if (receipt?.status === 'waiting' || receipt?.status === 'terminal-confirmed' || receipt?.status === 'admitted') {
+            const claim = receipt?.admission?.admission
+            const carrier = receipt?.status === 'launch-carried' && claim?.transport === 'launch' && claim.launch.outcome === 'launch-carried'
+              ? claim.launch.receipt.run.runId : undefined
+            if (carrier || receipt?.status === 'waiting' || receipt?.status === 'terminal-confirmed' || receipt?.status === 'admitted') {
               const key = JSON.stringify([record.input.hostId, record.input.author.authoritySource?.executionRuntimeId ?? null,
-                record.input.agentSessionId, record.input.expectedRun.runId])
+                record.input.agentSessionId, carrier ?? record.input.expectedRun.runId])
               let pending = runtimes.get(key)
-              if (!pending) { pending = ingress.inspectInputRuntime(record.ingressId); runtimes.set(key, pending) }
+              if (!pending) { pending = ingress.inspectInputRuntime(record.ingressId, carrier); runtimes.set(key, pending) }
               input.runtime = await pending
             }
           }
