@@ -42,10 +42,12 @@ export function installTerminalOscHandlers(
   const writeClipboard = options.writeClipboard
   if (writeClipboard) {
     disposables.push(terminal.parser.registerOscHandler(52, (data) => {
-      const write = terminalOscClipboardWrite(data)
       // 返回 true = 「这一帧我处理了」，与是否真的写了剪贴板无关：读请求、坏 base64、不认的选区
       // 都已经被我们消费掉，绝不能落回 xterm 去当未知序列——那会把载荷当普通输出画到屏幕上。
-      if (write && !options.isReplaying()) writeClipboard(write.text)
+      if (!options.isReplaying()) {
+        const write = terminalOscClipboardWrite(data)
+        if (write) writeClipboard(write.text)
+      }
       return true
     }))
   }
