@@ -55,6 +55,7 @@ export function launcherNativeResumeRows(input: {
   managed: readonly AgentSessionRecoveryCandidate[]
   agentNames: Readonly<Record<string, string>>
   config: AppConfig | null
+  executorId?: string
   topics?: readonly import('@agentmux/host/mote-model').ScratchTopicSnapshot[] | null
   workspace?: WorkspaceRecord | undefined
 }): LauncherResumeRow[] {
@@ -64,12 +65,19 @@ export function launcherNativeResumeRows(input: {
     return id ? [JSON.stringify([candidate.hostId, candidate.providerId, id])] : []
   }))
   const rows = new Map<string, LauncherResumeRow>()
-  for (const catalog of input.catalogs) for (const native of catalog.sessions) {
+  const executorOrder = new Map(Object.keys(input.config?.executors ?? {}).map((id, index) => [id, index]))
+  const catalogs = [...input.catalogs].sort((left, right) =>
+    (executorOrder.get(left.executorId) ?? executorOrder.size) - (executorOrder.get(right.executorId) ?? executorOrder.size)
+    || left.executorId.localeCompare(right.executorId))
+  for (const catalog of catalogs) for (const native of catalog.sessions) {
     const handle = native.source.nativeHandle
     const key = JSON.stringify([catalog.hostId, handle.providerId, handle.sessionId])
+    const executorId = native.managed?.executorId ?? catalog.executorId
+    // Shared history can be discovered by several Executors. Match the requested route before deduplicating.
+    if (input.executorId && input.executorId !== executorId) continue
     if (managed.has(key) || rows.has(key)) continue
     const candidate: LauncherNativeCandidate = { native, hostId: catalog.hostId, providerId: handle.providerId, capabilities: catalog.capabilities,
-      executorId: native.managed?.executorId ?? catalog.executorId, workspacePath: native.source.workspacePath, nativeSessionId: handle.sessionId,
+      executorId, workspacePath: native.source.workspacePath, nativeSessionId: handle.sessionId,
       label: native.title || 'Untitled conversation',
       createdAt: native.createdAt ?? native.updatedAt, updatedAt: native.updatedAt }
     const workspace = input.config?.workspaces.find(item => workspaceOwnsSessionPath(item, candidate, input.topics))

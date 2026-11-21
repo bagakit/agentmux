@@ -2,7 +2,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import { IconButton } from '@agentmux/client-ui/components/IconButton'
 import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { COLLECTED_REPLY_TITLE } from '@agentmux/client-ui/conversation-sources'
-import { TextInput } from '@agentmux/client-ui/input'
+import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { usePathDisplay } from '../hooks/usePathDisplay'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
@@ -69,6 +69,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const settings = useContext(SettingsNavigation)
   const [preferredScope, setScope] = useState<'project' | 'global'>('project')
   const scope = workspace ? preferredScope : 'global'
+  const [executorFilter, setExecutorFilter] = useState('')
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [reads, setReads] = useState<Record<string, RecapRead>>({})
@@ -82,22 +83,39 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const requestOwner = useRef(0)
   const nativeRequestOwner = useRef(0)
   const selectionOwner = useRef<string | undefined>(undefined)
+  const selectionSourceOwner = useRef<string | undefined>(undefined)
   const listId = useId()
   const topics = useAppStore(state => scratchTopicsForConfig(state.config, state.scratchTopicSnapshots))
   const candidates = useMemo(() => launcherManagedCandidates(savedCandidates, facts.sessions), [savedCandidates, facts.sessions])
+  const executorOptions = useMemo(() => {
+    const labels = new Map(Object.entries(config?.executors ?? {}).map(([id, executor]) => [id, executor.label]))
+    for (const candidate of candidates) if (!labels.has(candidate.executorId)) labels.set(candidate.executorId, candidate.executorId)
+    for (const catalog of catalogs) {
+      for (const entry of catalog.sessions) {
+        const id = entry.managed?.executorId ?? catalog.executorId
+        if (!labels.has(id)) labels.set(id, id)
+      }
+    }
+    const labelCounts = new Map<string, number>()
+    for (const label of labels.values()) labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1)
+    return [...labels].sort(([a, left], [b, right]) => left.localeCompare(right) || a.localeCompare(b))
+      .map(([id, label]) => ({ id, label: labelCounts.get(label)! > 1 ? `${label} (${id})` : label }))
+  }, [config, candidates, catalogs])
+  const executorLabel = executorOptions.find(option => option.id === executorFilter)?.label ?? executorFilter
   const sourceRows = useMemo(() => open ? [
-    ...launcherResumeRows({ topics, candidates, config, workspace, timelines: facts.timelines,
+    ...launcherResumeRows({ topics, candidates: executorFilter ? candidates.filter(candidate => candidate.executorId === executorFilter) : candidates,
+      config, workspace, timelines: facts.timelines,
       agentNames: facts.names, sessions: facts.sessions,
       nativeRecaps: Object.fromEntries(Object.entries(reads).map(([id, read]) => [id, read.recap])) }),
-    ...launcherNativeResumeRows({ topics, catalogs, managed: candidates, agentNames: facts.names, config, workspace }).map(row => {
+    ...launcherNativeResumeRows({ topics, catalogs, managed: candidates, agentNames: facts.names, config, workspace, executorId: executorFilter }).map(row => {
       if (!('native' in row.candidate)) return row
       const read = nativeReads[launcherCandidateKey(row.candidate)]
       return read?.sourceKey === JSON.stringify([row.candidate.hostId, row.candidate.executorId, launcherNativeSourceKey(row.candidate.native.source)])
         ? { ...row, recap: read.recap } : row
     })
   ].sort((left, right) => right.candidate.updatedAt - left.candidate.updatedAt || launcherCandidateKey(left.candidate).localeCompare(launcherCandidateKey(right.candidate))) : EMPTY_ROWS,
-  [open, candidates, catalogs, config, workspace, facts, reads, nativeReads, topics])
-  const previews = useLauncherResumePreviews(open, list, sourceRows, selectedId, recapRetry, JSON.stringify([scope, query]))
+  [open, candidates, catalogs, config, workspace, facts, reads, nativeReads, topics, executorFilter])
+  const previews = useLauncherResumePreviews(open, list, sourceRows, selectedId, recapRetry, JSON.stringify([scope, query, executorFilter]))
   const rows = useMemo(() => sourceRows.map(row => row.recap ? row : { ...row, recap: previews[launcherPreviewKey(row)]?.recap ?? null }), [sourceRows, previews])
   const filtered = useMemo(() => filterLauncherResumeRows(rows, scope, query), [rows, scope, query])
   const idLabels = useMemo(() => {
@@ -114,8 +132,12 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
   const selectedHostId = savedSelection?.candidate.hostId
   const nativeCandidate = savedSelection && 'native' in savedSelection.candidate ? savedSelection.candidate : undefined
   const nativeSourceKey = nativeCandidate ? JSON.stringify([nativeCandidate.hostId, nativeCandidate.executorId, launcherNativeSourceKey(nativeCandidate.native.source)]) : undefined
-  if (selectionOwner.current !== selectedKey) presentationOwner.current += 1
+  if (selectionOwner.current !== selectedKey || selectionSourceOwner.current !== nativeSourceKey) presentationOwner.current += 1
   selectionOwner.current = selectedKey
+  selectionSourceOwner.current = nativeSourceKey
+  const previousNativeOperation = selectedKey ? nativeOperations.current[selectedKey] : undefined
+  const checkingOriginalRoute = Boolean(nativeCandidate && previousNativeOperation?.attempted &&
+    previousNativeOperation.request.executorId !== nativeCandidate.executorId)
   const selectedTimeline = useAppStore(state => open && selectedSessionId ? state.timelines[selectedSessionId] : undefined)
   const selectedName = useAppStore(state => open && selectedSessionId ? state.agentNames[selectedSessionId] : undefined)
   const selectedSessionSelector = useMemo(() => {
@@ -250,12 +272,13 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
         names: state.agentNames,
         sessions: state.sessions.filter(session => ids.has(session.id))
       })
-      setScope('project'); setQuery(''); setSelectedId(null); setFeedback(null)
+      setScope('project'); setExecutorFilter(''); setQuery(''); setSelectedId(null); setFeedback(null)
     } else setFacts(EMPTY_FACTS)
   }
 
   function choose(id: string) { presentationOwner.current += 1; setSelectedId(id); setFeedback(null) }
   function changeScope(value: 'project' | 'global') { presentationOwner.current += 1; setDiscoveryPaused(false); setScope(value); setSelectedId(null); setFeedback(null) }
+  function changeExecutor(value: string) { presentationOwner.current += 1; setExecutorFilter(value); setFeedback(null) }
   function changeQuery(value: string) { presentationOwner.current += 1; setQuery(value); setSelectedId(null); setFeedback(null) }
 
   async function readOlderNativeMessages() {
@@ -369,13 +392,21 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
           <Dialog.Close className="icon-button" aria-label="Close resume picker"><ThemeActionCloseIcon size={15} /></Dialog.Close>
         </header>
         <div className="launcher-resume__controls">
-          <div className="launcher-resume__scope" aria-label="Session scope">
-            {workspace ? <button type="button" aria-pressed={scope === 'project'} onClick={() => changeScope('project')}>
-              This project <span>{projectCount}</span>
-            </button> : null}
-            <button type="button" aria-pressed={scope === 'global'} onClick={() => changeScope('global')}>
-              All projects <span>{rows.length}</span>
-            </button>
+          <div className="launcher-resume__filters">
+            <div className="launcher-resume__scope" aria-label="Session scope">
+              {workspace ? <button type="button" aria-pressed={scope === 'project'} onClick={() => changeScope('project')}>
+                This project <span>{projectCount}</span>
+              </button> : null}
+              <button type="button" aria-pressed={scope === 'global'} onClick={() => changeScope('global')}>
+                All projects <span>{rows.length}</span>
+              </button>
+            </div>
+            <NativeSelect className="launcher-resume__executor" aria-label="Filter by Executor" title={executorLabel || 'All Executors'}
+              value={executorFilter} onChange={event => changeExecutor(event.target.value)}>
+              <option value="">All Executors</option>
+              {executorFilter && !executorOptions.some(option => option.id === executorFilter) ? <option value={executorFilter}>{executorFilter}</option> : null}
+              {executorOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+            </NativeSelect>
           </div>
           <label className="launcher-resume__search"><ThemeActionSearchIcon size={14} aria-hidden="true" />
             <TextInput ref={searchRef} aria-label="Search saved Sessions" role="combobox" aria-expanded="true"
@@ -419,10 +450,13 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
               </button>
             })}
             {!filtered.length ? <div className="launcher-resume__empty"><ThemeObjectFolderOpenIcon size={23} aria-hidden="true" />
-              <strong>{discovery.pending.length || discoveryPaused || discovery.errors.length ? query ? 'No matches among listed Sessions' : 'Discovering saved conversations'
-                : query ? 'No matching Sessions' : scope === 'project' ? 'No saved Sessions in this project' : 'No saved Sessions yet'}</strong>
+              <strong>{discovery.pending.length || discoveryPaused || discovery.errors.length ? query || executorFilter ? 'No matches among listed Sessions' : 'Discovering saved conversations'
+                : query || executorFilter ? 'No matching Sessions' : scope === 'project' ? 'No saved Sessions in this project' : 'No saved Sessions yet'}</strong>
               <p>{discovery.pending.length || discoveryPaused || discovery.errors.length ? 'Some conversation sources are still unconfirmed. Completed sources appear here as they are read.'
-                : query ? 'Try an Agent name, Session ID, project or a recap already available here.' : scope === 'project' ? 'Switch to All projects to continue work elsewhere.' : 'Your saved Sessions will appear here.'}</p>
+                : query ? 'Try an Agent name, Session ID, project or a recap already available here.'
+                  : executorFilter ? 'No saved Sessions match this Executor in the current scope.'
+                    : scope === 'project' ? 'Switch to All projects to continue work elsewhere.' : 'Your saved Sessions will appear here.'}</p>
+              {executorFilter ? <Button type="button" onClick={() => changeExecutor('')}>Show all Executors</Button> : null}
               {scope === 'project' ? <Button type="button" onClick={() => changeScope('global')}>Browse all projects <ThemeNavigationForwardIcon size={12} /></Button> : null}
             </div> : null}
           </div>
@@ -485,7 +519,7 @@ export function LauncherResumePicker({ workspace, disabled = false, originalTarg
           <Button type="button" variant="primary" disabled={!selected || busyId !== null || disabled}
             onClick={() => selected && void resume(selected)}>
             {busyId ? <ThemeStatusLoadingIcon size={13} animation="spin" /> : <ThemeActionResumeSessionIcon size={13} />}
-            {busyId ? 'Restoring…' : selectedSession?.status.continuityConflict === 'session-run-changed' ? 'Open current Session' : selected && !selected.workspace && selectedHostConfigured ? 'Open project & resume' : 'Resume Session'}
+            {busyId ? 'Restoring…' : checkingOriginalRoute ? 'Check original resume' : selectedSession?.status.continuityConflict === 'session-run-changed' ? 'Open current Session' : selected && !selected.workspace && selectedHostConfigured ? 'Open project & resume' : 'Resume Session'}
           </Button></footer>
         {takeover ? <SessionTakeoverSurface source={takeover.source} active={open} returnTrigger={takeover.trigger}
           onClose={() => setTakeover(null)} onSubmitted={() => changeOpen(false)}
