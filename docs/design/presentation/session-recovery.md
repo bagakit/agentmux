@@ -154,7 +154,7 @@ Browser restoring、Agent Terminal attach 和 Terminal restoring 共享 Region �
 
 接手在准确来源 Region 的当前画面中央呈现初始 Launcher 共用的 Agent 选择区域，保留原内容作工作上下文，不使用独立 Dialog、全局遮罩或 captured / native 来源下拉框。Focus 卡片有唯一已确认位置时先导航到该 Region 再就地展开；无位置或多位置时同一区域覆盖 Focus 工作区一侧，并在其中显式选择目的地。用户的新 Agent 派生动作复用同一区域：标题为动作名，起点行显示「原 Agent → 动作名」，指令以三行内的引用块预览，悬停可读全文，默认 Agent 排在候选首位并获初始焦点。身份、材料与提交保护只见[《接手原会话的工作》](../behavior/session-recovery.md#接手原会话的工作)；候选的头像、名称、选中反馈与可用性表达沿[《初始 Launcher 的现代工作台密度》](spaces-and-layout.md#初始-launcher-的现代工作台密度)，不另画一套普通 Executor select。
 
-同一 Takeover 选择区域显示准确来源与明确新去向，并以紧凑文字标注 Promotion、Handson、转岗或普通接手；性质与未知资格沿[流转合同](../behavior/session-recovery.md#takeover-的流转性质与派生关系)，不用外形、名称或位置推断。Promotion 优先呈现已有 Clubs，另建 Club 清楚说明团队与 Thread 两级结果；确定去向后复用共用 Agent 选择，不另开一套接手弹窗、Executor 选择或上下文来源表单。来源和目标的同名对象以必要的原归属消歧，未知结果固定原请求并提供检查，原位置与输入持续保留。
+同一 Takeover 选择区域显示准确来源与明确新去向，并以紧凑文字标注 Promotion、Handson、转岗或普通接手；性质与未知资格沿[流转合同](../behavior/session-recovery.md#takeover-的流转性质与派生关系)，不用外形、名称或位置推断。Promotion 优先呈现已有 Motes，另建 Mote 清楚说明团队与 Thread 两级结果；确定去向后复用共用 Agent 选择，不另开一套接手弹窗、Executor 选择或上下文来源表单。来源和目标的同名对象以必要的原归属消歧，未知结果固定原请求并提供检查，原位置与输入持续保留。
 
 目的地首层呈现资源选择，默认准确目标直接展示其可用 Agent；展示 Workspace／Group 放在按需展开的 `Show in` 中，切换展示位置保留已选资源。两组菜单各自可搜索、浏览与退出，不把全部资源与展示位置组合成一张长菜单。默认与明确选择的资格沿[接手行为合同](../behavior/session-recovery.md#接手原会话的工作)。
 

@@ -4,13 +4,13 @@
 
 ## 从画像出发，也从事情出发
 
-### Club 与 Thread 的晋升层级
+### Mote 与 Thread 的晋升层级
 
-Topic 晋升到 Mote Club 层级，确立原团队的持久合作。Club、全局 Clubs 名册、逻辑 Main 与成员 Thread 的身份分层唯一见[Mote 合同](motes-and-coordination.md#主对话工作-thread-与事件历史)；晋升不把承接者变成团队身份。
+Topic 晋升到 Mote 层级，确立原团队的持久合作。Mote、全局伙伴名册、逻辑 Main 与成员 Thread 的身份分层唯一见[Mote 合同](motes-and-coordination.md#主对话工作-thread-与事件历史)；晋升不把承接者变成团队身份。
 
-Agent 晋升优先在用户明确选择的已有 Club，通过原 Takeover 建立承接原工作的 Mote Thread，保留原 Agent 与准确来源。成员对话与原 Dispatch 工作通信仍按前述身份分层分别保留。
+Agent 晋升优先在用户明确选择的已有 Mote，通过原 Takeover 建立承接原工作的 Mote Thread，保留原 Agent 与准确来源。成员对话与原 Dispatch 工作通信仍按前述身份分层分别保留。
 
-Agent 晋升时另建 Club 是两级结果：先建立团队身份，再通过原 Takeover 让新 Agent 作为 Thread 承接。界面应把它和加入已有 Club 清楚区分，由用户明确选择，不默认给每个 Agent 新建团队，也不要求先假加入再转出。两级结果沿同一原操作确认和恢复，不增加多轮组织设置或重复批准。
+Agent 晋升时另建 Mote 是两级结果：先建立团队身份，再通过原 Takeover 让新 Agent 作为 Thread 承接。界面应把它和加入已有 Mote 清楚区分，由用户明确选择，不默认给每个 Agent 新建团队，也不要求先假加入再转出。两级结果沿同一原操作确认和恢复，不增加多轮组织设置或重复批准。
 
 用户有时已经知道需要怎样的伙伴，可以按专家画像建立 Mote，例如具有明确协调职责的 PMO；也有时只知道有一件新事情值得做，希望先让 Agent 从具体任务开始。产品应同时支持这两条路径，让长期伙伴既可有明确的初始职责，也可随着共同工作逐渐形成。
 
@@ -66,7 +66,7 @@ GUI、Agent 与 CLI 应能发现准确 Topic 及其成员与资料，发起同�
 
 确认提交的作用是建立持久 Mote 身份、资料与原 Zone 的准确关系。源内容 ID 与 Zone 保留，Mote 增加自己的 Space，原 Tab／Region 和成员引用继续使用；不能复制一份 Topic 作为新团队，也不能把 Zone 的 ID 重新解释成 Space ID。物理目录转换继续由[原目录 owner](motes-and-coordination.md#topic-与-mote-的物理目录)保原 inode、旧地址与已有 cwd。
 
-晋升后该 Club 出现在全局伙伴名册 Clubs（定义见[《Space 中的协作者名册》](motes-and-coordination.md#space-中的协作者名册)），原分类位置保留一个标明「已晋升为 Mote」的同对象入口，点击仍进入原内容及工作面；它是沿原关系的投影，不是另一个普通 Topic 或永久双份人格。原分类绑定与其他合法绑定保留，用户之后可明确整理。这样用户从原路径仍能找到伙伴，不因晋升让一个正在阅读的条目突然失踪。原 Topics 列表的筛选和打开同样消费这一身份与关系。
+晋升后该 Mote 出现在全局伙伴名册 Motes（定义见[《Space 中的协作者名册》](motes-and-coordination.md#space-中的协作者名册)），原分类位置保留一个标明「已晋升为 Mote」的同对象入口，点击仍进入原内容及工作面；它是沿原关系的投影，不是另一个普通 Topic 或永久双份人格。原分类绑定与其他合法绑定保留，用户之后可明确整理。这样用户从原路径仍能找到伙伴，不因晋升让一个正在阅读的条目突然失踪。原 Topics 列表的筛选和打开同样消费这一身份与关系。
 
 完成反馈留在原 Topic 所在的组，贴着同一条目简短提示「已晋升为 Mote」，不另发全局通知。保留正在阅读的工作面、输入和位置，用户直接继续原讨论，无需再选择「继续」。没有讨论时仍保原空工作面，由用户沿已有入口开始。异步完成不抢回后来切换的对象；原确认层收起不等于取消操作或丢弃已确认的完成反馈。Mote 的 Profile、Discussion、Ideas、Calendar、头像、行为和默认交流沿原能力承接，不另建一个晋升后的管理后台。
 
@@ -92,17 +92,17 @@ GUI、Agent 与 CLI 应能发现准确 Topic 及其成员与资料，发起同�
 
 ## 从普通 Agent 建立长期伙伴
 
-用户从准确 Agent 的 Promotion 入口，优先选择一个已有 Mote Club，在新位置通过原 Takeover 让一位新 Agent 承接原工作，成为目标 Club 的 Thread。新旧 Agent 是独立会话，原 Agent、Run、项目位置、输入草稿与未完成工作保留。选择、打开与只读检查均不创建团队或启动 Agent；明确选择接手者并提交后，创建、上下文读取、首条输入及未知结果恢复沿同一个 Takeover owner。
+用户从准确 Agent 的 Promotion 入口，优先选择一个已有 Mote，在新位置通过原 Takeover 让一位新 Agent 承接原工作，成为目标 Mote 的 Thread。新旧 Agent 是独立会话，原 Agent、Run、项目位置、输入草稿与未完成工作保留。选择、打开与只读检查均不创建团队或启动 Agent；明确选择接手者并提交后，创建、上下文读取、首条输入及未知结果恢复沿同一个 Takeover owner。
 
-另有明确的「新建 Club 并承接」路径，由同一用户意图组合团队建立和新 Thread 接手两级结果。它不要求先假加入再退出，不吞并原 Topic、项目或无关 Agent。团队建立后尚未接手时明确部分结果，保原操作与已建 Club，不因丢回执再建一个。加入已有 Club 保原人格、资料、Main、维护和其他成员；新建 Club 也不自动任命接手者为 Main。主对话沿原欢迎与主角色 owner 确立。
+另有明确的「新建 Mote 并承接」路径，由同一用户意图组合团队建立和新 Thread 接手两级结果。它不要求先假加入再退出，不吞并原 Topic、项目或无关 Agent。团队建立后尚未接手时明确部分结果，保原操作与已建 Mote，不因丢回执再建一个。加入已有 Mote 保原人格、资料、Main、维护和其他成员；新建 Mote 也不自动任命接手者为 Main。主对话沿原欢迎与主角色 owner 确立。
 
-Club 资料继续由原内容 owner 保存；Takeover 的来源、准确目标、派生关系、上下文承接和执行回执统一沿[Takeover 合同](session-recovery.md#takeover-的流转性质与派生关系)。晋升不另建同名的会话搬迁或输入机制，不复制全部历史、知识或成员名册。新 Thread 未实际读取时，不把文件或创建成功说成已接手原工作。
+Mote 资料继续由原内容 owner 保存；Takeover 的来源、准确目标、派生关系、上下文承接和执行回执统一沿[Takeover 合同](session-recovery.md#takeover-的流转性质与派生关系)。晋升不另建同名的会话搬迁或输入机制，不复制全部历史、知识或成员名册。新 Thread 未实际读取时，不把文件或创建成功说成已接手原工作。
 
 ## Takeover 的流转性质
 
-Promotion、Handson 与转岗复用同一个 Takeover 机制，以准确原 Project／Club 来源与去向区分性质。流转判定、持久派生事实、未知范围与 Agent 详情展示唯一见[Takeover 的流转性质与派生关系](session-recovery.md#takeover-的流转性质与派生关系)。
+Promotion、Handson 与转岗复用同一个 Takeover 机制，以准确原 Project／Mote 来源与去向区分性质。流转判定、持久派生事实、未知范围与 Agent 详情展示唯一见[Takeover 的流转性质与派生关系](session-recovery.md#takeover-的流转性质与派生关系)。
 
-这些流转均在新位置沿原 Takeover 承接，原位置和原归属可以保持不动，不要求先从原 Club 离岗。原 Main、派工、Goal 责任、报告、消息受众与未确认输入仍沿各自原 owner；新 Agent 不因性质标签继承它们的授权或验收资格。用户可从新旧 Agent 详情辨认原始来源、准确去向与派生结果，并沿原操作检查部分或未知结果。
+这些流转均在新位置沿原 Takeover 承接，原位置和原归属可以保持不动，不要求先从原 Mote 离岗。原 Main、派工、Goal 责任、报告、消息受众与未确认输入仍沿各自原 owner；新 Agent 不因性质标签继承它们的授权或验收资格。用户可从新旧 Agent 详情辨认原始来源、准确去向与派生结果，并沿原操作检查部分或未知结果。
 
 ## Promotion 配置与允许开关
 
@@ -110,4 +110,4 @@ Settings 的 Promotion 承载晋升策略与原对象配置发现。`promotion.e
 
 关闭开关不停止 Agent、不删除或降级已有 Mote、不取消原晋升。原操作仍可检查及明确继续，部分结果和未知回执保原操作身份；新操作与原操作的继续不能靠调用方自称区分。配置读取失败只使本次新操作资格未知，不关闭健康 Agent 或原恢复入口。界面在开关关闭时保持可理解的配置状态与说明，原操作恢复不随新入口一起消失。
 
-Promotion 页说明 Topic 到 Club、Project 到 Club 的 Promotion、Club 到 Project 的 Handson、跨 Project 或 Club 的转岗，以及另建 Club 的两级结果。每个 Club 的人格、主 Agent、Executor、维护与连接继续由原 Profile/Quick 配置 owner 持有，Promotion 提供明确原入口，不复制成全局人格或维护设置。晋升不增加自动打分、使用次数阈值、全局团队表单或第二套 Mote 配置。
+Promotion 页说明 Topic 到 Mote、Project 到 Mote 的 Promotion、Mote 到 Project 的 Handson、跨 Project 或 Mote 的转岗，以及另建 Mote 的两级结果。每个 Mote 的人格、主 Agent、Executor、维护与连接继续由原 Profile/Quick 配置 owner 持有，Promotion 提供明确原入口，不复制成全局人格或维护设置。晋升不增加自动打分、使用次数阈值、全局团队表单或第二套 Mote 配置。
