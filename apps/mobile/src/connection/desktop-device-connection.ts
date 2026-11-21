@@ -1,11 +1,12 @@
 import { openRelayHostedWorkface } from '@agentmux/core/relay-hosted'
 import { MAX_ALTERNATE_RELAYS, parseConnectionOfferUrl, type ConnectionOffer } from '@agentmux/relay/offer'
 import type { KeyPair } from '@agentmux/relay/e2ee'
+import type { ConnectionFailure } from '@agentmux/core/remote-transport-observation'
 
 export type DesktopDeviceOpening = {
   expectedRuntimeId?: string
   paths: { link: string; offer: ConnectionOffer }[]
-  admitted(runtimeId: string, link: string): Promise<boolean>
+  admitted(runtimeId: string, link: string, failures: ConnectionFailure<number>[]): Promise<boolean>
   unavailable(message: string): Promise<void>
 }
 
@@ -13,12 +14,14 @@ export async function openDesktopDeviceWorkface(opening: DesktopDeviceOpening, k
   const [primary, ...backups] = opening.paths
   if (!primary) throw new Error('Choose a saved device connection.')
   const alternateRelays: ConnectionOffer['relay'][] = []
-  for (const { offer: { relay } } of backups) {
+  const originalPosition = [0]
+  for (const [index, { offer: { relay } }] of backups.entries()) {
     if (alternateRelays.length === MAX_ALTERNATE_RELAYS) break
     if ([primary.offer.relay, ...alternateRelays].some(saved => saved.endpoint === relay.endpoint && saved.useTls === relay.useTls)) continue
     alternateRelays.push(relay)
+    originalPosition.push(index + 1)
   }
-  const { client, relay, readCurrentWorkface } = await openRelayHostedWorkface({
+  const { client, relay, failures, readCurrentWorkface } = await openRelayHostedWorkface({
     offer: { ...primary.offer, alternateRelays },
     keyPair, signal, sessions: 'summary', ...(opening.expectedRuntimeId ? { expectedRuntimeId: opening.expectedRuntimeId } : {}),
   })
@@ -29,7 +32,7 @@ export async function openDesktopDeviceWorkface(opening: DesktopDeviceOpening, k
     await client.dispose()
     throw new Error('The workface opened on an unrecognized device connection.')
   }
-  return { ...path, client, readCurrentWorkface }
+  return { ...path, client, failures: failures.map(failure => ({ ...failure, candidate: originalPosition[failure.candidate]! })), readCurrentWorkface }
 }
 
 export type ReadCurrentDesktopWorkface = Awaited<ReturnType<typeof openDesktopDeviceWorkface>>['readCurrentWorkface']

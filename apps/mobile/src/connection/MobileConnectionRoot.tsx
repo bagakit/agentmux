@@ -176,7 +176,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
           try {
             controller.signal.throwIfAborted()
             const runtimeId = value.runtimeOwnerIdentity()?.runtimeId
-            if (!runtimeId || !await desktopOpening.admitted(runtimeId, admitted.link)) throw new Error('The original device workface is unconfirmed.')
+            if (!runtimeId || !await desktopOpening.admitted(runtimeId, admitted.link, admitted.failures)) throw new Error('The original device workface is unconfirmed.')
             controller.signal.throwIfAborted()
             admittedDesktop.current = { offer: admitted.offer, runtimeId }
           } catch (error) { await value.dispose(); throw error }

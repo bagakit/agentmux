@@ -7,6 +7,7 @@ import { observeRead } from './observation-read.js'
 import { parseRpcResponse, rpcRecord, rpcResponseError, type JSONRPCRequest } from './public-rpc-http.js'
 import { createAgentMuxRpcRelayClient, type AgentMuxRpcRelayClient, type AgentMuxRpcRelayOptions, type AgentMuxRpcRelayReader } from './public-rpc-relay.js'
 import type { AgentMuxRuntimeFence } from './hosted-client-contract.js'
+import type { ConnectionFailure } from './remote-transport-observation.js'
 
 async function readRelay(relay: AgentMuxRpcRelayClient, method: string, params: object, signal: AbortSignal): Promise<unknown> {
   const id = randomClientRequestId()
@@ -36,9 +37,17 @@ async function readRuntime(relay: AgentMuxRpcRelayClient, expectedRuntimeId: str
   return owner
 }
 
-async function admitWorkface(relay: AgentMuxRpcRelayClient, expectedRuntimeId: string | undefined, signal: AbortSignal) {
-  const { runtimeId, ownerInstanceId } = await readRuntime(relay, expectedRuntimeId, signal)
-  return await readWorkface(relay, { runtimeId, ownerInstanceId }, signal)
+async function admitWorkface(relay: AgentMuxRpcRelayClient, expectedRuntimeId: string | undefined, signal: AbortSignal,
+  failed?: (phase: 'identity' | 'workface-access', error: unknown) => void) {
+  let phase: 'identity' | 'workface-access' = 'identity'
+  try {
+    const { runtimeId, ownerInstanceId } = await readRuntime(relay, expectedRuntimeId, signal)
+    phase = 'workface-access'
+    return await readWorkface(relay, { runtimeId, ownerInstanceId }, signal)
+  } catch (error) {
+    failed?.(phase, error)
+    throw error
+  }
 }
 
 async function readWorkface(relay: AgentMuxRpcRelayClient, fence: AgentMuxRuntimeFence, signal: AbortSignal) {
@@ -59,7 +68,7 @@ const MAX_STANDBY_RECHECK_WAIT_MS = 8_000
 type RelayAddress = ConnectionOffer['relay']
 const sameAddress = (left: RelayAddress, right: RelayAddress) => left.endpoint === right.endpoint && left.useTls === right.useTls
 const addressKey = (relay: RelayAddress) => JSON.stringify([relay.useTls, relay.endpoint])
-type WorkfaceReader = { signal: AbortSignal; fence: AgentMuxRuntimeFence; confirmed: boolean }
+type WorkfaceReader = { signal: AbortSignal; fence: AgentMuxRuntimeFence; confirmed: boolean; phase: 'subscription' | 'initial-state' }
 type Route = { address: RelayAddress; workfaceReader?: WorkfaceReader; takeover?: true }
 export type HostedRelayReader = AgentMuxRpcRelayReader & { noteWorkfaceProgress?(): void; confirmWorkface?(): void }
 
@@ -82,6 +91,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     preflightWorkface(expectedRuntimeId: string | undefined, signal: AbortSignal): Promise<string>
     advanceWorkfaceOpening(signal: AbortSignal): Promise<boolean>
     workfaceRelay(): RelayAddress | undefined
+    takeOpeningFailures(): ConnectionFailure<number>[]
     readCurrentWorkface(fence: AgentMuxRuntimeFence, signal: AbortSignal): Promise<{ relay: RelayAddress; runtimeId: string } | null>
   } {
   const relays = new Map<string, AgentMuxRpcRelayClient>()
@@ -104,6 +114,20 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   let alternates = offered ?? []
   let reading: Promise<void> | undefined
   let qualifyCarrier = readRuntime
+  const approved = [offer.relay, ...alternates]
+  let openingFailures: Map<string, ConnectionFailure<number>> | undefined
+  const recordFailure = (address: RelayAddress, phase: ConnectionFailure<number>['phase'], outcome: ConnectionFailure<number>['outcome']) => {
+    if (!openingFailures) return
+    const candidate = approved.findIndex(value => sameAddress(value, address))
+    if (candidate < 0) return
+    openingFailures.set(candidate + ':' + phase, { candidate, phase, outcome })
+  }
+  const recordReadFailure = (address: RelayAddress, phase: 'identity' | 'workface-access', error: unknown) => {
+    const code = error instanceof AgentMuxError ? error.code : undefined
+    const unavailable = code === 'CONTROL_UNAVAILABLE' || code === 'CONTROL_CONNECTION_FAILED'
+    recordFailure(address, unavailable && phase === 'identity' ? 'transport' : phase,
+      code === 'CONTROL_TIMEOUT' || error instanceof DOMException && error.name === 'TimeoutError' ? 'unconfirmed' : 'failed')
+  }
   const canReadWorkface = (address: RelayAddress) => {
     const key = addressKey(address)
     return !refusedWorkfaceReaders.has(key) && (recentlyDisconnected.get(key) ?? 0) <= performance.now()
@@ -131,7 +155,10 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       const identity = opening && !opening.confirmed
         ? readWorkface(relay, opening.fence, signal)
         : qualifyCarrier(relay, expectedRuntimeId, signal)
-      const confirmed = await identity.then(() => true, () => false)
+      const confirmed = await identity.then(() => true, error => {
+        if (!closing.signal.aborted) recordReadFailure(address, opening && !opening.confirmed ? 'workface-access' : 'identity', signal.aborted ? signal.reason : error)
+        return false
+      })
       closing.signal.throwIfAborted()
       if (!interrupted) return current
       if (!confirmed) return undefined
@@ -166,7 +193,11 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     try {
       return await Promise.any(eligible.map(async address => {
         // A scoped read on the original device and exact Runtime fence never opens a second directory.
-        await readWorkface(relayFor(address), fence, lifetime)
+        try { await readWorkface(relayFor(address), fence, lifetime) }
+        catch (error) {
+          if (!signal.aborted && !checking.signal.aborted) recordReadFailure(address, 'workface-access', lifetime.aborted ? lifetime.reason : error)
+          throw error
+        }
         return address
       }))
     } catch (error) {
@@ -195,6 +226,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       await waitForCarrierCheck(WORKFACE_PROGRESS_WAIT_MS, lifetime)
       const address = await waitForWorkfaceStandby(reader.fence, lifetime, route.address)
       if (!address || lifetime.aborted || !ownsOpening()) return
+      recordFailure(route.address, reader.phase, 'unconfirmed')
       interrupted = false
       current = { address, takeover: true }
       // The port closes this exact stream before waking the original consumer to subscribe again.
@@ -245,6 +277,11 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       const reader = current.workfaceReader
       return reader?.confirmed && !reader.signal.aborted ? current.address : undefined
     },
+    takeOpeningFailures() {
+      const failures = [...openingFailures?.values() ?? []]
+      openingFailures = undefined
+      return failures
+    },
     async readCurrentWorkface(fence, signal) {
       const route = current
       const reader = route.workfaceReader
@@ -256,6 +293,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     async preflightWorkface(expectedRuntimeId, signal) {
       const lifetime = AbortSignal.any([signal, closing.signal])
       lifetime.throwIfAborted()
+      openingFailures = new Map()
       let startAlternates!: () => void
       const readyForAlternates = new Promise<void>(resolve => { startAlternates = resolve })
       // Let the saved primary open first while its handshake is still in progress.
@@ -269,7 +307,8 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
           if (index !== 0) await readyForAlternates
           try {
             readSignal.throwIfAborted()
-            const { runtimeId } = await admitWorkface(relayFor(address), expectedRuntimeId, readSignal)
+            const { runtimeId } = await admitWorkface(relayFor(address), expectedRuntimeId, readSignal,
+              (phase, error) => { if (!readSignal.aborted) recordReadFailure(address, phase, error) })
             return { address, runtimeId }
           } catch (error) {
             if (index === 0) startAlternates()
@@ -312,7 +351,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       closing.signal.throwIfAborted()
       const workface = qualifyCarrier === admitWorkface
       const fence = workface && request.method === 'runtime.events' ? (request.params as { fence?: AgentMuxRuntimeFence }).fence : undefined
-      const workfaceReader: WorkfaceReader | undefined = fence ? { signal, fence, confirmed: false } : undefined
+      const workfaceReader: WorkfaceReader | undefined = fence ? { signal, fence, confirmed: false, phase: 'subscription' } : undefined
       if (workfaceReader) {
         delete route.takeover
         route.workfaceReader = workfaceReader
@@ -323,16 +362,20 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
         const failure = onFrame(frame)
         if (current !== route) return
         if (!workface) interrupted = false
-        if (workfaceReader && route.workfaceReader === workfaceReader && !workfaceReader.confirmed &&
-            failure instanceof AgentMuxError && failure.code === 'CONTROL_PERMISSION_DENIED') {
-          refusedWorkfaceReaders.add(addressKey(route.address))
-          interrupted = true
+        if (workfaceReader && route.workfaceReader === workfaceReader && !workfaceReader.confirmed && failure) {
+          if (failure instanceof AgentMuxError && failure.code === 'CONTROL_PERMISSION_DENIED') {
+            recordFailure(route.address, 'workface-access', 'failed')
+            refusedWorkfaceReaders.add(addressKey(route.address))
+            interrupted = true
+          } else recordFailure(route.address, workfaceReader.phase, 'failed')
         }
       }, error => {
         watchdog?.stop()
         // The workface reader owns its route while waiting for the first state as well.
         const hasWorkface = route.workfaceReader && !route.workfaceReader.signal.aborted
         const ownsWorkface = workfaceReader !== undefined && route.workfaceReader === workfaceReader
+        if (current === route && ownsWorkface && !workfaceReader.confirmed && !signal.aborted && error)
+          recordFailure(route.address, workfaceReader.phase, 'failed')
         if (current === route && (ownsWorkface || !hasWorkface) &&
             error instanceof AgentMuxError && error.code === 'CONTROL_UNAVAILABLE') {
           interrupted = true
@@ -343,7 +386,10 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       }, signal, stream)
       if (!workfaceReader) return reader
       return { ...reader,
-        ...(watchdog ? { noteWorkfaceProgress: watchdog.progress } : {}),
+        noteWorkfaceProgress() {
+          workfaceReader.phase = 'initial-state'
+          return watchdog?.progress()
+        },
         confirmWorkface() {
           if (current !== route || route.workfaceReader !== workfaceReader || signal.aborted) return
           watchdog?.stop()

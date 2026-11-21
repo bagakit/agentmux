@@ -4,8 +4,9 @@ import { meshDevicePartition } from './mesh-device-partition.js'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
-import { connectionOfferUrl, readPinnedConnectionOffer } from '@agentmux/relay/offer'
+import { connectionOfferUrl, MAX_ALTERNATE_RELAYS, readPinnedConnectionOffer } from '@agentmux/relay/offer'
 import { observeRead } from '@agentmux/core/observation-read'
+import { readConnectionFailures } from '@agentmux/core/remote-transport-observation'
 import type { RuntimeController } from './runtime-controller.js'
 import { meshDeviceMapId, readMeshDeviceLink, readPinnedMeshDeviceLink, type RemoteViewOpeningReceipt } from '../shared/mesh-device-link.js'
 
@@ -226,7 +227,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
       if (joining) {
         const original = await joining
         opening.superseded.throwIfAborted()
-        if (original && focusDeviceWorkface(original)) { window.destroy(); return original.receipt }
+        if (original && focusDeviceWorkface(original)) { window.destroy(); return receipt }
       }
       // A completed admission can still be shown if an optional reuse read used the remaining budget.
       retainDeviceAdmission(record, receipt)
@@ -258,15 +259,17 @@ function readDeviceOpening(window: BrowserWindow, entry: string, opening: Device
     const aborted = () => { dispose(); reject(signal.reason) }
     signal.addEventListener('abort', aborted, { once: true })
     window.once('closed', closed)
-    contents.ipc.handle('remote-view:admitted', (event, runtimeId: unknown, link: unknown) => {
+    contents.ipc.handle('remote-view:admitted', (event, runtimeId: unknown, link: unknown, observation: unknown) => {
       if (!verifies(event)) return false
       if (typeof runtimeId !== 'string' || !runtimeId || opening.expectedRuntimeId && runtimeId !== opening.expectedRuntimeId ||
           typeof link !== 'string' || !opening.links.includes(link)) {
         fail('The workface reply belongs to a different device or saved connection.')
         return false
       }
+      const failures = readConnectionFailures(observation, (index): index is number =>
+        typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 && index < opening.links.length, MAX_ALTERNATE_RELAYS + 1)
       dispose()
-      resolve({ runtimeId, link })
+      resolve({ runtimeId, link, ...(failures?.length ? { failures } : {}) })
       return true
     })
     contents.ipc.handle('remote-view:opening-unavailable', (event, message: unknown) => {

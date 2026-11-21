@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { SearchInput } from '@agentmux/client-ui/input'
 import devicesArt from '@agentmux/client-ui/brand/illustrations/concepts/mesh-relay.jpg'
@@ -7,10 +7,10 @@ import type { HostRouteEdge } from '@agentmux/core/host-route'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
 import type { HostConfig } from '../../../../shared/contracts'
-import type { RemoteViewTarget } from '../../../../shared/mesh-device-link'
+import type { RemoteViewOpeningReceipt, RemoteViewTarget } from '../../../../shared/mesh-device-link'
 import { api } from '../../lib/api'
 import { setAuthoredWorkbench } from '../../store'
-import { hostConnectionSummary, hostTransportLabel } from '../../lib/host-transport'
+import { connectionFailureLabel, hostConnectionSummary, hostTransportLabel } from '../../lib/host-transport'
 import { HostIcon } from '../HostBadge'
 import { appendNodeSample, nodeTrendPoints, type NodeSampleFrame } from './node-resource-view'
 import { clusterMachineKey, clusterMachines, observeClusterResources, type ClusterMachine, type ClusterResourceRead } from './cluster-resource-observation'
@@ -30,6 +30,9 @@ const deviceStatusFilters = [
   { value: 'attention', label: 'Needs attention' },
 ] as const
 type DeviceStatusFilter = typeof deviceStatusFilters[number]['value']
+function uniqueDeviceRoutes(device: SavedDevice) {
+  return [...new Map(device.routes.map(route => [route.url, route])).values()]
+}
 function Measurement({ id, label, ratio, value }: { id: string; label: string; ratio: number | undefined; value: string }) {
   return <span id={id} className="cluster-machine-meter" data-observed={ratio !== undefined}>
     <span className="cluster-machine-meter__label">{label}</span><strong>{value}</strong>
@@ -212,21 +215,28 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
   const { host, relay, label } = machine
   const detailsId = useId()
   const [opening, setOpening] = useState(false), [openIssue, setOpenIssue] = useState('')
+  const [openingReceipt, setOpeningReceipt] = useState<{ links: string; receipt: RemoteViewOpeningReceipt }>()
   const device = machine.devices[0]
-  const primaryLink = device?.routes[0]?.url
+  const deviceRoutes = device ? uniqueDeviceRoutes(device) : []
+  const primaryLink = deviceRoutes[0]?.url
+  const deviceLinks = deviceRoutes.map(route => route.url)
   function hostTarget(connection: Extract<HostConfig, { kind: 'ssh' }>) {
     return { hostId: connection.id, ...(connection.runtimeId ? { expectedRuntimeId: connection.runtimeId } : {}) }
   }
   const target: RemoteViewTarget | undefined = device && device.routes.length > 1
-    ? { deviceLinks: device.routes.map(route => route.url), ...(device.runtimeId ? { expectedRuntimeId: device.runtimeId } : {}) }
+    ? { deviceLinks, ...(device.runtimeId ? { expectedRuntimeId: device.runtimeId } : {}) }
     : primaryLink ?? (host?.kind === 'ssh'
     ? hostTarget(host)
     : relay ? { relayEdgeId: relay.edgeId, expectedRuntimeId: relay.runtimeId } : undefined)
+  const observedOpening = openingReceipt && device && openingReceipt.links === JSON.stringify(deviceLinks) &&
+    (!device.runtimeId || device.runtimeId === openingReceipt.receipt.runtimeId) ? openingReceipt.receipt : undefined
   async function openRemoteView(original: RemoteViewTarget) {
-    setOpening(true); setOpenIssue('')
+    setOpening(true); setOpenIssue(''); setOpeningReceipt(undefined)
     try {
       const receipt = await api.ui.openMeshDevice(original)
       if (!device || !receipt || !device.routes.some(route => route.url === receipt.link)) return
+      if (typeof original === 'object' && 'deviceLinks' in original)
+        setOpeningReceipt({ links: JSON.stringify(original.deviceLinks), receipt })
       setAuthoredWorkbench(state => {
         const links = state.meshDeviceLinks
         if (!links.saved.includes(receipt.link) || links.bindings?.[device.id]) return state
@@ -282,6 +292,15 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
         <div className="cluster-machine-detail-grid">
           <section aria-label="Connections">
             <h4>Connections</h4>
+            {observedOpening && device ? <dl aria-label="Remote View opening" className="cluster-machine-facts">
+              <dt>Remote View used</dt><dd>{device.routes.find(route => route.url === observedOpening.link)?.gateway}</dd>
+              {observedOpening.failures?.map(failure => {
+                const route = deviceRoutes[failure.candidate]
+                return route && <Fragment key={failure.candidate + ':' + failure.phase}>
+                  <dt>{route.gateway}</dt><dd>{connectionFailureLabel(failure)}</dd>
+                </Fragment>
+              })}
+            </dl> : null}
             <ul className="cluster-machine-paths">
               {machine.hosts.map(connection => <li className="cluster-machine-path" key={connection.id}>
                 <span><strong>{hostTransportLabel(connection)}</strong><small>{hostConnectionSummary(connection)}</small></span>
@@ -296,7 +315,7 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
                 {connection !== relay || host || primaryLink ? <Button disabled={opening}
                   onClick={() => void openRemoteView({ relayEdgeId: connection.edgeId, expectedRuntimeId: connection.runtimeId })}>Remote View</Button> : null}
               </li>)}
-              {machine.devices.flatMap(device => device.routes.map(route => <li key={route.url} className="cluster-machine-path">
+              {machine.devices.flatMap(device => uniqueDeviceRoutes(device).map(route => <li key={route.url} className="cluster-machine-path">
                 <span><strong>Relay access link</strong><small>{route.gateway}</small></span>
                 {typeof target !== 'string' || route.url !== primaryLink ? <Button disabled={opening} onClick={() => void openRemoteView(route.url)}>Remote View</Button> : null}
               </li>))}
