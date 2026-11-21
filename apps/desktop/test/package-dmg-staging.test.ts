@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import ts from 'typescript'
 import { afterEach, expect, it } from 'vitest'
 import { preservePackageSmokeFailure } from '../scripts/package-smoke-context.mjs'
@@ -56,6 +56,33 @@ it('private staging absence keeps an actual ENOTDIR observation error instead of
     expect(await exists(file)).toBe(true)
     expect(await exists(join(root, 'missing'))).toBe(false)
     await expect(exists(join(file, 'child')), 'dmg-absence-does-not-hide-original-observation-errors').rejects.toMatchObject({ code: 'ENOTDIR' })
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+it('detaches only the created image when an unrelated image path is offline', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'amx-image-detach-'))
+  try {
+    const created = join(root, 'created.dmg'), alias = join(root, 'attached-alias.dmg')
+    await writeFile(created, payload)
+    await symlink(created, alias)
+    const offline = join(root, 'unmounted-drive', 'unrelated.sparsebundle')
+    expect(await exists(offline)).toBe(false)
+    const inventory = { images: [
+      { 'image-path': offline, 'system-entities': [{ 'dev-entry': '/dev/unrelated-image' }] },
+      { 'image-path': alias, 'system-entities': [{ 'dev-entry': '/dev/created-image' }] }
+    ] }
+    const commands: string[][] = []
+    const run: Run = async (command, args) => {
+      commands.push([command, ...args])
+      return { stdout: command === 'plutil' ? JSON.stringify(inventory) : '', stderr: '' }
+    }
+    const detach = new Function('run', 'realpath', 'isAbsolute', 'assert',
+      `return (${bodies.detachCreatedImage})`)(run, realpath, isAbsolute, (value: unknown, message: string) => {
+      if (!value) throw new Error(message)
+    }) as (path: string) => Promise<void>
+    await detach(created)
+    expect(commands.filter(([command, operation]) => command === 'hdiutil' && operation === 'detach'))
+      .toEqual([['hdiutil', 'detach', '/dev/created-image']])
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
