@@ -123,17 +123,25 @@ it.each([['List', false], ['Board', false], ['Board', true]] as const)('opens th
   await mount()
   await act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="${view} view"]`)!.click())
   const goalRow = () => container.querySelector<HTMLElement>('[data-demand-id="review-reading"]')!
-  expect(goalRow().textContent).toContain(unverified ? 'Your turn · Review 1 unverified result' : 'Your turn · Review results')
+  expect(goalRow().textContent).toContain(unverified ? '1 result needs verification' : 'Your turn · Review results')
   expect(goalRow().getAttribute('aria-label')).toContain('Review results for Read one current result')
   if (view === 'Board') await act(async () => { goalRow().focus(); goalRow().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
   else await act(async () => goalRow().click())
   const focusedReport = body().querySelector<HTMLElement>('[data-goal-grounding-submission]')!
   expect(document.activeElement).toBe(focusedReport)
   expect(focusedReport.dataset.goalGroundingSubmission).toBe(current().grounding?.submissionId)
-  expect(focusedReport.textContent).toContain('Your decision needed')
+  expect(focusedReport.textContent).toContain(unverified ? 'Evidence needed' : 'Ready for your review')
   if (unverified) {
     expect(action('[data-goal-finish]')).toBeNull()
-    expect(focusedReport.textContent).toContain('Close with unverified results')
+    const next = focusedReport.querySelector('[data-goal-evidence-next]')!
+    const verify = next.querySelector('[data-goal-grounding]')!
+    expect(verify.classList.contains('primary-button')).toBe(true)
+    expect(verify.textContent).toMatch(/verify|evidence check/)
+    expect([...next.querySelectorAll('button')].map(button => button.textContent!.trim())).toEqual([
+      verify.textContent!.trim(), 'Finish with unverified results'
+    ])
+    expect(next.querySelectorAll('.primary-button')).toHaveLength(1)
+    expect(goalRow().dataset.goalRowStage).toBe('attention')
   } else expect(action('[data-goal-finish]').textContent).toContain('Accept and finish')
   expect(host.executed('demand.accept')).toEqual([])
   await act(async () => action('[aria-label="Back to goals"]').click())
@@ -224,7 +232,8 @@ it.each(['absent', 'unconfirmed', 'confirmed'] as const)('keeps Done with %s def
   expect(body().querySelector('[data-goal-detail-stage]')?.textContent).toBe('Marked done · No verification report')
   expect([...body().querySelectorAll('button')].some(button => button.textContent === 'Read results')).toBe(false)
   const next = action(kind === 'absent' ? '[data-goal-grill]' : kind === 'unconfirmed' ? '[data-goal-confirm]' : '[data-goal-grounding]')
-  expect(next.classList.contains('primary-button')).toBe(true)
+  expect(body().querySelector('[data-goal-closeout-handoff]')).not.toBeNull()
+  expect(next.classList.contains('primary-button')).toBe(false)
   expect(next.closest('details:not([open])')).toBeNull()
   if (kind === 'absent') {
     expect(next.textContent).toBe('Draft criteria from brief')

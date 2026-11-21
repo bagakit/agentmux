@@ -325,7 +325,6 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       const row = q(goalRow(reviewGoal)), report = q('[data-goal-grounding-submission="original-recovery-report"]')
       await waitFor(`${row}?.textContent.includes('Your turn · Review results')`)
       const unverifiedRow = unverifiedReviewGoal && q(goalRow(unverifiedReviewGoal))
-      if (unverifiedRow) assert.ok(await evaluate(`${unverifiedRow}.dataset.goalRowStage === 'you' && ${unverifiedRow}.textContent.includes('Your turn · Review 1 unverified result')`))
       await take(width + '-' + theme + '-review-card', width)
       const reviewButton = `${row}.parentElement.querySelector('.goal-next-action button')`
       assert.equal(await evaluate(`${reviewButton}?.textContent`), 'Review results')
@@ -336,11 +335,22 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await back()
       await waitFor(`document.activeElement === ${reviewButton}`)
       if (unverifiedRow) {
+        await click(q('[data-goal-flow-stage="attention"]'))
+        await waitFor(`${unverifiedRow}?.dataset.goalRowStage === 'attention' && ${unverifiedRow}.textContent.includes('1 result needs verification')`)
         const unverifiedReport = q('[data-goal-grounding-submission="unverified-recovery-report"]')
         await open(unverifiedReviewGoal)
-        await waitFor(`document.activeElement === ${unverifiedReport} && ${unverifiedReport}.textContent.includes('Close with unverified results')`)
+        await waitFor(`document.activeElement === ${unverifiedReport} && ${unverifiedReport}.querySelector('[data-goal-grounding].primary-button')`)
         assert.equal(await evaluate(`${unverifiedReport}.querySelector('[data-goal-finish]') === null`), true)
         await take(width + '-' + theme + '-review-unverified-result', width)
+        const finishAnyway = `[...${unverifiedReport}.querySelectorAll('button')].find(button => button.textContent === 'Finish with unverified results')`
+        await click(finishAnyway)
+        const confirm = q('[data-confirm-label="Finish and keep unverified results"]')
+        await waitFor(`${confirm}?.disabled === true`)
+        const dialog = `${confirm}?.closest('.confirmation-dialog')`
+        assert.equal(await evaluate(`${dialog}?.querySelector('details')?.open`), false)
+        await take(width + '-' + theme + '-review-unverified-close', width)
+        await click(`${dialog}.querySelector('.confirmation-dialog__cancel')`)
+        await waitFor(`!${confirm}`)
         await back()
         await waitFor(`document.activeElement === ${unverifiedRow}`)
       }

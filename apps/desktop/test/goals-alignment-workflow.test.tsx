@@ -159,7 +159,8 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
     await save(alignment, confirmed); await useAppStore.getState().updateDemand('goal', { status: 'done' }); await mount()
     expect([...container.querySelectorAll('[data-demand-id]')].map(node => node.getAttribute('data-demand-id'))).toEqual(['goal'])
     expect(next()).toBe('Marked done · No verification report')
-    expect(container.querySelector(confirmed ? '[data-goal-grounding]' : alignment ? '[data-goal-confirm]' : '[data-goal-grill]')?.classList.contains('primary-button')).toBe(true)
+    expect(container.querySelector('.goals-detail [data-goal-closeout-handoff]')).not.toBeNull()
+    expect(container.querySelector(confirmed ? '[data-goal-grounding]' : alignment ? '[data-goal-confirm]' : '[data-goal-grill]')?.classList.contains('primary-button')).toBe(false)
     expect(container.querySelector('[data-goal-accept], [data-goal-accept-gaps]')).toBeNull()
     const restored = (await openDemandStore({ root: temporaryRoot }).get('goal'))!
     expect(restored.status).toBe('done'); expect(restored.grounding).toBeUndefined()
@@ -460,6 +461,21 @@ describe('mounted Goals → actual Renderer store → durable Demand owner', () 
   })
 })
 
+it('requests a check for the exact Goal before offering acceptance of unverified results', async () => {
+  await save(proposal, true, report('unknown'))
+  await useAppStore.getState().updateDemand('goal', { status: 'in_review' })
+  await mount()
+  const verify = container.querySelector<HTMLButtonElement>('[data-goal-evidence-next] [data-goal-grounding]')!
+  const held = host.once('demand.discuss', { kind: 'hold-request' })
+  await click(verify.textContent!.trim(), false)
+  await held.reached
+  expect(verify.disabled).toBe(true)
+  await act(async () => { held.release(); await host.settle() })
+  expect(host.bodies('demand.discuss')).toEqual([expect.objectContaining({ demandId: 'goal', mode: 'grounding' })])
+  expect(host.bodies('demand.accept')).toEqual([])
+  expect((await owner.get('goal'))!.grounding!.checks).toEqual(report('unknown').checks)
+})
+
 it.each(['saved', 'lost receipt'] as const)('closes a reviewed Goal with the original unverified check and a reason (%s)', async mode => {
   await save(proposal, true, report('unknown'))
   await useAppStore.getState().updateDemand('goal', { status: 'in_review' })
@@ -467,10 +483,12 @@ it.each(['saved', 'lost receipt'] as const)('closes a reviewed Goal with the ori
   const submission = (await owner.get('goal'))!.grounding!.submissionId
   await click('Review results')
   expect(document.activeElement?.getAttribute('data-goal-grounding-submission')).toBe(submission)
-  await click('Close with unverified results')
+  await click('Finish with unverified results')
   const dialog = document.querySelector('[role="dialog"]')!
   expect(dialog.textContent).toContain(proposal.criteria[1]!.text)
-  const submit = dialog.querySelector<HTMLButtonElement>('[data-confirm-label="Keep unknowns and close"]')!
+  expect(dialog.textContent).toContain('This ends follow-up.')
+  expect(dialog.querySelector('details')?.hasAttribute('open')).toBe(false)
+  const submit = dialog.querySelector<HTMLButtonElement>('[data-confirm-label="Finish and keep unverified results"]')!
   expect(submit.disabled).toBe(true)
   expect(host.bodies('demand.accept')).toHaveLength(0)
   const input = dialog.querySelector<HTMLTextAreaElement>('textarea')!

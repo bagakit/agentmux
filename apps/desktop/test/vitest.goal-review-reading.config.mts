@@ -6,6 +6,7 @@ import original from './vitest.goal-current-work.config.mts'
 const owner = 'apps/desktop/src/renderer/src/components/GoalAlignment.tsx'
 const mutation = process.env.GOAL_REVIEW_READING_MUTATION || null
 const mutations = {
+  'verification-loses-priority': ['const prioritizeEvidence = canCloseWithUnknown && !failure', 'const prioritizeEvidence = false'],
   'duplicate-current': ['const currentReport = Boolean(alignment && grounding && !stale)', 'const currentReport = false'],
   'discard-extra': ['const extraChecks = grounding?.checks.filter(check => !criterionIds.has(check.criterionId)) ?? []', 'const extraChecks = []'],
   'compact-lost': ["const compactAgreement = Boolean(alignment?.confirmedAt && !confirmIssue && !grounding && demand.status !== 'done' && !failure)", 'const compactAgreement = false'],

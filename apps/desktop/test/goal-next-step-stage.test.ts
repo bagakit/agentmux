@@ -111,7 +111,7 @@ describe('the same typed current source and original work reading budget', () =>
       patrolObservations: [{ operationId: request.operationId, state: 'prepared', reason: 'readiness-unconfirmed' }],
       planState: { revision: 1, done: 1, total: 1, next: [], nodes: [] } }
     expect(goalNextStepFact(goal), 'A prepared inspection cannot replace an existing Goal evidence gap').toEqual({
-      stage: 'you', mark: 'unknown', text: 'Your turn · Review 1 unverified result', source: { kind: 'results', submissionId: 'report', revision: 1 }, action: 'review-results'
+      stage: 'attention', mark: 'unknown', text: '1 result needs verification', source: { kind: 'results', submissionId: 'report', revision: 1 }, action: 'review-results'
     })
     expect(goalNextStepFact({ ...goal, status: 'in_progress', planState: { ...goal.planState!, done: 0 } }).source)
       .toEqual({ kind: 'patrol', operationId: request.operationId })
