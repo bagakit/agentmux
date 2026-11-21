@@ -88,7 +88,8 @@ type SchedulePlugins = { registry: AgentMuxPluginRegistry; issues: string[] }
 
 /** Host owner: scheduler and durable store stay together; renderer only observes results. */
 export class ContinuousProgressLoopManager {
-  private schedulePlugins: Promise<SchedulePlugins> | undefined
+  private schedulePlugins: SchedulePlugins | undefined
+  private schedulePluginRefresh: Promise<SchedulePlugins> | undefined
   private maintenanceOwner: MaintenanceSourceOwner | undefined
   private moteWorkOwner: MoteWorkOwner | undefined
   private moteThreads: ReturnType<typeof createMoteScheduleThreads> | undefined
@@ -707,7 +708,7 @@ export class ContinuousProgressLoopManager {
       return { record, diskDurability: 'confirmed' } as ScheduleResultMap[M]
     }
     if (method === 'schedule.catalog') {
-      const { registry, issues } = await (this.schedulePlugins = this.readPlugins())
+      const { registry, issues } = await this.getSchedulePlugins(true)
       return { definitions: registry.scheduleCatalog(), issues, executionScope: 'connected-host' } as ScheduleResultMap[M]
     }
     if (method === 'schedule.history') return await this.readHistory(params as ScheduleHistoryQuery, context) as ScheduleResultMap[M]
@@ -719,6 +720,14 @@ export class ContinuousProgressLoopManager {
       method === 'schedule.subscribe' ? `create:${(params as ScheduleParamsMap['schedule.subscribe']).operationId}` : (params as ScheduleParamsMap['schedule.pause']).scheduleId
     return await this.scheduleMutation(key, () => this.callOwned(method, params, context, pauseReason))
   }
+  private async getSchedulePlugins(refresh = false): Promise<SchedulePlugins> {
+    if (!refresh && this.schedulePlugins) return this.schedulePlugins
+    return this.schedulePluginRefresh ??= this.readPlugins().then(plugins => {
+      this.schedulePlugins = plugins
+      return plugins
+    }).finally(() => { this.schedulePluginRefresh = undefined })
+  }
+
   private async scheduleMutation<T>(key: string, run: () => Promise<T>): Promise<T> {
     const previous = this.mutations.get(key) ?? Promise.resolve()
     const operation = previous.catch(() => {}).then(run)
@@ -795,7 +804,7 @@ export class ContinuousProgressLoopManager {
           if (!scheduleMatchesSubscription(existing, request)) throw new AgentMuxError('This operation belongs to another arrangement or definition. Inspect the original operation.', 'SCHEDULE_OPERATION_CONFLICT')
           return { ...scope, schedule: await this.finishScheduleCreation(existing.loopId, context), diskDurability: 'confirmed' } as ScheduleResultMap[M]
         }
-        const { registry } = await (this.schedulePlugins ??= this.readPlugins())
+        const { registry } = await this.getSchedulePlugins()
         const definition = registry.scheduleDefinition(request.definition)
         if (!definition) throw new AgentMuxError('The chosen Schedule definition version is unavailable. Read the Host catalog again. Existing arrangements and Agents are retained.', 'SCHEDULE_DEFINITION_UNAVAILABLE')
         subscription = { definition: definition.entry, requestDigest: continuousProgressRequestDigest(request) }
@@ -895,7 +904,7 @@ export class ContinuousProgressLoopManager {
     let prompt: string, timing: AgentScheduleTiming
     let subscription: ContinuousProgressLoop['subscription']
     if ('definition' in request) {
-      const { registry } = await (this.schedulePlugins ??= this.readPlugins())
+      const { registry } = await this.getSchedulePlugins()
       const definition = registry.scheduleDefinition(request.definition)
       if (!definition) throw new AgentMuxError('The chosen Schedule definition version is unavailable.', 'SCHEDULE_DEFINITION_UNAVAILABLE')
       prompt = definition.prompt
@@ -1358,7 +1367,7 @@ export class ContinuousProgressLoopManager {
     const preparingCurrent = () => this.running && !controller.signal.aborted && isDeepStrictEqual(this.scheduler.get(loopId), loop)
     if (loop.managedSource && !await this.admitMaintenance(loop, checkAt, controller.signal, preparingCurrent)) return
     if (loop.subscription && !loop.pendingCompletion) {
-      const { registry, issues } = await (this.schedulePlugins ??= this.readPlugins())
+      const { registry, issues } = await this.getSchedulePlugins()
       if (!preparingCurrent()) return
       if (!registry.scheduleDefinition(loop.subscription.definition.reference)) {
         const reason = issues.length

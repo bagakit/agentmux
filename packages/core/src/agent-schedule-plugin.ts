@@ -4,12 +4,15 @@ import { rpcRecord } from './rpc-data.js'
 
 export type RecurringScheduleTiming = { everyMs: number } | { calendar: AgentScheduleCalendar }
 
+export type ScheduleCategory = 'general' | 'agentmux' | 'scenario'
+
 export type AgentMuxScheduleDefinition = {
   id: string
   title: string
   description: string
   defaultTiming: RecurringScheduleTiming
   prompt: string
+  category?: ScheduleCategory
 }
 
 export type ScheduleDefinitionReference = {
@@ -19,7 +22,7 @@ export type ScheduleDefinitionReference = {
   digest: string
 }
 
-export type ScheduleCatalogEntry = Pick<AgentMuxScheduleDefinition, 'title' | 'description' | 'defaultTiming'> & {
+export type ScheduleCatalogEntry = Pick<AgentMuxScheduleDefinition, 'title' | 'description' | 'defaultTiming' | 'category'> & {
   reference: ScheduleDefinitionReference
   source: 'official' | 'third-party'
 }
@@ -47,12 +50,18 @@ export function parseSchedulePluginTiming(value: unknown, code: string): Recurri
   return invalid(code)
 }
 
+function parseCategory(value: unknown, code: string): { category?: ScheduleCategory } {
+  if (value === undefined) return {}
+  if (value === 'general' || value === 'agentmux' || value === 'scenario') return { category: value }
+  return invalid(code)
+}
+
 export function parseScheduleDefinition(value: unknown, code = 'INVALID_PLUGIN_MANIFEST'): AgentMuxScheduleDefinition {
-  const p = rpcRecord(value, ['id', 'title', 'description', 'defaultTiming', 'prompt'], code)
+  const p = rpcRecord(value, ['id', 'title', 'description', 'defaultTiming', 'prompt', 'category'], code)
   if (typeof p.id !== 'string' || !idPattern.test(p.id) || !hasText(p.title, 120) ||
       !hasText(p.description, 1500) || !hasText(p.prompt, 64 * 1024)) invalid(code)
   return { id: p.id, title: p.title, description: p.description, prompt: p.prompt,
-    defaultTiming: parseSchedulePluginTiming(p.defaultTiming, code) }
+    defaultTiming: parseSchedulePluginTiming(p.defaultTiming, code), ...parseCategory(p.category, code) }
 }
 
 export function parseScheduleDefinitionReference(value: unknown, code: string): ScheduleDefinitionReference {
@@ -64,10 +73,10 @@ export function parseScheduleDefinitionReference(value: unknown, code: string): 
 }
 
 export function parseScheduleCatalogEntry(value: unknown, code: string): ScheduleCatalogEntry {
-  const p = rpcRecord(value, ['reference', 'source', 'title', 'description', 'defaultTiming'], code)
+  const p = rpcRecord(value, ['reference', 'source', 'title', 'description', 'defaultTiming', 'category'], code)
   if ((p.source !== 'official' && p.source !== 'third-party') || !hasText(p.title, 120) || !hasText(p.description, 1500)) invalid(code)
   return { reference: parseScheduleDefinitionReference(p.reference, code), source: p.source,
-    title: p.title, description: p.description, defaultTiming: parseSchedulePluginTiming(p.defaultTiming, code) }
+    title: p.title, description: p.description, defaultTiming: parseSchedulePluginTiming(p.defaultTiming, code), ...parseCategory(p.category, code) }
 }
 
 export function parseSavedScheduleSubscription(value: unknown, code: string): SavedScheduleSubscription {

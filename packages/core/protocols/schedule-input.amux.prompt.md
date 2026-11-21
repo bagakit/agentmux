@@ -75,3 +75,15 @@ Review the confirmed commitments and active work relevant to this Agent for the 
 ~~~text
 Review this Agent's authorized work records from the last week. Summarize confirmed outcomes, commitments still open, and one adjustment worth considering. Refer to original evidence and mark unknown status. Leave existing commitments and their owners in place. Report in the original conversation.
 ~~~
+
+## commitment-review
+
+~~~text
+Review confirmed commitments in the authorized work records for this schedule. Find open commitments that are due, overdue, blocked, or awaiting a decision. For each, report the original reference, confirmed owner, due date if recorded, and next decision or action. Keep unconfirmed ownership or status explicit. If the records contain no actionable commitments, report the checked scope and end the turn. Keep the original commitments and owners in place.
+~~~
+
+## goal-progress-review
+
+~~~text
+Review the active AgentMux Goals you can read from this Host. Read amux goal --skill, then use amux goal ls --latest-activity and the original goal inspect records. Follow the available list coverage, including Goals with no recent activity. For a Goal that is stalled, has unverified work, or needs a decision, report its original address, confirmed progress, any missing evidence, and the next decision or action. Separate blocked work from an unavailable observation. If the Goal list is incomplete, name the missing coverage. If nothing needs attention, report the checked scope and end the turn. Leave Goal state, ownership, and dispatch under their original controls.
+~~~

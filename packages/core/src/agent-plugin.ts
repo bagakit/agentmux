@@ -8,7 +8,7 @@ import type { AgentCatalogEntry } from './types.js'
 import { getAmuxProtocolTemplate } from './amux-protocol.js'
 import { parseScheduleDefinition, type AgentMuxScheduleDefinition, type ScheduleCatalogEntry, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
 import { continuousProgressRequestDigest } from './continuous-progress-scheduler.js'
-export type { AgentMuxScheduleDefinition, RecurringScheduleTiming, SavedScheduleSubscription, ScheduleCatalogEntry, ScheduleDefinitionReference } from './agent-schedule-plugin.js'
+export type { AgentMuxScheduleDefinition, RecurringScheduleTiming, SavedScheduleSubscription, ScheduleCatalogEntry, ScheduleCategory, ScheduleDefinitionReference } from './agent-schedule-plugin.js'
 
 const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const BUILT_IN_PLUGIN_ID = 'agentmux.builtins'
@@ -168,10 +168,12 @@ export class AgentMuxPluginRegistry {
     for (const command of plugin.commands ?? []) this.commands.set(command.id, { ...command })
     for (const capability of plugin.pmoCapabilities ?? []) this.pmoCapabilities.set(capability.id, { ...capability, inputSchema: { ...capability.inputSchema }, outputSchema: { ...capability.outputSchema } })
     if (schedules.length) this.schedules.set(plugin.id, new Map(schedules.map(schedule => {
-      const { id, title, description, defaultTiming, prompt } = schedule
+      const { category, ...definition } = schedule
+      const { id, title, description, defaultTiming, prompt } = definition
       const entry: ScheduleCatalogEntry = { title, description, defaultTiming,
-        reference: { pluginId: plugin.id, version: plugin.version, scheduleId: id, digest: continuousProgressRequestDigest(schedule) },
-        source: plugin.id === BUILT_IN_PLUGIN_ID ? 'official' : 'third-party' }
+        reference: { pluginId: plugin.id, version: plugin.version, scheduleId: id, digest: continuousProgressRequestDigest(definition) },
+        source: plugin.id === BUILT_IN_PLUGIN_ID ? 'official' : 'third-party',
+        category: category ?? (plugin.id === BUILT_IN_PLUGIN_ID ? 'general' : 'scenario') }
       return [id, { entry, prompt }]
     })))
     this.plugins.set(plugin.id, summarize(plugin))
@@ -238,7 +240,11 @@ export function createBuiltInAgentMuxPlugin(): AgentMuxPlugin {
       { id: 'daily-work-plan', title: 'Daily work plan', description: 'Review active work and identify the next steps and decisions.',
         defaultTiming: { everyMs: 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'daily-work-plan') },
       { id: 'weekly-work-review', title: 'Weekly work review', description: 'Summarize confirmed outcomes and open commitments.',
-        defaultTiming: { everyMs: 7 * 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'weekly-work-review') }
+        defaultTiming: { everyMs: 7 * 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'weekly-work-review') },
+      { id: 'commitment-review', title: 'Commitment follow-up', description: 'Find confirmed promises that are due, blocked, or awaiting a decision.',
+        defaultTiming: { everyMs: 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'commitment-review') },
+      { id: 'goal-progress-review', title: 'Goal progress check', description: 'Review active AgentMux Goals for stalled work and decisions that need attention.',
+        category: 'agentmux', defaultTiming: { everyMs: 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'goal-progress-review') }
     ]
   }
 }
