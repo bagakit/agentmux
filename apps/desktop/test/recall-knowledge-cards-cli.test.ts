@@ -72,8 +72,25 @@ it('derives saved Recall occurrences from original files through the shipping No
     await server.start()
     expect((await graph()).recallCards).toEqual([{ source: { noteId: note.noteId, blockId: 'capture-block' }, card }])
 
-    note.content.content![0]!.content!.push({ type: 'text', text: ' Unrelated comment' })
+    note.content.content![0]!.content!.push({ type: 'text', text: ' · Retained decision' })
     await writeFile(join(root, path), serializeNoteDocument(note))
+    expect((await graph()).recallCards).toEqual([{ source: { noteId: note.noteId, blockId: 'capture-block' },
+      card: { ...card, title: card.title + ' · Retained decision' } }])
+
+    note.content.content![0]!.content!.push({ type: 'text', text: 'Another source', marks: [
+      { type: 'link', attrs: { href: recallCardHref({ ...card, id: 'another-point' }) } }
+    ] })
+    await writeFile(join(root, path), serializeNoteDocument(note))
+    expect((await graph()).recallCards).toBeUndefined()
+
+    await writeFile(join(root, path), grouped.replace('> Selected conversation record', '> Revised title'))
+    expect((await graph()).recallCards).toEqual([{ source: { noteId: note.noteId, blockId: 'capture-block' },
+      card: { ...card, title: 'Revised title' } }])
+
+    const noSource = readNoteDocument(grouped)
+    if (noSource.status !== 'valid') throw new Error(noSource.message)
+    noSource.note.content.content![0]!.content![0]!.content = [{ type: 'text', text: card.title }]
+    await writeFile(join(root, path), serializeNoteDocument(noSource.note))
     expect((await graph()).recallCards).toBeUndefined()
   } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }
 })

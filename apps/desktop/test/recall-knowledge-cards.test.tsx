@@ -189,7 +189,7 @@ it('writes the chosen original file and projects one exact card from the Noteboo
   try {
     workbench.useAppStore.setState({ sessions: [{ ...session, control: { ...session.control, hostId: card.routeHostId } }],
       focusExecutionSession: focus, revealConversationItem: reveal, setMainSurface: vi.fn() })
-    const source = container!.querySelector<HTMLButtonElement>('button[aria-label="Open original message"]')!
+    const source = container!.querySelector<HTMLAnchorElement>('.note-recall-heading a[title="Recall source"]')!
     await act(async () => source.click())
     expect(focus).toHaveBeenCalledWith(card.reference.agentSessionId)
     expect(reveal).toHaveBeenCalledWith(card.reference, card.routeHostId)
@@ -240,9 +240,62 @@ it('saves the exact message text inside the card in one original write and displ
     onChange={() => {}} onSave={() => {}} onOpen={() => {}} />)
   const inline = container!.querySelector('.note-block-content .note-recall-card')
   expect(inline?.textContent).toContain('A later edit')
-  expect(inline?.querySelector('.note-recall-origin')?.getAttribute('aria-label')).toBe('Open original message')
+  expect(inline?.querySelector('a[title="Recall source"]')?.textContent).toBe('Original message')
   expect(container!.querySelector('[aria-label="Knowledge cards"]')).toBeNull()
   expect(container!.textContent!.match(/A later edit/gu)).toHaveLength(1)
+})
+
+it('writes structured Reading Point Markdown and preserves source identity when the plain title is edited', async () => {
+  const exactText = '## Decision\n\n- Keep the original.\n- Preserve the exact route.\n\n```text\nLiteral code text.\n```'
+  const conversation = originalConversation([{ kind: 'text', text: exactText }])
+  vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(conversation.client.readAgentConversation)
+  vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(conversation.client.releaseConversationView)
+
+  const saved = await saveRecallCard({ ...card, title: 'Routing decision' }, catalog.pages['selected-note']!, date)
+  expect(saved.text).toBe('saved')
+  const markdown = files.get(path)!
+  expect(markdown).toMatch(/> Routing decision\\\n> \[Original message\]/u)
+  expect(markdown).toContain('> ## Decision')
+  expect(markdown).toContain('> - ')
+  expect(markdown).toContain('> ```text')
+  const edited = markdown.replace('> Routing decision', '> Routing decision · revised')
+  files.set(path, edited)
+  const parsed = readNoteDocument(edited)
+  if (parsed.status !== 'valid') throw new Error(parsed.message)
+  const [occurrence] = recallCardBlocks(parsed.note.content)
+  expect(occurrence).toMatchObject({ blockId: saved.blockId, card: { ...card, title: 'Routing decision · revised' } })
+  expect(occurrence!.body?.map(block => block.type)).toEqual(['heading', 'bulletList', 'codeBlock'])
+  expect(occurrence!.body?.[2]?.content?.[0]?.text).toBe('Literal code text.')
+  const observed = await originalObservation.graph(catalog, {})
+  expect(observed.recallCards).toEqual([{ source: { noteId: saved.page.noteId, blockId: saved.blockId }, card: occurrence!.card }])
+})
+
+it('keeps Note-looking message syntax literal and preserves already saved title-link cards', async () => {
+  const oldCard = { ...card, id: 'older-reading-point' }
+  const note = newNoteDocument('Original file.', 'selected-note', 'introduction')
+  note.content.content!.push({ type: 'paragraph', attrs: { blockId: 'original-card' }, content: [
+    { type: 'text', text: oldCard.title, marks: [{ type: 'link', attrs: { href: recallCardHref(oldCard) } }] },
+    { type: 'text', text: ' · more context' }
+  ] })
+  const original = serializeNoteDocument(note)
+  files.set(path, original)
+  const exactText = '## Keep this exact\n\n[[not a Note link]]\n\n^foreign-anchor\n\n::note-include{target="note:foreign" path="foreign.note.md"}'
+  const conversation = originalConversation([{ kind: 'text', text: exactText }])
+  vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(conversation.client.readAgentConversation)
+  vi.spyOn(api.conversation, 'releaseConversationView').mockImplementation(conversation.client.releaseConversationView)
+  const saved = await saveRecallCard(card, catalog.pages['selected-note']!, date)
+  expect(saved.text).toBe('saved')
+  const markdown = files.get(path)!
+  expect(markdown.startsWith(original)).toBe(true)
+  const parsed = readNoteDocument(markdown)
+  if (parsed.status !== 'valid') throw new Error(parsed.message)
+  const cards = recallCardBlocks(parsed.note.content)
+  expect(cards[0]).toMatchObject({ blockId: 'original-card', card: { ...oldCard, title: oldCard.title + ' · more context' } })
+  expect(cards[1]).toMatchObject({ blockId: saved.blockId, body: [{ type: 'paragraph' }] })
+  expect(cards[1]?.body?.[0]?.content?.map(part => part.text).join('')).toBe(exactText)
+  const knowledge = noteKnowledge([{ location: { workspaceId: workspace.id, path },
+    document: { path, content: markdown, revision: revision(markdown) } }])
+  expect(knowledge.references).toEqual([])
 })
 
 it('opens a reference in a saved card body using the original Note citation scope', async () => {
@@ -413,7 +466,7 @@ it('reads today then existing older Dailies on scroll and edits the selected ori
     const visibleDates = () => [...journal.querySelectorAll<HTMLTimeElement>('time')].map(time => time.dateTime)
     expect(visibleDates().slice(0, 2)).toEqual([today.day, newer.day])
     expect(journal.querySelector('.note-recall-card [data-block-id="daily-card-paragraph"]')?.textContent).toBe('The entire saved reading point.')
-    expect(journal.querySelector('.note-recall-origin')?.textContent).toBe('Original message')
+    expect(journal.querySelector('.note-recall-heading a[title="Recall source"]')?.textContent).toBe('Original message')
     expect(journal.querySelectorAll('[contenteditable="true"]')).toHaveLength(0)
     expect(content.mock.calls.map(([noteId]) => noteId)).not.toContain(oldest.noteId)
     expect(openFile).not.toHaveBeenCalled()
