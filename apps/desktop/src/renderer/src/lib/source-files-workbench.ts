@@ -1,6 +1,6 @@
 import { sourceFilesQuery, sourceFilesMappingMatches } from '../../../shared/source-files'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { parseFileDeleteParams, parseFileMkdirParams, parseFileMoveParams, type FileDeleteResult, type FileMutationEffect, type FileReadParams, type FileReadResource } from '@agentmux/core/files'
+import { parseFileDeleteParams, parseFileMkdirParams, parseFileMoveParams, type FileMutationEffect, type FileReadParams, type FileReadResource } from '@agentmux/core/files'
 import type { FolderDirectoryRegistration } from '@agentmux/core/space-folder'
 import type { SpaceMountSourceTarget } from '../../../shared/space-mount'
 import type { SpaceMountRecord } from '../../../shared/space-mount'
@@ -12,6 +12,7 @@ import type { WorkspaceRecord } from '../../../shared/contracts'
 type Mutation = { action: 'mkdir'; request: import('@agentmux/core/files').FileMkdirParams }
   | { action: 'move'; request: import('@agentmux/core/files').FileMoveParams }
   | { action: 'delete'; request: import('@agentmux/core/files').FileDeleteParams }
+type PathMutationEffect = Extract<FileMutationEffect, { type: 'path-mutation' }>
 /** User selections and complete original requests, not a second Source catalog. */
 export type SourceFilesInput = {
   workspace: Pick<WorkspaceRecord, 'id' | 'hostId' | 'path'>
@@ -74,7 +75,7 @@ export function createSourceFilesWorkbench(ports: {
   topicAddress(workspaceId: string, directory: string): { workspace: SourceFilesInput['workspace']; zoneId: string } | undefined
   prepareEffect(location: FileMutationLocation): (effect: FileMutationEffect) => Promise<void>
 }) {
-  const deleteReplyReaders = new Map<string, (receipt: FileDeleteResult) => void>()
+  const mutationReaders = new Map<string, (effect: PathMutationEffect) => Promise<void>>()
   const current = (input: SourceFilesInput) => sourceFilesWorkspaceMatches(input.workspace, ports.workspace(input.workspace.id)) && ports.get().selections[input.workspace.id] === input
   const replace = (input: SourceFilesInput, next: SourceFilesInput) => ports.set(state => state.selections[input.workspace.id] !== input ? state : {
     ...state, selections: { ...state.selections, [input.workspace.id]: next }
@@ -191,16 +192,13 @@ export function createSourceFilesWorkbench(ports: {
   }
   const sameOwner = (held: SourceFilesPending | SourceFileCreation, input: FileMutationLocation) =>
     sourceFilesWorkspaceMatches(held.workspace, input.workspace) && sameFilesRuntime(held.target, input.target) && held.request.zoneId === input.resource.zoneId
-  const readDeleteReply = async (target: SpaceMountSourceTarget, request: Extract<Mutation, { action: 'delete' }>['request'], exactFile?: true) => {
-    if (!exactFile) return (await ports.api.call(target, 'file.delete', request)).result
-    const checked = new Promise<FileDeleteResult>(resolve => { deleteReplyReaders.set(request.operationId, resolve) })
-    const reader = new AbortController()
-    try {
-      return await Promise.race([ports.api.call(target, 'file.delete', request, reader.signal).then(value => value.result), checked])
-    } finally {
-      deleteReplyReaders.delete(request.operationId)
-      reader.abort() // Only the first reply reader; a confirmed inspection never restarts the producer.
-    }
+  const readMutationReply = async (target: SpaceMountSourceTarget, mutation: Mutation, signal: AbortSignal): Promise<PathMutationEffect> => {
+    if (mutation.action === 'mkdir') return { type: 'path-mutation', action: 'mkdir', request: mutation.request,
+      receipt: (await ports.api.call(target, 'file.mkdir', mutation.request, signal)).result }
+    if (mutation.action === 'move') return { type: 'path-mutation', action: 'move', request: mutation.request,
+      receipt: (await ports.api.call(target, 'file.move', mutation.request, signal)).result }
+    return { type: 'path-mutation', action: 'delete', request: mutation.request,
+      receipt: (await ports.api.call(target, 'file.delete', mutation.request, signal)).result }
   }
   const dispatch = async (input: FileMutationLocation, mutation: Mutation, exactFile?: true) => {
     const operationId = mutation.request.operationId
@@ -227,15 +225,11 @@ export function createSourceFilesWorkbench(ports: {
       })
       return adopted
     }
-    try {
-      // Each branch retains the exact original typed request and effect receipt.
-      let effect: FileMutationEffect
-      if (mutation.action === 'mkdir') effect = { type: 'path-mutation', action: 'mkdir', request: mutation.request,
-        receipt: (await ports.api.call(input.target, 'file.mkdir', mutation.request)).result }
-      else if (mutation.action === 'move') effect = { type: 'path-mutation', action: 'move', request: mutation.request,
-        receipt: (await ports.api.call(input.target, 'file.move', mutation.request)).result }
-      else effect = { type: 'path-mutation', action: 'delete', request: mutation.request,
-        receipt: await readDeleteReply(input.target, mutation.request, exactFile) }
+    let acceptInspection!: (effect: PathMutationEffect) => void
+    const inspection = new Promise<PathMutationEffect>(resolve => { acceptInspection = resolve })
+    const reader = new AbortController()
+    const completion = (async () => {
+      const effect = await Promise.race([readMutationReply(input.target, mutation, reader.signal), inspection])
       const receipt = effect.receipt.result
       if (!saved({ ...pending, observed: effect })) return
       if (receipt.filesystem === 'created' || receipt.filesystem === 'moved' || receipt.filesystem === 'deleted') await consumeEffect(effect)
@@ -243,7 +237,15 @@ export function createSourceFilesWorkbench(ports: {
       else saved({ ...ownedPending, issue: receipt.message ?? 'The original outcome is unconfirmed. Check the saved operation without resending it.' })
       await ports.checkpoint()
       if (receipt.filesystem === 'unknown' || receipt.filesystem === 'not-applied') throw new Error(receipt.message ?? 'The original file mutation was not confirmed.')
-    } catch (cause) { saved({ ...ownedPending, issue: cause instanceof Error ? cause.message : String(cause) }); throw cause }
+    })()
+    // Either receipt settles the same active request and uses its original projection once.
+    mutationReaders.set(operationId, effect => { acceptInspection(effect); return completion })
+    try { await completion }
+    catch (cause) { saved({ ...ownedPending, issue: cause instanceof Error ? cause.message : String(cause) }); throw cause }
+    finally {
+      mutationReaders.delete(operationId)
+      reader.abort() // Releases the reply reader, never the original producer.
+    }
   }
   return {
     resolve, useFolder,
@@ -369,6 +371,12 @@ export function createSourceFilesWorkbench(ports: {
         ...(pending.request.spaceId ? { spaceId: pending.request.spaceId } : {}), expectedResource: pending.request.expectedResource, operationId })).result
       // Never redispatch. Original request bytes remain until a confirmed original result.
       if (observed.result.action !== 'unknown' && mutationConfirmed(observed.result)) {
+        const { original, ...receipt } = observed.result
+        const effect = { type: 'path-mutation', action: observed.result.action, request: original, receipt: { operationId, resource: observed.resource,
+          ...(observed.result.action === 'move' ? { destination: original && 'destination' in original ? original.destination.expectedResource : null } : {}), result: receipt } } as PathMutationEffect
+        const active = mutationReaders.get(operationId)
+        if (active) { await active(effect); return observed }
+        if (ports.get().pending[operationId] !== pending) return observed
         const retained = pending.request.expectedResource
         const directory = pending.objectDirectory
         // Inspect settles the original request. Apply its effect only to the same live file namespace.
@@ -383,17 +391,10 @@ export function createSourceFilesWorkbench(ports: {
           current: topicCurrent
         } : selected
         if (originalLocation && originalLocation.current() && sameOwner(pending, originalLocation)) {
-          const { original, ...receipt } = observed.result
-          const effect = { type: 'path-mutation', action: observed.result.action, request: original, receipt: { operationId, resource: observed.resource,
-            ...(observed.result.action === 'move' ? { destination: original && 'destination' in original ? original.destination.expectedResource : null } : {}), result: receipt } } as FileMutationEffect
           await ports.prepareEffect(originalLocation)(effect)
         }
         ports.set(state => state.pending[operationId] !== pending ? state : { ...state, pending: Object.fromEntries(Object.entries(state.pending).filter(([id]) => id !== operationId)) })
         await ports.checkpoint()
-        if (observed.result.action === 'delete' && !ports.get().pending[operationId]) {
-          const { original: _request, ...receipt } = observed.result
-          deleteReplyReaders.get(operationId)?.({ operationId, resource: observed.resource, result: receipt })
-        }
       } else {
         const issue = observed.result.message ?? `Original operation: ${observed.result.filesystem}. Durability: ${observed.result.durability}.`
         ports.set(state => state.pending[operationId] !== pending ? state : { ...state, pending: { ...state.pending, [operationId]: { ...pending, issue } } })

@@ -220,6 +220,31 @@ export class FilePathMutations {
       })), durability: 'unconfirmed' }
     } catch (cause) { return unknown(cause) }
   }
+  private async inspectReceipt<R extends NonNullable<Original['result']>>(
+    original: Original, result: R | undefined, observe: () => R | Promise<R>
+  ): Promise<R> {
+    if (result?.durability !== 'confirmed' || result.filesystem === 'unknown') return observe()
+    // The owner flushed the result bytes before rename. Confirm that exact
+    // journal entry's directory now, even if the first reply was lost.
+    const { operationId } = original.request
+    const path = this.operationDirectory(operationId)
+    const unconfirmed = (message: string): R => ({ ...result, durability: 'unconfirmed',
+      code: 'FILE_MUTATION_RESULT_UNCONFIRMED', message })
+    try {
+      const directory = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+      try {
+        const pinned = await directory.stat({ bigint: true })
+        await directory.sync()
+        const retained = await this.load(operationId, original.digest)
+        const current = await lstat(path, { bigint: true })
+        if (current.dev === pinned.dev && current.ino === pinned.ino &&
+            current.birthtimeNs === pinned.birthtimeNs && isDeepStrictEqual(retained, original)) return result
+      } finally { await directory.close() }
+    } catch (cause) {
+      return unconfirmed('The original Files result could not be confirmed. ' + (cause instanceof Error ? cause.message : String(cause)))
+    }
+    return unconfirmed('The original Files record changed while confirming its directory.')
+  }
   async inspect(input: FileMutationInspectParams, context: FilePathMutationContext | undefined, workspace?: WorkspaceRecord): Promise<FileMutationInspectResult> {
     actor(context)
     let original: Original | null
@@ -230,11 +255,11 @@ export class FilePathMutations {
       result: { action: 'unknown', phase: 'absent', filesystem: 'unknown', durability: 'unconfirmed', code: 'FILE_MUTATION_NOT_OBSERVED', message: 'No original operation record was observed. No filesystem action was replayed.' } }
     this.authorizeRead(original, context); this.sameTarget(original.request, input)
     if (original.action === 'delete') return { operationId: input.operationId, resource: workspace ? original.request.expectedResource : null,
-      result: { ...await this.inspectDelete(original), original: structuredClone(original.request) } }
+      result: { ...await this.inspectReceipt(original, original.result, () => this.observeDelete(original)), original: structuredClone(original.request) } }
     if (original.action === 'move') return { operationId: input.operationId, resource: workspace ? original.request.expectedResource : null,
-      result: { ...await this.observeMove(original, workspace), original: structuredClone(original.request) } }
+      result: { ...await this.inspectReceipt(original, original.result, () => this.observeMove(original, workspace)), original: structuredClone(original.request) } }
     return { operationId: input.operationId, resource: workspace ? original.request.expectedResource : null,
-      result: { ...await this.observe(original, workspace), original: structuredClone(original.request) } }
+      result: { ...await this.inspectReceipt(original, original.result, () => this.observe(original, workspace)), original: structuredClone(original.request) } }
   }
   mkdir(workspace: WorkspaceRecord, raw: FileMkdirParams, context: FilePathMutationContext | undefined): Promise<FileMkdirResult> {
     const input = structuredClone(parseFileMkdirParams(raw)), originalActor = actor(context)
@@ -417,29 +442,6 @@ export class FilePathMutations {
     if (!value.producer) return receipt
     return { ...receipt, phase: value.producer.claimed ? 'claimed' : 'prepared',
       retainedPath: join(dirname(value.producer.location.path), value.stage, 'entry') }
-  }
-  private async inspectDelete(original: DeleteOriginal): Promise<FileDeleteReceipt> {
-    if (original.result?.durability !== 'confirmed') return this.observeDelete(original)
-    // The owner flushed the result bytes before rename. Confirm that exact
-    // journal entry's directory now, even if the first reply was lost.
-    const { operationId } = original.request
-    const path = this.operationDirectory(operationId)
-    try {
-      const directory = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
-      try {
-        const pinned = await directory.stat({ bigint: true })
-        await directory.sync()
-        const retained = await this.load(operationId, original.digest)
-        const current = await lstat(path, { bigint: true })
-        if (current.dev === pinned.dev && current.ino === pinned.ino &&
-            current.birthtimeNs === pinned.birthtimeNs && isDeepStrictEqual(retained, original)) return original.result
-      } finally { await directory.close() }
-    } catch (cause) {
-      return { ...this.observeDelete(original), code: 'FILE_MUTATION_RESULT_UNCONFIRMED',
-        message: 'The original deletion record could not be confirmed. ' + (cause instanceof Error ? cause.message : String(cause)) }
-    }
-    return { ...this.observeDelete(original), code: 'FILE_MUTATION_RESULT_UNCONFIRMED',
-      message: 'The original deletion record changed while confirming its directory.' }
   }
   delete(workspace: WorkspaceRecord, raw: FileDeleteParams, context: FilePathMutationContext | undefined): Promise<FileDeleteResult> {
     const input = structuredClone(parseFileDeleteParams(raw)), originalActor = actor(context)
