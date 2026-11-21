@@ -49,10 +49,22 @@ export async function reviewCollaboration(ctx) {
     const initial = { tab: { id: opened.region.tabId }, surface: opened.region }
     const bid = initial.surface.browserId
     await ctx.nativeFrameReady(ctx.urls[0])
-    const profile = await probe.cdp.evaluate('window.agentmux.browser.createProfile("Original collaboration profile").then((r=>{if(!r.ok)throw Object.assign(new Error(r.error.message),r.error);return r.value}))')
+    const profileOperation = randomUUID()
+    const { creation: profileCreated } = await rpc.call('browser.profile.create', { operationId: profileOperation, label: 'Original collaboration profile' })
+    assert.equal(profileCreated.operationId, profileOperation)
+    assert.equal(profileCreated.durability, 'confirmed')
+    assert.equal(profileCreated.current.state, 'present')
+    assert.ok(profileCreated.current.createdId)
+    const { profile } = await rpc.call('browser.profile.inspect', { profileId: profileCreated.current.createdId })
     await probe.cdp.evaluate(`window.agentmux.browser.switchProfile(${q(bid)},${q(profile.id)})`)
     await ctx.nativeFrameReady(ctx.urls[0])
-    await probe.cdp.evaluate(`window.agentmux.browser.setViewport(${q(bid)},'tablet')`)
+    const viewport = await probe.cdp.evaluate(`window.agentmux.browser.setViewport(${q(bid)},'tablet')`)
+    assert.equal(viewport.control.owner, 'human')
+    assert.equal(viewport.control.agent, null)
+    const handoff = { agent: original.control, navigationId: viewport.navigationId, expectedRevision: viewport.control.revision }
+    const assigned = await probe.cdp.evaluate(`window.agentmux.browser.returnControl(${q(bid)},${q(handoff)})`)
+    assert.equal(assigned.control.owner, 'agent')
+    assert.equal(assigned.control.agent.agentSessionId, sid)
     const sibling = (await rpc.call('browser.open', { url: ctx.urls[1], destination: { kind: 'split', direction: 'down', region: { kind: 'region', regionId: initial.surface.regionId } } })).region
     await rpc.call('space.focus', { inputPolicy: 'preserve', target: { kind: 'space', regionId: initial.surface.regionId } })
     const op = randomUUID(), operator = { id: sid, name: original.label }
@@ -144,7 +156,7 @@ export async function reviewCollaboration(ctx) {
     assert.equal(browser.control.inputIsolation, 'inactive')
     assert.equal(browser.profileId, profile.id); assert.equal(browser.viewport, 'tablet')
     assert.equal((await nativeOwner(ctx, probe, ctx.urls[0])).contentsId, nativeBeforeRead.contentsId)
-    const currentProfile = (await probe.cdp.evaluate('window.agentmux.browser.listProfiles().then((r=>{if(!r.ok)throw Object.assign(new Error(r.error.message),r.error);return r.value}))')).find(value => value.id === profile.id)
+    const { profile: currentProfile } = await rpc.call('browser.profile.inspect', { profileId: profile.id })
     assert.deepEqual(currentProfile, profile)
     assert.equal(graphAfter.graph.resources['region:' + initial.surface.regionId].profileId, profile.id)
     result.recovered = { graph: graphAfter, session: recovered.current, draft: recovered.state.browserOpinionDrafts[bid], queue: sameQueue, frozen, run: afterRun, previewSha256: image.sha256, oldSelection, oldOperation, browser, nativeBeforeRead }
