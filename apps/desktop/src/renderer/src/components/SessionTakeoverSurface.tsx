@@ -10,7 +10,8 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import promotionArt from '@agentmux/client-ui/brand/illustrations/concepts/agent-promotion-jade.jpg'
 import { hostExecutorInventoryMatches, executorsForHost } from '../lib/executors'
 import { focusTakeoverResult, inspectTakeover, inspectTakeoverClub, prepareTakeoverClub, retainsTakeoverRequest, takeoverOperationSubject, takeOverSession, type TakeoverSource } from '../lib/session-takeover'
-import { agentOperationsForSubject, type AgentOperationFeedback } from '../lib/agent-operation'
+import type { AgentOperationFeedback } from '../lib/agent-operation'
+import { useAgentOperations } from '../lib/use-agent-operations'
 import { settleAgentCreation } from '../lib/agent-operation-feedback'
 import { useAppStore } from '../store'
 import { AgentExecutorPicker } from './AgentExecutorPicker'
@@ -47,9 +48,10 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const icons = useAppStore(state => state.spaceObjectIcons)
   const [workingSource, setWorkingSource] = useState(source)
   const subject = takeoverOperationSubject(source)
-  const operations = useAppStore(useShallow(state => source.derived || !source.hostId ? [] : agentOperationsForSubject(state.agentOperations, subject)
-    .filter((operation): operation is Extract<AgentOperationFeedback, { kind: 'takeover' }> => operation.kind === 'takeover' &&
-      operation.phase !== 'succeeded' && operation.phase !== 'cancelled' && Boolean(operation.takeoverSource.clubPreparation || operation.takeoverSource.coreRequest))))
+  const originals = useAgentOperations(source.derived || !source.hostId ? null : subject)
+  const operations = useMemo(() => originals.filter((operation): operation is Extract<AgentOperationFeedback, { kind: 'takeover' }> =>
+    operation.kind === 'takeover' && operation.phase !== 'succeeded' && operation.phase !== 'cancelled' &&
+    Boolean(operation.takeoverSource.clubPreparation || operation.takeoverSource.coreRequest)), [originals])
   const facts = useAppStore(useShallow(state => ({ tabs: state.tabs, layouts: state.layouts, spaceZoneBindings: state.spaceZoneBindings,
     scratchTopicSnapshots: state.scratchTopicSnapshots, topicCategories: state.topicCategories, projectGroups: state.projectGroups })))
   const catalog = useMemo(() => {

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { useShallow } from 'zustand/react/shallow'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { SemanticIcon, semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useVisibleWork } from '@agentmux/client-ui/use-visible-work'
@@ -8,7 +7,8 @@ import { useAppStore } from '../store'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { agentOperationKey, dismissAgentOperation, dismissTakeoverCardFeedback, inspectAgentOperation, type AgentOperationFeedback as Operation, type AgentOperationSubject } from '../lib/agent-operation-feedback'
 import { stopSessionInBackground } from '../lib/session-stop-background'
-import { agentOperationsForSubject, canDismissTakeoverCardFeedback, isDurableTakeoverCancellation, isRetainedTakeoverRecord } from '../lib/agent-operation'
+import { canDismissTakeoverCardFeedback, isDurableTakeoverCancellation, isRetainedTakeoverRecord } from '../lib/agent-operation'
+import { useAgentOperations } from '../lib/use-agent-operations'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
 import { useSessionStop } from './SessionStop'
@@ -72,10 +72,11 @@ function label(operation: Operation) {
 type FeedbackProps = { subject: AgentOperationSubject; compact?: boolean | 'region'; onCardDismiss?: (() => void) | undefined }
 
 export function AgentOperationFeedback({ subject, compact = false, onCardDismiss }: FeedbackProps) {
-  const operations = useAppStore(useShallow(state => agentOperationsForSubject(state.agentOperations, subject).filter(operation =>
+  const originals = useAgentOperations(subject)
+  const operations = useMemo(() => originals.filter(operation =>
     !isRetainedTakeoverRecord(operation) &&
     (compact || operation.kind !== 'takeover' || !operation.cardFeedbackDismissed || !canDismissTakeoverCardFeedback(operation)) &&
-    (operation.kind !== 'takeover' || !isDurableTakeoverCancellation(operation.cancellation?.result) || operation.cancellation?.settlingFeedback))))
+    (operation.kind !== 'takeover' || !isDurableTakeoverCancellation(operation.cancellation?.result) || operation.cancellation?.settlingFeedback)), [originals, compact])
   const active = useWorkbenchPresentationActive()
   if (!operations.length) return null
   return <AgentOperationFeedbackBody operations={operations} compact={compact} active={active} onCardDismiss={onCardDismiss} />

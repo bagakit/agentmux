@@ -1,16 +1,17 @@
-import { useState } from 'react'
-import { useShallow } from 'zustand/react/shallow'
+import { useMemo, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { ContentCopyButton } from '@agentmux/client-ui/components/ContentCopyButton'
-import { agentOperationsForSubject, isRetainedTakeoverRecord, type AgentOperationFeedback, type AgentOperationSubject } from '../lib/agent-operation'
+import { isRetainedTakeoverRecord, type AgentOperationFeedback, type AgentOperationSubject } from '../lib/agent-operation'
 import { agentOperationKey, inspectAgentOperation } from '../lib/agent-operation-feedback'
+import { useAgentOperations } from '../lib/use-agent-operations'
 import { useAppStore } from '../store'
 
 type Takeover = Extract<AgentOperationFeedback, { kind: 'takeover' }>
 
 export function RetainedTakeoverRecords({ subject }: { subject: AgentOperationSubject }) {
-  const records = useAppStore(useShallow(state => agentOperationsForSubject(state.agentOperations, subject)
-    .filter((operation): operation is Takeover => operation.kind === 'takeover' && isRetainedTakeoverRecord(operation))))
+  const originals = useAgentOperations(subject)
+  const records = useMemo(() => originals.filter((operation): operation is Takeover =>
+    operation.kind === 'takeover' && isRetainedTakeoverRecord(operation)), [originals])
   if (!records.length) return null
   return <details>
     <summary>旧接手记录</summary>
