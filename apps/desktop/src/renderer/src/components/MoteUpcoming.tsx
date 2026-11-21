@@ -42,7 +42,7 @@ export function MoteUpcoming({ scope, active, onOpenCalendar }: {
           <small>{date.toFormat('ccc · HH:mm')}<span> · {scheduleStateLabel(record, now)}</span></small></span>
         <Forward size={13} />
       </button></li>
-    })}</ol> : <p className="mote-details__hint">{queries.length > 0 && !source.error && source.observed ? 'Room for the next thing. Add an arrangement in Calendar.'
+    })}</ol> : <p className="mote-details__hint">{queries.length > 0 && source.complete ? 'Room for the next thing. Add an arrangement in Calendar.'
       : source.error || !queries.length ? 'Arrangements are not confirmed.' : 'Reading arrangements…'}</p>}
   </section>
 }

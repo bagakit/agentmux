@@ -17,6 +17,7 @@ export function matchesScheduleQuery(schedule: ContinuousProgressLoop, query: Sc
   return !target || Object.entries(target).every(([key, value]) => schedule[key as keyof ContinuousProgressLoop] === value)
 }
 function mergeSchedules(previous: readonly ContinuousProgressLoop[], incoming: readonly ContinuousProgressLoop[]) {
+  if (!incoming.length) return previous
   const result = new Map(previous.map(record => [record.loopId, record]))
   for (const record of incoming) {
     const held = result.get(record.loopId)
@@ -26,57 +27,72 @@ function mergeSchedules(previous: readonly ContinuousProgressLoop[], incoming: r
   return [...result.values()]
 }
 
+type ScheduleRead = { concurrent: readonly ContinuousProgressLoop[]; promise: Promise<void> }
+
 /** Local reading projection over the original owner; no independent schedule Store. */
 export function useScheduleRecords(queries: readonly ScheduleQuery[], enabled: boolean) {
   const key = JSON.stringify(queries), current = useRef(key); current.current = key
-  const reading = useRef(new Map<string, { concurrent: ContinuousProgressLoop[]; promise: Promise<void> }>())
-  const [held, setHeld] = useState<{ key: string; records: ContinuousProgressLoop[]; observed: boolean; error?: string | undefined }>({ key, records: [], observed: false })
+  const reading = useRef(new Map<string, ScheduleRead>())
+  const [held, setHeld] = useState<{ key: string; records: readonly ContinuousProgressLoop[]; outcomes: Record<number, true | string> }>({ key, records: [], outcomes: {} })
   const [refresh, setRefresh] = useState(0)
   const accept = useCallback((record: ContinuousProgressLoop) => {
     const scope = JSON.parse(key) as ScheduleQuery[]
-    if (!scope.some(query => matchesScheduleQuery(record, query))) throw new Error('The Host returned another arrangement target. Original input is kept.')
-    const pending = reading.current.get(key)
-    if (pending) pending.concurrent = mergeSchedules(pending.concurrent, [record])
-    if (current.current === key) setHeld(previous => ({ ...previous, key, records: mergeSchedules(previous.key === key ? previous.records : [], [record]) }))
+    const matching = scope.flatMap((query, index) => matchesScheduleQuery(record, query) ? [index] : [])
+    if (!matching.length) throw new Error('The Host returned another arrangement target. Original input is kept.')
+    for (const index of matching) {
+      const pending = reading.current.get(index + ':' + key)
+      if (pending) pending.concurrent = mergeSchedules(pending.concurrent, [record])
+    }
+    if (current.current === key) setHeld(previous => previous.key === key
+      ? { ...previous, records: mergeSchedules(previous.records, [record]) }
+      : { key, records: [record], outcomes: {} })
   }, [key])
   useEffect(() => {
     if (!enabled || !queries.length) return
     const scope = JSON.parse(key) as ScheduleQuery[]
-    let alive = true, cut = 0, waiting = false
-    const read = () => {
+    let alive = true, cut = 0
+    const waiting = new Set<number>()
+    const read = (query: ScheduleQuery, index: number, waitForPrevious: boolean) => {
       if (!alive || document.hidden) return
-      const pending = reading.current.get(key)
+      const flightKey = index + ':' + key
+      const pending = reading.current.get(flightKey)
       if (pending) {
         // Reopening this exact scope waits for its old reader, then takes one fresh cut.
-        if (!waiting) { waiting = true; void pending.promise.then(() => { waiting = false; read() }) }
+        if (waitForPrevious && !waiting.has(index)) {
+          waiting.add(index)
+          void pending.promise.then(() => { waiting.delete(index); read(query, index, true) })
+        }
         return
       }
-      const started = cut, flight = { concurrent: [] as ContinuousProgressLoop[], promise: Promise.resolve() }
-      reading.current.set(key, flight)
-      setHeld(previous => previous.key === key ? previous : { key, records: [], observed: false })
+      const started = cut, flight: ScheduleRead = { concurrent: [], promise: Promise.resolve() }
+      const isCurrent = () => alive && current.current === key && !document.hidden && started === cut
+      reading.current.set(flightKey, flight)
       flight.promise = Promise.resolve().then(async () => {
-        if (!alive || current.current !== key || document.hidden || started !== cut) return
-        const results = await Promise.all(scope.map(query => api.schedule.list(query)))
-        if (!alive || current.current !== key || document.hidden || started !== cut) return
-        const records = results.flatMap((result, index) => {
-          if (!result.schedules.every(record => matchesScheduleQuery(record, scope[index]!))) throw new Error('The Host returned arrangements outside this original scope.')
-          return result.schedules
-        })
-        // Later action receipts win over a snapshot that began before the action.
-        setHeld(previous => ({ key, records: mergeSchedules(mergeSchedules(previous.key === key ? previous.records : [], records), flight.concurrent), observed: true }))
+        if (!isCurrent()) return
+        const { schedules } = await api.schedule.list(query)
+        if (!isCurrent()) return
+        if (!schedules.every(record => matchesScheduleQuery(record, query))) throw new Error('The Host returned arrangements outside this original scope.')
+        // Later action receipts win over the observation that was already in flight.
+        setHeld(previous => ({ key, records: mergeSchedules(mergeSchedules(previous.records, schedules), flight.concurrent),
+          outcomes: { ...previous.outcomes, [index]: true } }))
       }).catch(error => {
-        if (alive && current.current === key && !document.hidden && started === cut && !flight.concurrent.length) setHeld(previous => ({ ...previous, key, error: presentError(error) }))
-      }).finally(() => { if (reading.current.get(key) === flight) reading.current.delete(key) })
+        if (isCurrent()) setHeld(previous => ({ ...previous, outcomes: { ...previous.outcomes, [index]: presentError(error) } }))
+      }).finally(() => { if (reading.current.get(flightKey) === flight) reading.current.delete(flightKey) })
     }
-    read()
-    const foreground = () => { cut++; if (!document.hidden) read() }
+    const refreshAll = (waitForPrevious: boolean) => scope.forEach((query, index) => read(query, index, waitForPrevious))
+    setHeld(previous => previous.key === key ? previous : { key, records: [], outcomes: {} })
+    refreshAll(true)
+    const foreground = () => { cut++; refreshAll(true) }
     document.addEventListener('visibilitychange', foreground)
-    const timer = window.setInterval(() => { if (!reading.current.has(key)) read() }, 5000)
+    const timer = window.setInterval(() => refreshAll(false), 5000)
     return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', foreground) }
   // The serialized query is the exact immutable observation scope.
   }, [key, enabled, refresh, accept])
-  return { records: held.key === key ? held.records : [], observed: held.key === key && held.observed,
-    error: held.key === key ? held.error : undefined, accept, refresh: () => setRefresh(value => value + 1) }
+  const records = held.key === key ? held.records : []
+  const outcomes = held.key === key ? Object.values(held.outcomes) : []
+  return { records, observed: records.length > 0 || outcomes.includes(true),
+    complete: outcomes.length === queries.length && outcomes.every(outcome => outcome === true),
+    error: outcomes.find(outcome => typeof outcome === 'string'), accept, refresh: () => setRefresh(value => value + 1) }
 }
 
 function sameRequest(a: ScheduleRequest | undefined, b: ScheduleRequest) {

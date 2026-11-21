@@ -220,7 +220,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const visibleRecords = useMemo(() => Array.from(byId.values(), item => item.record), [byId])
   const records = useMemo(() => visibleRecords.filter(record => record.status !== 'stopped'), [visibleRecords])
   const ended = visibleRecords.length - records.length
-  const emptyFilter = filtering && source.observed && source.records.length > 0 && !visibleRecords.length
+  const emptyFilter = filtering && source.complete && source.records.length > 0 && !visibleRecords.length
   const periodDate = DateTime.fromISO(period, { zone: timezone })
   const start = periodDate.startOf('month')
   const selectedDate = DateTime.fromISO(selected, { zone: timezone })
@@ -499,10 +499,10 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     {emptyFilter ? <div role="status" className="mote-calendar__filter-empty">No matching arrangements {!searchOpen ? <button type="button" onClick={showAllSources}>Show all</button> : null}</div> : null}
     {!queries.length || source.error ? <div className="calendar-schedules__notice" role="status"><p>{!queries.length ? scope.issue || scope.topic.readError || 'The current arrangement scope is unconfirmed.' : source.error} Last confirmed arrangements are kept.</p>{queries.length ? <Button type="button" onClick={source.refresh}>Retry arrangements</Button> : null}</div> : null}
     {navigationIssue ? <p role="status" className="calendar-schedules__notice">{navigationIssue}</p> : null}
-    {mode !== 'upcoming' && queries.length > 0 && !source.error && source.observed && !source.records.length ? <div className="mote-calendar__empty"><strong>No arrangements yet</strong><p>Choose a date to schedule work for this Mote.</p></div> : null}
+    {mode !== 'upcoming' && queries.length > 0 && source.complete && !source.records.length ? <div className="mote-calendar__empty"><strong>No arrangements yet</strong><p>Choose a date to schedule work for this Mote.</p></div> : null}
     {mode === 'upcoming' ? <section aria-label="Upcoming arrangements">
       {ordered.length ? <ol className="calendar-schedules__list" aria-label="Upcoming arrangements">{ordered.map(record => row(record))}</ol>
-        : emptyFilter ? null : queries.length > 0 && !source.error && source.observed ? <div className="mote-calendar__empty"><strong>{ended ? 'No upcoming arrangements' : 'Time for a first arrangement'}</strong><p>{ended ? 'Ended arrangements are available below.' : 'Save a reminder or countdown for a Mote discussion. It will appear here.'}</p></div>
+        : emptyFilter ? null : queries.length > 0 && source.complete ? <div className="mote-calendar__empty"><strong>{ended ? 'No upcoming arrangements' : 'Time for a first arrangement'}</strong><p>{ended ? 'Ended arrangements are available below.' : 'Save a reminder or countdown for a Mote discussion. It will appear here.'}</p></div>
           : <p className="continuous-progress-control__help">{source.error || !queries.length ? 'Arrangements have not been confirmed.' : 'Reading arrangements…'}</p>}
       {ended && statusFilter !== 'stopped' ? <label className="mote-calendar__ended"><input type="checkbox" checked={showEnded} onChange={event => setShowEnded(event.target.checked)} />Show ended ({ended})</label> : null}
     </section> : <div className="mote-calendar__workspace" data-detail={detailsOpen}>
