@@ -170,10 +170,16 @@ export function reducePersistedTab(tab: WorkbenchTab): PersistedWorkbenchTab {
     regions: Object.fromEntries(
       Object.entries(tab.regions).map(([regionId, surface]) => [
         regionId,
-        surface.kind === 'browser' ? reduceBrowserSurfaceForPersistence(surface) : surface
+        surface.kind === 'browser' ? reduceBrowserSurfaceForPersistence(surface) : persistedSurfaceResource(surface)
       ])
     )
   }
+}
+
+function persistedSurfaceResource(surface: WorkbenchSurface): WorkbenchSurface {
+  if (surface.kind !== 'file' || !surface.documentScope) return surface
+  const { documentScope: _, ...resource } = surface
+  return resource
 }
 
 /**

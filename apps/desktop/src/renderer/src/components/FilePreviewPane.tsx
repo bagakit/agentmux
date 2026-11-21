@@ -1,3 +1,4 @@
+import { mainFileReaderMatches } from '../lib/file-source-workspace'
 import { lazy, Suspense, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { fileActionLocation } from '../../../shared/source-files'
@@ -34,7 +35,9 @@ export function FilePreviewPane({ tabId, surface, visible = true, onRetryBinary,
   const binary = useAppStore(state => state.documentIssues[key]?.kind === 'binary' ? state.documentIssues[key] : null)
   const source = useAppStore(state => fileViewReadSource(state, tabId, surface))
   const location = fileActionLocation(surface.workspaceId, surface.path, source)
-  const nativeHost = fileViewHost(location, useWorkspaceResource(surface.workspaceId)?.hostId)
+  const workspace = useWorkspaceResource(surface.workspaceId)
+  const nativeHost = fileViewHost(location, workspace?.hostId)
+  const nativeRead = !surface.documentScope || Boolean(source && mainFileReaderMatches(surface.workspaceId, workspace, surface.path, source))
   const canOpenExternally = nativeHost === 'local'
   const revealLabel = revealInFileManagerLabel()
   const binaryOpening = canOpenExternally ? 'Open it in a system application to inspect it.'
@@ -44,10 +47,11 @@ export function FilePreviewPane({ tabId, surface, visible = true, onRetryBinary,
   const isMedia = playable?.kind === 'audio' || playable?.kind === 'video'
   const isPdf = playable?.kind === 'pdf'
   const isBook = playable?.kind === 'book'
-  const snapshot = useWorkspaceFilePreview(surface.workspaceId, surface.path, visible && !binary && !isMedia && !isPdf && !isBook)
-  const stream = useWorkspaceMediaStream(surface.workspaceId, surface.path, visible && !binary && isMedia)
-  usePreparePdfReader(visible && !binary && isPdf)
-  const pdf = useWorkspaceFileSource(surface.workspaceId, surface.path, visible && !binary && isPdf)
+  const reading = visible && nativeRead && !binary
+  const snapshot = useWorkspaceFilePreview(surface.workspaceId, surface.path, reading && !isMedia && !isPdf && !isBook)
+  const stream = useWorkspaceMediaStream(surface.workspaceId, surface.path, reading && isMedia)
+  usePreparePdfReader(reading && isPdf)
+  const pdf = useWorkspaceFileSource(surface.workspaceId, surface.path, reading && isPdf)
   const { preview } = snapshot
   const failure = isMedia ? stream.failure : isPdf ? pdf.failure : snapshot.failure
   const canRetryFailure = failure && failure.status !== 'directory' && failure.status !== 'too-large'
@@ -60,12 +64,12 @@ export function FilePreviewPane({ tabId, surface, visible = true, onRetryBinary,
   const external = async (action: 'openSystem' | 'reveal') => {
     try { await api.files[action](location) } catch (error) { reportError(error) }
   }
-  return <section className="file-preview-pane" data-preview-state={binary ? 'binary' : failure?.status ?? (preview ? 'loaded' : visible ? 'loading' : 'inactive')}>
+  return <section className="file-preview-pane" data-preview-state={!nativeRead ? 'unavailable' : binary ? 'binary' : failure?.status ?? (preview ? 'loaded' : visible ? 'loading' : 'inactive')}>
     <header className="editor-header file-preview__header">
       <FilePathLabel path={surface.path} />
       <div className="editor-header__actions">
         {onShowSource ? <button className="small-button" onClick={onShowSource}>Source</button> : null}
-        {!binary || onRetryBinary ? <button className="icon-button" aria-label="Reload file preview" title="Reload file preview" onClick={() => binary ? onRetryBinary?.() : reload()}><ThemeActionRefreshIcon size={13} /></button> : null}
+        {nativeRead && (!binary || onRetryBinary) ? <button className="icon-button" aria-label="Reload file preview" title="Reload file preview" onClick={() => binary ? onRetryBinary?.() : reload()}><ThemeActionRefreshIcon size={13} /></button> : null}
         {canOpenExternally ? <>
           <button className="icon-button" aria-label="Open file in system application" title="Open in system application" onClick={() => void external('openSystem')}><ThemeActionOpenExternalIcon size={13} /></button>
           <button className="icon-button" aria-label={revealLabel} title={revealLabel} onClick={() => void external('reveal')}><ThemeObjectFolderOpenIcon size={13} /></button>
@@ -73,7 +77,7 @@ export function FilePreviewPane({ tabId, surface, visible = true, onRetryBinary,
       </div>
     </header>
     {hasUnsavedSource ? <div className="file-preview__source-notice" role="status">Preview reads the saved file. Unsaved source changes are retained.</div> : null}
-    {binary ? <div className="file-preview-state">
+    {!nativeRead ? <FilePreviewState title="Preview unavailable from this source" /> : binary ? <div className="file-preview-state">
       <strong>Binary file</strong>
       <span>This file has no editable text content. {binaryOpening}</span>
       <span className="file-preview__metadata">{formatFileBytes(binary.byteLength)}</span>

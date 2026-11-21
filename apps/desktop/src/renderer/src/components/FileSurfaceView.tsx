@@ -3,11 +3,14 @@ import { RovingToolbar, RovingToolbarButton } from '@agentmux/client-ui/componen
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { WORKSPACE_FILE_MAX_BYTES } from '@agentmux/host/workspace-file-bytes'
 import { workspaceFileFormat } from '@agentmux/editor-extensions/catalog'
-import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from '../lib/workbench-tabs'
+import { documentKey, type FileWorkbenchSurface, fileDocumentKey, fileDocumentWorkspace } from '../lib/workbench-tabs'
 import { joinWorkspacePath } from '../lib/workspace-paths'
 import { effectiveFileRegionMode } from '../lib/file-region-presentation'
 import { fileNavigationSelection, originalSshFileProblem, useAppStore, currentCoreSpatialGraph } from '../store'
 import { originalSpaceWorkspace, originalSourceFileSurface } from '../lib/original-space-navigation'
+import { mainFileReaderMatches, relatedFileSource } from '../lib/file-source-workspace'
+import { fileViewHost, fileViewReadSource } from '../lib/file-view-path'
+import { fileActionLocation } from '../../../shared/source-files'
 import { resolveWorkbenchOccurrenceSelection, workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { useWorkbenchBrowserPresentation } from '../lib/workbench-presentation'
 import * as DropdownMenu from './HoverDropdownMenu'
@@ -31,13 +34,15 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
   const reference = presentation.reference?.tabId === tabId ? { ...presentation.reference, regionId: surface.regionId } : undefined
   const key = fileDocumentKey(surface)
   const doc = useAppStore(state => state.documents[key])
-  const sshProblem = useAppStore(state => originalSshFileProblem(state, surface.workspaceId, surface.path))
+  const sshProblem = useAppStore(state => originalSshFileProblem(state, fileDocumentWorkspace(surface), surface.path, { tabId, surface }))
   const binary = useAppStore(state => state.documentIssues[key]?.kind === 'binary')
   const dirty = useAppStore(state => Boolean(state.documents[key] && state.dirtyDocuments[key]))
   const saving = useAppStore(state => Boolean(state.savingDocuments[key]))
   const workspace = useWorkspaceResource(surface.workspaceId)
+  const source = useAppStore(state => fileViewReadSource(state, tabId, surface))
   const workspaceRoot = workspace?.path ?? ''
-  const isLocal = !sshProblem && workspace?.hostId === 'local'
+  const nativeRead = !surface.documentScope || Boolean(source && mainFileReaderMatches(surface.workspaceId, workspace, surface.path, source))
+  const isLocal = !sshProblem && nativeRead && fileViewHost(fileActionLocation(surface.workspaceId, surface.path, source), workspace?.hostId) === 'local'
   const reportError = useAppStore(state => state.reportError)
   const openFile = useAppStore(state => state.openFile)
   const noteReveal = useAppStore(state => state.documentRevealTargets[key]?.noteBlock)
@@ -67,7 +72,8 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
       const state = useAppStore.getState(), document = state.documents[key]
       const region = state.tabs[tabId]?.regions[surface.regionId] ?? originalSourceFileSurface(state, tabId, surface.regionId)
       const resource = originalSpaceWorkspace(state, surface.workspaceId, currentCoreSpatialGraph())
-      if (!document || !resource || originalSshFileProblem(state, surface.workspaceId, surface.path) ||
+      if (!document || !resource || surface.documentScope && !mainFileReaderMatches(surface.workspaceId, resource, surface.path, document.readSource) ||
+          originalSshFileProblem(state, fileDocumentWorkspace(surface), surface.path, { tabId, surface }) ||
           region?.kind !== 'file' || region.workspaceId !== surface.workspaceId || region.path !== surface.path) return null
       const kind = workspaceFileFormat(surface.path).sourcePreview
       return { workspaceId: surface.workspaceId, path: surface.path, content: document.content, model: document,
@@ -116,9 +122,12 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
       const choice = resolveWorkbenchOccurrenceSelection(state, workbenchSelectionCatalog(state), {
         workspaceId: reference.displayWorkspaceId, groupId: reference.groupId, tabId, regionId: surface.regionId }, 'navigation')
       if (!choice.spaceId || !choice.zoneId) throw new Error('The original File context is unconfirmed. Its content is retained.')
+      const fileSource = source && surface.documentScope ? relatedFileSource(source, surface.path, path) : undefined
+      if (surface.documentScope && !fileSource) throw new Error('The link could not be resolved within this file’s original source.')
       void openFile(path, reference.groupId, location, surface.workspaceId, undefined, {
         displayWorkspaceId: reference.displayWorkspaceId, space: { spaceId: choice.spaceId, zoneId: choice.zoneId },
-        resource: { hostId: resource.hostId, path: resource.path }, ...(presentation.projection ? { projection: presentation.projection } : {})
+        resource: { hostId: resource.hostId, path: resource.path }, ...(fileSource ? { fileSource } : {}),
+        ...(presentation.projection ? { projection: presentation.projection } : {})
       }).catch(reportError)
     } catch (error) { reportError(error) }
   }
@@ -157,7 +166,7 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
     : format.sourcePreview
     ? <SourceFilePreview key={key} regionId={surface.regionId} kind={format.sourcePreview}
       content={comparison ? previewContent ?? doc.content : doc.content} {...(comparison && compareStyle === 'recall' ? { recallCards: true } : {})} path={surface.path}
-      workspaceId={surface.workspaceId} workspaceRoot={workspaceRoot} visible={visible} openReference={openReference}
+      workspaceId={surface.workspaceId} workspaceRoot={workspaceRoot} visible={visible} openReference={openReference} nativeRead={nativeRead}
       openHttpLink={(url) => {
         if (!reference) { reportError(new Error('The original File display position is unconfirmed. Its content is retained.')); return }
         void useAppStore.getState().openHttpLink({ workspaceId: reference.displayWorkspaceId, tabGroupId: reference.groupId, tabId, regionId: surface.regionId }, url, 'tab').catch(reportError)

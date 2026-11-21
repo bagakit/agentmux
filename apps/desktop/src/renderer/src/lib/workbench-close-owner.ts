@@ -1,7 +1,7 @@
 import { AgentMuxError } from '@agentmux/core/control'
 import { spaceCloseDigest, type SpaceClosePrepare, type SpaceCloseProjection, type SpaceCloseReceipt } from '@agentmux/core/space-close'
 import type { AppState } from '../store'
-import { documentKey, removeWorkbenchRegion, workbenchSurfaces, fileDocumentKey } from './workbench-tabs'
+import { removeWorkbenchRegion, workbenchSurfaces, fileDocumentKey, type FileWorkbenchSurface } from './workbench-tabs'
 import { planWorkbenchViewClose, workbenchRegionCloseTarget, reconcileWorkbenchViewClose, workbenchViewCloseStillApproved,
   browserAgentBinding, closingWorkbenchReservations, type WorkbenchViewClosePlan, type WorkbenchViewCloseSurfaceOwner } from './workbench-view-close'
 import { documentLifetime, fileSaveTails } from './file-document-bookkeeping'
@@ -34,12 +34,14 @@ function originalPlan(state: State, input: SpaceClosePrepare): WorkbenchViewClos
   return { ...selected, workspaceId: t.displayWorkspaceId, tabGroupId: t.groupId, closesView: true,
     reservedSessionIds: selected.resources.flatMap(r => r.kind === 'session' ? [r.sessionId] : []) }
 }
-function draftBusy(state: State, workspaceId: string, path: string): boolean {
-  const key = documentKey(workspaceId, path), editing = state.documents[key]?.noteEditing
+function draftBusy(state: State, tabId: string, regionId: string): boolean {
+  const surface = state.tabs[tabId]?.regions[regionId]
+  if (surface?.kind !== 'file') return false
+  const key = fileDocumentKey(surface), editing = state.documents[key]?.noteEditing
   return state.dirtyDocuments[key] === true && !state.documents[key] || state.savingDocuments[key] === true || fileSaveTails.has(key) || hasNoteComposition(key) || Boolean(editing?.attempt || editing?.input || editing?.share || editing?.shareUndo)
 }
-function fileWitness(state: State, workspaceId: string, path: string, cache?: Map<string, string>): string {
-  const key = documentKey(workspaceId, path), document = state.documents[key], workspace = state.config?.workspaces.find(w => w.id === workspaceId)
+function fileWitness(state: State, surface: FileWorkbenchSurface, cache?: Map<string, string>): string {
+  const key = fileDocumentKey(surface), document = state.documents[key], workspace = state.config?.workspaces.find(w => w.id === surface.workspaceId)
   const held = cache?.get(key); if (held !== undefined) return held
   const witness = spaceCloseDigest({ workspace: workspace ? { id: workspace.id, hostId: workspace.hostId, path: workspace.path } : null,
     document: document ?? null, generation: state.documentGenerations[key] ?? null, observation: state.documentObservationGenerations[key] ?? null,
@@ -54,7 +56,7 @@ function surfaceWitness(state: State, plan: WorkbenchViewClosePlan, owner: Workb
     binding: binding(state, plan, owner).binding,
     sourceReference: surface?.source && 'reference' in surface.source ? { ...surface.source, runId: null } : null,
     source: !surface ? null : surface.kind === 'browser' ? { browserId: surface.browserId, navigationId: surface.navigationId, agent: browserAgentBinding(surface) }
-      : surface.kind === 'file' ? fileWitness(state, surface.workspaceId, surface.path, cache) : null })
+      : surface.kind === 'file' ? fileWitness(state, surface, cache) : null })
 }
 function binding(state: State, plan: WorkbenchViewClosePlan, owner: WorkbenchViewCloseSurfaceOwner): Pick<SpaceCloseProjection['surfaces'][number], 'binding' | 'bindingAvailability'> {
   if (owner.kind === 'agent') {
@@ -77,11 +79,13 @@ export function captureWorkbenchClose(state: State, input: SpaceClosePrepare): S
   const witnesses = new Map<string, string>(), plan = originalPlan(state, input), drafts: SpaceCloseProjection['drafts'] = []
   if (plan.closesView) {
     const closingRegions = new Set(plan.surfaces.map(s => s.owner.regionId))
-    const documents = new Map<string, { owner: Extract<WorkbenchViewCloseSurfaceOwner, { kind: 'file' }>; regionIds: string[] }>()
+    const documents = new Map<string, { surface: FileWorkbenchSurface; regionIds: string[] }>()
     for (const { owner } of plan.surfaces) if (owner.kind === 'file') {
-      const key = documentKey(owner.workspaceId, owner.path), found = documents.get(key)
+      const surface = state.tabs[plan.tabId]?.regions[owner.regionId]
+      if (surface?.kind !== 'file') throw stale()
+      const key = fileDocumentKey(surface), found = documents.get(key)
       if (found) found.regionIds.push(owner.regionId)
-      else documents.set(key, { owner, regionIds: [owner.regionId] })
+      else documents.set(key, { surface, regionIds: [owner.regionId] })
     }
     // One relevant topology pass, independent of how many selected Views share
     // one document. This is a snapshot-local index, never a historical cache.
@@ -92,20 +96,22 @@ export function captureWorkbenchClose(state: State, input: SpaceClosePrepare): S
       if (documents.has(key)) outside.add(key)
     }
     const workspaces = new Map(state.config?.workspaces.map(w => [w.id, w]) ?? [])
-    for (const [key, { owner, regionIds }] of documents) {
+    for (const [key, { surface, regionIds }] of documents) {
       const document = state.documents[key]
       if (!document || !state.dirtyDocuments[key] && !hasRecoverableFileBuffer(document, state.documentIssues?.[key]) || outside.has(key) || hasFileDocumentConsumer(key) || document.noteEditing?.share || document.noteEditing?.shareUndo) continue
       const header = readNoteMarkdownHeader(document.content)
       if (header.status === 'valid' && header.kind === 'shared-block') continue
+      const source = surface.documentScope ? document.readSource : undefined
       const sourceHost = sourceWorkbenchCloseHost(state, plan.tabId)
-      const workspace = workspaces.get(owner.workspaceId) ?? (sourceHost ? { id: owner.workspaceId, hostId: sourceHost } : undefined)
+      const workspace = workspaces.get(surface.workspaceId) ?? (sourceHost ? { id: surface.workspaceId, hostId: sourceHost } : undefined)
       if (!workspace) throw stale()
-      drafts.push({ document: { hostId: workspace.hostId, workspaceId: workspace.id, path: owner.path, noteId: header.status === 'valid' ? header.noteId : null },
-        witness: fileWitness(state, owner.workspaceId, owner.path, witnesses), regionIds })
+      drafts.push({ document: { hostId: source?.target.hostId ?? workspace.hostId, workspaceId: source?.resource.workspaceId ?? workspace.id,
+        path: source?.resource.path ?? surface.path, noteId: header.status === 'valid' ? header.noteId : null },
+        witness: fileWitness(state, surface, witnesses), regionIds })
     }
   }
   return { ...plan, surfaces: plan.surfaces.map(s => ({ owner: { ...s.owner }, resourceKeys: [...s.resourceKeys], witness: surfaceWitness(state, plan, s.owner, witnesses), ...binding(state, plan, s.owner),
-    blocker: s.owner.kind === 'file' && draftBusy(state, s.owner.workspaceId, s.owner.path) ? 'draft-busy' : (s.owner.kind === 'agent' || s.owner.kind === 'terminal') && s.owner.phase === 'attached' && s.owner.runId === null && plan.closesView && (s.owner.kind === 'terminal' || !input.keepAgentSessions) ? 'session-unconfirmed' : null })),
+    blocker: s.owner.kind === 'file' && draftBusy(state, plan.tabId, s.owner.regionId) ? 'draft-busy' : (s.owner.kind === 'agent' || s.owner.kind === 'terminal') && s.owner.phase === 'attached' && s.owner.runId === null && plan.closesView && (s.owner.kind === 'terminal' || !input.keepAgentSessions) ? 'session-unconfirmed' : null })),
     resources: structuredClone([...plan.resources]), reservedSessionIds: [...plan.reservedSessionIds], drafts, otherOccurrences: Object.entries(state.layouts).flatMap(([displayWorkspaceId, layout]) => layout.groups.flatMap(g => g.tabOrder.includes(plan.tabId) && (displayWorkspaceId !== plan.workspaceId || g.id !== plan.tabGroupId) ? [{ displayWorkspaceId, groupId: g.id }] : [])) }
 }
 function plannerProjection(record: SpaceCloseReceipt): WorkbenchViewClosePlan {
@@ -139,7 +145,7 @@ export function validateWorkbenchClose(state: State, record: SpaceCloseReceipt, 
   for (const surface of relevant) {
     const frozen = record.plan.projection.surfaces.find(s => s.owner.regionId === surface.owner.regionId)!
     const now = current.surfaces.find(s => s.owner.regionId === surface.owner.regionId)
-    if (!now || frozen.blocker === 'draft-busy' || frozen.blocker === 'session-unconfirmed' && frozen.bindingAvailability !== 'unconfirmed' || now.owner.kind === 'file' && draftBusy(state, now.owner.workspaceId, now.owner.path) || surfaceWitness(state, approved, now.owner, witnesses) !== frozen.witness) throw stale()
+    if (!now || frozen.blocker === 'draft-busy' || frozen.blocker === 'session-unconfirmed' && frozen.bindingAvailability !== 'unconfirmed' || now.owner.kind === 'file' && draftBusy(state, approved.tabId, now.owner.regionId) || surfaceWitness(state, approved, now.owner, witnesses) !== frozen.witness) throw stale()
   }
 }
 /** Call inside the one original state transaction: external waits can never consume new dirty input. */
@@ -153,7 +159,7 @@ export function reconcileWorkbenchClose(state: State, record: SpaceCloseReceipt)
   const acknowledgedWithoutProjection = new Set<string>()
   const eligible = approved.surfaces.filter(s => {
     const frozen = record.plan.projection.surfaces.find(p => p.owner.regionId === s.owner.regionId)!, now = current?.surfaces.find(p => p.owner.regionId === s.owner.regionId)
-    if (!now || frozen.blocker === 'draft-busy' || frozen.blocker === 'session-unconfirmed' && frozen.bindingAvailability !== 'unconfirmed' || now.owner.kind === 'file' && draftBusy(state, now.owner.workspaceId, now.owner.path)) return false
+    if (!now || frozen.blocker === 'draft-busy' || frozen.blocker === 'session-unconfirmed' && frozen.bindingAvailability !== 'unconfirmed' || now.owner.kind === 'file' && draftBusy(state, approved.tabId, now.owner.regionId)) return false
     if (surfaceWitness(state, approved, now.owner, witnesses) === frozen.witness) return true
     // An exact original ACK can retire the Session projection before the View
     // consumes it. Absence alone proves nothing, and a present successor never

@@ -44,6 +44,7 @@ export type SourceFilePreviewProps = {
   content: string
   path: string
   workspaceId: string
+  nativeRead?: boolean
   workspaceRoot: string
   visible: boolean
   recallCards?: boolean
@@ -54,6 +55,8 @@ export type SourceFilePreviewProps = {
 /** The original File mounts one disposable adapter only while its preview is visible. */
 export function SourceFilePreview(props: SourceFilePreviewProps) {
   const { kind, content, path, workspaceId, workspaceRoot, visible, openReference, openHttpLink } = props
+  if (props.nativeRead === false && ['html', 'latex', 'typst', 'playlist', 'vega', 'vega-lite'].includes(kind))
+    return <div className="file-preview-state" role="status">This preview needs access to the file’s original source.</div>
   if (!visible) return null
   switch (kind) {
     case 'svg': return <SourceImage content={content} name={path} />
@@ -77,12 +80,14 @@ export function SourceFilePreview(props: SourceFilePreviewProps) {
 }
 
 /** The Markdown document reads its layout from the one Desktop preference owner. */
-function MarkdownFilePreview({ content, path, workspaceId, workspaceRoot, visible, recallCards, openReference, openHttpLink }: SourceFilePreviewProps) {
+function MarkdownFilePreview({ content, path, workspaceId, workspaceRoot, visible, recallCards, openReference, openHttpLink, nativeRead }: SourceFilePreviewProps) {
   const readingLayout = useMarkdownReadingLayout()
   return <ReadingFind source={JSON.stringify([workspaceId, path])} active={visible} label="loaded Markdown preview"
       bodySelector=".file-markdown-preview" scrollSelector=".file-markdown-preview"><AgentMarkdown documentMode outline className="file-markdown-preview" content={content} workspaceRoot={workspaceRoot} sourcePath={path}
       {...(recallCards ? { renderCard: renderRecallCard } : {})}
-      renderWorkspaceImage={(image, alt, linked) => <WorkspaceImage key={`${workspaceId}:${image}`} workspaceId={workspaceId} path={image} alt={alt} linked={Boolean(linked)} openFile={() => openReference(image)} />}
+      renderWorkspaceImage={(image, alt, linked) => nativeRead === false
+        ? <button type="button" className="note-text-button" onClick={() => openReference(image)}>{alt || 'Open original image'}</button>
+        : <WorkspaceImage key={`${workspaceId}:${image}`} workspaceId={workspaceId} path={image} alt={alt} linked={Boolean(linked)} openFile={() => openReference(image)} />}
       renderImage={renderRemoteDocumentImage} openWorkspaceFile={openReference} openHttpLink={openHttpLink} {...(readingLayout ? { readingLayout } : {})} /></ReadingFind>
 }
 

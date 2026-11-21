@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '../lib/api'
 import { useWorkbenchBrowserPresentation } from '../lib/workbench-presentation'
 import { SelectionField } from './SelectionField'
+import { unassignedFileDocumentKey } from '../lib/file-source-workspace'
 import type { FileDocument } from '../../../shared/contracts'
 import type { NotesStorageInspection } from '@agentmux/core/notebook-store'
 
@@ -113,4 +114,24 @@ function KeptDraftContent({ draft }: { draft: FileDocument }) {
       </details>)}
     </details> : null}
   </div>
+}
+
+/** A legacy shared slot can hold input whose original Source cannot be assigned. */
+export function UnassignedFileDrafts({ surface }: { surface: FileWorkbenchSurface }) {
+  const key = unassignedFileDocumentKey(surface.workspaceId, surface.path)
+  const original = useAppStore(state => state.documents[key])
+  const retained = useAppStore(state => state.retainedDocumentDrafts[key])
+  const issue = useAppStore(state => state.documentIssues[key])
+  if (!original && !retained?.length) return null
+  const drafts = original ? [original, ...(retained ?? [])] : retained!
+  return <details className="note-version-history">
+    <summary>Kept drafts with an unconfirmed source ({drafts.length})</summary>
+    <div className="note-version-history__body">
+      <p>These earlier drafts are kept for reading and copying. Their source still needs confirmation before saving.</p>
+      {drafts.map((draft, index) => <details key={index}><summary>Draft {index + 1}</summary><KeptDraftContent draft={draft} /></details>)}
+      {issue?.kind === 'write-unknown' ? <details><summary>Original save outcome is unconfirmed</summary>
+        <p>{issue.message}</p><pre>{issue.attempted.content}</pre>
+      </details> : null}
+    </div>
+  </details>
 }

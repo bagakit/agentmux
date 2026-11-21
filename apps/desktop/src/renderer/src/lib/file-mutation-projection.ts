@@ -1,7 +1,7 @@
 import { sameFileEntryIdentity, type FileMutationEffect, type FileReadIdentity, type FileEntryWitness } from '@agentmux/core/files'
 import { topicFileDirectory } from './topic-files-address'
 import { sameFilesRuntime, type FileMutationLocation } from './source-files-workbench'
-import { documentKey, workbenchSurfaces } from './workbench-tabs'
+import { documentKey, workbenchSurfaces, fileDocumentWorkspace } from './workbench-tabs'
 import { findFileRenameProjectionCollision, reduceFileRename, type FileWorkbenchState } from './file-workbench-state'
 import { isPathWithinSubtree, remapPathWithinSubtree } from './workspace-paths'
 import { hasNoteComposition } from './note-live-merge'
@@ -26,7 +26,7 @@ function relative(location: FileMutationLocation, resource: FileMutationLocation
 function fileViewIndex(state: FileWorkbenchState, workspaceId: string): Map<string, string> {
   const rows = new Map<string, string[][]>()
   for (const tab of Object.values(state.tabs)) for (const surface of workbenchSurfaces(tab)) {
-    if (surface.kind !== 'file' || surface.workspaceId !== workspaceId) continue
+    if (surface.kind !== 'file' || fileDocumentWorkspace(surface) !== workspaceId) continue
     const row = rows.get(surface.path) ?? []; row.push([tab.id, surface.regionId]); rows.set(surface.path, row)
   }
   return new Map([...rows].map(([path, row]) => [path, JSON.stringify(row.sort())]))

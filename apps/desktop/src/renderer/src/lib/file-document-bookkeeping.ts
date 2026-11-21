@@ -84,9 +84,11 @@ export async function disposeClosedFileOwners(
 ): Promise<void> {
   const previous = openFileRefs(previousTabs)
   const next = openFileRefs(nextTabs)
+  const liveNativeReaders = new Set([...next.values()].map(surface => documentKey(surface.workspaceId, surface.path)))
   await Promise.all([...previous].flatMap(([key, surface]) => {
     if (next.has(key) || hasFileDocumentConsumer(key)) return []
     advanceDocumentLifetime(key)
+    if (liveNativeReaders.has(documentKey(surface.workspaceId, surface.path))) return []
     return [api.files.unobserve(surface.workspaceId, surface.path)]
   }))
 }
@@ -122,7 +124,8 @@ export async function withWorkspaceFileMutation<T>(
   workspaceId: string,
   path: string,
   operation: () => Promise<T>,
-  objectDirectory?: string | null
+  objectDirectory?: string | null,
+  sourceWorkspaceId?: string
 ): Promise<T> {
   const ownerKey = mutationQueueKey(workspaceId, objectDirectory)
   const previousMutation = workspaceFileMutationTails.get(ownerKey) ?? Promise.resolve()
@@ -131,8 +134,10 @@ export async function withWorkspaceFileMutation<T>(
   const tail = previousMutation.catch(() => {}).then(async () => await mutation)
   workspaceFileMutationTails.set(ownerKey, tail)
   const prefix = `${workspaceId}\0`
+  const sourcePrefix = sourceWorkspaceId === undefined ? undefined : sourceWorkspaceId + '\0'
   const saves = [...fileSaveTails.entries()].flatMap(([key, save]) => (
-    key.startsWith(prefix) && isPathWithinSubtree(key.slice(prefix.length), path) ? [save] : []
+    key.startsWith(prefix) && isPathWithinSubtree(key.slice(prefix.length), path) ||
+      sourcePrefix && key.startsWith(sourcePrefix) && isPathWithinSubtree(key.slice(sourcePrefix.length), path) ? [save] : []
   ))
   try {
     await previousMutation.catch(() => {})

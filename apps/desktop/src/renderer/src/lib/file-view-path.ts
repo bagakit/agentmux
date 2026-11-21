@@ -5,7 +5,8 @@ import type { AppState } from '../store'
 import { api } from './api'
 import { sourceFilePhysicalPath } from './source-file-native-path'
 import { scratchTopicsForWorkspace } from './scratch-topic-snapshots'
-import { documentKey, fileViewPointerKey, type FileWorkbenchSurface, fileDocumentKey } from './workbench-tabs'
+import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from './workbench-tabs'
+import { fileViewSourcePointer } from './file-source-workspace'
 
 type ReadSource = FileDocument['readSource']
 type ViewState = Pick<AppState, 'documents' | 'sourceFilesInputs' | 'config' | 'scratchTopicSnapshots' | 'reportError'>
@@ -13,8 +14,7 @@ type ViewState = Pick<AppState, 'documents' | 'sourceFilesInputs' | 'config' | '
 export function fileViewReadSource(state: ViewState, tabId: string, view: FileWorkbenchSurface): ReadSource {
   const source = state.documents[fileDocumentKey(view)]?.readSource
   if (source) return source
-  const pointer = state.sourceFilesInputs.readSources?.[fileViewPointerKey(tabId, view.regionId)]
-  return pointer?.workspaceId === view.workspaceId && pointer.path === view.path ? pointer.source : undefined
+  return fileViewSourcePointer(state.sourceFilesInputs, tabId, view)?.source
 }
 
 export function fileViewHost(location: FileActionLocation, workspaceHost: string | undefined) {

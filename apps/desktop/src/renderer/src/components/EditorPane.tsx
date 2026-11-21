@@ -3,7 +3,7 @@ import { workspaceFileFormat } from '@agentmux/editor-extensions/catalog'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { NoteRecoveryDrawer, NoteRecoverySummary, type NoteRecoverySection } from './NoteRecoveryDrawer'
 import { WorkbenchPresentationContext, useWorkbenchBrowserPresentation } from '../lib/workbench-presentation'
-import { RetainedDocumentDraftNotice, useNoteConversionObservation } from './RetainedDocumentDraftNotice'
+import { RetainedDocumentDraftNotice, UnassignedFileDrafts, useNoteConversionObservation } from './RetainedDocumentDraftNotice'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { NoteViewToolbarContext } from '../lib/note-view-toolbar'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -17,7 +17,7 @@ import { detectLanguage } from '../lib/language-detect'
 import { FilePathLabel } from './FilePathLabel'
 import { useNoteFileName } from '../lib/note-source-name'
 import { useMonacoTheme } from '../hooks/useMonacoTheme'
-import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from '../lib/workbench-tabs'
+import { documentKey, type FileWorkbenchSurface, fileDocumentKey, fileDocumentWorkspace } from '../lib/workbench-tabs'
 import { originalSshFileProblem, useAppStore } from '../store'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { EditorReleasedState } from './EditorReleasedState'
@@ -132,7 +132,7 @@ export function EditorPane({
   const issue = useAppStore((state) => {
     return state.documentIssues[key]
   })
-  const sshProblem = useAppStore(state => originalSshFileProblem(state, surface.workspaceId, surface.path))
+  const sshProblem = useAppStore(state => originalSshFileProblem(state, fileDocumentWorkspace(surface), surface.path, { tabId, surface }))
   const hasSavedSshTarget = useAppStore(state => Boolean(state.sshFileTargets[key]))
   const saving = useAppStore((state) => {
     return Boolean(state.savingDocuments[key])
@@ -198,20 +198,21 @@ export function EditorPane({
   // of that state is the Reveal action below, not a silent retry.
   useEffect(() => {
     if (document || issue || released || !visible) return
-    void attachPersistedDocument(surface.workspaceId, surface.path)
-  }, [document, issue, released, visible, attachPersistedDocument, surface.workspaceId, surface.path])
+    void attachPersistedDocument(surface.workspaceId, surface.path, { tabId, surface })
+  }, [document, issue, released, visible, attachPersistedDocument, tabId, surface])
   useEffect(() => {
     if (!visible || released || !sourceFilesLocator) return
-    void refresh(surface.workspaceId, surface.path)
+    void refresh(fileDocumentWorkspace(surface), surface.path)
   }, [visible, released, sourceFilesLocator, refresh, surface.workspaceId, surface.path])
 
   if (released) return <EditorReleasedState />
 
   if (!document) {
-    if (!issue && !sshProblem) return <FullPageLoadingSurface scope="region" phase="loading" visible={visible} title="Loading file" detail={visible ? 'Reading file content' : 'File content loads when shown'}
+    const available = !issue && !sshProblem ? <FullPageLoadingSurface scope="region" phase="loading" visible={visible} title="Loading file" detail={visible ? 'Reading file content' : 'File content loads when shown'}
       actions={previewReadsSavedFile && onTogglePreview ? <button className="small-button" onClick={onTogglePreview}>Preview saved file</button> : undefined} />
+      : null
     const message = sshProblem?.message ?? (issue?.kind === 'read-error' ? issue.message : undefined)
-    return (
+    const body = available ?? (
       <EditorUnavailableState
         {...(!sshProblem && previewReadsSavedFile && onTogglePreview ? { onPreview: onTogglePreview } : {})}
         {...(message ? { message, onRetry: () => { void reload(tabId, surface.regionId) } } : {})}
@@ -221,6 +222,9 @@ export function EditorPane({
         onReveal={() => void revealFileInFileManager(location, reportError)}
       />
     )
+    return surface.documentScope ? <section className="editor-pane"><header className="editor-header"><FilePathLabel path={surface.path} /></header>
+      <UnassignedFileDrafts surface={surface} />{body}
+    </section> : body
   }
 
   const pendingNote = document.noteEditing?.attempt, noteReceipt = document.noteEditing?.receipt
@@ -230,13 +234,13 @@ export function EditorPane({
     (document.noteProvenance?.status === 'unconfirmed' || document.noteWriteAttribution?.status === 'unconfirmed') && 'Authorship unconfirmed'].filter(Boolean)
   const recoveryNotices = <>
         {!previewing && document.noteEditing?.shareCleanupIssue ? <div className="editor-file-notice" role="status">{document.noteEditing.shareCleanupIssue.message}</div> : null}
-        {document.noteProvenance?.status === 'unconfirmed' && document.noteWriteAttribution?.status !== 'unconfirmed' ? <div className="editor-file-notice" role="status">Block authorship is unconfirmed: {document.noteProvenance.reason} Your Note remains readable and editable. <button className="small-button" onClick={() => void refresh(surface.workspaceId, surface.path)}>Check original file</button></div> : null}
+        {document.noteProvenance?.status === 'unconfirmed' && document.noteWriteAttribution?.status !== 'unconfirmed' ? <div className="editor-file-notice" role="status">Block authorship is unconfirmed: {document.noteProvenance.reason} Your Note remains readable and editable. <button className="small-button" onClick={() => void refresh(fileDocumentWorkspace(surface), surface.path)}>Check original file</button></div> : null}
         {document.noteWriteAttribution?.status === 'unconfirmed' ? <div className="editor-file-notice" role="status">Block authorship from the last confirmed save is unconfirmed: {document.noteWriteAttribution.reason} Your Note remains editable; a later save with a confirmed author records its changed blocks.</div> : null}
         {pendingNote ? <div className="editor-file-notice" role="status"><span>{pendingNote.phase === 'written'
           ? pendingNote.canonical !== undefined && document.noteEditing?.input?.phase === 'conflict' ? 'The saved result is confirmed. Resolve the retained input before applying it to this draft.' : 'The Note was saved. Its canonical content still needs confirmation; your draft and original request are retained.'
           : pendingNote.phase === 'sending' ? 'Saving the original Note. Your later input stays in this draft.'
           : issue?.kind === 'write-unknown' ? issue.message : 'The original Note request is unconfirmed. Its operation and draft are retained; it will not be repeated automatically.'}</span>
-          <button className="small-button" disabled={saving} onClick={() => void refresh(surface.workspaceId, surface.path)}>Check original request</button>
+          <button className="small-button" disabled={saving} onClick={() => void refresh(fileDocumentWorkspace(surface), surface.path)}>Check original request</button>
           {pendingNote.phase !== 'sending' ? <button className="small-button" disabled={saving} onClick={() => void useAppStore.getState().adoptNoteCurrentDocument(tabId, surface.regionId).catch(reportError)}>Use current file; keep draft</button> : null}
         </div> : null}
         {!pendingNote && historyIssue ? <div className="editor-file-notice" role="status">History from the last confirmed save is unconfirmed: {'reason' in historyIssue ? historyIssue.reason : 'The original event is not committed.'} Check its version history before another history action.</div> : null}
@@ -294,12 +298,13 @@ export function EditorPane({
         </div>
       </header>
       <div className="editor-file-notices">
+        {surface.documentScope ? <UnassignedFileDrafts surface={surface} /> : null}
         {comparison?.controls}
         {hasSavedSshTarget || sshProblem || workspace && document.manualObservation?.hostId === workspace.hostId && document.manualObservation.workspacePath === workspace.path
           ? <div className="editor-file-notice editor-file-notice--connection" role="status">
               <span>{sshProblem?.message ?? 'External file changes are not watched on this Host.'}</span>
               {sshProblem?.code !== 'WORKSPACE_FILE_HOST_UNCONFIRMED'
-                ? <button className="small-button" onClick={() => void refresh(surface.workspaceId, surface.path)}>Check original file</button>
+                ? <button className="small-button" onClick={() => void refresh(fileDocumentWorkspace(surface), surface.path)}>Check original file</button>
                 : null}
             </div>
           : null}

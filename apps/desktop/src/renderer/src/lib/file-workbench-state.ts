@@ -19,7 +19,7 @@ import {
   workbenchSurfaces,
   type FileWorkbenchSurface,
   type WorkbenchTab,
-  fileDocumentKey
+  fileDocumentKey, fileDocumentWorkspace
 } from './workbench-tabs'
 import { isPathWithinSubtree, remapPathWithinSubtree } from './workspace-paths'
 import {
@@ -120,6 +120,9 @@ export type FileOpenPlacement = {
   fileOnly?: boolean
   /** The Files result the user chose, carried independently of its display placement. */
   candidateSource?: import('./source-files-workbench').SourceFilesInput | undefined
+  /** An explicit link resolves from its originating editor's captured Source. */
+  fileSource?: NonNullable<FileDocument['readSource']>
+  documentScope?: string
   /** Intended object/occurrence, including background creation; only focus grants navigation. */
   selection?: import('@agentmux/core').AgentMuxDesktopSpaceSelection
   onResult?: (result: FileOpenResult) => void
@@ -179,7 +182,7 @@ export function fileOpenReferenceMatches(
 
 /** Reuse the original File, including an unplaced owner or one promoted out of its initial Tab. */
 export function findFileWorkbenchSurface(state: Pick<FileWorkbenchState, 'tabs' | 'layouts'>, workspaceId: string, path: string,
-  context?: { displayWorkspaceId?: string; space?: { spaceId: string; zoneId: string }; selection?: { topicId: string | null } }) {
+  context?: { displayWorkspaceId?: string; space?: { spaceId: string; zoneId: string }; selection?: { topicId: string | null }; documentScope?: string }) {
   const layout = state.layouts[context?.displayWorkspaceId ?? workspaceId]
   const ordered = [...(layout?.groups.flatMap(group => group.tabOrder) ?? []),
     ...Object.values(state.layouts).flatMap(item => item.groups.flatMap(group => group.tabOrder))]
@@ -191,7 +194,7 @@ export function findFileWorkbenchSurface(state: Pick<FileWorkbenchState, 'tabs' 
     // A retained file in another Topic keeps its original entity and shared Document.
     // A requested display context must not borrow that unrelated occurrence.
     if (!tab.space && context?.selection?.topicId && tab.topicId !== context.selection.topicId) continue
-    const surface = workbenchSurfaces(tab).find(surface => surface.kind === 'file' && surface.workspaceId === workspaceId && surface.path === path)
+    const surface = workbenchSurfaces(tab).find(surface => surface.kind === 'file' && surface.documentScope === context?.documentScope && surface.workspaceId === workspaceId && surface.path === path)
     if (surface) return { tab, surface }
   }
   return undefined
@@ -199,7 +202,7 @@ export function findFileWorkbenchSurface(state: Pick<FileWorkbenchState, 'tabs' 
 
 /** Read existing entity facts before deriving an identity for a genuinely new File. */
 export function fileWorkbenchIdentity(state: Pick<FileWorkbenchState, 'tabs' | 'layouts'>, workspaceId: string, path: string,
-  context?: { displayWorkspaceId?: string; space?: { spaceId: string; zoneId: string }; selection?: { topicId: string | null } }): { tabId: string; regionId: string } {
+  context?: { displayWorkspaceId?: string; space?: { spaceId: string; zoneId: string }; selection?: { topicId: string | null }; documentScope?: string }): { tabId: string; regionId: string } {
   const original = findFileWorkbenchSurface(state, workspaceId, path, context)
   if (original) return { tabId: original.tab.id, regionId: original.surface.regionId }
   return availableWorkbenchTabIdentity(state.tabs, incarnation => fileTabId(workspaceId, path, incarnation))
@@ -251,19 +254,20 @@ export function reduceFileSurfaceOpened(
   const targetTabGroupId = placement ? preferredTabGroupId : existingTabGroupId ?? preferredTabGroupId ?? layout.activeGroupId
   if (!targetTabGroupId) return state
   const existingTab = state.tabs[tabId]
-  const existingFile = existingTab && workbenchSurfaces(existingTab).some(surface => surface.kind === 'file' && surface.workspaceId === workspaceId && surface.path === path)
+  const existingFile = existingTab && workbenchSurfaces(existingTab).some(surface => surface.kind === 'file' && surface.documentScope === placement?.documentScope && surface.workspaceId === workspaceId && surface.path === path)
   const existingSpace = existingTab?.space ?? (confirmedExistingSpace?.tabId === existingTab?.id ? confirmedExistingSpace?.space : undefined)
   if (placement && existingTab && (existingSpace?.zoneId !== placement.space.zoneId || existingSpace.spaceId !== placement.space.spaceId)) throw new Error('The existing file Tab has another Zone context; its original placement is retained.')
   const placedTab = original ? focusWorkbenchTabRegion(original.tab, original.surface.regionId)
     : existingFile ? existingTab! : existingTab ? addWorkbenchRegion(existingTab, existingTab.layout.activeRegionId, 'right', {
-      kind: 'file', workspaceId, path,
+      kind: 'file', workspaceId, path, ...(placement?.documentScope ? { documentScope: placement.documentScope } : {}),
       regionId: existingTab.regions[initialWorkbenchRegionId(tabId)] ? mintObjectId() : initialWorkbenchRegionId(tabId)
     }) : (() => {
     const surface: FileWorkbenchSurface = {
       regionId: initialWorkbenchRegionId(tabId),
       kind: 'file',
       workspaceId,
-      path
+      path,
+      ...(placement?.documentScope ? { documentScope: placement.documentScope } : {})
     }
     const createdTab = createWorkbenchTab(tabId, surface)
     return { ...createdTab, ...(topicId ? { topicId } : {}), ...(placement ? { space: placement.space } : {}) }
@@ -294,7 +298,9 @@ export function reduceFileOpened(
 ): FileWorkbenchState {
   const opened = reduceFileSurfaceOpened(state, workspaceId, path, preferredTabGroupId, topicId, placement, confirmedExistingSpace)
   if (opened === state && !placement?.reference) return state
-  const key = documentKey(workspaceId, path)
+  const reference = placement?.reference
+  const surface = reference && state.tabs[reference.tabId]?.regions[reference.regionId]
+  const key = surface?.kind === 'file' ? fileDocumentKey(surface) : documentKey(placement?.documentScope ?? workspaceId, path)
   const alreadyOpen = Boolean(state.documents[key])
   if (alreadyOpen) return opened
   return {
@@ -331,7 +337,7 @@ export function reduceDocumentAttached(
   const key = documentKey(workspaceId, path)
   if (state.documents[key]) return state
   if (!hasFileDocumentConsumer(key) && !hasOriginalSourceFileSurface(state as unknown as OriginalSpaceSelectionState, workspaceId, path) && !Object.values(state.tabs).some(tab => workbenchSurfaces(tab).some(surface =>
-    surface.kind === 'file' && surface.workspaceId === workspaceId && surface.path === path))) return state
+    surface.kind === 'file' && fileDocumentWorkspace(surface) === workspaceId && surface.path === path))) return state
   return {
     ...state,
     documents: { ...state.documents, [key]: document },
@@ -368,7 +374,7 @@ export function reduceDocumentLoadFailed(
   const key = documentKey(workspaceId, path)
   if (state.documents[key]) return state
   if (!hasFileDocumentConsumer(key) && !hasOriginalSourceFileSurface(state as unknown as OriginalSpaceSelectionState, workspaceId, path) && !Object.values(state.tabs).some(tab => workbenchSurfaces(tab).some(surface =>
-    surface.kind === 'file' && surface.workspaceId === workspaceId && surface.path === path))) return state
+    surface.kind === 'file' && fileDocumentWorkspace(surface) === workspaceId && surface.path === path))) return state
   return { ...state, documentIssues: { ...state.documentIssues, [key]: issue } }
 }
 
@@ -382,7 +388,7 @@ export function reduceDocumentContent(
   if (!tab) return state
   const surface = regionId ? tab.regions[regionId] : titleWorkbenchSurface(tab)
   if (surface?.kind !== 'file') return state
-  return reduceFileDocumentContent(state, surface.workspaceId, surface.path, content)
+  return reduceFileDocumentContent(state, fileDocumentWorkspace(surface), surface.path, content)
 }
 
 /** Exact resource input, shared by ordinary File Regions and embedded file presentations. */
@@ -679,7 +685,7 @@ export function reduceFileRename(
   const affectedTabs = Object.values(state.tabs).flatMap((tab) => {
     const surfaces = workbenchSurfaces(tab).filter((surface): surface is FileWorkbenchSurface => (
       surface.kind === 'file' &&
-      surface.workspaceId === workspaceId &&
+      fileDocumentWorkspace(surface) === workspaceId &&
       isPathWithinSubtree(surface.path, path)
     ))
     return surfaces.length > 0 ? [{ tab, surfaces }] : []
@@ -807,7 +813,7 @@ export function findFileRenameProjectionCollision(
   for (const { titleSurface } of affectedTitleTabs) {
     const renamedPath = remapPathWithinSubtree(titleSurface.path, path, nextPath)
     if (tabs.some(tab => !affectedTabIds.has(tab.id) && workbenchSurfaces(tab).some(surface =>
-      surface.kind === 'file' && surface.workspaceId === workspaceId && surface.path === renamedPath))) {
+      surface.kind === 'file' && fileDocumentWorkspace(surface) === workspaceId && surface.path === renamedPath))) {
       return { owner: 'tab', path: renamedPath }
     }
   }
@@ -842,7 +848,7 @@ export function findFileRenameProjectionCollision(
   const occupiedRegions = new Map<string, string>()
   for (const tab of Object.values(state.tabs)) {
     for (const surface of workbenchSurfaces(tab)) {
-      if (surface.kind !== 'file' || surface.workspaceId !== workspaceId) continue
+      if (surface.kind !== 'file' || fileDocumentWorkspace(surface) !== workspaceId) continue
       const regionOwner = `${tab.id}\0${surface.regionId}`
       if (isPathWithinSubtree(surface.path, path)) {
         affectedRegions.add(regionOwner)
@@ -853,7 +859,7 @@ export function findFileRenameProjectionCollision(
   }
   for (const tab of Object.values(state.tabs)) {
     for (const surface of workbenchSurfaces(tab)) {
-      if (surface.kind !== 'file' || surface.workspaceId !== workspaceId) continue
+      if (surface.kind !== 'file' || fileDocumentWorkspace(surface) !== workspaceId) continue
       const regionOwner = `${tab.id}\0${surface.regionId}`
       if (!affectedRegions.has(regionOwner)) continue
       const renamedPath = remapPathWithinSubtree(surface.path, path, nextPath)
@@ -871,7 +877,7 @@ export function reduceFileDelete(
   const affectedTabs = Object.values(state.tabs).flatMap((tab) => {
     const regionIds = workbenchSurfaces(tab).flatMap((surface) => (
       surface.kind === 'file' &&
-      surface.workspaceId === workspaceId &&
+      fileDocumentWorkspace(surface) === workspaceId &&
       isPathWithinSubtree(surface.path, path)
         ? [surface.regionId]
         : []

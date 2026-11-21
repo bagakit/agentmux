@@ -1,3 +1,4 @@
+import { fileSourceWorkspace } from './file-source-workspace'
 import { spatialAgentOpenRecord, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
 import type { SpaceSnapshot } from '@agentmux/core'
 import type { AgentMuxDesktopSpaceSelection } from '@agentmux/core/control'
@@ -342,6 +343,8 @@ export function hasOriginalSourceFileSurface(state: OriginalSpaceSelectionState,
 /** Presentation resource only. The original Core owns the path and every file authority. */
 export function originalSpaceWorkspace(state: OriginalSpaceSelectionState, workspaceId: string | null, graph?: AgentMuxSpatialGraph | null): WorkspaceRecord | undefined {
   if (!workspaceId) return undefined
+  const fileWorkspace = fileSourceWorkspace(workspaceId)
+  if (fileWorkspace) return fileWorkspace
   const choice = state.workbenchSpaceSelection
   const configured = state.config?.workspaces.find(workspace => workspace.id === workspaceId)
   if (configured && !choice?.sourceRuntimeId && !isOriginalSourceWorkspaceProjection(workspaceId) && !rawSourceFileWorkspaceId(workspaceId)) return configured

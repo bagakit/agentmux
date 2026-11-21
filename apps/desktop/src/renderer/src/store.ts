@@ -17,6 +17,8 @@ import { demandAgentReferenceKey } from '@agentmux/demand/relations'
 import { noteHistoryCoreTarget, readNoteFileHistory } from './lib/note-history-source'
 import { createSourceFilesWorkbench, emptySourceFilesInputs, mutationQuery, sameFilesRuntime, selectedMutationLocation, type FileMutationLocation, sourceFilesWorkspaceMatches, type SourceFilesInputs } from './lib/source-files-workbench'
 import { captureFileEffect, applyFileEffect } from './lib/file-mutation-projection'
+import type { FileWorkbenchState } from './lib/file-workbench-state'
+import { fileSourceDisplayWorkspaceId, fileSourceWorkspace, fileSourceWorkspaceId, fileViewSourcePointer, mainFileReaderMatches, projectFileSourceWorkspaces, restoreFileSourceDocuments } from './lib/file-source-workspace'
 import type { SourceFilesLocator, SourceFilesResolution } from '../../shared/source-files'
 import type { FolderDirectoryRegistration } from '@agentmux/core/space-folder'
 import { folderDirectoryFacts } from '@agentmux/core/space-folder-resources'
@@ -492,11 +494,12 @@ import {
   workspaceForSession,
   type AgentWorkbenchSurface,
   type BrowserWorkbenchSurface,
+  type FileWorkbenchSurface,
   type LauncherWorkbenchSurface,
   type TerminalWorkbenchSurface,
   type WorkbenchSurface,
   type WorkbenchTab,
-  fileDocumentKey
+  fileDocumentKey, fileDocumentWorkspace
 } from './lib/workbench-tabs'
 import { assertUnreachableSurface, isAgentOrLauncherSurface, isSessionSurface, surfaceCloseObligations } from './lib/workbench-surface-kinds'
 import { resolveSpatialCommit } from './lib/control-spatial-commit'
@@ -1895,7 +1898,7 @@ export type AppState = GitReadingActions & {
    * 与 `openFile` 分开是因为后者还负责「打开」——它会激活 Tab、可能搬动它、并写 reveal
    * target，而这里 Tab 已经在用户留下的位置上了。
    */
-  attachPersistedFileDocument(workspaceId: string, path: string): Promise<void>
+  attachPersistedFileDocument(workspaceId: string, path: string, view?: FileReadView): Promise<void>
   clearDocumentRevealTarget(key: string): void
   openProjectFolder(): Promise<void>
   openHostHome(hostId: string): Promise<void>
@@ -2561,7 +2564,7 @@ async function drainNoteInput(workspaceId: string, path: string): Promise<void> 
 function updateNoteInput(tabId: string, content: string, editorBeforeContent: string, regionId?: string): void {
   const state = useAppStore.getState(), surface = fileSurface(state.tabs[tabId], regionId)
   if (!surface) return
-  updateNoteFileInput({ workspaceId: surface.workspaceId, path: surface.path }, content, editorBeforeContent)
+  updateNoteFileInput({ workspaceId: fileDocumentWorkspace(surface), path: surface.path }, content, editorBeforeContent)
 }
 function updateNoteFileInput(surface: { workspaceId: string; path: string }, content: string, editorBeforeContent: string): void {
   const state = useAppStore.getState(), key = fileDocumentKey(surface), document = state.documents[key]
@@ -2631,8 +2634,11 @@ async function readNoteHistoryTarget(tabId: string, regionId: string, noteId: st
 }
 
 function noteAttemptResourceCurrent(workspaceId: string, path: string, attempt: NoteFileAttempt): boolean {
-  const current = originalSpaceWorkspace(useAppStore.getState(), workspaceId, currentCoreSpatialGraph())
-  return attempt.resource.workspaceId === workspaceId && attempt.resource.path === path && current?.hostId === attempt.resource.hostId && current.path === attempt.resource.workspacePath && JSON.stringify(useAppStore.getState().documents[documentKey(workspaceId, path)]?.readSource) === JSON.stringify(attempt.source)
+  const state = useAppStore.getState(), document = state.documents[documentKey(workspaceId, path)]
+  if (attempt.resource.path !== path || !dequal(document?.readSource, attempt.source)) return false
+  if (attempt.source && fileSourceWorkspace(workspaceId)) return true
+  const current = originalSpaceWorkspace(state, workspaceId, currentCoreSpatialGraph())
+  return attempt.resource.workspaceId === workspaceId && current?.hostId === attempt.resource.hostId && current.path === attempt.resource.workspacePath
 }
 /** Observe the exact original resource for one in-flight file operation, including away-and-back changes. */
 function watchWorkspaceFileResource(workspaceId: string, original: { hostId: string; path: string } | undefined) {
@@ -2643,7 +2649,7 @@ function watchWorkspaceFileResource(workspaceId: string, original: { hostId: str
   }
   const release = useAppStore.subscribe((state, previous) => {
     if (state.config?.workspaces === previous.config?.workspaces) return
-    const resource = state.config?.workspaces.find(workspace => workspace.id === workspaceId)
+    const resource = fileSourceWorkspace(workspaceId) ?? state.config?.workspaces.find(workspace => workspace.id === workspaceId)
     if (!original || resource?.hostId !== original.hostId || resource.path !== original.path) changed = true
   })
   return { current, release }
@@ -2783,30 +2789,24 @@ async function reconcileNoteRead(workspaceId: string, path: string, lifetime: nu
   return true
 }
 
-/** The native watcher and byte preview accept Workspace-relative paths only. */
-function mainFileReaderMatches(workspaceId: string, workspace: { hostId: string; path: string } | undefined, path: string,
-  source: Pick<NonNullable<FileDocument['readSource']>, 'target' | 'resource'> | undefined): boolean {
-  if (!source) return true
-  const { resource, target } = source
-  return workspace?.hostId === target.hostId && workspace.hostId === resource.hostId && workspace.path === resource.workspacePath &&
-    workspaceId === resource.workspaceId && path === (resource.path === '.' ? '' : resource.path)
-}
-
 function candidateMatchesReadSource(candidate: SourceFilesInputs['selections'][string], source: NonNullable<FileDocument['readSource']>, path: string): boolean {
   return Boolean(candidate.locator && sameFilesRuntime(source.target, candidate.target) && sourceFilesMappingMatches(candidate.locator, source.resource, path))
 }
 
 /** Prefer an actual complete Source read when mapped; legacy unbudgeted reading remains usable. */
 /** Warm documents own the binding. Cold clean Views retain only its original UserState pointer. */
-function originalFileReadSource(state: AppState, workspaceId: string, path: string): FileDocument['readSource'] {
+type FileReadView = { tabId: string; surface: FileWorkbenchSurface }
+
+function originalFileReadSource(state: AppState, workspaceId: string, path: string, view?: FileReadView): FileDocument['readSource'] {
   const current = state.documents[documentKey(workspaceId, path)]?.readSource
   if (current) return current
+  if (view) return fileViewSourcePointer(state.sourceFilesInputs, view.tabId, view.surface)?.source
   if (!Object.keys(state.sourceFilesInputs.readSources ?? {}).length) return undefined
   const bindings = new Map<string, NonNullable<FileDocument['readSource']>>()
   for (const occurrence of fileViewOccurrences(state.tabs)) {
     if (occurrence.workspaceId !== workspaceId || occurrence.path !== path) continue
-    const pointer = state.sourceFilesInputs.readSources?.[occurrence.pointerKey]
-    if (pointer?.workspaceId === workspaceId && pointer.path === path) bindings.set(JSON.stringify(pointer.source), pointer.source)
+    const pointer = fileViewSourcePointer(state.sourceFilesInputs, occurrence.tabId, occurrence.surface)
+    if (pointer) bindings.set(JSON.stringify(pointer.source), pointer.source)
   }
   if (bindings.size > 1) throw new Error('These original File Views retain different Source bindings. Their workfaces are kept; choose the exact original View before reading.')
   return bindings.values().next().value
@@ -2840,23 +2840,25 @@ function rememberSshFileTarget(state: AppState, key: string, target: WorkspaceSs
 }
 
 /** This check protects only the file's original operation. It never changes a Workspace or Host. */
-export function originalSshFileProblem(state: AppState, workspaceId: string, path: string) {
+export function originalSshFileProblem(state: AppState, workspaceId: string, path: string, view?: FileReadView) {
   const key = documentKey(workspaceId, path)
-  if (state.documents[key]?.readSource || isOriginalSourceFileWorkspace(workspaceId)) return undefined
+  if (state.documents[key]?.readSource || fileSourceWorkspace(workspaceId) || isOriginalSourceFileWorkspace(workspaceId)) return undefined
   const workspace = state.config?.workspaces.find(item => item.id === workspaceId)
   const target = retainedSshFileTarget(state, key)
   if (target) {
     return matchesWorkspaceSshFileTarget(workspace, state.config?.hosts.find(host => host.id === workspace?.hostId), target)
       ? undefined : ORIGINAL_FILE_HOST_CHANGED
   }
-  if (workspaceSshFileTarget(state.config, workspace) && !originalFileReadSource(state, workspaceId, path)) return ORIGINAL_SSH_FILE_UNCONFIRMED
+  if (workspaceSshFileTarget(state.config, workspace) && !(view
+    ? fileViewSourcePointer(state.sourceFilesInputs, view.tabId, view.surface)
+    : originalFileReadSource(state, workspaceId, path))) return ORIGINAL_SSH_FILE_UNCONFIRMED
   return undefined
 }
 
 async function readWorkspaceFileDocument(workspaceId: string, path: string, originalSource?: FileDocument['readSource'],
-  candidateSource?: SourceFilesInputs['selections'][string], sshTarget?: WorkspaceSshFileTarget): Promise<import('../../shared/contracts').WorkspaceFileReadResult> {
+  candidateSource?: SourceFilesInputs['selections'][string], sshTarget?: WorkspaceSshFileTarget, view?: FileReadView): Promise<import('../../shared/contracts').WorkspaceFileReadResult> {
   const state = useAppStore.getState()
-  originalSource ??= originalFileReadSource(state, workspaceId, path)
+  originalSource ??= originalFileReadSource(state, workspaceId, path, view)
   if (candidateSource && (state.sourceFilesInputs.selections[workspaceId] !== candidateSource ||
       originalSource && !candidateMatchesReadSource(candidateSource, originalSource, path))) throw new Error('The selected file Source changed before its file could be read.')
   if (originalSource) {
@@ -2893,12 +2895,12 @@ async function readWorkspaceFileDocument(workspaceId: string, path: string, orig
       ? { status: 'error', code: read.result.result.code, message: read.result.result.message }
       : read.result.result
   }
-  if (candidateSource || isOriginalSourceFileWorkspace(workspaceId)) return { status: 'error', code: 'FILE_SOURCE_UNAVAILABLE',
+  if (candidateSource || fileSourceWorkspace(workspaceId) || isOriginalSourceFileWorkspace(workspaceId)) return { status: 'error', code: 'FILE_SOURCE_UNAVAILABLE',
     message: 'The original Source file locator is unconfirmed. No local substitute was read.' }
   const expected = sshTarget ?? heldMain?.sshTarget
   if (!sameWorkspaceSshFileTarget(state.config, expected)) return ORIGINAL_FILE_HOST_CHANGED
   const legacy = expected ? await api.files.read(workspaceId, path, expected) : await api.files.read(workspaceId, path)
-  if (originalFileReadSource(useAppStore.getState(), workspaceId, path)) return { status: 'error', code: 'FILE_SOURCE_BINDING_CHANGED',
+  if (originalFileReadSource(useAppStore.getState(), workspaceId, path, view)) return { status: 'error', code: 'FILE_SOURCE_BINDING_CHANGED',
     message: 'This File View became Source-bound while its earlier reader was waiting. The original Source body and binding are kept.' }
   return legacy
 }
@@ -2948,34 +2950,35 @@ async function refreshFileDocument(
   const beforeReadIssue = useAppStore.getState().documentIssues[key]
   const sameDiskObservation = (state: AppState) => (state.documentObservationGenerations[key] ?? 0) === beforeReadObservation && state.documentIssues[key] === beforeReadIssue
   const checkedWrite = beforeReadIssue?.kind === 'write-unknown' ? beforeReadIssue : undefined
+  const mainWrite = checkedWrite?.attempted.source ? undefined : checkedWrite
   const noteResource = path.endsWith(NOTE_FILE_EXTENSION) ? watchWorkspaceFileResource(workspaceId, originalSpaceWorkspace(useAppStore.getState(), workspaceId, currentCoreSpatialGraph())) : null
   fileReadInFlightCounts.set(key, (fileReadInFlightCounts.get(key) ?? 0) + 1)
   // Observe only this pending check. A resource changing away and back cannot authorize its result.
   let resourceChanged = false
-  const stopObservingResource = checkedWrite ? useAppStore.subscribe((state, previous) => {
+  const stopObservingResource = mainWrite ? useAppStore.subscribe((state, previous) => {
     if (state.config?.workspaces === previous.config?.workspaces) return
     const resource = state.config?.workspaces.find(workspace => workspace.id === workspaceId)
-    const original = checkedWrite.attempted.resource
+    const original = mainWrite.attempted.resource
     if (resource?.hostId !== original.hostId || resource.path !== original.path) resourceChanged = true
   }) : () => {}
   try {
     let result: import('../../shared/contracts').WorkspaceFileReadResult
     try {
       if (observedResource && !observedResource.current()) throw new Error('The original file Workspace changed. Its text buffer is retained.')
-      if (checkedWrite) {
+      if (mainWrite) {
         const resource = originalSpaceWorkspace(useAppStore.getState(), workspaceId, currentCoreSpatialGraph())
-        const original = checkedWrite.attempted.resource
+        const original = mainWrite.attempted.resource
         if (resource?.hostId !== original.hostId || resource.path !== original.path) {
           useAppStore.setState(state => reduceDocumentRead(state, workspaceId, path, {
             status: 'error', code: 'WORKSPACE_FILE_RESOURCE_UNCONFIRMED', message: 'The original workspace resource is not confirmed. Restore it before checking this save.'
-          }, checkedWrite))
+          }, mainWrite))
           return
         }
       }
       result = await readWorkspaceFileDocument(workspaceId, path, checkedWrite?.attempted.source ?? useAppStore.getState().documents[key]?.noteEditing?.attempt?.source, undefined, sshTarget)
-      if (checkedWrite) {
+      if (mainWrite) {
         const resource = originalSpaceWorkspace(useAppStore.getState(), workspaceId, currentCoreSpatialGraph())
-        const original = checkedWrite.attempted.resource
+        const original = mainWrite.attempted.resource
         if (resourceChanged || resource?.hostId !== original.hostId || resource.path !== original.path) result = {
           status: 'error', code: 'WORKSPACE_FILE_RESOURCE_UNCONFIRMED', message: 'The original workspace resource changed while checking this save. Its outcome remains unconfirmed.'
         }
@@ -3030,7 +3033,8 @@ async function refreshFileDocument(
  * EditorPane admits visibility; this owner deduplicates reads and preserves original resource,
  * document lifetime and failure facts. Source, preview and Retry use the same FileDocument.
  */
-async function loadPersistedFileDocument(workspaceId: string, path: string, resource?: { hostId: string; path: string }, explicitSshTarget?: WorkspaceSshFileTarget): Promise<void> {
+async function loadPersistedFileDocument(workspaceId: string, path: string, resource?: { hostId: string; path: string }, explicitSshTarget?: WorkspaceSshFileTarget,
+  view?: FileReadView): Promise<void> {
   const key = documentKey(workspaceId, path)
   const state = useAppStore.getState()
   if (state.documents[key] || fileOpenRequests.has(key) || state.documentIssues[key]) return
@@ -3042,8 +3046,10 @@ async function loadPersistedFileDocument(workspaceId: string, path: string, reso
     return
   }
   const originalResource = { hostId: original.hostId, path: original.path }
+  const displayWorkspace = fileSourceDisplayWorkspaceId(workspaceId)
+  const mainWorkspace = displayWorkspace === workspaceId ? originalResource : state.config?.workspaces.find(item => item.id === displayWorkspace)
   const sshTarget = retainedSshFileTarget(state, key) ?? explicitSshTarget
-  const sshProblem = originalSshFileProblem(state, workspaceId, path)
+  const sshProblem = originalSshFileProblem(state, workspaceId, path, view)
   if (sshProblem && (!explicitSshTarget || sshProblem !== ORIGINAL_SSH_FILE_UNCONFIRMED)) {
     useAppStore.setState(state => reduceDocumentLoadFailed(state, workspaceId, path, {
       kind: 'read-error', code: sshProblem.code, message: sshProblem.message
@@ -3067,19 +3073,19 @@ async function loadPersistedFileDocument(workspaceId: string, path: string, reso
     // Close/new lifetime already owns disposal. Never dispatch an old unobserve to a new reader.
     if (!ownsRequest() || !observationRequested) return
     observationRequested = false
-    await api.files.unobserve(workspaceId, path)
+    await api.files.unobserve(displayWorkspace, path)
   }
   const request: Promise<boolean> = Promise.resolve().then(async () => {
     try {
       // Invalidation during this read must refresh the attached revision once it has an owner.
       const invalidationSequence = fileInvalidationSequences.get(key) ?? 0
       if (!admitted()) return false
-      const retainedSource = originalFileReadSource(useAppStore.getState(), workspaceId, path)
-      observationRequested = !isOriginalSourceFileWorkspace(workspaceId) && mainFileReaderMatches(workspaceId, originalResource, path, retainedSource)
-      const observation = observationRequested ? await api.files.observe(workspaceId, path, true) : undefined
+      const retainedSource = originalFileReadSource(useAppStore.getState(), workspaceId, path, view)
+      observationRequested = Boolean(mainWorkspace && !isOriginalSourceFileWorkspace(workspaceId) && mainFileReaderMatches(displayWorkspace, mainWorkspace, path, retainedSource))
+      const observation = observationRequested ? await api.files.observe(displayWorkspace, path, true) : undefined
       if (observation?.status === 'unsupported') observationRequested = false
       if (!admitted()) { await releaseObservation(); return false }
-      const result = await readWorkspaceFileDocument(workspaceId, path, undefined, undefined, sshTarget)
+      const result = await readWorkspaceFileDocument(workspaceId, path, retainedSource, undefined, sshTarget, view)
       if (!admitted()) { await releaseObservation(); return false }
       if (result.status === 'binary') {
         await releaseObservation()
@@ -3104,7 +3110,7 @@ async function loadPersistedFileDocument(workspaceId: string, path: string, reso
               : { kind: 'read-error', code: result.code, message: result.message, ...originalSsh }))
         return false
       }
-      const document = observation?.status === 'unsupported' && mainFileReaderMatches(workspaceId, originalResource, path, result.document.readSource)
+      const document = observation?.status === 'unsupported' && mainFileReaderMatches(displayWorkspace, mainWorkspace, path, result.document.readSource)
         ? { ...result.document, manualObservation: { hostId: originalResource.hostId, workspacePath: originalResource.path, ...(!result.document.readSource ? originalSsh : {}) } }
         : result.document
       useAppStore.setState(state => ({
@@ -3571,7 +3577,7 @@ async function enqueueFileSave(
 ): Promise<void> {
   const initialTab = useAppStore.getState().tabs[tabId]
   const initialSurface = target ?? originalSourceFileSurface(useAppStore.getState(), tabId, regionId) ?? fileSurface(initialTab, regionId)
-  if (!initialSurface || initialSurface.workspaceId === undefined || initialSurface.path === undefined) return
+  if (!initialSurface) return
   const key = fileDocumentKey(initialSurface)
   // An older Main sharing request keeps its own complete recovery packet. It cannot
   // occupy the current Source text-save slot or become that Source's receipt.
@@ -3587,21 +3593,21 @@ async function enqueueFileSave(
   })
   const queuedSource = useAppStore.getState().documents[key]?.readSource
   const originalSource = queuedSource ? structuredClone(queuedSource) : undefined
-  if (!originalSource && useAppStore.getState().documents[key]?.noteEditing?.shareUndo) { await useAppStore.getState().inspectNoteShareUndo(initialSurface.workspaceId, initialSurface.path); return }
+  if (!originalSource && useAppStore.getState().documents[key]?.noteEditing?.shareUndo) { await useAppStore.getState().inspectNoteShareUndo(fileDocumentWorkspace(initialSurface), initialSurface.path); return }
   if (pendingNoteShares(key).size || !originalSource && originalNoteShareAttempt(key)) {
     if (await enqueueNoteShareSave(tabId, regionId, target, overwrite)) return
   }
   const queuedLifetime = documentLifetime(key)
   const previous = fileSaveTails.get(key) ?? Promise.resolve()
-  const mutation = documentMutationTail(initialSurface.workspaceId, initialSurface.path)
+  const mutation = documentMutationTail(fileDocumentWorkspace(initialSurface), initialSurface.path)
   const operation = Promise.all([previous.catch(() => {}), mutation.catch(() => {})]).then(async () => withAdmittedFileSaves([key], async () => {
-    await drainNoteInput(initialSurface.workspaceId, initialSurface.path)
+    await drainNoteInput(fileDocumentWorkspace(initialSurface), initialSurface.path)
     const state = useAppStore.getState()
     const tab = state.tabs[tabId]
     const surface = target ?? originalSourceFileSurface(state, tabId, regionId) ?? fileSurface(tab, regionId)
-    if (!surface || surface.workspaceId === undefined || surface.path === undefined) return
+    if (!surface) return
     const currentKey = fileDocumentKey(surface)
-    const configuredResource = originalSpaceWorkspace(state, surface.workspaceId, currentCoreSpatialGraph())
+    const configuredResource = originalSpaceWorkspace(state, fileDocumentWorkspace(surface), currentCoreSpatialGraph())
     const targetHeader = readNoteMarkdownHeader(state.documents[currentKey]?.content ?? '')
     if (target && (configuredResource?.hostId !== target.hostId || configuredResource.path !== target.workspacePath || targetHeader.status !== 'valid' || targetHeader.noteId !== target.noteId)) {
       state.reportError(new Error('The original shared file resource or identity changed. Its draft is retained; check that original file before saving.')); return
@@ -3616,16 +3622,16 @@ async function enqueueFileSave(
     const format = workspaceFilePreviewFormat(surface.path)
     if (format && !format.sourceEditable) return
     const document = state.documents[currentKey]
-    const savedResource = originalSpaceWorkspace(state, surface.workspaceId, currentCoreSpatialGraph())
+    const savedResource = originalSpaceWorkspace(state, fileDocumentWorkspace(surface), currentCoreSpatialGraph())
     const issue = state.documentIssues[currentKey]
     if (issue?.kind === 'write-unknown') return
-    const sshProblem = document ? originalSshFileProblem(state, surface.workspaceId, surface.path) : undefined
+    const sshProblem = document ? originalSshFileProblem(state, fileDocumentWorkspace(surface), surface.path) : undefined
     if (sshProblem) {
-      useAppStore.setState(current => reduceDocumentWriteError(current, surface.workspaceId, surface.path, sshProblem.code, sshProblem.message))
+      useAppStore.setState(current => reduceDocumentWriteError(current, fileDocumentWorkspace(surface), surface.path, sshProblem.code, sshProblem.message))
       return
     }
     if (document?.noteEditing?.input?.phase === 'conflict' && !overwrite) return
-    if (document?.noteEditing?.attempt) { await refreshFileDocument(surface.workspaceId, surface.path, queuedLifetime); return }
+    if (document?.noteEditing?.attempt) { await refreshFileDocument(fileDocumentWorkspace(surface), surface.path, queuedLifetime); return }
     if (!document) return
     if (JSON.stringify(document.readSource) !== JSON.stringify(originalSource)) {
       state.reportError(new Error('The queued save belongs to another original Source. Its draft is retained; save from that original Source when ready.'))
@@ -3636,11 +3642,11 @@ async function enqueueFileSave(
     if (!overwrite && (issue?.kind === 'changed' || issue?.kind === 'deleted' || issue?.kind === 'read-error')) return
     if (overwrite && issue?.kind !== 'changed' && issue?.kind !== 'deleted') return
     if (!savedResource) {
-      useAppStore.setState(current => reduceDocumentWriteError(current, surface.workspaceId, surface.path,
+      useAppStore.setState(current => reduceDocumentWriteError(current, fileDocumentWorkspace(surface), surface.path,
         'WORKSPACE_FILE_RESOURCE_UNCONFIRMED', 'The original workspace is unavailable. Restore it before saving this draft.'))
       return
     }
-    const resourceWatch = surface.path.endsWith(NOTE_FILE_EXTENSION) ? watchWorkspaceFileResource(surface.workspaceId, savedResource) : null
+    const resourceWatch = surface.path.endsWith(NOTE_FILE_EXTENSION) ? watchWorkspaceFileResource(fileDocumentWorkspace(surface), savedResource) : null
     try {
     const generation = state.documentGenerations[currentKey] ?? 0
     const observationGeneration = state.documentObservationGenerations[currentKey] ?? 0
@@ -3667,17 +3673,17 @@ async function enqueueFileSave(
         }
       }
       catch { /* History discovery is independent; an unavailable observation cannot remove ordinary Files saving. */ }
-      if (documentLifetime(currentKey) !== savedLifetime || !resourceWatch?.current() || !noteAttemptResourceCurrent(surface.workspaceId, surface.path, noteAttempt)) return
+      if (documentLifetime(currentKey) !== savedLifetime || !resourceWatch?.current() || !noteAttemptResourceCurrent(fileDocumentWorkspace(surface), surface.path, noteAttempt)) return
       const captured = noteAttempt
       useAppStore.setState(current => ({ documents: { ...current.documents, [currentKey]: { ...current.documents[currentKey]!,
         noteEditing: { ...current.documents[currentKey]!.noteEditing, attempt: captured } } } }))
     }
-    useAppStore.setState((current) => reduceDocumentSaving(current, surface.workspaceId, surface.path, true))
+    useAppStore.setState((current) => reduceDocumentSaving(current, fileDocumentWorkspace(surface), surface.path, true))
     if (!overwrite && noteAttempt && await submitNoteShareUndo(currentKey, noteAttempt)) return
     const undoMappingUnavailable = !overwrite && noteAttempt?.enhanced && Boolean(noteAttempt.baseContent) && !noteAttempt.target && removedSavedNoteIncludes(noteAttempt.baseContent!, noteAttempt.content).length > 0
     let result
     try {
-      result = await writeWorkspaceFileDocument(surface.workspaceId, {
+      result = await writeWorkspaceFileDocument(fileDocumentWorkspace(surface), {
         path: surface.path,
         content: document.content,
         expectedRevision,
@@ -3697,11 +3703,11 @@ async function enqueueFileSave(
       if (noteAttempt) {
         const canonical = result.content !== undefined ? result.content
           : !result.contentUnavailable && noteHistoryRevision(document.content) === result.revision ? document.content : undefined
-        await settleNoteWritten(surface.workspaceId, surface.path, savedLifetime, noteAttempt, { ...result, ...(canonical === undefined ? {} : { content: canonical }) }, resourceWatch?.current)
+        await settleNoteWritten(fileDocumentWorkspace(surface), surface.path, savedLifetime, noteAttempt, { ...result, ...(canonical === undefined ? {} : { content: canonical }) }, resourceWatch?.current)
         if (undoMappingUnavailable) useAppStore.setState(current => current.documents[currentKey] ? { documents: { ...current.documents, [currentKey]: { ...current.documents[currentKey]!, noteEditing: { ...current.documents[currentKey]!.noteEditing,
           shareUndoReceipt: { operationId: noteAttempt.operationId, retained: [{ code: 'mapping-unconfirmed', message: 'The saved reference was removed. Shared-file cleanup was not checked: the original file mapping is unconfirmed.' }] } } } } } : current)
-        void useAppStore.getState().invalidateScratchTopicPaths(surface.workspaceId, [surface.path])
-        await refreshFileDocument(surface.workspaceId, surface.path, savedLifetime)
+        void useAppStore.getState().invalidateScratchTopicPaths(fileDocumentWorkspace(surface), [surface.path])
+        await refreshFileDocument(fileDocumentWorkspace(surface), surface.path, savedLifetime)
         return
       }
       const receiptState = useAppStore.getState()
@@ -3712,7 +3718,7 @@ async function enqueueFileSave(
       useAppStore.setState((current) => {
         const next = reduceDocumentWritten(
           current,
-          surface.workspaceId,
+          fileDocumentWorkspace(surface),
           surface.path,
           generation,
           result.revision,
@@ -3727,13 +3733,13 @@ async function enqueueFileSave(
               ...next,
               workspaceFileRevisions: bumpWorkspaceFileRevision(
                 current.workspaceFileRevisions,
-                surface.workspaceId
+                fileDocumentWorkspace(surface)
               )
             }
           : next
       })
-      void useAppStore.getState().invalidateScratchTopicPaths(surface.workspaceId, [surface.path])
-      if (needsReconciliation) await refreshFileDocument(surface.workspaceId, surface.path, savedLifetime)
+      void useAppStore.getState().invalidateScratchTopicPaths(fileDocumentWorkspace(surface), [surface.path])
+      if (needsReconciliation) await refreshFileDocument(fileDocumentWorkspace(surface), surface.path, savedLifetime)
       return
     }
     if (result.status === 'unknown') {
@@ -3748,11 +3754,11 @@ async function enqueueFileSave(
     if (noteAttempt) useAppStore.setState(current => ({ documents: { ...current.documents, [currentKey]: { ...current.documents[currentKey]!,
       noteEditing: { ...current.documents[currentKey]!.noteEditing, attempt: undefined } } } }))
     if (result.status === 'error') {
-      useAppStore.setState((current) => reduceDocumentWriteError(current, surface.workspaceId, surface.path, result.code, result.message))
+      useAppStore.setState((current) => reduceDocumentWriteError(current, fileDocumentWorkspace(surface), surface.path, result.code, result.message))
       return
     }
-    useAppStore.setState((current) => reduceDocumentSaving(current, surface.workspaceId, surface.path, false))
-    await refreshFileDocument(surface.workspaceId, surface.path, savedLifetime)
+    useAppStore.setState((current) => reduceDocumentSaving(current, fileDocumentWorkspace(surface), surface.path, false))
+    await refreshFileDocument(fileDocumentWorkspace(surface), surface.path, savedLifetime)
     } finally { resourceWatch?.release() }
   }))
   const tail = operation.then(() => {}, () => {})
@@ -5076,19 +5082,30 @@ function selectPersistedInputs(sources: ReturnType<typeof workbenchSaveSources>,
   }
 }
 
-type FileViewOccurrence = { pointerKey: string; key: string; workspaceId: string; path: string }
+type FileViewOccurrence = { pointerKey: string; key: string; workspaceId: string; path: string; tabId: string; surface: FileWorkbenchSurface }
 let fileOccurrenceTabs: AppState['tabs'] | undefined
 let fileOccurrences: FileViewOccurrence[] = []
+let fileOccurrencesByDisplayPath: Map<string, FileViewOccurrence[]> = new Map()
 /** A single topology-derived projection; stable body input never scans unrelated Tabs. */
 function fileViewOccurrences(tabs: AppState['tabs']): readonly FileViewOccurrence[] {
   if (tabs === fileOccurrenceTabs) return fileOccurrences
   fileOccurrenceTabs = tabs
   fileOccurrences = Object.values(tabs).flatMap(tab => workbenchSurfaces(tab).flatMap(surface => surface.kind === 'file' ?
-    [{ pointerKey: fileViewPointerKey(tab.id, surface.regionId), key: fileDocumentKey(surface), workspaceId: surface.workspaceId, path: surface.path }] : []))
+    [{ pointerKey: fileViewPointerKey(tab.id, surface.regionId), key: fileDocumentKey(surface), workspaceId: fileDocumentWorkspace(surface), path: surface.path, tabId: tab.id, surface }] : []))
+  fileOccurrencesByDisplayPath = new Map()
+  for (const occurrence of fileOccurrences) {
+    if (!occurrence.surface.documentScope) continue
+    const key = documentKey(occurrence.surface.workspaceId, occurrence.path)
+    const rows = fileOccurrencesByDisplayPath.get(key) ?? []
+    rows.push(occurrence)
+    fileOccurrencesByDisplayPath.set(key, rows)
+  }
   return fileOccurrences
 }
+
 let previousPersistedInputs: ReturnType<typeof selectPersistedInputs> | null = null
 let previousPersistedProjection: PersistedAppState | null = null
+let previousReadSourceCount = 0
 
 let previousCoreSpatialReady=false
 function partializeAppState(state: AppState): PersistedAppState {
@@ -5100,19 +5117,28 @@ function partializeAppState(state: AppState): PersistedAppState {
   const { tabs, layouts, projectGroups, spaceZoneBindings, documents, dirtyDocuments, documentIssues, sshFileTargets, nameAuthorityRevision, nameLabels, ...presentation } = inputs
   const legacyMainNoteReferences = { ...presentation.legacyMainNoteReferences }
   const referenceKeys = new Set<string>()
-  let hasSourcePointers = Boolean(Object.keys(presentation.sourceFilesInputs.readSources ?? {}).length)
+  const inputPointers = presentation.sourceFilesInputs.readSources
+  let sourcesChanged = previousPersistedInputs?.tabs !== tabs || previousPersistedInputs?.sourceFilesInputs.readSources !== inputPointers
+  let readSourceCount = 0
   for (const [key, document] of Object.entries(documents)) {
     if (document.legacyMainNote) legacyMainNoteReferences[key] = document.legacyMainNote
-    if (document.readSource) hasSourcePointers = true
+    if (document.readSource) {
+      readSourceCount++
+      if (previousPersistedInputs?.documents[key]?.readSource !== document.readSource) sourcesChanged = true
+    }
     if (dirtyDocuments[key] || hasRecoverableFileBuffer(document, documentIssues[key])) referenceKeys.add(key)
   }
-  const readSources: NonNullable<SourceFilesInputs['readSources']> = {}
-  if (hasSourcePointers || Object.keys(legacyMainNoteReferences).length) for (const occurrence of fileViewOccurrences(tabs)) {
-    referenceKeys.add(occurrence.key)
-    const previous = presentation.sourceFilesInputs.readSources?.[occurrence.pointerKey]
-    const source = documents[occurrence.key]?.readSource ??
-      (previous?.workspaceId === occurrence.workspaceId && previous.path === occurrence.path ? previous.source : undefined)
-    if (source) readSources[occurrence.pointerKey] = { workspaceId: occurrence.workspaceId, path: occurrence.path, source }
+  const readingChanged = sourcesChanged || readSourceCount !== previousReadSourceCount
+  previousReadSourceCount = readSourceCount
+  const readSources: NonNullable<SourceFilesInputs['readSources']> = readingChanged ? {} : previousPersistedProjection?.sourceFilesInputs?.readSources ?? {}
+  const holdsReferences = Object.keys(legacyMainNoteReferences).length > 0
+  if (holdsReferences || readingChanged && (readSourceCount || Object.keys(inputPointers ?? {}).length)) for (const occurrence of fileViewOccurrences(tabs)) {
+    if (holdsReferences) referenceKeys.add(occurrence.key)
+    if (readingChanged) {
+      const source = documents[occurrence.key]?.readSource ??
+        fileViewSourcePointer(presentation.sourceFilesInputs, occurrence.tabId, occurrence.surface)?.source
+      if (source) readSources[occurrence.pointerKey] = { workspaceId: occurrence.workspaceId, path: occurrence.path, source }
+    }
   }
   // Body edits share the existing structural projection; only topology or its owner transition invalidates it.
   const sameTopology = previousPersistedInputs?.tabs === tabs &&
@@ -5246,7 +5272,7 @@ function connectSpatialWorkbench(spatial: DesktopSpatialPersistence): () => void
     const workbenchSpaceSelection = current.workbenchSpaceSelection && 'sourceRuntimeId' in current.workbenchSpaceSelection
       ? current.workbenchSpaceSelection : reconcileWorkbenchSpaceSelection(current.workbenchSpaceSelection,baseline,saved.graph)
     const projection = preserveOriginalSourceProjection(current, { tabs, layouts: saved.graph.layouts })
-    useAppStore.setState({tabs: projection.tabs, layouts: projection.layouts, topicCategories:categoriesFromSpatial(saved.graph),projectGroups:saved.graph.projectGroups ?? [],spaceZoneBindings:desktopBindingsFromSpatial(saved.graph,current.config),workbenchSpaceSelection,
+    useAppStore.setState({tabs: projectFileSourceWorkspaces(projection.tabs, current.sourceFilesInputs, current.documents).tabs, layouts: projection.layouts, topicCategories:categoriesFromSpatial(saved.graph),projectGroups:saved.graph.projectGroups ?? [],spaceZoneBindings:desktopBindingsFromSpatial(saved.graph,current.config),workbenchSpaceSelection,
       surveyZoneSelection:isSurveyPage(current.surveyZoneSelection)?current.surveyZoneSelection:reconcileResearchCompositionSelection(current.surveyZoneSelection,saved.graph),
       recallZoneSelection:reconcileResearchCompositionSelection(current.recallZoneSelection,saved.graph)})
     applyNameAcknowledgement(saved)
@@ -6567,17 +6593,20 @@ function originalTopicFilesAddress(workspaceId: string, directory: string) {
 function withOriginalFileMutation(workspaceId: string, path: string, objectDirectory: string | null | undefined, mutate: () => Promise<void>) {
   const before = useAppStore.getState(), selection = before.sourceFilesInputs.selections[workspaceId]
   const workspace = before.config?.workspaces.find(item => item.id === workspaceId)
+  const scope = !objectDirectory && selection?.locator ? fileSourceWorkspaceId(workspaceId, { target: selection.target, resource: selection.locator.resource }) : undefined
   return withWorkspaceFileMutation(workspaceId, path, async () => {
     const after = useAppStore.getState()
     if (objectDirectory
       ? !workspace || !sourceFilesWorkspaceMatches(workspace, after.config?.workspaces.find(item => item.id === workspaceId))
       : selection !== after.sourceFilesInputs.selections[workspaceId]) throw new Error('The original Files location changed while this action was queued. Check its original directory before retrying.')
     await mutate()
-  }, objectDirectory)
+  }, objectDirectory, scope)
 }
 
 function documentMutationTail(workspaceId: string, path: string) {
   const state = useAppStore.getState(), source = state.documents[documentKey(workspaceId, path)]?.readSource
+  const display = fileSourceDisplayWorkspaceId(workspaceId), selected = state.sourceFilesInputs.selections[display]
+  if (display !== workspaceId && source && selected?.locator && candidateMatchesReadSource(selected, source, path)) return fileMutationTail(display)
   const directory = topicFileDirectory(workspaceId, path)
   if (!source) return fileMutationTail(workspaceId, directory)
   const sourceTail = fileMutationTail(workspaceId)
@@ -6681,39 +6710,59 @@ async function invalidateFileEffectTopics(location: FileMutationLocation, effect
 const projectedFileEffects = new WeakMap<object, Set<string>>()
 function prepareSourceFileEffect(location: FileMutationLocation): (effect: FileMutationEffect) => Promise<void> {
   const workspaceId = location.workspace.id, before = useAppStore.getState()
-  const prefix = workspaceId + '\0' + (location.displayRoot ? location.displayRoot + '/' : '')
-  const lifetimes = new Map(Object.keys(before.documents).filter(key => key.startsWith(prefix)).map(key => [key, documentLifetime(key)]))
+  const sourceWorkspaceId = fileSourceWorkspaceId(workspaceId, location), suffix = '\0' + (location.displayRoot ? location.displayRoot + '/' : '')
+  const keys = Object.keys(before.documents)
+  const scopes = keys.some(key => key.startsWith(sourceWorkspaceId + suffix)) ? [workspaceId, sourceWorkspaceId] : [workspaceId]
+  const lifetimes = new Map(keys.filter(key => scopes.some(scope => key.startsWith(scope + suffix))).map(key => [key, documentLifetime(key)]))
   return async (effect: FileMutationEffect) => {
     await invalidateFileEffectTopics(location, effect)
     if (!location.current()) return // The original receipt still settles its request; later Source selection is never rewritten.
-    const held = captureFileEffect(before, workspaceId, location, effect)
-    if (effect.type === 'path-mutation') held.candidates = held.candidates.filter(candidate => !projectedFileEffects.get(candidate.document)?.has(effect.request.operationId))
+    const projections = scopes.map(scope => ({ scope, held: captureFileEffect(before, scope, location, effect) }))
     const destinations = new Map<string, { identity: FileReadIdentity; resource: SourceFilesLocator['resource']; query: NonNullable<FileDocument['readSource']>['query'] }>()
-    if (effect.type === 'path-mutation' && effect.action === 'move' && held.sourcePath !== undefined && held.destinationPath !== undefined) for (const candidate of held.candidates) {
-      const nextPath = remapPathWithinSubtree(candidate.path, held.sourcePath, held.destinationPath)
-      const query = mutationQuery(location, nextPath)
-      const observed = await api.sourceFiles.call(location.target, 'file.read', query)
-      if (observed.carrierCurrent && observed.result.resource && sourceFilesMappingMatches(location, observed.result.resource, query.path) && observed.result.result.status === 'read' && observed.result.result.document.readIdentity) destinations.set(candidate.path, { identity: observed.result.result.document.readIdentity, resource: observed.result.resource, query })
+    for (const { held } of projections) {
+      if (effect.type !== 'path-mutation') continue
+      held.candidates = held.candidates.filter(candidate => !projectedFileEffects.get(candidate.document)?.has(effect.request.operationId))
+      if (effect.action !== 'move' || held.sourcePath === undefined || held.destinationPath === undefined) continue
+      for (const candidate of held.candidates) {
+        if (destinations.has(candidate.path)) continue
+        const nextPath = remapPathWithinSubtree(candidate.path, held.sourcePath, held.destinationPath)
+        const query = mutationQuery(location, nextPath)
+        const observed = await api.sourceFiles.call(location.target, 'file.read', query)
+        if (observed.carrierCurrent && observed.result.resource && sourceFilesMappingMatches(location, observed.result.resource, query.path) && observed.result.result.status === 'read' && observed.result.result.document.readIdentity) destinations.set(candidate.path, { identity: observed.result.result.document.readIdentity, resource: observed.result.resource, query })
+      }
     }
     if (!location.current()) return
     const moved: Array<{ from: string; to: string }> = []
     useAppStore.setState(state => {
-      held.candidates = held.candidates.filter(candidate => documentLifetime(documentKey(workspaceId, candidate.path)) === lifetimes.get(documentKey(workspaceId, candidate.path)))
-      held.unconfirmed = held.unconfirmed.filter(candidate => documentLifetime(documentKey(workspaceId, candidate.path)) === lifetimes.get(documentKey(workspaceId, candidate.path)))
-      const applied = applyFileEffect(state, workspaceId, held, destinations)
-      if (effect.type === 'path-mutation') for (const candidate of held.candidates) {
-        const key = documentKey(workspaceId, candidate.path)
-        const to = effect.action === 'move' && held.sourcePath !== undefined && held.destinationPath !== undefined
-          ? remapPathWithinSubtree(candidate.path, held.sourcePath, held.destinationPath) : null
-        const changed = effect.action === 'delete' ? applied.documentIssues[key] !== state.documentIssues[key] && applied.documentIssues[key]?.kind === 'deleted'
-          : to !== null && !applied.documents[key] && Boolean(applied.documents[documentKey(workspaceId, to)])
-        if (changed) {
-          const seen = projectedFileEffects.get(candidate.document) ?? new Set<string>()
-          seen.add(effect.request.operationId); projectedFileEffects.set(candidate.document, seen)
-          if (to !== null) { advanceDocumentLifetime(key); transferFileSaveTail(workspaceId, candidate.path, to); moved.push({ from: candidate.path, to }) }
+      let next: FileWorkbenchState = state
+      for (const { scope, held } of projections) {
+        const current = (candidate: { path: string }) => {
+          const key = documentKey(scope, candidate.path)
+          return documentLifetime(key) === lifetimes.get(key)
         }
+        held.candidates = held.candidates.filter(current)
+        held.unconfirmed = held.unconfirmed.filter(current)
+        const applied = applyFileEffect(next, scope, held, destinations)
+        if (effect.type === 'path-mutation') for (const candidate of held.candidates) {
+          const key = documentKey(scope, candidate.path)
+          const to = effect.action === 'move' && held.sourcePath !== undefined && held.destinationPath !== undefined
+            ? remapPathWithinSubtree(candidate.path, held.sourcePath, held.destinationPath) : null
+          const changed = effect.action === 'delete' ? applied.documentIssues[key] !== next.documentIssues[key] && applied.documentIssues[key]?.kind === 'deleted'
+            : to !== null && !applied.documents[key] && Boolean(applied.documents[documentKey(scope, to)])
+          if (changed) {
+            const seen = projectedFileEffects.get(candidate.document) ?? new Set<string>()
+            seen.add(effect.request.operationId); projectedFileEffects.set(candidate.document, seen)
+            if (to !== null) {
+              advanceDocumentLifetime(key)
+              transferFileSaveTail(scope, candidate.path, to)
+              if (scope === workspaceId || mainFileReaderMatches(workspaceId, state.config?.workspaces.find(item => item.id === workspaceId), candidate.path, candidate.document.readSource))
+                moved.push({ from: candidate.path, to })
+            }
+          }
+        }
+        next = applied
       }
-      return { ...applied, workspaceFileRevisions: bumpWorkspaceFileRevision(state.workspaceFileRevisions, workspaceId) }
+      return { ...next, workspaceFileRevisions: bumpWorkspaceFileRevision(state.workspaceFileRevisions, workspaceId) }
     })
     for (const path of moved) {
       try { await api.files.unobserve(workspaceId, path.from) } catch (cause) { useAppStore.getState().reportError(cause) }
@@ -7520,9 +7569,20 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const disposeAppIconIssue = api.ui.onAppIconIssue(issue => set({ appIconIssue: issue }))
     const disposeSpatialLinkIssues = api.ui.onSpatialLinkIssue(message => get().reportError(new Error(message)))
     const disposeFileInvalidations = api.files.onInvalidated((event) => {
+      const state = get()
       const key = documentKey(event.workspaceId, event.path)
-      fileInvalidationSequences.set(key, (fileInvalidationSequences.get(key) ?? 0) + 1)
-      void get().refreshDocument(event.workspaceId, event.path)
+      fileViewOccurrences(state.tabs)
+      const workspaces = new Set([event.workspaceId])
+      const configured = state.config?.workspaces.find(workspace => workspace.id === event.workspaceId)
+      if (configured) for (const { tabId, surface, workspaceId } of fileOccurrencesByDisplayPath.get(key) ?? []) {
+        const source = originalFileReadSource(state, workspaceId, event.path, { tabId, surface })
+        if (source && mainFileReaderMatches(event.workspaceId, configured, event.path, source)) workspaces.add(workspaceId)
+      }
+      for (const workspaceId of workspaces) {
+        const document = documentKey(workspaceId, event.path)
+        fileInvalidationSequences.set(document, (fileInvalidationSequences.get(document) ?? 0) + 1)
+        void get().refreshDocument(workspaceId, event.path)
+      }
       void get().invalidateScratchTopicPaths(event.workspaceId, [event.path])
     })
     runtimeSubscriptionCount += 4
@@ -7654,7 +7714,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         createTabGroupId: newTabGroupId,
         retiredSessionIds: new Set()
       })
-      const workbench = { ...restoredWorkbench, tabs: restorePendingAgentLaunchWorkfaces(restoredWorkbench.tabs, persistedState.pendingAgentLaunches, config) }
+      const originalTabs = restorePendingAgentLaunchWorkfaces(restoredWorkbench.tabs, persistedState.pendingAgentLaunches, config)
+      const fileOwners = projectFileSourceWorkspaces(originalTabs, persistedState.sourceFilesInputs, persistedState.documents)
+      const workbench = { ...restoredWorkbench, tabs: fileOwners.tabs }
       const observedSessionIds = new Set(visibleSessions.map(session => session.id))
       const unobservedSavedSessions = [...persistedSessionIds].filter(id => !observedSessionIds.has(id)
         && hasAttachedSessionView(workbench.tabs, id))
@@ -7689,7 +7751,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const initialTab = initialTabId ? workbench.tabs[initialTabId] : undefined
       const initialRegion = initialTab?.regions[selectedRegion?.regionId ?? initialTab.layout.activeRegionId]
       const initialWorkspaceId = initialRegion?.workspaceId ?? initialTab?.workspaceId ?? restoredUi.activeWorkspaceId
-      const initialWorkspace = config.workspaces.find(workspace => workspace.id === initialWorkspaceId)
+      const initialWorkspace = initialWorkspaceId && fileSourceWorkspace(initialWorkspaceId) || config.workspaces.find(workspace => workspace.id === initialWorkspaceId)
       const initialHost = config.hosts.find(host => host.id === initialWorkspace?.hostId)
       const availabilityTargets = Object.entries(config.executors).map(([id, executor]) => ({ id, providerId: executor.providerId, command: executor.command }))
       const startupAgents: StartupAgentAvailability | null = initialHost ? {
@@ -7704,6 +7766,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         pendingAgentLaunches: persistedState.pendingAgentLaunches,
         agentFocus: restoredAgentFocus,
         ...restoredUi,
+        ...restoreFileSourceDocuments(persistedState, fileOwners.scopes),
         tabs: workbench.tabs,
         layouts: workbench.layouts,
         loading: false,
@@ -7867,10 +7930,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const separator = key.indexOf('\0')
         if (separator < 0) continue
         const workspaceId = key.slice(0, separator), path = key.slice(separator + 1)
-        const workspace = config.workspaces.find(item => item.id === workspaceId)
-        if (!workspace) continue
-        const observation = mainFileReaderMatches(workspaceId, workspace, path, get().documents[key]?.readSource)
-          ? api.files.observe(workspaceId, path) : Promise.resolve()
+        const display = fileSourceDisplayWorkspaceId(workspaceId), workspace = config.workspaces.find(item => item.id === display)
+        if (!workspace && display === workspaceId) continue
+        const observation = workspace && mainFileReaderMatches(display, workspace, path, get().documents[key]?.readSource)
+          ? api.files.observe(display, path) : Promise.resolve()
         void observation.then(() => get().refreshDocument(workspaceId, path)).catch((error) => get().reportError(error))
       }
       for (const sessionId of Object.keys(get().agentSteerQueues)) void get().flushAgentSteerQueue(sessionId)
@@ -10265,8 +10328,21 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (mode === 'diff' && !Object.hasOwn(get().editorRegionDiffs, regionId)) await get().reloadRegionDiff(regionId, workspaceId, path)
   },
   async reloadRegionDiff(regionId, workspaceId, path) {
-    const problem = originalSshFileProblem(get(), workspaceId, path)
+    const state = get()
+    const view = Object.values(state.tabs).find(tab => tab.regions[regionId]?.kind === 'file')
+    const surface = view?.regions[regionId]
+    const exact = view && surface?.kind === 'file' ? { tabId: view.id, surface } : undefined
+    const scope = exact ? fileDocumentWorkspace(exact.surface) : workspaceId
+    const problem = originalSshFileProblem(state, scope, path, exact)
     if (problem) { get().reportError(new Error(problem.message)); return }
+    if (exact?.surface.documentScope) {
+      const binding = originalFileReadSource(state, scope, path, exact)
+      const workspace = state.config?.workspaces.find(item => item.id === workspaceId)
+      if (!binding || !mainFileReaderMatches(workspaceId, workspace, path, binding)) {
+        get().reportError(new Error('Git diff is unavailable for this file’s original source. Your editor and draft remain available.'))
+        return
+      }
+    }
     await loadRegionDiff(regionId, (bridge) => bridge.diff(workspaceId, path))
   },
   async openFileAndReveal(path, tabGroupId, location, requestedWorkspaceId, navigationSignal, candidateSource) {
@@ -10880,7 +10956,29 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         placement = target.placement
       } catch (error) { get().reportError(error, { kind: 'indeterminate' }); return false }
     }
+    let explicitSource = placement?.fileSource
+    if (workspaceId && placement && explicitSource) placement = { ...placement, documentScope: fileSourceWorkspaceId(workspaceId, explicitSource, path) }
     const displayId = placement?.displayWorkspaceId ?? workspaceId
+    if (workspaceId && displayId && placement && !explicitSource && !placement.reference && !placement.split && !placement.launcher) {
+      const source = placement.candidateSource ?? navigation.sourceFilesInputs.selections[workspaceId]
+      if (source?.locator) {
+        fileViewOccurrences(navigation.tabs)
+        const related = fileOccurrencesByDisplayPath.get(documentKey(workspaceId, path)) ?? []
+        const owner = related.find(view => {
+          const binding = originalFileReadSource(navigation, view.workspaceId, path, view)
+          return Boolean(binding && candidateMatchesReadSource(source, binding, path))
+        })
+        const scope = owner?.workspaceId ?? fileSourceWorkspaceId(workspaceId, { target: source.target, resource: source.locator.resource })
+        if (owner || navigation.documents[documentKey(scope, path)]) {
+          const group = navigation.layouts[displayId]?.groups.find(group => group.id === tabGroupId)
+          const tab = owner && navigation.tabs[owner.tabId]
+          const reference = owner && group?.tabOrder.includes(owner.tabId) && (!tab?.space || sameSpatialValue(tab.space, placement.space))
+            ? { displayWorkspaceId: displayId, groupId: group.id, tabId: owner.tabId, regionId: owner.surface.regionId } : undefined
+          if (!reference) explicitSource = owner ? originalFileReadSource(navigation, scope, path, owner) : navigation.documents[documentKey(scope, path)]?.readSource
+          placement = { ...placement, candidateSource: source, documentScope: scope, ...(reference ? { reference } : {}) }
+        }
+      }
+    }
     const background = placement?.focus === false
     const topicId = placement?.selection?.topicId ?? (placement ? navigation.spaceZoneBindings[placement.space.zoneId]?.topicId : undefined)
     const fileIdentity = workspaceId ? fileWorkbenchIdentity(navigation, workspaceId, path, placement) : null
@@ -10890,6 +10988,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const originalTab = destinationTabId ? navigation.tabs[destinationTabId] : undefined
     const splitAnchor = placement?.split ? originalTab?.regions[placement.split.regionId] : undefined
     let expectedSurface = placement?.split || placement?.launcher ? undefined : exactRegionId ? originalTab?.regions[exactRegionId] : undefined
+    const fileView = placement?.reference && expectedSurface?.kind === 'file' && expectedSurface.documentScope
+      ? { tabId: placement.reference.tabId, surface: expectedSurface } : undefined
     let bookmarkOpened = false
     const previewFormat = workspaceFilePreviewFormat(path)
     const explicitBookSource = Boolean((openAsText || location) && previewFormat?.kind === 'book' && previewFormat.sourceEditable)
@@ -10913,7 +11013,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const layout = displayId ? navigation.layouts[displayId] : undefined
     if (!workspaceId || !layout || placement && (!tabGroupId || !groupIds(layout.root).includes(tabGroupId) || !layout.groups.some(group => group.id === tabGroupId))) return false
     const originalResource = navigation.config?.workspaces.find(workspace => workspace.id === workspaceId)
-    const key = documentKey(workspaceId, path)
+    const documentWorkspace = fileView ? fileDocumentWorkspace(fileView.surface) : placement?.documentScope ?? workspaceId
+    const key = documentKey(documentWorkspace, path)
     const previousTarget = retainedSshFileTarget(navigation, key)
     const retainedSshTarget = previousTarget && fileViewOccurrences(navigation.tabs).some(view => view.key === key) ? previousTarget : undefined
     const previousTargetProblem = retainedSshTarget ? originalSshFileProblem(navigation, workspaceId, path) : undefined
@@ -10922,7 +11023,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       get().reportError(new Error(previousTargetProblem.message))
       return false
     }
-    const sshTarget = placement?.candidateSource ? undefined : retainedSshTarget ?? workspaceSshFileTarget(navigation.config, originalResource)
+    const sshTarget = explicitSource || placement?.candidateSource ? undefined : retainedSshTarget ?? workspaceSshFileTarget(navigation.config, originalResource)
     const originalSsh = sshTarget ? { sshTarget } : {}
     // Adjacent File placement follows the original resource, not its changing display snapshot.
     const splitOwnerCurrent = (state: AppState) => {
@@ -11017,7 +11118,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
       if (background) return
       // This is an explicit original File action, not discovery or arbitrary selection.
-      const document = get().documents[documentKey(workspaceId, path)]
+      const document = get().documents[key]
       if (knowledgeSurfacePresented(navigation.mainSurface, 'survey') && placement?.projection?.presentationId === 'survey-workbench' &&
         placement.projection.entity.kind === 'zone' && placement.projection.entity.zoneId === placement.space.zoneId &&
         path.endsWith(NOTE_FILE_EXTENSION) && document && parseNoteFile(document).status === 'valid') {
@@ -11068,13 +11169,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         requestDesktopFocusWorkfaceReveal(get().workbenchSpaceSelection!)
     }
     const candidate = placement?.candidateSource
-    const differentMainResource = candidate?.locator && !mainFileReaderMatches(workspaceId, originalResource, '',
-      { resource: candidate.locator.resource, target: candidate.target })
+    const differentMainResource = explicitSource ? !mainFileReaderMatches(workspaceId, originalResource, path, explicitSource)
+      : candidate?.locator && !mainFileReaderMatches(workspaceId, originalResource, '', { resource: candidate.locator.resource, target: candidate.target })
     const objectFile = !candidate && topicId && topicFileDirectory(workspaceId, path) === scratchTopicDirectoryName(topicId)
     const acceptsCandidate = () => {
       if (!candidate && !objectFile) return true
       const state = get(), document = state.documents[key]
-      const held = document ? document.readSource : originalFileReadSource(state, workspaceId, path)
+      const held = document ? document.readSource : originalFileReadSource(state, documentWorkspace, path, fileView)
       if (candidate && (state.sourceFilesInputs.selections[workspaceId] !== candidate || !candidate.locator ||
           !sourceFilesWorkspaceMatches(candidate.workspace, originalSpaceWorkspace(state, workspaceId, currentCoreSpatialGraph())))) return false
       if (!document && !held) return true
@@ -11095,8 +11196,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const bookmarkKind = openAsText ? null : bookmarkKindForPath(path)
     if (bookmarkKind) {
       try {
-        const bookmark = differentMainResource
-          ? await readWorkspaceFileDocument(workspaceId, path, undefined, candidate).then(read => ({ url: read.status === 'read' ? parseBookmarkUrl(bookmarkKind, read.document.content) : null, binary: read.status === 'binary' }))
+        const bookmark = explicitSource || fileView || differentMainResource
+          ? await readWorkspaceFileDocument(documentWorkspace, path, explicitSource, fileView || explicitSource ? undefined : candidate, sshTarget, fileView).then(read => ({ url: read.status === 'read' ? parseBookmarkUrl(bookmarkKind, read.document.content) : null, binary: read.status === 'binary' }))
           : await api.files.readBookmark(workspaceId, path)
         if (bookmark?.url) {
           if (!mayReveal()) return false
@@ -11151,7 +11252,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
     }
     if (!background) prepareFileSurface(path, effectiveFileRegionMode(navigation.editorRegionModes, exactRegionId ?? '', path,
-      navigation.documentIssues[documentKey(workspaceId, path)]?.kind === 'binary', Boolean(navigation.documents[documentKey(workspaceId, path)] && navigation.dirtyDocuments[documentKey(workspaceId, path)])))
+      navigation.documentIssues[key]?.kind === 'binary', Boolean(navigation.documents[key] && navigation.dirtyDocuments[key])))
     try {
       // Stash the reveal target before opening. EditorPane consumes it once on Monaco mount (new
       // document) or on the `line` prop it reads (already-open document), then clears it. Setting it
@@ -11205,7 +11306,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               const observation = observationRequested ? await api.files.observe(workspaceId, path, true) : undefined
               if (observation?.status === 'unsupported') observationRequested = false
               if (!ownsRead() || !resourceCurrent()) return false
-              const read = await readWorkspaceFileDocument(workspaceId, path, undefined, candidate, sshTarget)
+              const read = await readWorkspaceFileDocument(documentWorkspace, path, explicitSource, fileView || explicitSource ? undefined : candidate, sshTarget, fileView)
               const result = read.status === 'read' && observation?.status === 'unsupported' && originalResource &&
                 mainFileReaderMatches(workspaceId, originalResource, path, read.document.readSource)
                 ? { ...read, document: { ...read.document, manualObservation: { hostId: originalResource.hostId, workspacePath: originalResource.path, ...(!read.document.readSource ? originalSsh : {}) } } }
@@ -11240,8 +11341,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               set((state) => {
                 const route = rememberSshFileTarget(state, key, result.status === 'read' && result.document.readSource ? undefined : sshTarget)
                 if (placement?.reference) return result.status === 'read'
-                  ? { ...reduceDocumentAttached(state, workspaceId, path, result.document), ...route }
-                  : { ...reduceDocumentLoadFailed(state, workspaceId, path, { kind: 'binary', revision: result.revision, byteLength: result.byteLength, ...originalSsh }), ...route }
+                  ? { ...reduceDocumentAttached(state, documentWorkspace, path, result.document), ...route }
+                  : { ...reduceDocumentLoadFailed(state, documentWorkspace, path, { kind: 'binary', revision: result.revision, byteLength: result.byteLength, ...originalSsh }), ...route }
                 const opened = format && !format.sourceEditable
                   ? reduceFileSurfaceOpened(state, workspaceId, path, targetGroupId, topicId, placement, confirmedExistingSpace(state))
                   : result.status === 'read'
@@ -11268,7 +11369,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
               if (result.status === 'binary' || format && !format.sourceEditable) await releaseObservation()
               if (fileOpenRequests.get(key) === request) fileOpenRequests.delete(key)
               if ((fileInvalidationSequences.get(key) ?? 0) !== invalidationSequence) {
-                await refreshFileDocument(workspaceId, path, openedLifetime)
+                await refreshFileDocument(documentWorkspace, path, openedLifetime)
               }
               return true
             } catch (error) {
@@ -11354,13 +11455,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       }
     }
   },
-  async attachPersistedFileDocument(workspaceId, path) {
+  async attachPersistedFileDocument(workspaceId, path, view) {
     const sourceFilesInputs = ensureOriginalSourceFilesInput(get(), workspaceId, currentCoreSpatialGraph())
     if (sourceFilesInputs !== get().sourceFilesInputs) {
       set({ sourceFilesInputs })
       await get().resolveFilesSource(workspaceId)
     }
-    await loadPersistedFileDocument(workspaceId, path)
+    await loadPersistedFileDocument(view ? fileDocumentWorkspace(view.surface) : workspaceId, path, undefined, undefined, view)
   },
   clearDocumentRevealTarget(key) {
     set((state) => {
@@ -12223,11 +12324,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     if (!surface) return
     const key = fileDocumentKey(surface), lifetime = documentLifetime(key), original = state.documents[key]
     if (!original?.noteEditing?.attempt) return
-    const noteId = original.noteEditing.attempt.noteId
-    const resource = watchWorkspaceFileResource(surface.workspaceId, { hostId: original.noteEditing.attempt.resource.hostId, path: original.noteEditing.attempt.resource.workspacePath })
+    const attempt = original.noteEditing.attempt, noteId = attempt.noteId
+    const scope = fileDocumentWorkspace(surface)
+    const resource = watchWorkspaceFileResource(scope, attempt.source ? originalSpaceWorkspace(state, scope, currentCoreSpatialGraph())
+      : { hostId: attempt.resource.hostId, path: attempt.resource.workspacePath })
     try {
       await afterNoteComposition(key)
-      const observed = await api.files.read(surface.workspaceId, surface.path)
+      if (!resource.current() || documentLifetime(key) !== lifetime) throw Error('The original Note resource changed. Its request and draft are retained.')
+      const observed = await readWorkspaceFileDocument(scope, surface.path, attempt.source, undefined, retainedSshFileTarget(state, key), { tabId, surface })
       await afterNoteComposition(key)
       if (!resource.current() || documentLifetime(key) !== lifetime) throw Error('The original Note resource changed. Its request and draft are retained.')
       const header = observed.status === 'read' ? readNoteMarkdownHeader(observed.document.content) : undefined
@@ -12235,7 +12339,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       set(current => {
         const document = current.documents[key]
         if (document?.noteEditing?.attempt?.operationId !== original.noteEditing!.attempt!.operationId) return current
-        const next = reduceDocumentReloaded(current, surface.workspaceId, surface.path, observed.document)
+        const next = reduceDocumentReloaded(current, scope, surface.path, observed.document)
         return { ...next, retainedDocumentDrafts: { ...next.retainedDocumentDrafts, [key]: [...current.retainedDocumentDrafts[key] ?? [], document] },
           savingDocuments: { ...current.savingDocuments, [key]: false } }
       })
@@ -12246,12 +12350,13 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const surface = fileSurface(state.tabs[tabId], regionId)
       if (!surface) return state
       const key = fileDocumentKey(surface), document = state.documents[key]
-      const resource = state.config?.workspaces.find(item => item.id === surface.workspaceId)
+      const resource = originalSpaceWorkspace(state, fileDocumentWorkspace(surface), currentCoreSpatialGraph())
       if (!document || document.content !== incoming || displayed === incoming || resource?.hostId !== expected.hostId || resource.path !== expected.path) return state
       const shown = readNoteMarkdownHeader(displayed), target = readNoteMarkdownHeader(incoming)
       if (shown.status !== 'valid' || target.status !== 'valid' || shown.noteId !== target.noteId) return state
       const drafts = state.retainedDocumentDrafts[key] ?? []
-      const candidate: FileDocument = action === 'retain' ? { path: surface.path, content: displayed, revision: document.revision } : document
+      const candidate: FileDocument = action === 'retain' ? { path: surface.path, content: displayed, revision: document.revision,
+        ...(document.readSource ? { readSource: document.readSource } : {}) } : document
       const retained = drafts.some(draft => draft.content === candidate.content && draft.noteEditing?.attempt?.operationId === candidate.noteEditing?.attempt?.operationId && draft.noteEditing?.input === candidate.noteEditing?.input) ? drafts : [...drafts, candidate]
       const next = action === 'retain' ? state : reduceDocumentContent(state, tabId, displayed, regionId)
       return { ...next, ...(action === 'keep-displayed' && document.noteEditing?.input ? { documents: { ...next.documents, [key]: { ...next.documents[key]!, noteEditing: { ...next.documents[key]!.noteEditing, input: undefined } } } } : {}),
@@ -12264,7 +12369,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     const key = fileDocumentKey(surface), input = get().documents[key]?.noteEditing?.input
     if (!input) return
     set(state => ({ documents: { ...state.documents, [key]: { ...state.documents[key]!, noteEditing: { ...state.documents[key]!.noteEditing, input: { ...input, phase: 'mapping' as const } } } } }))
-    await drainNoteInput(surface.workspaceId, surface.path)
+    await drainNoteInput(fileDocumentWorkspace(surface), surface.path)
   },
   updateNoteDocument: updateNoteInput,
   observeNoteFile(target, occurrence, load = true) {
@@ -12424,22 +12529,23 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           retainedDocumentDrafts: { ...state.retainedDocumentDrafts, [key]: [...state.retainedDocumentDrafts[key] ?? [], document] },
           documentGenerations: { ...state.documentGenerations, [key]: (state.documentGenerations[key] ?? 0) + 1 }, documentIssues: issues }
       })
-      await refreshFileDocument(surface.workspaceId, surface.path, lifetime)
+      await refreshFileDocument(fileDocumentWorkspace(surface), surface.path, lifetime)
       return
     }
     if (issue?.kind === 'write-unknown' || get().documents[key]?.noteEditing?.attempt) {
       if (get().savingDocuments[key]) return
       const checkedLifetime = documentLifetime(key)
-      set(state => reduceDocumentSaving(state, surface.workspaceId, surface.path, true))
-      try { await refreshFileDocument(surface.workspaceId, surface.path) }
-      finally { if (documentLifetime(key) === checkedLifetime && get().documents[key]) set(state => reduceDocumentSaving(state, surface.workspaceId, surface.path, false)) }
+      set(state => reduceDocumentSaving(state, fileDocumentWorkspace(surface), surface.path, true))
+      try { await refreshFileDocument(fileDocumentWorkspace(surface), surface.path) }
+      finally { if (documentLifetime(key) === checkedLifetime && get().documents[key]) set(state => reduceDocumentSaving(state, fileDocumentWorkspace(surface), surface.path, false)) }
       return
     }
-    const sshProblem = originalSshFileProblem(get(), surface.workspaceId, surface.path)
+    const view = { tabId, surface }
+    const sshProblem = originalSshFileProblem(get(), fileDocumentWorkspace(surface), surface.path, view)
     if (!get().documents[key] && (issue?.kind === 'binary' || issue?.kind === 'read-error' || sshProblem)) {
       if (sshProblem === ORIGINAL_FILE_HOST_CHANGED) return
       const explicitTarget = sshProblem === ORIGINAL_SSH_FILE_UNCONFIRMED
-        ? workspaceSshFileTarget(get().config, get().config?.workspaces.find(workspace => workspace.id === surface.workspaceId))
+        ? workspaceSshFileTarget(get().config, get().config?.workspaces.find(workspace => workspace.id === fileDocumentWorkspace(surface)))
         : retainedSshFileTarget(get(), key)
       // Re-read the same existing File owner; changing format must not require closing its Tab.
       advanceDocumentLifetime(key)
@@ -12448,12 +12554,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         delete issues[key]
         return { documentIssues: issues }
       })
-      await loadPersistedFileDocument(surface.workspaceId, surface.path, undefined, explicitTarget)
+      await loadPersistedFileDocument(fileDocumentWorkspace(surface), surface.path, undefined, explicitTarget, view)
       return
     }
     if (issue?.kind === 'changed') {
       set(state => {
-        const next = reduceDocumentReloaded(state, surface.workspaceId, surface.path, issue.observed)
+        const next = reduceDocumentReloaded(state, fileDocumentWorkspace(surface), surface.path, issue.observed)
         if (!issue.noteMerge?.observedIsDraft) return next
         const previous = state.documents[key]!, baseline = previous.noteEditing?.baseline
         return { ...next, documents: { ...next.documents, [key]: { ...next.documents[key]!,
@@ -12467,11 +12573,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // an active composition has input that is not yet in its buffer witness.
       if (hasNoteComposition(key) || get().savingDocuments[key]) return
       advanceDocumentLifetime(key)
-      set((state) => reduceFileDelete(state, surface.workspaceId, surface.path))
-      await api.files.unobserve(surface.workspaceId, surface.path)
+      set((state) => reduceFileDelete(state, fileDocumentWorkspace(surface), surface.path))
+      await api.files.unobserve(fileDocumentWorkspace(surface), surface.path)
       return
     }
-    await get().refreshDocument(surface.workspaceId, surface.path)
+    await get().refreshDocument(fileDocumentWorkspace(surface), surface.path)
   },
   async refreshDocument(workspaceId, path) {
     await refreshFileDocument(workspaceId, path)
