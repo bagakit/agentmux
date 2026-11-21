@@ -7,6 +7,13 @@ export function acceptsAntigravityV1VersionTwo(result: Readonly<Record<string, u
     typeof result.agentCapabilities === 'object' && result.agentCapabilities !== null && !Array.isArray(result.agentCapabilities)
 }
 
+/** AGY reserves this native toolCallId namespace for choice interactions. */
+export function isAntigravityQuestionToolCall(id: string): boolean {
+  return id.startsWith('interaction_') && id.length > 'interaction_'.length
+}
+
+import type { ProviderHookServices } from '../hook-services.js'
+
 export const antigravityAcp = {
   protocolId: 'antigravity-acp.v1',
   launch(args: readonly string[], env: Record<string, string>) {

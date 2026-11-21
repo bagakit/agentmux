@@ -6,7 +6,7 @@ import { isAbsolute } from 'node:path'
 import { JSONRPCErrorException } from 'json-rpc-2.0'
 import { acpRecord, initializeAcp, launchAcp, type AcpWireServices } from './acp-process.js'
 import { readAcpHandshake, type AcpV1VersionTwo } from './acp-probe.js'
-import { parseAcpConfiguration, readAcpContextWindow, readAcpPermission, readAcpUpdate } from './acp-events.js'
+import { parseAcpConfiguration, readAcpContextWindow, readAcpInteraction, readAcpUpdate } from './acp-events.js'
 
 export const ACP_ACTOR_TOKEN = 'AGENTMUX_ACP_ACTOR_TOKEN'
 export const ACP_ACTOR_ID = 'AGENTMUX_ACP_ACTOR_ID'
@@ -33,7 +33,7 @@ type ActorActivity = {
   type: 'activity'; operation: 'append'; activityId: string; kind: 'assistant_message' | 'tool_call'
   status: 'streaming' | 'complete' | 'failed'; title: string; content?: string
 }
-type ActorEvent = ActorActivity | NonNullable<ReturnType<typeof readAcpPermission>> |
+type ActorEvent = ActorActivity | NonNullable<ReturnType<typeof readAcpInteraction>> |
   { type: 'configuration'; snapshot: AgentConfigurationSnapshot } |
   { type: 'context-window'; context: NonNullable<ReturnType<typeof readAcpContextWindow>> } |
   { type: 'permission-settled'; requestId: string } | { type: 'observation-gap' } |
@@ -43,7 +43,7 @@ type Permission = {
   nativeId: string | number
   turnId: string
   dispatch?: Promise<void>
-  record: EventEnvelope & { event: Extract<ActorEvent, { type: 'permission' }> }
+  record: EventEnvelope & { event: Extract<ActorEvent, { type: 'permission' | 'question' }> }
 }
 
 type ActorIdentity = { actorId: string; lifecycleOperationId: string; processId: number }
@@ -51,6 +51,7 @@ export type AcpActorPlan = { command: string; args: string[]; cwd: string; resum
 type AcpActorOptions = {
   locateTranscript?: (sessionId: string) => string | undefined
   acceptsV1VersionTwo?: AcpV1VersionTwo
+  isQuestionToolCall?: (id: string) => boolean
 }
 type AcpActorSnapshot = { state: 'initializing' } |
   { state: 'ready'; sessionId: string; promptImages: boolean; transcriptPath?: string; activePromptId?: string } |
@@ -260,7 +261,7 @@ export function createAcpActor(services: AcpWireServices & {
       if (!turn || turn.result) return false
       if (method === 'session/request_permission' && id !== undefined && id !== null) {
         if ([...pending.values()].some(item => item.nativeId === id)) return true
-        const event = readAcpPermission(params, snapshot.sessionId, randomUUID())
+        const event = readAcpInteraction(params, snapshot.sessionId, randomUUID(), options.isQuestionToolCall)
         if (!event) return false
         if (Buffer.byteLength(JSON.stringify(event)) > 120 * 1024) return false
         const item = { nativeId: id, turnId: turn.requestId, record: { event, observedAt: Date.now() } }

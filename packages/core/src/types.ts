@@ -1867,6 +1867,13 @@ export type AgentMuxAcpEvent =
   | { type: 'context-window'; context: AgentContextWindow }
   | { type: 'configuration'; snapshot: import('./agent-configuration.js').AgentConfigurationSnapshot }
   | {
+      type: 'question'
+      requestId: string
+      nativeToolCallId: string
+      title: string
+      options: AgentMuxQuestionOption[]
+    }
+  | {
       type: 'permission'
       requestId: string
       nativeToolCallId?: string

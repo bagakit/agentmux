@@ -1621,7 +1621,7 @@ export class AgentMuxClient {
           const next = await this.clearPendingInteraction({ agentSessionId: request.agentSessionId, run: request.evidence.run }, request.id, request)
           this.publishSession(next)
         },
-        onRetainedPermissionSettled: async (agentSessionId, requestId, evidence) => {
+        onRetainedInteractionSettled: async (agentSessionId, requestId, evidence) => {
           if (evidence.source !== 'acp' || !evidence.run) return
           const session = this.registry.findByRun(evidence.run)
           const request = session?.pendingInteraction?.request
@@ -2848,7 +2848,7 @@ export class AgentMuxClient {
       if (canonical) {
         if (canonical.agentSessionId !== agentSessionId) throw new AgentMuxError(
           'The original Session metadata belongs to another identity. Existing Runs are retained.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
-        if (await this.acp.refreshPendingPermission(agentSessionId, canonical.run)) {
+        if (await this.acp.refreshPendingInteraction(agentSessionId, canonical.run)) {
           await this.registry.readMetadata(agentSessionId, session => { canonical = session })
           if (!canonical) return null
         }
@@ -9567,9 +9567,6 @@ export class AgentMuxClient {
     }
     const response = normalizeAgentInteractionResponse(pending.request, input.response)
     if (pending.request.evidence.source === 'acp') {
-      if (response.kind !== 'permission') {
-        throw new AgentMuxError('ACP question responses are unsupported.', 'AGENT_INTERACTION_UNSUPPORTED')
-      }
       await context?.assertCurrent?.()
       const claim: { respond?: () => Promise<void> } = {}
       await this.updateExactAgentSession(input.agentSessionId, input.expectedRun, current => {
@@ -9578,11 +9575,11 @@ export class AgentMuxClient {
         if (!receipt) throw new AgentMuxError('The original ACP response operation is unavailable.', 'UNKNOWN_AGENT_INTERACTION')
         if (receipt.delivery !== 'saved' || receipt.nativeCompleted) return current
         const request = current.pendingInteraction?.request
-        if (request?.kind !== 'permission' || !isDeepStrictEqual(agentInteractionRequestTarget(request), receipt.expectedRequest) ||
+        if (request?.evidence.source !== 'acp' || !isDeepStrictEqual(agentInteractionRequestTarget(request), receipt.expectedRequest) ||
             !sameNativeHandle(current.nativeHandle, canonical.nativeHandle))
-          throw new AgentMuxError('The exact original ACP permission callback is unavailable.', 'AGENT_INTERACTION_UNCONFIRMED')
+          throw new AgentMuxError('The exact original ACP interaction callback is unavailable.', 'AGENT_INTERACTION_UNCONFIRMED')
         context?.requestSignal?.throwIfAborted()
-        claim.respond = this.acp.preparePermissionResponse(request, response.decision)
+        claim.respond = this.acp.prepareInteractionResponse(request, response)
         return interactionReceiptPatch(current, input.operationId, { delivery: 'unknown' })
       })
       if (!claim.respond) return
@@ -10509,7 +10506,7 @@ export class AgentMuxClient {
     const frontend = this.terminalFrontendWatches.get(session.agentSessionId)?.frontend
     if (frontend && sameRun(frontend.run, session.run)) projected.terminalFrontend = structuredClone(frontend)
     const pending = projected.pendingInteraction
-    if (pending?.request.evidence.source === 'acp' && !this.acp.hasPendingPermission(pending.request)) {
+    if (pending?.request.evidence.source === 'acp' && !this.acp.hasPendingInteraction(pending.request)) {
       pending.request.responseUnavailableReason = 'The original ACP binding is unavailable to this reader. The request and any unknown response were retained; inspect the original operation or use its original connection.'
     }
     if (pending) {
@@ -12174,7 +12171,7 @@ export class AgentMuxClient {
       if (existing) {
         if (isDeepStrictEqual(agentInteractionRequestTarget(existing.request), agentInteractionRequestTarget(request))) return current
         if (existing.request.evidence.source !== 'acp' || request.evidence.source !== 'acp' ||
-            this.acp.hasPendingPermission(existing.request) || !this.acp.hasPendingPermission(request)) {
+            this.acp.hasPendingInteraction(existing.request) || !this.acp.hasPendingInteraction(request)) {
           throw new AgentMuxError('Another Agent interaction is already pending.', 'AGENT_INTERACTION_BUSY')
         }
       }

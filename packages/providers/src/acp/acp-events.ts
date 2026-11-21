@@ -10,22 +10,34 @@ const permissionKinds = new Map<string, ChoiceKind>([
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
 
 /** The actor retains the exact native RPC ID alongside the options until it writes the original response. */
-export function readAcpPermission(params: unknown, sessionId: string, requestId: string) {
+export function readAcpInteraction(params: unknown, sessionId: string, requestId: string, isQuestionToolCall?: (id: string) => boolean) {
   const request = acpRecord(params)
   if (request?.sessionId !== sessionId || !Array.isArray(request.options) || request.options.length === 0) return null
   const tool = acpRecord(request.toolCall)
   if (!nonempty(tool?.toolCallId)) return null
-  const choices: Array<{ id: string; label: string; kind: ChoiceKind }> = []
+  const question = isQuestionToolCall?.(tool.toolCallId) === true
+  const choices: Array<{ id: string; label: string }> = []
+  const permissions: Array<{ id: string; label: string; kind: ChoiceKind }> = []
   const seen = new Set<string>()
   for (const item of request.options) {
     const option = acpRecord(item)
-    const kind = typeof option?.kind === 'string' ? permissionKinds.get(option.kind) : undefined
-    if (!kind || !nonempty(option?.optionId) || !nonempty(option.name) || seen.has(option.optionId)) return null
+    if (!nonempty(option?.optionId) || typeof option.name !== 'string' || seen.has(option.optionId)) return null
     seen.add(option.optionId)
-    choices.push({ id: option.optionId, label: option.name, kind })
+    const choice = { id: option.optionId, label: option.name }
+    if (question) choices.push({ ...choice, label: nonempty(choice.label) ? choice.label : choice.id })
+    else {
+      const kind = typeof option.kind === 'string' ? permissionKinds.get(option.kind) : undefined
+      if (!kind || !nonempty(choice.label)) return null
+      permissions.push({ ...choice, kind })
+    }
+  }
+  if (question) return {
+    type: 'question' as const, requestId, nativeToolCallId: tool.toolCallId,
+    title: nonempty(tool.title) ? tool.title : 'Choose an option.',
+    options: choices
   }
   return { type: 'permission' as const, requestId, nativeToolCallId: tool.toolCallId,
-    title: nonempty(tool.title) ? tool.title : 'Agent permission', options: choices }
+    title: nonempty(tool.title) ? tool.title : 'Agent permission', options: permissions }
 }
 
 function toolStatus(value: unknown): 'streaming' | 'complete' | 'failed' | undefined {
