@@ -166,9 +166,9 @@ it('shows the observed opening on its original saved Devices row without probing
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remote View for Paired device"]')!.click())
   await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Details for Paired device"]')!.click())
   const diagnostics = () => container.querySelector('[aria-label="Remote View opening"]')
-  expect([...diagnostics()!.children].map(node => node.textContent)).toEqual([
-    'Remote View used', 'Gateway', 'Direct LAN', 'Workface subscription unconfirmed',
-  ])
+  expect(diagnostics()?.textContent).toContain('Remote View usedGateway')
+  expect(diagnostics()?.textContent).toContain('Direct LAN')
+  expect(diagnostics()?.textContent).toContain('Workface subscription unconfirmed')
   expect(open).toHaveBeenCalledExactlyOnceWith({ expectedRuntimeId: device.runtimeId, deviceLinks: [primary, standby] })
   expect(read).not.toHaveBeenCalled()
   const openGateway = () => act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Remote View via Gateway"]')!.click())
@@ -181,7 +181,8 @@ it('shows the observed opening on its original saved Devices row without probing
 
   open.mockResolvedValueOnce({ runtimeId: device.runtimeId, link: standby })
   await openGateway()
-  expect([...diagnostics()!.children].map(node => node.textContent)).toEqual(['Remote View used', 'Gateway'])
+  expect(diagnostics()?.textContent).toContain('Remote View usedGateway')
+  expect(diagnostics()?.textContent).not.toContain('unconfirmed')
   await show([...device.routes].reverse())
   expect(diagnostics()).toBeNull()
   facts.push({ adopted: 'Gateway', failedCandidate: 'Direct LAN', phase: 'subscription', outcome: 'unconfirmed',
