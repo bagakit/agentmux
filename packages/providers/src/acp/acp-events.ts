@@ -10,7 +10,7 @@ const permissionKinds = new Map<string, ChoiceKind>([
 const nonempty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
 
 /** The actor retains the exact native RPC ID alongside the options until it writes the original response. */
-export function readAntigravityPermission(params: unknown, sessionId: string, requestId: string) {
+export function readAcpPermission(params: unknown, sessionId: string, requestId: string) {
   const request = acpRecord(params)
   if (request?.sessionId !== sessionId || !Array.isArray(request.options) || request.options.length === 0) return null
   const tool = acpRecord(request.toolCall)
@@ -38,7 +38,7 @@ function toolStatus(value: unknown): 'streaming' | 'complete' | 'failed' | undef
 }
 
 /** Unknown and foreign notifications grant no write, status, readiness or permission facts. */
-export function readAntigravityUpdate(params: unknown, sessionId: string) {
+export function readAcpUpdate(params: unknown, sessionId: string) {
   const notification = acpRecord(params)
   if (notification?.sessionId !== sessionId) return null
   const update = acpRecord(notification.update)
@@ -66,7 +66,7 @@ export function readAntigravityUpdate(params: unknown, sessionId: string) {
 }
 
 /** ACP usage_update carries session context counts. Optional cost is billed separately. */
-export function readAntigravityContextWindow(update: Record<string, unknown>) {
+export function readAcpContextWindow(update: Record<string, unknown>) {
   const { used, size } = update
   if (typeof used !== 'number' || !Number.isSafeInteger(used) || used < 0 ||
       typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) return undefined
@@ -81,7 +81,7 @@ type NativeConfigurationOption = { id: string; name: string; description?: strin
   { type: 'boolean'; currentValue: boolean }
 )
 
-export function readAntigravityConfiguration(value: unknown): NativeConfigurationOption[] | undefined {
+export function parseAcpConfiguration(value: unknown): NativeConfigurationOption[] | undefined {
   if (!Array.isArray(value) || value.length > 256) return undefined
   const options: NativeConfigurationOption[] = []
   const ids = new Set<string>()

@@ -3,6 +3,13 @@ import { ANTIGRAVITY_LAUNCH_OPTIONS } from './launch-options.js'
 
 import type { ProviderHookServices } from '../hook-services.js'
 
+export const antigravityAcp = {
+  protocolId: 'antigravity-acp.v1',
+  launch(args: readonly string[], env: Record<string, string>) {
+    return { args: ['acp', ...args], env: { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } }
+  }
+}
+
 export const ANTIGRAVITY_HOOK_EVENTS = [
   'SessionStart', 'UserPromptSubmit', 'PreInvocation', 'PostInvocation', 'PreToolUse', 'PostToolUse', 'Stop'
 ] as const

@@ -442,8 +442,8 @@ export class AgentSessionRunLifecycle {
         throw new AgentMuxError('The original retired native identity is unavailable on this Host.', 'AGENT_RESUME_UNAVAILABLE')
       }
       const retiredChoices = retirement?.originalLaunchOptions
-      const retiredAcp = retirement?.history && this.ports.providers.providers.get(retirement.history.providerId).managedAcp?.launchOption
-      const retainedAcpChoices = retiredAcp && retiredChoices?.[retiredAcp.id] === retiredAcp.choiceId ? retiredChoices : undefined
+      const retiredAcp = retirement?.history && this.ports.providers.providers.get(retirement.history.providerId).managedAcp
+      const retainedAcpChoices = retiredAcp?.selects(retiredChoices) ? retiredChoices : undefined
       const reopenedOptions = reopening?.launchOptions || retainedAcpChoices ? { ...retainedAcpChoices, ...reopening?.launchOptions } : undefined
       const current = previous ?? {
         ...retirement!.history!, kind: 'agent' as const, agentSessionId: retirement!.agentSessionId,

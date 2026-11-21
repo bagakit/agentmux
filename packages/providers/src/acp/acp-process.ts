@@ -14,7 +14,7 @@ export type AcpWireServices = {
   }
 }
 
-export class AntigravityAcpTransportFailure extends Error {
+export class AcpTransportFailure extends Error {
   constructor(readonly reason: AcpProbeFailureReason) { super(reason) }
 }
 
@@ -24,16 +24,17 @@ export function acpRecord(value: unknown): Record<string, unknown> | undefined {
 
 /** This holds the sole ACP pipes for one original child. Losing a consumer does not close them. */
 type NativeFrame = { method: string; params: unknown; id?: JSONRPCID }
+type WriteReceipt = { resolve(): void; reject(error: unknown): void }
 
-export function launchAntigravityAcp({ observeRead, AgentMuxRpcLines, isRpcId, rpcEncode }: AcpWireServices, options: {
+export function launchAcp({ observeRead, AgentMuxRpcLines, isRpcId, rpcEncode }: AcpWireServices, options: {
   command: string; args: readonly string[]; cwd: string; env: NodeJS.ProcessEnv
   onNativeFrame?(frame: NativeFrame): boolean
 }) {
-  const child = spawn(options.command, ['acp', ...options.args], {
-    cwd: options.cwd, env: { ...options.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }, stdio: ['pipe', 'pipe', 'ignore']
+  const child = spawn(options.command, [...options.args], {
+    cwd: options.cwd, env: options.env, stdio: ['pipe', 'pipe', 'ignore']
   })
   const transport = new AbortController()
-  const failure = (reason: AcpProbeFailureReason) => transport.abort(new AntigravityAcpTransportFailure(reason))
+  const failure = (reason: AcpProbeFailureReason) => transport.abort(new AcpTransportFailure(reason))
   const unavailable = () => failure('transport-closed')
   let started = false
   const ready = once(child, 'spawn').then(() => { started = true })
@@ -50,29 +51,33 @@ export function launchAntigravityAcp({ observeRead, AgentMuxRpcLines, isRpcId, r
       else resolve()
     })
   })
-  const client = new JSONRPCClient(write)
+  const client = new JSONRPCClient<WriteReceipt | undefined>((value, receipt) => {
+    const sending = write(value)
+    if (receipt) void sending.then(receipt.resolve, receipt.reject)
+    return sending
+  })
   const frames = new AgentMuxRpcLines()
   child.stdout.on('data', (chunk: Buffer) => {
     if (transport.signal.aborted) return
     try {
       frames.accept(chunk, value => {
         const message = acpRecord(value)
-        if (!message || message.jsonrpc !== '2.0') throw new AntigravityAcpTransportFailure('invalid-response')
+        if (!message || message.jsonrpc !== '2.0') throw new AcpTransportFailure('invalid-response')
         if (typeof message.method === 'string') {
-          if (Object.hasOwn(message, 'id') && !isRpcId(message.id)) throw new AntigravityAcpTransportFailure('invalid-response')
+          if (Object.hasOwn(message, 'id') && !isRpcId(message.id)) throw new AcpTransportFailure('invalid-response')
           const id = isRpcId(message.id) ? message.id : undefined
           const handled = options.onNativeFrame?.({ method: message.method, params: message.params, ...(id === undefined ? {} : { id }) })
           if (!handled && id !== undefined) void write(createJSONRPCErrorResponse(id, -32601, 'ACP client method is unavailable.')).catch(unavailable)
           return
         }
         if (!Object.hasOwn(message, 'id') || !isRpcId(message.id) || Object.hasOwn(message, 'result') === Object.hasOwn(message, 'error')) {
-          throw new AntigravityAcpTransportFailure('invalid-response')
+          throw new AcpTransportFailure('invalid-response')
         }
         if (Object.hasOwn(message, 'result')) client.receive({ jsonrpc: '2.0', id: message.id, result: message.result })
         else {
           const error = acpRecord(message.error)
           if (typeof error?.code !== 'number' || !Number.isSafeInteger(error.code) || typeof error.message !== 'string') {
-            throw new AntigravityAcpTransportFailure('invalid-response')
+            throw new AcpTransportFailure('invalid-response')
           }
           // Error bodies can contain account details or credentials.
           client.receive(createJSONRPCErrorResponse(message.id, error.code, 'The original ACP request was refused.'))
@@ -93,6 +98,13 @@ export function launchAntigravityAcp({ observeRead, AgentMuxRpcLines, isRpcId, r
     transport.signal.throwIfAborted()
     return observeRead(Promise.resolve(client.requestAdvanced({ jsonrpc: '2.0', id, method, params }, undefined)), transport.signal)
   }
+  const dispatchWithId = (id: string, method: string, params: Record<string, unknown>) => {
+    transport.signal.throwIfAborted()
+    let receipt!: WriteReceipt
+    const written = new Promise<void>((resolve, reject) => { receipt = { resolve, reject } })
+    const response = client.requestAdvanced({ jsonrpc: '2.0', id, method, params }, receipt)
+    return { written: observeRead(written, transport.signal), response: observeRead(Promise.resolve(response), transport.signal) }
+  }
   const cancel = async (sessionId: string): Promise<void> => {
     transport.signal.throwIfAborted()
     await write({ jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } })
@@ -102,7 +114,7 @@ export function launchAntigravityAcp({ observeRead, AgentMuxRpcLines, isRpcId, r
     await write({ jsonrpc: '2.0', id, result })
   }
   let shutdown: Promise<void> | undefined
-  return { ready, closed, request, requestWithId, cancel, respond, close: () => shutdown ??= (async () => {
+  return { ready, closed, request, requestWithId, dispatchWithId, cancel, respond, close: () => shutdown ??= (async () => {
     unavailable()
     client.rejectAllPendingRequests('The scoped ACP client has closed.')
     child.stdin.end()
@@ -113,7 +125,7 @@ export function launchAntigravityAcp({ observeRead, AgentMuxRpcLines, isRpcId, r
   })() }
 }
 
-export async function initializeAntigravityAcp(process: Pick<ReturnType<typeof launchAntigravityAcp>, 'request'>, signal?: AbortSignal,
+export async function initializeAcp(process: Pick<ReturnType<typeof launchAcp>, 'request'>, signal?: AbortSignal,
   clientCapabilities: Record<string, unknown> = {}): Promise<unknown> {
   return await process.request('initialize', { protocolVersion: 1, clientCapabilities, clientInfo: { name: 'agentmux', version: '1' } }, signal)
 }

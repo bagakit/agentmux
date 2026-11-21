@@ -24,7 +24,10 @@ export const BUILT_IN_AGENT_PROVIDER_IDS = [
   'kimi',
   'droid',
   'copilot',
-  'opencode'
+  'opencode',
+  'dsh',
+  'kiro',
+  'omp'
 ] as const
 
 export type BuiltInAgentProviderId = (typeof BUILT_IN_AGENT_PROVIDER_IDS)[number]
@@ -61,7 +64,10 @@ export const BUILT_IN_AGENT_LABELS = {
   kimi: 'Kimi',
   droid: 'Droid',
   copilot: 'Copilot',
-  opencode: 'OpenCode'
+  opencode: 'OpenCode',
+  dsh: 'DeepSeek Harness',
+  kiro: 'Kiro CLI',
+  omp: 'Oh My Pi'
 } as const satisfies Record<BuiltInAgentProviderId, string>
 
 /**

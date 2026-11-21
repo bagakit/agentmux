@@ -223,7 +223,7 @@ export type AgentProviderSessionStatusObservationContext = AgentProviderSessionS
 
 export type AgentProviderManagedAcp = {
   protocolId: string
-  launchOption: { id: string; choiceId: string }
+  selects(choices: LaunchOptionSelection | undefined): boolean
   attach(context: AgentProviderNativeInputContext & { waitForReady?: true }): Promise<import('./acp-adapter.js').AgentMuxAcpBinding>
   prepareInput?(context: AgentProviderNativeInputContext, plan: AgentNativePromptInputPlan, input: { hasImages: boolean }): Promise<AgentProviderPreparedNativeInput>
   interrupt?(context: AgentProviderNativeInputContext, nativeSessionId: string, expectedRequestId?: string): Promise<void>
@@ -447,7 +447,8 @@ function assertProviderContributions(contribution: AgentProviderDefinition | Age
   assertManagedHookContribution(contribution)
   const { catalog } = contribution
   if (contribution.managedAcp && (catalog.acpStrategy.kind !== 'adapter' || !contribution.prepareManagedLaunch ||
-      typeof contribution.managedAcp.attach !== 'function' || !contribution.managedAcp.protocolId)) {
+      typeof contribution.managedAcp.attach !== 'function' || typeof contribution.managedAcp.selects !== 'function' ||
+      !contribution.managedAcp.protocolId)) {
     throw new AgentMuxError('Managed ACP requires a matching adapter, launch and observation contribution.', 'INVALID_AGENT_PROVIDER')
   }
   if ('id' in contribution && (contribution.id !== catalog.id || contribution.label !== catalog.label ||

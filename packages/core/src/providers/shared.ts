@@ -137,7 +137,10 @@ export const HOOK_COMMAND_TIMEOUT_FIELD = {
   kimi: null,
   droid: 'timeout',
   copilot: 'timeoutSec',
-  opencode: null
+  opencode: null,
+  dsh: null,
+  kiro: null,
+  omp: null
 } as const satisfies Record<BuiltInAgentProviderId, 'timeout' | 'timeoutSec' | null>
 
 /** 会写命令级 hook 超时的 Provider（映射值非 `null` 的那几家）。 */

@@ -96,9 +96,9 @@
       "types": "./dist/grok/session-status.d.ts",
       "import": "./dist/grok/session-status.js"
     },
-    "./antigravity/acp-probe": {
-      "types": "./dist/antigravity/acp-probe.d.ts",
-      "import": "./dist/antigravity/acp-probe.js"
+    "./acp/acp-probe": {
+      "types": "./dist/acp/acp-probe.d.ts",
+      "import": "./dist/acp/acp-probe.js"
     },
     "./droid/native-history": {
       "types": "./dist/droid/native-history.d.ts",
@@ -168,9 +168,9 @@
       "types": "./dist/codex/native-catalog.d.ts",
       "import": "./dist/codex/native-catalog.js"
     },
-    "./antigravity/acp-actor": {
-      "types": "./dist/antigravity/acp-actor.d.ts",
-      "import": "./dist/antigravity/acp-actor.js"
+    "./acp/acp-actor": {
+      "types": "./dist/acp/acp-actor.d.ts",
+      "import": "./dist/acp/acp-actor.js"
     },
     "./pi/provider": {
       "types": "./dist/pi/provider.d.ts",
@@ -291,6 +291,18 @@
     "./codex/provider": {
       "types": "./dist/codex/provider.d.ts",
       "import": "./dist/codex/provider.js"
+    },
+    "./dsh/provider": {
+      "types": "./dist/dsh/provider.d.ts",
+      "import": "./dist/dsh/provider.js"
+    },
+    "./kiro/provider": {
+      "types": "./dist/kiro/provider.d.ts",
+      "import": "./dist/kiro/provider.js"
+    },
+    "./omp/provider": {
+      "types": "./dist/omp/provider.d.ts",
+      "import": "./dist/omp/provider.js"
     }
   },
   "files": [

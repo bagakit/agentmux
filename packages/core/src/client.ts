@@ -5145,7 +5145,12 @@ export class AgentMuxClient {
       session = this.projectSession(this.requireAgentSession(agentSessionId))
     }
     const projectedRun = this.projectRun(run, session)
-    const capabilities = { ...this.providers.get(session.providerId).catalog.capabilities }
+    const provider = this.providers.get(session.providerId)
+    const capabilities = { ...provider.catalog.capabilities }
+    if (session.structuredPromptInput && this.acp.hasBinding(session.agentSessionId, session.run)) {
+      capabilities.timeline = 'streaming'
+      capabilities.permission = 'respond'
+    }
     // 三条轴的观察合同：语义活性优先取 Session 自己声明的 semanticStatus（它带 native-hook/acp 来源，
     // 以及那条声明的观察时刻）；缺席时如实退回进程投影这条中性事实（source `run-process`），绝不伪造一条
     // 活动声明。就绪性读 pendingInteraction（卡在待答请求上）与终端能力降级（握手未确认）。
@@ -6594,8 +6599,7 @@ export class AgentMuxClient {
         throw executorUnavailableError(provider.label, capability)
       }
       const originalExecutable = plan.command
-      const acpSelection = provider.managedAcp?.launchOption
-      if (input.toolExecution && acpSelection && input.launchOptions?.[acpSelection.id] === acpSelection.choiceId) throw new AgentMuxError(
+      if (input.toolExecution && provider.managedAcp?.selects(input.launchOptions)) throw new AgentMuxError(
         'This original structured ACP launch has no split tool execution channel.', 'AGENT_ACP_TOOL_EXECUTION_UNAVAILABLE')
       const managedLaunch = input.toolExecution
         ? { plan: await this.prepareToolExecutionLaunch(provider, plan, input.toolExecution, input.workspacePath, agentSessionId, { lifecycleOperationId, capability: invocationCapability }) }

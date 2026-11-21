@@ -1,13 +1,16 @@
+import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
-import { createAntigravityAcpActor } from '@agentmux/providers/antigravity/acp-actor'
-import { AgentMuxError } from '../errors.js'
-import { observeRead } from '../observation-read.js'
-import { AgentMuxRpcLines, isRpcId, rpcEncode } from '../public-rpc-frame.js'
-
-export const antigravityAcpFraming = { observeRead, AgentMuxRpcLines, isRpcId, rpcEncode }
-export const antigravityAcpActor = createAntigravityAcpActor({ ...antigravityAcpFraming, AgentMuxError })
+import { antigravityAcpTranscriptPath } from '@agentmux/providers/antigravity/native-session'
+import { antigravityAcp } from '@agentmux/providers/antigravity/provider'
+import type { AcpActorPlan } from '@agentmux/providers/acp/acp-actor'
+import { acpActor } from './acp-owner.js'
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  try { process.exitCode = await antigravityAcpActor.run(JSON.parse(process.argv[2]!)) }
-  catch { process.exitCode = 1 }
+  try {
+    const plan = JSON.parse(process.argv[2]!) as AcpActorPlan
+    const invocation = antigravityAcp.launch(plan.args, {})
+    Object.assign(process.env, invocation.env)
+    process.exitCode = await acpActor.run({ ...plan, args: invocation.args },
+      sessionId => antigravityAcpTranscriptPath(homedir(), plan.args, sessionId))
+  } catch { process.exitCode = 1 }
 }

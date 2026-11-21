@@ -2,15 +2,12 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { once } from 'node:events'
 import { chmod } from 'node:fs/promises'
 import { createConnection, createServer } from 'node:net'
-import { homedir } from 'node:os'
 import { isAbsolute } from 'node:path'
 import { JSONRPCErrorException } from 'json-rpc-2.0'
-import { acpRecord, initializeAntigravityAcp, launchAntigravityAcp, type AcpWireServices } from './acp-process.js'
-import { readAntigravityAcpHandshake } from './acp-probe.js'
-import { readAntigravityConfiguration, readAntigravityContextWindow, readAntigravityPermission, readAntigravityUpdate } from './acp-events.js'
-import { antigravityAcpTranscriptPath } from './native-session.js'
+import { acpRecord, initializeAcp, launchAcp, type AcpWireServices } from './acp-process.js'
+import { readAcpHandshake } from './acp-probe.js'
+import { parseAcpConfiguration, readAcpContextWindow, readAcpPermission, readAcpUpdate } from './acp-events.js'
 
-export const ANTIGRAVITY_ACP_ACTOR_PROTOCOL = 'antigravity-acp.v1'
 export const ACP_ACTOR_TOKEN = 'AGENTMUX_ACP_ACTOR_TOKEN'
 export const ACP_ACTOR_ID = 'AGENTMUX_ACP_ACTOR_ID'
 export const ACP_ACTOR_LIFECYCLE = 'AGENTMUX_ACP_ACTOR_LIFECYCLE'
@@ -18,7 +15,7 @@ export const ACP_ACTOR_LIFECYCLE = 'AGENTMUX_ACP_ACTOR_LIFECYCLE'
 type ConfigurationCommand = { configId: string; value: string | boolean; expectedRevision: string; requestId: string }
 type AgentConfigurationSnapshot = {
   revision: string
-  options: NonNullable<ReturnType<typeof readAntigravityConfiguration>>
+  options: NonNullable<ReturnType<typeof parseAcpConfiguration>>
 }
 
 type PromptImage = { dataBase64: string; mimeType: string }
@@ -36,9 +33,9 @@ type ActorActivity = {
   type: 'activity'; operation: 'append'; activityId: string; kind: 'assistant_message' | 'tool_call'
   status: 'streaming' | 'complete' | 'failed'; title: string; content?: string
 }
-type ActorEvent = ActorActivity | NonNullable<ReturnType<typeof readAntigravityPermission>> |
+type ActorEvent = ActorActivity | NonNullable<ReturnType<typeof readAcpPermission>> |
   { type: 'configuration'; snapshot: AgentConfigurationSnapshot } |
-  { type: 'context-window'; context: NonNullable<ReturnType<typeof readAntigravityContextWindow>> } |
+  { type: 'context-window'; context: NonNullable<ReturnType<typeof readAcpContextWindow>> } |
   { type: 'permission-settled'; requestId: string } | { type: 'observation-gap' } |
   { type: 'status'; state: 'working' | 'done' | 'waiting' | 'error'; detail?: string }
 type EventEnvelope = { event: ActorEvent; observedAt: number }
@@ -50,7 +47,7 @@ type Permission = {
 }
 
 type ActorIdentity = { actorId: string; lifecycleOperationId: string; processId: number }
-type AcpActorPlan = { command: string; args: string[]; cwd: string; resumeSessionId?: string }
+export type AcpActorPlan = { command: string; args: string[]; cwd: string; resumeSessionId?: string }
 type AcpActorSnapshot = { state: 'initializing' } |
   { state: 'ready'; sessionId: string; promptImages: boolean; transcriptPath?: string; activePromptId?: string } |
   { state: 'authentication-required' | 'initialization-unconfirmed'; stage: 'launch' | 'initialize' | 'session/new' | 'session/load' | 'session/resume' }
@@ -65,6 +62,7 @@ type TurnResult = { state: 'stopped'; stopReason: StopReason } | { state: 'refus
 const stopReasons = new Set<unknown>(['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled'])
 type ActorTurn = {
   requestId: string
+  written: Promise<void>
   completion: Promise<TurnResult>
   result?: TurnResult
   cancel?: Promise<void>
@@ -72,7 +70,7 @@ type ActorTurn = {
   incompleteItems: Set<string>
 }
 
-export function createAntigravityAcpActor(services: AcpWireServices & {
+export function createAcpActor(services: AcpWireServices & {
   AgentMuxError: new (message: string, code: string, detail?: string,
     controlFailure?: { disposition: 'not_applied'; confirmedInputBytes: 0 }) => Error
 }) {
@@ -115,7 +113,7 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
     finally { close() }
   }
 
-  function observeAntigravityAcpActor(identity: ActorIdentity, token: string, sessionId: string,
+  function observeAcpActor(identity: ActorIdentity, token: string, sessionId: string,
     receive: (event: ActorEvent, observedAt: number) => void, lost: (error: Error) => void): () => void {
     return openActorConnection(identity, token, { method: 'session.watch', sessionId }, result => {
       const record = acpRecord(result.record)
@@ -124,20 +122,20 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
     }, lost)
   }
 
-  async function respondAntigravityAcpPermission(identity: ActorIdentity, token: string, sessionId: string,
+  async function respondAcpPermission(identity: ActorIdentity, token: string, sessionId: string,
     requestId: string, decision: PermissionOutcome, signal: AbortSignal): Promise<void> {
     const result = await acpActorCall(identity, token, { method: 'permission.respond', sessionId, requestId, decision }, signal)
     if (result.state !== 'permission-settled' || result.requestId !== requestId) throw new AgentMuxError(
       'The original ACP permission and its offered decision could not be confirmed.', 'UNKNOWN_AGENT_INTERACTION')
   }
 
-  async function readAntigravityAcpConfiguration(identity: ActorIdentity, token: string, sessionId: string, signal: AbortSignal) {
+  async function readAcpConfiguration(identity: ActorIdentity, token: string, sessionId: string, signal: AbortSignal) {
     const result = await acpActorCall(identity, token, { method: 'configuration.inspect', sessionId }, signal)
     if (result.state !== 'configuration') throw unavailable()
     return result.snapshot as AgentConfigurationSnapshot | null
   }
 
-  async function setAntigravityAcpConfiguration(identity: ActorIdentity, token: string, sessionId: string, request: ConfigurationCommand, signal: AbortSignal) {
+  async function setAcpConfiguration(identity: ActorIdentity, token: string, sessionId: string, request: ConfigurationCommand, signal: AbortSignal) {
     const result = await acpActorCall(identity, token, { method: 'configuration.set', sessionId, ...request }, signal)
     if (result.state === 'not-applied') throw new AgentMuxError('The original ACP choice or configuration revision changed.',
       'AGENT_CONFIGURATION_CHANGED', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
@@ -145,7 +143,7 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
     return result.snapshot as AgentConfigurationSnapshot
   }
 
-  async function inspectAntigravityAcpActor(identity: ActorIdentity, token: string, signal: AbortSignal): Promise<AcpActorSnapshot> {
+  async function inspectAcpActor(identity: ActorIdentity, token: string, signal: AbortSignal): Promise<AcpActorSnapshot> {
     const result = await acpActorCall(identity, token, { method: 'session.inspect' }, signal)
     if (result.state === 'initializing') return { state: 'initializing' }
     if (result.state === 'ready' && typeof result.sessionId === 'string' && result.sessionId.trim()) {
@@ -161,26 +159,26 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
     throw unavailable()
   }
 
-  async function submitAntigravityAcpPrompt(identity: ActorIdentity, token: string, command: Omit<Extract<ActorRequest, { method: 'prompt.start' }>, 'method'>, signal: AbortSignal) {
+  async function submitAcpPrompt(identity: ActorIdentity, token: string, command: Omit<Extract<ActorRequest, { method: 'prompt.start' }>, 'method'>, signal: AbortSignal) {
     const result = await acpActorCall(identity, token, { method: 'prompt.start', ...command }, signal)
     if (result.state === 'accepted' && result.requestId === command.requestId) return { outcome: 'admitted' as const, requestId: command.requestId }
     if (result.state === 'busy' || result.state === 'not-applied') return { outcome: 'not-applied' as const, errorCode: result.state === 'busy' ? -32003 : -32602 }
     throw unavailable()
   }
 
-  async function cancelAntigravityAcpPrompt(identity: ActorIdentity, token: string, command: Omit<Extract<ActorRequest, { method: 'prompt.cancel' }>, 'method'>, signal: AbortSignal) {
+  async function cancelAcpPrompt(identity: ActorIdentity, token: string, command: Omit<Extract<ActorRequest, { method: 'prompt.cancel' }>, 'method'>, signal: AbortSignal) {
     const result = await acpActorCall(identity, token, { method: 'prompt.cancel', ...command }, signal)
     if (result.state !== 'stopped' || result.stopReason !== 'cancelled' || result.requestId !== command.requestId) {
       throw new AgentMuxError('The original ACP turn did not confirm cancellation. Its Session and Run are retained.', 'AGENT_ACP_CANCEL_UNCONFIRMED')
     }
   }
 
-  async function runAcpActor(plan: AcpActorPlan): Promise<number> {
+  async function runAcpActor(plan: AcpActorPlan, locateTranscript?: (sessionId: string) => string | undefined): Promise<number> {
     const token = process.env[ACP_ACTOR_TOKEN], actorId = process.env[ACP_ACTOR_ID], lifecycleOperationId = process.env[ACP_ACTOR_LIFECYCLE]
     if (!token || !/^[a-f0-9]{64}$/u.test(token) || !actorId || !lifecycleOperationId) throw unavailable()
     const identity = { actorId, lifecycleOperationId, processId: process.pid }
     let snapshot: AcpActorSnapshot = { state: 'initializing' }
-    let native: ReturnType<typeof launchAntigravityAcp> | undefined
+    let native: ReturnType<typeof launchAcp> | undefined
     let turn: ActorTurn | undefined
     const watches = new Set<(record: EventEnvelope) => void>()
     const observations = new Map<string, EventEnvelope & { bytes: number }>()
@@ -241,7 +239,7 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
       if (method === 'session/update' && id === undefined) {
         const session = acpRecord(params), update = acpRecord(session?.update)
         if (session?.sessionId === snapshot.sessionId && update?.sessionUpdate === 'usage_update') {
-          const context = readAntigravityContextWindow(update)
+          const context = readAcpContextWindow(update)
           const previous = contextWindowEvent?.event.context
           if (context && (previous?.usedTokens !== context.usedTokens || previous.capacityTokens !== context.capacityTokens)) {
             contextWindowEvent = { event: { type: 'context-window', context }, observedAt: Date.now() }
@@ -250,7 +248,7 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
           return true
         }
         if (session?.sessionId === snapshot.sessionId && update?.sessionUpdate === 'config_option_update') {
-          const options = readAntigravityConfiguration(update.configOptions)
+          const options = parseAcpConfiguration(update.configOptions)
           if (options) observeConfiguration({ revision: randomUUID(), options })
           return true
         }
@@ -258,7 +256,7 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
       if (!turn || turn.result) return false
       if (method === 'session/request_permission' && id !== undefined && id !== null) {
         if ([...pending.values()].some(item => item.nativeId === id)) return true
-        const event = readAntigravityPermission(params, snapshot.sessionId, randomUUID())
+        const event = readAcpPermission(params, snapshot.sessionId, randomUUID())
         if (!event) return false
         if (Buffer.byteLength(JSON.stringify(event)) > 120 * 1024) return false
         const item = { nativeId: id, turnId: turn.requestId, record: { event, observedAt: Date.now() } }
@@ -268,7 +266,7 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
         return true
       }
       if (method !== 'session/update' || id !== undefined) return false
-      const update = readAntigravityUpdate(params, snapshot.sessionId)
+      const update = readAcpUpdate(params, snapshot.sessionId)
       if (!update) return true
       observeStatus('working')
       if (update.kind === 'tool-activity') {
@@ -309,7 +307,7 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
           const response = await native.requestWithId(requestId, 'session/set_config_option', { sessionId, configId: option.id, value: command.value,
             ...(option.type === 'boolean' ? { type: 'boolean' } : {}) })
           const result = acpRecord(response.result)
-          const options = result && readAntigravityConfiguration(result.configOptions)
+          const options = result && parseAcpConfiguration(result.configOptions)
           if (!options || options.find(current => current.id === option.id)?.currentValue !== command.value ||
               result.sessionId !== undefined && result.sessionId !== sessionId) return { state: 'unconfirmed' }
           const confirmed = { revision: randomUUID(), options }
@@ -342,7 +340,10 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
         return { ...await original.completion, requestId }
       }
       if (command.method !== 'prompt.start' || typeof command.prompt !== 'string' || !command.prompt.trim()) return { state: 'not-applied' }
-      if (turn?.requestId === requestId) return { state: 'accepted', requestId }
+      if (turn?.requestId === requestId) {
+        await turn.written
+        return { state: 'accepted', requestId }
+      }
       if (turn && (!turn.result || turn.result.state === 'unconfirmed') || pending.size) return { state: 'busy' }
       const images = command.images ?? []
       if (!Array.isArray(images) || images.length && !snapshot.promptImages || images.some(image =>
@@ -350,12 +351,13 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
       const prompt = [{ type: 'text', text: command.prompt }, ...images.map(image => ({
         type: 'image', data: image.dataBase64, mimeType: image.mimeType
       }))]
-      const completion = native.requestWithId(requestId, 'session/prompt', { sessionId, prompt }).then((response): TurnResult => {
+      const dispatch = native.dispatchWithId(requestId, 'session/prompt', { sessionId, prompt })
+      const completion = dispatch.response.then((response): TurnResult => {
         if (response.error) return { state: 'refused' }
         const reason = acpRecord(response.result)?.stopReason
         return stopReasons.has(reason) ? { state: 'stopped', stopReason: reason as StopReason } : { state: 'unconfirmed' }
       }, (): TurnResult => ({ state: 'unconfirmed' }))
-      const next: ActorTurn = { requestId, completion, assistantItems: new Set(), incompleteItems: new Set() }
+      const next: ActorTurn = { requestId, written: dispatch.written, completion, assistantItems: new Set(), incompleteItems: new Set() }
       turn = next
       void completion.then(result => {
         next.result = result
@@ -369,6 +371,7 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
           observeStatus(result.stopReason === 'end_turn' ? 'done' : 'waiting', result.stopReason)
         } else observeStatus('error', result.state === 'refused' ? 'The ACP prompt was refused.' : 'ACP prompt completion is unconfirmed.')
       })
+      await next.written
       return { state: 'accepted', requestId }
     }
     const sockets = new Set<import('node:net').Socket>()
@@ -429,7 +432,7 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
       await chmod(path, 0o600)
       const { [ACP_ACTOR_TOKEN]: _token, [ACP_ACTOR_ID]: _actor, [ACP_ACTOR_LIFECYCLE]: _operation,
         AGENTMUX_HOOK_TOKEN: _hookToken, AGENTMUX_HOOK_URL: _hookUrl, ...env } = process.env
-      const child = native = launchAntigravityAcp(services, { command: plan.command, args: plan.args, cwd: plan.cwd, env, onNativeFrame })
+      const child = native = launchAcp(services, { command: plan.command, args: plan.args, cwd: plan.cwd, env, onNativeFrame })
       const stop = () => { void child.close().catch(() => {}) }
       process.on('SIGTERM', stop)
       process.on('SIGINT', stop)
@@ -438,10 +441,10 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
         try {
           await child.ready
           stage = 'initialize'
-          const handshake = readAntigravityAcpHandshake(await initializeAntigravityAcp(child, undefined, { session: { configOptions: { boolean: {} } } }))
+          const handshake = readAcpHandshake(await initializeAcp(child, undefined, { session: { configOptions: { boolean: {} } } }))
           const params = { cwd: plan.cwd, mcpServers: [] }
           const ready = (sessionId: string): AcpActorSnapshot => {
-            const transcriptPath = antigravityAcpTranscriptPath(homedir(), plan.args, sessionId)
+            const transcriptPath = locateTranscript?.(sessionId)
             return { state: 'ready', sessionId, promptImages: handshake.prompt.image, ...(transcriptPath === undefined ? {} : { transcriptPath }) }
           }
           if (plan.resumeSessionId !== undefined) {
@@ -450,14 +453,14 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
             const result = acpRecord(await child.request(stage, { ...params, sessionId: plan.resumeSessionId }))
             if (!result || result.sessionId !== undefined && result.sessionId !== plan.resumeSessionId) throw unavailable()
             snapshot = ready(plan.resumeSessionId)
-            const options = readAntigravityConfiguration(result.configOptions)
+            const options = parseAcpConfiguration(result.configOptions)
             if (options) observeConfiguration({ revision: randomUUID(), options })
           } else {
             stage = 'session/new'
             const result = acpRecord(await child.request(stage, params))
             if (typeof result?.sessionId !== 'string' || result.sessionId.trim().length === 0) throw unavailable()
             snapshot = ready(result.sessionId)
-            const options = readAntigravityConfiguration(result.configOptions)
+            const options = parseAcpConfiguration(result.configOptions)
             if (options) observeConfiguration({ revision: randomUUID(), options })
           }
         } catch (error) {
@@ -477,5 +480,5 @@ export function createAntigravityAcpActor(services: AcpWireServices & {
       await new Promise<void>(resolve => server.close(() => resolve()))
     }
   }
-  return { inspect: inspectAntigravityAcpActor, submitPrompt: submitAntigravityAcpPrompt, cancelPrompt: cancelAntigravityAcpPrompt, observe: observeAntigravityAcpActor, respondPermission: respondAntigravityAcpPermission, readConfiguration: readAntigravityAcpConfiguration, setConfiguration: setAntigravityAcpConfiguration, run: runAcpActor }
+  return { inspect: inspectAcpActor, submitPrompt: submitAcpPrompt, cancelPrompt: cancelAcpPrompt, observe: observeAcpActor, respondPermission: respondAcpPermission, readConfiguration: readAcpConfiguration, setConfiguration: setAcpConfiguration, run: runAcpActor }
 }

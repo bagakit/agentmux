@@ -1,7 +1,12 @@
 import { isAbsolute } from 'node:path'
 import { JSONRPCErrorException } from 'json-rpc-2.0'
-import { acpRecord as record, AntigravityAcpTransportFailure as AcpProbeFailure, initializeAntigravityAcp, launchAntigravityAcp,
+import { acpRecord as record, AcpTransportFailure as AcpProbeFailure, initializeAcp, launchAcp,
   type AcpWireServices, type AcpProbeFailureReason } from './acp-process.js'
+
+export type AcpLaunch = (args: readonly string[], env: Record<string, string>) => {
+  args: readonly string[]
+  env: Record<string, string>
+}
 
 type AcpProbeTarget = {
   command: string
@@ -28,7 +33,7 @@ function capabilityFlag(value: unknown): boolean {
   return value
 }
 
-export function readAntigravityAcpHandshake(value: unknown) {
+export function readAcpHandshake(value: unknown) {
   const result = record(value)
   const version = result?.protocolVersion
   if (!result || typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1) throw new AcpProbeFailure('invalid-response')
@@ -66,8 +71,8 @@ function failure(error: unknown, fallback: AcpProbeFailureReason) {
   }
 }
 
-export function createAntigravityAcpProbe(services: AcpWireServices) {
-  return async function probeAntigravityAcp(input: AcpProbeTarget) {
+export function createAcpProbe(services: AcpWireServices, launch: AcpLaunch) {
+  return async function probeAcp(input: AcpProbeTarget) {
     input.signal?.throwIfAborted()
     let stage: 'launch' | 'initialize' = 'launch'
     const observe = async <T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
@@ -81,11 +86,12 @@ export function createAntigravityAcpProbe(services: AcpWireServices) {
       }
     }
     try {
-      const child = launchAntigravityAcp(services, { command: input.command, args: input.args, cwd: input.workspacePath, env: { ...process.env, ...input.env } })
+      const invocation = launch(input.args, input.env)
+      const child = launchAcp(services, { command: input.command, args: invocation.args, cwd: input.workspacePath, env: { ...process.env, ...invocation.env } })
       try {
         await observe(signal => services.observeRead(child.ready, signal))
         stage = 'initialize'
-        const handshake = readAntigravityAcpHandshake(await observe(signal => initializeAntigravityAcp(child, signal)))
+        const handshake = readAcpHandshake(await observe(signal => initializeAcp(child, signal)))
         if (!handshake.sessions.list) return { handshake, service: { state: 'unsupported' as const, stage: 'session/list' as const } }
         try {
           readListResponse(await observe(signal => child.request('session/list', { cwd: input.workspacePath }, signal)))
