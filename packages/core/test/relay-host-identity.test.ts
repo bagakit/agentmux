@@ -1,11 +1,14 @@
 import { expect, it, vi } from 'vitest'
 import { createServer } from 'node:net'
 import { networkInterfaces } from 'node:os'
+import { setTimeout as wait } from 'node:timers/promises'
 import { exportPublicKey, generateKeyPair } from '@agentmux/relay/e2ee'
 import { hashPublisherToken, startRelayGateway } from '@agentmux/relay/gateway'
-import { CONNECTION_METADATA_PATH, parseConnectionLinkUrl, readPinnedConnectionOffer } from '@agentmux/relay/offer'
+import { CONNECTION_METADATA_PATH, connectionOfferUrl, parseConnectionLinkUrl, readPinnedConnectionOffer } from '@agentmux/relay/offer'
 import { connectRelayHostedClient, openRelayHostedWorkface } from '../src/relay-hosted.js'
+import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { mobileLinkCandidates } from '../../../apps/host/src/mobile-link-candidates.js'
+import { openDesktopDeviceWorkface } from '../../../apps/mobile/src/connection/desktop-device-connection.js'
 import { actualRelayOwner, carrierFact, held } from './helpers/relay-carrier-owner.js'
 
 vi.mock('node:os', async importOriginal => {
@@ -354,6 +357,180 @@ it('a failed finite RPC cannot displace a workface reader awaiting its first sta
   expect(workfaceSocket?.readyState).toBe(WebSocket.OPEN)
   expect(f.requests.filter(request => request.frame.method === 'runtime.events')).toHaveLength(2)
   expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
+})
+
+async function desktopWorkfaceFixture(sessionIds?: string[]) {
+  const reservation = createServer()
+  await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))
+  const { port } = reservation.address() as { port: number }
+  await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()))
+  const relay = { endpoint: '127.0.0.1:' + port, useTls: false }
+  const keyPair = generateKeyPair(), publisherToken = 'original-workface-test-publisher'
+  const f = await actualRelayOwner({ ...(sessionIds ? { sessionIds } : {}), outboundRelay: { relay, publisherToken,
+    allowedClientKeys: [exportPublicKey(keyPair.publicKey)] } })
+  const gateway = await startRelayGateway({ host: '127.0.0.1', port,
+    publishers: [{ serverId: f.authority.hostId, tokenHash: hashPublisherToken(publisherToken) }] })
+  f.cleanup(() => gateway.stop())
+  await expect.poll(async () => (await f.local.call('device.link', { via: 'gateway' })).mobileAccess.state, { timeout: 10_000 }).toBe('connected')
+  const { alternateRelays: _described, ...offer } = f.options.offer
+  const device = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer }, relayKeyPair: keyPair })
+  try { await device.call('device.hello', { name: 'Paired Desktop workface' }) }
+  finally { await device.dispose() }
+  const { owner } = await f.local.call('runtime.owner.identity', {})
+  const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+  const paths = [offer, { ...offer, relay }].map(offer => ({ link: connectionOfferUrl('http://' + offer.relay.endpoint, offer), offer }))
+  const pathSockets = (index: number) => f.sockets.filter(socket => new URL(socket.url).host === paths[index]!.offer.relay.endpoint)
+  const watches = () => f.requests.filter(request => request.frame.method === 'runtime.events')
+  const open = (signal: AbortSignal, selected = paths) => openDesktopDeviceWorkface({
+    paths: selected, expectedRuntimeId: owner.runtimeId, admitted: async () => true, unavailable: async () => {},
+  }, keyPair, signal)
+  return { ...f, fence, paths, pathSockets, watches, open }
+}
+
+it.each(['cold open', 'warm recovery'] as const)('the Desktop workface continues on the approved gateway after a first-state stall (%s)', async mode => {
+  const f = await desktopWorkfaceFixture()
+  const devices = f.authority.devices().map(device => device.deviceId)
+  const controller = new AbortController()
+  f.cleanup(() => controller.abort())
+  const heldState = held(), heldWrite = held()
+  let stalled: number | undefined, silentSocket: WebSocket | undefined, firstStateSentAt: number | undefined
+  const installStall = () => f.reply(async (frame, connection, send) => {
+    if (refusesAt('first event', frame) && stalled === undefined) {
+      stalled = connection
+      silentSocket = f.pathSockets(0).at(-1)
+      firstStateSentAt = performance.now()
+      await heldState.promise
+    }
+    if (refusesAt('first event', frame) && connection !== stalled) {
+      expect(silentSocket!.readyState).toBeGreaterThanOrEqual(WebSocket.CLOSING)
+    }
+    await send(frame)
+  })
+  let opened: Awaited<ReturnType<typeof f.open>>
+  f.cleanup(() => { heldState.resolve(); heldWrite.resolve() })
+  if (mode === 'cold open') {
+    installStall()
+    opened = await f.open(AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]))
+    f.cleanup(() => opened.client.dispose())
+    expect(opened.link).toBe(f.paths[1]!.link)
+  } else {
+    opened = await f.open(controller.signal)
+    f.cleanup(() => opened.client.dispose())
+    expect(opened.link).toBe(f.paths[0]!.link)
+    expect(f.pathSockets(1)).toHaveLength(0)
+    const input = f.rawInput.getMockImplementation()!
+    f.rawInput.mockImplementationOnce((id, data) => { const applied = input(id, data); return heldWrite.promise.then(() => applied) })
+    const write = opened.client.writeAgent({ agentSessionId: 'caller', expectedRun: { runId: 'run-caller' }, data: 'original', source: 'user' })
+      .then(() => 'acknowledged', () => 'unconfirmed')
+    await expect.poll(() => f.rawInput.mock.calls.length).toBe(1)
+    installStall()
+    for (const socket of f.pathSockets(0)) socket.close(4001, 'Original workface reader disconnected')
+    expect(await write).toBe('unconfirmed')
+    heldWrite.resolve()
+  }
+  await expect.poll(() => opened.readCurrentWorkface(f.fence, controller.signal), { timeout: 7_000 })
+    .toEqual({ relay: f.paths[1]!.offer.relay, runtimeId: f.fence.runtimeId })
+  expect(firstStateSentAt).toBeDefined()
+  const confirmedHeader = f.replies.find(reply => reply.connection === stalled && reply.frame.id === f.watches().find(watch => watch.connection === stalled)?.frame.id)
+  expect(confirmedHeader?.frame.result).toMatchObject({ initial: { owner: f.fence, transferId: expect.any(String) } })
+  expect(confirmedHeader!.at).toBeLessThanOrEqual(firstStateSentAt!)
+  expect(f.watches()).toHaveLength(mode === 'cold open' ? 2 : 3)
+  expect(new Set(f.watches().map(request => request.frame.params?.consumerId)).size).toBe(1)
+  const scopedReads = f.requests.filter(request => request.frame.method === 'runtime.bootstrap')
+  expect(scopedReads.length).toBeGreaterThanOrEqual(2)
+  for (const request of scopedReads) expect(request.frame.params?.agentSessionIds).toEqual([])
+  expect(f.pathSockets(1).length).toBeGreaterThan(0)
+  expect(await opened.client.readAgentSessions()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ agentSessionId: 'caller', run: { runId: 'run-caller' } }),
+  ]))
+  expect(f.authority.devices().map(device => device.deviceId)).toEqual(devices)
+  expect(f.rawInput.mock.calls.map(call => call[1])).toEqual(mode === 'warm recovery' ? ['original'] : [])
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
+  carrierFact({ kind: 'desktop-first-state-stall', mode, ...f.fence,
+    consumerId: f.watches()[0]!.frame.params?.consumerId, originalSession: 'caller', originalRun: 'run-caller', watchCount: f.watches().length,
+    elapsedAfterHeaderMs: Math.round(performance.now() - confirmedHeader!.at), writeCount: f.rawInput.mock.calls.length })
+})
+
+it('the Desktop workface keeps a large first state that continues progressing', async () => {
+  const ids = Array.from({ length: 270 }, (_, index) => 'workface-' + index + '-' + 'X'.repeat(110))
+  const f = await desktopWorkfaceFixture(ids)
+  const chunks: number[] = []
+  f.reply(async (frame, _connection, send) => {
+    if (frame.method === 'system.subscription.event' && frame.params?.method === 'runtime.events' && chunks.length < 4) {
+      await wait(900)
+      chunks.push(performance.now())
+    }
+    await send(frame)
+  })
+  const opened = await f.open(AbortSignal.timeout(10_000))
+  f.cleanup(() => opened.client.dispose())
+  expect(opened.link).toBe(f.paths[0]!.link)
+  expect((await opened.client.readAgentSessions()).map(session => session.agentSessionId).sort()).toEqual(ids.sort())
+  expect(chunks.length).toBeGreaterThanOrEqual(3)
+  const watch = f.watches()[0]!
+  const header = f.replies.find(reply => reply.connection === watch.connection && reply.frame.id === watch.frame.id)!
+  expect(chunks.at(-1)! - header.at).toBeGreaterThan(2_000)
+  expect(f.watches()).toHaveLength(1)
+  expect(f.pathSockets(1)).toHaveLength(0)
+  carrierFact({ kind: 'desktop-progressing-first-state', sessions: ids.length, chunks: chunks.length, elapsedMs: Math.round(chunks.at(-1)! - header.at) })
+})
+
+it.each(['standby refused', 'standby wrong owner', 'primary resumes', 'cancelled', 'single carrier'] as const)('a first-state stall preserves the exact Desktop observation when %s', async mode => {
+  const f = await desktopWorkfaceFixture()
+  const allowState = held(), allowStandby = held()
+  f.cleanup(() => { allowState.resolve(); allowStandby.resolve() })
+  let stalled = false, checked: number | undefined
+  f.reply(async (frame, connection, send) => {
+    if (!stalled && refusesAt('first event', frame)) {
+      stalled = true
+      await allowState.promise
+    } else if (stalled && frame.result) {
+      const request = f.requests.find(request => request.connection === connection && request.frame.id === frame.id)
+      if (request?.frame.method === 'runtime.bootstrap') {
+        checked = connection
+        expect(request.frame.params).toMatchObject({ fence: f.fence, agentSessionIds: [] })
+        if (mode === 'cancelled' || mode === 'primary resumes') await allowStandby.promise
+        if (mode === 'standby refused') {
+          const { code, message } = workfaceRefusal
+          await send({ jsonrpc: '2.0', id: frame.id, error: { code: -32000, message, data: { code } } } as typeof frame)
+          return
+        }
+        if (mode === 'standby wrong owner') {
+          const result = frame.result as { owner: typeof f.fence }
+          await send({ ...frame, result: { ...result, owner: { ...result.owner, ownerInstanceId: 'other-owner-instance' } } })
+          return
+        }
+      }
+    }
+    await send(frame)
+  })
+  const controller = new AbortController()
+  f.cleanup(() => controller.abort())
+  const paths = mode === 'single carrier' ? [{ ...f.paths[0]!, offer: { ...f.paths[0]!.offer, alternateRelays: [f.paths[1]!.offer.relay] } }] : f.paths
+  const opening = f.open(AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]), paths)
+  void opening.catch(() => {})
+  await expect.poll(() => stalled).toBe(true)
+  if (mode === 'single carrier') await wait(2_250)
+  else await expect.poll(() => checked, { timeout: 6_000 }).toBeDefined()
+  if (mode === 'cancelled') {
+    controller.abort()
+    await expect(opening).rejects.toThrow()
+    await expect.poll(() => f.activeSockets()).toHaveLength(0)
+  } else {
+    // Allow a wrongly qualified standby enough time to displace the original.
+    await wait(300)
+    expect(f.watches()).toHaveLength(1)
+    allowState.resolve()
+    const opened = await opening
+    f.cleanup(() => opened.client.dispose())
+    expect(opened.link).toBe(f.paths[0]!.link)
+    allowStandby.resolve()
+    if (mode === 'primary resumes') await expect.poll(() => f.pathSockets(1).every(socket => socket.readyState >= WebSocket.CLOSING)).toBe(true)
+  }
+  expect(f.watches()).toHaveLength(1)
+  if (mode === 'single carrier') expect(f.pathSockets(1)).toHaveLength(0)
+  expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
+  expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
 
 it.each(['pin', 'saved single route', 'saved route with a foreign description', 'saved route with a legacy description'] as const)('the same mobile client reconnects from the direct listener to the configured gateway (%s)', async mode => {

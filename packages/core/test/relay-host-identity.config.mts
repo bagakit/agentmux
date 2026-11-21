@@ -27,6 +27,15 @@ const variants = {
     from: 'const hasWorkface = route.workfaceReader && !route.workfaceReader.signal.aborted',
     to: 'const hasWorkface = route.workfaceReader?.confirmed && !route.workfaceReader.signal.aborted',
     pattern: 'cannot displace a workface reader' },
+  'ignore-first-state-stall': { path: 'packages/core/src/relay-hosted-routes.ts',
+    from: 'const address = await findWorkfaceStandby(route, fence, AbortSignal.any([signal, probe.signal]))',
+    to: 'const address = undefined as RelayAddress | undefined', pattern: 'Desktop workface continues.*first-state stall' },
+  'ignore-first-state-progress': { path: 'packages/core/src/hosted-client.ts',
+    from: 'if (!initialSeen && value.data.dataBase64.length > 0) acquired?.noteInitialProgress?.()',
+    to: 'void acquired', pattern: 'large first state that continues progressing' },
+  'ignore-standby-owner-instance': { path: 'packages/core/src/relay-hosted-routes.ts',
+    from: 'owner.runtimeId !== fence.runtimeId || owner.ownerInstanceId !== fence.ownerInstanceId',
+    to: 'owner.runtimeId !== fence.runtimeId', pattern: 'exact Desktop observation when standby wrong owner' },
   'skip-description-host': { path: 'packages/core/src/relay-hosted-routes.ts', from: 'description.serverId !== offer.serverId || ', to: '', pattern: 'saved route with a foreign description' }
 } as const
 if (mutation && !(mutation in variants)) throw Error('Unknown hello subject mutant')
