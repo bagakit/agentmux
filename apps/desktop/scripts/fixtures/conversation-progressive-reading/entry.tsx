@@ -369,4 +369,6 @@ function prepareDirection(direction: 'older' | 'newer', focusRecord: boolean) {
     selection: window.getSelection()?.toString(), activeTag: document.activeElement?.tagName } },
   async flush() { prepareRendererUpdate(); await request('flush') }
 }
-createRoot(document.getElementById('root')!).render(<DesktopClientUiProvider><App /></DesktopClientUiProvider>)
+const root = createRoot(document.getElementById('root')!)
+if (setup.continuity) mark('activity-reading-start', { sessionId: ids.sessionId, regionId: 'reading-region' })
+root.render(<DesktopClientUiProvider><App /></DesktopClientUiProvider>)
