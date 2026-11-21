@@ -55,6 +55,23 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   }
   assert.equal(await layout(), 'cards')
   assert.deepEqual(await lines(), [])
+  const marks = id => read(`[...document.querySelectorAll(${JSON.stringify(slot(id) + ' .focus-creation-mark')})].map(mark => {
+    const icon = mark.querySelector('svg'), art = icon.querySelector('use').getBBox()
+    return { id: icon.dataset.semanticIcon, title: mark.title, ink: art.width > 0 && art.height > 0, top: mark.getBoundingClientRect().top }
+  })`)
+  const incomingIcon = 'object.agent-created-by', outgoingIcon = 'object.agent-created-others'
+  const scenarios = [['working', [outgoingIcon]], ['coverage', [incomingIcon, outgoingIcon]], ['audit', [incomingIcon]], ['reading', []]]
+  for (const [id, expected] of scenarios) {
+    const actual = await marks(id)
+    assert.deepEqual(actual.map(mark => mark.id), expected, 'Cards use different creation direction glyphs for ' + id)
+    assert.ok(actual.every(mark => mark.ink), 'Each displayed direction resolves to rendered artwork')
+  }
+  const both = await marks('coverage')
+  assert.equal(both[0].top, both[1].top, 'The direction pair fits on one line')
+  assert.deepEqual(both.map(mark => mark.title), ['Created by 核对发布版本与业务数据', 'Created 1 Agent'])
+  const description = await read(`document.querySelector(${JSON.stringify(button('coverage'))}).getAttribute('aria-description')`)
+  assert.ok(description.includes(both.map(mark => mark.title).join(' · ')), 'The card description exposes both directions in order')
+  result.creationMarks = scenarios
   await read('window.unifiedFocusProof.theme("dark")')
   await click(button('working'))
   await until('selected card draws both column relationships', async () => await hasLine('working', 'coverage') && await hasLine('working', 'reviews'))
