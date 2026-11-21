@@ -1,6 +1,6 @@
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import type { FocusEventHandler, ReactNode } from 'react'
+import type { ComponentProps, ComponentType, FocusEventHandler, ReactNode } from 'react'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 
 const ChevronIcon = semanticIconComponent('navigation.submenu')
@@ -16,7 +16,7 @@ export function WorkbenchMenuSubmenu({ label, icon, children, className = '', on
   onFocusCapture?: FocusEventHandler<HTMLDivElement>
   Sub?: typeof ContextMenu.Sub
   SubTrigger?: typeof ContextMenu.SubTrigger
-  SubContent?: typeof ContextMenu.SubContent
+  SubContent?: ComponentType<ComponentProps<typeof ContextMenu.SubContent>>
   Portal?: typeof ContextMenu.Portal
 }) {
   return <Sub>

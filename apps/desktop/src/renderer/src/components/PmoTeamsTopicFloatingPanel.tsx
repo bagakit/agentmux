@@ -39,8 +39,8 @@ import { openMoteMaterial } from '../lib/mote-materials-actions'
 import { SpaceIconPicker } from './SpaceIconPicker'
 import { MoteRenameDialog } from './MoteRenameDialog'
 import { SpaceObjectContextMenu } from './SpaceObjectContextMenu'
-import { MoteInboxMenuActions, MoteInboxOrganizer, type MoteInboxOrganizationIntent } from './MoteInboxOrganizer'
-import { emptyMoteInboxGroups, groupMoteInbox, MOTE_INBOX_PIN_SCOPE, moteInboxKey, type MoteInboxGroups } from '../lib/mote-inbox-organization'
+import { MoteInboxMenuActions, MoteInboxGroupActions, MoteInboxGroupDot, MoteInboxGroupEditor, type MoteInboxGroupEditorIntent } from './MoteInboxOrganizer'
+import { emptyMoteInboxGroups, groupMoteInbox, MOTE_INBOX_PIN_SCOPE, moteInboxKey, moveMoteInboxItem, type MoteInboxGroup, type MoteInboxGroups } from '../lib/mote-inbox-organization'
 import { linkedMoteKey, type LinkedMote } from '../lib/linked-mote-contract'
 import { DesktopLinkedMoteRow, LinkMoteAction } from './DesktopLinkedMote'
 import { MoteArchiveNotice, useMoteArchiveAction } from './MoteArchiveNotice'
@@ -184,10 +184,11 @@ function MoteConversationPreview({ id, name, primary, emptyLabel, needsInput, on
   </>
 }
 
-const MoteChoice = memo(function MoteChoice({ topic, selected, savedTabId, onSelect, onIdentity, onArchive, pending, container, currentTopicId, onRename, onAvatar, onOpenSpace, catalog, reference, targetAgent, onReferenceSelect, railMode, onLatest, inboxPinned, groupId, pinnedInGroup, onMove, onPin, onGroupPin }: {
+const MoteChoice = memo(function MoteChoice({ topic, selected, savedTabId, onSelect, onIdentity, onArchive, pending, container, currentTopicId, onRename, onAvatar, onOpenSpace, catalog, reference, targetAgent, onReferenceSelect, railMode, onLatest, inboxPinned, inboxGroups, groupId, pinnedInGroup, onMove, onCreateGroup, onPin, onGroupPin }: {
   onLatest(key: string, at: number): void
-  inboxPinned: boolean; groupId?: string | undefined; pinnedInGroup: boolean
-  onMove(key: string, name: string): void; onPin(key: string, topicId: string): void; onGroupPin(key: string, groupId: string, pinned: boolean): void
+  inboxPinned: boolean; inboxGroups: readonly MoteInboxGroup[]; groupId?: string | undefined; pinnedInGroup: boolean
+  onMove(key: string, groupId?: string): void; onCreateGroup(key: string, name: string): void
+  onPin(key: string, topicId: string): void; onGroupPin(key: string, groupId: string, pinned: boolean): void
   catalog?: AgentMuxSpaceCatalog | null | undefined; reference?: WorkbenchProjectionSelection | null | undefined
   targetAgent?: PmoTeamsTopicFloatingState['targetAgent']
   onReferenceSelect(topicId: string, reference: WorkbenchProjectionSelection): void
@@ -268,9 +269,9 @@ const MoteChoice = memo(function MoteChoice({ topic, selected, savedTabId, onSel
     </button>
   </div>
   const organizationKey = moteInboxKey({ kind: 'mote', topicId: topic.id })
-  const inboxActions = <MoteInboxMenuActions pinned={inboxPinned}
+  const inboxActions = <MoteInboxMenuActions pinned={inboxPinned} groups={inboxGroups} groupId={groupId}
     {...(groupId ? { groupPin: { pinned: pinnedInGroup, toggle: () => onGroupPin(organizationKey, groupId, !pinnedInGroup) } } : {})}
-    onPin={() => onPin(organizationKey, topic.id)} onMove={() => onMove(organizationKey, topic.title)} />
+    onPin={() => onPin(organizationKey, topic.id)} onMove={id => onMove(organizationKey, id)} onCreate={() => onCreateGroup(organizationKey, topic.title)} />
   return <SpaceObjectContextMenu target={iconTarget ?? null} container={container} language="zh-CN" onChangeIcon={onAvatar} extraActions={inboxActions} moteActions={iconTarget ? {
     onRename: () => onRename(topic), onEdit: () => {
       if (scope && fileReference) void openMoteMaterial(scope, `${scope.rootPath}/${MOTE_SOUL_PATH}`, { floating: true, reference: fileReference })
@@ -330,7 +331,7 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
   onRename(topic: ScratchTopicSnapshot): void; onAvatar(target: SpaceIconTarget): void; onOpenMoteSpace(topicId: string, tabId: string | undefined, intent?: 'space' | 'persona'): void
 }) {
   const [showArchived, setShowArchived] = useState(false)
-  const [organizationIntent, setOrganizationIntent] = useState<MoteInboxOrganizationIntent | null>(null)
+  const [organizationIntent, setOrganizationIntent] = useState<MoteInboxGroupEditorIntent | null>(null)
   const rail = useRef<HTMLDivElement>(null)
   const organizationButton = useRef<HTMLButtonElement>(null)
   const [latest, setLatest] = useState(new Map<string, number>())
@@ -378,12 +379,20 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
     requestAnimationFrame(() => focusItem(key, true))
   }, [focusItem])
   const restoreOrganizationFocus = () => {
-    if (organizationIntent?.kind === 'move') focusItem(organizationIntent.item.key)
-    else organizationButton.current?.focus({ preventScroll: true })
+    if (organizationIntent?.kind === 'create' && organizationIntent.item) { focusItem(organizationIntent.item.key); return }
+    const trigger = organizationIntent?.kind === 'rename' ? Array.from(rail.current?.querySelectorAll<HTMLButtonElement>('[data-mote-inbox-group-actions]') ?? [])
+      .find(button => button.dataset.moteInboxGroupActions === organizationIntent.group.id) : null
+    const next = trigger ?? organizationButton.current
+    next?.focus({ preventScroll: true })
   }
-  const openMove = useCallback((key: string, name: string) => {
+  const moveRow = useCallback((key: string, groupId?: string) => {
     pinPmoTeamsTopicFloating()
-    requestAnimationFrame(() => setOrganizationIntent({ kind: 'move', item: { key, name } }))
+    editMoteInboxGroups(current => groupId && !current.groups.some(group => group.id === groupId) ? current : moveMoteInboxItem(current, key, groupId))
+    requestAnimationFrame(() => focusItem(key))
+  }, [focusItem])
+  const createGroupForRow = useCallback((key: string, name: string) => {
+    pinPmoTeamsTopicFloating()
+    requestAnimationFrame(() => setOrganizationIntent({ kind: 'create', item: { key, name } }))
   }, [])
   const renderRow = (row: (typeof rows)[number]) => {
     const group = inboxGroupsById.get(inbox.membership[row.key] ?? '')
@@ -392,11 +401,11 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
       railMode={railMode} onLatest={onLatest} onSelect={onSelect} onIdentity={showIdentity} onArchive={onArchive} pending={pending} container={container}
       currentTopicId={topicId} onRename={onRename} onAvatar={onAvatar} onOpenSpace={onOpenMoteSpace} catalog={catalog}
       reference={reference} targetAgent={targetAgent} onReferenceSelect={onReferenceSelect} inboxPinned={row.pinned}
-      groupId={group?.id} pinnedInGroup={pinnedInGroup} onPin={togglePin} onMove={openMove} onGroupPin={setGroupPin} />
-    const inboxActions = <MoteInboxMenuActions pinned={row.pinned}
+      groupId={group?.id} inboxGroups={inbox.groups} pinnedInGroup={pinnedInGroup} onPin={togglePin} onMove={moveRow} onCreateGroup={createGroupForRow} onGroupPin={setGroupPin} />
+    const inboxActions = <MoteInboxMenuActions pinned={row.pinned} groups={inbox.groups} groupId={group?.id}
       {...(group ? { groupPin: { pinned: pinnedInGroup, toggle: () => setGroupPin(row.key, group.id, !pinnedInGroup) } } : {})}
       onPin={() => togglePin(row.key)}
-      onMove={() => openMove(row.key, row.name)} />
+      onMove={id => moveRow(row.key, id)} onCreate={() => createGroupForRow(row.key, row.name)} />
     if (row.kind === 'linked-mote') return <DesktopLinkedMoteRow entry={row.entry} avatars={railMode === 'avatars'} container={container}
       inboxActions={inboxActions} onOpened={() => requestPmoTeamsTopicFloatingClose({ restoreFocus: false })} />
     return <DesktopMoteGroupRow group={row.group} selected={selectedGroupId === row.group.id} avatars={railMode === 'avatars'}
@@ -423,14 +432,22 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
         const group = section.kind === 'group' ? section.group : undefined
         const title = group?.name ?? (section.kind === 'pinned' ? '置顶' : '未分组')
         const showHeading = section.kind !== 'ungrouped' || inbox.groups.length > 0
-        const heading = group ? <button type="button" className="mote-chooser__section-toggle" title={title}
+        const heading = group ? <span className="mote-chooser__group-heading"><button type="button" className="mote-chooser__section-toggle" title={title}
           aria-expanded={!group.collapsed} aria-label={title} data-mote-inbox-group={group.id}
           onClick={() => editMoteInboxGroups(current => ({ ...current, groups: current.groups.map(candidate => {
             if (candidate.id !== group.id) return candidate
             if (!candidate.collapsed) return { ...candidate, collapsed: true }
             const { collapsed: _, ...expanded } = candidate
             return expanded
-          }) }))}><ThemeInboxChevronIcon size={13} /><span>{title}</span><small>{section.rows.length}</small></button>
+          }) }))}><ThemeInboxChevronIcon size={13} /><MoteInboxGroupDot color={group.color} /><span>{title}</span><small>{section.rows.length}</small></button>
+          <MoteInboxGroupActions group={group} container={container} onRename={() => {
+            pinPmoTeamsTopicFloating()
+            setOrganizationIntent({ kind: 'rename', group })
+          }} onRemove={() => {
+            editMoteInboxGroups(current => ({ groups: current.groups.filter(candidate => candidate.id !== group.id),
+              membership: Object.fromEntries(Object.entries(current.membership).filter(([, id]) => id !== group.id)) }))
+            requestAnimationFrame(() => organizationButton.current?.focus({ preventScroll: true }))
+          }} /></span>
           : <span className="mote-chooser__section-label" title={title}>
             {section.kind === 'pinned' ? <ThemeInboxPinIcon size={13} /> : null}<span>{title}</span>
           </span>
@@ -459,9 +476,9 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
       onBlur={() => setFooterAnchor(null)} onClickCapture={() => setFooterAnchor(null)}>
       {groupActions}
       <LinkMoteAction container={container} />
-      <button ref={organizationButton} type="button" aria-label="管理会话分组" onClick={() => {
+      <button ref={organizationButton} type="button" aria-label="新建分组" onClick={() => {
         pinPmoTeamsTopicFloating()
-        setOrganizationIntent({ kind: 'manage' })
+        setOrganizationIntent({ kind: 'create' })
       }}><ThemeInboxFolderIcon size={15} /></button>
       <button type="button" className="mote-chooser__archive" aria-label="Show archived Clubs" data-mote-action-tip={showArchived ? '隐藏已归档的 Mote' : '显示已归档的 Mote'} aria-pressed={showArchived} onClick={() => setShowArchived(value => !value)}><ThemeActionArchiveIcon size={13} /><span>{topics.filter(topic => topic.moteArchive?.state === 'archived').length}</span></button>
       <button type="button" aria-label="Show Mote avatars only" data-mote-action-tip={railMode === 'cards' ? '仅显示头像' : '显示会话列表'} aria-pressed={railMode === 'avatars'} onClick={onToggleMode}>
@@ -470,7 +487,7 @@ const MoteChooser = memo(function MoteChooser({ topics, topicId, tabId, railMode
       <button type="button" aria-label="Close Mote" data-mote-action-tip="关闭 Mote 浮窗" onClick={onClose}><ThemeActionCloseIcon size={13} /></button>
     </div>
     {footerAnchor?.isConnected ? <MoteIdentityTip anchor={footerAnchor} footer /> : identityAnchor?.isConnected ? <MoteIdentityTip anchor={identityAnchor} /> : null}
-    {organizationIntent ? <MoteInboxOrganizer intent={organizationIntent} preferences={inbox} container={container}
+    {organizationIntent ? <MoteInboxGroupEditor intent={organizationIntent} preferences={inbox} container={container}
       onClose={() => setOrganizationIntent(null)} onRestoreFocus={restoreOrganizationFocus} /> : null}
   </div>
 })

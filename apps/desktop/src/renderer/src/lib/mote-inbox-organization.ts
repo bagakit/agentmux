@@ -1,4 +1,6 @@
-export type MoteInboxGroup = { id: string; name: string; collapsed?: true; pinned?: readonly string[] }
+export const MOTE_INBOX_GROUP_COLORS = ['blue', 'green', 'amber', 'rose', 'violet'] as const
+export type MoteInboxGroupColor = typeof MOTE_INBOX_GROUP_COLORS[number]
+export type MoteInboxGroup = { id: string; name: string; color?: MoteInboxGroupColor | undefined; collapsed?: true; pinned?: readonly string[] }
 export type MoteInboxGroups = {
   groups: readonly MoteInboxGroup[]
   membership: Readonly<Record<string, string>>
@@ -38,7 +40,8 @@ export function parseMoteInboxGroups(input: unknown): MoteInboxGroups | undefine
   const groups: MoteInboxGroup[] = input.groups.map(group => {
     const pinned = Array.isArray(group.pinned) ? [...new Set<string>(group.pinned.filter((key: unknown): key is string =>
       typeof key === 'string' && membership[key] === group.id))] : []
-    return { id: group.id, name: group.name, ...(group.collapsed ? { collapsed: true } : {}), ...(pinned.length ? { pinned } : {}) }
+    const color = MOTE_INBOX_GROUP_COLORS.find(value => value === group.color)
+    return { id: group.id, name: group.name, ...(color ? { color } : {}), ...(group.collapsed ? { collapsed: true } : {}), ...(pinned.length ? { pinned } : {}) }
   })
   return { groups, membership }
 }
