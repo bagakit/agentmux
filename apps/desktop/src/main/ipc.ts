@@ -950,8 +950,10 @@ export async function registerIpc(args: {
     if (request.operation === 'browser.targets') return { operation: request.operation, ...await readBrowserTargets(request.workspaceId) }
     if (request.operation === 'browser.history') return projectBrowserControlResult({ operation: request.operation,
       operations: await browsers.listOperationHistory(request.browserId) })
-    if (request.operation === 'browser.operation' && request.resultRead) return projectBrowserControlResult({ operation: request.operation,
-      ...await readBrowserOperationResult(request.operationId, request.resultRead, { getOperation: id => browsers.getOperation(id), readStepResult: readRetainedStepResult }) })
+    if (request.operation === 'browser.operation') return projectBrowserControlResult({ operation: request.operation,
+      ...(request.resultRead
+        ? await readBrowserOperationResult(request.operationId, request.resultRead, { getOperation: id => browsers.getOperation(id), readStepResult: readRetainedStepResult })
+        : { runOperation: await browsers.getOperation(request.operationId) }) })
     if (request.operation === 'browser.release') return { operation: request.operation,
       receipt: await browsers.release(request.browserId, request.navigationId) }
     if (request.operation === 'browser.task.parallel-continue' || request.operation === 'browser.task.parallel-stop' || request.operation === 'browser.task.parallel-list' || request.operation === 'browser.task.parallel' || request.operation === 'browser.task.parallel-inspect' || request.operation === 'browser.task.inspect' || request.operation === 'browser.task.export' || request.operation === 'browser.task.import' || request.operation === 'browser.task.import-inspect' || request.operation === 'browser.task.edit' || request.operation === 'browser.task.publish' || request.operation === 'browser.task.source' || request.operation === 'browser.task.draft' || request.operation === 'browser.task.create' || request.operation === 'browser.task.create-inspect') return await controlBrowserTask(request)
@@ -2439,6 +2441,7 @@ export async function registerIpc(args: {
   }
   browsers.contextMenuReload = reloadBrowser
   handle('browser:reload', reloadBrowser)
+  handle('browser:stopLoading', (id: string, navigationId: string) => browsers.stopLoading(id, navigationId))
   handle('browser:zoom', (id: unknown, step: unknown) => {
     if (typeof id !== 'string' || !id) throw new TypeError('Browser zoom needs one Browser id.')
     return browsers.zoom(id, step as BrowserZoomStep)

@@ -1469,6 +1469,12 @@ const mockApi: AgentMuxDesktopApi = {
       mockBrowsers.set(id, browser)
       return structuredClone(browser)
     },
+    stopLoading: async (id, navigationId) => {
+      const browser = requireMockBrowser(id)
+      if (browser.navigationId !== navigationId) throw new Error('The page started another navigation.')
+      browser.loading = false
+      return structuredClone(browser)
+    },
     zoom: async (id, step) => {
       const current = requireMockBrowser(id)
       const browser = { ...current, zoomFactor: steppedBrowserZoom(current.zoomFactor ?? DEFAULT_BROWSER_ZOOM_FACTOR, step) }

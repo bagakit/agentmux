@@ -85,6 +85,7 @@ const ThemeActionSearchIcon = semanticIconComponent('action.search')
 const ThemeActionSubmitIcon = semanticIconComponent('action.submit')
 const ThemeStatusSavedIcon = semanticIconComponent('status.saved')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
+const ThemeActionStopIcon = semanticIconComponent('action.stop')
 const ThemeObjectBrowserIcon = semanticIconComponent('object.browser')
 const ThemeActionOpenExternalIcon = semanticIconComponent('action.open-external')
 const ThemeActionRefreshIcon = semanticIconComponent('action.refresh')
@@ -620,6 +621,12 @@ function BrowserPaneContent({
     if (busy || released || restoring) return
     if (restoreError !== null) retryConnection(); else void run(() => api.browser.reload(tab.browserId))
   }
+  const loadingPage = tab.loading && !released && !restoring && restoreError === null
+  const stopPage = () => void api.browser.stopLoading(tab.browserId, tab.navigationId)
+    .then(browser => applyBrowserEvent({ type: 'updated', browser }, tab.navigationId)).catch(reportError)
+  const mayStopPage = tab.control?.owner !== 'agent'
+  const pageNavigationAction = loadingPage ? stopPage : reloadPage
+  const pageNavigationDisabled = loadingPage ? !mayStopPage : busy || released || restoring
   const pageZoom = tab.zoomFactor !== undefined && Math.abs(tab.zoomFactor - DEFAULT_BROWSER_ZOOM_FACTOR) > 0.001
     ? `${Math.round(tab.zoomFactor * 100)}%` : null
   const resetPageZoom = () => void api.browser.zoom(tab.browserId, 'reset').then(browser => applyBrowserEvent({ type: 'updated', browser })).catch(reportError)
@@ -1186,11 +1193,12 @@ function BrowserPaneContent({
         </button>
         <button type="button" className="browser-toolbar__navigation" aria-label="Back" title="Back" disabled={!tab.canGoBack || busy} onClick={() => void run(() => api.browser.back(tab.browserId))}><ThemeNavigationBackIcon size={13} /></button>
         <button type="button" className="browser-toolbar__navigation" aria-label="Forward" title="Forward" disabled={!tab.canGoForward || busy} onClick={() => void run(() => api.browser.forward(tab.browserId))}><ThemeNavigationForwardIcon size={13} /></button>
-        <button type="button" className="browser-toolbar__reload" aria-label={connectionUnavailable ? 'Retry browser connection' : 'Reload'}
-          title={connectionUnavailable ? restoring ? 'Waiting for the original page connection' : 'Retry the original page connection' : 'Reload'}
-          disabled={busy || released || restoring}
-          onClick={reloadPage}>
-          {tab.loading || busy ? <ThemeStatusLoadingIcon animation="spin" size={13} /> : <ThemeActionRefreshIcon size={13} />}
+        <button type="button" className="browser-toolbar__reload" aria-label={loadingPage ? 'Stop loading' : connectionUnavailable ? 'Retry browser connection' : 'Reload'}
+          title={loadingPage ? mayStopPage ? 'Stop loading' : 'Take control to stop loading'
+            : connectionUnavailable ? restoring ? 'Waiting for the original page connection' : 'Retry the original page connection' : 'Reload'}
+          disabled={pageNavigationDisabled}
+          onClick={pageNavigationAction}>
+          {loadingPage ? <ThemeActionStopIcon size={13} /> : <ThemeActionRefreshIcon size={13} />}
         </button>
         <label>
           <ThemeObjectBrowserIcon size={13} />
@@ -1322,8 +1330,9 @@ function BrowserPaneContent({
                 <DropdownMenu.Item className="browser-menu__item" aria-label="Forward" disabled={!tab.canGoForward || busy} onSelect={() => void run(() => api.browser.forward(tab.browserId))}>
                   <ThemeNavigationForwardIcon size={12} /><span>Forward</span>
                 </DropdownMenu.Item>
-                <DropdownMenu.Item className="browser-menu__item" disabled={busy} onSelect={() => void run(() => api.browser.reload(tab.browserId))}>
-                  <ThemeActionRefreshIcon size={12} /><span>Reload page</span>
+                <DropdownMenu.Item className="browser-menu__item" disabled={pageNavigationDisabled} onSelect={pageNavigationAction}>
+                  {loadingPage ? <ThemeActionStopIcon size={12} /> : <ThemeActionRefreshIcon size={12} />}
+                  <span>{loadingPage ? 'Stop loading' : connectionUnavailable ? 'Retry browser connection' : 'Reload page'}</span>
                 </DropdownMenu.Item>
                 <DropdownMenu.Item className="browser-menu__item" onSelect={() => openFind(key)}>
                   <ThemeActionSearchIcon size={12} /><span>Find in page…</span>

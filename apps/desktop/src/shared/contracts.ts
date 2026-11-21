@@ -2315,6 +2315,7 @@ export type AgentMuxDesktopApi = {
     back(id: string): Promise<BrowserSnapshot>
     forward(id: string): Promise<BrowserSnapshot>
     reload(id: string): Promise<BrowserSnapshot>
+    stopLoading(id: string, navigationId: string): Promise<BrowserSnapshot>
     /** A person's reading zoom; Chromium keeps it for the page's site in the Browser's Profile. */
     zoom(id: string, step: BrowserZoomStep): Promise<BrowserSnapshot>
     findInPage(id: string, text: string, request: BrowserFindInPageRequest): Promise<BrowserFindInPageResult>

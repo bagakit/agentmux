@@ -208,6 +208,7 @@ type BrowserEntry = {
   navigationId: string
   /** A native main-frame commit, distinct from a requested navigation or a displayed URL. */
   committedNavigationId: string | null
+  stoppedNavigationId?: string
   capsuleRequest: { id: number; navigationId: string; frame: WebFrameMain } | null
   capsuleResponse: { instanceId: string; navigationId: string; frame: WebFrameMain } | null
   initialDocument: {
@@ -441,6 +442,7 @@ type PendingProfileSwitch = {
   navigationId: string
   token: number
   profileId: string
+  partition: string
   view: WebContentsView
   contents: WebContents
   rejectCancellation(error: Error): void
@@ -814,14 +816,18 @@ export class BrowserViewManager {
   private closeNativeView(owner: Pick<ReleasedBrowser, 'id' | 'workspaceId' | 'storage' | 'requestedUrl' | 'viewport'>, view: WebContentsView): void {
     const contents = view.webContents
     if (contents.isDestroyed()) { this.forgetClosingView(owner.id, view); return }
+    this.retainClosingView(owner, view, contents)
+    // Explicit Close owns this attempt. Reads and late events never repeat it.
+    try { contents.close() } finally { if (contents.isDestroyed()) this.forgetClosingView(owner.id, view) }
+  }
+
+  private retainClosingView(owner: Pick<ReleasedBrowser, 'id' | 'workspaceId' | 'storage' | 'requestedUrl' | 'viewport'>, view: WebContentsView, contents: WebContents): void {
     let views = this.closingViews.get(owner.id)
     if (!views) { views = new Map(); this.closingViews.set(owner.id, views) }
     if (!views.has(view)) {
       views.set(view, { id: owner.id, workspaceId: owner.workspaceId, storage: owner.storage, requestedUrl: owner.requestedUrl, viewport: cloneBrowserViewport(owner.viewport), view })
       contents.once('destroyed', () => this.forgetClosingView(owner.id, view))
     }
-    // Explicit Close owns this attempt. Reads and late events never repeat it.
-    try { contents.close() } finally { if (contents.isDestroyed()) this.forgetClosingView(owner.id, view) }
   }
 
   private retryClosingViews(owners: readonly ClosingBrowserView[]): void {
@@ -2341,9 +2347,12 @@ export class BrowserViewManager {
     const navigation = restored
       ? view.webContents.navigationHistory.restore({ entries: restored.entries, index: restored.index })
       : referrer ? view.webContents.loadURL(url, { httpReferrer: referrer }) : view.webContents.loadURL(url)
+    const startedNavigationId = entry.navigationId
     const promise = navigation.catch((error) => {
-      if (this.owns(entry, view) && !document?.superseded.signal.aborted &&
-        (!document || document.navigationId === document.loadNavigationId)) {
+      const failedNavigationId = document?.loadNavigationId ?? startedNavigationId
+      if (!(error instanceof Error && 'code' in error && error.code === 'ERR_ABORTED') &&
+        this.owns(entry, view) && !document?.superseded.signal.aborted &&
+        entry.navigationId === failedNavigationId && entry.stoppedNavigationId !== failedNavigationId) {
         entry.error = error instanceof Error ? error.message : String(error)
         this.emit(entry)
       }
@@ -2431,6 +2440,19 @@ export class BrowserViewManager {
     return this.snapshot(entry)
   }
 
+  stopLoading(id: string, navigationId: string): BrowserSnapshot {
+    const entry = this.require(id)
+    this.requireHumanInput(entry)
+    if (entry.navigationId !== navigationId) throw new Error('The page started another navigation. Use Stop on the current one.')
+    const contents = entry.view.webContents
+    if (contents.isLoading()) {
+      entry.stoppedNavigationId = navigationId
+      try { contents.stop() }
+      catch (error) { delete entry.stoppedNavigationId; throw error }
+    }
+    return this.snapshot(entry)
+  }
+
   /** Chromium's own find on this Browser's current document; the query never enters history, records or logs. */
   async findInPage(id: string, text: string, request: BrowserFindInPageRequest): Promise<BrowserFindInPageResult> {
     const entry = this.require(id)
@@ -2507,17 +2529,21 @@ export class BrowserViewManager {
     if ('capsule' in entry.storage) throw new Error('A Capsule uses its own persistent container. Open a separate Browser to use a Profile.')
     const partition = this.resolvePartition(profileId)
     this.cancelPendingSwitch(entry, new Error('Browser profile switch was superseded'))
+    const token = entry.switchRevision
     if (entry.storage.profileId === profileId) return this.snapshot(entry)
+    const authoritativeView = entry.view
+    const navigationId = entry.navigationId
     // The original page keeps its Profile if the other Profile's route cannot be applied.
     const routing = this.profiles.prepareSession?.(profileId)
     if (routing) {
       await routing
-      if (!this.owns(entry, entry.view)) throw new Error('This Browser changed while its new Profile was being prepared. The original page is kept; switch again.')
+      if (!this.owns(entry, authoritativeView) || entry.navigationId !== navigationId || entry.switchRevision !== token) {
+        throw new Error('This Browser changed while its new Profile was being prepared. The original page is kept; switch again.')
+      }
       this.resolvePartition(profileId)
     }
     entry.certificateDecision?.settle(false)
 
-    const authoritativeView = entry.view
     // Keep profile switching consistent with release: the committed URL may lag the latest
     // navigation request while Chromium is loading.
     const url = assertAllowedBrowserUrl(entry.requestedUrl)
@@ -2528,8 +2554,9 @@ export class BrowserViewManager {
     const pending: PendingProfileSwitch = {
       browserId: id,
       navigationId: mintObjectId(),
-      token: ++entry.switchRevision,
+      token,
       profileId,
+      partition,
       view: candidate,
       contents: candidate.webContents,
       rejectCancellation,
@@ -2544,7 +2571,18 @@ export class BrowserViewManager {
       pending.attached = true
       const candidateControlFeedback = this.attach(entry, candidate)
       await Promise.race([this.prepareProfilePageEnvironment(entry, candidate, profileId), cancellation])
-      await Promise.race([candidate.webContents.loadURL(url), cancellation])
+      const contents = candidate.webContents
+      let confirmCommit!: () => void
+      const mainCommit = new Promise<void>(resolve => { confirmCommit = resolve })
+      contents.on('did-navigate', confirmCommit)
+      try {
+        const load = contents.loadURL(url).then(() => {
+          throw new Error('The new Profile did not confirm its main document.')
+        })
+        await Promise.race([mainCommit, load, cancellation])
+      } finally {
+        contents.removeListener('did-navigate', confirmCommit)
+      }
       if (
         this.entries.get(id) !== entry ||
         entry.view !== authoritativeView ||
@@ -2594,7 +2632,7 @@ export class BrowserViewManager {
       this.beginProfileActivity(entry.storage, candidate)
       entry.requestedUrl = candidate.webContents.getURL() || url
       entry.navigationId = pending.navigationId
-      entry.committedNavigationId = null
+      entry.committedNavigationId = pending.navigationId
       entry.pageAppearanceNavigation = undefined
       entry.selectionOperation = null
       entry.selectionRevision += 1
@@ -2604,9 +2642,8 @@ export class BrowserViewManager {
       this.profiles.publishEnvironmentBindings?.([previousStorage.profileId,profileId].filter((value):value is string=>value!==null))
       try { this.closeNativeView({ id: entry.id, workspaceId: entry.workspaceId, storage: previousStorage, requestedUrl: url, viewport: entry.viewport }, authoritativeView) }
       catch (error) {
-        // The new Profile already owns this Browser. Publish that fact even if old cleanup failed.
-        try { this.emit(entry) } catch (noticeError) { console.warn('Browser ownership update was not delivered:', noticeError) }
-        throw error
+        // The retained closing owner supplies the warning until native cleanup settles.
+        console.warn('The original Browser view could not close after Profile commit:', error)
       }
       this.synchronizeDrawablePage(entry, candidate)
       this.updateFavicon(entry, candidate)
@@ -2623,7 +2660,7 @@ export class BrowserViewManager {
           entry.pendingSwitch = null
           entry.switchRevision += 1
         }
-        try { this.releasePendingSwitch(pending) } catch (error) {
+        try { this.releasePendingSwitch(entry, pending) } catch (error) {
           if (this.entries.get(id) === entry && !entry.pendingSwitch) entry.pendingSwitch = pending
           throw error
         }
@@ -5429,7 +5466,7 @@ export class BrowserViewManager {
       this.emit(entry)
     })
     contents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-      if (!isMainFrame || errorCode === -3 || !this.owns(entry, view)) return
+      if (!isMainFrame || errorCode === -3 || !this.owns(entry, view) || entry.stoppedNavigationId === entry.navigationId) return
       this.cancelRecoveryPreview(entry)
       entry.requestedUrl = validatedURL || entry.requestedUrl
       entry.error = `${errorDescription} (${errorCode})`
@@ -5749,7 +5786,7 @@ export class BrowserViewManager {
     if (!pending) return
     entry.pendingSwitch = null
     try {
-      this.releasePendingSwitch(pending)
+      this.releasePendingSwitch(entry, pending)
       if (pending.cleanupWarning && entry.activity.warning === pending.cleanupWarning) {
         const { warning: _warning, ...activity } = entry.activity
         entry.activity = activity
@@ -5762,7 +5799,7 @@ export class BrowserViewManager {
     } finally { pending.rejectCancellation(error) }
   }
 
-  private releasePendingSwitch(pending: PendingProfileSwitch): void {
+  private releasePendingSwitch(entry: Pick<ReleasedBrowser, 'id' | 'workspaceId' | 'requestedUrl' | 'viewport'>, pending: PendingProfileSwitch): void {
     if (pending.released) return
     this.sitePermissions?.cancel(pending.browserId, pending.contents)
     const errors: unknown[] = []
@@ -5777,7 +5814,14 @@ export class BrowserViewManager {
     const contents = pending.contents
     try { if (!contents.isDestroyed()) contents.close() } catch (error) { errors.push(error) }
     pending.released = !pending.attached && contents.isDestroyed()
-    if (!pending.released && !errors.length) errors.push(new Error('Browser profile candidate cleanup is not confirmed. Its original cleanup reference is kept.'))
+    if (!pending.attached && !pending.released && !errors.length) {
+      // Native Close can acknowledge later. The ordinary closing owner keeps the exact
+      // handle and Profile while the current page and its operation continue.
+      this.retainClosingView({ id: entry.id, workspaceId: entry.workspaceId,
+        storage: { mode: 'normal', profileId: pending.profileId, partition: pending.partition },
+        requestedUrl: entry.requestedUrl, viewport: entry.viewport }, pending.view, contents)
+      pending.released = true
+    }
     if (errors.length) throw new AggregateError(errors, 'Browser profile candidate cleanup failed: ' + errors.map(error => error instanceof Error ? error.message : String(error)).join('; '))
   }
 
@@ -5802,7 +5846,7 @@ export class BrowserViewManager {
     }
     if (released.pendingSwitch) {
       try {
-        this.releasePendingSwitch(released.pendingSwitch)
+        this.releasePendingSwitch(released, released.pendingSwitch)
         delete released.pendingSwitch
       } catch (error) { errors.push(error) }
     }
