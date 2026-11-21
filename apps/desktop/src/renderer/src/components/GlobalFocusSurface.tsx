@@ -313,10 +313,29 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   }, [visible])
   useEffect(() => () => { useAppStore.getState().conversationRevealIntent?.complete({ kind: 'cancelled' }) }, [])
   const historySearch = useFocusHistorySearch(query, visible)
+  const historyOpen = Boolean(historySearch.result)
+  const historyOrigin = useRef<HTMLButtonElement | null>(null)
+  const restoreHistoryFocus = useRef(false)
   const [requestId, setRequestId] = useState<string | null>(null)
   const [historyWindowRequest, setHistoryWindowRequest] = useState<{ at: number; sequence: number }>()
   const [workspaceRatio, setWorkspaceRatio] = useState(0.618)
   const searchRef = useRef<HTMLInputElement | null>(null)
+  const startHistorySearch = (trigger?: HTMLButtonElement) => {
+    historyOrigin.current = trigger ?? null
+    historySearch.start()
+  }
+  const closeHistorySearch = () => {
+    restoreHistoryFocus.current = true
+    historySearch.close()
+  }
+  useLayoutEffect(() => {
+    if (historyOpen || !restoreHistoryFocus.current) return
+    restoreHistoryFocus.current = false
+    const trigger = historyOrigin.current
+    historyOrigin.current = null
+    if (trigger?.isConnected && !trigger.closest('[hidden]')) trigger.focus({ preventScroll: true })
+    else searchRef.current?.focus({ preventScroll: true })
+  }, [historyOpen])
   const clearLocalFilters = () => {
     historySearch.retainForLocalQuery('')
     setQuery(''); setFilters(EMPTY_FOCUS_FILTERS); setAllTimelineProjects(false)
@@ -678,10 +697,14 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     <FocusToolbar layoutRows={boardRowsRef} onOpenCollaboration={!sourceSelection && mapContext?.kind === 'agent' ? () => useAppStore.getState().openCollaborationMap({ kind: 'focus', subject: { hostId: mapContext.control?.hostId ?? mapContext.hostId, agentSessionId: mapContext.control?.agentSessionId ?? mapContext.id }, name: mapContext.name }) : undefined} active={visible} selectedId={sourceSelection?.context.id ?? shownSessionId} selected={selected} tabId={sourceSelection ? null : selectedTab?.id ?? null} reference={projection?.selection.length === 1 ? projection.selection[0] : undefined} onReview={() => setRequestId(shownSessionId)} onCloseWorkspace={closeWorkspace} regionOnly={regionOnly} onToggleRegion={projection || sourceSelection ? onToggleRegion : undefined}>
       <div className="focus-filters">
         <div className="global-board-toolbar__controls">
-          <FocusFilters value={filters} onChange={changeFilters} onInspectChange={setInspectingFilters} visible={visible} onClear={clearLocalFilters} onHistory={() => historySearch.start()} historyAvailable={Boolean(trimmedQuery)}
+          <FocusFilters value={filters} onChange={changeFilters} onInspectChange={setInspectingFilters} visible={visible} onClear={clearLocalFilters} onHistory={() => startHistorySearch()} historyAvailable={Boolean(trimmedQuery)}
             search={<>
-              <label className="global-board-search"><ThemeActionSearchIcon size={13} /><TextInput ref={searchRef} aria-label="Search contexts" placeholder="Find agents, IDs or links" title="Filter names, activity, paths and original object IDs or links. Enter searches case-sensitive text in retained conversations." onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); historySearch.start() } }} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-              {trimmedQuery ? <button type="button" className="focus-search-history-trigger" aria-label="Search retained conversation text" title="Search conversations · Enter" onClick={() => historySearch.start()}><ConversationSearchIcon size={13} /></button> : null}
+              <label className="global-board-search"><ThemeActionSearchIcon size={13} /><TextInput ref={searchRef} aria-label="Search contexts" placeholder="Find agents, IDs or links" title="Filter names, activity, paths and original object IDs or links. Enter searches case-sensitive text in retained conversations." onKeyDown={event => {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Enter') { event.preventDefault(); startHistorySearch() }
+                if (event.key === 'Escape' && historyOpen) { event.preventDefault(); event.stopPropagation(); closeHistorySearch() }
+              }} value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+              {trimmedQuery ? <button type="button" className="focus-search-history-trigger" aria-label="Search retained conversation text" title="Search conversations · Enter" onClick={event => startHistorySearch(event.currentTarget)}><ConversationSearchIcon size={13} /></button> : null}
             </>}
             options={filterOptions} />
           <FocusScanActions active={visible} order={projectOrder.by} onOrderChange={by => setProjectOrder(current => ({ by, revision: current.revision + 1 }))} onOpenLocation={onSelectLocation} />
@@ -703,11 +726,14 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
             goalLinks={goalLinks} identities={contextIdentities} activity={listActivity} onSelect={revealedContext.lane === 'execution' ? focusExecutionSession : () => {}} />
         </WorkbenchPresentationContext.Provider>
       </div> : null}
-      {searchResult && searchNames ? <FocusSearchLocations result={searchResult} onRead={historySearch.start}
+      {searchResult && searchNames ? <FocusSearchLocations result={searchResult} hidden={historyOpen} onRead={(source, trigger, name) => {
+        historyOrigin.current = trigger
+        historySearch.start(source, name)
+      }}
         nameLocation={location => searchNames.locations.get(location.address)}
         nameSource={source => searchNames.sources.get(JSON.stringify([source.hostId, source.agentSessionId]))}
         nameUnplaced={object => object.kind === 'zone' ? searchNames.unplaced.get(object.id) : undefined} describeLocation={location => searchNames.descriptions.get(location.address) ?? 'Original location'} onSelect={location => onSelectLocation ? onSelectLocation(location.reference) : location.sessionId ? focusExecutionSession(location.sessionId, location.reference) : useAppStore.getState().reportError(new Error('The original location is kept. Its navigation is not confirmed in this view.'))} /> : null}
-      <FocusHistorySearch search={historySearch} active={visible} />
+      <FocusHistorySearch search={historySearch} active={visible} onClose={closeHistorySearch} />
       {!filtering && pmoAttention.length ? <button type="button" className="focus-pmo-attention" onClick={() => openMoteContext(pmoAttention[0]!)}><span className="focus-pmo-attention__identity"><SpaceObjectIcon kind="mote" name={moteIdentity.name} manualIcon={moteIdentity.icon} avatarWorkspaceId={moteIdentity.avatarWorkspaceId} avatarTopicId={moteIdentity.avatarTopicId} avatarObjectKey={moteIdentity.avatarObjectKey} /><span>Mote</span><strong>{moteIdentity.name}</strong><span>· {pmoAttention.length} to review</span></span><span>Open context</span></button> : null}
       {executionRows.length === 0 && retainedProjects.length === 0 && coordinationContexts.length === 0 && !moteChoices ? <div className="global-agents-empty" role="status"><ThemeObjectTeamIcon size={20} /><strong>No execution contexts yet</strong><span>Open an Agent from a Workspace to make it appear here.</span></div> : <div className="global-board-columns" aria-label="Filtered Focus contexts">
         <FocusSavedHistory catalogue={catalogue} visible={visible && documentActive}><div className="focus-project-board">

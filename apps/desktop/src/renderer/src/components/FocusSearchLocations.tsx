@@ -8,17 +8,18 @@ const kindName = (kind: string) => kind.charAt(0).toUpperCase() + kind.slice(1)
 export const focusSearchResultName = (name: string | undefined, ids: readonly (string | null)[]) => name?.trim() && !ids.includes(name) ? name : undefined
 
 /** Original object results share one reading area; details never change their targets. */
-export function FocusSearchLocations({ result, onSelect, onRead, describeLocation, nameLocation, nameSource, nameUnplaced }: {
+export function FocusSearchLocations({ result, onSelect, onRead, describeLocation, nameLocation, nameSource, nameUnplaced, hidden }: {
  describeLocation(location: FocusSearchLocation): string
  nameLocation?(location: FocusSearchLocation): string | undefined
  nameSource?(source: AgentSessionHistoryDescriptor): string | undefined
  nameUnplaced?(object: SearchResult['unplaced'][number]): string | undefined
  result: SearchResult; onSelect(location: FocusSearchLocation): void
- onRead?: (source: AgentSessionHistoryDescriptor) => void
+ onRead?: (source: AgentSessionHistoryDescriptor, trigger: HTMLButtonElement, name?: string) => void
+ hidden?: boolean
 }) {
  const count = result.locations.length + result.unplaced.length + result.sources.length
  if (!count && !result.issue) return null
- return <section className="focus-search-results" aria-label="Search results">
+ return <section className="focus-search-results" aria-label="Search results" hidden={hidden}>
   <header><strong>Search results</strong><span>{count}</span><small>Independent of context filters</small></header>
   {result.issue ? <p role="status" className="focus-search-results__issue">{result.issue}</p> : null}
   {count ? <div className="focus-search-locations">
@@ -36,7 +37,7 @@ export function FocusSearchLocations({ result, onSelect, onRead, describeLocatio
     <details className="focus-search-details"><summary>Object details</summary><dl><div><dt>Original name</dt><dd>{object.name}</dd></div><div><dt>Kind</dt><dd>{object.kind}</dd></div><div><dt>Original ID</dt><dd>{object.id}</dd></div></dl></details>
    </article>)}</section> : null}
    {result.sources.length ? <section className="focus-search-section" aria-label="Matching retained conversations"><h3>Recorded conversations <span>{result.sources.length}</span></h3>{result.sources.map(source => <article className="focus-search-result" data-focus-search-result="conversation" data-focus-search-source={JSON.stringify([source.hostId, source.agentSessionId])} key={JSON.stringify([source.hostId, source.agentSessionId])}>
-    <div className="focus-search-result__identity"><strong>{focusSearchResultName(nameSource?.(source), [source.agentSessionId]) ?? 'Recorded conversation'}</strong><small>{source.hostId} · {source.state} · {source.history?.workspacePath ?? 'Original path unrecorded'}</small></div>
+    <div className="focus-search-result__identity"><strong>{focusSearchResultName(nameSource?.(source), [source.agentSessionId]) ?? 'Recorded conversation'}</strong><small>{source.hostId} · {source.state}</small></div>
     <details className="focus-search-details"><summary>Source details</summary><dl>
      <div><dt>Host</dt><dd>{source.hostId}</dd></div><div><dt>Session</dt><dd>{source.agentSessionId}</dd></div>
      <div><dt>Workspace</dt><dd>{source.history?.workspacePath ?? 'Unrecorded'}</dd></div>
@@ -44,7 +45,7 @@ export function FocusSearchLocations({ result, onSelect, onRead, describeLocatio
      {source.history?.observedNativeHandle ? <div><dt>Observed native</dt><dd>{source.history.observedNativeHandle.sessionId}</dd></div> : null}
      {source.history?.previousNativeHandle ? <div><dt>Previous native</dt><dd>{source.history.previousNativeHandle.sessionId}</dd></div> : null}
     </dl></details>
-    {onRead ? <Button type="button" className="focus-search-result__read" onClick={() => onRead(source)}>Read conversation</Button> : null}
+    {onRead ? <Button type="button" className="focus-search-result__read" onClick={event => onRead(source, event.currentTarget, focusSearchResultName(nameSource?.(source), [source.agentSessionId]))}>Read conversation</Button> : null}
    </article>)}</section> : null}
   </div> : null}
  </section>

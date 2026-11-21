@@ -36,11 +36,17 @@ export function useFocusHistorySearch(query: string, visible: boolean) {
  const retainForLocalQuery = useCallback((nextQuery: string) => { retainedLocalQuery.current = nextQuery }, [])
  latest.current = { query, visible }
  const cancel = useCallback(() => { generation.current++; active.current?.abort(); active.current = null; setResult(current => current && { ...current, loading: false }) }, [])
+ const close = useCallback(() => {
+  cancel()
+  pinned.current = null
+  setExpandedKey(null)
+  setResult(null)
+ }, [cancel])
  useEffect(() => {
   if (retainedLocalQuery.current === query) return
   retainedLocalQuery.current = null
-  cancel(); pinned.current = null; setExpandedKey(null); setResult(null)
- }, [query, cancel])
+  close()
+ }, [query, close])
  useEffect(() => { if (!visible) cancel(); return () => { generation.current++; active.current?.abort() } }, [visible, cancel])
  const read = useCallback(async (initial: Search) => {
   active.current?.abort(); const controller = new AbortController(), epoch = ++generation.current, originalQuery = latest.current.query
@@ -66,14 +72,14 @@ export function useFocusHistorySearch(query: string, visible: boolean) {
   }
   if (current()) { next.loading = false; setResult({ ...next }); active.current = null }
  }, [])
- const start = useCallback((selected?: AgentSessionHistoryDescriptor) => {
+ const start = useCallback((selected?: AgentSessionHistoryDescriptor, name?: string) => {
   if (!latest.current.visible || !selected && !query.trim()) return
   const input: AgentMuxSearchInput = { mode: 'history', query: selected ? '' : query.trim(), limit: 30, scanLimit: 1600,
    ...(selected ? { hostId: selected.hostId, agentSessionId: selected.agentSessionId } : {}) }
   pinned.current = null; setExpandedKey(null)
-  void read({ confirmed: false, matched: 0, trimmed: 0, query: input.query, label: selected ? `Recorded conversation · ${selected.agentSessionId}` : input.query,
+  void read({ confirmed: false, matched: 0, trimmed: 0, query: input.query, label: selected ? name ?? 'Recorded conversation' : input.query,
    input, nextCursor: null, remaining: 0, total: 0, completed: 0, examined: 0, hits: [], issues: [], loading: false })
  }, [query, read])
  const more = useCallback(() => { if (result && !result.loading) void read(result) }, [result, read])
- return { result, start, more, cancel, expandedKey, expand, retainForLocalQuery }
+ return { result, start, more, cancel, close, expandedKey, expand, retainForLocalQuery }
 }

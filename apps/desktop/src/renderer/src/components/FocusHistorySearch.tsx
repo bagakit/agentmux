@@ -1,10 +1,11 @@
 import { ConversationCoverage } from '@agentmux/client-ui/components/ConversationCoverage'
-import { Fragment, memo, useCallback, useMemo } from 'react'
+import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import type { AgentSessionHistoryContentPart, AgentSessionHistoryItem, AgentTimelineItem } from '@agentmux/core'
 import { sessionHistoryTextForReading, sessionUserMessageText } from '@agentmux/core/session-user-messages'
 import { projectConversationRecords } from '@agentmux/client-ui/conversation-records'
 import { ConversationMessage } from '@agentmux/client-ui/components/ConversationMessage'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { focusHistoryHitKey, type FocusHistoryHit, type useFocusHistorySearch } from '../lib/use-focus-history-search'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
@@ -12,13 +13,27 @@ import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 
+const HistoryIcon = semanticIconComponent('object.history')
+const DisclosureIcon = semanticIconComponent('navigation.disclosure')
+const CloseIcon = semanticIconComponent('action.close')
+const recordKinds: Record<string, string> = {
+ 'assistant-message': 'Agent reply',
+ 'user-message': 'User message',
+ 'tool-call': 'Tool call',
+ 'tool-result': 'Tool result',
+ lifecycle: 'Execution event',
+ reasoning: 'Reasoning'
+}
+
 function highlightExcerpt(text: string, query: string) {
  if (!query) return text
  return text.split(query).map((fragment, index) => <Fragment key={index}>{index ? <mark>{query}</mark> : null}{fragment}</Fragment>)
 }
 
-const Hit = memo(function Hit({ hit, query, open, onExpand, active }: { active: boolean; hit: FocusHistoryHit; query: string; open: boolean; onExpand(key: string, open: boolean): void }) {
+const Hit = memo(function Hit({ hit, query, scoped, open, onExpand, active }: { active: boolean; hit: FocusHistoryHit; query: string; scoped: boolean; open: boolean; onExpand(key: string, open: boolean): void }) {
  const item = hit.entry.item
+ const kind = item.kind.replaceAll('_', '-')
+ const kindName = recordKinds[kind] ?? kind.replaceAll('-', ' ')
  const currentNameSelector = useMemo(() => {
   let previous: readonly unknown[] | undefined, name: string | undefined
   return (state: ReturnType<typeof useAppStore.getState>, observing: boolean) => {
@@ -35,7 +50,7 @@ const Hit = memo(function Hit({ hit, query, open, onExpand, active }: { active: 
    return name
   }
  }, [hit.reference.hostId, hit.reference.agentSessionId])
- const currentName = useAppStore(state => currentNameSelector(state, active))
+ const currentName = useAppStore(state => currentNameSelector(state, active && !scoped))
  const hosts = useAppStore(state => state.config?.hosts)
  const hostName = hosts?.find(host => host.id === hit.reference.hostId)?.label.trim() || hit.reference.hostId
  const record = useMemo(() => projectConversationRecords({ agentSessionId: hit.reference.agentSessionId, executionHostId: hit.reference.hostId,
@@ -46,17 +61,28 @@ const Hit = memo(function Hit({ hit, query, open, onExpand, active }: { active: 
  const text = answer ?? parts.map(part => part.kind === 'text' ? sessionHistoryTextForReading(part) : part.kind === 'reasoning' ? part.text : part.kind === 'tool-call' ? `${part.name}\n${part.input}` : part.kind === 'tool-result' ? part.output : '').join('\n')
  const at = query ? text.indexOf(query) : 0, start = Math.max(0, at - 80)
  const excerpt = text.slice(start, start + 320)
+ const showExcerpt = query || !['tool-call', 'tool-result', 'lifecycle', 'reasoning'].includes(kind)
+ const title = ('toolName' in item && item.toolName) || ('title' in item && item.title.trim())
+ const source = hit.reference.source === 'native' ? 'Native history' : 'Captured'
  const readResource = useCallback((input: Parameters<typeof api.sessions.historyResource>[1]) => api.sessions.historyResource({ hostId: hit.reference.hostId, agentSessionId: hit.reference.agentSessionId }, input), [hit.reference.hostId, hit.reference.agentSessionId])
  const nativeRecord = useMemo(() => hit.nativeSource ? { source: hit.nativeSource, recordId: item.id, ...('turnId' in item && item.turnId ? { turnId: item.turnId } : {}) } : undefined, [hit])
  const body = (content: string | readonly AgentSessionHistoryContentPart[]) => <ConversationMessage sources={record?.sources} {...(record?.event ? { conversationEvent: record.event } : {})} active={active} compact recordedIdentity {...(record?.speaker ? { speaker: record.speaker } : {})} {...(record?.input ? { inputSource: record.input.source } : {})} content={content} {...(record?.role === 'observation' ? {} : { recordTitle: item.kind })} messageId={item.id} conversationSessionId={hit.reference.agentSessionId} executionHostId={hit.reference.hostId} {...(nativeRecord ? { nativeResourceRecord: nativeRecord } : {})} readHistoryResource={readResource} />
  return <details className="focus-history-hit" open={open} onToggle={event => onExpand(focusHistoryHitKey(hit), event.currentTarget.open)}>
   <summary>
-   <span className="focus-history-hit__identity"><strong>{currentName || hit.reference.agentSessionId}</strong><small>{currentName ? 'Current name · ' : ''}{hostName}</small></span>
-   <span className="focus-history-hit__excerpt">{at < 0 ? 'Matches original stored text · expand to read the record' : <>{start ? '…' : ''}{highlightExcerpt(excerpt, query)}{text.length > start + 320 ? '…' : ''}</>}</span>
-   <small className="focus-history-hit__source">{hit.reference.source} · {item.kind}</small>
+   <DisclosureIcon size={12} aria-hidden="true" />
+   <span className="focus-history-hit__copy">
+    <span className="focus-history-hit__identity">
+     <strong>{scoped ? kindName : currentName || hit.reference.agentSessionId}</strong>
+     <small>{scoped ? (!showExcerpt && title) || source : `${currentName ? 'Current name · ' : ''}${hostName} · ${kindName}`}</small>
+    </span>
+    {showExcerpt && (excerpt || at < 0) ? <span className="focus-history-hit__excerpt">{at < 0 ? 'Matches original stored text' : <>{start ? '…' : ''}{highlightExcerpt(excerpt, query)}{text.length > start + 320 ? '…' : ''}</>}</span>
+     : showExcerpt && title && <span className="focus-history-hit__excerpt">{title}</span>}
+   </span>
   </summary>
-  {open ? <>
-   <dl className="focus-history-hit__provenance" aria-label="Original record source">
+  {open ? <div className="focus-history-hit__record">
+   {record?.coverage ? <ConversationCoverage coverage={record.coverage} record={record} /> : null}
+   {body(answer ?? parts)}{answer !== null ? <details><summary>Original record</summary>{body(parts)}</details> : null}
+   <details className="focus-search-details"><summary>Record source</summary><dl className="focus-history-hit__provenance" aria-label="Original record source">
     <div><dt>Host</dt><dd>{hit.reference.hostId}</dd></div>
     {hit.reference.sourceHostId !== hit.reference.hostId ? <div><dt>Source Host</dt><dd>{hit.reference.sourceHostId}</dd></div> : null}
     <div><dt>Session</dt><dd>{hit.reference.agentSessionId}</dd></div>
@@ -64,23 +90,42 @@ const Hit = memo(function Hit({ hit, query, open, onExpand, active }: { active: 
     {hit.nativeSource ? <div><dt>Provider</dt><dd>{hit.nativeSource.providerId}</dd></div> : null}
     {hit.nativeSource ? <div><dt>Native session</dt><dd>{hit.nativeSource.nativeSessionId}</dd></div> : null}
     <div><dt>Record</dt><dd>{item.id}</dd></div>
-   </dl>
-   {record?.coverage ? <ConversationCoverage coverage={record.coverage} record={record} /> : null}
-   {body(answer ?? parts)}{answer !== null ? <details><summary>Original record</summary>{body(parts)}</details> : null}
-  </> : null}
+   </dl></details>
+  </div> : null}
  </details>
 })
-export function FocusHistorySearch({ search, active = true }: { active?: boolean; search: ReturnType<typeof useFocusHistorySearch> }) {
+export function FocusHistorySearch({ search, active = true, onClose }: { active?: boolean; search: ReturnType<typeof useFocusHistorySearch>; onClose(): void }) {
  const { result } = search
+ const heading = useRef<HTMLElement>(null)
+ const open = Boolean(result)
+ useLayoutEffect(() => { if (open) heading.current?.focus({ preventScroll: true }) }, [open])
  if (!result) return null
- return <section className="focus-history-search" aria-label="History search results" aria-busy={result.loading}>
-  <header><strong>History · {result.label} · Independent of context filters</strong>{result.loading ? <Button type="button" onClick={search.cancel}>Cancel search</Button> : result.nextCursor ? <Button type="button" onClick={search.more}>Continue history search</Button> : null}</header>
-  <details className="focus-history-coverage"><summary><small role="status">{result.hits.length} matches · {result.examined} records · {!result.confirmed ? 'source coverage unconfirmed' : result.remaining ? `${result.remaining} source streams remaining` : `${result.completed} / ${result.total} source streams checked`}{result.issues.length ? ` · ${result.issues.length} unavailable` : ''}</small></summary>
+ const scoped = result.input.agentSessionId !== undefined
+ const name = scoped ? result.label : 'Conversation search'
+ const coverage = !result.confirmed ? 'source coverage unconfirmed' : result.remaining
+  ? `${result.remaining} source ${result.remaining === 1 ? 'stream' : 'streams'} remaining`
+  : `${result.completed} / ${result.total} source streams checked`
+ return <section className="focus-history-search" aria-label="History search results" aria-busy={result.loading} onKeyDown={event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+  event.preventDefault(); event.stopPropagation(); onClose()
+ }}>
+  <header>
+   <HistoryIcon size={15} aria-hidden="true" />
+   <div className="focus-history-search__heading">
+    <strong ref={heading} tabIndex={-1} title={name}>{name}</strong>
+    <small title={scoped ? undefined : result.label}>{scoped ? 'Recorded history' : result.label} · Separate from context filters</small>
+   </div>
+   {result.loading ? <Button type="button" onClick={search.cancel}>Cancel search</Button> : result.nextCursor ? <Button type="button" aria-label="Continue history search" onClick={search.more}>Continue</Button> : null}
+   <Button type="button" className="focus-history-search__close" onClick={onClose} aria-label="Close history" title="Close history · Esc"><CloseIcon size={14} aria-hidden="true" /></Button>
+  </header>
+  <div className="focus-history-search__body">
+  <details className="focus-history-coverage"><summary><small role="status">{result.hits.length} {scoped ? 'records' : 'matches'} · {coverage}{result.issues.length ? ` · ${result.issues.length} unavailable` : ''}</small></summary>
    {result.trimmed ? <p>{result.hits.length} of {result.matched} matching records read remain in this bounded window; {result.trimmed} earlier results are outside it. The expanded record is kept. Search again to read earlier results.</p> : null}
-   <p>{result.confirmed ? `${result.completed} / ${result.total} source streams checked.` : 'Original source coverage is unconfirmed.'} Retained captured and native text; independent of project, state and type card filters. Literal text is case-sensitive.</p>
+   <p>{result.confirmed ? `${result.completed} / ${result.total} source streams checked · ${result.examined} records examined.` : 'Original source coverage is unconfirmed.'} Retained captured and native text is independent of project, state and type filters. Literal text is case-sensitive.</p>
    {result.issues.length ? <><strong>Unavailable search coverage</strong>{result.issues.map((issue, index) => <p key={index}>{issue}</p>)}<p>Search again to retry unavailable sources.</p></> : null}
   </details>
   {!result.hits.length && !result.loading ? <p>{!result.confirmed || result.remaining || result.issues.length ? 'No matches in the checked records. Search coverage is incomplete.' : 'No matches in the retained text of the checked sources.'}</p> : null}
-  {result.hits.map(hit => <Hit active={active} key={focusHistoryHitKey(hit)} hit={hit} query={result.query} open={search.expandedKey === focusHistoryHitKey(hit)} onExpand={search.expand} />)}
+  {result.hits.map(hit => <Hit active={active} key={focusHistoryHitKey(hit)} hit={hit} query={result.query} scoped={scoped} open={search.expandedKey === focusHistoryHitKey(hit)} onExpand={search.expand} />)}
+  </div>
  </section>
 }

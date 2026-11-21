@@ -318,6 +318,7 @@
 
 .global-focus-surface .global-focus-main:has(> .focus-search-results) > .global-board-columns { flex-basis: 0; }
 .focus-search-results { display: flex; flex-direction: column; overflow: hidden; flex: 0 1 auto; min-height: 0; min-width: 0; border-bottom: 1px solid var(--line); font-size: var(--fs-meta); }
+.focus-search-results[hidden] { display: none; }
 .focus-search-results > header { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; padding: 6px 8px; }
 .focus-search-results > header > strong { font-weight: 600; }
 .focus-search-results > header > span, .focus-search-results > header > small, .focus-search-results__issue { color: var(--text-3); }
@@ -341,27 +342,52 @@
 .focus-search-details dl > div { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 8px; }
 .focus-search-details dt { color: var(--text-3); }
 .focus-search-details dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
-.focus-search-result__read.small-button { margin: 2px 6px; justify-content: flex-start; }
-.focus-history-search { display: flex; flex: 0 0 auto; flex-direction: column; gap: 6px; min-width: 0; max-height: 60%; overflow: auto; padding: 8px; border-bottom: 1px solid var(--line); }
-.focus-history-search > header { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.focus-history-search > header > strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.focus-history-search > small, .focus-history-hit small { color: var(--text-muted); }
-.focus-history-hit { min-width: 0; padding: 6px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); }
-.focus-history-hit > summary { display: flex; flex-direction: column; gap: 4px; padding: 2px; border-radius: var(--radius-sm); cursor: pointer; overflow-wrap: anywhere; }
+.focus-search-result[data-focus-search-result='conversation'] { display: grid; grid-template-columns: minmax(0, max-content) auto; justify-content: start; align-items: center; }
+.focus-search-result[data-focus-search-result='conversation'] > .focus-search-details { grid-column: 1 / -1; }
+.focus-search-result__read.small-button { grid-column: 2; grid-row: 1; margin: 2px 6px; }
+.focus-history-search {
+  display: flex; flex: 0 1 auto; flex-direction: column; min-width: 0; min-height: 0; max-height: 60%;
+  overflow: hidden; border-bottom: 1px solid var(--line); font-size: var(--fs-meta);
+}
+.focus-history-search > header {
+  display: flex; flex: none; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
+  background: var(--surface-1); border-bottom: 1px solid var(--line-soft);
+}
+.focus-history-search > header > svg { flex: none; color: var(--text-2); }
+.focus-history-search__heading { display: flex; flex: 1; min-width: 0; flex-direction: column; line-height: 1.35; }
+.focus-history-search__heading > strong { font-weight: 600; }
+.focus-history-search__heading > small { color: var(--text-3); font-size: var(--fs-micro); }
+.focus-history-search__heading > :is(strong, small), .focus-history-hit__identity > strong, .focus-history-hit__excerpt {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.focus-history-search__heading > strong:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; border-radius: 2px; }
+.focus-history-search > header > button { flex: none; white-space: nowrap; }
+.focus-history-search__close.small-button { width: 26px; min-height: 26px; padding: 0; }
+.focus-history-search__body { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 var(--sp-2) var(--sp-2); }
+.focus-history-search__body > p { margin: var(--sp-2); color: var(--text-2); }
+.focus-history-hit { min-width: 0; border-top: 1px solid var(--line-soft); }
+.focus-history-hit > summary {
+  display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-2);
+  cursor: pointer; border-radius: var(--radius-sm); line-height: 1.4;
+}
+.focus-history-hit > summary > svg { flex: none; margin-top: 2px; color: var(--text-3); }
+.focus-history-hit[open] > summary { background: var(--surface-1); }
+.focus-history-hit[open] > summary > svg { transform: rotate(90deg); }
 .focus-history-hit > summary:hover { background: var(--surface-2); }
-.focus-history-hit > summary:focus-visible { outline: 1px solid var(--green); outline-offset: 2px; }
-.focus-history-hit__identity { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
-.focus-history-hit__identity > strong { min-width: 0; font-weight: 500; }
-.focus-history-hit small { display: block; overflow-wrap: anywhere; }
-.focus-history-hit__excerpt { white-space: pre-wrap; color: var(--text-2); }
+.focus-history-hit > summary:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+.focus-history-hit__copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.focus-history-hit__identity { display: flex; align-items: baseline; gap: var(--sp-2); }
+.focus-history-hit__identity > strong { font-weight: 550; }
+.focus-history-hit__identity > small { max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: var(--fs-micro); }
+.focus-history-hit__excerpt { color: var(--text-2); }
 .focus-history-hit__excerpt mark { color: var(--text); background: color-mix(in srgb, var(--green) 20%, transparent); border-radius: 2px; }
-.focus-history-hit__source { color: var(--text-3); }
+.focus-history-hit__record { min-width: 0; margin-left: calc(12px + var(--sp-2) * 2); padding: var(--sp-2); border-inline-start: 1px solid var(--line); }
 .focus-history-hit__provenance { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 2px; font-size: var(--fs-micro); color: var(--text-3); }
 .focus-history-hit__provenance > div { display: flex; gap: 4px; min-width: 0; }
 .focus-history-hit__provenance dt { flex: none; }
 .focus-history-hit__provenance dd { margin: 0; overflow-wrap: anywhere; color: var(--text-2); }
-.focus-history-coverage { font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
-.focus-history-coverage > summary { color: var(--text-muted); cursor: pointer; }
+.focus-history-coverage { padding: var(--sp-2); color: var(--text-2); line-height: 1.4; overflow-wrap: anywhere; }
+.focus-history-coverage > summary { width: fit-content; color: var(--text-3); cursor: pointer; }
 
 /* A secondary Goal control shares only the heading budget; original prose stays full width. */
 .focus-context-card { position: relative; min-width: 0; border-radius: var(--radius-sm); }
