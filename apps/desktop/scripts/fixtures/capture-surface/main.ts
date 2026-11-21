@@ -211,13 +211,29 @@ async function systemOriginalHandoff() {
   }
 
   let savePath: string | null = null
-  let readGate: Promise<void> | undefined, stopRetakes = 0, contextCopies = 0
+  let readGate: Promise<void> | undefined, stopRetakes = 0, contextCopies = 0, saveRequests = 0
+  const checkedGrants: string[] = []
+  let withheldSave: { grantId: string; revision: string } | undefined
   editor = new SystemScreenshotEditor(() => ({ terminalTheme: 'graphite', appAppearance: 'dark' }), {
-    originalFiles: () => new ScreenshotOriginalFiles({ chooseOpen: async () => {
-      const gate = readGate; readGate = undefined
-      if (gate) await gate
-      return file
-    }, chooseSave: async () => savePath, worker: { helperPath: process.env.AGENTMUX_SCREENSHOT_FILE_HELPER! } }),
+    originalFiles: () => {
+      const files = new ScreenshotOriginalFiles({ chooseOpen: async () => {
+        const gate = readGate; readGate = undefined
+        if (gate) await gate
+        return file
+      }, chooseSave: async () => savePath, worker: { helperPath: process.env.AGENTMUX_SCREENSHOT_FILE_HELPER! } })
+      return {
+        open: () => files.open(),
+        inspect: grantId => { checkedGrants.push(grantId); return files.inspect(grantId) },
+        save: async input => {
+          saveRequests++
+          const result = await files.save(input)
+          if (result.status !== 'saved') return result
+          withheldSave = { grantId: result.file.grantId, revision: result.file.revision }
+          return { status: 'unknown', file: result.file, message: 'The private probe withheld the confirmed file write acknowledgement.' }
+        },
+        dispose: () => files.dispose()
+      }
+    },
     pin: async () => { throw new Error('Pin is outside this fixture.') }, copyText: async () => { contextCopies++ }
   })
   async function begin() {
@@ -270,14 +286,35 @@ async function systemOriginalHandoff() {
     releaseRead()
     await waitFor('the late result keeps the newer edit', async () => await evaluate('document.body.innerText.includes("Newer edits kept")'))
     assert.equal(await evaluate(sameCanvas), true); assert.equal(await confirm(), false)
+    assert.equal(await evaluate('document.activeElement===window.handoffCanvas'), true, 'The late read leaves the later canvas focus in place')
 
     await openAnother()
     await click('Save original & open')
-    await waitFor('cancelled Save As returns to the confirmation', async () => await evaluate('!Array.from(document.querySelectorAll("button")).find(button=>button.textContent==="Save original & open")?.disabled'))
-    assert.equal(await evaluate(sameCanvas), true)
+    await waitFor('cancelled Save As returns to the confirmation', async () =>
+      await evaluate('Array.from(document.querySelectorAll("button")).find(button=>button.textContent.trim()==="Save original & open")?.disabled===false'))
+    const documentStatus = () => evaluate('document.querySelector(".image-annotation-editor__status").textContent')
+    const cancelledStatus = await documentStatus()
+    receipt.cancelledOriginalSave = { status: cancelledStatus, retainedCanvas: await evaluate(sameCanvas), saveRequests }
+    assert.equal(cancelledStatus, 'Save cancelled · Current edits kept', 'Cancel Save As replaces the in-progress message with the confirmed cancellation')
+    assert.equal(receipt.cancelledOriginalSave.retainedCanvas, true)
+    assert.equal(saveRequests, 1)
+    await waitFor('confirmed cancellation returns focus to Save original & open', async () => await activeText() === 'Save original & open')
+    await proofShot('system-save-cancelled')
     savePath = saved
     await click('Save original & open')
-    await waitFor('the actual original save allows the selected image to replace it', async () => await evaluate('document.querySelector("img")?.naturalWidth===800'))
+    await waitFor('unknown save offers the distinct read-only recovery action', async () =>
+      await evaluate('Array.from(document.querySelectorAll("button")).some(button=>button.textContent.trim()==="Check original save"&&!button.disabled)'))
+    assert.equal(await documentStatus(), 'Original save unconfirmed · Current edits kept')
+    assert.equal(await evaluate(sameCanvas), true, 'An unconfirmed native save retains A and never installs B')
+    assert.equal(await evaluate('!document.querySelector("button[aria-label=Undo]").disabled'), true)
+    assert.ok(withheldSave?.grantId && withheldSave.revision)
+    assert.equal(saveRequests, 2); assert.deepEqual(checkedGrants, [])
+    await proofShot('system-save-unconfirmed')
+    await click('Check original save')
+    await waitFor('checking the confirmed original save permits B to replace it', async () => await evaluate('document.querySelector("img")?.naturalWidth===800'))
+    assert.equal(saveRequests, 2, 'Checking the unknown original save issues no new write')
+    assert.deepEqual(checkedGrants, [withheldSave.grantId])
+    receipt.checkedOriginalSave = { ...withheldSave, saveRequests, inspectedGrants: checkedGrants.slice() }
     const persisted = JSON.parse(await readFile(saved, 'utf8'))
     assert.equal(persisted.image.width, 960)
     assert.equal(persisted.shapes.length, 2)
@@ -293,6 +330,8 @@ async function systemOriginalHandoff() {
   current.setContentSize(440, 520)
   await waitFor('the narrow screenshot editor has resized', async () => await evaluate('window.innerWidth===440'))
   await click('Cancel')
+  assert.match(await evaluate('document.querySelector(".image-annotation-editor__discard [role=status]")?.textContent'), /and close\?$/)
+  assert.equal(await evaluate('Array.from(document.querySelectorAll(".image-annotation-editor__discard button")).some(button=>button.textContent.trim()==="Discard & close")'), true)
   await proofShot('system-close-confirmation')
   await evaluate('document.querySelector("canvas").focus()')
   const closingEditor = current

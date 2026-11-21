@@ -1051,7 +1051,7 @@ async function run() {
     return
   }
   await measurePointerWork(opened)
-  await click('Cancel', true); await click('Discard', true); await closed('native-pointer-cancel')
+  await click('Cancel', true); await click('Discard & close', true); await closed('native-pointer-cancel')
   await openEditor(); await escape(); await closed('trusted-keyboard-escape')
   await openEditor(); await evaluate('window.screenshotProbe.holdEncoding()')
   await click('Copy PNG', true)

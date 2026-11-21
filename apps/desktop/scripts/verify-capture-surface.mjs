@@ -7,8 +7,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
 const flags = process.argv.slice(2)
-assert.ok(flags.length === 0 || (flags.length === 1 && ['--mutations', '--original-handoff'].includes(flags[0])), 'Usage: verify-capture-surface.mjs [--mutations|--original-handoff]')
 const withMutations = flags.includes('--mutations'), originalHandoff = flags.includes('--original-handoff')
+const saveFeedbackOnly = flags.includes('--save-feedback-mutation')
+assert.ok(flags.length === 0 || flags.length === 1 && (withMutations || originalHandoff) ||
+  flags.length === 2 && originalHandoff && saveFeedbackOnly,
+'Usage: verify-capture-surface.mjs [--mutations | --original-handoff [--save-feedback-mutation]]')
 const root = process.cwd(), require = createRequire(resolve('apps/desktop/package.json'))
 const { build } = createRequire(require.resolve('vite'))('esbuild')
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -35,8 +38,11 @@ const rendererMutations = [
   { id: 'replace-dirty-system-original', file: 'apps/desktop/src/renderer/src/components/image-annotation/use-original-handoff.ts',
     from: 'if (savedEdit.current === edits.current) {', to: 'if (true) {', fact: 'retainsOriginal' },
   { id: 'escape-discards-system-editor', file: 'apps/desktop/src/renderer/src/components/image-annotation/ImageAnnotationEditor.tsx',
-    from: 'event.stopPropagation(); keepEditing()', to: "event.stopPropagation(); if (confirmingDiscard === 'close') onCancel(); else keepEditing()", fact: 'escapeKeepsEditing' }
+    from: 'event.stopPropagation(); keepEditing()', to: "event.stopPropagation(); if (confirmingDiscard === 'close') onCancel(); else keepEditing()", fact: 'escapeKeepsEditing' },
+  { id: 'cancelled-original-save-stays-saving', file: 'apps/desktop/src/renderer/screenshot-editor/use-system-screenshot-original.ts',
+    from: "        options.onStatus('Save cancelled · Current edits kept')", to: '        void 0', fact: 'cancelledSaveStatus' }
 ]
+const selectedRendererMutations = saveFeedbackOnly ? rendererMutations.filter(mutation => mutation.fact === 'cancelledSaveStatus') : rendererMutations
 const mutated = (source, mutation) => (mutation?.edits ?? (mutation ? [{ from: mutation.from, to: mutation.to }] : [])).reduce((text, edit) => text.replace(edit.from, edit.to), source)
 for (const mutation of mutations) for (const edit of mutation.edits ?? [mutation]) assert.equal(originals[mutation.file ?? surface].split(edit.from).length, 2, 'Unique production mutation anchor: ' + mutation.id)
 
@@ -57,14 +63,15 @@ try {
   const htmlFile = 'apps/desktop/src/renderer/screenshot-editor/index.html', html = await readFile(htmlFile, 'utf8')
   await writeFile(join(rendererRoot, 'index.html'), html.replace('./entry.tsx', './entry.js').replace('</head>', '<link rel="stylesheet" href="./entry.css" /></head>'))
 
-  for (const mutation of originalHandoff ? [null, ...rendererMutations] : withMutations ? [null, ...mutations] : [null]) {
+  let originalHandoffMainInputs
+  for (const mutation of originalHandoff ? [null, ...selectedRendererMutations] : withMutations ? [null, ...mutations] : [null]) {
     const label = mutation?.id ?? 'baseline', sceneOut = mutation ? join(out, label) : out
     if (mutation) await mkdir(sceneOut)
-    const consumed = []
+    const consumed = originalHandoffMainInputs ?? []
     const rendererMutation = mutation && 'fact' in mutation ? mutation : null
     const rendererInputs = []
     const rendererPlugins = rendererMutation ? [{ name: 'actual-original-handoff-mutation', setup(builder) {
-      builder.onLoad({ filter: /\/(?:use-original-handoff\.ts|ImageAnnotationEditor\.tsx)$/ }, async ({ path }) => {
+      builder.onLoad({ filter: /\/(?:use-original-handoff\.ts|use-system-screenshot-original\.ts|ImageAnnotationEditor\.tsx)$/ }, async ({ path }) => {
         if (path !== resolve(rendererMutation.file)) return
         const original = await readFile(path, 'utf8')
         assert.equal(original.split(rendererMutation.from).length, 2, 'Unique real source mutation anchor: ' + rendererMutation.id)
@@ -76,22 +83,25 @@ try {
     results.push(await build({ entryPoints: ['apps/desktop/src/renderer/screenshot-editor/entry.tsx'], outfile: join(rendererRoot, 'entry.js'), bundle: true, platform: 'browser', format: 'esm', jsx: 'automatic', alias,
     conditions: ['browser'], plugins: rendererPlugins, metafile: true, logLevel: 'silent' }))
     if (rendererMutation) assert.equal(rendererInputs.length, 1, 'Load the exact mutation into the actual Renderer')
-    const result = await build({ entryPoints: ['apps/desktop/scripts/fixtures/capture-surface/main.ts'], outfile: join(mainRoot, 'main.js'), bundle: true, platform: 'node', format: 'esm',
-      external: ['electron', '@agentmux/core', '@agentmux/core/*', '@agentmux/host/*'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module';const require=fixtureRequire(import.meta.url);" }, alias, metafile: true, logLevel: 'silent',
-      plugins: [{ name: 'exact-capture-surface-production-source', setup(builder) { builder.onLoad({ filter: /\/apps\/desktop\/src\/main\/(?:capture-surface|screen-capture)\.ts$/ }, async args => {
-        const file = [surface, screenCapture].find(path => args.path === resolve(path))
-        assert.ok(file)
-        const original = await readFile(args.path, 'utf8')
-        assert.equal(original, originals[file], file + ' changed while the proof was building')
-        const applied = mutation && (mutation.file ?? surface) === file ? mutation : null
-        const contents = mutated(original, applied)
-        consumed.push({ file, original: sha(original), consumed: sha(contents), mutation: applied?.id ?? null })
-        return { contents, loader: 'ts', resolveDir: dirname(args.path) }
-      }) } }] })
-    assert.equal(consumed.length, 2, label + ': both production owners must actually load once')
-    for (const row of consumed) assert.equal(row.consumed, mutation && (mutation.file ?? surface) === row.file ? sha(mutated(originals[row.file], mutation)) : sha(originals[row.file]), label + ': exact consumed source')
-    results.push(result)
-    receipt.build.push({ label, outputs: result.metafile.outputs })
+    if (!originalHandoffMainInputs) {
+      const result = await build({ entryPoints: ['apps/desktop/scripts/fixtures/capture-surface/main.ts'], outfile: join(mainRoot, 'main.js'), bundle: true, platform: 'node', format: 'esm',
+        external: ['electron', '@agentmux/core', '@agentmux/core/*', '@agentmux/host/*'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module';const require=fixtureRequire(import.meta.url);" }, alias, metafile: true, logLevel: 'silent',
+        plugins: [{ name: 'exact-capture-surface-production-source', setup(builder) { builder.onLoad({ filter: /\/apps\/desktop\/src\/main\/(?:capture-surface|screen-capture)\.ts$/ }, async args => {
+          const file = [surface, screenCapture].find(path => args.path === resolve(path))
+          assert.ok(file)
+          const original = await readFile(args.path, 'utf8')
+          assert.equal(original, originals[file], file + ' changed while the proof was building')
+          const applied = mutation && (mutation.file ?? surface) === file ? mutation : null
+          const contents = mutated(original, applied)
+          consumed.push({ file, original: sha(original), consumed: sha(contents), mutation: applied?.id ?? null })
+          return { contents, loader: 'ts', resolveDir: dirname(args.path) }
+        }) } }] })
+      assert.equal(consumed.length, 2, label + ': both production owners must actually load once')
+      for (const row of consumed) assert.equal(row.consumed, mutation && (mutation.file ?? surface) === row.file ? sha(mutated(originals[row.file], mutation)) : sha(originals[row.file]), label + ': exact consumed source')
+      results.push(result)
+      receipt.build.push({ label, outputs: result.metafile.outputs })
+      if (originalHandoff) originalHandoffMainInputs = consumed
+    }
 
     const processResult = await new Promise((done, reject) => {
       const env = { ...process.env, AGENTMUX_CAPTURE_SURFACE_OUT: sceneOut, AGENTMUX_CAPTURE_ORIGINAL_HANDOFF: originalHandoff ? '1' : '0',
@@ -123,7 +133,11 @@ try {
       assert.equal(processResult.code, 1)
       assert.equal(native.failure?.name, 'AssertionError')
       const caseResult = native.cases.find(row => row.label === 'system-dirty-original-handoff')
-      assert.equal(caseResult?.[rendererMutation.fact], false, 'The original Renderer assertion rejects this change')
+      if (rendererMutation.fact === 'cancelledSaveStatus') {
+        assert.equal(native.cancelledOriginalSave?.status, 'Saving original…')
+        assert.equal(native.cancelledOriginalSave?.retainedCanvas, true)
+        assert.match(native.failure.message, /Cancel Save As replaces/)
+      } else assert.equal(caseResult?.[rendererMutation.fact], false, 'The original Renderer assertion rejects this change')
       receipt.mutations.push({ id: rendererMutation.id, consumed: rendererInputs, failedFact: rendererMutation.fact })
     } else {
       assert.notEqual(processResult.code, 0, label + ': the production mutant survived')
@@ -140,7 +154,7 @@ try {
   files.add(htmlFile); files.add('apps/desktop/scripts/verify-capture-surface.mjs'); files.add('apps/desktop/scripts/fixtures/capture-surface/scenario.md')
   receipt.inputs = Object.fromEntries(await Promise.all([...files].map(async file => [file, sha(await readFile(file))])))
   for (const [file, hash] of Object.entries(receipt.inputs)) assert.equal(sha(await readFile(file)), hash, 'Candidate changed during proof: ' + file)
-  if (originalHandoff) assert.equal(receipt.mutations.length, 2)
+  if (originalHandoff) assert.equal(receipt.mutations.length, selectedRendererMutations.length)
   if (withMutations) assert.equal(receipt.mutations.length, 4, 'all four exact production mutations must be killed')
   receipt.passed = true
 } finally {
