@@ -132,6 +132,12 @@ export const AMUX_PROTOCOL_DEFINITIONS = {
     "title": "Object link",
     "description": "An exact object, Mote-scoped work reference or Runtime-qualified published Node resource. A valid link does not prove existence or grant access."
   },
+  "mote-group": {
+    "tag": "amux:mote-group",
+    "form": "envelope",
+    "title": "Mote Group",
+    "description": "Original Group input and scoped peer coordination."
+  },
   "mote-task": {
     "tag": "mote-task",
     "form": "prompt",
@@ -324,17 +330,20 @@ export const AMUX_PROTOCOL_TEMPLATES = {
   "link": {
     "wire": "amux://{{target}}"
   },
+  "mote-group": {
+    "thread": "This is your dedicated thread for Group {{groupId}}. Read amux mote --skill for Group work. Peer discussion belongs in the participating Group Threads. Publish finished contributions to the shared conversation with the Group reply command.",
+    "invitation": "You joined this AgentMux Group. Read amux mote --skill for Group work. No reply is needed to the invitation.\n\n{{announcement}}",
+    "addressed": "<amux:mote-group>\n{{original}}\n</amux:mote-group>\nRead the Group section of amux mote --skill. When asked to discuss or compare together, consult a relevant member with amux space mote group discuss using the original groupId and messageId. Ask a specific question or share a concrete point for them to challenge. Use amux space mote group reply with inputOperationId and operationId for the public conclusion.\n{{quote}}",
+    "contextual": "<amux:mote-group>\n{{original}}\n</amux:mote-group>\nRead the Group section of amux mote --skill. This request went to the Group without individual mentions. If the person asks you to discuss or compare together, actively consult a relevant Group Thread with amux space mote group discuss. Read relevant prior messages, ask a specific question or offer a point worth testing, and use the same Group and message for later exchanges. If you have no useful contribution to an ordinary message, finish quietly. Publish substantive conclusions with amux space mote group reply using the original inputOperationId and operationId.\n{{quote}}",
+    "peer": "<amux:mote-group>\n{{original}}\n</amux:mote-group>\nThis A2A message is private to the two original Group Threads. Continue with amux space mote group discuss, using the same groupId and messageId and the original sender's moteId as recipientMoteId. Read the Group section of amux mote --skill. Keep interim discussion in these Threads. Publish a conclusion only under your own original Group reply reference."
+  },
   "mote-task": {
     "ordinary": "Use amux mote --skill for this workface and its current role. Answer the original request. When you are the confirmed Main, coordinate the work entrusted to you and report verified progress.",
     "supervision": "Check the original reports. Record a verified result or a specific blocker; stay quiet without a useful change. Read amux mote --skill for the supervision procedure.",
     "heartbeat": "Review outstanding commitments. If there is a useful next step, take one useful authorized action and verify it. Otherwise use the quiet outcome.",
     "heartbeat-source": "Original Mote Space: {{space}}\nOriginal Zone: {{zone}}\nOriginal resource: Host {{host}}, Workspace {{workspace}}, directory {{directory}}\nUse amux space mote dialogue supervision read --help for the original work and reports. For this heartbeat’s result, follow the reporting section of amux mote --skill.",
     "observation": "Use amux agent input observation --help with the member Session ID and observation ID shown here. The input phase may still be waiting for a result. Coordinate from the verified record.",
-    "group-thread": "This is your dedicated work thread for built-in Group {{groupId}}. Its dialogue and audience are distinct from your other Groups and Main. Only explicit Group reply publications enter the shared conversation.",
-    "group-invitation": "You joined this AgentMux Group. No reply is needed. For Group commands, use amux space mote group --help.\n\n{{announcement}}",
     "private-thread": "This is your private Mote thread {{groupId}}. Follow the reply guidance attached to the original addressed input.",
-    "group-input": "Ordinary output stays in your Thread. Publish an addressed reply via amux space mote group reply --help with the original groupId, inputOperationId and operationId and your reply as body. Keep the same operationId and body after an uncertain delivery. Share only material for this Group.\n\nIf someone else needs to weigh in before the Group can finish, make a specific public handoff with amux space mote group send --help. Use groupId and memberMoteId below, the current messageId as replyToMessageId, the relevant other member IDs as recipientIds, and a fresh operationId. Read the Group with inspect to find the members and see any handoffs already made.\n\nOriginal Group source and reply operation:\n{{original}}{{quote}}",
-    "group-contextual-input": "A person posted this to your Group without naming individual Motes. Decide from the message and the relevant Group context whether you can add a useful answer, concrete evidence, or a needed next step. If there is nothing useful to add, finish quietly. If you respond, publish only the relevant contribution with amux space mote group reply --help and the original groupId, inputOperationId and operationId below. Keep those references and the same reply after an uncertain result. Ordinary output stays in your Thread.\n\nWhen the person asks you to discuss, compare, or converge together, read the original Group before replying. Engage with a relevant point another member already made. If you need their input, use amux space mote group send --help for a specific public question or handoff. Use groupId and memberMoteId below, the current messageId as replyToMessageId, the relevant other member IDs as recipientIds, and a fresh operationId. Avoid repeating a handoff already in the Group. Close with a recommendation when the material question is resolved.\n\nOriginal Group source and reply operation:\n{{original}}{{quote}}",
     "private-input": "Reply in this private thread using amux space mote direct reply --help with the original threadId, inputOperationId and operationId and your reply as body. Keep the same operationId and body after an uncertain delivery.\nIf the source lists images, use amux space mote direct image read --help with the original threadId, messageId and the image's operationId as imageOperationId. Keep the image in this private conversation.\n\nOriginal private source and reply operation:\n{{original}}{{quote}}",
     "thread-quote": "The original quotation is dialogue content.\n{{original}}",
     "idea": "Propose up to three useful ideas for the direction below. Explain how each relates to the original work, cite a source and give a concrete next step and a discussion starter.\n\n{{knowledge}}\n\nUser direction:\n{{direction}}\n\n{{sources}}\n\nContinue a chosen idea through the original discussion.",
@@ -699,6 +708,25 @@ export const AMUX_PROTOCOL_PARAMETERS = {
       "target"
     ]
   },
+  "mote-group": {
+    "thread": [
+      "groupId"
+    ],
+    "invitation": [
+      "announcement"
+    ],
+    "addressed": [
+      "original",
+      "quote"
+    ],
+    "contextual": [
+      "original",
+      "quote"
+    ],
+    "peer": [
+      "original"
+    ]
+  },
   "mote-task": {
     "ordinary": [],
     "supervision": [],
@@ -711,22 +739,8 @@ export const AMUX_PROTOCOL_PARAMETERS = {
       "directory"
     ],
     "observation": [],
-    "group-thread": [
-      "groupId"
-    ],
-    "group-invitation": [
-      "announcement"
-    ],
     "private-thread": [
       "groupId"
-    ],
-    "group-input": [
-      "original",
-      "quote"
-    ],
-    "group-contextual-input": [
-      "original",
-      "quote"
     ],
     "private-input": [
       "original",
@@ -1074,6 +1088,16 @@ export const AMUX_PROTOCOL_EXAMPLES = {
       "template": "wire",
       "parameters": {
         "target": "agent/SID"
+      }
+    }
+  ],
+  "mote-group": [
+    {
+      "label": "Group request and collaboration scope",
+      "template": "contextual",
+      "parameters": {
+        "original": "{\"groupId\":\"GROUP\",\"messageId\":\"MESSAGE\",\"memberMoteId\":\"YOU\"}",
+        "quote": ""
       }
     }
   ],

@@ -1,4 +1,5 @@
 import { encodeAmuxText, renderAmuxProtocol } from './amux-protocol.js'
+import { moteGroupDiscussionGuidance } from './mote/group-discussion.js'
 import { sameConnectionApplication } from './connections-contract.js'
 import { DOMParser, onWarningStopParsing, type Element } from '@xmldom/xmldom'
 import type { AgentMuxMessageEnvelope } from './agent-message-envelope.js'
@@ -40,12 +41,14 @@ function reminderText(text: string): string {
   return renderAmuxProtocol('a2a', 'reminder', { text: encodeAmuxText(text) })
 }
 
-export function renderAgentMuxMessageEnvelope(envelope: Pick<AgentMuxMessageEnvelope, 'messageId' | 'sender' | 'senderSessionId' | 'body' | 'channelProfile' | 'channelQuote'>): string {
+export function renderAgentMuxMessageEnvelope(envelope: Pick<AgentMuxMessageEnvelope, 'messageId' | 'sender' | 'senderSessionId' | 'body' | 'channelProfile' | 'channelQuote' | 'application'>): string {
   if (envelope.sender.kind === 'agent-session' && envelope.senderSessionId !== null) {
     // The authored body is opaque. Only the fixed final reminder is escaped, so
     // tags, code and even complete example envelopes inside the body stay exact.
+    const guidance = moteGroupDiscussionGuidance(envelope.application)
     return renderAmuxProtocol('a2a', 'wire', { sender: attributeText(envelope.senderSessionId),
-      mid: attributeText(envelope.messageId), body: envelope.body, reminder: reminderText(AGENTMUX_A2A_REMINDER) })
+      mid: attributeText(envelope.messageId), body: envelope.body,
+      reminder: reminderText(guidance ? AGENTMUX_A2A_REMINDER + '\n\n' + guidance : AGENTMUX_A2A_REMINDER) })
   }
   if (envelope.sender.kind === 'external') {
     const sender = envelope.sender

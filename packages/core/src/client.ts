@@ -9160,11 +9160,11 @@ export class AgentMuxClient {
           envelope.recipient.agentSessionId !== input.agentSessionId) throw new AgentMuxError('The original managed message author or recipient is invalid.', 'MESSAGE_SENDER_MISMATCH')
       const reauthorize = async () => {
         context?.requestSignal?.throwIfAborted()
-        await context?.assertCurrent?.()
         await this.messageAuthorBinding({ capability: input.caller!.capability, callerAgentSessionId: input.caller!.agentSessionId,
           senderAgentSessionId: envelope.sender.kind === 'agent-session' ? envelope.sender.agentSessionId : null,
           senderSessionId: envelope.senderSessionId, senderRunId: envelope.senderRunId,
           recipientSessionId: envelope.recipientSessionId, recipientRunId: envelope.recipientRunId })
+        await context?.assertCurrent?.()
       }
       await reauthorize()
       await this.messageQueue.append({ ...envelope, execution: 'default', sourceChannel: normalizeMessageChannel(input.sourceChannel ?? 'agent-message'),

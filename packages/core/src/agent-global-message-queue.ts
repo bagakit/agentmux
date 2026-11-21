@@ -1517,7 +1517,6 @@ export class DurableAgentMuxMessageQueue {
   async append(input: AgentMuxMessageAppendInput, newMessage?: { deliveryMode?: 'reference' | 'outbox'; inboxOnly?: true; provenance?: AgentMuxMessageProvenance; reauthorize?: () => Promise<void>; admissionIntent?: AgentPromptAdmissionIntent; inputEnvironment?: AgentInputJournalIntent['environment']; originalClaimAbsent?: () => Promise<boolean>;
     conversationKind?: import('./ingress-contract.js').ConnectionIngressMessage['conversationKind']; moteReply?: import('./mote/chat-contract.js').MoteChatReplyReference }): Promise<AgentMuxMessageReceipt> {
     return this.withLock(async () => {
-      await newMessage?.reauthorize?.()
       const messageId = input.messageId ?? mintObjectId()
       if (input.execution !== undefined && input.execution !== 'default' && input.execution !== 'immediate') throw new AgentMuxError('Message execution is invalid.', 'INVALID_CONTROL_REQUEST')
       const execution = input.execution ?? 'default'
@@ -1535,12 +1534,14 @@ export class DurableAgentMuxMessageQueue {
         'The original message belongs to another retained route. No local replacement was appended.', 'MESSAGE_RECIPIENT_MISMATCH')
       const existingId = this.operationMessageId(envelope.operationId)
       if (existingId) {
+        await newMessage?.reauthorize?.()
         const existing = this.message(existingId)!
         if (!sameEnvelope(existing.envelope, envelope) || (existing.execution ?? 'default') !== execution || !sameOrigin(existing)) throw new AgentMuxError('Message operation already names another envelope, execution or source.', 'MESSAGE_ID_CONFLICT')
         return this.receipt(existing)
       }
       const existing = this.message(messageId)
       if (existing) {
+        await newMessage?.reauthorize?.()
         if (!sameEnvelope(existing.envelope, envelope) || (existing.execution ?? 'default') !== execution || !sameOrigin(existing)) throw new AgentMuxError('Message id already names another envelope, execution or source.', 'MESSAGE_ID_CONFLICT')
         return this.receipt(existing)
       }
@@ -1555,6 +1556,7 @@ export class DurableAgentMuxMessageQueue {
         ...(newMessage?.provenance === undefined ? {} : { provenance: parseMessageProvenance(newMessage.provenance) }),
         ...(frozenIntent === undefined ? {} : { admissionIntent: frozenIntent }),
         ...(sourceChannel === undefined ? {} : { sourceChannel }), ...(sourceDevice === undefined ? {} : { sourceDevice }) }
+      await newMessage?.reauthorize?.()
       await this.appendRecord(record)
       if (newMessage?.inputEnvironment !== undefined && (!newMessage.originalClaimAbsent || await newMessage.originalClaimAbsent())) {
         if (!frozenIntent || frozenIntent.kind === 'exact-condition' || execution !== 'immediate' || !envelope.recipientSessionId || !envelope.recipientRunId) {

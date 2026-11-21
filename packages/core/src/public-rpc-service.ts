@@ -1523,7 +1523,7 @@ export class AgentMuxRpcService {
     }
     if (isMoteGroupMethod(method) || isMoteDirectMethod(method)) {
       const caller = context.caller ? await this.authenticated(context, true) : undefined
-      const agentOnly = method === 'space.mote.group.reply' || method === 'space.mote.group.members.leave' ||
+      const agentOnly = method === 'space.mote.group.reply' || method === 'space.mote.group.discuss' || method === 'space.mote.group.members.leave' ||
         method === 'space.mote.direct.send' || method === 'space.mote.direct.reply' || method === 'space.mote.direct.schedule' || method === 'space.mote.group.schedule'
       const ownerOnly = method === 'space.mote.group.retry'
       if (caller ? ownerOnly : agentOnly || !context.principal || !['user', 'device'].includes(context.principal.kind))
@@ -1560,7 +1560,11 @@ export class AgentMuxRpcService {
       const owner = this.ports.moteGroups
       if (!owner) throw new AgentMuxError('The original built-in Group owner is unavailable. Saved Group messages and Agents are retained.', 'CONTROL_UNAVAILABLE')
       const input = parseMoteGroupParams(method, params)
-      const result = await owner.call(method, input, { actor, assertCurrent, ...scheduleContext })
+      const result = await owner.call(method, input, { actor, assertCurrent, ...scheduleContext,
+        ...(method === 'space.mote.group.discuss' ? { sendPeer: (request, verifyMembership) => this.call('agent.send', request, {
+          ...context, assertCurrent: async () => { await assertCurrent(); await verifyMembership() }
+        }) } : {})
+      })
       return parseMoteGroupResult(method, result, input) as unknown as AgentMuxRpcResult<M>
     }
     if (isMoteChatMethod(method)) {

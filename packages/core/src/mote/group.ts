@@ -8,6 +8,9 @@ import { scheduleMatchesCreation, validateScheduleRpcResult, type ScheduleResult
 import type { MoteScheduleContext, MoteScheduledRecipient } from './scheduled-work.js'
 import { parsePrivateImageUploads } from './private-images.js'
 import { formatAmuxObjectLink } from '../sharing.js'
+import { isAgentDeliveryState, type AgentDeliveryState } from '../agent-message.js'
+import type { AgentMuxRpcParams, AgentMuxRpcResult } from '../public-rpc.js'
+export { MOTE_GROUP_DISCUSSION_SCHEMA } from './group-discussion.js'
 
 /** Maximum message length in UTF-16 code units, shared with Group composers. */
 export const MOTE_GROUP_MAX_BODY_LENGTH = 64 * 1024
@@ -19,6 +22,13 @@ export type MoteGroupDelivery = {
   issue?: string
   /** Exact native turn evidence, independent of public replies. */
   turn?: 'working' | 'idle' | 'completed' | 'failed' | 'interrupted'
+}
+export type MoteGroupDiscussion = {
+  messageId: string
+  sourceMessageId: string
+  senderMoteId: string
+  recipientMoteId: string
+  state: AgentDeliveryState | 'notified' | 'unconfirmed'
 }
 export type MoteGroupMember = {
   moteId: string
@@ -78,6 +88,7 @@ export type MoteGroupParamsMap = {
   'space.mote.group.inspect': Page & GroupMainSource & GroupReceiptProjection & { groupId: string; messageId?: string; replyToMessageId?: string }
   'space.mote.group.send': { groupId: string; operationId: string; body: string; recipientIds: string[]; replyToMessageId?: string;
     memberMoteId?: string; participation?: 'contextual' } & GroupMainSource & GroupReceiptProjection
+  'space.mote.group.discuss': { groupId: string; messageId: string; recipientMoteId: string; operationId: string; body: string }
   'space.mote.group.schedule': { groupId: string; operationId: string; body: string; recipientIds: string[]; sourceMote: MotePreferencesTarget } & AgentScheduleTiming & { checkIn?: never }
   'space.mote.group.retry': { groupId: string; messageId: string; memberId: string }
   'space.mote.group.reply': { groupId: string; operationId: string; inputOperationId: string; body: string }
@@ -92,8 +103,10 @@ export type MoteGroupResultMap = {
   'space.mote.group.members.leave': { group: MoteGroupSummary }
   'space.mote.group.file.list': FileListResult
   'space.mote.group.file.read': FileReadResult
-  'space.mote.group.inspect': { group: MoteGroupSummary; messages: MoteGroupMessage[]; nextBeforeSequence: number | null; viewerId: string }
+  'space.mote.group.inspect': { group: MoteGroupSummary; messages: MoteGroupMessage[]; nextBeforeSequence: number | null; viewerId: string;
+    discussions?: MoteGroupDiscussion[] }
   'space.mote.group.send': { message: MoteGroupMessage }
+  'space.mote.group.discuss': { discussion: MoteGroupDiscussion }
   'space.mote.group.schedule': ScheduleResultMap['schedule.create']
   'space.mote.group.retry': { delivery: MoteGroupDelivery }
   'space.mote.group.reply': { message: MoteGroupMessage }
@@ -102,7 +115,7 @@ export type MoteGroupMethod = keyof MoteGroupParamsMap
 export const MOTE_GROUP_METHODS = {
   'space.mote.group.directory': 'short',
   'space.mote.group.list': 'short', 'space.mote.group.create': 'long', 'space.mote.group.inspect': 'short',
-  'space.mote.group.send': 'long', 'space.mote.group.retry': 'long', 'space.mote.group.reply': 'short',
+  'space.mote.group.send': 'long', 'space.mote.group.discuss': 'long', 'space.mote.group.retry': 'long', 'space.mote.group.reply': 'short',
   'space.mote.group.schedule': 'long',
   'space.mote.group.update': 'long', 'space.mote.group.members.add': 'long', 'space.mote.group.members.remove': 'short',
   'space.mote.group.members.leave': 'short', 'space.mote.group.file.list': 'long', 'space.mote.group.file.read': 'short'
@@ -112,6 +125,7 @@ export const isMoteGroupMethod = (method: unknown): method is MoteGroupMethod =>
 export type MoteGroupCallContext = Partial<MoteScheduleContext> & {
   actor: { kind: 'human'; id: string } | { kind: 'agent'; agentSessionId: string; hostId: string; runId: string; sourceRuns: readonly string[] }
   assertCurrent(): Promise<void>
+  sendPeer?(input: AgentMuxRpcParams<'agent.send'>, verifyMembership: () => Promise<void>): Promise<AgentMuxRpcResult<'agent.send'>>
   scheduledRecipients?: readonly MoteScheduledRecipient[]
   scheduledOccurrence?: import('./scheduled-work.js').MoteWorkOccurrence & {
     previous?: import('./scheduled-work.js').MoteWorkPublication
@@ -170,6 +184,7 @@ const requestFields = {
   'space.mote.group.file.read': [...groupFiles, 'path', 'maxBytes'],
   'space.mote.group.inspect': ['groupId', 'beforeSequence', 'limit', 'sourceMote', 'messageId', 'replyToMessageId', 'receiptProjection'],
   'space.mote.group.send': ['groupId', 'operationId', 'body', 'recipientIds', 'replyToMessageId', 'sourceMote', 'memberMoteId', 'participation', 'receiptProjection'],
+  'space.mote.group.discuss': ['groupId', 'messageId', 'recipientMoteId', 'operationId', 'body'],
   'space.mote.group.schedule': ['groupId', 'operationId', 'body', 'recipientIds', 'sourceMote', 'calendar', 'afterMs', 'everyMs'],
   'space.mote.group.retry': ['groupId', 'messageId', 'memberId'],
   'space.mote.group.reply': ['groupId', 'operationId', 'inputOperationId', 'body']
@@ -263,6 +278,10 @@ export function parseMoteGroupParams<M extends MoteGroupMethod>(method: M, value
       id('operationId')
       field('body', `Use nonempty reply or message text up to ${MOTE_GROUP_MAX_BODY_LENGTH} UTF-16 code units.`, () => string(p.body, code, MOTE_GROUP_MAX_BODY_LENGTH, true))
       if (method === 'space.mote.group.reply') id('inputOperationId')
+      else if (method === 'space.mote.group.discuss') {
+        id('messageId')
+        id('recipientMoteId')
+      }
       else if (method === 'space.mote.group.schedule') {
         ids('recipientIds', true)
         const source = target(p.sourceMote, code)
@@ -353,6 +372,12 @@ export function parseMoteGroupSummary(value: unknown, scope?: 'group' | 'direct'
 }
 export function parseMoteGroupResult<M extends MoteGroupMethod>(method: M, value: unknown, input: MoteGroupParamsMap[M]): MoteGroupResultMap[M] {
   const code = 'CONTROL_PROTOCOL_ERROR'
+  const discussion = (entry: unknown) => {
+    const p = rpcRecord(entry, ['messageId', 'sourceMessageId', 'senderMoteId', 'recipientMoteId', 'state'], code)
+    for (const key of ['messageId', 'sourceMessageId', 'senderMoteId', 'recipientMoteId']) string(p[key], code)
+    if (p.senderMoteId === p.recipientMoteId || p.state !== 'unconfirmed' && p.state !== 'notified' && !isAgentDeliveryState(p.state)) return invalid(code)
+    return p as MoteGroupDiscussion
+  }
   if (method === 'space.mote.group.schedule') {
     const result = validateScheduleRpcResult('schedule.create', value), { schedule } = result
     const { sourceMote, groupId, body, recipientIds, ...timing } = input as MoteGroupParamsMap['space.mote.group.schedule']
@@ -403,7 +428,7 @@ export function parseMoteGroupResult<M extends MoteGroupMethod>(method: M, value
       parseFileListResult(value, parseFileListParams({ ...params, mode: 'directory', ...(request.limit === undefined ? {} : { limit: request.limit }) }))
     } else parseFileReadResult(value, parseFileReadParams({ ...params, ...(request.maxBytes === undefined ? {} : { maxBytes: request.maxBytes }) }))
   } else if (method === 'space.mote.group.inspect') {
-    const p = rpcRecord(value, ['group', 'messages', 'nextBeforeSequence', 'viewerId'], code), query = input as MoteGroupParamsMap['space.mote.group.inspect']
+    const p = rpcRecord(value, ['group', 'messages', 'nextBeforeSequence', 'viewerId', 'discussions'], code), query = input as MoteGroupParamsMap['space.mote.group.inspect']
     string(p.viewerId, code)
     const group = parseMoteGroupSummary(p.group), messages = list(p.messages, code, query.limit ?? 100, parseMoteGroupMessage)
     if (group.id !== query.groupId || (query.sourceMote && p.viewerId !== query.sourceMote.spaceId) || messages.some((entry, index) => entry.groupId !== group.id ||
@@ -412,6 +437,16 @@ export function parseMoteGroupResult<M extends MoteGroupMethod>(method: M, value
       (index > 0 && entry.sequence <= messages[index - 1]!.sequence))) return invalid(code)
     if (p.nextBeforeSequence !== null && (!messages.length || p.nextBeforeSequence !== messages[0]!.sequence)) return invalid(code)
     if (query.messageId && (messages.length !== 1 || messages[0]?.id !== query.messageId || p.nextBeforeSequence !== null)) return invalid(code)
+    if (p.discussions !== undefined) {
+      const entries = list(p.discussions, code, 100, discussion)
+      const ids = new Set(messages.map(message => message.id))
+      if (entries.some(entry => !ids.has(entry.sourceMessageId) || query.receiptProjection === 'stored' && entry.state !== 'unconfirmed')) return invalid(code)
+      unique(entries.map(entry => entry.messageId), code)
+    }
+  } else if (method === 'space.mote.group.discuss') {
+    const p = discussion(rpcRecord(value, ['discussion'], code).discussion)
+    const request = input as MoteGroupParamsMap['space.mote.group.discuss']
+    if (p.sourceMessageId !== request.messageId || p.recipientMoteId !== request.recipientMoteId) return invalid(code)
   } else if (method === 'space.mote.group.retry') {
     const p = rpcRecord(value, ['delivery'], code), request = input as MoteGroupParamsMap['space.mote.group.retry']
     if (parseMoteGroupDelivery(p.delivery).moteId !== request.memberId) return invalid(code)

@@ -1,4 +1,4 @@
-import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
+import { encodeAmuxText, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { createHash } from 'node:crypto'
 import { AgentMuxError, mintObjectId, type AgentInputSubmissionReceipt, type AgentMuxClient, type ContinuousProgressLoop,
   type MoteGroupCallContext, type MoteGroupDelivery, type MoteGroupMember, type MoteGroupMessage,
@@ -10,8 +10,9 @@ import { parseFileListResult, parseFileReadResult } from '@agentmux/core/files'
 import type { MoteMainReader, MoteMainSnapshot } from '@agentmux/core/mote-dialogue'
 import type { HostMoteChatAgents } from './mote-chat-agents.js'
 import { groupFailure, groupMemberGeneration, groupStableId as stable, type GroupDeliveryRecord, type GroupInputKey, type GroupMemberRecord, type MoteGroupStore } from './mote-group-store.js'
+import { createMoteGroupDiscussion } from './mote-group-discussion.js'
 
-type Core = Pick<AgentMuxClient, 'readAgentSession' | 'submitAgentPrompt' | 'inspectAgentInput' | 'rejoinAgentInputWaiting'>
+type Core = Pick<AgentMuxClient, 'readAgentSession' | 'submitAgentPrompt' | 'inspectAgentInput' | 'rejoinAgentInputWaiting' | 'readMessage'>
 type GroupAgent = Extract<MoteGroupCallContext['actor'], { kind: 'agent' }>
 type EditMethod = 'space.mote.group.update' | 'space.mote.group.members.add' | 'space.mote.group.members.remove' | 'space.mote.group.members.leave'
 type FileMethod = 'space.mote.group.file.list' | 'space.mote.group.file.read'
@@ -31,7 +32,7 @@ const currentIssue = (error: unknown): string =>
 function inputNote(thread: { kind: 'group' | 'direct'; id: string }, operationId: string,
   quoted: Pick<MoteGroupMessage, 'id' | 'body'> | undefined, message: MoteGroupMessage, memberMoteId: string): string {
   const direct = thread.kind === 'direct'
-  return renderAmuxProtocol('mote-task', direct ? 'private-input' : message.participation === 'contextual' ? 'group-contextual-input' : 'group-input', {
+  const input = {
     original: JSON.stringify({ [direct ? 'threadId' : 'groupId']: thread.id, inputOperationId: operationId,
       operationId: stable(direct ? 'direct-reply' : 'reply', thread.id, operationId), sender: message.author,
       ...(!direct ? { messageId: message.id, memberMoteId, ...(message.participation ? { participation: message.participation } : {}) } : {}),
@@ -39,7 +40,9 @@ function inputNote(thread: { kind: 'group' | 'direct'; id: string }, operationId
     quote: quoted ? '\n\n' + renderAmuxProtocol('mote-task', 'thread-quote', {
       original: JSON.stringify({ messageId: quoted.id, body: quoted.body })
     }) : ''
-  })
+  }
+  return direct ? renderAmuxProtocol('mote-task', 'private-input', input)
+    : renderAmuxProtocol('mote-group', message.participation === 'contextual' ? 'contextual' : 'addressed', { ...input, original: encodeAmuxText(input.original) })
 }
 
 /** Built-in Group publications are explicit and never mirror a member's private output. */
@@ -104,6 +107,9 @@ export function createHostMoteGroups(options: {
 }): MoteGroupPort & { start(): void; dispose(): Promise<void>; dispatchWork(work: Extract<NonNullable<ContinuousProgressLoop['moteWork']>, { kind: 'group' }>, body: string, occurrence: NonNullable<MoteGroupCallContext['scheduledOccurrence']>,
   assertCurrent: () => Promise<void>): Promise<{ conversationId: string; messageId: string }> } {
   const { store, agents } = options
+  const discussion = createMoteGroupDiscussion(store, options.client, (groupId, moteId, generation) =>
+    memberLane(groupId, moteId, () => prepareMember(groupId, moteId, generation)),
+    async thread => (await groupSession(thread)).inputEpoch, digest)
   const lanes = new Map<string, Promise<unknown>>()
   const recoveryDelay = 5000
   let running = false
@@ -152,8 +158,9 @@ export function createHostMoteGroups(options: {
     const generation = { target, executionHostId: hostId, agentSessionId: stable('agent', groupId, moteId),
       createOperationId: stable('create', groupId, moteId) }
     if (!record.prepared) {
-      const variant = store.kind === 'direct' ? 'private-thread' : 'group-thread'
-      const prepared = await agents.prepare({ generation, systemContext: renderAmuxProtocol('mote-task', variant, { groupId }) })
+      const systemContext = store.kind === 'direct' ? renderAmuxProtocol('mote-task', 'private-thread', { groupId })
+        : renderAmuxProtocol('mote-group', 'thread', { groupId })
+      const prepared = await agents.prepare({ generation, systemContext })
       record = { ...record, prepared }
       await store.saveMember(groupId, record)
     }
@@ -243,7 +250,7 @@ export function createHostMoteGroups(options: {
     if (!record?.key) {
       const session = await groupSession(thread)
       const key: GroupInputKey = { kind: 'prompt', agentSessionId: thread.agentSessionId, expectedRun: session.run, submissionId: invitation.operationId }
-      const note = renderAmuxProtocol('mote-task', 'group-invitation', {
+      const note = renderAmuxProtocol('mote-group', 'invitation', {
         announcement: JSON.stringify({ groupId, moteId, invitationOperationId: invitation.operationId, announcement: invitation.announcement })
       })
       record = { key, note, memberGeneration: generation,
@@ -539,6 +546,11 @@ export function createHostMoteGroups(options: {
         if (actor.kind !== 'agent') return groupFailure('A Group reply requires its original member Agent.', 'CONTROL_PERMISSION_DENIED')
         return { message: await publish(raw as MoteGroupParamsMap['space.mote.group.reply'], actor, context) } as MoteGroupResultMap[M]
       }
+      if (method === 'space.mote.group.discuss') {
+        if (actor.kind !== 'agent' || store.kind !== 'group')
+          return groupFailure('A discussion needs an authenticated Group Thread.', 'CONTROL_PERMISSION_DENIED')
+        return { discussion: await discussion.discuss(raw as MoteGroupParamsMap['space.mote.group.discuss'], actor, context) } as MoteGroupResultMap[M]
+      }
       if (method === 'space.mote.group.update' || method === 'space.mote.group.members.add' ||
           method === 'space.mote.group.members.remove' || method === 'space.mote.group.members.leave')
         return await edit(method, raw as MoteGroupParamsMap[EditMethod], context) as MoteGroupResultMap[M]
@@ -567,11 +579,13 @@ export function createHostMoteGroups(options: {
         const stored = input.receiptProjection === 'stored'
         const messages = stored ? page.messages : await Promise.all(page.messages.map(message => readMessage(message, true)))
         const group = stored ? page.group : await readSummary(page.group, messages.find(message => message.id === page.group.lastMessage?.id))
+        const discussions = await discussion.project(messages.map(message => message.id), stored)
         await context.assertCurrent()
         await main?.assertCurrent()
         if (membership) requireActive(await store.member(input.groupId, membership.member.moteId), groupMemberGeneration(membership))
         const viewerId = actor.kind === 'human' ? actor.id : membership!.member.moteId
-        return { group, messages, nextBeforeSequence: page.nextBeforeSequence, viewerId } as MoteGroupResultMap[M]
+        return { group, messages, nextBeforeSequence: page.nextBeforeSequence, viewerId,
+          ...(discussions.length ? { discussions } : {}) } as MoteGroupResultMap[M]
       }
       if (method === 'space.mote.group.create') {
         const input = raw as MoteGroupParamsMap['space.mote.group.create']

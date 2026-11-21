@@ -1,4 +1,4 @@
-import type { MoteGroupMember, MoteGroupMessage } from '@agentmux/core/mote/group'
+import type { MoteGroupDiscussion, MoteGroupMember, MoteGroupMessage } from '@agentmux/core/mote/group'
 import { MoteGroupMemberAvatar, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 
 const milestones = {
@@ -21,8 +21,14 @@ function milestone(delivery: MoteGroupMessage['deliveries'][number], replied: bo
   return delivery.status
 }
 
-export function MoteGroupProgress({ deliveries, members, replies, contextual, renderAvatar, retrying, onRetry, onOpenReply, onObserve }: {
+const discussionState: Record<MoteGroupDiscussion['state'], string> = {
+  queued: '已入收件箱', notified: '已通知', delivered: '已送达', accepted: '已接收',
+  replied: '已接话', failed: '投递失败', 'timed-out': '已超时', cancelled: '已取消', unconfirmed: '待核对'
+}
+
+export function MoteGroupProgress({ deliveries, discussions = [], members, replies, contextual, renderAvatar, retrying, onRetry, onOpenReply, onObserve }: {
   deliveries: MoteGroupMessage['deliveries']; members: ReadonlyMap<string, MoteGroupMember>;
+  discussions?: readonly MoteGroupDiscussion[] | undefined;
   contextual: boolean; replies?: ReadonlyMap<string, MoteGroupMessage> | undefined; renderAvatar?: RenderMoteGroupAvatar | undefined;
   retrying: boolean; onRetry(memberId: string): void; onOpenReply(messageId: string): void; onObserve(): void
 }) {
@@ -30,10 +36,20 @@ export function MoteGroupProgress({ deliveries, members, replies, contextual, re
   const counts = new Map<keyof typeof milestones, number>()
   for (const { phase } of states) counts.set(phase, (counts.get(phase) ?? 0) + 1)
   const phases = ['failed', 'unknown', 'turnFailed', 'interrupted', 'working', 'reported', 'ended', 'accepted', 'pending'] as const
+  const exchanges = [...new Map(discussions.map(entry => [JSON.stringify([entry.senderMoteId, entry.recipientMoteId]), entry])).values()]
+  const latest = discussions.at(-1)
+  const peer = (id: string) => members.get(id) ?? { moteId: id, name: id }
   return <details className="mote-group__progress" onToggle={event => { if (event.currentTarget.open) onObserve() }}>
     <summary><span className="mote-group__progress-summary">{phases.flatMap(phase => counts.has(phase)
-      ? [<span key={phase} data-status={phase}>{counts.get(phase)} {milestones[phase][0]}</span>] : [])}</span></summary>
-    <ul className="mote-group__receipts" aria-label="投递进展">{states.map(({ delivery, phase }) => {
+      ? [<span key={phase} data-status={phase}>{counts.get(phase)} {milestones[phase][0]}</span>] : [])}
+      {latest ? <span className="mote-group__exchange-summary" data-status={latest.state === 'queued' ? 'pending' : undefined}>
+        <MoteGroupMemberAvatar member={peer(latest.senderMoteId)} render={renderAvatar} size="small" />
+        <span>{peer(latest.senderMoteId).name} → {peer(latest.recipientMoteId).name}</span>
+        {latest.state === 'unconfirmed' ? <small>待核对</small> : null}
+        {exchanges.length > 1 ? <small>+{exchanges.length - 1}</small> : null}
+      </span> : null}
+    </span></summary>
+    {states.length ? <ul className="mote-group__receipts" aria-label="投递进展">{states.map(({ delivery, phase }) => {
     const member = members.get(delivery.moteId)
     const name = member?.name ?? delivery.moteId
     const reply = replies?.get(delivery.moteId)
@@ -49,6 +65,16 @@ export function MoteGroupProgress({ deliveries, members, replies, contextual, re
         {phase === 'failed' ? '重试' : '核对'}
       </button> : null}
     </li>
-    })}</ul>
+    })}</ul> : null}
+    {exchanges.length ? <ul className="mote-group__receipts mote-group__exchanges" aria-label="群内讨论进展">{exchanges.map(entry => {
+      const sender = peer(entry.senderMoteId), recipient = peer(entry.recipientMoteId)
+      return <li key={entry.messageId} data-status={entry.state === 'queued' ? 'pending' : entry.state}>
+        <MoteGroupMemberAvatar member={sender} render={renderAvatar} size="small" />
+        <span className="mote-group__progress-copy">
+          <strong>{sender.name} → {recipient.name}</strong>
+          <small className="mote-group__milestone"><i aria-hidden="true" />{discussionState[entry.state]}</small>
+        </span>
+      </li>
+    })}</ul> : null}
   </details>
 }

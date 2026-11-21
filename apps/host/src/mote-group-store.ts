@@ -33,6 +33,12 @@ type GroupChange = { kind: 'settings'; settings: GroupSettingsChange } | { kind:
   | { kind: 'remove'; moteIds: string[] } | { kind: 'leave' }
 type GroupMemberAuthority = { moteId: string; generation: string }
 export type MotePrivateReportOrigin = { threadId: string; replyMessageId: string; senderSessionId: string; senderRunId: string }
+export type GroupDiscussionRef = {
+  groupId: string; messageId: string; sourceMessageId: string; senderMoteId: string; recipientMoteId: string
+  senderThreadId: string; recipientThreadId: string; hostId: string; threadId: string
+  senderGeneration: string; recipientGeneration: string
+  recipientInputEpoch?: string
+}
 
 export const groupStableId = (kind: string, ...parts: string[]): string =>
   `mote-group-${kind}-${createHash('sha256').update(JSON.stringify(parts)).digest('hex')}`
@@ -100,6 +106,11 @@ export class MoteGroupStore {
       if (write && this.kind === 'direct') db.exec(`
         CREATE TABLE IF NOT EXISTS private_reports (message_id TEXT PRIMARY KEY REFERENCES messages(id), data TEXT NOT NULL, next_at INTEGER);
         CREATE INDEX IF NOT EXISTS pending_private_reports ON private_reports(next_at) WHERE next_at IS NOT NULL;`)
+      if (write && this.kind === 'group') db.exec(`
+        CREATE TABLE IF NOT EXISTS group_discussion_refs (
+          message_id TEXT PRIMARY KEY, source_id TEXT NOT NULL REFERENCES messages(id), digest TEXT NOT NULL, data TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS group_discussion_source ON group_discussion_refs(source_id);`)
       return db
     } catch (error) {
       db.close()
@@ -242,6 +253,41 @@ export class MoteGroupStore {
       return { topic: this.settings(db, groupId).topic }
     })
     return (result ?? groupFailure('The original Group was not found.', 'UNKNOWN_MOTE_GROUP')).topic
+  }
+
+  async discussionRefs(sourceMessageIds: readonly string[]): Promise<GroupDiscussionRef[]> {
+    if (!sourceMessageIds.length || this.kind !== 'group') return []
+    return this.read([], db => {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='group_discussion_refs'").get()) return []
+      return db.prepare(`SELECT data FROM (
+        SELECT data, rowid, row_number() OVER (PARTITION BY source_id ORDER BY rowid DESC) AS rank
+        FROM group_discussion_refs WHERE source_id IN (${sourceMessageIds.map(() => '?').join(',')})
+      ) WHERE rank <= 3 ORDER BY rank, rowid DESC LIMIT 100`).all(...sourceMessageIds).reverse().map(row => decode<GroupDiscussionRef>(row.data))
+    })
+  }
+
+  async discussionRef(messageId: string, digest: string): Promise<GroupDiscussionRef | null> {
+    return this.read(null, db => {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='group_discussion_refs'").get()) return null
+      const row = db.prepare('SELECT digest,data FROM group_discussion_refs WHERE message_id=?').get(messageId)
+      if (row && row.digest !== digest) return groupFailure('This discussion operation already has a different original request.', 'MOTE_GROUP_OPERATION_CONFLICT')
+      return row ? decode<GroupDiscussionRef>(row.data) : null
+    })
+  }
+
+  async claimDiscussion(groupId: string, reference: GroupDiscussionRef, digest: string, sender: GroupMemberAuthority, recipient: GroupMemberAuthority): Promise<GroupDiscussionRef> {
+    return this.write(db => {
+      const prior = db.prepare('SELECT digest,data FROM group_discussion_refs WHERE message_id=?').get(reference.messageId)
+      if (prior) {
+        if (prior.digest !== digest) return groupFailure('This discussion operation already has a different original request.', 'MOTE_GROUP_OPERATION_CONFLICT')
+        return decode<GroupDiscussionRef>(prior.data)
+      }
+      this.assertActive(this.originalMember(db, groupId, sender.moteId), sender.generation)
+      this.assertActive(this.originalMember(db, groupId, recipient.moteId), recipient.generation)
+      db.prepare('INSERT INTO group_discussion_refs(message_id,source_id,digest,data) VALUES (?,?,?,?)')
+        .run(reference.messageId, reference.sourceMessageId, digest, JSON.stringify(reference))
+      return reference
+    })
   }
 
   async inspect(groupId: string, before: number, limit: number, { messageId, replyToMessageId }: { messageId?: string; replyToMessageId?: string } = {}): Promise<{ group: MoteGroupSummary; messages: MoteGroupMessage[]; nextBeforeSequence: number | null }> {
