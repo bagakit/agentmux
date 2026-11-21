@@ -1,6 +1,7 @@
 import { appendFile } from 'node:fs/promises'
 import { act } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
+import * as conversation from '@agentmux/core/conversation'
 import { AgentMuxError } from '../../../packages/core/src/errors'
 import { nativeHistoryFixture, jsonl } from '../../../packages/core/test/fixtures/native-history-session'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
@@ -27,6 +28,7 @@ it('retries an unchanged accepted view on the Desktop path, retaining selected D
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const projectWindow = vi.spyOn(conversation, 'projectConversationWindow')
   const f = await nativeHistoryFixture('claude', jsonl([original('selected', 'Original **selected words** from the native transcript.')]))
   closes.push(f.close)
   const bridge = await desktopConversationReadBridge(f, closes)
@@ -74,5 +76,8 @@ it('retries an unchanged accepted view on the Desktop path, retaining selected D
   expect(originalNode()).toBe(selected)
   expect(getSelection()!.getRangeAt(0)).toBe(range)
   expect(requests.mock.calls[2]![0]).toEqual(requests.mock.calls[1]![0])
+  const projected = projectWindow.mock.calls.map(([snapshot]) => snapshot)
+  expect(projected.length).toBeGreaterThanOrEqual(2)
+  expect(projected.length, 'Admission and presentation must share the same original projection').toBe(new Set(projected).size)
   expect(f.controls.every(control => !control.mock.calls.length)).toBe(true)
 })
