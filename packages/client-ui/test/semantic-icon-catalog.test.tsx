@@ -69,3 +69,19 @@ it('discovers preview independently and projects its theme choices without chang
     }
   } finally { node.remove(); removeIconSprite(document) }
 })
+
+it('keeps the two solid Composer actions independently themeable from ordinary submit and stop', () => {
+  const roles = [
+    ['conversation.send-draft', 'composer-send-up', 'path', 'action.submit', 'arrow-up'],
+    ['conversation.interrupt-turn', 'composer-interrupt-square', 'rect', 'action.stop', 'square'],
+  ] as const
+  const directory = getSemanticIconCatalog().icons
+  for (const [role, glyph, shape, globalRole, globalGlyph] of roles) {
+    expect(directory.find(entry => entry.id === role)).toMatchObject({ groupId: 'conversation', defaultGlyph: glyph })
+    expect(iconShapes(role)).toMatchObject([[shape, { fill: 'currentColor', stroke: 'none' }]])
+    const override = { [role]: { kind: 'glyph', glyph: 'x' } } as const
+    expect(iconShapes(role, override)).toBe(ICON_GLYPHS.x)
+    expect(iconShapes(globalRole, override)).toBe(ICON_GLYPHS[globalGlyph])
+    expect(iconShapes(role, { [globalRole]: { kind: 'glyph', glyph: 'x' } })).toBe(ICON_GLYPHS[glyph])
+  }
+})
