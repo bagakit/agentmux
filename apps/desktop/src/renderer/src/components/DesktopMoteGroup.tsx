@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -6,6 +6,7 @@ import { MoteGroupAvatar, MoteGroupConversation, useMoteGroups, type MoteGroupDr
 import type { MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { formatAmuxObjectLink } from '@agentmux/core/sharing'
+import { scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import { MoteGroupFiles } from '@agentmux/client-ui/components/MoteGroupFiles'
 import type { ScratchTopicSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { useAppStore } from '../store'
@@ -18,6 +19,7 @@ import { MoteSessionConversation } from './MoteSessionConversation'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { opensContextMenuFromKeyboard } from '../lib/context-menu-key'
+import { moteConnectionTarget } from '../lib/mote-connection-default'
 
 const draftKey = (groupId: string) => 'mote-group:' + groupId
 const creationKey = 'mote-group-creation'
@@ -63,6 +65,23 @@ export function DesktopGroupMoteAvatar({ workspace, topic }: { workspace: Worksp
   const target = topicSpaceIconTarget(workspace, topic, bindings)
   const manualIcon = useAppStore(state => target ? state.spaceObjectIcons[target.key] ?? null : null)
   return <SpaceObjectIcon kind="mote" name={topic.title} manualIcon={manualIcon} avatarObjectKey={target?.key}
+
+export function useDesktopGroupMotes(workspace: WorkspaceRecord | undefined, motes: readonly ScratchTopicSnapshot[], visible: boolean) {
+  const bindings = useAppStore(state => state.spaceZoneBindings)
+  const identities = useMemo(() => visible && workspace ? motes.flatMap(topic => {
+    const rootPath = scratchTopicLogicalPath(workspace, topic)
+    if (rootPath === null) return []
+    const target = moteConnectionTarget({ workspace, topic, rootPath }, bindings)
+    return target ? [{ target, name: topic.title, topic }] : []
+  }) : [], [visible, workspace, motes, bindings])
+  const renderAvatar: RenderMoteGroupAvatar = useCallback((moteId, _name, target) => {
+    const identity = identities.find(item => item.target.spaceId === moteId) ?? identities.find(item => target && item.target.zoneId === target.zoneId &&
+      item.target.expectedResource.hostId === target.expectedResource.hostId && item.target.expectedResource.workspaceId === target.expectedResource.workspaceId &&
+      item.target.expectedResource.workspacePath === target.expectedResource.workspacePath)
+    return identity && workspace ? <DesktopGroupMoteAvatar workspace={workspace} topic={identity.topic} /> : null
+  }, [identities, workspace])
+  return { identities, renderAvatar }
+}
     avatarWorkspaceId={target?.avatarTarget?.workspaceId} avatarTopicId={target?.avatarTarget?.topicId} />
 }
 

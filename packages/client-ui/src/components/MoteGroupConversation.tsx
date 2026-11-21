@@ -4,14 +4,14 @@ import { MOTE_GROUP_MAX_BODY_LENGTH, type MoteGroupMember, type MoteGroupMessage
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { formatAmuxObjectLink } from '@agentmux/core/sharing'
-import { useMarkdownCopyText } from '../platform.js'
+import { useClientUiPlatform, useMarkdownCopyText } from '../platform.js'
 import { useContentCopyAction } from '../lib/use-content-copy-action.js'
 import { Button } from './Button.js'
 import { IconButton } from './IconButton.js'
 import { SearchInput } from '../input/SearchInput.js'
 import { Notice } from './Notice.js'
 import { MoteAssignmentButton } from './MoteAssignment.js'
-import { MoteGroupAvatar, MoteGroupDetails, MoteGroupMemberAvatar, MoteGroupSettingsFields, type MoteGroupSettingsValue, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
+import { MoteChatAvatar, MoteGroupAvatar, MoteGroupDetails, MoteGroupMemberAvatar, MoteGroupSettingsFields, type MoteGroupSettingsValue, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 export { MoteGroupAvatar, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 import { groupDraftBody, groupDraftRecipients, MoteGroupMessageInput, MoteGroupMessageText } from './MoteGroupMessageInput.js'
 import { MoteGroupProgress } from './MoteGroupProgress.js'
@@ -240,7 +240,6 @@ function GroupCreate({ call, candidates, topicCandidates = [], renderMoteAvatar,
   </section>
 }
 
-function initial(name: string) { return Array.from(name.trim())[0] ?? '·' }
 function time(date: string | number) {
   return new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
@@ -272,6 +271,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const [issue, setIssue] = useState<string | null>(null)
   const [sendIssue, setSendIssue] = useState<string | null>(null)
   const [draftIssue, setDraftIssue] = useState<string | null>(null)
+  const { renderMessageAvatar } = useClientUiPlatform()
   const [loading, setLoading] = useState(false)
   const [sending, setSending] = useState(false)
   const [retrying, setRetrying] = useState<string | null>(null)
@@ -567,7 +567,9 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
         })
         return <article className="mote-group__message" data-own={own || undefined} data-group-message-id={message.id} tabIndex={-1} key={message.id}>
           {message.author.kind === 'mote' ? <MoteGroupMemberAvatar member={roster.get(message.author.moteId) ?? message.author} render={renderMoteAvatar} />
-            : <span className="mote-group__avatar" aria-hidden="true">{initial(author(message))}</span>}
+            : <MoteChatAvatar name={author(message)}>{own ? renderMessageAvatar({
+              speaker: { role: 'human', id: message.author.id }, name: author(message), size: 34
+            }) : null}</MoteChatAvatar>}
           <div className="mote-group__message-content"><div className="mote-group__byline"><strong>{author(message)}</strong><time dateTime={new Date(message.createdAt).toISOString()}>{time(message.createdAt)}</time>
             {moteId && message.author.kind === 'mote' ? <button className="mote-group__quote-action" type="button" onClick={() => {
               focusMessage.current = message.id

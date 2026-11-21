@@ -47,6 +47,7 @@ export type ClientUiPlatform = ClientUiOverlayHost & {
   renderMessageAvatar(input: {
     speaker: ConversationSpeaker
     name: string
+    size?: number
     providerId?: AgentProviderId | undefined
     project?: ConversationSenderDetails['project'] | undefined
   }): ReactNode

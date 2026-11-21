@@ -72,7 +72,7 @@ const desktopPlatform: ClientUiPlatform = {
   copyText: copyTextToClipboard,
   overlayContainer: resolveOverlayContainer,
   bindComposerFocus: bindDesktopComposerFocus,
-  renderMessageAvatar: input => <ConversationMessageAvatar {...input} />,
+  renderMessageAvatar: ({ size, ...input }) => <ConversationMessageAvatar {...input} {...(size === undefined ? {} : { size, humanSize: size })} />,
   renderProjectIcon: project => <ProjectIcon workspaceId={project.workspaceId} name={project.name} />,
   renderProjectLabel: project => <SenderProject project={project} />,
   renderIcon: (name, size) => <SemanticIcon name={`status.${name}`} size={size} />,

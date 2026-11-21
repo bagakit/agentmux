@@ -11,13 +11,16 @@ import type { MoteGroupCall, MoteGroupCandidate } from './MoteGroupConversation.
 export type RenderMoteGroupAvatar = (moteId: string, name: string, target?: MotePreferencesTarget) => ReactNode
 type GroupFace = Pick<MoteGroupMember, 'moteId' | 'name'> & Partial<Pick<MoteGroupMember, 'target'>>
 
+export function MoteChatAvatar({ name, size, children }: { name: string; size?: 'small' | 'medium' | undefined; children?: ReactNode }) {
+  return <span className="mote-group__avatar" data-size={size} data-initial={children == null ? Array.from(name.trim())[0] ?? '·' : undefined} aria-hidden="true">
+    {children}
+  </span>
+}
+
 export function MoteGroupMemberAvatar({ member, render, size }: {
   member: GroupFace; render?: RenderMoteGroupAvatar | undefined; size?: 'small' | 'medium'
 }) {
-  const face = render?.(member.moteId, member.name, member.target)
-  return <span className="mote-group__avatar" data-size={size} data-initial={face == null ? Array.from(member.name.trim())[0] ?? '·' : undefined} aria-hidden="true">
-    {face}
-  </span>
+  return <MoteChatAvatar name={member.name} size={size}>{render?.(member.moteId, member.name, member.target)}</MoteChatAvatar>
 }
 
 export function MoteGroupAvatar({ memberIds, members, renderMoteAvatar }: {

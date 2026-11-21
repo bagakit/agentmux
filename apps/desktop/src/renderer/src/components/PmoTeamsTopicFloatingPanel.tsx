@@ -26,9 +26,8 @@ import { agentSessionPresentationIndex, sessionPresentationById } from '../lib/s
 import { useAppStore } from '../store'
 import { WorkspaceWorkbench } from './WorkspaceWorkbench'
 import { MoteWorkface } from './MoteWorkface'
-import { DesktopMoteGroup, DesktopMoteGroupRow, DesktopGroupMoteAvatar, MoteRailTime } from './DesktopMoteGroup'
+import { DesktopMoteGroup, DesktopMoteGroupRow, MoteRailTime, useDesktopGroupMotes } from './DesktopMoteGroup'
 import type { MoteGroupSummary } from '@agentmux/core/mote/group'
-import { moteConnectionTarget } from '../lib/mote-connection-default'
 import { useMoteGroups, type MoteGroupReadingPositions } from '@agentmux/client-ui/components/MoteGroupConversation'
 import { MoteProfilePopover } from './MoteProfilePopover'
 import { WorkbenchPresentationContext } from '../lib/workbench-presentation'
@@ -394,12 +393,7 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
   const spaceZoneBindings = useAppStore(state => state.spaceZoneBindings)
   const groupSelection = floating.groupSelection
   const showingGroup = visible && (creatingGroup || Boolean(groupSelection))
-  const groupMoteIdentities = useMemo(() => visible && scratch ? motes.flatMap(topic => {
-    const rootPath = scratchTopicLogicalPath(scratch, topic)
-    if (rootPath === null) return []
-    const original = moteConnectionTarget({ workspace: scratch, topic, rootPath }, spaceZoneBindings)
-    return original ? [{ target: original, name: topic.title, topic }] : []
-  }) : [], [visible, scratch, motes, spaceZoneBindings])
+  const { identities: groupMoteIdentities, renderAvatar: renderGroupMoteAvatar } = useDesktopGroupMotes(scratch, motes, visible)
   const groupCandidates = useMemo(() => groupMoteIdentities.filter(({ topic }) => topic.moteArchive?.state !== 'archived'), [groupMoteIdentities])
   const groupTopicCandidates = useMemo(() => showingGroup && scratch ? (topics ?? []).flatMap(topic => {
     if (scratchTopicKind(topic.id, topics) !== 'topic') return []
@@ -407,12 +401,6 @@ export function PmoTeamsTopicFloatingPanel({ floating, setFloating, projectionSt
     return address ? [{ name: topic.title, topicId: topic.id, target: { ...address,
       expectedResource: { hostId: scratch.hostId, workspaceId: scratch.id, workspacePath: scratch.path } } }] : []
   }) : [], [showingGroup, scratch, topics, spaceZoneBindings])
-  const renderGroupMoteAvatar = useCallback((moteId: string, _name: string, target?: (typeof groupMoteIdentities)[number]['target']) => {
-    const candidate = groupMoteIdentities.find(item => item.target.spaceId === moteId || target && item.target.zoneId === target.zoneId &&
-      item.target.expectedResource.hostId === target.expectedResource.hostId && item.target.expectedResource.workspaceId === target.expectedResource.workspaceId &&
-      item.target.expectedResource.workspacePath === target.expectedResource.workspacePath)
-    return candidate && scratch ? <DesktopGroupMoteAvatar workspace={scratch} topic={candidate.topic} /> : null
-  }, [groupMoteIdentities, scratch])
   const readingMote = visible && !showingGroup
   const groupReadingPositions = useRef<MoteGroupReadingPositions>(new Map())
   const groupDirectory = useMoteGroups(api.moteGroup.call, { enabled: visible })

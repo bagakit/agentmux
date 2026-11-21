@@ -88,7 +88,7 @@ export function MoteDetailsPanel({ scope, reference, onOpenPath, onCreateNote, a
             setAvatar({ ...iconTarget, name: scope.topic.title })
           }}>
             <SpaceObjectIcon kind="mote" name={scope.topic.title} manualIcon={icon} avatarObjectKey={iconTarget?.key}
-              avatarWorkspaceId={scope.workspace.id} avatarTopicId={scope.topic.id}
+              avatarWorkspaceId={iconTarget?.avatarTarget?.workspaceId ?? scope.workspace.id} avatarTopicId={iconTarget?.avatarTarget?.topicId ?? scope.topic.id}
               visible={active} />
           </IconButton>
           <div><div className="mote-details__name"><button type="button" className="mote-details__full-name" title={scope.topic.title} aria-label={scope.topic.title} aria-expanded={nameOpen} onClick={() => setNameOpen(value => !value)}><strong>{scope.topic.title}</strong></button><IconButton type="button" aria-label="Rename Mote" title="Rename Mote" onClick={event => {

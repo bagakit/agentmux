@@ -8,7 +8,7 @@ import type { MoteConversationIdentity } from '../lib/mote-conversation-identity
 import { useAppStore } from '../store'
 
 /** Original object identity leads; the same read-only Agent face also serves non-message readers. */
-export function ConversationMessageAvatar({ speaker, name, providerId, executorId, project, mote, size = 32 }: {
+export function ConversationMessageAvatar({ speaker, name, providerId, executorId, project, mote, size = 32, humanSize }: {
   speaker: ConversationSpeaker
   name: string
   providerId?: AgentProviderId | undefined
@@ -16,6 +16,7 @@ export function ConversationMessageAvatar({ speaker, name, providerId, executorI
   project?: ConversationSenderDetails['project'] | undefined
   mote?: MoteConversationIdentity | undefined
   size?: number
+  humanSize?: number | undefined
 }) {
   const humanAvatar = useAppStore(state => speaker.role === 'human' ? state.config?.profile?.avatar : undefined)
   const { config } = useContext(ExecutorIdentityContext)
@@ -29,7 +30,7 @@ export function ConversationMessageAvatar({ speaker, name, providerId, executorI
         {...(providerId === undefined ? {} : { providerId })} />
   }
   if (speaker.role !== 'agent') return <ConversationSpeakerAvatar speaker={speaker} name={name}
-    size={Math.min(20, size)} humanAvatar={humanAvatar} />
+    size={humanSize ?? Math.min(20, size)} humanAvatar={humanAvatar} />
   if (!mote && !project) return agentFace(size)
   return <span className={`conversation-message-avatar${mote ? ' conversation-message-avatar--mote' : ''}`}
     data-mote-author={mote?.topicId} data-project-workspace-id={mote ? undefined : project?.workspaceId}
