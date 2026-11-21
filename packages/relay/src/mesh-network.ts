@@ -2,7 +2,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import { createHash, randomBytes } from 'node:crypto';
 import { WebSocket, WebSocketServer } from 'ws';
 import { SERVER_SOCKET_MAX_PAYLOAD } from './routing-server.js';
-import { meshCanonical, meshInteger, meshList, meshObject, meshString, parseRelayMeshConfiguration, parseRelayMeshRecord, parseRelayMeshRoute, signMesh, verifyMesh, type RelayMeshConfiguration, type RelayMeshEndpoint, type RelayMeshObservation, type RelayMeshRecord, type RelayMeshRoute } from './mesh-protocol.js';
+import { meshCanonical, meshInteger, meshList, meshObject, meshString, parseRelayMeshConfiguration, parseRelayMeshRecord, parseRelayMeshRoute, relayMeshDialSystemCode, signMesh, verifyMesh, type RelayMeshConfiguration, type RelayMeshDialFailure, type RelayMeshDialIssue, type RelayMeshEndpoint, type RelayMeshObservation, type RelayMeshRecord, type RelayMeshRoute } from './mesh-protocol.js';
 type Hello = {
   type: 'hello';
   networkId: string;
@@ -14,6 +14,9 @@ type Link = {
   ws: WebSocket;
   peerId: string;
   endpoint?: RelayMeshEndpoint;
+  upgraded: boolean;
+  dialIssue?: RelayMeshDialIssue;
+  dialCancelled?: boolean;
   local: Hello;
   remote?: Hello;
   active: boolean;
@@ -86,6 +89,7 @@ export class RelayMeshNetwork {
   private readonly pending = new Map<string, Pending>();
   private readonly retries = new Map<string, NodeJS.Timeout>();
   private readonly retryCounts = new Map<string, number>();
+  private readonly dialFailures = new Map<string, RelayMeshDialFailure>();
   private readonly attachments = new Set<Server>();
   private readonly chosen = new Map<string, RelayMeshRoute>();
   private revision = 0;
@@ -100,6 +104,9 @@ export class RelayMeshNetwork {
       throw new Error('Keep the original network identity and reserved boot epoch for this runtime.');
     const previous = this.config;
     this.config = next;
+    for (const [peerId, failure] of this.dialFailures)
+      if (!this.hasDialEndpoint(peerId, failure.endpoint))
+        this.dialFailures.delete(peerId);
     for (const [id, timer] of this.retries) {
       clearTimeout(timer);
       this.retries.delete(id);
@@ -107,6 +114,7 @@ export class RelayMeshNetwork {
     for (const link of [...this.candidates]) {
       const target = next?.peers.find(p => p.peerId === link.peerId);
       if (!target || !next?.members.some(m => m.peerId === link.peerId)) {
+        link.dialCancelled = true;
         if (this.links.get(link.peerId) === link)
           this.links.delete(link.peerId);
         link.ws.terminate();
@@ -133,6 +141,12 @@ export class RelayMeshNetwork {
         this.dial(peer.peerId);
   }
   publisherChanged(): void { this.publish(); }
+  private hasDialEndpoint(peerId: string, endpoint: RelayMeshEndpoint): boolean {
+    return !!this.config?.peers.find(peer => peer.peerId === peerId)?.endpoints.some(item => item.endpoint === endpoint.endpoint && item.useTls === endpoint.useTls);
+  }
+  inspectDialFailure(peerId: string): RelayMeshDialFailure | null {
+    return structuredClone(this.dialFailures.get(peerId) ?? null);
+  }
   private send(link: Link, value: unknown): void {
     if (link.ws.readyState !== WebSocket.OPEN)
       return;
@@ -152,9 +166,16 @@ export class RelayMeshNetwork {
     const attempt = this.retryCounts.get(peerId) ?? 0, endpoint = peer.endpoints[attempt % peer.endpoints.length];
     if (!endpoint)
       return;
-    const ws = new WebSocket(endpointUrl(endpoint, '/mesh'), { headers: { 'x-agentmux-mesh-peer': config.identity.peerId }, handshakeTimeout: 5000, maxPayload: 1024 * 1024, perMessageDeflate: false });
+    const ws = new WebSocket(endpointUrl(endpoint, '/mesh'), { headers: { 'x-agentmux-mesh-peer': config.identity.peerId }, maxPayload: 1024 * 1024, perMessageDeflate: false });
     const link = this.makeLink(ws, peerId, endpoint);
-    ws.once('open', () => this.begin(link));
+    ws.once('unexpected-response', (_request, response) => {
+      const status = response.statusCode;
+      if (status !== undefined && status >= 100 && status <= 599 && status !== 101)
+        link.dialIssue = { stage: 'websocket-upgrade', httpStatus: status };
+      // Handling this event replaces ws's default rejection of a non-upgrade response.
+      ws.terminate();
+    });
+    ws.once('open', () => { link.upgraded = true; this.begin(link); });
   }
   private retry(peerId: string): void {
     if (this.stopped || !this.config?.peers.some(p => p.peerId === peerId) || this.links.has(peerId) || this.retries.has(peerId))
@@ -166,14 +187,25 @@ export class RelayMeshNetwork {
   }
   private makeLink(ws: WebSocket, peerId: string, endpoint?: RelayMeshEndpoint): Link {
     const config = this.config!;
-    const link: Link = { ws, peerId, ...(endpoint ? { endpoint } : {}), local: { type: 'hello', networkId: config.networkId, peerId: config.identity.peerId, epoch: config.identity.epoch, nonce: nonce() }, active: false, connectionId: '', rttMs: 0, started: Date.now(), pingAt: 0 };
+    const link: Link = { ws, peerId, ...(endpoint ? { endpoint } : {}), upgraded: !endpoint, local: { type: 'hello', networkId: config.networkId, peerId: config.identity.peerId, epoch: config.identity.epoch, nonce: nonce() }, active: false, connectionId: '', rttMs: 0, started: Date.now(), pingAt: 0 };
     this.candidates.add(link);
-    link.timeout = setTimeout(() => ws.terminate(), 5000).unref();
-    ws.on('error', () => ws.terminate());
+    link.timeout = setTimeout(() => {
+      link.dialIssue ??= { stage: link.upgraded ? 'mesh-authentication' : 'transport', reason: 'timeout' };
+      ws.terminate();
+    }, 5000).unref();
+    ws.on('error', error => {
+      if (!link.upgraded) {
+        const systemCode = relayMeshDialSystemCode((error as NodeJS.ErrnoException).code);
+        link.dialIssue ??= { stage: 'transport', reason: 'error', ...(systemCode ? { systemCode } : {}) };
+      }
+      ws.terminate();
+    });
     ws.on('message', raw => { try {
       this.receive(link, JSON.parse(raw.toString()));
     }
     catch {
+      if (!link.active)
+        link.dialIssue = { stage: 'mesh-authentication', reason: 'invalid-protocol' };
       ws.close(4003, 'Invalid authenticated Mesh protocol');
     } });
     ws.on('pong', () => {
@@ -190,6 +222,10 @@ export class RelayMeshNetwork {
       clearTimeout(link.timeout);
       clearInterval(link.timer);
       this.candidates.delete(link);
+      if (link.endpoint && !link.dialCancelled && !link.active && !this.stopped && !this.links.has(peerId) && this.hasDialEndpoint(peerId, link.endpoint)) {
+        const issue = link.dialIssue ?? { stage: link.upgraded ? 'mesh-authentication' : 'transport', reason: 'closed' };
+        this.dialFailures.set(peerId, { ...issue, endpoint: link.endpoint, observedAt: Date.now() });
+      }
       if (this.links.get(peerId) === link) {
         this.links.delete(peerId);
         this.publish();
@@ -242,6 +278,7 @@ export class RelayMeshNetwork {
       }
       this.links.set(link.peerId, link);
       link.active = true;
+      this.dialFailures.delete(link.peerId);
       clearTimeout(link.timeout);
       // A duplicate control election never closes independently owned data circuits.
       incumbent?.ws.close(4009, 'Duplicate Mesh control');

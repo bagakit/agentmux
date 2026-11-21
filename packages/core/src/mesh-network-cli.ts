@@ -7,19 +7,20 @@ import type { AgentMuxCliCommand } from './agentmux-cli-commands.js'
 const meshCommands: readonly AgentMuxCliCommand[] = ([
   ['settings.mesh.inspect', '[--operation-id ID] [--input FILE|-]', 'Read this original Core’s private Mesh configuration and original save receipt.'],
   ['settings.mesh.configure', '--input FILE|-', 'Compare and durably save this Core’s Mesh configuration; inspect live adoption separately.'],
-  ['mesh.inspect', '[--input FILE|-]', 'Read this Core’s actual network producer, listener, authenticated peers, advertisements and paths.'],
+  ['mesh.inspect', '[--peer PEER_ID] [--input FILE|-]', 'Read this Core’s network, authenticated peers and optionally the selected peer’s last outbound connection failure.'],
   ['mesh.link', '--input FILE|-', 'Choose this Mesh ingress for an original complete offer without changing its publisher or device key.'],
 ] as const).map(([method, usage, summary]) => ({
   method, usage: '[--host ID --expected-runtime ID] ' + usage, summary,
-  flags: { '--host': 'value', '--expected-runtime': 'value', '--input': 'data', ...(method === 'settings.mesh.inspect' ? { '--operation-id': 'data' as const } : {}) },
+  flags: { '--host': 'value', '--expected-runtime': 'value', '--input': 'data', ...(method === 'settings.mesh.inspect' ? { '--operation-id': 'data' as const } : {}), ...(method === 'mesh.inspect' ? { '--peer': 'value' as const } : {}) },
   details: 'All JSON inputs accept optional target:{hostId,expectedRuntimeId}. Select a saved operator Host with paired --host/--expected-runtime or JSON target, never both. The entry validates its original caller; the selected Core independently authorizes its saved operator carrier. Device/delegated access grants no remote operator permission. ' + (method === 'mesh.link' ? 'JSON input: {offer: ORIGINAL_CONNECTION_OFFER, ingress?: {endpoint,useTls}}. Select an address explicitly advertised by this gateway. The complete returned offer/url keeps the original serverId and daemonPublicKeyB64. Consume it with the existing --endpoint CLI or directly authorized device SDK. A path is no business or owner grant. Read amux mesh --skill.' :
+    method === 'mesh.inspect' ? 'Use --peer PEER_ID or JSON {peerId} to read peerDial.lastFailure from this Core’s latest outbound dial to that peer. A null value means no retained failure. HTTP status is a response from the dial address. This read never opens a new connection. Read amux mesh --skill.' :
     'Configure JSON: {expectedRevision,operationId,configuration:{role:"disabled"|"participant"|"gateway",networkId,members:[{peerId,publicKey}],peers:[{peerId,endpoints:[{endpoint:"host:port",useTls:boolean}]}],endpointAccess:{allowedClientKeys:[BASE64_RPC_CLIENT_PUBLIC_KEY]},publishers:[{serverId,tokenHash}],advertisedIngress?:[{endpoint,useTls}],listen?:{host,port,tls?:{keyPath,certPath}}}}. Start by copying settings.mesh.inspect.configuration and revision. For a minimal participant, keep peers/publishers/allowedClientKeys/advertisedIngress empty and add this response identity as the sole member; choose role=participant and a networkId. Gateway role borrows explicitly configured HTTP when listen is absent; otherwise configure listen, and set explicit advertisedIngress separately. Core supplies the private network key/epoch. Automatic Host publication uses its original device identity, and endpointAccess pins its independently generated RPC client public keys before authorization. Keep the original operation ID after an unknown save and inspect it; never replay it. Network identity and Core Runtime identity are separate. Active adoption is mesh.inspect, independently from disk acknowledgement. Read amux mesh --skill.'),
   parse: async (original: readonly string[]) => {
     const args = expandCliOptionAssignments(original)
     const flags = new Map<string, string>()
     for (let i = 0; i < args.length; i += 2) {
       const flag = args[i]!, value = args[i + 1]
-      if (!['--host', '--expected-runtime', '--input', ...(method === 'settings.mesh.inspect' ? ['--operation-id'] : [])].includes(flag) || value === undefined || flags.has(flag)) throw new AgentMuxError('Use each original Mesh option once.', 'INVALID_CLI_ARGUMENT')
+      if (!['--host', '--expected-runtime', '--input', ...(method === 'settings.mesh.inspect' ? ['--operation-id'] : []), ...(method === 'mesh.inspect' ? ['--peer'] : [])].includes(flag) || value === undefined || flags.has(flag)) throw new AgentMuxError('Use each original Mesh option once.', 'INVALID_CLI_ARGUMENT')
       flags.set(flag, value)
     }
     if (['settings.mesh.configure', 'mesh.link'].includes(method) && !flags.has('--input')) throw new AgentMuxError('Use --input with the complete original Mesh request.', 'INVALID_CLI_ARGUMENT')
@@ -29,6 +30,10 @@ const meshCommands: readonly AgentMuxCliCommand[] = ([
     if (flags.has('--operation-id')) {
       if (method !== 'settings.mesh.inspect' || 'operationId' in input) throw new AgentMuxError('Select the original Mesh operation once, in flags or JSON.', 'INVALID_CLI_ARGUMENT')
       Object.assign(input, { operationId: flags.get('--operation-id') })
+    }
+    if (flags.has('--peer')) {
+      if ('peerId' in input) throw new AgentMuxError('Select the Mesh peer once, in flags or JSON.', 'INVALID_CLI_ARGUMENT')
+      Object.assign(input, { peerId: flags.get('--peer') })
     }
     return parseMeshNetworkParams(method as MeshNetworkMethod, input) as unknown as Record<string, unknown>
   },

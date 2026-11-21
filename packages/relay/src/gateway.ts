@@ -6,8 +6,8 @@ import { createPublisherAdmission, type RelayPublisherGrant } from './publisher-
 
 export { hashPublisherToken, type RelayPublisherGrant } from './publisher-admission.js'
 export type { RelayConnectionInfo } from './routing-server.js'
-export { createRelayMeshIdentity, relayMeshPeerId, parseRelayMeshConfiguration, parseRelayMeshObservation, parseRelayMeshEndpoint, parseRelayMeshRoute } from './mesh-protocol.js'
-export type { RelayMeshConfiguration, RelayMeshObservation, RelayMeshRoute, RelayMeshIdentity, RelayMeshEndpoint, RelayMeshMember } from './mesh-protocol.js'
+export { createRelayMeshIdentity, relayMeshPeerId, parseRelayMeshConfiguration, parseRelayMeshObservation, parseRelayMeshEndpoint, parseRelayMeshRoute, parseRelayMeshDialFailure } from './mesh-protocol.js'
+export type { RelayMeshConfiguration, RelayMeshObservation, RelayMeshRoute, RelayMeshIdentity, RelayMeshEndpoint, RelayMeshMember, RelayMeshDialFailure } from './mesh-protocol.js'
 export { acquireRelayMeshIdentity, inspectRelayMeshState, reconcileRelayMeshState } from './mesh-state.js'
 export type { RelayMeshStateInspection } from './mesh-state.js'
 
@@ -62,7 +62,8 @@ export function createRelayGateway(input: RelayGatewayOptions) {
       admission = candidate; options = structuredClone(next)
       for(const publisher of changed) router.revokePublisher(publisher.serverId)
     },
-    inspectMesh: () => mesh!.inspect(), resolvePublisher: (serverId:string) => mesh!.resolvePublisher(serverId),
+    inspectMesh: () => mesh!.inspect(), inspectMeshDialFailure: (peerId: string) => mesh!.inspectDialFailure(peerId),
+    resolvePublisher: (serverId:string) => mesh!.resolvePublisher(serverId),
     connectionInfo: router.connectionInfo,
     async stop(): Promise<void> { if(stopped)return;stopped=true;await mesh!.stop();await router.stop() },
   }

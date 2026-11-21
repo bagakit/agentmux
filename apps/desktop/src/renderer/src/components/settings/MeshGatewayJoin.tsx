@@ -27,6 +27,7 @@ type Props = {
   onConnect(form: MeshForm, code: string): void
   onCheck(): void
   onCheckConnection(signal: AbortSignal): Promise<boolean>
+  onInspectDialFailure(peerId: string, signal: AbortSignal): Promise<DialFailure | null>
   onCheckSave(): void
   onCopy(code: string): void
   copyFeedback: string
@@ -41,13 +42,39 @@ type Props = {
   onOriginalIdentity(): void
 }
 
+type DialFailure = NonNullable<NonNullable<MeshNetworkInspection['peerDial']>['lastFailure']>
+type ConnectionCheck = { state: 'checking' | 'unavailable' } | { state: 'checked'; dialFailure: DialFailure | null; dialUnavailable: boolean }
+
+function dialFailureMessage(failure: DialFailure): string {
+  if (failure.stage === 'websocket-upgrade') {
+    const response = `The address refused the WebSocket upgrade (HTTP ${failure.httpStatus}).`
+    return failure.httpStatus === 403
+      ? `${response} Ask the gateway operator to verify this Mac’s connection code and check the gateway’s access rules.`
+      : `${response} Ask the gateway operator to check this Relay address and its proxy.`
+  }
+  if (failure.stage === 'mesh-authentication') {
+    const outcome = {
+      'invalid-protocol': 'The Mesh handshake response could not be verified.',
+      timeout: 'Mesh identity verification timed out.',
+      closed: 'The connection closed before Mesh identity verification completed.'
+    }[failure.reason]
+    return `WebSocket connected. ${outcome} Confirm the gateway code and this Mac’s identity with the gateway operator.`
+  }
+  if (failure.reason === 'timeout' || failure.systemCode === 'ETIMEDOUT') return 'The connection to the gateway address timed out. Check this Mac’s network or VPN access to that address.'
+  if (failure.systemCode === 'ENOTFOUND' || failure.systemCode === 'EAI_AGAIN') return 'This Mac could not resolve the gateway hostname. Check the gateway address and this Mac’s DNS or VPN.'
+  if (failure.systemCode?.includes('CERT') || failure.systemCode === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || failure.systemCode === 'ERR_SSL_WRONG_VERSION_NUMBER') return 'This Mac could not establish TLS to the gateway. Ask the operator to check the gateway address and TLS configuration.'
+  if (failure.systemCode === 'ECONNREFUSED') return 'The address refused the network connection. Check that the gateway is listening at that address.'
+  if (failure.systemCode === 'EACCES' || failure.systemCode === 'EPERM') return 'This Mac denied the network connection. Check AgentMux’s Local Network permission and network restrictions.'
+  return 'This Mac could not establish a connection to the gateway address. Check the network or VPN, then check the connection again.'
+}
+
 export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peerCode, issue, draftIssue, notice, reading, saving, pending,
-  onConnect, onCheck, onCheckConnection, onCheckSave, onCopy, copyFeedback, onAccess, onManage, onDone, identityRecovery, separate, onPrepareIdentity, preparingIdentity, identitySetupIssue, onOriginalIdentity }: Props) {
+  onConnect, onCheck, onCheckConnection, onInspectDialFailure, onCheckSave, onCopy, copyFeedback, onAccess, onManage, onDone, identityRecovery, separate, onPrepareIdentity, preparingIdentity, identitySetupIssue, onOriginalIdentity }: Props) {
   const authored = useAppStore(state => state.meshGatewayCode)
   const [confirmIdentity, setConfirmIdentity] = useState<'import' | 'new'>()
   const [clipboardIssue, setClipboardIssue] = useState('')
   const [pasting, setPasting] = useState(false)
-  const [connectionCheck, setConnectionCheck] = useState<'checking' | 'checked' | 'unavailable'>()
+  const [connectionCheck, setConnectionCheck] = useState<ConnectionCheck>()
   const connectionReader = useRef<AbortController | undefined>(undefined)
   const field = useRef<HTMLInputElement>(null)
   const codeLabelId = useId()
@@ -62,13 +89,17 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
   }, [active, trimmed, settings?.owner.runtimeId, settings?.owner.ownerInstanceId, settings?.revision])
 
   async function checkConnection() {
-    if (connectionReader.current) return
+    if (connectionReader.current || !gateway) return
     const controller = new AbortController()
     connectionReader.current = controller
-    setConnectionCheck('checking')
+    setConnectionCheck({ state: 'checking' })
     try {
-      const observed = await onCheckConnection(controller.signal)
-      if (!controller.signal.aborted) setConnectionCheck(observed ? 'checked' : 'unavailable')
+      const [observed, dial] = await Promise.allSettled([
+        onCheckConnection(controller.signal), onInspectDialFailure(gateway.peerId, controller.signal)
+      ])
+      if (!controller.signal.aborted) setConnectionCheck(observed.status === 'fulfilled' && observed.value
+        ? { state: 'checked', dialFailure: dial.status === 'fulfilled' ? dial.value : null, dialUnavailable: dial.status === 'rejected' }
+        : { state: 'unavailable' })
     } finally {
       if (connectionReader.current === controller) connectionReader.current = undefined
     }
@@ -117,14 +148,19 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
     configuration.peers.some(peer => peer.peerId === gateway.peerId && configValuesEqual(peer.endpoints, gateway.endpoints)))
   const connected = configured && !networkIssue && snapshot?.activeRevision === settings?.revision &&
     snapshot?.network?.peers.some(peer => peer.peerId === gateway?.peerId && peer.state === 'connected')
+  useLayoutEffect(() => {
+    if (connected && connectionCheck) setConnectionCheck(undefined)
+  }, [connected, connectionCheck])
+  const observedFailure = connectionCheck?.state === 'checked' ? connectionCheck.dialFailure : null
+  const dialFailure = observedFailure && gateway?.endpoints.some(item => configValuesEqual(item, observedFailure.endpoint)) ? observedFailure : null
   const recovery = identityRecovery.notice
   const unverifiedMesh = snapshot?.apply.issue?.code === 'MESH_IDENTITY_UNCONFIRMED'
   const identityIssue = Boolean(recovery || unverifiedMesh || separate && !settings)
   const staticGateway = snapshot?.source === 'static'
   const needsNetworkCheck = Boolean(settings && !snapshot && !configured)
   const checking = reading || identityRecovery.restoring
-  const checkingConnection = connectionCheck === 'checking'
-  const checkUnavailable = Boolean(networkIssue || connectionCheck === 'unavailable')
+  const checkingConnection = connectionCheck?.state === 'checking'
+  const checkUnavailable = Boolean(networkIssue || connectionCheck?.state === 'unavailable')
   const submit = !configured && !saving && !pending && !reading && !draftIssue && !staticGateway && !needsNetworkCheck && !identityIssue && connectForm
   const canEnterCode = !identityIssue && !pending && !saving
   const canPaste = canEnterCode && !pasting
@@ -202,9 +238,9 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
         {!saving && pending ? <><p>Check the original save to continue with the correct network settings.</p>
           <Button type="button" variant="primary" onClick={onCheckSave} disabled={reading}>Check original save</Button></> : null}
       </div> : !identityIssue && configured ? <div className="mesh-join-result" role="status">
-        <strong>{connected ? 'Connected to gateway' : checkUnavailable ? 'Connection check unavailable' : applyIssue ? 'Gateway settings could not be applied' : applying ? 'Applying your gateway settings…' : connectionCheck === 'checked' ? 'Checked. Gateway connection is still unconfirmed' : 'Gateway connection not yet confirmed'}</strong>
+        <strong>{connected ? 'Connected to gateway' : checkUnavailable ? 'Connection check unavailable' : applyIssue ? 'Gateway settings could not be applied' : applying ? 'Applying your gateway settings…' : connectionCheck?.state === 'checked' ? 'Checked. Gateway connection is still unconfirmed' : 'Gateway connection not yet confirmed'}</strong>
         {connected ? <p>Open a device with its access link, or return to the Mesh map.</p>
-          : <p>{checkUnavailable ? 'The last saved connection is kept. Check again to see its current state.' : applyIssue ? 'Review the saved gateway settings or check the current state.' : applying ? 'Your settings were saved. The Mac is still preparing the connection.' : 'Check that this Mac can reach the gateway address above. If the gateway needs to approve this Mac’s current identity, send its connection code to the operator.'}</p>}
+          : <p>{checkUnavailable ? 'The last saved connection is kept. Check again to see its current state.' : applyIssue ? 'Review the saved gateway settings or check the current state.' : applying ? 'Your settings were saved. The Mac is still preparing the connection.' : dialFailure ? dialFailureMessage(dialFailure) : 'Check that this Mac can reach the gateway address above. If the gateway needs to approve this Mac’s current identity, send its connection code to the operator.'}</p>}
         <div className="mesh-recovery-actions">
           {connected && onDone ? <Button type="button" variant="primary" onClick={onDone}><span className="mesh-join-action-label">Done</span></Button> :
             <Button type="button" variant="primary" className="mesh-join-check" onClick={() => void checkConnection()}
@@ -216,6 +252,13 @@ export function MeshGatewayJoin({ active, settings, snapshot, networkIssue, peer
           {connected && onAccess ? <Button type="button" onClick={onAccess}>Open a device</Button> : null}
         </div>
         {networkIssue || applyIssue ? <details><summary>Technical details</summary>{networkIssue || applyIssue}</details> : null}
+        {!connected && !checkUnavailable && !applyIssue && !applying && dialFailure ? <details>
+          <summary>Technical details</summary>
+          <p>Last attempt at {new Date(dialFailure.observedAt).toLocaleString()} to <code>{dialFailure.endpoint.useTls ? 'wss' : 'ws'}://{dialFailure.endpoint.endpoint}/mesh</code>
+            {dialFailure.stage === 'transport' && dialFailure.systemCode ? <> · <code>{dialFailure.systemCode}</code></> : null}</p>
+        </details> : null}
+        {!connected && !checkUnavailable && !applyIssue && !applying && connectionCheck?.state === 'checked' && connectionCheck.dialUnavailable
+          ? <details><summary>Technical details</summary>The latest dial details couldn’t be read.</details> : null}
       </div> : null}
       {configured ? <details className="mesh-join-code-disclosure"><summary id={codeLabelId}>Gateway connection code</summary>{codeField}</details> : null}
       {!identityIssue && !settings ? <div className="mesh-join-result" role="status">

@@ -299,11 +299,12 @@ export class CoreRelayGateway implements MeshNetworkPort {
       })
     }).catch(() => {})
   }
-  private inspection(): MeshNetworkInspection {
+  private inspection(peerId?: string): MeshNetworkInspection {
     if (!this.meshState) throw new AgentMuxError('This original Core has no durable Mesh settings owner.', 'MESH_OWNER_UNAVAILABLE')
     const network = this.runtime?.inspectMesh() ?? null, configuredOrigins = this.activeConfiguration?.role !== 'disabled' ? this.activeConfiguration?.members.length ?? 0 : 0
     const observedOrigins = network?.records.filter(record => this.activeConfiguration?.members.some(member => member.peerId === record.originPeerId)).length ?? 0
-    return { owner: this.meshState.owner, identity: this.settings?.publicIdentity() ?? null, desiredRevision: this.desiredRevision, activeRevision: this.activeRevision, source: this.sourceKind, apply: structuredClone(this.applyState), gateway: structuredClone(this.state), network, endpoint: structuredClone(this.endpointObservation), observedAt: Date.now(), coverage: { configuredOrigins, observedOrigins, complete: configuredOrigins === observedOrigins } }
+    return { owner: this.meshState.owner, identity: this.settings?.publicIdentity() ?? null, desiredRevision: this.desiredRevision, activeRevision: this.activeRevision, source: this.sourceKind, apply: structuredClone(this.applyState), gateway: structuredClone(this.state), network, endpoint: structuredClone(this.endpointObservation), observedAt: Date.now(), coverage: { configuredOrigins, observedOrigins, complete: configuredOrigins === observedOrigins },
+      ...(peerId ? { peerDial: { peerId, lastFailure: this.runtime?.inspectMeshDialFailure(peerId) ?? null } } : {}) }
   }
   async call<M extends MeshNetworkMethod>(method: M, input: MeshNetworkParams[M], current: () => Promise<void> = async () => {}): Promise<MeshNetworkResults[M]> {
     if (!this.settings) throw new AgentMuxError('This original Core has no durable Mesh settings owner.', 'MESH_OWNER_UNAVAILABLE')
@@ -317,7 +318,7 @@ export class CoreRelayGateway implements MeshNetworkPort {
       result = await this.settings.configure(input as MeshNetworkParams['settings.mesh.configure'], current)
       const saved = (result as MeshNetworkResults['settings.mesh.configure']).settings
       if (saved.operation?.status === 'unknown') { this.desiredRevision = saved.revision; this.applyState = { state: 'unavailable', issue: { code: 'MESH_SAVE_UNCONFIRMED', message: 'The original Mesh save has an unknown disk acknowledgement. Inspect its operation; no new network configuration was applied.' } } }
-    } else if (method === 'mesh.inspect') result = this.inspection()
+    } else if (method === 'mesh.inspect') result = this.inspection((input as MeshNetworkParams['mesh.inspect']).peerId)
     else {
       const { offer: original, ingress: requested } = input as MeshNetworkParams['mesh.link']
       const route = this.runtime?.resolvePublisher(original.serverId)

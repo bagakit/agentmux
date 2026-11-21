@@ -4,6 +4,20 @@ export interface RelayMeshEndpoint {
   endpoint: string;
   useTls: boolean;
 }
+const meshDialSystemCodes = [
+  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH', 'EACCES', 'EPERM',
+  'ERR_TLS_CERT_ALTNAME_INVALID', 'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID', 'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'ERR_SSL_WRONG_VERSION_NUMBER',
+] as const;
+type MeshDialSystemCode = typeof meshDialSystemCodes[number];
+export function relayMeshDialSystemCode(value: unknown): MeshDialSystemCode | undefined {
+  return meshDialSystemCodes.find(code => code === value);
+}
+export type RelayMeshDialIssue =
+  | { stage: 'transport'; reason: 'error' | 'timeout' | 'closed'; systemCode?: MeshDialSystemCode }
+  | { stage: 'websocket-upgrade'; httpStatus: number }
+  | { stage: 'mesh-authentication'; reason: 'timeout' | 'closed' | 'invalid-protocol' };
+export type RelayMeshDialFailure = RelayMeshDialIssue & { endpoint: RelayMeshEndpoint; observedAt: number };
 export interface RelayMeshIdentity {
   peerId: string;
   publicKey: string;
@@ -114,6 +128,27 @@ export function parseRelayMeshEndpoint(value: unknown): RelayMeshEndpoint {
   if (url.host !== endpoint || !url.hostname)
     fail();
   return { endpoint, useTls: p.useTls as boolean };
+}
+export function parseRelayMeshDialFailure(value: unknown): RelayMeshDialFailure {
+  const p = meshObject(value, ['endpoint', 'observedAt', 'stage', 'reason', 'systemCode', 'httpStatus']);
+  const target = { endpoint: parseRelayMeshEndpoint(p.endpoint), observedAt: meshInteger(p.observedAt) };
+  if (p.stage === 'websocket-upgrade' && p.reason === undefined && p.systemCode === undefined) {
+    const httpStatus = meshInteger(p.httpStatus, 100);
+    if (httpStatus > 599 || httpStatus === 101)
+      return fail();
+    return { ...target, stage: p.stage, httpStatus };
+  }
+  if (p.stage === 'mesh-authentication' && p.httpStatus === undefined && p.systemCode === undefined &&
+      (p.reason === 'timeout' || p.reason === 'closed' || p.reason === 'invalid-protocol'))
+    return { ...target, stage: p.stage, reason: p.reason };
+  if (p.stage === 'transport' && p.httpStatus === undefined &&
+      (p.reason === 'error' || p.reason === 'timeout' || p.reason === 'closed')) {
+    const systemCode = relayMeshDialSystemCode(p.systemCode);
+    if (p.systemCode !== undefined && (!systemCode || p.reason !== 'error'))
+      return fail();
+    return { ...target, stage: p.stage, reason: p.reason, ...(systemCode ? { systemCode } : {}) };
+  }
+  return fail();
 }
 export function parseRelayMeshConfiguration(value: unknown): RelayMeshConfiguration {
   const p = meshObject(value, ['networkId', 'identity', 'members', 'peers', 'advertisedIngress']);
