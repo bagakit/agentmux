@@ -73,7 +73,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === 'session/prompt' && params.sessionId === sessionId && typeof id === 'string' && background) {
     update({ sessionUpdate: 'agent_message_chunk', messageId: 'native-message', content: { type: 'text', text: 'Prompt reply' } })
     update({ sessionUpdate: 'tool_call', toolCallId: 'background-tool', title: 'Background tool', status: 'in_progress' })
-    const result = { id, result: { stopReason: 'end_turn' } }
+    const result = background === 'rpc-error' ? { id, error: { code: -32077, message: 'Original native refusal' } }
+      : { id, result: { stopReason: background === 'refusal' ? 'refusal' : 'end_turn' } }
     const later = [
       updateFrame({ sessionUpdate: 'tool_call_update', toolCallId: 'background-tool', status: 'completed' }),
       updateFrame({ sessionUpdate: 'agent_message_chunk', messageId: 'native-message', content: { type: 'text', text: 'Later update' } }),

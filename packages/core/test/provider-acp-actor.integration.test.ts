@@ -194,7 +194,7 @@ it.each([
   }
 }, 30000)
 
-it.each(['joined', 'split'])('keeps the original ACP question and post-turn observations in %s transport frames', async background => {
+it.each(['joined', 'split', 'refusal', 'rpc-error'])('keeps the original ACP question and post-turn observations for %s', async background => {
   const scope = await headlessFixture({ ownerEntry: entry('./fixtures/acp-spatial-host.mjs'),
     ownerNodeArgs: ['--experimental-transform-types', '--import', entry('./fixtures/acp-spatial-host-loader.mjs')] })
   const core = await scope.client()
@@ -238,7 +238,8 @@ it.each(['joined', 'split'])('keeps the original ACP question and post-turn obse
     const timeline = await until(readTimeline, snapshot =>
       snapshot.items.some(item => item.content?.includes('Later update')), 'post-turn output of the original AGY Session')
     expect(timeline.items).toEqual(expect.arrayContaining([
-      expect.objectContaining({ content: 'Prompt reply', kind: 'assistant_message', status: 'complete' }),
+      expect.objectContaining({ content: 'Prompt reply', kind: 'assistant_message',
+        status: background === 'rpc-error' || background === 'refusal' ? 'failed' : 'complete' }),
       expect.objectContaining({ content: 'Later update', kind: 'assistant_message' }),
       expect.objectContaining({ title: 'Background tool', kind: 'tool_call', status: 'complete' })
     ]))
@@ -255,8 +256,16 @@ it.each(['joined', 'split'])('keeps the original ACP question and post-turn obse
     const retried = await exec(process.execPath, [...cli, 'agent', 'interaction', 'respond', '--input', answer], { env: scope.env })
     expect(JSON.parse(first.stdout).result).toMatchObject({ delivery: 'acp-acknowledged' })
     expect(JSON.parse(retried.stdout).result).toEqual(JSON.parse(first.stdout).result)
-    await until(() => core.statusAgent(agentSessionId), status => status.observation.semantic === 'idle',
-      'post-turn output does not keep the original Agent working')
+    const failure = background === 'refusal' ? 'refusal' : background === 'rpc-error'
+      ? 'The original ACP prompt returned JSON-RPC error -32077.' : undefined
+    if (failure) {
+      const status = await until(() => core.readAgentSession(agentSessionId), session => session?.semanticStatus?.state === 'error',
+        'original ACP failure remains visible after later activity')
+      expect(status?.semanticStatus).toMatchObject({ state: 'error', detail: failure, source: 'acp' })
+    } else {
+      await until(() => core.statusAgent(agentSessionId), status => status.observation.semantic === 'idle',
+        'post-turn output does not keep the original Agent working')
+    }
     const restarted = JSON.parse((await exec(process.execPath, [...cli, 'agent', 'restart', '--session', agentSessionId,
       '--run', runId, '--operation-id', 'resume-structured-agy'], { env: scope.env })).stdout).result.session
     started = restarted
