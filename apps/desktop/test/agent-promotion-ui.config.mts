@@ -10,7 +10,8 @@ const mutations = {
   'shared-owner': ['lib/use-agent-promotion.tsx', "actionId: 'mote-promotion'", "actionId: 'take-over'"],
   'retained-recovery': ['components/AgentPromotionRecovery.tsx',
     "!receipt ? 'Could not read earlier Promotion'\n      : issue ? 'Earlier Promotion continuation unconfirmed' : 'Earlier Promotion partially complete'",
-    "'Earlier Promotion result'"]
+    "'Earlier Promotion result'"],
+  'retained-remount': ['components/AgentPromotionRecovery.tsx', '    followContinuation()\n    if (revision === 0)', '    if (revision === 0)']
 } as const
 const identityModule = '\0agent-promotion:identity-runtime-source'
 let identity: ReturnType<typeof bundleIdentityRuntime> | undefined

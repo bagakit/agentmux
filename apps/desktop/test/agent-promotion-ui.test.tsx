@@ -135,3 +135,59 @@ it('a new target does not inherit the previous original receipt or its late resp
   expect(dom.container.textContent).not.toContain('Original title')
   expect(call.mock.calls).toEqual([['agent.promote.inspect', { target }], ['agent.promote.apply', accepted], ['agent.promote.inspect', { target: otherTarget }]])
 })
+
+it('simultaneous and remounted readers follow one original Promotion until the live request clears', async () => {
+  const pending = Promise.withResolvers<{ promotion: AgentPromotionReceipt }>()
+  const call = vi.spyOn(api.agentPromotions, 'call').mockResolvedValueOnce({ promotion: partial }).mockResolvedValueOnce({ promotion: partial })
+    .mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ promotion: complete })
+  try {
+    await dom.render(<><AgentPromotionRecovery key="first" target={target} /><AgentPromotionRecovery key="second" target={target} /></>)
+    for (const details of dom.container.querySelectorAll('details')) details.open = true
+    const [first, second] = [...dom.container.querySelectorAll('button')]
+    await act(async () => { first!.click(); second!.click() })
+    expect([first?.textContent, second?.textContent]).toEqual(['Continuing Promotion…', 'Continuing Promotion…'])
+    expect(call.mock.calls).toEqual([['agent.promote.inspect', { target }], ['agent.promote.inspect', { target }], ['agent.promote.apply', accepted]])
+
+    await dom.render(null)
+    await dom.render(<><AgentPromotionRecovery target={target} /><button data-other>Other action</button></>)
+    const details = dom.container.querySelector('details')!
+    expect(details).not.toBeNull()
+    details.open = true
+    expect(details.querySelector('[role="status"]')?.textContent).toBe('Continuing Promotion…')
+    await act(async () => details.querySelector('button')!.click())
+    expect(call).toHaveBeenCalledTimes(3)
+
+    const other = dom.container.querySelector<HTMLButtonElement>('[data-other]')!
+    other.focus()
+    await act(async () => pending.resolve({ promotion: complete }))
+    expect(details.querySelector('summary')?.textContent).toBe('Earlier Promotion completed')
+    expect(document.activeElement).toBe(other)
+
+    await dom.render(null)
+    await dom.render(<AgentPromotionRecovery target={target} />)
+    expect(dom.container.querySelector('summary')?.textContent).toBe('Earlier Promotion completed')
+    expect(call.mock.calls.at(-1)).toEqual(['agent.promote.inspect', { target }])
+    expect(call).toHaveBeenCalledTimes(4)
+  } finally { await act(async () => pending.resolve({ promotion: complete })) }
+})
+
+it('a failed continuation clears the original pending request and allows the same explicit recovery', async () => {
+  const pending = Promise.withResolvers<{ promotion: AgentPromotionReceipt }>()
+  const call = vi.spyOn(api.agentPromotions, 'call').mockResolvedValueOnce({ promotion: partial })
+    .mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ promotion: complete })
+  try {
+    await dom.render(<AgentPromotionRecovery target={target} />)
+    dom.container.querySelector('details')!.open = true
+    await dom.click('details button')
+    await dom.render(null)
+    await dom.render(<AgentPromotionRecovery target={target} />)
+    expect(dom.container.querySelector('details button')?.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => pending.reject(new Error('The continuation response was lost')))
+    expect(dom.container.querySelector('summary')?.textContent).toBe('Earlier Promotion continuation unconfirmed')
+    expect(dom.container.querySelector('[role="status"]')?.textContent).toBe('The continuation response was lost')
+    dom.container.querySelector('details')!.open = true
+    await dom.click('details button')
+    expect(call.mock.calls).toEqual([['agent.promote.inspect', { target }], ['agent.promote.apply', accepted], ['agent.promote.apply', accepted]])
+    expect(dom.container.querySelector('summary')?.textContent).toBe('Earlier Promotion completed')
+  } finally { await act(async () => pending.resolve({ promotion: complete })) }
+})

@@ -69,7 +69,7 @@ if (checks === 'host' || checks === 'all') {
 }
 // UI composition belongs to its current shared Takeover owner, not the retired dialog.
 if (checks === 'ui' || checks === 'all') {
-  for (const mutation of [undefined, 'settings-save', 'header-menu', 'shared-owner', 'retained-recovery']) {
+  for (const mutation of [undefined, 'settings-save', 'header-menu', 'shared-owner', 'retained-recovery', 'retained-remount']) {
     const name = 'ui-' + (mutation ?? 'baseline'), loadedPath = join(output, name + '-loaded.jsonl')
     const response = await run(['node_modules/vitest/vitest.mjs', 'run', '--config', 'apps/desktop/test/agent-promotion-ui.config.mts'],
       { AGENT_PROMOTION_UI_LOADED: loadedPath, ...(mutation ? { AGENT_PROMOTION_UI_MUTATION: mutation } : {}) })
