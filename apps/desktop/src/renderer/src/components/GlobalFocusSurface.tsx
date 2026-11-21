@@ -118,6 +118,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const groupPinPreferences = useAppStore(useShallow(state => Object.fromEntries(Object.entries(state.pinnedItems)
     .filter(([scope]) => scope === FOCUS_AGENT_PIN_SCOPE || scope.startsWith(`${FOCUS_AGENT_PIN_SCOPE}:`)))))
   const [query, setQuery] = useState('')
+  const trimmedQuery = query.trim()
   const [filters, setFilters] = useState<FocusFilterSelection>(EMPTY_FOCUS_FILTERS)
   const [, invalidateInteractionClock] = useState(0)
   const [inspectingFilters, setInspectingFilters] = useState(false)
@@ -127,9 +128,9 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     if (filters.projects.length && !next.projects.length) setAllTimelineProjects(false)
     setFilters(next)
   }
-  const filtering = Boolean(query.trim() || filters.projects.length || filters.states.length || filters.types.length || filters.interactionMinutes !== undefined)
+  const filtering = Boolean(trimmedQuery || filters.projects.length || filters.states.length || filters.types.length || filters.interactionMinutes !== undefined)
   const contextSelector = useMemo(createFocusProjectionSelector, [])
-  const {contexts: ordinaryRows, laneContexts: ordinaryLaneContexts, coordinationContexts, pmoAttention} = useAppStore(state => contextSelector(state, visible, query.trim() ? 'full' : 'metadata', filtering || inspectingFilters))
+  const {contexts: ordinaryRows, laneContexts: ordinaryLaneContexts, coordinationContexts, pmoAttention} = useAppStore(state => contextSelector(state, visible, trimmedQuery ? 'full' : 'metadata', filtering || inspectingFilters))
   const [sourceChoices, setSourceChoices] = useState<{ locations: FocusContextAccess['locations']; choose(location: FocusContextAccess['locations'][number]): void } | null>(null)
   const chooseSourceLocation = useCallback((request: NonNullable<typeof sourceChoices>) => setSourceChoices(request), [])
   const observedProjectLanes = useRef<readonly FocusProjectLane[]>([])
@@ -385,13 +386,14 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const retainedProjects = useMemo(() => deriveRetainedFocusProjects(executionHistory, allLanes, {
     timelines, sources: catalogue.sources, sourcesAvailable: catalogue.available
   }), [executionHistory, allLanes, timelines, catalogue.sources, catalogue.available])
-  const trimmedQuery = query.trim()
   const searchingMetadata = Boolean(trimmedQuery)
-  const searchCatalog = useMemo(() => searchingMetadata ? focusSearchCatalog(navigationCatalog, agentRegionExecution) : navigationCatalog,
+  const searchCatalog = useMemo(() => searchingMetadata ? focusSearchCatalog(navigationCatalog, agentRegionExecution) : null,
     [searchingMetadata, navigationCatalog, executionRows])
-  const searchResult = useMemo(() => searchFocus(query, { rows: filterContexts, lanes: filterLanes, catalog: searchCatalog, sources: catalogue.sources, history: executionHistory, retained: retainedProjects }), [query, filterContexts, filterLanes, searchCatalog, catalogue.sources, executionHistory, retainedProjects])
+  const searchResult = useMemo(() => searchCatalog
+    ? searchFocus(trimmedQuery, { rows: filterContexts, lanes: filterLanes, catalog: searchCatalog, sources: catalogue.sources, history: executionHistory, retained: retainedProjects })
+    : null, [trimmedQuery, filterContexts, filterLanes, searchCatalog, catalogue.sources, executionHistory, retainedProjects])
   const searchNames = useMemo(() => {
-    if (!query.trim()) return { locations: new Map<string, string | undefined>(), sources: new Map<string, string>(), unplaced: new Map<string, string | undefined>(), descriptions: new Map<string, string>() }
+    if (!searchCatalog || !searchResult) return null
     const names = new Map(filterContexts.map(row => [focusSearchContextKey(row.hostId, row.id, row.kind), row.name]))
     const regions = new Map(searchCatalog.regions.map(region => [JSON.stringify([region.tabId, region.regionId]), region]))
     const catalogTabs = new Map(searchCatalog.tabs.map(tab => [tab.tabId, tab]))
@@ -420,7 +422,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       return [object.id, zone?.branch ?? workspace?.name] as const
     }))
     return { locations, sources, unplaced, descriptions }
-  }, [query, searchResult, filterContexts, searchCatalog, executionHistory, tabs, config?.workspaces, config?.hosts, layouts])
+  }, [searchResult, filterContexts, searchCatalog, executionHistory, tabs, config?.workspaces, config?.hosts, layouts])
 
   const lanesByContext = focusLanesByContext(filterLanes)
   // The common Region choice is independent of both the project filter and Agent MRU.
@@ -445,8 +447,8 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const interactionDuration = filters.interactionMinutes === undefined ? undefined : filters.interactionMinutes * 60_000
   const interactionTimes = interactionDuration === undefined ? undefined : new Map<string, number>()
   let nextInteractionExpiry = Infinity
-  const searched = filterContexts.filter(row => {
-    if (!searchResult.contextKeys.has(focusSearchContextKey(row.hostId, row.id, row.kind))) return false
+  const searched = !searchResult && interactionDuration === undefined ? filterContexts : filterContexts.filter(row => {
+    if (searchResult && !searchResult.contextKeys.has(focusSearchContextKey(row.hostId, row.id, row.kind))) return false
     if (interactionDuration === undefined) return true
     const interactionAt = focusInteractionTime(row, focusVisits, localHosts, now)
     if (!interactionAt || interactionAt + interactionDuration < now) return false
@@ -500,7 +502,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     row.bucket === 'attention' || row.bucket === 'working' || row.activitySemantic !== 'idle' || row.runUnobserved || row.detailKind === 'service')).map(lane => lane.id))
   const revealedLaneIds = new Set(agentReveal && revealedContext ? (scansByContext.get(focusTopicContextKey(revealedContext.context.hostId, revealedContext.context.id)) ?? []).map(item => item.scanId) : [])
   const filteredRetainedProjects = retainedProjects.filter(item => interactionDuration === undefined && focusMatchesProject(item.key, filters.projects) && filters.states.length === 0 && focusMatchesTypes(['unknown'], filters.types)
-    && searchResult.projectKeys.has(item.key))
+    && (!searchResult || searchResult.projectKeys.has(item.key)))
   const currentProjectKeys = new Set(boardLanes.map(focusScanProjectKey))
   const boardHistory = filteredRetainedProjects.filter(item => item.recent || currentProjectKeys.has(item.key))
   const pastProjects = filteredRetainedProjects.filter(item => !item.recent && !currentProjectKeys.has(item.key))
@@ -692,10 +694,10 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
             goalLinks={goalLinks} identities={contextIdentities} activity={listActivity} onSelect={revealedContext.lane === 'execution' ? focusExecutionSession : () => {}} />
         </WorkbenchPresentationContext.Provider>
       </div> : null}
-      <FocusSearchLocations result={searchResult} onRead={historySearch.start}
+      {searchResult && searchNames ? <FocusSearchLocations result={searchResult} onRead={historySearch.start}
         nameLocation={location => searchNames.locations.get(location.address)}
         nameSource={source => searchNames.sources.get(JSON.stringify([source.hostId, source.agentSessionId]))}
-        nameUnplaced={object => object.kind === 'zone' ? searchNames.unplaced.get(object.id) : undefined} describeLocation={location => searchNames.descriptions.get(location.address) ?? 'Original location'} onSelect={location => onSelectLocation ? onSelectLocation(location.reference) : location.sessionId ? focusExecutionSession(location.sessionId, location.reference) : useAppStore.getState().reportError(new Error('The original location is kept. Its navigation is not confirmed in this view.'))} />
+        nameUnplaced={object => object.kind === 'zone' ? searchNames.unplaced.get(object.id) : undefined} describeLocation={location => searchNames.descriptions.get(location.address) ?? 'Original location'} onSelect={location => onSelectLocation ? onSelectLocation(location.reference) : location.sessionId ? focusExecutionSession(location.sessionId, location.reference) : useAppStore.getState().reportError(new Error('The original location is kept. Its navigation is not confirmed in this view.'))} /> : null}
       <FocusHistorySearch search={historySearch} active={visible} />
       {!filtering && pmoAttention.length ? <button type="button" className="focus-pmo-attention" onClick={() => openMoteContext(pmoAttention[0]!)}><span className="focus-pmo-attention__identity"><SpaceObjectIcon kind="mote" name={moteIdentity.name} manualIcon={moteIdentity.icon} avatarWorkspaceId={moteIdentity.avatarWorkspaceId} avatarTopicId={moteIdentity.avatarTopicId} avatarObjectKey={moteIdentity.avatarObjectKey} /><span>Mote</span><strong>{moteIdentity.name}</strong><span>· {pmoAttention.length} to review</span></span><span>Open context</span></button> : null}
       {executionRows.length === 0 && retainedProjects.length === 0 && coordinationContexts.length === 0 && !moteChoices ? <div className="global-agents-empty" role="status"><ThemeObjectTeamIcon size={20} /><strong>No execution contexts yet</strong><span>Open an Agent from a Workspace to make it appear here.</span></div> : <div className="global-board-columns" aria-label="Filtered Focus contexts">
