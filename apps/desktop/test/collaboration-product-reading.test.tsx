@@ -229,12 +229,21 @@ it('keeps the original supervised read and Retry focus through refresh failure a
     source: message('message-a', 'agent-a', 'agent-b', 'Original supervised request.'),
     replies: [reply], identityDiagnostics: []
   }
+  const initial = deferred<AgentMuxRpcResult<'message.dispatch.read'>>()
   const latest = deferred<AgentMuxRpcResult<'message.dispatch.read'>>()
-  const dispatch = vi.mocked(api.sessions.dispatch).mockResolvedValueOnce(first)
+  const dispatch = vi.mocked(api.sessions.dispatch).mockImplementationOnce(() => initial.promise)
     .mockRejectedValueOnce(Error('The original request could not be refreshed.'))
     .mockImplementationOnce(() => latest.promise)
-  await render(); await selectRelation('Task A', 'Task B', 'supervision'); await clickText('Read supervised request')
+  await render(); await selectRelation('Task A', 'Task B', 'supervision')
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(fixtureEpoch(2))
+  await clickText('Read supervised request')
   const evidence = graph().querySelector<HTMLElement>('[aria-label="Original supervised request"]')!
+  const readTime = () => evidence.querySelector<HTMLTimeElement>(':scope > p > time')
+  expect(evidence.textContent).toContain('Reading original request…')
+  expect(readTime()).toBeNull()
+  const firstReadAt = fixtureEpoch(3)
+  clock.mockReturnValue(firstReadAt)
+  await act(async () => initial.resolve(first))
   await act(async () => {
     for (const detail of evidence.querySelectorAll<HTMLDetailsElement>('details.mailbox-collaboration__message')) {
       detail.open = true
@@ -242,22 +251,30 @@ it('keeps the original supervised read and Retry focus through refresh failure a
     }
   })
   expect(evidence.textContent).toContain('Origin awaits report')
+  clock.mockReturnValue(fixtureEpoch(4))
   await emit({ ...changed(9), messageId: 'message-a' } as RuntimeEvent['event'])
   expect(evidence.textContent).toContain('Last successful read')
+  expect(readTime()?.dateTime).toBe(new Date(firstReadAt).toISOString())
+  expect(readTime()?.textContent).toBe(new Date(firstReadAt).toLocaleString())
   expect(evidence.textContent).toContain('The original request could not be refreshed.')
   expect(evidence.textContent).toContain('Original supervised request.')
   expect(evidence.textContent).toContain('Original supervised reply.')
   const retry = [...evidence.querySelectorAll('button')].find(button => button.textContent === 'Retry')!
   retry.focus()
+  clock.mockReturnValue(fixtureEpoch(5))
   await act(async () => retry.click())
   expect(evidence.contains(retry)).toBe(true)
   expect(document.activeElement).toBe(retry)
   expect(retry.getAttribute('aria-disabled')).toBe('true')
+  expect(readTime()?.dateTime).toBe(new Date(firstReadAt).toISOString())
   await act(async () => retry.click())
   expect(dispatch.mock.calls).toEqual(Array.from({ length: 3 }, () => [subject('agent-a'), 'message-a']))
+  const latestReadAt = fixtureEpoch(6)
+  clock.mockReturnValue(latestReadAt)
   await act(async () => latest.resolve({ ...first, dispatch: { ...first.dispatch, originAwaits: false } }))
   expect(evidence.textContent).toContain('Worker report recorded')
   expect(evidence.textContent).not.toContain('Last successful read')
+  expect(readTime()).toBeNull()
   expect(evidence.contains(retry)).toBe(false)
   expect(document.activeElement).toBe(evidence.querySelector('[role="status"]'))
 
@@ -266,12 +283,54 @@ it('keeps the original supervised read and Retry focus through refresh failure a
     const page = await readEvents(target, options)
     return options.messageId === 'message-a' ? { ...page, incarnation: 'replaced-journal' } : page
   })
+  clock.mockReturnValue(fixtureEpoch(7))
   await emit({ ...changed(10), messageId: 'message-a' } as RuntimeEvent['event'])
   expect(evidence.textContent).toContain('The source journal changed.')
   expect(evidence.textContent).toContain('Last successful read')
+  expect(readTime()?.dateTime).toBe(new Date(latestReadAt).toISOString())
   expect(evidence.textContent).toContain('Original supervised reply.')
   expect(dispatch).toHaveBeenCalledTimes(3)
   expect(useAppStore.getState().agentComposerDrafts['agent-a']).toBe('Original A draft')
+})
+
+it('keeps supervised read times scoped to the exact request while a previous read completes', async () => {
+  records = [...records, ...records.map((row, index) => ({ ...row, sequence: index + 9, kind: 'dispatch-open' as const }))]
+  const response = (id: string, owner: string, worker: string): AgentMuxRpcResult<'message.dispatch.read'> => ({
+    hostId: 'local', dispatch: { sourceMessageId: id, ownerAgentSessionId: owner, workerAgentSessionId: worker,
+      threadId: 'thread-' + id, openedAt: fixtureEpoch(1), originAwaits: true, events: [] },
+    source: message(id, owner, worker, 'Original ' + id), replies: [], identityDiagnostics: []
+  })
+  const a = response('message-a', 'agent-a', 'agent-b'), b = response('message-c', 'agent-c', 'agent-d')
+  const lateA = deferred<AgentMuxRpcResult<'message.dispatch.read'>>()
+  const dispatch = vi.mocked(api.sessions.dispatch).mockResolvedValueOnce(a).mockImplementationOnce(() => lateA.promise)
+    .mockRejectedValueOnce(Error('The first read of C failed.')).mockResolvedValueOnce(b).mockRejectedValueOnce(Error('C could not be refreshed.'))
+  const evidence = () => graph().querySelector<HTMLElement>('[aria-label="Original supervised request"]')!
+  const readTime = () => evidence().querySelector<HTMLTimeElement>(':scope > p > time')
+  const clock = vi.spyOn(Date, 'now')
+  await render(); await selectRelation('Task A', 'Task B', 'supervision')
+  const timeA = fixtureEpoch(3)
+  clock.mockReturnValue(timeA)
+  await clickText('Read supervised request')
+  clock.mockReturnValue(fixtureEpoch(4))
+  await emit({ ...changed(11), messageId: 'message-a' } as RuntimeEvent['event'])
+  expect(readTime()?.dateTime).toBe(new Date(timeA).toISOString())
+  clock.mockRestore()
+
+  await render(second); await selectRelation('Task C', 'Task D', 'supervision'); await clickText('Read supervised request')
+  expect(evidence().textContent).toContain('The first read of C failed.')
+  expect(readTime()).toBeNull()
+  await act(async () => lateA.resolve(a))
+  expect(evidence().textContent).toContain('The first read of C failed.')
+  expect(readTime()).toBeNull()
+  const timeC = fixtureEpoch(5)
+  vi.spyOn(Date, 'now').mockReturnValue(timeC)
+  await clickText('Retry')
+  vi.mocked(Date.now).mockReturnValue(fixtureEpoch(6))
+  await emit({ ...changed(12, 'agent-c', 'agent-d'), messageId: 'message-c' } as RuntimeEvent['event'])
+  expect(evidence().textContent).toContain('C could not be refreshed.')
+  expect(readTime()?.dateTime).toBe(new Date(timeC).toISOString())
+  expect(dispatch.mock.calls).toEqual([[subject('agent-a'), 'message-a'], [subject('agent-a'), 'message-a'],
+    [subject('agent-c'), 'message-c'], [subject('agent-c'), 'message-c'], [subject('agent-c'), 'message-c']])
 })
 
 it('expires each real live pulse independently while later traffic continues on another relation', async () => {
