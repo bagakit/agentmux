@@ -25,15 +25,17 @@ export function FocusGroupDiscussion({ lane, contexts, active, container }: {
   const [choice, setChoice] = useState<{ scopeKey: string; projectKey: string } | null>(null)
   const selectedKey = exactProject ? focusGroupProjectKey(exactProject) : choice?.scopeKey === scopeKey ? choice.projectKey : ''
   const project = projects.find(project => focusGroupProjectKey(project) === selectedKey)
+  const projectLocation = ({ hostId, path }: typeof projects[number]) => `${hosts?.find(host => host.id === hostId)?.label ?? hostId} · ${path}`
   const prepared = useRef(new Map<string, { target: FocusGroupLauncher; projectKey: string }>())
   return <MoteTaskAction scopeKey={scopeKey} orientation="vertical" active={active} portalContainer={container}
     actions={FOCUS_GROUP_TASKS.map(action => ({ ...action, icon: taskIcons[action.id], createTask: async recipient => focusGroupTask(action.id, lane, resources, recipient) }))}
     newAgent={{ key: selectedKey || JSON.stringify(['unselected-project', scopeKey]), label: '新 Agent',
-      details: <div className="focus-group-discussion__project"><SelectionField label="Project for new Agent" value={selectedKey} menuContainer={container}
-        options={projects.map(project => ({ value: focusGroupProjectKey(project), label: project.name,
-          description: `${hosts?.find(host => host.id === project.hostId)?.label ?? project.hostId} · ${project.path}` }))}
+      details: <div className="focus-group-discussion__project">{exactProject ? <div className="focus-group-discussion__destination" role="group" aria-label="Launcher destination">
+        <strong>{exactProject.name}</strong><small>{projectLocation(exactProject)}</small>
+      </div> : <SelectionField label="Project for new Agent" value={selectedKey} menuContainer={container}
+        options={projects.map(project => ({ value: focusGroupProjectKey(project), label: project.name, description: projectLocation(project) }))}
         missingOptionLabel="Choose a project" missingOptionDescription="Choose the exact project and Host for this new Agent."
-        onValueChange={projectKey => setChoice({ scopeKey, projectKey })} />
+        onValueChange={projectKey => setChoice({ scopeKey, projectKey })} />}
         <small>The task opens in this project’s Launcher. Choose an Executor there to start.</small></div>,
       onTask(prompt, current, focusTask) {
         if (!project) throw new Error('Choose the exact project for this new Agent. Nothing was started; the group and its task are kept.')

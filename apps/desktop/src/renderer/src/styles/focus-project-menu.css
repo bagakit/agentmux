@@ -17,6 +17,8 @@
 .focus-project-preferences .mote-task-action__recipient .launcher-mote__target { min-width: 0; min-height: 24px; padding-block: 2px; }
 .focus-project-preferences .mote-task-action--vertical .launcher-mote__actions { gap: 0; }
 .focus-project-preferences .mote-task-action__button { white-space: normal; }
+.focus-group-discussion__destination { display: grid; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
+.focus-group-discussion__destination small { color: var(--text-2); }
 .focus-project-preferences__editor { display: grid; gap: 6px; padding: var(--sp-2) var(--sp-4); }
 .focus-project-preferences__notice { margin: 0; color: var(--text-3); font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .focus-project-preferences__pin { display: inline-flex; flex: none; align-items: center; gap: 6px; font: inherit; }
