@@ -1004,6 +1004,62 @@ it('shows an invitation transport error and delivers the addressed message indep
   })
 })
 
+it('projects exact Group waiting actions without republishing or notifying another input', async () => {
+  const f = await fixture(), { rpc } = await f.start(undefined, undefined, undefined, false)
+  const originalInspect = f.client.inspectAgentInput.bind(f.client)
+  let receipt: core.AgentInputSubmissionReceipt | undefined
+  const submit = vi.spyOn(f.client, 'submitAgentPrompt').mockImplementation(async input => {
+    if (!input.prompt) throw new Error('The separate membership invitation is unavailable')
+    const key = { kind: 'prompt' as const, agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: input.operationId }
+    const ref = { key, waitGeneration: 1 }
+    receipt = { key, ref, persistence: 'confirmed', status: 'waiting', observation: 'owned', admission: null,
+      control: { ref, at: 1, state: 'enabled', waiting: { phase: 'session', reason: 'session-resume-needed', wake: 'session-restored' } } }
+    return receipt
+  })
+  vi.spyOn(f.client, 'inspectAgentInput').mockImplementation(async input => {
+    if (receipt && input.key.submissionId === receipt.key.submissionId) {
+      expect(input.key).toEqual(receipt.key)
+      return receipt
+    }
+    return originalInspect(input)
+  })
+  const rejoin = vi.spyOn(f.client, 'rejoinAgentInputWaiting')
+  const { group } = await rpc.call('space.mote.group.create', { operationId: 'waiting-group', name: 'Support', members: [f.target('mote-a')] })
+  // The ordinary send performs delivery before returning. Background recoveries are disabled in this fixture.
+  const { message } = await rpc.call('space.mote.group.send', {
+    groupId: group.id, operationId: 'waiting-post', body: 'Keep this exact post.', recipientIds: ['mote-a']
+  })
+  const inspect = { groupId: group.id, messageId: message.id }
+  const action = { ...inspect, memberId: 'mote-a' }
+  const operationId = message.deliveries[0]!.operationId, original = receipt!
+  expect(original.key.submissionId).toBe(operationId)
+  const pending = await f.cli('inspect', inspect)
+  expect(pending.code, pending.stderr).toBe(0)
+  const [projection] = JSON.parse(pending.stdout).result.messages[0].deliveries
+  expect(projection).toEqual({ moteId: 'mote-a', operationId, status: 'pending',
+    issue: '原会话暂不可接收。消息已保留，等待原会话恢复。' })
+  expect((await rpc.call('space.mote.group.retry', action)).delivery).toEqual(projection)
+  expect(rejoin).not.toHaveBeenCalled()
+
+  receipt = { ...original, status: 'unknown', observation: 'rejoin-needed', continuation: 'continue-handoff',
+    control: { ref: original.ref, state: 'dispatch-authorized', at: 1, gateId: 'original-gate',
+      handoff: { version: 1, storeScope: 'original-owner', carrier: { kind: 'native',
+        plan: { kind: 'native-rpc', protocolId: 'fixture-native', actorId: 'fixture-actor', sourceId: 'original-source',
+          threadId: 'original-thread', operation: 'start-or-steer' } } } } }
+  const parked = await f.cli('inspect', inspect)
+  expect(parked.code, parked.stderr).toBe(0)
+  expect(JSON.parse(parked.stdout).result.messages[0].deliveries).toEqual([
+    { moteId: 'mote-a', operationId, status: 'unknown', continuation: 'continue-handoff' }
+  ])
+  rejoin.mockResolvedValueOnce(original)
+  const continued = await f.cli('retry', action)
+  expect(continued.code, continued.stderr).toBe(0)
+  expect(JSON.parse(continued.stdout).result.delivery).toEqual(projection)
+  expect(rejoin).toHaveBeenCalledExactlyOnceWith({ ref: original.ref }, expect.any(Object))
+  expect(submit.mock.calls.map(([input]) => input.prompt)).toEqual(['', message.body])
+  expect((await rpc.call('space.mote.group.inspect', { groupId: group.id })).messages.map(item => item.id)).toEqual([message.id])
+})
+
 it('routes Group leaf help to the Mote guide and identifies invalid fields', async () => {
   const help = await runSourceObjectCli(['space', 'mote', 'group', 'members', 'add', '--help'], process.env)
   expect(help.code).toBe(0)
