@@ -63,6 +63,6 @@ export default defineConfig({ root, cacheDir: resolve(evidence, 'cache'),
     } }],
   test: { include: ['apps/desktop/test/remote-execution-settings.test.tsx', 'apps/desktop/test/settings-connections.test.tsx',
     'apps/desktop/test/tool-execution-notice.test.tsx', 'apps/desktop/test/launcher-tool-execution.test.tsx',
-    'apps/desktop/test/remote-execution-settings-navigation.test.tsx', 'apps/desktop/test/tool-execution-recovery.test.tsx'],
+    'apps/desktop/test/remote-execution-settings-navigation.test.tsx', 'apps/desktop/test/remote-settings-tasks.test.tsx', 'apps/desktop/test/tool-execution-recovery.test.tsx'],
     setupFiles: [resolve(root, 'vitest.setup.ts')], maxWorkers: 1, passWithNoTests: false, testTimeout: 20000 }
 })

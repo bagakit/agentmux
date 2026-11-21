@@ -133,7 +133,7 @@ describe('Remote execution reading and navigation', () => {
     await act(async () => [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Choose a custom startup directory')!.click())
     await act(async () => dom.container.querySelector<HTMLInputElement>('input[value="remote-project"]')!.click())
     await act(async () => dom.container.querySelector<HTMLButtonElement>('[aria-label="Working folder for this arrangement"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
-    await act(async () => document.querySelector<HTMLElement>('[role=menuitemradio][data-value="remote-project"]')!.click())
+    await act(async () => document.querySelector<HTMLElement>('[role=option][data-value="remote-project"]')!.click())
     const target = dom.container.querySelector('.agent-work-end')!
     expect(target.textContent).toContain('An exceptionally long project name for the resource workstation')
     expect(target.textContent).toContain('Studio · remote')

@@ -10,9 +10,9 @@ const evidence = process.env.AGENTMUX_REMOTE_SETTINGS_EVIDENCE!
 const mutant = process.env.REMOTE_REFINEMENT_MUTANT
 const mutations: Record<string, [string, string, string]> = {
   'task-reader': ['components/settings/RemoteExecutionSettingsPane.tsx', "visible={active && task === 'existing' && detailVisible}", 'visible={active && detailVisible}'],
-  'task-remount': ['components/settings/RemoteExecutionSettingsPane.tsx', '<AgentWorkModeSetup config=', '<AgentWorkModeSetup key={task} config='],
+  'task-remount': ['components/settings/RemoteExecutionSettingsPane.tsx', '<AgentWorkModeSetup sourceTargets', '<AgentWorkModeSetup key={task} sourceTargets'],
   'catalog-membership': ['components/settings/modules/mobile.tsx', "group: 'environment'", "group: 'agents'"],
-  'field-task': ['components/settings/RemoteExecutionSettingsPane.tsx', "setTask(navigationRequest.field === 'bindings' ? 'existing' : 'start')", "setTask('start')"]
+  'field-task': ['components/settings/RemoteExecutionSettingsPane.tsx', "field === 'routes' ? 'routes' : 'existing'", "field === 'routes' ? 'routes' : 'start'"]
 }
 assert(!mutant || mutations[mutant], 'A declared source counterexample is required')
 export default defineConfig({ ...original,

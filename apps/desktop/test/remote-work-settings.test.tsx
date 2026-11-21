@@ -46,7 +46,7 @@ async function click(text: string) {
 async function mode(value: string) { await act(async () => dom.container.querySelector<HTMLInputElement>(`input[type=radio][value="${value}"]`)!.click()) }
 async function choose(label: string, value: string) {
   await act(async () => dom.container.querySelector<HTMLButtonElement>(`button.selection-field[aria-label="${label}"]`)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })))
-  const item = document.querySelector<HTMLElement>(`[role=menuitemradio][data-value="${value}"]`)
+  const item = document.querySelector<HTMLElement>(`[role=option][data-value="${value}"]`)
   expect(item).not.toBeNull(); await act(async () => item!.click())
 }
 
