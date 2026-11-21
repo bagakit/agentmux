@@ -257,8 +257,8 @@ it('explains a typed interrupted original Run before observer details and never 
     incoming: { more: false, rows: [{ key: 'a'.repeat(64), state: 'claimed', code: null, codeRecorded: false, preparation: 'ready', input: {
       status, observation: 'observed', controlState: status === 'waiting' ? 'enabled' : 'dispatch-authorized', receiptObservation: status === 'waiting' ? 'rejoin-needed' : 'closed',
       waiting: status === 'waiting' ? { phase: 'input-environment', reason: 'original-input-unconfirmed', wake: 'explicit-rejoin' } : null,
-      preparationReason: null, failureCode: status === 'waiting' ? 'STALE_AGENT_SESSION' : null,
-      runtime: status === 'waiting' ? { target: 'original', state: 'interrupted', exitCode: null } : null } }] } }, { target: f.target() }))
+      waitObservation: null, preparationReason: null, failureCode: status === 'waiting' ? 'STALE_AGENT_SESSION' : null,
+      runtime: status === 'waiting' ? { target: 'original', state: 'interrupted', exitCode: null, continuity: 'confirmed' } : null } }] } satisfies MoteChatDiagnosis['incoming'] }, { target: f.target() }))
   await show()
   const activity = () => panel().querySelector<HTMLElement>('[aria-label="Private chat message activity"]')!
   await settle(() => expect(activity().textContent).toContain('The original conversation was interrupted'))
