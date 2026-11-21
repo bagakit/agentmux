@@ -19,7 +19,8 @@ are not saved inputs, delivery receipts or authority to send. Create within the
 user's authorization and original target. A finite own-task check may support already-authorized
 work; it does not authorize recurring greetings, external actions or a background reflection loop.
 
-Use `schedule catalog` to read official and registered third-party definitions on the connected Host.
+Use `schedule catalog` to read official and configured external definitions on the connected Host. The
+`category` field describes purpose (`general`, `agentmux`, or `scenario`). The `source` field records origin.
 Use `schedule subscribe --data FILE|-` with the complete returned definition reference
 and a new operationId. For Mote work supply `mote: {target, thread?}`, where target is the
 original Mote preference address. The default `reuse` keeps a dedicated Thread under the
@@ -31,19 +32,30 @@ default with a repeating `{calendar}` or `{everyMs}`. Save holds the definition 
 digest. The schedule already contains its input and original identity. Inspect by the original
 operation after an unknown save. Use the saved schedule's original pause, resume and cancel.
 
-A Host operator can register third-party definitions by listing trusted contributions in
-`schedule-plugins.json` beside the original Host configuration file and refreshing the catalog.
-Each entry has `{id,version,schedules}`. A schedule has
-`{id,title,description,defaultTiming,prompt}`. Example:
+A Host operator can add trusted resources to `schedule-plugins.json` beside the Host configuration
+file. Each entry is a local inline plugin `{id,version,schedules}` or a remote `{url}`. For example:
 
 ```json
-[{"id":"example.review","version":"1.0.0","schedules":[{"id":"weekly-review","title":"Review open work","description":"Review confirmed open work in this conversation.","defaultTiming":{"everyMs":604800000},"prompt":"Identify confirmed open work and its original references."}]}]
+[{ "url": "https://github.com/ORG/REPO/releases/latest/download/schedule-plugins.json" }]
 ```
 
-Registration exposes a definition for authorized subscription. Disabling a definition or changing
-its content leaves the original saved version and history available for inspection. A due
-subscription needs its original definition. Restore that version and resume the original schedule
-when a confirmed source change has paused it. Its exact pending input receipt remains inspectable.
+Publish the remote resource as a UTF-8 JSON array of inline plugins. Each schedule declares
+`{id,title,description,defaultTiming,prompt,category?}`. External definitions without a category
+appear under Scenarios. Use a unique plugin ID and advance its version when changing a task
+definition. The manifest contributes descriptions, recurring timing and prompts for the existing
+scheduler. The Host accepts explicit HTTPS addresses and HTTPS redirects, with up to 4 MiB per
+resource. The release asset can be retrieved without a GitHub credential.
+
+The Host loads configured sources when it needs its first registry and refreshes them when you
+open the Schedule catalog or run `schedule catalog`. Discovery makes definitions available for
+subscription. On a failed refresh, the catalog reports the affected configuration entry and uses
+its last confirmed copy, including after a Host restart. To remove a resource, remove its entry
+from the configuration and refresh. Other configured sources and official definitions remain
+available.
+
+A subscription retains its complete original definition reference and input. A due subscription
+requires the exact definition. If a confirmed catalog change removes it, restore that version
+and resume the original schedule. The saved input and occurrence history remain inspectable.
 
 Use schedule create --data <FILE|-> with the exact target {hostId,agentSessionId,providerId,
 workspacePath}, original prompt and operationId. Choose exactly one timing form:
