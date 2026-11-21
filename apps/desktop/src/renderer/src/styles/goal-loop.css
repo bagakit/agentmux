@@ -18,3 +18,4 @@
 .goal-loop-fields textarea { min-height: 4rem; }
 .goal-loop-fields button { justify-self: start; }
 .goal-loop-protocol { white-space: pre-wrap; overflow-wrap: anywhere; }
+.automation-button.goal-loop-open { color: var(--text); }

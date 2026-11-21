@@ -30,7 +30,7 @@ export function GoalAutomationCard({ loop }: { loop: ContinuousProgressLoop }) {
         <pre className="continuous-progress-control__prompt goal-loop-protocol">{renderAmuxProtocol('goal-task', 'loop', { goal: source.goalId, revision: String(source.alignmentRevision) })}</pre>
       </details>
       {loop.goalInstruction ? <div><small>Additional instruction</small><p className="continuous-progress-control__prompt">{loop.goalInstruction}</p></div> : null}
-      <button type="button" className="automation-button" onClick={() => void api.ui.openObjectLink(goalUrl).catch(error => useAppStore.getState().reportError(error))}>Open Goal</button>
+      <button type="button" className="automation-button goal-loop-open" onClick={() => void api.ui.openObjectLink(goalUrl).catch(error => useAppStore.getState().reportError(error))}>Open Goal</button>
     </div>
   </details>
 }
