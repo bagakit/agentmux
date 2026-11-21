@@ -55,6 +55,7 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
     const body = rpcRecord(params)
     if (Object.hasOwn(body, 'caller') || Object.hasOwn(body, 'runtimeFence')) return Promise.reject(new AgentMuxError('RPC caller and owner fence are transport metadata, not business input.', 'INVALID_CONTROL_REQUEST'))
     const id = randomClientRequestId(), controller = new AbortController()
+    const reportOpening = method === 'runtime.events' && this.routes !== undefined
     let reader: AgentMuxRpcRelayReader | undefined, ended = false, admitted = false
     let subscriptionId: string | undefined, sequence = 0
     return new Promise((resolve, reject) => {
@@ -86,7 +87,7 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
             admitted = true; clearTimeout(deadline)
             resolve({ value: response.result, subscription: { dispose: async () => { finish(); await reader?.dispose() } } })
             if (!handlers) finish()
-            return
+            return reportOpening ? { admitted: true } as const : undefined
           }
           if (!handlers) throw protocol()
           const notification = parseRpcRequest(frame)
@@ -105,7 +106,11 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
               typeof failure.code === 'string' ? failure.code : 'CONTROL_PROTOCOL_ERROR', -32000,
               failure.details, failure.candidates, typeof failure.detail === 'string' ? failure.detail : undefined))
           }
-        } catch (error) { finish(error instanceof Error ? error : protocol()) }
+        } catch (error) {
+          const failure = error instanceof Error ? error : protocol()
+          finish(failure)
+          if (reportOpening && !admitted) return { admitted: false, error: failure } as const
+        }
       }
       this.pending.add(abort); signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) { abort(); return }
@@ -203,7 +208,7 @@ export async function openRelayHostedWorkface<P extends AgentMuxHostedSessionPro
 ) {
   const offer = parseConnectionOffer(options.offer)
   const routes = createHostedRelayRoutes({ ...options, offer })
-  const opened = await openRelayHostedClient({ ...options, offer, waitForReady: true }, routes)
+  const opened = await openRelayHostedClient({ ...options, offer }, routes)
   return { ...opened, readCurrentWorkface: routes.readCurrentWorkface }
 }
 
@@ -217,11 +222,11 @@ async function openRelayHostedClient<P extends AgentMuxHostedSessionProjection>(
   options.signal.addEventListener('abort', abort, { once: true })
   try {
     options.signal.throwIfAborted()
-    const admission = await opening?.admitInitialWorkface(options.expectedRuntimeId, options.signal)
+    const expectedRuntimeId = await opening?.preflightWorkface(options.expectedRuntimeId, options.signal) ?? options.expectedRuntimeId
     // Selection uses read-only workface admission with the existing credential.
     if (!opening && options.name !== undefined) await rpc.hello(options.name)
-    const expectedRuntimeId = admission?.runtimeId ?? options.expectedRuntimeId
-    client = await connectHostedAgentMux({ rpc, ...(options.sessions === undefined ? {} : { sessions: options.sessions }), ...(options.waitForReady === undefined ? {} : { waitForReady: options.waitForReady }),
+    if (opening && expectedRuntimeId !== undefined) rpc.pinRuntime(expectedRuntimeId)
+    client = await connectHostedAgentMux({ rpc, ...(opening ? { connectOnDemand: true } : {}), ...(options.sessions === undefined ? {} : { sessions: options.sessions }), ...(options.waitForReady === undefined ? {} : { waitForReady: options.waitForReady }),
       ...(expectedRuntimeId === undefined ? {} : { expectedRuntimeId }), forwardRpc: (method, params, context) => rpc.forward(method, params, context),
       subscribeRpc: (method, params, handlers) => rpc.subscribePublic(method, params, handlers) })
     const dispose = client.dispose.bind(client)
@@ -232,10 +237,19 @@ async function openRelayHostedClient<P extends AgentMuxHostedSessionProjection>(
       if (errors.length === 1) throw errors[0]
       if (errors.length) throw new AggregateError(errors, 'Hosted client release reported errors.')
     }
+    if (opening) {
+      // An explicit refusal allows the same consumer to open on another approved carrier.
+      for (;;) {
+        try { await client.connect(); break }
+        catch (error) { if (!await opening.advanceWorkfaceOpening(options.signal)) throw error }
+      }
+    }
     const owner = options.waitForReady === false ? await client.readRuntimeOwnerIdentity({ signal: options.signal }) : client.runtimeOwnerIdentity()
     if (owner) rpc.pinRuntime(owner.runtimeId)
     if (options.signal.aborted) { await client.dispose(); throw cancelled() }
-    return { client, relay: admission?.address ?? options.offer.relay }
+    const relay = opening ? opening.workfaceRelay() : options.offer.relay
+    if (!relay) throw new AgentMuxError('The original workface reader ended during opening.', 'CONTROL_UNAVAILABLE')
+    return { client, relay }
   } catch (error) {
     const errors: unknown[] = [error]
     try { await client?.dispose() } catch (cleanup) { errors.push(cleanup) }
