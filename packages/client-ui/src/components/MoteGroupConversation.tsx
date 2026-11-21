@@ -63,7 +63,7 @@ const EMPTY_DRAFT: MoteGroupDraft = { body: '', recipientIds: [] }
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export function useMoteGroups(call: MoteGroupCall, { enabled = true, moteId }: { enabled?: boolean; moteId?: string } = {}) {
-  const [page, setPage] = useState<{ key: string | undefined; groups: MoteGroupSummary[]; next: number | null }>({ key: moteId, groups: [], next: null })
+  const [page, setPage] = useState<{ key: string | undefined; groups: MoteGroupSummary[]; next: number | null; confirmed?: true }>({ key: moteId, groups: [], next: null })
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const version = useRef(0)
@@ -82,12 +82,12 @@ export function useMoteGroups(call: MoteGroupCall, { enabled = true, moteId }: {
           const known = byId.get(group.id)
           return known && known.revision > group.revision ? known : group
         })
-        if (cursor !== undefined && previous.key === moteId) return { key: moteId, groups: [...new Map([...previous.groups, ...observed].map(group => [group.id, group])).values()], next: result.nextBeforeSequence }
-        if (previous.key === moteId && previous.groups.length > observed.length) {
+        if (cursor !== undefined && previous.key === moteId) return { key: moteId, groups: [...new Map([...previous.groups, ...observed].map(group => [group.id, group])).values()], next: result.nextBeforeSequence, confirmed: true }
+        if (result.nextBeforeSequence !== null && previous.key === moteId && previous.groups.length > observed.length) {
           const visible = new Set(observed.map(group => group.id))
-          return { key: moteId, groups: [...observed, ...previous.groups.filter(group => !visible.has(group.id))], next: previous.next }
+          return { key: moteId, groups: [...observed, ...previous.groups.filter(group => !visible.has(group.id))], next: previous.next, confirmed: true }
         }
-        return { key: moteId, groups: observed, next: result.nextBeforeSequence }
+        return { key: moteId, groups: observed, next: result.nextBeforeSequence, confirmed: true }
       })
       setError(null)
     } catch (issue) {
@@ -115,7 +115,8 @@ export function useMoteGroups(call: MoteGroupCall, { enabled = true, moteId }: {
   const loadMore = useCallback(() => {
     if (page.key === moteId && page.next !== null) void read(page.next)
   }, [read, moteId, page])
-  return { groups: page.key === moteId ? page.groups : [], error, loading, refresh, observe, loadMore, hasMore: page.key === moteId && page.next !== null }
+  return { groups: page.key === moteId ? page.groups : [], confirmed: page.key === moteId && page.confirmed === true,
+    error, loading, refresh, observe, loadMore, hasMore: page.key === moteId && page.next !== null }
 }
 
 function CopyMoteGroupLink({ groupId }: { groupId: string }) {
