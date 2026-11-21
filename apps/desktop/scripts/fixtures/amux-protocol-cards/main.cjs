@@ -3,6 +3,7 @@ const fs = require('node:fs/promises'), path = require('node:path')
 const { app, BrowserWindow } = require('electron')
 const [url, temporary, evidence] = process.argv.slice(2)
 const conversationOnly = process.argv.includes('--conversation')
+const a2aInspector = process.argv.includes('--a2a-inspector')
 app.setPath('userData', path.join(temporary, 'user-data'))
 app.setPath('sessionData', path.join(temporary, 'session-data'))
 const result = { passed: false, captureOnly: true, aestheticReview: 'not-performed', frames: [], operations: [], errors: [], console: [] }
@@ -104,6 +105,85 @@ app.whenReady().then(async () => {
       await devtools.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 })
     }
   }
+  async function captureA2AInspector() {
+    const message = '.log-turn:has([data-protocol-kind="a2a"])'
+    const info = `${message} .conversation-input-details__toggle`
+    const panel = `${message} .conversation-input-details__body[data-amux-protocol]`
+    const raw = `${panel} .conversation-protocol__original`
+    const devtools = window.webContents.debugger
+    await mode('desktop', 'collaboration'); await appearance('dark', 1080)
+    await shown(message)
+    assert.equal(await read(selector => document.querySelector(selector).querySelectorAll('.log-turn__text details').length, message), 0)
+    await frame('a2a-desktop-dark-reading.png')
+    await read(selector => {
+      window.inspectorBody = document.querySelector(`${selector} [data-markdown-root]`)
+      const range = document.createRange(); range.selectNodeContents(window.inspectorBody)
+      getSelection().removeAllRanges(); getSelection().addRange(range)
+      window.inspectorSelection = getSelection().toString()
+    }, message)
+    devtools.attach('1.3')
+    await devtools.sendCommand('Animation.enable')
+    await devtools.sendCommand('Animation.setPlaybackRate', { playbackRate: .08 })
+    await key(info)
+    await until(selector => {
+      const detail = document.querySelector(selector)
+      const opacity = detail && Number(getComputedStyle(detail).opacity)
+      return opacity > .18 && opacity < .82
+    }, panel)
+    await devtools.sendCommand('Animation.setPlaybackRate', { playbackRate: 0 })
+    await frame('a2a-desktop-dark-opening.png')
+    await devtools.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 })
+    await until(selector => getComputedStyle(document.querySelector(selector)).opacity === '1', panel)
+    assert.equal(await read(selector => window.inspectorBody === document.querySelector(`${selector} [data-markdown-root]`) &&
+      Boolean(window.inspectorSelection) && window.inspectorSelection === getSelection().toString(), message), true)
+    await read(() => getSelection().removeAllRanges())
+    await frame('a2a-desktop-dark-details.png')
+    await appearance('light', 332)
+    await devtools.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    await until(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+    await key(`${raw} > summary`)
+    await until(selector => document.querySelector(selector).open, raw)
+    await shown(message)
+    const geometry = await read(({ panel, raw, message }) => {
+      const outer = document.querySelector(panel), inner = document.querySelector(`${raw} > pre`)
+      const outside = outer.getBoundingClientRect(), inside = inner.getBoundingClientRect()
+      const body = document.querySelector(`${message} .log-turn__body`).getBoundingClientRect()
+      return { outsideRadius: parseFloat(getComputedStyle(outer).borderTopLeftRadius), insideRadius: parseFloat(getComputedStyle(inner).borderTopLeftRadius),
+        inset: inside.left - outside.left, width: outside.width, raw: inner.textContent === window.protocolCapture.data.groups.collaboration.wires[2],
+        reduced: getComputedStyle(outer).animationName === 'none', afterBody: outside.top >= body.bottom }
+    }, { panel, raw, message })
+    assert.ok(geometry.width > 0 && geometry.inset > 0 && geometry.raw && geometry.reduced && geometry.afterBody, JSON.stringify(geometry))
+    assert.ok(Math.abs(Math.max(0, geometry.outsideRadius - geometry.inset) - geometry.insideRadius) < .5, JSON.stringify(geometry))
+    await frame('a2a-desktop-narrow-light-original.png')
+    await devtools.sendCommand('Emulation.setEmulatedMedia', { features: [] })
+    await mode('mobile', 'collaboration'); await appearance('light', 390)
+    await devtools.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+    await until(() => matchMedia('(pointer: coarse)').matches)
+    await shown(info)
+    const touch = await read(selector => {
+      const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect()
+      return { x: Math.round(x + width / 2), y: Math.round(y + height / 2), width, height }
+    }, info)
+    assert.ok(touch.width >= 44 && touch.height >= 44, JSON.stringify(touch))
+    await devtools.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: touch.x, y: touch.y }] })
+    await devtools.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await until(selector => {
+      const detail = document.querySelector(selector)
+      return detail && getComputedStyle(detail).opacity === '1'
+    }, panel)
+    await shown(message)
+    assert.equal(await read(({ message, panel }) => {
+      const outer = document.querySelector(message).getBoundingClientRect()
+      const body = document.querySelector(`${message} .log-turn__body`).getBoundingClientRect()
+      const detail = document.querySelector(panel).getBoundingClientRect()
+      return detail.left >= outer.left && detail.right <= outer.right + 1 && detail.top >= body.bottom
+    }, { message, panel }), true)
+    await frame('a2a-mobile-light-details.png')
+    await devtools.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false })
+    devtools.detach()
+    assert.deepEqual(await read(() => window.protocolCapture.controls), [])
+    result.operations.push({ scene: 'a2a-inspector', geometry, touch, retainedBodyAndSelection: true, usedKeyboard: true, visibleOnMobile: true })
+  }
   window.webContents.on('console-message', event => {
     result.console.push({ level: event.level, message: event.message })
     if (event.level === 'error') result.errors.push(event.message)
@@ -114,6 +194,13 @@ app.whenReady().then(async () => {
     await until(() => window.protocolCapture?.ready && document.querySelectorAll('.amux-protocols__row').length === window.protocolCapture.data.catalogCount)
     await read(() => document.fonts.ready)
     assert.equal(await read(() => document.querySelectorAll('[data-protocol-example]').length), 0)
+    if (a2aInspector) {
+      await captureA2AInspector()
+      assert.deepEqual(result.errors, [])
+      assert.deepEqual(await read(() => window.protocolCaptureErrors), [])
+      result.passed = true
+      return
+    }
     if (!conversationOnly) {
       await appearance('dark', 1080); await frame('reference-wide-dark.png')
       await appearance('light', 332); await search('generic')

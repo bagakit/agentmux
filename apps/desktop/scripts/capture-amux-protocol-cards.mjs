@@ -9,6 +9,7 @@ import { runProbeProcess, stopProbeProcesses } from './probe-process.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
 const conversationOnly = process.argv.includes('--conversation')
+const a2aInspector = process.argv.includes('--a2a-inspector')
 const fixture = join(root, 'apps/desktop/scripts/fixtures/amux-protocol-cards')
 const require = createRequire(join(root, 'apps/desktop/package.json'))
 const { createServer, loadConfigFromFile } = require('vite')
@@ -68,7 +69,8 @@ try {
   const address = server.httpServer.address()
   assert.ok(address && typeof address === 'object')
   const log = [], env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
-  receipt.process = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), `http://127.0.0.1:${address.port}/`, temporary, evidence, ...(conversationOnly ? ['--conversation'] : [])],
+  receipt.process = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), `http://127.0.0.1:${address.port}/`, temporary, evidence,
+    ...(a2aInspector ? ['--a2a-inspector'] : conversationOnly ? ['--conversation'] : [])],
     { cwd: root, temporaryRoot: temporary, env, timeoutMs: 150000, onLine: line => log.push(line) })
   await writeFile(join(evidence, 'electron.log'), log.join('\n'))
   const actual = JSON.parse(await readFile(join(evidence, 'actual.json'), 'utf8'))
