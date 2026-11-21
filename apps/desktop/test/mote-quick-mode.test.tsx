@@ -130,6 +130,17 @@ describe('[survey-delivery-close] one original Tab close owner', () => {
   }
   it('protects a legally collected Mote original through Survey and direct Store without opening a stop confirmation', async () => {
     preferences()
+    const draft = 'Unsent message in the original pinned conversation'
+    const timeline = {
+      agentSessionId: conversation.sessionId, sourceHostId: conversation.hostId, revision: 1,
+      items: [{ id: 'pinned-original-reply', agentSessionId: conversation.sessionId, kind: 'assistant_message' as const,
+        source: 'native-hook' as const, status: 'complete' as const, title: 'Reply', content: 'The original reply.',
+        createdAt: 1, updatedAt: 1 }]
+    }
+    useAppStore.setState(state => ({
+      agentComposerDrafts: { ...state.agentComposerDrafts, [conversation.regionId]: draft },
+      timelines: { ...state.timelines, [neighborAgent.id]: timeline }
+    }))
     const stop = vi.spyOn(api.sessions, 'stop'), before = useAppStore.getState()
     await surveyCloseMain()
     expect(document.querySelector('[role="dialog"]')?.textContent ?? '').not.toContain('Stop Agent Session?')
@@ -137,6 +148,8 @@ describe('[survey-delivery-close] one original Tab close owner', () => {
     expect(useAppStore.getState().tabs[neighborTab.id]).toBe(before.tabs[neighborTab.id])
     expect(useAppStore.getState().sessions.map(({ id, control, processState }) => ({ id, control, processState })))
       .toEqual(before.sessions.map(({ id, control, processState }) => ({ id, control, processState })))
+    expect(useAppStore.getState().agentComposerDrafts[conversation.regionId]).toBe(draft)
+    expect(useAppStore.getState().timelines[neighborAgent.id]).toBe(timeline)
     expect(useAppStore.getState().agentComposerDrafts).toEqual(before.agentComposerDrafts)
     expect(useAppStore.getState().reportError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('main Agent conversation stays open') }), expect.anything())
     expect(stop).not.toHaveBeenCalled()
