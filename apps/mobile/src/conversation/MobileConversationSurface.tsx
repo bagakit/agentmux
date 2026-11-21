@@ -134,10 +134,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const { reading, readers, follow, presentation, presentationIntent, readingKey } = useMobileConversationReading(
     client, agentSessionId, moteTarget, visible && connection.state === 'connected', feed)
   const [jump, setJump] = useState(false)
-  const updateJump = useCallback(() => {
-    const node = feed.current
-    setJump(Boolean(node && shouldShowJumpToLatest(follow.current) && node.scrollHeight - node.clientHeight - node.scrollTop > 1))
-  }, [follow])
+  const updateJump = useCallback(() => setJump(shouldShowJumpToLatest(follow.current)), [follow])
   useLayoutEffect(updateJump, [updateJump])
   useLayoutEffect(() => {
     const node = feed.current
