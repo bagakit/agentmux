@@ -5,6 +5,8 @@ import { relative } from 'node:path'
 import source from './mote-discussion-threads.config.mts'
 
 const variants = {
+  'work-project-only-label': ['components/MoteThreadsPanel.tsx', '<strong>{title}</strong><small>{detail}</small>',
+    "<strong>{detail.split(' · ')[0]}</strong>"],
   'work-requires-current-membership': ['components/MoteThreadsPanel.tsx', 'const state = useAppStore.getState(), catalog = workbenchSelectionCatalog(state), sessions = sessionPresentationById(state.sessions)',
     'const state = useAppStore.getState(), catalog = workbenchSelectionCatalog(state), sessions = sessionPresentationById(state.sessions); if (!dialogue?.target || !moteMembers(catalog, dialogue.target.spaceId).some(member => member.hostId === source.origin.hostId && member.agentSessionId === source.origin.recipientSessionId)) return []'],
   'work-opens-club-member': ['components/MoteWorkface.tsx', 'onOpenOriginal={openOriginalWork}', 'onOpenOriginal={showThread}'],

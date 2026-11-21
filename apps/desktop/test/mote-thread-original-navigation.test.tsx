@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
+import { createWorkspaceLayout, moveTabToNewGroup, splitWorkbenchRegion } from '@agentmux/layout'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMoteApp, moteClick, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
 import { customAgent, customTab, defaultAgent, defaultTab, moteTopics, scratchWorkspace } from './fixtures/mote-workface'
@@ -7,6 +8,7 @@ import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { readPmoTeamsTopicFloatingState, requestPmoTeamsTopicFloatingOpen } from '../src/renderer/src/lib/pmo-teams-topic-floating'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
+import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import type { MoteDialoguePage } from '@agentmux/core/mote-dialogue'
 
 let app: MoteAppFixture
@@ -85,4 +87,73 @@ it('an equal worker SID on a foreign Host does not become an original work occur
   expect(workPanel().textContent).toContain('原执行成员的位置暂未确认')
   expect(useAppStore.getState().workbenchSpaceSelection).toEqual(before)
   expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
+})
+
+function addOriginalOccurrence(kind: 'different tabs' | 'same-title tabs' | 'same-title groups' | 'same-tab regions') {
+  const regionId = 'original-worker-second-region'
+  const surface = { kind: 'agent', phase: 'attached', workspaceId: scratchWorkspace.id, regionId, sessionId: customAgent.id } as const
+  const secondGroup = kind === 'same-title groups' ? 'second-mote-group' : 'mote-group'
+  const secondTab = kind === 'same-tab regions' ? {
+    ...customTab, layout: splitWorkbenchRegion(customTab.layout, customTab.layout.activeRegionId, 'right', regionId),
+    regions: { ...customTab.regions, [regionId]: surface }
+  } : { ...createWorkbenchTab('original-worker-second-tab', surface, kind === 'different tabs' ? 'Review the original evidence' : 'Analyst work'), topicId: customTab.topicId }
+  useAppStore.setState(state => {
+    const tabs = { ...state.tabs, [secondTab.id]: secondTab }
+    const layout = createWorkspaceLayout('mote-group', Object.values(tabs).filter(tab => tab.workspaceId === scratchWorkspace.id).map(tab => tab.id))
+    return { tabs, layouts: { ...state.layouts, [scratchWorkspace.id]: kind === 'same-title groups'
+      ? moveTabToNewGroup(layout, secondTab.id, 'mote-group', 'mote-group', 'right', secondGroup) : layout } }
+  })
+  return { workspaceId: scratchWorkspace.id, groupId: secondGroup, tabId: secondTab.id, regionId }
+}
+
+async function chooseOriginalPositions() {
+  await openOriginalWork()
+  await moteClick(workPanel().querySelector<HTMLButtonElement>('[aria-label^="继续原工作"]')!)
+  return [...workPanel().querySelectorAll<HTMLButtonElement>('[aria-label="选择原工作位置"] .mote-threads-panel__location')]
+}
+
+it.each([
+  ['different tabs', ['Analyst work', 'Review the original evidence'], ['', '']],
+  ['same-title tabs', ['Analyst work', 'Analyst work'], ['页签 3', '页签 6']],
+  ['same-title groups', ['Analyst work', 'Analyst work'], ['组 1', '组 2']],
+  ['same-tab regions', ['Analyst work', 'Analyst work'], ['分区 1', '分区 2']]
+] as const)('actual Mote dispatch identifies and opens %s with its original work and drafts', async (kind, titles, details) => {
+  const target = addOriginalOccurrence(kind)
+  const before = useAppStore.getState()
+  const choices = await chooseOriginalPositions()
+  expect(choices.map(choice => choice.querySelector('strong')?.textContent)).toEqual(titles)
+  expect(choices.map(choice => choice.querySelector('small')?.textContent)).toEqual(details.map(detail => detail ? `${scratchWorkspace.name} · ${detail}` : scratchWorkspace.name))
+  await moteClick(choices[1]!)
+  const state = useAppStore.getState()
+  expect(state.workbenchSpaceSelection).toMatchObject(target)
+  expect(readPmoTeamsTopicFloatingState().open).toBe(false)
+  expect(state.sessions.map(({ id, control, workspacePath }) => ({ id, control, workspacePath })))
+    .toEqual(before.sessions.map(({ id, control, workspacePath }) => ({ id, control, workspacePath })))
+  expect(state.agentComposerDrafts).toEqual(before.agentComposerDrafts)
+  expect(app.launch).not.toHaveBeenCalled()
+  expect(app.send).not.toHaveBeenCalled()
+  expect(app.stop).not.toHaveBeenCalled()
+})
+
+it('actual Mote dispatch retains the original record when a displayed position disappears', async () => {
+  const target = addOriginalOccurrence('different tabs')
+  const choices = await chooseOriginalPositions()
+  expect(choices).toHaveLength(2)
+  const before = useAppStore.getState()
+  await act(async () => useAppStore.setState(state => {
+    const { [target.tabId]: _removed, ...tabs } = state.tabs
+    return { tabs, layouts: { ...state.layouts, [scratchWorkspace.id]: createWorkspaceLayout('mote-group',
+      Object.values(tabs).filter(tab => tab.workspaceId === scratchWorkspace.id).map(tab => tab.id)) } }
+  }))
+  await moteClick(choices[1]!)
+  expect(workPanel().querySelector(':scope > .mote-conversation__issue[role="status"]')?.textContent).toContain('重读原空间位置')
+  const originalEvent = workPanel().querySelector('[data-mote-work-event="original-work"]')
+  expect(originalEvent?.querySelector('[aria-expanded="true"]')).not.toBeNull()
+  expect(workPanel().textContent).toContain('original-source / original-wire-thread')
+  expect(readPmoTeamsTopicFloatingState().open).toBe(true)
+  expect(useAppStore.getState().workbenchSpaceSelection).toEqual(before.workbenchSpaceSelection)
+  expect(useAppStore.getState().agentComposerDrafts).toEqual(before.agentComposerDrafts)
+  expect(app.launch).not.toHaveBeenCalled()
+  expect(app.send).not.toHaveBeenCalled()
+  expect(app.stop).not.toHaveBeenCalled()
 })

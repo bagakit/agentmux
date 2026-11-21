@@ -1,4 +1,6 @@
 import '../mote-cooperation/entry'
+import { addTab, moveTabToNewGroup } from '@agentmux/layout'
+import { addWorkbenchRegion, createWorkbenchTab, renameWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 import { api } from '../../../src/renderer/src/lib/api'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { requestPmoTeamsTopicFloatingOpen, requestPmoTeamsTopicFloatingClose } from '../../../src/renderer/src/lib/pmo-teams-topic-floating'
@@ -71,6 +73,21 @@ Object.assign(window, { moteDiscussionCapture: { ready: true, captureAt, facts: 
  release() { delay = false; for (const release of releaseNative.splice(0)) release() },
  unbound() { unbound = true; seedTopics(); requestPmoTeamsTopicFloatingClose({ restoreFocus: false }); requestPmoTeamsTopicFloatingOpen({ targetTopicId: topic.id }) },
  unavailable() { unavailable = true; seedTopics() },
+ seedOriginalLocations(regions: boolean) {
+   const title = regions ? '核对跨客户端续接、原工作草稿、派工回执和待确认的原空间位置，继续整理验证材料' : '核对跨客户端续接和原工作草稿'
+   const tab = renameWorkbenchTab(initial.tabs['mote-neighbor-tab']!, title)
+   const source = tab.regions['mote-neighbor-region']!
+   if (source.kind !== 'agent') throw Error('The original worker Region must be an Agent')
+   const regionId = 'original-work-second-region', surface = { ...source, regionId }
+   const groupId = regions ? reference.groupId : 'original-work-second-group'
+   const next = regions ? addWorkbenchRegion(tab, source.regionId, 'right', surface)
+     : { ...createWorkbenchTab('original-work-second-tab', surface, tab.name), topicId: tab.topicId }
+   const originalLayout = initial.layouts[workspace.id]!
+   const layout = regions ? originalLayout : moveTabToNewGroup(addTab(originalLayout, reference.groupId, next.id), next.id,
+     reference.groupId, reference.groupId, 'right', groupId)
+   useAppStore.setState({ tabs: { ...initial.tabs, [tab.id]: tab, [next.id]: next }, layouts: { ...initial.layouts, [workspace.id]: layout } })
+   return { title, selection: { workspaceId: workspace.id, groupId, tabId: next.id, regionId } }
+ },
  longNames() { original.longNames() },
  longInviteNames() {
   const prefix = '跨端协作研究与可靠性验证：', snapshot = useAppStore.getState().scratchTopicSnapshots[workspace.id]

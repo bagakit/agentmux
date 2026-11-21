@@ -25,3 +25,7 @@ Electron 使用隔离的本地资料目录、实际 Desktop App 组件和受控�
 ## 收件箱分组与重启
 
 运行 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --inbox-organization`。在原 Mote 浮窗用键盘打开本机 Mote 和群聊的行菜单，从共享子菜单创建分组和移动会话。宽面深色核对两条会话的分组标题、组内顺序、全局置顶和操作菜单，从标题改成长名。在窄面亮色改色，核对标题截断、数量和两个独立点击入口，再切到仅头像栏打开管理菜单。收起分组时采样折叠过渡，确认减少动效偏好和全局置顶，悬停底栏查看图标说明。退出隔离的 Electron 后用同一私有资料目录重启，核对分组名称、颜色、两级置顶、折叠、原布局和原草稿，再从 Mote 行菜单打开原 `SOUL.md` 编辑器。原文件内容由私有输入端提供，打开、工作区呈现和 Editor 均由真实桌面调用。操作与呈现见[会话列表组织](../../../../../docs/design/behavior/motes-and-coordination.md#会话列表组织与彼方-mote)和[快捷入口呈现](../../../../../docs/design/presentation/motes-and-coordination.md#mote-快捷入口与当前协调上下文)。
+
+### 从派工记录选择原工作位置
+
+用 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --original-work-locations`。从实际 Mote 的「委派工作」展开原派工并点击「继续原工作」，采集同名页签的不同组和同一页签的不同分区。明暗、宽窄截图均包含完整私有 App。实际选择第二分区后核对原 Workspace／Group／Tab／Region、Run 及未发送草稿。Renderer 使用受控原派工和空间引用，经原 App 与 Store 导航，参见 [Mote 协作行为](../../../../../docs/design/behavior/motes-and-coordination.md#mote-快捷入口与当前协调上下文)。

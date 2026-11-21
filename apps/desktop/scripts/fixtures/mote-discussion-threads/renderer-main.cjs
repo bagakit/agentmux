@@ -31,6 +31,55 @@ app.whenReady().then(async () => {
   }
   await load(); await until(panel + '.innerText.includes("把协作体验补完整")', 'Original Main native messages')
   const before = await facts(); result.initial = before
+  if (process.argv.includes('--original-work-locations')) {
+   const chooser = `${panel}.querySelector('[aria-label="选择原工作位置"]')`
+   const choices = `${chooser}.querySelectorAll('.mote-threads-panel__location')`
+   const original = `[...${panel}.querySelectorAll('[aria-label^="继续原工作"]')].find(node => node.checkVisibility())`
+   await read('window.moteDiscussionCapture.seedOriginalLocations(false)')
+   await click('js:' + `${panel}.querySelector('button[aria-label="委派工作"]')`)
+   const dispatch = `${panel}.querySelector('.mote-threads-panel:not([hidden]) .mote-work-event > button[aria-expanded]')`
+   await until(`Boolean(${dispatch})`, 'Original dispatch is visible')
+   await click('js:' + dispatch)
+   await until(`Boolean(${original})`, 'Original source in the expanded dispatch')
+   await click('js:' + original)
+   await until(`${chooser}?.querySelectorAll('.mote-threads-panel__location').length === 2`)
+   assert.deepEqual(await read(`[...${choices}].map(node => node.querySelector('small').innerText.split(' · ').at(-1))`), ['组 1', '组 2'])
+   await capture('original-work-same-title-groups-dark')
+   await click('js:' + `${chooser}.querySelector(':scope > button')`)
+   const expected = await read('window.moteDiscussionCapture.seedOriginalLocations(true)')
+   win.setContentSize(620, 760)
+   await read('window.moteDiscussionCapture.theme(true)')
+   await click('js:' + original)
+   await until(`${chooser}?.querySelectorAll('.mote-threads-panel__location').length === 2`)
+   assert.deepEqual(await read(`[...${choices}].map(node => node.querySelector('small').innerText.split(' · ').at(-1))`), ['分区 1', '分区 2'])
+   assert.deepEqual(await read(`[...${choices}].map(node => node.querySelector('strong').textContent)`), [expected.title, expected.title])
+   assert.ok(await read(`(()=>{const title=${choices}[0].querySelector('strong');const range=document.createRange();range.selectNodeContents(title);return range.getClientRects().length > 1})()`),
+     'The narrow original workface wraps the long name')
+   const keyEvents = []
+   await read(`window.moteOriginalWorkKeys=[];document.addEventListener('keydown',event=>window.moteOriginalWorkKeys.push({key:event.key,trusted:event.isTrusted}),true)`)
+   const key = async name => {
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: name })
+    if (name === 'Enter') win.webContents.sendInputEvent({ type: 'char', keyCode: '\r' })
+    win.webContents.sendInputEvent({ type: 'keyUp', keyCode: name })
+    keyEvents.push(name)
+   }
+   await key('Tab')
+   await until(`document.activeElement === ${choices}[0] && document.activeElement.matches(':focus-visible')`, 'The first candidate has visible native keyboard focus')
+   await capture('original-work-same-title-regions-narrow-light')
+   const previous = await facts()
+   await key('Tab')
+   await until(`document.activeElement === ${choices}[1]`, 'The second candidate has keyboard focus')
+   await key('Enter')
+   await until(`!${panel}`, 'The original exact workface closes the Mote floater')
+   result.final = await facts()
+   assert.deepEqual(await read('window.moteOriginalWorkKeys'), keyEvents.map(key => ({ key, trusted: true })))
+   for (const [key, value] of Object.entries(expected.selection)) assert.equal(result.final.selection[key], value, key)
+   assert.deepEqual(result.final.runs, previous.runs)
+   assert.deepEqual(result.final.drafts, previous.drafts)
+   assert.deepEqual(result.final.writes, [])
+   result.passed = true
+   return
+  }
   if (process.argv.includes('--handson')) {
    await require('./handson.cjs')({ win, panel, findButton, read, until, click, type, capture, theme: light => read('window.moteDiscussionCapture.theme(' + light + ')') })
    result.final = await facts()

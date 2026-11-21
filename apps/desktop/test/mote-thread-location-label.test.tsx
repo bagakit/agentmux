@@ -19,8 +19,10 @@ vi.mock('../src/renderer/src/lib/desktop-focus-navigation', () => ({ workbenchSe
   locations: facts.locations
 }) }))
 vi.mock('../src/renderer/src/components/MoteCooperation', () => ({ MoteCooperation: () => null }))
-vi.mock('@agentmux/client-ui/components/MoteConversationThreads', () => ({ MoteWorkThreads: ({ onOpenWork }: any) =>
-  <button onClick={() => onOpenWork({ origin: { hostId: 'worker-host', recipientSessionId: 'worker-original' } })}>打开原工作</button> }))
+vi.mock('@agentmux/client-ui/components/MoteConversationThreads', () => ({ MoteWorkThreads: ({ onOpenWork, renderEventActions }: any) => <>
+  <button onClick={() => onOpenWork({ eventId: 'original-work', origin: { hostId: 'worker-host', recipientSessionId: 'worker-original' } })}>打开原工作</button>
+  {renderEventActions({ id: 'original-work' })}
+</> }))
 const original = useAppStore.getState()
 let root: ReturnType<typeof createClientUiRoot> | undefined, host: HTMLDivElement | undefined
 afterEach(async () => { if (root) await act(async () => root!.unmount()); host?.remove(); useAppStore.setState(original, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })

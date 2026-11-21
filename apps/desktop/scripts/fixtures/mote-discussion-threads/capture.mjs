@@ -13,6 +13,7 @@ const groupThreads = process.argv.includes('--group-threads')
 const inboxOrganization = process.argv.includes('--inbox-organization')
 const linkedMote = process.argv.includes('--linked-mote')
 const handson = process.argv.includes('--handson')
+const originalWorkLocations = process.argv.includes('--original-work-locations')
 const groups = advanced || groupThreads || inboxOrganization || linkedMote || process.argv.includes('--native-groups')
 const direct = process.argv.includes('--direct-threads')
 const chatRefinement = process.argv.includes('--chat-refinement')
@@ -22,7 +23,7 @@ const { build } = browserSourceBuild(createRequire(require.resolve('vite'))('esb
 const directory = path.resolve(process.env.AMUX_DESKTOP_CAPTURE_ROOT ?? path.join(root, '.bagakit/mote-discussion-threads/desktop-ui'), 'capture-' + crypto.randomUUID())
 const compiled = path.join(directory, 'compiled')
 await fs.mkdir(compiled, { recursive: true }); await fs.mkdir(path.join(directory, 'userData'))
-const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-performed', captureSubset: handson ? 'mote-handson-full-app' : linkedMote ? 'mote-linked-base-full-app' : inboxOrganization ? 'mote-inbox-organization-full-app' : chatRefinement ? 'mote-chat-refinement-full-app' : groups ? 'mote-native-groups-full-app' : 'mote-discussion-threads-full-app', source: {}, images: {},
+const receipt = { passed: false, captureOnly: true, aestheticReview: 'not-performed', captureSubset: originalWorkLocations ? 'mote-original-work-locations-full-app' : handson ? 'mote-handson-full-app' : linkedMote ? 'mote-linked-base-full-app' : inboxOrganization ? 'mote-inbox-organization-full-app' : chatRefinement ? 'mote-chat-refinement-full-app' : groups ? 'mote-native-groups-full-app' : 'mote-discussion-threads-full-app', source: {}, images: {},
   boundary: 'Original App/PmoTeamsTopicFloatingPanel/MoteSpaceFrame/WorkspaceWorkbench/SessionPane/Composer/Store and CSS in private Electron. Original Core conversation projector/codec consumes controlled typed source pages. Exact private Sessions/Run/Space bindings and finite API/native ports only; no real user App/Run, Provider, model, package, install or native recovery claim.' }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const mutant = process.env.AMUX_MOTE_GROUP_UI_MUTANT
@@ -139,12 +140,12 @@ try {
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   const logs = []
   const inboxFlags = inboxOrganization ? ['--native-groups', '--inbox-organization'] : []
-  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, ...inboxFlags, ...(handson ? ['--handson'] : []), ...(linkedMote ? ['--linked-mote'] : []), ...(process.argv.includes('--notice-only') ? ['--notice-only'] : []), ...(groups && !inboxOrganization ? ['--native-groups'] : []), ...(advanced ? ['--group-management'] : []), ...(groupThreads ? ['--group-threads'] : []), ...(direct ? ['--direct-threads'] : []), ...(chatRefinement ? ['--chat-refinement'] : [])],
+  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, ...inboxFlags, ...(originalWorkLocations ? ['--original-work-locations'] : []), ...(handson ? ['--handson'] : []), ...(linkedMote ? ['--linked-mote'] : []), ...(process.argv.includes('--notice-only') ? ['--notice-only'] : []), ...(groups && !inboxOrganization ? ['--native-groups'] : []), ...(advanced ? ['--group-management'] : []), ...(groupThreads ? ['--group-threads'] : []), ...(direct ? ['--direct-threads'] : []), ...(chatRefinement ? ['--chat-refinement'] : [])],
     { cwd: root, env, timeoutMs: 90000, onLine: line => logs.push(line) })
   await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
   receipt.renderer = JSON.parse(await fs.readFile(path.join(directory, 'renderer-result.json'), 'utf8'))
   assert.equal(receipt.process.exitCode, 0); assert.equal(receipt.renderer.passed, true)
-  assert.equal(receipt.renderer.images.length, handson ? 8 : linkedMote ? 7 : inboxOrganization ? 11 : chatRefinement ? 7 : direct ? 10 : navigation ? 19 : advanced ? 16 : groupThreads ? 9 : groups ? 16 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
+  assert.equal(receipt.renderer.images.length, originalWorkLocations ? 2 : handson ? 8 : linkedMote ? 7 : inboxOrganization ? 11 : chatRefinement ? 7 : direct ? 10 : navigation ? 19 : advanced ? 16 : groupThreads ? 9 : groups ? 16 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
   if (navigation || inboxOrganization) {
     receipt.restartProcess = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, '--restore', ...inboxFlags], { cwd: root, env, timeoutMs: 45000, onLine: line => logs.push(line) })
     await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
