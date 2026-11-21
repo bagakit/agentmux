@@ -1,10 +1,15 @@
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+import { dirname, resolve } from 'node:path'
 import { expect, it } from 'vitest'
 import candidate from './vitest.mote-context.config.mts'
 
 type Edge = { path: string; kind: string; external?: boolean }
-type Resolver = { onResolve(options: { filter: RegExp }, callback: (args: { path: string }) => { path: string; external?: true } | undefined): void }
+type Resolver = {
+  onResolve(options: { filter: RegExp }, callback: (args: { path: string }) => { path: string; external?: true } | undefined): void
+  onLoad(options: { filter: RegExp }, callback: (args: { path: string }) => { contents: string; loader: 'tsx'; resolveDir: string } | undefined): void
+}
 type Esbuild = { build(options: object): Promise<{ metafile: { inputs: Record<string, { imports: Edge[] }> } }> }
 
 const root = resolve(import.meta.dirname, '../../..')
@@ -14,11 +19,26 @@ const entry = 'apps/desktop/src/renderer/src/main.tsx'
 const onDemand = /^(three|react-dom\/server|@xyflow\/react)([./]|$)/
 const loads = (edge: Edge) => edge.kind === 'import-statement' || edge.kind === 'require-call'
 const aliases = candidate.resolve!.alias as { find: string | RegExp; replacement: string }[]
+const inverses = {
+  documentation: [/documentation\/DocumentationOverlay\.tsx$/, "import('./DocumentationContent')", './DocumentationContent', 'DocumentationContent'],
+  cluster: [/settings\/modules\/network-node\.tsx$/, "import('../ClusterNodeSettingsPane')", '../ClusterNodeSettingsPane', 'ClusterNodeSettingsPane']
+} as const
+const inverseName = process.env.AGENTMUX_STARTUP_GRAPH_INVERSE
 
 it('keeps on-demand libraries out of the static Renderer startup graph', async () => {
   const { metafile: { inputs } } = await esbuild.build({ absWorkingDir: root, entryPoints: [entry], bundle: true, write: false, metafile: true,
     outdir: 'apps/desktop/out/startup-graph', platform: 'browser', format: 'esm', logLevel: 'silent',
     plugins: [{ name: 'first-party-graph', setup(build: Resolver) {
+      if (inverseName) {
+        assert(Object.hasOwn(inverses, inverseName), 'Known startup graph inverse')
+        const [filter, deferred, path, component] = inverses[inverseName as keyof typeof inverses]
+        build.onLoad({ filter }, ({ path: sourcePath }) => {
+          const original = readFileSync(sourcePath, 'utf8')
+          assert.equal(original.split(deferred).length, 2, 'Unique original deferred boundary')
+          return { contents: `import { ${component} as eager } from '${path}'\n${original.replace(deferred, `Promise.resolve({ ${component}: eager })`)}`,
+            loader: 'tsx', resolveDir: dirname(sourcePath) }
+        })
+      }
       build.onResolve({ filter: /.*/ }, ({ path }) => /[?]|\.(css|md|png|svg|avif|webp|jpe?g|gif|woff2?|ttf|wasm)$/.test(path)
         || /^[^./]/.test(path) && !path.startsWith('@agentmux/') ? { path, external: true } : undefined)
       build.onResolve({ filter: /^@agentmux\// }, ({ path }) => {
@@ -42,9 +62,17 @@ it('keeps on-demand libraries out of the static Renderer startup graph', async (
     .map(module => `apps/desktop/src/renderer/src/components/${module}.tsx`)
   expect(surfaces.filter(path => path in inputs)).toEqual(surfaces)
   expect(surfaces.filter(path => startup.has(path))).toEqual([])
+  const coldBodies = ['BrowserPane', 'documentation/DocumentationContent', 'documentation/AmuxProtocolReference']
+    .map(module => `apps/desktop/src/renderer/src/components/${module}.tsx`)
+  expect(coldBodies.filter(path => path in inputs)).toEqual(coldBodies)
+  expect(coldBodies.filter(path => startup.has(path))).toEqual([])
   const mesh = 'apps/desktop/src/renderer/src/components/settings/MeshSettingsPane.tsx'
   expect(mesh in inputs).toBe(true)
   expect(startup.has(mesh)).toBe(false)
+  const cluster = ['ClusterNodeSettingsPane', 'DevicesSettingsPane', 'quick/ClusterQuickSettingsPane']
+    .map(module => `apps/desktop/src/renderer/src/components/settings/${module}.tsx`)
+  expect(cluster.every(path => path in inputs)).toBe(true)
+  expect(cluster.filter(path => startup.has(path))).toEqual([])
   const gallery = ['apps/desktop/src/renderer/src/components/WorkflowComponentGallery.tsx',
     'apps/desktop/src/renderer/src/components/ObservationSurfaceGallery.tsx']
   expect(gallery.every(path => path in inputs)).toBe(true)

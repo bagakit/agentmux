@@ -13,6 +13,9 @@ const mutations = {
     'scratchTopicSnapshots: state.scratchTopicSnapshots, selectedDemandId: state.selectedDemandId, spatialRequests: state.spatialRequests, mainSurface: state.mainSurface, activeWorkspaceId: state.activeWorkspaceId,'],
   'global-layout-choice': ['/hooks/useWorkbenchObjectLayout.ts', 'choice?.workspaceId === workspaceId ? choice : null', 'choice'],
   'eager-goals': ['/App.tsx', goalsLoader, "import { GlobalBoardSurface } from './components/GlobalBoardSurface'\nconst loadGoals = () => Promise.resolve(GlobalBoardSurface)"],
+  'eager-browser-pane': ['/components/BrowserRegionContent.tsx', "useDeferredSurface('browser', consumed || !cold, loadBrowserPane)", "useDeferredSurface('browser', true, loadBrowserPane)"],
+  'unobserved-module-load': ['/hooks/useDeferredSurface.ts', 'const finish = rendererPerformance.beginSurfaceModule(kind)', 'const finish = () => {}'],
+  'late-settings-focus': ['/components/SettingsPanel.tsx', 'focusDetailTitle && !preserveInput && (!destination || laterEditorFocus.current !== destination)', 'focusDetailTitle && !preserveInput'],
   'confirm-shell': ['/lib/desktop-presentation.ts', "surface !== 'space' ? mountedSurface : regionId", "surface !== 'space' ? main : regionId"]
 } as const
 const mutation = process.env.AGENTMUX_WORKBENCH_CHROME_MUTANT as keyof typeof mutations | undefined
@@ -28,7 +31,23 @@ export default defineConfig({
         const [, from, to] = mutations[mutation]
         assert.equal(original.split(from).length, 2, 'Unique original Workbench mutation anchor')
         process.stderr.write(`MUTATION_APPLIED=${mutation}\n`)
-        return { code: original.replace(from, to), map: null }
+        original = original.replace(from, to)
+        if (mutation !== 'eager-browser-pane') return { code: original, map: null }
+      }
+      if (id.endsWith('/components/BrowserRegionContent.tsx') || id.endsWith('/documentation/DocumentationOverlay.tsx')) {
+        const browser = id.endsWith('/components/BrowserRegionContent.tsx')
+        const before = browser ? "import('./BrowserPane')" : "import('./DocumentationContent')"
+        assert.equal(original.split(before).length, 2, 'Unique leaf module loader')
+        return { code: original.replace(before, `(globalThis as any).__agentmuxSurfaceLoad.load('${browser ? 'Browser' : 'Documentation'}', () => ${before})`), map: null }
+      }
+      if (id.endsWith('/settings/modules/remote-execution.tsx')) {
+        const before = "import('../quick/ClusterQuickSettingsPane')"
+        assert.equal(original.split(before).length, 2, 'Unique Quick pane loader')
+        return { code: original.replace(before, `(globalThis as any).__agentmuxSurfaceLoad.load('Quick', () => ${before})`), map: null }
+      }
+      if (id.endsWith('/components/BrowserPane.tsx') || id.endsWith('/documentation/DocumentationContent.tsx')) {
+        const surface = id.endsWith('/components/BrowserPane.tsx') ? 'Browser' : 'Documentation'
+        return { code: original + `\n;(globalThis as any).__agentmuxSurfaceLoad?.evaluated.push('${surface}')\n`, map: null }
       }
       if (id.endsWith('/lib/desktop-focus-navigation.ts')) {
         const projector = 'export function workbenchObjectLayout(state: WorkbenchObjectLayoutFacts, workspaceId: string, layout = state.layouts[workspaceId]) {'

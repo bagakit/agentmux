@@ -3,12 +3,16 @@ import { createRequire } from 'node:module'
 import { act } from 'react'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createWorkspaceLayout } from '@agentmux/layout'
+import { parseRendererPerformanceSnapshot } from '@agentmux/core/control'
 import { parseAgentMuxCliInvocation } from '../../../packages/core/src/agentmux-cli-commands'
 import { rpcControlRequest } from '../../../packages/core/src/rpc-business-codec'
 import { App } from '../src/renderer/src/App'
+import { BrowserRegionContent } from '../src/renderer/src/components/BrowserRegionContent'
 import { WorkspaceWorkbench } from '../src/renderer/src/components/WorkspaceWorkbench'
 import { MoteWorkfaceContext } from '../src/renderer/src/lib/mote-workface'
-import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
+import { rendererPerformance } from '../src/renderer/src/lib/renderer-performance'
+import { api } from '../src/renderer/src/lib/api'
+import { createWorkbenchTab, type BrowserWorkbenchSurface } from '../src/renderer/src/lib/workbench-tabs'
 import { useAppStore } from '../src/renderer/src/store'
 import type { SessionSnapshot } from '../src/shared/contracts'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
@@ -187,6 +191,159 @@ it('isolates late and failed module loads and returns to the original workface',
   expect(terminal(original.active.id)).toBe(originalTerminal)
   expect(useAppStore.getState().agentComposerDrafts).toBe(original.drafts)
   expect(surfaceLoad.requests).toEqual(['Survey', 'Goals'])
+})
+
+function coldBrowser(id: string, workspaceId: string): BrowserWorkbenchSurface {
+  return {
+    id, browserId: id, regionId: 'region-' + id, kind: 'browser', workspaceId, mode: 'normal',
+    navigationId: '', nativeOwnerDeferred: true, profileId: 'original-profile', viewport: 'responsive',
+    url: 'https://fixture.invalid/' + id, title: 'Original ' + id, loading: false,
+    canGoBack: false, canGoForward: false, error: null, driving: false, appLinkPrompt: null
+  }
+}
+
+it('loads only the original cold Browser being displayed and keeps its native owner on return', async () => {
+  const original = scene(4)
+  const first = original.next
+  const parkedWorkspace = Object.keys(original.layouts).find(id => id !== original.active.id && id !== first.id)!
+  const browser = coldBrowser('cold-browser', first.id)
+  const otherBrowser = coldBrowser('parked-browser', parkedWorkspace)
+  const tabs = { ...original.tabs, 'cold-browser-tab': createWorkbenchTab('cold-browser-tab', browser),
+    'parked-browser-tab': createWorkbenchTab('parked-browser-tab', otherBrowser) }
+  useAppStore.setState({ tabs, layouts: { ...original.layouts,
+    [first.id]: createWorkspaceLayout('browser-group', ['cold-browser-tab']),
+    [parkedWorkspace]: createWorkspaceLayout('parked-browser-group', ['parked-browser-tab']) } })
+  const { nativeOwnerDeferred: _, ...page } = browser
+  const restore = vi.spyOn(api.browser, 'restore').mockResolvedValue({ ...page, navigationId: 'real-navigation' })
+  const preview = vi.spyOn(api.browser, 'getRecoveryPreview').mockResolvedValue({ status: 'missing' })
+  try {
+    surfaceLoad.held = 'Browser'
+    await dom.render(<App />)
+    expect(region(browser.regionId)).not.toBeNull()
+    expect(surfaceLoad.requests).not.toContain('Browser')
+    expect(restore).not.toHaveBeenCalled()
+    await act(async () => useAppStore.getState().selectWorkspace(first.id))
+    expect(region(browser.regionId).querySelector('[data-browser-module-pending]')).not.toBeNull()
+    expect(restore).not.toHaveBeenCalled()
+    await act(async () => { surfaceLoad.release!(); await vi.dynamicImportSettled() })
+    expect(region(browser.regionId).querySelector('[data-browser-surface="cold-browser"]')).not.toBeNull()
+    expect(restore).toHaveBeenCalledExactlyOnceWith(browser.id, {
+      workspaceId: first.id, profileId: browser.profileId, mode: browser.mode, viewport: browser.viewport
+    })
+    expect(region(otherBrowser.regionId).querySelector('[data-browser-surface]')).toBeNull()
+    await act(async () => useAppStore.getState().selectWorkspace(original.active.id))
+    await act(async () => useAppStore.getState().selectWorkspace(first.id))
+    expect(region(browser.regionId).querySelector('[data-browser-surface="cold-browser"]')).not.toBeNull()
+    expect(restore).toHaveBeenCalledTimes(1)
+    expect(surfaceLoad.requests.filter(item => item === 'Browser')).toEqual(['Browser'])
+    expect(useAppStore.getState().agentComposerDrafts).toBe(original.drafts)
+  } finally {
+    restore.mockRestore()
+    preview.mockRestore()
+  }
+})
+
+it('puts Browser module failure and recovery in the actual secondary occurrence', async () => {
+  const original = scene(4)
+  const tab = coldBrowser('secondary-browser', original.active.id)
+  const stageHostId = 'secondary-browser-stage'
+  const location = { displayWorkspaceId: original.next.id, groupId: 'secondary-group', tabId: 'secondary-tab', regionId: tab.regionId }
+  const presentation = {
+    stageHostId, visible: true, active: true, yieldToFocusRing: false,
+    occurrence: { presentationId: stageHostId, location },
+    target: { hostId: stageHostId, visible: true, active: true, surface: 'space' as const, reference: location }
+  }
+  surfaceLoad.failed = 'Browser'
+  await dom.render(<><div id={stageHostId} /><BrowserRegionContent tab={tab} visible={false} presentations={[presentation]} /></>)
+  const host = dom.container.querySelector('#' + stageHostId)!
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not open browser controls')
+  expect(surfaceLoad.requests).toEqual(['Browser'])
+  surfaceLoad.failed = ''
+  surfaceLoad.held = 'Browser'
+  await act(async () => host.querySelector<HTMLButtonElement>('button')!.click())
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('Opening browser controls')
+  expect(surfaceLoad.requests).toEqual(['Browser', 'Browser'])
+})
+
+it('keeps documentation dismissal and original opener independent of body loading', async () => {
+  const original = scene(4)
+  const before = parseRendererPerformanceSnapshot(rendererPerformance.snapshot()).surfaceModules!.documentation
+  surfaceLoad.held = 'Documentation'
+  await dom.render(<App />)
+  expect(surfaceLoad.evaluated).not.toContain('Documentation')
+  const opener = dom.container.querySelector<HTMLButtonElement>('[data-documentation-open]')!
+  expect(opener).not.toBeNull()
+  await act(async () => { opener.focus(); opener.click() })
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Opening documentation')
+  const firstRelease = surfaceLoad.release!
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Close documentation"]')!.click())
+  await act(async () => { firstRelease(); await vi.dynamicImportSettled() })
+  expect(document.querySelector('button[aria-label="Close documentation"]')).toBeNull()
+  await vi.waitFor(() => expect(document.activeElement).toBe(opener))
+  expect(useAppStore.getState().agentComposerDrafts).toBe(original.drafts)
+
+  surfaceLoad.failed = 'Documentation'
+  await act(async () => { opener.focus(); opener.click() })
+  expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain('Could not open documentation')
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Close documentation"]')!.click())
+  surfaceLoad.held = surfaceLoad.failed = ''
+  await act(async () => { opener.focus(); opener.click(); await vi.dynamicImportSettled() })
+  expect(document.querySelector('[data-documentation-search]')).not.toBeNull()
+  const snapshot = rendererPerformance.snapshot()
+  const after = parseRendererPerformanceSnapshot(snapshot).surfaceModules!.documentation
+  expect(after.requested - before.requested).toBe(3)
+  expect(after.abandoned - before.abandoned).toBe(1)
+  expect(after.failed.count - before.failed.count).toBe(1)
+  expect(after.loaded.count - before.loaded.count).toBe(1)
+  expect(after.loaded.totalMs).toBeGreaterThanOrEqual(before.loaded.totalMs)
+  const { surfaceModules: _, ...priorObservation } = snapshot
+  expect(parseRendererPerformanceSnapshot(priorObservation)).not.toHaveProperty('surfaceModules')
+})
+
+it('keeps Cluster metadata discoverable while the requested Settings pane is prepared', async () => {
+  const original = scene(4)
+  const read = () => parseRendererPerformanceSnapshot(rendererPerformance.snapshot()).surfaceModules!
+  const before = read()
+  await dom.render(<App />)
+  expect(read()['settings-node']).toEqual(before['settings-node'])
+  expect(dom.container.querySelector('[data-cluster-page="node"]')).toBeNull()
+  const request = await parseAgentMuxCliInvocation(['app', 'focus', '--settings-section', 'network-node'])
+  expect(request.command.method).toBe('app.focus')
+  await act(async () => {
+    void useAppStore.getState().executeControl(rpcControlRequest('app.focus', request.params))
+  })
+  await act(async () => vi.dynamicImportSettled())
+  expect(dom.container.querySelector('[data-cluster-page="node"]')).not.toBeNull()
+  const after = read()
+  expect(after['settings-node'].loaded.count - before['settings-node'].loaded.count).toBe(1)
+  expect(after['settings-devices']).toEqual(before['settings-devices'])
+  expect(after['settings-mesh']).toEqual(before['settings-mesh'])
+  expect(after['settings-quick']).toEqual(before['settings-quick'])
+  expect(useAppStore.getState().agentComposerDrafts).toBe(original.drafts)
+})
+
+it('keeps later Settings focus when a cold Quick detail becomes ready', async () => {
+  scene(4)
+  await dom.render(<App />)
+  const request = await parseAgentMuxCliInvocation(['app', 'focus', '--settings-section', 'overview'])
+  await act(async () => {
+    void useAppStore.getState().executeControl(rpcControlRequest('app.focus', request.params))
+  })
+  const search = dom.container.querySelector<HTMLInputElement>('[aria-label="Search settings"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, 'Share a device')
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const result = dom.container.querySelector<HTMLButtonElement>('[data-settings-search-result="remote-execution:mesh-share"]')!
+  expect(result).not.toBeNull()
+  surfaceLoad.held = 'Quick'
+  await act(async () => { result.focus(); result.click() })
+  expect(dom.container.querySelector('[data-settings-editor-state="loading"]')).not.toBeNull()
+  await act(async () => search.focus())
+  expect(document.activeElement).toBe(search)
+  await act(async () => { surfaceLoad.release!(); await vi.dynamicImportSettled() })
+  expect(dom.container.querySelector('[data-quick-view="mesh-share"]')).not.toBeNull()
+  expect(document.activeElement).toBe(search)
 })
 
 it.each([4, 88])('only observes global window controls in the current owner among %i mounted Workspaces', async count => {

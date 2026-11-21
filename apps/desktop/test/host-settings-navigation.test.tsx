@@ -19,6 +19,7 @@ beforeEach(() => {
 const render = async (request: SettingsNavigationRequest) => {
   await act(async () => useAppStore.setState({ config }))
   await dom.render(<SettingsPanel navigationRequest={request} onClose={vi.fn()} />)
+  await act(async () => vi.dynamicImportSettled())
   expect(dom.container.querySelector('[data-cluster-node-panel="mesh-devices"]')?.closest('[hidden]')).toBeNull()
 }
 async function fill(input: HTMLInputElement, value: string) {

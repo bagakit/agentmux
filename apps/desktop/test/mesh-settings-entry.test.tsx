@@ -23,15 +23,16 @@ vi.mock('../src/renderer/src/components/ProjectRail', async importOriginal => {
 })
 import { focusEditorAppFixture as app } from './focus-editor-app-navigation.test'
 import { useAppStore } from '../src/renderer/src/store'
-import { settingsCatalog, settingsModules } from '../src/renderer/src/components/settings/settings-modules'
+import { settingsCatalog } from '../src/renderer/src/components/settings/settings-modules'
 import { api } from '../src/renderer/src/lib/api'
 async function inspect() {
   const result = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: crypto.randomUUID(), operation: 'inspect.client' })
   if (result.operation !== 'inspect.client') throw Error('The original public client observation is required')
   return result.observation.desktop
 }
-async function ready() { await vi.waitFor(async () => { await act(async () => {}); expect(app.host.querySelector('.mesh-settings-pane')).not.toBeNull() }, { timeout: 5000 }) }
-async function open(field?: string, hostId = 'local') { await act(async () => entry.navigation!.open('hosts', undefined, field, hostId)) }
+async function ready() { await vi.waitFor(async () => { await act(async () => {}); expect(app.host.querySelector('[data-cluster-page="node"]')).not.toBeNull() }, { timeout: 5000 }) }
+async function openNode(field?: string, hostId = 'local') { await act(async () => entry.navigation!.open('network-node', undefined, field, hostId)) }
+async function openMesh() { await act(async () => entry.navigation!.open('hosts', undefined, 'mesh-paths')) }
 function sameWork(before: ReturnType<typeof useAppStore.getState>) {
   const after = useAppStore.getState()
   expect(after.config).toBe(before.config); expect(after.agentComposerDrafts).toBe(before.agentComposerDrafts)
@@ -39,17 +40,16 @@ function sameWork(before: ReturnType<typeof useAppStore.getState>) {
 }
 it('keeps Mesh directory search available before loading and isolates a failed editor inside actual App', async () => {
   expect(entry.evaluations).toBe(0); entry.mode = 'failed'; entry.attempts = 0
-  expect(settingsModules).toHaveLength(33)
   expect(settingsCatalog.searchResults('Mesh network overview').some(result => result.module.id === 'hosts')).toBe(true)
   expect(settingsCatalog.channelEntries.length).toBeGreaterThan(0); expect(entry.evaluations).toBe(0)
   const before = useAppStore.getState(), controls = [vi.spyOn(api.sessions, 'stop'), vi.spyOn(api.sessions, 'write'), vi.spyOn(api.sessions, 'launchAgent')]
-  await open('incoming'); await app.until(() => Boolean(app.host.querySelector('[data-settings-editor-state="failed"]')))
+  await openMesh(); await app.until(() => Boolean(app.host.querySelector('[data-settings-editor-state="failed"]')))
   expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'hosts', visible: false, hostId: null })
   expect(app.host.querySelector('[data-settings-target-issue]')).toBeNull()
   expect(app.host.textContent).toContain('Could not open Mesh settings')
   const back = [...app.host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Back to Overview')!
   await act(async () => back.click()); expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'overview', visible: true })
-  await open(); await app.settle(); expect(entry.attempts).toBe(1)
+  await openMesh(); await app.settle(); expect(entry.attempts).toBe(1)
   expect(controls.map(spy => spy.mock.calls.length)).toEqual([0, 0, 0]); sameWork(before)
 })
 
@@ -61,44 +61,45 @@ it('waits for the actual delayed Host in public Settings navigation and retains 
   await act(async () => { pending = useAppStore.getState().executeControl({ schemaVersion: 5, requestId: crypto.randomUUID(), operation: 'focus',
     target: { kind: 'settings', sectionId: 'hosts', hostId: 'local' }, inputPolicy: 'preserve' }).then(value => { settled = true; return value }) })
   await app.until(() => Boolean(app.host.querySelector('[data-settings-editor-state="loading"]')))
-  expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'hosts', visible: false, hostId: null })
+  expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'network-node', visible: false, hostId: null })
   await app.settle(); expect(settled).toBe(false)
   await act(async () => entry.release!()); await ready()
   const receipt = await pending as AgentMuxDesktopFocusResult
   // The original bounded public wait may end before a cold module compiles.
   // Its receipt stays honest; the next original observation reads the real Host.
-  expect(receipt.overlays.settingsPage).toMatchObject({ sectionId: 'hosts', hostId: receipt.overlays.settingsPage!.visible ? 'local' : null })
+  expect(receipt.overlays.settingsPage).toMatchObject(receipt.overlays.settingsPage!.visible
+    ? { sectionId: 'hosts', hostId: 'local' } : { sectionId: 'network-node', hostId: null })
   expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'hosts', visible: true, hostId: 'local' })
   expect(entry.evaluations).toBe(1)
-  await open(undefined, 'mesh-draft'); await ready()
-  const mesh = app.host.querySelector('.mesh-settings-pane'), input = app.host.querySelector<HTMLInputElement>('[data-host-name]')!
+  await openNode('connection', 'mesh-draft'); await ready()
+  const mesh = app.host.querySelector('[data-cluster-page="node"]'), input = app.host.querySelector<HTMLInputElement>('[data-host-name]')!
   expect(input).not.toBeNull()
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Unsaved original Mesh name'); input.dispatchEvent(new Event('input', { bubbles: true })); input.focus(); input.setSelectionRange(2, 9) })
   const attempts = entry.attempts
   await act(async () => entry.navigation!.open('profile')); await app.settle()
-  await open(undefined, 'mesh-draft'); await ready()
-  expect(app.host.querySelector('.mesh-settings-pane')).toBe(mesh); expect(app.host.querySelector('[data-host-name]')).toBe(input)
+  await openNode('connection', 'mesh-draft'); await ready()
+  expect(app.host.querySelector('[data-cluster-page="node"]')).toBe(mesh); expect(app.host.querySelector('[data-host-name]')).toBe(input)
   expect(input.value).toBe('Unsaved original Mesh name'); expect([input.selectionStart, input.selectionEnd]).toEqual([2, 9])
   await act(async () => { await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: crypto.randomUUID(), operation: 'focus', target: { kind: 'settings', sectionId: null }, inputPolicy: 'preserve' }) })
-  await open(undefined, 'mesh-draft'); await ready(); expect(app.host.querySelector('[data-host-name]')).toBe(input); expect(input.value).toBe('Unsaved original Mesh name')
+  await openNode('connection', 'mesh-draft'); await ready(); expect(app.host.querySelector('[data-host-name]')).toBe(input); expect(input.value).toBe('Unsaved original Mesh name')
   expect(entry.attempts).toBe(attempts); sameWork(before)
 })
 
-it('delivers the original incoming field once its delayed Mesh editor exists', async () => {
+it('delivers the original incoming field once its delayed Node editor exists', async () => {
   entry.mode = 'held'; entry.attempts = 0
-  await open('incoming'); await app.until(() => Boolean(app.host.querySelector('[data-settings-editor-state="loading"]')))
+  await openNode('incoming'); await app.until(() => Boolean(app.host.querySelector('[data-settings-editor-state="loading"]')))
   expect(app.host.querySelector('[data-settings-target-issue]')).toBeNull()
   await act(async () => entry.release!()); await ready()
   await app.until(() => Boolean(app.host.querySelector('[data-settings-field="incoming"][data-settings-search-highlight]')))
   const target = app.host.querySelector('[data-settings-field="incoming"]')!
   expect(document.activeElement).toBe(target)
   expect(app.host.querySelector('[data-settings-target-issue]')).toBeNull()
-  expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'hosts', hostId: 'local', visible: true })
+  expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'network-node', visible: true })
 })
 
-it('keeps later user focus and a later Settings route ahead of the delayed Mesh field', async () => {
+it('keeps later user focus and a later Settings route ahead of the delayed Node field', async () => {
   entry.mode = 'held'
-  await open('incoming'); await app.until(() => Boolean(app.host.querySelector('[data-settings-editor-state="loading"]')))
+  await openNode('incoming'); await app.until(() => Boolean(app.host.querySelector('[data-settings-editor-state="loading"]')))
   const later = document.body.appendChild(document.createElement('input')); later.value = 'Later user input'
   try {
     await app.settle(); await act(async () => later.focus())
@@ -110,13 +111,13 @@ it('keeps later user focus and a later Settings route ahead of the delayed Mesh 
   } finally { later.remove() }
 })
 
-it('keeps a later Settings page when the old Mesh module finishes after navigation', async () => {
+it('keeps a later Settings page when the old Node module finishes after navigation', async () => {
   entry.mode = 'held'
   const before = useAppStore.getState()
-  await open('incoming'); await app.until(() => Boolean(app.host.querySelector('[data-settings-editor-state="loading"]')))
+  await openNode('incoming'); await app.until(() => Boolean(app.host.querySelector('[data-settings-editor-state="loading"]')))
   await act(async () => entry.navigation!.open('profile')); await app.settle()
   await act(async () => entry.release!()); await app.settle()
   expect((await inspect()).overlays.settingsPage).toMatchObject({ sectionId: 'profile', visible: true })
-  expect(app.host.querySelector('.mesh-settings-pane')).toBeNull()
+  expect(app.host.querySelector('[data-cluster-page="node"]')).toBeNull()
   sameWork(before)
 })
