@@ -84,6 +84,8 @@
 .window-status-bar__utilities, .window-status-bar__right { min-width: 0; display: flex; align-items: center; }
 .window-status-bar__utilities { flex: 0 1 auto; justify-content: flex-end; gap: 2px; padding-left: var(--sp-2); border-left: 1px solid var(--line-soft); }
 .window-status-bar__toolkits { display:flex; align-items:center; flex-direction:row-reverse; flex:0 1 auto; min-width:0; }
+/* The Toolkit's width budget subtracts ancestor padding before fitting tools. */
+.window-status-bar__toolkits:has(button) { padding-inline-start: var(--sp-4); }
 .window-status-bar__right { margin-left: auto; flex: 0 1 auto; justify-content: flex-end; gap: var(--sp-2); }
 .window-status-bar__utility-button { flex: none; width: 22px; height: 22px; color: var(--text-3); }
 .window-status-bar .agent-status-bar__segment--action, .window-status-bar .global-system-notices__trigger { display: inline-flex; align-items: center; gap: var(--sp-1); height: 22px; padding: 0 var(--sp-1); border: 0; color: var(--text-3); background: transparent; font-size: var(--fs-micro); cursor: pointer; }
@@ -153,6 +155,7 @@
   .window-status-bar { padding: 0 var(--sp-2); gap: var(--sp-1); }
   .window-status-bar__right { gap: 0; }
   .window-status-bar__utilities { padding-left: 0; gap: 0; }
+  .window-status-bar__toolkits:has(button) { padding-inline-start: var(--sp-2); }
   .window-status-bar__surface-switch { padding-left: 40px; }
   .surface-navigation__surfaces { gap: 0; }
   .surface-navigation__slot:not(.surface-navigation__slot--launcher) { width: 22px; height: 22px; flex-basis: 22px; }
