@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { AgentMuxSpatialStateStore } from '@agentmux/core/spatial-state'
@@ -9,6 +10,10 @@ import { WorkbenchUserStateStore } from '../src/main/workbench-user-state'
 import { inspectDesktopClient, observeWorkbenchUserState } from '../src/main/client-observation'
 import { parseDesktopClientObservation } from '../src/shared/client-observation'
 import { requireOutgoingWorkbenchStorage } from '../scripts/package-runtime-upgrade.mjs'
+import { assertServingIdentity, observePreservedSessions, verifyArchive, verifyServingWorkbench } from '../scripts/verify-ctxmux-latest-main-serving.mjs'
+import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner'
+import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
+import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { providerCatalogReader, historySourcesReader } from './helpers/startup-observation-api-fixture'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
 
@@ -76,6 +81,77 @@ it('storage inspection exposes safe owner receipts and current Renderer/Core ali
   expect(JSON.stringify(observed)).not.toContain('PRIVATE')
   expect(f.api.ui.writeWorkbenchState).toHaveBeenCalledTimes(writes)
   expect(f.store.getState()).toBe(before)
+})
+
+it('the serving verifier consumes aligned Main and Renderer facts and rejects crossed owner cuts', async () => {
+  const f = await fixture(), observed = await f.inspect()
+  expect(observed.main.storage?.localStorage).toBeUndefined()
+  await expect(verifyServingWorkbench(observed, root)).resolves.toMatchObject({
+    spatialRevision: observed.main.storage!.spatialRevision,
+    userStateContentDigest: observed.main.storage!.userState!.contentDigest,
+    rendererUserStateWriteReceipt: 'matches', userStatePending: false
+  })
+  const cold = structuredClone(observed)
+  cold.workbench.persistence!.userStateContentDigest = null
+  await expect(verifyServingWorkbench(cold, root)).resolves.toMatchObject({ rendererUserStateWriteReceipt: 'not_observed' })
+  const crossedSpatial = structuredClone(observed)
+  crossedSpatial.main.storage!.spatialRevision!++
+  await expect(verifyServingWorkbench(crossedSpatial, root)).rejects.toThrow('no aligned projection')
+  const crossedUser = structuredClone(observed)
+  crossedUser.workbench.persistence!.userStateContentDigest = 'a'.repeat(64)
+  await expect(verifyServingWorkbench(crossedUser, root)).rejects.toThrow('another user document')
+  await expect(verifyServingWorkbench(observed, tmpdir())).rejects.toThrow('another user-data root')
+  const missing = structuredClone(observed)
+  delete missing.main.storage!.userState
+  await expect(verifyServingWorkbench(missing, root)).rejects.toThrow('user document is unavailable')
+
+  const packageIdentity = { sourceCommit: 'original-commit', sourceTree: 'original-tree', appVersion: '1', platform: 'darwin', arch: 'arm64' }
+  observed.main.package = { schema: 'agentmux.package-identity.v1', ...packageIdentity }
+  observed.main.runtimes = [{ hostId: 'local', identity: { hostId: 'local', instanceId: 'daemon', protocolVersion: 25, buildIdentity: 'build', processId: null } }]
+  const identity = { published: packageIdentity, installed: { ...observed.main.package }, gui: observed,
+    manifest: { product: { protocol: 25 } }, native: { protocol: 25, runtime: { protocolGeneration: 25, daemonInstanceId: 'daemon', buildId: 'build' } } }
+  expect(() => assertServingIdentity(identity)).not.toThrow()
+  observed.main.package.sourceTree = 'another-tree'
+  expect(() => assertServingIdentity(identity)).toThrow('Package identity mismatch for sourceTree')
+  expect(f.api.sessions.stop).not.toHaveBeenCalled()
+})
+
+it('the serving verifier reads the original SQLite Session through the public RPC and preserves independent status gaps', async () => {
+  const h = await rpcOwnerFixture(['original-session'], undefined, () => ({ nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'original-native' } }))
+  const server = new AgentMuxControlServer({ coreClients: h.coreClients, socketPath: join(h.root, 'control.sock') })
+  try {
+    await server.start()
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } })
+    try {
+      const [original] = await h.store.load()
+      const header = (await readFile(h.store.path)).subarray(0, 16).toString('utf8')
+      expect(header).toBe('SQLite format 3\0')
+      const replacement = { ...original!, run: { runId: 'restored-run' }, retiredRuns: [original!.run], updatedAt: original!.updatedAt + 1 }
+      await h.store.compareAndSwap(original!, replacement)
+      await expect(observePreservedSessions(rpc, [original])).resolves.toMatchObject([{ agentSessionId: original!.agentSessionId,
+        previousRun: original!.run, run: replacement.run, nativeHandleRetained: true, recovery: 'new-run-observed', runtimeState: 'running' }])
+      vi.mocked(h.inner.kernel.status as (id: string) => Promise<unknown>).mockRejectedValueOnce(new Error('Private Run status unavailable'))
+      await expect(observePreservedSessions(rpc, [original])).resolves.toMatchObject([{ agentSessionId: original!.agentSessionId,
+        recovery: 'unavailable', runtimeState: 'not_observed', inputConfirmation: 'not_observed', orderedOutput: 'not_observed' }])
+      await expect(observePreservedSessions(rpc, [{ ...original, run: { runId: 'another-original-run' } }])).rejects.toThrow('lost its original Session lineage')
+      await expect(observePreservedSessions(rpc, [{ ...original, nativeHandle: undefined }])).rejects.toThrow('native resume handle changed')
+      await expect(observePreservedSessions(rpc, [{ ...original, agentSessionId: 'original' }])).rejects.toThrow('returned another original Session')
+      await expect(observePreservedSessions(rpc, [{ ...original, agentSessionId: 'missing-session' }])).rejects.toThrow('Preservation of original Session missing-session is unconfirmed')
+      expect(h.inner.kernel.stop).not.toHaveBeenCalled()
+      expect(h.inner.kernel.input).not.toHaveBeenCalled()
+    } finally { await rpc.dispose() }
+  } finally { try { await server.stop() } finally { await h.close() } }
+})
+
+it('the serving verifier rejects an archive alias of the original user-data root', async () => {
+  const alias = join(root, 'archive-user-data')
+  await symlink(root, alias)
+  const sourceRoots = { userData: root, runtime: join(root, 'runtime'), client: join(root, 'client') }
+  const bytes = JSON.stringify({ sourceRoots }), path = join(root, 'original-inventory.json')
+  await writeFile(path, bytes)
+  const originalInventory = { path, sha256: createHash('sha256').update(bytes).digest('hex') }
+  await expect(verifyArchive({ originalInventory, roots: { ...sourceRoots, userData: alias } }, {}))
+    .rejects.toThrow('original Workbench user-data root resolves to the archive copy')
 })
 
 it('storage inspection keeps absent older facts unknown and refuses only this outgoing installation', async () => {

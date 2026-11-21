@@ -27,12 +27,21 @@ export default defineConfig({ ...base, cacheDir: resolve(root, '.tmp/workbench-s
     if (mutation === 'hide-main-metadata' && file === 'apps/desktop/src/main/client-observation.ts') {
       anchor = 'return { userState: owner.observe() }'; replacement = 'return {}'
     }
+    if (file === 'apps/desktop/scripts/verify-ctxmux-latest-main-serving.mjs') {
+      if (mutation === 'serving-trust-crossed-spatial') {
+        anchor = ' && persistence.spatial.revision === revision'; replacement = ''
+      }
+      if (mutation === 'serving-trust-missing-run-lineage') {
+        anchor = 'restored.retiredRuns.some(run => equal(run, original.run))'; replacement = 'true'
+      }
+    }
     if (anchor) {
       if (source.split(anchor).length !== 2) throw Error('Missing unique storage observation mutation anchor: ' + mutation)
       source = source.replace(anchor, replacement!)
     }
     if (process.env.AGENTMUX_STORAGE_OBSERVATION_LOADED && ['apps/desktop/src/renderer/src/store.ts',
-      'apps/desktop/src/main/client-observation.ts', 'apps/desktop/scripts/package-runtime-upgrade.mjs'].includes(file)) {
+      'apps/desktop/src/main/client-observation.ts', 'apps/desktop/scripts/package-runtime-upgrade.mjs',
+      'apps/desktop/scripts/verify-ctxmux-latest-main-serving.mjs'].includes(file)) {
       const hash = (value: string) => createHash('sha256').update(value).digest('hex')
       appendFileSync(process.env.AGENTMUX_STORAGE_OBSERVATION_LOADED, JSON.stringify({ file, mutation: mutation ?? null,
         mutated: !!anchor, originalSha256: hash(original), loadedSha256: hash(source) }) + '\n')
@@ -47,7 +56,7 @@ export default defineConfig({ ...base, cacheDir: resolve(root, '.tmp/workbench-s
       if (id.split('?')[0] !== target) return null
       const raw = readFileSync(target, 'utf8'), hash = (value: string) => createHash('sha256').update(value).digest('hex')
       const count = source.split('import.meta.url').length - 1
-      assert.equal(count, 2, 'Keep the two original Node source-URL expressions')
+      assert.equal(count, 1, 'Keep the original Node script source URL')
       const sourceURL = pathToFileURL(target).href, loaded = source.replaceAll('import.meta.url', JSON.stringify(sourceURL))
       const trace = process.env.AGENTMUX_RESTART_SOURCE_URL_TRACE
       if (trace) {

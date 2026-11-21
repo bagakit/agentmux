@@ -5,12 +5,11 @@ import { createReadStream } from 'node:fs'
 import { lstat, mkdtemp, readFile, readdir, readlink, realpath, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { assertPackageIdentity, canonicalInstallPath, readPackageIdentity } from './package-identity.mjs'
 
-const repositoryRoot = resolve(import.meta.dirname, '../../..')
-const { assertPackageIdentity, canonicalInstallPath, readPackageIdentity } = await import(
-  pathToFileURL(join(repositoryRoot, 'apps/desktop/scripts/package-identity.mjs')))
+const repositoryRoot = () => resolve(import.meta.dirname, '../../..')
 const exec = promisify(execFile)
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 function stable(value) {
@@ -32,37 +31,64 @@ async function hashFile(path) {
   return hash.digest('hex')
 }
 
-// Public Core status owns the observation. A Native running summary alone does
-// not prove semantic recovery, readiness, acknowledged input, or healthy lanes.
-export function classifyPreservedSessions(before, current, observations) {
+// The exact Core inspection returns the Session owner's metadata even when its
+// separate Runtime status cannot be observed. The current Store format is private.
+export async function observePreservedSessions(rpc, before) {
   assert.ok(before.length > 0, 'Original Session baseline is empty.')
   assert.equal(new Set(before.map(row => row.agentSessionId)).size, before.length, 'Baseline Session identity is ambiguous.')
-  assert.equal(new Set(current.map(row => row.agentSessionId)).size, current.length, 'Current Session identity is ambiguous.')
-  const now = new Map(current.map(row => [row.agentSessionId, row]))
-  const facts = new Map(observations.map(row => [row.agentSessionId, row]))
-  return before.map(original => {
-    const restored = now.get(original.agentSessionId)
-    assert.ok(restored, 'An original AgentSession is missing from the durable store.')
+  const sessions = []
+  for (const original of before) {
+    const { agentSessionId } = original
+    assert.ok(typeof agentSessionId === 'string' && agentSessionId.length > 0 && original.run?.runId,
+      'Original Session baseline has an incomplete Session or Run identity.')
+    const observation = await rpc.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId } }).catch(cause => {
+      throw new Error(`Preservation of original Session ${agentSessionId} is unconfirmed (${cause.code ?? 'OBSERVATION_UNAVAILABLE'}).`, { cause })
+    })
+    const { session: restored, status, unavailable } = observation
+    assert.equal(restored?.agentSessionId, agentSessionId, 'Core returned another original Session.')
+    assert.equal(observation.routeHostId, original.hostId, 'Core returned another original Session route.')
     for (const field of ['kind', 'providerId', 'executorId', 'hostId', 'workspacePath', 'createdAt']) {
       assert.ok(equal(restored[field], original[field]), `Original Session ${field} changed.`)
     }
     assert.ok(equal(restored.nativeHandle, original.nativeHandle), 'Original native resume handle changed or disappeared.')
+    assert.ok(!original.nativeHandle || restored.nativeHandlePersistence === 'confirmed', 'Original native resume handle durability is unconfirmed.')
+    assert.notEqual(restored.creation?.persistence, 'unconfirmed', 'Original Session creation durability is unconfirmed.')
+    assert.ok(restored.run?.runId, 'Core did not observe the current Session Run identity.')
     const changedRun = !equal(restored.run, original.run)
-    if (changedRun) assert.ok(restored.retiredRuns.some(run => equal(run, original.run)), 'New Run lost its complete original Session lineage.')
-    const observation = facts.get(original.agentSessionId)
-    const status = observation?.status
-    if (status) {
-      assert.equal(status.session.agentSessionId, original.agentSessionId)
-      assert.ok(equal(status.session.nativeHandle, original.nativeHandle), 'Observed Core native handle differs from the preserved Session.')
-      assert.ok(equal(status.session.run, restored.run) && status.run.runId === restored.run.runId, 'Observed Core status refers to another Run.')
+    if (changedRun) {
+      const operation = restored.continuity
+      assert.ok(operation?.reason !== 'operation-unconfirmed' || !equal(operation.newRun, restored.run), 'New Run durability is unconfirmed.')
+      assert.ok(restored.retiredRuns.some(run => equal(run, original.run)), 'New Run lost its original Session lineage.')
     }
-    const missing = observation?.unavailable?.some(issue => issue.code === 'CTXMUX_run_not_found')
-    return { agentSessionId: original.agentSessionId, run: restored.run, previousRun: original.run,
+    if (status) {
+      assert.equal(status.session.agentSessionId, agentSessionId, 'Observed Core status refers to another Session.')
+      assert.ok(equal(status.session.nativeHandle, original.nativeHandle), 'Observed Core native handle differs from the preserved Session.')
+      assert.ok(equal(status.session.run, restored.run) && status.run.runId === restored.run.runId && status.run.agentSessionId === agentSessionId,
+        'Observed Core status refers to another Run or Session.')
+    }
+    sessions.push({ agentSessionId, run: restored.run, previousRun: original.run,
       nativeHandleRetained: Boolean(original.nativeHandle),
-      recovery: status ? (changedRun ? 'new-run-observed' : 'observed') : (!changedRun && missing ? 'deferred-on-demand' : 'unavailable'),
-      runtimeState: status?.run.state ?? 'not_observed', semanticStatus: observation?.session?.semanticStatus ?? 'not_observed',
-      unavailable: observation?.unavailable ?? [], inputConfirmation: 'not_observed', orderedOutput: 'not_observed' }
-  })
+      recovery: status ? (changedRun ? 'new-run-observed' : 'observed') : 'unavailable',
+      runtimeState: status?.run.state ?? 'not_observed', semanticStatus: status?.session.semanticStatus ?? 'not_observed',
+      unavailable, inputConfirmation: 'not_observed', orderedOutput: 'not_observed' })
+  }
+  return sessions
+}
+
+export async function verifyServingWorkbench(gui, originalUserData) {
+  const storage = gui.main.storage, persistence = gui.workbench.persistence
+  const user = storage?.userState
+  assert.ok(user?.availability === 'present' && user.contentDigest, 'The serving Main Workbench user document is unavailable.')
+  assert.equal(await realpath(dirname(user.path)), await realpath(originalUserData), 'The serving Workbench uses another user-data root.')
+  const revision = storage.spatialRevision
+  assert.ok(Number.isSafeInteger(revision) && revision > 0 && persistence?.spatial.aligned && persistence.spatial.revision === revision,
+    'The serving Renderer has no aligned projection of the observed Core spatial revision.')
+  // A cold read supplies Main metadata, while the Renderer digest names its last
+  // write ACK. No ACK may exist in the current Renderer after cold hydration.
+  const rendererDigest = persistence.userStateContentDigest
+  if (rendererDigest !== null) assert.equal(rendererDigest, user.contentDigest, 'The Renderer Workbench write receipt describes another user document.')
+  return { spatialRevision: revision, userStateContentDigest: user.contentDigest,
+    rendererUserStateWriteReceipt: rendererDigest === null ? 'not_observed' : 'matches', userStatePending: persistence.userStatePending }
 }
 
 export function assertServingIdentity({ published, installed, gui, manifest, native }) {
@@ -141,6 +167,8 @@ export async function verifyArchive(archive, baseline) {
   const names = Object.keys(archive.roots).sort()
   for (const required of ['runtime', 'client', 'userData']) assert.ok(names.includes(required), `Complete ${required} archive is absent.`)
   assert.ok(equal(names, Object.keys(original.sourceRoots).sort()), 'Archive does not cover every original root.')
+  assert.notEqual(await realpath(original.sourceRoots.userData), await realpath(archive.roots.userData),
+    'The original Workbench user-data root resolves to the archive copy.')
   const before = await assertWriterObservation(original.writerBefore, original.sourceRoots)
   const after = await assertWriterObservation(original.writerAfter, original.sourceRoots)
   assert.ok(Date.parse(before.observedAt) <= Date.parse(original.startedAt) &&
@@ -195,9 +223,9 @@ export function verifyOriginalWorkface(baseline, gui, projection) {
   return { status: 'original-projection-observed', canonicalKeyPresent: true, tabs: present.size }
 }
 
-export async function verifyServing(input, root = repositoryRoot) {
+export async function verifyServing(input, root = repositoryRoot()) {
   assert.equal(input.sdkPath, undefined, 'An arbitrary SDK path cannot qualify an installed Runtime.')
-  const { observeUiClient, observeInstalledRuntimeOwner } = await import(pathToFileURL(join(root, 'apps/desktop/scripts/package-runtime-upgrade.mjs')))
+  const { observeInstalledRuntimeOwner } = await import(pathToFileURL(join(root, 'apps/desktop/scripts/package-runtime-upgrade.mjs')))
   const appPath = canonicalInstallPath(homedir())
   const core = join(appPath, 'Contents/Resources/app/node_modules/@agentmux/core')
   const vendor = join(core, 'vendor/ctxmux', `${process.platform}-${process.arch}`)
@@ -222,7 +250,7 @@ export async function verifyServing(input, root = repositoryRoot) {
     assert.equal(await hashFile(join(dirname(input.baseline.summary.path), evidence.path)), evidence.sha256, 'Independently reviewed baseline evidence changed.')
   }
   const archive = await verifyArchive(input.archive, baseline)
-  const installed = await readPackageIdentity(appPath), gui = await observeUiClient(appPath)
+  const installed = await readPackageIdentity(appPath)
   const owner = await observeInstalledRuntimeOwner(appPath)
   const paths = await import(pathToFileURL(join(core, 'dist/runtime-paths.js')))
   const expectedState = await realpath(paths.defaultCtxmuxStateDirectory())
@@ -239,31 +267,22 @@ export async function verifyServing(input, root = repositoryRoot) {
     const inspection = await exec(process.execPath, [join(root, 'apps/desktop/scripts/package-runtime-upgrade.mjs'), '--inspect',
       sdkPath, owner.socketPath, join(core, 'dist/index.js')], { timeout: 15000, maxBuffer: 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
     const native = JSON.parse(inspection.stdout)
-    assertServingIdentity({ published: input.published, installed, gui, manifest, native })
     assert.ok(typeof input.archive.oldRuntimeId === 'string' && input.archive.oldRuntimeId.length > 0, 'Original Runtime identity is missing.')
     assert.notEqual(native.runtime.runtimeId, input.archive.oldRuntimeId, 'A cold Runtime is being presented as the archived Runtime.')
     const release = JSON.parse(await readFile(join(appPath, 'Contents/Resources/app/out/renderer/release.json'), 'utf8'))
-    assert.ok(equal(gui.main.renderer.identity, release.identity), 'Loaded Renderer differs from the installed release.')
-    assert.equal(gui.main.storage.localStorage, 'present', 'The serving workbench storage owner is unavailable.')
-    const before = JSON.parse(await readFile(join(input.archive.roots.userData, 'agent-sessions.json'), 'utf8'))
-    const current = JSON.parse(await readFile(join(gui.main.storage.userData, 'agent-sessions.json'), 'utf8'))
+    const before = await readReceipt({ path: join(input.archive.roots.userData, 'agent-sessions.json'), sha256: baseline.agentSessions.originalSha256 })
+    const { parseDesktopClientObservationForInstall } = await import('../src/shared/client-observation.ts')
     const { connectAgentMuxRpc } = await import(pathToFileURL(join(core, 'dist/index.js')))
-    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(dirname(owner.socketPath), 'control.sock') } })
-    const observations = []
+    const rpc = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: paths.defaultAgentMuxControlSocketPath() } })
+    let gui, servingWorkbench, sessions
     try {
-      for (const original of before.sessions) {
-        let fact
-        try {
-          fact = await rpc.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: original.agentSessionId } })
-        } catch (error) {
-          observations.push({ agentSessionId: original.agentSessionId, status: null, unavailable: [{ code: error.code ?? 'OBSERVATION_UNAVAILABLE', message: error.message }] })
-          continue
-        }
-        assert.equal(fact.session.agentSessionId, original.agentSessionId)
-        observations.push({ agentSessionId: original.agentSessionId, ...fact })
-      }
+      const result = await rpc.call('app.inspect', {})
+      gui = parseDesktopClientObservationForInstall(result.observation)
+      assertServingIdentity({ published: input.published, installed, gui, manifest, native })
+      assert.ok(equal(gui.main.renderer.identity, release.identity), 'Loaded Renderer differs from the installed release.')
+      servingWorkbench = await verifyServingWorkbench(gui, archive.sourceRoots.userData)
+      sessions = await observePreservedSessions(rpc, before.sessions)
     } finally { await rpc.dispose() }
-    const sessions = classifyPreservedSessions(before.sessions, current.sessions, observations)
     let projection
     if (input.baseline.projection) {
       const canonical = baseline.workbench.sources.find(row => row.authority === 'current_canonical')
@@ -277,7 +296,7 @@ export async function verifyServing(input, root = repositoryRoot) {
       published: input.published, installed, loaded: { mainPid: gui.main.pid, renderer: gui.main.renderer },
       runtime: { ...native.runtime, owner }, archivedRuntime: { runtimeId: input.archive.oldRuntimeId,
         roots: input.archive.roots, files: archive.files, originalInventorySha256: archive.originalInventorySha256, verified: true },
-      baseline: { summarySha256: input.baseline.summary.sha256 }, originalWorkface: verifyOriginalWorkface(baseline, gui, projection),
+      baseline: { summarySha256: input.baseline.summary.sha256 }, servingWorkbench, originalWorkface: verifyOriginalWorkface(baseline, gui, projection),
       observedTabs: gui.workbench.tabs.length, sessions, inputConfirmation: 'not_observed', orderedOutput: 'not_observed',
       output: native.running.some(run => run.outputBytes > 0) ? 'metadata-only' : 'not_observed',
       limitations: ['Delivery does not claim every deferred Agent has executed native resume.',
@@ -287,9 +306,9 @@ export async function verifyServing(input, root = repositoryRoot) {
   } finally { await rm(temporary, { recursive: true, force: true }) }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const inputPath = process.argv[2] ?? join(repositoryRoot, '.tmp/ctxmux-latest-serving-input.json')
-  const outputPath = process.argv[3] ?? join(repositoryRoot, '.tmp/ctxmux-latest-serving-result.json')
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  const inputPath = process.argv[2] ?? join(repositoryRoot(), '.tmp/ctxmux-latest-serving-input.json')
+  const outputPath = process.argv[3] ?? join(repositoryRoot(), '.tmp/ctxmux-latest-serving-result.json')
   let result
   try { result = await verifyServing(JSON.parse(await readFile(inputPath, 'utf8'))) }
   catch (error) { result = { schema: 'agentmux.ctxmux-latest-serving.v1', passed: false, readOnly: true, error: error.stack ?? error.message } }
