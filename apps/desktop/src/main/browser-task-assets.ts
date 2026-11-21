@@ -37,7 +37,10 @@ import { validateBrowserTaskBatchValues, BROWSER_TASK_BATCH_MAX_OPERATIONS, BROW
 
 export const BROWSER_TASK_ASSETS_FILE = 'browser-task-assets.json'
 /** Main-private child execution context; never accepted from a Client request. */
-type SubflowFrame = { sourceBrowserId: string; parent: BrowserTaskRunParent; rootId: string; depth: number; limits: { operations: number; timeMillis: number }; navigationGuard?: { runId: string; stepId: string; navigationId: string } }
+type SubflowFrame = { sourceBrowserId: string; parent: BrowserTaskRunParent; rootId: string; depth: number;
+  limits: { operations: number; timeMillis: number }; startingCost: { operations: number; executedMillis: number };
+  navigationGuard?: { runId: string; stepId: string; navigationId: string } }
+const TASK_TIME_PAUSE = 'This execution reached its time allowance before sending the next step. Continue this run from the saved step.'
 type TaskBrowserLease = { batchId?: string; parallelId?: string; target?: BrowserTaskParallelRecord['targets'][number]; sourceBrowserId?: string; observedStatus?: BrowserTaskAssetRun['status'] }
 type ActiveTaskParallel = { record: BrowserTaskParallelRecord; invocations: Map<string, { input: import('@agentmux/core/control').BrowserTaskParallelTarget; host: BrowserTaskParallelHost }>; targets: Set<string>; finishing: boolean }
 function parallelResultStatus(counts: BrowserTaskParallelCounts): BrowserTaskAssetRun['status'] {
@@ -524,7 +527,8 @@ export class BrowserTaskAssets {
       })
       run = prepared.run
       const version = prepared.version
-      const tree = { sourceBrowserId: frame?.sourceBrowserId ?? parallel?.sourceBrowserId ?? browserId, rootId: frame?.rootId ?? run.id, depth: frame?.depth ?? 1, ...(frame?.navigationGuard ? { navigationGuard: frame.navigationGuard } : {}), limits: frame?.limits ?? {
+      const tree = { sourceBrowserId: frame?.sourceBrowserId ?? parallel?.sourceBrowserId ?? browserId, rootId: frame?.rootId ?? run.id, depth: frame?.depth ?? 1,
+        startingCost: frame?.startingCost ?? this.treeCost(run.id), ...(frame?.navigationGuard ? { navigationGuard: frame.navigationGuard } : {}), limits: frame?.limits ?? {
         operations: Math.min(BROWSER_TASK_MAX_OPERATIONS, budget?.operations ?? BROWSER_TASK_MAX_OPERATIONS),
         timeMillis: Math.min(BROWSER_TASK_MAX_EXECUTED_MILLIS, budget?.timeMillis ?? BROWSER_TASK_MAX_EXECUTED_MILLIS) } }
       let actions = 0
@@ -574,9 +578,20 @@ export class BrowserTaskAssets {
           return copy(this.projectRun(run))
         }
         const cost = this.treeCost(tree.rootId)
-        if (cost.operations >= tree.limits.operations || cost.executedMillis >= tree.limits.timeMillis) {
-          await this.change(async () => { run!.status = 'interrupted'; run!.warning = 'Task execution budget reached. Existing actions and progress remain; no further step was sent.'; await this.updateRun(run!) })
-          host.yieldControl(browserId)
+        const remainingMillis = tree.limits.timeMillis - (cost.executedMillis - tree.startingCost.executedMillis)
+        const operationsExhausted = cost.operations >= tree.limits.operations
+        if (operationsExhausted || remainingMillis <= 0 && step.kind !== 'subflow') {
+          const canContinue = !operationsExhausted && cost.operations > tree.startingCost.operations &&
+            !run.stepExecutions?.some(execution => execution.stepId === step.id) && this.treeRuns(tree.rootId).every(hasCompleteTaskReceipts)
+          await this.change(async () => {
+            if (run!.status === 'stopped') return
+            run!.status = canContinue ? 'ready' : 'interrupted'
+            run!.warning = canContinue ? TASK_TIME_PAUSE : operationsExhausted
+              ? 'Task execution budget reached. Existing actions and progress remain; no further step was sent.'
+              : 'This execution reached its time allowance. Inspect the original operation receipts before another action.'
+            await this.updateRun(run!)
+          })
+          if ((run as BrowserTaskAssetRun).status !== 'stopped') host.yieldControl(browserId)
           return copy(this.projectRun(run))
         }
         // A selected path may need fresh parameters not known before its condition ran.
@@ -621,7 +636,7 @@ export class BrowserTaskAssets {
         const branchIndex = run.nextStep
         let report: BrowserScriptRunReport, retry = false
         const callStartedAt = performance.now()
-        execution.deadlineMillis = callStartedAt + tree.limits.timeMillis - this.treeCost(tree.rootId).executedMillis
+        execution.deadlineMillis = callStartedAt + remainingMillis
         try { report = await host.runScript(browserId, script, execution, { parameters, sensitive: version.parameters.length > 0 }) }
         catch {
           await this.change(async () => {
@@ -749,8 +764,17 @@ export class BrowserTaskAssets {
         return await pause('interrupted', `This invocation reached its ${BROWSER_TASK_SUBFLOW_MAX_CHILDREN} subflow child runs. Completed items remain; no further item was sent.`)
       }
       const cost = this.treeCost(tree.rootId)
-      if (cost.operations >= tree.limits.operations || cost.executedMillis >= tree.limits.timeMillis) {
+      if (cost.operations >= tree.limits.operations) {
         return await pause('interrupted', 'Task execution budget reached. Existing actions and progress remain; no further step was sent.')
+      }
+      // An already bound child can follow its original cursor to the leaf gate.
+      // Only an unbound child would start a new run here.
+      if (!existing && cost.executedMillis - tree.startingCost.executedMillis >= tree.limits.timeMillis) {
+        const canContinue = !item.runId && cost.operations > tree.startingCost.operations && this.treeRuns(tree.rootId).every(hasCompleteTaskReceipts)
+        const result = await pause(canContinue ? 'ready' : 'interrupted', canContinue ? TASK_TIME_PAUSE
+          : 'This execution reached its time allowance. Inspect the original subflow receipts before another action.')
+        if ((run as BrowserTaskAssetRun).status !== 'stopped') host.yieldControl(run.browserId)
+        return result
       }
       const started = await this.change(async () => {
         if (run.status === 'stopped') return false
@@ -770,7 +794,7 @@ export class BrowserTaskAssets {
         if (child?.status === 'completed') { call.nextItem += 1; await this.updateRun(run); return true }
         const status = child && child.status !== 'running' ? child.status : 'interrupted'
         run.status = status
-        run.warning = `Subflow ${stepName(step)} item ${JSON.stringify(item.id)} ${status === 'waiting-human' ? 'is waiting for the person' : `stopped at ${status}`}. Completed items remain; ` +
+        run.warning = (status === 'ready' && child?.warning) || `Subflow ${stepName(step)} item ${JSON.stringify(item.id)} ${status === 'waiting-human' ? 'is waiting for the person' : `stopped at ${status}`}. Completed items remain; ` +
           (status === 'waiting-human' || status === 'ready' ? 'continue this root run with the same items and fresh values.' : 'inspect its run before another invocation.')
         await this.updateRun(run); return false
       })
@@ -1194,21 +1218,33 @@ export class BrowserTaskAssets {
         lease.batchId = next.id; next.status = 'running'; delete next.warning; next.updatedAt = this.now()
         await this.persist(browserId); return next
       })
+      const startingElapsedMillis = batch.executedMillis
       while (batch.nextItem < batch.items.length) {
         if (batch.status === 'stopped') break
         const item = batch.items[batch.nextItem]!, previous = this.document.runs.find(run => run.id === item.runId)
         const related = batch.items.flatMap(item => { const run = this.document.runs.find(run => run.id === item.runId); return run ? [run] : [] })
         batch.operationCount = related.reduce((sum, run) => sum + run.operationIds.length, 0)
         batch.executedMillis = related.reduce((sum, run) => sum + (run.executedMillis ?? 0), 0)
-        if (batch.operationCount >= BROWSER_TASK_BATCH_MAX_OPERATIONS || batch.executedMillis >= BROWSER_TASK_BATCH_MAX_MILLIS || Buffer.byteLength(JSON.stringify(batch)) > BROWSER_TASK_BATCH_MAX_BYTES) {
-          batch.status = 'interrupted'; batch.warning = 'Batch execution budget reached. Original item runs remain; no next item was sent.'
-          await this.persist(browserId); return copy(batch)
+        const remainingMillis = BROWSER_TASK_BATCH_MAX_MILLIS - (batch.executedMillis - startingElapsedMillis)
+        const capacityExhausted = batch.operationCount >= BROWSER_TASK_BATCH_MAX_OPERATIONS || Buffer.byteLength(JSON.stringify(batch)) > BROWSER_TASK_BATCH_MAX_BYTES
+        if (capacityExhausted || remainingMillis <= 0) {
+          const canContinue = !capacityExhausted && !item.runId && batch.items.slice(0, batch.nextItem).every(item => {
+            const run = this.findRun(item.runId)
+            return run?.status === 'completed' && this.treeRuns(run.id).every(hasCompleteTaskReceipts)
+          })
+          return await this.change(async () => {
+            if (batch!.status === 'stopped') return copy(batch!)
+            batch!.status = canContinue ? 'ready' : 'interrupted'
+            batch!.warning = canContinue ? 'This execution reached its time allowance before sending the next item. Continue this batch from the saved item.'
+              : 'Batch execution budget reached. Original item runs remain; no next item was sent.'
+            batch!.updatedAt = this.now(); await this.persist(browserId); return copy(batch!)
+          })
         }
         let result: BrowserTaskAssetRun
         try {
           result = await host.runTask({ browserId, assetId: batch.assetId, version: batch.version, parameters: { ...supplied.parameters, ...supplied.items[batch.nextItem]!.parameters }, ...(item.runId ? { runId: item.runId } : {}) },
             { batchId: batch.id, operations: BROWSER_TASK_BATCH_MAX_OPERATIONS - batch.operationCount + (previous?.operationIds.length ?? 0),
-              timeMillis: BROWSER_TASK_BATCH_MAX_MILLIS - batch.executedMillis + (previous?.executedMillis ?? 0) })
+              timeMillis: remainingMillis })
         } catch {
           if ((batch as BrowserTaskBatchRun).status !== 'stopped') { batch.status = 'interrupted'; batch.warning = 'Batch item did not produce a known original task result. Its progress remains; inspect the page before any remaining item.' }
           batch.updatedAt = this.now(); await this.persist(browserId); return copy(batch)
@@ -1769,6 +1805,11 @@ function recordStepOperation(run: BrowserTaskAssetRun, stepId: string, operation
   const id = identity(operationId)
   if (!run.operationIds.includes(id)) run.operationIds.push(id)
   if (!run.stepExecutions?.some(item => item.operationId === id)) run.stepExecutions = [...(run.stepExecutions ?? []), { stepId, operationId: id }]
+}
+/** A time pause must not offer a new invocation after an unaccounted action or failed step. */
+function hasCompleteTaskReceipts(run: BrowserTaskAssetRun): boolean {
+  // Loading and recording both require unique path bindings to this run's operation IDs.
+  return !run.failedSteps?.length && (run.stepExecutions?.length ?? 0) === run.operationIds.length
 }
 function normalizePathFacts(run: BrowserTaskAssetRun, version: BrowserTaskVersion): Pick<BrowserTaskAssetRun, 'stepExecutions' | 'branchDecisions' | 'failedSteps' | 'executedMillis'> {
   const facts: Pick<BrowserTaskAssetRun, 'stepExecutions' | 'branchDecisions' | 'failedSteps' | 'executedMillis'> = {}
