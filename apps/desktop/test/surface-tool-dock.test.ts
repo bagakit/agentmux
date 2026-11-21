@@ -535,11 +535,6 @@ describe('shared surface tool dock resize', () => {
     expect(topicsPanelSource).toContain('onRename: () => beginRename(topic)')
     expect(topicsPanelSource).toContain('<TopicActionsMenu title={topic.title} {...menuActions} />')
     expect(topicsPanelSource).toContain('...menuActions')
-    expect(topicsPanelSource).toContain('void commitRename(topic)')
-    // Escape 取消已经搬进 lib/topic-rename.ts 的按键决策点（那里同时拦下冒泡，
-    // 否则空格与方向键会被 dnd-kit 的 KeyboardSensor 吞掉）。这里只断言接线还在，
-    // 行为本身由 topic-rename.test.tsx 守。
-    expect(topicsPanelSource).toContain('handleTopicRenameKeyDown(event, { cancel: cancelRename })')
     expect(fileExplorerSource).toContain('scratchTopicIdFromDirectoryName(node.path) !== null')
     expect(fileExplorerSource).toContain('canRename={canRename(workspaceId, node)}')
     const topicDirectory = {

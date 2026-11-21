@@ -148,7 +148,83 @@ afterEach(async () => {
   fixture.state.selectWorkspace.mockReset()
   fixture.state.activateTab.mockReset()
   fixture.state.openScratchTopic.mockReset()
+  fixture.state.renameScratchTopic.mockReset()
   fixture.state.togglePinnedItem.mockReset()
+})
+
+describe('Topic inline rename', () => {
+  async function editTitle() {
+    fixture.snapshot = [topic('view:rename', 'Original Topic')]
+    await mount()
+    const actions = await openContextMenu('Original Topic')
+    const rename = actions.find(item => item.textContent === 'Rename Topic')
+    expect(rename).toBeDefined()
+    await act(async () => rename!.click())
+    const selector = 'input[aria-label="Rename Original Topic"]'
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(container.querySelector(selector)).not.toBeNull()
+    })
+    const input = container.querySelector<HTMLInputElement>(selector)
+    expect(document.activeElement).toBe(input)
+    return input!
+  }
+
+  async function type(input: HTMLInputElement, value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+
+  async function press(input: HTMLInputElement, key: string, isComposing = false) {
+    const event = new KeyboardEvent('keydown', { key, isComposing, bubbles: true, cancelable: true })
+    await act(async () => input.dispatchEvent(event))
+    return event
+  }
+
+  it('keeps native text and IME keys out of the sortable row and commits the final title on blur', async () => {
+    const input = await editTitle()
+    const parentKey = vi.fn()
+    const outside = document.createElement('button')
+    container.append(outside)
+    // React delegates events at the root. Listen above it to observe keys that escaped.
+    document.body.addEventListener('keydown', parentKey)
+    try {
+      for (const key of [' ', 'ArrowLeft', 'ArrowRight']) expect((await press(input, key)).defaultPrevented).toBe(false)
+      await press(input, 'Enter', true)
+      expect(parentKey).not.toHaveBeenCalled()
+      expect(fixture.state.renameScratchTopic).not.toHaveBeenCalled()
+      await type(input, 'Renamed Topic')
+      await act(async () => outside.focus())
+      expect(fixture.state.renameScratchTopic).toHaveBeenCalledExactlyOnceWith('view:rename', 'Renamed Topic', SCRATCH_WORKSPACE_ID)
+      expect(fixture.state.openScratchTopic).not.toHaveBeenCalled()
+    } finally {
+      document.body.removeEventListener('keydown', parentKey)
+      outside.remove()
+    }
+  })
+
+  it('keeps the draft and shows the original write error beside the field until the user leaves the edit', async () => {
+    fixture.state.renameScratchTopic.mockRejectedValueOnce(new Error('The original Topic could not be saved'))
+    const input = await editTitle()
+    await type(input, 'Unsaved Topic')
+    await press(input, 'Enter')
+    expect(fixture.state.renameScratchTopic).toHaveBeenCalledExactlyOnceWith('view:rename', 'Unsaved Topic', SCRATCH_WORKSPACE_ID)
+    expect(input.value).toBe('Unsaved Topic')
+    const error = document.getElementById(input.getAttribute('aria-describedby')!)
+    expect(error?.textContent).toBe('The original Topic could not be saved')
+    expect(input.hasAttribute('aria-invalid')).toBe(false)
+    const outside = document.createElement('button')
+    container.append(outside)
+    await act(async () => outside.focus())
+    expect(fixture.state.renameScratchTopic).toHaveBeenCalledTimes(1)
+    await act(async () => input.focus())
+    outside.remove()
+    await press(input, 'Escape')
+    expect(document.contains(input)).toBe(false)
+    expect(fixture.state.renameScratchTopic).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('Topic live Agent presence', () => {
