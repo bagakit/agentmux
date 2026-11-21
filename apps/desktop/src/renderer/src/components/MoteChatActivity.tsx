@@ -36,6 +36,7 @@ function intakeLabel(row: MoteChatDiagnosisIntake): { title: string; detail: str
   }
   if (row.state === 'refused') return { title: 'Message not submitted', detail: row.code === 'MOTE_CHAT_QUOTA_EXHAUSTED' ? 'This person has no remaining message allowance.'
     : row.code === 'MOTE_CHAT_EXECUTOR_REQUIRED' ? 'Choose an Executor for new chat below.'
+      : row.code === 'INGRESS_ACTOR_NOT_AUTHORIZED' ? 'The sender does not have input access for this request.'
       : row.code === 'MOTE_CHAT_ROUTE_DISABLED' ? 'Private chat was off when this message arrived.'
         : 'The original intake was refused. Its recorded reason is available in details.' }
   if (row.preparation === 'reserved' || row.preparation === 'prepared' || row.preparation === 'creation-dispatched') return { title: 'Preparing a conversation', detail: 'The message is received; Agent input has not started.' }
@@ -49,29 +50,31 @@ function currentNotice(row: MoteChatDiagnosisIntake): string | null {
   return null
 }
 
-export function MoteChatActivity({ target, hostingTarget, active, revision }: {
-  target: MoteChatTarget; hostingTarget: ConnectionHostingTarget; active: boolean; revision: number | null
+export function MoteChatActivity({ target, hostingTarget, active, revision, conversationKind }: {
+  target: MoteChatTarget; hostingTarget: ConnectionHostingTarget; active: boolean; revision: number | null; conversationKind?: 'group'
 }) {
+  const group = conversationKind === 'group', kind = group ? 'group' : 'private'
   const [report, setReport] = useState<MoteChatDiagnosis | null>(null), [reading, setReading] = useState(false), [issue, setIssue] = useState('')
   const lifetime = useRef(0)
   const read = useCallback(async () => {
     const epoch = ++lifetime.current
     setReading(true); setIssue('')
     try {
-      const result = await api.moteChat.call('space.mote.chat.diagnose', { target }, hostingTarget)
+      const result = await api.moteChat.call('space.mote.chat.diagnose', { target, ...(conversationKind ? { conversationKind } : {}) }, hostingTarget)
       if (lifetime.current === epoch) setReport(result)
     } catch (error) { if (lifetime.current === epoch) setIssue(presentError(error)) }
     finally { if (lifetime.current === epoch) setReading(false) }
-  }, [target, hostingTarget])
+  }, [target, hostingTarget, conversationKind])
   useEffect(() => { if (active) void read(); return () => { lifetime.current++ } }, [active, revision, read])
   const rows = report?.incoming?.rows ?? [], latest = rows[0], status = latest ? intakeLabel(latest) : null
-  return <section className="mote-chat-activity" aria-label="Private chat message activity" aria-busy={reading}>
-    <header><span><ChatIcon size={13} />Recent messages</span><IconButton type="button" aria-label="Refresh private chat activity" title="Refresh private chat activity" disabled={reading} onClick={() => void read()}><RefreshIcon size={13} animation={reading ? 'spin' : undefined} /></IconButton></header>
+  return <section className="mote-chat-activity" aria-label={group ? 'Group chat message activity' : 'Private chat message activity'} aria-busy={reading}>
+    <header><span><ChatIcon size={13} />{group ? 'Recent group requests' : 'Recent messages'}</span><IconButton type="button" aria-label={`Refresh ${kind} chat activity`} title={`Refresh ${kind} chat activity`} disabled={reading} onClick={() => void read()}><RefreshIcon size={13} animation={reading ? 'spin' : undefined} /></IconButton></header>
     {status ? <div className="mote-chat-activity__latest" role="status"><strong>{status.title}</strong><p>{status.detail}</p>{latest && currentNotice(latest) ? <p><strong>Current route notice</strong> · {currentNotice(latest)}</p> : null}</div>
-      : <p role="status">{reading ? 'Checking recent messages…' : !report ? 'Recent messages could not be checked.' : report.incoming ? 'No private messages in the current reading window.' : report.configuration?.connection ? 'Recent message records are unavailable.' : 'Choose a bot and save to start receiving private messages.'}</p>}
+      : <p role="status">{reading ? 'Checking recent messages…' : !report ? 'Recent messages could not be checked.' : report.incoming ? `No ${kind} messages in the current reading window.` : report.configuration?.connection ? 'Recent message records are unavailable.' : 'Choose a bot and save to start receiving messages.'}</p>}
     {issue ? <p className="mote-details__issue" role="status">{report ? 'Previously read status is kept. ' : ''}{issue}</p> : null}
     {report ? <details><summary>Message details{reading ? ' · refreshing' : ''}</summary>
       {rows.length ? <ol>{rows.map((row, index) => { const view = intakeLabel(row); return <li key={row.key}><strong>{index === 0 ? 'Latest' : 'Earlier'} · {view.title}</strong><p>{view.detail}</p>{currentNotice(row) ? <p><strong>Current route notice</strong> · {currentNotice(row)}</p> : null}{row.input.failureCode || row.code ? <code>{row.input.failureCode ?? row.code}</code> : null}</li> })}</ol> : null}
+      {group && report.publications.length ? <ul aria-label="Group reply delivery">{report.publications.flatMap(source => (source.effects ?? []).filter(effect => effect.kind === 'conversation').map((effect, index) => <li key={`${source.generationKey}:${index}`}>Group reply · {effect.receipt?.state === 'confirmed' ? 'Delivered to the group' : effect.state}</li>))}</ul> : null}
       {report.readiness.state === 'unavailable' ? <p>New conversation preparation is unavailable{report.readiness.code ? <code> · {report.readiness.code}</code> : '.'}</p> : null}
       {report.issues.length ? <p>Some observations are unavailable: {report.issues.join(', ')}.</p> : null}
       <p>Only the latest {report.limit} recorded intakes are checked. Saved settings do not confirm delivery.</p>

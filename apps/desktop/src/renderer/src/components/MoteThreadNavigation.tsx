@@ -6,10 +6,10 @@ export type MoteThreadCount = { value: number | null; more?: boolean; unavailabl
 export type MoteThreadCounts = Record<MoteThreadView, MoteThreadCount>
 export type MoteWorkingMember = { hostId: string; agentSessionId: string; title: string }
 export const emptyMoteThreadCounts = (): MoteThreadCounts => ({ work: { value: null }, private: { value: null }, group: { value: null }, members: { value: null } })
-const names = { work: '委派工作', private: '私聊', group: '群聊', members: '空间成员' }
-const units = { work: '项关联委派', private: '段独立私聊', group: '个已加入的群', members: '位空间成员' }
+const names = { work: '委派工作', private: '外部交互', group: 'Club', members: '空间成员' }
+const units = { work: '项关联委派', private: '条外部 Thread', group: '个 Club', members: '位空间成员' }
 export function moteThreadOptions(counts: MoteThreadCounts) {
-  return (['work', 'private', 'group', 'members'] as const).map(view => {
+  return (['work', 'group', 'private', 'members'] as const).map(view => {
     const count = counts[view]
     const coverage = count.value === null ? '数量尚未确认' : `${count.more ? '至少 ' : ''}${count.value} ${units[view]}`
     const description = coverage + (count.unavailable ? '；当前来源暂不可用，保留已确认数量' : count.more ? '；仍有未载入来源' : '')

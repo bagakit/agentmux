@@ -214,7 +214,7 @@ export function MoteDirectThreads({ mote, active, inline = false, read, readGrou
       }}>
         {latestPeer && <span aria-hidden="true" className="mote-direct-row__avatar">{face(latestPeer.moteId, latestPeer.name)}</span>}
         <span className="mote-direct-row__text">
-          <strong>{latestPeer ? latestPeer.name + ' · 私聊' : 'Mote 私聊'}</strong>
+          <strong>{latestPeer ? latestPeer.name + ' · 历史对话' : '历史 Mote 对话'}</strong>
           <span>{latest?.lastMessage?.body ?? (issue ? '读取待核对' : '查看私聊')}</span>
         </span>
         {latest?.lastMessage && status(latest.lastMessage) && <small>{status(latest.lastMessage)}</small>}

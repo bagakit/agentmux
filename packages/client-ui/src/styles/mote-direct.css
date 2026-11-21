@@ -10,9 +10,9 @@
 .mote-direct-entry .mote-direct-entry__summary {
   flex: 0 1 540px;
   min-width: 0;
-  min-height: 48px;
+  min-height: 44px;
   padding: 6px 10px;
-  background: var(--surface-2);
+  background: transparent;
 }
 
 @media (max-width: 540px) {

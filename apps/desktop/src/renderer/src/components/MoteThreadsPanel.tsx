@@ -14,7 +14,7 @@ import { useAppStore } from '../store'
 import { api } from '../lib/api'
 import { DesktopMoteThreadGroups } from './DesktopMoteGroup'
 import { MoteCooperation } from './MoteCooperation'
-import { MotePrivateThreads } from './MotePrivateConversations'
+import { MoteExternalThreads } from './MotePrivateConversations'
 import { FocusListLine } from './FocusListLine'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { copyMoteAddress } from '../lib/mote-address-copy'
@@ -92,7 +92,7 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
       }}>复制 thread 链接</button> : null}
       memberName={source => members.find(member => member.hostId === source.origin.hostId && member.agentSessionId === source.origin.recipientSessionId)?.regions.find(region => region.title)?.title ?? source.origin.recipientSessionId}
       onRefresh={() => work?.refresh()} onOlder={() => void work?.older()}
-      privateChats={visible => <MotePrivateThreads key={JSON.stringify(dialogue.target)} scope={scope} mote={dialogue.target}
+      privateChats={visible => <MoteExternalThreads key={JSON.stringify(dialogue.target)} scope={scope}
         active={visible} observe={observe} onCount={privateCount} />}
       groupThreads={visible => <DesktopMoteThreadGroups moteId={dialogue.target?.spaceId} active={visible} observe={observe} onCount={groupCount} />}
       members={{ count: null, content: visible => <MoteCooperation scope={scope} active={visible} presentation="threads" onSelect={onSelect} /> }} onOpenWork={source => openOriginal(source)} />

@@ -230,8 +230,8 @@ export function MoteWorkThreads({ page, issue, loading, visible, readWork, membe
   const tabs: TabOption<MoteThreadView>[] = [
     { value: 'work', panelId: panelId('work'), button: { id: tabId('work') }, label: <>委派工作<span>{events.length}</span></> },
   ]
-  if (privateChats) tabs.push({ value: 'private', panelId: panelId('private'), button: { id: tabId('private') }, label: '私聊' })
-  if (groupThreads) tabs.push({ value: 'group', panelId: panelId('group'), button: { id: tabId('group') }, label: '群聊' })
+  if (groupThreads) tabs.push({ value: 'group', panelId: panelId('group'), button: { id: tabId('group') }, label: 'Club' })
+  if (privateChats) tabs.push({ value: 'private', panelId: panelId('private'), button: { id: tabId('private') }, label: '外部交互' })
   if (members) tabs.push({ value: 'members', panelId: panelId('members'), button: { id: tabId('members'), 'data-attention': members.attention || undefined },
     label: <>空间成员{members.count === null ? null : <span>{members.count}</span>}</> })
   const toggle = (id: string) => {
@@ -256,8 +256,8 @@ export function MoteWorkThreads({ page, issue, loading, visible, readWork, membe
       </nav>
     </header>
     {issue && view === 'work' ? <p role="status" className="mote-conversation__issue">{issue} 原工作与输入仍保留。</p> : null}
-    {privateChats ? <div className="mote-threads__private" {...panelProps('private', '私聊')} hidden={view !== 'private'}>{privateChats(visible && view === 'private')}</div> : null}
-    {groupThreads ? <div className="mote-threads__group" {...panelProps('group', '群聊')} hidden={view !== 'group'}>{groupThreads(visible && view === 'group')}</div> : null}
+    {privateChats ? <div className="mote-threads__private" {...panelProps('private', '外部交互')} hidden={view !== 'private'}>{privateChats(visible && view === 'private')}</div> : null}
+    {groupThreads ? <div className="mote-threads__group" {...panelProps('group', 'Club')} hidden={view !== 'group'}>{groupThreads(visible && view === 'group')}</div> : null}
     {members ? <div className="mote-threads__members" {...panelProps('members', '空间成员')} hidden={view !== 'members'}>{members.content(visible && view === 'members')}</div> : null}
     <div className="mote-threads__work" {...(localTabs || members ? panelProps('work', '委派工作') : {})} hidden={view !== 'work'}>
     {discovering ? <p className="mote-threads__scope" role="status">在已载入的 {events.length} 项工作中查找{pending ? ` · ${pending} 项资料待核对` : ''}{page?.next ? ' · 可继续读取更早工作' : ''}</p> : null}
