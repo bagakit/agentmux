@@ -661,11 +661,12 @@ it('Goal freshness shows the original key times, keeps stale work visible and pa
   expect(goalFreshness({ ...complex, status: 'cancelled', updatedAt: now - 32 * day }, { ...fixed, historyDays: 60 }, now)).toMatchObject({
     stage: 'fresh', basis: { kind: 'last-saved' }, threshold: { stage: 'history', at: now + 28 * day, reached: false }
   })
+  const recordedAt = now - day
   const referredClosure = { ...complex, status: 'done' as const, closures: [{
     operationId: 'referenced-closeout', reason: 'Existing result verified', by: { kind: 'user' as const, id: 'reviewer' },
-    expectedUpdatedAt: now - day, recordedAt: now, originalAt: now - 60 * day
+    expectedUpdatedAt: now - 2 * day, recordedAt, originalAt: now - 60 * day, activityId: 'original-closure-activity'
   }] }
   expect(goalFreshness(referredClosure, fixed, now)).toMatchObject({
-    stage: 'history', basis: { kind: 'closed', at: now - 60 * day }, lifetime: { createdAt: complex.createdAt, endedAt: now }
+    stage: 'history', basis: { kind: 'closed', at: now - 60 * day }, lifetime: { createdAt: complex.createdAt, endedAt: recordedAt }
   })
 })

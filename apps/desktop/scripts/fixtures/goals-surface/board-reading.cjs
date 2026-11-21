@@ -35,8 +35,9 @@ function sample() {
       target: { hostId: 'workstation', agentSessionId: 'navigation-editor', runId: 'original-navigation-run', providerId: 'codex', workspacePath: '/workspace' },
       agentMuxNote: 'Advance the original workspace recovery plan.' }] }
   const advancing = { ...needsAdvance, id: 'advancing-workspace', title: 'Continue the restored workspace', supervisorSessionId: advanceReceipt.supervisorAgentSessionId, patrols: [advanceReceipt] }
-  const justClosedAt = Date.now() - 86_400_000
-  const retained = { ...base, id: 'retained-release', title: 'Close the previous release', status: 'done', updatedAt: justClosedAt,
+  const editedAfterCloseAt = Date.now()
+  const justClosedAt = editedAfterCloseAt - 86_400_000
+  const retained = { ...base, id: 'retained-release', title: 'Close the previous release', status: 'done', updatedAt: editedAfterCloseAt,
     closures: [{ operationId: 'release-closeout', reason: 'No further follow-up is needed.',
       by: { kind: 'user', id: 'owner' }, recordedAt: justClosedAt, expectedUpdatedAt: createdAt }] }
   const archived = { ...retained, id: 'archived-release', title: 'Check the older release record',
