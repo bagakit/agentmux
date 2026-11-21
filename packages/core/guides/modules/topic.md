@@ -17,6 +17,18 @@ unknown: neither `zoneId` decoding nor `directoryPath` hashing establishes it.
 A Mote display location is not its knowledge directory. Missing/unavailable sources stay
 explicit; do not replace a user's SOUL/Wiki or invent a parallel registry.
 
+## Confirm an earlier knowledge save
+
+Retain the original `topic inspect` identity and its Workspace root when opening a draft. Pass
+`--expected-resource FILE|-` to `topic knowledge read`, or include `expectedResource`
+in the existing JSON for `topic knowledge write`. Use `hostId`, `workspaceId`,
+`workspacePath`, `zoneId`, and `zonePath` (`directoryPath` from inspection).
+A successful bound reply returns the verified `resource`. A matching entry ID or
+body from a different resource cannot confirm an earlier save. The write still
+uses the original `expectedRevision`. Use `--entry-resources` on knowledge list or search
+to retain the resource observed with each returned Topic’s entries. A matching saved body
+is a current observation. Only the original write response certifies that submission.
+
 ## Read an original search observation
 
 `topic knowledge search` returns `observation.record.searchId` together with the original
