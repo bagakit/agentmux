@@ -26,7 +26,7 @@ afterEach(async () => {
     try { vi.restoreAllMocks() } catch (error) { errors.push(error) }
     try { vi.unstubAllEnvs() } catch (error) { errors.push(error) }
   }
-  if (errors.length) throw new AggregateError(errors, 'Continuity fixture cleanup failed.')
+  if (errors.length) throw new AggregateError(errors, `Continuity fixture cleanup failed: ${errors.map(String).join(' | ')}`)
 })
 it('validates exact supervision subjects and signal facts without narrowing real Runtime signal forms', () => {
   const operation: any = { operationId: 'root', agentSessionId: 'original-session', trigger: 'startup', policy: core.DEFAULT_AGENT_CONTINUITY_POLICY,
