@@ -1,16 +1,18 @@
 .profile-bookmarks { min-width: 0; }
-.profile-bookmarks__heading { display: flex; text-align: left; gap: 6px; align-items: center; width: 100%; padding: 0; border: 0; background: none; color: var(--text-1); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
+.profile-bookmarks__heading { display: flex; text-align: left; gap: 6px; align-items: center; width: 100%; padding: 0; border: 0; background: none; color: var(--text-1); font: inherit; font-size: var(--fs-body); font-weight: 600; cursor: pointer; }
 .profile-bookmarks__body { display: grid; gap: 10px; margin-top: 9px; min-width: 0; }
 .profile-bookmarks p { margin: 0; overflow-wrap: anywhere; }
 .profile-bookmarks button { font: inherit; cursor: pointer; }
 .profile-bookmarks button:disabled { opacity: .5; cursor: default; }
 .profile-bookmarks button:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
 .profile-bookmarks__actions, .profile-bookmarks__crumbs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 12px; min-width: 0; }
-.profile-bookmarks__actions button, .profile-bookmarks__crumbs button, .profile-bookmarks__receipt > button, .profile-bookmarks__browser > button, .profile-bookmarks__draft > button, .profile-bookmarks__issue button { padding: 2px 0; border: 0; background: none; color: var(--text-2); overflow-wrap: anywhere; text-align: left; }
+.profile-bookmarks__actions button:not(.agent-button), .profile-bookmarks__crumbs button, .profile-bookmarks__receipt > button, .profile-bookmarks__browser > button:not(.agent-button), .profile-bookmarks__draft > button, .profile-bookmarks__issue button { padding: 2px 0; border: 0; background: none; color: var(--text-2); overflow-wrap: anywhere; text-align: left; }
+.profile-bookmarks__library-actions { align-items: center; gap: var(--sp-2); }
+.profile-bookmarks__library-actions .agent-button, .profile-bookmarks__browser > .agent-button { min-height: 28px; padding: var(--sp-1) var(--sp-3); font-size: var(--fs-meta); text-align: center; white-space: normal; }
 .profile-bookmarks button:hover { color: var(--text-1); }
 .profile-bookmarks__crumbs { color: var(--text-3); font-size: 11px; gap: 4px; }
 .profile-bookmarks__browser { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: end; min-width: 0; }
-.profile-bookmarks label { display: grid; gap: 5px; min-width: 0; font-size: 11px; color: var(--text-3); }
+.profile-bookmarks label { display: grid; gap: 5px; min-width: 0; font-size: var(--fs-meta); color: var(--text-3); }
 .profile-bookmarks__browser label { flex: 1 1 200px; }
 .profile-bookmarks .ui-input { width: 100%; }
 .profile-bookmarks__list { list-style: none; margin: 0; padding: 0; display: grid; min-width: 0; }

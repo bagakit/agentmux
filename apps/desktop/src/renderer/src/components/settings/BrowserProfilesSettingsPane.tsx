@@ -39,6 +39,13 @@ const ThemeStatusSavedIcon = semanticIconComponent('status.saved')
 const ThemeStatusLoadingIcon = semanticIconComponent('status.loading')
 const ThemeObjectBrowserIcon = semanticIconComponent('object.browser')
 const ThemeNavigationNextIcon = semanticIconComponent('navigation.next')
+const PROFILE_SECTIONS = [
+  { id: 'access', label: 'Access & pages' },
+  { id: 'bookmarks', label: 'Bookmarks' },
+  { id: 'extensions', label: 'Extensions' },
+  { id: 'data', label: 'Data & network' },
+  { id: 'activity', label: 'Activity' }
+] as const
 
 /** The palette lives with the mark, so a chosen and an automatic Profile color can never drift apart. */
 export { PROFILE_HUES }
@@ -262,6 +269,7 @@ function ProfileEditor({ active, assignment, profile, textDrafts, revision, uses
   const name = useBrowserProfileTextEditor<HTMLInputElement>(profile, 'label', textDrafts, editName, () => setSaved(true))
   const notes = useBrowserProfileTextEditor<HTMLTextAreaElement>(profile, 'notes', textDrafts, false, () => setSaved(true))
   const nameFeedback = useId(), notesFeedback = useId()
+  const editor = useRef<HTMLElement>(null)
   useEffect(() => { if (editName) onNameEdited() }, [editName, onNameEdited])
   const [confirm, setConfirm] = useState<'delete' | null>(null)
   const recycleRevision = useRef(profile.revision)
@@ -293,9 +301,10 @@ function ProfileEditor({ active, assignment, profile, textDrafts, revision, uses
   }
   const blockedDelete = profile.isDefault ? 'The default Profile can’t be recycled' : uses.length ? `Used by ${uses.length} Browser${uses.length > 1 ? 's' : ''}` : null
   const open = uses.filter(use => use.state === 'open')
+  const showSection = (id: string) => editor.current?.querySelector<HTMLElement>(`[data-profile-section="${id}"]`)?.scrollIntoView({ block: 'start' })
 
   return (
-    <article className="browser-profile-editor" aria-label={profile.label}>
+    <article ref={editor} className="browser-profile-editor" aria-label={profile.label}>
       <header className="browser-profile-editor__identity">
         <button ref={markButton} type="button" className="browser-profile-editor__mark" aria-label={`Color for ${profile.label}`} aria-expanded={hues}
           onClick={() => setHues(value => !value)}><ProfileMark assignment={assignment} profile={profile} size="large" /></button>
@@ -364,7 +373,12 @@ function ProfileEditor({ active, assignment, profile, textDrafts, revision, uses
 
       <BrowserProfileOrganization profile={profile} folders={folders} revision={revision} busy={busy !== null} run={run} onEdit={commit} />
 
-      <section className="browser-profile-editor__section" aria-label="Agents">
+      <nav className="browser-profile-editor__section-nav" aria-label="Profile sections">
+        <span>Jump to</span>
+        <div>{PROFILE_SECTIONS.map(section => <button key={section.id} type="button" onClick={() => showSection(section.id)}>{section.label}</button>)}</div>
+      </nav>
+
+      <section className="browser-profile-editor__section" aria-label="Agents" data-profile-section="access">
         <h4>Agents</h4>
         <label className="browser-automation-toggle browser-profile-editor__agents">
           <Switch checked={profile.agentAccess !== false} disabled={busy !== null}
@@ -394,26 +408,28 @@ function ProfileEditor({ active, assignment, profile, textDrafts, revision, uses
       </section>
 
       <ProfileSites profile={profile} />
-      <BrowserProfileBookmarks profile={profile} active={active} />
-      <BrowserProfileExtensions profile={profile} />
-      <BrowserProfileCookieFiles profile={profile} active={active} />
+      <div className="browser-profile-editor__anchor" data-profile-section="bookmarks"><BrowserProfileBookmarks profile={profile} active={active} /></div>
+      <div className="browser-profile-editor__anchor" data-profile-section="extensions"><BrowserProfileExtensions profile={profile} /></div>
+      <div className="browser-profile-editor__group" data-profile-section="data">
+        <BrowserProfileCookieFiles profile={profile} active={active} />
 
-      <details className="browser-profile-editor__advanced">
-        <summary>Network and device settings<small>{browserProfileEnvironmentDescription(profile)}</small></summary>
-        <p className="browser-profile-editor__quiet">Optional settings for this environment. Existing settings stay in effect when this section is closed.</p>
-        <ProfileEnvironmentEditor profile={profile} />
+        <details className="browser-profile-editor__advanced">
+          <summary>Network and device settings<small>{browserProfileEnvironmentDescription(profile)}</small></summary>
+          <p className="browser-profile-editor__quiet">Optional settings for this environment. Existing settings stay in effect when this section is closed.</p>
+          <ProfileEnvironmentEditor profile={profile} />
 
-        {/* The editor is already keyed by Profile, so each section starts fresh per Profile without a key of its own. */}
-        <ProfileNetworkRoute profile={profile} proxy={proxies.find(proxy => proxy.id === profile.proxyBinding?.proxyId)} baselineRefresh={baselineRefresh} openBrowsers={open.length} run={run} />
-        {profile.network?.mode === 'proxy' ? <ProfileProxySignIn profile={profile} /> : null}
+          {/* The editor is already keyed by Profile, so each section starts fresh per Profile without a key of its own. */}
+          <ProfileNetworkRoute profile={profile} proxy={proxies.find(proxy => proxy.id === profile.proxyBinding?.proxyId)} baselineRefresh={baselineRefresh} openBrowsers={open.length} run={run} />
+          {profile.network?.mode === 'proxy' ? <ProfileProxySignIn profile={profile} /> : null}
 
-        {/* A reading belongs to the route and check address that produced it, including late results. */}
-        <ProfileExitCheck key={JSON.stringify([profile.network ?? null, exitCheckUrl])} profile={profile} address={exitCheckUrl} />
-        <ProfileNetworkDiagnostics profile={profile} />
+          {/* A reading belongs to the route and check address that produced it, including late results. */}
+          <ProfileExitCheck key={JSON.stringify([profile.network ?? null, exitCheckUrl])} profile={profile} address={exitCheckUrl} />
+          <ProfileNetworkDiagnostics profile={profile} />
 
-      </details>
+        </details>
+      </div>
 
-      <section className="browser-profile-editor__section" aria-label="Observed activity">
+      <section className="browser-profile-editor__section" aria-label="Observed activity" data-profile-section="activity">
         <h4>Observed activity</h4>
         <p className="browser-profile-editor__quiet">Last observed use: {profile.activity
           ? <time dateTime={Number.isFinite(new Date(profile.activity.lastUsedAt).getTime()) ? new Date(profile.activity.lastUsedAt).toISOString() : undefined}>{new Date(profile.activity.lastUsedAt).toLocaleString()}</time> : 'Unknown'}</p>

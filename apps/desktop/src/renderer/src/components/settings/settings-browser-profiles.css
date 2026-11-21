@@ -22,6 +22,16 @@
 .browser-profiles-settings__service button { border: 0; padding: 0; background: transparent; color: var(--text-2); text-decoration: underline; cursor: pointer; font: inherit; }
 
 .browser-profile-editor { display: flex; flex-direction: column; gap: var(--sp-5); padding-bottom: var(--sp-6); }
+.browser-profile-editor__section-nav { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--sp-3); min-width: 0; padding: var(--sp-2); border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface-1); }
+.browser-profile-editor__section-nav > span { flex: none; padding-inline: var(--sp-1); color: var(--text-3); font-size: var(--fs-meta); }
+.browser-profile-editor__section-nav > div { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.browser-profile-editor__section-nav > div::-webkit-scrollbar { display: none; }
+.browser-profile-editor__section-nav button { flex: none; min-height: 28px; padding: 0 var(--sp-2); border: 0; border-radius: var(--radius-sm); color: var(--text-2); background: transparent; font: inherit; font-size: var(--fs-meta); cursor: pointer; }
+.browser-profile-editor__section-nav button:hover { color: var(--text); background: var(--wash-1); }
+.browser-profile-editor__section-nav button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+.browser-profile-editor__anchor, .browser-profile-editor__group { min-width: 0; }
+.browser-profile-editor__group { display: grid; gap: var(--sp-5); }
+.browser-profile-editor [data-profile-section] { scroll-margin-top: 54px; }
 .settings-browser-profiles .settings-resource-split { gap: var(--sp-6); padding-top: var(--sp-2); }
 .settings-browser-profiles .settings-resource-editor { padding-left: var(--sp-5); padding-inline-end: var(--sp-6); border-left: 1px solid var(--line-soft); scrollbar-gutter: stable; }
 .browser-profile-editor__identity { display: flex; align-items: center; gap: var(--sp-4); min-height: 48px; }
@@ -184,6 +194,7 @@
 .browser-profile-library code { font-size: var(--fs-meta); color: var(--text-3); }
 .settings-resource-library[aria-multiselectable='true'] .settings-resource-row { cursor: pointer; }
 @container settings-resource (width < 720px) {
+  .browser-profile-editor__section-nav > span { display: none; }
   .settings-browser-profiles[data-resource-view='editor'] .browser-profile-library { display: none; }
   .settings-browser-profiles[data-resource-view='library'] .browser-profile-library { flex: 1; }
   .settings-browser-profiles .settings-resource-editor { padding-left: 0; border-left: 0; }

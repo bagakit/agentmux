@@ -1,5 +1,5 @@
 .profile-cookie-files { min-width: 0; }
-.profile-cookie-files__heading { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; border: 0; background: none; color: var(--text-1); font: inherit; font-size: 11px; font-weight: 600; text-align: left; cursor: pointer; }
+.profile-cookie-files__heading { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0; border: 0; background: none; color: var(--text-1); font: inherit; font-size: var(--fs-body); font-weight: 600; text-align: left; cursor: pointer; }
 .profile-cookie-files__body { display: grid; gap: 11px; margin-top: 9px; min-width: 0; }
 .profile-cookie-files p { margin: 0; overflow-wrap: anywhere; }
 .profile-cookie-files__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 9px; min-width: 0; }

@@ -1,4 +1,5 @@
 import { NativeSelect, TextInput } from '@agentmux/client-ui/input'
+import { Button } from '@agentmux/client-ui/components/Button'
 import { useEffect, useRef, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -70,11 +71,11 @@ export function BrowserProfileExtensions({ profile }: { profile: BrowserProfileS
     </button>
     {open ? <div className="browser-profile-extensions__body">
       <p className="browser-profile-editor__quiet">Approved packages run only in this Profile. Host support varies; loaded does not mean every Chrome API works.</p>
-      <div className="browser-profile-extensions__actions">
-        <button type="button" disabled={busy} onClick={() => void run(() => choose('package'))}><ExtensionIcon size={13} /> Add package…</button>
-        <button type="button" disabled={busy} onClick={() => { setOnlineExtensionId(undefined); setOnline(value => !value) }} aria-expanded={online}>From URL…</button>
-        <button type="button" disabled={busy} onClick={() => void run(() => choose('directory'))}>Unpacked directory…</button>
-        <button type="button" disabled={busy} onClick={() => void run(refresh)} aria-label="Refresh extension load state"><RefreshIcon size={13} /></button>
+      <div className="browser-profile-extensions__actions browser-profile-extensions__library-actions">
+        <Button disabled={busy} onClick={() => void run(() => choose('package'))}><ExtensionIcon size={13} /> Add package…</Button>
+        <Button disabled={busy} onClick={() => { setOnlineExtensionId(undefined); setOnline(value => !value) }} aria-expanded={online}>From URL…</Button>
+        <Button disabled={busy} onClick={() => void run(() => choose('directory'))}>Unpacked directory…</Button>
+        <Button disabled={busy} onClick={() => void run(refresh)} aria-label="Refresh extension load state"><RefreshIcon size={13} /></Button>
       </div>
       {online ? <form className="browser-profile-extensions__online" aria-label="Prepare online extension" onSubmit={event => { event.preventDefault(); void run(prepareOnline) }}>
         {onlineExtensionId ? <strong>Update the selected extension</strong> : null}

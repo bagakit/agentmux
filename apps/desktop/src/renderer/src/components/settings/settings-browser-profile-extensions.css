@@ -1,10 +1,12 @@
 .browser-profile-extensions__heading { display: flex; align-items: center; gap: 7px; width: 100%; padding: 0; border: 0; background: none; color: var(--text-1); text-align: left; cursor: pointer; }
-.browser-profile-extensions__title { font-size: 11px; font-weight: 600; color: var(--text-1); }
+.browser-profile-extensions__title { font-size: var(--fs-body); font-weight: 600; color: var(--text-1); }
 .browser-profile-extensions__heading > span:last-child { color: var(--text-3); }
 .browser-profile-extensions__body { display: grid; gap: 9px; margin-top: 8px; min-width: 0; }
 .browser-profile-extensions p { margin: 0; overflow-wrap: anywhere; }
 .browser-profile-extensions__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; }
-.browser-profile-extensions__actions button { display: inline-flex; align-items: center; gap: 4px; padding: 3px 0; border: 0; background: none; color: var(--text-2); cursor: pointer; font: inherit; }
+.browser-profile-extensions__actions button:not(.agent-button), .browser-profile-extensions__issue button { display: inline-flex; align-items: center; gap: 4px; padding: 3px 0; border: 0; background: none; color: var(--text-2); cursor: pointer; font: inherit; }
+.browser-profile-extensions__library-actions { gap: var(--sp-2); }
+.browser-profile-extensions__library-actions .agent-button { min-height: 28px; padding: var(--sp-1) var(--sp-3); font-size: var(--fs-meta); white-space: normal; }
 .browser-profile-extensions button:hover { color: var(--text-1); }
 .browser-profile-extensions button:disabled { opacity: .5; cursor: default; }
 .browser-profile-extensions button:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; border-radius: 3px; }

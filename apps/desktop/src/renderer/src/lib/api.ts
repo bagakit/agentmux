@@ -15,6 +15,7 @@ import { createConversationLandmarksApi } from './conversation-landmarks-api'
 import { createRendererNotebookObservation } from './notebook-observation-api'
 import { serializeThemeFile } from '@agentmux/client-ui/theme'
 import { mintObjectId } from '@agentmux/core/object-id'
+import { browserProfileCreationCanonical, type BrowserProfileCreationInspection } from '@agentmux/core/control'
 import { deriveAgentSessionId } from '@agentmux/core/agent-session-id'
 import { unwrapSessionInputWriteResult, unwrapSessionInputOperationResult } from '../../../shared/session-input-result'
 import { applyNotebookChange, emptyNotebookState, type NotebookObservation } from '@agentmux/core/notebook-catalog'
@@ -365,6 +366,7 @@ const mockDefaultBrowserProfile: BrowserProfileSummary = {
   source: null
 }
 let mockBrowserProfiles: BrowserProfileSummary[] = [mockDefaultBrowserProfile]
+const mockBrowserProfileCreations = new Map<string, BrowserProfileCreationInspection>()
 // Preview-only proxy sign-ins, user names only, exactly what the real Main hands back.
 const mockProxySignIns = new Map<string, string>()
 // Preview-only sites with sign-ins per Profile, so the clear flow can be seen without a real session.
@@ -1477,7 +1479,28 @@ const mockApi: AgentMuxDesktopApi = {
       return structuredClone(browser)
     },
     confirmProfileCreation: async () => { throw new Error('Original creation confirmation requires the connected Desktop owner.') },
-    createProfileIdentity: async () => { throw new Error('Profile identity creation requires the connected Desktop owner.') },
+    createProfileIdentity: async input => {
+      if (input.operation !== 'browser.profile.create') throw new Error('This preview creates new Profiles only; other library assets require the connected Desktop owner.')
+      const actor = { kind: 'user', id: 'preview-user', verified: true } as const
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(browserProfileCreationCanonical({ actor, input })))
+      const requestDigest = 'sha256:' + [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('')
+      const previous = mockBrowserProfileCreations.get(input.operationId)
+      if (previous) {
+        if (previous.receipt?.requestDigest !== requestDigest) throw new Error('This preview Profile creation operation belongs to another request.')
+        return { revision: mockBrowserProfileRevision, creation: { ...previous, durability: 'confirmed' as const, confirmation: 'current-metadata-sync' as const } }
+      }
+      const label = input.label.trim()
+      if (!label) throw new Error('Profile name cannot be empty.')
+      const committedAt = Date.now(), id = mintObjectId()
+      const profile: BrowserProfileSummary = { revision: mintObjectId(), id, label, createdAt: committedAt, isDefault: false, source: null }
+      const creation: BrowserProfileCreationInspection = { operationId: input.operationId,
+        receipt: { operationId: input.operationId, actor, action: input.operation, requestDigest, createdId: id, createdKind: 'profile', committedAt },
+        current: { state: 'present', createdId: id }, durability: 'confirmed', confirmation: 'original-write' }
+      mockBrowserProfiles = [...mockBrowserProfiles, profile]
+      mockBrowserProfileCreations.set(input.operationId, creation)
+      publishMockBrowserProfiles()
+      return { revision: mockBrowserProfileRevision, creation }
+    },
     inspectProfileCreation: async () => { throw new Error('Original Profile creation receipts require the connected Desktop owner.') },
     saveProxy: async () => { throw new Error('Proxy library editing needs the connected Desktop Profile owner.') },
     deleteProxy: async () => { throw new Error('Proxy library editing needs the connected Desktop Profile owner.') },
