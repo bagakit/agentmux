@@ -8,7 +8,8 @@ import { createHash } from 'node:crypto'
 const sourceProof = process.env.AGENTMUX_SOURCE_EXPORT_LOADED
 
 /** A real second Host-side process consumes the current adapter/SDK, never shipping dist. */
-export async function runDesktopStorageHostProbe(directory: string, socket: string, restoreMembers?: import('@agentmux/core').RecoveryRestoreMember[]) {
+export async function runDesktopStorageHostProbe(directory: string, socket: string, restoreMembers?: import('@agentmux/core').RecoveryRestoreMember[],
+  pause?: { receipt: string; proceed: string }) {
   const { build, transform } = createRequire(resolve('packages/core/package.json'))('esbuild') as typeof import('esbuild')
   const shim = join(directory, 'source-core.mjs'), worker = join(directory, 'host-source.mjs'), output = join(directory, 'host-cut')
   await mkdir(output)
@@ -16,12 +17,25 @@ export async function runDesktopStorageHostProbe(directory: string, socket: stri
   const input = restoreMembers ? join(directory, 'restore-members.json') : undefined
   if (input) await writeFile(input, JSON.stringify(restoreMembers), { mode: 0o600 })
   await build({ stdin: { resolveDir: process.cwd(), contents: `
-    import {readFile} from 'node:fs/promises';
+    import {readFile,writeFile} from 'node:fs/promises';
+    import {existsSync} from 'node:fs';
     import {createDesktopStorageRecoverySource} from './apps/host/src/desktop-storage-recovery.ts';
     import {connectAgentMuxRpc} from './packages/core/src/public-rpc-client.ts';
-    const source=createDesktopStorageRecoverySource(()=>connectAgentMuxRpc({endpoint:{transport:'unix',path:process.argv[2]}}));
+    const pause=${JSON.stringify(pause)};
+    const source=createDesktopStorageRecoverySource(async()=>{
+      const client=await connectAgentMuxRpc({endpoint:{transport:'unix',path:process.argv[2]}});
+      if(!pause)return client;
+      return {dispose:()=>client.dispose(),call:async(...parameters)=>{
+        const result=await client.call(...parameters);
+        if(parameters[0]==='storage.source.capture'||parameters[0]==='storage.source.prepare'){
+          await writeFile(pause.receipt,JSON.stringify(result),{mode:0o600});
+          while(!existsSync(pause.proceed))await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        return result;
+      }};
+    });
     const result=process.argv[4]?await source.prepareRestore(JSON.parse(await readFile(process.argv[4],'utf8')),process.argv[3]):await source.capture(process.argv[3]);
-    const outcomes=result.state==='prepared'?await Promise.all(result.members.map(m=>source.restoreMissing(m))):[];
+    const outcomes=result.state==='prepared'&&!pause?await Promise.all(result.members.map(m=>source.restoreMissing(m))):[];
     process.stdout.write(JSON.stringify({pid:process.pid,result,outcomes,bodies:await Promise.all((result.members??[]).map(m=>readFile(m.file,'utf8')))}));
   ` }, outfile: worker, bundle: true, platform: 'node', format: 'esm', logLevel: 'silent',
     alias: { '@agentmux/core': shim },

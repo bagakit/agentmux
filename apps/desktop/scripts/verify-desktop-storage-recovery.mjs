@@ -47,11 +47,21 @@ function run(label, { mode = 'owner', mutation, test, expected } = {}) {
 }
 run('baseline')
 run('native-main-host', { mode: 'native' })
-run('copy-in-writer', { mutation: 'copy-in-writer', test: 'held read-only clone', expected: 'held read-only clone' })
+run('copy-in-writer', { mutation: 'copy-in-writer', test: 'held SQLite backup', expected: 'held SQLite backup' })
 run('leave-export', { mutation: 'leave-export', test: 'exports exact original Main members', expected: 'exports exact original Main members' })
 run('repeated-copy', { mutation: 'repeated-copy', test: 'Host polling inspects', expected: 'Host polling inspects' })
 run('disconnect-main-source', { mode: 'native', mutation: 'disconnect-main-source', expected: 'registered Main source export' })
 run('child-gap-unscoped', { mutation: 'child-gap-unscoped', test: 'child owner gap', expected: 'child owner gap' })
+for (const [mutation, test] of [
+  ['omit-wal-revision', 'detects an original WAL-only write'],
+  ['publish-before-lease', 'withholds paths when their original lease'],
+  ['reclaim-live-lease', 'new Main preserves a live second-process Host lease'],
+  ['retain-expired-lease', 'new Main preserves a live second-process Host lease'],
+  ['retain-unpublished-export', 'new Main preserves a live second-process Host lease'],
+  ['release-wrong-capture-lease', 'exports exact original Main members'],
+  ['throw-export-release-failure', 'keeps the original Host result'],
+  ['return-retiring-export', 'retires an exact']
+]) run(mutation, { mutation, test, expected: test })
 run('restored')
 run('native-restored', { mode: 'native' })
 writeFileSync(join(evidence, 'verification.json'), JSON.stringify({ schema: 'agentmux.desktop-source-exports.v1', passed: true, root, phases,

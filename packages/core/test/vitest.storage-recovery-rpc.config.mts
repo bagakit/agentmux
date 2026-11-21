@@ -10,7 +10,7 @@ export default defineConfig({
     const edits: Record<string, [string, string, string]> = {
       'source-user-guard': ['public-rpc-service.ts', "context.transport !== 'unix'", 'false'],
       'source-frozen-target': ['storage-recovery-rpc.ts', 'member.target !== before.target', 'false'],
-      'source-prepare-dispatch': ['public-rpc-service.ts', "await exports.prepare(captureId, (input as StorageRecoveryParamsMap['storage.source.prepare']).members)", "({captureId, result: {state: 'prepared', members: (input as StorageRecoveryParamsMap['storage.source.prepare']).members}})"]
+      'source-prepare-dispatch': ['public-rpc-service.ts', "await exports.prepare(captureId, (input as StorageRecoveryParamsMap['storage.source.prepare']).members)", "({captureId, leaseId: '121212121212', result: {state: 'prepared', members: (input as StorageRecoveryParamsMap['storage.source.prepare']).members}})"]
     }
     let code = source, mutationId = mutation
     const candidate = process.env.AGENTMUX_STORAGE_RPC_MUTANT ? JSON.parse(process.env.AGENTMUX_STORAGE_RPC_MUTANT) : undefined

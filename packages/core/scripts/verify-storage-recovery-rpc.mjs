@@ -68,7 +68,9 @@ const mutations = [
   { id: 'accept-another-generation', path: codec, pattern: 'rejects a traversal generation', edit: source => replace(source,
     "method === 'storage.backup.inspect' && result.generationId !== (params as StorageRecoveryParamsMap['storage.backup.inspect']).generationId", 'false') },
   { id: 'accept-another-source-capture', path: codec, pattern: 'rejects a traversal generation', edit: source => replace(source,
-    "p.captureId !== (params as StorageRecoveryParamsMap['storage.source.capture']).captureId || ", '') }
+    "p.captureId !== (params as StorageRecoveryParamsMap['storage.source.capture']).captureId || ", '') },
+  { id: 'accept-unfenced-release', path: codec, pattern: 'rejects a traversal generation', edit: source => replace(source,
+    'if (!isObjectId(value.leaseId))', 'if (false)') }
 ]
 const asset = join(root, 'packages/core/dist/control-endpoint-listener-worker.js')
 let previousAsset
@@ -94,7 +96,7 @@ try {
   }
   const restored = await tests('restored'); green(restored); receipt.tests.push(restored)
   for (const [path, source] of sources) if (await readFile(join(root, path), 'utf8') !== source) throw Error('Source was not restored: ' + path)
-  receipt.verdict = 'pass'; console.log('restored: 54/54; 6/6 causal mutations rejected')
+  receipt.verdict = 'pass'; console.log('restored: 54/54; ' + receipt.mutations.length + '/' + mutations.length + ' causal mutations rejected')
 } catch (error) { receipt.verdict = 'fail'; receipt.failure = error.stack ?? String(error); process.exitCode = 1; console.error(receipt.failure) }
 finally {
   if (previousAsset) await writeFile(asset, previousAsset); else await rm(asset, { force: true })

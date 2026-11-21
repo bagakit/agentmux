@@ -26,16 +26,19 @@ const localUser: AgentMuxRpcCallContext = { transport: 'unix', principal: { kind
 const sample: RecoveryGeneration = { generationId: 'original-generation', namespace: 'original-namespace', createdAt: 1,
   memberCount: 1, gaps: [{ sourceId: 'an-owner', memberId: 'original\nfile', code: 'RECOVERY_SOURCE_CHANGED' }], manifestHash: 'a'.repeat(64) }
 const methods = Object.keys(STORAGE_RECOVERY_METHODS) as StorageRecoveryMethod[]
+const leaseId = '121212121212'
+const exportLease = { captureId: 'original-capture', leaseId }
 const originalMember = { id: 'original-member', file: '/private/original-export/member', target: '/private/original-source', kind: 'file' as const, capturedAt: 1, sha256: 'a'.repeat(64), operationId: 'original-operation' }
 const input = (method: StorageRecoveryMethod) => method === 'storage.backup.inspect' ? { generationId: sample.generationId }
   : method === 'storage.source.prepare' ? { captureId: 'original-capture', members: [originalMember] }
   : method === 'storage.source.restore' ? { member: originalMember }
-  : method === 'storage.source.capture' || method === 'storage.source.release' ? { captureId: 'original-capture' }
+  : method === 'storage.source.release' ? exportLease
+  : method === 'storage.source.capture' ? { captureId: 'original-capture' }
   : method === 'storage.restore.preflight' ? { operationId: 'original-operation', generationId: sample.generationId, manifestHash: sample.manifestHash }
   : method === 'storage.restore.apply' || method === 'storage.restore.inspect' ? { operationId: 'original-operation' }
   : method === 'storage.backup.import' ? { sourcePath: '/private/original.sqlite', sha256: 'a'.repeat(64) } : {}
-function exportPort() { return { inspect: vi.fn(async () => ({ revision: 'original-revision' })), capture: vi.fn(async (captureId: string) => ({ captureId, revision: 'original-revision',
-  members: [{ id: 'original-member', file: '/private/original-export/member', target: '/private/original-source', kind: 'file' as const, capturedAt: 1 }], gaps: [] })), release: vi.fn(async () => ({ released: true })), prepare: vi.fn(async (captureId: string, members: typeof originalMember[]) => ({ captureId, result: { state: 'prepared' as const, members } })), restore: vi.fn(async () => 'restored' as const) } }
+function exportPort() { return { inspect: vi.fn(async () => ({ revision: 'original-revision' })), capture: vi.fn(async (captureId: string) => ({ captureId, leaseId, revision: 'original-revision',
+  members: [{ id: 'original-member', file: '/private/original-export/member', target: '/private/original-source', kind: 'file' as const, capturedAt: 1 }], gaps: [] })), release: vi.fn(async () => ({ released: true })), prepare: vi.fn(async (captureId: string, members: typeof originalMember[]) => ({ captureId, leaseId, result: { state: 'prepared' as const, members } })), restore: vi.fn(async () => 'restored' as const) } }
 const operation = { operationId: 'original-operation', generationId: sample.generationId, manifestHash: sample.manifestHash, state: 'prepared' as const, items: [] }
 function port() { return { restorePreflight: vi.fn(async () => operation), restoreApply: vi.fn(async () => operation), restoreInspect: vi.fn(async () => operation), importSessionBackup: vi.fn(async () => sample), capture: vi.fn(async () => sample), list: vi.fn(async () => [sample]), inspect: vi.fn(async () => sample),
   status: vi.fn(() => ({ state: 'idle' as const, lastGeneration: sample, pending: false, issue: null })) } }
@@ -44,7 +47,7 @@ it.each(methods)('registers %s once with typed params, source CLI discovery and 
   expect(isAgentMuxRpcMethod(method)).toBe(true)
   expect(AGENTMUX_CLI_COMMANDS.filter(value => value.method === method)).toHaveLength(1)
   const data = join(namespace, 'maintenance.json'); await writeFile(data, JSON.stringify(input(method)), { mode: 0o600 })
-  const invocation = await parseAgentMuxCliInvocation([...method.split('.'), ...(method === 'storage.source.prepare' || method === 'storage.source.restore' ? ['--input', data] : []), ...(method === 'storage.restore.preflight' || method === 'storage.backup.import' ? ['--data', data] : method === 'storage.restore.apply' || method === 'storage.restore.inspect' ? ['--operation', 'original-operation'] : []), ...(method === 'storage.backup.inspect' ? ['--generation', sample.generationId] : method === 'storage.source.capture' || method === 'storage.source.release' ? ['--capture', 'original-capture'] : [])])
+  const invocation = await parseAgentMuxCliInvocation([...method.split('.'), ...(method === 'storage.source.prepare' || method === 'storage.source.restore' ? ['--input', data] : []), ...(method === 'storage.restore.preflight' || method === 'storage.backup.import' ? ['--data', data] : method === 'storage.restore.apply' || method === 'storage.restore.inspect' ? ['--operation', 'original-operation'] : []), ...(method === 'storage.backup.inspect' ? ['--generation', sample.generationId] : method === 'storage.source.capture' || method === 'storage.source.release' ? ['--capture', 'original-capture'] : []), ...(method === 'storage.source.release' ? ['--lease', leaseId] : [])])
   expect(invocation.params).toEqual(input(method))
   expect(agentMuxCommandHelp(method)).toContain('amux storage --skill')
   expect(agentMuxCliModuleCatalog().find(value => value.root === 'storage')?.summary).not.toContain('unavailable')
@@ -85,7 +88,8 @@ it.each(['http-user', 'relay-user', 'unix-device', 'no-principal', 'agent-caller
 it('keeps an absent original owner unavailable and respects current authority cancellation', async () => {
   const forwardControl = vi.fn(), missing = new AgentMuxRpcService({ forwardControl })
   await expect(missing.call('storage.backup.create', {}, localUser)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
-  for (const method of ['storage.source.capture', 'storage.source.release'] as const) await expect(missing.call(method, { captureId: 'original-capture' }, localUser)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  await expect(missing.call('storage.source.capture', { captureId: 'original-capture' }, localUser)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+  await expect(missing.call('storage.source.release', exportLease, localUser)).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
   expect(forwardControl).not.toHaveBeenCalled()
   const owner = port(), service = new AgentMuxRpcService({ storageRecovery: owner }), controller = new AbortController()
   const revoked = Object.assign(new Error('original user revoked'), { code: 'CONTROL_PERMISSION_DENIED' })
@@ -101,14 +105,16 @@ it('rejects a traversal generation, malformed owner data and a receipt for anoth
   expect(() => parseStorageRecoveryResult('storage.backup.create', malformed, {})).toThrow()
   expect(() => parseStorageRecoveryResult('storage.backup.create', { generation: { ...sample, target: '/unapproved' } }, {})).toThrow()
   expect(() => parseStorageRecoveryResult('storage.backup.inspect', { generation: sample }, { generationId: 'another-generation' })).toThrow()
-  const exported = { captureId: 'original-capture', revision: 'original-revision', members: [{ id: 'one', file: '/private/export', target: '/private/source', kind: 'file', capturedAt: 1 }], gaps: [] }
+  const exported = { ...exportLease, revision: 'original-revision', members: [{ id: 'one', file: '/private/export', target: '/private/source', kind: 'file', capturedAt: 1 }], gaps: [] }
   expect(() => parseStorageRecoveryResult('storage.source.capture', exported, { captureId: 'another-capture' })).toThrow()
   expect(() => parseStorageRecoveryResult('storage.source.capture', { ...exported, members: [{ ...exported.members[0], file: '../unapproved' }] }, { captureId: 'original-capture' })).toThrow()
+  expect(() => parseStorageRecoveryParams('storage.source.release', { captureId: exportLease.captureId })).toThrow()
+  expect(() => parseStorageRecoveryParams('storage.source.release', { ...exportLease, leaseId: '../export' })).toThrow()
 })
 
 it('preserves an optional original file revision without manufacturing it or accepting digest/ACK authority', () => {
   const member = { id: 'original', file: '/private/export', target: '/private/source', kind: 'file', capturedAt: 1 }
-  const plain = { captureId: 'original-capture', revision: 'original-source', members: [member], gaps: [] }, key = { captureId: 'original-capture' }
+  const plain = { ...exportLease, revision: 'original-source', members: [member], gaps: [] }, key = { captureId: 'original-capture' }
   expect(parseStorageRecoveryResult('storage.source.capture', plain, key)).toEqual(plain)
   const original = { ...plain, members: [{ ...member, revision: 'device:inode:size:mtime:ctime' }] }
   expect(parseRpcNativeResult('storage.source.capture', original, key)).toEqual(original)
@@ -152,9 +158,9 @@ it('exports and releases only the exact private local source capture over the re
   const inspect = vi.fn(async () => { const stat = await lstat(source); return { revision: JSON.stringify([stat.ino, stat.size, stat.mtimeMs]) } })
   const capture = vi.fn(async (captureId: string) => {
     await writeFile(file, await readFile(source), { mode: 0o600 })
-    return { captureId, revision: 'original-source-revision', members: [{ id: 'original-member', file, target: source, kind: 'file' as const, capturedAt: 1, revision: 'original-file-stamp' }], gaps: [] }
+    return { captureId, leaseId, revision: 'original-source-revision', members: [{ id: 'original-member', file, target: source, kind: 'file' as const, capturedAt: 1, revision: 'original-file-stamp' }], gaps: [] }
   })
-  const release = vi.fn(async (captureId: string) => { expect(captureId).toBe('original-capture'); await rm(file); return { released: true } })
+  const release = vi.fn(async (lease: typeof exportLease) => { expect(lease).toEqual(exportLease); await rm(file); return { released: true } })
   const server = new AgentMuxControlServer({ socketPath: socket, storageRecoveryExports: { inspect, capture, release,
     prepare: exportPort().prepare, restore: exportPort().restore } })
   try {
@@ -166,10 +172,11 @@ it('exports and releases only the exact private local source capture over the re
     await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
     const exported = await runStorageSourceCli(root, socket, ['storage', 'source', 'capture', '--capture', 'original-capture'])
     expect(exported.code, exported.stderr + exported.stdout).toBe(0)
-    expect(JSON.parse(exported.stdout).result).toMatchObject({ captureId: 'original-capture', members: [{ file, target: source, revision: 'original-file-stamp' }] })
+    const receipt = JSON.parse(exported.stdout).result
+    expect(receipt).toMatchObject({ ...exportLease, members: [{ file, target: source, revision: 'original-file-stamp' }] })
     expect(exported.stdout).not.toContain(body)
     expect(await readFile(file, 'utf8')).toBe(body)
-    const released = await runStorageSourceCli(root, socket, ['storage', 'source', 'release', '--capture', 'original-capture'])
+    const released = await runStorageSourceCli(root, socket, ['storage', 'source', 'release', '--capture', receipt.captureId, '--lease', receipt.leaseId])
     expect(released.code, released.stderr + released.stdout).toBe(0)
     expect(JSON.parse(released.stdout).result).toEqual({ released: true })
     expect(await readFile(source, 'utf8')).toBe(body)
@@ -188,7 +195,7 @@ it('prepares and restores exact original source members through real Unix CLI wi
     await writeFile(restoring, JSON.stringify(input('storage.source.restore')), { mode: 0o600 })
     const prepared = await runStorageSourceCli(root, socket, ['storage', 'source', 'prepare', '--input', preparing])
     expect(prepared.code, prepared.stderr).toBe(0)
-    expect(JSON.parse(prepared.stdout).result).toEqual({ captureId: 'original-capture', result: { state: 'prepared', members: [originalMember] } })
+    expect(JSON.parse(prepared.stdout).result).toEqual({ ...exportLease, result: { state: 'prepared', members: [originalMember] } })
     expect(owner.prepare).toHaveBeenCalledExactlyOnceWith('original-capture', [originalMember])
     const restored = await runStorageSourceCli(root, socket, ['storage', 'source', 'restore', '--input', restoring])
     expect(restored.code, restored.stderr).toBe(0)
@@ -201,9 +208,9 @@ it('prepares and restores exact original source members through real Unix CLI wi
 it('rejects a preparation that changes the frozen target, operation or member selection and preserves exact unavailable selectors', () => {
   const params = { captureId: 'original-capture', members: [originalMember] }
   for (const changed of [{ target: '/another/original' }, { operationId: 'another-operation' }, { id: 'another-member' }])
-    expect(() => parseRpcNativeResult('storage.source.prepare', { captureId: params.captureId, result: { state: 'prepared', members: [{ ...originalMember, ...changed }] } }, params)).toThrow()
+    expect(() => parseRpcNativeResult('storage.source.prepare', { ...exportLease, result: { state: 'prepared', members: [{ ...originalMember, ...changed }] } }, params)).toThrow()
   for (const members of [[], [originalMember, originalMember]])
-    expect(() => parseRpcNativeResult('storage.source.prepare', { captureId: params.captureId, result: { state: 'prepared', members } }, params)).toThrow()
-  expect(parseRpcNativeResult('storage.source.prepare', { captureId: params.captureId, result: { state: 'unavailable', selectors: [{ memberId: originalMember.id, agentSessionId: 'original-session', reason: 'DESKTOP_DOCUMENT_ALREADY_OPEN' }] } }, params)).toMatchObject({ result: { state: 'unavailable', selectors: [{ memberId: originalMember.id, agentSessionId: 'original-session' }] } })
+    expect(() => parseRpcNativeResult('storage.source.prepare', { ...exportLease, result: { state: 'prepared', members } }, params)).toThrow()
+  expect(parseRpcNativeResult('storage.source.prepare', { ...exportLease, result: { state: 'unavailable', selectors: [{ memberId: originalMember.id, agentSessionId: 'original-session', reason: 'DESKTOP_DOCUMENT_ALREADY_OPEN' }] } }, params)).toMatchObject({ result: { state: 'unavailable', selectors: [{ memberId: originalMember.id, agentSessionId: 'original-session' }] } })
   expect(() => parseRpcNativeResult('storage.source.restore', true, { member: originalMember })).toThrow()
 })

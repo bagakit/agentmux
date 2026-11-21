@@ -153,7 +153,7 @@ it('the original Main restore port is consumed by a second real Host process thr
     const proof = JSON.parse(child.stdout)
     expect(proof.pid).not.toBe(process.pid); expect(proof.outcomes).toEqual(['restored'])
     expect(JSON.parse((await store.read())!).state.agentSteerQueues.original[0].awaitingExplicitSend).toBe(true)
-    expect(await readdir(join(root, 'exports'))).toEqual([])
+    expect(await readdir(join(root, 'exports', 'local-exports'))).toEqual([])
     expect(await readFile(original.file, 'utf8')).toBe(document())
   } finally { await server.stop(); exports.dispose() }
 }, 40_000)

@@ -49,7 +49,7 @@ it('the registered Main source export is consumed by a second real Host adapter 
       .toBe(JSON.stringify(original)) } finally { copy.close() }
     expect(await savedWorkbenchDraft()).toBe(original)
     const { readdir } = await import('node:fs/promises')
-    expect(await readdir(f.workbenchUserState.path + '.recovery-exports')).toEqual([])
+    expect(await readdir(join(f.workbenchUserState.path + '.recovery-exports', 'local-exports'))).toEqual([])
     expect(f.client.ensureAgentContinuity).not.toHaveBeenCalled()
     expect(f.client.submitAgentPrompt).not.toHaveBeenCalled()
   } finally { await server.stop(); await f.dispose(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 }) }
