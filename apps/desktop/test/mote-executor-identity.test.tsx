@@ -6,6 +6,7 @@ import { MoteQuickMode } from '../src/renderer/src/components/MoteQuickMode'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
+import * as executorProjection from '../src/renderer/src/lib/executors'
 import { serializeMoteQuickMode } from '@agentmux/host/mote-model'
 import type { MoteQuickChoices } from '@agentmux/core/mote-preferences'
 import { createMoteApp, moteClick, settleMoteApp, type MoteAppFixture } from './fixtures/mote-app'
@@ -68,9 +69,9 @@ it('Profile and edit use the exact Host inventory when a local Executor has the 
   const menu = await openExecutorChoices()
   const first = document.querySelector<HTMLElement>('.mote-executor-priority li > span')
   expect(first?.textContent).toBe('Remote colleague')
-  expect(first?.title).toBe('fixture · Codex · Available')
+  expect(first?.title).toBe('fixture · Codex · Last check: Available')
   const option = menu.querySelector<HTMLElement>('[role="option"][data-value="remote-alternate"]')
-  expect(option?.textContent).toContain('Claude · Not found')
+  expect(option?.textContent).toContain('Claude · Last check: Not found')
   await moteClick(option!)
   expect([...document.querySelectorAll('.mote-executor-priority li > span')].map(row => row.textContent))
     .toEqual(['Remote colleague', 'Remote alternative'])
@@ -96,4 +97,31 @@ it('a stale remote inventory preserves the raw saved ID instead of borrowing a l
   expect(useAppStore.getState().sessions).toBe(before.sessions)
   expect(api.motePreferences.save).not.toHaveBeenCalled()
   expect(app.launch).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled()
+})
+
+it('treats a changed choice on the same Host as unchecked', async () => {
+  remoteChoices = [primary, { ...alternate, name: 'Updated remote configuration' }]
+  await mount()
+  const menu = await openExecutorChoices()
+  const option = menu.querySelector('[role="option"][data-value="remote-alternate"]')
+  expect(option?.textContent).toContain('Updated remote configuration')
+  expect(option?.textContent).toContain('Claude · Not checked')
+})
+
+it('keeps the open remote picker idle through unrelated output and local detection updates', async () => {
+  const project = vi.spyOn(executorProjection, 'executorsForHost')
+  await mount()
+  const menu = await openExecutorChoices()
+  const reads = vi.mocked(api.motePreferences.read).mock.calls.length
+  expect(reads).toBeGreaterThan(0)
+  project.mockClear()
+  for (let tick = 0; tick < 20; tick++) {
+    await act(async () => useAppStore.setState(state => ({
+      sessions: state.sessions.map(session => ({ ...session, latestOutputBytes: tick + 1 })),
+      executorDetections: { ...state.executorDetections }
+    })))
+  }
+  expect(menu.isConnected).toBe(true)
+  expect(project).not.toHaveBeenCalled()
+  expect(api.motePreferences.read).toHaveBeenCalledTimes(reads)
 })
