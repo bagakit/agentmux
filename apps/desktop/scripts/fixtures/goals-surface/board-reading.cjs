@@ -30,11 +30,12 @@ function sample() {
   const archived = { ...retained, id: 'archived-release', title: 'Check the older release record',
     closures: [{ ...retained.closures[0], operationId: 'archived-closeout', originalAt: createdAt }] }
   const inventory = [
-    { ...base, id: 'document-recovery', title: 'Restore the active document', status: 'done' },
+    { ...base, id: 'document-recovery', title: 'Restore the active document', status: 'done', closureBasis: 'document-closeout' },
     { ...base, id: 'navigation', title: 'Keep the navigation history', status: 'in_progress', dispatches: [start] },
     { ...base, id: 'draft', title: 'Preserve unsent changes', status: 'backlog' },
     review, unverifiedReview, retained, archived,
-    { ...review, id: 'marked-with-report', title: 'Confirm the saved work', status: 'done' },
+    { ...review, id: 'marked-with-report', title: 'Confirm the saved work', status: 'in_progress', closureBasis: 'active-closeout',
+      closeoutHandoff: { operationId: 'frozen-handoff', basis: 'report-closeout', hostId: 'local', agentSessionId: 'review-mote', delivery: 'confirmed' } },
     { ...base, id: 'workspace-check', title: 'Verify the original workspace', status: 'done', alignment: {
       summary: 'Keep working in the same workspace.', revision: 1, confirmedAt: null, openQuestions: [], criteria: [{ id: 'workspace', text: 'Restore the same workspace.' }] } }
   ]
@@ -100,6 +101,24 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
       await evaluate(`${retained}.scrollIntoView({block:'nearest', inline:'end'})`)
       await paint()
       await take(width + '-' + theme + '-closeout-lanes', width)
+      if (!snapshot) {
+        assert.equal(await evaluate(`${pending}.parentElement.querySelector('[data-goal-closeout-handoff] button')?.textContent`), 'Hand off to Mote')
+        const handedOff = q(goalRow('marked-with-report'))
+        const receipt = `${handedOff}.parentElement.querySelector('[data-goal-closeout-handoff]')`
+        assert.equal(await evaluate(`${receipt}?.dataset.goalCloseoutHandoff`), 'confirmed')
+        await evaluate(`${receipt}.scrollIntoView({block:'end', inline:'start'})`)
+        await paint()
+        assert.ok(await evaluate(`(() => { const action = ${receipt}.getBoundingClientRect(), view = ${q('.goals-collection')};
+          const bounds = view.getBoundingClientRect(); return action.top >= bounds.top && action.bottom <= bounds.top + view.clientHeight })()`),
+          'The entire original handoff receipt is readable after scrolling')
+        await take(width + '-' + theme + '-closeout-handoff-delivered', width)
+        await evaluate(`${pending}.scrollIntoView({block:'nearest', inline:'start'})`)
+        await paint()
+        await open(unverifiedGoal)
+        await waitFor(`${q(detail + ' [data-goal-closeout-handoff]')}?.dataset.goalCloseoutHandoff === 'available'`)
+        await take(width + '-' + theme + '-closeout-handoff-detail', width)
+        await back()
+      }
       await click(q('[data-goal-flow-stage="finished"]'))
       await waitFor(`${history}?.dataset.goalFreshness === 'history'`)
       assert.ok(await evaluate(`${history}.closest('.goals-history').getBoundingClientRect().top - ${retained}.getBoundingClientRect().bottom < 64`),

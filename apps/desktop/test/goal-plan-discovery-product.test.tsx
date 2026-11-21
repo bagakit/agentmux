@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { GoalPlanRevisionInput, GoalPlanState } from '@agentmux/demand/goal-plan'
+import type { DemandSpaceMemberReference } from '@agentmux/demand/relations'
 import { parseGoalDelegationParams } from '@agentmux/core/goal-delegation'
 import type { AppConfig } from '../src/shared/contracts'
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
@@ -208,8 +209,7 @@ async function nativeState(state: 'done' | 'working', id = fixture.primary.agent
     nativeTurnId: 'planning-' + now }, updatedAt: now })
   await (fixture.core.core as unknown as { registry: { load(host: string): Promise<void> } }).registry.load('local')
 }
-function supervisorCredentials() {
-  const id = fixture.primary.agentSessionId
+function supervisorCredentials(id = fixture.primary.agentSessionId) {
   const capability = fixture.core.start.mock.calls.map(([spec]) => (spec as { env?: Record<string, string | undefined> }).env)
     .find(env => env?.AGENTMUX_AGENT_SESSION_ID === id)?.AGENTMUX_AGENT_CAPABILITY
   expect(capability).toEqual(expect.any(String)); return { id, capability: capability! }
@@ -604,4 +604,168 @@ it('first planning send remains eligible when unrelated worker facts change befo
     expect(planningRequest().attempts).toHaveLength(1)
     expect(planningRequest().attempts[0]!.target).toMatchObject({ agentSessionId: fixture.primary.agentSessionId, hostId: manager.supervisor.hostId, runId: manager.supervisor.runId })
   } finally { release(); await act(async () => refreshGoalDelegations('discovery')) }
+})
+
+it('Mote closeout uses the original human handoff through the mounted board, Core input and exact CLI finish', async () => {
+  const goalId = 'discovery'
+  await seedStoredDemand(fixture.host.demands, { id: goalId, title: 'Check the existing delivery', description: originalDescription, status: 'done' })
+  await fixture.host.rpc.call('goal.update', { goalId, patch: { alignment: proposal } })
+  await fixture.host.rpc.call('goal.confirm', { goalId, expectedRevision: 1 })
+  await useAppStore.getState().refreshDemand(goalId)
+  const outdatedBasis = useAppStore.getState().demands[goalId]!.closureBasis!
+  await fixture.host.demands.update(goalId, { projectId: 'reassigned-project' })
+  const starts = fixture.core.start.mock.calls.length
+  await expect(fixture.host.rpc.call('goal.discuss', { goalId, mode: 'closeout', operationId: 'stale-project',
+    expectedCloseoutBasis: outdatedBasis })).rejects.toThrow(/Read the current Goal/)
+  expect(fixture.core.start.mock.calls).toHaveLength(starts)
+  expect((await fixture.host.demands.get(goalId))?.discussionInputs).toBeUndefined()
+  await fixture.host.demands.update(goalId, { projectId: null })
+  await useAppStore.getState().refreshDemand(goalId)
+  useAppStore.setState(state => ({ selectedDemandId: null, config: { ...state.config!, goals: { ...state.config!.goals, defaultView: 'board' } } }))
+  await mount()
+  const action = () => container.querySelector<HTMLButtonElement>('[data-goal-closeout-handoff] button')!
+  const lost = fixture.host.once('demand.discuss', { kind: 'lose-receipt' }, request => request.mode === 'closeout')
+  expect(action()?.textContent).toBe('Hand off to Mote')
+  await act(async () => { action().click(); await fixture.host.settle() })
+  await lost.committed
+  const saved = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  const handoff = saved.closeoutHandoff!
+  expect(handoff).toMatchObject({ delivery: 'confirmed', hostId: 'local', agentSessionId: expect.any(String) })
+  expect(saved.status).toBe('in_progress')
+  expect(saved.workRound).toBe(1)
+  expect(saved.closures).toBeUndefined()
+  expect(fixture.core.writes.some(write => JSON.stringify(write).includes('Review this Goal'))).toBe(true)
+  const writes = fixture.core.writes.length
+  const sent = fixture.host.executed('demand.discuss').filter(request => request.mode === 'closeout')
+  expect(sent.map(request => request.requestId)).toEqual([handoff.operationId])
+  const readBack = await fixture.host.rpc.call('goal.discuss', { goalId, mode: 'closeout', operationId: handoff.operationId, expectedCloseoutBasis: handoff.basis })
+  expect(readBack.goal.closeoutHandoff).toEqual(handoff)
+  await act(async () => { await useAppStore.getState().refreshDemand(goalId) })
+  expect(action().textContent).toMatch(/^Open .*discussion$/)
+  expect(fixture.core.writes).toHaveLength(writes)
+
+  const capability = fixture.core.start.mock.calls.map(([spec]) => (spec as { env?: Record<string, string | undefined> }).env)
+    .find(env => env?.AGENTMUX_AGENT_SESSION_ID === handoff.agentSessionId)?.AGENTMUX_AGENT_CAPABILITY
+  expect(capability).toEqual(expect.any(String))
+  const actor = { id: handoff.agentSessionId, capability: capability! }
+  const { connectAgentMuxRpc } = await import('@agentmux/core')
+  async function acceptAs(caller: typeof actor, submission: string, operationId: string, workRound: number) {
+    const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(fixture.host.directory, 'rpc.sock') },
+      credentials: { agentSessionId: caller.id, capability: caller.capability } })
+    try { return await client.call('goal.accept', { goalId, expectedAlignmentRevision: 1, expectedSubmissionId: submission, acceptGaps: false,
+      finish: true, expectedWorkRound: workRound, operationId, handoffOperationId: handoff.operationId }) }
+    finally { await client.dispose() }
+  }
+  const report = (outcome: 'met' | 'gap') => ({ alignmentRevision: 1, summary: 'Existing work checked on the original version.',
+    checks: [{ criterionId: 'original', outcome, note: 'Reproduced the original check.', evidence: ['checks/original.test.mjs'] }] })
+  await act(async () => { await fixture.host.rpc.call('goal.update', { goalId, patch: { grounding: report('gap') } }) })
+  const gap = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!.grounding!
+  await expect(acceptAs(actor, gap.submissionId, 'gap-finish', saved.workRound!)).rejects.toThrow()
+  await act(async () => { await fixture.host.rpc.call('goal.update', { goalId, patch: { status: 'in_progress', grounding: report('met') } }) })
+  const resolved = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  expect(resolved.workRound).toBe(saved.workRound)
+  expect(resolved.closeoutHandoff?.operationId).toBe(handoff.operationId)
+  const round = resolved.workRound!
+  const extra = revision('remaining-ticket')
+  let plan = (await fixture.host.rpc.call('goal.plan.revise', { goalId, revision: { ...extra, nodes: extra.nodes.slice(0, 1) } })).plan!
+  const open = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  expect(open.planState?.nodes[0]?.state).toBe('ready')
+  await expect(acceptAs(actor, open.grounding!.submissionId, 'pending-ticket-finish', round)).rejects.toThrow()
+  plan = (await fixture.host.rpc.call('goal.plan.revise', { goalId, revision: { ...extra, operationId: 'existing-evidence-sufficient',
+    expectedRevision: plan.revision, nodes: plan.nodes.map(node => ({ ...node, cancelled: true })) } })).plan!
+  expect(plan.nodes.every(node => node.cancelled)).toBe(true)
+  const verified = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!.grounding!
+  const args = ['goal', 'accept', '--goal', goalId, '--revision', '1', '--submission', verified.submissionId,
+    '--finish', '--work-round', String(round), '--operation-id', 'verified-finish', '--handoff', handoff.operationId]
+  await expect(acceptAs(supervisorCredentials(), verified.submissionId, 'verified-finish', round)).rejects.toThrow(/matching closeout authorization/)
+  const result = await act(async () => await cli(args, undefined, actor))
+  expect(result.code, result.stderr + result.stdout).toBe(0)
+  const closed = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  expect(closed.closeoutHandoff).toBeUndefined()
+  expect(closed.closures).toMatchObject([{ operationId: 'verified-finish', by: { kind: 'agent', id: actor.id,
+    handoffOperationId: handoff.operationId, runtimeId: expect.any(String), authorizedBy: { id: expect.any(String) } },
+    result: { submissionId: verified.submissionId, acceptedWithGaps: false } }])
+  await act(async () => { await useAppStore.getState().refreshDemand(goalId) })
+  expect(container.querySelector('[data-goal-closeout-handoff]')).toBeNull()
+  expect(container.querySelector('[data-demand-id="discovery"]')?.closest('[data-status]')?.getAttribute('data-status')).toBe('done')
+  await expect(acceptAs(actor, verified.submissionId, 'verified-finish', round)).resolves.toMatchObject({ receipt: { closure: closed.closures?.[0] } })
+  expect((await fixture.host.demands.get(goalId))?.closures).toHaveLength(1)
+  await act(async () => { await fixture.host.rpc.call('goal.update', { goalId, patch: { status: 'in_progress', grounding: { ...report('met'), summary: 'Verified in a later round.' } } }) })
+  const later = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  expect(later.closeoutHandoff).toBeUndefined()
+  await expect(acceptAs(actor, later.grounding!.submissionId, 'stale-finish', later.workRound!)).rejects.toThrow(/matching closeout authorization/)
+  expect((await fixture.host.demands.get(goalId))?.closures).toHaveLength(1)
+})
+
+it('Mote closeout continues a proven unsubmitted input on the same Session and revokes moved scope', async () => {
+  const goalId = 'discovery'
+  await seedStoredDemand(fixture.host.demands, { id: goalId, title: 'Recover the pending verification', status: 'done' })
+  const initial = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  const request = { goalId, mode: 'closeout' as const, operationId: 'exact-handoff', expectedCloseoutBasis: initial.closureBasis! }
+  const submit = vi.spyOn(fixture.core.core, 'submitAgentPrompt').mockRejectedValueOnce(new Error('Stopped before entering Core.'))
+  await expect(fixture.host.rpc.call('goal.discuss', request)).rejects.toThrow(/Stopped before entering Core/)
+  const prepared = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!.closeoutHandoff!
+  expect(prepared.delivery).toBe('unconfirmed')
+  const original = (await fixture.host.demands.get(goalId))!.discussionInputs![0]!
+  expect(original.operationId).toBe(request.operationId)
+  const { agentPromptCondition } = await import('@agentmux/core')
+  await fixture.core.core.submitAgentPrompt({ agentSessionId: original.agentSessionId,
+    ...agentPromptCondition(fixture.core.core.agentSession(original.agentSessionId)), operationId: 'manual-intervening-input', prompt: 'Keep this independent manual input.' })
+  await nativeState('done', original.agentSessionId)
+  const condition = agentPromptCondition(fixture.core.core.agentSession(original.agentSessionId))
+  expect(condition.afterSubmissionId).not.toBe(original.afterSubmissionId)
+
+  const receipt = await fixture.host.rpc.call('goal.discuss', request)
+  expect(receipt.goal.closeoutHandoff).toMatchObject({ operationId: request.operationId, agentSessionId: original.agentSessionId, delivery: 'confirmed' })
+  expect(receipt.goal.workRound).toBe(1)
+  const continued = (await fixture.host.demands.get(goalId))!.discussionInputs![0]!
+  expect(continued.unsubmittedBindings).toMatchObject([{ runId: original.runId, afterSubmissionId: original.afterSubmissionId }])
+  expect(continued.afterSubmissionId).toBe(condition.afterSubmissionId)
+  expect(continued.agentMuxNote).toBe(original.agentMuxNote)
+  const submissions = submit.mock.calls.length
+  await fixture.host.rpc.call('goal.discuss', request)
+  expect(submit.mock.calls).toHaveLength(submissions)
+
+  await fixture.host.rpc.call('goal.update', { goalId, patch: { alignment: proposal } })
+  await fixture.host.rpc.call('goal.confirm', { goalId, expectedRevision: 1 })
+  await fixture.host.rpc.call('goal.update', { goalId, patch: { grounding: { alignmentRevision: 1, summary: 'Original outcomes verified.',
+    checks: [{ criterionId: 'original', outcome: 'met', note: 'Reproduced.', evidence: ['checks/original.test.mjs'] }] } } })
+  const target: DemandSpaceMemberReference = { kind: 'space-member', source: { runtimeId: 'test-source', spaceId: 'space', regionId: 'region',
+    admission: { kind: 'creation', operationId: 'independent-member' } }, execution: { runtimeId: 'test-runtime', agentSessionId: fixture.primary.agentSessionId } }
+  await fixture.host.demands.update(goalId, { assigneeSessionIds: [target] })
+  await fixture.host.demands.requestDispatch(goalId, { operationId: 'independent-start', target })
+  const withStart = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  const actor = supervisorCredentials(original.agentSessionId)
+  const { connectAgentMuxRpc } = await import('@agentmux/core')
+  const client = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: join(fixture.host.directory, 'rpc.sock') },
+    credentials: { agentSessionId: actor.id, capability: actor.capability } })
+  try {
+    await expect(client.call('goal.accept', { goalId, expectedAlignmentRevision: 1, expectedSubmissionId: withStart.grounding!.submissionId,
+      acceptGaps: false, finish: true, expectedWorkRound: 1, operationId: 'premature-finish', handoffOperationId: request.operationId }))
+      .rejects.toThrow(/completion of the original active work/)
+  } finally { await client.dispose() }
+  expect((await fixture.host.demands.get(goalId))?.closures).toBeUndefined()
+
+  await fixture.host.demands.update(goalId, { projectId: 'different-scope' })
+  await fixture.host.demands.update(goalId, { projectId: null })
+  expect((await fixture.host.rpc.call('goal.inspect', { goalId })).goal?.closeoutHandoff).toBeUndefined()
+  await expect(fixture.host.rpc.call('goal.discuss', request)).rejects.toThrow(/no longer has current scope/)
+  expect(submit.mock.calls).toHaveLength(submissions)
+
+  await fixture.host.rpc.call('goal.update', { goalId, patch: { status: 'done' } })
+  const marked = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  await fixture.host.demands.prepareDiscussionInput(goalId, { ...original, operationId: 'new-handoff', closeout: { ...original.closeout!,
+    basis: marked.closureBasis!, workRound: marked.workRound! + 1, confirmedRevision: 1 } })
+  await fixture.host.rpc.call('goal.update', { goalId, patch: { status: 'done' } })
+  await fixture.host.rpc.call('goal.accept', { goalId, expectedAlignmentRevision: 1, expectedSubmissionId: marked.grounding!.submissionId, acceptGaps: false })
+  await fixture.host.rpc.call('goal.update', { goalId, patch: { grounding: { alignmentRevision: 1, summary: 'A later report in the same round.',
+    checks: [{ criterionId: 'original', outcome: 'met', note: 'Reproduced.', evidence: ['checks/original.test.mjs'] }] } } })
+  const later = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
+  expect(later.workRound).toBe(marked.workRound! + 1)
+  expect(later.closeoutHandoff).toBeUndefined()
+  const pendingStart = await fixture.host.demands.inspectDispatch(goalId, 'independent-start')
+  expect(pendingStart?.stage).toBe('requested')
+  await expect(fixture.host.demands.prepareDispatch(goalId, { operationId: 'independent-start', target, execution: 'finite',
+    prompt: pendingStart!.prompt!, runId: fixture.primary.run.runId })).rejects.toThrow(/Reopen the closed Goal/)
+  expect(await fixture.host.demands.inspectDispatch(goalId, 'independent-start')).toEqual(pendingStart)
 })
