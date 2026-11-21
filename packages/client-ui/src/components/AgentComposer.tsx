@@ -198,9 +198,8 @@ export function AgentComposer({
             aria-label={primaryAction === 'stop' ? 'Interrupt the current turn' : submitLabel}
             title={primaryAction === 'stop' ? 'Interrupt the current reply — keep this session' : submitLabel}
           >
-            {primaryAction === 'stop'
-              ? <SemanticIcon name="action.stop" size={12} fill="currentColor" strokeWidth={0} aria-hidden="true" />
-              : <SemanticIcon name="action.submit" size={15} aria-hidden="true" />}
+            <SemanticIcon name={primaryAction === 'stop' ? 'conversation.interrupt-turn' : 'conversation.send-draft'}
+              size={16} aria-hidden="true" />
           </button>
         </div>
       </div>
