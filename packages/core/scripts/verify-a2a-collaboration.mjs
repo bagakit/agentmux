@@ -65,9 +65,13 @@ if (joining) {
   async function run(label, tests, mutation, env = {}) {
     const output = join(attempt, label + '.json'), loaded = join(attempt, label + '.loaded.jsonl')
     await writeFile(loaded, '')
-    const environment = { ...process.env, ...env, AGENTMUX_COLLABORATION_LOADED: loaded }
+    const environment = { ...process.env }
     delete environment.AGENTMUX_COLLABORATION_MUTATION
     delete environment.AGENTMUX_TEST_RPC_CORE_ENTRY
+    delete environment.AGENTMUX_TEST_COLLABORATION_SCOPE
+    delete environment.AGENTMUX_TEST_COLLABORATION_CORE
+    delete environment.AGENTMUX_TEST_COLLABORATION_CLI
+    Object.assign(environment, env, { AGENTMUX_COLLABORATION_LOADED: loaded })
     if (mutation) environment.AGENTMUX_COLLABORATION_MUTATION = mutation.name
     const result = await new Promise((yes, no) => {
       const child = spawn(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config,
@@ -124,6 +128,7 @@ if (joining) {
       receipt.compiled = await run('compiled-consumer', compiledTest, undefined, {
         AGENTMUX_TEST_COLLABORATION_SCOPE: scope,
         AGENTMUX_TEST_COLLABORATION_CORE: pathToFileURL(join(root, 'packages/core/dist/index.js')).href,
+        AGENTMUX_TEST_RPC_CORE_ENTRY: pathToFileURL(join(root, 'packages/core/dist/index.js')).href,
         AGENTMUX_TEST_COLLABORATION_CLI: join(root, 'packages/core/bin/amux') })
       receipt.inputs = { ...Object.fromEntries(known), [compiledTest]: receipt.inputs[compiledTest] }
       await unchanged(receipt.inputs); await unchanged(receipt.compiledInputs)

@@ -2,20 +2,26 @@ import { fixtureEpoch as reshapeFixtureEpoch } from './fixture-values.js'
 import { fixturePath } from './fixture-values.js'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { vi } from 'vitest'
 import type { AgentMuxAgentSessionRegistry } from '../../src/agent-session-registry.js'
-import { AgentMuxClient as SourceClient } from '../../src/client.js'
-import { AgentMuxFileAgentSessionStore as SourceStore, type AgentMuxAgentSessionStore } from '../../src/agent-session-store.js'
-const ownerEntry = process.env.AGENTMUX_TEST_RPC_CORE_ENTRY
-  ? await import(process.env.AGENTMUX_TEST_RPC_CORE_ENTRY) : null
-const AgentMuxClient: typeof SourceClient = ownerEntry ? ownerEntry.AgentMuxClient : SourceClient
-// One actual package owner: mixing src Store errors with dist Client classes
-// bypasses that package's same-owner stale CAS retry and invalidates the probe.
-const AgentMuxFileAgentSessionStore: typeof SourceStore = ownerEntry ? ownerEntry.AgentMuxFileAgentSessionStore : SourceStore
-import { issueAgentCapability, hashAgentCapability } from '../../src/agent-capability.js'
+import type { AgentMuxClient as SourceClient } from '../../src/client.js'
+import type { AgentMuxFileAgentSessionStore as SourceStore, AgentMuxAgentSessionStore } from '../../src/agent-session-store.js'
 import type { AgentMuxStoredAgentSession } from '../../src/types.js'
 import type { CtxmuxAdapterObservationEvent, CtxmuxAdapterRun } from '../../src/ctxmux-run-adapter.js'
 import type { AgentMuxClientOptions } from '../../src/client-contract.js'
+
+// The client, durable store and fixture credentials must come from the same
+// package. A compiled consumer must not eagerly evaluate the source classes.
+const selected = process.env.AGENTMUX_TEST_RPC_CORE_ENTRY
+const ownerUrl = selected && (selected.startsWith('file:') ? selected : pathToFileURL(selected).href)
+const owner = ownerUrl ? await import(/* @vite-ignore */ ownerUrl) as Pick<typeof import('../../src/index.js'), 'AgentMuxClient' | 'AgentMuxFileAgentSessionStore'> : {
+  AgentMuxClient: (await import('../../src/client.js')).AgentMuxClient,
+  AgentMuxFileAgentSessionStore: (await import('../../src/agent-session-store.js')).AgentMuxFileAgentSessionStore
+}
+const { issueAgentCapability, hashAgentCapability } = ownerUrl
+  ? await import(/* @vite-ignore */ new URL('agent-capability.js', ownerUrl).href) as typeof import('../../src/agent-capability.js')
+  : await import('../../src/agent-capability.js')
 
 /** Real Core registry, authorization and journal; Runtime byte I/O is a deterministic port. */
 export async function rpcOwnerFixture<Client extends Pick<SourceClient, 'dispose'> = SourceClient, Store extends AgentMuxAgentSessionStore = SourceStore>(ids = ['caller', 'recipient'], ownerModule?: {
@@ -24,8 +30,8 @@ export async function rpcOwnerFixture<Client extends Pick<SourceClient, 'dispose
 }, sessionFacts?: (root: string) => Partial<Pick<AgentMuxStoredAgentSession, 'providerId' | 'executorId' | 'nativeHandle'>>,
   clientOptions?: (root: string) => Omit<AgentMuxClientOptions, 'store'>,
   initializeNamespace?: (store: Store | SourceStore, root: string) => Promise<void>) {
-  const Client = ownerModule?.AgentMuxClient ?? AgentMuxClient
-  const Store = ownerModule?.AgentMuxFileAgentSessionStore ?? AgentMuxFileAgentSessionStore
+  const Client = ownerModule?.AgentMuxClient ?? owner.AgentMuxClient
+  const Store = ownerModule?.AgentMuxFileAgentSessionStore ?? owner.AgentMuxFileAgentSessionStore
   const root = await mkdtemp(fixturePath("tmp/amx-rpc-owner-")), store = new Store(join(root, 'sessions.json'))
   const facts = sessionFacts?.(root) ?? {}
   const capability = issueAgentCapability()

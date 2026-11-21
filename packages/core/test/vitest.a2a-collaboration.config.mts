@@ -8,13 +8,16 @@ const root = resolve(import.meta.dirname, '../../..')
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 const mutationName = process.env.AGENTMUX_COLLABORATION_MUTATION
 const mutation = collaborationMutations.find(item => item.name === mutationName)
+const compiled = process.env.AGENTMUX_TEST_COLLABORATION_CORE !== undefined
 if (mutationName && !mutation) throw new Error('Unknown collaboration source mutation: ' + mutationName)
+if (compiled && mutation) throw new Error('The compiled collaboration consumer cannot run a source mutation.')
 
 // Development proof consumes this worktree's source, never another tree's build.
 // Qualification of the shipped CLI remains a separate, candidate-bound check.
 export default defineConfig({
   root,
   plugins: [{ name: 'a2a-collaboration-source', enforce: 'pre', resolveId(id) {
+    if (compiled) return
     // This export is generated runtime text and has no TypeScript source module.
     if (id === '@agentmux/identity/runtime-source') return resolve(root, 'packages/identity/dist/runtime-source.js')
     const match = id.match(/^@agentmux\/([^/]+)(.*)$/u)
@@ -28,8 +31,10 @@ export default defineConfig({
       return resolve(directory, entry.replace(/^\.\/dist\/(?:src\/)?/u, './src/').replace(/\.js$/u, '.ts'))
   }, transform(code, id) {
     const path = id.split('?')[0]!
-    if (path.startsWith(resolve(root, 'packages/core/dist') + '/'))
+    if (!compiled && path.startsWith(resolve(root, 'packages/core/dist') + '/'))
       throw new Error('A2A source proof cannot consume Core build output.')
+    if (compiled && path.startsWith(resolve(root, 'packages/core/src') + '/'))
+      throw new Error('The compiled collaboration consumer cannot consume Core source.')
     const file = relative(root, path)
     if (!/^(?:packages\/[^/]+\/(?:src|test)|apps\/desktop\/src)\/.*\.tsx?$/u.test(file)) return
     let input = code
