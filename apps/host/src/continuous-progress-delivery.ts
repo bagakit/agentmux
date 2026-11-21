@@ -35,7 +35,8 @@ export async function deliverContinuousProgress(
     if (loop.lastOutcome === 'unknown') throw new AgentMuxError('The original input remains unconfirmed after cancellation. Inspect that same operation.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
     return 'skipped'
   }
-  if (loop.lastOutcome !== 'unknown' && (decision.kind !== 'send' || !loop.pendingCompletion.futureIntent && decision.completionId !== loop.pendingCompletion.id)) return 'skipped'
+  if (loop.lastOutcome !== 'unknown' && (decision.kind !== 'send' || observation.inputByte !== loop.pendingCompletion.inputByte ||
+      !loop.pendingCompletion.futureIntent && decision.completionId !== loop.pendingCompletion.id)) return 'skipped'
   const pending = loop.pendingCompletion
   if (typeof pending.prompt !== 'string' || !pending.prompt.trim() ||
       typeof pending.agentMuxNote !== 'string' || !pending.agentMuxNote.trim()) {
