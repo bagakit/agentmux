@@ -13158,6 +13158,10 @@ export class AgentMuxClient {
       // end. The projection keeps it unknown until a native start, never an old turn's idle.
       if (event.state === 'idle' && (previous.event.state !== 'active' || previous.invalidated ||
           event.nativeTurnId !== previous.event.nativeTurnId)) return false
+      // A Provider may confirm the main turn ended without confirming overall idle.
+      if (event.state === 'unknown' && event.mainState === 'idle' && event.nativeTurnId &&
+          previous.event.state === 'active' && !previous.invalidated && previous.event.nativeTurnId &&
+          event.nativeTurnId !== previous.event.nativeTurnId) return false
     } else if (event.state === 'idle') return false
     return true
   }
