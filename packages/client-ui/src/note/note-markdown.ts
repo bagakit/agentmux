@@ -12,12 +12,12 @@ import { readNoteMarkdownHeader, NOTE_MARKDOWN_SCHEMA, isNoteWorkspaceRelativePa
 import { parseNoteLinkTarget, scanNoteWikiLinks } from '@agentmux/core/note-links'
 import { markdownCardGroups, markdownCardMarker, markdownReadingGrammar } from '../lib/markdown-source.js'
 import { NOTE_SCHEMA } from './note-format.js'
-import { NOTE_BLOCK_TYPES, noteContentSchema } from './note-content-schema.js'
+import { noteContentSchema } from './note-content-schema.js'
 import { noteInlineLinkContent, noteWikiQueryForLabel } from './note-wikilinks.js'
 import { validateNoteDocument } from './note-document-validation.js'
 import type { NoteDocument } from './note-document.js'
 
-type Md = { type: string; children?: Md[]; value?: string; alt?: string | null; align?: (string | null)[]; depth?: number; ordered?: boolean; start?: number | null; checked?: boolean | null; lang?: string | null; meta?: string | null; url?: string; title?: string | null; name?: string; attributes?: Record<string, string>; position?: { start: { offset?: number }; end: { offset?: number } } }
+type Md = { type: string; children?: Md[]; value?: string; alt?: string | null; align?: (string | null)[]; depth?: number; ordered?: boolean; start?: number | null; spread?: boolean; checked?: boolean | null; lang?: string | null; meta?: string | null; url?: string; title?: string | null; name?: string; attributes?: Record<string, string>; position?: { start: { offset?: number }; end: { offset?: number } } }
 type Mark = NonNullable<JSONContent['marks']>[number]
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkDirective).use(remarkMath)
 class UnsupportedMarkdown extends Error {}
@@ -335,28 +335,22 @@ const messageMarkdownTypes = new Set([
   'code', 'blockquote', 'thematicBreak', 'list', 'listItem', 'table', 'tableRow', 'tableCell'
 ])
 const messageStructureTypes = new Set(['heading', 'code', 'blockquote', 'thematicBreak', 'list', 'table'])
-const noteIdentityTypes: ReadonlySet<string> = new Set(NOTE_BLOCK_TYPES)
 
 /** Import ordinary message Markdown into Note blocks without carrying over any Note identities or links. */
-export function noteBlocksFromMessageMarkdown(source: string, newIdentity: () => string): JSONContent[] | null {
+export function noteBlocksFromMessageMarkdown(source: string): JSONContent[] | null {
   let structured = false
   const allowed = (node: Md): boolean => {
     if (messageStructureTypes.has(node.type)) structured = true
     return messageMarkdownTypes.has(node.type) && (node.type !== 'code' || node.lang !== 'note-raw' && !node.meta) &&
       (node.type !== 'text' || !scanNoteWikiLinks(node.value ?? '').length) && (node.children ?? []).every(allowed)
   }
-  const newBlock = (block: JSONContent): JSONContent => ({
-    ...block,
-    ...(block.type && noteIdentityTypes.has(block.type) ? { attrs: { ...block.attrs, blockId: newIdentity() } } : {}),
-    ...(block.content ? { content: block.content.map(newBlock) } : {})
-  })
   const hasIdentity = (block: JSONContent): boolean => Boolean(block.attrs?.blockId) || (block.content ?? []).some(hasIdentity)
   try {
     const nodes = (parser.parse(source) as unknown as Md).children ?? []
     if (!nodes.every(allowed) || !structured) return null
     const content = blocks(nodes, source, false, false)
     if (content.some(hasIdentity)) return null
-    return content.map(newBlock)
+    return content
   } catch {
     return null
   }
@@ -443,9 +437,11 @@ function blockMarkdown(nodes: readonly JSONContent[]): Md[] {
         // GFM writes the checkbox only when the first child is a paragraph. Keep the
         // existing item identity inside that paragraph, separate from its body blocks.
         const marker: Md[] = child.type === 'taskItem' ? [{ type: 'paragraph', children: [comment('item', id)] }] : id ? [comment('item', id)] : []
-        return { type: 'listItem', ...(child.type === 'taskItem' ? { checked: child.attrs!.checked } : {}), children: [...marker, ...blockMarkdown(child.content ?? [])] }
+        const body = blockMarkdown(child.content ?? [])
+        const tight = !marker.length && body[0]?.type === 'paragraph' && body.slice(1).every(block => block.type === 'list' && (!block.ordered || block.start === 1))
+        return { type: 'listItem', spread: !tight, ...(child.type === 'taskItem' ? { checked: child.attrs!.checked } : {}), children: [...marker, ...body] }
       })
-      return [...prelude, ...attrs.type != null ? [comment('list-type',encode(attrs.type))] : [], { type: 'list', ordered: node.type === 'orderedList', start: prelude.length ? 1 : attrs.start ?? 1, children }]
+      return [...prelude, ...attrs.type != null ? [comment('list-type',encode(attrs.type))] : [], { type: 'list', ordered: node.type === 'orderedList', start: prelude.length ? 1 : attrs.start ?? 1, spread: children.some(item => item.spread), children }]
     } else if (node.type === 'table') block = tableMarkdown(node)
     else if (node.type === 'blockReference') return [{ type: 'leafDirective', name: attrs.mode === 'embed' ? 'note-embed' : 'note-ref', attributes: { ...own ? { id: encode(own) } : {}, ref: encode(attrs.referenceId), target: href(attrs.target) }, children: [] }]
     else if (node.type === 'noteInclude') return [{ type: 'leafDirective', name: 'note-include', attributes: { ...own ? { id: encode(own) } : {}, ref: encode(attrs.referenceId), target: href({ noteId: attrs.noteId }), path: attrs.path, ...(typeof attrs.workspaceId === 'string' ? { workspace: attrs.workspaceId } : {}), ...(Array.isArray(attrs.forwardedBlockIds) && attrs.forwardedBlockIds.length ? { forwarded: attrs.forwardedBlockIds.map(encode).join(',') } : {}) }, children: [] }]

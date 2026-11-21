@@ -1,6 +1,6 @@
 import { isMarkdownCardId } from '../lib/markdown-source.js'
 import { NOTE_SCHEMA } from './note-format.js'
-import { NOTE_BLOCK_TYPES, noteContentSchema } from './note-content-schema.js'
+import { NOTE_BLOCK_TYPES, noteBlockNeedsAddress, noteContentSchema } from './note-content-schema.js'
 import { readNoteBlockProvenance } from './note-provenance.js'
 import { parseNoteLinkTarget, parseNoteWikiQuery } from '@agentmux/core/note-links'
 import { isNoteWorkspaceRelativePath, parseNoteSharedMetadata } from '@agentmux/core/note-format'
@@ -12,7 +12,7 @@ export function validateNoteDocument(value: unknown, allowUnanchored = false): n
     if (value.title !== undefined && (typeof value.title !== 'string' || !value.title.trim() || /[\0\r\n]/u.test(value.title))) throw new Error('The Note title must be nonempty single-line text.')
     parseNoteSharedMetadata(value)
     const blocks = new Set<string>(), references = new Set<string>(); let unanchored = 0
-    const visit = (node: unknown): void => {
+    const visit = (node: unknown, insideCard: boolean): void => {
       if (!record(node) || !identity(node.type)) throw new Error('The Note contains an invalid content node.')
       const type = noteContentSchema.nodes[node.type]
       if (!type) throw new Error(`The Note contains an unsupported node: ${node.type}.`)
@@ -30,8 +30,13 @@ export function validateNoteDocument(value: unknown, allowUnanchored = false): n
         }
       }
       if (NOTE_BLOCK_TYPES.some(type => type === node.type)) {
-        if (allowUnanchored && (!record(node.attrs) || node.attrs.blockId == null)) unanchored++
-        else { if (!record(node.attrs) || !identity(node.attrs.blockId) || blocks.has(node.attrs.blockId)) throw new Error('A semantic block identity is missing or duplicated.'); blocks.add(node.attrs.blockId) }
+        const id = record(node.attrs) ? node.attrs.blockId : undefined
+        if (id == null && allowUnanchored) {
+          if (noteBlockNeedsAddress(node.type, insideCard)) unanchored++
+        } else {
+          if (!identity(id) || blocks.has(id)) throw new Error('A semantic block identity is missing or duplicated.')
+          blocks.add(id)
+        }
         readNoteBlockProvenance(record(node.attrs) ? node.attrs.provenance : undefined)
       }
       if (node.type === 'noteCard' && (!record(node.attrs) || !isMarkdownCardId(node.attrs.blockId))) throw new Error('A Recall card needs a valid original block identity.')
@@ -60,10 +65,10 @@ export function validateNoteDocument(value: unknown, allowUnanchored = false): n
       if ((node.type === 'noteMathInline' || node.type === 'noteMathBlock') && (!record(node.attrs) || typeof node.attrs.latex !== 'string')) throw new Error('The original math expression must be text.')
       if (node.content !== undefined) {
         if (!Array.isArray(node.content)) throw new Error('The Note block tree is invalid.')
-        node.content.forEach(visit)
+        node.content.forEach(child => visit(child, insideCard || node.type === 'noteCard'))
       }
     }
-    visit(value.content)
+    visit(value.content, false)
     noteContentSchema.nodeFromJSON(value.content).check()
     if (blocks.size + unanchored === 0) throw new Error('The Note has no semantic block.')
     return unanchored

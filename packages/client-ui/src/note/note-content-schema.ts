@@ -9,6 +9,11 @@ export { NoteMathInlineNode, NoteMathBlockNode } from './note-math.js'
 
 export const NOTE_BLOCK_TYPES = ['paragraph', 'heading', 'codeBlock', 'noteRawBlock', 'noteMathBlock', 'table', 'taskItem', 'listItem', 'blockquote', 'horizontalRule', 'blockReference', 'noteInclude', 'noteCard'] as const
 
+/** A card is the address of its ordinary Markdown. Structural references and includes still own their endpoints. */
+export function noteBlockNeedsAddress(type: string, insideCard: boolean): boolean {
+  return insideCard ? type === 'blockReference' || type === 'noteInclude' : NOTE_BLOCK_TYPES.some(block => block === type)
+}
+
 const NoteDocumentNode = Node.create({
   name: 'doc',
   topNode: true,

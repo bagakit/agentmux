@@ -1,10 +1,10 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { replacesEditedBlock } from '@agentmux/client-ui/note/note-merge-identity'
 import type { FileWriteContext } from '@agentmux/core'
-import { NOTE_FILE_EXTENSION, NOTE_BLOCK_TYPES, readNoteDocument, serializeNoteDocument, type NoteDocument } from '@agentmux/client-ui/note/note-document'
+import { NOTE_FILE_EXTENSION, readNoteDocument, serializeNoteDocument, type NoteDocument } from '@agentmux/client-ui/note/note-document'
 import { attributeNoteBlocks } from '@agentmux/client-ui/note/note-provenance'
 import { hydrateNoteProvenance } from '@agentmux/client-ui/note/note-metadata'
-import { noteContentSchema } from '@agentmux/client-ui/note/note-content-schema'
+import { noteBlockNeedsAddress, noteContentSchema } from '@agentmux/client-ui/note/note-content-schema'
 import type { WorkspaceFileReadResult, WorkspaceFileWriteInput, WorkspaceFileWriteResult, WorkspaceFileRestoreInput, WorkspaceFileUndoInput, WorkspaceRecord } from './content-types.js'
 import type { WorkspaceFiles } from './content-types.js'
 
@@ -194,11 +194,12 @@ export class NoteFileWriter {
       // Compare the original schema's canonical nodes so editor-added default attributes are not edits.
       const normalized = (note: NoteDocument) => ({ ...note, content: noteContentSchema.nodeFromJSON(note.content).toJSON() })
       const identified = normalized(candidate.note)
-      const identify = (node: typeof identified.content) => {
-        if (NOTE_BLOCK_TYPES.some(type => type === node.type) && node.attrs?.blockId == null) node.attrs = { ...node.attrs, blockId: mintObjectId() }
-        node.content?.forEach(identify)
+      const identify = (node: typeof identified.content, insideCard: boolean) => {
+        if (node.type && noteBlockNeedsAddress(node.type, insideCard) && node.attrs?.blockId == null) node.attrs = { ...node.attrs, blockId: mintObjectId() }
+        const cardBody = insideCard || node.type === 'noteCard'
+        node.content?.forEach(child => identify(child, cardBody))
       }
-      if (!action || action.draft) identify(identified.content)
+      if (!action || action.draft) identify(identified.content, false)
       const prepared = action && !action.draft ? { note: identified, pending: [] } : prepareNoteWikiLinks(identified, mintObjectId)
       let linked = prepared.note
       if (prepared.pending.length && this.links) {

@@ -124,7 +124,7 @@ async function capture(intent: RecallCardIntent): Promise<SavedCard> {
     }
     let content: string | undefined
     if (source) {
-      const structured = noteBlocksFromMessageMarkdown(source.text, mintObjectId)
+      const structured = noteBlocksFromMessageMarkdown(source.text)
       const literal: CaptureBlocks = [{ type: 'paragraph', content: [{ type: 'text', text: source.text, marks: [{ type: 'noteWikiLiteral' }] }] }]
       const raw: CaptureBlocks = [{ type: 'noteRawBlock', attrs: { source: source.text, format: 'markdown' } }]
       for (const body of [...structured ? [structured] : [], literal, raw]) {
