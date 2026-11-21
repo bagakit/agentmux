@@ -10,6 +10,10 @@ const variants = {
     "options.remote ? [recoveryLane('local'), recoveryLane('linked')] : [recoveryLane()]", '[recoveryLane()]'],
   'wait-for-slow-observation': ['apps/host/src/mote-group.ts',
     'if (observe && member.reference) {', 'if (false && observe && member.reference) {'],
+  'accept-changed-thread-action': ['packages/core/src/agent-creation-authority.ts',
+    'proof.requestDigest !== agentCreationIntentDigest(request)', 'false'],
+  'trust-unpinned-thread-key': ['apps/host/src/mote-group.ts',
+    'base?.fingerprint !== remote.source.fingerprint || base?.publicKey !== remote.source.publicKey', 'false'],
 } as const
 const variant = process.env.AMUX_MIXED_GROUP_MUTANT as keyof typeof variants | undefined
 if (variant && !Object.hasOwn(variants, variant)) throw Error('Unknown Group member mutation ' + variant)

@@ -2,8 +2,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as core from '@agentmux/core'
+import { connectHostedAgentMux, type AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { hashAgentCapability } from '../../../packages/core/src/agent-capability.js'
+import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service.js'
+import { MOTE_GROUP_THREAD_CALL, type MoteGroupThreadCall } from '../../../packages/core/src/mote/group-thread-call.js'
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import { MoteGroupStore } from '../src/mote-group-store.js'
@@ -77,6 +80,7 @@ async function owner(runtimeId: string, port: () => core.HostRouteTransport) {
   let server!: core.AgentMuxControlServer, gateway!: core.HostRouteGateway
   let rpc!: Awaited<ReturnType<typeof core.connectAgentMuxRpc>>, groups!: ReturnType<typeof createHostMoteGroups>
   let store!: MoteGroupStore, ownerInstanceId = core.mintObjectId()
+  let hosted!: AgentMuxHostedRuntimeService, forwardClients: { hostId: string; client: AgentMuxHostedClient }[] = []
   async function start() {
     store = new MoteGroupStore(join(f.root, 'group.sqlite'))
     gateway = new core.HostRouteGateway({ stateDirectory: join(f.root, 'route'), authority, edge: port,
@@ -84,11 +88,14 @@ async function owner(runtimeId: string, port: () => core.HostRouteTransport) {
       subscribe: (method, params, emit, context) => server.subscribeRpc(method, params, emit, context) })
     groups = createHostMoteGroups({ store, agents, client: () => client,
       remote: { runtimeId: () => runtimeId, call: (params, admission, assertCurrent, signal) => gateway.callMoteGroupMember(params, admission, assertCurrent, signal) } })
+    const ownerIdentity = () => ({ runtimeId, ownerInstanceId, protocolVersion: 2 as const,
+      processId: process.pid, availability: 'connected' as const, ctxmux: client.runtimeIdentity() })
+    hosted = new AgentMuxHostedRuntimeService(client, f.store.path, ownerIdentity)
     const groupOrigin = createMoteGroupMemberOrigin({ configurationPath, agents, launchDirectory: join(f.root, 'member-launches'),
-      runtime: () => ({ client, ownerIdentity: () => ({ runtimeId, ownerInstanceId, protocolVersion: 2,
-        processId: process.pid, availability: 'connected', ctxmux: client.runtimeIdentity() }) }) })
-    server = new core.AgentMuxControlServer({ socketPath, coreClients: () => [{ hostId: 'local', client }],
-      hostRoutes: gateway, moteGroups: groups, moteGroupMemberOrigin: groupOrigin })
+      runtime: () => ({ client, ownerIdentity }) })
+    server = new core.AgentMuxControlServer({ socketPath, coreClients: () => [{ hostId: 'local', client }, ...forwardClients],
+      hostedRuntime: () => hosted, hostRoutes: gateway, moteGroups: groups,
+      moteGroupMemberOrigin: groupOrigin.call, moteGroupThreadBinding: groupOrigin.readThread })
     await server.start()
     groups.start()
     rpc = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: socketPath } })
@@ -98,6 +105,7 @@ async function owner(runtimeId: string, port: () => core.HostRouteTransport) {
     await groups.dispose()
     await server.stop()
     gateway.dispose()
+    await hosted.dispose()
     await client.dispose()
   }
   async function restart() {
@@ -128,13 +136,29 @@ async function owner(runtimeId: string, port: () => core.HostRouteTransport) {
     ['--endpoint', 'unix:' + socketPath, 'space', 'mote', 'group', ...args, '--input', '-'],
     objectCliEnvironment(f.root, agentSessionId ? { AGENTMUX_AGENT_SESSION_ID: agentSessionId, AGENTMUX_AGENT_CAPABILITY: f.capability } : {}),
     JSON.stringify(value), 40_000)
-  return { ...f, target, identity, policy, cli, created, sends, restart,
+  return { ...f, target, identity, policy, cli, created, sends, restart, links: (next: typeof forwardClients) => { forwardClients = next },
     get rpc() { return rpc }, get gateway() { return gateway }, get store() { return store },
     get client() { return client }, get ownerInstanceId() { return ownerInstanceId } }
 
 }
 
-const delivered = (node: Awaited<ReturnType<typeof owner>>, groupId: string, messageId: string, memberId: string) =>
+type Owner = Awaited<ReturnType<typeof owner>>
+async function peerConnection(original: Owner, observe?: (packet: MoteGroupThreadCall) => void) {
+  const link = await connectHostedAgentMux({ rpc: original.rpc, connectOnDemand: true, expectedRuntimeId: original.identity.runtimeId,
+    forwardRpc: (method, params, context = {}) => {
+      if (method === MOTE_GROUP_THREAD_CALL) {
+        expect(context.caller).toBeUndefined()
+        observe?.(structuredClone(params) as MoteGroupThreadCall)
+      }
+      return original.rpc.call(method, params, { ...(context.signal ? { signal: context.signal } : {}),
+        ...(context.runtimeFence ? { runtimeFence: context.runtimeFence } : {}) })
+    } })
+  cleanup.push(() => link.dispose())
+  await link.readRuntimeOwnerIdentity()
+  return link
+}
+
+const delivered = (node: Owner, groupId: string, messageId: string, memberId: string) =>
   node.store.delivery(groupId, messageId, memberId).then(record => record?.delivery.status === 'accepted' ? 'accepted' : JSON.stringify(record?.delivery))
 
 it('keeps local input and public history available during a slow linked origin', async () => {
@@ -314,4 +338,78 @@ it('recovers an original mixed group input across an unavailable Base and keeps 
   expect((await source.rpc.call('space.mote.group.inspect', { groupId: group.id, receiptProjection: 'stored' }))
     .messages.find(item => item.id === unconfirmed.id)?.deliveries[0]?.status).toBe('accepted')
 
+})
+
+it('uses the original thread author to read and publish in its remote Group', async () => {
+  let base!: Awaited<ReturnType<typeof owner>>
+  const source = await owner('original-group-owner', () => core.hostRouteTransport(base.rpc))
+  base = await owner('original-thread-base', () => { throw Error('No replacement forward edge') })
+  const route: core.AdoptedHostRoute = { source: source.identity, hops: [{ edgeId: 'member-base', target: base.identity }] }
+  const actor = { source: source.identity, kind: 'user' as const, id: 'local-user:' + (process.getuid?.() ?? 'current') }
+  await source.policy('adopt-member-route', { routes: [{ id: 'member-base', route }], grants: [] })
+  await base.policy('approve-member-route', { routes: [], grants: [{ id: 'receive-original-owner', delegator: source.identity,
+    actor, destination: base.identity, scopes: [core.MOTE_GROUP_MEMBER_ORIGIN] }] })
+  const { group } = await source.rpc.call('space.mote.group.create', { operationId: 'create-author-group', name: 'Original author group', members: [source.target] })
+  const reference = { runtimeId: base.identity.runtimeId, spaceId: base.target.spaceId }
+  const memberId = core.linkedMoteGroupMemberId(reference)
+  const joined = await source.rpc.call('space.mote.group.members.add', { groupId: group.id, operationId: 'add-original-author', expectedRevision: group.revision,
+    members: [{ reference, routeId: 'member-base' }] })
+  const { message } = await source.rpc.call('space.mote.group.send', { groupId: group.id, operationId: 'original-author-question',
+    body: 'Keep the original assignment and evidence together.', recipientIds: [memberId], receiptProjection: 'stored' })
+  await expect.poll(() => delivered(source, group.id, message.id, memberId), { timeout: 20_000 }).toBe('accepted')
+  const thread = (await source.store.member(group.id, memberId)).member.thread!
+  const submissionId = message.deliveries[0]!.operationId
+  const query = { groupId: group.id, receiptProjection: 'stored' as const }
+  const unavailable = await base.cli(['inspect'], query, thread.agentSessionId)
+  expect(unavailable.code).toBe(1)
+  expect(unavailable.stdout + unavailable.stderr).toContain('CONTROL_UNAVAILABLE')
+
+  const packets: MoteGroupThreadCall[] = []
+  base.links([{ hostId: 'approved-original-group', client: await peerConnection(source, packet => packets.push(packet)) }])
+
+  const wrong = await base.cli(['inspect'], query, 'same-agent')
+  expect(wrong.code).toBe(1)
+  expect(packets).toHaveLength(0)
+  const inspection = await base.cli(['inspect'], query, thread.agentSessionId)
+  expect(inspection.code, inspection.stdout + inspection.stderr).toBe(0)
+  expect(JSON.parse(inspection.stdout).result).toMatchObject({ viewerId: memberId,
+    group: { id: group.id }, messages: [expect.objectContaining({ id: message.id, body: message.body })] })
+  const reply = { groupId: group.id, operationId: 'original-author-result', inputOperationId: submissionId, body: 'The original peer result.' }
+  const published = await base.cli(['reply'], reply, thread.agentSessionId)
+  expect(published.code, published.stdout + published.stderr).toBe(0)
+  const replyReceipt = JSON.parse(published.stdout).result.message
+  expect(replyReceipt).toMatchObject({ author: { kind: 'mote', moteId: memberId }, replyToMessageId: message.id, body: reply.body })
+  const packet = packets.at(-1)!
+  expect(packet.proof).toMatchObject({ source: base.identity, target: source.identity,
+    agentSessionId: thread.agentSessionId, inputReceipt: { key: { submissionId } } })
+  expect(JSON.stringify(packet)).not.toContain(base.capability)
+  expect(packet.request.method).toBe('space.mote.group.reply')
+  if (packet.request.method !== 'space.mote.group.reply') throw Error('Expected the original Group reply')
+  await expect(source.rpc.call(MOTE_GROUP_THREAD_CALL, { ...packet,
+    request: { method: packet.request.method, params: { ...packet.request.params, operationId: 'changed-action', body: 'Changed effect' } } }))
+    .rejects.toMatchObject({ code: 'MOTE_GROUP_THREAD_AUTHORITY_INVALID' })
+  const impostor = new core.AgentMuxCreationAuthority({ stateDirectory: join(base.root, 'different-signing-key'), runtimeId: base.identity.runtimeId })
+  const { target, member, agentSessionId, runId, method, inputReceipt } = packet.proof
+  const foreignRequest = { method: packet.request.method, params: { ...packet.request.params, operationId: 'foreign-authored-effect' } }
+  const foreign = await impostor.attestMoteGroupThreadProof({ target, member, agentSessionId, runId, method,
+    requestDigest: core.agentCreationIntentDigest(foreignRequest),
+    ...(inputReceipt ? { inputReceipt } : {}) })
+  expect(foreign.source.runtimeId).toBe(packet.proof.source.runtimeId)
+  expect(foreign.source.fingerprint).not.toBe(packet.proof.source.fingerprint)
+  await expect(source.rpc.call(MOTE_GROUP_THREAD_CALL, { proof: foreign, request: foreignRequest }))
+    .rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect((await base.rpc.call('space.mote.group.list', { receiptProjection: 'stored' })).groups).toEqual([])
+
+  const left = await base.cli(['members', 'leave'], { groupId: group.id, operationId: 'leave-original-author',
+    expectedRevision: joined.group.revision }, thread.agentSessionId)
+  expect(left.code, left.stdout + left.stderr).toBe(0)
+  expect(JSON.parse(left.stdout).result.group.members.find((entry: core.MoteGroupMember) => entry.moteId === memberId)?.state).toBe('left')
+  const replay = await base.cli(['reply'], reply, thread.agentSessionId)
+  expect(replay.code, replay.stdout + replay.stderr).toBe(0)
+  expect(JSON.parse(replay.stdout).result.message).toEqual(replyReceipt)
+  const newEffect = await base.cli(['reply'], { ...reply, operationId: 'reply-after-removal' }, thread.agentSessionId)
+  expect(newEffect.code).toBe(1)
+  expect(newEffect.stdout + newEffect.stderr).toContain('CONTROL_PERMISSION_DENIED')
+  const publicHistory = await source.rpc.call('space.mote.group.inspect', query)
+  expect(publicHistory.messages.map(item => item.id)).toEqual([message.id, replyReceipt.id])
 })

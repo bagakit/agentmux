@@ -12,7 +12,7 @@ const variants = {
   'trust-other-turn': ['apps/host/src/mote-group.ts', 'activity.nativeTurnId === native.turnId &&', 'true &&'],
   'drop-contextual-audience': ['apps/host/src/mote-group-store.ts', "const audience = body.participation === 'contextual'", 'const audience = false'],
   'handoff-without-binding': ['apps/host/src/mote-group.ts',
-    'membership = await store.memberForThread(input.groupId, actor.hostId, actor.agentSessionId)',
+    'membership = await actorMembership(input.groupId, actor)',
     'membership = await store.member(input.groupId, input.memberMoteId)'],
   'private-report-without-outbox': ['apps/host/src/mote-group-store.ts',
     "if (reportSender && this.kind === 'direct') db.prepare(", 'if (false && reportSender) db.prepare('],
