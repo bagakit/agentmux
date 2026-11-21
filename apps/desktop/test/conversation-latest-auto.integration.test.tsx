@@ -15,6 +15,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { ActivityView } from '../src/renderer/src/components/ActivityView'
 import { desktopConversationReadBridge } from './helpers/conversation-read-bridge'
 import { markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
+import { originalRelativeConversationView } from '@agentmux/core/conversation'
 import { inspectConversationConsumers } from '../src/renderer/src/lib/conversation-consumer-observation'
 
 
@@ -364,7 +365,8 @@ it('discards an actual delayed changes reply while hidden and resumes once throu
  })
  try {
   await publish(60); await waitReading(() => expect(held).toBe(true))
-  const retainedView = vi.mocked(api.conversation.readConversationChanges).mock.calls.at(-1)?.[0].view
+  const changesView = vi.mocked(api.conversation.readConversationChanges).mock.calls.at(-1)?.[0].view
+  const retainedView = originalRelativeConversationView(changesView) ?? changesView
   expect(retainedView).toBeTypeOf('string')
   await render(false); await act(async () => release()); await flush()
   expect(ids().at(-1)).toBe('original-59')
