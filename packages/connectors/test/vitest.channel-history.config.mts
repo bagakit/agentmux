@@ -34,7 +34,9 @@ export default defineConfig({ root, cacheDir: resolve(root, '.cache/channel-hist
       const [name, ...parts] = source.slice('@agentmux/'.length).split('/')
       if (name === 'identity') return
       const manifest = JSON.parse(readFileSync(resolve(root, 'packages', name!, 'package.json'), 'utf8'))
-      const entry = manifest.exports[parts.length ? './' + parts.join('/') : '.']?.import
+      const exported = manifest.exports[parts.length ? './' + parts.join('/') : '.']
+      if (name === 'client-ui' && exported?.browser?.startsWith('./src/')) return resolve(root, 'packages', name, exported.browser)
+      const entry = exported?.import
       if (entry?.startsWith('./dist/')) return resolve(root, 'packages', name!, 'src', entry.slice(7).replace(/^src\//u, '').replace(/\.js$/u, '.ts'))
     }
     if (!importer || !source.startsWith('.')) return

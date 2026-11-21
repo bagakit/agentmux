@@ -7,6 +7,40 @@ import type { ConnectionDelivery, ConnectionDeliveryResultMap } from '@agentmux/
 import { MoteChatStore } from '../src/mote-chat-store.js'
 import { moteChatJourneyFixture as fixture } from './fixtures/mote-chat-journey.js'
 
+it('diagnoses the exact recovery carrier of a creator input after a crash', async () => {
+  const f = await fixture(1, 60_000, 'headless', false, 'grok', undefined, 'bound')
+  const original = (await f.client.readAgentSession('original-main'))!
+  const submit = f.client.submitAgentMessage.bind(f.client)
+  vi.spyOn(f.client, 'submitAgentMessage').mockImplementationOnce(async (...args) => {
+    f.endRun(original.run.runId)
+    return await submit(...args)
+  })
+  expect(await f.wire.post(f.message('recovery-carried'))).toBe(202)
+  const record = await f.claimed('recovery-carried')
+  const originalInspection = () => f.services.ingress!.inspect({ ingressId: record.ingressId })
+  await vi.waitFor(async () => expect((await originalInspection()).inputReceipt?.status, JSON.stringify(f.submissionErrors)).toBe('launch-carried'), { timeout: 8000 })
+  const receipt = (await originalInspection()).inputReceipt!
+  const launch = receipt.admission?.admission
+  if (launch?.transport !== 'launch' || launch.launch.outcome !== 'launch-carried') throw Error('The original Core launch receipt is missing')
+  const carrier = launch.launch.receipt.run.runId
+  expect(carrier).not.toBe(original.run.runId)
+  expect(receipt.key.expectedRun).toEqual(original.run)
+  const status = f.inner.kernel.status.bind(f.inner.kernel)
+  vi.spyOn(f.inner.kernel, 'status').mockImplementation(async (runId: string) => {
+    const run = await status(runId)
+    return runId === carrier ? { ...run, state: { type: 'exited', code: 1, signal: null } } : run
+  })
+
+  const report = await f.sdk.call('space.mote.chat.diagnose', { target: f.target })
+  expect(report.incoming?.rows[0]).toMatchObject({ key: moteChatDiagnosisKey(f.target, record.ingressId), state: 'claimed',
+    input: { status: 'launch-carried', runtime: { target: 'original', state: 'exited', exitCode: 1, continuity: 'confirmed' } } })
+  for (const id of [carrier, original.run.runId, record.ingressId]) expect(JSON.stringify(report)).not.toContain(id)
+  expect((await originalInspection()).inputReceipt?.key).toEqual(receipt.key)
+  expect(f.start).toHaveBeenCalledTimes(2)
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  expect(f.feishu!.messageCalls()).toEqual([])
+}, 20_000)
+
 it('reads frozen runtime and one bounded generation publication window through the real CLI without exposing private history', async () => {
   const f = await fixture(1, 60_000, 'headless')
   const status = f.inner.kernel.status as (id: string) => Promise<ReturnType<typeof f.run>>
