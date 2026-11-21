@@ -39,6 +39,8 @@ type FixtureWebgl = {
 const fixture = vi.hoisted(() => ({
   terminals: [] as FixtureTerminal[],
   webgl: [] as FixtureWebgl[],
+  webglImports: 0,
+  webglImportGate: undefined as Promise<void> | undefined,
   receive: null as ((event: RuntimeEvent) => void) | null,
   attach: vi.fn(),
   refreshAttachment: vi.fn(),
@@ -104,19 +106,23 @@ vi.mock('@xterm/addon-search', () => ({ SearchAddon: class {
   dispose() {}
   onDidChangeResults() { return { dispose() {} } }
 } }))
-vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class {
-  disposed = vi.fn()
-  dispose() { this.disposed() }
-  contextLossDisposed = vi.fn()
-  private contextLoss: (() => void) | null = null
-  constructor() { fixture.webgl.push(this) }
-  activate() {}
-  onContextLoss(listener: () => void) {
-    this.contextLoss = listener
-    return { dispose: this.contextLossDisposed }
-  }
-  loseContext() { this.contextLoss?.() }
-} }))
+vi.mock('@xterm/addon-webgl', async () => {
+  fixture.webglImports++
+  await fixture.webglImportGate
+  return { WebglAddon: class {
+    disposed = vi.fn()
+    dispose() { this.disposed() }
+    contextLossDisposed = vi.fn()
+    private contextLoss: (() => void) | null = null
+    constructor() { fixture.webgl.push(this) }
+    activate() {}
+    onContextLoss(listener: () => void) {
+      this.contextLoss = listener
+      return { dispose: this.contextLossDisposed }
+    }
+    loseContext() { this.contextLoss?.() }
+  } }
+})
 vi.mock('../src/renderer/src/lib/api', () => ({ api: { sessions: {
   attach: fixture.attach,
   refreshAttachment: fixture.refreshAttachment,
@@ -225,6 +231,37 @@ async function hiddenOutput(data: string, startByte: number) {
     await vi.waitFor(() => expect(fixture.terminals[0]?.completed).toContain(data))
   })
 }
+
+it('loads WebGL only on first display and ignores a late module while the original view is hidden', async () => {
+  let finishImport!: () => void
+  fixture.webglImportGate = new Promise(resolve => { finishImport = resolve })
+  try {
+    await render(false)
+    expect(fixture.webglImports, 'A hidden terminal must not import WebGL').toBe(0)
+    const terminal = fixture.terminals[0]!
+    const originalLine = terminal.buffer.active.getLine(0)?.translateToString(true)
+    expect(originalLine).toBe('before ')
+    await render(true)
+    await vi.waitFor(() => expect(fixture.webglImports).toBe(1))
+    expect(fixture.webgl).toHaveLength(0)
+    await act(async () => terminal.userInput('input before GPU'))
+    expect(fixture.write).toHaveBeenLastCalledWith(session.control, 'input before GPU', 'user', expect.anything())
+
+    await render(false)
+    await act(async () => { finishImport(); await import('@xterm/addon-webgl') })
+    expect(fixture.webgl, 'Retiring visibility must release its GPU request').toHaveLength(0)
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe(originalLine)
+    await render(true)
+    await vi.waitFor(() => expect(fixture.webgl).toHaveLength(1))
+    expect(fixture.webglImports).toBe(1)
+    expect(fixture.terminals).toEqual([terminal])
+    expect(fixture.attach).toHaveBeenCalledOnce()
+    expect(fixture.detach).not.toHaveBeenCalled()
+  } finally {
+    finishImport()
+    fixture.webglImportGate = undefined
+  }
+})
 
 it('startup loading consumes the actual TerminalView visible fact before CSS observation', async () => {
   fixture.attach.mockImplementation(() => new Promise(() => {}))

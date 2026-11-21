@@ -3,14 +3,18 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { relative } from 'node:path'
 import base from '../terminal-live-spans/vitest.config.mts'
+import source from '../../../test/vitest.mote-context.config.mts'
 const product = 'apps/desktop/src/renderer/src/components/TerminalView.tsx'
 const consumer = 'apps/desktop/test/terminal-webgl-visibility.test.tsx'
 const mutations = {
   listener: ['catch (error) { failure = { error } }', 'catch (error) { throw error /* mutation: skip the independent GPU owner */ }'],
   first: ['catch (error) { failure ??= { error } }', 'catch (error) { failure = { error } /* mutation: overwrite the original listener failure */ }'],
-  stale: ['if (webgl !== addon) return', 'undefined /* mutation: let an old callback release the new GPU */']
+  stale: ['if (webgl !== addon) return', 'undefined /* mutation: let an old callback release the new GPU */'],
+  eager: ["import type { WebglAddon } from '@xterm/addon-webgl'", "import { WebglAddon } from '@xterm/addon-webgl'\nvoid WebglAddon"],
+  'late-module': ['webglLoad?.abort()', 'undefined /* mutation: keep a hidden view waiting for WebGL */']
 } as const
-export default { ...base, plugins: [...(base.plugins ?? []), {
+export default { ...base, resolve: source.resolve, ssr: source.ssr, test: { ...base.test, globalSetup: source.test?.globalSetup },
+  plugins: [...(base.plugins ?? []), {
   name: 'terminal-independent-gpu-owner', enforce: 'pre' as const,
   transform(source: string, id: string) {
     const path = relative(base.root!, id.split('?')[0]!)
