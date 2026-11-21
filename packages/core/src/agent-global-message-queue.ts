@@ -1150,11 +1150,13 @@ export class DurableAgentMuxMessageQueue {
     }
   }
 
-  async recordInputWaiting(refValue: AgentInputWaitRef, waiting: AgentInputWaitReason): Promise<boolean> {
+  async recordInputWaiting(refValue: AgentInputWaitRef, waiting: AgentInputWaitReason,
+    observation?: { previous: AgentInputWaitReason; signal: AbortSignal }): Promise<boolean> {
     const ref = validateAgentInputWaitRef(refValue)
     return await this.withLock(async () => {
       const current = this.input(ref.key)
       if (!current || !isDeepStrictEqual(current.control.ref, ref) || current.control.state !== 'enabled') return false
+      if (observation && (observation.signal.aborted || !isDeepStrictEqual(current.control.waiting, observation.previous))) return false
       if (isDeepStrictEqual(current.control.waiting, waiting)) return true
       await this.appendRecord({ kind: 'input-control', sequence: this.nextSequence, control: { ref, state: 'enabled', at: Date.now(), waiting, ...(current.control.retry ? { retry: current.control.retry } : {}) } })
       return true

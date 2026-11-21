@@ -167,14 +167,19 @@ export class AgentSessionRecoveryReconciler {
     const managed = actor && provider.managedAcp?.protocolId === actor.protocolId
     if (managed && !session.nativeHandle) return
     const controlled = Boolean(actor?.initializationControl)
-    const retained = controlled || managed ? Object.values(session.continuityOperations ?? {}).filter(operation => operation.launchInput?.delivery === 'post-launch' &&
-      operation.launchInput.key?.expectedRun.runId === session.run.runId && !['native-admitted', 'terminal-confirmed', 'not-applied'].includes(operation.launchInput.state)) : []
+    const isRetained = (operation: NonNullable<AgentMuxStoredAgentSession['continuity']>) => operation.launchInput?.delivery === 'post-launch' &&
+      operation.launchInput.key?.expectedRun.runId === session.run.runId && !['native-admitted', 'terminal-confirmed', 'not-applied'].includes(operation.launchInput.state)
+    const retained = controlled || managed ? Object.values(session.continuityOperations ?? {}).filter(isRetained)
+      : session.continuity && isRetained(session.continuity) ? [session.continuity] : []
     const initial = session.creation?.resolution?.initialInputContinuation !== 'held' && (controlled || input?.delivery === 'post-launch') && input?.key?.expectedRun.runId === session.run.runId && !['native-admitted', 'terminal-confirmed', 'not-applied'].includes(input.state)
     // Empty creation still has a Provider-confirmed native identity. Publishing
     // that identity lets a later real first input address its original object.
     const needsIdentity = controlled && !session.nativeHandle
     if (!initial && !retained.length && !needsIdentity) return
-    const key = JSON.stringify([session.agentSessionId, session.run, session.nativeActor?.actorId ?? null, initial ? input?.key : null, retained.map(value => value.operationId)])
+    const frontend = this.ports.terminal.readFrontendObservation(session.agentSessionId)
+    const key = JSON.stringify([session.agentSessionId, session.run, session.nativeActor?.actorId ?? null, initial ? input?.key : null,
+      retained.map(value => value.operationId), session.nativeBinding?.source, session.nativeSourceObservation?.state,
+      frontend && sameRun(frontend.run, session.run) ? frontend.initialization?.phase : null])
     if (this.initialInputContinuations.has(key)) return
     const work = (async () => {
       if (controlled) await this.ports.terminal.ensureTerminalFrontendObservation(session)

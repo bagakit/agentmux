@@ -493,6 +493,12 @@ type TerminalFrontendWatch = {
 
 type RawInputCall = { signal: AbortSignal; check(): void; author?: () => void | Promise<void> }
 
+type InputStartupRead = {
+  target: string
+  controller: AbortController
+  result: Promise<import('./agent-input-wait.js').AgentInputWaitReason | null | undefined>
+}
+
 type InputWaitingContext = {
   ref: AgentInputWaitRef
   input: AgentMuxAgentPromptInput
@@ -1255,6 +1261,7 @@ export class AgentMuxClient {
   private inputWaitingRestoreRetries = 0
   private inputWaitingRestoreRetry: ReturnType<typeof setTimeout> | undefined
   private readonly inputWaitingRecipients = new Map<string, { pending: Promise<void>; again: boolean }>()
+  private readonly inputStartupReads = new Map<string, InputStartupRead>()
   private readonly inputConversationTails = new Map<string, Promise<import('./agent-input-conversation.js').AgentInputJournalCut>>()
   private readonly inputConversationRecovered = new Set<string>()
   private readonly inputConversationWrites = new Map<string, Promise<void>>()
@@ -1457,6 +1464,7 @@ export class AgentMuxClient {
     this.inputWaitingUnsubscribe = this.publisher.onStatusEvent(event => {
       if (this.inputWaitingDisposed) return
       if (event.type === 'connection-state' && event.state === 'restored') {
+        for (const recipient of this.inputStartupReads.keys()) this.clearInputStartupRead(recipient)
         void this.restoreInputWaiting()
         for (const [recipient, ids] of this.inputWaitingByRecipient) {
           let requested = false
@@ -1470,6 +1478,8 @@ export class AgentMuxClient {
         const session = event.session, ids = this.inputWaitingByRecipient.get(session.agentSessionId)
         if (!ids) return
         const target = this.inputWaitingTarget(session)
+        const startupRead = this.inputStartupReads.get(session.agentSessionId)
+        if (startupRead && startupRead.target !== target) this.clearInputStartupRead(session.agentSessionId)
         let requested = false
         for (const id of ids) {
           const value = this.inputWaitingContexts.get(id)
@@ -8280,8 +8290,55 @@ export class AgentMuxClient {
       continuity && [continuity.operationId, continuity.kind, continuity.previousRun, continuity.newRun, continuity.nativeTarget],
       currentNativeMainHook(session) !== undefined,
       nativeSourceObservation && sameRun(nativeSourceObservation.run, run) ? nativeSourceObservation.state : null,
-      frontend && sameRun(frontend.run, run) ? frontend.initialization?.phase : null,
+      frontend && sameRun(frontend.run, run) ? [frontend.initialization?.phase, frontend.initialization?.blocker?.state,
+        frontend.initialization?.blocker?.reason] : null,
       this.acp.hasBinding(session.agentSessionId, run)])
+  }
+
+  private clearInputStartupRead(recipient: string): void {
+    this.inputStartupReads.get(recipient)?.controller.abort()
+    this.inputStartupReads.delete(recipient)
+  }
+
+  private observeWaitingInputStartup(context: InputWaitingContext, session: AgentMuxAgentSession,
+    intent: AgentInputJournalIntent['admissionIntent'], waiting: import('./agent-input-wait.js').AgentInputWaitReason): void {
+    const recipient = session.agentSessionId
+    if (context.controller.signal.aborted) return
+    const target = this.inputWaitingTarget(session)
+    let read = this.inputStartupReads.get(recipient)
+    if (read?.target !== target) {
+      this.clearInputStartupRead(recipient)
+      const controller = new AbortController()
+      const result = this.kernel.status(session.run.runId).then(run => this.initialInputWait(session, run, intent, 'conversation-start', controller.signal))
+      const next: InputStartupRead = { target, controller,
+        result: result.catch(error => {
+          if (!controller.signal.aborted) this.publishInputStartupFailure(session, error)
+          return undefined
+        }) }
+      this.inputStartupReads.set(recipient, next)
+      read = next
+    }
+    const observed = read
+    void observed.result.then(async reason => {
+      if (reason === undefined || observed.controller.signal.aborted || context.controller.signal.aborted) return
+      if (reason === null) {
+        context.requested = true
+        void this.scheduleInputWaiting(recipient)
+        return
+      }
+      if (await this.messageQueue.recordInputWaiting(context.ref, reason, {
+        previous: waiting, signal: AbortSignal.any([observed.controller.signal, context.controller.signal])
+      })) {
+        const receipt = await this.inspectAgentInput({ key: context.ref.key })
+        if (receipt) await this.publishInputReceipt(receipt)
+      }
+    }).catch(error => { if (!observed.controller.signal.aborted && !context.controller.signal.aborted) this.publishInputStartupFailure(session, error) })
+  }
+
+  private publishInputStartupFailure(session: AgentMuxAgentSession, error: unknown): void {
+    const failure = deliveryFailure(error)
+    this.publisher.publish({ type: 'agent-error', agentSessionId: session.agentSessionId, code: 'AGENT_INITIAL_INPUT_UNCONFIRMED',
+      message: failure.message, failure, evidence: { source: 'agentmux', observedAt: Date.now(), run: { ...session.run } } })
   }
 
   /** Automatic semantic text must never answer an unknown native setup screen. A live Hook
@@ -8431,7 +8488,10 @@ export class AgentMuxClient {
             if (this.inputWaitingContexts.get(id) === context) this.inputWaitingContexts.delete(id)
             const ids = this.inputWaitingByRecipient.get(ref.key.agentSessionId)
             ids?.delete(id)
-            if (!ids?.size) this.inputWaitingByRecipient.delete(ref.key.agentSessionId)
+            if (!ids?.size) {
+              this.inputWaitingByRecipient.delete(ref.key.agentSessionId)
+              this.clearInputStartupRead(ref.key.agentSessionId)
+            }
             else if (interruptedRecheck && !this.inputWaitingDisposed) void this.scheduleInputWaiting(ref.key.agentSessionId)
           }, { once: true })
           if (input.signal?.aborted) controller.abort(input.signal.reason)
@@ -8621,10 +8681,10 @@ export class AgentMuxClient {
         if (mayObserveStartup) try {
           const current = await this.currentStoredAgentSession(key.agentSessionId)
           if (sameRun(current.run, attemptRun)) {
-            const initialization = this.nativeSessionStarting(current, saved.intent.admissionIntent) && await this.initialInputWait(
-              current, await this.kernel.status(attemptRun.runId), saved.intent.admissionIntent, 'conversation-start', context.controller.signal)
-            if (initialization) {
-              await waiting(initialization)
+            if (this.nativeSessionStarting(current, saved.intent.admissionIntent)) {
+              const startup = { phase: 'session', reason: 'native-session-starting', wake: 'session-restored' } as const
+              await waiting(startup)
+              this.observeWaitingInputStartup(context, current, saved.intent.admissionIntent, startup)
               const receipt = await this.inspectAgentInput({ key })
               if (receipt) await this.publishInputReceipt(receipt)
               return
@@ -11529,47 +11589,45 @@ export class AgentMuxClient {
         const record = await this.inspectAgentPromptSubmission(originalKey)
         if (record) return this.postLaunchPromptConfirmed(record, text, message)
       }
-      // 走 serializeAgentInput，与 submitAgentPrompt 同一条队列——**不是**直接 submitInputPlan。
-      // 理由是可复现的竞争：session 在这之前已经 publish 过 `agent-session`，渲染端此刻 composer
-      // 就绪，用户可以在这次 await 返回前自己提交一条。两条 submitInputPlan 并发时 single-phase
-      // 分支会读到同一个 expectedByte（prompt-submission.ts 的游标），daemon 的字节栅栏保证不错位，
-      // 于是不是数据损坏，而是：谁先到无保证（这条本该是第一条 turn），且落后的那条拿到
-      // receipt-mismatch——用户手动那条会把错误抛给调用方。排进同一条 input tail 就没有这个窗口。
-      //
-      // 注意 operation 收到的 session/run 是队列**当下**重取的，不是外面这两个快照：那正是
-      // serializeAgentInput 的用处（它顺带验 run 没被换掉、进程还在跑）。所以这里用 current/live。
-      const renderObservation = new AbortController()
-      let waitingForStartup = false
-      await this.serializeAgentInput(session, async (current, live, diagnostic) => {
-        const managedPlan = this.managedAcpPromptPlan(provider, current)
-        const initializationWait = !managedPlan && !nativeSource && await this.initialInputWait(current, live,
-          { kind: 'session-conversation', expectedRun: current.run, ...optionalInputEpoch(inputEpoch) }, this.requireAgentSession(current.agentSessionId).initialInput?.key?.expectedRun.runId === live.runId ? 'initial-input' : 'resumed-input', renderObservation.signal)
-        if (initializationWait) {
-          waitingForStartup = true
-          if ('failure' in initializationWait && initializationWait.failure) this.publisher.publish({ type: 'agent-error', agentSessionId: current.agentSessionId,
-            code: initializationWait.failure.code ?? 'AGENT_INITIAL_INPUT_UNCONFIRMED', message: initializationWait.failure.message,
-            evidence: { source: 'agentmux', observedAt: Date.now(), run: { ...current.run } } })
-          return
+      // Only carrier qualification and submission hold the ordered input lane.
+      const startup = { kind: 'session-conversation', expectedRun: session.run, ...optionalInputEpoch(inputEpoch) } as const
+      for (;;) {
+        const renderObservation = new AbortController()
+        try {
+          await this.serializeAgentInput(session, async (current, live, diagnostic) => {
+            const managedPlan = this.managedAcpPromptPlan(provider, current)
+            await this.promptSubmission.submitInputPlan(
+              current,
+              live,
+              originalSubmissionId ?? `launch-prompt:${lifecycleOperationId}`,
+              text,
+              managedPlan ?? provider.planPromptInput(text),
+              originalKey ? { expectedRun: session.run, afterSubmissionId: null, ...optionalInputEpoch(inputEpoch) } : agentPromptCondition(session),
+              undefined, undefined, false, renderObservation.signal, undefined, message,
+              undefined, undefined, undefined, undefined, originalKey,
+              {
+                ...(originalKey ? { onlyIfUnclaimed: true } : {}),
+                ...(nativeSource ? { requiredNativeSource: nativeSource } : {}),
+                ...(assertCurrent ? { authority: { assertCurrent } } : {}),
+                assertTerminalStartup: selected => {
+                  if (this.nativeSessionStarting(selected, startup)) throw new TerminalStartupPending()
+                }
+              }, diagnostic
+            )
+          }, { kind: 'semantic', bytes: null, work: 'launch-prompt' }, { renderObservation })
+          break
+        } catch (error) {
+          if (!(error instanceof TerminalStartupPending)) throw error
+          const current = await this.registry.refresh(session.agentSessionId, session.run)
+          const live = await this.requireCurrentAgentRun(current)
+          const purpose = current.initialInput?.key?.expectedRun.runId === live.runId ? 'initial-input' : 'resumed-input'
+          const waiting = await this.initialInputWait(current, live, startup, purpose, renderObservation.signal)
+          if (waiting) {
+            if ('failure' in waiting && waiting.failure) this.publishInputStartupFailure(current, waiting.failure)
+            return false
+          }
         }
-        await this.promptSubmission.submitInputPlan(
-          current,
-          live,
-          originalSubmissionId ?? `launch-prompt:${lifecycleOperationId}`,
-          text,
-          managedPlan ?? provider.planPromptInput(text),
-          originalKey ? { expectedRun: session.run, afterSubmissionId: null, ...optionalInputEpoch(inputEpoch) } : agentPromptCondition(session),
-          undefined,
-          undefined,
-          false,
-          renderObservation.signal,
-          undefined,
-          message,
-          undefined, undefined, undefined, undefined, originalKey,
-          originalKey || nativeSource || assertCurrent ? { ...(originalKey ? { onlyIfUnclaimed: true } : {}),
-            ...(nativeSource ? { requiredNativeSource: nativeSource } : {}), ...(assertCurrent ? { authority: { assertCurrent } } : {}) } : undefined, diagnostic
-        )
-      }, { kind: 'semantic', bytes: null, work: 'launch-prompt' }, { renderObservation })
-      if (waitingForStartup) return false
+      }
       return originalKey ? this.postLaunchPromptConfirmed(await this.inspectAgentPromptSubmission(originalKey), text, message) : true
     } catch (error) {
       if (originalKey) {
