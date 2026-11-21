@@ -6,6 +6,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_AGENT_CONTINUITY_POLICY, type AgentMuxContinuityOperation } from '../src/agent-session-recovery.js'
 import {
   AgentMuxClient, AgentMuxMemoryAgentSessionStore, DurableAgentMuxMessageQueue,
   hashAgentCapability, issueAgentCapability, loadAgentSessions,
@@ -298,14 +299,34 @@ describe('public durable Dispatch authority', () => {
     const before = await readFile(f.queue.path)
     const current = (await loadAgentSessions(f.store)).find(session => session.agentSessionId === 'owner')!
     const capability = rotateCapability ? issueAgentCapability() : f.capabilities.get('owner')!
-    await f.store.compareAndSwap(current, { ...current, run: { runId: 'replacement-owner-run' },
-      retiredRuns: [current.run], capabilityHash: hashAgentCapability(capability), updatedAt: reshapeFixtureEpoch(0, 0, 200) })
+    const replacement = { ...current, run: { runId: 'replacement-owner-run' },
+      retiredRuns: [current.run], capabilityHash: hashAgentCapability(capability), updatedAt: reshapeFixtureEpoch(0, 0, 200) }
+    await f.store.compareAndSwap(current, replacement)
     release.resolve(); await holder
     expect(await oldCaller).toMatchObject({ error: { code } })
     expect(await readFile(f.queue.path)).toEqual(before)
     f.capabilities.set('owner', capability)
-    expect((await f.client.recordDispatchEvent({ ...f.input('owner'), sourceMessageId: 'source', replyMessageId: 'cleanup', kind: 'cleanup' })).events)
-      .toEqual([expect.objectContaining({ kind: 'cleanup', replyMessageId: 'cleanup' })])
+    await expect(f.client.showDispatch({ ...f.input('owner'), sourceMessageId: 'source' }))
+      .resolves.toMatchObject({ sourceMessageId: 'source', events: [] })
+    await expect(f.client.recordDispatchEvent({ ...f.input('owner'), sourceMessageId: 'source', replyMessageId: 'cleanup', kind: 'cleanup' }))
+      .rejects.toMatchObject({ code: 'DISPATCH_IDENTITY_UNAVAILABLE' })
+    expect(await readFile(f.queue.path)).toEqual(before)
+
+    const nativeHandle = { kind: 'provider', providerId: current.providerId, sessionId: 'original-owner-native' } as const
+    const observedAt = reshapeFixtureEpoch(0, 0, 300)
+    const continuity: AgentMuxContinuityOperation = { operationId: 'confirmed-owner-resume', agentSessionId: current.agentSessionId,
+      trigger: 'input', policy: { ...DEFAULT_AGENT_CONTINUITY_POLICY }, previousRun: current.run, newRun: replacement.run,
+      nativeTarget: nativeHandle, admittedAt: observedAt, observedAt, rechecks: 0, kind: 'resumed', reason: 'explicit-request',
+      evidence: { kind: 'run-ended', state: 'exited', observedAt } }
+    await f.store.compareAndSwap(replacement, { ...replacement, nativeHandle, updatedAt: observedAt,
+      nativeBinding: { source: 'semantic-resume-target', run: replacement.run, observedAt }, continuity,
+      continuityOperations: { [continuity.operationId]: continuity } })
+    const newReply = await f.queue.append({ ...message('resumed-cleanup', 'owner', 'worker', 'source'), senderRunId: replacement.run.runId })
+    expect((await f.client.recordDispatchEvent({ ...f.input('owner'), sourceMessageId: 'source', replyMessageId: 'resumed-cleanup', kind: 'cleanup' })).events)
+      .toEqual([expect.objectContaining({ kind: 'cleanup', replyMessageId: 'resumed-cleanup' })])
+    expect((await f.queue.readByMessageId('source'))?.envelope.senderRunId).toBe(current.run.runId)
+    expect((await f.queue.readByMessageId('cleanup'))?.envelope.senderRunId).toBe(current.run.runId)
+    expect((await f.queue.readByMessageId('resumed-cleanup'))?.envelope).toEqual(newReply.envelope)
   })
 
   it('keeps unrelated mail readable when a referenced source body is unavailable instead of recreating an empty Dispatch', async () => {
