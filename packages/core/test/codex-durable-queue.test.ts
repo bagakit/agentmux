@@ -48,7 +48,6 @@ async function fixture() {
   closes.push(async () => await rm(root, { recursive: true }))
   const executable = join(root, 'native executable'), path = join(root, 'rollout-original.jsonl'), trace = join(root, 'rpc.jsonl'), control = join(root, 'control.json')
   await copyFile(fileURLToPath(new URL('./fixtures/codex-queue-rpc.mjs', import.meta.url)), executable); await chmod(executable, 0o700)
-  await writeFile(trace, '')
   await writeFile(path, JSON.stringify({ type: 'session_meta', payload: { id: source.nativeSessionId, source: 'cli' } }) + '\n')
   const file = async (path: string): Promise<NativeProcessFile> => { const value = await stat(path, { bigint: true })
     return { processId: 700002, processGroup: 700001, descriptor: '12', path, device: value.dev, inode: value.ino, access: 'u' } }
