@@ -133,8 +133,8 @@ it('actual expanded Focus search results use the same labels while preserving in
   {reference:{hostId:'remote-route',sourceHostId:'local',agentSessionId:sid,source:'native'},nativeSource:source,entry:{kind:'item',item:native()}},
   {reference:{hostId:'remote-route',sourceHostId:'local',agentSessionId:sid,source:'captured'},entry:{kind:'item',item:captured()}}
  ]
- const search={result:{confirmed:true,matched:2,trimmed:0,query:'Original',label:'Original',input:{mode:'history' as const,query:'Original'},nextCursor:null,remaining:0,total:2,completed:2,examined:2,hits,issues:[],loading:false},start:vi.fn(),more:vi.fn(),cancel:vi.fn(),expandedKey:focusHistoryHitKey(hits[0]!),expand:vi.fn(),retainForLocalQuery:vi.fn()} satisfies ComponentProps<typeof FocusHistorySearch>['search']
- await render(<FocusHistorySearch search={search}/>);expect(labels(host.querySelector('.log-turn')!)).toEqual(['native']);expect(host.textContent).toContain('Original native body')
- await render(<FocusHistorySearch search={{...search,expandedKey:focusHistoryHitKey(hits[1]!)}}/>);expect(labels(host.querySelector('.log-turn')!)).toEqual(['native-hook']);expect(host.textContent).toContain('Original Hook body')
+ const search={result:{confirmed:true,matched:2,trimmed:0,query:'Original',label:'Original',input:{mode:'history' as const,query:'Original'},nextCursor:null,remaining:0,total:2,completed:2,examined:2,hits,issues:[],loading:false},start:vi.fn(),more:vi.fn(),cancel:vi.fn(),close:vi.fn(),expandedKey:focusHistoryHitKey(hits[0]!),expand:vi.fn(),retainForLocalQuery:vi.fn()} satisfies ComponentProps<typeof FocusHistorySearch>['search']
+ await render(<FocusHistorySearch search={search} onClose={vi.fn()}/>);expect(labels(host.querySelector('.log-turn')!)).toEqual(['native']);expect(host.textContent).toContain('Original native body')
+ await render(<FocusHistorySearch search={{...search,expandedKey:focusHistoryHitKey(hits[1]!)}} onClose={vi.fn()}/>);expect(labels(host.querySelector('.log-turn')!)).toEqual(['native-hook']);expect(host.textContent).toContain('Original Hook body')
  expect(search.more).not.toHaveBeenCalled();expect(search.start).not.toHaveBeenCalled()
 })

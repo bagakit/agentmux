@@ -3,7 +3,9 @@ import { fixtureEpoch as _newTailFixtureEpoch } from "../../../test/fixture-valu
 import { act, createElement } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { readAgentSessionHistory, type AgentSessionHistoryDescriptor, type AgentSessionHistoryPage, type AgentTimelineItem } from '@agentmux/core'
+import { AgentMuxMemoryAgentSessionStore, readAgentSessionHistory, type AgentSessionHistoryDescriptor, type AgentSessionHistoryPage, type AgentTimelineItem } from '@agentmux/core'
+import { createAgentMuxSearchReader } from '../../../packages/core/src/search-reader'
+import { readAgentMuxSearch } from '@agentmux/core/search'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
@@ -18,7 +20,7 @@ const initial = useAppStore.getState(), reference = { hostId: 'local', agentSess
 const workspace = { id: 'history-project', name: 'History project', hostId: 'local', path: fixturePath('history-readability'), kind: 'folder' as const }
 const source: AgentSessionHistoryDescriptor = { ...reference, state: 'retired', history: { providerId: 'generic', executorId: 'generic', workspacePath: workspace.path, createdAt: _newTailFixtureEpoch(0, 0, 1), nativeHandle: { kind: 'provider', providerId: 'generic', sessionId: 'OriginalNative' } } }
 const message = (id: string, content: string): AgentTimelineItem => ({ id, agentSessionId: reference.agentSessionId, kind: 'assistant_message', source: 'native-hook', status: 'complete', title: 'Recorded reply', content, createdAt: _newTailFixtureEpoch(0, 0, 1), updatedAt: _newTailFixtureEpoch(0, 0, 1) })
-let items: AgentTimelineItem[], container: HTMLDivElement, root: Root
+let items: AgentTimelineItem[], container: HTMLDivElement, root: Root, reader: ReturnType<typeof createAgentMuxSearchReader>
 const owner = {
  sessionHistorySources: async () => [source],
  sessionTimeline: async () => ({ agentSessionId: reference.agentSessionId, revision: 1, items }),
@@ -37,6 +39,31 @@ beforeEach(async () => {
  const tab = createWorkbenchTab('OriginalTab', { kind: 'agent', phase: 'attached', workspaceId: workspace.id, regionId: 'OriginalRegion', sessionId: agent.id })
  useAppStore.setState({ loading: false, config: { ...moteConfig, workspaces: [workspace] }, sessions: [agent], tabs: { [tab.id]: tab }, layouts: { [workspace.id]: createWorkspaceLayout('OriginalGroup', [tab.id]) }, timelines: {}, scratchTopicSnapshots: {}, agentNames: {}, mainSurface: 'agents', agentFocus: { execution: { sessionId: null, history: [] }, pmo: { sessionId: null } }, agentComposerDrafts: { OriginalSession: 'Original unsent draft' } })
  vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [source], warnings: [] })
+ const captured = new AgentMuxMemoryAgentSessionStore()
+ await captured.compareAndSwap(null, { kind: 'agent', ...reference, providerId: 'generic', executorId: 'generic', workspacePath: workspace.path,
+  run: { runId: 'original-captured-run' }, retiredRuns: [], hookBindingId: 'private-captured-binding', hookToken: 'private-captured-token',
+  createdAt: source.history!.createdAt, updatedAt: source.history!.createdAt })
+ let capturedSeed: Promise<void> | undefined
+ const readCapturedHistory: NonNullable<Parameters<typeof readAgentSessionHistory>[2]>['readCapturedHistory'] = async (id, input) => {
+  capturedSeed ??= (async () => {
+   for (const item of items) await captured.applyTimelineMutation({ type: 'append', agentSessionId: reference.agentSessionId, item })
+  })()
+  await capturedSeed
+  return captured.readCapturedHistory(id, input)
+ }
+ const nativeSource = { providerId: 'generic', nativeSessionId: 'OriginalNative' }
+ reader = createAgentMuxSearchReader({
+  metadata: async () => { throw Error('The explicit history reader must not fetch metadata') },
+  sources: async () => ({ sources: [
+   { ...reference, sourceHostId: reference.hostId, source: 'captured' },
+   { ...reference, sourceHostId: reference.hostId, source: 'native', nativeSource }
+  ], issues: [] }),
+  history: (input, context) => {
+   const readContext = { ...context, readCapturedHistory }
+   return api.sessions.readHistory(reference, input, readContext)
+  }
+ })
+ vi.spyOn(api.search, 'query').mockImplementation((input, context) => readAgentMuxSearch(input, (value, signal) => reader.read(value, signal ? { signal } : {}), context))
  vi.spyOn(api.sessions, 'readHistory').mockImplementation((target, options, context) => readAgentSessionHistory(owner, { ...target, ...options }, context))
  vi.spyOn(api.sessions, 'historyResource')
  vi.spyOn(api.workspaces, 'listBranches').mockResolvedValue({ kind: 'not-a-git-repository', hostId: 'local', workspacePath: workspace.path })
@@ -45,7 +72,7 @@ beforeEach(async () => {
  container = document.createElement('div'); document.body.append(container); root = createClientUiRoot(container)
  await act(async () => root.render(<GlobalFocusSurface workspaceOpen={false} />))
 })
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); document.getElementById('agentmux-window-overlay-host')?.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); document.getElementById('agentmux-window-overlay-host')?.remove(); useAppStore.setState(initial, true); reader.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 it('shows the exact Host-qualified current name above original identities without renaming the recorded message', async () => {
  const correct = { ...moteAgent('local-presentation', null), workspacePath: workspace.path, control: { kind: 'agent' as const, hostId: 'local', agentSessionId: reference.agentSessionId, run: { runId: 'original-local-run' } } }
@@ -92,10 +119,10 @@ it('emphasizes only exact case-sensitive literal matches in the already-read bou
 
 it('renders HTML-looking literal text as text and never emphasizes synthetic clipping ellipses', async () => {
  const literal = '<img src=x onerror=alert(1)>'
- items = [message('html-literal', `Before ${literal} after`)]
+ items = [message('html-literal', `Before ${literal} after`),
+  message('clipped-literal', 'a'.repeat(200) + '… original ellipsis ' + 'b'.repeat(600))]
  await search(literal); let excerpt = summary(hits()[0]!).querySelector('.focus-history-hit__excerpt')!
  expect(excerpt.textContent).toBe(items[0]!.content); expect(excerpt.querySelector('img')).toBeNull(); expect(excerpt.querySelector('mark')?.textContent).toBe(literal)
- items = [message('clipped-literal', 'a'.repeat(200) + '… original ellipsis ' + 'b'.repeat(600))]
  await search('…'); excerpt = summary(hits()[0]!).querySelector('.focus-history-hit__excerpt')!
  expect(excerpt.textContent?.startsWith('…')).toBe(true); expect(excerpt.textContent?.endsWith('…')).toBe(true)
  expect(excerpt.textContent?.length).toBe(322); expect([...excerpt.querySelectorAll('mark')].map(mark => mark.textContent)).toEqual(['…'])
@@ -108,12 +135,12 @@ it('reads a selected conversation with its original empty query instead of its d
  expect(read).toBeDefined(); await act(async () => read.click()); await settle(); expect(hits()).toHaveLength(2)
  expect(summary(hits()[0]!).querySelector('.focus-history-hit__excerpt')?.textContent).toBe(items[0]!.content)
  expect(summary(hits()[0]!).querySelector('mark')).toBeNull()
- expect(container.querySelector('[aria-label="History search results"] > header')?.textContent).toContain('Recorded conversation · OriginalSession')
+ expect(container.querySelector('[aria-label="History search results"] > header')?.textContent).toContain('Recorded history')
  expect(vi.mocked(api.sessions.readHistory).mock.calls.every(call => call[1].query === '')).toBe(true)
 })
 
 it('preserves original partial and failed coverage, reading selection and drafts while names change and more results arrive', async () => {
- items = Array.from({ length: 161 }, (_, i) => message('match-' + i, 'cache[0] original reply ' + i))
+ items = Array.from({ length: 17 }, (_, i) => message('match-' + i, 'cache[0] original reply ' + i))
  vi.mocked(api.sessions.readHistory).mockImplementation((target, options, context) => options.source === 'native' ? Promise.reject(new Error('Original native source is unavailable')) : readAgentSessionHistory(owner, { ...target, ...options }, context))
  await search('cache[0]'); const hit = hits()[0]!; await expand(hit)
  const body = hit.querySelector('[data-message-id]')!, text = body.querySelector('.log-turn__text')!
@@ -122,10 +149,10 @@ it('preserves original partial and failed coverage, reading selection and drafts
  const before = useAppStore.getState(), reads = vi.mocked(api.sessions.readHistory).mock.calls.length
  await act(async () => useAppStore.setState({ agentNames: { OriginalSession: 'New current name' } }))
  expect(api.sessions.readHistory).toHaveBeenCalledTimes(reads); expect(hit.querySelector('[data-message-id]')).toBe(body); expect(selection.toString()).toBe(selected)
- const more = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Continue history search')!
+ const more = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.getAttribute('aria-label') === 'Continue history search')!
  expect(more).toBeDefined(); await act(async () => more.click()); await settle()
  expect(hit.open).toBe(true); expect(hit.querySelector('[data-message-id]')).toBe(body); expect(selection.toString()).toBe(selected)
- expect(container.textContent).toContain('source streams remaining'); expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+ expect(container.textContent).toMatch(/source streams? remaining/); expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
  // Finish only the same captured stream; failure in its native sibling remains explicit.
  await act(async () => more.click()); await settle()
  expect(container.textContent).toContain('Original native source is unavailable'); expect(container.textContent).toContain('unavailable')

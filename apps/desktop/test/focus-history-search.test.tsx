@@ -82,7 +82,7 @@ it('keeps zero-hit partial history explicit and continues the original query wit
  items = [message('older-match', 'older needle'), ...Array.from({ length: 1800 }, (_, i) => message('ordinary-' + i, 'Other original reply'))]
  await query('older needle'); await enter(); await settle(); expect(history).toHaveBeenCalledTimes(2)
  expect(container.querySelectorAll('.focus-history-hit')).toHaveLength(0); expect(container.textContent).toContain('Search coverage is incomplete')
- const more = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Continue history search')!; await act(async () => more.click()); await settle()
+ const more = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.getAttribute('aria-label') === 'Continue history search')!; await act(async () => more.click()); await settle()
  expect(container.querySelectorAll('.focus-history-hit')).toHaveLength(1); expect(container.textContent).toContain('older needle'); expect(container.textContent).toContain('2 / 2 source streams checked')
  const calls = history.mock.calls; expect(calls[2]![0].cursor).toBeTruthy(); expect(new Set(calls.filter(call => call[0].source === 'captured').map(call => call[0].cursor ?? 'first')).size).toBe(3)
 })
@@ -105,6 +105,51 @@ it('aborts hidden and superseded readers and discards late query results without
  expect(hiddenResult.textContent).toBe(cancelled)
  expect(useAppStore.getState().agentComposerDrafts.OriginalSession).toBe('Original unsent draft')
 })
+
+it('closes the recorded conversation back to its exact search result and keeps technical records behind disclosure', async () => {
+ const command = '{"command":"original long tool input"}'
+ items = [{ ...message('tool-input', command), kind: 'tool_call', title: 'Shell' }]
+ await act(async () => useAppStore.setState({ sessions: [] }))
+ await query(reference.agentSessionId)
+ const results = container.querySelector<HTMLElement>('[aria-label="Search results"]')!
+ const trigger = results.querySelector<HTMLButtonElement>('.focus-search-result__read')!
+ await act(async () => trigger.click()); await settle()
+ const history = container.querySelector<HTMLElement>('[aria-label="History search results"]')!
+ const hit = [...container.querySelectorAll<HTMLDetailsElement>('.focus-history-hit')].find(item => item.querySelector('summary')?.textContent?.includes('Tool call'))!
+ expect(results.hidden).toBe(true)
+ expect(hit.querySelector('summary')?.textContent).toContain('Shell')
+ expect(hit.querySelector('summary')?.textContent).not.toContain(command)
+ expect(history.querySelector('header')?.textContent).not.toContain(reference.agentSessionId)
+ await act(async () => { hit.open = true; hit.dispatchEvent(new Event('toggle')) })
+ expect(hit.querySelector('[data-message-id="tool-input"]')).not.toBeNull()
+ const close = history.querySelector<HTMLButtonElement>('[aria-label="Close history"]')!
+ const before = useAppStore.getState()
+ await act(async () => close.click())
+ expect(history.isConnected).toBe(false); expect(results.hidden).toBe(false)
+ expect(document.activeElement).toBe(trigger)
+ expect(container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')?.value).toBe(reference.agentSessionId)
+ expect(useAppStore.getState().agentComposerDrafts).toBe(before.agentComposerDrafts)
+ expect(useAppStore.getState().layouts).toBe(before.layouts)
+})
+
+it('closes with Escape while loading, aborts the original query and does not reopen on its late reply', async () => {
+ let finish!: (page: Awaited<ReturnType<typeof api.sessions.readHistory>>) => void
+ let signal: AbortSignal | undefined
+ history.mockImplementationOnce((_, context) => { signal = context?.signal; return new Promise(resolve => { finish = resolve }) })
+ await query('hidden needle'); await enter()
+ const panel = container.querySelector<HTMLElement>('[aria-label="History search results"]')!
+ const input = container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
+ expect(panel.getAttribute('aria-busy')).toBe('true')
+ expect(signal?.aborted).toBe(false)
+ const latePage = await readAgentSessionHistory(owner, { ...reference, source: 'captured', kind: 'text', query: 'hidden needle' }, capturedContext())
+ await act(async () => panel.querySelector('header strong')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+ expect(signal?.aborted).toBe(true)
+ expect(document.activeElement).toBe(input)
+ expect(input.value).toBe('hidden needle')
+ await act(async () => finish(latePage))
+ expect(container.querySelector('[aria-label="History search results"]')).toBeNull()
+ expect(useAppStore.getState().agentComposerDrafts.OriginalSession).toBe('Original unsent draft')
+})
 it('keeps unavailable source coverage visible alongside successful retained matches', async () => {
  history.mockImplementation((input, context) => input.source === 'native' ? Promise.reject(new Error('Original native source is unavailable')) : readAgentSessionHistory(owner, input, capturedContext(context)))
  await query('hidden needle'); await enter(); await settle(); expect(container.querySelectorAll('.focus-history-hit')).toHaveLength(1)
@@ -114,7 +159,7 @@ it('reads an original matching reply beyond the initial query budget at its reta
  items = [message('large-original', 'hidden needle ' + 'x'.repeat(100 * 1024))]
  vi.mocked(api.search.query).mockImplementation((input, context) => readAgentMuxSearch({ ...input, maxBytes: 4096 }, (value, signal) => reader.read(value, signal ? { signal } : {}), context))
  await query('hidden needle'); await enter(); await settle()
- const more = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Continue history search'); if (more) { await act(async () => more.click()); await settle() }
+ const more = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.getAttribute('aria-label') === 'Continue history search'); if (more) { await act(async () => more.click()); await settle() }
  expect(container.querySelectorAll('.focus-history-hit')).toHaveLength(2)
  const calls = history.mock.calls, retried = calls.find(call => (call[0].maxBytes ?? 0) > 100 * 1024)
  expect(retried?.[0].cursor).toBeTruthy(); expect(retried?.[0]).toMatchObject(reference); expect(container.textContent).not.toContain('unavailable')
@@ -125,7 +170,7 @@ it('bounds repeated continuation by the original Focus reading budget while pres
  await query('hidden needle'); await enter(); await settle()
  const pinned = container.querySelector<HTMLDetailsElement>('.focus-history-hit')!; await act(async () => { pinned.open = true; pinned.dispatchEvent(new Event('toggle')) })
  const body = pinned.querySelector('[data-message-id]')!; expect(body).not.toBeNull()
- for (let i = 0; i < 23; i++) { const more = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Continue history search')!; await act(async () => more.click()); await settle() }
+ for (let i = 0; i < 23; i++) { const more = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.getAttribute('aria-label') === 'Continue history search')!; await act(async () => more.click()); await settle() }
  expect(container.querySelectorAll('.focus-history-hit').length).toBeLessThanOrEqual(155); expect(container.textContent).toContain('outside it')
  expect(pinned.querySelector('[data-message-id]')).toBe(body); expect(pinned.open).toBe(true)
 })
@@ -146,7 +191,7 @@ it('keeps an expanded complete resource, its DOM selection and original reader w
  const read = [...hit.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.startsWith('Read complete content'))!; expect(read).toBeDefined(); await act(async () => read.click())
  const body = hit.querySelector('.conversation-resource-text .log-turn__text')!; expect(body?.textContent).toContain(text)
  const range = document.createRange(); range.selectNodeContents(body); const selection = window.getSelection()!; selection.removeAllRanges(); selection.addRange(range); const selected = selection.toString(), count = resource.mock.calls.length
- const more = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Continue history search')!; await act(async () => more.click()); await settle()
+ const more = [...container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.getAttribute('aria-label') === 'Continue history search')!; await act(async () => more.click()); await settle()
  expect(container.querySelectorAll('.focus-history-hit')).toHaveLength(2); expect(hit.querySelector('.conversation-resource-text .log-turn__text')).toBe(body); expect(selection.toString()).toBe(selected); expect(resource).toHaveBeenCalledTimes(count)
 })
 it('shows the recorded answer that caused a native question reply match and keeps the original record readable', async () => {
