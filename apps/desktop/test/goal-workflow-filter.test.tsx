@@ -136,10 +136,13 @@ it('keeps the stage when switching to List and supports keyboard discovery witho
   expect(useAppStore.getState().selectedDemandId).toBeNull()
 })
 
-it('toggles Compact in place and retains the workbench preference and Goal actions across views', async () => {
+it('toggles Compact in place with symbolized telemetry and retains the workbench preference and Goal actions across views', async () => {
   await mount()
   const current = useAppStore.getState().demands.api!
   const api: DemandRecord = { ...current, closureBasis: 'current-closeout',
+    goalLoop: { loopId: 'release-loop', state: 'running', revision: 1 },
+    responsibility: { scope: 'release-scope', observedAt: 5, executions: [],
+      supervisor: { agentSessionId: 'lead', state: 'unknown', reason: 'Supervisor observation unconfirmed.' } },
     plan: { revision: 1, alignmentRevision: 1, history: [], reviews: [],
       nodes: [{ id: 'verify', title: 'Verify release', outcome: 'Release confirmed', dependsOn: [], criterionIds: ['release'], check: 'Read the delivery', executor: null }] },
     planState: { revision: 1, done: 0, total: 1, next: ['verify'],
@@ -155,22 +158,37 @@ it('toggles Compact in place and retains the workbench preference and Goal actio
   const next = original.querySelector('.goals-row__next')?.textContent
   const handoff = action()
   expect(handoff?.textContent).toBe('Hand off to Mote')
+  expect(original.parentElement?.querySelector('[data-goal-closeout-handoff]')?.textContent).toContain('Verify and finish')
   expect(original.querySelector('[data-goal-workflow-preview]')).not.toBeNull()
+  expect(original.querySelector('[data-goal-board-role]')?.textContent).toBe('Release lead')
+  expect(original.querySelector('[data-goal-responsibility-alert]')).toBeNull()
   expect(button(compact).getAttribute('aria-pressed')).toBe('false')
   expect(collection()?.getAttribute('data-goals-density')).toBe('regular')
+  expect(dom.container.querySelector('.goals-flow')?.getAttribute('data-goals-density')).toBe('regular')
 
   button(compact).focus()
   await dom.click(compact)
   expect(document.activeElement).toBe(button(compact))
   expect(button(compact).getAttribute('aria-pressed')).toBe('true')
   expect(collection()?.getAttribute('data-goals-density')).toBe('compact')
+  expect(dom.container.querySelector('.goals-flow')?.getAttribute('data-goals-density')).toBe('compact')
   expect(visible()).toEqual(['api'])
   expect(row('api')).toBe(original)
   expect(original.querySelector('.goals-row__next')?.textContent).toBe(next)
   expect(action()).toBe(handoff)
-  expect(original.querySelector('[data-goal-board-role]')?.textContent).toBe('Release lead')
+  expect(handoff?.textContent).toBe('To Mote')
+  expect(handoff?.getAttribute('aria-label')).toBe('Hand off to Mote to verify and finish')
+  expect(original.parentElement?.querySelector('[data-goal-action-tone]')?.getAttribute('data-goal-action-tone')).toBe('attention')
+  expect(original.parentElement?.querySelector('[data-goal-closeout-handoff]')?.textContent).not.toContain('Verify and finish')
+  expect(original.querySelector('[data-goal-board-role]')).toBeNull()
+  expect(original.querySelector('.goal-agent-group--compact .avatar-group')?.getAttribute('aria-label')).toContain('Release lead')
+  expect(original.querySelector('.goal-loop-mark--compact .goals-visually-hidden')?.textContent).toBe('Loop · Active')
+  expect(original.querySelector('.goal-freshness-stamp--compact strong.goals-visually-hidden')?.textContent).toBe('Stale')
+  expect(original.querySelector('[data-goal-responsibility-alert]')?.getAttribute('data-goal-responsibility-alert')).toBe('unknown')
+  expect(original.querySelector('[data-goal-responsibility-alert]')?.getAttribute('aria-label')).toBe('Supervisor unconfirmed')
   expect(original.querySelector('[data-goal-plan-ring="0/1"]')?.getAttribute('aria-label')).toBe('0 of 1 Tickets passed')
   expect(original.querySelector('[data-goal-workflow-preview]')).toBeNull()
+  expect([...dom.container.querySelectorAll('.goals-flow__step > span:nth-child(2)')].map(el => el.textContent)).toEqual(['Define', 'Agents', 'You', 'Done', 'Attn', 'Unk'])
 
   const workbench = useAppStore.persist.getOptions()
   const persisted = workbench.partialize!(useAppStore.getState())
@@ -181,6 +199,7 @@ it('toggles Compact in place and retains the workbench preference and Goal actio
   await dom.click('[aria-label="List view"]')
   expect(collection()?.getAttribute('data-goals-density')).toBe('compact')
   expect(row('api').closest('.goals-list')).not.toBeNull()
+  expect(row('api').querySelector('.goal-loop-mark--compact')).not.toBeNull()
   expect(row('ui')).toBeNull()
   expect((dom.container.querySelector('[aria-label="Search goals"]') as HTMLInputElement).value).toBe('Release')
   await dom.click('[aria-label="Board view"]')
@@ -188,6 +207,8 @@ it('toggles Compact in place and retains the workbench preference and Goal actio
   await dom.click(compact)
   expect(collection()?.getAttribute('data-goals-density')).toBe('regular')
   expect(row('api').querySelector('[data-goal-workflow-preview]')).not.toBeNull()
+  expect(row('api').querySelector('[data-goal-board-role]')?.textContent).toBe('Release lead')
+  expect(action()?.textContent).toBe('Hand off to Mote')
   expect(useAppStore.getState().selectedDemandId).toBeNull()
   expect(dom.draft()).toBe('Keep my draft')
 })

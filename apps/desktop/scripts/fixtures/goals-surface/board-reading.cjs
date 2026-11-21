@@ -46,14 +46,52 @@ function sample() {
     goalInstruction: 'Compare the previous reading position before starting new work.', taskSource: { kind: 'goal', goalId: 'navigation', alignmentRevision: 1 },
     creationOperationId: 'navigation-loop-start', initialDelivery: { operationId: 'navigation-loop-start', state: 'confirmed',
       prompt: 'Start the original navigation loop.', condition: { expectedRun: { runId: start.runId }, afterSubmissionId: null }, startedAt: createdAt } }
+  const freshCreatedAt = Date.now() - 2 * 86_400_000
+  const agingCreatedAt = Date.now() - 12 * 86_400_000
+  const plannedGoal = { ...base, id: 'planned-replay', title: 'Stabilize ordered byte replay and history scroll across long active sessions', status: 'in_progress',
+    projectId: 'agentmux', projectName: 'agentmux', createdAt: freshCreatedAt, updatedAt: freshCreatedAt,
+    supervisorSessionId: start.agentSessionId, assigneeSessionIds: [start.agentSessionId, themeStart.agentSessionId],
+    alignment: review.alignment, goalLoop: { loopId: 'replay-loop', state: 'running', revision: 1 },
+    plan: { revision: 1, alignmentRevision: 1, history: [], reviews: [], nodes: [
+      { id: 't1', title: 'Audit byte cursor', outcome: 'Cursor audited', dependsOn: [], criterionIds: ['restored'], check: 'Unit test', executor: null },
+      { id: 't2', title: 'Preserve viewport anchor', outcome: 'Anchor held', dependsOn: ['t1'], criterionIds: ['restored'], check: 'Renderer test', executor: null },
+      { id: 't3', title: 'Verify replay gap', outcome: 'Gap surfaced', dependsOn: ['t1'], criterionIds: ['restored'], check: 'Native test', executor: null },
+      { id: 't4', title: 'Final integration', outcome: 'All green', dependsOn: ['t2', 't3'], criterionIds: ['restored'], check: 'Full suite', executor: null }
+    ] },
+    planState: { revision: 1, done: 2, total: 4, next: ['t3'], nodes: [
+      { id: 't1', state: 'done', column: 0, attempts: 1, staleCriteria: [], unknown: [], attempt: null },
+      { id: 't2', state: 'done', column: 1, attempts: 1, staleCriteria: [], unknown: [], attempt: null },
+      { id: 't3', state: 'working', column: 1, attempts: 1, staleCriteria: [], unknown: [], attempt: null },
+      { id: 't4', state: 'ready', column: 2, attempts: 0, staleCriteria: [], unknown: [], attempt: null }
+    ] } }
+  const multiReviewGoal = { ...base, id: 'multi-review-plan', title: 'Coordinate multi-host runtime telemetry and recovery handoff checks', status: 'in_review',
+    projectId: 'agentmux-runtime-core', projectName: 'agentmux-runtime-core', createdAt: agingCreatedAt, updatedAt: agingCreatedAt,
+    supervisorSessionId: start.agentSessionId,
+    assigneeSessionIds: [start.agentSessionId, themeStart.agentSessionId, 'executor-alpha', 'executor-beta'],
+    alignment: review.alignment, grounding: { ...review.grounding, submissionId: 'multi-review-recovery-report' },
+    plan: { revision: 1, alignmentRevision: 1, history: [], reviews: [], nodes: [
+      { id: 'r1', title: 'Collect host traces', outcome: 'Traces collected', dependsOn: [], criterionIds: ['restored'], check: 'Trace check', executor: null },
+      { id: 'r2', title: 'Verify state diffs', outcome: 'Diffs clean', dependsOn: ['r1'], criterionIds: ['restored'], check: 'Diff check', executor: null },
+      { id: 'r3', title: 'Review handoff report', outcome: 'Report approved', dependsOn: ['r2'], criterionIds: ['restored'], check: 'Human review', executor: null }
+    ] },
+    planState: { revision: 1, done: 2, total: 3, next: ['r3'], nodes: [
+      { id: 'r1', state: 'done', column: 0, attempts: 1, staleCriteria: [], unknown: [], attempt: null },
+      { id: 'r2', state: 'done', column: 1, attempts: 1, staleCriteria: [], unknown: [], attempt: null },
+      { id: 'r3', state: 'review', column: 2, attempts: 1, staleCriteria: [], unknown: [], attempt: null }
+    ] } }
+  const agingGoal = { ...base, id: 'aging-sync', title: 'Sync remote host diagnostics without blocking local tabs', status: 'in_progress',
+    projectId: 'remote-core', projectName: 'remote-core', createdAt: agingCreatedAt, updatedAt: agingCreatedAt,
+    supervisorSessionId: start.agentSessionId, alignment: review.alignment }
   const inventory = [
     { ...base, id: 'document-recovery', title: 'Restore the active document', status: 'done', closureBasis: 'document-closeout' },
+    plannedGoal,
     { ...base, id: 'navigation', title: 'Keep the navigation history', status: 'in_progress', dispatches: [start], alignment: review.alignment,
       supervisorSessionId: start.agentSessionId, assigneeSessionIds: [start.agentSessionId], goalLoop: { loopId: loop.loopId, state: 'running', revision: 1 } },
+    agingGoal,
     needsVerification,
     needsAdvance, advancing,
     { ...base, id: 'draft', title: 'Preserve unsent changes', status: 'backlog' },
-    review, unverifiedReview, retained, archived,
+    review, multiReviewGoal, unverifiedReview, retained, archived,
     { ...base, id: 'handed-off-closeout', title: 'Verify the saved work', status: 'in_progress', closureBasis: 'active-closeout',
       closeoutHandoff: { operationId: 'frozen-handoff', basis: 'original-closeout', hostId: 'local', agentSessionId: 'review-mote', delivery: 'confirmed' } },
     { ...base, id: 'workspace-check', title: 'Verify the original workspace', status: 'done', alignment: {
@@ -61,6 +99,10 @@ function sample() {
   ]
   const observations = Object.fromEntries(inventory.map(goal => [goal.id, { goalId: goal.id, goalUpdatedAt: goal.updatedAt,
     delegations: [], diskDurability: 'confirmed', dispatches: goal.dispatches ?? [] }]))
+  observations[plannedGoal.id].plan = plannedGoal.plan
+  observations[plannedGoal.id].planState = plannedGoal.planState
+  observations[multiReviewGoal.id].plan = multiReviewGoal.plan
+  observations[multiReviewGoal.id].planState = multiReviewGoal.planState
   observations[needsVerification.id].startObservations = [{ operationId: themeStart.operationId, responsibility: 'observation-unknown',
     input: { state: 'unknown', retainedReceipt: themeStart.receipt } }]
   observations[needsVerification.id].responsibility = { scope: '{}', observedAt: createdAt, executions: [],
@@ -188,33 +230,98 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     const boardCard = q(goalRow(startGoal))
     const heightOf = locator => evaluate(`${locator}.getBoundingClientRect().height`)
     const regularCard = await heightOf(boardCard)
+    const regularFlowHeight = await heightOf(q('.goals-flow'))
     await click(compact)
     await waitFor(`${compactCollection} && ${compact}.getAttribute('aria-pressed') === 'true'`)
     assert.deepEqual(await ids(), visible, 'Changing density keeps the same Goal cards')
     const compactCard = await heightOf(boardCard)
+    const compactFlowHeight = await heightOf(q('.goals-flow'))
     assert.ok(compactCard < regularCard, 'Compact saves actual height on a Goal board card')
+    assert.ok(compactFlowHeight < regularFlowHeight, 'Compact shrinks the board workflow bar')
+    const compactBoardHeights = await evaluate(`[...document.querySelectorAll('.goals-board-column > .goals-row, .goals-board-column > .goals-row-with-action')].map(el => el.getBoundingClientRect().height)`)
+    assert.ok(compactBoardHeights.length > 3 && Math.max(...compactBoardHeights) - Math.min(...compactBoardHeights) < 1,
+      'Compact board cards share one uniform fixed height across cards with and without actions')
     assert.equal(await evaluate(`Boolean(${boardCard}.querySelector('[data-goal-workflow-preview]'))`), false)
+    assert.equal(await evaluate(`Boolean(${boardCard}.querySelector('[data-goal-board-role]'))`), false)
     assert.equal(await evaluate(`document.activeElement === ${compact}`), true)
+    if (!snapshot) {
+      assert.equal(await evaluate(`Boolean(${q(goalRow('planned-replay') + ' [data-goal-plan-ring="2/4"]')})`), true,
+        'Compact board displays the real multi-node plan progress ring')
+      assert.equal(await evaluate(`Boolean(${q(goalRow('multi-review-plan') + ' .avatar-group__more')})`), true,
+        'Compact board preserves the +1 avatar overflow for teams larger than 3')
+      const compactAvatarOffsets = await evaluate(`[...document.querySelectorAll('.goals-board-column .goal-agent-group')].map(el => {
+        const card = el.closest('[data-demand-id]').getBoundingClientRect(), box = el.getBoundingClientRect()
+        return { rightOffset: Math.round(card.right - box.right), topOffset: Math.round(box.top - card.top) }
+      })`)
+      assert.ok(compactAvatarOffsets.length >= 3 && Math.max(...compactAvatarOffsets.map(o => o.rightOffset)) - Math.min(...compactAvatarOffsets.map(o => o.rightOffset)) <= 1,
+        'Compact board avatars lock to one consistent right edge across cards with and without actions')
+    }
     await take(width + '-' + theme + '-compact-board', width)
+    if (!snapshot) {
+      const compactCard = q(goalRow(unverifiedGoal))
+      const compactBtn = `${compactCard}.parentElement.querySelector('[data-goal-closeout-handoff] button')`
+      await evaluate(`${compactCard}.scrollIntoView({block:'nearest', inline:'nearest'})`)
+      await evaluate(`${compactCard}.focus()`)
+      for (const type of ['rawKeyDown', 'keyUp']) await debuggerSession.sendCommand('Input.dispatchKeyEvent', {
+        type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9
+      })
+      await paint()
+      assert.equal(await evaluate(`document.activeElement === ${compactBtn}`), true, 'Tab moves from compact board card to its compact handoff action')
+      await take(width + '-' + theme + '-compact-board-focus', width)
+      await evaluate(`${compact}.focus()`)
+    }
 
     await click(q('[aria-label="List view"]'))
     const listRow = q('.goals-list [data-demand-id=' + JSON.stringify(startGoal) + ']')
     await waitFor(`${listRow} && ${compactCollection}`)
     const compactRow = await heightOf(listRow)
+    const compactListHeights = await evaluate(`[...document.querySelectorAll('.goals-list .goals-group > .goals-row, .goals-list .goals-group > .goals-row-with-action')].map(el => el.getBoundingClientRect().height)`)
+    assert.ok(compactListHeights.length > 3 && Math.max(...compactListHeights) - Math.min(...compactListHeights) < 1,
+      'Compact list rows share one uniform fixed height across rows with and without actions')
     if (width === 1600) {
       const nextColumns = await evaluate(`[...document.querySelectorAll('.goals-list .goals-row__next')].map(row => row.getBoundingClientRect().left)`)
+      const footerColumns = await evaluate(`[...document.querySelectorAll('.goals-list .goals-row__footer')].map(row => row.getBoundingClientRect().left)`)
+      const dateColumns = await evaluate(`[...document.querySelectorAll('.goals-list .goal-freshness-stamp')].map(el => el.getBoundingClientRect().left)`)
+      const projectColumns = await evaluate(`[...document.querySelectorAll('.goals-list .goals-row__project')].map(el => el.getBoundingClientRect().left)`)
       assert.ok(nextColumns.length > 1 && Math.max(...nextColumns) - Math.min(...nextColumns) < 1,
         'The next-step column aligns across wide compact rows with and without actions')
+      assert.ok(footerColumns.length > 1 && Math.max(...footerColumns) - Math.min(...footerColumns) < 1,
+        'The symbolic telemetry column aligns across wide compact rows with and without actions')
+      assert.ok(dateColumns.length > 1 && Math.max(...dateColumns) - Math.min(...dateColumns) < 1,
+        'The compact date sub-column aligns vertically across all groups')
+      assert.ok(projectColumns.length > 1 && Math.max(...projectColumns) - Math.min(...projectColumns) < 1,
+        'The compact project sub-column aligns vertically across all groups')
+      assert.ok(compactRow <= 38, 'Wide compact list rows keep a single-line fixed height')
+    } else {
+      assert.ok(compactRow <= 56, 'Narrow compact list rows keep a compact two-line fixed height')
     }
     await take(width + '-' + theme + '-compact-list', width)
+    if (!snapshot && width === 620) {
+      await evaluate(`${listRow}.scrollIntoView({block:'center', inline:'nearest'})`)
+      await paint()
+      await take(width + '-' + theme + '-compact-list-dense', width)
+    }
     await click(compact)
     await waitFor(regularCollection)
     const regularRow = await heightOf(listRow)
     assert.ok(regularRow > compactRow, 'Compact saves actual height on a Goal list row')
-    result.observations.push({ scene: 'compact-density', width, regularCard, compactCard, regularRow, compactRow })
+    if (width === 1600) {
+      const regularNextColumns = await evaluate(`[...document.querySelectorAll('.goals-list .goals-row__next')].map(row => row.getBoundingClientRect().left)`)
+      assert.ok(regularNextColumns.length > 1 && Math.max(...regularNextColumns) - Math.min(...regularNextColumns) < 1,
+        'Regular wide list rows align conclusion columns across rows with and without actions')
+    }
+    result.observations.push({ scene: 'compact-density', width, regularCard, compactCard, regularFlowHeight, compactFlowHeight, regularRow, compactRow, compactBoardHeights: { min: Math.min(...compactBoardHeights), max: Math.max(...compactBoardHeights) }, compactListHeights: { min: Math.min(...compactListHeights), max: Math.max(...compactListHeights) } })
     await take(width + '-' + theme + '-regular-list', width)
     await click(q('[aria-label="Board view"]'))
     await waitFor(`${boardCard}?.querySelector('[data-goal-workflow-preview]')`)
+    if (!snapshot) {
+      assert.equal(await evaluate(`${q(goalRow('planned-replay') + ' [data-goal-workflow-preview]')}?.querySelectorAll('[data-ticket-state]').length`), 4,
+        'Regular board renders the real 4-node branching DAG thumbnail')
+      assert.equal(await evaluate(`Boolean(${q(goalRow('planned-replay') + ' .goal-card-workflow__pulse')})`), true,
+        'Regular board renders the working pulse ring on the active Ticket node')
+      assert.equal(await evaluate(`${q(goalRow('multi-review-plan') + ' [data-goal-workflow-preview]')}?.querySelectorAll('[data-ticket-state]').length`), 3,
+        'Regular board renders the 3-node review DAG thumbnail')
+    }
     if (retainedGoal && archivedGoal) {
       const pending = q(goalRow(unverifiedGoal)), retained = q(goalRow(retainedGoal)), history = q(`.goals-history [data-demand-id="${archivedGoal}"]`)
       assert.equal(await evaluate(`${pending}.closest('.goals-board-column').getAttribute('aria-label')`), 'Needs closeout goals')
