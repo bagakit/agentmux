@@ -223,11 +223,11 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
   function hostTarget(connection: Extract<HostConfig, { kind: 'ssh' }>) {
     return { hostId: connection.id, ...(connection.runtimeId ? { expectedRuntimeId: connection.runtimeId } : {}) }
   }
-  const target: RemoteViewTarget | undefined = device && device.routes.length > 1
+  const target: RemoteViewTarget | undefined = device && primaryLink
     ? { deviceLinks, ...(device.runtimeId ? { expectedRuntimeId: device.runtimeId } : {}) }
-    : primaryLink ?? (host?.kind === 'ssh'
+    : host?.kind === 'ssh'
     ? hostTarget(host)
-    : relay ? { relayEdgeId: relay.edgeId, expectedRuntimeId: relay.runtimeId } : undefined)
+    : relay ? { relayEdgeId: relay.edgeId, expectedRuntimeId: relay.runtimeId } : undefined
   const observedOpening = openingReceipt && device && openingReceipt.links === JSON.stringify(deviceLinks) &&
     (!device.runtimeId || device.runtimeId === openingReceipt.receipt.runtimeId) ? openingReceipt.receipt : undefined
   async function openRemoteView(original: RemoteViewTarget) {
@@ -317,7 +317,7 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
               </li>)}
               {machine.devices.flatMap(device => uniqueDeviceRoutes(device).map(route => <li key={route.url} className="cluster-machine-path">
                 <span><strong>Relay access link</strong><small>{route.gateway}</small></span>
-                {typeof target !== 'string' || route.url !== primaryLink ? <Button disabled={opening} onClick={() => void openRemoteView(route.url)}>Remote View</Button> : null}
+                {deviceLinks.length > 1 || route.url !== primaryLink ? <Button disabled={opening} onClick={() => void openRemoteView(route.url)}>Remote View</Button> : null}
               </li>))}
             </ul>
           </section>
