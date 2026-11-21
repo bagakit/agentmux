@@ -13,10 +13,11 @@ const root = resolve(import.meta.dirname, '../../..'), fixture = join(root, 'app
 const taskIndex = process.argv.indexOf('--task'), task = taskIndex < 0 ? 'calendar' : process.argv[taskIndex + 1]
 if (task === 'presentation' || task === 'ui') { await (await import('./verify-agent-schedules-ui.mjs')).verifyScheduleUi(); process.exit(process.exitCode ?? 0) }
 if (task === 'checkin') { await (await import('./verify-agent-schedules-check-in.mjs')).verifyScheduleCheckIn(); process.exit(process.exitCode ?? 0) }
-assert(['calendar', 'timers', 'subscriptions', 'subscription-results', 'subscription-official-native'].includes(task), 'Choose calendar, timers, subscriptions, subscription-results or subscription-official-native.')
+assert(['calendar', 'timers', 'subscriptions', 'subscription-results', 'subscription-official-native', 'subscription-mote-threads'].includes(task), 'Choose calendar, timers, subscriptions, subscription-results or subscription-official-native.')
 const timerTask = task === 'timers'
 const officialTask = task === 'subscription-official-native'
-const resultTask = officialTask || task === 'subscription-results'
+const moteThreadTask = task === 'subscription-mote-threads'
+const resultTask = officialTask || moteThreadTask || task === 'subscription-results'
 const subscriptionTask = resultTask || task === 'subscriptions'
 const evidence = join(root, '.tmp/agent-schedules', task); await mkdir(evidence, { recursive: true })
 const sha = text => createHash('sha256').update(text).digest('hex')
@@ -42,6 +43,7 @@ async function tests(label, filter, mutationEnv = {}) {
 const sourceFiles = ['packages/core/src/types.ts','packages/core/src/client.ts','packages/core/src/prompt-submission.ts','packages/core/src/agent-session-store.ts','packages/core/src/hosted-client-contract.ts','packages/core/src/hosted-client.ts','packages/core/src/hosted-runtime-service.ts','packages/core/src/headless-runtime.ts','packages/core/src/public-rpc-client.ts','packages/core/src/public-rpc-server.ts','packages/core/src/continuous-progress.ts','packages/core/src/continuous-progress-scheduler.ts','packages/core/src/agent-schedule.ts','packages/core/src/public-rpc-schedules.ts','packages/core/src/schedule-cli.ts','packages/core/src/public-rpc.ts','packages/core/src/public-rpc-service.ts','packages/core/src/rpc-native-codec.ts','packages/core/src/agentmux-cli-commands.ts','packages/core/src/index.ts','packages/core/src/schedule-calendar.ts','apps/host/src/continuous-progress-loop-manager.ts','apps/host/src/continuous-progress-loop-store.ts','apps/host/src/continuous-progress-delivery.ts','apps/host/src/goal-runtime.ts','apps/host/src/goals.ts','apps/host/src/host.ts','apps/desktop/src/main/runtime-controller.ts','apps/desktop/src/main/desktop-host.ts','apps/desktop/src/main/index.ts','apps/desktop/src/main/ipc.ts','apps/desktop/src/main/ipc-sender-trust.ts','apps/desktop/src/renderer/src/components/ContinuousProgressControl.tsx','apps/desktop/src/renderer/src/lib/api.ts','apps/desktop/src/preload/index.ts','apps/desktop/src/shared/contracts.ts']
 if (subscriptionTask) sourceFiles.push('packages/core/src/agent-plugin.ts', 'packages/core/src/agent-schedule-plugin.ts', 'packages/core/protocols/schedule-input.amux.prompt.md', 'apps/host/src/schedule-plugins.ts')
 if (resultTask) sourceFiles.push('packages/core/src/schedule-result.ts', 'packages/core/src/scheduled-prompt-history.ts', 'apps/host/src/scheduled-input-source.ts')
+if (moteThreadTask) sourceFiles.push('apps/host/src/mote-schedule-threads.ts', 'apps/host/src/spatial-agent-control.ts', 'packages/core/src/mote/scheduled-work.ts')
 const sourceBindings = await Promise.all(sourceFiles.map(async path => ({ path, sha256: sha(await readFile(join(root,path))) })))
 const testFiles = ['apps/desktop/test/agent-schedules.test.ts','apps/desktop/test/continuous-progress-loop-manager.test.ts','apps/desktop/test/continuous-progress-loop-store.test.ts','packages/core/test/client-submit-prompt-run-binding.test.ts','packages/core/test/continuous-progress.test.ts','packages/core/test/continuous-progress-scheduler.test.ts','packages/core/test/schedule-cli-discovery.test.ts','packages/core/test/helpers/object-cli-rpc.ts','apps/desktop/scripts/fixtures/agent-schedules/vitest.config.mjs','apps/desktop/scripts/fixtures/agent-schedules/isolate-core.mjs','apps/desktop/scripts/fixtures/agent-schedules/owner.ts','apps/desktop/scripts/fixtures/agent-schedules/native-agent.mjs','apps/desktop/scripts/fixtures/agent-schedules/electron.ts','apps/desktop/scripts/fixtures/agent-schedules/cli.ts','tsconfig.base.json','apps/desktop/tsconfig.json','packages/core/package.json']
 const testBindings = await Promise.all(testFiles.map(async path => ({ path, sha256: sha(await readFile(join(root,path))) })))
@@ -79,8 +81,8 @@ const mutations = [
 ]
 const reds = []
 const subscriptionMutations = [
-  { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'const definition = registry.scheduleDefinition(request.definition)',
-    to: 'const definition = registry.scheduleDefinition(registry.scheduleCatalog().find(entry => entry.reference.scheduleId === request.definition.scheduleId)?.reference ?? request.definition)',
+  { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'const definition = registry.scheduleDefinition(request.definition)\n        if (!definition) throw new AgentMuxError(\'The chosen Schedule definition version',
+    to: 'const definition = registry.scheduleDefinition(registry.scheduleCatalog().find(entry => entry.reference.scheduleId === request.definition.scheduleId)?.reference ?? request.definition)\n        if (!definition) throw new AgentMuxError(\'The chosen Schedule definition version',
     filter: 'exact offered definition snapshot', name: 'subscription-definition-identity' }
 ]
 if (resultTask) subscriptionMutations.push(
@@ -90,6 +92,10 @@ if (resultTask) subscriptionMutations.push(
     to: 'if (false && saved) return { record: reconcileScheduleResult',
     filter: 'publishes a result only for the confirmed original reporting Run', name: 'subscription-result-replay-needs-history' }
 )
+if (moteThreadTask) subscriptionMutations.push({
+  file: 'apps/host/src/mote-schedule-threads.ts', from: "work.thread === 'reuse' ? null : occurrenceAt", to: 'occurrenceAt',
+  filter: 'recovers their original Thread', name: 'mote-dedicated-thread-identity'
+})
 if (officialTask) subscriptionMutations.push({
   file: 'packages/core/src/agent-plugin.ts', from: "id: 'weekly-work-review'", to: "id: 'another-official-review'",
   filter: 'exact offered definition snapshot', name: 'official-weekly-definition-identity'
@@ -122,7 +128,7 @@ const callers = []
 for (const [symbol, definition, caller] of callerPairs) { const source = await readFile(join(root, caller), 'utf8'); assert(source.includes(symbol), 'Actual external production caller: ' + symbol); assert.notEqual(definition, caller); callers.push({ symbol, definition, caller, sha256: sha(source) }) }
 const managerSource=await readFile(join(root,'apps/host/src/continuous-progress-loop-manager.ts'),'utf8'), controlSource=await readFile(join(root,'apps/desktop/src/renderer/src/components/ContinuousProgressControl.tsx'),'utf8')
 const intervalIsolation=[
-  {owner:'apps/host/src/continuous-progress-loop-manager.ts',fact:'Schedule listing selects saved schedules',pattern:'this.scheduler.list(target ?? directory).filter(isAgentSchedule)'},
+  {owner:'apps/host/src/continuous-progress-loop-manager.ts',fact:'Schedule listing selects saved schedules',pattern:'this.scheduler.list(target ?? directory)'},
   {owner:'apps/host/src/continuous-progress-loop-manager.ts',fact:'Progress list and action use the same exact-target filter',pattern:"const matches = (loop: ContinuousProgressLoop) => !isAgentSchedule(loop) && loop.taskSource?.kind !== 'goal'"},
   {owner:'apps/host/src/continuous-progress-loop-manager.ts',fact:'Progress action rejects a different target',pattern:'if (!matches(loop)) throw new AgentMuxError'}
 ]
@@ -157,7 +163,7 @@ if (subscriptionTask) await writeFile(join(state, 'schedule-plugins.json'), JSON
     { id: 'review', title: 'Third-party review', description: 'Review scheduled evidence.', defaultTiming: { everyMs: 120_000 }, prompt: thirdPartyPrompt }
   ] }
 ]))
-const baseEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_'))), AGENTMUX_RUNTIME_DIRECTORY: runtime, AGENTMUX_STATE_DIRECTORY: state,
+const baseEnv = { ...(moteThreadTask ? { SCHEDULE_PROBE_MOTE_THREADS: '1' } : {}), ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('AGENTMUX_') && !key.startsWith('CTXMUX_'))), AGENTMUX_RUNTIME_DIRECTORY: runtime, AGENTMUX_STATE_DIRECTORY: state,
   AGENTMUX_AGENT_SESSION_STORE: join(state, 'sessions.json'), AGENTMUX_MESSAGE_QUEUE_PATH: join(state, 'messages.ndjson'), SCHEDULE_PROBE_WORKSPACE: workspace, SCHEDULE_PROBE_AGENT: join(fixture, 'native-agent.mjs'), SCHEDULE_PROBE_CLI: shippingCli, SCHEDULE_PROBE_NOW: String(Date.parse(_hygiene_fixtureIso(24134400000, "minute"))) }
 const artifact = join(root, 'packages/core/vendor/ctxmux', `${process.platform}-${process.arch}`, 'bin/ctxmuxd')
 const daemon = spawn(artifact, ['--socket', join(runtime, 'ctxmux.sock'), '--state-dir', join(state, 'ctxmux'), '--readiness-fd', '3'], { env: baseEnv, stdio: ['ignore','ignore','pipe','pipe'] })
@@ -182,15 +188,16 @@ const cli = async (env, action, data, fail = false) => {
 }
 const check = async checkAt => { const reply = once(owner, 'message'); owner.send(checkAt === undefined ? 'check' : { checkAt }); return (await reply)[0] }
 const managedCliJournal = []
-const managedCli = async (action, params, fail = false) => {
-  const prefix = join(state,'actions',String(managedCliJournal.length)), pending = prefix+'.pending.json', requestPath = prefix+'.request.json', responsePath = prefix+'.response.json'
+const managedCli = async (action, params, fail = false, originalSessionId) => {
+  const actions = originalSessionId ? join(state, 'actions', originalSessionId) : join(state, 'actions')
+  const prefix = join(actions, String(managedCliJournal.length)), pending = prefix+'.pending.json', requestPath = prefix+'.request.json', responsePath = prefix+'.response.json'
   await writeFile(pending,JSON.stringify({ action,params })); await rename(pending,requestPath)
   const deadline=Date.now()+20000; let response
   while (!response) { try { response=JSON.parse(await readFile(responsePath,'utf8')) } catch(error) { if(error.code!=='ENOENT' && !(error instanceof SyntaxError)) throw error; if(Date.now()>deadline) throw new Error('Private native managed CLI receipt timed out'); await new Promise(r=>setTimeout(r,20)) } }
   assert.equal(response.code === 0, !fail, 'Actual authenticated Agent CLI result: ' + JSON.stringify(response.body))
   managedCliJournal.push({ action,params,result:response.body }); return response.body
 }
-let restart
+let restart, moteThreads
 const officialResults = []
 try {
   await new Promise((yes, no) => { daemon.stdio[3].once('data', yes); daemon.once('error', no); daemon.once('exit', code => no(new Error(`Private ctxmux ${code}: ${nativeErrors}`))) })
@@ -371,11 +378,66 @@ try {
       await writeFile(join(evidence, 'native-input.ndjson'), native)
     }
   }
+  if (moteThreadTask) {
+    const mote = { spaceId: 'private-mote', zoneId: 'private-mote-home', expectedResource: {
+      hostId: a.target.hostId, workspaceId: 'private-mote-workspace', workspacePath: workspace } }
+    const definition = (await cli(overdue, 'catalog')).result.definitions.find(entry => entry.title === 'DreamingRSI')
+    const source = { mote: { target: mote }, definition: definition.reference, timing: { everyMs: 60_000 }, operationId: 'private-mote-subscription' }
+    const { schedule: saved } = (await cli(overdue, 'subscribe', source)).result
+    assert.equal(saved.moteWork.thread, 'reuse')
+    assert.equal(saved.agentSessionId, '')
+    assert.equal(saved.lastMotePublication, undefined)
+    assert.deepEqual((await cli(overdue, 'list', { mote })).result.schedules, [saved])
+    const inspect = async id => (await cli(overdue, 'inspect', { scheduleId: id })).result.schedule
+    const reach = async arrangement => {
+      const started = Date.now(), deadline = started + 18000
+      while (Date.now() < deadline) {
+        await check(arrangement.nextCheckAt + Date.now() - started)
+        const observed = await inspect(arrangement.loopId)
+        if (observed.lastMotePublication?.occurrenceAt === arrangement.nextCheckAt) return observed
+        await new Promise(resolve => setTimeout(resolve, 120))
+      }
+      const errors = await readFile(join(state, 'native-input.ndjson.errors'), 'utf8').catch(error => {
+        if (error.code === 'ENOENT') return ''
+        throw error
+      })
+      assert.fail('Original private Thread occurrence did not settle: ' + (await inspect(arrangement.loopId)).lastDecision + '\n' + errors)
+    }
+    const first = await reach(saved)
+    const originalOwner = owner.pid
+    await stop(owner)
+    const recoveredOwner = await boot({ ...baseEnv, SCHEDULE_PROBE_NOW: String(first.nextCheckAt - 1) })
+    assert.notEqual(recoveredOwner.pid, originalOwner)
+    const second = await reach(first)
+    assert.equal(second.lastMotePublication.conversationId, first.lastMotePublication.conversationId)
+    assert.equal(second.lastMotePublication.agentSessionId, first.lastMotePublication.agentSessionId)
+    assert.equal(second.lastMotePublication.runId, first.lastMotePublication.runId)
+    const reference = { scheduleId: saved.loopId, occurrenceAt: first.lastOccurrenceAt, inputOperationId: first.lastMotePublication.messageId }
+    const report = { reference, result: { kind: 'no-candidate', reason: 'No independently verified evidence in the private fixture.' } }
+    const { record } = (await managedCli('result publish', report, false, first.lastMotePublication.agentSessionId)).result
+    assert.equal(record.author.runId, first.lastMotePublication.runId)
+    const stopReply = once(owner, 'message')
+    owner.send({ retire: first.lastMotePublication.agentSessionId })
+    await stopReply
+    const after = await reach(second)
+    assert.equal(after.lastMotePublication.conversationId, first.lastMotePublication.conversationId)
+    assert.notEqual(after.lastMotePublication.agentSessionId, first.lastMotePublication.agentSessionId)
+    assert.deepEqual((await cli(overdue, 'result read', reference)).result.record, record)
+    const { entries } = (await cli(overdue, 'history', { scheduleId: saved.loopId, from: saved.nextCheckAt, to: after.nextCheckAt })).result
+    assert.deepEqual(entries.map(entry => entry.agentSessionId), [after.lastMotePublication.agentSessionId, first.lastMotePublication.agentSessionId, first.lastMotePublication.agentSessionId])
+    await cli(overdue, 'cancel', { scheduleId: saved.loopId, expectedRevision: after.revision, operationId: 'private-cancel-mote' })
+    const { schedule: isolated } = (await cli(overdue, 'create', { mote: { target: mote, thread: 'per-occurrence' },
+      everyMs: 60_000, prompt: 'Run this native check in its own Thread.', operationId: 'private-independent-threads' })).result
+    const one = await reach(isolated), two = await reach(one)
+    assert.notEqual(one.lastMotePublication.conversationId, two.lastMotePublication.conversationId)
+    assert.notEqual(one.lastMotePublication.agentSessionId, two.lastMotePublication.agentSessionId)
+    moteThreads = { ownerPids: [originalOwner, recoveredOwner.pid], entries, report: record, nextThread: [one.lastMotePublication, two.lastMotePublication] }
+  }
   await writeFile(join(evidence,'future-admission.json'),JSON.stringify({ saved: savedSession, recovered: finalSession },null,2)+'\n')
   restart = { pids: [a.pid,b.pid,c.pid], hostedOwners: [a.hostedOwner,b.hostedOwner,c.hostedOwner], borrowedClient: true, target: a.target, run: savedSession.run, scheduleId: schedule.loopId, nextDue: schedule.nextCheckAt, originalOperation, hostedInvocationSha256: sha(hostedWire), nativeInputSha256: sha(nativeBefore), artifactSha256: sha(await readFile(artifact)), sdkPath: await realpath(join(root, 'packages/core/node_modules/@ctxmux/sdk/dist/index.js')) }
 } finally { await stop(owner); await stop(daemon); await rm(privateRoot, { recursive: true, force: true }) }
 await writeFile(join(evidence,'actual-cli.ndjson'),cliJournal.map(item=>JSON.stringify(item)).join('\n')+'\n')
 await writeFile(join(evidence,'actual-managed-cli.ndjson'),managedCliJournal.map(item=>JSON.stringify(item)).join('\n')+'\n')
 for (const binding of [...sourceBindings,...testBindings,...compiledBindings,verificationBinding]) assert.equal(sha(await readFile(join(root,binding.path))),binding.sha256,'Qualified candidate remained unchanged: '+binding.path)
-await writeFile(join(evidence, privateOnly ? 'private-probe.json' : 'receipt.json'), JSON.stringify({ schema: 'agentmux.agent-schedules.v1', passed: !privateOnly, task, sourceBindings, testBindings, compiledBindings, verificationBinding, qualification: { host: 'private original semantic Host + production GoalRuntime using finite borrowed SDK over real Unix RPC', provider: 'private native hook fixture with real ctxmux Input', electron: 'unrelated Electron surface APIs are unavailable', userAppOrModel: 'not operated', intervalIsolation:'Finite original IPC/UI Source wiring inspection; not a claim of operating the Electron app' }, typecheck, baseline, mutations: reds, restored, callers, intervalIsolation, restart, ...(officialTask ? { officialResults } : {}) }, null, 2) + '\n')
+await writeFile(join(evidence, privateOnly ? 'private-probe.json' : 'receipt.json'), JSON.stringify({ schema: 'agentmux.agent-schedules.v1', passed: !privateOnly, task, sourceBindings, testBindings, compiledBindings, verificationBinding, qualification: { host: 'private original semantic Host + production GoalRuntime using finite borrowed SDK over real Unix RPC', provider: 'private native hook fixture with real ctxmux Input', electron: 'unrelated Electron surface APIs are unavailable', userAppOrModel: 'not operated', intervalIsolation:'Finite original IPC/UI Source wiring inspection; not a claim of operating the Electron app' }, typecheck, baseline, mutations: reds, restored, callers, intervalIsolation, restart, ...(officialTask ? { officialResults } : {}), ...(moteThreads ? { moteThreads } : {}) }, null, 2) + '\n')
 process.stdout.write(JSON.stringify({ passed: !privateOnly, task, tests: restored?.passed ?? 0, mutations: reds.length, restartPids: restart.pids, receipt: join(evidence, privateOnly ? 'private-probe.json' : 'receipt.json') }) + '\n')

@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { nextCalendarOccurrence, latestCalendarOccurrence } from '@agentmux/core/schedule-calendar'
 import { ContinuousProgressLoopManager, type LoopTickHandler, type LoopObservationProvider, type FutureProgressInputOwner } from '@agentmux/host/continuous-progress-loop-manager'
+import { createMoteScheduleThreads } from '../../host/src/mote-schedule-threads.js'
 import { ContinuousProgressLoopStore } from '@agentmux/host/continuous-progress-loop-store'
 import { AgentMuxError, createDefaultAgentMuxPluginRegistry, observeAgent, type ContinuousProgressInputReading, type ContinuousProgressLoop, type AgentMuxRpcCallContext, type AgentMuxPendingInteraction } from '@agentmux/core'
 import { parseAgentScheduleCalendar, type AgentScheduleCalendar } from '../../../packages/core/src/agent-schedule.js'
@@ -41,7 +42,7 @@ async function owner(onTick: LoopTickHandler = async () => 'sent', save = async 
     return manager
   }
   const manager = open(store)
-  return { manager, store, reopen: () => open(new ContinuousProgressLoopStore(join(dir, 'loops.json'))), reload: () => new ContinuousProgressLoopStore(join(dir, 'loops.json')).load(), set: (values: { now?: number; occupied?: boolean; working?: boolean; permission?: boolean; missing?: boolean }) => { if (values.now !== undefined) now = values.now; if (values.occupied !== undefined) occupied = values.occupied; if (values.working !== undefined) working = values.working; if (values.permission !== undefined) permission = values.permission; if (values.missing !== undefined) missing = values.missing } }
+  return { dir, manager, store, reopen: () => open(new ContinuousProgressLoopStore(join(dir, 'loops.json'))), reload: () => new ContinuousProgressLoopStore(join(dir, 'loops.json')).load(), set: (values: { now?: number; occupied?: boolean; working?: boolean; permission?: boolean; missing?: boolean }) => { if (values.now !== undefined) now = values.now; if (values.occupied !== undefined) occupied = values.occupied; if (values.working !== undefined) working = values.working; if (values.permission !== undefined) permission = values.permission; if (values.missing !== undefined) missing = values.missing } }
 }
 
 describe('civil calendar', () => {
@@ -65,6 +66,88 @@ describe('civil calendar', () => {
 })
 
 describe('original schedule owner', () => {
+  it('runs Mote schedules without an Agent target and recovers their original Thread', async () => {
+    const h = await owner()
+    const mote = { spaceId: 'original-mote', zoneId: 'mote-home', expectedResource: {
+      hostId: 'local', workspaceId: 'mote-workspace', workspacePath: target.workspacePath } }
+    const person = { principal: { kind: 'user' as const, id: 'person' } }
+    const agents = new Map<string, { kind: 'agent'; agentSessionId: string; run: { runId: string }; workspacePath: string }>()
+    const receipts = new Map<string, unknown>()
+    const retired = new Set<string>()
+    let uncertain = false, launches = 0
+    const launch = vi.fn(async (_work, _operationId, executor: string) => {
+      const agentSessionId = executor + '-' + (++launches)
+      agents.set(agentSessionId, { kind: 'agent', agentSessionId, run: { runId: 'run-' + launches }, workspacePath: target.workspacePath })
+      return agentSessionId
+    })
+    type Client = ReturnType<Parameters<typeof createMoteScheduleThreads>[0]['client']>
+    const client = {
+      readAgentInputEpoch: async () => undefined,
+      listHostExecutors: async () => ({ executors: ['first', 'second'].map(executorId => ({ executorId, availability: 'available' })) }),
+      inspectAgentCreation: async (id: string) => retired.has(id) ? { kind: 'retired-agent' } : agents.get(id),
+      ensureAgentContinuity: async ({ agentSessionId }: { agentSessionId: string }) => uncertain
+        ? { kind: 'unavailable', evidence: { kind: 'runtime-unavailable' }, reason: 'runtime-unavailable' }
+        : { kind: 'reattachable', session: agents.get(agentSessionId) },
+      inspectAgentInput: async ({ key }: { key: { submissionId: string } }) => receipts.get(key.submissionId) ?? null,
+      submitAgentPrompt: async (input: { agentSessionId: string; expectedRun: { runId: string }; operationId: string }) => {
+        const key = { kind: 'prompt', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: input.operationId }
+        const receipt = { key, control: { ref: { key } }, persistence: 'confirmed', status: 'admitted' }
+        receipts.set(key.submissionId, receipt)
+        return receipt
+      }
+    } as unknown as Client
+    const install = (manager: typeof h.manager) => manager.setMoteScheduleThreads(createMoteScheduleThreads({
+      path: join(h.dir, 'threads.sqlite'), client: () => client, launch,
+      resource: async () => ({ path: target.workspacePath, executors: () => ['first', 'second'] })
+    }))
+    install(h.manager)
+    const definition = (await h.manager.call('schedule.catalog', {})).definitions[0]!.reference
+    const request = { mote: { target: mote }, definition, operationId: 'mote-thread-subscription', timing: { everyMs: 60_000 } }
+    const { schedule } = await h.manager.call('schedule.subscribe', request, person)
+    expect(schedule).toMatchObject({ agentSessionId: '', providerId: '', moteWork: { kind: 'internal', mote, thread: 'reuse' } })
+    expect(launch).not.toHaveBeenCalled()
+    expect((await h.manager.call('schedule.list', { mote }, person)).schedules).toEqual([schedule])
+    expect((await h.manager.call('schedule.list', { scope: { hostId: target.hostId, workspacePath: target.workspacePath } }, person)).schedules).toEqual([])
+    await h.manager.stop()
+    const next = h.reopen(); install(next)
+    const advance = async (at: number) => {
+      h.set({ now: at })
+      await next.check(at)
+      return (await next.call('schedule.inspect', { scheduleId: schedule.loopId }, person)).schedule!
+    }
+    await next.start()
+    const first = await advance(schedule.nextCheckAt)
+    expect(first.lastMotePublication).toMatchObject({ agentSessionId: 'first-1', runId: 'run-1' })
+    const second = await advance(first.nextCheckAt)
+    expect(second.lastMotePublication).toMatchObject({ conversationId: first.lastMotePublication!.conversationId, agentSessionId: 'first-1' })
+    uncertain = true
+    const held = await advance(second.nextCheckAt)
+    expect(held).toMatchObject({ lastOutcome: 'unknown', nextCheckAt: second.nextCheckAt })
+    expect(launch).toHaveBeenCalledTimes(1)
+    retired.add('first-1')
+    const third = await advance(second.nextCheckAt + 15_000)
+    expect(third.lastMotePublication).toMatchObject({ conversationId: first.lastMotePublication!.conversationId, agentSessionId: 'second-2', runId: 'run-2' })
+    const query = { scheduleId: schedule.loopId, from: schedule.nextCheckAt, to: third.nextCheckAt, limit: 2 }
+    const history = await next.call('schedule.history', query, person)
+    expect(history.entries.map(entry => entry.agentSessionId)).toEqual(['second-2', 'first-1'])
+    expect((await next.call('schedule.history', { ...query, cursor: history.nextCursor! }, person)).entries[0]).toMatchObject({
+      agentSessionId: 'first-1', threadId: first.lastMotePublication!.conversationId, runId: 'run-1'
+    })
+    const report = { reference: { scheduleId: schedule.loopId, occurrenceAt: first.lastOccurrenceAt!,
+      inputOperationId: first.lastMotePublication!.messageId }, result: { kind: 'no-candidate' as const, reason: 'No verified evidence.' } }
+    const reporter = (agentSessionId: string, runId: string) => ({ caller: { agentSessionId, capability: 'fixture' },
+      scheduleReporter: { agentSessionId, hostId: target.hostId, runId } })
+    await expect(next.call('schedule.result.publish', report, reporter('second-2', 'run-2'))).rejects.toMatchObject({ code: 'SCHEDULE_INPUT_SOURCE_UNCONFIRMED' })
+    await expect(next.call('schedule.result.publish', report, reporter('first-1', 'run-1'))).resolves.toMatchObject({ record: { author: { runId: 'run-1' } } })
+    const { schedule: isolated } = await next.call('schedule.create', { mote: { target: mote, thread: 'per-occurrence' },
+      operationId: 'per-occurrence', everyMs: 60_000, prompt: 'Review evidence in an independent Thread.' }, person)
+    await advance(isolated.nextCheckAt)
+    const inspect = async () => (await next.call('schedule.inspect', { scheduleId: isolated.loopId }, person)).schedule!
+    const fourth = await inspect()
+    await advance(fourth.nextCheckAt)
+    expect((await inspect()).lastMotePublication!.conversationId).not.toBe(fourth.lastMotePublication!.conversationId)
+  })
+
   it('publishes a result only for the confirmed original reporting Run and preserves it across restart', async () => {
     const knownRun = 'exact-result-run'
     const history = vi.fn<NonNullable<FutureProgressInputOwner['readHistory']>>(async (_loop, { from }) => ({

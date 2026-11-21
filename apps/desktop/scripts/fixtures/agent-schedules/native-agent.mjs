@@ -3,8 +3,12 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+const isolated = process.env.SCHEDULE_PROBE_ISOLATED_AGENT === '1'
+if (isolated) process.on('uncaughtExceptionMonitor', error => {
+  appendFileSync(process.env.SCHEDULE_PROBE_LOG + '.errors', String(error.stack ?? error) + '\n')
+})
 const hook = async (eventName, receiptId) => {
-  const response = await fetch(process.env.AGENTMUX_HOOK_URL, { method: 'POST', headers: { authorization: `Bearer ${process.env.AGENTMUX_HOOK_TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify({ receiptId, agentSessionId: process.env.AGENTMUX_AGENT_SESSION_ID, runId: process.env.AGENTMUX_RUN_ID, providerId: process.env.AGENTMUX_PROVIDER_ID, eventName, payload: { session_id: 'schedule-native-session' } }) })
+  const response = await fetch(process.env.AGENTMUX_HOOK_URL, { method: 'POST', headers: { authorization: `Bearer ${process.env.AGENTMUX_HOOK_TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify({ receiptId, agentSessionId: process.env.AGENTMUX_AGENT_SESSION_ID, runId: process.env.AGENTMUX_RUN_ID, providerId: process.env.AGENTMUX_PROVIDER_ID, eventName, payload: { session_id: isolated ? process.env.AGENTMUX_AGENT_SESSION_ID : 'schedule-native-session' } }) })
   if (!response.ok) throw new Error(`Private hook ${eventName}: ${response.status}`)
 }
 await hook('begin', 'private-start')

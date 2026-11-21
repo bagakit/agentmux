@@ -1,12 +1,13 @@
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
-import { appendFile, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { AgentMuxError, AgentMuxFileAgentSessionStore, defineAgentProvider, startHeadlessAgentMux, connectAgentMuxRpc, connectHostedAgentMux, type AgentMuxHostedRpcPort, type AgentMuxHostedRuntimeParameterMap } from '@agentmux/core'
 import { AgentMuxControlServer } from '../../../../../packages/core/src/public-rpc-server.js'
 import { ContinuousProgressLoopManager } from '../../../../host/src/continuous-progress-loop-manager.js'
 import { ContinuousProgressLoopStore } from '../../../../host/src/continuous-progress-loop-store.js'
 import { deliverContinuousProgress } from '../../../../host/src/continuous-progress-delivery.js'
 import { createGoalRuntime } from '../../../../host/src/goal-runtime.js'
+import { createMoteScheduleThreads } from '../../../../host/src/mote-schedule-threads.js'
 import { readSchedulePlugins } from '../../../../host/src/schedule-plugins.js'
 const state = process.env.AGENTMUX_STATE_DIRECTORY!, workspace = process.env.SCHEDULE_PROBE_WORKSPACE!
 // This private process owns a small authenticated begin/finish protocol, not Codex's vetoable Stop callback.
@@ -63,6 +64,23 @@ const loops = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(
     return readHistory(...args)
   } } : {})
 }, undefined, () => readSchedulePlugins(state))
+if (process.env.SCHEDULE_PROBE_MOTE_THREADS === '1') {
+  loops.setMoteScheduleThreads(createMoteScheduleThreads({
+    path: join(state, 'mote-schedule-threads.sqlite'),
+    client: () => host.client,
+    resource: async () => ({ path: workspace, executors: () => [provider.id] }),
+    async launch(_work, operationId, executorId) {
+      const agentSessionId = await client.resolveAgentCreationSessionId(operationId)
+      const actions = join(state, 'actions', agentSessionId)
+      await mkdir(actions, { recursive: true })
+      const session = await client.createAgent({ agentSessionId, providerId: provider.id, executorId, workspacePath: workspace,
+        createOperationId: operationId, injectAgentMuxGuide: false, env: { SCHEDULE_PROBE_LOG: join(state, 'native-input.ndjson'),
+          SCHEDULE_PROBE_COMMAND_DIR: actions, SCHEDULE_PROBE_ISOLATED_AGENT: '1', SCHEDULE_PROBE_CLI: process.env.SCHEDULE_PROBE_CLI!,
+          SCHEDULE_PROBE_ENDPOINT: 'unix:' + join(process.env.AGENTMUX_RUNTIME_DIRECTORY!, 'schedule.sock') } })
+      return session.agentSessionId
+    }
+  }))
+}
 await loops.start()
 const server = new AgentMuxControlServer({ socketPath: join(process.env.AGENTMUX_RUNTIME_DIRECTORY!, 'schedule.sock'), schedules: loops, coreClients: () => [{ hostId: 'local', client }] })
 await server.start()
@@ -70,6 +88,11 @@ process.stdout.write(JSON.stringify({ pid: process.pid, target, socketPath: serv
 const shutdown = async () => { await loops.stop(); await server.stop(); await client.dispose(); await rpc.dispose(); await host.stop(); process.exit(0) }
 process.once('SIGTERM', () => { void shutdown() }); process.once('SIGINT', () => { void shutdown() })
 process.on('message', async message => {
+  if (message && typeof message === 'object' && 'retire' in message && typeof message.retire === 'string') {
+    const original = await client.inspectAgentCreation(message.retire)
+    if (original.kind !== 'agent') throw new Error('Original private Thread not found')
+    process.send?.({ stopped: await client.stopAgent(original.agentSessionId, original.run) })
+  }
   if (message === 'check' || message && typeof message === 'object' && 'checkAt' in message && Number.isSafeInteger(message.checkAt)) {
     if (typeof message === 'object') process.env.SCHEDULE_PROBE_NOW = String(message.checkAt)
     await loops.check(Number(process.env.SCHEDULE_PROBE_NOW)); process.send?.({ checked: true, schedules: loops.list() })
