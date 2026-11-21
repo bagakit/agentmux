@@ -345,7 +345,7 @@ function TerminalViewOwner({
   const acceptsInput = true
   const acceptsInputRef = useRef(acceptsInput)
   acceptsInputRef.current = acceptsInput
-  const searchOwnerRef = useRef<TerminalSearchOwner | null>(null)
+  const searchOwnerRef = useRef<(TerminalSearchOwner & { setVisible(visible: boolean): void }) | null>(null)
   const pasteTargetRef = useRef<TerminalPasteTarget | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const rememberedSelectionRef = useRef('')
@@ -652,6 +652,7 @@ function TerminalViewOwner({
     const terminal = terminalRef.current
     if (!visible) clearLinkPreview()
     if (!visible && terminal) rememberViewport(terminal)
+    searchOwnerRef.current?.setVisible(visible)
     webglVisibilityRef.current?.(visible)
     viewportRef.current?.setVisible(visible)
     initialObservationVisibilityRef.current?.(visible)
@@ -973,11 +974,12 @@ function TerminalViewOwner({
       releaseAddon: () => void
       releaseListener: () => void
     } | null = null
-    const searchOwner: TerminalSearchOwner = {
+    const searchOwner: NonNullable<typeof searchOwnerRef.current> = {
       acquire() {
         if (search) return search.addon
         // SearchAddon subscribes to parsed output as soon as it is loaded.
         const addon = new SearchAddon({ highlightLimit: TERMINAL_SEARCH_HIGHLIGHT_LIMIT })
+        addon.setAutoRefresh(visibleRef.current)
         terminal.loadAddon(addon)
         search = {
           addon,
@@ -987,6 +989,7 @@ function TerminalViewOwner({
         }
         return addon
       },
+      setVisible(shown) { search?.addon.setAutoRefresh(shown) },
       release() {
         const active = search
         search = null
