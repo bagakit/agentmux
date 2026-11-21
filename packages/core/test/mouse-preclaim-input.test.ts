@@ -66,6 +66,36 @@ it.each([mouse, '\x1b[<0;12;34m', '\x1b[<64;12;34M', '\x1b[M !!', mouse + mouse]
     } finally { await h.close() }
   })
 
+it.each([
+  ['before', false], ['before', true], ['between', true], ['after', false], ['after', true]
+] as const)('does not borrow a failed terminal query %s the confirmed mouse report (bytes applied=%s)', async (position, applied) => {
+  const h = await fixture()
+  const query = '\x1b[?1;2c'
+  const raw = h.rawInput.getMockImplementation()!
+  h.rawInput.mockImplementation(async (...args) => {
+    if (args[1] !== query) return raw(...args)
+    if (applied) await raw(...args)
+    throw new AgentMuxError('Independent terminal query ACK was lost', 'CTXMUX_INPUT_UNCONFIRMED', 'unknown')
+  })
+  try {
+    await h.start()
+    const reply = () => h.client.writeAgent({ agentSessionId: h.key.agentSessionId, expectedRun: h.key.expectedRun,
+      data: query, source: 'terminal-protocol' }).then(() => null, error => error)
+    const inputs = position === 'before' ? [reply(), h.raw()]
+      : position === 'between' ? [h.raw(), reply(), h.raw()] : [h.raw(), reply()]
+    const results = await Promise.all(inputs)
+    expect(results[position === 'before' ? 0 : 1]).toMatchObject({ code: 'CTXMUX_INPUT_UNCONFIRMED' })
+    await expect.poll(async () => {
+      const receipt = await h.receipt()
+      return { status: receipt?.status, refusal: receipt?.control.waiting?.failure?.code }
+    }).toEqual({ status: 'terminal-confirmed', refusal: undefined })
+    expect(h.frames()).toEqual(['\x1b[200~ORIGINAL_BODY\x1b[201~', '\r'])
+    expect((await h.receipt())?.key).toEqual(h.key)
+    await h.rpc.call('agent.input.submit', h.request, user)
+    expect(h.frames()).toHaveLength(2)
+  } finally { await h.close() }
+})
+
 it.each(['keyboard', 'mixed', 'truncated', 'invalid-coordinate', 'invalid-button', 'partial-ack', 'lost-ack', 'wrong-pid', 'foreign-gap'])(
   'keeps the original unclaimed input waiting after %s instead of treating it as a mouse ACK', async fault => {
     const h = await fixture()
@@ -85,7 +115,12 @@ it.each(['keyboard', 'mixed', 'truncated', 'invalid-coordinate', 'invalid-button
     try {
       await h.start(); await h.raw(data).catch(() => {})
       await expect.poll(async () => (await h.receipt())?.control.waiting?.failure?.code).toBeTruthy()
-      expect(await h.receipt()).toMatchObject({ key: h.key, status: 'waiting' })
+      const waiting = await h.receipt()
+      expect(waiting).toMatchObject({ key: h.key, status: 'waiting' })
+      if (fault === 'lost-ack') {
+        const failure = waiting?.control.waiting?.failure
+        expect(JSON.parse(failure!.detail!)).toMatchObject({ stage: 'preparation-receipt', invalid: true, trackTerminalReplies: false })
+      }
       expect(h.frames(), 'Unsafe or unconfirmed raw input must not authorize the original body').toEqual([])
       expect(await h.client.inspectAgentPromptSubmission(h.key)).toBeNull()
       expect(h.client.agentSession('recipient').run).toEqual(h.initial.run)
