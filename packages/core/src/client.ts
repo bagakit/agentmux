@@ -8903,17 +8903,20 @@ export class AgentMuxClient {
       'The original input has another frozen carrier.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
     const ordinaryPlan = savedCarrier && savedCarrier.kind !== 'launch' ? savedCarrier.plan : managedPlan ?? provider.planPromptInput(outbound,
       admissionIntent.kind === 'manual-actor' ? { currentTerminal: true } : admissionIntent.kind === 'session-conversation' || input.execution === undefined ? undefined : { execution: input.execution })
-    const protocolInput: AgentPromptProtocolInputBoundary = { invalid: false }
+    const retainedQualification = inputControl?.handoff?.carrier.kind === 'pty' ? inputControl.handoff.carrier.qualification : undefined
+    const qualifyTransport = retainedQualification !== undefined || admissionIntent.kind === 'exact-condition' && input.execution === 'immediate' &&
+      provider.catalog.capabilities.promptExecution?.immediate === 'interrupt-before-input'
+    const protocolInput: AgentPromptProtocolInputBoundary = {
+      trackTerminalReplies: admissionIntent.kind !== 'manual-actor' || qualifyTransport, invalid: false
+    }
     let releasePreparationObservation: ((next?: AbortController) => void) | undefined
     let preparationStarted = false
     let transportQualification: AgentPromptTransportQualification | undefined
     try {
       stage('transport-preparation')
-      const strategy = provider.catalog.capabilities.promptExecution?.immediate
       const preparationMs = 40_000
       const deadline = Date.now() + preparationMs
-      const retainedQualification = inputControl?.handoff?.carrier.kind === 'pty' ? inputControl.handoff.carrier.qualification : undefined
-      transportQualification = retainedQualification !== undefined || admissionIntent.kind === 'exact-condition' && input.execution === 'immediate' && strategy === 'interrupt-before-input'
+      transportQualification = qualifyTransport
         ? await this.observeAgentInputPreparation(session, preparationMs, async signal => {
         const run = await this.requireCurrentAgentRun(session)
         return await this.promptSubmission.qualifyInputTransport(session, run, operationId, outbound, signal,
@@ -8955,7 +8958,6 @@ export class AgentMuxClient {
                 ...(platformNotification?.mode === 'idle' ? { idleOnly: platformNotification.idle! } : {}) }, diagnostic, protocolInput)
           }, { kind: 'semantic', bytes: null, work: 'prompt-submit' }, { renderObservation, protocolInput,
             onQueued: releasePreparationObservation, retainPreclaimYield: release => { releasePreparationObservation = release },
-            checkPreparationReceipt: admissionIntent.kind !== 'manual-actor' || transportQualification !== undefined,
             preclaimDeadline: transportQualification?.deadline, preclaimSignal: input.signal })
           break
         } catch (error) {
@@ -12270,14 +12272,11 @@ export class AgentMuxClient {
       if (source === 'terminal-protocol' || mousePreparation) {
         protocolObservers = [...(this.agentInputLanes.get(requestedSession.agentSessionId)?.renderObservations ?? [])]
           .filter(observation => sameRun(observation.run, requestedSession.run) && observation.protocolInput &&
-            (!mousePreparation || !observation.protocolInput.preclaim?.claimStarted))
+            (mousePreparation ? !observation.protocolInput.preclaim?.claimStarted : observation.protocolInput.trackTerminalReplies))
         for (const observation of protocolObservers) protocolInputs.add(observation.protocolInput!)
       }
       preempted = true
-      for (const protocol of protocolInputs) {
-        if (mousePreparation) protocol.mouseReport = true
-        protocol.pending = (protocol.pending ?? 0) + 1
-      }
+      for (const protocol of protocolInputs) protocol.pending = (protocol.pending ?? 0) + 1
       this.cancelPromptRenderObservation(requestedSession, source,
         rawInputCancellationDetail(requestedSession, data, operationId, inputKind), mousePreparation)
     }
@@ -12393,7 +12392,8 @@ export class AgentMuxClient {
         if (result.runId !== session.run.runId || result.pid !== run.pid ||
             range.endByte - range.startByte !== Buffer.byteLength(data) ||
             (!dispatch && range.startByte !== expectedByte) ||
-            previous && (previous.endByte !== range.startByte || previous.processId !== run.pid)) {
+            previous && (previous.processId !== run.pid ||
+              (protocol.trackTerminalReplies ? previous.endByte !== range.startByte : previous.endByte > range.startByte))) {
           protocol.invalid = true
         } else {
           // The native writer's exact range can establish the first known
@@ -12579,7 +12579,6 @@ export class AgentMuxClient {
       renderObservation?: AbortController | undefined; protocolInput?: AgentPromptProtocolInputBoundary | undefined
       onQueued?: ((next?: AbortController) => void) | undefined
       retainPreclaimYield?: ((release: (next?: AbortController) => void) => void) | undefined
-      checkPreparationReceipt?: boolean
       preclaimDeadline?: number | undefined; preclaimSignal?: AbortSignal | undefined
       rawInput?: RawInputCall; rawPreparation?: Promise<void> | undefined; orderedRaw?: boolean
     } = {}
@@ -12650,19 +12649,27 @@ export class AgentMuxClient {
         ? observePromptInput(rawInput.signal, () => this.requireCurrentAgentRun(session))
         : observePromptInput(preparationSignal, () => this.requireCurrentAgentRun(session)))
       if (channel) this.assertAgentRun(session, run)
-      if (protocolInput?.preclaim && !protocolInput.preclaim.claimStarted) protocolInput.origin ??= { inputByte: run.acceptedInputBytes, processId: run.pid }
+      if (protocolInput?.preclaim && !protocolInput.preclaim.claimStarted && protocolInput.trackTerminalReplies) {
+        protocolInput.origin ??= { inputByte: run.acceptedInputBytes, processId: run.pid }
+      }
       preparationSignal.throwIfAborted()
       rawInput?.check()
-      // A current-terminal Send without a prepared transport starts at the
-      // live Run's cursor. A separate terminal query keeps its own ACK outcome.
-      if (protocolInput?.preclaim && !protocolInput.preclaim.claimStarted &&
-          (options.checkPreparationReceipt !== false || protocolInput.mouseReport) &&
-          (protocolInput.invalid || protocolInput.pending || protocolInput.acknowledged &&
-            (protocolInput.acknowledged.processId !== run.pid || protocolInput.origin?.processId !== run.pid ||
-              protocolInput.origin.inputByte === null ||
-              protocolInput.acknowledged.endByte > protocolInput.origin.inputByte && protocolInput.acknowledged.startByte > protocolInput.origin.inputByte ||
-              Math.max(protocolInput.origin.inputByte, protocolInput.acknowledged.endByte) !== run.acceptedInputBytes))) {
-        throw new AgentMuxError('The original preparation protocol input receipt is unconfirmed; the original input and terminal are kept.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+      if (protocolInput?.preclaim && !protocolInput.preclaim.claimStarted) {
+        const { acknowledged, origin, invalid, pending, trackTerminalReplies } = protocolInput
+        const cursor = run.acceptedInputBytes
+        // Prepared transports need continuous evidence through their frozen cursor.
+        // A manual Send checks its own mouse receipts and starts at the live cursor.
+        const rangeMismatch = acknowledged !== undefined &&
+          (acknowledged.processId !== run.pid || origin?.processId !== run.pid ||
+            origin.inputByte === null ||
+            acknowledged.endByte > origin.inputByte && acknowledged.startByte > origin.inputByte ||
+            cursor === null || (trackTerminalReplies
+              ? Math.max(origin.inputByte, acknowledged.endByte) !== cursor : acknowledged.endByte > cursor))
+        if (invalid || pending || rangeMismatch) throw new AgentMuxError(
+          'The original preparation protocol input receipt is unconfirmed; the original input and terminal are kept.',
+          'AGENT_PROMPT_INPUT_UNCONFIRMED',
+          JSON.stringify({ stage: 'preparation-receipt', invalid, pending: pending ?? 0, rangeMismatch, trackTerminalReplies,
+            originByte: origin?.inputByte ?? null, confirmedThroughByte: acknowledged?.endByte ?? null, currentRunByte: cursor }))
       }
       completePromptPreparationPhase(protocolInput)
       if (run.state.type !== 'running') {

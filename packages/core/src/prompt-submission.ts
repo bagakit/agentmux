@@ -81,9 +81,9 @@ export function promptPreparationFailure(error: unknown): AgentMuxError {
 
 /** One original pre-input observation, not durable authorization or another submission owner. */
 export type AgentPromptProtocolInputBoundary = {
+  trackTerminalReplies: boolean
   acknowledged?: { startByte: number; endByte: number; processId: number | null }
   invalid: boolean
-  mouseReport?: true
   pending?: number
   origin?: { inputByte: number | null; processId: number | null }
   cancelled?: Error
