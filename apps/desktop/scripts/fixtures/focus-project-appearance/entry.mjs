@@ -114,8 +114,48 @@ if (takeoverRecipients && !takeoverRecipients.accepted(agentRegionLocationBindin
 dispose()
 api.sessions.snapshot = snapshot
 useAppStore.setState(arranged, true)
-const savedInputArchiveCalls = []
+const savedInputArchiveCalls = [], inputHistoryCalls = []
 if (savedInputs) {
+  const now = Date.now(), day = 86_400_000
+  const capturedHost = 'project-workstation', capturedSession = 'alpha-working'
+  const historyHit = (recordId, content, recordedAt, sourceKind = 'captured', status) => {
+    const route = sourceKind === 'captured' ? 'local' : 'team-host'
+    const sourceHostId = sourceKind === 'captured' ? capturedHost : 'team-workstation'
+    const agentSessionId = sourceKind === 'captured' ? capturedSession : 'retained-design'
+    const nativeSource = { providerId: 'codex', nativeSessionId: 'original-design-thread' }
+    const source = sourceKind === 'captured' ? { kind: 'captured', recordId } : { kind: 'native', recordId, ...nativeSource }
+    const inputKey = { kind: 'prompt', agentSessionId, expectedRun: { runId: 'original-design-run' }, submissionId: recordId }
+    return { kind: 'history', reference: { hostId: route, sourceHostId, agentSessionId, source: sourceKind },
+      page: { hostId: route, sourceHostId, agentSessionId, source: sourceKind, kind: 'user-message', order: 'newest-first',
+        availability: 'available', revision: '1'.repeat(64), items: [], scan: { examined: 1, complete: true },
+        nextCursor: null, budgetBytes: 1024 * 1024,
+        ...(sourceKind === 'native' ? { nativeSource } : {}),
+        userMessages: [{ id: sourceKind + ':' + recordId, rawId: recordId, agentSessionId, content,
+          contentParts: [{ kind: 'text', text: content }], recordedAt,
+          source: sourceKind === 'captured' ? { kind: 'captured', submissionId: recordId, channel: 'message-tool' } : source,
+          author: { kind: sourceKind === 'captured' ? 'human' : 'unknown' },
+          publicContent: sourceKind === 'captured' ? 'confirmed' : 'unknown',
+          sourceRecord: { record: { hostId: sourceHostId, agentSessionId, source }, revision: '2'.repeat(64) },
+          ...(status ? { inputRef: inputKey, inputSubmission: { status, observation: status === 'waiting' ? 'owned' : 'closed' } } : {}) }] } }
+  }
+  const latest = [
+    historyHit('confirmed-layout', 'Compare the final layout with the reading flow. Prioritize the opening card and keep the source labels compact.\n\nKeep the original Message Tool exchange available when we connect the results to Recall.', now - 270_000, 'captured', 'admitted'),
+    historyHit('queued-response', 'Ask for a second pass on the attachment previews once the current review finishes.', now - 720_000, 'captured', 'waiting'),
+    historyHit('recorded-density', 'Check whether the narrow card grid keeps its visual hierarchy with longer prompts.', now - day, 'native'),
+    historyHit('stopped-capture', 'Review the captured transition frame before requesting another run.', now - day - 370_000, 'captured', 'stopped'),
+  ]
+  api.search.query = async query => {
+    if (query.mode !== 'history' || query.kind !== 'user-message') throw Error('Input history must request original user messages.')
+    inputHistoryCalls.push({ cursor: query.cursor ?? null })
+    const earlier = Boolean(query.cursor)
+    const unavailable = earlier ? [{ source: 'native', hostId: 'offline-team-host', code: 'NATIVE_READ_UNAVAILABLE',
+      message: 'The original transcript is unavailable.', recovery: 'Retry the original history source.' }] : []
+    return { mode: query.mode, query: query.query, scope: { kind: query.kind }, budgetBytes: 1024 * 1024,
+      hits: earlier ? [historyHit('earlier-layout', 'Retain the earlier design decision and keep the original project reference.', now - day * 4, 'native')] : latest,
+      nextCursor: earlier ? null : 'earlier-input-history',
+      coverage: { complete: false, examined: earlier ? 1 : latest.length, totalSources: 4, completedSources: earlier ? 3 : 2,
+        remainingSources: earlier ? 0 : 2, unavailableCount: unavailable.length, unavailable } }
+  }
   const archivedInput = (operationId, text) => {
     const key = { kind: 'prompt', agentSessionId: 'retained-design', expectedRun: { runId: 'retained-original-run' }, submissionId: operationId }
     const ref = { key, waitGeneration: 1 }
@@ -143,6 +183,7 @@ if (savedInputs) {
 }
 let preserved
 window.appearanceProof = {
+  inputHistoryCalls: () => inputHistoryCalls.slice(),
   savedInputArchiveCalls: () => savedInputArchiveCalls.slice(),
   settings: requestDesktopSettingsNavigation,
   selectionPreferences() { return useAppStore.getState().config.focus },

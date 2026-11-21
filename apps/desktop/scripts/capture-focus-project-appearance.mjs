@@ -189,7 +189,7 @@ try {
   }
   receipt.peripheralCaptureDrift = Object.entries(receipt.inputs).filter(([path, sha]) => !receipt.affectedInputs.includes(path) && receipt.sourceAfter[path] !== sha)
     .map(([path, before]) => ({ path, before, after: receipt.sourceAfter[path], gate: 'Peripheral provenance; outside shared affected input scope.' }))
-  if (takeoverRecipients || savedInputs) await writeFile(join(evidence, 'review.md'), '# ' + (savedInputs ? 'Saved inputs' : 'Focus takeover destinations') + '\n\n' +
+  if (takeoverRecipients || savedInputs) await writeFile(join(evidence, 'review.md'), '# ' + (savedInputs ? 'Input history' : 'Focus takeover destinations') + '\n\n' +
     'Open each complete Electron screenshot in [the capture receipt](receipt.json).\n\n' +
     receipt.frames.map(frame => `- [${frame.file}](${frame.file}) · ${frame.label}`).join('\n') + '\n')
   receipt.capturedPass = true

@@ -541,13 +541,13 @@ module.exports = async function exerciseTaskLayout({win, read, until, settle, cl
   await frame('focus-list-workface-24h-narrow', 'Matching compact rows keep their explanation at a 360px scan width')
   await applyInteractionRange(true)
   await click(root + ' .focus-toolbar [aria-label="Drafts"]')
-  const shelf = '.focus-local-inputs'
+  const shelf = '.focus-input-history'
   await until('draft shelf opened', () => read(`Boolean(document.querySelector('${shelf}'))`))
-  const continueDraft = shelf + ' .focus-draft-list__entry > button'
+  const continueDraft = shelf + ' .focus-input-history__continue'
   assert.equal(await read(`document.querySelectorAll('${continueDraft}').length`), 1, 'Only an exact original draft offers navigation')
   await frame('focus-draft-shelf', 'Exact input can be resumed; unassociated input remains readable')
   await click(continueDraft)
-  await until('the original draft Region is selected', () => read("!document.querySelector('.focus-local-inputs') && window.taskLayoutProof.selection()?.regionId === 'region-branch-api'"))
+  await until('the original draft Region is selected', () => read("!document.querySelector('.focus-input-history') && window.taskLayoutProof.selection()?.regionId === 'region-branch-api'"))
   assert.deepEqual((await read('window.taskLayoutProof.topology()')).drafts, beforeFilter.drafts)
   await click(task('working'))
   result.draftLocation = true
