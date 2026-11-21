@@ -56,21 +56,19 @@ export class ScratchTopics extends ScratchTopicResources {
   }
 
   async previewAvatar(workspace: WorkspaceRecord, topicId: string, input: MoteAvatarInput, objectKey: string): Promise<MoteAvatarImage> {
-    await this.requireAvatarObject(workspace, topicId, objectKey)
-    await this.avatarMoteDirectory(workspace, topicId)
+    await this.avatarTargetDirectory(workspace, topicId, objectKey)
     return previewObjectAvatar(this.decodeAvatar(input))
   }
 
   async saveAvatar(workspace: WorkspaceRecord, topicId: string, input: MoteAvatarInput, objectKey: string): Promise<MoteAvatarRef> {
-    await this.requireAvatarObject(workspace, topicId, objectKey)
+    const directory = await this.avatarTargetDirectory(workspace, topicId, objectKey)
     if (input?.mimeType !== 'image/png' || input.dataUrl.length > Math.ceil(MOTE_AVATAR_OUTPUT_MAX_BYTES / 3) * 4 + 22) throw new Error('Save a bounded PNG avatar crop.')
-    const png = objectAvatarPng(await this.decodeAvatar(input))
-    return await saveObjectAvatarFile(await this.avatarMoteDirectory(workspace, topicId), png)
+    const png = objectAvatarPng(this.decodeAvatar(input))
+    return await saveObjectAvatarFile(directory, png)
   }
 
   async readAvatar(workspace: WorkspaceRecord, topicId: string, ref: MoteAvatarRef, objectKey: string): Promise<MoteAvatarImage> {
-    await this.requireAvatarObject(workspace, topicId, objectKey)
-    const png = await readObjectAvatarFile(await this.avatarMoteDirectory(workspace, topicId), ref)
+    const png = await readObjectAvatarFile(await this.avatarTargetDirectory(workspace, topicId, objectKey), ref)
     const input: MoteAvatarInput = { mimeType: 'image/png', dataUrl: 'data:image/png;base64,' + png.toString('base64') }
     const image = this.decodeAvatar(input)
     objectAvatarPng(image)
