@@ -5,7 +5,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { AgentMuxError } from './errors.js'
 import { capturedBodyGaps } from './captured-history.js'
 import { rpcRecord } from './rpc-data.js'
-import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationValuesEqual as same, conversationSourceKey, conversationInputAdoptionEdges,
+import { projectConversationStream, conversationRecordRole, conversationRecordId, conversationRevision, conversationContentRevision, conversationValuesEqual as same, conversationSourceKey, conversationInputAdoptionEdges,
   type ConversationEvent, type ConversationSourceRecord, type ConversationSourceRef, type ConversationSourceCoverage, type ConversationInputAdoptionEvidence } from './conversation-stream.js'
 import { parseConversationTimelineReadInput, parseConversationChangesInput, parseConversationFrontier, parseConversationReadPageForWindow, parseConversationChangesPageForWindow, parseRoutedConversationPage,
   CONVERSATION_VIEW_RANGE_PREFIX, conversationViewUpdatePrefix, originalRelativeConversationView, requestRelativeConversationView,
@@ -40,9 +40,11 @@ type HistoryPosition = { position: Position; after: Position; checkpoint: Conver
   native?: { witness: string; first: string; last: string; count: number; membership?: string };
   captured?: { first: number; last: number; count: number; membership?: string };
   head?: { page: AgentSessionHistoryPage; rows: ConversationSourceRecord[] }
-  /** Originals first delivered by live changes after `checkpoint`. `through` is the native cut of the
-   * latest read that delivered any of them, so a forward re-read through it returns their accepted versions. */
-  live?: { through?: NativeConversationCheckpoint } }
+  live?: { native?: NativeLiveReceipt; captured?: CapturedLiveMember[] } }
+type NativeLiveRange = { from: NativeConversationCheckpoint; through: NativeConversationCheckpoint }
+type NativeLiveReceipt = NativeLiveRange & { members: (readonly [id: string, revision: string, replacement?: NativeLiveRange])[] }
+type CapturedLiveMember = { recordId: string; firstSequence: number; readable: boolean }
+type LoadedBatch = { rows: ConversationSourceRecord[]; batch: Batch; nativePage?: AgentSessionHistoryPage; newCaptured?: CapturedLiveMember[] }
 /** Live originals one span holds per source; bounds the forward re-read that recovers them. */
 const LIVE_SPAN_RECORDS = 100
 type CompleteUnit = { event: ConversationEvent; records: ConversationSourceRecord[] }
@@ -91,6 +93,8 @@ const key = randomBytes(32)
 const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const FRAGMENT_DIGEST_PLACEHOLDER = '0'.repeat(64)
 const readBodySizes = new WeakMap<ConversationSourceRecord | CompleteUnit, number>()
+const historyPositionSizes = new WeakMap<HistoryPosition, number>()
+const nativeLiveMemberIndexes = new WeakMap<NativeLiveReceipt['members'], Map<string, number>>()
 const deferredUnits = new WeakMap<CompleteUnit, ConversationUnit>()
 const wireDigests = new WeakMap<ConversationUnit, string>()
 function wireUnits(snapshot: Snapshot, processDetails: Cursor['processDetails'], nativeRecordAvailable: boolean): ConversationUnit[] {
@@ -125,6 +129,17 @@ function measuredBodyBytes(body: ConversationSourceRecord | CompleteUnit): numbe
   const size = Buffer.byteLength(JSON.stringify(body))
   readBodySizes.set(body, size)
   return size
+}
+function measuredHistoryBytes(history: readonly HistoryPosition[]): number {
+  return history.reduce((total, position) => {
+    let size = historyPositionSizes.get(position)
+    if (size === undefined) {
+      const { head: _head, ...metadata } = position
+      size = Buffer.byteLength(JSON.stringify(metadata))
+      historyPositionSizes.set(position, size)
+    }
+    return total + size + 1
+  }, history.length ? 1 : 2)
 }
 const fail = (message: string, code = 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'): never => { throw new AgentMuxError(message, code) }
 function encode(value: Cursor, marker = ''): string {
@@ -304,10 +319,10 @@ async function inspectBatch(ref: ConversationRef, port: ConversationReaderPort, 
     ...(capturedBodyGap ? { capturedBodyGap } : {}),
     more: native !== undefined && after.native !== null || !!state.position.capturedCut && after.capturedBefore !== null } }
 }
-async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, state: Cursor, limit: number, acceptedRecord: (id: string) => ConversationSourceRecord | undefined): Promise<{ rows: ConversationSourceRecord[]; batch: Batch }> {
+async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, state: Cursor, limit: number, acceptedRecord: (id: string) => ConversationSourceRecord | undefined): Promise<LoadedBatch> {
   const checkpoint = state.checkpoint!, rows: ConversationSourceRecord[] = [], coverage = state.scope.sources.map(initialCoverage), cuts = [...checkpoint.cuts]
   let more = false, nativeRecoveryRange: ConversationChangesPage['nativeRecoveryRange']
-  let capturedBodyGap: CapturedBodyGap | undefined
+  let capturedBodyGap: CapturedBodyGap | undefined, newCaptured: CapturedLiveMember[] | undefined
   for (const source of state.scope.sources) {
     const at = coverage.findIndex(c => conversationSourceKey(c.source) === conversationSourceKey(source))
     if (source.kind === 'native') {
@@ -324,8 +339,9 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
           page.source.providerId !== source.providerId || page.source.nativeSessionId !== source.nativeSessionId ||
           page.checkpoint.agentSessionId !== ref.agentSessionId || page.checkpoint.source.providerId !== source.providerId || page.checkpoint.source.nativeSessionId !== source.nativeSessionId)
           return fail('The native primitive returned another original source. Its prior cut is retained.')
-        const sourceRows = page.items.map((item, indexInPage) => row(ref, { kind: 'native', item }, { kind: 'native-page' as const, source, indexInPage,
-          pageWitness: hash(JSON.stringify([cut.checkpoint.cursor, page.checkpoint.cursor])), ...(page.digests?.[item.id] ? { recordDigest: page.digests[item.id] } : {}), ...(page.identities?.[item.id] ? { recordIdentity: page.identities[item.id] } : {}) }))
+        const pageWitness = hash(JSON.stringify([cut.checkpoint.cursor, page.checkpoint.cursor]))
+        const sourceRows = [...new Map(page.items.map((item, indexInPage) => [item.id, row(ref, { kind: 'native', item }, { kind: 'native-page' as const, source, indexInPage,
+          pageWitness, ...(page.digests?.[item.id] ? { recordDigest: page.digests[item.id] } : {}), ...(page.identities?.[item.id] ? { recordIdentity: page.identities[item.id] } : {}) })])).values()]
         nativeRecoveryRange = page.recoveryRange
         const nextCoverage: ConversationSourceCoverage = { ...initialCoverage(source), current: page.more ? 'partial' : 'complete-through-cut', readExtent: { from: cut.checkpoint.cursor, through: page.checkpoint.cursor } }
         rows.push(...sourceRows); cuts[cuts.indexOf(cut)] = { kind: 'native', checkpoint: page.checkpoint }
@@ -373,6 +389,13 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
           }
           return [row(ref, { kind: 'captured', item: record.item }, { kind: 'captured-stream' as const, epoch: cut.epoch, firstSequence: record.firstSequence }, record.revision)]
         })
+        // Count physical first positions, including retired bodies and inputs
+        // excluded by the journal cut. Only accepted bodies are readable here.
+        const readable = new Set(sourceRows.flatMap(record => record.original.kind === 'captured' ? [record.original.item.id] : []))
+        newCaptured = page.records.filter(record => record.sequence === record.firstSequence).map(record => {
+          const recordId = record.item === null ? record.recordId : record.item.id
+          return { recordId, firstSequence: record.firstSequence, readable: readable.has(recordId) }
+        })
         const sequence = record?.sequence ?? cut.sequence
         const bodyUnavailable=page.records.some(record=>record.item===null)
         const gaps=inputGap?[...(bodyUnavailable?page.stream.gaps.slice(0,-1):page.stream.gaps),{code:'AGENT_CONVERSATION_INPUT_SOURCE_UNCONFIRMED',message:'Original input journal membership is outside or unconfirmed for this frozen range. Retain the original Session.'},...(bodyUnavailable?page.stream.gaps.slice(-1):[])]:page.stream.gaps
@@ -382,66 +405,142 @@ async function changesBatch(ref: ConversationRef, port: ConversationReaderPort, 
       } catch (error) { port.signal?.throwIfAborted(); coverage[at] = unavailable(source, error, String(cut.sequence)) }
     } else coverage[at] = unresolvedSourceCoverage(source)
   }
-  return { rows, batch: { index: 0, offset: 0, after: state.position, coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), end: { ...ref, scope: state.scope, cuts }, more, ...(nativeRecoveryRange ? { nativeRecoveryRange } : {}) } }
+  return { rows, ...(newCaptured?.length ? { newCaptured } : {}), batch: { index: 0, offset: 0, after: state.position, coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), end: { ...ref, scope: state.scope, cuts }, more, ...(nativeRecoveryRange ? { nativeRecoveryRange } : {}) } }
 }
 type NativeCut = Extract<ConversationFrontier['cuts'][number], { kind: 'native' }>
 type CapturedCut = Extract<ConversationFrontier['cuts'][number], { kind: 'captured' }>
-/** Re-read one live span at the versions the window accepted: native forwards through the span's own
- * upper cut, captured at the view's frontier, where each record holds its latest accepted version.
- * A span has a source's records only after a changes read of that source, so both cuts exist. */
-async function liveSpanBatch(ref: ConversationRef, port: ConversationReaderPort, scope: ConversationFrontier['scope'], span: HistoryPosition, frontier: ConversationFrontier): Promise<{ rows: ConversationSourceRecord[]; batch: Batch }> {
+function liveNativeRevision(record: ConversationSourceRecord): string {
+  return record.original.kind === 'native' && record.original.item.contentParts.some(part => part.kind === 'resource' && part.resourceType === 'text')
+    ? conversationContentRevision(record) : record.revision
+}
+function nativeLiveMemberIndex(members: NativeLiveReceipt['members']): Map<string, number> {
+  let positions = nativeLiveMemberIndexes.get(members)
+  if (!positions) { positions = new Map(members.map(([id], index) => [id, index])); nativeLiveMemberIndexes.set(members, positions) }
+  return positions
+}
+/** Revisit each original source independently; a failed source leaves its exact span retryable. */
+async function liveSpanBatch(ref: ConversationRef, port: ConversationReaderPort, scope: ConversationFrontier['scope'], span: HistoryPosition, frontier: ConversationFrontier): Promise<LoadedBatch> {
   const rows: ConversationSourceRecord[] = [], coverage = scope.sources.map(initialCoverage)
   let capturedBodyGap: CapturedBodyGap | undefined
-  if (span.native) {
-    const native = scope.sources.find((source): source is Extract<ConversationSourceRef, { kind: 'native' }> => source.kind === 'native')!
-    const from = span.checkpoint.cuts.find((cut): cut is NativeCut => cut.kind === 'native')!.checkpoint, through = span.live!.through!
-    // First-delivery order from the span's first record through its last; a later delivery replaces a version.
-    const items = new Map<string, { item: AgentSessionHistoryItem; digest?: string }>(), id = (item: AgentSessionHistoryItem) => conversationRecordId({ ...ref, source: { ...native, recordId: item.id } })
-    let closed = false
-    for (let cut = from, more = true; more;) {
-      const page = await port.nativeChanges(cut, LIVE_SPAN_RECORDS, through)
-      if (page.agentSessionId !== ref.agentSessionId || page.source.providerId !== native.providerId || page.source.nativeSessionId !== native.nativeSessionId) return fail('The native primitive returned another original source. The displayed originals remain available.')
-      for (const item of page.items) if (closed ? items.has(id(item)) : items.size || id(item) === span.native.first) {
-        items.set(id(item), { item, ...(page.digests?.[item.id] ? { digest: page.digests[item.id] } : {}) }); closed ||= id(item) === span.native.last
+  const nativeReceipt = span.live!.native, capturedReceipt = span.live!.captured
+  if (nativeReceipt) {
+    const { from, through, members } = nativeReceipt
+    const at = scope.sources.findIndex(source => source.kind === 'native'), native = scope.sources[at]!
+    try {
+      const positions = nativeLiveMemberIndex(members), originals = new Map<number, ConversationSourceRecord>()
+      const replay = async (range: NativeLiveRange, selected?: ReadonlySet<number>) => {
+        for (let cut = range.from, more = true; more;) {
+          const page = await port.nativeChanges(cut, LIVE_SPAN_RECORDS, range.through)
+          if (page.hostId !== ref.hostId || page.agentSessionId !== ref.agentSessionId || page.checkpoint.agentSessionId !== ref.agentSessionId ||
+              !same(page.source, range.through.source) || !same(page.checkpoint.source, range.through.source))
+            return fail('The native primitive returned another original source. The displayed originals remain available.')
+          for (const item of page.items) {
+            const indexInPage = positions.get(item.id)
+            if (indexInPage === undefined || selected && !selected.has(indexInPage)) continue
+            const record = row(ref, { kind: 'native', item }, { kind: 'native-page', source: page.source, pageWitness: span.native!.witness, indexInPage,
+              ...(page.digests?.[item.id] ? { recordDigest: page.digests[item.id] } : {}), ...(page.identities?.[item.id] ? { recordIdentity: page.identities[item.id] } : {}) })
+            originals.set(indexInPage, record)
+          }
+          if (page.more && page.checkpoint.cursor === cut.cursor) return fail('The original native live range did not advance.')
+          more = page.more; cut = page.checkpoint
+        }
       }
-      more = page.more && page.checkpoint.cursor !== cut.cursor; cut = page.checkpoint
-    }
-    // The source was rewritten or truncated before these records; the accepted window keeps what it shows.
-    if (!closed) return fail('This live range no longer reaches its accepted records. The displayed originals remain available.')
-    rows.push(...[...items.values()].map(({ item, digest }, indexInPage) => row(ref, { kind: 'native', item }, { kind: 'native-page', source: native, pageWitness: span.native!.witness, indexInPage, ...(digest ? { recordDigest: digest } : {}) })))
-    coverage[coverage.findIndex(value => value.source.kind === 'native')] = { ...initialCoverage(native), current: 'complete-through-cut', readExtent: { from: from.cursor, through: through.cursor } }
+      await replay(nativeReceipt)
+      const replacements = new Map<NativeLiveRange, Set<number>>()
+      for (const [index, [, revision, replacement]] of members.entries()) {
+        const existing = originals.get(index)
+        if (!replacement || existing && liveNativeRevision(existing) === revision) continue
+        const selected = replacements.get(replacement) ?? new Set<number>(); selected.add(index); replacements.set(replacement, selected)
+      }
+      for (const [range, selected] of replacements) await replay(range, selected)
+      const sourceRows = members.map(([, revision], index) => {
+        const record = originals.get(index)
+        if (!record || liveNativeRevision(record) !== revision) return fail('The native live range no longer matches its accepted originals. The displayed originals remain available.')
+        return record
+      })
+      rows.push(...sourceRows)
+      coverage[at] = { ...initialCoverage(native), current: 'complete-through-cut', readExtent: { from: from.cursor, through: through.cursor } }
+    } catch (error) { port.signal?.throwIfAborted(); coverage[at] = unavailable(native, error, from.cursor) }
   }
-  if (span.captured) {
-    const source = scope.sources.find(source => source.kind === 'captured')!, cut = frontier.cuts.find((cut): cut is CapturedCut => cut.kind === 'captured')!, { first, last, count } = span.captured
-    const page = await port.captured({ epoch: cut.epoch, throughSequence: cut.sequence, beforeFirstSequence: last + 1, limit: count })
-    capturedBodyGap = capturedBodyGaps(page.records)[0]
-    rows.push(...page.records.flatMap(record => record.item === null ? [] : [row(ref, { kind: 'captured', item: record.item }, { kind: 'captured-stream', epoch: cut.epoch, firstSequence: record.firstSequence }, record.revision)]))
-    coverage[coverage.findIndex(value => value.source.kind === 'captured')] = { source, origin: page.stream.origin, readExtent: { from: String(first - 1), through: String(cut.sequence) },
-      earlier: page.stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: page.records.some(record=>record.item===null) ? 'partial' : 'complete-through-cut', gaps: page.stream.gaps }
+  if (capturedReceipt && span.captured) {
+    const at = scope.sources.findIndex(source => source.kind === 'captured'), source = scope.sources[at]!
+    const cut = frontier.cuts.find((cut): cut is CapturedCut => cut.kind === 'captured')!
+    const from = String(capturedReceipt[0]!.firstSequence - 1)
+    try {
+      const page = await port.captured({ epoch: cut.epoch, throughSequence: cut.sequence, beforeFirstSequence: capturedReceipt.at(-1)!.firstSequence + 1, limit: capturedReceipt.length })
+      if (page.agentSessionId !== ref.agentSessionId || page.stream.epoch !== cut.epoch || page.stream.sequence !== cut.sequence || page.records.length !== capturedReceipt.length)
+        return fail('The captured live range no longer matches its accepted original positions. The displayed originals remain available.')
+      const sourceRows = page.records.flatMap((record, index) => {
+        const original = capturedReceipt[capturedReceipt.length - index - 1]!
+        if (record.firstSequence !== original.firstSequence || original.recordId !== (record.item === null ? record.recordId : record.item.id) ||
+            (record.item !== null && record.item.agentSessionId !== ref.agentSessionId))
+          return fail('The captured live range no longer matches its accepted original positions. The displayed originals remain available.')
+        return record.item !== null && original.readable ? [row(ref, { kind: 'captured', item: record.item },
+          { kind: 'captured-stream', epoch: cut.epoch, firstSequence: record.firstSequence }, record.revision)] : []
+      })
+      capturedBodyGap = capturedBodyGaps(page.records)[0]
+      rows.push(...sourceRows)
+      coverage[at] = { source, origin: page.stream.origin, readExtent: { from, through: String(cut.sequence) }, earlier: page.stream.origin === 'beginning' ? 'complete' : 'unknown-before', current: capturedBodyGap ? 'partial' : 'complete-through-cut', gaps: page.stream.gaps }
+    } catch (error) { port.signal?.throwIfAborted(); coverage[at] = unavailable(source, error, from) }
   }
   return { rows, batch: { index: 0, offset: 0, after: {}, coverage, ...(capturedBodyGap ? { capturedBodyGap } : {}), end: frontier, more: false } }
 }
-/** Originals a changes read delivers first join the newest live span, so they stay reachable after
- * eviction. A captured original is new when its first version follows the lower cut; a native one when
- * the window lacks it. A later native version moves the upper cut of the span that holds it. */
-function recordLiveSpan(history: HistoryPosition[], loaded: { rows: ConversationSourceRecord[]; batch: Batch }, lower: ConversationFrontier, records: ReadonlyMap<string, ConversationSourceRecord>): void {
-  const after = lower.cuts.find((cut): cut is CapturedCut => cut.kind === 'captured')?.sequence ?? 0
-  const upper = loaded.batch.end?.cuts.find((cut): cut is NativeCut => cut.kind === 'native'), live = upper ? { through: upper.checkpoint } : {}
-  const fresh = [...new Map(loaded.rows.filter(row => row.order.kind === 'captured-stream' ? row.order.firstSequence > after : !records.has(row.id)).map(row => [row.id, row])).values()]
-  const native = fresh.filter(row => row.original.kind === 'native'), captured = fresh.flatMap(row => row.order.kind === 'captured-stream' ? [row.order.firstSequence] : [])
-  const owners = new Map(history.flatMap((position, index) => position.live && position.native ? [[position.native.witness, index] as const] : []))
-  for (const row of loaded.rows) {
-    const prior = records.get(row.id)?.order, owner = prior?.kind === 'native-page' ? owners.get(prior.pageWitness ?? '') : undefined
-    if (owner !== undefined) history[owner] = { ...history[owner]!, live }
+/** Record source positions and versions before the window can evict their bodies. */
+function recordLiveSpan(history: HistoryPosition[], loaded: LoadedBatch, lower: ConversationFrontier, records: ReadonlyMap<string, ConversationSourceRecord>): boolean {
+  const from = lower.cuts.find((cut): cut is NativeCut => cut.kind === 'native')?.checkpoint
+  const through = loaded.batch.end?.cuts.find((cut): cut is NativeCut => cut.kind === 'native')?.checkpoint
+  const capturedLower = lower.cuts.find((cut): cut is CapturedCut => cut.kind === 'captured')?.sequence ?? 0
+  const captured = loaded.newCaptured ?? []
+  const nativeRange = from && through ? { from, through } : undefined
+  const nativeRows = loaded.rows.filter(row => row.original.kind === 'native')
+  const liveNative = nativeRows.length ? history.flatMap((position, index) => position.live?.native ?
+    [{ index, members: nativeLiveMemberIndex(position.live.native.members) }] : []) : []
+  const additions = new Map<string, ConversationSourceRecord>()
+  let restoresNativePosition = false
+  for (const record of nativeRows) {
+    const id = record.original.item.id, owner = liveNative.find(page => page.members.has(id))
+    if (owner && nativeRange) {
+      const { index } = owner, offset = owner.members.get(id)!, span = history[index]!, receipt = span.live!.native!, revision = liveNativeRevision(record)
+      if (receipt.members[offset]![1] !== revision) {
+        const members = receipt.members.slice(); members[offset] = [id, revision, nativeRange]
+        history[index] = { ...span, live: { ...span.live, native: { ...receipt, members } } }
+      }
+      if (record.order.kind === 'native-page') record.order = { ...record.order, pageWitness: span.native!.witness, indexInPage: offset }
+      restoresNativePosition ||= !records.has(record.id)
+    } else if (!records.has(record.id)) additions.set(id, record)
   }
-  if (!native.length && !captured.length) return
-  const newest = history[0], extend = newest?.live && (newest.native?.count ?? 0) + native.length <= LIVE_SPAN_RECORDS && (newest.captured?.count ?? 0) + captured.length <= LIVE_SPAN_RECORDS ? newest : undefined
-  const base = extend?.native?.count ?? 0, witness = extend?.native?.witness ?? (native[0]?.order.kind === 'native-page' ? native[0].order.pageWitness! : '')
+  for (const record of loaded.rows) {
+    if (record.order.kind !== 'captured-stream' || record.order.firstSequence > capturedLower || records.has(record.id)) continue
+    const { firstSequence } = record.order
+    const index = history.findIndex(span => {
+      const members = span.live?.captured
+      return members && members[0]!.firstSequence <= firstSequence && members.at(-1)!.firstSequence >= firstSequence
+    })
+    if (index < 0) continue
+    const span = history[index]!, members = span.live!.captured!, position = members.findIndex(member => member.firstSequence === firstSequence)
+    const original = members[position]
+    if (!original || original.readable || original.recordId !== record.original.item.id) continue
+    const readable = members.slice(); readable[position] = { ...original, readable: true }
+    history[index] = { ...span, live: { ...span.live, captured: readable }, ...capturedLiveExtent(readable) }
+  }
+  const native = [...additions.values()]
+  if (!native.length && !captured.length) return restoresNativePosition
+  const newest = history[0], extend = newest?.live && (newest.native?.count ?? 0) + native.length <= LIVE_SPAN_RECORDS && (newest.live.captured?.length ?? 0) + captured.length <= LIVE_SPAN_RECORDS ? newest : undefined
+  const nativeReceipt = extend?.live?.native, capturedReceipt = captured.length ? [...extend?.live?.captured ?? [], ...captured] : extend?.live?.captured
+  const base = nativeReceipt?.members.length ?? 0, witness = extend?.native?.witness ?? (native[0]?.order.kind === 'native-page' ? native[0].order.pageWitness! : '')
   native.forEach((row, index) => { row.order = { ...row.order as Extract<ConversationSourceRecord['order'], { kind: 'native-page' }>, pageWitness: witness, indexInPage: base + index } })
-  const span: HistoryPosition = { position: {}, after: {}, checkpoint: extend?.checkpoint ?? lower, limit: LIVE_SPAN_RECORDS, more: false, live: native.length || !extend ? live : extend.live!,
+  const updatedNative = native.length && from && through ? { from: nativeReceipt?.from ?? from, through,
+    members: [...nativeReceipt?.members ?? [], ...native.map(record => [record.original.item.id, liveNativeRevision(record)] as const)] } : nativeReceipt
+  const span: HistoryPosition = { position: {}, after: {}, checkpoint: extend?.checkpoint ?? lower, limit: LIVE_SPAN_RECORDS, more: false,
+    live: { ...(capturedReceipt ? { captured: capturedReceipt } : {}), ...(updatedNative ? { native: updatedNative } : {}) },
     ...(native.length ? { native: { witness, first: extend?.native?.first ?? native[0]!.id, last: native.at(-1)!.id, count: base + native.length } } : extend?.native ? { native: extend.native } : {}),
-    ...(captured.length ? { captured: { first: extend?.captured?.first ?? Math.min(...captured), last: Math.max(...captured), count: (extend?.captured?.count ?? 0) + captured.length } } : extend?.captured ? { captured: extend.captured } : {}) }
+    ...capturedLiveExtent(capturedReceipt) }
   if (extend) history[0] = span; else history.unshift(span)
+  return restoresNativePosition
+}
+function capturedLiveExtent(members: readonly CapturedLiveMember[] | undefined): Pick<HistoryPosition, 'captured'> {
+  const readable = members?.filter(member => member.readable)
+  return readable?.length ? { captured: { first: readable[0]!.firstSequence, last: readable.at(-1)!.firstSequence, count: readable.length } } : {}
 }
 async function anchorBatch(input: ConversationTimelineReadInput, port: ConversationReaderPort, state: Cursor) {
   const anchor = input.anchor!, reference = anchor.record, rows: ConversationSourceRecord[] = [], source = reference.source, coverage = state.scope.sources.map(initialCoverage)
@@ -609,7 +708,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
       const originalPort = previousPosition?.head ? { ...port, nativePage: async () => previousPosition.head!.page } : port
       let indexed: Map<string, ConversationSourceRecord> | undefined
       const indexAccepted = () => indexed ??= new Map(view.rows.map(record => [record.id, record]))
-      const loaded: { rows: ConversationSourceRecord[]; batch: Batch; nativePage?: AgentSessionHistoryPage } = mode === 'changes' ? await changesBatch(ref, port, state, input.limit ?? 30, id => indexAccepted().get(id))
+      const loaded: LoadedBatch = mode === 'changes' ? await changesBatch(ref, port, state, input.limit ?? 30, id => indexAccepted().get(id))
         : ('anchor' in input && input.anchor) ? await anchorBatch(input, port, state)
         : previousPosition?.live ? await liveSpanBatch(ref, port, state.scope, previousPosition, view.checkpoint)
         : await inspectBatch(ref, originalPort, state, previousPosition?.limit ?? input.limit ?? 30, mode === 'inspect' && state.pageIndex !== undefined ? acceptedCapturedSequence(view.checkpoint, state.position) : undefined)
@@ -639,6 +738,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
           ? frontier.cuts.find(cut => cut.kind === 'native') : undefined
         frontier = firstNativeCut ? { ...view.checkpoint, cuts: [...view.checkpoint.cuts, firstNativeCut] } : view.checkpoint
       }
+      let restoresNativePosition = false
       if (mode === 'inspect' && !state.anchor && !previousPosition?.live) {
         if (pageIndex > history.length) return fail('The original page position is not adjacent to this window.')
         const page = 'nativePage' in loaded ? loaded.nativePage : undefined
@@ -663,8 +763,11 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
           if (nativeChanged || capturedChanged) return fail('The original page no longer has its accepted record boundaries. Its displayed originals remain available.')
         }
         history[pageIndex] = previousPosition ?? position
-      } else if (mode === 'changes') recordLiveSpan(history, loaded, state.checkpoint!, records)
-      const accepted = loaded.rows
+      } else if (mode === 'changes') restoresNativePosition = recordLiveSpan(history, loaded, state.checkpoint!, records)
+      const accepted = previousPosition?.live && mode === 'inspect' ? loaded.rows.map(record => {
+        const prior = records.get(record.id)
+        return prior && record.original.kind === 'native' && prior.revision !== record.revision && liveNativeRevision(prior) === liveNativeRevision(record) ? prior : record
+      }) : loaded.rows
       const native = view.rows.filter(record => record.original.kind === 'native').map(record => record.id)
       const additions: string[] = []
       for (const record of accepted) {
@@ -681,7 +784,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         } else records.set(record.id, prior ? { ...record, order: prior.order } : record)
       }
       let nativeIds = mode === 'changes' || state.direction === 'newer' ? [...native, ...additions] : [...additions, ...native]
-      if (mode === 'inspect' && history.length) {
+      if ((mode === 'inspect' || restoresNativePosition) && history.length) {
         const order = new Map(history.flatMap((page, index) => page.native ? [[page.native.witness, index] as const] : []))
         const known: string[] = [], appended: string[] = []
         for (const id of nativeIds) { const position = records.get(id)!.order; (position.kind === 'native-page' && order.has(position.pageWitness ?? '') ? known : appended).push(id) }
@@ -705,7 +808,7 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
         ...(record.original.item.conversation?.sameEvent ? [conversationRecordId(record.original.item.conversation.sameEvent)] : [])]))
       const outside = { ...view.outside }, sizes = new Map(rows.map(record => [record.id, measuredBodyBytes(record)]))
       const heads = new Map(history.flatMap(position => position.head?.rows ?? []).map(row => [row.id, row]))
-      const positionBytes = Buffer.byteLength(JSON.stringify(history.map(({ head: _head, ...position }) => position)))
+      const positionBytes = measuredHistoryBytes(history)
       let retainedCount = new Set([...sizes.keys(), ...heads.keys()]).size
       let retainedBytes = positionBytes + [...sizes.values()].reduce((sum, size) => sum + size, 0) +
         [...heads.values()].filter(row => !sizes.has(row.id) || records.get(row.id)?.revision !== row.revision)
