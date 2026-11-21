@@ -69,8 +69,8 @@ async function button(text: string) {
   const found = [...dom.container.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === text)
   expect(found, text).toBeDefined(); await act(async () => found!.click())
 }
-async function edit(label: string, value: string) {
-  const input = dom.container.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('[aria-label="' + label + '"]')!
+async function edit(label: string, value: string, within: ParentNode = dom.container) {
+  const input = within.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('[aria-label="' + label + '"]')!
   expect(input, label).not.toBeNull()
   await act(async () => {
     const prototype = input instanceof HTMLSelectElement ? HTMLSelectElement.prototype : input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
@@ -150,12 +150,21 @@ describe('Mote calendar original schedule consumer', () => {
     const dialog = () => document.body.querySelector<HTMLElement>('.schedule-subscription-dialog')
     await vi.waitFor(() => expect(dialog()?.textContent).toContain('DreamingRSI'))
     expect(calls.mock.calls.some(([method]) => method === 'schedule.subscribe')).toBe(false)
+    expect(dialog()!.textContent).toContain('Each schedule reuses a dedicated thread by default')
     const pick = dialog()!.querySelector<HTMLButtonElement>('[aria-label="Subscribe to DreamingRSI"]')!
+    expect(pick.closest('li')?.textContent).toContain('Every week')
+    expect(dialog()!.querySelector('form')).toBeNull()
+    const calendarMode = () => dom.container.querySelector('[role="tab"][aria-selected="true"]')?.textContent
+    expect(calendarMode()).toBe('Month')
     await act(async () => { pick.click() })
-    const confirm = dialog()!.querySelector<HTMLButtonElement>('button[type="submit"]')!
-    expect(confirm.disabled).toBe(false)
-    await act(async () => { confirm.click() })
+    const view = () => dialog()?.querySelector<HTMLButtonElement>('[aria-label="View DreamingRSI subscription"]')
+    await vi.waitFor(() => expect(view()).toBeTruthy())
+    expect(dialog()!.textContent).toContain('Subscribed')
+    expect(calendarMode()).toBe('Month')
+    expect(calls.mock.calls.filter(([method]) => method === 'schedule.subscribe')).toHaveLength(1)
+    await act(async () => { view()!.click() })
     await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Show DreamingRSI on calendar"]')).not.toBeNull())
+    expect(calendarMode()).toBe('Upcoming')
     const request = calls.mock.calls.find(([method]) => method === 'schedule.subscribe')?.[1]
     expect(request).not.toHaveProperty('target')
     expect(request).toMatchObject({ mote: { target: moteTarget, thread: 'reuse' }, definition: { scheduleId: 'dreaming-rsi', pluginId: 'agentmux.builtins' } })
@@ -173,6 +182,55 @@ describe('Mote calendar original schedule consumer', () => {
     await act(async () => { cancel.click() })
     await vi.waitFor(() => expect(fixture!.manager.list()[0]?.status).toBe('stopped'))
     expect(fixture!.manager.list()[0]?.loopId).toBe(record!.loopId)
+  })
+
+  it('customizes the subscription inline and saves the exact timing and Thread policy', async () => {
+    await owner([])
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Subscribe')
+    const dialog = () => document.body.querySelector<HTMLElement>('.schedule-subscription-dialog')!
+    const options = () => dialog()?.querySelector<HTMLButtonElement>('[aria-label="Options for Daily work plan"]')
+    await vi.waitFor(() => expect(options()).toBeTruthy())
+    await act(async () => { options()!.click() })
+    const form = dialog().querySelector<HTMLFormElement>('form[aria-label="Customize Daily work plan"]')!
+    expect(form.closest('li')?.querySelector('h4')?.textContent).toBe('Daily work plan')
+    expect(dialog().textContent).toContain('DreamingRSI')
+    expect(api.schedule.subscribe).not.toHaveBeenCalled()
+    await edit('Repeat frequency', 'weekly', form)
+    await edit('Schedule Thread', 'per-occurrence', form)
+    await act(async () => { form.querySelector<HTMLButtonElement>('button[type="submit"]')!.click() })
+    await vi.waitFor(() => expect(dialog().querySelector('[aria-label="View Daily work plan subscription"]')).not.toBeNull())
+    expect(vi.mocked(api.schedule.subscribe).mock.calls[0]?.[0]).toMatchObject({ mote: { target: moteTarget, thread: 'per-occurrence' },
+      definition: { scheduleId: 'daily-work-plan' }, timing: { calendar: { kind: 'weekly', weekday: 1, time: '09:00', timezone: 'UTC' } } })
+    expect(dialog().querySelector('form')).toBeNull()
+  })
+
+  it('retries the same one-click subscription after losing its confirmed save response', async () => {
+    await owner([])
+    const subscribe = vi.mocked(api.schedule.subscribe).mockImplementationOnce(async params => {
+      await fixture!.rpc.call('schedule.subscribe', params)
+      throw new Error('The original subscription response was lost.')
+    })
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Subscribe')
+    const dialog = () => document.body.querySelector<HTMLElement>('.schedule-subscription-dialog')!
+    const action = () => dialog()?.querySelector<HTMLButtonElement>('[aria-label="Subscribe to DreamingRSI"]')
+    await vi.waitFor(() => expect(action()).toBeTruthy())
+    await act(async () => { action()!.click() })
+    await vi.waitFor(() => expect(dialog().textContent).toContain('original subscription response was lost'))
+    const original = subscribe.mock.calls[0]![0]
+    await act(async () => { dialog().querySelector<HTMLButtonElement>('[aria-label="Close schedule subscriptions"]')!.click() })
+    await button('Subscribe')
+    const control = (text: string) => [...dialog().querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === text)!
+    await vi.waitFor(() => expect(control('Check original operation')).toBeTruthy())
+    await act(async () => { control('Check original operation').click() })
+    await vi.waitFor(() => expect(dialog().textContent).toContain('save receipt is still unconfirmed'))
+    await act(async () => { control('Retry original operation').click() })
+    await vi.waitFor(() => expect(dialog().querySelector('[aria-label="View DreamingRSI subscription"]')).not.toBeNull())
+    expect(subscribe.mock.calls.map(([request]) => request)).toEqual([original, original])
+    const stored = await fixture!.store.load()
+    expect(stored).toHaveLength(1)
+    expect(stored[0]!.creationOperationId).toBe(original.operationId)
   })
 
   it('compresses only the heartbeat issued for this Mote and keeps its original delivery description', async () => {
