@@ -81,10 +81,34 @@ beforeEach(async () => {
 })
 afterEach(async () => { await app?.dispose(); for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 async function openPrivate() {
-  await click('私聊'); await click('连接器私聊')
+  await click('外部交互'); await click('连接器私聊')
   await wait(() => expect(app.container.querySelector('[data-mote-chat-generation="original-generation"]')).toBeTruthy())
 }
 function unchanged() { expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled(); expect(app.stop).not.toHaveBeenCalled(); expect(forbidden).not.toHaveBeenCalled(); expect(core.controls.map(c => c.mock.calls.length)).toEqual([0,0,0,0,0,0]) }
+
+it('integrates external source modes into the selected top-level navigation and retains their original choice', async () => {
+  await click('外部交互')
+  const primary = byText('外部交互'), group = byText('外部群聊'), direct = byText('连接器私聊')
+  const pages = primary.closest('.mote-page-bar__pages')
+  expect(pages).not.toBeNull()
+  expect(group.closest('.mote-page-bar__pages')).toBe(pages)
+  expect(group.closest('[role="tablist"]')).toBe(primary.parentElement)
+  expect(group.parentElement?.classList.contains('mote-external-kind')).toBe(true)
+  expect(group.getAttribute('aria-pressed')).toBe('true')
+  expect(direct.getAttribute('aria-pressed')).toBe('false')
+  expect(app.container.querySelector('.mote-private-source')).toBeNull()
+  await act(async () => direct.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+  expect(primary.getAttribute('aria-selected')).toBe('true')
+  await click('连接器私聊')
+  await wait(() => expect(app.container.querySelector('[data-mote-chat-generation="original-generation"]')).toBeTruthy())
+  expect(direct.getAttribute('aria-pressed')).toBe('true')
+  await click('委派工作')
+  expect(app.container.querySelector('.mote-external-kind')).toBeNull()
+  await click('外部交互')
+  expect(byText('连接器私聊').getAttribute('aria-pressed')).toBe('true')
+  await wait(() => expect(app.container.querySelector('[data-mote-chat-generation="original-generation"]')).toBeTruthy())
+  unchanged()
+})
 
 it('opens old private conversations from actual Threads and renders both original input and original reply through public Core', async () => {
   const drafts = useAppStore.getState().agentComposerDrafts, sessions = useAppStore.getState().sessions
@@ -103,15 +127,15 @@ it('opens old private conversations from actual Threads and renders both origina
   const reader = vi.mocked(api.conversation.readAgentConversation)
   const originalIndex = reader.mock.calls.findIndex(([input]) => input.agentSessionId === core.session.agentSessionId)
   await writeFile('.local/state/mote-conversation-pane-review/private-conversation-sample.json', JSON.stringify({ page: await reader.mock.results[originalIndex]!.value, generation: generation('original-generation'), target, hosting, actor }))
-  const privatePanel = app.container.querySelector('[role="tabpanel"][aria-label="私聊"]')!
+  const privatePanel = app.container.querySelector('[role="tabpanel"][aria-label="外部交互"]')!
   expect(privatePanel.textContent).not.toContain('Original work provenance unavailable')
-  await click('委派工作'); await click('私聊'); await wait(() => expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
+  await click('委派工作'); await click('外部交互'); await wait(() => expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
   expect(useAppStore.getState().agentComposerDrafts).toBe(drafts); expect(useAppStore.getState().sessions).toBe(sessions)
   expect((await core.bytes()).native).toEqual(core.before.native)
   expect(await core.store.readMetadata(core.session.agentSessionId)).toEqual(originalMetadata); unchanged()
 })
 
-it('reads the original one-to-one Mote conversation under the same private tab as connector conversations', async () => {
+it('reads the original one-to-one Mote conversation from the main discussion', async () => {
   const direct = moteDirectCapture(target), thread = direct.list.threads[0]!
   const rpc = vi.spyOn(api.moteGroup, 'call').mockImplementation(async (method, input) => {
     if (method === 'space.mote.direct.list') return direct.list as never
@@ -119,19 +143,15 @@ it('reads the original one-to-one Mote conversation under the same private tab a
     if (method === 'space.mote.direct.inspect' && 'threadId' in input) return direct.inspect(input.threadId) as never
     throw Error('Private reading does not send or create work')
   })
-  await click('私聊')
-  const pane = app.container.querySelector('[role="tabpanel"][aria-label="私聊"]')!
-  await wait(() => expect(pane.querySelector('.mote-direct-directory .focus-task-list__title')?.textContent).toBe('资料整理'))
-  const row = pane.querySelector<HTMLButtonElement>('.mote-direct-directory button[data-direct-thread-id]')!
+  await click('外部交互'); await click('Discussion')
+  const pane = app.container.querySelector('[data-mote-space-id]')!
+  await wait(() => expect(pane.querySelector('.mote-direct-entry__summary .mote-direct-row__text strong')?.textContent).toBe('资料整理 · 历史对话'))
+  const row = pane.querySelector<HTMLButtonElement>('.mote-direct-entry__summary')!
   expect(rpc.mock.calls.filter(([method]) => method === 'space.mote.direct.inspect')).toHaveLength(0)
   await act(async () => row.click())
-  await wait(() => expect(pane.querySelector('[data-direct-message-id="original-private-report"]')).not.toBeNull())
+  await wait(() => expect(document.querySelector('.mote-direct-panel [data-direct-message-id="original-private-report"]')).not.toBeNull())
   expect(rpc).toHaveBeenCalledWith('space.mote.direct.inspect', { mote: target, threadId: thread.id, limit: 30 })
-  expect(pane.querySelector('[data-direct-message-id="original-private-report"]')?.textContent).toContain(thread.lastMessage?.body)
-  await click('全部私聊', pane)
-  await wait(() => expect(document.activeElement?.getAttribute('data-direct-thread-id')).toBe(thread.id))
-  await click('连接器私聊', pane)
-  await wait(() => expect(pane.querySelector('.mote-private-source__pane:not([hidden]) [data-mote-chat-generation="original-generation"]')).not.toBeNull())
+  expect(document.querySelector('.mote-direct-panel [data-direct-message-id="original-private-report"]')?.textContent).toContain(thread.lastMessage?.body)
   unchanged()
 })
 
@@ -150,7 +170,7 @@ it('keeps read originals when the hosting owner fails, refuses an unknown owner 
 
 it('paginates only the original Mote history and does not read unopened Agent conversations', async () => {
   for (const suffix of ['a', 'b', 'c', 'd']) seed(generation('other-' + suffix, 'unopened-' + suffix))
-  await click('私聊'); await click('连接器私聊')
+  await click('外部交互'); await click('连接器私聊')
   await wait(() => expect(app.container.querySelectorAll('[data-mote-chat-generation]')).toHaveLength(4))
   expect(app.container.querySelector('[data-mote-chat-generation="original-generation"]')).not.toBeNull()
   const selected = app.container.querySelector('.mote-conversation-browser__choice[aria-current="page"] [data-mote-chat-generation]')!.getAttribute('data-mote-chat-generation')
@@ -160,7 +180,8 @@ it('paginates only the original Mote history and does not read unopened Agent co
   expect(privateReads.every(([input]) => input.agentSessionId === (selected === 'original-generation' ? core.session.agentSessionId : 'unopened-' + selected!.slice(-1)))).toBe(true)
   await click('Earlier conversations')
   await wait(() => expect(app.container.querySelectorAll('[data-mote-chat-generation]')).toHaveLength(5))
-  expect(chat.mock.calls.filter(([m]) => m === 'space.mote.chat.history').map(([,p]) => 'target' in p ? p.target : undefined)).toEqual([target, target, target])
+  const directHistories = chat.mock.calls.filter(([method, input]) => method === 'space.mote.chat.history' && 'target' in input && (!('conversationKind' in input) || input.conversationKind === undefined))
+  expect(directHistories.map(([,input]) => 'target' in input ? input.target : undefined)).toEqual([target, target, target])
   expect(chat.mock.calls.find(([m,p]) => m === 'space.mote.chat.history' && 'cursor' in p && p.cursor)).toBeTruthy()
   unchanged()
 })
@@ -220,22 +241,23 @@ it('members directly read their exact original Sessions without navigating and o
 it('narrow private reading takes one row click and returns directly to its original selected list', async () => {
   vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 400, 700))
   await openPrivate()
+  const pane = app.container.querySelector('.mote-private-source__pane:not([hidden])')!
   const reads = vi.mocked(api.conversation.readAgentConversation)
   expect(reads.mock.calls.some(([input]) => input.agentSessionId === core.session.agentSessionId)).toBe(false)
-  const row = app.container.querySelector('[data-mote-chat-generation="original-generation"]')!
+  const row = pane.querySelector('[data-mote-chat-generation="original-generation"]')!
   await act(async () => row.closest<HTMLButtonElement>('button')!.click())
-  await wait(() => expect(app.container.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
-  expect(app.container.querySelector('.mote-conversation-browser__list')?.hasAttribute('hidden')).toBe(true)
-  const scroll = app.container.querySelector<HTMLElement>('.mote-session-conversation__scroll')!
+  await wait(() => expect(pane.querySelector('.mote-conversation-browser__pane:not([hidden])')?.textContent).toContain('小脏手的原完整回复'))
+  expect(pane.querySelector('.mote-conversation-browser__list')?.hasAttribute('hidden')).toBe(true)
+  const scroll = pane.querySelector<HTMLElement>('.mote-session-conversation__scroll')!
   Object.defineProperties(scroll, { clientHeight: { configurable: true, value: 100 }, scrollHeight: { configurable: true, value: 700 } })
   const bounds = vi.mocked(HTMLElement.prototype.getBoundingClientRect).getMockImplementation()!
   vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLElement) {
     return this.hasAttribute('data-mote-conversation-tail') ? new DOMRect(0, 700 - scroll.scrollTop, 400, 0) : bounds.call(this)
   })
   await act(async () => { scroll.scrollTop = 600; scroll.dispatchEvent(new Event('scroll')); scroll.scrollTop = 73; scroll.dispatchEvent(new Event('scroll')) })
-  await act(async () => app.container.querySelector<HTMLButtonElement>('[aria-label="返回对话列表"]')!.click())
-  expect(app.container.querySelector('.mote-conversation-browser__list')?.hasAttribute('hidden')).toBe(false)
-  expect(app.container.querySelector('.mote-conversation-browser__detail')?.hasAttribute('hidden')).toBe(true)
+  await act(async () => pane.querySelector<HTMLButtonElement>('[aria-label="返回对话列表"]')!.click())
+  expect(pane.querySelector('.mote-conversation-browser__list')?.hasAttribute('hidden')).toBe(false)
+  expect(pane.querySelector('.mote-conversation-browser__detail')?.hasAttribute('hidden')).toBe(true)
   await act(async () => row.closest<HTMLButtonElement>('button')!.click())
   expect(scroll.scrollTop).toBe(73); unchanged()
 })

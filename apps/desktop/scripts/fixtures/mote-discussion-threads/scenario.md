@@ -1,5 +1,9 @@
 # Mote 群内 Thread 产品验收
 
+## 协作顶部导航与外部交互
+
+运行 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --top-navigation`。在真实浮窗与完整 Space 中打开「外部交互」，核对「外部群聊／连接器私聊」紧邻所属一级页签，正文不再出现独立类型工具行。分别采集群聊深色、连接器私聊、窄面亮色和 Space 宽面，核对分段选中、横向可达和原记录阅读；离开再返回外部交互保原类型。随后沿原主对话、成员、Club、工作 Thread 和 Space 返回，核对原身份、Session／Run、草稿与阅读位置。最后以不同进程重启同一隔离 Electron，核对原工作面和持久草稿。采图只证明受控真实 Desktop 调用链，不代替真实厂商连接或独立审美评审。
+
 ## 群聊长文与投递状态
 
 运行 `node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --native-groups`。在真实浮窗中先采集默认收起的公屏，确认成员页签不常驻、公告没有卡片底色或边框；再从右上角「Club 成员」展开原公屏与成员 Thread 导航，核对原选择、局部选中材质和无整宽分割线的顶部层级。随后核对多段长回复、按位成员计数的投递汇总、中性空草稿发送和中文名册；群身份、导航与操作 glyph 缩小后仍保原点击目标。名册同时覆盖已有最近确认正文、后续观察暂不可用的未知态及其悬停提示。展开同一原消息的投递，核对每位成员、无 Markdown 控制符的原回复摘要、定向讨论短状态和减少动态偏好。窄面亮色回到默认收起状态，继续核对正文滚动视口不穿入固定 chrome，原草稿、@ 点名、最新消息和发送回执保持。`AMUX_MOTE_GROUP_UI_MUTANT=drop-group-long-form` 必须撤掉真实组件的长文标记并使同一场景变红；`AMUX_MOTE_GROUP_UI_MUTANT=drop-group-member-disclosure` 必须强制成员导航常驻并在默认收起断言处变红。
