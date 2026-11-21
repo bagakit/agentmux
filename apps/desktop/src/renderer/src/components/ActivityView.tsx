@@ -354,7 +354,7 @@ export function ActivityView({
         viewport: { connected: Boolean(feedEl?.isConnected), hidden: Boolean(feedEl?.closest('[hidden], [inert]')),
           width: Math.max(0, rect?.width ?? 0), height: Math.max(0, rect?.height ?? 0) },
         loading: value.loading, held: value.held, historical: value.historical, newerAvailable: value.newerAvailable,
-        dirty: value.dirty, inFlight: value.inFlight, watch: value.watch,
+        dirty: value.dirty, inFlight: value.inFlight, directionalReadPending: readAhead.hasDemand(), watch: value.watch,
         error: conversationInspectionError(value.error), sourceError: conversationInspectionError(value.sourceError),
         observationError: conversationInspectionError(value.observationError),
         accepted: conversationFrameObservation(value.snapshot, query.records), pending: conversationFrameObservation(value.pending, query.records),

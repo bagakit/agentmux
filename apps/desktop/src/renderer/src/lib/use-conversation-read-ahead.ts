@@ -57,5 +57,5 @@ export function useConversationReadAhead(input: {
     demand.current = { direction, remaining: Math.ceil(CONVERSATION_MAX_WINDOW_RECORDS / 100), waiting: false, accepted: null, force }
     advance()
   }, [advance])
-  return { request, cancel }
+  return { request, cancel, hasDemand: () => demand.current !== null }
 }

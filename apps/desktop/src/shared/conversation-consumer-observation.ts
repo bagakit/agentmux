@@ -33,7 +33,7 @@ export const conversationConsumerObservationSchema = z.object({
       activityShown: z.boolean().nullable(), viewMode: z.string().nullable() }).strict(),
     viewport: z.object({ connected: z.boolean(), hidden: z.boolean(), width: z.number().nonnegative(), height: z.number().nonnegative() }).strict(),
     loading: z.boolean(), held: z.boolean(), historical: z.boolean(), newerAvailable: z.boolean(),
-    dirty: z.boolean().nullable(), inFlight: z.boolean(),
+    dirty: z.boolean().nullable(), inFlight: z.boolean(), directionalReadPending: z.boolean().optional(),
     error: issue, sourceError: issue, observationError: issue,
     watch: z.object({ binding: z.boolean(), bound: z.boolean(), closed: z.boolean().nullable(),
       windowId: id.nullable(), invalidations: z.number().int().nonnegative(), unavailable: z.number().int().nonnegative() }).strict(),
