@@ -38,6 +38,14 @@
 .note-recall-card { margin-block: var(--sp-5); }
 .note-recall-heading { margin-block-end: var(--sp-2); }
 .note-recall-heading > a { font-weight: 600; }
+.note-recall-heading--source-line { font-weight: 600; }
+:is(.note-block-content, .note-embedded-content) .note-recall-heading--source-line a[title="Recall source"] {
+  color: var(--text-2);
+  font: var(--fs-meta)/1.4 var(--font-sans);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+:is(.note-block-content, .note-embedded-content) .note-recall-heading--source-line a[title="Recall source"]:is(:hover, :focus-visible) { color: var(--text); }
 .note-recall-origin {
   display: inline-flex;
   align-items: center;

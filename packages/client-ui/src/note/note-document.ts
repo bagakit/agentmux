@@ -1,6 +1,6 @@
 import type { JSONContent } from '@tiptap/core'
 import { NOTE_SCHEMA } from './note-format.js'
-import { recallCardHref, type RecallCard } from '@agentmux/core/notebook-observation'
+import { recallCardHref, RECALL_SOURCE_LINK_TITLE, type RecallCard } from '@agentmux/core/notebook-observation'
 import type { NoteSharedMetadata } from '@agentmux/core/note-format'
 export type { NoteLinkTarget, NoteInlineLinkAttributes } from '@agentmux/core/note-links'
 export type { NoteBlockAuthorship, NoteBlockProvenance } from './note-provenance.js'
@@ -12,7 +12,7 @@ export type NoteBlockReference = { referenceId: string; target: NoteBlockTarget;
 export type NoteInclude = { referenceId: string; noteId: string; path: string; workspaceId?: string; forwardedBlockIds?: string[] }
 export type NoteDocument = { schema: typeof NOTE_SCHEMA; noteId: string; title?: string; content: JSONContent } & NoteSharedMetadata
 export type NoteDocumentRead = { status: 'valid'; note: NoteDocument; unanchoredBlockCount: number } | { status: 'invalid'; raw: string; message: string }
-export { serializeNoteDocument } from './note-markdown.js'
+export { noteBlocksFromMessageMarkdown, serializeNoteDocument } from './note-markdown.js'
 import { parseNoteMarkdown } from './note-markdown.js'
 import { validateNoteDocument } from './note-document-validation.js'
 
@@ -35,6 +35,9 @@ export function newNoteDocument(draft: string, noteId: string, blockId: string, 
 /** Keep an existing source anchor when adding ordinary Note content to a card. */
 export function recallCardNoteBlock(card: RecallCard, sourceId: string, body?: { containerId: string; blocks: readonly JSONContent[] }): JSONContent {
   const source: JSONContent = { type: 'paragraph', attrs: { blockId: sourceId },
-    content: [{ type: 'text', text: card.title, marks: [{ type: 'link', attrs: { href: recallCardHref(card) } }] }] }
+    content: [
+      { type: 'text', text: card.title }, { type: 'hardBreak' },
+      { type: 'text', text: 'Original message', marks: [{ type: 'link', attrs: { href: recallCardHref(card), title: RECALL_SOURCE_LINK_TITLE } }] }
+    ] }
   return body?.blocks.length ? { type: 'blockquote', attrs: { blockId: body.containerId }, content: [source, ...body.blocks] } : source
 }

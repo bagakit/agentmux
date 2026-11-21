@@ -1,5 +1,5 @@
 import { readRecallCard, recallCardHref, type RecallCard } from './recall-card.js'
-export { readRecallCard, recallCardHref, recallCardBlocks, recallDailyDate, type RecallCard } from './recall-card.js'
+export { readRecallCard, recallCardHref, recallCardParagraph, recallCardBlocks, recallDailyDate, RECALL_SOURCE_LINK_TITLE, type RecallCard } from './recall-card.js'
 import { AgentMuxError } from './errors.js'
 export { AgentMuxError } from './errors.js'
 import type { NotebookState, NoteResource } from './notebook-catalog.js'

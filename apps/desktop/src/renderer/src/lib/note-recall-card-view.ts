@@ -1,25 +1,44 @@
 import { Decoration, Extension } from '@tiptap/core'
-import { recallCardBlocks, recallCardHref, type RecallCard } from '@agentmux/core/notebook-observation'
+import { recallCardParagraph, recallCardHref, RECALL_SOURCE_LINK_TITLE, type RecallCard } from '@agentmux/core/notebook-observation'
 import { createSemanticIconElement } from '@agentmux/client-ui/icons'
 
 /** Show the source action at its existing paragraph without changing the editable document. */
 export function noteRecallCardView(open: (card: RecallCard) => void) {
   return Extension.create({
     name: 'noteRecallCard',
+    onBeforeCreate({ editor }) {
+      let root: HTMLElement | undefined
+      const openSource = (event: MouseEvent) => {
+        const target = event.target as Element | null
+        const source = target?.closest?.(`.note-recall-heading--source-line a[title="${RECALL_SOURCE_LINK_TITLE}"]`)
+        if (!source || !root?.contains(source)) return
+        event.preventDefault()
+        event.stopPropagation()
+        const view = editor.view
+        const occurrence = recallCardParagraph(view.state.doc.resolve(view.posAtDOM(source, 0)).parent.toJSON())
+        if (occurrence?.sourceSeparated) open(occurrence.card)
+      }
+      editor.on('mount', () => {
+        root = editor.view.dom
+        root.addEventListener('click', openSource, true)
+      })
+      editor.on('unmount', () => root?.removeEventListener('click', openSource, true))
+    },
     addDecorations() {
       return {
         shouldUpdate: ({ tr }) => tr.docChanged,
         create: ({ state }) => {
           const decorations: Decoration[] = []
           state.doc.descendants((node, pos, parent, index) => {
-            if (node.type.name !== 'paragraph' || !node.attrs.blockId ||
-              !node.firstChild?.marks.some(mark => mark.type.name === 'link' && mark.attrs.href?.startsWith('amux://recall-card/'))) return
-            const occurrence = recallCardBlocks(node.toJSON())[0]
+            if (node.type.name !== 'paragraph' || !node.attrs.blockId || !node.rangeHasMark(0, node.content.size, state.schema.marks.link!)) return
+            const occurrence = recallCardParagraph(node.toJSON())
             if (!occurrence) return
-            decorations.push(Decoration.Node(pos, pos + node.nodeSize, { class: 'note-recall-heading' }))
+            decorations.push(Decoration.Node(pos, pos + node.nodeSize, { class: occurrence.sourceSeparated
+              ? 'note-recall-heading note-recall-heading--source-line' : 'note-recall-heading' }))
             if (index === 0 && parent?.type.name === 'blockquote' && parent.attrs.blockId) {
               decorations.push(Decoration.Node(pos - 1, pos - 1 + parent.nodeSize, { class: 'note-recall-card' }))
             }
+            if (occurrence.sourceSeparated) return
             decorations.push(Decoration.Widget(pos + node.nodeSize - 1, view => {
               const button = view.dom.ownerDocument.createElement('button')
               button.type = 'button'

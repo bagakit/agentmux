@@ -34,25 +34,40 @@ type CardBlock<Child> = {
   content?: readonly Child[] | undefined
 }
 
+export const RECALL_SOURCE_LINK_TITLE = 'Recall source'
+
+function sourceLink(fragment: CardBlock<unknown>) {
+  const attrs = fragment.type === 'text' ? fragment.marks?.find(mark =>
+    mark.type === 'link' && typeof mark.attrs?.href === 'string' && mark.attrs.href.startsWith('amux://recall-card/'))?.attrs : undefined
+  return attrs && typeof attrs.href === 'string' ? { href: attrs.href, separate: attrs.title === RECALL_SOURCE_LINK_TITLE } : undefined
+}
+
+export function recallCardParagraph<Block extends CardBlock<Block>>(block: Block) {
+  const blockId = block.attrs?.blockId
+  if (block.type !== 'paragraph' || typeof blockId !== 'string' || !block.content?.length) return null
+  if (!block.content.some(sourceLink)) return null
+  const fields = block.content.map(fragment => ({ fragment, link: sourceLink(fragment) }))
+  const explicit = fields.filter(field => field.link?.separate)
+  const links = new Set((explicit.length ? explicit : fields).flatMap(field => field.link ? [field.link.href] : []))
+  if (links.size !== 1) return null
+  const [href] = links
+  const title = fields.map(({ fragment, link }) => link?.separate ? ''
+    : fragment.type === 'hardBreak' ? ' ' : fragment.text ?? '').join('').replace(/[\u0000-\u001f\u007f]/gu, ' ').trim()
+  const card = readRecallCard(href!, title || 'Reading point')
+  return card ? { blockId, card, sourceSeparated: explicit.length > 0 } : null
+}
+
 /** The first source paragraph of an anchored quote owns the card and its remaining Note blocks. */
 export function recallCardBlocks<Block extends CardBlock<Block>>(
   node: Block
 ): { blockId: string; card: RecallCard; body?: readonly Block[] }[] {
   const cards: { blockId: string; card: RecallCard; body?: readonly Block[] }[] = []
   function visit(block: Block, container?: readonly Block[]): void {
-    const blockId = block.attrs?.blockId
-    if (block.type === 'paragraph' && typeof blockId === 'string' && block.content?.length) {
-      const fragments = block.content
-      const href = fragments[0]?.marks?.find(mark => mark.type === 'link')?.attrs?.href
-      if (typeof href === 'string' && href.startsWith('amux://recall-card/') &&
-        fragments.every(fragment => fragment.type === 'text' && typeof fragment.text === 'string' &&
-          fragment.marks?.find(mark => mark.type === 'link')?.attrs?.href === href)) {
-        const card = readRecallCard(href, fragments.map(fragment => fragment.text).join(''))
-        if (card) cards.push({ blockId, card, ...(container && container.length > 1 ? { body: container.slice(1) } : {}) })
-      }
-    }
+    const occurrence = recallCardParagraph(block)
+    if (occurrence) cards.push({ blockId: occurrence.blockId, card: occurrence.card,
+      ...(container && container.length > 1 ? { body: container.slice(1) } : {}) })
     const children = block.content
-    const quote = block.type === 'blockquote' && typeof blockId === 'string' ? children : undefined
+    const quote = block.type === 'blockquote' && typeof block.attrs?.blockId === 'string' ? children : undefined
     children?.forEach((child, index) => visit(child, index === 0 ? quote : undefined))
   }
   visit(node)

@@ -1,7 +1,7 @@
 import type { NotebookPage, NoteResource } from '@agentmux/core/notebook-catalog'
 import { recallCardBlocks, recallCardHref, type RecallCard } from '@agentmux/core/notebook-observation'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { newNoteDocument, readNoteDocument, recallCardNoteBlock, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
+import { newNoteDocument, noteBlocksFromMessageMarkdown, readNoteDocument, recallCardNoteBlock, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { api } from './api'
 import { refreshNotebookLibrary, sameNoteResource } from './notebook-library'
 import { noteResourceReadParams } from './note-history-target'
@@ -98,29 +98,42 @@ async function capture(intent: RecallCardIntent): Promise<SavedCard> {
   const blockId = existing?.blockId ?? intent.operationId
   let text: SavedCard['text'] = existing?.body ? intent.partialText ? 'partial' : 'saved' : 'link-only'
   if (!existing) {
-    const source = await readRecallSource(intent.card)
+    const card = intent.card, href = recallCardHref(card)
+    const source = await readRecallSource(card)
     const note = newNoteDocument('', targetId, blockId, dailyTitle)
-    const append = (block: ReturnType<typeof recallCardNoteBlock>) => {
+    const serializeCard = (block: ReturnType<typeof recallCardNoteBlock>) => {
       note.content.content = [block]
-      const serialized = serializeNoteDocument(note)
-      return result.status === 'read' ? result.document.content + '\n\n' + serialized.slice(serialized.indexOf('\n---\n', 4) + 5) : serialized
+      return serializeNoteDocument(note)
+    }
+    const append = (serialized: string) => result.status === 'read'
+      ? result.document.content + '\n\n' + serialized.slice(serialized.indexOf('\n---\n', 4) + 5) : serialized
+    const readCard = (candidate: string) => {
+      const read = readNoteDocument(candidate)
+      return read.status === 'valid' ? recallCardBlocks(read.note.content).find(entry => entry.blockId === blockId && recallCardHref(entry.card) === href) : undefined
     }
     let content: string | undefined
     if (source) {
-      const bodyId = mintObjectId()
-      const candidate = append(recallCardNoteBlock(intent.card, blockId, { containerId: mintObjectId(),
-        blocks: [{ type: 'paragraph', attrs: { blockId: bodyId }, content: [{ type: 'text', text: source.text }] }] }))
-      const read = readNoteDocument(candidate)
-      const body = read.status === 'valid' && recallCardBlocks(read.note.content).find(entry => entry.blockId === blockId)?.body
-      if (body && body[0]?.attrs?.blockId === bodyId && body[0].content?.map(part => part.text).join('') === source.text) {
-        content = candidate
-        text = source.partial ? 'partial' : 'saved'
+      const containerId = mintObjectId()
+      const structured = noteBlocksFromMessageMarkdown(source.text, mintObjectId)
+      const tryBody = (blocks: NonNullable<Parameters<typeof recallCardNoteBlock>[2]>['blocks'], literal = false) => {
+        try {
+          const raw = serializeCard(recallCardNoteBlock(card, blockId, { containerId, blocks }))
+          const candidate = append(raw), observed = readCard(candidate)?.body
+          if (!observed || literal && observed[0]?.content?.map(part => part.text).join('') !== source.text) return undefined
+          if (raw === serializeCard(recallCardNoteBlock(card, blockId, { containerId, blocks: observed }))) return candidate
+        } catch {
+          // Keep the original text available when the shared codec cannot round-trip its structure.
+        }
       }
+      content = (structured ? tryBody(structured) : undefined) ?? tryBody([
+        { type: 'paragraph', attrs: { blockId: mintObjectId() }, content: [{ type: 'text', text: source.text, marks: [{ type: 'noteWikiLiteral' }] }] }
+      ], true)
+      if (content) text = source.partial ? 'partial' : 'saved'
     }
-    content ??= append(recallCardNoteBlock(intent.card, blockId))
-    const proposed = readNoteDocument(content)
-    if (proposed.status !== 'valid' || !recallCardBlocks(proposed.note.content).some(entry => entry.blockId === blockId && recallCardHref(entry.card) === recallCardHref(intent!.card))) {
-      throw new Error('The card could not be added to the end of the original Markdown. Check its ending syntax or choose another Note.')
+    if (!content) {
+      const candidate = append(serializeCard(recallCardNoteBlock(card, blockId)))
+      if (!readCard(candidate)) throw new Error('The card could not be added to the end of the original Markdown. Check its ending syntax or choose another Note.')
+      content = candidate
     }
     intent = { ...intent, phase: 'checking',
       ...(result.status === 'read' ? { writeAttempt: mintObjectId() } : {}),

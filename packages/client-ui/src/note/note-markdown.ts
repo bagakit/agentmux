@@ -11,7 +11,7 @@ import { decodeHTML, escapeAttribute } from 'entities'
 import { readNoteMarkdownHeader, NOTE_MARKDOWN_SCHEMA, isNoteWorkspaceRelativePath } from '@agentmux/core/note-format'
 import { parseNoteLinkTarget, scanNoteWikiLinks } from '@agentmux/core/note-links'
 import { NOTE_SCHEMA } from './note-format.js'
-import { noteContentSchema } from './note-content-schema.js'
+import { NOTE_BLOCK_TYPES, noteContentSchema } from './note-content-schema.js'
 import { noteInlineLinkContent, noteWikiQueryForLabel } from './note-wikilinks.js'
 import { validateNoteDocument } from './note-document-validation.js'
 import type { NoteDocument } from './note-document.js'
@@ -308,6 +308,38 @@ export function parseNoteMarkdown(raw: string): NoteDocument {
   if (header.status !== 'valid') throw new Error(header.message)
   const tree = parser.parse(header.body) as unknown as Md
   return { schema: NOTE_SCHEMA, noteId: header.noteId, ...(header.title === undefined ? {} : { title: header.title }), ...(header.kind ? { kind: header.kind } : {}), ...(header.origin ? { origin: header.origin } : {}), content: { type: 'doc', content: blocks(tree.children ?? [], header.body) } }
+}
+
+const messageMarkdownTypes = new Set([
+  'paragraph', 'heading', 'text', 'break', 'strong', 'emphasis', 'delete', 'inlineCode',
+  'code', 'blockquote', 'thematicBreak', 'list', 'listItem', 'table', 'tableRow', 'tableCell'
+])
+const messageStructureTypes = new Set(['heading', 'code', 'blockquote', 'thematicBreak', 'list', 'table'])
+const noteIdentityTypes: ReadonlySet<string> = new Set(NOTE_BLOCK_TYPES)
+
+/** Import ordinary message Markdown into Note blocks without carrying over any Note identities or links. */
+export function noteBlocksFromMessageMarkdown(source: string, newIdentity: () => string): JSONContent[] | null {
+  let structured = false
+  const allowed = (node: Md): boolean => {
+    if (messageStructureTypes.has(node.type)) structured = true
+    return messageMarkdownTypes.has(node.type) && (node.type !== 'code' || node.lang !== 'note-raw' && !node.meta) &&
+      (node.type !== 'text' || !scanNoteWikiLinks(node.value ?? '').length) && (node.children ?? []).every(allowed)
+  }
+  const newBlock = (block: JSONContent): JSONContent => ({
+    ...block,
+    ...(block.type && noteIdentityTypes.has(block.type) ? { attrs: { ...block.attrs, blockId: newIdentity() } } : {}),
+    ...(block.content ? { content: block.content.map(newBlock) } : {})
+  })
+  const hasIdentity = (block: JSONContent): boolean => Boolean(block.attrs?.blockId) || (block.content ?? []).some(hasIdentity)
+  try {
+    const nodes = (parser.parse(source) as unknown as Md).children ?? []
+    if (!nodes.every(allowed) || !structured) return null
+    const content = blocks(nodes, source, false, false)
+    if (content.some(hasIdentity)) return null
+    return content.map(newBlock)
+  } catch {
+    return null
+  }
 }
 
 function inlineMarkdown(nodes: readonly JSONContent[], tableCell = false): Md[] {
