@@ -444,9 +444,9 @@ Takeover 是所有从原工作到新位置承接的基础机制。新 Agent 独�
 | 准确来源 | 准确去向 | Takeover 性质 |
 | --- | --- | --- |
 | 一般 Project | Mote | Promotion：在 Mote 建立承接原工作的 Thread |
-| Mote | 一般 Project | Handson：从团队到项目亲自承接工作 |
-| 一个 Project | 另一个 Project | 转岗 |
-| 一个 Mote | 另一个 Mote | 转岗 |
+| Mote | 一般 Project | Handson：由项目中的新 Agent 接手 Mote 的工作，直接在项目里推进，原 Mote 及 Main 保留 |
+| 一个 Project | 另一个 Project | Transfer（转岗）：在另一个 Project 接手 |
+| 一个 Mote | 另一个 Mote | Transfer（转岗）：在另一个 Mote 接手 |
 | 同一原 Project 或 Mote | 其内部准确位置 | 普通 Takeover |
 
 来源与去向采用本次明确选择、由原 Core 空间 owner 确认的持久 Project／Mote 身份。Zone、worktree、展示 Workspace 与执行 cwd 不能自动代替组织身份；名称、图标、当前焦点和 Agent 当前名片也不能补造性质。来源或目标组织尚未确认时，保准确原会话与已知位置，性质保持未知；不能据此推断旧工作为空、健康 Agent 不可用或原权限已转移。Topic 到 Mote 的组织晋升仍沿原 Topic owner，不冒充 Agent Takeover。

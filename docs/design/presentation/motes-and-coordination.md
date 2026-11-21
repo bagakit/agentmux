@@ -307,4 +307,4 @@ Change Avatar 沿原局部编辑面，以一处稳定的中心角色舞台（中
 
 同一流转入口通过原 Takeover 在新位置承接：先辨认准确来源与目标，显示 Promotion／Handson／转岗性质，沿共用 Agent 选择选择接手者。原位置、归属、对话和未完成工作保留；原 Main 与职责不因接手被撤销。原操作未完成或结果未知时固定其准确来源和目标，提供检查与继续；只有原 owner 确认实际结果才反馈完成。关闭、失败及迟到结果均保原工作面、输入草稿和后来导航。
 
-Promotion 设置以紧凑工坊图和一句用途说明建立身份。保存开关和真实结果置于路径说明之前。以相同的「起点 → 去向」语法并列说明 Topic → Mote、Agent → 已有 Mote、Agent → 新 Mote、Mote → Project（Handson）以及跨 Project／Mote 转岗。每条就地说明得到什么和保留什么，区分工作 Thread 与初始 Main。解释行是可阅读内容；Topic 目录和每个 Mote 的配置沿原入口打开。窄面保持完整标签和读序，保存冲突、未知及恢复按原设置合同。
+Promotion 设置以紧凑工坊图和一句用途说明建立身份。保存开关和真实结果置于路径说明之前。以可直接阅读、复制的「起点 → 去向」并列说明 Topic → Mote、Agent → 已有 Mote、Agent → 新 Mote，区分工作 Thread 与初始 Main。其他工作的承接方式由 [Takeover](session-recovery.md#接手的中央-agent-选择) 说明。Topic 目录和每个 Mote 的配置沿原入口打开。窄面保持完整标签和读序，保存冲突、未知及恢复按原设置合同。

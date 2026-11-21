@@ -118,4 +118,4 @@ Settings 的 Promotion 承载晋升策略与原对象配置发现。`promotion.e
 
 关闭开关不停止 Agent、不删除或降级已有 Mote、不取消原晋升。原操作仍可检查及明确继续，部分结果和未知回执保原操作身份；新操作与原操作的继续不能靠调用方自称区分。配置读取失败只使本次新操作资格未知，不关闭健康 Agent 或原恢复入口。界面在开关关闭时保持可理解的配置状态与说明，原操作恢复不随新入口一起消失。
 
-Promotion 页说明 Topic 到 Mote、Project 到 Mote 的 Promotion、Mote 到 Project 的 Handson、跨 Project 或 Mote 的转岗，以及另建 Mote 的两级结果。每个 Mote 的人格、主 Agent、Executor、维护与连接继续由原 Profile/Quick 配置 owner 持有，Promotion 提供明确原入口，不复制成全局人格或维护设置。晋升不增加自动打分、使用次数阈值、全局团队表单或第二套 Mote 配置。
+Promotion 页说明 Topic 成为 Mote、Agent 进入已有 Mote 建立工作 Thread，以及 Agent 新建 Mote 并成为首个 Main。Handson 和转岗沿 [Takeover 的流转性质](session-recovery.md#takeover-的流转性质与派生关系) 发现和解释，其受理独立于晋升开关。每个 Mote 的人格、主 Agent、Executor、维护与连接继续由原 Profile/Quick 配置 owner 持有，Promotion 提供明确原入口，不复制成全局人格或维护设置。晋升不增加自动打分、使用次数阈值、全局团队表单或第二套 Mote 配置。
