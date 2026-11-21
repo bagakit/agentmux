@@ -59,13 +59,79 @@ async function exercise() {
   assert.equal(qualifications.approved, true)
   await clickText('重新连接')
   await waitFor(liveWorkface(new URL(url).host), 'authorized original Gateway workface')
-  if (process.env.AGENTMUX_REMOTE_VIEW_SCOPE === 'window-reuse') {
+  if (process.env.AGENTMUX_REMOTE_VIEW_SCOPE) {
     const directOffer = JSON.parse(direct)
     const pin = Buffer.concat([Buffer.from([4]), Buffer.from(directOffer.daemonPublicKeyB64, 'base64')]).toString('base64url')
     const directLink = await resolvePinnedMeshDeviceLink('http://' + directOffer.relay.endpoint + '/#' + pin)
     const partition = window.webContents.session
     const ids = () => BrowserWindow.getAllWindows().filter(candidate => candidate.webContents.session === partition).map(candidate => candidate.id)
     assert.deepEqual(ids(), [window.id])
+    if (process.env.AGENTMUX_REMOTE_VIEW_SCOPE === 'opening-budget') {
+      const portal = join(work, 'mobile'), expectedRuntimeId = qualifications.runtimeId
+      const remote = deviceLinks => openRemoteView({}, { expectedRuntimeId, deviceLinks }, portal)
+      const directDial = 'ws://' + directOffer.relay.endpoint + '/*', gatewayDial = 'ws://' + new URL(url).host + '/*'
+      const launched = []
+      const track = (_event, candidate) => { if (candidate.webContents.session === partition) launched.push(candidate) }
+      const opened = id => ({ runtimeId: expectedRuntimeId, link: id })
+      app.on('browser-window-created', track)
+      try {
+        // Stall the read in the old window, without retracting the window's real transport or authority.
+        await ev("(() => { window.readOriginalDeviceWorkface = () => new Promise(() => {}); return true })()")
+        partition.webRequest.onBeforeRequest({ urls: [directDial] }, () => {})
+        const initial = once(app, 'browser-window-created')
+        const backup = remote([directLink, url])
+        void backup.catch(() => {})
+        const early = await Promise.race([initial.then(() => true), new Promise(resolve => setTimeout(resolve, 3500, false))])
+        assert.equal(early, true, 'a stalled old reader must not hold back the healthy new opening')
+        assert.deepEqual(await backup, opened(url))
+        assert.equal(window.isDestroyed(), false)
+        launched.splice(0).forEach(candidate => candidate.destroy())
+
+        // When neither route responds, the reuse observer and provisional window have one deadline.
+        partition.webRequest.onBeforeRequest({ urls: [directDial, gatewayDial] }, () => {})
+        const start = performance.now()
+        await assert.rejects(remote([directLink, url]), /did not confirm workface access in time/)
+        const elapsed = performance.now() - start
+        assert.ok(elapsed >= 14_000 && elapsed < 17_500, `expected one opening budget, observed ${Math.round(elapsed)} ms`)
+        assert.deepEqual(ids(), [window.id], 'the timeout must close only the provisional window')
+        window.destroy()
+        launched.length = 0
+
+        // Reverse two all-eligible intents. Hold their respective alternate at the actual WebSocket dial.
+        partition.webRequest.onBeforeRequest({ urls: [directDial, gatewayDial] }, (details, continuation) => {
+          const first = launched[0]?.webContents.id === details.webContentsId
+          if (first === (new URL(details.url).host === directOffer.relay.endpoint)) continuation({})
+        })
+        const ordered = await Promise.all([remote([directLink, url]), remote([url, directLink])])
+        assert.deepEqual(ordered, [opened(directLink), opened(url)], 'reversed pending requests must retain each preferred carrier')
+        assert.equal(new Set(ids()).size, 2)
+        launched.splice(0).forEach(candidate => candidate.destroy())
+
+        // A different set can overlap and choose the very same carrier. Release its real dial after the first is visible.
+        let releaseGateway = false
+        const delayed = []
+        partition.webRequest.onBeforeRequest({ urls: [directDial, gatewayDial] }, (details, continuation) => {
+          if (new URL(details.url).host === directOffer.relay.endpoint) return
+          if (!releaseGateway && launched[1]?.webContents.id === details.webContentsId) { delayed.push(continuation); return }
+          continuation({})
+        })
+        const first = remote([directLink, url]), same = remote([directLink, url]), overlap = remote([url])
+        for (const value of [first, same, overlap]) void value.catch(() => {})
+        assert.deepEqual(await first, opened(url))
+        window = existingMeshDeviceWindow(url)
+        await waitFor(liveWorkface(new URL(url).host), 'fresh Gateway workface before the overlapping admission')
+        releaseGateway = true
+        delayed.forEach(continuation => continuation({}))
+        assert.deepEqual(await Promise.all([same, overlap]), [opened(url), opened(url)])
+        assert.equal(launched.length, 2, 'only identical ordered intents may share an in-flight opening')
+        assert.deepEqual(ids(), [window.id], 'overlapping openings with the same admitted carrier must present one window')
+        console.log(`Remote View sharing one opening budget completed at ${Math.round(elapsed)} ms and preserved distinct ordered intents`)
+      } finally {
+        partition.webRequest.onBeforeRequest(null)
+        app.off('browser-window-created', track)
+      }
+      return
+    }
     let attemptedLan = false
     partition.webRequest.onBeforeRequest({ urls: ['ws://' + directOffer.relay.endpoint + '/*'] }, () => { attemptedLan = true })
     try {

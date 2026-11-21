@@ -22,3 +22,8 @@ it('reuses an already authorized explicit Relay window', async () => {
   const { stdout } = await verifyRemoteView('window-reuse')
   expect(stdout).toContain('Remote View focused the existing authorized Gateway window')
 }, 220_000)
+
+it('shares one opening budget and preserves each ordered intent', async () => {
+  const { stdout } = await verifyRemoteView('opening-budget')
+  expect(stdout).toContain('Remote View sharing one opening budget completed')
+}, 220_000)

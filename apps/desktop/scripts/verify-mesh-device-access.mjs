@@ -20,7 +20,9 @@ const vite = mobileRequire.resolve('vite/package.json')
 const build = createRequire(vite)('esbuild').build
 const work = await mkdtemp(join(tmpdir(), 'mesh-device-'))
 const cleanups = []
-const scoped = process.env.AGENTMUX_REMOTE_VIEW_SCOPE === 'window-reuse'
+const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
+assert(!scope || ['window-reuse', 'opening-budget'].includes(scope), 'Unknown Remote View proof scope')
+const scoped = Boolean(scope)
 let failed
 try {
   await symlink(join(root, 'packages/core/node_modules'), join(work, 'node_modules'), 'dir')
@@ -31,7 +33,9 @@ try {
   const mutant = process.env.AGENTMUX_REMOTE_VIEW_MUTANT
   const mutations = {
     'primary-only': ['links: links.map(link => link.url)', 'links: [links[0]!.url]'],
-    'no-window-reuse': ['const original = await findDeviceWorkface(device, opening)', 'const original = null'],
+    'no-window-reuse': ['const reused = findDeviceWorkface(observed, opening, signal)', 'const reused = Promise.resolve(null)'],
+    'serial-reuse': ['const original = await Promise.race([reused, wait(EXISTING_WORKFACE_HEAD_START_MS, null, { signal }).catch(() => null)])', 'const original = await reused'],
+    'sort-opening-intent': ['JSON.stringify([device, opening.expectedRuntimeId, opening.links])', 'JSON.stringify([device, opening.expectedRuntimeId, [...opening.links].sort()])'],
   }
   assert(!mutant || Object.hasOwn(mutations, mutant), 'Unknown Remote View mutant')
   let mutated = false
