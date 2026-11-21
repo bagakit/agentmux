@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { TextInput } from '@agentmux/client-ui/input'
 import meshArt from '@agentmux/client-ui/brand/illustrations/concepts/mesh-relay.jpg'
-import { readMeshDeviceLink } from '../../../../shared/mesh-device-link'
+import { readMeshDeviceLink, readPinnedMeshDeviceLink } from '../../../../shared/mesh-device-link'
 import { api } from '../../lib/api'
 import { checkpointMeshDeviceLinks, setAuthoredWorkbench, useAppStore } from '../../store'
 
@@ -17,6 +17,8 @@ export function MeshDeviceAccess({ embedded = false }: { embedded?: boolean }) {
   })
   let target: ReturnType<typeof readMeshDeviceLink> | undefined
   try { if (links.draft.trim()) target = readMeshDeviceLink(links.draft) } catch { /* The full link can still be pasted or entered. */ }
+  let pinned: ReturnType<typeof readPinnedMeshDeviceLink>
+  try { if (!target && links.draft.trim()) pinned = readPinnedMeshDeviceLink(links.draft) } catch { /* Keep the original input for correction. */ }
   function edit(draft: string) {
     setIssue(''); setNewIdentity(undefined)
     setAuthoredWorkbench(state => ({ meshDeviceLinks: { ...state.meshDeviceLinks, draft } }))
@@ -38,7 +40,7 @@ export function MeshDeviceAccess({ embedded = false }: { embedded?: boolean }) {
     if (opening) return
     setOpening(true); setIssue('')
     try {
-      const target = readMeshDeviceLink(source)
+      const target = readMeshDeviceLink(readPinnedMeshDeviceLink(source) ? await api.ui.resolveMeshDeviceLink(source) : source)
       const matches = saved.filter(link => link?.offer.serverId === target.offer.serverId)
       if (matches.length && !matches.some(link => link?.offer.daemonPublicKeyB64 === target.offer.daemonPublicKeyB64) && !separateIdentity) {
         setNewIdentity(source)
@@ -61,13 +63,14 @@ export function MeshDeviceAccess({ embedded = false }: { embedded?: boolean }) {
         <div className="mesh-join-art" aria-hidden="true"><img src={meshArt} alt="" width="1100" height="619" draggable={false} /></div></div>}
     <label className="mesh-form-field"><span>Device access link</span><TextInput ref={field} aria-label="Device access link" value={links.draft}
       onChange={event => edit(event.target.value)} /></label>
-    {target ? <div className="mesh-network-note"><strong>{target.offer.serverId}</strong><p>Via {target.offer.relay.endpoint}</p></div> : null}
+    {target ? <div className="mesh-network-note"><strong>{target.offer.serverId}</strong><p>Via {target.offer.relay.endpoint}</p></div> :
+      pinned ? <div className="mesh-network-note"><p>Direct connection via {pinned.endpoint}</p></div> : null}
     <div className="mesh-recovery-actions">
-      {target && !newIdentity ? <Button type="button" variant="primary" disabled={opening} onClick={() => void open(links.draft)}>{opening ? 'Opening…' : embedded ? 'Add and open Remote View' : 'Open device workspace'}</Button> : null}
-      {!target ? <Button type="button" variant="primary" disabled={opening || pasting} onClick={() => void paste()}>{pasting ? 'Reading clipboard…' : 'Paste access link'}</Button> : null}
+      {(target || pinned) && !newIdentity ? <Button type="button" variant="primary" disabled={opening} onClick={() => void open(links.draft)}>{opening ? 'Opening…' : embedded ? 'Add and open Remote View' : 'Open device workspace'}</Button> : null}
+      {!target && !pinned ? <Button type="button" variant="primary" disabled={opening || pasting} onClick={() => void paste()}>{pasting ? 'Reading clipboard…' : 'Paste access link'}</Button> : null}
       {newIdentity && <Button type="button" variant="primary" disabled={opening} onClick={() => void open(newIdentity, true)}>Pair as a separate identity</Button>}
     </div>
-    {!target && links.draft.trim() && !issue ? <p role="status" className="field-hint">A complete device access link is needed. Copy it from the device owner.</p> : null}
+    {!target && !pinned && links.draft.trim() && !issue ? <p role="status" className="field-hint">A complete device access link is needed. Copy it from the device owner.</p> : null}
     {issue && <p role="alert" className="settings-inline-error">{issue}</p>}
     {opened && <p role="status" className="field-hint">Opened {opened}. If its window asks for approval, copy the access key there and send it to the device owner.</p>}
     {saveIssue && <div className="mesh-recovery-actions"><p role="status">{saveIssue}</p><Button type="button" onClick={() => void saveLink()}>Save device link again</Button></div>}

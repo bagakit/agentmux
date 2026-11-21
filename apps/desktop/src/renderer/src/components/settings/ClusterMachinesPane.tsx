@@ -8,6 +8,7 @@ import { Button } from '@agentmux/client-ui/components/Button'
 import type { HostConfig } from '../../../../shared/contracts'
 import type { RemoteViewTarget } from '../../../../shared/mesh-device-link'
 import { api } from '../../lib/api'
+import { setAuthoredWorkbench } from '../../store'
 import { hostConnectionSummary, hostTransportLabel } from '../../lib/host-transport'
 import { HostIcon } from '../HostBadge'
 import { appendNodeSample, nodeTrendPoints, type NodeSampleFrame } from './node-resource-view'
@@ -205,16 +206,27 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
   const { host, relay, label } = machine
   const detailsId = useId()
   const [opening, setOpening] = useState(false), [openIssue, setOpenIssue] = useState('')
-  const primaryLink = machine.devices[0]?.routes[0]?.url
+  const device = machine.devices[0]
+  const primaryLink = device?.routes[0]?.url
   function hostTarget(connection: Extract<HostConfig, { kind: 'ssh' }>) {
     return { hostId: connection.id, ...(connection.runtimeId ? { expectedRuntimeId: connection.runtimeId } : {}) }
   }
-  const target: RemoteViewTarget | undefined = primaryLink ?? (host?.kind === 'ssh'
+  const target: RemoteViewTarget | undefined = device && device.routes.length > 1
+    ? { deviceLinks: device.routes.map(route => route.url), ...(device.runtimeId ? { expectedRuntimeId: device.runtimeId } : {}) }
+    : primaryLink ?? (host?.kind === 'ssh'
     ? hostTarget(host)
     : relay ? { relayEdgeId: relay.edgeId, expectedRuntimeId: relay.runtimeId } : undefined)
   async function openRemoteView(original: RemoteViewTarget) {
     setOpening(true); setOpenIssue('')
-    try { await api.ui.openMeshDevice(original) }
+    try {
+      const receipt = await api.ui.openMeshDevice(original)
+      if (!device || !receipt || !device.routes.some(route => route.url === receipt.link)) return
+      setAuthoredWorkbench(state => {
+        const links = state.meshDeviceLinks
+        if (!links.saved.includes(receipt.link) || links.bindings?.[device.id]) return state
+        return { meshDeviceLinks: { ...links, bindings: { ...links.bindings, [device.id]: { runtimeId: receipt.runtimeId, alias: label } } } }
+      })
+    }
     catch (cause) { setOpenIssue(cause instanceof Error ? cause.message : String(cause)) }
     finally { setOpening(false) }
   }
@@ -280,7 +292,7 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
               </li>)}
               {machine.devices.flatMap(device => device.routes.map(route => <li key={route.url} className="cluster-machine-path">
                 <span><strong>Relay access link</strong><small>{route.gateway}</small></span>
-                {route.url !== primaryLink ? <Button disabled={opening} onClick={() => void openRemoteView(route.url)}>Remote View</Button> : null}
+                {typeof target !== 'string' || route.url !== primaryLink ? <Button disabled={opening} onClick={() => void openRemoteView(route.url)}>Remote View</Button> : null}
               </li>))}
             </ul>
           </section>

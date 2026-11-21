@@ -185,15 +185,17 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
   }
 }
 
-export async function connectRelayHostedClient<P extends AgentMuxHostedSessionProjection = 'full'>(options: HostedRelayRouteOptions & { name: string; signal: AbortSignal; sessions?: P; waitForReady?: boolean }) {
+export async function connectRelayHostedClient<P extends AgentMuxHostedSessionProjection = 'full'>(options: HostedRelayRouteOptions & { name?: string; signal: AbortSignal; sessions?: P; waitForReady?: boolean; expectedRuntimeId?: string }) {
   const rpc = new HostedRelayRpcPort(options)
   let client: AgentMuxHostedClient<P> | undefined
   const abort = () => rpc.dispose()
   options.signal.addEventListener('abort', abort, { once: true })
   try {
     options.signal.throwIfAborted()
-    await rpc.hello(options.name)
-    client = await connectHostedAgentMux({ rpc, ...(options.sessions === undefined ? {} : { sessions: options.sessions }), ...(options.waitForReady === undefined ? {} : { waitForReady: options.waitForReady }), forwardRpc: (method, params, context) => rpc.forward(method, params, context),
+    // Selecting a carrier for a paired workface does not rename the device.
+    if (options.name !== undefined) await rpc.hello(options.name)
+    client = await connectHostedAgentMux({ rpc, ...(options.sessions === undefined ? {} : { sessions: options.sessions }), ...(options.waitForReady === undefined ? {} : { waitForReady: options.waitForReady }),
+      ...(options.expectedRuntimeId === undefined ? {} : { expectedRuntimeId: options.expectedRuntimeId }), forwardRpc: (method, params, context) => rpc.forward(method, params, context),
       subscribeRpc: (method, params, handlers) => rpc.subscribePublic(method, params, handlers) })
     const dispose = client.dispose.bind(client)
     client.dispose = async () => {

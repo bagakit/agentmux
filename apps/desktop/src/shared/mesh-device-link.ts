@@ -1,6 +1,14 @@
-import { parseConnectionOfferUrl } from '@agentmux/relay/offer'
+import { parseConnectionLinkUrl, parseConnectionOfferUrl } from '@agentmux/relay/offer'
 
 export type RemoteViewTarget = string | { hostId: string; expectedRuntimeId?: string } | { relayEdgeId: string; expectedRuntimeId: string }
+  | { deviceLinks: string[]; expectedRuntimeId?: string }
+export type RemoteViewOpeningReceipt = { runtimeId: string; link: string }
+
+export function readPinnedMeshDeviceLink(input: string) {
+  const url = new URL(input.trim())
+  const link = parseConnectionLinkUrl(url.href)
+  return link?.kind === 'pin' && url.pathname === '/' ? { url: url.href, pin: link.pin, endpoint: url.host } : undefined
+}
 
 /** A gateway issues a complete endpoint offer at its own advertised origin. */
 export function readMeshDeviceLink(input: string) {

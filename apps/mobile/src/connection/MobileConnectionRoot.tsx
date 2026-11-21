@@ -14,6 +14,7 @@ import type { KeyPair } from '@agentmux/relay/e2ee'
 import { MobileWebCatalogObservation, useMobileWebObservation } from '../mobile-web/use-mobile-web-observation'
 import { MobileWebUpdateSafetyProvider } from '../mobile-web/update-safety'
 import { finishReloadIdentity, matchesReloadIdentity, mobileUpdateFragment, prepareReloadIdentity, reloadOfferIdentity } from './reload-identity'
+import { openDesktopDeviceWorkface, type DesktopDeviceOpening } from './desktop-device-connection'
 import './startup.css'
 
 const OFFER_KEY = 'agentmux.connection-offer.v2'
@@ -22,10 +23,11 @@ function reloadRecordIdentity(hostId: string): string | null {
   if (issue || record.host?.origin !== location.origin || record.host.hostId !== hostId) throw new Error('这台设备的工作面记录暂时无法完整读取。')
   return record.recordId ?? null
 }
-export function MobileConnectionRoot({ platform, native, focusComposer, offer, pin, linkIssue, deviceAccess, onDeviceClient }: {
+export function MobileConnectionRoot({ platform, native, focusComposer, offer, pin, linkIssue, deviceAccess, onDeviceClient, desktopOpening }: {
   platform: ClientUiPlatform; native: boolean; focusComposer?: () => boolean; offer?: ConnectionOffer; pin?: ConnectionPin; linkIssue?: string
   onDeviceClient?: (client: AgentMuxHostedClient | null) => void
   deviceAccess?: (retry: () => void, connected: boolean) => ReactNode
+  desktopOpening?: DesktopDeviceOpening
 }) {
   const [client, setClient] = useState<AgentMuxHostedClient | null>(null)
   const [connection, setConnection] = useState<MobileConnection>({ state: 'connecting', message: '正在连接 Mac' })
@@ -37,6 +39,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
   }, [client, connection.state, onDeviceClient])
   const [updatePending, setUpdatePending] = useState(() => !native && location.hash === mobileUpdateFragment)
   const restoreWorkface = useRef(false)
+  const admittedDesktop = useRef<{ offer: ConnectionOffer; runtimeId: string } | undefined>(undefined)
   const [connectionRetry, retryConnection] = useState(0)
   const [returnIssue, setReturnIssue] = useState('')
   const [App, setApp] = useState<(typeof import('../MobileApp'))['MobileApp'] | null>(null)
@@ -110,11 +113,12 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
       catch { throw new Error('这台设备暂时读不到 Mac 连接记录，请恢复设备存储后重新检查。') }
       if (saved) try { original = parseConnectionOffer(JSON.parse(saved)) }
       catch { throw new Error('Mac 连接记录无法完整读取，请恢复这条记录后重新检查。') }
-      selected = pin ? undefined : offer ?? original
+      selected = pin ? undefined : admittedDesktop.current?.offer ?? desktopOpening?.paths[0]?.offer ?? offer ?? original
       if (!selected && !pin) { unpaired = true; throw new Error('请在 Mac 的手机连接中复制链接，在这台设备打开。') }
       if (selected) checkOffer(selected)
       if (offer && (native || location.hash !== mobileUpdateFragment)) keepOffer(offer)
     } catch (error) {
+      if (desktopOpening && !admittedDesktop.current) void desktopOpening.unavailable(error instanceof Error ? error.message : String(error)).catch(() => {})
       setConnection({ state: 'unavailable', message: error instanceof Error ? error.message : String(error), ...(selected ? { paired: true } : unpaired ? { paired: false } : {}) })
       return
     }
@@ -135,8 +139,9 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
           setConnection({ state: 'connecting', message: '正在连接 Mac', paired: true })
         }
         const updating = !native && location.hash === mobileUpdateFragment
-        const keyPair = pinKey ?? (updating ? await existingDeviceRelayIdentity() : await deviceRelayIdentity())
+        const keyPair = pinKey ?? (updating || desktopOpening ? await existingDeviceRelayIdentity() : await deviceRelayIdentity())
         if (pin && keyPair) pinKey = keyPair
+        if (!keyPair && desktopOpening) throw new Error('Pair this device using one of its saved connections before opening automatically.')
         if (!keyPair || updating && !matchesReloadIdentity(keyPair, reloadOfferIdentity(selected!), reloadRecordIdentity(selected!.serverId))) throw new Error('更新网页后，设备身份、工作面或 Mac 连接对不上，请恢复后重试。')
         if (controller.signal.aborted) return
         if (pin && !pinSourceCurrent()) { pinAwaitingRetry = true; throw new Error('连接前原工作面或连接记录已变化，请核对后重新读取。') }
@@ -159,8 +164,24 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
         const selectedOffer = selected!
         const savedSameOrigin = !native && !deviceAccess && !updating && !pin && !offer &&
           selectedOffer.relay.endpoint === location.host && selectedOffer.relay.useTls === (location.protocol === 'https:')
-        const value = await connectRelayHostedClient({ offer: selectedOffer, keyPair, name, signal: controller.signal, sessions: 'summary', waitForReady: false,
-          ...(savedSameOrigin ? { readSameOriginDescription: (signal: AbortSignal) => readPinnedConnectionOffer(pinOrigin, selectedOffer, signal) } : {}) })
+        let value: AgentMuxHostedClient
+        if (desktopOpening && !admittedDesktop.current) {
+          const admitted = await openDesktopDeviceWorkface(desktopOpening, keyPair, controller.signal)
+          value = admitted.client
+          try {
+            controller.signal.throwIfAborted()
+            const runtimeId = value.runtimeOwnerIdentity()?.runtimeId
+            if (!runtimeId || !await desktopOpening.admitted(runtimeId, admitted.link)) throw new Error('The original device workface is unconfirmed.')
+            controller.signal.throwIfAborted()
+            admittedDesktop.current = { offer: admitted.offer, runtimeId }
+          } catch (error) { await value.dispose(); throw error }
+          selected = admitted.offer
+          keepOffer(admitted.offer)
+        } else {
+          value = await connectRelayHostedClient({ offer: selectedOffer, keyPair, name, signal: controller.signal, sessions: 'summary', waitForReady: false,
+            ...(admittedDesktop.current ? { expectedRuntimeId: admittedDesktop.current.runtimeId } : {}),
+            ...(savedSameOrigin ? { readSameOriginDescription: (signal: AbortSignal) => readPinnedConnectionOffer(pinOrigin, selectedOffer, signal) } : {}) })
+        }
         if (controller.signal.aborted) { await value.dispose(); return }
         if (pin) {
           if (!pinSourceCurrent()) { pinAwaitingRetry = true; await value.dispose(); throw new Error('连接期间原工作面或连接记录已变化，请核对后重新读取。') }
@@ -203,6 +224,12 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
         publish()
       } catch (error) {
         if (controller.signal.aborted || metadata.signal.aborted) return
+        if (desktopOpening && !admittedDesktop.current) {
+          const message = error instanceof Error ? error.message : String(error)
+          void desktopOpening.unavailable(message).catch(() => {})
+          setConnection({ state: 'unavailable', message, paired: true })
+          return
+        }
         const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
         if (pin && (!selected || pinAwaitingRetry || !pinSourceCurrent() || code === 'CONTROL_PROTOCOL_ERROR' || code === 'CONTROL_PERMISSION_DENIED' || code === 'AGENT_CAPABILITY_INVALID')) {
           pinAwaitingRetry = true; setConnection({ state: 'unavailable', message: `这次连接尚未确认。${error instanceof Error ? error.message : String(error)}。可重新读取连接或从原 Mac 重新复制。`, paired: true }); return
@@ -219,7 +246,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
     window.addEventListener('online', resume); document.addEventListener('visibilitychange', resume)
     void connect()
     return () => { controller.abort(); metadata.abort(); if (cancelMetadata.current === cancelObservation) cancelMetadata.current = null; clearTimeout(timer); release?.(); if (binding.current?.client === owned) binding.current = null; void owned?.dispose(); window.removeEventListener('online', resume); document.removeEventListener('visibilitychange', resume) }
-  }, [offer, pin, linkIssue, connectionRetry, deviceAccess])
+  }, [offer, pin, linkIssue, connectionRetry, deviceAccess, desktopOpening])
   const observationPanel = metadataPending ? <div className="mobile-startup-observation" role="status"><button type="button" onClick={() => cancelMetadata.current?.()}>取消本次读取</button></div>
     : connection.state === 'unavailable' && pin ? <div className="mobile-startup-observation"><button type="button" onClick={() => retryConnection(value => value + 1)}>重新检查连接</button></div> : null
   const waiting = <main className="mobile-startup" aria-live="polite" aria-busy={!moduleIssue}>
@@ -238,9 +265,10 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
     {moduleIssue && <LoadFailure active label="工作面" failure={moduleIssue} onReturn={() => { if (history.length > 1) history.back(); else setReturnIssue('没有可返回的上一页，原工作面仍保留。') }} />}
     {metadataPending && observationPanel}
   </main>
+  const gatewayEndpoint = (admittedDesktop.current?.offer ?? offer)?.relay.endpoint
   return <MobileWebUpdateSafetyProvider verifyConnection={verifyConnection} prepareReload={prepareReload} native={native}><MobileWebCatalogObservation.Provider value={mobileWeb.observeCatalog}>
     {updatePending ? recovery : App ? <App client={client} connection={connection} platform={platform} native={native} webObservation={mobileWeb.observation} restoreWorkface={restoreWorkface.current}
-    {...(focusComposer ? { focusComposer } : {})} {...(deviceAccess && offer ? { gatewayEndpoint: offer.relay.endpoint } : {})} connectionPanel={deviceAccess ? deviceAccess(() => retryConnection(value => value + 1), connection.state === 'connected') : metadataPending ? observationPanel : connection.paired === false ? undefined : connection.state === 'unavailable'
+    {...(focusComposer ? { focusComposer } : {})} {...(deviceAccess && gatewayEndpoint ? { gatewayEndpoint } : {})} connectionPanel={deviceAccess ? deviceAccess(() => retryConnection(value => value + 1), connection.state === 'connected') : metadataPending ? observationPanel : connection.paired === false ? undefined : connection.state === 'unavailable'
         ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button type="button" onClick={() => retryConnection(value => value + 1)}>重新检查连接</button></>
         : <p>连接会自动恢复。Mac 和手机保持在同一局域网即可。</p>} /> : waiting}
   </MobileWebCatalogObservation.Provider></MobileWebUpdateSafetyProvider>

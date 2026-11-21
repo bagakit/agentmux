@@ -7,6 +7,7 @@ import { createBrowserPlatform } from '../platform/browser'
 import { MobileConnectionRoot } from './MobileConnectionRoot'
 import { deviceRelayIdentity } from './relay-identity'
 import { bindDesktopNodeLocation } from './desktop-device-location'
+import { desktopDeviceOpening } from './desktop-device-connection'
 
 import { DesktopHostView, desktopHostViewBridge } from './DesktopHostView'
 
@@ -36,13 +37,15 @@ try {
   if (location.protocol !== 'file:') throw new Error('请在 AgentMux 的 Mesh 设置中打开设备访问链接。')
   const target = new URLSearchParams(location.hash.slice(1))
   const runtimeId = target.get('runtime')
+  const opening = target.get('opening')
   const bridge = desktopHostViewBridge()
   if (runtimeId && bridge) root.render(<DesktopHostView bridge={bridge} runtimeId={runtimeId} platform={platform} />)
   else {
     const link = target.get('link')
     const offer = link ? parseConnectionOfferUrl(link) : undefined
-    if (!offer) throw new Error('此链接缺少设备身份。请从网关复制完整访问链接。')
-    root.render(<MobileConnectionRoot onDeviceClient={bindDesktopNodeLocation} platform={platform} native={false} offer={offer}
+    if (!offer && !opening) throw new Error('此链接缺少设备身份。请从网关复制完整访问链接。')
+    root.render(<MobileConnectionRoot onDeviceClient={bindDesktopNodeLocation} platform={platform} native={false}
+      {...(offer ? { offer } : {})} {...(opening ? { desktopOpening: desktopDeviceOpening(opening) } : {})}
       deviceAccess={(retry, connected) => <DeviceAccess retry={retry} connected={connected} />} />)
   }
 } catch (cause) {

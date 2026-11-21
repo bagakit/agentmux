@@ -528,6 +528,7 @@ const api: AgentMuxPreloadApi = {
     restoreLocalRuntimeIdentity: () => ipcRenderer.invoke('ui:restoreLocalRuntimeIdentity'),
     prepareMeshIdentity: runtimeId => ipcRenderer.invoke('ui:prepareMeshIdentity', runtimeId),
     openMeshDevice: (target: import('../shared/mesh-device-link').RemoteViewTarget) => ipcRenderer.invoke('mesh:openDevice', target),
+    resolveMeshDeviceLink: (url: string) => ipcRenderer.invoke('mesh:resolveDeviceLink', url),
     createStorageBackup: owner => ipcRenderer.invoke('ui:createStorageBackup', owner),
     importWorkbenchState: value => ipcRenderer.invoke('ui:importWorkbenchState', value),
     writeWorkbenchState: async value => {

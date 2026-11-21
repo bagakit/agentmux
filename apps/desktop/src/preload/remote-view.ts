@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
 
+contextBridge.exposeInMainWorld('amuxRemoteViewOpening', {
+  admitted: (runtimeId: string, link: string) => ipcRenderer.invoke('remote-view:admitted', runtimeId, link),
+  unavailable: (message: string) => ipcRenderer.invoke('remote-view:opening-unavailable', message),
+})
+
 contextBridge.exposeInMainWorld('amuxRemoteHostView', {
   request: (token: string, method: string, params: unknown, fence?: unknown) =>
     ipcRenderer.invoke('remote-view:request', token, method, params, fence),
