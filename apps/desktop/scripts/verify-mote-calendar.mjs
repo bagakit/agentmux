@@ -39,7 +39,7 @@ export async function verifyMoteCalendar(subject = 'all') {
       ...(mutation ? { AGENT_SCHEDULE_MUTANT_OWNER: join(root, mutation.file), AGENT_SCHEDULE_MUTANT_COPY: mutation.copy } : {}) }
     let code = 0, output = ''
     const filter = mutation?.filter ?? (subscriptions ?
-      'subscribes from the real Calendar|filters the real Host schedule catalog by purpose|opens the original care settings from the official schedule catalog|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|retries the same one-click subscription|filters the original fixed calendar sources|shows a fixed Personal calendar' : '') : null)
+      'subscribes from the real Calendar|filters the real Host schedule catalog by purpose|opens the original care settings from the official schedule catalog|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|retries the same one-click subscription|filters the original fixed calendar sources|shows a fixed Personal calendar|keeps a healthy Calendar scope updating' : '') : null)
     try { const result = await run(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config, '--reporter=json', '--outputFile', reportPath,
       'test/mote-calendar.test.tsx', ...(subscriptions ? moteThreads ? ['test/calendar-schedule-control.test.tsx'] : []
         : ['test/mote-calendar-related-cost.test.tsx', 'test/calendar-schedule-control.test.tsx', 'test/continuous-progress-panel.test.tsx']),
@@ -95,6 +95,10 @@ export async function verifyMoteCalendar(subject = 'all') {
     to: 'if (false) return', filter: 'filters the original fixed calendar sources' })
   if (moteThreads) changes.push({ file: component('CalendarScheduleControl'), name: 'ignore-agent-personal-filter',
     from: 'const visible = personalVisible ? source.records', to: 'const visible = true ? source.records', filter: 'shows a fixed Personal calendar' })
+  if (moteThreads) changes.push({ file: 'apps/desktop/src/renderer/src/lib/schedule-controller.ts', name: 'stall-all-calendar-scopes',
+    from: 'scope.forEach((query, index) => read(query, index, waitForPrevious))',
+    to: 'reading.current.size || scope.forEach((query, index) => read(query, index, waitForPrevious))',
+    filter: 'keeps a healthy Calendar scope updating' })
   if (moteThreads) changes.push({ file: component('ScheduleThumbnail'), name: 'ignore-civil-weekday-preview',
     from: "rule.kind === 'daily' || index === rule.weekday", to: 'true',
     filter: 'customizes the subscription inline' })

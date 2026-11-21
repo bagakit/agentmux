@@ -660,6 +660,60 @@ describe('Mote calendar original schedule consumer', () => {
     expect(dom.container.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('Keep my arrangement draft')
     expect(dom.container.textContent).toContain('Directory unavailable')
   })
+  it('keeps a healthy Calendar scope updating while another exact scope is pending or failed', async () => {
+    await owner([saved('original-directory')])
+    const rpc = fixture!.rpc
+    const create = async (operationId: string) => {
+      const result = await rpc.call('schedule.create', {
+        operationId, mote: { target: moteTarget, thread: 'reuse' }, afterMs: 90_000, prompt: 'Follow up in the original Mote'
+      })
+      return result.schedule.loopId
+    }
+    const row = (id: string) => dom.container.querySelector('[data-schedule-id="' + id + '"]')
+    const refresh = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    const list = vi.mocked(api.schedule.list)
+    let finishInitialDirectory: () => void = () => {}
+    const initialDirectory = new Promise<void>(resolve => { finishInitialDirectory = resolve })
+    list.mockImplementationOnce(async params => {
+      if (params.scope) await initialDirectory
+      return rpc.call('schedule.list', params)
+    })
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Upcoming')
+    await act(async () => { await list.mock.results[list.mock.calls.findIndex(([query]) => query.mote !== undefined)]?.value })
+    expect(dom.container.textContent).not.toContain('Time for a first arrangement')
+    await act(async () => { finishInitialDirectory() })
+    await vi.waitFor(() => expect(row('original-directory')).toBeTruthy())
+
+    let rejectDirectory: (error: Error) => void = () => {}
+    const pendingDirectory = new Promise<Awaited<ReturnType<typeof api.schedule.list>>>((_, reject) => { rejectDirectory = reject })
+    let issue = 'Original directory reader is temporarily unavailable'
+    list.mockImplementation(params => params.scope && issue
+      ? Promise.reject(new Error(issue))
+      : rpc.call('schedule.list', params))
+    list.mockImplementationOnce(params => params.scope ? pendingDirectory : rpc.call('schedule.list', params))
+
+    const first = await create('healthy-scope-first')
+    await refresh()
+    await vi.waitFor(() => expect(row(first)).toBeTruthy())
+    const second = await create('healthy-scope-second')
+    await refresh()
+    await vi.waitFor(() => expect(row(second)).toBeTruthy())
+    expect(row('original-directory')).toBeTruthy()
+    await act(async () => { rejectDirectory(new Error(issue)) })
+    await vi.waitFor(() => expect(dom.container.textContent).toContain(issue))
+
+    const third = await create('healthy-scope-third')
+    await refresh()
+    await vi.waitFor(() => expect(row(third)).toBeTruthy())
+    expect(row('original-directory')).toBeTruthy()
+    expect(dom.container.textContent).toContain(issue)
+    const previousIssue = issue
+    issue = ''
+    await button('Retry arrangements')
+    await vi.waitFor(() => expect(dom.container.textContent).not.toContain(previousIssue))
+    expect(row('original-directory')).toBeTruthy()
+  })
   it('a draft written before first home discovery survives confirmed metadata and a remount', async () => {
     await owner([])
     const { physicalDirectoryPath: _, confirmedDirectoryPaths: __, ...unconfirmed } = topic
