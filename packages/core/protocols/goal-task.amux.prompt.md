@@ -149,6 +149,19 @@ As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read
 {{original}}
 ~~~
 
+## advance
+
+~~~text
+The original Goal still has work you can advance as its Supervisor.
+Goal {{goal}}
+Confirmed proposal {{alignment}}, plan revision {{plan}}
+Ticket {{ticket}}
+Original reminder operation {{operation}}
+{{basis}}
+{{step}}
+Read amux goal --skill and the current original plan before acting. Use Reconcile existing work for any delivery that already exists. Write the actual progress or waiting condition to its original Ticket. Keep independent work moving. An input receipt leaves review and the person's acceptance pending.
+~~~
+
 
 ## review-result
 
