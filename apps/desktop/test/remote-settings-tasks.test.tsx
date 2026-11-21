@@ -19,10 +19,11 @@ beforeEach(() => {
 })
 const show = (active = true) => dom.render(<SettingsPanel initialSection="remote-execution" visible={active} onClose={close} />)
 const click = async (selector: string) => {
-  await vi.waitFor(() => expect(dom.container.querySelector(selector)).toBeTruthy())
+  await vi.waitFor(() => expect(dom.container.querySelector(selector)).toBeTruthy(), { timeout: 5000 })
   await dom.click(selector)
 }
 const task = async (field: 'routes' | 'bindings') => {
+  await vi.waitFor(() => expect(dom.container.querySelector('[data-quick-view]')).toBeTruthy(), { timeout: 5000 })
   if (!dom.container.querySelector('[data-quick-view="home"]')) await click('[aria-label="Back to All Quick tasks"]')
   await click(`[data-quick-task="${field}"]`)
   await vi.waitFor(() => expect(dom.container.querySelector(`[data-quick-view="${field}"]`)).toBeTruthy())

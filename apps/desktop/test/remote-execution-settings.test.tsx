@@ -112,10 +112,9 @@ describe('Remote execution Settings', () => {
     await vi.waitFor(() => expect(dom.container.querySelector('.remote-execution-guide')).toBeTruthy())
     expect(dom.container.querySelector('.remote-execution-guide__body')).toBeNull()
     await dom.click('[data-settings-field="guide"] button')
-    const body = document.querySelector<HTMLElement>('.documentation-guide')
-    expect(body).not.toBeNull()
     expect(AGENT_EXECUTION_GUIDE.length).toBeGreaterThan(1000)
     await vi.waitFor(() => expect(guideText(document.querySelector('.documentation-guide')?.textContent ?? '')).toBe(guideText(AGENT_EXECUTION_GUIDE)))
+    const body = document.querySelector<HTMLElement>('.documentation-guide')!
     const sourceHeadings = [...AGENT_EXECUTION_GUIDE.matchAll(/^## (.+)$/gmu)].map(match => match[1])
     expect(sourceHeadings.length).toBeGreaterThan(0)
     expect([...body!.querySelectorAll('.md-heading[data-level="2"]')].map(heading => heading.textContent)).toEqual(sourceHeadings)
