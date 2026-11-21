@@ -31,11 +31,11 @@ export const featureSettingsModule = {
 
 `archetype` 是必填的呈现类型：`preference`、`library`、`console` 或 `reference`。按真实内容选择；资源库和只读参考不必为了评估添加表单控件。字段定义见 [SettingsModule](../apps/desktop/src/renderer/src/components/settings/settings-catalog.ts)，各类型的阅读目标与测量判据由[呈现合同](design/presentation/settings-and-observation.md#分区层级与通用反馈)持有。
 
-正文默认宽 760px。现有工作台按任务需要用模块的 `contentWidth` 选择 960、1000 或 1080px，Overview 由页壳配置。标题、关闭动作、正文与同范围保存栏沿 `SettingsPanel` 的共同版心排布。局部容器可定义自己的滚动和内容布局。
+`SettingsPanel` 持有标题与关闭位置及共享正文左边线。正文默认上限 760px，确需并排或高密度展示的模块声明 `wideContent: true`，取页壳的 1080px 上限。局部容器可定义自己的滚动和内容布局。
 
-当详情独占正文时，Pane 用 `useSettingsDetailHeading` 沿 `onDetailHeadingChange` 提供实际显示对象的标题、可选范围和原具名返回。并排对象详情由 Pane 呈现。页壳沿原分区和子页标识选择导航入口，原编辑器持有选择、焦点、草稿和保存状态。对象名称来自已显示的保存值，新建草稿用任务标题。
+当详情独占正文时，当前详情用 `useSettingsDetailHeading` 向所在 `SettingsPanel` 提供实际显示对象的标题、可选范围和原具名返回。并排对象详情由 Pane 呈现。页壳沿原分区和子页标识选择导航入口，原编辑器持有选择、焦点、草稿和保存状态。对象名称来自已显示的保存值，新建草稿用任务标题。
 
-对比、采样或追踪使用原生 `table` 和 `th scope="col"`，统一列头采用 `settings-data-table`。列定义、对齐、窄窗改排和吸顶范围仍由表的原消费者决定。
+对比、采样或追踪使用原生 `table` 和 `th scope="col"`，统一列头采用 `settings-data-table`。列定义、窄窗改排和吸顶范围由表的消费者决定。带独立展开按钮的目录可保留其列表结构，宽窗的列标题与各数据行共用同一组列轨，窄窗逐项标出指标。
 
 模块的 `icon` 贡献表达准确目的地；先复用共享目录中的同一产品语义，确有独立含义缺口再按[语义图标指南](guides/semantic-icons.md)扩展。已有 `semanticIconComponent` 提供稳定的语义组件，不能在业务模块复制 SVG、直接绑定库字形或再维护一张模块默认图标表。侧栏、Overview、搜索与窄窗导航消费同一贡献；外部渠道可复用本模块原 `channel.icon` 的品牌组件。辨识与用户主题边界归[模块图标身份](design/presentation/settings-and-observation.md#模块图标身份)。
 
@@ -88,12 +88,13 @@ node node_modules/vitest/vitest.mjs run apps/desktop/test/settings-catalog-doc.t
 
 模块测试在真实组合入口追加一个仅测试使用的模块，再走产品的目录、Overview、菜单、搜索与 Pane；该模块不进入发行目录。Main 测试从持久化 schema 反推实际 scalar，防止新增字段只有 UI、没有 CLI。改变字段或模块后维护对应的行为测试与 owning 变异，不能只改两份名单让测试继续通过。
 
-呈现评估使用真实 SettingsPanel 的隔离 Electron Renderer，默认采集全部分区、宽／窄窗与明暗模式；也可限定实际分区。命令和参数由 [采集脚本](../apps/desktop/scripts/capture-settings-evaluation.mjs) 持有，阈值只沿上面的呈现合同：
+呈现评估使用真实 SettingsPanel 的隔离 Electron Renderer，默认采集全部分区，可选宽／窄窗和明暗模式。`layout` 比较同一窗口下各分区的实际页头坐标，并操作搜索、设备目录和窄窗详情。命令和参数由 [采集脚本](../apps/desktop/scripts/capture-settings-evaluation.mjs) 持有，阈值只沿上面的呈现合同：
 
 ```sh
 node apps/desktop/scripts/capture-settings-evaluation.mjs --check-schema
 node apps/desktop/scripts/capture-settings-evaluation.mjs --sections appearance,notes --assert first-screen,type
 node apps/desktop/scripts/capture-settings-evaluation.mjs --assert language,jargon
+node apps/desktop/scripts/capture-settings-evaluation.mjs --assert layout --sizes 1280x860,480x680
 node apps/desktop/scripts/capture-settings-evaluation.mjs --assert all
 ```
 
