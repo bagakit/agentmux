@@ -57,6 +57,8 @@ An original native assistant reply may carry `followUpPrompts`, an ordered list 
 
 The Provider catalog, native history, and unified conversation reads expose the same field. Suggestions carry no delivery, approval, or turn-completion authority. Invalid suggestions have no effect on the original record. The [Message Tools contract](../design/behavior/conversation-input.md#推荐追问) governs when a client offers a draft.
 
+`agent.history` with `source: native` and `kind: follow-ups` returns only the latest qualifying reply's record ID, optional turn ID, suggestions, and `atHead` from one bounded original page. Selection happens before wire fragmentation and stops at a newer input, unfinished reply, pending question, or recorded failure. `atHead` requires the reply to be the newest accepted original record itself. An `expectedRun` checks the current Run, exact source and pending interaction, and excludes replies ordered before its known input or recovery start. The revision qualifies the original reply version for a draft selection. The same read is available through `amux agent history --source native --kind follow-ups [--run RUN]`.
+
 ### Native request and turn outcomes
 
 The common outcome contract is `AgentTurnOutcome`, carried as `turnOutcome` on the original native history item or captured timeline item:
