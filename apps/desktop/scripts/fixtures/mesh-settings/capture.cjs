@@ -270,6 +270,7 @@ app.whenReady().then(async()=>{try{
      assert.equal(await evaluate(`document.activeElement === ${button}`), true)
      await evaluate('meshFixture.releaseGatewayObservation()')
      await until("document.querySelector('.mesh-join-result')?.textContent.includes('WebSocket upgrade (HTTP 403)')")
+     assert.equal(await evaluate("document.querySelector('[data-mote-task-action-id=mesh-gateway-diagnosis]')?.checkVisibility()"), true)
      assert.equal(await actionWidth(), pressedWidth)
      receipt.stableActionWidth = pressedWidth
      await evaluate("document.querySelector('.mesh-join-result details').open = true")
@@ -285,6 +286,7 @@ app.whenReady().then(async()=>{try{
      await frame('gateway-check-pending-reduced-narrow')
      await evaluate('meshFixture.confirmGateway(); meshFixture.releaseGatewayObservation()')
      await until("document.querySelector('.mesh-join-result strong')?.textContent === 'Connected to gateway'")
+     assert.equal(await evaluate("document.querySelector('[data-mote-task-action-id=mesh-gateway-diagnosis]')?.checkVisibility()"), false)
      await frame('gateway-check-connected-reduced-narrow')
      window.webContents.debugger.detach()
      receipt.passed = true

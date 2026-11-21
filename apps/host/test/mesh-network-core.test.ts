@@ -11,6 +11,8 @@ import { loadOrCreateRelayKeyPair } from '../../../packages/core/src/rpc-relay-k
 import { headlessFixture, until } from '../../../packages/core/test/helpers/headless-runtime-fixture.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc.js'
 import type { MeshNetworkConfiguration, MeshNetworkSettings } from '../../../packages/core/src/mesh-network.js'
+import { explainMeshDialFailure } from '../../../packages/core/src/mesh-connection-guidance.js'
+import type { RelayMeshDialIssue } from '../../../packages/relay/src/mesh-protocol.js'
 import { mobileWebFixture } from './helpers/mobile-web-fixture.js'
 
 const cleanup: Array<() => void | Promise<void>> = []
@@ -51,16 +53,37 @@ it('reports a real rejected dial through the original Mesh inspect RPC and CLI',
   expect(saved.diskDurability).toBe('confirmed')
   const inspect = () => rpc.call('mesh.inspect', { peerId: identity.peerId })
   const rejected = await until(inspect, value => value.peerDial?.lastFailure !== null && value.peerDial !== undefined, 'actual WebSocket response')
-  expect(rejected.peerDial).toMatchObject({ peerId: identity.peerId, lastFailure: { stage: 'websocket-upgrade', httpStatus: 403, endpoint, observedAt: expect.any(Number) } })
+  expect(rejected.peerDial).toMatchObject({ peerId: identity.peerId, lastFailure: { stage: 'websocket-upgrade', httpStatus: 403, endpoint, observedAt: expect.any(Number) },
+    guidance: { code: 'MESH_UPGRADE_HTTP_403', summary: expect.stringContaining('HTTP 403'), recommendation: expect.stringContaining('gateway operator') } })
   expect((await rpc.call('mesh.inspect', {}))).not.toHaveProperty('peerDial')
-  expect((await rpc.call('mesh.inspect', { peerId: local.peerId })).peerDial).toEqual({ peerId: local.peerId, lastFailure: null })
+  expect((await rpc.call('mesh.inspect', { peerId: local.peerId })).peerDial).toMatchObject({ peerId: local.peerId, lastFailure: null, guidance: { code: 'MESH_DIAL_UNOBSERVED' } })
   const cli = await runCompiledObjectCli(['--endpoint', 'unix:' + original.socketPath, 'mesh', 'inspect', '--peer', identity.peerId],
     objectCliEnvironment(original.root, { HOME: original.env.HOME! }))
   expect(cli.code, cli.stderr).toBe(0)
   expect(JSON.parse(cli.stdout).result.peerDial).toMatchObject({ peerId: identity.peerId, lastFailure: { stage: 'websocket-upgrade', httpStatus: 403, endpoint } })
+  expect(JSON.parse(cli.stdout).result.peerDial.guidance).toEqual(rejected.peerDial?.guidance)
   await server.configure({ publishers: [], mesh: { networkId, identity, members: [gatewayMember, local], peers: [{ peerId: local.peerId, endpoints: [] }] } })
   const connected = await until(inspect, value => value.network?.peers.some(peer => peer.peerId === identity.peerId && peer.state === 'connected') === true, 'same peer authenticates')
-  expect(connected.peerDial).toEqual({ peerId: identity.peerId, lastFailure: null })
+  expect(connected.peerDial).toEqual({ peerId: identity.peerId, lastFailure: null, guidance: null })
+})
+
+it('gives the Mesh operator different advice for observed failure stages', () => {
+  const endpoint = { endpoint: 'relay.example:8444', useTls: true }, observedAt = 1
+  const cases: { evidence: RelayMeshDialIssue; code: string; next: string }[] = [
+    { evidence: { stage: 'transport', reason: 'error', systemCode: 'ENOTFOUND' }, code: 'MESH_TRANSPORT_DNS', next: 'hostname' },
+    { evidence: { stage: 'transport', reason: 'error', systemCode: 'EHOSTUNREACH' }, code: 'MESH_TRANSPORT_UNREACHABLE', next: 'routing rules' },
+    { evidence: { stage: 'transport', reason: 'error', systemCode: 'ECONNREFUSED' }, code: 'MESH_TRANSPORT_REFUSED', next: 'listener' },
+    { evidence: { stage: 'transport', reason: 'timeout' }, code: 'MESH_TRANSPORT_TIMEOUT', next: 'VPN or firewall' },
+    { evidence: { stage: 'transport', reason: 'error', systemCode: 'CERT_HAS_EXPIRED' }, code: 'MESH_TRANSPORT_TLS_CERTIFICATE', next: 'trust chain' },
+    { evidence: { stage: 'transport', reason: 'error', systemCode: 'ERR_SSL_WRONG_VERSION_NUMBER' }, code: 'MESH_TRANSPORT_TLS_SCHEME', next: 'scheme and port' },
+    { evidence: { stage: 'websocket-upgrade', httpStatus: 404 }, code: 'MESH_UPGRADE_HTTP_404', next: '/mesh' },
+    { evidence: { stage: 'websocket-upgrade', httpStatus: 502 }, code: 'MESH_UPGRADE_HTTP_502', next: 'upstream service' },
+    { evidence: { stage: 'mesh-authentication', reason: 'invalid-protocol' }, code: 'MESH_AUTH_INVALID_PROTOCOL', next: 'fingerprints' },
+    { evidence: { stage: 'transport', reason: 'error' }, code: 'MESH_TRANSPORT_UNCONFIRMED', next: 'compare the gateway and client logs' }
+  ]
+  for (const { evidence, code, next } of cases) {
+    expect(explainMeshDialFailure({ ...evidence, endpoint, observedAt })).toMatchObject({ code, recommendation: expect.stringContaining(next) })
+  }
 })
 
 it('actual headless CLI settings publish an original Host through three Mesh participants without legacy outbound configuration', async () => {

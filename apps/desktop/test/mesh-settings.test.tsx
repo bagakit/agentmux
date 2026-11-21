@@ -188,7 +188,8 @@ it('shows the result of the manual gateway check even when a network read is alr
         await dialPause
         return { ...observation(joined), peerDial: { peerId: params.peerId, lastFailure: {
           endpoint: { endpoint: 'relay.example:8444', useTls: true }, stage: 'websocket-upgrade', httpStatus: 403, observedAt: Date.now()
-        } } } as never
+        }, guidance: { code: 'FIXTURE_FROM_CORE', summary: 'Core observed WebSocket upgrade (HTTP 403).',
+          recommendation: 'From Core: verify this Mac’s connection code.' } } } as never
       }
       return { ...observation(joined), network: connected ? {
         protocol: 1, state: 'active', networkId: joined.configuration.networkId, identity: joined.identity,
@@ -226,6 +227,8 @@ it('shows the result of the manual gateway check even when a network read is alr
   expect(dom.container.querySelector('.mesh-join-result p')?.textContent).toContain('WebSocket upgrade (HTTP 403)')
   expect(dom.container.querySelector('.mesh-join-result p')?.textContent).toContain('verify this Mac’s connection code')
   expect(dom.container.querySelector('.mesh-join-result details')?.textContent).toContain('wss://relay.example:8444/mesh')
+  expect(dom.container.querySelector('.mesh-join-result details')?.textContent).toContain('FIXTURE_FROM_CORE')
+  expect(dom.container.querySelector('.mesh-join-result p')?.textContent).toContain('From Core:')
   expect(check.getAttribute('aria-busy')).toBeNull()
   expect(check.textContent).toBe('Check connection')
   expect(document.activeElement).toBe(check)

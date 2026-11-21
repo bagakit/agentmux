@@ -2,9 +2,12 @@
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { MoteDialoguePage, MoteDialogueRead } from '@agentmux/core/mote-dialogue'
+import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/mesh-network'
+import { meshPeerCode } from '@agentmux/core/mesh-peer-code'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import type { AppConfig, HostConfig, ScratchTopicSnapshot } from '../src/shared/contracts'
 import { HostSettingsPane } from '../src/renderer/src/components/settings/HostSettingsPane'
+import { MeshNetworkSettings as MeshEditor } from '../src/renderer/src/components/settings/MeshNetworkSettings'
 import { MoteTaskAction } from '../src/renderer/src/components/MoteTaskAction'
 import { useAppStore } from '../src/renderer/src/store'
 import { useLauncherState } from '../src/renderer/src/lib/launcher-state'
@@ -76,6 +79,51 @@ it('both real Tailcat forms expose install guidance and hand off to the logical 
   expect(useAppStore.getState().agentSteerQueues['main-ui']).toHaveLength(1)
   await show('local')
   expect(dom.container.querySelector('[data-tailcat-help="server"]')?.textContent).toContain('brew install tailcat')
+})
+
+it('sends the exact Relay guidance from the Mesh wizard to the selected Mote’s logical Main once', async () => {
+  const owner = { runtimeId: 'separate-dialing-core', ownerInstanceId: 'dialer-process' }
+  const identity = { peerId: 'a'.repeat(64), publicKey: 'public-mac-key', epoch: 1 }
+  const gateway = { peerId: 'b'.repeat(64), publicKey: 'public-gateway-key', epoch: 1 }
+  const endpoint = { endpoint: 'relay.example:8444', useTls: true }
+  const settings: MeshNetworkSettings = { owner, identity, revision: 'original-revision', operation: null,
+    configuration: { role: 'participant', networkId: 'work-network', members: [identity, gateway], peers: [{ peerId: gateway.peerId, endpoints: [endpoint] }],
+      endpointAccess: { allowedClientKeys: [] }, publishers: [{ serverId: 'fixture-publisher', tokenHash: 'private-config-canary' }] } }
+  const gatewayCode = meshPeerCode({ identity: gateway, configuration: { ...settings.configuration, advertisedIngress: [endpoint] } })!
+  const guidance = { code: 'MESH_UPGRADE_HTTP_403', summary: 'Exact Core refusal.', recommendation: 'Exact Core operator advice.' }
+  const lastFailure = { stage: 'websocket-upgrade' as const, httpStatus: 403, endpoint, observedAt: 127_000 }
+  const snapshot: MeshNetworkInspection = { owner, identity, source: 'managed', desiredRevision: settings.revision, activeRevision: settings.revision,
+    apply: { state: 'active' }, gateway: { state: 'disabled' }, network: null, endpoint: { state: 'not-provided' }, observedAt: 128_000,
+    coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true } }
+  useAppStore.setState({ meshGatewayCode: gatewayCode, meshGatewayRuntimeId: owner.runtimeId, meshSettingsDrafts: {} })
+  const mesh = vi.spyOn(api.mesh, 'call').mockImplementation(async (method, params) => {
+    if (method === 'settings.mesh.inspect') return settings as never
+    if (method === 'mesh.inspect') return ('peerId' in params
+      ? { ...snapshot, peerDial: { peerId: gateway.peerId, lastFailure, guidance } } : snapshot) as never
+    throw Error('A Mote handoff must not save the Mesh configuration')
+  })
+  await dom.render(<MeshEditor active join />)
+  await vi.waitFor(() => expect(dom.container.querySelector('.mesh-join-check')).not.toBeNull())
+  await button('Check connection')
+  expect(dom.container.querySelector('.mesh-join-result p')?.textContent).toBe('Exact Core refusal. Exact Core operator advice.')
+  await button('Send to Mote')
+  const queue = useAppStore.getState().agentSteerQueues['main-ui']
+  expect(queue).toHaveLength(1)
+  expect(useAppStore.getState().agentSteerQueues['member-ui']).toBeUndefined()
+  expect(queue![0]!.moteMain).toEqual({ target: moteConnectionTarget(scope, {}), expectedRoleRevision: 'role-v1' })
+  const body = queue![0]!.text
+  expect(body).toContain(owner.runtimeId)
+  expect(body).toContain(meshPeerCode(settings)!)
+  expect(body).toContain(gateway.peerId)
+  expect(body).toContain(guidance.code)
+  expect(body).toContain(guidance.summary)
+  expect(body).toContain(guidance.recommendation)
+  expect(body).toContain('settings mesh configure --help')
+  expect(body).not.toContain('private-config-canary')
+  expect(mesh.mock.calls.some(([method]) => method === 'settings.mesh.configure')).toBe(false)
+  await button('Send to Mote')
+  expect(useAppStore.getState().agentSteerQueues['main-ui']).toHaveLength(1)
+  expect(useAppStore.getState().agentComposerDrafts['main-ui']).toBe('Keep Main draft')
 })
 
 it.each([

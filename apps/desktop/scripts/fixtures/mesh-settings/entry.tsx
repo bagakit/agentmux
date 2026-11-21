@@ -9,6 +9,8 @@ import { api } from '../../../src/renderer/src/lib/api'
 import { meshPeerCode } from '@agentmux/core/mesh-peer-code'
 import { connectionLinkUrl } from '@agentmux/relay/offer'
 import type { MeshNetworkInspection, MeshNetworkSettings } from '@agentmux/core/mesh-network'
+import { explainMeshDialFailure } from '../../../../../packages/core/src/mesh-connection-guidance'
+import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicDirectoryName } from '@agentmux/host/mote-model'
 import type { AppConfig } from '../../../src/shared/contracts'
 import '../../../src/renderer/src/styles/index.css'
 const ids = ['aa11cc22dd33ee44'.repeat(4), 'bb22dd33ee44ff55'.repeat(4), 'cc33ee44ff55aa66'.repeat(4)]
@@ -55,8 +57,9 @@ api.mesh.call = (async (method: string, params: any) => {
   if (params.target) result.owner = { runtimeId: params.target.expectedRuntimeId, ownerInstanceId: 'managed-gateway-instance' }
   if (params.peerId) {
    const endpoint = settings.configuration.peers.find(peer => peer.peerId === params.peerId)?.endpoints[0]
-   result.peerDial = { peerId: params.peerId, lastFailure: state === 'gateway-join' && endpoint
-    ? { endpoint, stage: 'websocket-upgrade', httpStatus: 403, observedAt: Date.now() } : null }
+   const lastFailure = state === 'gateway-join' && endpoint
+    ? { endpoint, stage: 'websocket-upgrade' as const, httpStatus: 403, observedAt: Date.now() } : null
+   result.peerDial = { peerId: params.peerId, lastFailure, guidance: lastFailure ? explainMeshDialFailure(lastFailure) : null }
   }
   return settings.configuration.role === 'disabled' ? { ...result, apply: { state: 'disabled' }, gateway: { state: 'disabled' }, network: null, coverage: { configuredOrigins: 0, observedOrigins: 0, complete: true } } : result
  }
@@ -118,7 +121,15 @@ const workflowDeviceCode = meshPeerCode({ identity: { peerId: ids[2]!, publicKey
 if (state === 'settings-inputs' || state === 'cluster-settings') void mountInputReview()
 else if (state === 'remote-landing') render({ section: 'remote-execution', field: 'prepare' })
 else if (state === 'gateway-join') void useAppStore.getState().initialize().then(() => {
-  useAppStore.setState({ config: fixtureConfig, meshSettingsDrafts: {}, meshGatewayCode: '' })
+  const scratch = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', name: 'Motes', path: '/review/motes' } as AppConfig['workspaces'][number]
+  const topics = [PMO_TEAMS_TOPIC_ID, 'launcher:network-helper'].map((id, index) => {
+    const directoryPath = scratchTopicDirectoryName(id)
+    return { id, title: index ? 'Network helper' : 'Mote', summary: '', collaborators: [], kind: 'mote' as const,
+      directoryPath, topicPath: directoryPath + '/topic.md', soul: { path: directoryPath + '/SOUL.md', content: 'Helper', version: 'v1' } }
+  })
+  useAppStore.setState({ config: { ...fixtureConfig, workspaces: [scratch] }, meshSettingsDrafts: {}, meshGatewayCode: '',
+    scratchTopicSnapshots: { [scratch.id]: { scope: JSON.stringify([scratch.hostId, scratch.path]), revision: 0, reading: false, error: null, topics } },
+    refreshScratchTopics: async () => {} })
   render()
 })
 else render()
