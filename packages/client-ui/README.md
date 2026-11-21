@@ -48,9 +48,9 @@ Use these exact import paths under `@agentmux/client-ui/`. Each example imports 
 
 | Purpose | Imports | Local styles and example |
 | --- | --- | --- |
-| Actions | `components/Button`, `components/IconButton` | `styles/buttons.css`. [Toggle, disabled action and pending save](examples/actions.tsx). |
+| Actions | `components/Button`, `components/IconButton`, `components/RovingToolbar` | `styles/buttons.css`. [A toggle toolbar, disabled action and pending save](examples/actions.tsx). |
 | Fields | `input`, `components/FormRow` | `input/styles.css`. [Label, help, error and multiline draft](examples/fields.tsx). |
-| Selection | `components/Tabs`, `components/SegmentedControl`, `components/SelectionIndicator` | `styles/segmented-control.css` and `styles/selection-indicator.css`. [Panel navigation, a single setting and a current reading position](examples/selection.tsx). |
+| Selection | `components/Tabs`, `components/SegmentedControl`, `components/SelectionIndicator`, `components/SelectionField` | Use the matching styles imported by [the selection example](examples/selection.tsx). It covers panel navigation, visible choices, a reading position and a list of values. |
 | Overlays | `components/Modal`, `components/DropdownMenu`, `components/HoverDropdownMenu`, `overlay-host` | `styles/overlays.css` for the stack and attachment slots. [Host document, panel layout and focus](examples/overlays.tsx). |
 | Readable feedback | `components/ActionFeedback`, `components/Notice`, `components/InlineRenameField` | `styles/notice.css` for notice surfaces. See the [feedback example](examples/feedback.tsx) for the style imports and a rename with a confirmed result. |
 | Complete components | `widgets/search-choice` | `widgets/search-choice/styles.css` and the [standalone searchable chooser](examples/chooser.tsx). |
@@ -163,6 +163,8 @@ Import `Button` and `IconButton` from `@agentmux/client-ui/components/Button` an
 
 `Button` accepts `variant="secondary" | "primary" | "danger"` (default `secondary`). `IconButton` requires `aria-label`, uses it as the default native title, and accepts `intent="neutral" | "danger"`; an explicit title is kept. The `.small-button`, `.primary-button`, `.danger-button` and `.icon-button` classes have one owner in `styles/buttons.css`; include `@agentmux/client-ui/styles/buttons.css` when importing individual styles. Hosts keep surface-specific geometry and supply the theme tokens.
 
+Use `RovingToolbar` for a named group of related actions with one keyboard entry. Use `RovingToolbarButton` for a native button or `RovingToolbarItem asChild` with a ref-forwarding button such as `IconButton`. Arrow keys move focus within the group. Activation still uses the button's native action. Give independently navigated controls their own group outside the toolbar.
+
 Use `ActionFeedback` next to an action whose result can change in place. Set `bounded` to reserve two text lines and allow longer messages to scroll. Pass `role="status"` for ordinary progress, `role="alert"` for errors that need immediate announcement, and `tabIndex={0}` for a scrollable error the reader needs to reach by keyboard. The caller supplies the message and owns the operation.
 
 Use `Notice` for an inline message with an optional heading and actions. `NoticeSurface` and `NoticeIcon` let an inbox row or recorded failure use the same presentation with its existing structure. Set `messageRole` to announce the message while keeping the action labels out of that announcement. Import `styles/notice.css` and `styles/semantic-icons.css` with individual exports. The caller owns the message's lifetime, actions and status.
@@ -240,6 +242,8 @@ Spread the callback attributes from `FormRow` onto one native control. The label
 Use `SearchInput` from `@agentmux/client-ui/input` for a controlled query. Give the field and the clear button their own accessible labels. Clearing emits an empty value and returns focus to the same native input. The caller applies the query to its records and owns any requests or results. [Field example](examples/fields.tsx).
 
 Use `NativeSelect` from the same entry when the host wants the platform's option interaction and form value. Pass the normal select props and native option children. Use `SelectionField` for a searchable popup, rich option labels or choices that need to explain a missing value.
+
+Use `InlineRenameField` for a controlled single-line rename inside a row. It keeps text and caret keys in the editor and waits for input composition to finish. Enter or blur submits the visible draft. Escape before submission cancels. When an error is visible, Enter is the explicit way to submit the same draft again. The host owns name limits, validation, the original target and the write result. Pass `pending` and `error` to show saving and explain a rejection beside the retained draft. Set `invalid` when the value itself fails validation.
 
 Use `Switch` from `@agentmux/client-ui/input` for an on/off setting. It keeps the native checkbox ref, form value, keyboard activation and disabled state. Use `FormRow` for a visible label and optional help. The shared input stylesheet draws the track and thumb, respects writing direction and reduced motion, and supports forced colors.
 
