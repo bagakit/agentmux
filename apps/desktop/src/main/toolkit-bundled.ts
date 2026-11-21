@@ -28,8 +28,8 @@ export function bundledToolkitTools(launch: PerformanceLaunch, config: AppConfig
   const root = join(dirname(launch.script), 'mobile-connection')
   const { manifest, sources } = bundledAssets(root)
   const prefix = [launch.cli, `unix:${defaultAgentMuxControlSocketPath()}`]
-  const preferences = resolveMobileConnectionPreferences(config)
-  const fields = { id: manifest.id, name: manifest.name, icon: manifest.icon, ...preferences,
+  const { enabled, statusBar } = resolveMobileConnectionPreferences(config)
+  const fields = { id: manifest.id, name: manifest.name, icon: manifest.icon, enabled, statusBar,
     workspacePath: launch.cwd, script: sources.get(manifest.entry)!, args: [...prefix, ...manifest.args],
     ...(manifest.display ? { display: { script: sources.get(manifest.display.entry)!, args: [...prefix, ...manifest.display.args] } } : {}),
     actions: manifest.actions.map(action => ({ id: action.id, label: action.label, script: sources.get(action.entry)!, args: [...prefix, ...action.args] })) }
