@@ -1553,6 +1553,8 @@ export type AppState = GitReadingActions & {
   /** One transient reading intent; neither business state nor a persisted navigation queue. */
   goalReadingEntry: { goalId: string; runtimeId?: string; namespace?: string; section?: 'plan' | 'results'; ticketNodeId?: string; phase: 'pending' | 'ready'; token: string } | null
   demandArrangement: DemandArrangement
+  compactGoals: boolean
+  toggleCompactGoals(): void
   setSelectedDemand(id: string | null, section?: 'plan' | 'results'): void
   setDemandArrangement(arrangement: DemandArrangement): void
   openDemandPmo(demandId: string, onReceipt?: (receipt: GoalPmoReceipt) => void): Promise<string>
@@ -4616,6 +4618,7 @@ type PersistedAppState = {
   agentFocus?: AgentFocusContext
   selectedDemandId?: string | null
   demandArrangement?: DemandArrangement
+  compactGoals?: boolean
   demandPmoTabIds?: Record<string, string>
   projectRailOpen?: boolean
   collapsedProjectGroups?: Record<string, true>
@@ -4964,6 +4967,7 @@ function workbenchSaveSources(state: AppState) {
     focusTimelineRuler: state.focusTimelineRuler,
     selectedDemandId: state.selectedDemandId,
     demandArrangement: state.demandArrangement,
+    compactGoals: state.compactGoals,
     demandPmoTabIds: state.demandPmoTabIds,
     projectRailOpen: state.projectRailOpen,
     // 折叠了哪几组是用户意图，重开要还在。key 里带的是父目录路径——与同一份记录里已经逐字
@@ -7228,6 +7232,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   selectedDemandId: null,
   goalReadingEntry: null,
   demandArrangement: 'columns',
+  compactGoals: false,
   projectRailOpen: true,
   collapsedProjectGroups: {},
   explorerCollapsed: {},
@@ -10383,6 +10388,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
   },
   setSelectedDemand(id, section) {
     set({ selectedDemandId: id, goalReadingEntry: id && section ? { goalId: id, section, phase: 'ready', token: mintObjectId() } : null })
+  },
+  toggleCompactGoals() {
+    set(state => ({ compactGoals: !state.compactGoals }))
   },
   setDemandArrangement(arrangement) {
     set({ demandArrangement: arrangement })
@@ -15478,6 +15486,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     if (!Object.hasOwn(current.config?.appearance ?? {}, 'spaceObjectIcons') && Object.hasOwn(local, 'spaceObjectIcons')) retainedSpaceIconHandoff = local.spaceObjectIcons
     const state = { ...current, ...persisted as Partial<AppState> }
+    if (typeof state.compactGoals !== 'boolean') state.compactGoals = current.compactGoals
     state.pendingAgentLaunches = { ...restoredPendingAgentLaunches(local.pendingAgentLaunches), ...current.pendingAgentLaunches }
     state.nodePublicationDrafts = restoredNodePublicationDrafts(state.nodePublicationDrafts)
     state.meshSettingsDrafts = restoredMeshDrafts(state.meshSettingsDrafts)

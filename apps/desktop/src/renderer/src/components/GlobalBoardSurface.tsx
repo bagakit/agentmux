@@ -33,6 +33,7 @@ const ThemeActionClearIcon = semanticIconComponent('action.clear')
 const ThemeActionAdjustIcon = semanticIconComponent('action.adjust')
 const ThemeObjectListIcon = semanticIconComponent('object.list')
 const ThemeLayoutColumns3Icon = semanticIconComponent('layout.columns-3')
+const ThemeLayoutRows4Icon = semanticIconComponent('layout.rows-4')
 const ThemeActionCreateIcon = semanticIconComponent('action.create')
 const ThemeObjectGoalIcon = semanticIconComponent('object.goal')
 const historyPageSize = 20
@@ -42,6 +43,8 @@ export function GlobalBoardSurface() {
   const config = useAppStore((state) => state.config)
   const demands = useAppStore((state) => state.demands)
   const selectedDemandId = useAppStore((state) => state.selectedDemandId)
+  const compactGoals = useAppStore(state => state.compactGoals)
+  const toggleCompactGoals = useAppStore(state => state.toggleCompactGoals)
   const selectedSessionId = useAppStore((state) => executionFocusSessionId(state.agentFocus))
   const setSelectedDemand = useAppStore((state) => state.setSelectedDemand)
   const creation = useSyncExternalStore(subscribeDirectGoalRequest, directGoalRequest, directGoalRequest)
@@ -197,7 +200,7 @@ export function GlobalBoardSurface() {
   function renderRow(demand: DemandProjection) {
     const fact = goalNextStepFact(demand, retainedStarts[demand.id])
     return <GoalRow key={demand.id} board={view === 'board' && !selectedDemandId} demand={demand} fact={fact}
-      nextAction={!selectedDemandId ? rowAction(demand, fact.action) : null} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={Boolean(selectedDemandId)} onSelect={(row, section) => { selectedRowRef.current = row; setSelectedDemand(demand.id, section) }} />
+      nextAction={!selectedDemandId ? rowAction(demand, fact.action) : null} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={compactGoals || Boolean(selectedDemandId)} onSelect={(row, section) => { selectedRowRef.current = row; setSelectedDemand(demand.id, section) }} />
   }
 
   return <section ref={surfaceRef} data-desktop-goals-view className={`global-board-surface goals-surface${selectedDemandId ? ' goals-surface--detail-open' : ''}`} onKeyDown={(event) => {
@@ -227,6 +230,10 @@ export function GlobalBoardSurface() {
           clearLabel="Clear search" value={query} onValueChange={setQuery} />
         <button ref={filterRef} type="button" className={`small-button${appliedFilters.length ? ' small-button--active' : ''}`} aria-label={tickets ? 'Ticket filters' : 'Goal filters'} aria-expanded={filtersOpen} aria-controls="goals-filters" onClick={() => setFiltersOpen(!filtersOpen)}><ThemeActionAdjustIcon size={13} /><span>Filter</span>{appliedFilters.length ? <span>{appliedFilters.length}</span> : null}</button>
         {!selectedDemandId ? <SurfaceModeSwitch value={view} onChange={setView} active ariaLabel="Goal view" options={[{ value: 'list', label: <ThemeObjectListIcon size={14} />, ariaLabel: 'List view' }, { value: 'board', label: <ThemeLayoutColumns3Icon size={14} />, ariaLabel: 'Board view' }, { value: 'tickets', label: 'Tickets' }]} /> : null}
+        {!selectedDemandId && !tickets ? <Button type="button" className={compactGoals ? 'small-button--active' : ''}
+          aria-label="Compact goals" aria-pressed={compactGoals} onClick={toggleCompactGoals}>
+          <ThemeLayoutRows4Icon size={14} aria-hidden="true" />Compact
+        </Button> : null}
       </header>
       {filtersOpen ? <div id="goals-filters" className="goals-filters" aria-label={tickets ? 'Filter tickets' : 'Filter goals'}>
         {!tickets ? <label>Work status<SelectionField label="Filter work status" value={statusFilter} onValueChange={value => setStatusFilter(value as typeof statusFilter)} options={[{ value: 'all', label: 'All statuses' }, ...DEMAND_STATUS_IDS.map(value => ({ value, label: DEMAND_STATUS_LABELS[value] }))]} /></label> : null}
@@ -244,7 +251,7 @@ export function GlobalBoardSurface() {
         onClearConditions={clearConditions} /> : <>
         {view === 'board' && projectedDemands.length > 0 ? <GoalBoardWorkflow groups={workflowGroups} selected={stageFilter}
           onSelect={value => setStageFilter(current => current === value ? null : value)} /> : null}
-        <div className={`goals-collection goals-collection--${view}`} role="region" aria-label="Global goals" onScroll={event => {
+        <div className={`goals-collection goals-collection--${view}`} data-goals-density={compactGoals ? 'compact' : 'regular'} role="region" aria-label="Global goals" onScroll={event => {
           const scroller = event.currentTarget
           if (scroller.scrollTop > 0 && shownHistory.length < history.length && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 100) loadHistory()
         }}>

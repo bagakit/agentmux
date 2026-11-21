@@ -128,7 +128,7 @@ export function GoalRow({ demand, fact, nextAction, freshness, selected, selecte
     <div className="goals-row__copy">
       <strong title={demand.title}>{demand.title}</strong>
       <span className="goals-row__next">{nextStep}</span>
-      {board && !inHistory ? <GoalPlanThumbnail demand={demand} /> : null}
+      {board && !compact && !inHistory ? <GoalPlanThumbnail demand={demand} /> : null}
       <div className="goals-row__footer">
         <div className="goals-row__facts">
           {freshness ? <GoalFreshnessStamp freshness={freshness} id={freshnessId} /> : null}
