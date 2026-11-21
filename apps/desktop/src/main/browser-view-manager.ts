@@ -205,6 +205,8 @@ type BrowserEntry = {
   view: WebContentsView
   storage: BrowserStorage
   requestedUrl: string
+  /** Last observed title for this cold page until its native document supplies a replacement. */
+  restoredTitle?: { url: string; title: string }
   navigationId: string
   /** A native main-frame commit, distinct from a requested navigation or a displayed URL. */
   committedNavigationId: string | null
@@ -425,7 +427,7 @@ type ReleasedBrowser = {
   cleanupOnly?: true
 }
 
-type BrowserCreationFacts = Pick<BrowserColdDescriptor, 'agent' | 'warning' | 'source' | 'capsule' | 'capsuleOrigin' | 'capsuleRemote' | 'capsuleOpenOperationIds' | 'capsuleObjectLink'> & { history?: BrowserHistory }
+type BrowserCreationFacts = Pick<BrowserColdDescriptor, 'agent' | 'warning' | 'source' | 'capsule' | 'capsuleOrigin' | 'capsuleRemote' | 'capsuleOpenOperationIds' | 'capsuleObjectLink'> & { history?: BrowserHistory; restoredTitle?: string }
 
 type ClosingBrowserView = Pick<ReleasedBrowser, 'id' | 'workspaceId' | 'storage' | 'requestedUrl' | 'viewport'> & { view: WebContentsView }
 const NATIVE_CLOSE_WARNING = 'Native page cleanup is unconfirmed. Its resource ownership is retained.'
@@ -1707,7 +1709,11 @@ export class BrowserViewManager {
     if (this.entries.get(id) || this.releasedEntries.get(id)) return await this.restore(id, binding)
     // create rechecks the original maps and registers synchronously before loadURL. Concurrent
     // visible and public consumers therefore share one owner without a pending registry.
-    return await this.create(id, saved.url, saved.workspaceId, saved.profileId, saved.mode, saved.viewport, history ? { ...saved, history } : saved)
+    return await this.create(id, saved.url, saved.workspaceId, saved.profileId, saved.mode, saved.viewport, {
+      ...saved,
+      ...(history ? { history } : {}),
+      ...(saved.mode === 'normal' && saved.title ? { restoredTitle: saved.title } : {})
+    })
   }
 
   /** A cold normal page reopens its last-seen entries; startNavigation uses them only at the same address. */
@@ -2187,7 +2193,7 @@ export class BrowserViewManager {
     id: string, url: string, storage: BrowserStorage, view: WebContentsView,
     viewport: BrowserViewport = 'responsive', workspaceId: string | null = null,
     retiredInputShield?: BrowserNativeInputShield,
-    saved?: Pick<BrowserColdDescriptor, 'agent' | 'warning' | 'source' | 'capsule' | 'capsuleOrigin' | 'capsuleRemote' | 'capsuleOpenOperationIds' | 'capsuleObjectLink'>,
+    saved?: BrowserCreationFacts,
     native?: ReleasedBrowser['nativeChild'] & { originalRequest?: true }
   ): BrowserEntry {
     if (!isBrowserViewport(viewport)) throw new Error('Unknown browser viewport or invalid dimensions')
@@ -2200,6 +2206,7 @@ export class BrowserViewManager {
       view,
       storage,
       requestedUrl: url,
+      ...(saved?.restoredTitle ? { restoredTitle: { url, title: saved.restoredTitle } } : {}),
       navigationId: mintObjectId(),
       committedNavigationId: null,
       capsuleRequest: null, capsuleResponse: null,
@@ -5412,6 +5419,7 @@ export class BrowserViewManager {
     contents.on('did-stop-loading', () => {
       if (!this.owns(entry, view)) return
       entry.certificateDecision?.settle(false)
+      if (entry.committedNavigationId === entry.navigationId && !entry.error) delete entry.restoredTitle
       this.sampleRecoveryPreview(entry, view)
       const request = entry.pageAppearanceNavigation
       if (this.onPageAppearance && request && request.navigationId === entry.committedNavigationId && request.committedUrl === contents.getURL() && !entry.error) request.title = contents.getTitle().slice(0, BROWSER_PAGE_MEMORY_MAX_TITLE_LENGTH)
@@ -5429,6 +5437,7 @@ export class BrowserViewManager {
       const document = entry.initialDocument
       if (document?.view === view && document.navigationId === entry.navigationId) document.committedNavigationId = entry.navigationId
       entry.committedNavigationId = entry.navigationId
+      if (entry.restoredTitle && entry.restoredTitle.url !== url) delete entry.restoredTitle
       if (entry.pageAppearanceNavigation?.navigationId === entry.navigationId) entry.pageAppearanceNavigation.committedUrl = url
       entry.resourceDocumentConfirmed = true
       this.releaseUploadFiles(entry)
@@ -5445,6 +5454,7 @@ export class BrowserViewManager {
       this.indexZoomScope(entry)
       entry.nativeChild?.closing?.settle(false)
       entry.committedNavigationId = entry.navigationId
+      if (entry.restoredTitle && entry.restoredTitle.url !== url) delete entry.restoredTitle
       if (entry.pageAppearanceNavigation?.navigationId === entry.navigationId) entry.pageAppearanceNavigation.committedUrl = url
       const reported = this.faviconUrls.get(view)
       if (reported) this.faviconUrls.set(view, { ...reported, documentUrl: url })
@@ -5461,6 +5471,7 @@ export class BrowserViewManager {
       if (!this.owns(entry, view)) return
       const request = entry.pageAppearanceNavigation
       // The native event supplies this document's title; getTitle() alone can still belong to its predecessor.
+      if (entry.committedNavigationId === entry.navigationId && entry.restoredTitle?.url === contents.getURL()) delete entry.restoredTitle
       if (this.onPageAppearance && request && request.navigationId === entry.committedNavigationId && request.committedUrl === contents.getURL()) request.title = title.slice(0, BROWSER_PAGE_MEMORY_MAX_TITLE_LENGTH)
       this.schedulePageMemory(entry, view)
       this.emit(entry)
@@ -5995,7 +6006,7 @@ export class BrowserViewManager {
         capsuleActive: this.isCapsuleDocument(entry, contents.mainFrame) } : {}),
       url,
       ...(objectLink ? { objectLink } : {}),
-      title: contents.getTitle(),
+      title: contents.getTitle() || (entry.restoredTitle?.url === url ? entry.restoredTitle.title : ''),
       loading: contents.isLoading(),
       canGoBack: contents.navigationHistory.canGoBack(),
       canGoForward: contents.navigationHistory.canGoForward(),
