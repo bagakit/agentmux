@@ -122,7 +122,7 @@ it('hidden member view pauses searched work reads until the original work view r
   await search(container, '方案')
   const tabs = container.querySelector<HTMLElement>('[role="tablist"]')!
   const workTab = tabs.querySelector<HTMLButtonElement>('[aria-selected="true"]')!
-  const privateTab = button(tabs, '私聊')
+  const privateTab = button(tabs, '外部交互')
   const membersTab = button(tabs, '空间成员')
   tabs.style.direction = 'rtl'
   const navigate = async (anchor: HTMLButtonElement, keyName: string, isComposing = false) => {
