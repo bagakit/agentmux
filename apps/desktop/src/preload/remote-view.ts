@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('amuxRemoteViewOpening', {
 
 contextBridge.exposeInMainWorld('amuxRemoteHostView', {
   ready: (owner: unknown, token?: string, issue?: string) => ipcRenderer.invoke('remote-view:host-ready', owner, token, issue),
+  inputAccess: (token: string, owner: unknown) => ipcRenderer.invoke('remote-view:input-access', token, owner),
   request: (token: string, method: string, params: unknown, fence?: unknown) =>
     ipcRenderer.invoke('remote-view:request', token, method, params, fence),
   subscribe: (token: string, method: string, params: unknown, fence?: unknown) =>

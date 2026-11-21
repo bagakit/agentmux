@@ -20,7 +20,10 @@ const appMethods = new Set<string>([
 ])
 const appMethodPrefixes = ['space.mote.', 'goal.', 'topic.', 'note.', 'file.note.']
 type RemoteWorkfaceRpc = Pick<AgentMuxRpcClient, 'call' | 'subscribe'>
-type SignedWorkface = { key: string; access: HostRouteWorkfaceAccess }
+type SignedWorkface = {
+  key: string
+  readAccess(fence: AgentMuxRuntimeFence, signal?: AbortSignal): Promise<HostRouteWorkfaceAccess>
+}
 
 function originalRpc(client: DesktopRuntimeClient, fence?: () => AgentMuxRuntimeFence): RemoteWorkfaceRpc {
   return {
@@ -42,9 +45,17 @@ export async function remoteRelayHostView(client: DesktopRuntimeClient, isCurren
   const { id, agentTarget: { adoptedRoute } } = matches[0]!
   const sourceRpc = originalRpc(client, () => sourceFence)
   const routed = routedAgentMuxRpc(sourceRpc, id, adoptedRoute, { expectedActor: actor })
-  let observed: HostRouteWorkfaceAccess | undefined
-  const admission = routedAgentMuxRpc(sourceRpc, id, adoptedRoute, { expectedActor: actor,
-    observeWorkfaceAccess: value => { observed = value.workfaceAccess } })
+  async function readAccess(fence: AgentMuxRuntimeFence, signal?: AbortSignal): Promise<HostRouteWorkfaceAccess> {
+    let observed: HostRouteWorkfaceAccess | undefined
+    const admission = routedAgentMuxRpc(sourceRpc, id, adoptedRoute, { expectedActor: actor,
+      observeWorkfaceAccess: value => { observed = value.workfaceAccess } })
+    const { owner } = await admission.call('runtime.bootstrap', { consumerId: 'remote-view-admission', fence, agentSessionIds: [] },
+      { runtimeFence: fence, ...(signal ? { signal } : {}) })
+    if (!isCurrent() || owner.runtimeId !== fence.runtimeId || owner.ownerInstanceId !== fence.ownerInstanceId)
+      throw new AgentMuxError('The original workface owner changed during admission.', 'RUNTIME_OWNER_MISMATCH')
+    if (!observed) throw new AgentMuxError('The original Relay receiver could not confirm workface access. Check the saved route and receiver version.', 'CONTROL_UNAVAILABLE')
+    return observed
+  }
   const rpc: RemoteWorkfaceRpc = {
     call: async (method, params, options) => {
       if (method === 'runtime.owner.identity') {
@@ -58,13 +69,10 @@ export async function remoteRelayHostView(client: DesktopRuntimeClient, isCurren
   }
   const { owner } = await routed.call('runtime.owner.identity', { expectedRuntimeId })
   const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
-  const { owner: admitted } = await admission.call('runtime.bootstrap', { consumerId: 'remote-view-admission', fence, agentSessionIds: [] }, { runtimeFence: fence })
-  if (!observed) throw new AgentMuxError('The original Relay receiver could not confirm workface access. Check the saved route and receiver version.', 'CONTROL_UNAVAILABLE')
+  const observed = await readAccess(fence)
   if (!observed.events) throw new AgentMuxError('The original Relay receiver has not granted the workface reader.', 'HOST_ROUTE_NOT_DELEGATED')
-  if (admitted.runtimeId !== owner.runtimeId || admitted.ownerInstanceId !== owner.ownerInstanceId)
-    throw new AgentMuxError('The original workface owner changed during admission.', 'RUNTIME_OWNER_MISMATCH')
   const key = createHash('sha256').update(JSON.stringify([id, actor, adoptedRoute])).digest('hex')
-  return remoteHostWorkface(rpc, isCurrent, owner, expectedRuntimeId, { key, access: observed })
+  return remoteHostWorkface(rpc, isCurrent, owner, expectedRuntimeId, { key, readAccess })
 }
 
 /** Bind the packaged workface to the selected and already authenticated original Host. */
@@ -167,6 +175,16 @@ function remoteHostWorkface(rpc: RemoteWorkfaceRpc, isCurrent: () => boolean,
         })
       }))
     ipc.handle('remote-view:cancel', (event, token: string) => { verify(event); reads.cancel(contents.id, token) })
+    if (signed) ipc.handle('remote-view:input-access', (event, token: string, expected: AgentMuxRuntimeFence) =>
+      sessionInputOperationResult(async () => {
+        verify(event)
+        const owner = fence(expected)
+        return reads.read(contents, token, async signal => {
+          const { promptInput, terminalInput } = await signed.readAccess(owner, signal)
+          fence(owner)
+          return { promptInput, terminalInput }
+        })
+      }))
     if (ready) ipc.handle('remote-view:host-ready', (event, observed: AgentMuxRuntimeFence | null, token: string | undefined, issue?: string) => {
       verify(event)
       if (!observed || observed.runtimeId !== runtimeId || observed.ownerInstanceId !== ownerInstanceId ||

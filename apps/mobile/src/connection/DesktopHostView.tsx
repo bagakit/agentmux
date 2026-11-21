@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { connectHostedAgentMux, type AgentMuxHostedClient, type AgentMuxHostedRpcPort } from '@agentmux/core/hosted'
 import type { AgentMuxRuntimeFence } from '@agentmux/core'
+import type { HostRouteWorkfaceAccess } from '@agentmux/core/host-route'
 import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
 import type { MobileConnection } from '../conversation/use-hosted-conversation'
 import { getDeviceWorkface } from '../recovery/device-workface'
@@ -8,8 +9,10 @@ import { prepareMobileApp } from './prepare-mobile-app'
 import './startup.css'
 
 type Reply<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } }
+type InputAccess = Pick<HostRouteWorkfaceAccess, 'promptInput' | 'terminalInput'>
 type RemoteHostViewBridge = {
   ready(owner: AgentMuxRuntimeFence | null, token?: string, issue?: string): Promise<void>
+  inputAccess(token: string, owner: AgentMuxRuntimeFence): Promise<Reply<InputAccess>>
   request(token: string, method: string, params: unknown, fence?: AgentMuxRuntimeFence): Promise<Reply<unknown>>
   subscribe(token: string, method: string, params: unknown, fence?: AgentMuxRuntimeFence): Promise<Reply<void>>
   cancel(token: string): Promise<void>
@@ -24,14 +27,16 @@ function remoteHostRpc(bridge: RemoteHostViewBridge) {
   const token = () => crypto.randomUUID()
   let eventsReader: string | undefined
   const cancel = (id: string) => { void bridge.cancel(id).catch(() => {}) }
-  async function request(method: string, params: unknown, signal?: AbortSignal, fence?: AgentMuxRuntimeFence): Promise<never> {
+  async function read<T>(dispatch: (id: string) => Promise<Reply<T>>, signal?: AbortSignal): Promise<T> {
     const id = token()
     signal?.throwIfAborted()
     const abort = () => cancel(id)
     signal?.addEventListener('abort', abort, { once: true })
-    try { return unwrap(await bridge.request(id, method, params, fence)) as never }
+    try { return unwrap(await dispatch(id)) }
     finally { signal?.removeEventListener('abort', abort) }
   }
+  const request = (method: string, params: unknown, signal?: AbortSignal, fence?: AgentMuxRuntimeFence): Promise<never> =>
+    read(id => bridge.request(id, method, params, fence), signal) as Promise<never>
   const subscribe: NonNullable<AgentMuxHostedClient['subscribeRpc']> = (method, params, handlers) => {
     const id = token(), { signal } = handlers
     signal?.throwIfAborted()
@@ -65,19 +70,23 @@ function remoteHostRpc(bridge: RemoteHostViewBridge) {
   }
   const call: NonNullable<AgentMuxHostedClient['forwardRpc']> = (method, params, context, fence) =>
     request(method, params, context?.signal, fence ?? context?.runtimeFence)
-  return { request, call, subscribe, currentEventsReader: () => eventsReader }
+  return { request, call, subscribe, currentEventsReader: () => eventsReader,
+    inputAccess: (owner: AgentMuxRuntimeFence, signal: AbortSignal) => read(id => bridge.inputAccess(id, owner), signal) }
 }
 
 export function DesktopHostView({ bridge, runtimeId, platform, signed }: {
-  bridge: RemoteHostViewBridge; runtimeId: string; platform: ClientUiPlatform; signed?: 'read-only' | 'granted'
+  bridge: RemoteHostViewBridge; runtimeId: string; platform: ClientUiPlatform; signed?: boolean
 }) {
   const [retry, setRetry] = useState(0)
   const [App, setApp] = useState<(typeof import('../MobileApp'))['MobileApp']>()
   const [client, setClient] = useState<AgentMuxHostedClient | null>(null)
   const [connection, setConnection] = useState<MobileConnection>({ state: 'connecting', message: 'Opening Remote View…' })
+  const [inputAccess, setInputAccess] = useState<InputAccess>()
+  const refreshInputAccess = useRef<() => void>(undefined)
   useEffect(() => {
     const controller = new AbortController()
     let owned: AgentMuxHostedClient | undefined, release: (() => void) | undefined
+    let accessRead = 0, initialReady = false
     async function connect() {
       const module = await prepareMobileApp()
       controller.signal.throwIfAborted()
@@ -88,7 +97,19 @@ export function DesktopHostView({ bridge, runtimeId, platform, signed }: {
       })
       if (controller.signal.aborted) { await owned.dispose(); return }
       let workfaceIssue: string | undefined
-      const connected = { state: 'connected', message: signed === 'read-only' ? 'Connected · Session input is read-only' : 'Connected to the device' } as const
+      const connected = { state: 'connected', message: 'Connected to the device' } as const
+      function readAccess() {
+        if (!signed || controller.signal.aborted) return
+        const owner = owned?.runtimeOwnerIdentity()
+        if (!owner) return
+        const read = ++accessRead
+        setInputAccess(undefined)
+        void rpc.inputAccess({ runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }, controller.signal)
+          .then(value => {
+            if (!controller.signal.aborted && read === accessRead) setInputAccess(value)
+          }).catch(() => {})
+      }
+      refreshInputAccess.current = readAccess
       const show = (value: MobileConnection) => {
         if (!controller.signal.aborted) setConnection({ ...value, paired: true, ...(workfaceIssue && !value.issue ? { issue: workfaceIssue } : {}) })
       }
@@ -97,9 +118,13 @@ export function DesktopHostView({ bridge, runtimeId, platform, signed }: {
         if (event.state === 'restored') {
           if (signed && owned) void bridge.ready(owned.runtimeOwnerIdentity(), rpc.currentEventsReader()).catch(() => {})
           show(connected)
+          if (initialReady) readAccess()
+        } else {
+          accessRead++
+          if (signed) setInputAccess(undefined)
+          show({ state: event.state === 'unrecoverable' ? 'unavailable' : 'disconnected', message: 'The saved device connection is unavailable.',
+            ...(event.diagnostic ? { issue: event.diagnostic.code + ' · ' + event.diagnostic.message } : {}) })
         }
-        else show({ state: event.state === 'unrecoverable' ? 'unavailable' : 'disconnected', message: 'The saved device connection is unavailable.',
-          ...(event.diagnostic ? { issue: event.diagnostic.code + ' · ' + event.diagnostic.message } : {}) })
       })
       try { await getDeviceWorkface().confirmHost({ origin: location.origin, hostId: runtimeId }) }
       catch { workfaceIssue = 'The device connection is available. Saving this window’s workface could not be confirmed.' }
@@ -108,7 +133,9 @@ export function DesktopHostView({ bridge, runtimeId, platform, signed }: {
       setApp(() => module.MobileApp)
       await owned.connect()
       if (signed) await bridge.ready(owned.runtimeOwnerIdentity(), rpc.currentEventsReader())
+      initialReady = true
       show(connected)
+      readAccess()
     }
     setClient(null)
     setConnection({ state: 'connecting', message: 'Opening Remote View…' })
@@ -119,10 +146,15 @@ export function DesktopHostView({ bridge, runtimeId, platform, signed }: {
         setConnection({ state: 'unavailable', message: 'The saved device connection is unavailable.', issue })
       }
     })
-    return () => { controller.abort(); release?.(); void owned?.dispose() }
+    return () => { controller.abort(); refreshInputAccess.current = undefined; release?.(); void owned?.dispose() }
   }, [bridge, platform, retry, runtimeId, signed])
-  const panel = <button type="button" onClick={() => setRetry(value => value + 1)}>Check connection again</button>
-  return App ? <App client={client} connection={connection} platform={platform} connectionPanel={panel} />
+  const inspectInput = signed && connection.state === 'connected'
+  const panel = inspectInput ? <button type="button" onClick={() => refreshInputAccess.current?.()}>Check input access</button>
+    : <button type="button" onClick={() => setRetry(value => value + 1)}>Check connection again</button>
+  const displayedConnection = inspectInput ? { ...connection, message: inputAccess
+    ? `Last checked · Prompt input ${inputAccess.promptInput ? 'granted' : 'read-only'} · Terminal input ${inputAccess.terminalInput ? 'granted' : 'read-only'}`
+    : 'Input access unconfirmed' } : connection
+  return App ? <App client={client} connection={displayedConnection} platform={platform} connectionPanel={panel} />
     : <main className="mobile-startup" role="status"><p>{connection.message}</p>{connection.issue && <p>{connection.issue}</p>}
       {connection.state === 'unavailable' ? panel : null}</main>
 }

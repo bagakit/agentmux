@@ -179,10 +179,9 @@ export async function openRemoteView(runtime: Pick<RuntimeController, 'openRemot
   }
   if (typeof target.relayEdgeId === 'string' && expected && Object.keys(target).every(key => key === 'relayEdgeId' || key === 'expectedRuntimeId')) {
     const view = await runtime.openRemoteRelayView(target.relayEdgeId, expected)
-    const { key, access } = view.signed!
-    const inputScope = access.promptInput || access.terminalInput ? 'granted' : 'read-only'
+    const { key } = view.signed!
     return openDeviceWindow('route:' + key, view.runtimeId, 'persist:amux-remote-route-' + key,
-      { runtime: view.runtimeId, signed: inputScope }, directory, { host: view })
+      { runtime: view.runtimeId, signed: '1' }, directory, { host: view })
   }
   throw new Error('Choose a verified device connection in Mesh.')
 }
