@@ -14,12 +14,15 @@ export function conversationDeferredMountKey(record: ConversationRecord): string
     record.deferred.records.map(source => [source.id, source.revision])]) : undefined
 }
 type Placement = { version: string; parent: string | undefined; mount?: string | undefined }
+type LayoutProjection = { sequence: ConversationSequence; placements: Map<string, Placement> }
+type PreparedProjection = { source: string; baseline: ConversationSequence;
+  boundary: string | undefined; positions: string; projection: LayoutProjection }
 const version = (record: ConversationRecord): string => JSON.stringify([
   conversationRecordId({ agentSessionId: record.agentSessionId, ...(record.sourceHostId ? { hostId: record.sourceHostId } : {}), source: record.source }),
   record.role, record.event?.revision ?? conversationRevision(record.original.item), record.records?.map(original => [original.id, original.revision])
 ])
-function placements(frame: ConversationPresentationFrame, sequence: ConversationSequence): Map<string, Placement> {
-  const result = new Map<string, Placement>(frame.records.map(record => {
+function placements(records: ConversationPresentationFrame['records'], sequence: ConversationSequence): Map<string, Placement> {
+  const result = new Map<string, Placement>(records.map(record => {
     const key = conversationPresentationKey(record)
     return [key, { version: version(record), parent: sequence.groups.get(key), mount: conversationDeferredMountKey(record) }] as const
   }))
@@ -36,6 +39,13 @@ function placements(frame: ConversationPresentationFrame, sequence: Conversation
     else if (row.kind === 'boundary') anchor('history-boundary')
   }
   return result
+}
+function projectLayout(records: ConversationPresentationFrame['records'], source: string, baseline: ConversationSequence | undefined,
+  boundary: string | undefined, anchors: readonly ConversationSequenceInsertion[]): LayoutProjection {
+  const slots = anchors.map(({ key, beforeRecordId, role }) => ({ key, ...(beforeRecordId === undefined ? {} : { beforeRecordId }), ...(role === undefined ? {} : { role }) }))
+  const standalone = new Set(baseline?.rows.flatMap(row => row.kind === 'record' ? [conversationPresentationKey(row.record)] : []))
+  const sequence = projectConversationRecordSequence(records, source, baseline?.groups, boundary, slots, standalone)
+  return { sequence, placements: placements(records, sequence) }
 }
 export type ConversationPresentationController = {
   canPresent: (frame: ConversationPresentationFrame, options?: { beforeRecordId?: string; preserveAnchor?: boolean }) => boolean
@@ -121,17 +131,23 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
   const [bodyWork] = useState(() => new ConversationBodyWork())
   const ownerDocument = useClientUiOwnerDocument()
   const committed = useRef<{ source: string; frame: T; sequence: ConversationSequence; placements: Map<string, Placement>; intent: unknown } | null>(null)
+  // Borrow the Reader's records without keeping a cancelled candidate alive.
+  const [prepared] = useState(() => new WeakMap<ConversationPresentationFrame['records'], PreparedProjection>())
   const [, changed] = useState(0)
   const pendingReason = useRef<Protection>(null)
   const prior = committed.current?.source === sourceKey ? committed.current : null
-  const anchorPositions = JSON.stringify(anchors.map(({ key, beforeRecordId }) => [key, beforeRecordId]))
+  const anchorPositions = JSON.stringify(anchors.map(({ key, beforeRecordId, role }) => [key, beforeRecordId, role]))
+  function preparedLayout(records: ConversationPresentationFrame['records'], baseline: ConversationSequence | undefined, boundary: string | undefined) {
+    const candidate = prepared.get(records)
+    if (candidate?.source === sourceKey && candidate.baseline === baseline &&
+      candidate.boundary === boundary && candidate.positions === anchorPositions) return candidate.projection
+  }
   // Committing this projection changes the retained groups, not its structural input.
   // Reuse it for local disclosure/selection updates; only new records or slots reproject.
-  const sequence = useMemo(() => projectConversationRecordSequence(frame.records, sourceKey, prior?.sequence.groups, beforeRecordId, anchors,
-    new Set(prior?.sequence.rows.flatMap(row => row.kind === 'record' ? [conversationPresentationKey(row.record)] : []))),
+  const { sequence, placements: incoming } = useMemo(
+    () => preparedLayout(frame.records, prior?.sequence, beforeRecordId) ?? projectLayout(frame.records, sourceKey, prior?.sequence, beforeRecordId, anchors),
     [frame.records, sourceKey, beforeRecordId, anchorPositions])
-  const incoming = useMemo(() => placements(frame, sequence), [frame.records, frame.originalRecords, sequence])
-  const changedFrame = prior !== null && prior.frame !== frame
+  const changedFrame = prior !== null && prior.placements !== incoming
   const document = root.current?.ownerDocument
   const preserve = Boolean(active && prior && Object.is(prior.intent, intent) && !geometry?.following())
   const reason = prior && active && changedFrame ? protection(root.current, prior.placements, incoming, preserve) : null
@@ -142,15 +158,16 @@ export function useConversationRecordLayout<T extends ConversationPresentationFr
   useLayoutEffect(() => () => bodyWork.disconnect(), [bodyWork])
   useLayoutEffect(() => {
     committed.current = accepted
+    if (prepared.get(accepted.frame.records)?.projection.placements === accepted.placements) prepared.delete(accepted.frame.records)
     if (presentation) presentation.controller.current = {
       canPresent: (candidate, options) => {
         if (!active) return true
         const boundary = candidate.records.find(record => conversationPresentationKey(record) === options?.beforeRecordId
           || record.source.kind === 'native' && record.rawId === options?.beforeRecordId)
-        const next = projectConversationRecordSequence(candidate.records, sourceKey, accepted.sequence.groups,
-          boundary ? conversationPresentationKey(boundary) : undefined, anchors,
-          new Set(accepted.sequence.rows.flatMap(row => row.kind === 'record' ? [conversationPresentationKey(row.record)] : [])))
-        pendingReason.current = protection(root.current, accepted.placements, placements(candidate, next), options?.preserveAnchor !== false && !geometry?.following())
+        const key = boundary ? conversationPresentationKey(boundary) : undefined
+        const projection = preparedLayout(candidate.records, accepted.sequence, key) ?? projectLayout(candidate.records, sourceKey, accepted.sequence, key, anchors)
+        prepared.set(candidate.records, { source: sourceKey, baseline: accepted.sequence, boundary: key, positions: anchorPositions, projection })
+        pendingReason.current = protection(root.current, accepted.placements, projection.placements, options?.preserveAnchor !== false && !geometry?.following())
         return pendingReason.current === null
       }
     }
