@@ -142,6 +142,7 @@ const fakeElectron = vi.hoisted(() => {
     getURL() { return this.url }
     getTitle() { return this.title }
     isLoading() { return this.loading }
+    stop = vi.fn(() => { this.loading = false; this.emit('did-stop-loading') })
     isDestroyed() { return this.destroyed }
     isBeingCaptured() { return false }
     isCurrentlyAudible() { return false }
@@ -1253,7 +1254,7 @@ describe('BrowserViewManager', () => {
     manager.close(current.id)
   })
 
-  it('T049 keeps a candidate whose close returns without confirming destruction', async () => {
+  it('T049 keeps asynchronous candidate cleanup without blocking original navigation', async () => {
     const fixture = fakeWindow(), manager = browserManager(fixture.window)
     const current = await manager.create('cleanup-unconfirmed', 'https://original.example/')
     const original = fixture.children[0]!
@@ -1263,17 +1264,19 @@ describe('BrowserViewManager', () => {
     const close = vi.spyOn(candidate.webContents, 'close').mockImplementation(() => {})
     await expect(release(manager, current.id)).resolves.toMatchObject({status:'retained',reasons:['profile-switch']})
     expect(close).not.toHaveBeenCalled()
-    expect(() => manager.close(current.id)).toThrow('not confirmed')
-    expect((await switching).message).toContain('not confirmed')
+    const navigated = await manager.navigate(current.id, 'https://original.example/newer')
+    expect((await switching).message).toContain('superseded by navigation')
+    expect(navigated).toMatchObject({ url: 'https://original.example/newer',
+      activity: { warning: expect.stringContaining('Native page cleanup is unconfirmed') } })
     expect(candidate.webContents.isDestroyed()).toBe(false)
     expect(manager.usesProfile('work')).toBe(true)
     expect(original.webContents.isDestroyed()).toBe(false)
     expect(close).toHaveBeenCalledTimes(1)
-    close.mockRestore()
     await manager.navigate(current.id, current.url)
-    await release(manager, current.id)
-    expect(candidate.webContents.isDestroyed()).toBe(true)
+    expect(close).toHaveBeenCalledTimes(1)
+    close.mockRestore()
     manager.close(current.id)
+    expect(candidate.webContents.isDestroyed()).toBe(true)
   })
 
   it('T049 cleanup failure unavailable reaches the actual Store without losing Region or sibling layout', async () => {
@@ -1903,6 +1906,91 @@ describe('BrowserViewManager', () => {
     expect(view.webContents.setBackgroundThrottling.mock.calls).toEqual([[true]])
     expect(view.boundsHistory).toEqual([fixture.window.getContentBounds(), bounds])
     manager.close('browser-load-stop')
+  })
+
+  it('finishes switching Profile at the original candidate commit while its resources are still loading', async () => {
+    const fixture = fakeWindow()
+    const manager = browserManager(fixture.window)
+    const original = await manager.create('browser-profile-loading', 'https://example.com/')
+    let commit!: () => void, finish!: () => void
+    fakeElectron.FakeWebContentsView.nextLoadURLImpl = (contents, url) => new Promise<void>(resolve => {
+      contents.loading = true
+      contents.emitDetails('did-start-navigation', { url, isSameDocument: false, isMainFrame: true })
+      commit = () => { contents.url = url; contents.emit('did-navigate', url) }
+      finish = () => { contents.loading = false; contents.emit('did-stop-loading'); resolve() }
+    })
+    const switching = manager.switchProfile(original.id, 'work')
+    try {
+      await vi.waitFor(() => expect(commit).toBeTypeOf('function'))
+      expect(manager.target(original.id)?.profile?.id ?? original.profileId).toBe(original.profileId)
+      commit()
+      await expect.poll(() => manager.target(original.id)?.navigation?.committedNavigationId).not.toBe(original.navigationId)
+      const current = await switching
+      expect(current).toMatchObject({ id: original.id, profileId: 'work', loading: true, error: null })
+      expect(manager.target(original.id)?.navigation).toMatchObject({ committedNavigationId: current.navigationId, loading: true })
+    } finally {
+      finish?.()
+      await switching.catch(() => {})
+      manager.dispose()
+    }
+  })
+
+  it('keeps a confirmed Profile switch usable when the retired native view cannot close', async () => {
+    const fixture = fakeWindow()
+    const manager = browserManager(fixture.window)
+    const original = await manager.create('profile-retired-cleanup', 'https://example.com/original')
+    const view = fixture.children[0]!
+    vi.spyOn(view.webContents, 'close').mockImplementationOnce(() => { throw new Error('Old native cleanup failed') })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const current = await manager.switchProfile(original.id, 'work')
+      expect(current).toMatchObject({ id: original.id, profileId: 'work',
+        activity: { warning: expect.stringContaining('Native page cleanup is unconfirmed') } })
+      expect(fixture.children).not.toContain(view)
+      expect(view.webContents.isDestroyed()).toBe(false)
+      expect(await manager.navigate(original.id, 'https://example.com/newer')).toMatchObject({ profileId: 'work', url: 'https://example.com/newer' })
+      expect(warn).toHaveBeenCalledOnce()
+    } finally { warn.mockRestore(); manager.dispose() }
+  })
+
+  it('stops the original navigation without replacing the document or inventing a load error', async () => {
+    const fixture = fakeWindow()
+    const manager = browserManager(fixture.window)
+    const original = await manager.create('browser-stopping', 'https://example.com/original')
+    const view = fixture.children[0]!
+    const contents = view.webContents
+    const target = 'https://example.com/held'
+    let abort!: (error: Error) => void
+    vi.spyOn(contents, 'loadURL').mockImplementation(async url => {
+      contents.loading = true
+      contents.emitDetails('did-start-navigation', { url, isSameDocument: false, isMainFrame: true })
+      await new Promise<void>((_resolve, reject) => { abort = reject })
+    })
+    const pending = await manager.navigate(original.id, target)
+    expect(pending.loading).toBe(true)
+    const stopped = manager.stopLoading(original.id, pending.navigationId)
+    expect(stopped).toMatchObject({ id: original.id, navigationId: pending.navigationId, loading: false })
+    expect(fixture.children[0]).toBe(view)
+    expect(contents.getURL()).toBe(original.url)
+    expect(contents.stop).toHaveBeenCalledOnce()
+    abort(Object.assign(new Error('Native pending navigation stopped'), { code: 'ERR_FAILED', errno: -2 }))
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(manager.target(original.id)?.navigation).toMatchObject({ requestedUrl: target, documentUrl: original.url, error: null })
+    manager.dispose()
+  })
+
+  it('does not stop a newer navigation using an earlier toolbar action', async () => {
+    const fixture = fakeWindow()
+    const manager = browserManager(fixture.window)
+    const original = await manager.create('browser-stale-stop', 'https://example.com/original')
+    const contents = fixture.children[0]!.webContents
+    const url = 'https://example.com/newer'
+    contents.loading = true
+    contents.emitDetails('did-start-navigation', { url, isSameDocument: false, isMainFrame: true })
+    expect(() => manager.stopLoading(original.id, original.navigationId)).toThrow('another navigation')
+    expect(contents.stop).not.toHaveBeenCalled()
+    expect(manager.target(original.id)?.navigation?.loading).toBe(true)
+    manager.dispose()
   })
 
   it('synchronizes a loaded profile candidate only after it is the visible authoritative owner', async () => {
@@ -3324,6 +3412,25 @@ describe('Profile network route before the first page', () => {
       expect(original.webContents.isDestroyed()).toBe(false)
       expect(await manager.setViewport('routed', 'responsive')).toMatchObject({ profileId: 'personal' })
       expect(routed.prepareSession.mock.calls.map(([id]) => id)).toEqual(['personal', 'work'])
+    } finally { manager.dispose() }
+  })
+
+  it.each(['new navigation', 'current Profile'])('keeps the later %s when Profile routing finishes late', async later => {
+    const fixture = fakeWindow()
+    let finishRouting!: () => void
+    const { manager } = routedManager(fixture.window, id => id === 'work'
+      ? new Promise<void>(resolve => { finishRouting = resolve }) : undefined)
+    try {
+      const original = await manager.create('routed', 'https://example.com/original', null, 'personal')
+      const view = fixture.children[0]!
+      const switching = manager.switchProfile(original.id, 'work').catch(error => error)
+      if (later === 'new navigation') await manager.navigate(original.id, 'https://example.com/newer')
+      else await manager.switchProfile(original.id, 'personal')
+      finishRouting()
+      expect(await switching).toMatchObject({ message: expect.stringContaining('changed while its new Profile was being prepared') })
+      expect(fixture.children).toEqual([view])
+      expect(view.webContents.isDestroyed()).toBe(false)
+      expect(view.webContents.getURL()).toBe(later === 'new navigation' ? 'https://example.com/newer' : original.url)
     } finally { manager.dispose() }
   })
 

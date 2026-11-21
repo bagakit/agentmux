@@ -23,7 +23,8 @@ function Fixture() {
     <header className="recovery-fixture__header"><strong>Browser workface</strong><span>Original page and address are retained</span></header>
     <div className="recovery-fixture__layout">
       <section className="recovery-fixture__page" data-workbench-region-id={'region-' + selected}>
-        {surface?.kind === 'browser' ? <BrowserPane key={selected} tab={surface} visible /> : null}
+        {surface?.kind === 'browser' ? <BrowserPane key={selected} tab={surface} visible
+          onRegionClose={() => { void api.browser.close(surface.browserId) }} /> : null}
       </section>
       <aside className="recovery-fixture__sibling"><strong>Sibling work</strong><p>This draft remains available while the page reconnects.</p>
         <textarea aria-label="Sibling draft" defaultValue="Keep this sibling draft" />

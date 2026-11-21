@@ -190,12 +190,16 @@ it('rejects absent or invented required coverage without changing the original r
 })
 
 async function runDirectoryCli(socketPath: string, workspace?: string) {
+  return runBrowserCli(socketPath, ['targets', ...(workspace === undefined ? [] : ['--workspace', workspace])])
+}
+
+async function runBrowserCli(socketPath: string, command: string[]) {
   const cli = process.env.AGENTMUX_DIRECTORY_CLI
   if (!cli) throw new Error('The original Core CLI must be emitted before running the public consumer')
   return await new Promise<{ exit: number | null; pid: number | undefined; stdout: string; stderr: string }>((resolve, reject) => {
     const env = Object.fromEntries(['PATH', 'HOME', 'CODEX_HOME', 'TMPDIR'].filter(key => process.env[key]).map(key => [key, process.env[key]!]))
     env.AGENTMUX_RPC_ENDPOINT = 'unix:' + socketPath
-    const args = ['browser', 'targets', ...(workspace === undefined ? [] : ['--workspace', workspace])]
+    const args = ['browser', ...command]
     const child = spawn(process.execPath, [cli, ...args], { cwd: dirname(socketPath), env, stdio: ['ignore', 'pipe', 'pipe'] })
     fact('original-cli-process', { pid: child.pid, cli, args, endpoint: socketPath })
     let stdout = '', stderr = ''; child.stdout.on('data', bytes => { stdout += bytes }); child.stderr.on('data', bytes => { stderr += bytes })
@@ -228,6 +232,11 @@ it('reads the original Main directory through actual CLI while the Renderer brid
     const observed = objectCliReceipt(JSON.parse(partial.stdout)); expect(observed.ok).toBe(true)
     expect(observed.result.coverage).toBe('partial'); expect(observed.result.targets.map((row: { id: string }) => row.id)).toEqual(['live'])
     expect(execute).toHaveBeenCalledTimes(2)
+    const getOperation = vi.spyOn(f.manager, 'getOperation')
+    const inspected = await runBrowserCli(server.path, ['inspect', '--operation-id', 'original-unknown'])
+    expect(inspected.exit, inspected.stderr + inspected.stdout).toBe(0)
+    expect(objectCliReceipt(JSON.parse(inspected.stdout))).toMatchObject({ ok: true, result: { runOperation: null } })
+    expect(getOperation).toHaveBeenCalledExactlyOnceWith('original-unknown')
     expect(f.rendererBridge).not.toHaveBeenCalled()
     expect(wire.invoke).not.toHaveBeenCalled()
     const local = await wire.api!.browser.listTargets('workspace')

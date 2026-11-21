@@ -117,10 +117,43 @@ async function close(server: Server | undefined) {
   server.closeAllConnections()
   await new Promise<void>(done => server.close(() => done()))
 }
-const page = () => createServer((_request, response) => {
+const page = () => createServer((request, response) => {
+  if (request.url === '/slow-resource') return
   response.setHeader('content-type', 'text/html; charset=utf-8')
-  response.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Field notes — original page</title><h1>Original research page</h1><p>The same Browser can reload after this local service returns.</p><input value="Original page draft">')
+  const pending = request.url?.endsWith('/held') ? '<iframe src="/slow-resource" hidden></iframe>' : ''
+  response.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Field notes — original page</title><h1>Original research page</h1><p>The same Browser can reload after this local service returns.</p><input value="Original page draft">' + pending)
 })
+
+async function stopHeldNavigation(url: string, view: WebContentsView) {
+  win!.webContents.debugger.attach('1.3')
+  try {
+    for (const width of [1100, 430]) {
+      win!.setContentSize(width, 740)
+      const held = url + '/held'
+      await evaluate(`globalThis.agentmux.browser.navigate('recovery-original', ${JSON.stringify(held)})`)
+      await until(() => {
+        const navigation = manager!.target('recovery-original')!.navigation
+        return navigation?.loading && navigation.documentUrl === held && navigation.committedNavigationId === navigation.navigationId || false
+      }, 'the original document commits with an outstanding resource')
+      await until(async () => await evaluate('!!document.querySelector(\'button[aria-label="Stop loading"]:not(:disabled)\')') || false,
+        'Stop loading is reachable in the actual Browser toolbar')
+      await settle()
+      if (process.env.AGENTMUX_RECOVERY_IMAGES === '1') await writeFile(join(out, `stop-${width}-renderer.png`), (await win!.webContents.capturePage()).toPNG())
+      const before = manager!.target('recovery-original')!.navigation!
+      await click('Stop loading')
+      await until(() => manager!.target('recovery-original')!.navigation?.loading === false || false, 'Chromium stops loading')
+      assert.deepEqual(manager!.target('recovery-original')!.navigation, { ...before, loading: false })
+      assert.equal(views.get('recovery-original'), view)
+      assert.equal(await view.webContents.mainFrame.executeJavaScript('document.querySelector("input").value'), 'Original page draft')
+    }
+    receipt.cases.push({ name: 'stop-original-loading-at-normal-and-narrow-width' })
+  } finally {
+    win!.webContents.debugger.detach()
+  }
+  win!.setContentSize(1100, 740)
+  await evaluate(`globalThis.agentmux.browser.navigate('recovery-original', ${JSON.stringify(url)})`)
+  await until(() => view.webContents.getURL() === url && !view.webContents.isLoading() || false, 'return to the fixture page')
+}
 
 app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {
@@ -268,6 +301,7 @@ app.whenReady().then(async () => {
     siblingNavigation: manager!.targets().find(target => target.id === 'recovery-sibling')!.navigationId, url }
   receipt.initial = initial
   await inspectWithPausedRenderer()
+  await stopHeldNavigation(url, original)
   await close(pageServer)
   await evaluate('recoveryProof.reload()')
   await until(async () => (await facts()).recovery || false, 'actual failed HTTP recovery surface')

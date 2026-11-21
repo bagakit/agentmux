@@ -34,19 +34,19 @@ const ownerFiles = [
   'apps/desktop/src/renderer/src/components/BrowserAddressInput.tsx',
   'apps/desktop/src/renderer/src/components/BrowserRecoverySurface.tsx',
   'apps/desktop/src/renderer/src/styles/browser.css',
-  'apps/desktop/src/renderer/src/styles/browser-recovery-surface.css'
-]
-if (previewRestart) ownerFiles.push(
+  'apps/desktop/src/renderer/src/styles/browser-recovery-surface.css',
   'apps/desktop/src/main/browser-view-manager.ts',
-  'apps/desktop/src/main/browser-recovery-preview.ts',
   'apps/desktop/src/main/ipc.ts',
   'apps/desktop/src/main/ipc-sender-trust.ts',
   'apps/desktop/src/preload/index.ts',
-  'apps/desktop/src/shared/browser-recovery-preview.ts',
   'apps/desktop/src/shared/contracts.ts',
   'apps/desktop/src/renderer/src/lib/api.ts'
+]
+if (previewRestart) ownerFiles.push(
+  'apps/desktop/src/main/browser-recovery-preview.ts',
+  'apps/desktop/src/shared/browser-recovery-preview.ts'
 )
-const mainOnlyOwners = previewRestart ? ['apps/desktop/src/main/browser-view-manager.ts'] : []
+const mainOnlyOwners = ['apps/desktop/src/main/browser-view-manager.ts']
 const observedHead = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root }).toString().trim()
 const candidate = reuse?.candidate ?? observedHead
 if (reuse) {
@@ -240,7 +240,7 @@ try {
     } else {
       assert.equal(processResult.exitCode, 0, JSON.stringify(actual.failure)); assert.equal(actual.passed, true)
       if (label === 'baseline') assert.deepEqual(actual.cases.map(entry => entry.name), [
-        'browser-reads-with-paused-renderer', 'actual-http-failure', 'first-failure-without-cache',
+        'browser-reads-with-paused-renderer', 'stop-original-loading-at-normal-and-narrow-width', 'actual-http-failure', 'first-failure-without-cache',
         'edit-and-diagnosis', 'same-identity-retry'
       ], 'Each original recovery and independent discovery case ran')
       else assert.equal(actual.cases.length, label === 'preview-capture' ? 2 : 3, 'Nonempty actual cases all ran')
