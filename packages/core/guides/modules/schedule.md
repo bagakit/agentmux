@@ -40,7 +40,7 @@ file. Each entry is a local inline plugin `{id,version,schedules}` or a remote `
 ```
 
 Publish the remote resource as a UTF-8 JSON array of inline plugins. Each schedule declares
-`{id,title,description,defaultTiming,prompt,category?,version?}`. External definitions without a category
+`{id,title,description,defaultTiming,prompt,category?,version?,preview?}`. External definitions without a category
 appear under Scenarios. Use a unique plugin ID. The plugin version is the default definition version.
 A schedule can declare its own version and advance it independently when its task changes. The manifest contributes descriptions, recurring timing and prompts for the existing
 scheduler. The Host accepts explicit HTTPS addresses and HTTPS redirects, with up to 4 MiB per
@@ -52,6 +52,13 @@ subscription. On a failed refresh, the catalog reports the affected configuratio
 its last confirmed copy, including after a Host restart. To remove a resource, remove its entry
 from the configuration and refresh. Other configured sources and official definitions remain
 available.
+
+A schedule may supply `preview: {calendar?, image?}`. The calendar is rendered from the
+effective saved recurring rule or the offered default. An image is an inline
+`data:image/png;base64,` resource up to 48 KiB including its prefix and up to 512 × 512 pixels.
+Use `calendar: true` with an image to display both, or `calendar: false` for image-only.
+The renderer falls back to the rule when the image is absent or invalid. Preview metadata
+does not change the definition digest or its authorization.
 
 The official package publishes the same JSON resource. A catalog entry with
 `management: "mote-heartbeat"` leads to the original Mote's [quick preferences](mote.md#inspect-an-original-presence-and-heartbeat-arrangement).
