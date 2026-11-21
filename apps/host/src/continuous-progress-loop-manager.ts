@@ -9,7 +9,7 @@ import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressSched
 import { parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence } from '@agentmux/core/schedule-calendar'
 import { readContinuousProgressTaskSource, validateContinuousProgressTaskSource, decideGoalProgressSource, type GoalProgressReader, type GoalProgressRecord, type GoalProgressDecision } from './continuous-progress-task-source.js'
-import type { ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
+import { reconcileScheduleResult, type ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
 import { AGENT_SCHEDULE_CHECK_IN_GUIDANCE } from '@agentmux/core/schedule'
 import { decideCheckIn, type CheckInObservation } from './agent-schedule-check-in.js'
 import type { ContinuousProgressDefinitionReference, ContinuousProgressGuidanceAdoption } from '@agentmux/core'
@@ -626,19 +626,21 @@ export class ContinuousProgressLoopManager {
       const starting = this.started
       if (!starting) throw new AgentMuxError('The original Schedule owner is unavailable. Its results remain retained.', 'CONTROL_UNAVAILABLE')
       const signal = context?.signal ?? new AbortController().signal
+      const assertCurrent = async () => {
+        await context?.assertCurrent?.()
+        signal.throwIfAborted()
+      }
       await awaitUntilCancelled(() => starting, signal)
-      await context?.assertCurrent?.()
-      signal.throwIfAborted()
+      await assertCurrent()
       const loop = this.scheduler.get(reference.scheduleId)
       if (!loop?.subscription) throw new AgentMuxError('The original subscription is unknown at this Host.', 'UNKNOWN_SCHEDULE')
       if (reporter && (reporter.hostId !== loop.hostId || reporter.agentSessionId !== loop.agentSessionId))
         throw new AgentMuxError('Only the original Agent can report this input. The original Schedule remains available.', 'CONTROL_PERMISSION_DENIED')
-      if (!request || !reporter) {
-        const record = await this.store.readResult(reference)
-        await context?.assertCurrent?.()
-        signal.throwIfAborted()
-        return { record } as ScheduleResultMap[M]
-      }
+      const saved = await this.store.readResult(reference)
+      await assertCurrent()
+      if (!request || !reporter) return { record: saved } as ScheduleResultMap[M]
+      const publication = { ...request, definition: loop.subscription.definition.reference, author: reporter }
+      if (saved) return { record: reconcileScheduleResult(saved, publication), diskDurability: 'confirmed' } as ScheduleResultMap[M]
       const owner = this.futureInputs
       if (!owner?.readHistory)
         throw new AgentMuxError('The original scheduled input cannot be checked. Keep the same occurrence and result.', 'SCHEDULE_INPUT_SOURCE_UNCONFIRMED')
@@ -649,11 +651,7 @@ export class ContinuousProgressLoopManager {
       if (page.coverage !== 'recorded-inputs' || !input ||
           (input.delivery !== 'native-admitted' && input.delivery !== 'terminal-confirmed') || input.runId !== reporter.runId)
         throw new AgentMuxError('This result does not match a confirmed input of the original reporting Run. Inspect the original occurrence and retry the same report.', 'SCHEDULE_INPUT_SOURCE_UNCONFIRMED')
-      const record = await this.store.publishResult({ ...request, definition: loop.subscription.definition.reference,
-        author: reporter, publishedAt: this.now() }, async () => {
-        await context?.assertCurrent?.()
-        signal.throwIfAborted()
-      })
+      const record = await this.store.publishResult({ ...publication, publishedAt: this.now() }, assertCurrent)
       return { record, diskDurability: 'confirmed' } as ScheduleResultMap[M]
     }
     if (method === 'schedule.catalog') {

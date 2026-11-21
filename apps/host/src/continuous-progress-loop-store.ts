@@ -2,6 +2,7 @@ import { optionalInputEpoch } from '@agentmux/core/prompt-condition'
 import { join } from 'node:path'
 import { open, readFile, stat } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError, continuousProgressRequestDigest, durableWriteFile, parseScheduleResultRecord } from '@agentmux/core'
 import type { ContinuousProgressLoop, ScheduleOccurrenceReference, ScheduleResultRecord } from '@agentmux/core'
 
@@ -11,6 +12,15 @@ import { isAgentSchedule, parseGoalContinuationLoop, parseScheduleRecord, valida
 
 
 const FILE = 'continuous-progress-loops.json'
+
+/** The saved receipt qualifies a replay, including when a concurrent writer won the insert. */
+export function reconcileScheduleResult(saved: ScheduleResultRecord, request: Omit<ScheduleResultRecord, 'publishedAt'>): ScheduleResultRecord {
+  if (!isDeepStrictEqual(saved.author, request.author))
+    throw new AgentMuxError('The saved result belongs to the original reporting Run. Read its original occurrence.', 'SCHEDULE_INPUT_SOURCE_UNCONFIRMED')
+  if (!isDeepStrictEqual(saved.definition, request.definition) || !isDeepStrictEqual(saved.result, request.result))
+    throw new AgentMuxError('This occurrence already has a different result. Its original record is retained.', 'SCHEDULE_RESULT_CONFLICT')
+  return saved
+}
 
 /** Durable Host storage for loop configuration; renderer never owns scheduler truth. */
 export class ContinuousProgressLoopStore {
@@ -70,10 +80,8 @@ export class ContinuousProgressLoopStore {
       db.prepare('INSERT INTO occurrence_results (key, body) VALUES (?, ?) ON CONFLICT(key) DO NOTHING')
         .run(continuousProgressRequestDigest(record.reference), JSON.stringify(record))
       const saved = this.getResult(db, record.reference)
-      if (!saved || continuousProgressRequestDigest([saved.author, saved.definition, saved.result]) !==
-          continuousProgressRequestDigest([record.author, record.definition, record.result]))
-        throw new AgentMuxError('This occurrence already has a different result. Its original record is retained.', 'SCHEDULE_RESULT_CONFLICT')
-      return saved
+      if (!saved) throw new AgentMuxError('The original result could not be read after saving. Check the same occurrence.', 'SCHEDULE_RESULT_STORAGE_INVALID')
+      return reconcileScheduleResult(saved, record)
     } finally { db.close() }
   }
 
