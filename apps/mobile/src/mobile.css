@@ -415,7 +415,7 @@ button:disabled { opacity: .5; cursor: default; }
 .mobile-notice__body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mobile-notice__body > p:first-child { margin-top: 0; }
 .mobile-notice__body > p:last-child { margin-bottom: 0; }
-.mobile-notice .mobile-notice__dismiss { display: inline-flex; flex: 0 0 44px; align-items: center; justify-content: center; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: var(--mobile-radius-sm); background: transparent; color: var(--text-muted); }
+.mobile-notice .mobile-notice__dismiss { display: inline-flex; flex: 0 0 44px; align-items: center; justify-content: center; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: var(--mobile-radius-sm); background: transparent; color: var(--text-muted); font-size: var(--fs-meta); }
 @media (hover: hover) { .mobile-notice .mobile-notice__dismiss:hover { color: var(--text); background: var(--surface-2); } }
 .mobile-notice-settings p { color: var(--text-muted); font-size: var(--fs-body); line-height: 1.6; }
 

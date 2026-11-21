@@ -550,6 +550,10 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   const primaryHeader = workspaceVisible && current.inlineHeader
   const sessionBackLabel = showGoalWork && workface.panel === 'terminal' ? '返回终端' : showGoalWork || workface.panel === 'terminal' ? '返回对话'
     : moteConversation && threadDetail ? '返回 Threads' : `返回 ${pageName}`
+  const openConversationActions = (trigger: HTMLButtonElement) => {
+    sheetFocus.current = trigger
+    setSheet('actions')
+  }
   const menuButton = <button type="button" className="mobile-header-menu mobile-settings-button" onClick={event => {
     sheetFocus.current = event.currentTarget
     setSheet(workspaceVisible ? 'settings' : 'connection')
@@ -614,6 +618,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
   }, [teamReading.team, moteTarget, moteDialogue.page?.main, moteDialogue.unavailable])
   const beginMoteRound = () => {
     if (!teamSpaceId) return
+    sheetFocus.current = null
     navigationRevision.current++; setMoteHistory(null); setMoteStart({ spaceId: teamSpaceId, mode: 'new' }); setMoteDirectAgent(false)
     setMoteView({ spaceId: teamSpaceId, section: 'discussion', detail: false }); setWorkface(value => ({ ...value, panel: 'conversation' })); setSheet(null)
   }
@@ -712,12 +717,12 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           : <div className="mobile-session-identity">{sessionHeading}</div>}
         <div ref={setConversationToolsTarget} className="mobile-session-tool-slot" hidden={!conversationVisible || welcomeVisible || historyVisible} />
         {workface.selectedSessionId && !welcomeVisible && !historyVisible && terminalToggle}
-        {!welcomeVisible && !historyVisible && workface.selectedSessionId ? <IconButton className="mobile-icon-button mobile-session-actions" aria-label="当前对话操作" aria-description={conversationStatusLabel ?? undefined} data-conversation-status={conversationStatusMark} ref={sessionActionsButton} onClick={() => setSheet('actions')}><ThemeActionMoreIcon size={18} /></IconButton> : menuButton}
+        {!welcomeVisible && !historyVisible && workface.selectedSessionId ? <IconButton className="mobile-icon-button mobile-session-actions" aria-label="当前对话操作" aria-description={conversationStatusLabel ?? undefined} data-conversation-status={conversationStatusMark} ref={sessionActionsButton} onClick={event => openConversationActions(event.currentTarget)}><ThemeActionMoreIcon size={18} /></IconButton> : menuButton}
       </div> : <>
         {menuButton}
         {showSession && objectIdentity?.mote ? <button className="mobile-mote-heading" aria-label={`${objectIdentity.name} · 查看身份与状态`} onClick={() => openProfile(objectIdentity)}><MobileIdentity identity={objectIdentity} session={selected} client={client} connected={connected} size={38} visible={exposed} /></button>
           : workspaceVisible ? <div className="mobile-brand"><BrandIcon icon={hostAppearance.appIcon} className="mobile-brand-icon" size={24} /><span>AgentMux</span></div> : <span />}
-        {workspaceVisible && current.session ? <div className="mobile-session-header-actions"><div ref={setConversationToolsTarget} className="mobile-session-tool-slot" hidden={!conversationVisible || welcomeVisible || historyVisible} />{terminalToggle}<IconButton className="mobile-icon-button mobile-session-actions" aria-label="当前对话操作" aria-description={conversationStatusLabel ?? undefined} data-conversation-status={conversationStatusMark} ref={sessionActionsButton} onClick={() => setSheet('actions')}><ThemeActionMoreIcon size={20} /></IconButton></div> : <span className="mobile-header-spacer" />}
+        {workspaceVisible && current.session ? <div className="mobile-session-header-actions"><div ref={setConversationToolsTarget} className="mobile-session-tool-slot" hidden={!conversationVisible || welcomeVisible || historyVisible} />{terminalToggle}<IconButton className="mobile-icon-button mobile-session-actions" aria-label="当前对话操作" aria-description={conversationStatusLabel ?? undefined} data-conversation-status={conversationStatusMark} ref={sessionActionsButton} onClick={event => openConversationActions(event.currentTarget)}><ThemeActionMoreIcon size={20} /></IconButton></div> : <span className="mobile-header-spacer" />}
       </>}
     </header>}
     {moteContext && teamSpaceId ? <MobileMoteContext tabsId={moteTabsId} variant={moteContext} team={team} issue={teamReading.issue} noticeRef={setMoteNoticeTarget}
@@ -824,16 +829,15 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
     <Dialog.Root open={sheet !== null && sheet !== 'create'} onOpenChange={open => { if (!open) setSheet(null) }}>
       <Dialog.Portal container={platform.overlayContainer()}><Dialog.Overlay className={sheet === 'settings' ? 'mobile-drawer-backdrop' : `mobile-sheet-backdrop${positionOverlay ? ' mobile-sheet-backdrop--underlay' : ''}`} /><Dialog.Content className={sheet === 'settings' ? 'mobile-drawer' : `mobile-sheet${sheet === 'agent' || sheet === 'actions' ? ' mobile-sheet--agent' : sheet === 'groups' ? ' mobile-sheet--mote-groups' : ''}${positionOverlay ? ' mobile-sheet--underlay' : ''}`} aria-describedby="mobile-sheet-description" onCloseAutoFocus={event => {
         const target = sheetFocus.current
-        if (target) {
-          sheetFocus.current = null
-          if (target.isConnected && !target.closest('[hidden], [inert]')) {
+        sheetFocus.current = null
+        const original = composeAfterClose.current
+        if (!original) {
+          if (target?.isConnected && !target.closest('[hidden], [inert]')) {
             event.preventDefault()
             target.focus({ preventScroll: true })
           }
           return
         }
-        const original = composeAfterClose.current
-        if (!original) return
         composeAfterClose.current = null
         event.preventDefault()
         const current = composeScope.current
@@ -894,7 +898,7 @@ function MobileAppContent({ client, connection, platform: basePlatform, native =
           {moteConversation && !moteDirectAgent && moteDialogue.page?.main.status === 'ready' && moteDialogue.page.main.current && <button type="button" className="mobile-menu-row" aria-label="新一轮" onClick={beginMoteRound}><ThemeObjectConversationIcon size={20} /><span>新一轮<small>旧对话保留，继续同一个 Mote</small></span></button>}
           <Dialog.Description id="mobile-sheet-description">{sessionTitle ?? 'Agent'} · {objectIdentity?.project ?? '项目未确认'}</Dialog.Description>
           {conversationStatus && <MobileConversationStatusDetails status={conversationStatus} onConnection={() => setSheet('connection')} />}
-          {workface.selectedSessionId && <button type="button" className="mobile-menu-row mobile-goal-menu-entry" aria-label="目标与结果" onClick={event => { showConversationGoals(sessionActionsButton.current ?? event.currentTarget); setSheet(null) }}><ThemeObjectGoalIcon size={18} /><span>目标与结果</span></button>}
+          {workface.selectedSessionId && <button type="button" className="mobile-menu-row mobile-goal-menu-entry" aria-label="目标与结果" onClick={event => { sheetFocus.current = null; showConversationGoals(sessionActionsButton.current ?? event.currentTarget); setSheet(null) }}><ThemeObjectGoalIcon size={18} /><span>目标与结果</span></button>}
           {native && selected && !showGoalWork && workface.panel !== 'terminal' && <button className="mobile-menu-row" aria-label="撰写消息" onClick={() => { composeAfterClose.current = { client, sessionId: selected.agentSessionId }; setSheet(null) }}><ThemeActionComposeIcon size={17} /><span>撰写消息</span></button>}
           {workface.selectedSessionId && <MobileAgentActions client={conversationClient} agentSessionId={workface.selectedSessionId} connected={connected} copyText={platform.copyText} />}
           <button type="button" className="mobile-menu-row mobile-sheet-app-menu" aria-label="手机设置、提醒与诊断" onClick={() => setSheet('settings')}><ThemeActionMenuIcon size={18} /><span>手机设置、提醒与诊断<small>{label}{notices?.hasDismissed ? ' · 有已收起的提醒' : ''}</small></span><ThemeNavigationSubmenuIcon size={16} /></button>
