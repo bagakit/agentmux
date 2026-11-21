@@ -242,6 +242,14 @@ The shortest assignment-to-thread path uses the existing public owners:
    dispatch or linking is unknown, inspect the same original operation before deciding;
    never create a replacement or repeat input to repair an observation.
 
+When this Mote owns a work Thread whose Agent should run in a particular Project, use
+`space mote dialogue handson open --help`. Supply the exact Mote target, confirmed
+Project/Zone/display Group, Executor, title, first task and one operation ID. The Mote
+Thread and original project workface refer to the same AgentSession. Read `handson list`
+with that Mote and operation ID after an unknown reply. Explicit `continue` uses the
+retained intent. `handson origins` reads the Mote Thread relations for the exact Agent
+from the original owner. Opening a Work Thread does not change the Mote Main role.
+
 Users may talk directly to members. For an existing member, an explicit human input from
 its confirmed Mote workface can carry a Host-verified coordination observation to the main
 Agent bound at submission. Read the original observation with amux agent input observation

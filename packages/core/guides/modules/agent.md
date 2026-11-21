@@ -335,12 +335,16 @@ saves do not claim Provider-native title synchronization or Agent health.
 
 ## Continue an accepted Agent promotion
 
-New Promotion, Handson and transfer use the shared Takeover workflow. For an
+New Promotion and transfer use the shared Takeover workflow. For an
 ordinary Agent's Promotion, prefer an existing Mote. The new Agent takes over
 the work in a Thread inside the chosen Mote. The original Agent, Session and
 workface stay where they are. For a newly prepared Mote, the original initial
 Main can be set up with the same Takeover request. Read `agent open --help`
 and `space --skill` for the exact source, destination and Main input.
+
+To start a Project Agent as a Handson Thread of a Mote, use
+`space mote dialogue handson open --help`. The Thread and the project entry share
+one AgentSession. This Mote work request has its own operation and receipt.
 
 `agent promote inspect --input FILE|-` retains the original accepted record for
 `{"target":{"hostId":"HOST","agentSessionId":"SID"},"operationId":"ORIGINAL"}`.
