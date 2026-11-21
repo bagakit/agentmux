@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
-import { TextInput } from '@agentmux/client-ui/input'
+import { SearchInput } from '@agentmux/client-ui/input'
+import devicesArt from '@agentmux/client-ui/brand/illustrations/concepts/mesh-relay.jpg'
 import type { NodeResourceSample } from '@agentmux/core/node-publishing'
 import type { HostRouteEdge } from '@agentmux/core/host-route'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -21,8 +22,13 @@ const when = (at: number) => new Date(at).toLocaleTimeString()
 const uptime = (n: number) => n >= 86400 ? `${Math.floor(n / 86400)}d ${Math.floor(n % 86400 / 3600)}h` : `${Math.floor(n / 3600)}h ${Math.floor(n % 3600 / 60)}m`
 const noRelayEdges: readonly HostRouteEdge[] = []
 const noDevices: readonly SavedDevice[] = []
-function Measurement({ label, value, ratio, note }: { label: string; value: string; ratio?: number | undefined; note?: string | undefined }) {
-  return <div className="cluster-machine-meter"><span>{label}</span><div className="cluster-machine-meter__track" aria-hidden="true">{ratio !== undefined ? <i style={{ width: `${Math.max(0, Math.min(100, ratio))}%` }} /> : null}</div><strong>{value}</strong>{note ? <small>{note}</small> : null}</div>
+function Measurement({ id, label, ratio, value }: { id: string; label: string; ratio: number | undefined; value: string }) {
+  return <span id={id} className="cluster-machine-meter" data-observed={ratio !== undefined}>
+    <span className="cluster-machine-meter__label">{label}</span><strong>{value}</strong>
+    {ratio === undefined ? null : <span className="cluster-machine-meter__track" aria-hidden="true">
+      <i style={{ width: `${Math.max(0, Math.min(100, ratio))}%` }} />
+    </span>}
+  </span>
 }
 
 export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices = noDevices, relayIssue, active, onAddDevice, onShareDevice, addDeviceContent, onConnections, onRefreshRoutes }: {
@@ -37,6 +43,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
 }) {
   const [rows, setRows] = useState<Record<string, Row>>({}), latest = useRef(rows); latest.current = rows
   const request = useRef<(hostId?: string) => void>(() => {})
+  const [expandedId, setExpandedId] = useState<string>()
   const [query, setQuery] = useState(''), [filter, setFilter] = useState<'all' | 'observed' | 'attention'>('all')
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden')
   const section = useRef<HTMLElement>(null)
@@ -157,25 +164,46 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
     return fields.some(field => field.toLocaleLowerCase().includes(needle)) && inFilter(item)
   })
   return <section ref={section} className="cluster-machines" id="cluster-machine-resources" tabIndex={-1} aria-label="Cluster machine resources" data-settings-field="mesh-machines">
-    <header className="cluster-machines-heading">
-      <div className="cluster-machines-coverage" role="status">{observed} / {machines.length} sampled <span>· Saved connections</span></div>
-      <div className="cluster-machines-actions">
-        <TextInput type="search" aria-label="Filter saved devices" value={query} onChange={event => setQuery(event.target.value)} placeholder="Find a device" />
-        <Button type="button" disabled={reading} onClick={() => { onRefreshRoutes?.(); request.current() }}>{reading ? 'Reading resources…' : 'Refresh resources'}</Button>
-        {onShareDevice ? <Button type="button" onClick={onShareDevice}>Share this device</Button> : null}
-        {onAddDevice ? <Button type="button" className="cluster-add-device" data-slot="add-device" aria-expanded={Boolean(addDeviceContent)} onClick={onAddDevice}>Add device</Button> : null}
+    <header className="cluster-machines-hero">
+      <img src={devicesArt} alt="" width="1100" height="619" draggable={false} />
+      <div className="cluster-machines-hero__content">
+        <strong>{machines.length} {machines.length === 1 ? 'device' : 'devices'}</strong>
+        <span className="cluster-machines-coverage" role="status">{observed} / {machines.length} sampled</span>
+        {onAddDevice || onShareDevice ? <div className="cluster-machines-hero__actions">
+          {onAddDevice ? <Button variant="primary" className="cluster-add-device" aria-expanded={Boolean(addDeviceContent)} onClick={onAddDevice}>
+            <SemanticIcon name="action.add-item" size={14} /> Add device
+          </Button> : null}
+          {onShareDevice ? <Button onClick={onShareDevice}>Share this device</Button> : null}
+        </div> : null}
       </div>
     </header>
     {addDeviceContent}
-    {relayIssue ? <details className="field-hint"><summary>Saved Relay routes could not be read.</summary>{relayIssue}</details> : null}
-    <div className="cluster-machines-toolbar" role="group" aria-label="Machine status filter">{(['all', 'observed', 'attention'] as const).map(value => <button type="button" className="small-button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{value === 'all' ? 'All hosts' : value === 'observed' ? 'With samples' : 'Needs attention'}</button>)}</div>
-    {shown.length ? <div className="cluster-machines-column-headings" aria-hidden="true"><span>Device / saved connection</span><span>CPU</span><span>Memory</span><span>Storage</span><span>Sample</span><span /></div> : null}
-    <div className="cluster-machines-grid">{shown.map(({ machine, row }) => <MachineCard key={machine.id} machine={machine} row={row} onRefresh={() => request.current(machine.id)} onConnections={onConnections} />)}</div>
-    {!shown.length ? <p className="cluster-machines-empty">{machines.length ? `No saved devices match this filter. ${machines.length} saved connections remain available.` : 'No saved connections yet.'}{needle ? <> <Button type="button" onClick={() => setQuery('')}>Clear filter</Button></> : null}</p> : null}
+    {relayIssue ? <details className="cluster-machines-route-issue field-hint"><summary>Saved Relay routes could not be read.</summary>{relayIssue}</details> : null}
+    <div className="cluster-machines-directory">
+      <div className="cluster-machines-tools">
+        <div className="cluster-machines-toolbar" role="group" aria-label="Machine status filter">
+          {(['all', 'observed', 'attention'] as const).map(value => <button type="button" key={value} aria-pressed={filter === value}
+            onClick={() => setFilter(value)}>{value === 'all' ? 'All devices' : value === 'observed' ? 'With samples' : 'Needs attention'}</button>)}
+        </div>
+        <div className="cluster-machines-actions">
+          <SearchInput aria-label="Filter saved devices" clearLabel="Clear device search" value={query} onValueChange={setQuery} placeholder="Find a device" />
+          <Button disabled={reading} onClick={() => { onRefreshRoutes?.(); request.current() }}>{reading ? 'Reading resources…' : 'Refresh resources'}</Button>
+        </div>
+      </div>
+      {shown.length ? <div className="cluster-machines-column-headings" aria-hidden="true"><span>Device</span><span>CPU</span><span>Memory</span><span>Storage</span><span>Resource status</span></div> : null}
+      <div className="cluster-machines-grid">{shown.map(({ machine, row }) => <MachineCard key={machine.id} machine={machine} row={row}
+        expanded={expandedId === machine.id} onToggle={() => setExpandedId(current => current === machine.id ? undefined : machine.id)}
+        onRefresh={() => request.current(machine.id)} onConnections={onConnections} />)}</div>
+      {!shown.length ? <p className="cluster-machines-empty">{machines.length ? `No saved devices match this filter. ${machines.length} saved connections remain available.` : 'No saved connections yet.'}{needle ? <> <Button type="button" onClick={() => setQuery('')}>Clear filter</Button></> : null}</p> : null}
+    </div>
   </section>
 }
-function MachineCard({ machine, row, onRefresh, onConnections }: { machine: ClusterMachine; row?: Row | undefined; onRefresh: () => void; onConnections?: ((hostId: string) => void) | undefined }) {
+function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnections }: {
+  machine: ClusterMachine; row?: Row | undefined; expanded: boolean; onToggle(): void; onRefresh(): void
+  onConnections?: ((hostId: string) => void) | undefined
+}) {
   const { host, relay, label } = machine
+  const detailsId = useId()
   const [opening, setOpening] = useState(false), [openIssue, setOpenIssue] = useState('')
   const primaryLink = machine.devices[0]?.routes[0]?.url
   function hostTarget(connection: Extract<HostConfig, { kind: 'ssh' }>) {
@@ -200,45 +228,92 @@ function MachineCard({ machine, row, onRefresh, onConnections }: { machine: Clus
   const volume = sample?.filesystem.state === 'available' ? sample.filesystem.value : undefined
   const cpu = point?.hostCpu
   const details = sample ? [sample.cpu, sample.memory, sample.filesystem, sample.system, sample.process].filter(value => value.state === 'unavailable') : []
-  return <article className="cluster-machine" data-cluster-host={host?.id ?? machine.id}>
+  const memoryUsed = memory ? 100 * (1 - memory.freeBytes / memory.totalBytes) : undefined
+  const storageUsed = volume && volume.totalBytes > 0 ? 100 * (1 - volume.availableBytes / volume.totalBytes) : undefined
+  const hostIssue = row?.issue ?? (reply?.status === 'unavailable' ? reply.message : undefined)
+  const attention = Boolean(hostIssue || reply?.status === 'withheld' || partial)
+  const source = row?.read?.access === 'private' ? 'Private owner view' : row?.read?.access === 'published' ? 'Published resources' : 'Not observed'
+  const reading = row?.phase === 'reading' || row?.phase === 'queued'
+  return <article className="cluster-machine" data-cluster-host={host?.id ?? machine.id} data-expanded={expanded}>
     <div className="cluster-machine-row">
-      <div className="cluster-machine-identity"><HostIcon kind={host?.kind ?? 'ssh'} size={17} /><div><h4>{label}</h4><span>{host?.kind === 'local' ? 'Local' : reply ? 'Connection verified' : 'Saved device'}</span></div></div>
-      <Measurement label="Host CPU" value={cpu == null ? '—' : `${cpu.toFixed(1)}%`} ratio={cpu ?? undefined} note={sample?.cpu.state === 'unavailable' ? 'CPU source unavailable' : sample && cpu == null ? 'Waiting for a compatible CPU interval' : undefined} />
-      <Measurement label="Memory" value={memory ? `${Math.round(100 * (1 - memory.freeBytes / memory.totalBytes))}%` : '—'} ratio={memory ? 100 * (1 - memory.freeBytes / memory.totalBytes) : undefined} note={memory ? `${bytes(memory.totalBytes - memory.freeBytes)} / ${bytes(memory.totalBytes)}` : sample?.memory.state === 'unavailable' ? 'Memory source unavailable' : undefined} />
-      <Measurement label="Storage volume" value={volume && volume.totalBytes > 0 ? `${Math.round(100 * (1 - volume.availableBytes / volume.totalBytes))}%` : '—'} ratio={volume && volume.totalBytes > 0 ? 100 * (1 - volume.availableBytes / volume.totalBytes) : undefined} note={volume ? `${bytes(volume.availableBytes)} available / ${bytes(volume.totalBytes)}` : sample?.filesystem.state === 'unavailable' ? 'Volume source unavailable' : undefined} />
-      <div className="cluster-machine-sample"><strong className="cluster-machine-state" data-state={row?.phase ?? 'unknown'}>{state}</strong>
-        {sample ? <small>{stale ? 'Last confirmed ' : ''}{when(sample.observedAt)}{sample.system.state === 'available' ? ` · Up ${uptime(sample.system.value.uptimeSeconds)}` : ''}</small> : null}
-        {connected && reply?.status === 'withheld' && row?.completedAt ? <small>Checked {when(row.completedAt)}</small> : null}
+      <button type="button" className="cluster-machine-disclosure" aria-label={`Details for ${label}`}
+        aria-expanded={expanded} aria-controls={detailsId}
+        aria-describedby={`${detailsId}-cpu ${detailsId}-memory ${detailsId}-storage ${detailsId}-status`} onClick={onToggle}>
+        <span className="cluster-machine-identity">
+          <span className="cluster-machine-icon" data-local={host?.kind === 'local'}><HostIcon kind={host?.kind ?? 'ssh'} size={17} /></span>
+          <span><strong>{label}</strong><small>{host?.kind === 'local' ? 'This device' : reply ? 'Connection verified' : 'Saved device'}</small></span>
+        </span>
+        <Measurement id={detailsId + '-cpu'} label="CPU" value={cpu == null ? '—' : `${cpu.toFixed(1)}%`} ratio={cpu ?? undefined} />
+        <Measurement id={detailsId + '-memory'} label="Memory" value={memoryUsed === undefined ? '—' : `${Math.round(memoryUsed)}%`} ratio={memoryUsed} />
+        <Measurement id={detailsId + '-storage'} label="Storage" value={storageUsed === undefined ? '—' : `${Math.round(storageUsed)}%`} ratio={storageUsed} />
+        <span id={detailsId + '-status'} className="cluster-machine-sample">
+          <strong className="cluster-machine-state" data-state={row?.phase ?? 'unknown'} data-tone={attention ? 'attention' : sample && !stale ? 'confirmed' : 'neutral'}>{state}</strong>
+          {sample ? <small>{stale ? 'Last confirmed ' : ''}{when(sample.observedAt)}</small> : null}
+          {connected && reply?.status === 'withheld' && row?.completedAt ? <small>Checked {when(row.completedAt)}</small> : null}
+        </span>
+        <SemanticIcon className="cluster-machine-chevron" name="navigation.disclosure" size={14} aria-hidden="true" />
+      </button>
+      <div className="cluster-machine-action">
+        {target ? <Button className="cluster-machine-manage" aria-label={`Remote View for ${label}`} disabled={opening} onClick={() => void openRemoteView(target)}>{opening ? 'Opening…' : 'Remote View'}</Button>
+          : host && onConnections ? <Button className="cluster-machine-manage" aria-label={`Manage ${label}`} onClick={() => onConnections(host.id)}>Manage</Button> : null}
       </div>
-      {target ? <Button type="button" className="cluster-machine-manage" aria-label={`Remote View for ${label}`} disabled={opening} onClick={() => void openRemoteView(target)}>{opening ? 'Opening…' : 'Remote View'}</Button>
-        : host && onConnections ? <Button type="button" className="cluster-machine-manage" aria-label={`Manage ${label}`} onClick={() => onConnections(host.id)}>Manage</Button> : <span />}
     </div>
     {openIssue && <p className="settings-inline-error cluster-machine-error" role="status"><strong>{label}</strong> · {openIssue}</p>}
-    <details className="cluster-machine-details"><summary title="Connection and sample details" aria-label={`Sample details for ${label}`}><SemanticIcon name="navigation.disclosure" size={13} aria-hidden="true" /></summary>
-      {reply?.status === 'withheld' ? <p>This node does not publish system resources.</p> : null}
-      {row?.issue || reply?.status === 'unavailable' ? <p>{row?.issue ?? (reply?.status === 'unavailable' ? reply.message : '')}</p> : null}
-      <dl>{host ? <><dt>Saved Host</dt><dd>{host.id}</dd></> : null}{relay ? <><dt>Relay edge</dt><dd>{relay.label}{connected ? ' · Relay connected' : ''}</dd></> : null}<dt>Runtime</dt><dd>{reply?.node.runtimeId ?? 'Not confirmed'}</dd><dt>Owner instance</dt><dd>{reply?.node.ownerInstanceId ?? 'Not confirmed'}</dd><dt>Source</dt><dd>{row?.read?.access === 'private' ? 'Private owner view' : row?.read?.access === 'published' ? 'Published resources' : 'Not observed'}</dd>
-        <dt>Core process</dt><dd>{sample?.processId ?? 'Not observed'}</dd><dt>Core memory</dt><dd>{sample?.process.state === 'available' ? `${(sample.process.value.rssBytes / 1024 ** 2).toFixed(1)} MiB RSS` : 'Not observed'}</dd>
-        <dt>System</dt><dd>{sample?.system.state === 'available' ? `${sample.system.value.platform} · ${sample.system.value.architecture}` : 'Not observed'}</dd>
-        <dt>Checked</dt><dd>{row?.completedAt ? when(row.completedAt) : 'Not observed'}</dd></dl>
-      {row?.read?.privateIssue ? <p>Private read: {row.read.privateIssue}</p> : null}
-      {row?.read?.hostIssue ? <p>Saved Host read: {row.read.hostIssue}</p> : null}
-      {details.map((value, index) => <p key={index}>{value.state === 'unavailable' ? value.message : ''}</p>)}
-      <div className="cluster-machine-footer"><Button type="button" disabled={row?.phase === 'reading' || row?.phase === 'queued'} onClick={onRefresh} aria-label={`Refresh ${label}`}>Refresh this machine</Button></div>
-      <div className="cluster-machine-paths">
-        {machine.hosts.map(connection => <div className="cluster-machine-path" key={connection.id}>
-          {onConnections ? <Button type="button" data-manage-connection={connection.id} aria-label={`Manage ${connection.label}`}
-            onClick={() => onConnections(connection.id)}>{hostConnectionSummary(connection)}</Button> : null}
-          {connection.kind === 'ssh' && (connection !== host || primaryLink) ? <Button type="button" disabled={opening}
-            onClick={() => void openRemoteView(hostTarget(connection))}>Remote View via {hostTransportLabel(connection)}</Button> : null}
-        </div>)}
-        {machine.relays.map(connection => <div key={connection.edgeId} className="cluster-machine-path"><span>Relay · {connection.label}</span>
-          {connection !== relay || host || primaryLink ? <Button type="button" disabled={opening}
-            onClick={() => void openRemoteView({ relayEdgeId: connection.edgeId, expectedRuntimeId: connection.runtimeId })}>Remote View</Button> : null}
-        </div>)}
-      </div>
-      {machine.devices.flatMap(device => device.routes.map(route => <Button type="button" key={route.url} disabled={opening}
-        onClick={() => void openRemoteView(route.url)}>Remote View via {route.gateway}</Button>))}
-    </details>
+    <div id={detailsId} className="cluster-machine-details" hidden={!expanded}>
+      {expanded && <>
+        <div className="cluster-machine-detail-grid">
+          <section aria-label="Connections">
+            <h4>Connections</h4>
+            <ul className="cluster-machine-paths">
+              {machine.hosts.map(connection => <li className="cluster-machine-path" key={connection.id}>
+                <span><strong>{hostTransportLabel(connection)}</strong><small>{hostConnectionSummary(connection)}</small></span>
+                <div className="cluster-machine-path-actions">
+                  {onConnections ? <Button data-manage-connection={connection.id} aria-label={`Manage ${connection.label}`} onClick={() => onConnections(connection.id)}>Manage</Button> : null}
+                  {connection.kind === 'ssh' && (connection !== host || primaryLink) ? <Button disabled={opening}
+                    onClick={() => void openRemoteView(hostTarget(connection))}>Remote View via {hostTransportLabel(connection)}</Button> : null}
+                </div>
+              </li>)}
+              {machine.relays.map(connection => <li className="cluster-machine-path" key={connection.edgeId}>
+                <span><strong>Relay</strong><small>{connection.label}{connected === connection.edgeId ? ' · Relay connected' : ''}</small></span>
+                {connection !== relay || host || primaryLink ? <Button disabled={opening}
+                  onClick={() => void openRemoteView({ relayEdgeId: connection.edgeId, expectedRuntimeId: connection.runtimeId })}>Remote View</Button> : null}
+              </li>)}
+              {machine.devices.flatMap(device => device.routes.map(route => <li key={route.url} className="cluster-machine-path">
+                <span><strong>Relay access link</strong><small>{route.gateway}</small></span>
+                {route.url !== primaryLink ? <Button disabled={opening} onClick={() => void openRemoteView(route.url)}>Remote View</Button> : null}
+              </li>))}
+            </ul>
+          </section>
+          <section aria-label="Resources">
+            <header className="cluster-machine-resource-heading"><h4>Resources</h4>
+              <Button disabled={reading} onClick={onRefresh} aria-label={`Refresh ${label}`}>{reading ? 'Reading…' : 'Refresh'}</Button></header>
+            {reply?.status === 'withheld' ? <p>This device does not publish system resources.</p> : null}
+            {hostIssue ? <p className="cluster-machine-detail-issue">{hostIssue}</p> : null}
+            {sample ? <dl className="cluster-machine-facts">
+              <dt>CPU</dt><dd>{cpu != null ? `${cpu.toFixed(1)}%` : sample.cpu.state === 'unavailable' ? 'CPU source unavailable' : 'Waiting for a compatible CPU interval'}</dd>
+              <dt>Memory</dt><dd>{memory ? `${bytes(memory.totalBytes - memory.freeBytes)} of ${bytes(memory.totalBytes)} used` : 'Memory source unavailable'}</dd>
+              <dt>Storage</dt><dd>{volume ? `${bytes(volume.availableBytes)} available of ${bytes(volume.totalBytes)}` : 'Volume source unavailable'}</dd>
+              <dt>System</dt><dd>{sample.system.state === 'available' ? `${sample.system.value.platform} · ${sample.system.value.architecture} · Up ${uptime(sample.system.value.uptimeSeconds)}` : 'System source unavailable'}</dd>
+              <dt>Sample</dt><dd>{when(sample.observedAt)} · {source}</dd>
+            </dl> : reply?.status !== 'withheld' && !hostIssue ? <p>No resource sample available yet.</p> : null}
+          </section>
+        </div>
+        <details className="cluster-machine-diagnostics">
+          <summary>Technical details</summary>
+          <dl className="cluster-machine-facts">
+            {host ? <><dt>Saved Host</dt><dd><code>{host.id}</code></dd></> : null}
+            <dt>Runtime</dt><dd><code>{reply?.node.runtimeId ?? 'Not confirmed'}</code></dd>
+            <dt>Owner instance</dt><dd><code>{reply?.node.ownerInstanceId ?? 'Not confirmed'}</code></dd>
+            <dt>Source</dt><dd>{source}</dd>
+            <dt>Core process</dt><dd>{sample?.processId ?? 'Not observed'}</dd>
+            <dt>Core memory</dt><dd>{sample?.process.state === 'available' ? `${(sample.process.value.rssBytes / 1024 ** 2).toFixed(1)} MiB RSS` : 'Not observed'}</dd>
+            <dt>Checked</dt><dd>{row?.completedAt ? when(row.completedAt) : 'Not observed'}</dd>
+          </dl>
+          {row?.read?.privateIssue ? <p>Private read: {row.read.privateIssue}</p> : null}
+          {row?.read?.hostIssue ? <p>Saved Host read: {row.read.hostIssue}</p> : null}
+          {details.map((value, index) => <p key={index}>{value.state === 'unavailable' ? value.message : ''}</p>)}
+        </details>
+      </>}
+    </div>
   </article>
 }
