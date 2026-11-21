@@ -384,7 +384,8 @@ it('does not retain the old profile in a partial result from the same Executor I
   const fresh = catalog(input)
   fresh.sessions[0] = { ...fresh.sessions[0]!, title: 'New profile conversation', source: { ...fresh.sessions[0]!.source,
    nativeHandle: { ...fresh.sessions[0]!.source.nativeHandle, sessionId: 'new-profile-id', transcriptPath: _tail_fixturePath('new-profile/thread.jsonl') } } }
-  return { ...fresh, issues: [{ code: 'PARTIAL', message: 'Another source within the new profile is unavailable' }] }
+  return { ...fresh, executorSource: { configRevision: 'b'.repeat(64) },
+   issues: [{ code: 'PARTIAL', message: 'Another source within the new profile is unavailable' }] }
  })
  await act(async () => useAppStore.setState({ config: { ...config, executors: { codex: { ...config.executors.codex!, env: { PROFILE_HOME: '/new-profile' } } } } }))
  const options = [...document.querySelectorAll('[role=option]')]
