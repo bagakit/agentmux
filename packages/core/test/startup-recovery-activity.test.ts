@@ -152,7 +152,7 @@ async function recoveryFixture(options: { age?: number; consumed?: boolean; unkn
     original.semanticStatus!.observedAt = at - (options.age ?? 1000)
     original.nativeTurnEnds = { ...original.nativeTurnEnds!, run: oldRun, nativeHandle: value.nativeHandle!, turns: {
       'original-turn': { recordId: 'original-end', nativeObservedAt: at - (options.age ?? 1000), observedAt: at } } }
-    const next: AgentMuxStoredAgentSession = { ...value, updatedAt: at, semanticStatus: original.semanticStatus, nativeTurnEnds: original.nativeTurnEnds }
+    const next: AgentMuxStoredAgentSession = { ...value, updatedAt: at, semanticStatus: original.semanticStatus!, nativeTurnEnds: original.nativeTurnEnds }
     if (options.onlyNativeActivity) {
       delete next.semanticStatus
       delete next.nativeTurnEnds
