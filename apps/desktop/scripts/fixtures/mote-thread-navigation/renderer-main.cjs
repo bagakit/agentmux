@@ -5,6 +5,7 @@ const [html, privateRoot, evidence] = process.argv.slice(2)
 app.setPath('userData', path.join(privateRoot, 'userData')); app.setPath('sessionData', path.join(privateRoot, 'sessionData'))
 const result = { passed: false, captureOnly: true, images: [], operations: [], interactions: [], errors: [] }
 const restoring = process.argv.includes('--restore')
+const externalHistory = process.argv.includes('--external-history')
 let win
 app.whenReady().then(async () => {
  try {
@@ -26,7 +27,30 @@ app.whenReady().then(async () => {
    const file = name + '.png'; await fs.writeFile(path.join(evidence, file), (await win.webContents.capturePage()).toPNG())
    result.images.push(file); result.operations.push({ name, facts: current, dom })
   }
+  async function openRetainedGroup() {
+    await click('js:' + panel + '.querySelector("[data-mote-chat-generation=original-external-thread]").closest("button")')
+    const picker = panel + `.querySelector('[aria-label="原群会话"]')`
+    await until(picker + '?.options.length === 2', 'The original group offers each retained Session')
+    await read(`(() => {const picker=${picker};picker.value='retained-external-thread';picker.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+    await until(panel + '.querySelector("[data-mote-session-conversation]")?.dataset.moteSessionConversation.includes("retained-external-agent")')
+  }
   await until(panel + '.innerText.includes("把协作体验补完整")')
+  if (externalHistory) {
+    const original = await facts()
+    await click('js:' + button('外部交互'))
+    await until(panel + '.querySelector("[data-mote-chat-generation=original-external-thread]")?.checkVisibility()')
+    await capture('external-group-directory-dark')
+    await openRetainedGroup()
+    await capture('external-group-history-dark')
+    win.setContentSize(760, 720)
+    await read('window.moteNavigationCapture.theme(true)')
+    await capture('external-group-history-narrow-light')
+    const final = await facts()
+    assert.deepEqual(final.identities, original.identities)
+    assert.deepEqual(final.drafts, original.drafts)
+    result.passed = true
+    return
+  }
   if (!restoring) {
     await click('js:' + panel + '.querySelector("[contenteditable=true]")')
     win.webContents.selectAll(); await win.webContents.insertText('还有一个问题先留在这里，暂不发送。')
@@ -57,7 +81,7 @@ app.whenReady().then(async () => {
   const integrated = await read(`(()=>{const p=${panel},primary=[...p.querySelectorAll('[role=tab]')].find(n=>n.getAttribute('aria-label')==='外部交互'),modes=p.querySelector('.mote-page-bar__pages .mote-external-kind');return {sameTrack:primary?.parentElement===modes?.parentElement,pressed:[...modes.querySelectorAll('button')].map(n=>[n.textContent,n.getAttribute('aria-pressed')]),oldRow:!!p.querySelector('.mote-threads__private > .mote-private-source')}})()`)
   assert.deepEqual(integrated, { sameTrack: true, pressed: [['外部群聊', 'true'], ['连接器私聊', 'false']], oldRow: false })
   await capture('05-external-group-thread')
-  await click('js:' + panel + '.querySelector("[data-mote-chat-generation=original-external-thread]").closest("button")')
+  await openRetainedGroup()
   await until(panel + '.querySelector("[aria-label=\'返回对话列表\']")?.checkVisibility()', 'Narrow reading opens the selected original group')
   await capture('05b-external-group-original-reader')
   await click('js:' + button('返回对话列表'))

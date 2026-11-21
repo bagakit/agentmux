@@ -340,7 +340,7 @@ it('does not write an allowance after the original management authorization is r
   expect(f.agents.create).not.toHaveBeenCalled()
 })
 
-it('reuses at the exact interval, rolls strictly above it, keeps older reply authority and injects only the recent three same-lane Agents', async () => {
+it('reuses at the exact interval, rolls strictly above it, keeps previous generations and injects only the recent three same-lane Agents', async () => {
   const f = await fixture(10), first = (await f.host.prepareIncoming(f.incoming('first')))!; f.time(110)
   expect((await f.host.prepareIncoming(f.incoming('equal')))!.agentSessionId).toBe(first.agentSessionId)
   f.time(211); const second = (await f.host.prepareIncoming(f.incoming('above')))!
@@ -356,13 +356,16 @@ it('reuses at the exact interval, rolls strictly above it, keeps older reply aut
   for (const g of last.recent) expect(last.systemContext).toContain(`amux://agent/${g.agentSessionId}`)
   expect(last.systemContext).not.toContain(`amux://agent/${first.agentSessionId}`)
   const stranger = (await f.host.prepareIncoming(f.incoming('stranger', guest)))!
-  const agentContext = { actor: { kind: 'agent' as const, id: second.agentSessionId } }
+  const agentContext = { actor: { kind: 'agent' as const, id: second.agentSessionId }, agentHostId: second.executionHostId }
   const page = await f.host.history({ target, limit: 2 }, agentContext)
   expect(page.generations).toHaveLength(2); expect(page.next).toBeTruthy()
   const more = await f.host.history({ target, limit: 2, cursor: page.next! }, agentContext)
   expect(new Set([...page.generations, ...more.generations].map(g => g.agentSessionId)).size).toBe(4)
   expect([...page.generations, ...more.generations].some(g => g.agentSessionId === stranger.agentSessionId)).toBe(false)
   await expect(f.host.history({ target, actor: guest }, agentContext)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(f.host.history({ target }, { ...agentContext, agentHostId: 'unrelated-host' })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(f.host.history({ target }, { actor: agentContext.actor })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+
   await expect(f.host.history({ target }, { actor: { kind: 'agent', id: 'unrelated-agent' } })).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
   await expect(f.host.audience({ target }, agentContext)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
 })

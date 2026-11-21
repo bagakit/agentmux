@@ -2,10 +2,12 @@
 import { act } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { tmpdir } from 'node:os'
-import { MOTE_CHAT_DEFAULT_VALUES, parseMoteChatDiagnosis, type MoteChatDiagnosis, type MoteChatGeneration, type MoteChatTarget } from '@agentmux/core/mote-chat'
+import { moteChatGroupLaneKey, MOTE_CHAT_DEFAULT_VALUES, parseMoteChatDiagnosis, type MoteChatDiagnosis, type MoteChatGeneration, type MoteChatTarget } from '@agentmux/core/mote-chat'
 import type { ConnectionHostingTarget } from '../src/shared/contracts'
 import { MoteChatStore } from '../../../packages/connectors/src/mote-chat-store'
 import { ingressFixture } from '../../../packages/connectors/test/fixtures/ingress'
+import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli'
+import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc'
 import { moteBotUi } from './fixtures/mote-bot-ui'
 import { composerConfig } from './helpers/composer-dom-fixture'
 import { api } from '../src/renderer/src/lib/api'
@@ -49,11 +51,11 @@ async function click(text: string, within: ParentNode = panel()) {
 }
 async function show() { await f.renderMotePanel(); await settle(() => expect(panel()?.querySelector('[data-mote-chat-saved]')?.getAttribute('data-mote-chat-saved')).toBe('on')); await click('People & conversations'); await settle(() => expect(panel().querySelectorAll('[data-mote-chat-person]')).toHaveLength(2)) }
 const person = (appId = application.appId) => [...panel().querySelectorAll<HTMLElement>('[data-mote-chat-person]')].find(row => row.querySelector('[data-identity-field="App ID"] .connector-identity-field__value')?.textContent === appId)!
-function seed(id: string, actor = alice, hostId = 'local'): MoteChatGeneration {
+function seed(id: string, actor = alice, hostId = 'local', room?: string): MoteChatGeneration {
   const generation: MoteChatGeneration = { generationId: 'generation-' + id, target: f.target(), application: actor.application,
-    externalConversationId: 'private-' + actor.application.appId, actor, executionHostId: hostId, agentSessionId: id,
+    externalConversationId: room ?? 'private-' + actor.application.appId, ...(room ? { conversationKind: 'group' as const } : {}), actor, executionHostId: hostId, agentSessionId: id,
     createOperationId: 'create-' + id, phase: 'ready', createdAt: 1, lastActivityAt: 2 }
-  history.insertGeneration({ sequence: 0, laneKey: JSON.stringify(actor), connectionId: 'private-bot', configurationRevision: 1,
+  history.insertGeneration({ sequence: 0, laneKey: room ? moteChatGroupLaneKey(generation.target.spaceId, generation) : JSON.stringify(actor), connectionId: 'private-bot', configurationRevision: 1,
     authorizedBy: { kind: 'user', id: 'original-user' }, generation, prepared: null, dispatched: true, binding: null, grant: null })
   return generation
 }
@@ -146,6 +148,48 @@ it('reads exact-person generations through Profile IPC/Host and real Core inputs
   expect((await f.preferences.read({ kind: 'connection', target: f.target() })).source).toEqual(defaults.source)
   expect(read).toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled(); expect(rejoin).not.toHaveBeenCalled()
   expect(core.inner.kernel.input).not.toHaveBeenCalled(); expect(f.chatAgentCalls).toEqual({ prepare: 0, create: 0, inspect: 0, prepareInput: 0, activity: 0 })
+})
+
+it('opens retained generations of one original external group through paged Profile history', async () => {
+  const old = seed('group-old', alice, 'original-host', 'original-room')
+  seed('another-room', alice, 'original-host', 'another-room')
+  seed('group-between', alice, 'local', 'original-room')
+  seed('group-middle', alice, 'local', 'original-room')
+  const newest = seed('group-newest', alice, 'local', 'original-room')
+  const original = { target: f.target(), conversationKind: 'group', group: { application, externalConversationId: 'original-room' }, limit: 3 }
+  const cli = (input: unknown) => runSourceObjectCli(['--endpoint', 'unix:' + f.server.path, 'space', 'mote', 'chat', 'history', '--input', '-'],
+    objectCliEnvironment(f.workspace.path), JSON.stringify(input), 30_000)
+  const result = await cli(original)
+  expect(result.code, result.stderr).toBe(0)
+  const first = JSON.parse(result.stdout).result
+  expect(first.generations.map((row: MoteChatGeneration) => row.agentSessionId)).toEqual(['group-newest', 'group-middle', 'group-between'])
+  const later = await cli({ ...original, cursor: first.next })
+  expect(later.code, later.stderr).toBe(0)
+  expect(JSON.parse(later.stdout).result.generations.map((row: MoteChatGeneration) => row.agentSessionId)).toEqual([old.agentSessionId])
+  const otherGroup = await cli({ ...original, cursor: first.next, group: { ...original.group, externalConversationId: 'another-room' } })
+  expect(otherGroup.code).not.toBe(0)
+  await f.renderMotePanel()
+  await settle(() => expect(panel()?.querySelector('[data-mote-group-preferences]')).toBeTruthy())
+  await click('群请求与回复方式')
+  const history = () => panel().querySelector<HTMLElement>('[aria-label="External group conversations"]')!
+  await settle(() => expect(history().querySelectorAll('[data-mote-conversation-choice]')).toHaveLength(2))
+  const row = history().querySelector<HTMLElement>(`[data-mote-chat-generation="${newest.generationId}"]`)!.closest('button')!
+  await act(async () => row.click())
+  const selector = () => history().querySelector<HTMLSelectElement>('[aria-label="原群会话"]')!
+  await settle(() => expect(selector()?.options.length).toBe(3))
+  await click('更早的会话', history())
+  await settle(() => expect(selector()?.options.length).toBe(4))
+  await act(async () => { selector().value = old.generationId; selector().dispatchEvent(new Event('change', { bubbles: true })) })
+  const selected = () => history().querySelector<HTMLElement>('[data-mote-session-conversation]')?.dataset.moteSessionConversation
+  expect(selected()).toBe(JSON.stringify({ hostId: old.executionHostId, agentSessionId: old.agentSessionId }))
+  await click('在 Focus 打开', history())
+  expect(useAppStore.getState().focusAgentReveal).toMatchObject({ hostId: old.executionHostId, agentSessionId: old.agentSessionId })
+  seed('group-after-refresh', alice, 'local', 'original-room')
+  await click('刷新群聊', history())
+  await settle(() => expect(selector()?.options.length).toBe(5))
+  expect(selector().value).toBe(old.generationId)
+  expect(selected()).toBe(JSON.stringify({ hostId: old.executionHostId, agentSessionId: old.agentSessionId }))
+  expect(f.chatAgentCalls).toEqual({ prepare: 0, create: 0, inspect: 0, prepareInput: 0, activity: 0 })
 })
 
 it('keeps the original history on refresh failure and discards a late response after the Profile target changes', async () => {

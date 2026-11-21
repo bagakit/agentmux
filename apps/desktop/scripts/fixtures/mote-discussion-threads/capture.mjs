@@ -7,7 +7,8 @@ import path from 'node:path'
 import { listProbeProcesses, runProbeProcess, stopProbeProcesses } from '../../probe-process.mjs'
 import { radixOverlayAliases } from '../../../../../packages/client-ui/scripts/radix-overlay-aliases.ts'
 const root = path.resolve(import.meta.dirname, '../../../../..')
-const navigation = process.argv.includes('--top-navigation')
+const externalHistory = process.argv.includes('--external-history')
+const navigation = externalHistory || process.argv.includes('--top-navigation')
 const advanced = process.argv.includes('--group-management')
 const groupThreads = process.argv.includes('--group-threads')
 const inboxOrganization = process.argv.includes('--inbox-organization')
@@ -140,13 +141,13 @@ try {
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
   const logs = []
   const inboxFlags = inboxOrganization ? ['--native-groups', '--inbox-organization'] : []
-  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, ...inboxFlags, ...(originalWorkLocations ? ['--original-work-locations'] : []), ...(handson ? ['--handson'] : []), ...(linkedMote ? ['--linked-mote'] : []), ...(process.argv.includes('--notice-only') ? ['--notice-only'] : []), ...(groups && !inboxOrganization ? ['--native-groups'] : []), ...(advanced ? ['--group-management'] : []), ...(groupThreads ? ['--group-threads'] : []), ...(direct ? ['--direct-threads'] : []), ...(chatRefinement ? ['--chat-refinement'] : [])],
+  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, ...inboxFlags, ...(externalHistory ? ['--external-history'] : []), ...(originalWorkLocations ? ['--original-work-locations'] : []), ...(handson ? ['--handson'] : []), ...(linkedMote ? ['--linked-mote'] : []), ...(process.argv.includes('--notice-only') ? ['--notice-only'] : []), ...(groups && !inboxOrganization ? ['--native-groups'] : []), ...(advanced ? ['--group-management'] : []), ...(groupThreads ? ['--group-threads'] : []), ...(direct ? ['--direct-threads'] : []), ...(chatRefinement ? ['--chat-refinement'] : [])],
     { cwd: root, env, timeoutMs: 90000, onLine: line => logs.push(line) })
   await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
   receipt.renderer = JSON.parse(await fs.readFile(path.join(directory, 'renderer-result.json'), 'utf8'))
   assert.equal(receipt.process.exitCode, 0); assert.equal(receipt.renderer.passed, true)
-  assert.equal(receipt.renderer.images.length, originalWorkLocations ? 2 : handson ? 8 : linkedMote ? 7 : inboxOrganization ? 11 : chatRefinement ? 7 : direct ? 10 : navigation ? 19 : advanced ? 16 : groupThreads ? 9 : groups ? 16 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
-  if (navigation || inboxOrganization) {
+  assert.equal(receipt.renderer.images.length, originalWorkLocations ? 2 : handson ? 8 : linkedMote ? 7 : inboxOrganization ? 11 : chatRefinement ? 7 : direct ? 10 : externalHistory ? 3 : navigation ? 19 : advanced ? 16 : groupThreads ? 9 : groups ? 16 : process.argv.includes('--notice-only') ? 2 : 15, 'Every named real product scene must be captured')
+  if (navigation && !externalHistory || inboxOrganization) {
     receipt.restartProcess = await runProbeProcess(require('electron'), [path.join(fixture, 'renderer-main.cjs'), path.join(compiled, 'index.html'), directory, directory, '--restore', ...inboxFlags], { cwd: root, env, timeoutMs: 45000, onLine: line => logs.push(line) })
     await fs.writeFile(path.join(directory, 'renderer.log'), logs.join('\n'))
     receipt.restart = JSON.parse(await fs.readFile(path.join(directory, 'renderer-restart-result.json'), 'utf8'))

@@ -19,10 +19,15 @@ api.moteChat.call = async (method, input) => {
   if (method === 'space.mote.chat.history') {
     const history = input as import('@agentmux/core/mote-chat').MoteChatHistoryInput
     const application = { domain: 'open.feishu.cn', appId: 'original-feishu-app' }
-    return { generations: history.conversationKind === 'group' ? [{ generationId: 'original-external-thread', target: history.target,
+    const original = { generationId: 'original-external-thread', target: history.target,
       application, actor: { application, idType: 'open_id', userId: 'original-member' }, externalConversationId: 'original-platform-room',
       conversationKind: 'group', conversationName: '产品支持 · 飞书群', phase: 'ready', executionHostId: 'local',
-      agentSessionId: 'mote-neighbor', createOperationId: 'original-external-create', createdAt: Date.now() - 60_000, lastActivityAt: Date.now() }] : [], next: null } as never
+      agentSessionId: 'mote-neighbor', createOperationId: 'original-external-create', createdAt: Date.now() - 60_000, lastActivityAt: Date.now() }
+    const older = { ...original, generationId: 'retained-external-thread', agentSessionId: 'retained-external-agent',
+      createOperationId: 'retained-external-create', createdAt: original.createdAt - 3_600_000, lastActivityAt: original.createdAt - 3_600_000 }
+    if (history.group && (history.group.externalConversationId !== original.externalConversationId || history.group.application.appId !== application.appId))
+      throw Error('The history request changed its original group.')
+    return { generations: history.conversationKind === 'group' ? history.group ? [original, older] : [original] : [], next: null } as never
   }
   throw Error('Read-only navigation fixture: ' + method)
 }
