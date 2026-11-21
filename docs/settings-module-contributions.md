@@ -31,6 +31,12 @@ export const featureSettingsModule = {
 
 `archetype` 是必填的呈现类型：`preference`、`library`、`console` 或 `reference`。按真实内容选择；资源库和只读参考不必为了评估添加表单控件。字段定义见 [SettingsModule](../apps/desktop/src/renderer/src/components/settings/settings-catalog.ts)，各类型的阅读目标与测量判据由[呈现合同](design/presentation/settings-and-observation.md#分区层级与通用反馈)持有。
 
+正文默认宽 760px。现有工作台按任务需要用模块的 `contentWidth` 选择 960、1000 或 1080px，Overview 由页壳配置。标题、关闭动作、正文与同范围保存栏沿 `SettingsPanel` 的共同版心排布。局部容器可定义自己的滚动和内容布局。
+
+当详情独占正文时，Pane 用 `useSettingsDetailHeading` 沿 `onDetailHeadingChange` 提供实际显示对象的标题、可选范围和原具名返回。并排对象详情由 Pane 呈现。页壳沿原分区和子页标识选择导航入口，原编辑器持有选择、焦点、草稿和保存状态。对象名称来自已显示的保存值，新建草稿用任务标题。
+
+对比、采样或追踪使用原生 `table` 和 `th scope="col"`，统一列头采用 `settings-data-table`。列定义、对齐、窄窗改排和吸顶范围仍由表的原消费者决定。
+
 模块的 `icon` 贡献表达准确目的地；先复用共享目录中的同一产品语义，确有独立含义缺口再按[语义图标指南](guides/semantic-icons.md)扩展。已有 `semanticIconComponent` 提供稳定的语义组件，不能在业务模块复制 SVG、直接绑定库字形或再维护一张模块默认图标表。侧栏、Overview、搜索与窄窗导航消费同一贡献；外部渠道可复用本模块原 `channel.icon` 的品牌组件。辨识与用户主题边界归[模块图标身份](design/presentation/settings-and-observation.md#模块图标身份)。
 
 外部对话平台的原设置模块可通过可选 `channel` 元信息贡献准确 `adapterId`、平台域、显示名称和图标；设置目的地沿同一模块 ID 派生。公共菜单与标题栏消费原目录的唯一匹配投影，未识别的平台保原域和通用图标。该呈现不表达平台支持、权限或收发资格；实际实现能力沿原 Connection 公共记录读取，不从名称、图标或 enrollment 能力猜测。
