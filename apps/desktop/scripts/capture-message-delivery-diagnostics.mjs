@@ -64,7 +64,7 @@ try {
         return source
       }
       if (repeatOutboxStatus && id === join(root, outboxSource)) {
-        const before = '<MessageDeliveryDisclosure label={deliveryLabel}>'
+        const before = '<MessageDeliveryDisclosure summary={deliveryLabel}>'
         assert.equal(source.split(before).length, 2, 'The selected Outbox receipt is uniquely loaded')
         source = source.replace(before, '<span className="log-turn__sender-kind">{deliveryLabel}</span>' + before)
         inputs[outboxSource] = hash(source)
