@@ -1,11 +1,28 @@
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
+import { HostedRelayRpcPort } from '@agentmux/core/relay-hosted'
 import { parseNodePublishingResult } from '@agentmux/core/node-publishing'
-import type { ConnectionOffer } from '@agentmux/relay/offer'
+import { parseConnectionOfferUrl, type ConnectionOffer } from '@agentmux/relay/offer'
 import type { ReadCurrentDesktopWorkface } from './desktop-device-connection'
+import { existingDeviceRelayIdentity } from './relay-identity'
 
 type DeviceConnection = { client: AgentMuxHostedClient; relay: ConnectionOffer['relay']; readCurrentWorkface?: ReadCurrentDesktopWorkface }
 let connected: DeviceConnection | null
 const readers = new Map<string, AbortController>()
+
+/** A saved device read never provisions a key or subscribes to a Hosted workface. */
+export async function readPairedDeviceLocation(link: string) {
+  const offer = parseConnectionOfferUrl(link)
+  if (!offer) return null
+  const keyPair = await existingDeviceRelayIdentity()
+  if (!keyPair) return null
+  const rpc = new HostedRelayRpcPort({ offer, keyPair })
+  const input = { hostId: 'local' }
+  try {
+    const result = await rpc.forward('node.inspect', input, { signal: AbortSignal.timeout(5000) })
+    const { node } = parseNodePublishingResult('node.inspect', result, input)
+    return { node, location: null }
+  } finally { rpc.dispose() }
+}
 
 /** Only the current authenticated device workface can supply map facts. */
 export function bindDesktopNodeLocation(client: AgentMuxHostedClient | null, relay?: ConnectionOffer['relay'], readCurrentWorkface?: ReadCurrentDesktopWorkface) {

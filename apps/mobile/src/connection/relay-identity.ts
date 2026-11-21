@@ -2,12 +2,18 @@ import { generateKeyPair, exportPublicKey, exportSecretKey, importPublicKey, imp
 
 /** Read the existing key without creating or replacing a device identity. */
 export async function existingDeviceRelayIdentity(): Promise<KeyPair | null> {
-  const database = await new Promise<IDBDatabase>((resolve, reject) => {
+  const database = await new Promise<IDBDatabase | null>((resolve, reject) => {
     const request = indexedDB.open('agentmux-relay-identity')
-    request.onupgradeneeded = () => request.transaction?.abort()
+    let missing = false
+    request.onupgradeneeded = () => {
+      missing = true
+      request.transaction?.abort()
+    }
     request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error ?? new Error('Device identity cannot be read'))
+    request.onerror = () => missing && request.error?.name === 'AbortError'
+      ? resolve(null) : reject(request.error ?? new Error('Device identity cannot be read'))
   })
+  if (!database) return null
   try {
     const value = await new Promise<{ publicKey: string; secretKey: string } | undefined>((resolve, reject) => {
       const transaction = database.transaction('identity', 'readonly')

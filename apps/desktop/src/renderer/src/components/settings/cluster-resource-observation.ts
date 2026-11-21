@@ -36,7 +36,7 @@ export function clusterMachines(hosts: readonly HostConfig[], edges: readonly Ho
     item.relays.push(relay)
     item.relay ??= relay
   }
-  for (const device of devices) row(device.runtimeId, 'device', device.id, device.alias || device.serverId).devices.push(device)
+  for (const device of devices) row(device.runtimeId, 'device', device.id, device.alias || 'Relay access link').devices.push(device)
   return [...rows.values()]
 }
 const message = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)

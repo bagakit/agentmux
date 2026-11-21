@@ -18,6 +18,7 @@ export function DevicesSettingsPane({ config, active, onNavigate }: SettingsPane
   const [relayEdges, setRelayEdges] = useState<HostRouteEdge[]>([])
   const [relayIssue, setRelayIssue] = useState('')
   const [routeRefresh, setRouteRefresh] = useState(0)
+  const [pairedChecks, setPairedChecks] = useState<ReadonlySet<string>>()
   useEffect(() => {
     if (!active) return
     const controller = new AbortController()
@@ -31,11 +32,14 @@ export function DevicesSettingsPane({ config, active, onNavigate }: SettingsPane
   useEffect(() => {
     if (!active || links.saved.length === 0) return
     const controller = new AbortController()
-    void observeSavedMeshDevices(links.saved, controller.signal)
+    setPairedChecks(undefined)
+    void observeSavedMeshDevices(links.saved, controller.signal, id => {
+      setPairedChecks(current => new Set(current).add(id))
+    }, 'verify-pairing')
     return () => controller.abort()
   }, [active, links.saved, routeRefresh])
   return <div className="cluster-workspace cluster-devices" data-cluster-page="devices">
-    <ClusterMachinesPane hosts={config.hosts} devices={devices} active={active} relayEdges={relayEdges}
+    <ClusterMachinesPane hosts={config.hosts} devices={devices} active={active} relayEdges={relayEdges} pairedChecks={pairedChecks}
       relayIssue={relayIssue} onRefreshRoutes={() => setRouteRefresh(refresh => refresh + 1)}
       onShareDevice={() => onNavigate('remote-execution', 'mesh-share')}
       onAddDevice={() => { setAdding(!adding); setRelayLink(false) }}

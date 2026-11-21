@@ -43,11 +43,12 @@ function Measurement({ id, label, ratio, value }: { id: string; label: string; r
   </span>
 }
 
-export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices = noDevices, relayIssue, active, onAddDevice, onShareDevice, addDeviceContent, onConnections, onRefreshRoutes }: {
+export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices = noDevices, relayIssue, active, pairedChecks, onAddDevice, onShareDevice, addDeviceContent, onConnections, onRefreshRoutes }: {
   hosts: HostConfig[]; active: boolean
   relayEdges?: readonly HostRouteEdge[]
   relayIssue?: string
   devices?: readonly SavedDevice[]
+  pairedChecks?: ReadonlySet<string> | undefined
   addDeviceContent?: ReactNode
   onRefreshRoutes?: () => void
   onShareDevice?: () => void
@@ -204,6 +205,7 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
       <div className="cluster-machines-grid">
       {shown.length ? <div className="cluster-machines-column-headings settings-data-column-headings" aria-hidden="true"><span>Device</span><span>CPU</span><span>Memory</span><span>Storage</span><span>Resource status</span></div> : null}
       {shown.map(({ machine, row }) => <MachineCard key={machine.id} machine={machine} row={row}
+        pairingVerified={machine.devices.some(device => pairedChecks?.has(device.id))}
         expanded={expandedId === machine.id} onToggle={() => setExpandedId(current => current === machine.id ? undefined : machine.id)}
         openingResult={openingResults[machine.id]} updateOpening={update => setOpeningResults(current => ({ ...current, [machine.id]: update(current[machine.id]) }))}
         onRefresh={() => request.current(machine.id)} onConnections={onConnections} />)}</div>
@@ -211,8 +213,9 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
     </div>
   </section>
 }
-function MachineCard({ machine, row, expanded, openingResult, updateOpening, onToggle, onRefresh, onConnections }: {
+function MachineCard({ machine, row, expanded, pairingVerified, openingResult, updateOpening, onToggle, onRefresh, onConnections }: {
   machine: ClusterMachine; row?: Row | undefined; expanded: boolean; onToggle(): void; onRefresh(): void
+  pairingVerified: boolean
   openingResult: OpeningObservation | undefined
   updateOpening(update: (current: OpeningObservation | undefined) => OpeningObservation | undefined): void
   onConnections?: ((hostId: string) => void) | undefined
@@ -270,7 +273,7 @@ function MachineCard({ machine, row, expanded, openingResult, updateOpening, onT
       setAuthoredWorkbench(state => {
         const links = state.meshDeviceLinks
         if (!links.saved.includes(usedLink) || links.bindings?.[linkedDevice.id]) return state
-        return { meshDeviceLinks: { ...links, bindings: { ...links.bindings, [linkedDevice.id]: { runtimeId: receipt.runtimeId, alias: label } } } }
+        return { meshDeviceLinks: { ...links, bindings: { ...links.bindings, [linkedDevice.id]: { runtimeId: receipt.runtimeId, alias: linkedDevice.alias ?? '' } } } }
       })
     }
     catch (cause) { finish(undefined, cause instanceof Error ? cause.message : String(cause)) }
@@ -279,7 +282,7 @@ function MachineCard({ machine, row, expanded, openingResult, updateOpening, onT
   const point = nodeTrendPoints(row?.frames ?? []).at(-1)
   const stale = row?.phase === 'unavailable' || row?.phase === 'reading' || row?.phase === 'idle' || row?.phase === 'queued' || reply?.status === 'unavailable'
   const partial = sample && partialSample(sample)
-  const state = row?.phase === 'queued' ? 'Queued' : row?.phase === 'idle' && sample ? 'Last sampled' : row?.phase === 'unavailable' ? relay ? 'Connection check failed' : 'Read unavailable' : row?.phase === 'reading' ? 'Reading' : reply?.status === 'withheld' ? 'Not shared' : reply?.status === 'unavailable' ? 'Sample unavailable' : sample ? partial ? 'Partial sample' : 'Sampled' : 'Not observed'
+  const state = row?.phase === 'queued' ? 'Queued' : row?.phase === 'idle' && sample ? 'Last sampled' : row?.phase === 'unavailable' ? relay ? 'Connection check failed' : 'Resources unavailable' : row?.phase === 'reading' ? 'Reading' : reply?.status === 'withheld' ? 'Not shared' : reply?.status === 'unavailable' ? 'Sample unavailable' : sample ? partial ? 'Partial sample' : 'Sampled' : 'Not observed'
   const connected = row?.phase === 'observed' && row.read?.relayEdgeId
   const memory = sample?.memory.state === 'available' && sample.memory.value.totalBytes > 0 ? sample.memory.value : undefined
   const volume = sample?.filesystem.state === 'available' ? sample.filesystem.value : undefined
@@ -291,6 +294,8 @@ function MachineCard({ machine, row, expanded, openingResult, updateOpening, onT
   const attention = Boolean(hostIssue || reply?.status === 'withheld' || partial)
   const source = row?.read?.access === 'private' ? 'Private owner view' : row?.read?.access === 'published' ? 'Published resources' : 'Not observed'
   const reading = row?.phase === 'reading' || row?.phase === 'queued'
+  const connection = host?.kind === 'local' ? 'This device' : pairingVerified ? 'Relay verified'
+    : row?.phase === 'observed' && reply ? 'Connection verified' : device && !device.runtimeId ? 'Identity unconfirmed' : 'Saved device'
   return <article className="cluster-machine" data-cluster-host={host?.id ?? machine.id} data-expanded={expanded}>
     <div className="cluster-machine-row">
       <button type="button" className="cluster-machine-disclosure" aria-label={`Details for ${label}`}
@@ -298,7 +303,7 @@ function MachineCard({ machine, row, expanded, openingResult, updateOpening, onT
         aria-describedby={`${detailsId}-cpu ${detailsId}-memory ${detailsId}-storage ${detailsId}-status`} onClick={onToggle}>
         <span className="cluster-machine-identity">
           <span className="cluster-machine-icon" data-local={host?.kind === 'local'}><HostIcon kind={host?.kind ?? 'ssh'} size={17} /></span>
-          <span><strong>{label}</strong><small>{host?.kind === 'local' ? 'This device' : reply ? 'Connection verified' : 'Saved device'}</small></span>
+          <span><strong>{label}</strong><small>{connection}</small></span>
         </span>
         <Measurement id={detailsId + '-cpu'} label="CPU" value={cpu == null ? '—' : `${cpu.toFixed(1)}%`} ratio={cpu ?? undefined} />
         <Measurement id={detailsId + '-memory'} label="Memory" value={memoryUsed === undefined ? '—' : `${Math.round(memoryUsed)}%`} ratio={memoryUsed} />

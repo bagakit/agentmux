@@ -1,37 +1,43 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { HostConfig } from '../../../../shared/contracts'
 import type { MeshDeviceLocation } from '../../../../shared/mesh-map-locations'
+import type { DeviceLocationIntent } from '../../../../shared/node-publishing'
 import type { NodePublishingResults } from '@agentmux/core/node-publishing'
-import { meshDeviceMapId, readMeshDeviceLink } from '../../../../shared/mesh-device-link'
 import { setAuthoredWorkbench, useAppStore } from '../../store'
 import { api } from '../../lib/api'
 import { clusterHostKey } from './cluster-resource-observation'
 import { SAVED_CLIENT_ID, savedHostId } from './MeshSavedConnections'
+import { savedMeshDevices, type SavedDevice } from './MeshSavedDevices'
 
 type NodeRead = NodePublishingResults['node.location']
 
-/** Read one saved device at a time through its original paired workface. */
-export async function observeSavedMeshDevices(links: readonly string[], signal: AbortSignal, onRead?: (id: string, reply: NodeRead) => void) {
-  const seen = new Set<string>()
-  for (const link of links) {
-    if (signal.aborted) return
-    try {
-      const id = meshDeviceMapId(readMeshDeviceLink(link).offer)
-      if (seen.has(id)) continue
-      const reply = await api.nodePublishing.deviceLocation(link, signal)
+/** Each device is independent. Try its saved carriers in order until its original identity is confirmed. */
+export async function observeSavedMeshDevices(links: readonly string[], signal: AbortSignal, onRead?: (id: string, reply: NodeRead) => void,
+  intent?: DeviceLocationIntent) {
+  const devices = savedMeshDevices(links)
+  let next = 0
+  async function read({ id, routes }: SavedDevice) {
+    for (const { url } of routes) {
       if (signal.aborted) return
-      if (!reply) continue
-      seen.add(id)
-      setAuthoredWorkbench(state => {
-        const original = state.meshDeviceLinks
-        const previous = original.bindings?.[id]
-        const { runtimeId, alias } = reply.node
-        if (!original.saved.includes(link) || previous && (previous.runtimeId !== runtimeId || previous.alias === alias)) return state
-        return { meshDeviceLinks: { ...original, bindings: { ...original.bindings, [id]: { runtimeId, alias } } } }
-      })
-      onRead?.(id, reply)
-    } catch { if (signal.aborted) return }
+      try {
+        const reply = intent ? await api.nodePublishing.deviceLocation(url, signal, intent) : await api.nodePublishing.deviceLocation(url, signal)
+        if (signal.aborted) return
+        if (!reply) continue
+        const saved = useAppStore.getState().meshDeviceLinks
+        const previous = saved.bindings?.[id], { runtimeId } = reply.node
+        if (!saved.saved.includes(url) || previous && previous.runtimeId !== runtimeId) continue
+        const alias = reply.node.alias || previous?.alias || ''
+        if (!previous || previous.alias !== alias) {
+          setAuthoredWorkbench({ meshDeviceLinks: { ...saved, bindings: { ...saved.bindings, [id]: { runtimeId, alias } } } })
+        }
+        onRead?.(id, reply)
+        return
+      } catch { if (signal.aborted) return }
+    }
   }
+  await Promise.all(Array.from({ length: Math.min(devices.length, 3) }, async () => {
+    while (!signal.aborted && next < devices.length) await read(devices[next++]!)
+  }))
 }
 
 function mapPoints(replies: ReadonlyMap<string, NodeRead>, networkId?: string | null) {
