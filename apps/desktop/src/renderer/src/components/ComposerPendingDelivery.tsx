@@ -125,7 +125,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
     resize.observe(list)
     for (const card of list.children) resize.observe(card)
     return () => { list.removeEventListener('scroll', updateScrollPivot); resize.disconnect() }
-  }, [orderedOperationIds, currentIndex, editingId, detailsId, suppressed, Boolean(notice)])
+  }, [orderedOperationIds, editingId, detailsId, suppressed, Boolean(notice)])
 
   useLayoutEffect(() => {
     const revealId = editingId ?? selectedId ?? active?.id
