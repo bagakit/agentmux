@@ -163,7 +163,8 @@ export async function runDispatchProof(scenario) {
     assert.equal(healthyBefore.run.state, 'running')
     assert.equal(healthyBefore.run.pid, credentials.get('owner').pid)
     await queue.append(message('source'))
-    for (const id of ['question-one', 'question-two', 'done']) await queue.append(message(id, 'worker', 'owner', 'source'))
+    const originalReplyIds = ['question-one', 'question-two', 'done']
+    for (const id of originalReplyIds) await queue.append(message(id, 'worker', 'owner', 'source'))
     const opened = (await dispatch('owner', 'open')).receipt
     assert.equal(opened.ok, true)
     assert.equal(opened.operation, 'message.dispatch.open')
@@ -196,6 +197,7 @@ export async function runDispatchProof(scenario) {
       await stopOwnedChild(interrupted.child, 'SIGKILL')
       assert.equal(interrupted.child.signalCode, 'SIGKILL')
       await queue.append(message('question-three', 'worker', 'owner', 'source'))
+      originalReplyIds.push('question-three')
       const replay = (await invoke('owner', ['message', 'inbox', 'check', '--limit', '100'])).receipt
       assert.equal(replay.ok, true)
       assert.deepEqual(replay.result, batch)
@@ -220,7 +222,7 @@ export async function runDispatchProof(scenario) {
     assert.equal(observation.result.hostId, 'local')
     assert.deepEqual(observation.result.dispatch, done.result)
     assert.equal(observation.result.source.envelope.body, 'Synthetic source')
-    assert.deepEqual(observation.result.replies.map(item => item.envelope.messageId), ['question-one', 'question-two', 'done'])
+    assert.deepEqual(observation.result.replies.map(item => item.envelope.messageId), originalReplyIds)
     assert.deepEqual(observation.result.identityDiagnostics, [])
     const directory = (await invoke('owner', ['message', 'dispatch', 'ls'])).receipt
     assert.equal(directory.ok, true)
