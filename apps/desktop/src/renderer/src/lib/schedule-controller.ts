@@ -23,9 +23,9 @@ type ScheduleRead = { concurrent: readonly ContinuousProgressLoop[]; promise: Pr
 type ScheduleProjection = {
   key: string
   records: readonly ContinuousProgressLoop[]
-  confirmedScope?: Extract<MoteScheduleScope, { status: 'confirmed' }>
+  confirmedScope?: Extract<MoteScheduleScope, { status: 'confirmed' }> | undefined
   observed?: boolean
-  directoryIssue?: string
+  directoryIssue?: string | undefined
   readError?: string
 }
 
