@@ -8,7 +8,7 @@ import original from './selection-field.config.mts'
 
 const repository = resolve(import.meta.dirname, '../../..')
 const tools = 'apps/desktop/src/renderer/src/components/AgentComposerTools.tsx'
-const choice = 'packages/client-ui/src/components/SearchChoiceDialog.tsx'
+const choice = 'packages/client-ui/src/widgets/search-choice/index.tsx'
 const quote = String.fromCharCode(96)
 const mutations = {
   filter: [tools, 'skills.filter(skill => ' + quote + '\u0024{skill.name} \u0024{skill.description} \u0024{skill.source}' + quote + '.toLocaleLowerCase().includes(query))', 'skills'],

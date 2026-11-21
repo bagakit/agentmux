@@ -179,7 +179,7 @@ async function openSkills() {
 }
 async function closeSkills() {
   await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-  expect(document.querySelector('.composer-menu--search[role="dialog"]')).toBeNull()
+  expect(document.querySelector('.search-choice[role="dialog"]')).toBeNull()
 }
 it('reopening Skills successfully clears its previous error outside the menu', async () => {
   vi.spyOn(api.ui, 'listAgentSkills').mockRejectedValueOnce(new Error('First discovery failed')).mockResolvedValueOnce([])
@@ -190,7 +190,7 @@ it('reopening Skills successfully clears its previous error outside the menu', a
   await closeSkills()
   await openSkills()
   expect(failure()).toBeNull()
-  expect(document.querySelector('.composer-menu--search[role="dialog"]')?.textContent).toContain('No skills found')
+  expect(document.querySelector('.search-choice[role="dialog"]')?.textContent).toContain('No skills found')
 })
 it('two tool results in one React batch both append to the Launcher draft', async () => {
   let files!: (paths: string[]) => void
@@ -243,9 +243,9 @@ it.each(['resolve', 'reject'] as const)('old Provider %s cannot replace new skil
   await selectClaude()
   await openSkills()
   expect(discover.mock.calls).toEqual([['workspace', 'codex'], ['workspace', 'claude']])
-  expect(document.querySelector('.composer-menu--search[role="dialog"]')?.textContent).toContain('New provider skill')
+  expect(document.querySelector('.search-choice[role="dialog"]')?.textContent).toContain('New provider skill')
   await act(async () => { if (outcome === 'resolve') resolve([]); else reject(new Error('Old request failed late')) })
-  expect(document.querySelector('.composer-menu--search[role="dialog"]')?.textContent).toContain('New provider skill')
+  expect(document.querySelector('.search-choice[role="dialog"]')?.textContent).toContain('New provider skill')
   expect(failure()).toBeNull()
 })
 it('a late old-Provider failure cannot erase the new Provider error', async () => {

@@ -13,6 +13,7 @@ const pkg = resolve(import.meta.dirname, '..')
 const root = resolve(pkg, '../..')
 const require = createRequire(import.meta.url)
 const distribution = supportedExportMap('distribution')
+const scope = process.argv.includes('--chooser') ? 'chooser' : 'normal'
 const fixture = join(import.meta.dirname, 'standalone/fixture')
 const evidence = join(root, '.tmp/client-ui-standalone-tarball', 'run-' + randomUUID())
 await mkdir(evidence, { recursive: true })
@@ -176,81 +177,84 @@ try {
   for (const target of Object.values(distribution)) {
     assert.ok(report.browserInputs.includes((typeof target === 'string' ? target : target.import).slice(2)), 'The standalone browser graph missed an installed entry')
   }
-  report.browser = await browser('normal', evidence)
+  report.browser = await browser('normal', evidence, scope)
+  report.scope = scope
   assert.equal(report.browser.passed, true, report.browser.failure)
-  report.mutations = {}
+  if (scope === 'normal') {
+    report.mutations = {}
 
-  const noTypes = await mutation('missing-declaration', directory => unlink(join(directory, distribution['./components/Button'].types)))
-  await inspect(noTypes, originalPaths)
-  await installVariant(noTypes)
-  await verifyInstalled(noTypes)
-  rejected(typecheck(), /(?:TS7016|TS2307):[^\n]*@agentmux\/client-ui\/components\/Button/u)
-  report.mutations.declarations = { sha256: noTypes.sha256, rejectedBy: 'installed TypeScript consumer' }
-  const noCss = await mutation('missing-css', directory => unlink(join(directory, distribution['./styles/buttons.css'])))
-  await inspect(noCss, originalPaths)
-  await installVariant(noCss)
-  await verifyInstalled(noCss)
-  rejected(buildHost('missing-css', evidence), /buttons\.css/u)
-  report.mutations.styles = { sha256: noCss.sha256, rejectedBy: 'installed Vite consumer' }
+    const noTypes = await mutation('missing-declaration', directory => unlink(join(directory, distribution['./components/Button'].types)))
+    await inspect(noTypes, originalPaths)
+    await installVariant(noTypes)
+    await verifyInstalled(noTypes)
+    rejected(typecheck(), /(?:TS7016|TS2307):[^\n]*@agentmux\/client-ui\/components\/Button/u)
+    report.mutations.declarations = { sha256: noTypes.sha256, rejectedBy: 'installed TypeScript consumer' }
+    const noCss = await mutation('missing-css', directory => unlink(join(directory, distribution['./styles/buttons.css'])))
+    await inspect(noCss, originalPaths)
+    await installVariant(noCss)
+    await verifyInstalled(noCss)
+    rejected(buildHost('missing-css', evidence), /buttons\.css/u)
+    report.mutations.styles = { sha256: noCss.sha256, rejectedBy: 'installed Vite consumer' }
 
-  const privateDependency = await mutation('private-package', async directory => {
-    const file = join(directory, 'package.json'), value = await readJSON(file)
-    value.dependencies['@agentmux/core'] = 'workspace:*'
-    await writeJSON(file, value)
-  })
-  await assert.rejects(inspect(privateDependency, originalPaths), /Private npm dependency/u)
-  report.mutations.privateDependency = { sha256: privateDependency.sha256, rejectedBy: 'archive manifest' }
-  const coreFile = 'packages/core/src/object-id.ts'
-  const embeddedCore = await mutation('embedded-core', directory => copyFile(join(root, coreFile), join(directory, 'dist/core-object-id.js')))
-  await assert.rejects(inspect(embeddedCore, originalPaths), /Unexpected archive input dist\/core-object-id\.js/u)
-  report.mutations.embeddedCore = { sha256: embeddedCore.sha256, sourceSha256: digest(await readFile(join(root, coreFile))), rejectedBy: 'archive inventory' }
-  const sourceResolution = await mutation('source-fallback', async directory => {
-    const file = join(directory, 'package.json'), value = await readJSON(file)
-    const browser = './src/components/Button.tsx'
-    const { types, import: compiled } = value.exports['./components/Button']
-    value.exports['./components/Button'] = { types, browser, import: compiled }
-    value.files.push('src')
-    const target = join(directory, browser)
-    await mkdir(dirname(target), { recursive: true })
-    await copyFile(join(pkg, browser), target)
-    await writeJSON(file, value)
-  })
-  await assert.rejects(inspect(sourceResolution, originalPaths), /source-dependent target/u)
-  await installVariant(sourceResolution)
-  await verifyInstalled(sourceResolution)
-  rejected(buildHost('source-fallback', evidence), /Browser resolved private or source inputs/u)
-  report.mutations.sourceFallback = { sha256: sourceResolution.sha256, rejectedBy: 'archive exports and installed Vite consumer' }
+    const privateDependency = await mutation('private-package', async directory => {
+      const file = join(directory, 'package.json'), value = await readJSON(file)
+      value.dependencies['@agentmux/core'] = 'workspace:*'
+      await writeJSON(file, value)
+    })
+    await assert.rejects(inspect(privateDependency, originalPaths), /Private npm dependency/u)
+    report.mutations.privateDependency = { sha256: privateDependency.sha256, rejectedBy: 'archive manifest' }
+    const coreFile = 'packages/core/src/object-id.ts'
+    const embeddedCore = await mutation('embedded-core', directory => copyFile(join(root, coreFile), join(directory, 'dist/core-object-id.js')))
+    await assert.rejects(inspect(embeddedCore, originalPaths), /Unexpected archive input dist\/core-object-id\.js/u)
+    report.mutations.embeddedCore = { sha256: embeddedCore.sha256, sourceSha256: digest(await readFile(join(root, coreFile))), rejectedBy: 'archive inventory' }
+    const sourceResolution = await mutation('source-fallback', async directory => {
+      const file = join(directory, 'package.json'), value = await readJSON(file)
+      const browser = './src/components/Button.tsx'
+      const { types, import: compiled } = value.exports['./components/Button']
+      value.exports['./components/Button'] = { types, browser, import: compiled }
+      value.files.push('src')
+      const target = join(directory, browser)
+      await mkdir(dirname(target), { recursive: true })
+      await copyFile(join(pkg, browser), target)
+      await writeJSON(file, value)
+    })
+    await assert.rejects(inspect(sourceResolution, originalPaths), /source-dependent target/u)
+    await installVariant(sourceResolution)
+    await verifyInstalled(sourceResolution)
+    rejected(buildHost('source-fallback', evidence), /Browser resolved private or source inputs/u)
+    report.mutations.sourceFallback = { sha256: sourceResolution.sha256, rejectedBy: 'archive exports and installed Vite consumer' }
 
-  await installVariant(normal)
-  const locationSource = join(host, 'locations.tsx')
-  const persisted = await readFile(locationSource, 'utf8'), choice = 'const route = choice.route'
-  assert.equal(persisted.split(choice).length, 2)
-  const changed = persisted.replace(choice, "const route = 'brief'")
-  await writeFile(locationSource, changed)
-  verify(buildHost('wrong-location', evidence), 'Build the actual altered location consumer')
-  const wrongLocation = await browser('wrong-location', join(evidence, 'wrong-location'), 'locations')
-  assert.equal(wrongLocation.passed, false)
-  assert.match(wrongLocation.failure, /Open the exact selected work route.*Mira\/review\/brief/u)
-  report.mutations.location = { sourceSha256: digest(changed), result: wrongLocation }
-  await writeFile(locationSource, persisted)
+    await installVariant(normal)
+    const locationSource = join(host, 'locations.tsx')
+    const persisted = await readFile(locationSource, 'utf8'), choice = 'const route = choice.route'
+    assert.equal(persisted.split(choice).length, 2)
+    const changed = persisted.replace(choice, "const route = 'brief'")
+    await writeFile(locationSource, changed)
+    verify(buildHost('wrong-location', evidence), 'Build the actual altered location consumer')
+    const wrongLocation = await browser('wrong-location', join(evidence, 'wrong-location'), 'locations')
+    assert.equal(wrongLocation.passed, false)
+    assert.match(wrongLocation.failure, /Open the exact selected work route.*Mira\/review\/brief/u)
+    report.mutations.location = { sourceSha256: digest(changed), result: wrongLocation }
+    await writeFile(locationSource, persisted)
 
-  const wrongScrollStage = join(scratch, 'scroll-stage')
-  const scroll = await stagePortableArchive(wrongScrollStage, { mutateScroll: true })
-  const wrongScroll = await pack(wrongScrollStage, 'wrong-scroll')
-  await installVariant(wrongScroll)
-  await verifyInstalled(wrongScroll)
-  verify(buildHost('wrong-scroll', evidence), 'Build a host consuming the isolated archived scroll-lock fault')
-  const wrongDocument = await browser('wrong-scroll', join(evidence, 'wrong-scroll'), 'scroll')
-  assert.equal(wrongDocument.passed, false)
-  assert.match(wrongDocument.failure, /The second scroll lock belongs to its original Document/u)
-  report.mutations.scroll = { sha256: wrongScroll.sha256, source: scroll.scrollMutation, result: wrongDocument }
+    const wrongScrollStage = join(scratch, 'scroll-stage')
+    const scroll = await stagePortableArchive(wrongScrollStage, { mutateScroll: true })
+    const wrongScroll = await pack(wrongScrollStage, 'wrong-scroll')
+    await installVariant(wrongScroll)
+    await verifyInstalled(wrongScroll)
+    verify(buildHost('wrong-scroll', evidence), 'Build a host consuming the isolated archived scroll-lock fault')
+    const wrongDocument = await browser('wrong-scroll', join(evidence, 'wrong-scroll'), 'scroll')
+    assert.equal(wrongDocument.passed, false)
+    assert.match(wrongDocument.failure, /The second scroll lock belongs to its original Document/u)
+    report.mutations.scroll = { sha256: wrongScroll.sha256, source: scroll.scrollMutation, result: wrongDocument }
 
-  await installVariant(normal)
-  await verifyInstalled(normal)
-  verify(typecheck(), 'Restore the exact originally qualified package and external adapter')
+    await installVariant(normal)
+    await verifyInstalled(normal)
+    verify(typecheck(), 'Restore the exact originally qualified package and external adapter')
+    report.restored = true
+  }
   await writeJSON(join(evidence, 'browser-inputs.json'), report.browserInputs)
   await copyFile(normal.file, join(evidence, 'private-client-ui.tgz'))
-  report.restored = true
   report.passed = true
 } finally {
   await rm(scratch, { recursive: true })

@@ -76,7 +76,7 @@ try {
       before: 'if (menu.hover.current) event.preventDefault()\n        onCloseAutoFocus?.(event)',
       after: 'event.preventDefault()\n        onCloseAutoFocus?.(event)' },
     'agent-locations-stale-membership': { file: 'apps/mobile/src/navigation/mobile-agent-locations.ts', before: 'if (!catalog.locations.some(value => locationContextKey(value) === exact)) return false', after: 'void exact' },
-    'search-enter-inserts': { file: 'packages/client-ui/src/components/SearchChoiceDialog.tsx',
+    'search-enter-inserts': { file: 'packages/client-ui/src/widgets/search-choice/index.tsx',
       before: "if (event.target === input.current && event.key === 'Enter') { event.preventDefault(); return }",
       after: "if (event.target === input.current && event.key === 'Enter') { event.preventDefault(); event.currentTarget.querySelector<HTMLButtonElement>('button[data-choice]')?.click(); return }" },
     'agent-locations-transparent-sheet': { file: 'apps/mobile/src/navigation/agent-locations.css', before: "animation-name: mobile-agent-locations-enter;", after: 'animation-name: mobile-sheet-enter;' },

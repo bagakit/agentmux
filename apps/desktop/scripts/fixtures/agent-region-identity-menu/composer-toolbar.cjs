@@ -80,7 +80,7 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
           result.frames.push({ width, state, file, png })
         }
         const commands = `${composer}.querySelector('[aria-label="Choose a command"]')`
-        const dialog = "document.querySelector('.composer-menu--search[role=dialog]')"
+        const dialog = "document.querySelector('.search-choice[role=dialog]')"
         await evaluate(`${commands}.focus()`); await key('ArrowDown', 'ArrowDown', 40)
         await waitFor(visible(dialog))
         await waitFor(`document.activeElement===${dialog}.querySelector('input')`)

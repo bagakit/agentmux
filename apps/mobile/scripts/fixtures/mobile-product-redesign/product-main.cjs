@@ -1008,6 +1008,13 @@ app.whenReady().then(async () => {
     await capture('commands-menu-narrow-short')
     await read('mobileProductScene.setAppearance("light")')
     await resize(430, 480)
+    const lastCommand = `(() => {
+      const list = document.querySelector('.mobile-command-menu .search-choice__results')
+      const option = [...list.querySelectorAll('button[data-choice]')].find(node => node.textContent.includes('/help'))
+      const viewport = list.getBoundingClientRect(), row = option.getBoundingClientRect()
+      return row.top >= viewport.top && row.bottom <= viewport.bottom + 1
+    })()`
+    await until(lastCommand)
     await capture('commands-menu-light-short')
     await tap('input[aria-label="查找命令"]', 'Search original Provider Commands')
     win.webContents.insertText('compact')

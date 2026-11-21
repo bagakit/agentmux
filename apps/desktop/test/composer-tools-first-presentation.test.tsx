@@ -86,7 +86,7 @@ it('actual Workspace Pane Composer editor and Mailbox stay live while only never
    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(query,'omega')
    query.dispatchEvent(new Event('input',{bubbles:true}))
   })
-  expect(document.querySelector('.composer-menu__results')?.textContent).toContain('omega')
+  expect(document.querySelector('.search-choice__results')?.textContent).toContain('omega')
   await activate('a');await activate('b')
   expect(region('b').querySelector('.composer__context'),'Warm Composer retains its context chip').toBe(contextChip)
   expect(region('b').querySelector('.composer__context-card'),'Warm Composer retains its context reading DOM').toBe(contextCard)
