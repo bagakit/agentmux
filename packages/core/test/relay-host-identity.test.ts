@@ -1,5 +1,17 @@
 import { expect, it, vi } from 'vitest'
-import { actualRelayOwner, carrierFact } from './helpers/relay-carrier-owner.js'
+import { createServer } from 'node:net'
+import { networkInterfaces } from 'node:os'
+import { exportPublicKey, generateKeyPair } from '@agentmux/relay/e2ee'
+import { hashPublisherToken, startRelayGateway } from '@agentmux/relay/gateway'
+import { CONNECTION_METADATA_PATH, parseConnectionLinkUrl, readPinnedConnectionOffer } from '@agentmux/relay/offer'
+import { connectRelayHostedClient } from '../src/relay-hosted.js'
+import { mobileLinkCandidates } from '../../../apps/host/src/mobile-link-candidates.js'
+import { actualRelayOwner, carrierFact, held } from './helpers/relay-carrier-owner.js'
+
+vi.mock('node:os', async importOriginal => {
+  const original = await importOriginal<typeof import('node:os')>()
+  return { ...original, networkInterfaces: vi.fn(original.networkInterfaces) }
+})
 
 it('the original encrypted hello confirms its Host before the Hosted bootstrap', async () => {
   const f = await actualRelayOwner(), client = await f.hosted()
@@ -54,4 +66,127 @@ it('the raw RPC hello refuses a foreign Host and retains the original authentica
   expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
   expect(f.inner.kernel.stop).not.toHaveBeenCalled()
   carrierFact({ kind: 'raw-foreign-hello-refused', originalRun: 'run-caller', originalReaderUsable: true })
+})
+
+it('the mobile client skips the wrong Runtime and reconnects the original consumer without replaying input', async () => {
+  const interfaces = networkInterfaces(), local = mobileLinkCandidates(interfaces, null)[0]!
+  const addresses = ['127.0.0.2', '127.0.0.3']
+  vi.mocked(networkInterfaces).mockReturnValue({
+    [local.interface]: interfaces[local.interface]!.filter(value => value.address === local.address),
+    testAlternates: addresses.map(address => ({
+      address, family: 'IPv4', internal: false, netmask: '255.0.0.0', mac: '00:00:00:00:00:00', cidr: `${address}/8`
+    }))
+  })
+  const f = await actualRelayOwner()
+  const { offer } = f.options
+  const port = new URL(`http://${offer.relay.endpoint}`).port
+  const candidates = addresses.map(address => `${address}:${port}`)
+  expect(offer.alternateRelays).toEqual(candidates.map(endpoint => ({ endpoint, useTls: false })))
+
+  const primary = new Set<WebSocket>(), dialled: string[] = []
+  let lost = false
+  const controller = new AbortController()
+  const client = await connectRelayHostedClient({ ...f.options, name: 'private mobile route', signal: controller.signal,
+    sessions: 'summary', waitForReady: false, createWebSocket: address => {
+      const url = new URL(address), endpoint = url.host
+      const isPrimary = endpoint === offer.relay.endpoint
+      dialled.push(endpoint)
+      // Exercise the real listener and encryption. A dropped interface refuses its upgrades.
+      url.host = offer.relay.endpoint
+      if (lost && (isPrimary || !candidates.includes(endpoint))) url.pathname = '/disabled-interface'
+      const socket = new WebSocket(url)
+      if (isPrimary) primary.add(socket)
+      return socket
+    } })
+  f.cleanup(async () => { await client.dispose(); controller.abort() })
+  const originalOwner = await client.readRuntimeOwnerIdentity()
+  expect((await client.readAgentSessions()).map(session => session.agentSessionId)).toContain('caller')
+  await expect.poll(() => f.requests.some(request => request.frame.method === 'runtime.events')).toBe(true)
+  const originalWatch = f.requests.find(request => request.frame.method === 'runtime.events')!
+  const originalDevices = f.authority.devices().map(device => device.deviceId)
+  expect([...new Set(dialled)]).toEqual([offer.relay.endpoint])
+
+  const release = held(), input = f.rawInput.getMockImplementation()!
+  f.cleanup(() => release.resolve())
+  f.rawInput.mockImplementationOnce((id, data) => { const applied = input(id, data); return release.promise.then(() => applied) })
+  const write = client.writeAgent({ agentSessionId: 'caller', expectedRun: { runId: 'run-caller' }, data: 'original', source: 'user' })
+    .then(() => 'acknowledged', () => 'unconfirmed')
+  await expect.poll(() => f.rawInput.mock.calls.length).toBe(1)
+
+  let foreignConnection: number | undefined
+  f.reply(async (frame, connection, send) => {
+    const request = f.requests.find(value => value.connection === connection && value.frame.id === frame.id)
+    if (foreignConnection === undefined && request?.frame.method === 'runtime.owner.identity' &&
+        request.frame.params?.expectedRuntimeId === originalOwner.runtimeId && frame.result) {
+      foreignConnection = connection
+      const { owner } = frame.result as { owner: typeof originalOwner }
+      await send({ ...frame, result: { owner: { ...owner, runtimeId: 'foreign-runtime' } } })
+    } else await send(frame)
+  })
+  lost = true
+  for (const socket of primary) socket.close(4001, 'Private primary route lost')
+  expect(await write).toBe('unconfirmed')
+  release.resolve()
+  await expect.poll(() => f.requests.filter(request => request.frame.method === 'runtime.events').length, { timeout: 6000 }).toBeGreaterThan(1)
+  expect(dialled, 'the restored consumer must use the candidate that confirmed the original Runtime').toContain(candidates[1])
+  const restoredWatch = f.requests.filter(request => request.frame.method === 'runtime.events').at(-1)!
+  expect(restoredWatch.frame.params?.consumerId).toBe(originalWatch.frame.params?.consumerId)
+  expect(foreignConnection).toBeDefined()
+  expect(f.requests.filter(request => request.connection === foreignConnection).map(request => request.frame.method)).toEqual(['runtime.owner.identity'])
+  expect(await client.readRuntimeOwnerIdentity()).toMatchObject({ runtimeId: originalOwner.runtimeId })
+  expect((await client.readAgentSessions()).map(session => session.agentSessionId)).toContain('caller')
+  expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
+  expect(f.authority.devices().map(device => device.deviceId)).toEqual(originalDevices)
+  expect(f.rawInput.mock.calls.map(call => call[1])).toEqual(['original'])
+  expect(f.requests.filter(request => request.frame.method === 'device.hello')).toHaveLength(1)
+  carrierFact({ kind: 'original-mobile-route-restored', runtimeId: originalOwner.runtimeId,
+    consumerId: restoredWatch.frame.params?.consumerId, originalRun: 'run-caller', unknownReplayCount: 0 })
+})
+
+it('the same mobile client reconnects from the direct listener to the configured gateway', async () => {
+  const reservation = createServer()
+  await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))
+  const { port } = reservation.address() as { port: number }
+  await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()))
+  const relay = { endpoint: `127.0.0.1:${port}`, useTls: false }
+  const keyPair = generateKeyPair(), token = 'original-test-gateway-publisher'
+  const f = await actualRelayOwner({ outboundRelay: { relay, publisherToken: token, allowedClientKeys: [exportPublicKey(keyPair.publicKey)] } })
+  const gateway = await startRelayGateway({ host: '127.0.0.1', port, publishers: [{ serverId: f.authority.hostId, tokenHash: hashPublisherToken(token) }] })
+  f.cleanup(() => gateway.stop())
+  await expect.poll(async () => (await f.local.call('device.link', { via: 'gateway' })).mobileAccess.state, { timeout: 10_000 }).toBe('connected')
+  const link = await f.local.call('device.link', {})
+  const input = parseConnectionLinkUrl(link.url)
+  if (input?.kind !== 'pin') throw new Error('The original direct link requires its key pin')
+  const offer = await readPinnedConnectionOffer(link.url, input.pin)
+  expect(offer.alternateRelays).toContainEqual(relay)
+  const legacy = await fetch(new URL(CONNECTION_METADATA_PATH, link.url))
+  expect(await legacy.json()).toEqual({ v: 2, serverId: offer.serverId, relay: offer.relay, daemonPublicKeyB64: offer.daemonPublicKeyB64 })
+  const sockets = new Set<WebSocket>(), gatewaySockets = new Set<WebSocket>()
+  let lost = false
+  const controller = new AbortController()
+  const client = await connectRelayHostedClient({ offer, keyPair, name: 'private mobile gateway', signal: controller.signal,
+    sessions: 'summary', waitForReady: false, createWebSocket: address => {
+      const url = new URL(address), throughGateway = url.host === relay.endpoint
+      if (lost && !throughGateway) { url.host = offer.relay.endpoint; url.pathname = '/disabled-interface' }
+      const socket = new WebSocket(url)
+      const readers = throughGateway ? gatewaySockets : sockets
+      readers.add(socket)
+      return socket
+    } })
+  f.cleanup(async () => { await client.dispose(); controller.abort() })
+  await expect.poll(() => f.requests.filter(request => request.frame.method === 'runtime.events').length).toBe(1)
+  expect(gatewaySockets.size).toBe(0)
+  const originalDevices = f.authority.devices().map(device => device.deviceId)
+  const originalOwner = await client.readRuntimeOwnerIdentity()
+  lost = true
+  for (const socket of sockets) socket.close(4001, 'Private direct listener disconnected')
+  await expect.poll(() => f.requests.filter(request => request.frame.method === 'runtime.events').length).toBe(2)
+  expect(gatewaySockets.size).toBeGreaterThan(0)
+  const [original, restored] = f.requests.filter(request => request.frame.method === 'runtime.events')
+  expect(restored!.frame.params?.consumerId).toBe(original!.frame.params?.consumerId)
+  expect(await client.forwardRpc!('runtime.owner.identity', {})).toMatchObject({ owner: { runtimeId: originalOwner.runtimeId } })
+  expect(f.authority.devices().map(device => device.deviceId)).toEqual(originalDevices)
+  expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
+  carrierFact({ kind: 'original-mobile-gateway-restored', hostId: f.authority.hostId, runtimeId: originalOwner.runtimeId,
+    consumerId: restored!.frame.params?.consumerId, originalRun: 'run-caller' })
 })

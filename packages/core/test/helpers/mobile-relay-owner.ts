@@ -141,7 +141,7 @@ export async function mobileRelayOwner(delay = 0) {
   const client = await connectRelayHostedClient({
     name: 'r20 private causal probe', signal: controller.signal, keyPair: deviceKey,
     offer: {
-      v: 2, serverId: 'r20-private-host', daemonPublicKeyB64: exportPublicKey(key.publicKey),
+      v: 2, serverId: authority.hostId, daemonPublicKeyB64: exportPublicKey(key.publicKey),
       relay: { endpoint: `127.0.0.1:${address.port}`, useTls: false }
     }
   })

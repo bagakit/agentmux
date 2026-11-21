@@ -1,8 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { connectionOfferUrl, connectionLinkUrl, hasConnectionOffer, parseConnectionLinkUrl, parseConnectionOfferUrl, type ConnectionOffer } from '../src/connection-offer.js'
+import { connectionOfferUrl, connectionLinkUrl, hasConnectionOffer, parseConnectionLinkUrl, parseConnectionOffer, parseConnectionOfferUrl, type ConnectionOffer } from '../src/connection-offer.js'
 
 const key = Buffer.from(Array.from({ length: 32 }, (_, i) => i * 7 + 3)).toString('base64')
 const offer = (serverId: string, endpoint: string, useTls = false): ConnectionOffer => ({ v: 2, serverId, daemonPublicKeyB64: key, relay: { endpoint, useTls } })
+
+it('keeps bounded, distinct alternate addresses within the original offer transport policy', () => {
+  const original = offer('original-host', '10.0.0.2:8443')
+  const alternate = (endpoint: string, useTls = false) => ({ endpoint, useTls })
+  const enriched = { ...original, alternateRelays: [alternate('10.0.0.3:8443'), alternate('gateway.example.test', true)] }
+  expect(parseConnectionOffer(enriched)).toEqual(enriched)
+  expect(parseConnectionOffer(original)).toEqual(original)
+  for (const endpoints of [
+    ['10.0.0.2:8443'], ['10.0.0.3:8443', '10.0.0.3:8443'], ['203.0.113.4:8443'],
+    ['10.0.0.3:8443/elsewhere'], ['10.0.0.3:8443#fragment'], ['user@10.0.0.3:8443'],
+    ['10.0.0.3:8443', '10.0.0.4:8443', '10.0.0.5:8443', '10.0.0.6:8443']
+  ]) expect(() => parseConnectionOffer({ ...original, alternateRelays: endpoints.map(endpoint => alternate(endpoint)) })).toThrow()
+  expect(() => parseConnectionOffer({ ...original, alternateRelays: [{ ...alternate('10.0.0.3:8443'), arbitrary: true }] })).toThrow()
+})
 
 describe('the compact phone connection link', () => {
   it('round-trips the full key and exact Host identity, and omits a Relay endpoint equal to the page', () => {

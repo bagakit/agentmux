@@ -2,7 +2,7 @@
 import { act } from 'react'
 import type { Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { connectionLinkUrl, CONNECTION_METADATA_PATH, type ConnectionOffer } from '@agentmux/relay/offer'
+import { connectionLinkUrl, CONNECTION_METADATA_PATH, CONNECTION_ROUTE_HEADER, type ConnectionOffer } from '@agentmux/relay/offer'
 import { generateKeyPair } from '@agentmux/relay/e2ee'
 import { fixture } from './conversation-fixture'
 import { mobileAssetNamespace } from '@agentmux/core/mobile-web-codec'
@@ -34,13 +34,15 @@ afterEach(async () => { await act(async () => { for (const root of ports.roots.s
 function client() { const f = fixture(); f.client.forwardRpc = vi.fn(async method => method === 'space.ls' ? { catalog: { spaces: [], zones: [], tabs: [], regions: [], locations: [], bindings: [], agentPresentation: [] } } : { unavailable: [], agents: [] }) as typeof f.client.forwardRpc; f.client.dispose = vi.fn(async () => {}); return f }
 
 it('actual main paints the original connection page while explicit pin metadata is held, then saves only its confirmed full offer', async () => {
-  const original = offer(), f = client(); let release!: (value: Response) => void
+  const original = { ...offer(), alternateRelays: [{ endpoint: 'relay.example.test', useTls: true }] }, f = client()
+  let release!: (value: Response) => void
   const read = vi.fn(() => new Promise<Response>(resolve => { release = resolve })); vi.stubGlobal('fetch', read); ports.connect.mockResolvedValue(f.client)
   const digest = 'sha256:' + '7'.repeat(64)
   await entry(connectionLinkUrl(location.origin + mobileAssetNamespace(digest), original))
   await wait(() => expect(document.querySelector('.mobile-connect-page')).not.toBeNull())
   expect(document.querySelector('.mobile-connect-page')).not.toBeNull(); expect(document.querySelector('.mobile-connect-dragon')).not.toBeNull()
   expect(document.body.textContent).toContain('正在读取连接'); expect(read).toHaveBeenCalledTimes(1); expect(ports.connect).not.toHaveBeenCalled(); expect(localStorage.getItem(OFFER)).toBeNull()
+  expect(read).toHaveBeenCalledWith(new URL(CONNECTION_METADATA_PATH, location.origin), expect.objectContaining({ headers: { [CONNECTION_ROUTE_HEADER]: '1' } }))
   await act(async () => release(response(original)))
   await wait(() => expect(localStorage.getItem(OFFER)).toBe(JSON.stringify(original)))
   expect(ports.connect).toHaveBeenCalledTimes(1); expect(ports.connect.mock.calls[0]![0].offer).toEqual(original)

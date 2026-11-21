@@ -3,7 +3,7 @@ import { appendFileSync, existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
-import { parseConnectionLinkUrl, parseConnectionOffer } from '@agentmux/relay/offer'
+import { parseConnectionLinkUrl, readPinnedConnectionOffer } from '@agentmux/relay/offer'
 import { generateKeyPair } from '@agentmux/relay/e2ee'
 import * as core from '../../src/index.js'
 import { connectRelayHostedClient } from '../../src/relay-hosted.js'
@@ -37,10 +37,17 @@ afterEach(async () => {
 })
 type Frame = { id?: unknown; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown }
 type Request = { connection: number; frame: Frame; at: number }
+type SendFrame = Parameters<core.AgentMuxControlServer['openAuthenticatedFrames']>[0]['send']
 
 /** Actual Host/headless/LocalRelay/DeviceAuthority; only the original native Runtime I/O is controlled. */
 export async function actualRelayOwner(configuration: { sessionIds?: string[]; outboundRelay?: { relay: { endpoint: string; useTls: boolean }; publisherToken: string; allowedClientKeys: string[] } } = {}) {
-  const original = await rpcOwnerFixture(configuration.sessionIds ?? ['caller'], core)
+  const original = await rpcOwnerFixture(configuration.sessionIds ?? ['caller'], core, undefined, undefined, async (store, root) => {
+    const connect = vi.spyOn(core.AgentMuxClient.prototype, 'connect').mockResolvedValueOnce(undefined)
+    try {
+      const runtime = await core.startHeadlessAgentMux({ store, socketPath: join(root, 'initialize.sock') })
+      await runtime.stop()
+    } finally { connect.mockRestore() }
+  })
   cleanups.push(original.close)
   roots.push(original.root)
   await original.client.dispose()
@@ -80,13 +87,14 @@ export async function actualRelayOwner(configuration: { sessionIds?: string[]; o
   let inFlight = 0
   const requests: Request[] = []
   const replies: Request[] = []
-  let sendReply: ((frame: Frame, connection: number, send: Parameters<core.AgentMuxControlServer['openAuthenticatedFrames']>[0]['send']) => Promise<void>) | undefined
+  let sendReply: ((frame: Frame, connection: number, send: (value: Frame) => ReturnType<SendFrame>) => Promise<void>) | undefined
   const authenticated = core.AgentMuxControlServer.prototype.openAuthenticatedFrames
   vi.spyOn(core.AgentMuxControlServer.prototype, 'openAuthenticatedFrames').mockImplementation(function (this: core.AgentMuxControlServer, options) {
     const connection = ++connections
-    const send: Parameters<core.AgentMuxControlServer['openAuthenticatedFrames']>[0]['send'] = async (frame) => {
+    const send: SendFrame = async (frame) => {
       replies.push({ connection, frame: frame as Frame, at: performance.now() })
-      if (sendReply) await sendReply(frame as Frame, connection, options.send)
+      // The fixture can emit malformed wire replies to exercise the actual decoder.
+      if (sendReply) await sendReply(frame as Frame, connection, value => options.send(value as Parameters<SendFrame>[0]))
       else await options.send(frame)
     }
     const port = authenticated.call(this, { ...options, send })
@@ -109,8 +117,7 @@ export async function actualRelayOwner(configuration: { sessionIds?: string[]; o
   const link = await local.call('device.link', {})
   const input = parseConnectionLinkUrl(link.url)
   if (!input) throw Error('Actual Host returned no connection link')
-  const offered = input.kind === 'offer' ? input.offer : parseConnectionOffer(await (await fetch(new URL('/.well-known/agentmux/connection', link.pageUrl), { redirect: 'error', cache: 'no-store' })).json())
-  if (input.kind === 'pin' && input.pin.daemonPublicKeyB64 !== offered.daemonPublicKeyB64) throw Error('Actual Host description did not match the original pin')
+  const offered = input.kind === 'offer' ? input.offer : await readPinnedConnectionOffer(link.url, input.pin)
   const offer = { ...offered, relay: { ...offered.relay, endpoint: '127.0.0.1:' + offered.relay.endpoint.split(':').at(-1)! } }
   const keyPair = generateKeyPair()
   const options = { offer, keyPair }
