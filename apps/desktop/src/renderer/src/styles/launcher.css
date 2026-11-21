@@ -173,6 +173,7 @@ button.launcher-mote__target:hover { color: var(--text); background: var(--surfa
 
 .mote-task-action__result { min-width: 0; color: var(--text-3); font-size: var(--fs-micro); overflow-wrap: anywhere; }
 .mote-task-action__result p { margin-block: var(--sp-1); }
+.mote-task-action__delivery-status { color: var(--text-2); font-weight: 600; }
 .launcher-mote__archive { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin-top: var(--sp-3); color: var(--text-3); font: var(--fs-meta)/1.5 var(--font-sans); }
 .launcher-mote__archive > span { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .launcher-mote__archive > button { flex: none; white-space: nowrap; }

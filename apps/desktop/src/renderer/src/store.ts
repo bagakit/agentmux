@@ -977,6 +977,8 @@ type AgentSteerSession = Pick<Extract<SessionSnapshot, { kind: 'agent' }>, 'kind
 }
 export type AgentSteerOptions = {
   focusTask?: AgentMuxFocusTaskReference | undefined
+  /** Reports custody in the existing queue, independently of delivery. */
+  onAdmitted?: (operationId: string) => void
   /** Exact foreign execution transport; the canonical queue owner remains execution Runtime + raw SID. */
   originalMember?: SpaceMountMemberTarget
   /** Read-only transport facts for this admission; never inserted into the local Session map. */
@@ -14491,6 +14493,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     }
     if (admitAgentSteer(sessionId, text, reject, operationId, origin, agentMuxNote,
       closeoutSession ? { ...options, originalSession: closeoutSession, awaitingExplicitSend: true } : options, binding) === false) return false
+    options?.onAdmitted?.(operationId)
     if (closeoutSession) {
       // The exact original queue takes custody. This edit remains available for an
       // explicit send after reading the original Stop, without sending itself.

@@ -8,8 +8,8 @@ import { useScratchTopics } from '../hooks/useScratchTopics'
 import { scratchMoteTopics } from '../lib/scratch-topic-snapshots'
 import { useLauncherState } from '../lib/launcher-state'
 import { useAppStore } from '../store'
-import { handoffMoteTask } from '../lib/mote-task-handoff'
-import { requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
+import { handoffMoteTask, type MoteTaskDelivery, type MoteTaskDeliveryIssue } from '../lib/mote-task-handoff'
+import { requestAgentConversationFloatingOpen, requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
 import { MoteActionChooser } from './MoteActionChooser'
 import { prepareMoteTask, type MoteTaskPacket, type PreparedMoteTask } from '../lib/mote-task-packet'
 
@@ -21,17 +21,18 @@ export type MoteTaskActionItem = {
 type NewAgentTarget = { key: string; label?: string; details?: ReactNode
   onTask(prompt: string, current: () => boolean, focusTask?: PreparedMoteTask['focusTask']): void | Promise<void>
   onOpen?(prompt: string, focusTask?: PreparedMoteTask['focusTask']): void }
-type TaskResult = PreparedMoteTask & { state: 'queued' | 'not-queued' | 'unconfirmed' | 'prepared'; detail?: string; draftSaved?: boolean }
+type TaskResult = PreparedMoteTask & { state: 'queued' | 'not-queued' | 'retained' | 'unconfirmed' | 'prepared'; detail?: string; reason?: string; code?: string; draftSaved?: boolean; delivery?: MoteTaskDelivery }
 type TaskProps = { scopeKey: string; active?: boolean; orientation?: 'horizontal' | 'vertical'
   newAgent?: NewAgentTarget; portalContainer?: HTMLElement | null } & (
   { actions: readonly MoteTaskActionItem[]; preview?: never; createTask?: never }
   | { actions?: never; preview: string; createTask(): Promise<string> })
 
-function RetainedTaskDetails({ task, label }: { task: PreparedMoteTask; label: string }) {
+function RetainedTaskDetails({ task, label }: { task: PreparedMoteTask & { code?: string }; label: string }) {
   const [expanded, setExpanded] = useState(false)
   const commands = useMemo(() => expanded && task.focusTask ? focusTaskReadInputs(task.focusTask).map(focusReadCommand).join('\n') : null, [expanded, task.focusTask])
   return <details onToggle={event => setExpanded(event.currentTarget.open)}><summary>{label} · Task details</summary><pre>{task.prompt}</pre>
     {commands ? <><p>Read the original Focus selection:</p><pre data-focus-task-read-commands>{commands}</pre></> : null}
+    {task.code ? <p>Delivery code <code>{task.code}</code></p> : null}
   </details>
 }
 
@@ -61,22 +62,27 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
   const actions: readonly MoteTaskActionItem[] = input.actions ?? [{ id: 'task', label: 'Ask Mote to handle setup', createTask: input.createTask! }]
   const resultKey = (action: MoteTaskActionItem) => JSON.stringify([ownerKey, action.id])
-  const open = (target: MoteTaskRecipient, task: PreparedMoteTask = { prompt: '' }) => {
-    if (target.kind === 'mote') requestPmoTeamsTopicFloatingOpen({ targetTopicId: target.topicId })
+  const open = (target: MoteTaskRecipient, task: PreparedMoteTask & { delivery?: MoteTaskDelivery } = { prompt: '' }) => {
+    if (target.kind === 'mote') {
+      const reference = task.delivery?.reference
+      if (reference) requestAgentConversationFloatingOpen(reference.sessionId, reference.hostId, undefined, reference)
+      else requestPmoTeamsTopicFloatingOpen({ targetTopicId: target.topicId })
+    }
     else if (task.focusTask) newAgent?.onOpen?.(task.prompt, task.focusTask)
     else newAgent?.onOpen?.(task.prompt)
   }
   async function handoff(action: MoteTaskActionItem, invoker: HTMLElement) {
     if (inFlight.current) return
     const capturedRecipient = recipient, key = resultKey(action), original = results[key]
-    if (original?.state === 'queued' || original?.state === 'unconfirmed' || original?.state === 'prepared' || original?.draftSaved) { open(capturedRecipient, original); return }
+    if (original && (original.state !== 'not-queued' || original.draftSaved)) { open(capturedRecipient, original); return }
     const generation = lifetime.current.generation
     const current = () => live.current && lifetime.current.permitted && lifetime.current.key === ownerKey && lifetime.current.generation === generation
     const mayNavigate = () => current() && activeRef.current && root.current?.isConnected &&
       !root.current.closest('[hidden], [inert]') &&
       (document.activeElement === invoker || document.activeElement === document.body)
     inFlight.current = true; setBusy(true)
-    let task: PreparedMoteTask = { prompt: legacy ? input.preview! : '' }, rejected = false
+    let task: PreparedMoteTask = { prompt: legacy ? input.preview! : '' }
+    let deliveryIssue: MoteTaskDeliveryIssue | undefined
     const remember = (value: TaskResult) => { if (live.current) setResults(previous => ({ ...previous, [key]: value })) }
     const create = async () => { task = prepareMoteTask(await action.createTask(capturedRecipient)); return task.focusTask ? { prompt: task.prompt, focusTask: task.focusTask } : task.prompt }
     try {
@@ -96,14 +102,13 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
         if (mayNavigate()) open(capturedRecipient)
         return
       }
-      const reply = await handoffMoteTask({ workspace, topic, rootPath }, create, current, () => {
-        rejected = true
-        remember({ state: 'unconfirmed', ...task, detail: 'Delivery needs checking. Open Mote to review this task before sending another.' })
+      const reply = await handoffMoteTask({ workspace, topic, rootPath }, create, current, failure => {
+        deliveryIssue = failure
+        remember({ ...task, ...failure })
       })
       if (!live.current || reply.state === 'superseded') return
-      remember(rejected && reply.state === 'queued' ? { state: 'unconfirmed', ...task,
-        detail: 'Delivery needs checking. Open Mote to review this task before sending another.' } : { ...reply, state: reply.state })
-      if (mayNavigate()) open(capturedRecipient)
+      remember(deliveryIssue && reply.state === 'queued' ? { ...task, ...deliveryIssue } : { ...reply, state: reply.state })
+      if (mayNavigate() && reply.state !== 'retained' && reply.state !== 'unconfirmed') open(capturedRecipient)
     } catch (cause) {
       remember({ state: capturedRecipient.kind === 'new-agent' ? 'unconfirmed' : 'not-queued', ...task,
         detail: cause instanceof Error ? cause.message : 'This task was not confirmed. Your settings and original drafts are kept.' })
@@ -118,7 +123,7 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
     const original = results[resultKey(action)]
     const retainedAgent = recipient.kind === 'new-agent' && original && original.state !== 'not-queued'
     const label = legacy ? busy ? 'Preparing task…' : original?.state === 'queued' ? 'Open queued task'
-      : original?.state === 'unconfirmed' ? 'Check original task' : original?.draftSaved ? 'Open task draft' : action.label : action.label
+      : original?.state === 'unconfirmed' || original?.state === 'retained' ? 'Check original task' : original?.draftSaved ? 'Open task draft' : action.label : action.label
     return <button type="button" key={action.id} className={orientation === 'vertical' ? 'tab-context-menu__item mote-task-action__button' : 'launcher-mote__create'} title={action.description} aria-description={action.description} data-mote-task-action-id={action.id}
       disabled={busy || Boolean(retainedAgent && !newAgent?.onOpen)} onClick={event => void handoff(action, event.currentTarget)}>
       {orientation === 'vertical' && action.icon ? <SemanticIcon name={action.icon} size={13} /> : null}<span>{label}</span>{orientation !== 'vertical' && action.description ? <small>{action.description}</small> : null}
@@ -130,7 +135,9 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
       : <div className="launcher-mote__actions">{actions.map(actionButton)}{chooser}</div>}
     {!legacy && busy ? <p role="status">Preparing task…</p> : null}
     {actions.map(action => { const original = results[resultKey(action)]; return original ? <div className="mote-task-action__result" key={action.id}>
-      <p role="status">{original.state === 'queued' ? 'Task queued. Open Mote to follow up.' : original.detail}</p>
+      <div role="status"><p className={original.reason ? 'mote-task-action__delivery-status' : undefined}>{original.state === 'queued' ? 'Task queued. Open Mote to follow up.' : original.detail}</p>
+        {original.reason ? <p>{original.reason}</p> : null}</div>
+      {original.delivery && (original.state === 'unconfirmed' || original.state === 'retained') ? <Button type="button" onClick={() => open(recipient, original)}>Open original conversation</Button> : null}
       {original.state === 'not-queued' && !original.draftSaved ? <Button type="button" onClick={() => open(recipient)}>Open selected Mote</Button> : null}
       {!legacy ? <RetainedTaskDetails task={original} label={action.label} /> : null}
     </div> : null })}
