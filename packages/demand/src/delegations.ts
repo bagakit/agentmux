@@ -2,6 +2,19 @@ import { isGoalTicketHash, parseGoalTicketProof, type GoalTicketProof } from './
 import { optionalDemandInputEpoch } from './collaboration.js'
 import { parseGroundingProposal, type DemandCriterion, type DemandGroundingProposal } from './goals.js'
 import { GOAL_PLAN_NODE_STATES, type GoalPlanNodeState } from './goal-plan.js'
+import type { Demand } from './demand-types.js'
+
+type DelegationParticipant = { hostId: string; agentSessionId: string }
+
+export function goalAllowsDelegation(
+  goal: Pick<Demand, 'supervisorSessionId' | 'assigneeSessionIds' | 'sessionIds'>,
+  owner: DelegationParticipant,
+  worker: DelegationParticipant
+): boolean {
+  return goal.supervisorSessionId === owner.agentSessionId &&
+    goal.assigneeSessionIds.includes(worker.agentSessionId) && goal.sessionIds.includes(worker.agentSessionId) &&
+    (worker.hostId !== owner.hostId || worker.agentSessionId !== owner.agentSessionId)
+}
 
 /** Task material provenance. Discovery and actual adoption are separate claims. */
 export type DemandDelegationContextSource = {

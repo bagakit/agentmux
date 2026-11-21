@@ -4,7 +4,7 @@ import { currentGoalCloseoutInput, discussionInputBinding, parseDemandDiscussion
 import { demandPatrolScope, goalAdvancement, completedGoalPlanRequest, currentGoalConfirmationNotice, assertPatrolExecutions, parseDemandPatrols, parseDemandPatrolAttempt, parseDemandPatrolReportInput, type DemandPatrolPreparation, type DemandPatrolAttempt, type DemandPatrolReportInput, type GoalConfirmationRecipient } from './goal-patrol.js'
 import { parseDemandDispatch, parseDemandDispatchIntent, parseDemandDispatchRequest, parseDemandDispatches, qualifiedDemandDispatch, runBoundDemandDispatch, sameDemandDispatchIntent, type DemandDispatch, type DemandDispatchIntent, type DemandDispatchRequest, type DemandDispatchRequestOrigin, type DemandDispatchRejection } from './dispatch.js'
 import { parseDemandDelegationRuntimeIdentity, type DemandDelegationRuntimeIdentity, parseDemandDelegationIntent, parseDemandDelegations, parseDemandDelegationReportInput, parseDemandDelegationCollectionInput, parseDemandDelegationCollector, sameDemandDelegationIntent, validateDemandDelegationReport,
-  parseDemandDelegationAttentionInput, sameDemandDelegationAttention, delegationWorkerHostId, sameGoalPlanPredecessors,
+  parseDemandDelegationAttentionInput, sameDemandDelegationAttention, delegationWorkerHostId, goalAllowsDelegation, sameGoalPlanPredecessors,
   parseGoalWorkflowReviewer, parseGoalWorkflowReviewInput, type GoalWorkflowReviewer, type GoalWorkflowReviewInput,
   parseDemandCloseoutObservation, type DemandCloseoutObservation,
   type GoalDeliveryScope, type DemandDelegation, type DemandDelegationIntent, type DemandDelegationReportInput, type DemandDelegationCollectionInput, type DemandDelegationCollector, type DemandDelegationAttentionInput } from './delegations.js'
@@ -952,8 +952,8 @@ export class DemandStore {
         if (owner!.id !== id || !sameDemandDelegationIntent(original, intent)) this.rejectDelegation('The original delegation identity belongs to a different Goal, worker, Run or frozen input. Inspect it without resending.')
         return { unchanged: demand }
       }
-      if (demand.supervisorSessionId !== actorSessionId || !demand.assigneeSessionIds.includes(intent.workerAgentSessionId) || !demand.sessionIds.includes(intent.workerAgentSessionId) ||
-          intent.workerAgentSessionId === actorSessionId && delegationWorkerHostId(intent) === intent.hostId)
+      if (!goalAllowsDelegation(demand, { hostId: intent.hostId, agentSessionId: actorSessionId },
+        { hostId: delegationWorkerHostId(intent), agentSessionId: intent.workerAgentSessionId }))
         this.rejectDelegation('A new delegation requires the current Supervisor and a distinct accurate assigned worker Session.')
       const alignment = demand.alignment
       if (!alignment || alignment.revision !== intent.alignmentRevision || intent.criterionIds.some(criterionId => !alignment.criteria.some(criterion => criterion.id === criterionId)))

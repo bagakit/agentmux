@@ -1,6 +1,6 @@
 import type { Demand, DemandStatus } from './demand-types.js'
 import { alignmentConfirmationIssue, parseAlignment, parseGroundingProposal, type DemandAlignment, type DemandGroundingProposal } from './goals.js'
-import { delegationWorkerHostId } from './delegations.js'
+import { delegationWorkerHostId, goalAllowsDelegation } from './delegations.js'
 import { projectGoalPlan } from './goal-plan.js'
 import { demandExecutionReferences, parseDemandExecutionReference, parseDemandProgressInput, sameDemandExecution,
   demandExecutionKey, demandProgressBusinessCurrent, demandResponsibilityScope, latestDemandProgress, type DemandExecutionReference, type DemandProgressInput } from './responsibility.js'
@@ -103,8 +103,10 @@ export function assertPatrolExecutions(goal: Pick<Demand, 'dispatches' | 'delega
     new Set(patrol.executions.map(ref => JSON.stringify([ref.kind, ref.operationId]))).size !== patrol.executions.length) throw new Error('Patrol must retain original executions from this Goal')
 }
 
-/** Planning depends on its original proposal/manager, never unrelated execution history. */
-export function demandPatrolScope(goal: Parameters<typeof demandResponsibilityScope>[0] & Pick<Demand, 'plan'>, purpose?: DemandPatrolPurpose): string {
+type GoalPatrolFacts = Parameters<typeof demandResponsibilityScope>[0] & Pick<Demand, 'assigneeSessionIds' | 'sessionIds'>
+
+/** Planning depends on its original proposal and manager. */
+export function demandPatrolScope(goal: GoalPatrolFacts, purpose?: DemandPatrolPurpose): string {
   if (purpose === 'advance') return goalAdvancement(goal)?.scope ?? ''
   if (purpose === 'confirmation') return JSON.stringify([goal.id, goal.supervisorSessionId, goal.alignment?.revision, goal.alignment?.confirmedAt,
     ...(goal.workRound ? [goal.workRound] : [])])
@@ -113,7 +115,7 @@ export function demandPatrolScope(goal: Parameters<typeof demandResponsibilitySc
     ...(goal.workRound ? { workRound: goal.workRound } : {}) }) : demandResponsibilityScope(goal)
 }
 
-export function goalAdvancementAuthority(goal: Parameters<typeof demandResponsibilityScope>[0]) {
+export function goalAdvancementAuthority(goal: GoalPatrolFacts) {
   const { plan, alignment, supervisorSessionId } = goal
   if (goal.status !== 'in_progress' || !plan || alignment?.confirmedAt == null || alignmentConfirmationIssue(alignment) ||
       typeof supervisorSessionId !== 'string') return
@@ -129,7 +131,7 @@ export function goalAdvancementAuthority(goal: Parameters<typeof demandResponsib
 
 type GoalAdvanceAction = { nodeId: string; kind: 'assign' | 'dispatch' | 'rework' | 'collect' | 'review'; basis: string | readonly unknown[]; attempt: string | null }
 /** The original business work which can use a Supervisor input window. Acknowledgements are not progress. */
-export function goalAdvancement(goal: Parameters<typeof demandResponsibilityScope>[0]) {
+export function goalAdvancement(goal: GoalPatrolFacts) {
   const authority = goalAdvancementAuthority(goal)
   if (!authority) return
   const { author, hostId, supervisorSessionId, plan, alignment } = authority
@@ -137,6 +139,7 @@ export function goalAdvancement(goal: Parameters<typeof demandResponsibilityScop
   const definitionOperations = new Map<string, string>()
   for (const entry of plan.history) for (const id of entry.changedNodes ?? []) definitionOperations.set(id, entry.operationId)
   const current = projectGoalPlan(plan, goal.delegations ?? [], alignment.criteria, undefined, alignment.revision)
+  const supervisor = { hostId, agentSessionId: supervisorSessionId }
   const actions = current.nodes.flatMap<GoalAdvanceAction>(({ node, state, delegation, predecessors }) => {
     const update = delegation && latest.get(demandExecutionKey({ kind: 'delegation', operationId: delegation.operationId,
       hostId: delegationWorkerHostId(delegation), agentSessionId: delegation.workerAgentSessionId, runId: delegation.workerRunId }))
@@ -147,10 +150,15 @@ export function goalAdvancement(goal: Parameters<typeof demandResponsibilityScop
       return [{ nodeId: node.id, kind: delegation.collection ? 'review' : 'collect', basis: delegation.report.delivery.hash,
         attempt: delegation.operationId }]
     }
-    if (state === 'changes' || state === 'ready' && !node.claimOpen)
+    if (state === 'changes' || state === 'ready' && !node.claimOpen) {
+      const worker = node.executor ?? (delegation
+        ? { hostId: delegationWorkerHostId(delegation), agentSessionId: delegation.workerAgentSessionId }
+        : null)
+      if (worker && !goalAllowsDelegation(goal, supervisor, worker)) return []
       return [{ nodeId: node.id, kind: state === 'changes' ? 'rework' : node.executor ? 'dispatch' : 'assign',
         basis: [definitionOperations.get(node.id) ?? null, node.executor, predecessors?.map(item => item.completionHash ?? null), update?.operationId ?? null],
         attempt: delegation?.operationId ?? null }]
+    }
     return []
   })
   // A collection or review is a better first action than a new dispatch. The entire frontier is the deduplication basis.
