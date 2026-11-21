@@ -45,7 +45,7 @@ async function fixture(delayed = false) {
   }
   function frame(sequence = 1, obs = observation()) { return JSON.stringify({ schema: 'agentmux.toolkit.result.v1', event: 'result', sequence, payload: obs, diagnostics:{stderrBytes:0,stderr:null},
     document: { schema: 'agentmux.toolkit.result.v1', summary: 'Runs', items: [], links: [], notice: '' } }) + '\r\n' }
-  return { owner, port, bytes, frame, end:()=>socket?.end(), releaseCreate: () => releaseCreate!(), get accept() { return accept } }
+  return { owner, port, bytes, frame, end:()=>socket?.end(), releaseCreate: () => releaseCreate!(), get resultSocket() { return socket }, get accept() { return accept } }
 }
 const flush = async () => { for (let i=0;i<8;i++) await new Promise(resolve => setImmediate(resolve)) }
 
@@ -174,11 +174,12 @@ describe('Toolkit observation owner', () => {
   })
   it('keeps the previous execution unknown when its exact Run is still running or unavailable', async () => {
     const f = await fixture()
+    const saved = vi.fn()
     const owner = new ToolkitOwner({ openRunPort: async () => f.port, launch: () => ({
       runner: process.execPath, cli: _hygiene_fixturePath('private/compiled-cli.mjs'),
       script: resolve('apps/desktop/resources/toolkit/performance.mjs'), cwd: process.cwd(), env: {} }),
       enabled: () => true, receipts: { read: async () => ({ schema: 'agentmux.performance.receipt.v1', admission: {
-        executionId: 'old-execution', run: { hostId: 'local', runId: 'old-run' }, startedAt: 100, reason: null } }), save: vi.fn() } })
+        executionId: 'old-execution', run: { hostId: 'local', runId: 'old-run' }, startedAt: 100, reason: null } }), save: saved } })
     owners.push(owner)
     ;(f.port.status as any).mockResolvedValue({ runId: 'old-run', state: 'running' })
     const reading = await owner.subscribe('performance', vi.fn(), vi.fn(), new AbortController().signal)
@@ -188,11 +189,47 @@ describe('Toolkit observation owner', () => {
     expect(owner.current).toMatchObject({ state: 'unknown', run: { runId: 'old-run' } })
     expect(f.port.stop).not.toHaveBeenCalled()
     expect(f.port.create).not.toHaveBeenCalled()
+    expect(saved).not.toHaveBeenCalled()
   })
-  it('finishes cleanup when the Run exits between status and stop', async () => {
+  it('honors a Stop issued while a passive observation of the same running Run is pending', async () => {
+    const f = await fixture()
+    const owner = new ToolkitOwner({ openRunPort: async () => f.port, launch: () => ({
+      runner: process.execPath, cli: _hygiene_fixturePath('private/compiled-cli.mjs'),
+      script: resolve('apps/desktop/resources/toolkit/performance.mjs'), cwd: process.cwd(), env: {} }),
+      enabled: () => true, receipts: { read: async () => ({ schema: 'agentmux.performance.receipt.v1', admission: {
+        executionId: 'old-execution', run: { hostId: 'local', runId: 'old-run' }, startedAt: 100, reason: null } }), save: vi.fn() } })
+    owners.push(owner)
+    const { promise, resolve: confirmStatus } = Promise.withResolvers<{ state: 'running' }>()
+    vi.mocked(f.port.status).mockImplementationOnce(() => promise as ReturnType<ToolkitRunPort['status']>)
+    const observing = owner.subscribe('performance', vi.fn(), vi.fn(), new AbortController().signal).catch(() => null)
+    await vi.waitFor(() => expect(f.port.status).toHaveBeenCalledWith({ runId: 'old-run' }))
+    const stopping = owner.execute(request('toolkit.stop'), new AbortController().signal)
+    await vi.waitFor(() => expect(owner.current.consumerCount).toBe(0))
+    confirmStatus({ state: 'running' })
+    expect(await stopping).toMatchObject({ snapshot: { state: 'paused', run: null } })
+    expect(f.port.stop).toHaveBeenCalledExactlyOnceWith({ runId: 'old-run' })
+    expect(f.port.create).not.toHaveBeenCalled()
+    await observing
+  })
+  it('leaves the producer result channel connected until Native Stop', async () => {
     const f = await fixture()
     const lease = await f.owner.subscribe('performance', vi.fn(), vi.fn(), new AbortController().signal)
-    ;(f.port.status as any).mockResolvedValueOnce({ state: 'running' }).mockResolvedValueOnce({ state: 'exited' })
+    await f.bytes(Buffer.from(f.frame()))
+    vi.mocked(f.port.stop).mockImplementationOnce(async () => {
+      await flush()
+      expect(f.resultSocket?.destroyed).toBe(false)
+    })
+    lease.dispose()
+    await vi.waitFor(() => {
+      expect(f.owner.current.state).toBe('paused')
+      expect(f.resultSocket?.destroyed).toBe(true)
+    })
+    expect(f.port.stop).toHaveBeenCalledOnce()
+  })
+  it('finishes cleanup when the Run exits while stopping', async () => {
+    const f = await fixture()
+    const lease = await f.owner.subscribe('performance', vi.fn(), vi.fn(), new AbortController().signal)
+    ;(f.port.status as any).mockResolvedValueOnce({ state: 'exited' })
     ;(f.port.stop as any).mockRejectedValueOnce(new Error('cannot stop exited Run'))
     lease.dispose()
     await vi.waitFor(() => expect(f.owner.current.state).toBe('paused'))

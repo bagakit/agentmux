@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -44,6 +44,11 @@ it('resumes official metrics after the original Native removes a published Perfo
     await persist(executionId)
     await product.restart()
     expect((await oneCli('toolkit', 'inspect', 'performance')).result.snapshot).toMatchObject({ executionId, state: 'unknown' })
+    expect((await oneCli('toolkit', 'stop', 'performance')).result.snapshot).toMatchObject({ state: 'paused', run: null, reason: null })
+    expect(await store().read('performance')).toMatchObject({ admission: null })
+
+    await persist(executionId)
+    await product.restart()
     await product.invoke('toolkit:observe', 'performance', 'reopened')
     const replacement = (await oneCli('toolkit', 'inspect', 'performance')).result.snapshot
     expect(replacement.state, replacement.reason).toBe('observing')
@@ -57,6 +62,27 @@ it('resumes official metrics after the original Native removes a published Perfo
     }, 12_000)
     expect(await store().read('performance')).toMatchObject({ admission: { executionId: replacement.executionId, run: replacement.run } })
     expect((await product.sdk.list()).map(value => value.id).sort()).toEqual([healthy.runId, replacement.run.runId].sort())
+    expect((await product.sdk.status(healthy.runId)).state.type).toBe('running')
+    // Native removes the exact record between the successful stop and the cleanup reply.
+    // The second call surfaces the same native absence error as another remover winning.
+    const remove = product.core.removeTerminal.bind(product.core)
+    let nativeRemovalCode: unknown
+    const removeRace = vi.spyOn(product.core, 'removeTerminal').mockImplementationOnce(async (ref) => {
+      await remove(ref)
+      await remove(ref).catch(error => {
+        nativeRemovalCode = error.code
+        throw error
+      })
+    })
+    await product.invoke('toolkit:release', 'reopened')
+    await until(async () => {
+      const current = (await oneCli('toolkit', 'inspect', 'performance')).result.snapshot
+      expect(current.state, JSON.stringify({ reason: current.reason, consumers: current.consumerCount, cleanup: current.diagnostics.cleanupIssue })).toBe('paused')
+      expect(current).toMatchObject({ run: null, reason: null })
+      expect(removeRace).toHaveBeenCalledWith({ runId: replacement.run.runId })
+    })
+    expect(nativeRemovalCode).toBe('CTXMUX_run_not_found')
+    expect(await store().read('performance')).toMatchObject({ admission: null })
     expect((await product.sdk.status(healthy.runId)).state.type).toBe('running')
     expect(await product.sdk.daemonInstance()).toBe(instance)
   } finally {
