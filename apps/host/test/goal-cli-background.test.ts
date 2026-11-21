@@ -1,8 +1,10 @@
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { join, resolve } from 'node:path'
 import { formatAmuxObjectLink, parseGoalLink } from '@agentmux/core/sharing'
 import { openDemandStore } from '@agentmux/demand'
 import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
+import { workspaceProjectId } from '../src/workspace-projects.js'
 
 const cleanup: CrossHostCleanup = []
 beforeEach(() => {
@@ -55,4 +57,24 @@ it('Goal link reads the original Goal and Ticket through the real CLI without a 
   expect(errorCode(await owner.cli('supervisor', [...text(address.goalUrl), '--goal', id]))).toBe('INVALID_CLI_ARGUMENT')
   expect(owner.original.rawInput).not.toHaveBeenCalled()
   expect(owner.native.input).not.toHaveBeenCalled()
+})
+
+it('Goal patch saves and clears original Desktop properties through the real CLI', async () => {
+  const owner = await crossHostOwner(cleanup, 'background-edit', ['supervisor'])
+  const parent = (await owner.call(null, ['goal', 'create', '--title', 'Parent', '--risk', 'low', '--confirm', 'user'])).goal
+  const { goal } = await owner.call(null, [...create, ...supervisor])
+  const edit = (updatedAt: number) => ['goal', 'update', '--goal', goal.id, '--expected-updated-at', String(updatedAt), '--input', '-']
+  const projectId = workspaceProjectId({ id: 'original-project', name: 'Original project', hostId: 'local', path: owner.original.root })
+  const fields = { tags: ['release'], plannedStartAt: fixtureEpoch(2), targetAt: fixtureEpoch(3), phaseIndex: 2, parentGoalId: parent.id, projectId }
+  const edited = await owner.call('supervisor', edit(goal.updatedAt), { ...fields, description: 'Original accepted scope', alignment: proposal })
+  expect(edited.goal).toMatchObject({ id: goal.id, ...fields, description: 'Original accepted scope',
+    alignment: { revision: 1, confirmedAt: null, ...proposal } })
+  expect((await owner.call('supervisor', ['goal', 'inspect', '--link', goal.address.goalUrl])).goal).toMatchObject(fields)
+  expect((await owner.cli('supervisor', edit(goal.updatedAt), { tags: ['stale edit'] })).code).toBe(1)
+  expect(errorCode(await owner.cli('supervisor', [...edit(edited.goal.updatedAt), '--title', 'Two edit forms'], { tags: [] }))).toBe('INVALID_CLI_ARGUMENT')
+  const cleared = { tags: [], plannedStartAt: null, targetAt: null, phaseIndex: null, parentGoalId: null, projectId: null }
+  const result = await owner.call('supervisor', edit(edited.goal.updatedAt), cleared)
+  expect(result.goal).toMatchObject({ id: goal.id, ...cleared, alignment: { revision: 1 } })
+  expect((await owner.call('supervisor', ['goal', 'inspect', '--goal', goal.id])).goal).toMatchObject(cleared)
+  expect(owner.original.rawInput).not.toHaveBeenCalled()
 })
