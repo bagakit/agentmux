@@ -154,6 +154,37 @@ it('a discovered endpoint with no saved connection explains the missing access w
   expect(f.owner).not.toHaveBeenCalled()
 })
 
+it('adopting a Relay edge cancels only that machine read and leaves the local sample in flight', async () => {
+  const f = instrument()
+  let localSignal: AbortSignal | undefined, oldFarmSignal: AbortSignal | undefined
+  let release!: () => void
+  const hold = new Promise<void>(done => { release = done })
+  f.owner.mockImplementation(async (target, _method, _params, signal) => {
+    const count = f.count[target.hostId] = (f.count[target.hostId] ?? 0) + 1
+    if (target.hostId === 'local') {
+      if (count === 1) { localSignal = signal; await hold }
+      return reply('local', count) as never
+    }
+    if (count === 1) { oldFarmSignal = signal; await hold }
+    throw Error('Saved direct route unavailable')
+  })
+  f.call.mockImplementation(async (method, input) => {
+    if (method === 'node.resources' && 'relayEdgeId' in input) return { node: node('farm'), policyRevision: 'relay-policy', status: 'withheld' } as never
+    if (method === 'node.inspect') return { node: node('local') } as never
+    throw Error('Saved direct route unavailable')
+  })
+  try {
+    await dom.render(<ClusterMachinesPane hosts={hosts} active />)
+    expect(localSignal?.aborted).toBe(false)
+    expect(oldFarmSignal?.aborted).toBe(false)
+    await dom.render(<ClusterMachinesPane hosts={hosts} active relayEdges={[{ edgeId: 'farm-relay', label: 'Same farm', kind: 'relay', runtimeId: 'farm-runtime' }]} />)
+    expect(oldFarmSignal?.aborted).toBe(true)
+    expect(localSignal?.aborted).toBe(false)
+    expect(f.count.local).toBe(1)
+    await settle(() => dom.container.querySelector('[data-cluster-host="farm"]')?.textContent?.includes('Not shared') ?? false)
+  } finally { release() }
+})
+
 it('opens the Mesh home without sampling machines below the viewport', async () => {
   const reads = instrument()
   let visible: (() => void) | undefined
