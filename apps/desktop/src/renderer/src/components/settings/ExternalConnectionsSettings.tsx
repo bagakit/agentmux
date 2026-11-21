@@ -6,7 +6,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import { NativeSelect, Switch, TextInput } from '@agentmux/client-ui/input'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
-import type { ConnectionConfigureInput, ConnectionRecord, ConnectionSetupEnrollmentSource } from '@agentmux/core/connections'
+import type { ConnectionConfigureInput, ConnectionQueryReactions, ConnectionRecord, ConnectionSetupEnrollmentSource } from '@agentmux/core/connections'
 import { SettingsNavigation, type SettingsNavigationRequest, type MoteConnectionSettingsOrigin } from '../SettingsNavigation'
 import { retainManualConnectionIntent, setBotTaskSelection, useAppStore } from '../../store'
 import type { ConnectionHostingTarget } from '../../../../shared/contracts'
@@ -86,15 +86,16 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
   const identities = useMoteIdentityReadings(active && localMoteCatalog, libraryRevision, hostingTarget)
   const [saveNotice, setSaveNotice] = useState('')
   const [selected, setSelected] = useState<ConnectionRecord | null>(null), [label, setLabel] = useState(initial.current?.label ?? ''), [appId, setAppId] = useState(initial.current?.appId ?? ''), [domain, setDomain] = useState(initial.current?.domain ?? (manual?.domain ?? 'open.feishu.cn')), [secret, setSecret] = useState(''), [enabled, setEnabled] = useState(initial.current?.enabled ?? true)
+  const [queryReactions, setQueryReactions] = useState<ConnectionQueryReactions | undefined>(initial.current?.queryReactions)
   const [saveAbsent, setSaveAbsent] = useState(false)
   const [continuation, setContinuation] = useState<{ connectionId: string; source: ConnectionSetupEnrollmentSource } | null>(null)
   const enrollment = useBotEnrollment(active && !manualOnly && view === 'enrollment', hostingTarget)
   const generation = useRef(0), reading = useRef(0), writing = useRef(false)
   const draft = (input?: ConnectionConfigureInput) => {
     const issuer = selected?.config.application.issuer ?? initial.current?.issuer
-    return { channel, target: hostingTarget, draft: { view: (['new','edit','saved'].includes(view) ? view : 'library') as 'new' | 'edit' | 'saved' | 'library', ...(selected ? { selectedConnectionId: selected.config.connectionId } : initial.current?.selectedConnectionId ? { selectedConnectionId: initial.current.selectedConnectionId } : {}), label, appId, domain, ...(issuer === undefined ? {} : { issuer }), enabled }, ...(input ? { pending: input } : {}) }
+    return { channel, target: hostingTarget, draft: { view: (['new','edit','saved'].includes(view) ? view : 'library') as 'new' | 'edit' | 'saved' | 'library', ...(selected ? { selectedConnectionId: selected.config.connectionId } : initial.current?.selectedConnectionId ? { selectedConnectionId: initial.current.selectedConnectionId } : {}), label, appId, domain, ...(issuer === undefined ? {} : { issuer }), enabled, ...(queryReactions ? { queryReactions } : {}) }, ...(input ? { pending: input } : {}) }
   }
-  useEffect(() => { if (hostingTarget && ['new','edit','saved','library'].includes(view)) void retainManualConnectionIntent(draft()).catch(error => setIssue(presentError(error))) }, [view, label, appId, domain, enabled, selected])
+  useEffect(() => { if (hostingTarget && ['new','edit','saved','library'].includes(view)) void retainManualConnectionIntent(draft()).catch(error => setIssue(presentError(error))) }, [view, label, appId, domain, enabled, queryReactions, selected])
   const read = async (epoch = generation.current) => {
     const request = ++reading.current
     try {
@@ -127,7 +128,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       const record = result.connection
       if (!record) { setRestoreReading({ pending: false, issue: 'This saved application is not visible. The original request is kept.' }); return }
       if (botTaskSelectionKey(managementTaskScope(record)) !== botTaskSelectionKey(target)) { setRestoreReading({ pending: false, issue: 'The saved application no longer matches this original target. The original request is kept.' }); return }
-      setSelected(record); setLabel(record.config.label); setAppId(record.config.application.appId); setDomain(record.config.application.domain); setEnabled(record.config.enabled); setSecret('')
+      setSelected(record); setLabel(record.config.label); setAppId(record.config.application.appId); setDomain(record.config.application.domain); setEnabled(record.config.enabled); setQueryReactions(record.config.queryReactions); setSecret('')
       setRestoreReading({ pending: false, issue: '' })
     }).catch(error => { if (!cancelled && connections.call === source) setRestoreReading({ pending: false, issue: presentError(error) }) })
     return () => { cancelled = true }
@@ -138,7 +139,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     initial.current = undefined
     setRouteIssue('')
     clearManagementRoute()
-    setSelected(record); setLabel(record?.config.label ?? ''); setAppId(record?.config.application.appId ?? ''); setDomain(record?.config.application.domain ?? (manual?.domain ?? 'open.feishu.cn')); setEnabled(record?.config.enabled ?? true); setSecret(''); setIssue(''); setSaveNotice(''); setView(record ? 'edit' : 'new')
+    setSelected(record); setLabel(record?.config.label ?? ''); setAppId(record?.config.application.appId ?? ''); setDomain(record?.config.application.domain ?? (manual?.domain ?? 'open.feishu.cn')); setEnabled(record?.config.enabled ?? true); setQueryReactions(record?.config.queryReactions); setSecret(''); setIssue(''); setSaveNotice(''); setView(record ? 'edit' : 'new')
   }
   const saved = (record: ConnectionRecord, notice: string, confirmedOperationId?: string) => {
     generation.current++
@@ -146,9 +147,9 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       ? current.map(item => item.config.connectionId === record.config.connectionId && item.revision <= record.revision ? record : item)
       : [...current, record])
     initial.current = undefined
-    void retainManualConnectionIntent({ channel, target: hostingTarget, draft: { view: 'saved', selectedConnectionId: record.config.connectionId, label: record.config.label, appId: record.config.application.appId, domain: record.config.application.domain, ...(record.config.application.issuer === undefined ? {} : { issuer: record.config.application.issuer }), enabled: record.config.enabled } }, confirmedOperationId)
+    void retainManualConnectionIntent({ channel, target: hostingTarget, draft: { view: 'saved', selectedConnectionId: record.config.connectionId, label: record.config.label, appId: record.config.application.appId, domain: record.config.application.domain, ...(record.config.application.issuer === undefined ? {} : { issuer: record.config.application.issuer }), enabled: record.config.enabled, ...(record.config.queryReactions ? { queryReactions: record.config.queryReactions } : {}) } }, confirmedOperationId)
       .catch(error => setIssue(`The application save is confirmed. This App could not retain the saved view. ${presentError(error)}`))
-    setSaveAbsent(false); setSelected(record); setLabel(record.config.label); setAppId(record.config.application.appId); setDomain(record.config.application.domain); setEnabled(record.config.enabled); setSecret(''); setSaveNotice(notice); setIssue(''); setView('saved')
+    setSaveAbsent(false); setSelected(record); setLabel(record.config.label); setAppId(record.config.application.appId); setDomain(record.config.application.domain); setEnabled(record.config.enabled); setQueryReactions(record.config.queryReactions); setSecret(''); setSaveNotice(notice); setIssue(''); setView('saved')
   }
   const save = async () => {
     if (writing.current) return
@@ -160,7 +161,7 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
       let input = pending
       if (!input) {
         const operationId = mintObjectId(), connectionId = selected?.config.connectionId ?? mintObjectId()
-        input = { operationId, expectedRevision: selected?.revision ?? null, connection: { connectionId, adapterId: selected?.config.adapterId ?? (channel === 'lark' ? 'feishu' : channel), application: selected?.config.application ?? { domain, appId: appId.trim() }, label: label.trim() || `${platform(domain)} bot`, enabled, credentialRef: secret ? '' : selected?.config.credentialRef ?? '' } }
+        input = { operationId, expectedRevision: selected?.revision ?? null, connection: { connectionId, adapterId: selected?.config.adapterId ?? (channel === 'lark' ? 'feishu' : channel), application: selected?.config.application ?? { domain, appId: appId.trim() }, label: label.trim() || `${platform(domain)} bot`, enabled, credentialRef: secret ? '' : selected?.config.credentialRef ?? '', ...(queryReactions ? { queryReactions } : {}) } }
       }
       const retained = await retainManualConnectionIntent(draft(input))
       if (!retained.clientStateWritten) throw new Error('The original application input could not be saved. No credential or application request was sent.')
@@ -277,12 +278,15 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
     if (!original) { setIssue('The original bot Host is not recorded. The original result is kept.'); return }
     if (JSON.stringify(original) === ownerKey) { saved(record, 'The original bot is saved.'); return }
     try {
-      await retainManualConnectionIntent({ channel, target: original, draft: { view: 'saved', selectedConnectionId: record.config.connectionId, label: record.config.label, appId: record.config.application.appId, domain: record.config.application.domain, ...(record.config.application.issuer === undefined ? {} : { issuer: record.config.application.issuer }), enabled: record.config.enabled } })
+      await retainManualConnectionIntent({ channel, target: original, draft: { view: 'saved', selectedConnectionId: record.config.connectionId, label: record.config.label, appId: record.config.application.appId, domain: record.config.application.domain, ...(record.config.application.issuer === undefined ? {} : { issuer: record.config.application.issuer }), enabled: record.config.enabled, ...(record.config.queryReactions ? { queryReactions: record.config.queryReactions } : {}) } })
       if (onOpenOriginalHost) onOpenOriginalHost(original)
       else setIssue(`This bot belongs to ${original.hostId}. Choose its original hosting Host above to manage it.`)
     } catch (error) { setIssue(presentError(error)) }
   }
-  const editing = view === 'new' || view === 'edit', dirty = !selected || label !== selected.config.label || enabled !== selected.config.enabled || !!secret
+  const reactionSupport = selected?.capabilities?.queryReactions
+  const editing = view === 'new' || view === 'edit', dirty = !selected || label !== selected.config.label || enabled !== selected.config.enabled || !!secret ||
+    queryReactions?.waiting !== selected.config.queryReactions?.waiting || queryReactions?.delivered !== selected.config.queryReactions?.delivered ||
+    (queryReactions?.clearAfterReply ?? true) !== (selected.config.queryReactions?.clearAfterReply ?? true)
   const originalLocator = restoration ?? readBotTaskLocator(useAppStore.getState().botTaskSelections[botTaskSelectionKey({ kind: 'enrollment' })])
   if (!hostingTarget) return <section className="connector-setup" data-owner-unconfirmed>
     <h3>Original bot Host not recorded</h3><p className="settings-group-note">The original request and draft are kept. Checking another Host cannot confirm this result. Choose a Host above to manage its bots separately.</p>
@@ -353,6 +357,32 @@ export function ExternalConnectionsSettings({ active, onClose, navigationRequest
           <label className="settings-field"><span>{selected ? `Replace ${manual?.credentialLabel ?? 'App Secret'}` : manual?.credentialLabel ?? 'App Secret'}</span><TextInput type="password" aria-label="Connection app secret" autoComplete="new-password" placeholder={selected ? 'Leave blank to keep the saved credential' : `Paste your ${manual?.credentialLabel ?? 'application secret'}`} value={secret} disabled={!!pending && !saveAbsent} onChange={event => setSecret(event.target.value)} /><small className="settings-group-note">Stored securely on this environment.</small></label>
           {selected ? <label className="settings-field"><span>Name in AgentMux</span><TextInput aria-label="Connection name" value={label} disabled={!!pending} onChange={event => setLabel(event.target.value)} /></label> : null}
           <details className="connector-optional"><summary>Connection options</summary>{!selected ? <label className="settings-field"><span>Name in AgentMux <small>Optional</small></span><TextInput aria-label="Connection name" placeholder={`${platform(domain)} bot`} value={label} disabled={!!pending} onChange={event => setLabel(event.target.value)} /></label> : null}<label className="connector-enabled"><Switch aria-label="Connection enabled" checked={enabled} disabled={!!pending} onChange={event => setEnabled(event.target.checked)} /><span>Enable this application</span></label><p className="settings-group-note">Enabling starts the application connection. Choose which Agent and group to share separately.</p></details>
+          {reactionSupport ? <fieldset className="connector-reaction-settings">
+            <legend>Message reactions</legend>
+            <div className="connector-reaction-settings__choices">
+              {([['waiting', 'Waiting for delivery'], ['delivered', 'Delivered to Agent']] as const).map(([phase, title]) => {
+                const value = queryReactions?.[phase]
+                const platformDefault = reactionSupport.choices.find(choice => choice.id === reactionSupport[phase])?.label
+                return <label className="settings-field" key={phase}>
+                  <span>{title}</span>
+                  <NativeSelect value={value === null ? 'off' : value ?? 'default'} disabled={!!pending} onChange={event => {
+                    const value = event.target.value
+                    const { [phase]: _previous, ...rest } = queryReactions ?? {}
+                    setQueryReactions(value === 'default' ? rest : { ...rest, [phase]: value === 'off' ? null : value })
+                  }}>
+                    <option value="default">Default · {platformDefault}</option>
+                    <option value="off">Off</option>
+                    {reactionSupport.choices.map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}
+                  </NativeSelect>
+                </label>
+              })}
+            </div>
+            <label className="connector-enabled"><Switch aria-label="Clear reactions after reply" checked={queryReactions?.clearAfterReply ?? true} disabled={!!pending}
+              onChange={event => setQueryReactions({ ...queryReactions, clearAfterReply: event.target.checked })} />
+              <span>Clear after the final reply is delivered</span>
+            </label>
+            <p className="settings-group-note">Applies to new messages for this bot.</p>
+          </fieldset> : null}
         </div>
         <div className="connector-editor-actions">
           {pending ? <><button data-connection-save className="primary-button" disabled={busy} onClick={() => void (saveAbsent ? save() : reviewSave())}>{busy ? 'Checking save…' : saveAbsent ? 'Continue this save' : 'Check this save'}</button>{saveAbsent ? <button className="small-button" disabled={busy} onClick={() => void reviewSave()}>Check again</button> : null}</> : <><button data-connection-save className="primary-button" disabled={busy || !!selected && !dirty} onClick={() => void save()}>{busy ? 'Saving…' : selected ? 'Save changes' : 'Save application'}</button>{selected ? <button className="small-button" disabled={busy} onClick={() => setView('saved')}>Cancel editing</button> : null}</>}

@@ -126,3 +126,20 @@
 .connector-request-trace__export:has(button + button) { grid-row: 2; grid-column: 1 / -1; }
 @container connector (width < 360px) { .connector-request-trace[data-copy-available="true"] > details > summary { padding-right: 132px; } }
 .connector-request-trace__export p { margin-block: var(--sp-2) 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.6; }
+
+.connector-reaction-settings {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 8px 0 0;
+  padding: 10px 0 0;
+  border: 0;
+  border-block-start: 1px solid var(--border);
+}
+.connector-reaction-settings legend { padding-inline-end: 8px; color: var(--text); font-weight: 600; }
+.connector-reaction-settings__choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.connector-reaction-settings .settings-group-note { margin: 0; }
+@media (max-width: 420px) {
+  .connector-reaction-settings__choices { grid-template-columns: minmax(0, 1fr); }
+}
