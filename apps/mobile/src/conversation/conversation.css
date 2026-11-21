@@ -120,10 +120,23 @@
 .mobile-send-status[data-manual='true'] > .message-delivery-failure,
 .mobile-send-status[data-manual='true'] > .mobile-send-status__actions,
 .mobile-send-status[data-manual='true'] > .mobile-send-status__diagnosis { grid-column: 1 / -1; }
+.mobile-delivery-details { grid-column: 1 / -1; min-width: 0; padding-inline: 8px; border-radius: var(--mobile-radius-sm); background: var(--surface-1); }
+.mobile-delivery-details > summary { display: grid; grid-template-columns: minmax(4ch, 1fr) minmax(0, auto); align-items: center; gap: 8px; min-height: 44px; list-style: none; cursor: pointer; }
+.mobile-delivery-details > summary::-webkit-details-marker { display: none; }
+.mobile-delivery-details > summary:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; border-radius: var(--mobile-radius-sm); }
+.mobile-delivery-details__body { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.mobile-delivery-details[open] .mobile-delivery-details__body { max-height: 3lh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mobile-delivery-details__state { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-size: var(--fs-meta); color: var(--text-2); }
+.mobile-delivery-details__state > svg { flex: none; }
+.mobile-delivery-details__caret { transition: transform 120ms ease-out; }
+.mobile-delivery-details[open] > summary .mobile-delivery-details__caret { transform: rotate(90deg); }
+.mobile-delivery-details__content { max-height: min(33dvh, 220px); padding-block: 6px; border-top: 1px solid var(--line-soft); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.mobile-delivery-details__content :is(button, summary) { min-height: 44px; }
+@media (prefers-reduced-motion: reduce) { .mobile-delivery-details__caret { transition: none; } }
 .mobile-retained-prompts { margin: 4px 6px; color: var(--text-3); font-size: var(--fs-meta); }
 .mobile-retained-prompts > summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
 .mobile-retained-prompts[open] { max-height: min(36dvh, 280px); overflow: auto; overscroll-behavior: contain; }
-.mobile-send-status summary { display: flex; align-items: center; gap: 8px; color: var(--text-3); }
+.mobile-send-status summary:not(.mobile-delivery-details > summary) { display: flex; align-items: center; gap: 8px; color: var(--text-3); }
 .mobile-message-tools__attempts { display: grid; gap: 8px; margin-bottom: 10px; }
 .mobile-message-tools__attempt { display: grid; gap: 4px; }
 .mobile-message-tools__attempt-meta { color: var(--text-3); font-size: var(--fs-meta); overflow-wrap: anywhere; }

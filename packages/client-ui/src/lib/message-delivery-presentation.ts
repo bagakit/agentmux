@@ -52,7 +52,7 @@ export function presentMessageDeliveryFailure(input: MessageDeliveryDiagnostic) 
   if (status === 'admitted') return { kind: 'admitted', title: '输入已确认',
     state: '原消息已接收；Agent 后续处理尚未确认。', action: '可在原对话查看 Agent 回复。' }
   if (status === 'not-applied') return { kind: 'not-applied', title: '尚未送出',
-    state: '这次输入尚未送达，原消息已保留。', action: '可重试这条消息。' }
+    state: '这次输入尚未送达，原消息已保留。', action: '可在原条目查看重新发送或移回草稿的可用操作。' }
   if (isOriginalInputWaitStopped(receipt, input.inputStopReceipt)) return { kind: 'stopped', title: '已停止等待',
     state: 'Core 已确认停止这一代等待，原消息保留。', action: '再次发送会重新确认这条原消息。' }
   if (receipt?.continuation === 'continue-handoff') return { kind: 'saved-waiting', title: '可继续原投递',

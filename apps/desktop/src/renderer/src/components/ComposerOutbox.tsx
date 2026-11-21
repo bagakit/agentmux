@@ -1,10 +1,10 @@
 import type { PromptPreparationRetryProgress } from '../lib/prompt-preparation-retry'
 import type { AgentInputSubmissionReceipt, AgentInputWaitStopReceipt } from '@agentmux/core'
-import { isOriginalInputWaitStopped } from '@agentmux/client-ui/message-delivery-presentation'
+import { isOriginalInputWaitStopped, type MessageDeliveryDiagnostic } from '@agentmux/client-ui/message-delivery-presentation'
 import { MessageDeliveryFailure } from '@agentmux/client-ui/components/MessageDeliveryFailure'
 import { messageDeliveryDiagnostics } from '../lib/message-delivery-diagnostics'
 import { MailboxLocationContext } from './MailboxLocationContext'
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ComposerQueuedMessageEditor, type EditQueuedMessage } from './ComposerQueuedMessageEditor'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -170,18 +170,26 @@ export function queuedInputFailure(entry: ComposerQueuedMessage) {
   return waiting?.phase === 'native-environment' ? waiting.observation?.failure : waiting?.failure
 }
 
-export function QueuedDeliveryFailure({ entry, copy }: { entry: ComposerQueuedMessage; copy?: ((text: string) => Promise<boolean>) | undefined }) {
-  const original = queuedInputFailure(entry), logId = original?.logId ?? entry.logId
+export function queuedMessageDiagnostic(entry: ComposerQueuedMessage): MessageDeliveryDiagnostic | undefined {
+  if (!entry.inputReceipt && !entry.error && !entry.errorCode && !entry.logId && !entry.unconfirmed) return undefined
+  const original = queuedInputFailure(entry)
+  return { error: original ?? entry.error ?? '投递没有确认完成。', errorCode: original?.code ?? entry.errorCode,
+    logId: original?.logId ?? entry.logId, inputUnconfirmed: entry.unconfirmed, inputReceipt: entry.inputReceipt,
+    inputStopReceipt: entry.inputStopReceipt, preparationReason: entry.preparationWait?.reason }
+}
+
+export function QueuedDeliveryFailure({ entry, copy, embedded, originalActions }: { entry: ComposerQueuedMessage; copy?: ((text: string) => Promise<boolean>) | undefined; embedded?: boolean; originalActions?: ReactNode }) {
+  const diagnostic = queuedMessageDiagnostic(entry), logId = diagnostic?.logId
   const [log, setLog] = useState(() => logId ? messageDeliveryDiagnostics.get(logId) : undefined)
   useEffect(() => {
-    const update = () => setLog(logId ? messageDeliveryDiagnostics.get(logId) : undefined)
+    if (!logId) return
+    const update = () => setLog(messageDeliveryDiagnostics.get(logId))
     update()
     return messageDeliveryDiagnostics.subscribe(update)
   }, [logId])
-  return <MessageDeliveryFailure compact error={original ?? entry.error ?? '投递没有确认完成。'} errorCode={original?.code ?? entry.errorCode}
-    logId={logId} log={log?.record.logId === logId ? log : undefined} inputUnconfirmed={entry.unconfirmed}
-    inputReceipt={entry.inputReceipt} inputStopReceipt={entry.inputStopReceipt}
-    preparationReason={entry.preparationWait?.reason} copyText={copy ?? (async () => false)} />
+  if (!diagnostic) return null
+  return <MessageDeliveryFailure {...diagnostic} compact embedded={embedded ?? false} originalActions={originalActions}
+    log={log?.record.logId === logId ? log : undefined} copyText={copy ?? (async () => false)} />
 }
 
 export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive, onMoveToDraft, onHistory, onMove, onSend, onCancelPreparation, onEdit, sendImmediately = false, reading, sessionId, pendingInteraction = false, onFill, hideHeading = false, rowsOnly = false, query = '', editingId: controlledEditingId, onEditingIdChange, historyConfirmed = false }: {

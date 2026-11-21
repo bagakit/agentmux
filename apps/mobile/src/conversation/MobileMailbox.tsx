@@ -1,6 +1,6 @@
 import { inputMailboxItemKey, inputMailboxKey, useAgentInputMailbox } from '@agentmux/client-ui/use-agent-input-mailbox'
 import { InputMailboxRecords, inputMailboxPresentation } from '@agentmux/client-ui/components/InputMailboxRecords'
-import { MessageDeliveryFailure } from '@agentmux/client-ui/components/MessageDeliveryFailure'
+import { MobileDeliveryDetails } from './MobileDeliveryDetails'
 import type { ClientDeliveryDiagnostics } from '@agentmux/client-ui/delivery-diagnostics'
 import type { MobileConversationClient } from './mobile-conversation-client'
 import { conversationRecordId, projectSessionInputs, type ConversationInputEntity } from '@agentmux/core/conversation'
@@ -123,16 +123,18 @@ export function MobileMailbox({ client, session, connected, messages, inputs, so
       <div className="mobile-message-tools__actions"><button className="mobile-text-button" onClick={() => { refresh(); history.search(); void mailbox.refresh() }}><ThemeActionRefreshIcon size={16} />刷新消息</button>{terminal && <button className="mobile-text-button" onClick={() => { changeOpen(false); terminal() }}><ThemeObjectTerminalIcon size={16} />查看 Terminal</button>}</div>
       <section className="mobile-message-tools__records" aria-label="通信记录">
         {unrecordedAttempts.length > 0 ? <div className="mobile-message-tools__attempts" aria-label="这台手机上的发送记录">
-          {unrecordedAttempts.map(([key, attempt]) => {
+          {unrecordedAttempts.map(([, attempt]) => {
             const waiting = attempt.inputReceipt?.control.waiting
             const failure = waiting?.phase === 'native-environment' ? waiting.observation?.failure : waiting?.failure
-            return <div key={key} className="mobile-message-tools__attempt" data-operation-id={attempt.operationId} data-phase={attempt.phase}>
-              <MessageDeliveryFailure compact error={failure ?? diagnostics?.get(attempt.logId ?? '')?.record.error ?? attempt.message}
+            return <div key={attempt.operationId} className="mobile-message-tools__attempt" data-operation-id={attempt.operationId} data-phase={attempt.phase}>
+              <MobileDeliveryDetails body={attempt.draft} error={failure ?? diagnostics?.get(attempt.logId ?? '')?.record.error ?? attempt.message}
                 inputUnconfirmed={!attempt.inputReceipt && attempt.phase === 'unknown'}
                 logId={attempt.logId} log={attempt.logId ? diagnostics?.get(attempt.logId) : undefined}
                 inputReceipt={attempt.inputReceipt} inputStopReceipt={attempt.manualInput?.stopReceipt}
+                originalRecord={attempt.inputReceipt ? undefined : <small className="mobile-message-tools__attempt-meta">
+                  操作 {attempt.operationId}{attempt.runId ? ` · 运行 ${attempt.runId}` : ''}
+                </small>}
                 copyText={text => platform.copyText(text, () => {})} />
-              <small className="mobile-message-tools__attempt-meta">操作 {attempt.operationId}{attempt.runId ? ` · 运行 ${attempt.runId}` : ''}</small>
             </div>
           })}
         </div> : null}

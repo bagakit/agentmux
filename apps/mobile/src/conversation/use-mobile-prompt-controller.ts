@@ -23,6 +23,14 @@ import { inspectMobileMoteMain, submitMobileMoteMain, type MobileMoteMainInput, 
 
 class MainPromptNotApplied extends Error {}
 
+/** Decide from the original attempt and Core receipt whether only a read is justified. */
+export function originalPromptNeedsCheck(original: PromptAttempt): boolean {
+  if (!original.manualInput || original.phase === 'confirmed') return false
+  const receipt = original.inputReceipt
+  return receipt ? receipt.persistence !== 'confirmed' || receipt.status === 'unknown' && !originalInputCanRejoin(receipt)
+    : original.phase === 'unknown' && original.inputRequested !== false
+}
+
 function dispatchedPromptIdentity(original: PromptAttempt): string {
   const input = original.manualInput
   return JSON.stringify([original.operationId, original.runId, original.draft, original.originalRuntimeId,
@@ -334,7 +342,8 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       agentSessionId: original.manualInput!.agentSessionId, expectedRun: original.manualInput!.expectedRun })).input
       : mobileCapability(source, 'inspectAgentInput')({ key: manualKey(original) })
   }
-  async function retryManualInput(key: string, original: PromptAttempt, action: PendingInputAction) {
+  async function retryManualInput(key: string, original: PromptAttempt, action: PendingInputAction, readOnly = false) {
+    if (readOnly) action.allowUpdate()
     try {
       const source = originalManualClient(original), input = original.manualInput!
       const observed = await inspectOriginalManual(source, original)
@@ -342,6 +351,10 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
       if (observed && !observeInputReceipt(key, original, observed)) throw Object.assign(
         new Error('返回的是另一条消息的结果，没有采用。'), { code: 'CONTROL_PROTOCOL_ERROR' })
       if (attempts.current.get(key) !== original) return
+      if (readOnly) {
+        if (!observed) throw new Error('暂未读到原输入回执，投递结果仍待核实。')
+        return
+      }
       if (original.movedToDraft || observed && !(originalInputCanRejoin(observed) ||
           observed.status === 'stopped' && observed.persistence === 'confirmed')) return
       if (!observed && original.moteMain && original.inputRequested !== false) { original.message = '已核对，主对话消息仍没确认送达，不会重复发送。'; await local.save(); return }
@@ -678,13 +691,18 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     }) } finally { endPreparation() }
   }
 
+  function checkOriginalPrompt(selectedKey: string): Promise<void> {
+    const original = attempts.current.get(selectedKey)
+    if (!original?.manualInput || original.phase === 'sending' || original.phase === 'confirmed') return Promise.resolve()
+    return protectPendingAction(selectedKey, 'retry', action => retryManualInput(selectedKey, original, action, true))
+  }
   function retryOriginalPrompt(selectedKey = draftKey): Promise<void> {
     return protectPendingAction(selectedKey, 'retry', action => retryOriginalPromptOriginal(selectedKey, action))
   }
   async function retryOriginalPromptOriginal(selectedKey: string, action: PendingInputAction): Promise<void> {
     const original = attempts.current.get(selectedKey)
     if (!original || original.phase === 'sending' || original.phase === 'confirmed') return
-    if (original.manualInput) { await retryManualInput(selectedKey, original, action); return }
+    if (original.manualInput) { await retryManualInput(selectedKey, original, action, originalPromptNeedsCheck(original)); return }
     if (original.moteMain && original.inputRequested !== false) {
       const source = client, request = original.request
       const seed = startDeliveryAttempt({ agentSessionId: original.moteMain.reference.sessionId, operationId: original.operationId,
@@ -823,7 +841,7 @@ export function useMobilePromptController({ local, textDraft, isTextTargetCurren
     const sessionId = attempt.manualInput?.agentSessionId ?? (Array.isArray(savedKey) && savedKey[0] === 'draft' && typeof savedKey[1] === 'string' ? savedKey[1] : null)
     if (runtimeId && hostId && runId && sessionId) confirmedAttachmentPrompt = { operationId: attempt.operationId, body: attempt.draft, source: { runtimeId, hostId, sessionId, runId } }
   }
-  return { draftKey, textDraftKey, draft, attempt, available, diagnostics, setDraft, submit, retryOriginalPrompt, stopManualInput,
+  return { draftKey, textDraftKey, draft, attempt, available, diagnostics, setDraft, submit, retryOriginalPrompt, checkOriginalPrompt, stopManualInput,
     confirmedAttachmentPrompt,
     sendBodyOnly: () => submit(true, undefined, draftKey, undefined, true),
     preparing: Boolean(preparingKeys.current.get(draftKey) && !preparingKeys.current.get(draftKey)!.cancelled),

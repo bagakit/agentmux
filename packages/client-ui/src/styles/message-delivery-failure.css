@@ -1,4 +1,7 @@
 .message-delivery-failure { min-width: 0; padding: 10px 12px; border-radius: var(--radius-sm, 6px); box-shadow: inset 0 0 0 1px var(--line); background: var(--surface-1); color: var(--text); font: var(--fs-meta, 12px)/1.5 var(--font-ui, sans-serif); }
+.message-delivery-failure[data-embedded='true'] { padding: 0; border-radius: 0; background: none; box-shadow: none; }
+.message-delivery-failure[data-embedded='true'] > .message-delivery-failure__state { margin-top: 0; }
+.message-delivery-failure[data-embedded='true'] pre { max-height: none; }
 .message-delivery-failure__heading { display: flex; align-items: center; gap: 7px; }
 .message-delivery-failure__heading > svg { flex: 0 0 auto; color: var(--amber); }
 .message-delivery-failure__heading strong { font-size: var(--fs-meta, 12px); font-weight: 550; }

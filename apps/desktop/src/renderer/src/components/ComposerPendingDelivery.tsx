@@ -1,9 +1,10 @@
 import { ActionFeedback } from '@agentmux/client-ui/components/ActionFeedback'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { autoUpdate, computePosition, offset, shift, size } from '@floating-ui/dom'
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react'
 import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
-import { queuedMessageState, queuedInputFailure, queuedInputContinuationLabel, QueuedDeliveryFailure, type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from './ComposerOutbox'
+import { isOriginalInputWaitStopped, presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
+import { queuedMessageState, queuedMessageDiagnostic, queuedInputContinuationLabel, QueuedDeliveryFailure, type ComposerQueuedMessage, type ArchiveQueuedMessage, type MoveQueuedMessageToDraft } from './ComposerOutbox'
 import { ComposerQueuedMessageEditor, type EditQueuedMessage } from './ComposerQueuedMessageEditor'
 import { WindowOverlayPortal } from './WindowOverlayHost'
 import type { PendingDeliveryLayout } from '../lib/pending-delivery-layout'
@@ -17,6 +18,8 @@ const ThemeActionArchiveIcon = semanticIconComponent('action.archive')
 const ThemeActionSubmitIcon = semanticIconComponent('action.submit')
 const ThemeStatusCopiedIcon = semanticIconComponent('status.copied')
 const ThemeActionCopyIcon = semanticIconComponent('action.copy')
+const ThemeStatusConfirmedIcon = semanticIconComponent('action.confirm')
+const ThemeDisclosureIcon = semanticIconComponent('navigation.disclosure')
 
 
 /** Original queue facts, viewed by operation identity; this surface owns no delivery state. */
@@ -43,6 +46,9 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
   const [editingId, setEditingId] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [detailsId, setDetailsId] = useState<string | null>(null)
+  const disclosureId = useId()
+  const disclosureRef = useRef<HTMLButtonElement>(null)
   const [copyResult, setCopyResult] = useState<{ id: string; text: string; state: 'copied' | 'failed' } | null>(null)
   const copyActionRef = useRef(0)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -50,7 +56,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
   const pointerRef = useRef<{ x: number; y: number } | null>(null)
   const listRef = useRef<HTMLOListElement>(null)
   const active = queued.find(entry => entry.preparing || entry.sending)
-  const selected = queued.find(entry => entry.id === (editingId ?? hoveredId ?? selectedId)) ?? active ?? queued.find(entry => entry.deliverable) ?? queued[0]
+  const selected = queued.find(entry => entry.id === (editingId ?? detailsId ?? hoveredId ?? selectedId)) ?? active ?? queued.find(entry => entry.deliverable) ?? queued[0]
   const currentIndex = selected ? queued.indexOf(selected) : -1
   // Queue facts keep rendering; native resize owns geometry after membership/order settles.
   const orderedOperationIds = JSON.stringify(queued.map(entry => entry.id))
@@ -107,9 +113,9 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
         card.style.setProperty('--queue-card-width', width + 'px')
         card.style.setProperty('--queue-card-height', height + 'px')
       }
-      // Expanding the original editor changes its visible height without changing its ID.
-      // Keep its actions in the existing scrollport, including after a local error grows it.
-      if (editingId) offsets.find(({ card }) => card.dataset.operationId === editingId)?.card.scrollIntoView({ block: 'nearest' })
+      // Keep a growing editor or disclosure reachable in the existing scrollport.
+      const openId = editingId ?? detailsId
+      if (openId) offsets.find(({ card }) => card.dataset.operationId === openId)?.card.scrollIntoView({ block: 'nearest' })
     }
     updateLayoutPivot()
     // Native scrolling changes only the shared pivot, not React or queue state.
@@ -118,7 +124,7 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
     resize.observe(list)
     for (const card of list.children) resize.observe(card)
     return () => { list.removeEventListener('scroll', updateScrollPivot); resize.disconnect() }
-  }, [orderedOperationIds, currentIndex, editingId, suppressed, Boolean(notice)])
+  }, [orderedOperationIds, currentIndex, editingId, detailsId, suppressed, Boolean(notice)])
 
   useLayoutEffect(() => {
     const revealId = editingId ?? selectedId ?? active?.id
@@ -219,7 +225,11 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
   useLayoutEffect(() => { if (!suppressed && editingId) surfaceRef.current?.querySelector<HTMLTextAreaElement>('textarea')?.focus() }, [suppressed, editingId])
 
   if (!selected && !notice) return null
-  const select = (id: string) => { if (editingId) return; setSelectedId(id) }
+  const select = (id: string) => {
+    if (editingId) return
+    setSelectedId(id)
+    if (detailsId && detailsId !== id) setDetailsId(null)
+  }
   const move = (index: number) => {
     const entry = queued[Math.max(0, Math.min(queued.length - 1, index))]
     if (!entry) return
@@ -235,8 +245,17 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setSelectedId(null) }}
       onKeyDown={event => {
         if (editingId || isImeOwnedKeyboardEvent(event)) return
-        if (event.key === 'Escape') { event.preventDefault(); anchorRef.current?.focus() }
-        else if (event.key === 'ArrowDown') { event.preventDefault(); move(currentIndex + 1) }
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          if (detailsId) {
+            event.stopPropagation()
+            disclosureRef.current?.focus()
+            setDetailsId(null)
+          } else anchorRef.current?.focus()
+          return
+        }
+        if (event.target instanceof HTMLElement && event.target.closest('.composer-pending__details')) return
+        if (event.key === 'ArrowDown') { event.preventDefault(); move(currentIndex + 1) }
         else if (event.key === 'ArrowUp') { event.preventDefault(); move(currentIndex - 1) }
         else if (event.key === 'Home') { event.preventDefault(); move(0) }
         else if (event.key === 'End') { event.preventDefault(); move(queued.length - 1) }
@@ -250,44 +269,72 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
             const continuation = queuedInputContinuationLabel(entry)
             const moveToDraft = entry.errorCode === 'AGENT_PROMPT_CONDITION_CHANGED'
             const canSend = !moveToDraft && entry.id !== editingId && !state.busy && Boolean(onSend)
-            const Icon = state.busy ? ThemeStatusLoadingIcon : entry.unconfirmed ? ThemeStatusUnknownIcon : !entry.deliverable || entry.error || entry.status === 'failed' ? ThemeStatusWarningIcon : entry.archived ? ThemeHistoryIcon : ThemeQueuedIcon
             const editing = entry.id === editingId && Boolean(onEdit)
             const storageWaiting = entry.storageWait === 'waiting'
-            const explained = !storageWaiting && !editing && Boolean(entry.inputReceipt || entry.preparationWait || entry.unconfirmed || entry.error || entry.status === 'failed' || !entry.deliverable || pendingInteraction)
+            const diagnostic = queuedMessageDiagnostic(entry)
+            const outcome = diagnostic && entry.inputReceipt && !entry.archived ? presentMessageDeliveryFailure({ ...diagnostic, error: null }) : undefined
+            const label = outcome?.title ?? state.label
+            const hasDetails = Boolean(diagnostic) || Boolean(entry.preparationWait || entry.storageWait || entry.recoveryNotSent || entry.status === 'failed' || !entry.deliverable || pendingInteraction)
+            const detailsOpen = !editing && hasDetails && detailsId === entry.id
+            const canStop = !isOriginalInputWaitStopped(entry.inputReceipt, entry.inputStopReceipt) &&
+              (entry.inputReceipt ? entry.inputReceipt.status === 'waiting' : entry.preparationWait?.state === 'waiting')
+            const confirmed = outcome?.kind === 'admitted' || outcome?.kind === 'terminal-confirmed'
+            const unknown = outcome ? outcome.kind === 'unknown' : entry.unconfirmed
+            const attention = outcome && !['saved-waiting', 'stopped', 'launch-carried'].includes(outcome.kind)
+            const Icon = state.busy ? ThemeStatusLoadingIcon : confirmed ? ThemeStatusConfirmedIcon : unknown ? ThemeStatusUnknownIcon
+              : attention || (!outcome && (!entry.deliverable || entry.error || entry.status === 'failed')) ? ThemeStatusWarningIcon : entry.archived ? ThemeHistoryIcon : ThemeQueuedIcon
             const copied = copyResult?.id === entry.id && copyResult.text === entry.text ? copyResult.state : 'idle'
-            const status = <span className="composer-pending__state" aria-label={state.label} role={storageWaiting ? 'status' : undefined} title={state.detail}><Icon size={12} animation={state.busy ? 'spin' : 'none'} aria-hidden="true" /><span className={storageWaiting || explained ? 'composer-pending__reason' : 'composer-pending__sr-only'}>{state.label}</span></span>
+            const statusIcon = <Icon size={12} animation={state.busy ? 'spin' : 'none'} aria-hidden="true" />
+            const status = hasDetails && !editing ? <button type="button" className="composer-pending__state composer-pending__disclosure"
+                ref={detailsOpen ? disclosureRef : undefined} aria-expanded={detailsOpen} aria-controls={detailsOpen ? disclosureId : undefined}
+                aria-label={label + '，投递详情'} data-attention={unknown || Icon === ThemeStatusWarningIcon || undefined}
+                onClick={() => { select(entry.id); setDetailsId(detailsOpen ? null : entry.id) }}>
+                {statusIcon}<span className="composer-pending__reason">{label}</span><ThemeDisclosureIcon className="composer-pending__caret" size={11} aria-hidden="true" />
+              </button>
+              : <span className="composer-pending__state" aria-label={label} title={state.detail}>{statusIcon}<span className="composer-pending__sr-only">{label}</span></span>
+            const archive = !editing && entry.id === selected?.id ? <button type="button" className="composer-tool composer-pending__archive"
+              aria-label="归档这条待发消息" title="归档原条目，保留原文和投递记录" disabled={Boolean(editingId) || state.busy || !onArchive}
+              onClick={() => { void onArchive?.(entry.id, entry.text, true) }}><ThemeActionArchiveIcon size={12} aria-hidden="true" /></button> : null
+            const copyOriginal = <button type="button" className="composer-tool composer-pending__copy" aria-label="复制这条待发消息"
+              title={copied === 'copied' ? '已复制' : copied === 'failed' ? '复制未确认，请重试' : '复制全文'} data-copy-state={copied} disabled={!onCopy}
+              onClick={() => { void copy(entry) }}>{copied === 'copied' ? <ThemeStatusCopiedIcon size={13} aria-hidden="true" /> : copied === 'failed' ? <ThemeStatusWarningIcon size={13} aria-hidden="true" /> : <ThemeActionCopyIcon size={13} aria-hidden="true" />}</button>
+            const detailActions = detailsOpen && !storageWaiting ? <>
+              {canStop && onCancelPreparation ? <button type="button" className="composer-tool composer-pending__detail-action"
+                onClick={() => { disclosureRef.current?.focus(); onCancelPreparation(entry.id) }}>停止等待</button> : null}
+              {archive}{copyOriginal}
+            </> : null
             const actions = <div className="composer-pending__actions">
-              {storageWaiting ? onCancelPreparation && <button key="stop" type="button" className="composer-tool composer-pending__stop"
+              {storageWaiting ? onCancelPreparation && <button type="button" className="composer-tool composer-pending__stop"
                 disabled={state.busy} title={state.busy ? state.detail : '停止等待并保留原消息'} onClick={event => {
                   const button = event.currentTarget
                   if (button.ownerDocument.activeElement === button) button.parentElement?.querySelector<HTMLElement>('.composer-pending__more')?.focus()
                   onCancelPreparation(entry.id)
                 }}><span>停止等待</span></button> : <>
-                {!editing && entry.id === selected?.id ? <button key="archive" type="button" className="composer-tool composer-pending__archive" aria-label="归档这条待发消息" title="归档原条目，保留原文和投递记录" disabled={Boolean(editingId) || state.busy || !onArchive} onClick={() => { void onArchive?.(entry.id, entry.text, true) }}><ThemeActionArchiveIcon size={12} aria-hidden="true" /></button> : null}
+                {hasDetails ? null : archive}
                 {!editing && moveToDraft && onMoveToDraft ? <button type="button" className="composer-tool composer-pending__recover" disabled={Boolean(editingId) || state.busy} title="保留原投递记录，将正文追加到当前草稿；不会立即发送" onClick={() => { void onMoveToDraft(entry.id, entry.text) }}>移至草稿</button> : null}
-                {!editing && !moveToDraft ? <button key="send" type="button" className="composer-pending__send" aria-label={continuation ?? (immediate ? '立即发送这条待发消息' : '发送这条待发消息')} title={canSend ? continuation ?? (immediate ? '立即发送这条消息' : '只发送这条消息') : !onSend ? '当前显示面只读' : state.detail}
+                {!editing && !moveToDraft && (!hasDetails || canSend) ? <button type="button" className="composer-pending__send" aria-label={continuation ?? (immediate ? '立即发送这条待发消息' : '发送这条待发消息')} title={canSend ? continuation ?? (immediate ? '立即发送这条消息' : '只发送这条消息') : !onSend ? '当前显示面只读' : state.detail}
                   disabled={!canSend} onClick={() => onSend?.(entry.id)}><ThemeActionSubmitIcon size={14} aria-hidden="true" /></button> : null}
-                <button key="copy" type="button" className="composer-tool composer-pending__copy" aria-label="复制这条待发消息" title={copied === 'copied' ? '已复制' : copied === 'failed' ? '复制未确认，请重试' : '复制全文'} data-copy-state={copied} disabled={!onCopy}
-                  onClick={() => { void copy(entry) }}>{copied === 'copied' ? <ThemeStatusCopiedIcon size={13} aria-hidden="true" /> : copied === 'failed' ? <ThemeStatusWarningIcon size={13} aria-hidden="true" /> : <ThemeActionCopyIcon size={13} aria-hidden="true" />}</button>
+                {!hasDetails || editing ? copyOriginal : null}
               </>}
-              <button key="more" type="button" className="composer-tool composer-pending__more" aria-label="在 Outbox 查看待发消息和操作" title="在 Mail 查看全文、状态和原操作" disabled={Boolean(editingId)} onClick={() => onMore(entry.id)}><span>{index + 1}/{queued.length}</span></button>
+              <button type="button" className="composer-tool composer-pending__more" aria-label="在 Outbox 查看待发消息和操作" title="在 Mail 查看全文、状态和原操作" disabled={Boolean(editingId)} onClick={() => onMore(entry.id)}><span>{index + 1}/{queued.length}</span></button>
             </div>
             return <li key={entry.id} className="composer-pending__card" data-operation-id={entry.id}
-              data-queue-index={index} style={{ '--queue-depth': Math.min(4, Math.abs(index - currentIndex)) } as CSSProperties} data-selected={entry.id === selected?.id} data-busy={state.busy} data-editing={editing} data-explained={explained} data-storage-wait={storageWaiting || undefined}
+              data-queue-index={index} style={{ '--queue-depth': Math.min(4, Math.abs(index - currentIndex)) } as CSSProperties} data-selected={entry.id === selected?.id} data-busy={state.busy} data-editing={editing} data-details-open={detailsOpen || undefined}
               tabIndex={0} aria-label={'待发 ' + (index + 1) + ': ' + entry.text}
-              onPointerMove={event => { if (!editingId && event.pointerType !== 'touch' && entry.id !== hoveredId) setHoveredId(entry.id) }}
+              onPointerMove={event => { if (!editingId && !detailsId && event.pointerType !== 'touch' && entry.id !== hoveredId) setHoveredId(entry.id) }}
               onPointerLeave={() => setHoveredId(current => current === entry.id ? null : current)} onFocus={() => select(entry.id)}>
-              {editing ? null : status}
               {editing && onEdit ? <ComposerQueuedMessageEditor key={entry.id} entry={entry} status={status} tools={actions} onSave={onEdit} onCancel={() => {
                 setEditingId(null)
                 if (surfaceRef.current?.contains(document.activeElement)) listRef.current?.querySelector<HTMLElement>('[data-selected="true"]')?.focus()
               }} /> : <button type="button" className="composer-pending__preview" aria-label="编辑这条待发消息" disabled={!entry.editable || !onEdit || Boolean(editingId)}
-                onClick={() => { setSelectedId(entry.id); setEditingId(entry.id); setCopyResult(null) }}>{entry.text.replace(/\s+/g, ' ').trim()}</button>}
-              {entry.preparationWait || entry.inputReceipt ? <p className="composer-pending__retry" role="status"><span className="composer-pending__sr-only">{state.label}</span>
-                {(entry.preparationWait?.state === 'waiting' || entry.inputReceipt?.status === 'waiting') && onCancelPreparation ? <button type="button" className="composer-tool" onClick={() => onCancelPreparation(entry.id)}>停止等待</button> : null}
-              </p> : null}
-              {entry.id === selected?.id && queuedInputFailure(entry) ? <QueuedDeliveryFailure entry={entry} copy={onCopy} /> : null}
-              {editing ? null : actions}
+                onClick={() => { setSelectedId(entry.id); setDetailsId(null); setEditingId(entry.id); setCopyResult(null) }}>{entry.text.replace(/\s+/g, ' ').trim()}</button>}
+              {editing ? null : <>{status}{actions}</>}
+              {detailsOpen ? <div className="composer-pending__details" id={disclosureId}>
+                {diagnostic ? <QueuedDeliveryFailure entry={entry} copy={onCopy} embedded originalActions={detailActions} /> : <>
+                  <p>{state.detail}</p>
+                  {detailActions ? <div className="composer-pending__detail-actions">{detailActions}</div> : null}
+                </>}
+              </div> : null}
             </li>
           })}
         </ol>

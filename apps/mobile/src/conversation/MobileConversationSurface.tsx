@@ -2,8 +2,8 @@ import { useMobileCommands } from './use-mobile-commands'
 import { useMobileAgentReferences } from './use-mobile-agent-references'
 import { consumeProgrammaticReadingScroll, markProgrammaticReadingScroll } from '@agentmux/client-ui/reading-scroll'
 import type { ConversationReadingGeometry } from '@agentmux/client-ui/conversation-body-work'
-import { MessageDeliveryFailure } from '@agentmux/client-ui/components/MessageDeliveryFailure'
-import { presentMessageDeliveryFailure } from '@agentmux/client-ui/message-delivery-presentation'
+import { MobileDeliveryDetails } from './MobileDeliveryDetails'
+import { isOriginalInputWaitStopped } from '@agentmux/client-ui/message-delivery-presentation'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { mobileQuestionReplyState, reconcileMobileQuestionReplies, submitMobileQuestionReply } from './question-replies'
 import { questionReplyKey } from '@agentmux/client-ui/conversation-question-reply'
@@ -37,7 +37,7 @@ import { fileUploadScopeMatches } from './attachments'
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import { appendNamedFileReference } from '@agentmux/client-ui/composer-file-reference'
-import { useMobilePromptController } from './use-mobile-prompt-controller'
+import { originalPromptNeedsCheck, useMobilePromptController } from './use-mobile-prompt-controller'
 import { useMobileInteractionController } from './use-mobile-interaction-controller'
 import { MobileMoteSourceNotice } from './MobileMoteSourceNotice'
 import { MobileMoteConversation, type MobileMoteWork, type MobileMoteDialogue } from './MobileMoteConversation'
@@ -219,7 +219,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   mainObservation.current = moteMain
   const moteMainIssue = moteDirectAgent ? undefined : mobileMoteMainInputIssue(moteDialogue?.page?.main, moteTarget, agentSessionId, Boolean(moteDialogue?.unavailable))
     ?? ((moteTarget || moteDirectAgent === false) && !moteMain ? '主对话角色还没核对。可以重新核对，或从 Threads 打开之前的 Agent。' : undefined)
-  const { draftKey, textDraftKey, draft, attempt, available, diagnostics, setDraft, submit, sendBodyOnly, confirmedAttachmentPrompt, retryOriginalPrompt, stopManualInput, preparing, preparationIssue, preparationDetail,
+  const { draftKey, textDraftKey, draft, attempt, available, diagnostics, setDraft, submit, sendBodyOnly, confirmedAttachmentPrompt, retryOriginalPrompt, checkOriginalPrompt, stopManualInput, preparing, preparationIssue, preparationDetail,
     historyLocalEntries, retainedAttempts, sessionAttempts, promptWasRefused, hasAnyPreparation, isDispatchedPrompt, hasPendingAction, cancelPendingAction, cancelPreparation } = useMobilePromptController({ local, textDraft: composer?.text,
       isTextTargetCurrent: composer ? () => composer.sourceCurrent(composerSource) : undefined,
       client, agentSessionId, draftScope, moteSource, moteMain, moteMainIssue, moteDirectAgent, onRolloverRequired: onMoteRolloverRequired,
@@ -456,7 +456,7 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
   const renderPromptAttempt = ([key, original]: [string, PromptAttempt]) => {
     const receipt = original.inputReceipt
     const waiting = receipt?.control.waiting
-    const canStop = receipt?.persistence === 'confirmed' && receipt.status === 'waiting'
+    const canStop = receipt?.persistence === 'confirmed' && receipt.status === 'waiting' && !isOriginalInputWaitStopped(receipt, original.manualInput?.stopReceipt)
     const canResend = receipt?.persistence === 'confirmed' && receipt.status === 'not-applied'
     const failure = waiting?.phase === 'native-environment' ? waiting.observation?.failure : waiting?.failure
     const signature = JSON.stringify([key, original.operationId, original.phase, original.phase === 'confirmed' ? original.logId ?? null : null,
@@ -465,13 +465,13 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
     const clearDismissedForOperation = () => updateDismissed(set => {
       for (const item of [...set]) if (item.includes(JSON.stringify(original.operationId))) set.delete(item)
     })
-    const controlledManual = Boolean(original.manualInput && (original.inputReceipt || original.phase === 'sending'))
-    if (original.phase !== 'sending' && dismissed.has(signature) && !hasPendingAction(key, 'retry') && !hasPendingAction(key, 'stop')) {
-      const summary = controlledManual
-        ? presentMessageDeliveryFailure({ error: failure ?? diagnostics.get(original.logId ?? '')?.record.error ?? original.message,
-            logId: original.logId, log: original.logId ? diagnostics.get(original.logId) : undefined,
-            inputReceipt: original.inputReceipt, inputStopReceipt: original.manualInput?.stopReceipt }).title
-        : original.phase === 'unknown' ? '发送结果未确认 · 草稿已保留' : '尚未发送 · 草稿已保留'
+    const checkOnly = originalPromptNeedsCheck(original)
+    const controlledManual = Boolean(original.manualInput && (receipt || original.phase === 'sending' || checkOnly))
+    const log = original.logId ? diagnostics.get(original.logId) : undefined
+    const diagnostic = { error: failure ?? log?.record.error ?? original.message, logId: original.logId, log,
+      inputReceipt: receipt, inputStopReceipt: original.manualInput?.stopReceipt, inputUnconfirmed: !receipt && checkOnly }
+    if (!controlledManual && original.phase !== 'sending' && dismissed.has(signature) && !hasPendingAction(key, 'retry') && !hasPendingAction(key, 'stop')) {
+      const summary = original.phase === 'unknown' ? '发送结果未确认 · 草稿已保留' : '尚未发送 · 草稿已保留'
       return <aside className="mobile-send-status mobile-send-status--collapsed" key={key} data-phase={original.phase}
         data-collapsed="true" data-manual={Boolean(original.manualInput) || undefined} data-retained={key !== draftKey || undefined}
         data-original-operation={original.operationId} aria-live="polite">
@@ -485,25 +485,24 @@ export function MobileConversationSurface({ client, agentSessionId, draftScope, 
           className="mobile-send-status" key={key} data-phase={original.phase} data-manual={Boolean(original.manualInput) || undefined} data-retained={key !== draftKey || undefined}
           data-original-operation={original.operationId} aria-live="polite">
           {(hasPendingAction(key, 'retry') || hasPendingAction(key, 'stop')) && <div className="mobile-send-status__actions">
-            {hasPendingAction(key, 'retry') && <button type="button" onClick={() => cancelPendingAction(key, 'retry')}>取消未发起的重试</button>}
+            {hasPendingAction(key, 'retry') && <button type="button" onClick={() => cancelPendingAction(key, 'retry')}>{checkOnly ? '取消核对' : '取消未发起的重试'}</button>}
             {hasPendingAction(key, 'stop') && <button type="button" onClick={() => cancelPendingAction(key, 'stop')}>取消未发起的停止</button>}
           </div>}
           {controlledManual ? <>
             {original.phase === 'sending' && !original.inputReceipt ? <p role="status">正在保存这条消息…</p>
               : original.phase === 'confirmed' && !original.inputReceipt ? <p role="status">之前的输入已送达，最新状态还没读到。这不代表任务已完成。</p>
-              : <MessageDeliveryFailure compact error={failure ?? diagnostics.get(original.logId ?? '')?.record.error ?? original.message}
-              logId={original.logId} log={original.logId ? diagnostics.get(original.logId) : undefined}
-              inputReceipt={original.inputReceipt} inputStopReceipt={original.manualInput!.stopReceipt}
-              onRetry={original.phase === 'confirmed' ? undefined : () => { clearDismissedForOperation(); void retryOriginalPrompt(key) }}
-              onDismiss={() => updateDismissed(set => set.add(signature))}
-              copyText={text => platform.copyText(text, error => setCopyNotice(errorMessage(error)))} />}
-            {(canStop || canResend || key !== draftKey || onShowTerminal) ? <div className="mobile-send-status__actions">
-              {canStop ? <button type="button" onClick={() => { void stopManualInput(key, original) }}>
-                {original.manualInput!.stopIntent && !original.manualInput!.stopReceipt ? '重试停止等待' : '停止等待'}</button> : null}
-              {canResend ? <button type="button" onClick={() => { clearDismissedForOperation(); void submit(true, original, key) }}>重新发送</button> : null}
-              {key !== draftKey ? <button type="button" onClick={() => { void platform.copyText(original.draft, error => setCopyNotice(errorMessage(error))) }}>复制正文</button> : null}
-              {onShowTerminal ? <button type="button" onClick={onShowTerminal}>终端</button> : null}
-            </div> : null}
+              : <MobileDeliveryDetails key={original.operationId} body={original.draft} {...diagnostic}
+                onRetry={original.phase === 'confirmed' || checkOnly ? undefined : () => { clearDismissedForOperation(); void retryOriginalPrompt(key) }}
+                originalActions={<>
+                  {checkOnly ? <button type="button" onClick={() => { void checkOriginalPrompt(key) }}>核对原输入</button> : null}
+                  {canStop ? <button type="button" onClick={() => { void stopManualInput(key, original) }}>
+                    {original.manualInput!.stopIntent && !original.manualInput!.stopReceipt ? '重试停止等待' : '停止等待'}</button> : null}
+                  {canResend ? <button type="button" onClick={() => { clearDismissedForOperation(); void submit(true, original, key) }}>重新发送</button> : null}
+                  {key !== draftKey ? <button type="button" onClick={() => { void platform.copyText(original.draft, error => setCopyNotice(errorMessage(error))) }}>复制正文</button> : null}
+                  {onShowTerminal ? <button type="button" onClick={onShowTerminal}>终端</button> : null}
+                </>}
+                copyText={text => platform.copyText(text, error => setCopyNotice(errorMessage(error)))} />}
+
           </> : <>
           <div className="mobile-send-status__summary">
             <span>{original.phase === 'sending' ? '正在发送…' : original.movedToDraft ? '正文已移至草稿 · 原投递待核对'
