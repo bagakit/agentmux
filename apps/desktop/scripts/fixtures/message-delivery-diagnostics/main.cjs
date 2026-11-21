@@ -21,12 +21,104 @@ async function click(expression) {
   for (const type of ['mousePressed', 'mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
 }
 async function painted() { await evaluate('(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame)})()'); await delay(100) }
-async function capture(width, state) {
-  await painted()
+async function capture(width, state, settle = true) {
+  if (settle) await painted()
   const file = `${width}-${state}.png`, png = (await win.webContents.capturePage()).toPNG()
   assert.ok(png.length > 0); await fs.writeFile(path.join(evidence, file), png)
   result.frames.push({ width, state, file, sha256: createHash('sha256').update(png).digest('hex') })
 }
+async function pendingDisclosureScene(width, appearance) {
+  const strip = "document.querySelector('.composer-pending[data-positioned=true]')"
+  const card = `${strip}.querySelector('.composer-pending__card')`
+  const toggle = `${card}.querySelector('.composer-pending__disclosure')`
+  const panel = `${card}.querySelector('.composer-pending__details')`
+  const terminal = `${surface}.querySelector('.xterm')`
+  const seed = await evaluate(`deliveryDiagnostics.seed('density', ${JSON.stringify(appearance)})`)
+  await waitFor(`${strip} && ${terminal}`)
+  await capture(width, `pending-${appearance}-collapsed`)
+  const before = await evaluate(`(() => ({
+    draft: deliveryDiagnostics.facts().drafts, queues: deliveryDiagnostics.facts().queues,
+    sessions: deliveryDiagnostics.facts().sessions, terminal: ${terminal}.getBoundingClientRect().toJSON(),
+    op: ${card}.dataset.operationId, first: ${card}.firstElementChild.className,
+    descriptions: ${card}.querySelectorAll('.composer-pending__disclosure').length,
+    duplicate: ${card}.querySelectorAll('.message-delivery-failure, .composer-pending__retry').length
+  }))()`)
+  assert.equal(before.op, seed.operationId)
+  assert.equal(before.first, 'composer-pending__preview', 'Original preview comes before any state')
+  assert.equal(before.descriptions, 1, 'Exactly one short status owns the disclosure')
+  assert.equal(before.duplicate, 0, 'Collapsed row does not repeat the short state or mount a diagnosis')
+  assert.equal(await evaluate(`${toggle}.getAttribute('aria-expanded')`), 'false')
+  await evaluate(`${toggle}.focus()`)
+  await key('Enter', 'Enter', 13)
+  await waitFor(`Boolean(${panel})`)
+  assert.deepEqual(await evaluate(`${terminal}.getBoundingClientRect().toJSON()`), before.terminal, 'Opening details preserves the terminal rectangle')
+  const detail = `${panel}.querySelector('.message-delivery-failure')`
+  assert.equal(await evaluate(`${toggle} === document.activeElement`), true)
+  const caret = `${toggle}.querySelector('.composer-pending__caret')`
+  if (width === 640 && appearance === 'dark') {
+    const moving = await evaluate(`(() => {
+      const caret = ${caret}
+      getComputedStyle(caret).transform
+      const animation = caret.getAnimations().find(value => value.transitionProperty === 'transform')
+      if (!animation) return false
+      animation.pause()
+      animation.currentTime = 60
+      return true
+    })()`)
+    assert.equal(moving, true, 'The real status caret has a short transform transition')
+    await capture(width, 'pending-dark-opening', false)
+    await evaluate(`${caret}.getAnimations().forEach(animation => animation.play())`)
+  }
+  if (width === 320) assert.equal(await evaluate(`getComputedStyle(${caret}).transitionDuration`), '0s',
+    'Reduced motion gives the disclosure an immediate caret change')
+  assert.match(await evaluate(`${detail}.textContent`), /原消息已保存/)
+  assert.equal(await evaluate(`${detail}.querySelectorAll('.message-delivery-failure__heading').length`), 0)
+  await capture(width, `pending-${appearance}-expanded`)
+  const technical = `${detail}.querySelector('.message-delivery-failure__details > summary')`
+  await click(technical)
+  await waitFor(`${technical}.parentElement.open && ${detail}.querySelector('pre').textContent.includes(${JSON.stringify(seed.operationId)})`)
+  const copy = `${detail}.querySelector('button[aria-label="复制完整资料"]')`
+  await click(copy)
+  await waitFor("deliveryDiagnostics.facts().copies.length === 1")
+  assert.match(await evaluate('deliveryDiagnostics.facts().copies.at(-1)'), /END_OF_RECEIVED_ERROR/)
+  assert.equal(await evaluate(`(() => { const r = ${toggle}.getBoundingClientRect(); return ${toggle}.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) })()`), true,
+    'The original disclosure stays reachable after scrolling to the full diagnostic')
+  await capture(width, `pending-${appearance}-technical`)
+  await evaluate(`${copy}.focus()`)
+  assert.equal(await evaluate(`${copy} === document.activeElement`), true)
+  await key('Escape', 'Escape', 27)
+  await waitFor(`!${panel}`)
+  assert.equal(await evaluate(`${toggle} === document.activeElement`), true)
+  await key(' ', 'Space', 32)
+  await waitFor(`Boolean(${panel})`)
+  await click(toggle)
+  await waitFor(`!${panel}`)
+  if (width === 320) {
+    await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true })
+    await waitFor("matchMedia('(pointer: coarse)').matches")
+    await painted()
+    const touchTerminal = await evaluate(`${terminal}.getBoundingClientRect().toJSON()`)
+    for (const open of [true, false]) {
+      await painted()
+      const point = await evaluate(`(() => { const { x, y, width, height } = ${toggle}.getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2, height, hit: ${toggle}.contains(document.elementFromPoint(x + width / 2, y + height / 2)) } })()`)
+      assert.ok(point.height >= 44 && point.hit, 'The coarse pointer can reach a visible 44px status target')
+      await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: point.x, y: point.y }] })
+      await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      await waitFor(`Boolean(${panel}) === ${open}`)
+      await painted()
+      assert.deepEqual(await evaluate(`${terminal}.getBoundingClientRect().toJSON()`), touchTerminal, 'Details preserve the terminal rectangle in coarse-pointer mode')
+    }
+    await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false })
+    await waitFor("!matchMedia('(pointer: coarse)').matches")
+  }
+  await painted()
+  const after = await evaluate(`(() => ({drafts: deliveryDiagnostics.facts().drafts,
+    queues: deliveryDiagnostics.facts().queues, sessions: deliveryDiagnostics.facts().sessions, terminal: ${terminal}.getBoundingClientRect().toJSON()}))()`)
+  assert.deepEqual(after, { drafts: before.draft, queues: before.queues, sessions: before.sessions, terminal: before.terminal },
+    'Reading original details keeps draft, queue, Run identity and original terminal geometries')
+  result.events.push({ width, appearance, originalOperation: seed.operationId, terminalAndQueuePreserved: true })
+}
+
 async function queuedEditorScene(width, appearance) {
   const floating = "document.querySelector('.composer-pending[data-positioned=true]')"
   const card = `${floating}.querySelector('.composer-pending__card')`
@@ -301,6 +393,17 @@ app.whenReady().then(async () => {
       return
     }
     await waitFor('Boolean(window.deliveryDiagnostics)')
+    if (only === 'pending-disclosure') {
+      for (const width of [640, 320]) for (const appearance of ['dark', 'light']) {
+        result.stage = `${width}-pending-disclosure-${appearance}`
+        await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', { width: width * 2 + 1, height: 820, deviceScaleFactor: 1, mobile: false })
+        await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: width === 320 ? 'reduce' : 'no-preference' }] })
+        await pendingDisclosureScene(width, appearance)
+      }
+      assert.equal(result.frames.length, 13)
+      result.passed = true
+      return
+    }
     if (only === 'queued-editor') {
       for (const width of [640, 320]) for (const appearance of ['dark', 'light']) {
         result.stage = `${width}-queued-editor-${appearance}`

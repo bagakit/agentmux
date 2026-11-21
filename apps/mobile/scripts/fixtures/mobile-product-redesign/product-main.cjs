@@ -20,6 +20,7 @@ app.whenReady().then(async () => {
   win.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
   if (['responsive-primary-workfaces', 'density-workfaces', 'exact-first-read', 'mote-settings-placement'].includes(mode) || phase === 'tool-action-pressed') await win.loadURL(html)
   else if (mode === 'mote-discussion-restore') await win.loadFile(html, { query: { 'mote-dialogue': '1', 'mote-thread-layout': '1' } })
+  else if (mode === 'pending-delivery') await win.loadFile(html, { query: { 'pending-delivery': '1' } })
   else await win.loadFile(html, ['agent-locations', 'question-receipts', 'focus-availability', 'mote-composer', 'mote-notice-join', 'mote-dialogue', 'mote-direct', 'mote-groups', 'mote-main-setup', 'mote-main-retention', 'mote-start'].includes(mode) ? { query: { [['mote-main-setup','mote-main-retention','mote-start'].includes(mode) ? 'mote-dialogue' : mode]: '1' } } : undefined)
   win.webContents.debugger.attach('1.3')
   await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
@@ -129,6 +130,9 @@ app.whenReady().then(async () => {
   }
   if (mode === 'question-receipts') {
     await require('./question-receipts.cjs')({ win, read, until, resize, tap, button, capture, result }); result.passed = true; return
+  }
+  if (mode === 'pending-delivery') {
+    await require('./pending-delivery.cjs')({ win, read, until, resize, tap, button, capture, result }); result.passed = true; return
   }
   if (mode === 'mote-settings-placement') {
     await require('./mote-settings.cjs')({ win, read, until, resize, button, capture, result, phase }); result.passed = true; return

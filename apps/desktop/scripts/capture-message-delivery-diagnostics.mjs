@@ -12,10 +12,13 @@ const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7)
 const annotationEditor = only === 'annotation-editor'
 const brokenField = process.argv.includes('--break-annotation-field-description')
 const forcedBlankLine = process.argv.includes('--force-queued-editor-blank-line')
+const repeatPendingState = process.argv.includes('--repeat-pending-state')
 assert.ok(!brokenField || annotationEditor)
 assert.ok(!forcedBlankLine || only === 'queued-editor')
+assert.ok(!repeatPendingState || only === 'pending-disclosure')
 const annotationSource = 'apps/desktop/src/renderer/src/components/ConversationAnnotationNote.tsx'
 const queueStyles = 'packages/client-ui/src/styles/composer.css'
+const pendingSource = 'apps/desktop/src/renderer/src/components/ComposerPendingDelivery.tsx'
 let appliedMutation = false
 const fixture = join(desktop, 'scripts/fixtures', annotationEditor ? 'conversation-annotation-note' : 'message-delivery-diagnostics')
 const requestedEvidence = process.argv.find(arg => arg.startsWith('--evidence='))?.slice(11)
@@ -49,6 +52,14 @@ try {
         appliedMutation = true
         return source
       }
+      if (repeatPendingState && id === join(root, pendingSource)) {
+        const before = '{editing ? null : <>{status}{actions}</>}'
+        assert.equal(source.split(before).length, 2, 'The actual pending row is uniquely loaded')
+        source = source.replace(before, '{editing ? null : <>{status}{status}{actions}</>}')
+        inputs[pendingSource] = hash(source)
+        appliedMutation = true
+        return source
+      }
       if (!id.includes('?') && (id.startsWith(join(root, 'apps/desktop/src') + '/') || id.startsWith(join(root, 'packages/client-ui/src') + '/') || id.startsWith(fixture + '/'))) inputs[id.slice(root.length + 1)] = hash(source)
     }, async generateBundle() {
       for (const file of this.getWatchFiles()) if (file.startsWith(root + '/') && file.endsWith('.css') && !file.includes('/node_modules/')) inputs[file.slice(root.length + 1)] = hash(await readFile(file))
@@ -63,11 +74,11 @@ try {
   await writeFile(join(directory, 'process.log'), lines.join('\n'))
   const receipt = JSON.parse(await readFile(join(directory, 'render.json'), 'utf8'))
   assert.equal(outcome.exitConfirmed, true)
-  if (brokenField || forcedBlankLine) {
+  if (brokenField || forcedBlankLine || repeatPendingState) {
     assert.equal(appliedMutation, true)
     assert.equal(outcome.exitCode, 1)
     assert.equal(receipt.failure?.name, 'AssertionError')
-    assert.match(receipt.failure.message, forcedBlankLine ? /The short queued draft must not reserve a blank text line/ : /Original annotation field must describe its help/)
+    assert.match(receipt.failure.message, repeatPendingState ? /Exactly one short status owns the disclosure/ : forcedBlankLine ? /The short queued draft must not reserve a blank text line/ : /Original annotation field must describe its help/)
     if (forcedBlankLine) await writeFile(join(directory, 'mutation.json'), JSON.stringify({
       source: queueStyles, sourceSha256: inputs[queueStyles], changed: 'The original queued field minimum was changed from one to two lines.', assertion: receipt.failure.message
     }, null, 2))

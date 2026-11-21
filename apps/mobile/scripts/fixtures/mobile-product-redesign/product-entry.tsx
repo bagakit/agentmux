@@ -31,6 +31,11 @@ const moteGroupsFixture = new URLSearchParams(location.search).get('mote-groups'
 const moteDirectFixture = new URLSearchParams(location.search).get('mote-direct') === '1'
 const moteGroupsFresh = (moteGroupsFixture || moteDirectFixture) && localStorage.getItem('mobile-product-fixture-initialized') !== 'true'
 const questionReceiptFixture = new URLSearchParams(location.search).get('question-receipts') === '1'
+const pendingDeliveryFixture = new URLSearchParams(location.search).get('pending-delivery') === '1'
+type CapturedPrompt = Parameters<AgentMuxHostedClient['submitAgentPrompt']>[0]
+let omitPendingObservation = false
+const pendingDeliveries = new Map<string, { prompt: CapturedPrompt; receipt: AgentInputSubmissionReceipt }>()
+let nextPendingDelivery: 'waiting' | 'unknown' = 'waiting'
 let permissionReceiptStage: 'saved' | 'unknown' | 'completed' = 'saved'
 let permissionInput: Parameters<AgentMuxHostedClient['respondAgentInteraction']>[0] | undefined
 let questionReplyRequests = 0
@@ -47,6 +52,32 @@ const densityWorkfacesFixture = new URLSearchParams(location.search).get('densit
 const restoreResponsiveWorkface = responsiveFixture && localStorage.getItem('mobile-product-fixture-initialized') === 'true'
 const calls: Call[] = []
 const record = (method: string, params: unknown = {}) => calls.push({ sequence: calls.length + 1, observedAt: Date.now(), method, params: structuredClone(params) })
+
+function terminalInputReceipt(params: CapturedPrompt & { operationId: string; expectedRun: { runId: string } }): AgentInputSubmissionReceipt {
+  const key = { kind: 'prompt' as const, agentSessionId: params.agentSessionId, expectedRun: params.expectedRun, submissionId: params.operationId }
+  const ref = { key, waitGeneration: 1 }, gateId = 'controlled-gate-' + params.operationId
+  return { key, ref, persistence: 'confirmed', status: 'terminal-confirmed', observation: 'closed',
+    control: { ref, state: 'dispatch-authorized', gateId, at: _tailRefreshFixtureEpoch(0, 1) },
+    admission: { agentSessionId: params.agentSessionId, run: params.expectedRun, admission: { inputKey: key, inputDispatch: { ref, gateId },
+      submissionId: params.operationId, operationId: params.operationId, transport: 'pty', startByte: 0,
+      endByte: new TextEncoder().encode(params.prompt + '\r').byteLength, acknowledged: true,
+      intent: { run: params.expectedRun, ownerInstanceId: 'controlled-original-owner', prompt: params.prompt, execution: 'immediate',
+        admissionIntent: { kind: 'manual-actor', expectedRun: params.expectedRun }, plan: { kind: 'single-phase', data: params.prompt + '\r' },
+        message: { userContent: params.prompt, authorHuman: true } } } } }
+}
+
+function capturedPendingDelivery(params: CapturedPrompt & { operationId: string; expectedRun: { runId: string } }): AgentInputSubmissionReceipt {
+  const terminal = terminalInputReceipt(params), { key, ref } = terminal
+  const receipt: AgentInputSubmissionReceipt = nextPendingDelivery === 'waiting'
+    ? { key, ref, persistence: 'confirmed', status: 'waiting', observation: 'owned', admission: null,
+      control: { ref, state: 'enabled', at: terminal.control.at, waiting: { phase: 'runtime', reason: 'runtime-unavailable', wake: 'runtime-restored',
+        failure: { name: 'AgentMuxError', code: 'ORIGINAL_INPUT_RUNTIME_UNAVAILABLE', message: '本次输入还在等待原 Runtime 的连接。',
+          detail: '连接恢复后，Core 继续核对这条原消息的输入环境和精确运行身份。原正文和已编辑的后续草稿保持可用。' } } } }
+    : { ...terminal, status: 'unknown', admission: null,
+      admissionFailure: { name: 'AgentMuxError', code: 'ORIGINAL_INPUT_ADMISSION_UNCONFIRMED', message: '原投递已经获得派发资格，回执尚未读到。' } }
+  pendingDeliveries.set(params.operationId, { prompt: structuredClone(params), receipt })
+  return receipt
+}
 const original = (id: string): AgentMuxAgentSession => ({ kind: 'agent', agentSessionId: id, providerId: 'codex', executorId: 'fixture-original',
   hostId: id === 'session-mote' && new URLSearchParams(location.search).has('agent-locations') ? 'local' : 'host-original', workspacePath: fixturePath("execution-original"), run: { runId: `run-${id}` }, retiredRuns: [], createdAt: 1, updatedAt: 1 })
 const main = original('session-mote'), waiting = original('session-waiting'), result = original('session-result')
@@ -372,7 +403,27 @@ const client = {
       scope: frame.scope, coverage: frame.coverage, closed: new AbortController().signal, dispose() { auxiliaryObservers.delete(invalidate) } }
   },
   releaseConversationView: async () => ({}),
-  inspectAgentInput: async (params: unknown) => { record('sdk.inspectAgentInput', params); return null },
+  inspectAgentInput: async (params: Parameters<AgentMuxHostedClient['inspectAgentInput']>[0]) => {
+    record('sdk.inspectAgentInput', params)
+    if (omitPendingObservation) { omitPendingObservation = false; return null }
+    const key = 'key' in params ? params.key : null
+    const receipt = key?.kind === 'prompt' ? pendingDeliveries.get(key.submissionId)?.receipt : undefined
+    return receipt && receipt.key.agentSessionId === key?.agentSessionId && receipt.key.expectedRun.runId === key.expectedRun.runId ? receipt : null
+  },
+  ...(pendingDeliveryFixture ? {
+    stopAgentInputWaiting: async (params: Parameters<AgentMuxHostedClient['stopAgentInputWaiting']>[0]): Promise<never> => {
+      record('sdk.stopAgentInputWaiting', params)
+      throw Error('A disclosure never stops the original input')
+    },
+    rejoinAgentInputWaiting: async (params: Parameters<AgentMuxHostedClient['rejoinAgentInputWaiting']>[0]): Promise<never> => {
+      record('sdk.rejoinAgentInputWaiting', params)
+      throw Error('A disclosure never rejoins the original input')
+    },
+    signalAgent: async (...args: Parameters<AgentMuxHostedClient['signalAgent']>): Promise<never> => {
+      record('sdk.signalAgent', args)
+      throw Error('A disclosure never interrupts the original Run')
+    },
+  } : {}),
   subscribeRpc: async (_method: string, _params: unknown, handlers: { onInitial(value: { observation: unknown }): void; onEvent(event: { type: 'snapshot'; data: unknown }): void }) => {
     appearanceSubscriber = handlers
     handlers.onInitial({ observation: appearanceSnapshot('dark') })
@@ -385,19 +436,11 @@ const client = {
       throw Error('原 Host 已受理输入，但确认回执在返回途中断开。当前结果未知；保留原 operation、Session、Run 和正文，显式核对原请求后再决定是否重试。此处不会自动重发，后来补充的草稿也保留。')
     }
     if ('admissionIntent' in params && params.admissionIntent?.kind === 'manual-actor' && params.operationId) {
+      if (pendingDeliveryFixture) return capturedPendingDelivery({ ...params, operationId: params.operationId })
       const list = submittedBySession.get(params.agentSessionId) ?? []
       list.push({ id: `submitted-${params.operationId}`, text: params.prompt })
       submittedBySession.set(params.agentSessionId, list)
-      const key = { kind: 'prompt' as const, agentSessionId: params.agentSessionId, expectedRun: params.expectedRun, submissionId: params.operationId }
-      const ref = { key, waitGeneration: 1 }, gateId = 'controlled-gate-' + params.operationId
-      return { key, ref, persistence: 'confirmed', status: 'terminal-confirmed', observation: 'closed',
-        control: { ref, state: 'dispatch-authorized', gateId, at: _tailRefreshFixtureEpoch(0, 1) },
-        admission: { agentSessionId: params.agentSessionId, run: params.expectedRun, admission: { inputKey: key, inputDispatch: { ref, gateId },
-          submissionId: params.operationId, operationId: params.operationId, transport: 'pty', startByte: 0,
-          endByte: new TextEncoder().encode(params.prompt + '\r').byteLength, acknowledged: true,
-          intent: { run: params.expectedRun, ownerInstanceId: 'controlled-original-owner', prompt: params.prompt, execution: 'immediate',
-            admissionIntent: { kind: 'manual-actor', expectedRun: params.expectedRun }, plan: { kind: 'single-phase', data: params.prompt + '\r' },
-            message: { userContent: params.prompt, authorHuman: true } } } } }
+      return terminalInputReceipt({ ...params, operationId: params.operationId })
     }
   },
   respondAgentInteraction: async (params: Parameters<AgentMuxHostedClient['respondAgentInteraction']>[0]) => {
@@ -530,7 +573,7 @@ const client = {
 } as unknown as AgentMuxHostedClient
 if (!localStorage.getItem('mobile-product-fixture-initialized')) {
   localStorage.setItem('agentmux-mobile-home', densityWorkfacesFixture || exactFirstReadFixture || focusAvailabilityFixture ? 'focus' : 'mote')
-  if (responsiveFixture || densityWorkfacesFixture || composerFixture || exactFirstReadFixture) {
+  if (responsiveFixture || densityWorkfacesFixture || composerFixture || exactFirstReadFixture || pendingDeliveryFixture) {
     await getDeviceWorkface().replaceBackup(emptyDeviceWorkface())
     await getDeviceWorkface().confirmHost({ origin: 'http://127.0.0.1', hostId: 'relay-original' })
   } else getDeviceWorkface().confirmHost({ origin: 'http://127.0.0.1', hostId: 'relay-original' })
@@ -541,7 +584,7 @@ if (questionReceiptFixture) await getDeviceWorkface().updatePresentation({ selec
     identity: { name: '资料整理', project: '我的 Mote', mote: { spaceId: 'mote-original' }, context: { spaceId: 'mote-original',
       zoneId: 'zone-mote', tabId: 'tab-mote', regionId: 'region-waiting', workspaceId: 'workspace-mote', displayWorkspaceId: 'workspace-mote',
       groupId: 'group-mote' } } })
-if (exactFirstReadFresh) await getDeviceWorkface().updatePresentation({ selectedSessionId: result.agentSessionId, hostUrl: '', panel: 'conversation' },
+if (exactFirstReadFresh || pendingDeliveryFixture) await getDeviceWorkface().updatePresentation({ selectedSessionId: result.agentSessionId, hostUrl: '', panel: 'conversation' },
   { primary: 'focus', showSession: true, showGoalWork: false, identity: { name: '实验建议', project: '并行项目' }, profile: null })
 if (moteGroupsFresh) {
   const fact = catalog.motePresentation!.find(value => value.spaceId === 'mote-original')!
@@ -877,6 +920,15 @@ function Scene() {
       }) as typeof indexedDB.open
     },
     unknownNext: () => { unknownNext = true },
+    setPendingDelivery: (status: 'waiting' | 'unknown') => { nextPendingDelivery = status },
+    omitNextPendingObservation: () => { omitPendingObservation = true },
+    confirmPendingDelivery: (operationId: string) => {
+      const current = pendingDeliveries.get(operationId)
+      if (!pendingDeliveryFixture || current?.receipt.status !== 'unknown') throw Error('The original controlled input must already be dispatch-authorized')
+      const receipt = terminalInputReceipt({ ...current.prompt, operationId, expectedRun: current.receipt.key.expectedRun })
+      pendingDeliveries.set(operationId, { ...current, receipt })
+      for (const listener of listeners) listener({ type: 'agent-input', receipt })
+    },
     /** A fresh phone with no saved workface, before any connection. */
     showConnectScene: async (connection: MobileConnection) => { await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()); setConnectScene(connection) },
     /** Before a connection there is no Host appearance subscription; apply the same observed theme document directly. */
@@ -901,7 +953,7 @@ function Scene() {
   } })
   if (connectScene) return <MobileApp key={'connect-' + connectScene.state + String(connectScene.paired)} client={null} connection={connectScene} platform={platform}
     connectionPanel={connectScene.paired === false ? undefined : connectScene.state === 'unavailable' ? <><p>请核对 Mac 的连接与授权，修复后重新检查。</p><button type="button">重新检查连接</button></> : <p>连接会自动恢复。Mac 和手机保持在同一局域网即可。</p>} />
-  const app = <MobileApp key={densityMount} restoreWorkface={restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture} client={unconfirmedClient ? null : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={webUpdateScene ? webUpdateObservation : null} />
+  const app = <MobileApp key={densityMount} restoreWorkface={restoreResponsiveWorkface || composerFixture || exactFirstReadFixture || moteGroupsFixture || pendingDeliveryFixture} client={unconfirmedClient ? null : client} connection={connected ? { state: 'connected', message: '已连接原 Host', ...(conversationStatusScene === 'parallel' ? { issue: '原连接观察暂未确认 [CONNECTION_OBSERVATION_FAILED]' } : {}) } : { state: 'disconnected', message: '连接中断；原工作面与草稿保留。' }} platform={platform} webObservation={webUpdateScene ? webUpdateObservation : null} />
   return webUpdateScene ? <MobileWebUpdateSafetyProvider verifyConnection={verifyWebUpdateConnection}>{app}</MobileWebUpdateSafetyProvider> : app
 }
 createRoot(document.getElementById('root')!).render(<Scene />)

@@ -22,17 +22,26 @@ function waiting(receipt: AgentInputSubmissionReceipt): AgentInputSubmissionRece
     waiting: { phase: 'input-environment', reason: 'original-input-unconfirmed', wake: 'explicit-rejoin', failure: { name: 'AgentMuxError', message: 'Original input observation pending' } } } }
 }
 async function settled(check: () => void) { await act(async () => { await vi.waitFor(check) }) }
+async function setDeliveryDisclosure(root: ParentNode, open: boolean) {
+  const details = root.querySelector<HTMLDetailsElement>('.mobile-delivery-details')
+  expect(details).not.toBeNull()
+  await act(async () => {
+    details!.open = open
+    details!.dispatchEvent(new Event('toggle', { bubbles: true }))
+  })
+  return details!
+}
 beforeEach(async () => { localStorage.clear(); await getDeviceWorkface().replaceBackup(emptyDeviceWorkface()) })
 afterEach(async () => { for (const view of mounted.splice(0)) { await act(async () => view.root.unmount()); view.element.remove() }; vi.restoreAllMocks() })
 
-it('keeps a Mote input reference unconfirmed for the original manual send and explicit retry', async () => {
+it('keeps a Mote input reference unconfirmed for the original manual send and checks only the original input', async () => {
   const f = fixture()
   f.submit.mockImplementation(async input => ({ moteObservationId: 'original-mote-observation', inputKey: {
     kind: 'prompt', agentSessionId: input.agentSessionId, expectedRun: input.expectedRun, submissionId: input.operationId
   } }))
   const v = await mount(<MobileConversationSurface {...props(f)} />)
   await paste(v.element, body); await click(button(v.element, 'Send'))
-  await settled(() => expect(v.element.textContent).toContain('这条消息还没确认送达'))
+  await settled(() => expect(v.element.textContent).toContain('发送结果待核实'))
   const original = structuredClone(attempt())
   expect(original.phase).toBe('unknown')
   expect(original.inputRequested).toBe(true)
@@ -40,18 +49,21 @@ it('keeps a Mote input reference unconfirmed for the original manual send and ex
   expect(editor(v.element).textContent).toBe(body)
   expect(f.submit).toHaveBeenCalledOnce()
 
-  await click(button(v.element, '重试发送'))
-  await settled(() => expect(f.submit).toHaveBeenCalledTimes(2))
-  await settled(() => expect(v.element.textContent).toContain('还没收到这条消息的送达确认'))
-  expect(attempt().operationId).toBe(original.operationId)
-  expect(attempt().phase).toBe('unknown')
-  expect(attempt().draft).toBe(body)
-  expect(f.submit.mock.calls[1]![0].operationId).toBe(original.operationId)
+  await setDeliveryDisclosure(v.element, true)
+  const inspectCount = f.inspectInput.mock.calls.length
+  await click(button(v.element, '核对原输入'))
+  await settled(() => expect(attempt().logId).toBeDefined())
+  expect(f.inspectInput.mock.calls.slice(inspectCount)).toEqual([[{ key: { kind: 'prompt', agentSessionId: 'session-original',
+    expectedRun: { runId: 'run-original' }, submissionId: original.operationId } }]])
+  expect(f.submit).toHaveBeenCalledOnce()
+  expect(f.rejoinInput).not.toHaveBeenCalled()
+  expect(attempt()).toMatchObject({ operationId: original.operationId, phase: 'unknown', draft: body })
+  expect(editor(v.element).textContent).toBe(body)
 
   const receipt = await receiptFor(f.submit.mock.calls[0]![0])
   await act(async () => f.emit({ type: 'agent-input', receipt }))
   await settled(() => expect(attempt().phase).toBe('confirmed'))
-  expect(f.submit).toHaveBeenCalledTimes(2)
+  expect(f.submit).toHaveBeenCalledOnce()
 })
 
 it('sends a new manual input without catalog or predecessor gates and keeps first-save waiting distinct from terminal confirmation', async () => {
@@ -80,6 +92,7 @@ it('sends a new manual input without catalog or predecessor gates and keeps firs
   expect(v.element.querySelector('.message-delivery-failure')).toBeNull()
   expect(v.element.querySelector('.mobile-send-status')).toBeNull()
   await click(v.element.querySelector<HTMLButtonElement>('.mobile-message-tools__trigger')!)
+  await setDeliveryDisclosure(document.body, true)
   expect(document.body.querySelector('[data-kind="terminal-confirmed"]')!.textContent).toContain('Agent 是否接收尚未确认')
   expect(document.body.textContent).toContain('请在原对话或终端查看 Agent 后续处理。')
   await click(button(document.body, '关闭通信记录'))
@@ -129,6 +142,7 @@ it('cold-reads the original manual key without replay and explicitly rejoins its
   const cold = await mount(<MobileConversationSurface {...props(f)} />)
   await settled(() => expect(f.inspectInput).toHaveBeenCalledWith({ key: saved!.key }))
   expect(f.submit).toHaveBeenCalledOnce()
+  await setDeliveryDisclosure(cold.element, true)
   await click(button(cold.element, '继续确认'))
   await settled(() => expect(f.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref: saved!.ref }))
   expect(f.submit).toHaveBeenCalledOnce()
@@ -152,6 +166,7 @@ it('rejoins a verified handoff under its original key after the Session changes 
   f.sessions.set(previous.agentSessionId, { ...previous, run: { runId: 'resumed-run' } })
   f.inspectInput.mockResolvedValue(handoff!)
   f.rejoinInput.mockResolvedValue(handoff!)
+  await setDeliveryDisclosure(v.element, true)
   await click(button(v.element, '继续原投递'))
   await settled(() => expect(f.rejoinInput).toHaveBeenCalledExactlyOnceWith({ ref: handoff!.ref }))
   expect(f.submit).toHaveBeenCalledOnce()
@@ -160,7 +175,9 @@ it('rejoins a verified handoff under its original key after the Session changes 
 
 it('retries the original unsaved manual operation after the same Session replaces its Run', async () => {
   const f = fixture()
-  f.submit.mockRejectedValueOnce(Object.assign(new Error('Original queue could not be opened'), { code: 'MESSAGE_QUEUE_UNAVAILABLE' }))
+  f.submit.mockRejectedValueOnce(Object.assign(new Error('Original input preparation refused before writing'), {
+    code: 'AGENT_PROMPT_PREPARATION_FAILED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 }
+  }))
   f.submit.mockImplementation(receiptFor)
   const previous = f.sessions.get('session-original')!
   const first = await mount(<MobileConversationSurface {...props(f)} />)
@@ -191,6 +208,7 @@ it('preserves a lost stop ACK identity across cold read and honors its confirmed
   const v = await mount(<MobileConversationSurface {...props(f)} />)
   await paste(v.element, body); await click(button(v.element, 'Send'))
   await settled(() => expect(attempt().phase).toBe('unknown'))
+  await setDeliveryDisclosure(v.element, true)
   await click(button(v.element, '停止等待'))
   await settled(() => expect(attempt().logId).toBeDefined())
   const originalStop = structuredClone(attempt().manualInput!.stopIntent!)
@@ -201,6 +219,7 @@ it('preserves a lost stop ACK identity across cold read and honors its confirmed
   await settled(() => expect(f.inspectInput).toHaveBeenCalled())
   f.stopInput.mockImplementation(async input => ({ ...input, outcome: 'stopped-before-dispatch', at: _liveTailFixtureEpoch(0, 0, 2) }))
   f.inspectInput.mockRejectedValueOnce(Object.assign(new Error('Observation unavailable after stop ACK'), { controlFailure: { disposition: 'unknown', confirmedInputBytes: 0 } }))
+  await setDeliveryDisclosure(cold.element, true)
   await click(button(cold.element, '重试停止等待'))
   await settled(() => expect(attempt().manualInput!.stopReceipt?.outcome).toBe('stopped-before-dispatch'))
   expect(f.stopInput.mock.calls).toEqual([[originalStop], [originalStop]])
@@ -237,6 +256,7 @@ it('uses the typed whole-operation nonapplication receipt for an explicit new in
   await paste(view.element, body); await click(button(view.element, 'Send'))
   await settled(() => expect(attempt().phase).toBe('rejected'))
   const original = structuredClone(attempt())
+  await setDeliveryDisclosure(view.element, true)
   await click(button(view.element, '重新发送'))
   await settled(() => expect(attempt().phase).toBe('confirmed'))
   expect(f.submit).toHaveBeenCalledTimes(2)
@@ -284,6 +304,7 @@ it('inspects and stops the captured original input after the current Run changes
  f.sessions.set('session-original',{...current,run:{runId:'replacement-run'}})
  f.inspectInput.mockResolvedValue(receipt!)
  f.stopInput.mockImplementation(async input=>({...input,outcome:'stopped-before-dispatch',at:_liveTailFixtureEpoch(0, 0, 2)}))
+ await setDeliveryDisclosure(view.element, true)
  await click(button(view.element,'停止等待'))
  await settled(()=>expect(attempt().manualInput!.stopReceipt).toBeDefined())
  expect(f.stopInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ref:receipt!.ref}))
@@ -304,6 +325,7 @@ it('keeps exact input observation and stop available when current Runtime metada
  await act(async()=>f.emit({type:'connection-state',state:'restored',evidence:{source:'native-hook',observedAt:_liveTailFixtureEpoch(0, 0, 1),run:{runId:'run-original'}}}))
  expect(f.inspectInput).toHaveBeenCalledWith({key:receipt!.key})
  f.stopInput.mockImplementation(async input=>({...input,outcome:'stopped-before-dispatch',at:_liveTailFixtureEpoch(0, 0, 2)}))
+ await setDeliveryDisclosure(view.element, true)
  await click(button(view.element,'停止等待'))
  await settled(()=>expect(attempt().manualInput!.stopReceipt).toBeDefined())
  expect(f.stopInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ref:receipt!.ref}))
@@ -325,7 +347,10 @@ it('rejects a foreign first input receipt and settles only an observation of the
   expect(attempt().inputReceipt).toBeUndefined()
   expect(attempt().draft).toBe(body)
   expect(editor(view.element).textContent).toBe(body)
-  expect(view.element.textContent).toContain('返回的是另一条消息的确认')
+  await setDeliveryDisclosure(view.element, true)
+  const details = view.element.querySelector<HTMLDetailsElement>('.message-delivery-failure__details')!
+  await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle', { bubbles: true })) })
+  expect(details.textContent).toContain('返回的是另一条消息的确认')
   f.inspectInput.mockResolvedValue(original!)
   await act(async () => f.emit({ type: 'connection-state', state: 'restored', evidence }))
   await settled(() => expect(attempt().phase).toBe('confirmed'))
@@ -368,29 +393,38 @@ it('collapses and re-opens an unconfirmed manual receipt without deleting the at
   await paste(view.element, body); await click(button(view.element, 'Send'))
   await settled(() => expect(attempt().phase).toBe('unknown'))
   const original = structuredClone(attempt())
-  expect(view.element.querySelector('.message-delivery-failure[data-kind="saved-waiting"]')).not.toBeNull()
-  expect(view.element.querySelector('.mobile-send-status__diagnosis')).toBeNull()
-  await click(button(view.element, '关闭操作说明'))
+  const row = view.element.querySelector('.mobile-delivery-details > summary')!
+  expect(row.firstElementChild?.textContent).toBe(body)
+  expect(row.textContent?.match(/已保存 · 等待确认/g)).toHaveLength(1)
   expect(view.element.querySelector('.message-delivery-failure')).toBeNull()
-  expect(view.element.querySelector('.mobile-send-status--collapsed')).not.toBeNull()
+  await setDeliveryDisclosure(view.element, true)
+  expect(view.element.querySelector('.message-delivery-failure[data-kind="saved-waiting"]')).not.toBeNull()
+  await setDeliveryDisclosure(view.element, false)
+  expect(view.element.querySelector('.message-delivery-failure')).toBeNull()
+  expect(view.element.querySelector('details.mobile-delivery-details:not([open])')).not.toBeNull()
+  expect(f.rejoinInput).not.toHaveBeenCalled()
+  expect(f.stopInput).not.toHaveBeenCalled()
   expect(attempt()).toEqual(original)
   expect(editor(view.element).textContent).toBe(body)
   expect(f.submit).toHaveBeenCalledOnce()
   await click(view.element.querySelector<HTMLButtonElement>('.mobile-message-tools__trigger')!)
   expect(document.body.querySelector('.mobile-message-tools__attempt')?.getAttribute('data-operation-id')).toBe(original.operationId)
-  expect(document.body.querySelector('.message-delivery-failure[data-kind="saved-waiting"]')).not.toBeNull()
+  const mailbox = document.body.querySelector('.mobile-message-tools__attempt')!
+  expect(mailbox.querySelector('summary')?.firstElementChild?.textContent).toBe(body)
+  await setDeliveryDisclosure(mailbox, true)
+  expect(mailbox.querySelector('.message-delivery-failure[data-kind="saved-waiting"]')).not.toBeNull()
   await click(button(document.body, '关闭通信记录'))
   await view.render(<MobileConversationSurface {...props(f)} agentSessionId="other" />)
   await view.render(<MobileConversationSurface {...props(f)} agentSessionId="session-original" />)
   expect(view.element.querySelector('.message-delivery-failure')).toBeNull()
-  expect(view.element.querySelector('.mobile-send-status--collapsed')?.getAttribute('data-original-operation')).toBe(original.operationId)
+  expect(view.element.querySelector('.mobile-send-status')?.getAttribute('data-original-operation')).toBe(original.operationId)
   const first = mounted.pop()!; await act(async () => first.root.unmount()); first.element.remove()
   f.inspectInput.mockResolvedValue(saved!)
   const cold = await mount(<MobileConversationSurface {...props(f)} />)
   await settled(() => expect(f.inspectInput).toHaveBeenCalledWith({ key: saved!.key }))
   expect(cold.element.querySelector('.message-delivery-failure')).toBeNull()
-  expect(cold.element.querySelector('.mobile-send-status--collapsed')?.getAttribute('data-original-operation')).toBe(original.operationId)
-  await click(button(cold.element, '查看发送结果'))
+  expect(cold.element.querySelector('.mobile-send-status')?.getAttribute('data-original-operation')).toBe(original.operationId)
+  await setDeliveryDisclosure(cold.element, true)
   expect(cold.element.querySelector('.message-delivery-failure[data-kind="saved-waiting"]')).not.toBeNull()
   expect(attempt().operationId).toBe(original.operationId)
   expect(editor(cold.element).textContent).toBe(body)

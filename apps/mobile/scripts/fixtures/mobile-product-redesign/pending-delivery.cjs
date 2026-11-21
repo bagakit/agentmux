@@ -1,0 +1,216 @@
+const assert = require('node:assert/strict')
+
+const editor = '.mobile-conversation [contenteditable=true]'
+const effectCalls = /submit|rejoin|stop|interrupt|signal|restart|launch|recover|pause|ensureAgent/iu
+const inspectCalls = new Set(['sdk.inspectAgentInput', 'sdk.inspectAgentPromptSubmission', 'agent.input.inspect'])
+
+module.exports = async ({ win, read, until, resize, tap, button, capture, result }) => {
+  const cdp = win.webContents.debugger
+  const waitingBody = '请核对两条原始依据。'
+  const unknownBody = '请保留两种方案的依据。'
+  const laterDraft = '这是之后继续编辑的独立草稿。'
+  await cdp.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await until('Boolean(window.mobileProductScene)')
+  await until('document.querySelector(".mobile-conversation")?.dataset.agentSessionId === "session-result" && mobileProductScene.appearanceReady() && mobileProductScene.facts().calls.some(call=>call.method==="sdk.readAgentSession"&&call.params.id==="session-result")')
+  await read(`window.originalCaptureEditor=document.querySelector(${JSON.stringify(editor)})`)
+
+  async function edit(value) {
+    await tap(editor, 'Original conversation editor')
+    await read(`(()=>{const node=document.querySelector(${JSON.stringify(editor)}), range=document.createRange(); range.selectNodeContents(node); window.getSelection().removeAllRanges(); window.getSelection().addRange(range)})()`)
+    win.webContents.insertText(value)
+    await until(`document.querySelector(${JSON.stringify(editor)})?.textContent===${JSON.stringify(value)}`)
+  }
+
+  async function send(value, status) {
+    await read(`mobileProductScene.setPendingDelivery(${JSON.stringify(status)})`)
+    await edit(value)
+    await button('Send', '.mobile-conversation')
+    const sent = `mobileProductScene.facts().calls.find(call=>call.method==='sdk.submitAgentPrompt'&&call.params.prompt===${JSON.stringify(value)})`
+    try { await until(sent) }
+    catch (error) {
+      result.operations.push({ action: 'original-submit-unavailable', ...await read(`({ calls: mobileProductScene.facts().calls.slice(-18), feedback: document.querySelector('.mobile-composer-feedback')?.textContent })`) })
+      throw error
+    }
+    const { params } = await read(sent)
+    assert.equal(params.agentSessionId, 'session-result')
+    assert.equal(params.expectedRun.runId, 'run-session-result')
+    assert.equal(params.admissionIntent.kind, 'manual-actor')
+    assert.ok(params.operationId)
+    return params.operationId
+  }
+
+  function state(selector) {
+    return read(`(()=>{const details=document.querySelector(${JSON.stringify(selector)}), summary=details?.querySelector(':scope > summary'), node=document.querySelector(${JSON.stringify(editor)}),
+      body=summary?.querySelector('.mobile-delivery-details__body'), status=summary?.querySelector('.mobile-delivery-details__state'), content=details?.querySelector('.mobile-delivery-details__content'),
+      facts=mobileProductScene.facts(), sid=document.querySelector('.mobile-conversation')?.dataset.agentSessionId;
+      return { open:details?.open, kind:details?.dataset.kind, body:body?.textContent, status:status?.textContent,
+        visibleText:details?.innerText, content:content?.innerText, bodyBeforeStatus:Boolean(body?.compareDocumentPosition(status)&Node.DOCUMENT_POSITION_FOLLOWING),
+        bodyX:body?.getBoundingClientRect().left, statusX:status?.getBoundingClientRect().left, height:summary?.getBoundingClientRect().height,
+        focused:document.activeElement===summary, editor:{ text:node?.textContent, original:node===window.originalCaptureEditor, rect:node?.getBoundingClientRect().toJSON() },
+        target:facts.sessionIds.find(value=>value.sessionId===sid), conversation:facts.record.conversation, calls:facts.calls }})()`)
+  }
+
+  function assertIdentity(before, after, expectedReads = []) {
+    assert.deepEqual(after.target, before.target, 'The exact conversation and Run stay selected')
+    assert.ok(before.editor.original && after.editor.original, 'The original conversation editor remains mounted')
+    assert.equal(after.editor.text, before.editor.text, 'The later draft stays editable and unchanged')
+    assert.deepEqual(after.conversation, before.conversation, 'Disclosure leaves the saved drafts and original attempts unchanged')
+    const calls = after.calls.slice(before.calls.length)
+    assert.deepEqual(calls.filter(call => effectCalls.test(call.method)), [], 'Disclosure invokes no submission, retry, stop or Run changes')
+    assert.deepEqual(calls.filter(call => inspectCalls.has(call.method)).map(({ method, params }) => ({ method, params })), expectedReads,
+      'Only the explicit original-input check may make an input observation')
+  }
+
+  async function touchScroll(content) {
+    const bounds = await read(`(()=>{const node=document.querySelector(${JSON.stringify(content)}), rect=node.getBoundingClientRect();return { x:rect.left+rect.width/2, top:rect.top, bottom:Math.min(rect.bottom,innerHeight), scroll:node.scrollTop }})()`)
+    const point = y => ({ x: bounds.x, y, id: 1 })
+    await cdp.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(bounds.bottom - 12)] })
+    for (let step = 1; step <= 9; step++) {
+      const y = bounds.bottom - 12 - (bounds.bottom - bounds.top - 24) * step / 9
+      await cdp.sendCommand('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(y)] })
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    await cdp.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await read('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
+    return { before: bounds.scroll, after: await read(`document.querySelector(${JSON.stringify(content)}).scrollTop`) }
+  }
+
+  async function inspect(selector, expected, name, { keyboard = false, scrollDetails = false, checkOriginal = false, history = false } = {}) {
+    const trigger = `${selector} > summary`
+    await until(`document.querySelector(${JSON.stringify(selector)})?.dataset.kind===${JSON.stringify(expected.kind)}`)
+    const closed = await state(selector)
+    assert.equal(closed.open, false)
+    assert.equal(closed.content, undefined)
+    assert.equal(closed.body, expected.body)
+    assert.equal(closed.status, expected.status)
+    assert.ok(closed.bodyBeforeStatus && closed.bodyX < closed.statusX, 'The original body reads before the short status in source and onscreen')
+    assert.ok(closed.height >= 44, 'The disclosure is a full touch target')
+    assert.equal(closed.visibleText.split(expected.status).length - 1, 1)
+    assert.ok(closed.conversation.attempts.some(([, attempt]) => attempt.operationId === expected.operation && attempt.draft === expected.body), 'The device owner holds the exact original operation and body')
+    await capture(`${name}-closed`)
+    await tap(trigger, `Open ${expected.kind} on ${expected.operation}`)
+    await until(`Boolean(document.querySelector(${JSON.stringify(selector + ' .mobile-delivery-details__content')}))`)
+    const expanded = await state(selector)
+    assert.equal(expanded.open, true)
+    assert.equal(expanded.visibleText.split(expected.status).length - 1, 1, 'Opening details does not create a second status heading')
+    assert.ok(expanded.content.includes(expected.detail), `The original receipt explains the waiting or delivery result: ${expanded.content}`)
+    assertIdentity(closed, expanded)
+    const content = `${selector} > .mobile-delivery-details__content`
+    if (checkOriginal) {
+      const buttons = await read(`[...document.querySelectorAll(${JSON.stringify(content + ' button')})].filter(node=>node.getClientRects().length).map(node=>node.textContent.trim())`)
+      assert.equal(buttons.filter(label => label === '核对原输入').length, 1)
+      assert.ok(!buttons.some(label => /重试此操作|继续原投递|重新发送/u.test(label)), 'An unknown original receipt exposes only a check for this input')
+    }
+    if (history) assert.equal(await read(`Boolean(document.querySelector(${JSON.stringify(selector + ' .mobile-message-tools__attempt-meta')}))`), false,
+      'Typed history keeps its original ID in the receipt')
+    await capture(`${name}-open`)
+    if (scrollDetails) {
+      const technical = `${content} .message-delivery-failure__details > summary`
+      assert.ok(await read(`(()=>{const summary=document.querySelector(${JSON.stringify(technical)}), stop=[...summary.closest('section').querySelectorAll('button')].find(button=>button.textContent.trim()==='停止等待');return Boolean(stop?.compareDocumentPosition(summary)&Node.DOCUMENT_POSITION_FOLLOWING)})()`),
+        'The original stop-waiting action precedes the technical disclosure')
+      const scroll = await touchScroll(content)
+      await until(`(()=>{const content=document.querySelector(${JSON.stringify(content)}), summary=document.querySelector(${JSON.stringify(technical)}), bounds=content.getBoundingClientRect(), target=summary.getBoundingClientRect();const hit=document.elementFromPoint(target.x+target.width/2,target.y+target.height/2);return Math.min(innerHeight,bounds.bottom,target.bottom)-Math.max(bounds.top,target.top)>=24&&(hit===summary||summary.contains(hit))})()`)
+      assertIdentity(closed, await state(selector))
+      await capture(`${name}-touch-scroll`)
+      await tap(technical, 'Open original receipt and technical details', { scroll: false })
+      const report = `${content} [aria-label="诊断摘要"]`
+      await until(`document.querySelector(${JSON.stringify(technical)})?.parentElement.open && document.querySelector(${JSON.stringify(report)})?.textContent.includes(${JSON.stringify(expected.operation)})`)
+      const technicalScroll = await touchScroll(content)
+      await until(`(()=>{const container=document.querySelector(${JSON.stringify(content)}).getBoundingClientRect(), report=document.querySelector(${JSON.stringify(report)}).getBoundingClientRect();return Math.min(innerHeight,container.bottom,report.bottom)-Math.max(container.top,report.top)>=44})()`)
+      assertIdentity(closed, await state(selector))
+      await capture(`${name}-technical-open`)
+      result.operations.push({ action: 'original-technical-disclosure-checked', name, operation: expected.operation, scroll, technicalScroll })
+    }
+    await tap(trigger, `Close ${expected.kind} on ${expected.operation}`)
+    await until(`!document.querySelector(${JSON.stringify(selector)})?.open && !document.querySelector(${JSON.stringify(selector + ' .mobile-delivery-details__content')})`)
+    assertIdentity(closed, await state(selector))
+
+    if (checkOriginal) {
+      await tap(trigger, 'Reopen to explicitly check the original input')
+      await until(`Boolean(document.querySelector(${JSON.stringify(content + ' button')}))`)
+      assertIdentity(closed, await state(selector))
+      await button('核对原输入', content)
+      await until(`mobileProductScene.facts().calls.slice(${closed.calls.length}).some(call=>call.method==='sdk.inspectAgentInput')`)
+      await until(`![...document.querySelectorAll(${JSON.stringify(selector + ' button')})].some(button=>button.textContent==='取消核对')`)
+      const originalLookup = { method: 'sdk.inspectAgentInput', params: { key: { kind: 'prompt', agentSessionId: closed.target.sessionId,
+        expectedRun: { runId: closed.target.runId }, submissionId: expected.operation } } }
+      const checked = await state(selector)
+      assert.equal(checked.kind, 'unknown', 'The unchanged receipt still reports an unknown original input')
+      assertIdentity(closed, checked, [originalLookup])
+      await tap(trigger, 'Close the explicit original-input check')
+      await until(`!document.querySelector(${JSON.stringify(selector)})?.open`)
+      assertIdentity(closed, await state(selector), [originalLookup])
+      result.operations.push({ action: 'explicit-original-input-check-read-only', ...originalLookup })
+
+      await read('mobileProductScene.omitNextPendingObservation()')
+      await tap(trigger, 'Check the same input with an unavailable observation')
+      await until(`Boolean(document.querySelector(${JSON.stringify(content + ' button')}))`)
+      await button('核对原输入', content)
+      await until(`mobileProductScene.facts().calls.filter(call=>call.method==='sdk.inspectAgentInput').length >= ${closed.calls.filter(call => call.method === 'sdk.inspectAgentInput').length + 2}`)
+      await until(`![...document.querySelectorAll(${JSON.stringify(selector + ' button')})].some(button=>button.textContent==='取消核对')`)
+      await until(`mobileProductScene.facts().calls.slice(${checked.calls.length}).some(call=>call.method==='sdk.submitAgentPrompt') ||
+        mobileProductScene.facts().record.conversation.attempts.some(([,attempt])=>attempt.operationId===${JSON.stringify(expected.operation)} && attempt.logId)`)
+      const unavailable = await state(selector)
+      assert.equal(unavailable.kind, 'unknown', 'An unavailable observation preserves the original unknown state')
+      assert.deepEqual(unavailable.calls.slice(checked.calls.length).filter(call => effectCalls.test(call.method)), [],
+        'Checking an unknown receipt never resubmits if the original observation is unavailable')
+      assert.ok(unavailable.editor.original)
+      assert.equal(unavailable.editor.text, closed.editor.text)
+      assert.deepEqual(unavailable.target, closed.target)
+      assert.equal(unavailable.body, closed.body)
+      await tap(trigger, 'Close the unavailable original-input check')
+      await until(`!document.querySelector(${JSON.stringify(selector)})?.open`)
+      result.operations.push({ action: 'unavailable-original-input-check-read-only', ...originalLookup })
+    }
+
+    if (keyboard) {
+      await read(`document.querySelector(${JSON.stringify(trigger)}).focus()`)
+      async function enter() {
+        await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', windowsVirtualKeyCode: 13 })
+        await cdp.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+      }
+      await enter()
+      await until(`document.querySelector(${JSON.stringify(selector)})?.open`)
+      assert.equal((await state(selector)).focused, true)
+      await enter()
+      await until(`!document.querySelector(${JSON.stringify(selector)})?.open`)
+      assert.equal((await state(selector)).focused, true)
+      assertIdentity(closed, await state(selector))
+    }
+    result.operations.push({ action: 'original-disclosure-checked', ...expected, name, keyboard, target: expanded.target })
+  }
+
+  const waiting = await send(waitingBody, 'waiting')
+  const current = operation => `.mobile-send-status[data-original-operation=${JSON.stringify(operation)}] .mobile-delivery-details`
+  await edit(laterDraft)
+  await until(`mobileProductScene.facts().record.conversation.drafts.some(([,draft])=>draft===${JSON.stringify(laterDraft)})`)
+  const expectedWaiting = { operation: waiting, kind: 'saved-waiting', body: waitingBody, status: '已保存 · 等待连接', detail: '原 Runtime 连接恢复后继续确认这条消息' }
+  for (const [width, height] of [[390, 844], [320, 480]]) {
+    for (const appearance of ['dark', 'light']) {
+      await resize(width, height)
+      await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)
+      await until(`document.documentElement.style.colorScheme===${JSON.stringify(appearance)}`)
+      const shortLight = width === 320 && appearance === 'light'
+      await inspect(current(waiting), expectedWaiting, `pending-waiting-${width}x${height}-${appearance}`, { keyboard: shortLight, scrollDetails: width === 320 })
+    }
+  }
+
+  await resize(390, 844)
+  const unknown = await send(unknownBody, 'unknown')
+  assert.notEqual(unknown, waiting)
+  await edit(laterDraft)
+  await until(`mobileProductScene.facts().record.conversation.drafts.some(([,draft])=>draft===${JSON.stringify(laterDraft)})`)
+  await inspect(current(unknown), { operation: unknown, kind: 'unknown', body: unknownBody, status: '发送结果待核实', detail: '原消息和操作会保留' }, 'pending-unknown-390x844-light', { checkOriginal: true })
+
+  await read(`mobileProductScene.confirmPendingDelivery(${JSON.stringify(unknown)})`)
+  await until(`mobileProductScene.facts().record.conversation.attempts.some(([,attempt])=>attempt.operationId===${JSON.stringify(unknown)}&&attempt.phase==='confirmed')`)
+  assert.equal((await state(current(unknown))).editor.text, laterDraft, 'Terminal confirmation does not clear a later draft')
+  await tap('.mobile-message-tools__trigger', 'Open original input history')
+  const history = operation => `.mobile-message-tools__attempt[data-operation-id=${JSON.stringify(operation)}] .mobile-delivery-details`
+  const terminal = { operation: unknown, kind: 'terminal-confirmed', body: unknownBody, status: '终端输入已确认', detail: 'Agent 是否接收尚未确认' }
+  await inspect(history(unknown), terminal, 'pending-terminal-history-390x844-light', { history: true })
+  await inspect(history(waiting), expectedWaiting, 'pending-waiting-history-390x844-light', { history: true })
+  const calls = await read('mobileProductScene.facts().calls')
+  assert.deepEqual(calls.filter(call => call.method === 'sdk.submitAgentPrompt').map(call => call.params.operationId), [waiting, unknown])
+  assert.deepEqual(calls.filter(call => /rejoin|stop|interrupt|signal|restart|launch|recover/iu.test(call.method)), [])
+}
