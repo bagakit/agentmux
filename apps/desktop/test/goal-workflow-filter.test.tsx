@@ -136,6 +136,55 @@ it('keeps the stage when switching to List and supports keyboard discovery witho
   expect(useAppStore.getState().selectedDemandId).toBeNull()
 })
 
+it('toggles Compact in place and retains the workbench preference and Goal actions across views', async () => {
+  await mount()
+  const current = useAppStore.getState().demands.api!
+  await act(async () => useAppStore.setState(state => ({ demands: { ...state.demands, api: { ...current, closureBasis: 'current-closeout' } } })))
+  await search('Release')
+  await dom.click(stage('attention'))
+  const compact = '[aria-label="Compact goals"]'
+  const collection = () => dom.container.querySelector('[aria-label="Global goals"]')
+  const action = () => row('api').parentElement?.querySelector('[data-goal-closeout-handoff] button')
+  const original = row('api')
+  const next = original.querySelector('.goals-row__next')?.textContent
+  const handoff = action()
+  expect(handoff?.textContent).toBe('Hand off to Mote')
+  expect(original.querySelector('[data-goal-workflow-preview]')).not.toBeNull()
+  expect(button(compact).getAttribute('aria-pressed')).toBe('false')
+  expect(collection()?.getAttribute('data-goals-density')).toBe('regular')
+
+  button(compact).focus()
+  await dom.click(compact)
+  expect(document.activeElement).toBe(button(compact))
+  expect(button(compact).getAttribute('aria-pressed')).toBe('true')
+  expect(collection()?.getAttribute('data-goals-density')).toBe('compact')
+  expect(visible()).toEqual(['api'])
+  expect(row('api')).toBe(original)
+  expect(original.querySelector('.goals-row__next')?.textContent).toBe(next)
+  expect(action()).toBe(handoff)
+  expect(original.querySelector('[data-goal-board-role]')?.textContent).toBe('Release lead')
+  expect(original.querySelector('[data-goal-workflow-preview]')).toBeNull()
+
+  const workbench = useAppStore.persist.getOptions()
+  const persisted = workbench.partialize!(useAppStore.getState())
+  expect(persisted).toHaveProperty('compactGoals', true)
+  const restored = workbench.merge!(persisted, { ...useAppStore.getState(), compactGoals: false })
+  expect(restored.compactGoals).toBe(true)
+
+  await dom.click('[aria-label="List view"]')
+  expect(collection()?.getAttribute('data-goals-density')).toBe('compact')
+  expect(row('api').closest('.goals-list')).not.toBeNull()
+  expect(row('ui')).toBeNull()
+  expect((dom.container.querySelector('[aria-label="Search goals"]') as HTMLInputElement).value).toBe('Release')
+  await dom.click('[aria-label="Board view"]')
+  expect(visible()).toEqual(['api'])
+  await dom.click(compact)
+  expect(collection()?.getAttribute('data-goals-density')).toBe('regular')
+  expect(row('api').querySelector('[data-goal-workflow-preview]')).not.toBeNull()
+  expect(useAppStore.getState().selectedDemandId).toBeNull()
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
 it('reads the next owner only from the original Run of the operation named in the card conclusion', async () => {
   const execution = { kind: 'start' as const, operationId: 'dispatch', agentSessionId: 'lead', hostId: 'local', runId: 'run-lead' }
   const confirmed: GoalResponsibilityRow = { execution, binding: 'confirmed', phase: 'executing', reason: 'Original input',
