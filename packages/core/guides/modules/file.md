@@ -117,6 +117,8 @@ original six-field generation, held FD and body hash. No query supplies undo or 
 After a missing/unknown mkdir, move or delete reply use file mutation inspect --input FILE|- with
 {operationId,zoneId,path,expectedResource:COMPLETE_ORIGINAL_STAT_RESOURCE,spaceId?}.
 The query returns the retained original request and separate filesystem/durability observations.
+For a deletion with a recorded final result, the original Host can confirm the
+same receipt by checking and syncing its journal entry.
 It does not rerun the producer, infer a delete from absence, or turn a current read into an old ACK.
 A managed Agent reads only its own original actor/Host operation. Repeating the exact original
 mkdir/move/delete only joins or observes its original record; it never republishes an unconfirmed action.
