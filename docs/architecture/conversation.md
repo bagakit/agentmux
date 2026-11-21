@@ -42,6 +42,8 @@
 
 Provider 的原生历史解释与 Hook 回调解释消费不同的原始信号，提交记录则由 Core 的输入 writer 产生；出现多路记录本身不表示同一 payload 被解析了两次。它们进入同一个 Conversation 处理边界，接入方不承担厂商信号的整合。Core Reader 持有有界的接受窗口与跨批贡献，Desktop、Mobile 与 Focus 消费该 Reader 的完整窗口。
 
+Core 的阅读适配为每个已接受事件解析一次原贡献成员，用同一组成员选择正文来源并保留完整阅读关系。Focus 摘要复用正文、作者与来源适配，只在完整阅读路径组装事件、贡献与输入引用。
+
 | 来源／需求 | 读取 owner |
 | --- | --- |
 | Provider 原生页、精确记录及资源 | `sessionHistoryPage` 与 Provider 的 history 能力；精确回读保留 Provider source 和签名资源引用 |
