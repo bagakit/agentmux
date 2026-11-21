@@ -18,7 +18,7 @@ import { prepareRendererUpdate, restorePersistedUiState, useAppStore } from '../
 import { effectiveSurveyOrganization, executeSurveyList, restoreSurveyOrganization, surveyOrganizationZoneIds } from '../src/renderer/src/lib/survey-list'
 import { protectedFacts, startWorkfaceFixture, config, privateEnvironment } from './helpers/workface-control-fixture'
 import { objectCliReceipt } from '../../../packages/core/test/helpers/object-cli-receipt'
-import * as presentationOwner from '../src/renderer/src/lib/mobile-presentation'
+import * as focusOrigins from '../src/renderer/src/lib/focus-lane-origin'
 import * as spatialOwner from '../src/renderer/src/lib/space-agent-control'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { AgentMuxSpatialStateStore } from '../../../packages/core/src/spatial-state'
@@ -183,24 +183,34 @@ it('[survey-list] GUI rejects malformed organization and late save receipts rema
 })
 
 it('[survey-list] actual Focus consumer refreshes the shared organization while collapsed groups preserve source identity and every member', async () => {
-  const originalRead = vi.spyOn(presentationOwner, 'readSurveyPresentation')
+  const projectOrigins = vi.spyOn(focusOrigins, 'focusLaneOrigins')
   const catalog = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'focus-original-zone', operation: 'space.ls', target: {} })
   if (catalog.operation !== 'space.ls') throw new Error('Original catalog required')
   const zoneId = catalog.catalog.tabs.find(tab => tab.tabId === 'workface-original-tab')!.zoneId!
-  const organization = { ungrouped: [], groups: [{ groupId: 'focus-original-group', name: 'Private browser group', collapsed: true, zoneIds: [zoneId] }] }
-  useAppStore.setState({ mainSurface: 'agents', focusView: 'list', surveyCollectedZones: { [zoneId]: true }, surveyExplorationNames: { [zoneId]: 'Original saved source' }, surveyOrganization: organization })
+  const missing = 'saved-missing-zone'
+  const organization = { ungrouped: [], groups: [{ groupId: 'focus-original-group', name: 'Private browser group', collapsed: true, zoneIds: [zoneId, missing] }] }
+  useAppStore.setState({ mainSurface: 'agents', focusView: 'list', surveyCollectedZones: { [zoneId]: true, [missing]: true },
+    surveyExplorationNames: { [zoneId]: 'Original saved source' }, surveyOrganization: organization })
+  const readSurvey = async (requestId: string) => {
+    const receipt = await useAppStore.getState().executeControl({ schemaVersion: 5, requestId, operation: 'space.ls', target: {}, presentation: true })
+    if (receipt.operation !== 'space.ls' || !receipt.catalog.survey) throw new Error('Original Survey presentation required')
+    return receipt.catalog.survey
+  }
   const container = document.createElement('div'); document.body.append(container); const root = createClientUiRoot(container)
   try {
     await act(async () => root.render(createElement(GlobalFocusSurface, { workspaceOpen: false })))
-    expect(container.querySelector('.focus-project-lanes__source')?.textContent).toContain('Survey')
-    expect(container.querySelector('.focus-project-lanes__source')?.textContent).toContain('Original saved source')
-    expect(originalRead.mock.calls.at(-1)![0].surveyOrganization).toBe(organization)
-    expect(originalRead.mock.results.at(-1)!.value.items.map(item => item.zoneId)).toEqual([zoneId])
+    const before = await readSurvey('before-renaming-survey-group')
+    expect(before.items).toEqual([
+      { zoneId, name: 'Original saved source' },
+      { zoneId: missing, name: 'Untitled exploration', issue: expect.any(String) }
+    ])
+    expect(projectOrigins.mock.calls.at(-1)?.[2]).toEqual(before.items)
     const next = { ...organization, groups: [{ ...organization.groups[0]!, name: 'Renamed browser group', collapsed: false }] }
     await act(async () => { await useAppStore.getState().setSurveyOrganization(next, organization) })
-    expect(originalRead.mock.calls.at(-1)![0].surveyOrganization).toEqual(next)
-    expect(container.querySelector('.focus-project-lanes__source')?.textContent).toContain('Original saved source')
-    expect(container.querySelector('.focus-project-lanes__source')?.textContent).not.toContain('Renamed browser group')
+    const after = await readSurvey('after-renaming-survey-group')
+    expect(after.organization).toEqual(next)
+    expect(after.items).toEqual(before.items)
+    expect(projectOrigins.mock.calls.at(-1)?.[2]).toEqual(after.items)
   } finally { await act(async () => root.unmount()); container.remove() }
 })
 

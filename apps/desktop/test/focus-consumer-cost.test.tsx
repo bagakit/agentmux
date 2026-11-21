@@ -20,6 +20,9 @@ import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapsh
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { chooseFocusFilter, openFocusFilters } from './fixtures/focus-filter-menu'
 import { focusProjectKey } from '../src/renderer/src/lib/focus-project-lanes'
+import * as focusOrigin from '../src/renderer/src/lib/focus-lane-origin'
+import { mainFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
+import { workbenchSelectionCatalog } from '../src/renderer/src/lib/desktop-focus-navigation'
 import { formatSpaceAddress } from '@agentmux/core/sharing'
 
 const observed = vi.hoisted(() => {
@@ -127,6 +130,46 @@ beforeEach(() => {
   host = document.createElement('div'); document.body.append(host); root = createClientUiRoot(host)
 })
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); document.getElementById('agentmux-window-overlay-host')?.remove(); useAppStore.setState(initial, true); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it('only wakes the original Focus board for Browser names it actually displays', async () => {
+  const original = useAppStore.getState()
+  const agentTab = original.tabs['cost-original-tab']!
+  const browser = await api.browser.create('cost-browser-region', 'https://example.test/', scratchWorkspace.id)
+  const first = { ...browser, title: 'First survey page' }
+  const browserTab = { ...createWorkbenchTab('cost-browser-tab', { ...first, kind: 'browser',
+    regionId: browser.id, browserId: browser.id, workspaceId: scratchWorkspace.id }), space: agentTab.space }
+  useAppStore.setState({ tabs: { [agentTab.id]: { ...agentTab, name: first.title }, [browserTab.id]: browserTab },
+    layouts: { ...original.layouts, [scratchWorkspace.id]: createWorkspaceLayout('cost-original-group', [agentTab.id, browserTab.id]) } })
+  await render()
+  expect(card('alpha')).not.toBeNull()
+  observed.reset()
+  for (let index = 0; index < 3; index++) {
+    await act(async () => useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: { ...first,
+      navigationId: `cost-navigation-${index}`, title: `Other page ${index}`, loading: index % 2 === 0 } }))
+  }
+  expect(useAppStore.getState().tabs[browserTab.id]?.regions[browser.id]).toMatchObject({ title: 'Other page 2' })
+  expect(observed.counts.renders).toBe(0)
+
+  const origins = vi.spyOn(focusOrigin, 'focusLaneOrigins')
+  const zoneId = agentTab.space!.zoneId
+  await act(async () => useAppStore.setState({ surveyCollectedZones: { [zoneId]: true } }))
+  expect(origins.mock.calls.at(-1)?.[2]).toContainEqual({ zoneId, name: 'Untitled exploration' })
+  await act(async () => useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: first }))
+  expect(origins.mock.calls.at(-1)?.[2]).toContainEqual({ zoneId, name: first.title })
+
+  const state = useAppStore.getState()
+  const choice = { workspaceId: scratchWorkspace.id, groupId: 'cost-original-group', tabId: browserTab.id, regionId: browser.id }
+  const presentation = mainFocusPresentation(choice, state.tabs, workbenchSelectionCatalog(state), () => {})
+  expect(presentation.projection?.selection[0]?.tabId).toBe(browserTab.id)
+  await act(async () => root.render(<GlobalFocusSurface presentation={presentation} workspaceOpen={false} />))
+  expect(host.querySelector('.focus-toolbar__identity')?.getAttribute('aria-label')).toBe('Tab: First survey page')
+  await act(async () => useAppStore.setState({ surveyCollectedZones: {} }))
+  observed.reset()
+  await act(async () => useAppStore.getState().applyBrowserEvent({ type: 'updated', browser: { ...first, title: 'Selected page' } }))
+  expect(host.querySelector('.focus-toolbar__identity')?.getAttribute('aria-label')).toBe('Tab: Selected page')
+  expect(observed.counts.renders).toBe(0)
+  expect(useAppStore.getState().agentComposerDrafts).toBe(original.agentComposerDrafts)
+})
 
 it.each([0, 100, 1000])('hidden original Global Focus avoids full aggregation during separate unrelated updates (%i extra sources)', async noise => {
   seed(noise); await render(); expect(card('alpha')).toBeTruthy(); expect(card('beta')).toBeTruthy()
