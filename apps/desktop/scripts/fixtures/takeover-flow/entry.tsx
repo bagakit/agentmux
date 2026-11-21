@@ -10,6 +10,8 @@ import type { FocusScanLane } from '../../../src/renderer/src/lib/focus-collecti
 import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-recovery'
 import { beginAgentOperation } from '../../../src/renderer/src/lib/agent-operation-feedback'
 import { SettingsPanel } from '../../../src/renderer/src/components/SettingsPanel'
+import { observeNativeOverlayRegions } from '../../../src/renderer/src/lib/native-overlay-regions'
+import { observeBrowserStageGeometry } from '../../../src/renderer/src/lib/browser-stage-geometry'
 import { WorkbenchPresentationContext } from '../../../src/renderer/src/lib/workbench-presentation'
 import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 import { desktopSpatialGraph } from '../../../src/renderer/src/lib/desktop-spatial-state'
@@ -55,12 +57,13 @@ const original: Extract<SessionSnapshot, { kind: 'agent' }> = { id: 'original-ag
   processState: 'running', promptSubmissionPredecessor: null, status: { state: 'running', source: 'run-process', observedAt: 1 },
   capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' } }
 // This file contains only controlled content inputs, never a second spatial or admission store.
-const topics: ScratchTopicSnapshot[] = boot.topics ?? ['Design Mote', 'Build Mote · tools and infrastructure'].map(title => {
-  const id = 'launcher:' + mintObjectId(), name = scratchTopicDirectoryName(id), path = scratchPath + '/' + name
+function moteContent(id: string, title: string): ScratchTopicSnapshot {
+  const name = scratchTopicDirectoryName(id), path = scratchPath + '/' + name
   return { id, title, summary: '', kind: 'mote', directoryPath: name, physicalDirectoryPath: path,
     identityDirectoryPath: path, topicPath: name + '/topic.md', collaborators: [],
     soul: { path: name + '/SOUL.md', content: '# ' + title + '\n\nControlled private Mote content.\n', version: 'controlled-soul-v1' } }
-})
+}
+const topics = boot.topics ?? ['Design Mote', 'Build Mote · tools and infrastructure'].map(title => moteContent('launcher:' + mintObjectId(), title))
 const tab = createWorkbenchTab(reference.tabId, { kind: 'agent', phase: 'attached', workspaceId: 'project', sessionId: original.id, regionId: reference.regionId })
 const forbidden: string[] = [], calls: Array<{ method: string; input: unknown }> = [], nativeReads: Array<{ operation: string; runId: string }> = []
 const sourceSpace = directoryIdentity('local', sourcePath)
@@ -86,6 +89,21 @@ api.spatial.onChange = () => () => {}
 api.ui.requestStorageFlush = () => bridge.flush()
 api.scratch.listTopics = async workspaceId => workspaceId === scratch.id ? topics : []
 api.scratch.readTopic = async (workspaceId, id) => workspaceId === scratch.id ? topics.find(topic => topic.id === id) ?? null : null
+api.scratch.ensureMote = async (workspaceId, id) => {
+  if (boot.mode !== 'first' || workspaceId !== scratch.id || topics.some(topic => topic.id === id)) throw Error('Unexpected Mote preparation in the private fixture')
+  const topic = moteContent(id, 'New Mote')
+  topics.push(topic)
+  await bridge.saveTopics(topics)
+  return topic
+}
+api.motePreferences.read = async input => {
+  if (input.kind !== 'quick') throw Error('Unexpected preferences request in the private fixture')
+  const { zoneId, spaceId, expectedResource } = input.target
+  const topic = topics.find(item => directoryIdentity('local', item.identityDirectoryPath!) === spaceId)
+  if (!topic?.physicalDirectoryPath) throw Error('Unknown Mote preferences target in the private fixture')
+  return { ...input, status: 'ready', source: { resource: { ...expectedResource, zoneId, zonePath: topic.physicalDirectoryPath, path: 'MOTE.md' }, result: { status: 'deleted' } },
+    defaults: {}, choices: null, main: false, issue: null }
+}
 api.agentPromotions.call = async () => ({ promotion: null }) as never
 api.sessions.snapshot = async () => ({ sessions: [original], timelines: { [original.id]: { agentSessionId: original.id, revision: 0, items: [] } }, recoveryCandidates: [] })
 function controlledOriginal(control: Parameters<typeof api.sessions.refresh>[0], operation: string) {
@@ -170,6 +188,7 @@ function Scene() {
     return () => { window.removeEventListener('fixture-focus', show); window.removeEventListener('fixture-focus-close', hide) }
   }, [])
   return <main style={{ height: '100vh', padding: '32px clamp(18px, 5vw, 64px)', display: 'flex', flexDirection: 'column', gap: 14, background: 'var(--surface-0)', color: 'var(--text)' }}>
+    <div data-native-browser-stage="promotion-visual-browser" aria-hidden="true" style={{ position: 'absolute', top: 70, right: 60, width: 240, height: 160, pointerEvents: 'none' }} />
     <header style={{ fontSize: 12, color: 'var(--text-3)' }}>Design workspace <span style={{ opacity: .45 }}> / </span> original work</header>
     <section style={{ flex: 1, minHeight: 0, position: 'relative', border: '1px solid var(--line)', borderRadius: 12, overflow: 'hidden', background: 'var(--surface-1)' }}>
       <WorkbenchPresentationContext.Provider value={{ active: true, retainedRegionId: null, reference }}>
@@ -186,6 +205,16 @@ function Scene() {
 }
 createClientUiRoot(document.getElementById('root')!).render(<Scene />)
 Object.assign(window, { takeoverFlowProbe: { ready: true,
+  watchBrowserStage() {
+    const stage = document.querySelector<HTMLElement>('[data-native-browser-stage="promotion-visual-browser"]')!
+    const bounds = stage.getBoundingClientRect()
+    const geometry: boolean[] = [], published: { count: number; warning: string | undefined }[] = []
+    const regions = observeNativeOverlayRegions(document.body, () => 1, (values, warning) => {
+      published.push({ count: values.length, warning })
+    }, undefined, { revision: 1, bounds: [{ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }] })
+    const stop = observeBrowserStageGeometry(stage, () => geometry.push(stage.getBoundingClientRect().width > 0), true)
+    return { geometry, published, dispose() { stop(); regions.dispose() } }
+  },
   checkpoint() { return prepareRendererUpdate() },
   prepareClubFeedback() {
     const operationId = 'original-club-preparation'
@@ -197,6 +226,12 @@ Object.assign(window, { takeoverFlowProbe: { ready: true,
           expectedResource: { hostId: scratch.hostId, workspaceId: scratch.id, workspacePath: scratch.path } } } })
   },
   theme(light: boolean) { const appearance = { ...config.appearance, appAppearance: light ? 'light' as const : 'dark' as const }; updateThemeSelection(appearance, window); useAppStore.setState(state => ({ config: { ...state.config!, appearance } })) },
+  complete(main = false) {
+    if (!held) throw Error('No original request')
+    const { operationId, resolve } = held, original = records.get(operationId)!
+    if (Boolean(original.input.moteMain) !== main) throw Error('The received operation has a different Main intent')
+    const value = report(operationId, 'opened'); original.report = value; held = null; resolve(value)
+  },
   unknown() { if (!held) throw Error('No original request'); const { operationId, reject } = held; records.get(operationId)!.report = report(operationId, 'unknown'); held = null; reject(Error('The original reply was lost. The exact operation is kept.')) },
   unknownMain() {
     if (!held) throw Error('No original request')

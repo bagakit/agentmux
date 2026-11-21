@@ -242,6 +242,10 @@ it.each(['confirmed', 'interrupted', 'before-writer', 'unknown-write', 'lost-wri
   expect(api.scratch.ensureMote).toHaveBeenCalledOnce()
   expect(f.started).toHaveLength(1)
   const request = retained().takeoverSource.coreRequest!, result = retained().report!
+  if (mode === 'confirmed') {
+    expect(result.agent?.initialPrompt).toBe('confirmed')
+    expect(document.querySelector('[data-promotion-complete] h2')?.textContent).toBe('Your Mote is ready.')
+  }
   expect(request.content).toMatchObject({ kind: 'takeover-agent', executorId: 'codex', source: { agentSessionId: f.source.agentSessionId } })
   const main = await f.rpc.call('space.mote.dialogue.read', { target: request.moteMain!.target })
   expect(main.main.current).toMatchObject({ sessionId: result.agent!.agentSessionId, tabId: result.to!.tabId, regionId: result.to!.regionId })
@@ -336,9 +340,20 @@ it('takes over a saved source without a Region and follows the exact Core result
 })
 it('Promotion uses the same stage, never picks the first Mote, and the original owner creates a new Thread', async () => {
   await makeClub()
+  const activate = vi.spyOn(useAppStore.getState(), 'activateTab').mockImplementation(() => {})
+  const focus = vi.spyOn(useAppStore.getState(), 'focusRegion').mockImplementation(() => {})
+  vi.mocked(useAppStore.getState().refreshSpatialState).mockImplementation(async () => {
+    const graph = (await f.spatial.read())!.graph
+    vi.mocked(storeModule.currentCoreSpatialGraph).mockReturnValue(graph)
+    const created = graph.regions.find(region => region.regionId !== 'original-region')!
+    const tab = createWorkbenchTab(created.tabId, { kind: 'agent', phase: 'attached',
+      workspaceId: 'project-a', regionId: created.regionId, sessionId: created.agentSessionId! })
+    useAppStore.setState(state => ({ tabs: { ...state.tabs, [tab.id]: tab }, layouts: graph.layouts }))
+  })
   useAppStore.setState({ spaceObjectIcons: { [f.b.spaceId]: { ...DEFAULT_MOTE_FACE, palette: 'rose' } } })
   await dom.render(<SessionTakeoverSurface source={{ ...source, destinationKind: 'club' }} active onClose={() => {}} />)
   const promotion = document.querySelector('section[aria-label="Agent Promotion"]')!
+  expect(promotion.closest('[role="dialog"]')).toBeTruthy()
   expect(promotion.querySelector('h2')?.textContent).toBe('Continue in a Mote.')
   expect(promotion.querySelector('img[alt=""]')?.getAttribute('src') ?? '').toContain('agent-promotion-jade.jpg')
   expect(document.querySelector('[aria-label="Takeover destination"]')?.textContent).toContain('Choose an existing Mote')
@@ -346,11 +361,17 @@ it('Promotion uses the same stage, never picks the first Mote, and the original 
   expect(f.started).toHaveLength(0)
   await chooseDestination(f.b.spaceId)
   expect(document.querySelector('[aria-label="Takeover destination"] [data-space-icon-source="face"]')).not.toBeNull()
-  expect(promotion.querySelector('header p')?.textContent).toBe('Your work will continue as a Thread in the Mote you choose.')
+  expect(promotion.textContent).toContain('Choose an Agent to start a Thread.')
   expect(api.spatial.openAgent).not.toHaveBeenCalled()
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
   await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'), { timeout: 5000 })
+  expect(document.querySelector('[data-promotion-complete] h2')?.textContent).toBe('The work continues.')
+  expect(focus).not.toHaveBeenCalled()
   expect(retained().report?.agent?.takeover?.nature).toBe('promotion')
+  const target = retained().report!.to!
+  await stageButton('Open new Thread')
+  expect(activate).toHaveBeenCalledWith(target.displayWorkspaceId, target.groupId, target.tabId)
+  expect(focus).toHaveBeenCalledWith(target.displayWorkspaceId, target.tabId, target.regionId, 'pointer', target.groupId)
   expect(retained().report?.agent?.agentSessionId).not.toBe(f.source.agentSessionId)
   expect(await f.spatial.readSpaceAgentMembership({ spaceId: f.b.spaceId, hostId: 'local', agentSessionId: retained().report!.agent!.agentSessionId })).toMatchObject({ member: true })
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
@@ -493,6 +514,7 @@ it('Club preparation becoming an unconfirmed Core creation keeps Check and Conti
   expect(api.spatial.inspectOperation).toHaveBeenLastCalledWith({ target: { operationId: frozen!.operationId } })
   await stageButton('Continue original Takeover')
   await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'))
+  expect(document.querySelector('[data-promotion-complete]')).toBeNull()
   expect(vi.mocked(api.spatial.openAgent).mock.calls.at(-1)![0]).toEqual(frozen)
   expect(api.scratch.ensureMote).not.toHaveBeenCalled(); expect(f.started).toHaveLength(1)
 })
