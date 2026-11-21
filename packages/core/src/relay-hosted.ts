@@ -59,6 +59,10 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
     let openingReader: Promise<HostedRelayReader>, reader: HostedRelayReader | undefined
     let ended = false, admitted = false
     let subscriptionId: string | undefined, sequence = 0
+    const noteInitialProgress = () => {
+      if (reader) reader.noteWorkfaceProgress?.()
+      else void openingReader.then(value => value.noteWorkfaceProgress?.(), () => {})
+    }
     return new Promise((resolve, reject) => {
       const finish = (error?: Error) => {
         if (ended) return
@@ -84,11 +88,12 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
               subscriptionId = opening.subscriptionId
               handlers.onInitial(opening.initial)
               if (ended) return
+              if (reportOpening) noteInitialProgress()
             }
             admitted = true; clearTimeout(deadline)
             resolve({ value: response.result, subscription: {
               dispose: async () => { finish(); await reader?.dispose() },
-              ...(reportOpening ? { confirmInitialObservation: async () => { (await openingReader).confirmWorkface?.() } } : {}),
+              ...(reportOpening ? { noteInitialProgress, confirmInitialObservation: async () => { (await openingReader).confirmWorkface?.() } } : {}),
             } })
             if (!handlers) finish()
             return
@@ -242,7 +247,7 @@ async function openRelayHostedClient<P extends AgentMuxHostedSessionProjection>(
       if (errors.length) throw new AggregateError(errors, 'Hosted client release reported errors.')
     }
     if (opening) {
-      // An explicit refusal allows the same consumer to open on another approved carrier.
+      // Route admission or handover can continue this opening on the same consumer.
       for (;;) {
         try { await client.connect(); break }
         catch (error) { if (!await opening.advanceWorkfaceOpening(options.signal)) throw error }

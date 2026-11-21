@@ -539,7 +539,10 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
               if (value.type !== 'snapshot') return
               if (!initialSeen && value.data.transferId !== transferId) throw new AgentMuxError('Runtime initial transfer belongs to another observation.', 'CONTROL_PROTOCOL_ERROR')
               const received = transfer.accept(value.data) as AgentMuxHostedStreamValue | undefined
-              if (!received) return
+              if (!received) {
+                if (!initialSeen && value.data.dataBase64.length > 0) acquired?.noteInitialProgress?.()
+                return
+              }
               if (received.kind === 'initial') {
                 if (initialSeen) throw new AgentMuxError('Runtime repeated its initial observation.', 'CONTROL_PROTOCOL_ERROR')
                 const observed = parseHostedBootstrap(received.value, sessionProjection, selectedSessionIds)

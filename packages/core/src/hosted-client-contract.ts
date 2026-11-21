@@ -283,6 +283,8 @@ export type AgentMuxHostedStreamEvent =
   | { type: 'error'; error: { code: string; message: string } }
 export type AgentMuxHostedSubscription = {
   dispose(): Promise<void>
+  /** Report validated, nonempty bytes of the original runtime.events transfer. */
+  noteInitialProgress?(): void
   /** Report that the runtime.events reader supplied its complete, validated initial observation. */
   confirmInitialObservation?(): Promise<void>
 }
