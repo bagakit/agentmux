@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
+import type { AgentMuxSearchHistoryHit, AgentMuxSearchPage, AgentSessionUserMessage } from '@agentmux/core'
 import { AgentMuxControlServer } from '../../../packages/core/src/public-rpc-server'
 import { connectAgentMuxRpc } from '../../../packages/core/src/public-rpc-client'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../packages/core/test/helpers/object-cli-rpc'
@@ -41,6 +42,23 @@ function sourceTarget(runtimeId: string): SpaceMountMemberTarget {
 const panel = () => dom.container.querySelector<HTMLElement>('.composer-mailbox')!
 const archiveRow = (id = operationId) => panel().querySelector<HTMLElement>(`li[data-operation-id="${id}"]`)
 const localRecords = () => [...document.querySelectorAll<HTMLDetailsElement>('.local-input-record')]
+const historyCards = () => [...document.querySelectorAll<HTMLElement>('.focus-input-history__card')]
+const historyButton = (name: string, scope: ParentNode = document) => [...scope.querySelectorAll<HTMLButtonElement>('button')].find(button =>
+  (button.getAttribute('aria-label') ?? button.textContent?.trim()) === name) ?? null
+const historyFilter = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.focus-input-history button[aria-pressed]')].find(button =>
+  (button.getAttribute('aria-label') ?? button.textContent ?? '').includes(label)) ?? null
+const historyPage = (hits: AgentMuxSearchHistoryHit[], nextCursor: string | null, unavailable: AgentMuxSearchPage['coverage']['unavailable'] = []): AgentMuxSearchPage => ({
+  mode: 'history', query: '', scope: {}, hits, nextCursor, budgetBytes: 1024 * 1024,
+  coverage: { complete: !nextCursor && !unavailable.length, examined: hits.length, totalSources: 3,
+    completedSources: 3 - Number(Boolean(nextCursor)) - unavailable.length, remainingSources: Number(Boolean(nextCursor)), unavailableCount: unavailable.length, unavailable }
+})
+function historyHit(message: AgentSessionUserMessage, hostId = agent.hostId, sourceHostId = hostId): AgentMuxSearchHistoryHit {
+  const { source, agentSessionId } = message
+  return { kind: 'history', reference: { hostId, sourceHostId, agentSessionId, source: source.kind },
+    page: { hostId, sourceHostId, agentSessionId, source: source.kind, kind: 'user-message', order: 'newest-first', availability: 'available', items: [],
+      scan: { examined: 1, complete: true }, revision: '0'.repeat(64), userMessages: [message], nextCursor: null, budgetBytes: 1024 * 1024,
+      ...(source.kind === 'native' ? { nativeSource: { providerId: source.providerId, nativeSessionId: source.nativeSessionId } } : {}) } }
+}
 
 async function openMailbox() {
   for (const type of ['beforetoggle', 'toggle']) {
@@ -82,10 +100,14 @@ it('the mounted Composer reads one archive page on Inputs and keeps the original
   await click(archiveRow()!.querySelector('[aria-label="Copy message"]'))
   expect(copy).toHaveBeenLastCalledWith(originalText)
 
+  await click(panel().querySelector('.composer-mailbox__back button'))
   await click(panel().querySelector('[aria-label="Refresh inputs"]'))
   expect(panel().textContent).toContain('Saved archive temporarily unavailable')
-  expect(archiveRow()!.querySelector('.log-turn__body')?.textContent).toContain('Prior authored paragraph 中🙂')
+  expect(archiveRow()).not.toBeNull()
   await click(panel().querySelector('[aria-label="Retry saved inputs"]'))
+  await click(archiveRow()!.querySelector('.composer-mailbox__row'))
+  expect(archiveRow()!.querySelector('.log-turn__body')?.textContent).toContain('Prior authored paragraph 中🙂')
+  await click(panel().querySelector('.composer-mailbox__back button'))
   await click([...panel().querySelectorAll('button')].find(button => button.textContent === 'Load earlier saved inputs') ?? null)
   expect(read).toHaveBeenLastCalledWith({ ownerKey: agent.id, limit: 30, after: 'earlier-window' })
   expect(archiveRow('earlier-input')?.textContent).toContain('An earlier original input')
@@ -146,22 +168,73 @@ it('GlobalSystemNotices keeps reporting a hot original delivery issue without re
 it('Focus opens the global cold archive for copying without an active Session', async () => {
   useAppStore.setState({ sessions: [] })
   const read = vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({ entries: [saved()], nextCursor: null })
+  vi.spyOn(api.search, 'query').mockResolvedValue(historyPage([], null))
   const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
   const send = vi.spyOn(api.sessions, 'submitPrompt'), reopen = vi.spyOn(api.sessions, 'reopen')
   await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} />)
   expect(read).not.toHaveBeenCalled()
-  await focusScanAction(dom.container, 'Saved inputs')
+  await focusScanAction(dom.container, 'Input history')
   expect(read).toHaveBeenCalledExactlyOnceWith({ limit: 30 })
-  const row = localRecords().find(item => item.textContent?.includes('Exact original archived message'))!
+  const row = historyCards().find(item => item.textContent?.includes('Exact original archived message'))!
   expect(row).toBeDefined()
-  await disclose(row)
-  await disclose(row.querySelector<HTMLDetailsElement>('.local-input-record__diagnostics')!)
-  expect(row.textContent).toContain('Saved stateArchived')
-  expect(row.textContent).toContain('Delivery receiptTerminal input confirmed')
-  await click([...row.querySelectorAll('button')].find(button => button.textContent === 'Copy saved input') ?? null)
+  expect(row.textContent).toContain('Terminal only · Agent unknown')
+  await disclose(row.querySelector('details')!)
+  expect(row.querySelector('pre')?.textContent).toBe(originalText)
+  await click(historyButton('Copy original', row))
   expect(copy).toHaveBeenCalledExactlyOnceWith(originalText)
   expect(send).not.toHaveBeenCalled()
   expect(reopen).not.toHaveBeenCalled()
+})
+
+it('Focus enumerates original messages, combines proven copies and keeps loaded input through a failed continuation', async () => {
+  const original = archiveEntry()
+  const inputRef = original.inputReceipt!.key
+  const first = 'A case with two identical submissions'
+  const capturedId = 'prompt:' + operationId
+  const captured: AgentSessionUserMessage = {
+    id: 'captured:' + capturedId, rawId: capturedId, agentSessionId: agent.id,
+    source: { kind: 'captured', submissionId: capturedId, channel: 'message-tool' },
+    author: { kind: 'human' }, publicContent: 'confirmed', content: originalText, contentParts: [{ kind: 'text', text: originalText }],
+    inputRef, inputSubmission: { status: 'admitted', observation: 'closed' }, recordedAt: 25,
+    sourceRecord: { record: { hostId: agent.hostId, agentSessionId: agent.id, source: { kind: 'captured', recordId: capturedId } }, revision: '1'.repeat(64) }
+  }
+  const native = (recordId: string, text: string, recordedAt: number, different = false): AgentSessionUserMessage => {
+    const agentSessionId = different ? 'old-session' : agent.id
+    const source = { kind: 'native', providerId: 'codex', nativeSessionId: different ? 'retired-native' : 'native', recordId } as const
+    return { id: 'native:' + recordId, rawId: recordId, agentSessionId, source, author: { kind: 'unknown' }, publicContent: 'unknown',
+      content: text, contentParts: [{ kind: 'text', text }], recordedAt,
+      sourceRecord: { record: { hostId: different ? 'other-source' : agent.hostId, agentSessionId, source }, revision: '2'.repeat(64) } }
+  }
+  const adopted = { ...native('native-adopted', originalText, 26), conversation: { adoptedInput: { key: inputRef } } }
+  const issue = { source: 'native', hostId: 'offline-route', code: 'SOURCE_UNAVAILABLE', message: 'Original transcript unavailable', recovery: 'Retry original source' }
+  const search = vi.spyOn(api.search, 'query').mockResolvedValueOnce(historyPage([historyHit(captured), historyHit(adopted),
+    historyHit(native('old-one', first, 12, true), 'other-route', 'other-source')], 'previous-page'))
+    .mockRejectedValueOnce(new Error('History connection unavailable'))
+    .mockResolvedValueOnce(historyPage([historyHit(native('old-two', first, 10, true), 'other-route', 'other-source')], null, [issue]))
+  const archive = vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({ entries: [saved(original)], nextCursor: null })
+  const submit = vi.spyOn(api.sessions, 'submitPrompt')
+  useAppStore.setState({ sessions: [], agentComposerDrafts: {}, agentSteerQueues: {} })
+  await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} />)
+  expect(search).not.toHaveBeenCalled()
+  await focusScanAction(dom.container, 'Input history')
+  await vi.waitFor(() => expect(historyCards()).toHaveLength(2))
+  expect(search.mock.calls[0]![0]).toMatchObject({ mode: 'history', kind: 'user-message', query: '', limit: 30 })
+  expect(archive).toHaveBeenCalledExactlyOnceWith({ limit: 30 })
+  expect(historyCards().filter(row => row.textContent?.includes('Exact original archived message'))).toHaveLength(1)
+  expect(historyCards().find(row => row.textContent?.includes('Exact original archived message'))?.textContent).toContain('Agent accepted')
+  expect(historyCards().find(row => row.textContent?.includes(first))?.textContent).toContain('delivery unknown')
+  await click(historyFilter('Confirmed'))
+  expect(historyCards()).toHaveLength(1)
+  await click(historyFilter('All inputs'))
+  expect(search).toHaveBeenCalledTimes(1)
+  await click(historyButton('Load more history'))
+  expect(document.querySelector('.focus-input-history')?.textContent).toContain('History connection unavailable')
+  expect(historyCards()).toHaveLength(2)
+  await click(historyButton('Retry history'))
+  expect(search.mock.calls.slice(1).map(([input]) => input.cursor)).toEqual(['previous-page', 'previous-page'])
+  expect(historyCards().filter(row => row.textContent?.includes(first))).toHaveLength(2)
+  expect(document.querySelector('.focus-input-history')?.textContent).toMatch(/unavailable/iu)
+  expect(submit).not.toHaveBeenCalled()
 })
 
 it('the deleted original Session reads its saved input only when disclosed and checks the frozen Host', async () => {

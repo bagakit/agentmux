@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { expect, it, vi } from 'vitest'
-import type { AgentSessionHistoryDescriptor } from '@agentmux/core'
+import type { AgentMuxSearchPage, AgentSessionHistoryDescriptor } from '@agentmux/core'
 import { fileUploadRevision } from '@agentmux/core/files'
 import { expandComposerInput } from '@agentmux/client-ui/composer-semantic-reference'
 import { FocusSearchLocations } from '../src/renderer/src/components/FocusSearchLocations'
 import { FocusScanActions } from '../src/renderer/src/components/FocusScanActions'
-import { LocalRetainedInputs } from '../src/renderer/src/components/LocalRetainedInputs'
+import { LocalRetainedInputDetails } from '../src/renderer/src/components/LocalRetainedInputs'
 import { GlobalFocusSurface } from '../src/renderer/src/components/GlobalFocusSurface'
 import { api } from '../src/renderer/src/lib/api'
 import { useAppStore, type AgentSteerQueueEntry } from '../src/renderer/src/store'
@@ -42,13 +42,22 @@ const query = async (text: string) => act(async () => {
  expect(input).not.toBeNull(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text); input.dispatchEvent(new Event('input', { bubbles: true }))
 })
 const savedQuery = async (text: string) => act(async () => {
- const input = document.querySelector<HTMLInputElement>('[aria-label="Search saved inputs"]')!
+ const input = document.querySelector<HTMLInputElement>('[aria-label="Search input history"]')!
  expect(input).not.toBeNull(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text); input.dispatchEvent(new Event('input', { bubbles: true }))
 })
-const discloseDiagnostics = async (row: HTMLDetailsElement) => {
- const details = row.querySelector<HTMLDetailsElement>('.local-input-record__diagnostics')!
- expect(details).not.toBeNull(); await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
+const historyCards = () => [...document.querySelectorAll<HTMLElement>('.focus-input-history__card')]
+const historyButton = (label: string, scope: ParentNode = document) => [...scope.querySelectorAll<HTMLButtonElement>('button')].find(button =>
+ (button.getAttribute('aria-label') ?? button.textContent?.trim()) === label)!
+const historyFilter = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.focus-input-history button[aria-pressed]')].find(button =>
+ (button.getAttribute('aria-label') ?? button.textContent ?? '').includes(label))!
+async function disclose(details: HTMLDetailsElement) {
+ expect(details).not.toBeNull()
+ await act(async () => { details.open = true; details.dispatchEvent(new Event('toggle')) })
 }
+const mockEmptyHistory = () => vi.spyOn(api.search, 'query').mockResolvedValue({
+ mode: 'history', query: '', scope: {}, hits: [], nextCursor: null, budgetBytes: 1024 * 1024,
+ coverage: { complete: true, examined: 0, totalSources: 0, completedSources: 0, remainingSources: 0, unavailableCount: 0, unavailable: [] }
+} satisfies AgentMuxSearchPage)
 
 it('one result area retains every exact location and exposes full provenance only through its details', async () => {
  const locations = ['first', 'second'].map(groupId => ({ address: JSON.stringify(['workspace', groupId, 'original-tab', 'original-region']), name: 'original-region', kind: 'agent', sessionId: 'same-session',
@@ -78,7 +87,7 @@ it('one result area retains every exact location and exposes full provenance onl
   await act(async () => { details.open = true }); expect(details.open).toBe(true)
   expect([...details.querySelectorAll('dl > div')].find(row => row.querySelector('dt')?.textContent === 'Workspace')?.querySelector('dd')?.textContent).toBe(sources[index]!.history!.workspacePath)
  }
- await click(retained[1]!.querySelector('button')!); expect(read.mock.calls).toEqual([[sources[1]]])
+ await click(retained[1]!.querySelector('button')!); expect(read.mock.calls).toEqual([[sources[1], retained[1]!.querySelector('button'), 'Second retained task']])
 })
 
 it('missing friendly metadata keeps technical defaults in details instead of promoting them to titles', async () => {
@@ -129,57 +138,63 @@ it('drafts and queue remain readable and copy-only with unknown keys and origina
   directInputControl: { kind: 'agent', hostId: 'original-host', agentSessionId: 'original-agent', run: { runId: 'original-run' } } }
  useAppStore.setState({ sessions: [], tabs: {}, agentComposerDrafts: { 'orphan-original-region': draft }, agentSteerQueues: { 'original-agent': [queue] } })
  const before = { drafts: useAppStore.getState().agentComposerDrafts, queues: useAppStore.getState().agentSteerQueues }
+ mockEmptyHistory()
  const copy = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
  const submit = vi.spyOn(api.sessions, 'submitPrompt'), reopen = vi.spyOn(api.sessions, 'reopen'), stop = vi.spyOn(api.sessions, 'stop')
  await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} />)
  const trigger = dom.container.querySelector<HTMLButtonElement>('[aria-label="Drafts"]')!; expect(trigger).not.toBeNull(); expect(trigger.querySelector('svg')).not.toBeNull()
  await click(trigger)
- expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Saved inputs')
- const rows = [...document.querySelectorAll<HTMLDetailsElement>('.local-input-record')]; expect(rows).toHaveLength(2)
- expect(document.querySelector('textarea')).toBeNull()
- for (const row of rows) await act(async () => { row.open = true; row.dispatchEvent(new Event('toggle')) })
- for (const row of rows) await discloseDiagnostics(row)
- expect(rows[0]!.querySelector('textarea')!.value).toBe(draft)
- expect(rows[0]!.textContent).toContain('orphan-original-region'); expect(rows[0]!.textContent).toContain('Unknown · original key kept'); expect(rows[1]!.textContent).toContain('original-input')
- expect(rows[1]!.textContent).toContain('original-host / original-agent'); expect(rows[1]!.textContent).toContain('explicit send required')
- await click(rows[0]!.querySelector('button')!); expect(copy).toHaveBeenLastCalledWith(draft)
- await click(rows[1]!.querySelector('button')!)
+ expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Input history')
+ expect(historyFilter('Drafts').getAttribute('aria-pressed')).toBe('true')
+ expect(historyCards()).toHaveLength(1)
+ await click(historyFilter('All inputs'))
+ const rows = historyCards(); expect(rows).toHaveLength(2)
+ expect(document.querySelector('.focus-input-history__card pre')).toBeNull()
+ const draftRow = rows.find(row => row.querySelector('summary')?.textContent?.includes('Unassociated original draft'))!
+ const queuedRow = rows.find(row => row !== draftRow)!
+ for (const row of rows) await disclose(row.querySelector('details')!)
+ expect(draftRow.querySelector('pre')!.textContent).toBe(draft)
+ expect(historyButton('Continue writing', draftRow)).toBeUndefined()
+ expect(queuedRow.querySelector('[aria-label="Save to Today’s Daily"]')).toBeNull()
+ await click(historyButton('Copy original', draftRow)); expect(copy).toHaveBeenLastCalledWith(draft)
+ await click(historyButton('Copy original', queuedRow))
  expect(expandComposerInput(copy.mock.calls.at(-1)![0])).toEqual({ text, inputImages: [image] })
  expect(useAppStore.getState().agentComposerDrafts).toBe(before.drafts); expect(useAppStore.getState().agentSteerQueues).toBe(before.queues)
  expect(submit).not.toHaveBeenCalled(); expect(reopen).not.toHaveBeenCalled(); expect(stop).not.toHaveBeenCalled()
 })
 
-it('saved input search keeps archive paging explicit and presents attachments without raw paths', async () => {
+it('input history search keeps archive paging explicit and presents attachments without raw paths', async () => {
  const earlier = archivedInput('earlier-design', 'Earlier design note')
  const read = vi.spyOn(api.ui, 'readWorkbenchInputArchive')
   .mockResolvedValueOnce({ entries: [], nextCursor: 'earlier-page' })
   .mockResolvedValueOnce({ entries: [{ ownerKey: 'original-agent', entry: earlier }], nextCursor: null })
  useAppStore.setState({ sessions: [], tabs: {}, agentSteerQueues: {},
   agentComposerDrafts: { 'orphan-original-region': '@' + fixturePath('retained-draft-home/.agentmux/pasted/paste-example.png') + '   message tool\n refinement' } })
- const submit = vi.spyOn(api.sessions, 'submitPrompt')
+ const submit = vi.spyOn(api.sessions, 'submitPrompt'), search = mockEmptyHistory()
  await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} />)
  await click(dom.container.querySelector<HTMLButtonElement>('[aria-label="Drafts"]')!)
  expect(read).toHaveBeenCalledExactlyOnceWith({ limit: 30 })
- expect(document.querySelector('.local-input-record__excerpt')?.textContent).toBe('message tool refinement')
- expect(document.querySelector('.local-input-record__attachment')?.textContent).toBe('paste-example.png')
- expect(document.querySelector('.local-input-record summary')?.textContent).not.toContain(fixturePath('retained-draft-home'))
+ const [card] = historyCards()
+ expect(card?.textContent).toContain('message tool refinement')
+ expect(card?.textContent).toContain('paste-example.png')
+ expect(card?.querySelector('summary')?.textContent).not.toContain(fixturePath('retained-draft-home'))
+ await click(historyFilter('All inputs'))
 
  await savedQuery('Earlier design')
- expect(document.querySelector('.local-input-record')).toBeNull()
- expect(document.querySelector('[role="dialog"]')?.textContent).toContain('No matches in loaded inputs')
- expect(document.querySelector('[role="dialog"]')?.textContent).toContain('earlier inputs available')
+ expect(historyCards()).toHaveLength(0)
+ expect(historyButton('Load earlier local inputs')).toBeDefined()
  expect(read).toHaveBeenCalledExactlyOnceWith({ limit: 30 })
- const loadEarlier = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Load earlier saved inputs')!
- await click(loadEarlier)
+ await click(historyButton('Load earlier local inputs'))
  expect(read).toHaveBeenLastCalledWith({ limit: 30, after: 'earlier-page' })
- await vi.waitFor(() => expect(document.querySelector('.local-input-record__excerpt')?.textContent).toBe('Earlier design note'))
+ await vi.waitFor(() => expect(historyCards()[0]?.textContent).toContain('Earlier design note'))
 
- await click(document.querySelector<HTMLButtonElement>('[aria-label="Clear saved input search"]')!)
- expect(read).toHaveBeenCalledTimes(2)
- expect(document.querySelectorAll('.local-input-record')).toHaveLength(2)
+ await savedQuery('')
+ expect(historyCards()).toHaveLength(2)
  await savedQuery('paste-example.png')
- expect([...document.querySelectorAll('.local-input-record__excerpt')].map(node => node.textContent)).toEqual(['message tool refinement'])
+ expect(historyCards()).toHaveLength(1)
+ expect(historyCards()[0]?.textContent).toContain('message tool refinement')
  expect(read).toHaveBeenCalledTimes(2)
+ expect(search).toHaveBeenCalledTimes(1)
  expect(submit).not.toHaveBeenCalled()
 })
 
@@ -192,16 +207,17 @@ it('Continue opens only the exact eligible draft location while orphan and archi
   layouts: { [workspace.id]: createWorkspaceLayout('draft-group', [tab.id]) }, agentSteerQueues: { 'original-agent': [archived] },
   agentComposerDrafts: { 'draft-region': 'Exact original draft', 'orphan-region': 'Orphan original draft' },
   workbenchSpaceSelection: { workspaceId: workspace.id, spaceId: null, zoneId: null, topicId: null, groupId: 'draft-group', tabId: tab.id, regionId: 'draft-region' } })
+ mockEmptyHistory()
  const openLocation = vi.fn(() => true), submit = vi.spyOn(api.sessions, 'submitPrompt'), reopen = vi.spyOn(api.sessions, 'reopen')
  await dom.render(<FocusScanActions order="priority" onOrderChange={() => {}} onOpenLocation={openLocation} />)
  await click(dom.container.querySelector<HTMLButtonElement>('[aria-label="Drafts"]')!)
- const rows = [...document.querySelectorAll<HTMLDetailsElement>('.local-input-record')]
- expect(rows).toHaveLength(3)
- const exact = rows.find(row => row.querySelector('.local-input-record__excerpt')?.textContent === 'Exact original draft')!
+ await click(historyFilter('All inputs'))
+ const rows = historyCards(); expect(rows).toHaveLength(3)
+ const exact = rows.find(row => row.querySelector('summary')?.textContent?.includes('Exact original draft'))!
  const copyOnly = rows.filter(row => row !== exact)
- const continueButton = [...exact.parentElement!.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Continue writing')!
+ const continueButton = historyButton('Continue writing', exact)
  expect(continueButton).toBeDefined()
- for (const row of copyOnly) expect(row.parentElement!.textContent).not.toContain('Continue writing')
+ for (const row of copyOnly) expect(historyButton('Continue writing', row)).toBeUndefined()
  await click(continueButton)
  expect(openLocation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ displayWorkspaceId: workspace.id, groupId: 'draft-group', tabId: tab.id, regionId: 'draft-region' }))
  expect(document.querySelector('[role="dialog"]')).toBeNull()
@@ -212,8 +228,9 @@ it('Continue opens only the exact eligible draft location while orphan and archi
 
 it('an exactly scoped empty shelf keeps the all-inputs route and unknown association honest', async () => {
  useAppStore.setState({ sessions: [], agentComposerDrafts: { 'unknown-region': 'Original draft' }, agentSteerQueues: {} })
- await dom.render(<LocalRetainedInputs target={{ hostId: 'missing-host', agentSessionId: 'missing-agent' }} />)
+ await dom.render(<LocalRetainedInputDetails target={{ hostId: 'missing-host', agentSessionId: 'missing-agent' }} />)
+ await disclose(dom.container.querySelector('details')!)
  expect(dom.container.querySelector('.local-input-record')).toBeNull()
  expect(dom.container.textContent).toContain('No exactly associated local inputs')
- expect(dom.container.textContent).toContain('Focus actions')
+ expect(dom.container.textContent).toContain('Input history is available from Focus actions')
 })

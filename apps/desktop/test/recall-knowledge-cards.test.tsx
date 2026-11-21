@@ -26,6 +26,8 @@ import { NotebookDirectoryContextMenu } from '../src/renderer/src/components/Not
 import { openDesktopObjectLink } from '../src/main/desktop-object-link'
 import { SpatialLinkIngress } from '../src/main/spatial-link-ingress'
 import { installDesktopPresentationOwner } from '../src/renderer/src/lib/desktop-presentation'
+import { FocusScanActions } from '../src/renderer/src/components/FocusScanActions'
+import { focusScanAction } from './fixtures/focus-scan-actions'
 import { GlobalRecallSurface } from '../src/renderer/src/components/GlobalRecallSurface'
 import { NoteFileView } from '../src/renderer/src/components/NoteFileView'
 import { useNotebookLibrary } from '../src/renderer/src/lib/notebook-library'
@@ -150,7 +152,7 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
-it('saves one selected original message to today’s Daily from the conversation bookmark', async () => {
+it.each(['Conversation', 'Input history'])('saves one selected original message to today’s Daily from %s', async surface => {
   const originalText = 'An idea to keep.\n\nThese supporting details belong to the same record.'
   const conversation = originalConversation([{ kind: 'text', text: originalText }])
   vi.spyOn(api.conversation, 'readAgentConversation').mockImplementation(conversation.client.readAgentConversation)
@@ -165,12 +167,32 @@ it('saves one selected original message to today’s Daily from the conversation
   })
   const source = card.reference.source
   if (source.kind !== 'native') throw new Error('Expected an original native message')
-  await display(<ConversationView page={{
+  const providerSource = { providerId: source.providerId, nativeSessionId: source.nativeSessionId }
+  if (surface === 'Conversation') await display(<ConversationView page={{
     agentSessionId: scope.agentSessionId, sourceHostId: card.reference.hostId, nextCursor: null,
-    source: { providerId: source.providerId, nativeSessionId: source.nativeSessionId },
+    source: providerSource,
     items: [{ id: source.recordId, kind: 'user-message', contentParts: [{ kind: 'text', text: originalText }] }]
   }} sessionId={scope.agentSessionId} executionHostId={scope.hostId} renderRecordActions={renderConversationLandmarkAction}/>)
-  const bookmark = container!.querySelector<HTMLButtonElement>('button[aria-label="Save to Today’s Daily"]')!
+  else {
+    vi.spyOn(api.ui, 'readWorkbenchInputArchive').mockResolvedValue({ entries: [], nextCursor: null })
+    vi.spyOn(api.search, 'query').mockResolvedValue({
+      mode: 'history', query: '', scope: {}, nextCursor: null, budgetBytes: 1024 * 1024,
+      coverage: { complete: true, examined: 1, totalSources: 1, completedSources: 1, remainingSources: 0, unavailableCount: 0, unavailable: [] },
+      hits: [{
+        kind: 'history', reference: { ...scope, sourceHostId: card.reference.hostId, source: 'native' },
+        page: { ...scope, sourceHostId: card.reference.hostId, source: 'native', kind: 'user-message', nativeSource: providerSource,
+          revision: 'b'.repeat(64), availability: 'available', order: 'newest-first', nextCursor: null, budgetBytes: 1024 * 1024,
+          items: [], scan: { examined: 1, complete: true }, userMessages: [{ id: 'native:' + source.recordId, rawId: source.recordId,
+            agentSessionId: scope.agentSessionId, source, sourceRecord: { record: card.reference, revision: 'a'.repeat(64) },
+            author: { kind: 'unknown' }, publicContent: 'unknown',
+            content: originalText, contentParts: [{ kind: 'text', text: originalText }] }] }
+      }]
+    })
+    await display(<FocusScanActions order="priority" onOrderChange={() => {}} />)
+    await focusScanAction(container!, 'Input history')
+  }
+  const bookmark = (surface === 'Conversation' ? container! : document.querySelector('.focus-input-history')!)
+    .querySelector<HTMLButtonElement>('button[aria-label="Save to Today’s Daily"]')!
   expect(bookmark).not.toBeNull()
   expect(api.landmarks.list).not.toHaveBeenCalled()
   const daily = recallDailyAddress(new Date())

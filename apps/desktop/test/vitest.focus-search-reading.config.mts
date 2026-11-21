@@ -5,14 +5,15 @@ import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 
 const components = 'apps/desktop/src/renderer/src/components/'
-const targets = ['FocusSearchLocations.tsx', 'LocalRetainedInputs.tsx', 'GlobalFocusSurface.tsx'].map(name => components + name)
+const history = 'apps/desktop/src/renderer/src/input-history/'
+const targets = [components + 'FocusSearchLocations.tsx', history + 'InputHistoryPanel.tsx', history + 'InputHistoryCard.tsx', components + 'GlobalFocusSurface.tsx']
 const mutants = {
  'first-location': [targets[0]!, 'onSelect(location)', 'onSelect(result.locations[0]!)'],
  'missing-native-fact': [targets[0]!, '{source.history?.previousNativeHandle ?', '{false ?'],
- 'drop-orphan': [targets[1]!, 'const preview = inputs.slice(0, limit)', 'const preview = inputs.filter(input => input.target).slice(0, limit)'],
- 'copy-preview': [targets[1]!, 'copyTextToClipboard(body,', 'copyTextToClipboard(input.text.trim(),'],
- 'drop-images': [targets[1]!, 'restoreComposerInput(input.text, input.entry?.inputImages)', 'restoreComposerInput(input.text, undefined)'],
- 'wrong-source-host': [targets[2]!, 'JSON.stringify([entry.identity.hostId, entry.sessionId])', "JSON.stringify(['local', entry.sessionId])"]
+ 'drop-orphan': [targets[1]!, 'localRetainedInputs(drafts, queues, graph)', 'localRetainedInputs(drafts, queues, graph).filter(input => input.target)'],
+ 'copy-preview': [targets[2]!, 'copyTextToClipboard(original,', 'copyTextToClipboard(presentation.excerpt,'],
+ 'drop-images': [targets[2]!, 'restoreComposerInput(record.originalText, record.images)', 'restoreComposerInput(record.originalText, undefined)'],
+ 'wrong-source-host': [targets[3]!, 'JSON.stringify([entry.identity.hostId, entry.sessionId])', "JSON.stringify(['local', entry.sessionId])"]
 } as const
 const selected = process.env.AGENTMUX_FOCUS_SEARCH_READING_MUTANT as keyof typeof mutants | undefined
 if (selected && !mutants[selected]) throw Error('Unknown search reading mutation')

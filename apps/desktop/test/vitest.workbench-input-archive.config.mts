@@ -4,6 +4,7 @@ import base from '../scripts/fixtures/conversation-latest-auto/vitest.owning.con
 const mutations = {
   'read-before-inputs': ['components/SessionMailbox.tsx', "archiveOwner && open && visible && documentVisible && folder === 'user'", 'archiveOwner'],
   'share-source-owner': ['components/AgentSessionComposer.tsx', '{ ownerKey, present: presentQueueEntry }', '{ ownerKey: sessionId, present: presentQueueEntry }'],
+  'request-all-history-roles': ['input-history/use-input-history.ts', "kind: 'user-message'", "kind: 'text'"],
   'omit-cli-archive': ['store.ts', 'messages: [...messages, ...archived.filter(message => !activeIds.has(message.pendingId))]', 'messages'],
 } as const
 const mutation = process.env.AGENTMUX_INPUT_ARCHIVE_MUTATION
@@ -16,6 +17,7 @@ export default defineConfig({ ...base, cacheDir: '.tmp/workbench-input-archive-c
     const [path, original, replacement] = selected
     if (!id.split('?')[0]!.endsWith('/apps/desktop/src/renderer/src/' + path)) return
     if (code.split(original).length !== 2) throw Error(`Input archive mutation anchor must occur once: ${mutation}`)
+    process.stderr.write('INPUT_ARCHIVE_MUTATION_APPLIED=' + mutation + '\n')
     return code.replace(original, replacement)
   } }],
   test: { ...base.test, include: ['apps/desktop/test/workbench-input-archive.test.tsx'], maxWorkers: 1, passWithNoTests: false }
