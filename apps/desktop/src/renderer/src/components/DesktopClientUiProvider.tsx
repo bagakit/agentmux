@@ -20,6 +20,8 @@ import { BrowserSelectionImage } from './BrowserSelectionImage'
 import { ConversationCapsule } from './ConversationCapsule'
 import { api } from '../lib/api'
 import { createDesktopMoteInputReader, desktopMoteMemberName } from '../lib/mote-input-reader'
+import { isMacPlatform } from '../lib/host-platform'
+import { terminalLinkModifierOpensSystemBrowser } from '../lib/terminal-link-gesture'
 
 const DiagramFilePreview = lazy(() => import('./file-preview/DiagramFilePreview').then(module => ({ default: module.DiagramFilePreview })))
 const DotFilePreview = lazy(() => import('@agentmux/editor-extensions/ui/DotFilePreview').then(module => ({ default: module.DotFilePreview })))
@@ -72,6 +74,11 @@ const desktopPlatform: ClientUiPlatform = {
   copyText: copyTextToClipboard,
   overlayContainer: resolveOverlayContainer,
   bindComposerFocus: bindDesktopComposerFocus,
+  activateComposerLink: (url, event) => {
+    if (!terminalLinkModifierOpensSystemBrowser(event, isMacPlatform())) return false
+    void api.ui.openExternal(url).catch(useAppStore.getState().reportError)
+    return true
+  },
   renderMessageAvatar: ({ size, ...input }) => <ConversationMessageAvatar {...input} {...(size === undefined ? {} : { size, humanSize: size })} />,
   renderProjectIcon: project => <ProjectIcon workspaceId={project.workspaceId} name={project.name} />,
   renderProjectLabel: project => <SenderProject project={project} />,

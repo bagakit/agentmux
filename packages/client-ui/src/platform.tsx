@@ -44,6 +44,8 @@ export type ClientUiPlatform = ClientUiOverlayHost & {
   copyText(text: string, reportError: (error: unknown) => void): Promise<boolean>
   /** Register this editor with the host's focus policy; unregister when disabled or unmounted. */
   bindComposerFocus(element: HTMLElement, focus: () => boolean): () => void
+  /** Handle this host's explicit draft link gesture. False leaves the gesture with the editor. */
+  activateComposerLink?(url: string, event: MouseEvent): boolean
   renderMessageAvatar(input: {
     speaker: ConversationSpeaker
     name: string

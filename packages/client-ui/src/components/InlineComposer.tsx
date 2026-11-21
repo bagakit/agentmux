@@ -11,13 +11,14 @@ import { splitPastedImageReferences } from '../lib/pasted-image-reference.js'
 import { composerKeywordMatches } from '../lib/composer-keywords.js'
 import { encodeSemanticReference, expandSemanticReferences, parseComposerDraft, selectedImageReference, type ComposerSemanticReference } from '../lib/composer-semantic-reference.js'
 import { createSemanticIconElement } from '../theme/icon-sprite.js'
-import { useClientUiPlatform } from '../platform.js'
+import { useClientUiPlatform, type ClientUiPlatform } from '../platform.js'
 import { ConversationImageCollection } from './ConversationImageCollection.js'
 import { uniqueImageReferences, type ConversationImageReference } from '../lib/conversation-image-references.js'
 import { SemanticIcon } from '../theme/icons.js'
 import { composerWordBefore, hasExplicitComposerTrigger, type ComposerCaret } from '../lib/composer-completion.js'
 import { resolveComposerInputConfig, type ComposerInputConfig } from '../lib/composer-input-config.js'
 import { getMarkdownSourceHighlights } from '../lib/markdown-source-highlight.js'
+import { parseHttpLinkUrl } from '../lib/link-url.js'
 
 const ComposerImageReader = createContext<ReadPastedImage | undefined>(undefined)
 const ComposerDraftEditable = createContext<boolean | undefined>(undefined)
@@ -115,14 +116,14 @@ function markdownDecorations(doc: ProseMirrorNode): Decoration[] {
   // The source codec counts the full text of each atom. Only decorate actual editable text.
   const decorations: Decoration[] = []
   let firstRun = 0
-  for (const { start, end, kind } of getMarkdownSourceHighlights(source)) {
+  for (const { start, end, kind, href } of getMarkdownSourceHighlights(source)) {
     while (firstRun < textRuns.length && textRuns[firstRun]!.end <= start) firstRun++
     for (let index = firstRun; index < textRuns.length; index++) {
       const run = textRuns[index]!
       if (run.start >= end) break
       const from = run.position + Math.max(0, start - run.start)
       const to = run.position + Math.min(run.end, end) - run.start
-      decorations.push(Decoration.Inline(from, to, { 'data-markdown-token': kind }))
+      decorations.push(Decoration.Inline(from, to, { 'data-markdown-token': kind, ...(href === undefined ? {} : { 'data-composer-link': href }) }))
     }
   }
   return decorations
@@ -255,6 +256,7 @@ export type InlineComposerProps = {
   onDropFiles?: ComposerDropFiles
   insertionRef?: Ref<ComposerInsertionHandle>
   onActivateReference?: (reference: ComposerSemanticReference) => void
+  onActivateLink?: ClientUiPlatform['activateComposerLink']
   // 要在正文里加下划线的识别词。每次渲染都可能是新数组，而扩展只装一次——所以下面读的是
   // `latest.current`，绝不把它捕进闭包（否则改了设置编辑器不跟着变）。
   keywords?: readonly string[]
@@ -325,6 +327,18 @@ function PresentedInlineComposer(props: InlineComposerProps) {
       return event.defaultPrevented
     },
     handleDOMEvents: {
+      click: (view: Editor['view'], event: MouseEvent) => {
+        const { active, onActivateLink } = latest.current
+        // Plain clicks, selection gestures and composition stay with the native editor.
+        if (!onActivateLink || active === false || event.button !== 0 || event.shiftKey || event.altKey ||
+          !(event.metaKey || event.ctrlKey) || view.composing || composition.current || !view.state.selection.empty) return false
+        const link = (event.target as Element | null)?.closest?.('[data-composer-link]')
+        if (!link || !view.dom.contains(link)) return false
+        const url = parseHttpLinkUrl(link.getAttribute('data-composer-link')!)
+        if (!url || !onActivateLink(url, event)) return false
+        event.preventDefault()
+        return true
+      },
       compositionstart: () => {
         const editor = editorRef.current
         if (editor) {

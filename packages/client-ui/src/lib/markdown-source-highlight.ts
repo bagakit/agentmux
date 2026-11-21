@@ -1,10 +1,10 @@
 import type { Root, RootContent } from 'mdast'
-import { parseMarkdownSource } from './markdown-source.js'
+import { parseMarkdownSource, splitBareMarkdownLink } from './markdown-source.js'
 
 type MarkdownNode = Root | RootContent
 type HighlightKind = 'heading' | 'list-marker' | 'quote-marker' | 'emphasis' | 'link' | 'code'
 
-export type MarkdownSourceHighlight = { start: number; end: number; kind: HighlightKind }
+export type MarkdownSourceHighlight = { start: number; end: number; kind: HighlightKind; href?: string }
 
 const highlights: Partial<Record<MarkdownNode['type'], HighlightKind>> = {
   heading: 'heading',
@@ -51,30 +51,39 @@ export function getMarkdownSourceHighlights(source: string): MarkdownSourceHighl
   const offset = source.startsWith('\uFEFF') ? 1 : 0 // remark strips the leading BOM before assigning positions.
   let cursor = 0
 
-  function appendThrough(end: number, kind: HighlightKind | undefined): void {
+  function appendThrough(end: number, kind: HighlightKind | undefined, href?: string): void {
     if (end <= cursor) return
     if (kind) {
       const previous = ranges.at(-1)
-      if (previous?.end === cursor && previous.kind === kind) previous.end = end
-      else ranges.push({ start: cursor, end, kind })
+      if (previous?.end === cursor && previous.kind === kind && previous.href === href) previous.end = end
+      else ranges.push({ start: cursor, end, kind, ...(href === undefined ? {} : { href }) })
     }
     cursor = end
   }
 
-  function visit(node: MarkdownNode, enclosing?: HighlightKind): void {
+  function visit(node: MarkdownNode, enclosing?: HighlightKind, enclosingHref?: string): void {
     const start = node.position?.start.offset
     const end = node.position?.end.offset
     const kind = start !== undefined && end !== undefined ? highlights[node.type] : undefined
     const marker = kind === 'list-marker' || kind === 'quote-marker'
+    const href = node.type === 'link' ? node.url : enclosingHref
     if (kind && start !== undefined) {
       const markerStart = start + offset
-      appendThrough(markerStart, enclosing)
+      appendThrough(markerStart, enclosing, enclosingHref)
       if (marker) appendThrough(kind === 'list-marker' ? listMarkerEnd(source, markerStart) : markerStart + 1, kind)
+      if (node.type === 'link' && end !== undefined) {
+        const bare = splitBareMarkdownLink(node, source, offset)
+        if (bare) {
+          appendThrough(markerStart + bare.address.length, kind, bare.href)
+          appendThrough(end + offset, kind, enclosingHref)
+          return
+        }
+      }
     }
     if ('children' in node) {
-      for (const child of node.children) visit(child, marker ? enclosing : kind ?? enclosing)
+      for (const child of node.children) visit(child, marker ? enclosing : kind ?? enclosing, href)
     }
-    if (kind && !marker && end !== undefined) appendThrough(end + offset, kind)
+    if (kind && !marker && end !== undefined) appendThrough(end + offset, kind, href)
   }
 
   try {

@@ -1,6 +1,6 @@
 import type { Blockquote, Definition, FootnoteDefinition, Link, Root, RootContent, PhrasingContent } from 'mdast'
 import { htmlBlocks, htmlInlines, type HtmlProjection } from './markdown-html.js'
-import { markdownCardGroups, markdownReadingGrammar } from './markdown-source.js'
+import { markdownCardGroups, markdownReadingGrammar, splitBareMarkdownLink } from './markdown-source.js'
 
 /** remark owns the grammar. This projection retains semantics as data, never executable HTML. */
 export type InlineNode =
@@ -74,25 +74,12 @@ function originalText(node: PhrasingContent, context: ParseContext): Extract<Inl
   return { kind: 'text', text: start !== undefined && end !== undefined ? context.source.slice(start, end) : '' }
 }
 
-const BARE_LINK_PROSE_PUNCTUATION = /[、。…，；：！？（）「」『』《》〈〉【】〔〕“”‘’]/u
-
 function inlineLink(node: Link, context: ParseContext): InlineNode[] {
-  const child = node.children[0]
-  if (node.children.length === 1 && child?.type === 'text') {
-    const label = child.value
-    const boundary = label.search(BARE_LINK_PROSE_PUNCTUATION)
-    const bareUrl = /^https?:\/\//iu.test(label) && node.url === label
-    const bareWww = /^www\./iu.test(label) && node.url === `http://${label}`
-    // Remark uses the same Link node for GFM literals and authored destinations.
-    // Only the exact unadorned source spelling qualifies for the prose boundary.
-    if (boundary > 0 && (bareUrl || bareWww) && originalText(node, context).text === label) {
-      const address = label.slice(0, boundary)
-      return [
-        { kind: 'link', href: bareWww ? `http://${address}` : address, children: [{ kind: 'text', text: address }] },
-        { kind: 'text', text: label.slice(boundary) }
-      ]
-    }
-  }
+  const bare = splitBareMarkdownLink(node, context.source)
+  if (bare) return [
+    { kind: 'link', href: bare.href, children: [{ kind: 'text', text: bare.address }] },
+    { kind: 'text', text: bare.prose }
+  ]
   return [{ kind: 'link', href: node.url, children: inlineFrom(node.children, context) }]
 }
 

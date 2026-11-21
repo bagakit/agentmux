@@ -1,4 +1,4 @@
-import type { Root, RootContent } from 'mdast'
+import type { Link, Root, RootContent } from 'mdast'
 import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
 import remarkMath from 'remark-math'
@@ -8,6 +8,23 @@ export const markdownSourceGrammar = unified().use(remarkParse).use(remarkGfm).f
 
 export function parseMarkdownSource(source: string): Root {
   return markdownSourceGrammar.parse(source)
+}
+
+const bareLinkProsePunctuation = /[、。…，；：！？（）「」『』《》〈〉【】〔〕“”‘’]/u
+
+/** Remark uses Link for both bare and authored URLs. Only bare source spelling owns a prose boundary. */
+export function splitBareMarkdownLink(node: Link, source: string, offset = 0) {
+  const child = node.children[0]
+  if (node.children.length !== 1 || child?.type !== 'text') return null
+  const label = child.value
+  const boundary = label.search(bareLinkProsePunctuation)
+  if (boundary <= 0) return null
+  const www = /^www\./iu.test(label) && node.url === `http://${label}`
+  if (!www && (!/^https?:\/\//iu.test(label) || node.url !== label)) return null
+  const start = node.position?.start.offset, end = node.position?.end.offset
+  if (start === undefined || end === undefined || source.slice(start + offset, end + offset) !== label) return null
+  const address = label.slice(0, boundary)
+  return { address, href: www ? `http://${address}` : address, prose: label.slice(boundary) }
 }
 
 export const markdownReadingGrammar = markdownSourceGrammar().use(remarkMath).freeze()
