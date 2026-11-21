@@ -94,9 +94,24 @@ app.whenReady().then(async () => {
       result.mutations.push({ selector, declaration, rejected: reason.source, restored: true })
     }
     await waitFor(`!!${control('[role="tab"]', 'Calendar')}`, 'Calendar tab')
+    if (subscriptionProof) {
+      await click(locator('.mote-scheduled-threads summary'))
+      await waitFor(`${locator('.mote-scheduled-threads')}.innerText.includes('Review project evidence')`, 'the Main’s saved scheduled Thread')
+      await capture('subscriptions-main-thread-wide')
+      win.setContentSize(420, 680)
+      await click(locator('[aria-label="Hide Space tools"]'))
+      await waitFor(`${locator('#root [data-surface-tool-dock]')}.hidden`, 'the compact tools panel is closed by the original toggle')
+      await capture('subscriptions-main-thread-narrow')
+      win.setContentSize(1440, 900)
+      await click(control('.mote-scheduled-threads button', 'Review project evidence'))
+      await waitFor(`${locator('[data-fixture-session="1"]')}.getAttribute('aria-pressed') === 'true'`, 'the original Thread conversation')
+      await click(locator('[data-fixture-session="0"]'))
+      await click(locator('.mote-scheduled-threads summary'))
+    }
     await click(control('[role="tab"]', 'Calendar'))
     if (subscriptionProof) {
       const subscribe = control('.mote-calendar__subscribe-tools button', 'Subscribe')
+
       const sources = '.schedule-subscription-dialog__sources button'
       const subscriptions = control('.mote-calendar__subscribe-tools button', 'Subscriptions')
       const choose = locator('[aria-label="Subscribe to DreamingRSI"]')
@@ -124,6 +139,8 @@ app.whenReady().then(async () => {
       await click(choose)
       await waitFor(`!!${locator('.schedule-subscription-dialog__form')}`, 'the original subscription configuration')
       await settleMotion()
+      assert.equal(await read("document.querySelector('[aria-label=\"Schedule Thread\"]').value"), 'reuse')
+      assert.equal(await read("document.querySelector('.schedule-subscription-dialog__form').innerText.includes('Project decisions')"), false)
       await capture('subscriptions-confirm-wide')
       await read(`(() => {
         const field = document.querySelector('.schedule-subscription-dialog__form label:nth-of-type(2) select')
@@ -136,6 +153,12 @@ app.whenReady().then(async () => {
       await win.webContents.debugger.attach('1.3')
       await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
       await settleMotion()
+      assert.equal(await read(`(() => {
+        const form = document.querySelector('.schedule-subscription-dialog__form')
+        const footer = form.querySelector('footer').getBoundingClientRect()
+        return [...form.querySelectorAll('.schedule-subscription-dialog__time input')].every(input =>
+          input.getBoundingClientRect().bottom <= footer.top && input.value)
+      })()`), true, 'Time and timezone fit above the sticky confirmation')
       await capture('subscriptions-confirm-narrow-reduced-motion')
       await click(control('.schedule-subscription-dialog footer button', 'Back'))
       await waitFor(`!!${choose}`, 'the narrow subscription catalog')
@@ -147,7 +170,9 @@ app.whenReady().then(async () => {
       await click(choose)
       await click(locator('.schedule-subscription-dialog__form button[type="submit"]'))
       await waitFor(`!!${locator('[data-schedule-id^="captured-subscription-"]')}`, 'same saved subscription row')
-      await waitFor(`${locator('.mote-calendar__subscriptions')}.innerText.includes('Project decisions') && ${locator('.mote-calendar__subscriptions')}.innerText.includes('Research follow-up')`, 'different Agents behind same-name subscriptions')
+      await waitFor(`${locator('.mote-calendar__subscriptions')}.innerText.includes('Dedicated Thread')`, 'the new saved dedicated Thread policy')
+      assert.equal(await read("window.moteCalendarScene.facts().calls.find(c=>c.method==='schedule.subscribe').params.mote.thread"), 'reuse')
+      assert.equal(await read("document.querySelector('[data-schedule-id^=captured-subscription-]').innerText.includes('Open original Thread')"), false)
       await capture('subscriptions-saved-narrow')
       win.setContentSize(1440, 900)
       await capture('subscriptions-saved-wide')

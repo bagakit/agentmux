@@ -1,13 +1,13 @@
-import { motePresenceSourceId } from '@agentmux/core/mote-preferences'
+import { motePresenceSourceId, sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { fixtureEpoch as _batchFixtureEpoch } from "../../../../../test/fixture-values.mjs"
 import { createRoot } from 'react-dom/client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createWorkspaceLayout } from '@agentmux/layout'
 import type { AgentMuxRpcParams, AgentMuxRpcResult, ContinuousProgressLoop, ContinuousProgressTarget, FileReadResult,
   MoteDirectParamsMap, MoteGroupMessage, MoteGroupParamsMap, MoteGroupSummary, ScheduleParamsMap } from '@agentmux/core'
 import { parseMoteGroupResult } from '@agentmux/core/mote/group'
 import { parseMoteDirectResult } from '../../../../../packages/core/src/mote/direct'
-import { validateScheduleRpcResult, type ScheduleHistoryEntry, type ScheduleHistoryBucket } from '@agentmux/core/schedule-rpc'
+import { moteScheduleInputOperationId, scheduleRequestDigest, validateScheduleRpcResult, type ScheduleHistoryEntry, type ScheduleHistoryBucket } from '@agentmux/core/schedule-rpc'
 import { continuousProgressRequestDigest } from '@agentmux/core/continuous-progress-scheduler'
 import { parseMoteChatResult } from '@agentmux/core/mote-chat'
 import { parseConnectionResult } from '@agentmux/core/connections'
@@ -15,6 +15,8 @@ import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/the
 import { AgentSessionComposer } from '../../../src/renderer/src/components/AgentSessionComposer'
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
 import { SurfaceToolDock } from '../../../src/renderer/src/components/SurfaceToolDock'
+import { MoteScheduledThreads } from '../../../src/renderer/src/components/MoteScheduledThreads'
+import { ToolsToggle, useWindowSidebarLayout, WindowSidebarLayoutContext } from '../../../src/renderer/src/components/TopRowChrome'
 import { MoteSpaceFrame } from '../../../src/renderer/src/components/MoteSpaceFrame'
 import { SpaceContentPresentationContext, useSpaceContentPresentationOwner } from '../../../src/renderer/src/lib/space-content-presentation'
 import { MoteFilesTool } from '../../../src/renderer/src/components/MoteFilesTool'
@@ -79,6 +81,15 @@ const calendar = { kind: 'daily' as const, time: (new Date(_batchFixtureEpoch(0,
 const make = (id: string, index: number, prompt: string, due: number, rest: Partial<ContinuousProgressLoop> = {}): ContinuousProgressLoop => ({ ...targets[index]!,
   loopId: id, creationOperationId: 'original-' + id, futureIntentId: 'private-intent-' + id, revision: 2, intervalMs: 60_000, calendar, prompt, status: 'active', nextCheckAt: due, ...rest })
 const assignmentMote = { spaceId, zoneId, expectedResource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path } }
+function scheduleDestination(params: ScheduleParamsMap['schedule.create'] | ScheduleParamsMap['schedule.subscribe']) {
+  if (params.mote) {
+    if (!sameMotePreferencesTarget(params.mote.target, assignmentMote)) throw new Error('PRIVATE_FIXTURE_MOTE_MISMATCH')
+    return { hostId: workspace.hostId, workspacePath: topic.directoryPath, agentSessionId: '', providerId: '',
+      moteWork: { kind: 'internal' as const, mote: params.mote.target, thread: params.mote.thread ?? 'reuse' } }
+  }
+  assertTarget(params.target)
+  return { ...params.target, futureIntentId: 'private-intent-' + generation }
+}
 const directFixture = assignmentProof ? moteDirectCapture(assignmentMote, now) : null
 const assignmentPeer = directFixture?.list.threads[0]!.participants[1]!.target
 const groupAssignment: MoteGroupMessage = { id: 'calendar-original-group-assignment', groupId: 'calendar-public-work', sequence: 1,
@@ -176,6 +187,13 @@ if (subscriptionProof) {
     lastInputRef: { inputKey: { kind: 'prompt', agentSessionId: resultTarget.agentSessionId, expectedRun: { runId: resultRunId },
       submissionId: resultReference.inputOperationId }, futureIntent: { intentId: 'retained-dreaming-intent', occurrenceAt: resultAt },
       definitionOperationId: 'retained-dreaming-create', preparedAt: resultAt } })
+  const threadScheduleId = 'calendar-thread-preview'
+  const thread = { agentSessionId: '', providerId: '', lastOccurrenceAt: resultAt, futureIntentId: undefined,
+    moteWork: { kind: 'internal' as const, mote: assignmentMote, thread: 'reuse' as const },
+    lastMotePublication: { conversationId: 'dedicated-review-thread', messageId: moteScheduleInputOperationId(threadScheduleId, resultAt),
+      operationId: 'scheduled/' + threadScheduleId + '/' + resultAt, occurrenceAt: resultAt,
+      agentSessionId: resultTarget.agentSessionId, runId: resultRunId } }
+  records.push(make(threadScheduleId, 1, 'Review project evidence', nextNine, thread))
   api.schedule.readResult = async reference => {
     calls.push({ method: 'schedule.result.read', params: clone(reference) })
     const match = continuousProgressRequestDigest(reference) === continuousProgressRequestDigest(resultReference)
@@ -191,14 +209,13 @@ if (subscriptionProof) {
     } : null }, reference)
   }
   api.schedule.subscribe = async params => {
-    assertTarget(params.target)
     calls.push({ method: 'schedule.subscribe', params: clone(params) })
     const definition = (await api.schedule.catalog()).definitions.find(entry => JSON.stringify(entry.reference) === JSON.stringify(params.definition))
     if (!definition) throw new Error('PRIVATE_FIXTURE_DEFINITION_MISMATCH')
-    const schedule: ContinuousProgressLoop = { ...params.target, ...(params.timing ?? definition.defaultTiming),
+    const schedule: ContinuousProgressLoop = { ...scheduleDestination(params), ...(params.timing ?? definition.defaultTiming),
       loopId: 'captured-subscription-' + (++generation), creationOperationId: params.operationId, revision: 1,
-      futureIntentId: 'capture-subscription-' + generation, intervalMs: 1000, prompt: 'Review original evidence from this Agent.',
-      nextCheckAt: now + day, status: 'active', subscription: { definition, requestDigest: continuousProgressRequestDigest(params) } }
+      intervalMs: 1000, prompt: 'Review original work evidence.',
+      nextCheckAt: now + day, status: 'active', subscription: { definition, requestDigest: scheduleRequestDigest(params) } }
     records.push(schedule)
     return validateScheduleRpcResult('schedule.subscribe', { schedule: clone(schedule), diskDurability: 'confirmed', executionScope: 'connected-host' }, params)
   }
@@ -208,17 +225,23 @@ api.schedule.list = async params => {
   if (listUnknown) throw new Error('The connected Host could not confirm saved arrangements. Original discussions and drafts remain available.')
   if (params.scope) {
     if (params.scope.hostId !== workspace.hostId || params.scope.workspacePath !== topic.directoryPath) throw new Error('PRIVATE_FIXTURE_SCOPE_MISMATCH')
-    return validateScheduleRpcResult('schedule.list', { schedules: clone(records), executionScope: 'connected-host' }, params)
+    return validateScheduleRpcResult('schedule.list', { schedules: clone(records.filter(record => record.moteWork?.kind !== 'internal')), executionScope: 'connected-host' }, params)
+  }
+  if (params.mote) {
+    const mote = params.mote
+    return validateScheduleRpcResult('schedule.list', { schedules: clone(records.filter(record => record.moteWork &&
+      sameMotePreferencesTarget(record.moteWork.mote, mote))), executionScope: 'connected-host' }, params)
   }
   if (params.target) assertTarget(params.target)
   return validateScheduleRpcResult('schedule.list', { schedules: clone(params.target ? records.filter(item => item.agentSessionId === params.target!.agentSessionId) : records), executionScope: 'connected-host' }, params)
 }
 api.schedule.create = async (params: ScheduleParamsMap['schedule.create']) => {
-  assertTarget(params.target); calls.push({ method: 'schedule.create', params: clone(params) })
+  calls.push({ method: 'schedule.create', params: clone(params) })
   let schedule = records.find(item => item.creationOperationId === params.operationId)
-  if (!schedule) { schedule = { ...params.target, loopId: 'created-calendar-' + (++generation), creationOperationId: params.operationId,
-    revision: 1, futureIntentId: 'private-intent-' + generation, status: 'active', intervalMs: 60_000, prompt: params.prompt,
-    ...('afterMs' in params ? { afterMs: params.afterMs, nextCheckAt: Date.now() + params.afterMs } : { calendar: params.calendar, nextCheckAt: now + day }),
+  if (!schedule) { schedule = { ...scheduleDestination(params), loopId: 'created-calendar-' + (++generation), creationOperationId: params.operationId,
+    revision: 1, status: 'active', intervalMs: 60_000, prompt: params.prompt, creationRequestDigest: scheduleRequestDigest(params),
+    ...(params.afterMs !== undefined ? { afterMs: params.afterMs, nextCheckAt: Date.now() + params.afterMs } :
+      params.everyMs !== undefined ? { everyMs: params.everyMs, nextCheckAt: Date.now() + params.everyMs } : { calendar: params.calendar, nextCheckAt: now + day }),
     ...('checkIn' in params && params.checkIn ? { checkIn: params.checkIn } : {}) }; records.push(schedule) }
   if (lostCreate) { lostCreate = false; throw new Error('The original write receipt is unconfirmed. Keep this message and retry the same operation.') }
   return validateScheduleRpcResult('schedule.create', { schedule: clone(schedule), diskDurability: 'confirmed', executionScope: 'connected-host' }, params)
@@ -231,7 +254,7 @@ api.schedule.history = async params => {
   calls.push({ method: 'schedule.history', params: clone(params) })
   const record = records.find(item => item.loopId === params.scheduleId)
   if (!record) throw new Error('PRIVATE_FIXTURE_HISTORY_SCOPE_MISMATCH')
-  if (record.moteWork) {
+  if (record.moteWork && record.moteWork.kind !== 'internal') {
     const original = record.lastMotePublication!
     const previousAt = original.occurrenceAt - 2 * minute
     const publications = record.moteWork.kind === 'direct' ? [original, { ...original,
@@ -351,6 +374,14 @@ useAppStore.setState({ config: { version: 9, hosts: [{ id: 'local', kind: 'local
 
 function Scene() {
   const presentation = useSpaceContentPresentationOwner()
+  const [compact, setCompact] = useState(window.innerWidth <= 760)
+  useEffect(() => {
+    const resize = () => setCompact(window.innerWidth <= 760)
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
+  const sidebars = useWindowSidebarLayout(compact)
+  const toolsVisible = !subscriptionProof || presentation.expanded || sidebars.toolsOpen
   const [epoch, setEpoch] = useState(0), [card, setCard] = useState(false)
   const scope = useMoteWorkfaceScope(workspace.id)!
   const selected = useAppStore(state => state.workbenchSpaceSelection)
@@ -381,20 +412,25 @@ function Scene() {
       selection: useAppStore.getState().workbenchSpaceSelection, tabIds: Object.keys(useAppStore.getState().tabs), sessions: useAppStore.getState().sessions.map(session => session.id), records, calls, opened })
   } })
   const content = <div className={navigationProof ? "workbench-shell" : "calendar-fixture__body"}>
-      <aside className={navigationProof ? "surface-tool-dock" : "calendar-fixture__details"} data-surface-tool-dock={navigationProof || undefined} data-content-expanded={navigationProof ? String(presentation.expanded) : undefined} hidden={card}>
-        {navigationProof ? <SurfaceToolDock workspace={workspace} visible /> : <MoteFilesTool key={epoch} workspace={workspace} visible={!card} isScratch scope={scope} reference={reference} onOpenPath={async file => { opened.push(file) }} />}
+      <aside className={navigationProof ? "surface-tool-dock" : "calendar-fixture__details"} data-surface-tool-dock={navigationProof || undefined} data-content-expanded={navigationProof ? String(presentation.expanded) : undefined} hidden={card || !toolsVisible}>
+        {navigationProof ? <SurfaceToolDock workspace={workspace} visible={toolsVisible} /> : <MoteFilesTool key={epoch} workspace={workspace} visible={!card} isScratch scope={scope} reference={reference} onOpenPath={async file => { opened.push(file) }} />}
       </aside>
       <section className={navigationProof ? "workspace-main-surface calendar-fixture__discussion" : "calendar-fixture__discussion"} inert={navigationProof && presentation.expanded} aria-hidden={navigationProof && presentation.expanded || undefined} data-workbench-region-id={currentRegion?.regionId}>
         <header className="calendar-fixture__tabs">{tabs.map((tab, index) => <button type="button" key={tab.id} data-fixture-session={index} aria-pressed={sessionId === sessions[index]!.id} onClick={() => select(index)}>{tab.name}</button>)}
           <MoteProfilePopover workspaceId={workspace.id} topicId={topic.id} reference={reference} active onReferenceSelect={() => {}}>{trigger => trigger}</MoteProfilePopover>
         </header>
+        {subscriptionProof && <MoteScheduledThreads mote={assignmentMote} onOpen={location => {
+          const match = tabs.findIndex(tab => tab.id === location.tabId && tab.layout.activeRegionId === location.regionId)
+          if (match < 0) return false
+          select(match); return true
+        }} />}
         <article className="calendar-fixture__history"><p className="calendar-fixture__eyebrow">{sessions.find(session => session.id === sessionId)?.label}</p><h1>先把一个小实验做好。</h1><p>保留现在的判断和原始资料，等结果出来再一起决定下一步。</p><blockquote>我们还没有确认最后的方案。安排提醒可以先保存，手动消息继续留在原对话。</blockquote><p className="calendar-fixture__history-note">两段讨论属于同一个 Mote，安排与原对话分别保留。</p></article>
         <div className="calendar-fixture__composer"><AgentSessionComposer key={sessionId} sessionId={sessionId} /></div>
       </section>
     </div>
-  return <DesktopClientUiProvider><WindowOverlayHost /><main className="calendar-fixture" data-presentation={card ? 'card' : 'space'} data-navigation-proof={navigationProof || undefined}>
-    <header className="calendar-fixture__top"><span className="calendar-fixture__brand">Mote</span><span className="calendar-fixture__space-name">项目与日常合作</span><span className="calendar-fixture__private">Private visual fixture</span></header>
+  return <DesktopClientUiProvider><WindowSidebarLayoutContext.Provider value={sidebars}><WindowOverlayHost /><main className="calendar-fixture" data-presentation={card ? 'card' : 'space'} data-navigation-proof={navigationProof || undefined}>
+    <header className="calendar-fixture__top"><span className="calendar-fixture__brand">Mote</span><span className="calendar-fixture__space-name">项目与日常合作</span><span className="calendar-fixture__private">Private visual fixture</span>{subscriptionProof ? <ToolsToggle /> : null}</header>
     {navigationProof ? <SpaceContentPresentationContext.Provider value={presentation}><MoteSpaceFrame workspaceId={workspace.id} active>{content}</MoteSpaceFrame></SpaceContentPresentationContext.Provider> : content}
-  </main></DesktopClientUiProvider>
+  </main></WindowSidebarLayoutContext.Provider></DesktopClientUiProvider>
 }
 createRoot(document.getElementById('root')!).render(<Scene />)

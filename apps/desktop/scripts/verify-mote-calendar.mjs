@@ -11,7 +11,8 @@ const run = promisify(execFile), sha = bytes => createHash('sha256').update(byte
 
 /** Source-bound owning proof; actual Electron image review remains independent. */
 export async function verifyMoteCalendar(subject = 'all') {
-  const results = subject === 'results'
+  const moteThreads = subject === 'mote-threads'
+  const results = subject === 'results' || moteThreads
   const subscriptions = subject === 'subscriptions' || results
   const parent = join(root, '.local/state/mote-calendar'); await mkdir(parent, { recursive: true })
   const directory = await mkdtemp(join(parent, 'renderer-proof-'))
@@ -26,6 +27,7 @@ export async function verifyMoteCalendar(subject = 'all') {
     'apps/desktop/scripts/verify-mote-calendar.mjs', 'apps/desktop/scripts/verify-agent-schedules-ui.mjs',
     'packages/core/src/schedule-calendar.ts', 'packages/core/src/public-rpc-schedules.ts', 'packages/core/package.json']
   if (subscriptions) paths.push(component('ScheduleSubscriptionDialog'), 'apps/desktop/src/renderer/src/styles/mote-calendar-subscriptions.css', 'apps/desktop/src/main/ipc.ts')
+  if (moteThreads) paths.push(component('MoteScheduleThreadChoice'), component('MoteScheduledThreads'), component('MoteWorkface'))
   if (results) paths.push(component('ScheduleResultPanel'), 'apps/desktop/src/renderer/src/styles/schedule-result-panel.css')
   const sourceBindings = await Promise.all(paths.map(async path => ({ path, sha256: sha(await readFile(join(root, path))) })))
   async function test(label, mutation) {
@@ -37,7 +39,7 @@ export async function verifyMoteCalendar(subject = 'all') {
       ...(mutation ? { AGENT_SCHEDULE_MUTANT_OWNER: join(root, mutation.file), AGENT_SCHEDULE_MUTANT_COPY: mutation.copy } : {}) }
     let code = 0, output = ''
     const filter = mutation?.filter ?? (subscriptions ?
-      'subscribes from the real Calendar|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') : null)
+      'subscribes from the real Calendar|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread' : '') : null)
     try { const result = await run(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config, '--reporter=json', '--outputFile', reportPath,
       'test/mote-calendar.test.tsx', ...(subscriptions ? [] : ['test/mote-calendar-related-cost.test.tsx', 'test/calendar-schedule-control.test.tsx', 'test/continuous-progress-panel.test.tsx']),
       ...(filter ? ['-t', filter] : [])], { cwd: root, env, timeout: 180000, maxBuffer: 8 * 1024 * 1024 }); output = result.stdout + result.stderr }
@@ -74,9 +76,11 @@ export async function verifyMoteCalendar(subject = 'all') {
     { file: component('ScheduleOperationNotice'), name: 'same-operation-retry', from: 'operation.perform(operation.pending)', to: 'operation.perform({ ...operation.pending, params: { ...operation.pending.params, operationId: crypto.randomUUID() } })', filter: 'retains an uncertain creation|recovers a lost ack' },
     { file: component('MoteCalendar'), name: 'week-projection', from: "const occurrences = useMemo(() => active && mode !== 'upcoming'", to: "const occurrences = useMemo(() => active && mode === 'month'", filter: 'Week projects only seven civil days' },
     { file: component('ScheduleCreateForm'), name: 'draft-preservation', from: "...(pristine ? { timing: 'calendar'", to: "...(true ? { timing: 'calendar'", filter: 'date shortcuts keep edited timing' },
-    { file: component('ScheduleCreateForm'), name: 'chosen-target', from: ' && targetFields.every(key => value.target?.[key] === baseline.target?.[key])', to: '', filter: 'a date shortcut preserves an explicitly chosen discussion' },
+    { file: component('ScheduleCreateForm'), name: 'chosen-thread-policy', from: "thread: form.thread ?? 'reuse'", to: "thread: 'reuse'", filter: 'a date shortcut preserves an explicitly chosen Thread policy' },
     { file: component('ScheduleCreateForm'), name: 'confirmed-save-feedback', from: "if (request.action === 'create') setSavedArrangement({ key: draftKey, record })", to: '', filter: 'Week projects only seven civil days' }
   ]
+  if (moteThreads) changes.push({ file: component('ScheduleCreateForm'), name: 'ignore-thread-policy',
+    from: "thread: form.thread ?? 'reuse'", to: "thread: 'reuse'", filter: 'a date shortcut preserves an explicitly chosen Thread policy' })
   if (results) changes.push({ file: component('MoteCalendarEvents'), name: 'replace-original-result-operation',
     from: 'inputOperationId: receipt.operationId', to: 'inputOperationId: "another-original-input"',
     filter: 'reads a cancelled subscription result' })
@@ -98,7 +102,7 @@ export async function verifyMoteCalendar(subject = 'all') {
   }
   for (const item of sourceBindings) assert.equal(sha(await readFile(join(root, item.path))), item.sha256, 'Candidate changed: ' + item.path)
   const receipt = { passed: true, sourceBindings, runs, mutations, types: typecheck,
-    boundary: 'Mounted MoteDetailsPanel/MoteCalendar, original Session arrangements and Ideas, typed API facade -> actual Unix public RPC/Main/private Store. Controlled future-intent owner; no Native Session, Run or model. Electron capture and independent aesthetic review are separate.' }
+    boundary: 'Mounted MoteDetailsPanel/MoteCalendar, original Session and logical Mote arrangements plus Ideas, typed API facade -> actual Unix public RPC/Main/private Store. Controlled future-intent owner; no Native Session, Run or model. Electron capture and independent aesthetic review are separate.' }
   const receiptPath = join(directory, 'receipt.json'), bytes = JSON.stringify(receipt, null, 2) + '\n'; await writeFile(receiptPath, bytes)
   await writeFile(join(parent, 'renderer-latest.json'), JSON.stringify({ receipt: relative(root, receiptPath), sha256: sha(bytes) }, null, 2) + '\n')
   console.log(JSON.stringify({ passed: true, tests: runs[0].passed, mutations: mutations.length, receipt: relative(root, receiptPath) }))

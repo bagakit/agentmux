@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { createDefaultAgentMuxPluginRegistry, type ContinuousProgressLoop, type ScheduleResultRecord } from '@agentmux/core'
 import type { FileListParams, FileListResult } from '@agentmux/core/files'
-import type { ScheduleHistoryEntry } from '@agentmux/core/schedule-rpc'
+import { moteScheduleInputOperationId, type ScheduleHistoryEntry } from '@agentmux/core/schedule-rpc'
 import type { FutureProgressInputOwner } from '@agentmux/host/continuous-progress-loop-manager'
 import { DateTime } from 'luxon'
 import * as scheduleCalendar from '@agentmux/core/schedule-calendar'
 import { MoteCalendar, moteScheduleQueries } from '../src/renderer/src/components/MoteCalendar'
 import { MoteDetailsPanel } from '../src/renderer/src/components/MoteDetailsPanel'
+import { MoteScheduledThreads } from '../src/renderer/src/components/MoteScheduledThreads'
 import { MoteWorkface } from '../src/renderer/src/components/MoteWorkface'
 import { moteEntryDraftKey } from '../src/renderer/src/lib/mote-entry-hold'
 import { CalendarScheduleControl } from '../src/renderer/src/components/CalendarScheduleControl'
@@ -29,8 +30,10 @@ import { readWorkspaceDirectory } from '../src/renderer/src/lib/source-files-dis
 const dom = composerDOM()
 const now = _batchFixtureEpoch(20748, 0, 36000000)
 const target = { hostId: defaultAgent.hostId, providerId: defaultAgent.providerId, workspacePath: defaultAgent.workspacePath, agentSessionId: defaultAgent.control.agentSessionId }
-const topic = { ...moteTopics[0]!, physicalDirectoryPath: defaultAgent.workspacePath, confirmedDirectoryPaths: [defaultAgent.workspacePath] }
+const topic = { ...moteTopics[0]!, physicalDirectoryPath: defaultAgent.workspacePath, identityDirectoryPath: defaultAgent.workspacePath, confirmedDirectoryPaths: [defaultAgent.workspacePath] }
 const scope: MoteWorkfaceScope = { workspace: scratchWorkspace, topic, rootPath: scratchTopicDirectoryName(topic.id) }
+const moteSpaceId = directoryIdentity(scratchWorkspace.hostId, topic.identityDirectoryPath)
+const moteTarget = { spaceId: moteSpaceId, zoneId: homeZoneId(moteSpaceId), expectedResource: { hostId: scratchWorkspace.hostId, workspaceId: scratchWorkspace.id, workspacePath: scratchWorkspace.path } }
 const reference = { displayWorkspaceId: scratchWorkspace.id, groupId: 'mote-group', tabId: defaultTab.id, regionId: 'default-region' }
 const ideaEntry = (rootPath: string, name: string) => ({ name, path: rootPath + '/' + name, isDirectory: false, isSymlink: false, mtimeMs: now })
 const saved = (id: string, patch: Partial<ContinuousProgressLoop> = {}): ContinuousProgressLoop => ({ ...target, loopId: id, afterMs: 90000, intervalMs: 1000,
@@ -45,6 +48,12 @@ afterEach(async () => { await fixture?.dispose(); fixture = undefined })
 async function owner(records: ContinuousProgressLoop[], readHistory?: FutureProgressInputOwner['readHistory']) {
   fixture = await createScheduleRpcFixture({ records, now: () => now, futureInputs: { authorizeFutureIntent: async () => {}, saveFutureIntent: async () => {}, ...(readHistory ? { readHistory } : {}) } })
   const rpc = fixture.rpc, manager = fixture.manager
+  manager.setMoteScheduleThreads({
+    resource: async () => ({ path: target.workspacePath, executors: () => [] }),
+    dispatch: async () => { throw new Error('Calendar has no live Thread executor.') },
+    reportingInput: async () => null,
+    readHistory: async query => ({ coverage: 'recorded-inputs', entries: [], nextCursor: null, ...(query.bucketStarts ? { buckets: [] } : {}) })
+  })
   vi.spyOn(api.schedule, 'catalog').mockImplementation(() => rpc.call('schedule.catalog', {}))
   vi.spyOn(api.schedule, 'subscribe').mockImplementation(params => rpc.call('schedule.subscribe', params))
   vi.spyOn(api.schedule, 'list').mockImplementation(params => rpc.call('schedule.list', params))
@@ -75,6 +84,25 @@ async function openForm() {
 }
 
 describe('Mote calendar original schedule consumer', () => {
+  it('opens the latest exact scheduled Thread from the Mote without changing Main', async () => {
+    const occurrenceAt = now - 60_000, loopId = 'original-thread'
+    const { futureIntentId: _, ...base } = saved(loopId)
+    const receipt = { conversationId: 'dedicated-thread', messageId: moteScheduleInputOperationId(loopId, occurrenceAt),
+      operationId: 'scheduled/' + loopId + '/' + occurrenceAt, occurrenceAt, agentSessionId: neighborAgent.control.agentSessionId,
+      runId: neighborAgent.control.run.runId }
+    await owner([{ ...base, agentSessionId: '', providerId: '', moteWork: { kind: 'internal', mote: moteTarget, thread: 'reuse' },
+      lastMotePublication: receipt, lastOccurrenceAt: occurrenceAt, prompt: 'Review project evidence' }])
+    const onOpen = vi.fn(() => true)
+    await dom.render(<MoteScheduledThreads mote={moteTarget} onOpen={onOpen} />)
+    expect(api.schedule.list).not.toHaveBeenCalled()
+    const section = dom.container.querySelector('details')!
+    await act(async () => { section.open = true; section.dispatchEvent(new Event('toggle')) })
+    await vi.waitFor(() => expect(section.textContent).toContain('Review project evidence'))
+    await button('Review project evidence')
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ tabId: neighborTab.id, regionId: 'neighbor-region' }))
+    expect(useAppStore.getState().agentComposerDrafts[defaultAgent.id]).toBe('Default unsent')
+  })
+
   it('reads a cancelled subscription result only when its original Calendar occurrence is opened', async () => {
     const acceptedAt = now - 60_000
     const { afterMs: _, ...base } = saved('dreaming-result')
@@ -129,7 +157,8 @@ describe('Mote calendar original schedule consumer', () => {
     await act(async () => { confirm.click() })
     await vi.waitFor(() => expect(dom.container.querySelector('[aria-label="Show DreamingRSI on calendar"]')).not.toBeNull())
     const request = calls.mock.calls.find(([method]) => method === 'schedule.subscribe')?.[1]
-    expect(request).toMatchObject({ target, definition: { scheduleId: 'dreaming-rsi', pluginId: 'agentmux.builtins' } })
+    expect(request).not.toHaveProperty('target')
+    expect(request).toMatchObject({ mote: { target: moteTarget, thread: 'reuse' }, definition: { scheduleId: 'dreaming-rsi', pluginId: 'agentmux.builtins' } })
     const [record] = fixture!.manager.list()
     const row = () => dom.container.querySelector(`[data-schedule-id="${record!.loopId}"]`)
     await vi.waitFor(() => expect(row()?.textContent).toContain('DreamingRSI'))
@@ -375,7 +404,8 @@ describe('Mote calendar original schedule consumer', () => {
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     await button('Upcoming')
     await vi.waitFor(() => expect(dom.container.querySelectorAll('[data-schedule-id]')).toHaveLength(2))
-    expect(api.schedule.list).toHaveBeenCalledExactlyOnceWith({ scope: { hostId: target.hostId, workspacePath: target.workspacePath } })
+    expect(api.schedule.list).toHaveBeenCalledWith({ scope: { hostId: target.hostId, workspacePath: target.workspacePath } })
+    expect(api.schedule.list).toHaveBeenCalledWith({ mote: moteTarget })
     expect(calls).toHaveBeenCalledWith('schedule.list', { scope: { hostId: target.hostId, workspacePath: target.workspacePath } }, expect.objectContaining({ transport: 'unix' }))
     expect(dom.container.textContent).toContain('Countdown')
     await button('Pause arrangement')
@@ -449,11 +479,11 @@ describe('Mote calendar original schedule consumer', () => {
     await act(async () => useAppStore.setState({ sessions: sessions.map(session => session.id === defaultAgent.id && session.kind === 'agent'
       ? { ...session, control: { ...session.control, hostId: 'another-control-host' } } : session) }))
     await button('Open original discussion')
-    expect(dom.container.textContent).toContain('The original discussion is not confirmed')
+    expect(dom.container.textContent).toContain('The original discussion is unconfirmed')
     expect(useAppStore.getState().workbenchSpaceSelection).toBe(originalChoice)
     await openForm(); await edit('Arranged message', 'Keep this draft while the original control Host is unknown'); await button('Save arrangement')
-    expect(api.schedule.create).not.toHaveBeenCalled()
-    expect(dom.container.textContent).toContain('Choose an exact Mote discussion')
+    await vi.waitFor(() => expect(api.schedule.create).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(api.schedule.create).mock.calls[0]![0]).toMatchObject({ mote: { target: moteTarget, thread: 'reuse' } })
   })
   it('hidden Calendar performs no reads; unknown directory retains confirmed rows and drafts', async () => {
     await owner([saved('countdown')])
@@ -463,7 +493,7 @@ describe('Mote calendar original schedule consumer', () => {
     await vi.waitFor(() => expect(dom.container.querySelector('[data-calendar-schedule-id="countdown"]')).not.toBeNull())
     await openForm(); await edit('Arranged message', 'Keep my arrangement draft')
     await dom.render(<MoteCalendar scope={{ ...scope, issue: 'Directory unavailable' }} reference={reference} active />)
-    expect(api.schedule.list).toHaveBeenCalledTimes(1)
+    expect(api.schedule.list).toHaveBeenCalledTimes(2)
     expect(dom.container.querySelector('[data-calendar-schedule-id="countdown"]')).not.toBeNull()
     expect(dom.container.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('Keep my arrangement draft')
     expect(dom.container.textContent).toContain('Directory unavailable')
@@ -570,7 +600,7 @@ describe('Mote calendar original schedule consumer', () => {
     await vi.waitFor(() => expect(dom.container.textContent).toContain('Delivery unconfirmed'))
     await dom.render(<MoteCalendar scope={scope} reference={reference} active={false} />)
     // A later authoritative snapshot can finish delivery without a control-revision bump.
-    vi.mocked(api.schedule.list).mockResolvedValue({ schedules: [saved('countdown', { status: 'stopped', lastTickAt: now, lastOutcome: 'sent' })], executionScope: 'connected-host' })
+    vi.mocked(api.schedule.list).mockImplementation(async query => ({ schedules: query.mote ? [] : [saved('countdown', { status: 'stopped', lastTickAt: now, lastOutcome: 'sent' })], executionScope: 'connected-host' }))
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     await button('Upcoming')
     await vi.waitFor(() => expect(dom.container.textContent).toContain('Show ended (1)'))
@@ -592,6 +622,8 @@ describe('Mote calendar original schedule consumer', () => {
     await edit('Arranged message', 'An edited sourced direction'); await button('Save arrangement')
     await vi.waitFor(() => expect(dom.container.textContent).toContain('Original receipt lost'))
     const original = create.mock.calls[0]![0], readCount = sources.mock.calls.length
+    expect(original).not.toHaveProperty('target')
+    expect(original).toMatchObject({ mote: { target: moteTarget, thread: 'reuse' } })
     await button('Calendar'); await button('Ideas')
     expect(dom.container.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')!.value).toBe('An edited sourced direction')
     expect(dom.container.textContent).toContain('Retry original operation')
@@ -650,7 +682,7 @@ describe('Mote calendar original schedule consumer', () => {
     expect(api.schedule.create).not.toHaveBeenCalled()
     await edit('Arranged message', 'A point in my original discussion'); await button('Save arrangement')
     await vi.waitFor(() => expect(api.schedule.create).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(api.schedule.create).mock.calls[0]![0]).toMatchObject({ target, prompt: 'A point in my original discussion', calendar: { kind: 'once', date: tomorrow.toISODate(), time: (new Date(_batchFixtureEpoch(0, 50400)).toISOString().slice(11, 16)), timezone: 'UTC' } })
+    expect(vi.mocked(api.schedule.create).mock.calls[0]![0]).toMatchObject({ mote: { target: moteTarget, thread: 'reuse' }, prompt: 'A point in my original discussion', calendar: { kind: 'once', date: tomorrow.toISODate(), time: (new Date(_batchFixtureEpoch(0, 50400)).toISOString().slice(11, 16)), timezone: 'UTC' } })
     await vi.waitFor(async () => expect(await fixture!.store.load()).toHaveLength(4))
     await vi.waitFor(() => expect(dom.container.querySelector('.schedule-create__confirmation')?.textContent).toContain('Arrangement saved.'))
     const created = (await fixture!.store.load()).find(item => item.prompt === 'A point in my original discussion')!
@@ -779,27 +811,25 @@ describe('Mote calendar original schedule consumer', () => {
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     expect(dom.container.querySelector<HTMLDivElement>('.mote-calendar__week-scroll')!.scrollTop).toBe(190)
   })
-  it.each([false, true])('a date shortcut preserves an explicitly chosen discussion before any message or timing edit (remount=%s)', async remount => {
+  it.each([false, true])('a date shortcut preserves an explicitly chosen Thread policy after focus changes (remount=%s)', async remount => {
     await owner([])
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     await openForm()
+    await edit('Schedule Thread', 'per-occurrence')
     const otherReference = { ...reference, tabId: neighborTab.id, regionId: 'neighbor-region' }
+    if (remount) await dom.render(<div />)
     await dom.render(<MoteCalendar scope={scope} reference={otherReference} active />)
-    await button('Use selected discussion')
-    expect(dom.container.querySelector<HTMLTextAreaElement>('[aria-label="Arranged message"]')!.value).toBe('')
-    if (remount) { await dom.render(<div />); await dom.render(<MoteCalendar scope={scope} reference={otherReference} active />) }
-    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
     const date = DateTime.fromMillis(now, { zone: 'UTC' }).plus({ days: 1 }).toISODate()!
     await act(async () => dom.container.querySelector<HTMLButtonElement>('[data-mote-date="' + date + '"]')!.click())
     await button('New arrangement')
-    expect(dom.container.querySelector('.schedule-create')?.textContent).toContain('To · ' + neighborAgent.control.agentSessionId)
+    expect(dom.container.querySelector<HTMLSelectElement>('[aria-label="Schedule Thread"]')?.value).toBe('per-occurrence')
     await edit('Arrangement timing', 'afterMs')
-    await edit('Arranged message', 'Keep my explicit original discussion'); await button('Save arrangement')
+    await edit('Arranged message', 'Follow up in this Mote'); await button('Save arrangement')
     await vi.waitFor(() => expect(api.schedule.create).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(api.schedule.create).mock.calls[0]![0].target).toEqual({ hostId: neighborAgent.hostId, providerId: neighborAgent.providerId,
-      workspacePath: neighborAgent.workspacePath, agentSessionId: neighborAgent.control.agentSessionId })
+    const request = vi.mocked(api.schedule.create).mock.calls[0]![0]
+    expect(request).not.toHaveProperty('target')
+    expect(request.mote).toEqual({ target: moteTarget, thread: 'per-occurrence' })
     await vi.waitFor(async () => expect(await fixture!.store.load()).toHaveLength(1))
-    expect((await fixture!.store.load())[0]?.agentSessionId).toBe(neighborAgent.control.agentSessionId)
   })
 })
 
