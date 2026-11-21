@@ -246,7 +246,7 @@ Mote 的新公开 wire 为 `amux://mote/LINK_ID?runtime=RUNTIME`。LINK_ID 是�
 
 已保存的 `amux://mote/ID` 与 `amux://mote/ID/thread/EVENT` 是需要保全的原输入：无 query 时，ID 仍按原 literal `spaceId`、EVENT 按该 Mote 内原 eventId 解码，不按长度、Base58 外形、JSON 形状或路径判断改释为新定位符。旧输入和新地址解析后共用同一原目标与导航 owner，不重写历史 URI、原实体 ID 或工作面；新复制只发行上述不透明 wire。地址关系或原 Runtime 未确认时保留原引用并如实报告，不按同名对象、当前成员、裸 topicId 或其他 Runtime 猜目标。定位符及 URI 不携带访问或输入权限，不建立连接或批准信任；发行、只读解析、原身份保全与导航行为沿[对象地址、分享与方向](../design/behavior/public-control.md#对象地址分享与方向)。
 
-Recall 笔记使用 `amux://recall/note/NOTE_ID`，知识卡使用 `amux://recall/card/NOTE_ID/BLOCK_ID`。各 ID 以 `encodeURIComponent` 编成单个路径段。卡片块 ID 在承载 Note 内唯一。地址沿当前授权的 Notebook owner 确认原文，不含名字、文件路径、日期、query 或 fragment，也不授予访问权限。Desktop 与 `amux app focus --recall URI` 共用原导航入口。Note 内的块引用和 Reading Point 的会话出处仍沿 [Note Markdown 格式](note-markdown.md#recall-知识卡)。
+Recall 笔记使用 `amux://recall/NOTE_ID`，其中的块使用 `amux://recall/NOTE_ID/block/BLOCK_ID`。块 ID 在所属 Note 内唯一，段落、标题和卡片都可以使用同一地址。每个 ID 以 `encodeURIComponent` 编成单个路径段。地址以稳定 ID 定位原文，不附带显示名称、文件路径、query 或 fragment。已分享的 `amux://recall/note/NOTE_ID` 和 `amux://recall/card/NOTE_ID/BLOCK_ID` 继续解析为同一原地址。为避开已发行的 `recall/card/` 路径，Note ID 恰为 `card` 时，其块地址中的 Note 段写作 `%63ard`。Desktop 与 `amux app focus --recall URI` 共用原导航入口，沿当前 Notebook 权限打开；链接不授予访问权限。Note 内部的引用和 Reading Point 的会话出处沿 [Note Markdown 格式](note-markdown.md#recall-知识卡)。
 
 
 群聊使用 `amux://mote-group/GROUP_ID`，其中 GROUP_ID 是按 `encodeURIComponent` 编码的原群 ID。链接在当前 Desktop 连接的本机 Host 读取该群。认证后的本机 Agent 可用 `space.mote.group.directory` 分页读取名称、ID 和 URL；群正文与成员沿各自的原授权读取。Desktop 和 `amux app focus --mote-group URI` 共用原群导航与可见回执。

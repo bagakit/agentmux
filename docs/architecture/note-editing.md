@@ -10,7 +10,7 @@ Note codec 和 Survey Recall 预览共用顶层卡片边界判定。Note 编辑�
 
 
 
-复制地址使用 Core 的对象链接编码。打开链接经 Desktop 的公共导航和 Notebook 的原文件读取确认身份。卡片在原 Note 编辑面完成定位后，才确认卡片可见。已保存卡片的复制也回读原 Note 核对地址；原文修改及写入仍沿 Files owner。
+复制地址使用 Core 的对象链接编码。打开链接经 Desktop 的公共导航和 Notebook 的原文件读取确认身份。Note 块在原编辑面完成定位后，才确认块可见。复制块链接时回读原 Note 核对已保存的地址；原文修改及写入仍沿 Files owner。
 
 ## 文件会话
 

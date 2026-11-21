@@ -24,8 +24,9 @@ follow relationship. Authorship comes from the trusted caller, never body declar
 
 ## Recall object links
 
-Copy a Note as `amux://recall/note/NOTE_ID` or a card as
-`amux://recall/card/NOTE_ID/BLOCK_ID`. The second ID belongs to that Note.
+Copy a Note as `amux://recall/NOTE_ID` or a saved block as
+`amux://recall/NOTE_ID/block/BLOCK_ID`. The block may be a card, heading or paragraph.
+Previously copied Note and card links still resolve to the original address.
 Open either link with `amux app focus --recall URI`, or read its original Markdown
 with `notebook inspect --note NOTE_ID --content`. A link grants no access and
 does not change the original file or send input.
