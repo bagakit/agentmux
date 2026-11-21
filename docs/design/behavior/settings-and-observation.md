@@ -205,6 +205,8 @@ Toolkit 的 Desktop IPC 是原 Workbench 的本地用户通道。执行、配置
 
 Toolkit 可在底栏原图标旁显示短指标。Toolkit Library 保存显示选择。Performance、Phone connection 和自定义工具的底栏指标默认关闭，已有 icon／label 设置保留。Agent observation 始终可在 Built-in 中找到，默认关闭底栏入口。
 
+Phone connection 的设备数开关由原设置 owner 保存，底栏直接消费该偏好。切换设备数显示保留官方脚本定义、执行 revision 与原回执。已确认的保存沿[保存合同](persistence.md#保存合同)返回，Toolkit 的结果刷新有自己的观察回执。
+
 实际显示指标的底栏可成为观察消费者。浮窗和设置中的可见观察继续使用原数据来源。关闭浮窗或隐藏设置释放该视图的观察需求，仍在显示的底栏指标可继续观察。隐藏底栏指标、隐藏工具或取消选择释放相应的底栏观察。原生或公共来源缺测时保留未知，过期读数标明时效，健康能力和原执行回执保留。
 
 Performance 可分别选择本机整机 CPU、物理内存已用比例、Home 卷可用空间，以及指定网卡下载和上传速率。固定 Performance 脚本与公共 metrics 继续提供原观测；网卡间可能重复计流量，网络指标标明所选接口。Phone connection 可选择显示已确认在线、未撤销的设备数。部分连接未知时，已确认在线的正数显示为下限，例如 `1+`。没有确认在线且还有连接未知时，显示缺测。
