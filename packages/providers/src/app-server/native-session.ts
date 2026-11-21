@@ -42,7 +42,7 @@ export function createAppServerNativeSession({ AgentMuxError, normalizeNativeSes
       try {
         const before = await input.stat({ bigint: true })
         if (!before.isFile() || before.dev !== file.device || before.ino !== file.inode) {
-          throw unavailable('The observed native record was replaced before identity could be confirmed.')
+          throw unavailable('The running Agent and its saved history path refer to different files. Keep the original Agent running while the history is recovered.')
         }
         const bytes = Buffer.alloc(64 * 1024 + 1)
         const { bytesRead } = await input.read(bytes, 0, bytes.length, 0)
