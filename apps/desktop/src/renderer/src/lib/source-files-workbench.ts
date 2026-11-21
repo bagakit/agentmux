@@ -193,10 +193,10 @@ export function createSourceFilesWorkbench(ports: {
     sourceFilesWorkspaceMatches(held.workspace, input.workspace) && sameFilesRuntime(held.target, input.target) && held.request.zoneId === input.resource.zoneId
   const readDeleteReply = async (target: SpaceMountSourceTarget, request: Extract<Mutation, { action: 'delete' }>['request'], exactFile?: true) => {
     if (!exactFile) return (await ports.api.call(target, 'file.delete', request)).result
-    const checked = Promise.withResolvers<FileDeleteResult>(), reader = new AbortController()
-    deleteReplyReaders.set(request.operationId, checked.resolve)
+    const checked = new Promise<FileDeleteResult>(resolve => { deleteReplyReaders.set(request.operationId, resolve) })
+    const reader = new AbortController()
     try {
-      return await Promise.race([ports.api.call(target, 'file.delete', request, reader.signal).then(value => value.result), checked.promise])
+      return await Promise.race([ports.api.call(target, 'file.delete', request, reader.signal).then(value => value.result), checked])
     } finally {
       deleteReplyReaders.delete(request.operationId)
       reader.abort() // Only the first reply reader; a confirmed inspection never restarts the producer.
