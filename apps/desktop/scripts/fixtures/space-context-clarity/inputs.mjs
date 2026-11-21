@@ -4,4 +4,10 @@ export const products = [
   'lib/surface-tool-dock.ts'
 ].map(file => 'apps/desktop/src/renderer/src/' + file)
 
-export const fixtures = ['entry.tsx', 'host.css', 'index.html', 'main.cjs', 'inputs.mjs', 'README.md']
+export const fixtures = ['entry.tsx', 'host.css', 'index.html', 'main.cjs', 'knowledge-draft.cjs', 'inputs.mjs', 'README.md']
+
+export const draftProducts = [
+  ...products.slice(0, 2),
+  ...['TopicNavigationPanel', 'TopicKnowledgeDrafts', 'TopicKnowledgeEditor', 'ConfirmationDialog', 'WorkspaceFilesTool', 'TopicFilesTool'].map(name => 'apps/desktop/src/renderer/src/components/' + name + '.tsx'),
+  'apps/desktop/src/renderer/src/styles/overlays.css',
+]

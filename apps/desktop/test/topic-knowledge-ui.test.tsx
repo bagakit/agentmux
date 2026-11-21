@@ -1,15 +1,16 @@
 const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await import("../scripts/lib/fixture-values.mjs"))
 // @vitest-environment happy-dom
-import { act, createElement } from 'react'
+import { act, createElement, useEffect, useState } from 'react'
 import type { Root } from 'react-dom/client'
 import { createClientUiRoot } from './helpers/client-ui-render'
 import { webcrypto } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, readFile, rm, writeFile, access } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, readFile, rm, writeFile, access, rename } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { OrdinaryWorkspaceFiles } from '../../host/src/ordinary-files'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentMuxSpatialStateStore, spatialCatalog } from '@agentmux/core/spatial-state'
-import type { ExecutionHost, TopicKnowledge, TopicKnowledgeSource } from '@agentmux/core'
+import type { ExecutionHost, KnowledgeTopic, TopicKnowledge, TopicKnowledgeResource, TopicKnowledgeSource, TopicKnowledgeWrite } from '@agentmux/core'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -20,6 +21,12 @@ import { TopicKnowledgeOwner } from '@agentmux/host/topic-knowledge'
 import { TopicSearchHistoryOwner } from '@agentmux/host/topic-search-history'
 import { TopicSpatialOwner } from '@agentmux/host/topic-spatial-owner'
 import { TopicKnowledgePanel } from '../src/renderer/src/components/TopicKnowledgePanel'
+import { QuickSwitcher } from '../src/renderer/src/components/QuickSwitcher'
+import { routeWindowShortcut } from '../src/renderer/src/lib/shortcut-registry'
+import { createHostContent } from '../../host/src/content-owner'
+import { AgentMuxError } from '@agentmux/core'
+import { ipcResult, unwrapIpcResult } from '../src/shared/ipc-result'
+import { TopicNavigationPanel } from '../src/renderer/src/components/TopicNavigationPanel'
 import { TopicKnowledgeCapture, TopicKnowledgeEditor } from '../src/renderer/src/components/TopicKnowledgeEditor'
 import { TopicCategoryDialog } from '../src/renderer/src/components/TopicCategoryDialog'
 import { SpaceTopicsTree } from '../src/renderer/src/components/SpaceTopicsTree'
@@ -73,8 +80,8 @@ afterEach(async () => {
   }
   if (failures.length) throw new AggregateError(failures, 'Topic UI fixture cleanup did not complete: ' + failures.map(error => error instanceof Error ? error.message : String(error)).join('; '))
 })
-async function settle(predicate: () => boolean) {
-  for (let i = 0; i < 100 && !predicate(); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+async function settle(predicate: () => boolean, samples = 100) {
+  for (let i = 0; i < samples && !predicate(); i++) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
   expect(predicate()).toBe(true)
 }
 async function mount(component: React.ReactNode) { root = createClientUiRoot(host); await act(async () => root!.render(component)) }
@@ -159,6 +166,9 @@ describe('Knowledge search observations do not take away healthy results', () =>
     expect(host.querySelector('[data-document-path="outcome/disk.md"]')).not.toBeNull()
   })
 })
+function knowledgeResource(workspace: WorkspaceRecord, topic: KnowledgeTopic): TopicKnowledgeResource {
+  return { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path, zoneId: topic.zoneId, zonePath: topic.directoryPath }
+}
 async function entry(owner: TopicKnowledgeOwner, topicId: string, title: string, sources: TopicKnowledgeSource[] = []): Promise<TopicKnowledge> {
   return (await owner.call('topic.knowledge.write', { topicId, entryId: crypto.randomUUID(), title, content: 'Useful original conclusion', form: sources.length ? 'reference' : 'derived', certainty: 'decision', sources, expectedRevision: null })).entry
 }
@@ -435,7 +445,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     expect(host.querySelector('.topic-knowledge-source')?.textContent).toContain('https://example.com/original')
     await click(button('Clear search')); await settle(() => !!host.querySelector('.topic-knowledge-row'))
     expect(field.value).toBe(''); expect(host.querySelector('.topic-knowledge-entry')).toBeNull()
-    expect(api.topics.call).toHaveBeenLastCalledWith('topic.knowledge.ls', { topicId: f.first.topicId, limit: 100 })
+    expect(api.topics.call).toHaveBeenLastCalledWith('topic.knowledge.ls', { topicId: f.first.topicId, limit: 100, includeEntryResources: true })
   })
   it('marks each knowledge source by its destination and keeps the leave glyph for web pages only', async () => {
     const f = await fixture()
@@ -598,12 +608,12 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     await mount(createElement(TopicKnowledgePanel, { workspace: f.workspace, topic: f.topics.find(topic => topic.id === f.first.topicId)! }))
     await settle(() => !!document.querySelector('.topic-knowledge-row'))
     expect(host.textContent).toContain('Hiring principles'); expect(host.textContent).not.toContain('Private other Topic')
-    expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.ls', { topicId: f.first.topicId, limit: 100 })
+    expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.ls', { topicId: f.first.topicId, limit: 100, includeEntryResources: true })
     await click(document.querySelector('.topic-knowledge-row')!)
     await input(document.querySelector<HTMLInputElement>('[aria-label="Search this Topic"]')!, 'No match here')
     await click(button('Search')); await settle(() => host.textContent!.includes('No saved knowledge or text documents match this search.'))
     expect(document.querySelector('.topic-knowledge-entry')).toBeNull()
-    expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.search', { topicId: f.first.topicId, query: 'No match here', limit: 100 })
+    expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.search', { topicId: f.first.topicId, query: 'No match here', limit: 100, includeEntryResources: true })
     await input(document.querySelector<HTMLInputElement>('[aria-label="Search this Topic"]')!, '')
     await settle(() => !!document.querySelector('.topic-knowledge-row'))
     await click(document.querySelector('.topic-knowledge-row')!); await click(button('Edit knowledge'))
@@ -645,7 +655,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     const notebookId = 'source:' + crypto.randomUUID(), library = await api.notebooks.read()
     const registered = await api.notebooks.apply({ expectedRevision: library.revision, operationId: crypto.randomUUID(), change: { kind: 'create', notebookId, name: 'Original notebook' } })
     const notebook: TopicKnowledgeSource = { kind: 'notebook', notebookId }
-    await mount(createElement(TopicKnowledgeEditor, { target: { topicId: f.first.topicId, title: 'Selected source', sources: [source, notebook] }, onClose: () => {}, onSaved: saved }))
+    await mount(createElement(TopicKnowledgeEditor, { target: { topicId: f.first.topicId, expectedResource: knowledgeResource(f.workspace, f.first), title: 'Selected source', sources: [source, notebook] }, onClose: () => {}, onSaved: saved }))
     await settle(() => !!document.querySelector('textarea'))
     await input(document.querySelector<HTMLTextAreaElement>('textarea')!, 'Bounded derived conclusion')
     useAppStore.setState(state => ({ workbenchSpaceSelection: { ...state.workbenchSpaceSelection!, topicId: f.second.topicId, zoneId: f.second.zoneId } }))
@@ -799,7 +809,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     await input(host.querySelector<HTMLInputElement>('[aria-label="Search this Topic"]')!, 'Original')
     await click(button('Search'))
     await settle(() => vi.mocked(api.topics.call).mock.calls.some(call => call[0] === 'topic.knowledge.search') && !host.textContent!.includes('Reading knowledge…'))
-    expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.search', { topicId: f.first.topicId, query: 'Original', limit: 100 })
+    expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.search', { topicId: f.first.topicId, query: 'Original', limit: 100, includeEntryResources: true })
     const searchIndex = vi.mocked(api.topics.call).mock.calls.findLastIndex(([method, params]) => method === 'topic.knowledge.search' && 'query' in params && params.query === 'Original')
     expect(searchIndex).toBeGreaterThanOrEqual(0)
     const receipt = await vi.mocked(api.topics.call).mock.results[searchIndex]!.value as Awaited<ReturnType<typeof f.owner.call<'topic.knowledge.search'>>>
@@ -843,7 +853,7 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     await input(host.querySelector<HTMLInputElement>('[aria-label="Search all Topics"]')!, 'Shared conclusion')
     await click(button('Search'))
     await settle(() => host.querySelectorAll('.topic-knowledge-row').length === 2)
-    expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.search', { query: 'Shared conclusion', limit: 100 })
+    expect(api.topics.call).toHaveBeenCalledWith('topic.knowledge.search', { query: 'Shared conclusion', limit: 100, includeEntryResources: true })
     expect([...host.querySelectorAll('[data-knowledge-topic-id]')].map(row => row.getAttribute('data-knowledge-topic-id')).sort()).toEqual([f.first.topicId, f.second.topicId].sort())
     await click(host.querySelector(`[data-knowledge-topic-id="${f.second.topicId}"]`)!)
     await click(button('Edit knowledge'))
@@ -899,7 +909,802 @@ describe('Topic knowledge UI consumes the real Host content and Core graph owner
     expect(open).not.toHaveBeenCalled()
     await click(button('Edit knowledge')); await settle(() => !!document.querySelector('[role="dialog"]'))
     expect(document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!.value).toBe('[Original note](notes/original.md)')
+    expect(button('Save knowledge').disabled).toBe(false)
+    expect(vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.knowledge.write')).toEqual([])
     expect(api.sessions.stop).not.toHaveBeenCalled()
+  })
+
+})
+
+describe('Desktop Knowledge draft exit', () => {
+  const editor = () => document.querySelector<HTMLElement>('.topic-knowledge-editor')
+  const confirmation = () => Array.from(document.querySelectorAll('[role="dialog"]')).find(dialog =>
+    dialog.querySelector('.confirmation-dialog__title')?.textContent === 'Discard knowledge draft?')
+  const fields = () => ({
+    title: editor()!.querySelector<HTMLInputElement>('input')!,
+    content: editor()!.querySelector<HTMLTextAreaElement>('textarea')!,
+    certainty: editor()!.querySelectorAll<HTMLSelectElement>('select')[1]!,
+    scope: editor()!.querySelectorAll<HTMLInputElement>('input')[1]!,
+  })
+  const values = () => Object.fromEntries(Object.entries(fields()).map(([name, field]) => [name, field.value]))
+  const writes = () => vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.knowledge.write')
+  const fieldEdits = { title: 'Draft title', content: 'Original draft line\nFollow-up', certainty: 'fact', scope: 'My draft scope' }
+  async function typeDraft() {
+    for (const [name, field] of Object.entries(fields())) await input(field, fieldEdits[name as keyof typeof fieldEdits])
+  }
+  async function closeFrom(action: 'Escape' | 'scrim' | 'Cancel') {
+    if (action === 'Cancel') { await click(button('Cancel')); return }
+    if (action === 'Escape') {
+      await act(async () => {
+        const focused = document.activeElement!
+        focused.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      return
+    }
+    const scrim = Array.from(document.querySelectorAll<HTMLElement>('.dialog-scrim[data-state="open"]')).at(-1)!
+    await act(async () => {
+      scrim.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', isPrimary: true, button: 0 }))
+      scrim.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'mouse', isPrimary: true, button: 0 }))
+      scrim.click()
+    })
+  }
+  async function openKnowledge(mode: 'new' | 'edit') {
+    const f = await fixture(), topic = f.topics.find(item => item.id === f.first.topicId)!
+    const initialWorkface = useAppStore.getState()
+    const saved = mode === 'edit' ? await entry(f.owner, topic.id, 'Saved original note') : null
+    const other = await entry(f.owner, f.second.topicId, 'Other topic note')
+    const navigation = (observation: typeof topic | undefined) => createElement(TopicNavigationPanel, {
+      workspace: f.workspace, topic: observation, topics: f.topics, visible: true, selectedTopicId: topic.id, onRevealDirectory: vi.fn(),
+    })
+    await mount(navigation(topic))
+    await click(button('Show Knowledge'))
+    if (saved) {
+      await settle(() => host.querySelector('.topic-knowledge-row') !== null)
+      await click(host.querySelector('.topic-knowledge-row')!)
+    }
+    const launcher = button(saved ? 'Edit knowledge' : 'New knowledge')
+    const reopen = async () => {
+      await act(async () => launcher.focus())
+      await click(launcher)
+      await settle(() => Boolean(editor()?.querySelector('textarea')))
+      await act(async () => new Promise(resolve => setTimeout(resolve, 20)))
+    }
+    await reopen()
+    return { ...f, topic, saved, other, reopen, navigation, initialWorkface, launcher }
+  }
+
+  it.each([
+    { mode: 'new', action: 'Escape' }, { mode: 'new', action: 'scrim' },
+    { mode: 'edit', action: 'Escape' }, { mode: 'edit', action: 'scrim' },
+  ] as const)('keeps the original $mode draft when $action asks to close', async ({ mode, action }) => {
+    const f = await openKnowledge(mode)
+    const before = values()
+    const savedPath = f.saved && join(f.first.directoryPath, 'knowledge', f.saved.entryId + '.json')
+    const originalBytes = savedPath ? await readFile(savedPath, 'utf8') : null
+    expect([...editor()!.querySelectorAll('form label')].map(label => label.firstChild?.textContent))
+      .toEqual(['Title', 'Knowledge', 'Form', 'Status', 'Applies to'])
+    await typeDraft()
+    await act(async () => fields().content.focus())
+    await closeFrom(action)
+    expect(confirmation()?.textContent ?? '').toContain('Discard knowledge draft?')
+    expect(confirmation()?.textContent).toContain(f.topic.title)
+    expect(confirmation()?.textContent).toContain(f.saved?.title ?? 'New knowledge note')
+    await settle(() => document.activeElement === button('Keep editing'))
+    await click(button('Keep editing'))
+    await settle(() => !confirmation())
+    expect(values()).toEqual(fieldEdits)
+
+    await closeFrom('Cancel')
+    await settle(() => document.activeElement === button('Keep editing'))
+    await closeFrom('Escape')
+    await settle(() => !confirmation())
+    expect(values()).toEqual(fieldEdits)
+    await closeFrom('Cancel')
+    await settle(() => document.activeElement === button('Keep editing'))
+    await click(button('Discard draft'))
+    await settle(() => !editor() && !confirmation())
+    expect(writes()).toEqual([])
+    if (savedPath) expect(await readFile(savedPath, 'utf8')).toBe(originalBytes)
+    else await expect(access(join(f.first.directoryPath, 'knowledge'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect((await f.owner.call('topic.knowledge.ls', { topicId: f.second.topicId, limit: 10 })).entries).toEqual([f.other])
+    const after = useAppStore.getState()
+    expect(after.tabs).toBe(f.initialWorkface.tabs)
+    expect(after.workbenchSpaceSelection).toBe(f.initialWorkface.workbenchSpaceSelection)
+    expect(after.sessions).toBe(f.initialWorkface.sessions)
+    expect(after.agentComposerDrafts).toBe(f.initialWorkface.agentComposerDrafts)
+    expect(api.sessions.stop).not.toHaveBeenCalled()
+    await f.reopen()
+    expect(values()).toEqual(before)
+  })
+
+  it.each(['new', 'edit'] as const)('closes unchanged %s and saves only after an explicit submit', async mode => {
+    const f = await openKnowledge(mode)
+    await closeFrom('Cancel')
+    await settle(() => !editor())
+    expect(confirmation()).toBeUndefined()
+    expect(writes()).toEqual([])
+    await f.reopen()
+    await typeDraft()
+    await click(button('Save knowledge'))
+    await act(async () => { await Promise.allSettled([...pendingOwnerCalls]) })
+    await settle(() => !editor())
+    expect(confirmation()).toBeUndefined()
+    expect(writes()).toEqual([['topic.knowledge.write', {
+      topicId: f.topic.id, expectedResource: knowledgeResource(f.workspace, f.first), entryId: f.saved?.entryId ?? expect.any(String), expectedRevision: f.saved?.revision ?? null,
+      ...fieldEdits, form: 'derived', sources: [],
+    }]])
+    const stored = await f.owner.call('topic.knowledge.ls', { topicId: f.topic.id, limit: 10 })
+    expect(stored.entries).toEqual([expect.objectContaining({ ...fieldEdits, topicId: f.topic.id })])
+  })
+
+  it('keeps the captured draft through a missing Topic observation and a newer saved revision', async () => {
+    const f = await openKnowledge('edit'), saved = f.saved!
+    await typeDraft()
+    await closeFrom('Cancel')
+    await settle(() => Boolean(confirmation()))
+    await act(async () => root!.render(f.navigation(undefined)))
+    await settle(() => !editor())
+    expect(confirmation()).toBeUndefined()
+    const newer = (await f.owner.call('topic.knowledge.write', {
+      topicId: saved.topicId, entryId: saved.entryId, expectedRevision: saved.revision, title: saved.title,
+      content: 'Externally updated original', certainty: saved.certainty, form: saved.form, sources: saved.sources,
+    })).entry
+    await act(async () => root!.render(f.navigation({ ...f.topic })))
+    await settle(() => Boolean(confirmation()))
+    expect(confirmation()?.textContent).toContain(saved.title)
+    expect(values()).toEqual(fieldEdits)
+    await click(button('Keep editing'))
+    await click(button('Save knowledge'))
+    await act(async () => { await Promise.allSettled([...pendingOwnerCalls]) })
+    await settle(() => Boolean(editor()?.querySelector('[role="alert"]')))
+    expect(writes()).toEqual([['topic.knowledge.write', expect.objectContaining({
+      topicId: saved.topicId, entryId: saved.entryId, expectedRevision: saved.revision, content: fieldEdits.content,
+    })]])
+    expect(values()).toEqual(fieldEdits)
+    expect((await f.owner.call('topic.knowledge.ls', { topicId: saved.topicId, limit: 10 })).entries).toEqual([newer])
+  })
+})
+
+describe('Desktop Knowledge draft exit through the Files surface', () => {
+  const editor = () => document.querySelector<HTMLElement>('.topic-knowledge-editor')
+  const alert = () => editor()?.querySelector('[role="alert"]')
+  const field = () => editor()!.querySelector<HTMLTextAreaElement>('textarea')!
+  const draft = { title: 'A private draft', content: 'Original first line\nThe latest unsaved draft', scope: 'private applicability' }
+  function Shell0845({ workspace }: { workspace: WorkspaceRecord }) {
+    const [open, setOpen] = useState(false)
+    useEffect(() => {
+      const listener = (event: KeyboardEvent) => {
+        const editable = event.target instanceof HTMLElement && event.target.matches('textarea, input')
+        if (routeWindowShortcut(event, true, editable, { 'quick-switch.toggle': () => { setOpen(value => !value); return true } })) event.preventDefault()
+      }
+      document.addEventListener('keydown', listener, true)
+      return () => document.removeEventListener('keydown', listener, true)
+    }, [])
+    return createElement('div', {},
+      createElement('button', { 'data-later-focus': true }, 'Later chosen focus'),
+      createElement(SpaceTopicsTree, { workspace, icons: {}, onChangeIcon: vi.fn() }),
+      createElement(WorkspaceFilesTool, { workspace, isScratch: true, visible: true }),
+      createElement(QuickSwitcher, { open, onClose: () => setOpen(false) }))
+  }
+  async function start(f: Awaited<ReturnType<typeof fixture>>) {
+    useAppStore.setState({ explorerCollapsed: { [f.workspace.id]: true } })
+    await mount(createElement(Shell0845, { workspace: f.workspace }))
+    await click(button('Show Knowledge'))
+    const launcher = button('New knowledge')
+    await act(async () => launcher.focus())
+    await click(launcher)
+    await settle(() => !!editor()?.querySelector('textarea'))
+    await input(editor()!.querySelectorAll<HTMLInputElement>('input')[0]!, draft.title)
+    await input(field(), draft.content)
+    await input(editor()!.querySelectorAll<HTMLInputElement>('input')[1]!, draft.scope)
+    return { launcher, focusLater: host.querySelector<HTMLButtonElement>('[data-later-focus]')! }
+  }
+  function hold() {
+    let release!: () => void
+    const wait = new Promise<void>(resolve => { release = resolve })
+    return { wait, release }
+  }
+  function writes() {
+    return vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.knowledge.write').map(([, params]) => params)
+  }
+  async function escape(node: Element) {
+    await act(async () => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  }
+  async function scrim() {
+    const node = [...document.querySelectorAll<HTMLElement>('.dialog-scrim[data-state="open"]')].at(-1)!
+    await act(async () => {
+      node.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', isPrimary: true, button: 0 }))
+      node.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'mouse', isPrimary: true, button: 0 }))
+      node.click()
+    })
+  }
+  async function selectTopic(f: Awaited<ReturnType<typeof fixture>>, index: 0 | 1) {
+    const tab = f.tabs[index]!
+    await act(async () => useAppStore.getState().activateTab(f.workspace.id, f.layout.activeGroupId, tab.id))
+    await settle(() => useAppStore.getState().workbenchSpaceSelection?.topicId === tab.topicId)
+  }
+  async function quickSwitch(f: Awaited<ReturnType<typeof fixture>>, index: 0 | 1) {
+    await act(async () => editor()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', metaKey: true, bubbles: true, cancelable: true })))
+    await settle(() => !!document.querySelector('input[aria-label="Search sessions and tabs"]'))
+    const search = document.querySelector<HTMLInputElement>('input[aria-label="Search sessions and tabs"]')!
+    await input(search, 'healthy:' + f.tabs[index]!.topicId)
+    await settle(() => document.querySelectorAll('.quick-switch [role="option"]').length === 1)
+    await act(async () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    await settle(() => useAppStore.getState().workbenchSpaceSelection?.topicId === f.tabs[index]!.topicId)
+  }
+  it.each(['confirmed', 'unknown'] as const)('observes a %s late receipt after exact Chat navigation during save', async outcome => {
+    const f = await fixture(), gate = hold()
+    const { focusLater } = await start(f)
+    const workface = useAppStore.getState()
+    const pending = new Set<Promise<unknown>>()
+    vi.mocked(api.topics.call).mockImplementation((async (method, params) => {
+      if (method !== 'topic.knowledge.write') return f.owner.call(method, params)
+      const original = f.owner.call(method, params)
+      pending.add(original)
+      const result = await original
+      await gate.wait
+      if (outcome === 'unknown') throw new Error('Transport lost the original save receipt')
+      return result
+    }) as typeof api.topics.call)
+    try {
+      await click(button('Save knowledge'))
+      await settle(() => !!editor()?.querySelector('button[disabled]') && pending.size === 1)
+      await act(async () => { await Promise.all(pending) })
+      const [sent] = writes() as { topicId: string; entryId: string }[]
+      const savedPath = join(f.first.directoryPath, 'knowledge', sent!.entryId + '.json')
+      const bytes = await readFile(savedPath, 'utf8')
+      await escape(editor()!)
+      await scrim()
+      expect(button('Cancel').disabled).toBe(true)
+      await click(button('Cancel'))
+      expect(field().value).toBe(draft.content)
+      expect(document.body.textContent).not.toContain('Discard knowledge draft?')
+      await selectTopic(f, 1)
+      const closedDuringSave = !editor()
+      await act(async () => focusLater.focus())
+      expect(document.activeElement).toBe(focusLater)
+      await act(async () => { gate.release(); await new Promise(resolve => setTimeout(resolve, 90)) })
+      const focusAfterReceipt = document.activeElement === focusLater
+      const selectedAfterReceipt = useAppStore.getState().workbenchSpaceSelection?.topicId
+      await selectTopic(f, 0)
+      if (outcome === 'unknown') await settle(() => alert()?.textContent?.includes('Save outcome is unknown') === true)
+      const restored = Boolean(editor())
+      const after = useAppStore.getState()
+      expect(after.agentComposerDrafts).toBe(workface.agentComposerDrafts)
+      expect(after.sessions).toBe(workface.sessions)
+      expect(api.sessions.stop).not.toHaveBeenCalled()
+      expect(writes()).toHaveLength(1)
+      expect(await readFile(savedPath, 'utf8')).toBe(bytes)
+      expect((await f.owner.call('topic.knowledge.ls', { topicId: f.second.topicId, limit: 10 })).entries).toEqual([])
+      expect(closedDuringSave).toBe(true)
+      expect(focusAfterReceipt).toBe(true)
+      expect(selectedAfterReceipt).toBe(f.second.topicId)
+      expect(restored).toBe(outcome === 'unknown')
+      if (outcome === 'unknown') expect(field().value).toBe(draft.content)
+    } finally { gate.release() }
+  })
+
+  it.each(['check', 'discard', 'edit'] as const)('uses %s on a committed create with a missing receipt without writing again', async action => {
+    const f = await fixture(), { launcher } = await start(f)
+    let attempt = 0
+    vi.mocked(api.topics.call).mockImplementation((async (method, params) => {
+      if (method !== 'topic.knowledge.write') return f.owner.call(method, params)
+      attempt += 1
+      const result = await f.owner.call(method, params)
+      if (attempt === 1) throw new Error('Transport lost the original save receipt')
+      return result
+    }) as typeof api.topics.call)
+    await click(button('Save knowledge'))
+    await settle(() => alert()?.textContent?.includes('Save outcome is unknown') === true)
+    const [sent] = writes() as { topicId: string; entryId: string }[]
+    const path = join(f.first.directoryPath, 'knowledge', sent!.entryId + '.json')
+    const bytes = await readFile(path, 'utf8')
+    await act(async () => field().focus())
+    await escape(field())
+    await settle(() => document.body.textContent?.includes('Discard knowledge draft?') === true)
+    expect(document.body.textContent).toContain('The earlier save may already have taken effect.')
+    await click(button('Keep editing'))
+    expect(field().value).toBe(draft.content)
+    expect(editor()!.textContent).not.toContain('Save knowledge')
+    const laterContent = 'Edited after the save response was lost'
+    if (action === 'edit') await input(field(), laterContent)
+    if (action !== 'discard') await click(button('Check saved entry'))
+    else {
+      await click(button('Cancel'))
+      await click(button('Discard draft'))
+    }
+    await act(async () => { await Promise.allSettled([...pendingOwnerCalls]) })
+    expect(writes(), 'Check must only read the original entry').toHaveLength(1)
+    const reads = vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.knowledge.read')
+    expect(reads).toEqual(action === 'discard' ? [] : [['topic.knowledge.read', {
+      topicId: sent.topicId, entryId: sent.entryId, expectedResource: knowledgeResource(f.workspace, f.first)
+    }]])
+    if (action !== 'discard') {
+      await settle(() => editor()?.textContent?.includes('The original save is still unconfirmed.') === true)
+      expect(field().value).toBe(action === 'edit' ? laterContent : draft.content)
+      await click(button('Use saved entry'))
+    }
+    if (action === 'edit') {
+      await settle(() => editor()?.textContent?.includes('Your newer edits are still here.') === true)
+      expect(field().value).toBe(laterContent)
+      expect(await readFile(path, 'utf8')).toBe(bytes)
+      const { entry: originalSave } = await f.owner.call('topic.knowledge.read', { topicId: sent.topicId, entryId: sent.entryId })
+      await click(button('Save knowledge'))
+      await settle(() => !editor())
+      expect(writes()[1]).toEqual(expect.objectContaining({ topicId: sent.topicId, entryId: sent.entryId,
+        expectedRevision: originalSave!.revision, content: laterContent }))
+      const { entry: updated } = await f.owner.call('topic.knowledge.read', { topicId: sent.topicId, entryId: sent.entryId })
+      expect(updated?.content).toBe(laterContent)
+    } else {
+      await settle(() => !editor())
+      expect(await readFile(path, 'utf8')).toBe(bytes)
+    }
+  })
+
+  it('allows a new explicit save only after checking that an unknown create is still absent', async () => {
+    const f = await fixture()
+    await start(f)
+    let writeCount = 0
+    vi.mocked(api.topics.call).mockImplementation((async (method, params) => {
+      if (method === 'topic.knowledge.write' && ++writeCount === 1) throw new Error('The save response is unknown')
+      return f.owner.call(method, params)
+    }) as typeof api.topics.call)
+    await click(button('Save knowledge'))
+    await settle(() => alert()?.textContent?.includes('Save outcome is unknown') === true)
+    await click(button('Check saved entry'))
+    await settle(() => editor()?.textContent?.includes('The original entry still shows the previous revision') === true)
+    expect(writes()).toHaveLength(1)
+    expect(field().value).toBe(draft.content)
+    await click(button('Save knowledge'))
+    await settle(() => !editor())
+    expect(writes()).toHaveLength(2)
+    expect(writes()[0]).toEqual(writes()[1])
+    expect((await f.owner.call('topic.knowledge.ls', { topicId: f.first.topicId, limit: 10 })).entries).toHaveLength(1)
+  })
+
+  it('observes a pre-commit refusal after the real Quick Switch changes the Topic', async () => {
+    const f = await fixture(), gate = hold()
+    await start(f)
+    vi.mocked(api.topics.call).mockImplementation((async (method, params) => {
+      if (method !== 'topic.knowledge.write') return f.owner.call(method, params)
+      await gate.wait
+      throw new AgentMuxError('The original transport refused before execution', 'TOPIC_WORKSPACE_UNAVAILABLE')
+    }) as typeof api.topics.call)
+    try {
+      await click(button('Save knowledge'))
+      await settle(() => writes().length === 1 && button('Cancel').disabled)
+      await quickSwitch(f, 1)
+      expect(editor()).toBeNull()
+      await act(async () => { gate.release(); await new Promise(resolve => setTimeout(resolve, 80)) })
+      await selectTopic(f, 0)
+      await settle(() => alert()?.textContent?.includes('refused before execution') === true)
+      const stored = await f.owner.call('topic.knowledge.ls', { topicId: f.first.topicId, limit: 10 })
+      expect(stored.entries).toEqual([])
+      expect(field().value).toBe(draft.content)
+      expect(button('Save knowledge').disabled).toBe(false)
+      expect(editor()!.textContent).not.toContain('Check saved entry')
+    } finally { gate.release() }
+  })
+
+  it('restores the original dirty draft after a Category scope switch', async () => {
+    const f = await fixture()
+    await start(f)
+    const category = host.querySelector<HTMLElement>('[data-space-nav="topic-category:' + f.category.categoryId + '"]')!
+    expect(category).not.toBeNull()
+    await click(category)
+    await settle(() => useAppStore.getState().workbenchSpaceSelection?.spaceId === f.category.spaceId)
+    expect(host.querySelector('[aria-label="Search all Topics"]')).not.toBeNull()
+    expect(editor()).toBeNull()
+    await selectTopic(f, 0)
+    expect(editor()?.querySelector('textarea')?.value ?? '').toBe(draft.content)
+    expect(writes()).toEqual([])
+  })
+
+  it('observes the true Host scope rejection when the original Workspace ID claims another Host', async () => {
+    const f = await fixture()
+    await start(f)
+    const path = join(f.workspace.path, '..', 'private-content-config.json')
+    const replacement = { ...f.workspace, hostId: 'other-host-in-isolated-fixture' }
+    await writeFile(path, JSON.stringify({ workspaces: [replacement] }))
+    const hostPorts = createHostContent({ configurationPath: path, spatial: f.state })
+    vi.mocked(api.topics.call).mockImplementation(async (method, params) => {
+      const receipt = await ipcResult(() => hostPorts.topics!.call(method, params))
+      return unwrapIpcResult(structuredClone(receipt))
+    })
+    await click(button('Save knowledge'))
+    await settle(() => !!alert()?.textContent?.includes('Use the original local Topics content workspace'))
+    expect(field().value).toBe(draft.content)
+    expect(editor()?.textContent).not.toContain('Check saved entry')
+    expect(writes()).toHaveLength(1)
+    expect((await f.owner.call('topic.knowledge.ls', { topicId: f.first.topicId, limit: 10 })).entries).toEqual([])
+    await writeFile(path, JSON.stringify({ workspaces: [f.workspace] }))
+    await click(button('Save knowledge'))
+    await settle(() => !editor())
+    expect(writes()).toHaveLength(2)
+    expect(writes()[0]).toEqual(writes()[1])
+    expect((await f.owner.call('topic.knowledge.ls', { topicId: f.first.topicId, limit: 10 })).entries)
+      .toEqual([expect.objectContaining({ title: draft.title, content: draft.content })])
+  })
+
+  it.each(['read', 'write'] as const)('refuses a bound %s after rebinding the same IDs to a second physical root', async action => {
+    const f = await fixture()
+    await start(f)
+    const configurationPath = join(f.workspace.path, '..', 'rebound-knowledge.json')
+    const configure = (workspace: WorkspaceRecord) => writeFile(configurationPath, JSON.stringify({ workspaces: [workspace] }))
+    await configure(f.workspace)
+    const owner = createHostContent({ configurationPath, spatial: f.state }).topics!
+    const original = (await owner.call('topic.inspect', { topicId: f.first.topicId })).topic!
+    const expectedResource = knowledgeResource(f.workspace, original)
+    const errors: string[] = []
+    let loseInitialWrite = action === 'read'
+    vi.mocked(api.topics.call).mockImplementation(async (method, params) => {
+      if (method === 'topic.knowledge.write' && loseInitialWrite) {
+        loseInitialWrite = false
+        throw new Error('Transport ended without any outcome')
+      }
+      const receipt = await ipcResult(() => owner.call(method, params))
+      try { return unwrapIpcResult(structuredClone(receipt)) }
+      catch (cause) { errors.push((cause as { code: string }).code); throw cause }
+    })
+    if (action === 'read') {
+      await click(button('Save knowledge'))
+      await settle(() => alert()?.textContent?.includes('Save outcome is unknown') === true)
+    }
+    const other = { ...f.workspace, path: join(f.workspace.path, '..', 'other-original', 'scratch') }
+    await mkdir(other.path, { recursive: true })
+    other.path = await realpath(other.path)
+    await configure(other)
+    const rebound = (await owner.call('topic.create', { topicId: original.topicId, title: 'Other physical Topic' })).topic
+    expect(rebound.topicId).toBe(original.topicId)
+    expect(rebound.zoneId).not.toBe(original.zoneId)
+    expect(rebound.directoryPath).not.toBe(original.directoryPath)
+    // Place identical saved text at B only for the ambiguous read scenario.
+    const priorWrite = writes()[0] as TopicKnowledgeWrite | undefined
+    const otherDirectory = join(rebound.directoryPath, 'knowledge')
+    const otherPath = priorWrite && join(otherDirectory, priorWrite.entryId + '.json')
+    let originalBytes: string | undefined
+    if (priorWrite && otherPath) {
+      const { expectedResource: _bound, ...unbound } = priorWrite
+      await owner.call('topic.knowledge.write', unbound)
+      originalBytes = await readFile(otherPath, 'utf8')
+    }
+    expect(useAppStore.getState().config?.workspaces[0]?.path).toBe(f.workspace.path)
+    await click(button(action === 'read' ? 'Check saved entry' : 'Save knowledge'))
+    await settle(() => !editor() || !!alert())
+    if (otherPath) expect(await readFile(otherPath, 'utf8')).toBe(originalBytes)
+    else await expect(access(otherDirectory), 'The replacement root must not receive even a new knowledge directory').rejects.toMatchObject({ code: 'ENOENT' })
+    expect(Boolean(editor()), 'A different physical root must not confirm the original draft').toBe(true)
+    expect(field().value).toBe(draft.content)
+    expect(errors).toEqual(['TOPIC_KNOWLEDGE_RESOURCE_UNCONFIRMED'])
+    expect(writes()).toHaveLength(1)
+    await configure(f.workspace)
+    const sent = writes()[0] as TopicKnowledgeWrite
+    expect(sent.expectedResource).toEqual(expectedResource)
+    const exact = { topicId: sent.topicId, entryId: sent.entryId, expectedResource }
+    expect(await owner.call('topic.knowledge.read', exact)).toEqual({ entry: null, resource: expectedResource })
+    if (action === 'read') {
+      await click(button('Check saved entry'))
+      await settle(() => editor()?.textContent?.includes('The original entry still shows the previous revision') === true)
+      expect(writes()).toHaveLength(1)
+    }
+    await click(button('Save knowledge'))
+    await settle(() => !editor())
+    expect(writes()).toHaveLength(2)
+    expect(writes()[1]).toEqual(sent)
+    const saved = await owner.call('topic.knowledge.read', exact)
+    expect(saved.resource).toEqual(expectedResource)
+    expect(saved.entry?.content).toBe(draft.content)
+    expect(await readFile(join(original.directoryPath, 'knowledge', sent.entryId + '.json'), 'utf8')).not.toContain('expectedResource')
+  })
+
+  it('checks the original Zone and physical directory even when the Workspace root still matches', async () => {
+    const f = await fixture()
+    const original = knowledgeResource(f.workspace, f.first)
+    for (const expectedResource of [{ ...original, zoneId: f.second.zoneId }, { ...original, zonePath: f.second.directoryPath }]) {
+      const location = { topicId: f.first.topicId, entryId: mintObjectId(), expectedResource }
+      await expect(f.owner.call('topic.knowledge.read', location)).rejects.toMatchObject({ code: 'TOPIC_KNOWLEDGE_RESOURCE_UNCONFIRMED' })
+      await expect(f.owner.call('topic.knowledge.write', {
+        ...location, expectedRevision: null, title: 'Wrong location', content: '', form: 'derived', certainty: 'proposal', sources: []
+      })).rejects.toMatchObject({ code: 'TOPIC_KNOWLEDGE_RESOURCE_UNCONFIRMED' })
+    }
+    await expect(access(join(f.first.directoryPath, 'knowledge'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(access(join(f.second.directoryPath, 'knowledge'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('allows a corrected draft after a public validation refusal before any write', async () => {
+    const f = await fixture()
+    await start(f)
+    const configurationPath = join(f.workspace.path, '..', 'invalid-knowledge-input.json')
+    await writeFile(configurationPath, JSON.stringify({ workspaces: [f.workspace] }))
+    const owner = createHostContent({ configurationPath, spatial: f.state }).topics!
+    const errors: string[] = []
+    vi.mocked(api.topics.call).mockImplementation(async (method, params) => {
+      const receipt = await ipcResult(() => owner.call(method, params))
+      try { return unwrapIpcResult(structuredClone(receipt)) }
+      catch (cause) { errors.push((cause as { code: string }).code); throw cause }
+    })
+    const scope = editor()!.querySelectorAll<HTMLInputElement>('input')[1]!
+    await input(scope, 'x'.repeat(4097))
+    await click(button('Save knowledge'))
+    await settle(() => !!alert())
+    expect(errors).toEqual(['INVALID_CONTROL_REQUEST'])
+    expect(alert()?.textContent).toContain('Applies to must be text of at most 4096 characters')
+    await expect(access(join(f.first.directoryPath, 'knowledge'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(field().value).toBe(draft.content)
+    await input(scope, 'Corrected scope')
+    const save = [...editor()!.querySelectorAll('button')].find(item => item.textContent === 'Save knowledge')
+    expect(save?.disabled === false, 'A proven before-write validation failure must allow a corrected explicit submission').toBe(true)
+    await click(save!)
+    await settle(() => !editor())
+    expect(writes()).toHaveLength(2)
+    expect(vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.knowledge.read')).toEqual([])
+    const entries = (await owner.call('topic.knowledge.ls', { topicId: f.first.topicId, limit: 10 })).entries
+    expect(entries).toEqual([expect.objectContaining({ content: draft.content, scope: 'Corrected scope' })])
+  })
+
+  it('keeps the more recent edit of the same entry when the earlier check returns late', async () => {
+    const f = await fixture(), reread = hold()
+    await start(f)
+    let initialWrite = true
+    let rereadTaken: TopicKnowledge | null = null
+    vi.mocked(api.topics.call).mockImplementation((async (method, params) => {
+      const result = await f.owner.call(method, params)
+      if (method === 'topic.knowledge.write' && initialWrite) {
+        initialWrite = false
+        throw new Error('Lost original write receipt')
+      }
+      if (method === 'topic.knowledge.read' && !rereadTaken) {
+        rereadTaken = (result as { entry: TopicKnowledge }).entry
+        await reread.wait
+      }
+      return result
+    }) as typeof api.topics.call)
+    try {
+      await click(button('Save knowledge'))
+      await settle(() => alert()?.textContent?.includes('Save outcome is unknown') === true)
+      const sent = writes()[0] as TopicKnowledgeWrite
+      await click(button('Check saved entry'))
+      await settle(() => rereadTaken !== null)
+      await quickSwitch(f, 1)
+      expect(editor()).toBeNull()
+      const category = host.querySelector<HTMLElement>('[data-space-nav="topic-category:' + f.category.categoryId + '"]')!
+      await click(category)
+      await settle(() => useAppStore.getState().workbenchSpaceSelection?.spaceId === f.category.spaceId)
+      const query = host.querySelector<HTMLInputElement>('input[aria-label="Search all Topics"]')!
+      await input(query, draft.title)
+      await act(async () => query.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+      await settle(() => host.querySelector('.topic-knowledge-row') !== null)
+      const row = [...host.querySelectorAll<HTMLButtonElement>('.topic-knowledge-row')].find(node => node.textContent?.includes(draft.title))!
+      await click(row)
+      await click(button('Edit knowledge'))
+      const later = 'Newer text entered in the All Topics editor for the same actual entry'
+      await input(field(), later)
+      await act(async () => field().focus())
+      const laterFocus = document.activeElement
+      await act(async () => { reread.release(); await new Promise(resolve => setTimeout(resolve, 120)) })
+      const survivingText = field().value
+      const focusKept = document.activeElement === laterFocus
+      expect(writes()).toHaveLength(1)
+      expect(survivingText).toBe(later)
+      expect(focusKept).toBe(true)
+      await click(button('Save knowledge'))
+      await settle(() => !editor())
+      const { entry } = await f.owner.call('topic.knowledge.read', { topicId: sent.topicId, entryId: sent.entryId })
+      const reads = vi.mocked(api.topics.call).mock.calls.filter(([method]) => method === 'topic.knowledge.read')
+      expect(writes()).toHaveLength(2)
+      expect(writes()[1]).toMatchObject({ topicId: sent.topicId, entryId: sent.entryId, expectedRevision: rereadTaken!.revision })
+      expect(reads).toEqual([['topic.knowledge.read', { topicId: sent.topicId, entryId: sent.entryId,
+        expectedResource: knowledgeResource(f.workspace, f.first) }]])
+      expect(entry?.content).toBe(later)
+    } finally { reread.release() }
+  })
+
+  it('does not attest a dropped submission using identical content from another writer', async () => {
+    const f = await fixture()
+    await start(f)
+    const configurationPath = join(f.workspace.path, '..', 'independent-writer-config.json')
+    await writeFile(configurationPath, JSON.stringify({ workspaces: [f.workspace] }))
+    const owner = createHostContent({ configurationPath, spatial: f.state }).topics!
+    const publicCalls: Array<{ method: string; params: unknown; enteredHost: boolean }> = []
+    vi.mocked(api.topics.call).mockImplementation(async (method, params) => {
+      const enteredHost = method !== 'topic.knowledge.write'
+      publicCalls.push({ method, params, enteredHost })
+      if (!enteredHost) throw new Error('The isolated transport ended before this submission reached the Host')
+      return unwrapIpcResult(structuredClone(await ipcResult(() => owner.call(method, params))))
+    })
+    await click(button('Save knowledge'))
+    await settle(() => alert()?.textContent?.includes('Save outcome is unknown') === true)
+    const sent = writes()[0] as TopicKnowledgeWrite
+    const exact = { topicId: sent.topicId, entryId: sent.entryId, expectedResource: sent.expectedResource! }
+    expect(await owner.call('topic.knowledge.read', exact)).toEqual({ entry: null, resource: exact.expectedResource })
+    expect(sent.expectedRevision).toBeNull()
+    const authoredElsewhere = await owner.call('topic.knowledge.write', structuredClone(sent))
+    const record = authoredElsewhere.entry
+    const bytesPath = join(exact.expectedResource.zonePath,'knowledge',sent.entryId+'.json')
+    const bytes = await readFile(bytesPath,'utf8')
+    expect(record.content).toBe(sent.content)
+    expect(record.revision).not.toBe(sent.expectedRevision)
+    expect(authoredElsewhere.resource).toEqual(exact.expectedResource)
+    await click(button('Check saved entry'))
+    await settle(() => !editor() || !/Checking…/.test(editor()!.textContent ?? ''))
+    const dialogClosed = !editor()
+    const bytesUnchangedByCheck = bytes === await readFile(bytesPath, 'utf8')
+    expect(publicCalls.filter(p => p.method==='topic.knowledge.write').map(p=>p.enteredHost)).toEqual([false])
+    expect(publicCalls.filter(p => p.method==='topic.knowledge.read')).toEqual([{ method:'topic.knowledge.read', params:exact, enteredHost:true }])
+    expect(bytesUnchangedByCheck).toBe(true)
+    expect(dialogClosed,'Matching resource content from a separate real write cannot attest the dropped original submission').toBe(false)
+    expect(editor()?.textContent).toContain('The original save is still unconfirmed.')
+    expect(field().value).toBe(draft.content)
+    await click(button('Use saved entry'))
+    await settle(() => !editor())
+    expect(publicCalls.filter(call => call.method === 'topic.knowledge.write')).toHaveLength(1)
+  })
+
+  it('does not edit a retained old result using a newly rebound physical Topic', async () => {
+    const f = await fixture(), held = hold()
+    const configurationPath = join(f.workspace.path, '..', 'independent-old-result-config.json')
+    const configure = (workspace: WorkspaceRecord) => writeFile(configurationPath, JSON.stringify({ workspaces: [workspace] }))
+    await configure(f.workspace)
+    const owner = createHostContent({ configurationPath, spatial: f.state }).topics!
+    const a = (await owner.call('topic.inspect', { topicId:f.first.topicId })).topic!
+    const seed = {topicId:a.topicId, entryId:mintObjectId(), title:'Original A retained result', content:'Original A content with the same on-disk revision on B',
+      expectedRevision:null, form:'derived', certainty:'fact', sources:[]} as const
+    const original = (await owner.call('topic.knowledge.write', {...seed,sources:[]})).entry
+    const aFile = join(a.directoryPath,'knowledge',seed.entryId+'.json')
+    const originalBytes = await readFile(aFile,'utf8')
+    const alternate = {...f.workspace, path:join(f.workspace.path, '..', 'later-root', 'scratch')}
+    await mkdir(alternate.path,{recursive:true})
+    alternate.path = await realpath(alternate.path)
+    await configure(alternate)
+    const b = (await owner.call('topic.create', {topicId:a.topicId,title:'Replacement B with same Topic ID'})).topic
+    const bDirectory = join(b.directoryPath,'knowledge'), bFile = join(bDirectory,seed.entryId+'.json')
+    await mkdir(bDirectory,{recursive:true}); await writeFile(bFile,originalBytes)
+    const other = (await owner.call('topic.knowledge.read',{topicId:b.topicId,entryId:seed.entryId})).entry!
+    expect(a.topicId).toBe(b.topicId)
+    expect(a.zoneId).not.toBe(b.zoneId)
+    expect(a.directoryPath).not.toBe(b.directoryPath)
+    expect(other.revision).toBe(original.revision)
+    const scratch = new ScratchTopics()
+    const bTopics = await scratch.list(alternate)
+    const bSpatial = (await f.state.read())!
+    await configure(f.workspace)
+    let onB = false, pendingB = false
+    vi.mocked(api.scratch.listTopics).mockImplementation(() => scratch.list(onB ? alternate : f.workspace))
+    vi.mocked(api.scratch.readTopic).mockImplementation((_workspace, id) => scratch.read(onB ? alternate : f.workspace, id))
+    const writesToHost: unknown[] = []
+    vi.mocked(api.topics.call).mockImplementation(async (method,params) => {
+      if (onB && method==='topic.knowledge.ls') { pendingB=true; await held.wait }
+      if (method==='topic.knowledge.write') writesToHost.push(params)
+      return unwrapIpcResult(structuredClone(await ipcResult(()=>owner.call(method,params))))
+    })
+    useAppStore.setState({explorerCollapsed:{[f.workspace.id]:true}})
+    await mount(createElement(Shell0845,{workspace:f.workspace}))
+    await click(button('Show Knowledge'))
+    const findRow = () => [...host.querySelectorAll<HTMLButtonElement>('.topic-knowledge-row')].find(row=>row.textContent?.includes(seed.title))
+    await settle(()=>Boolean(findRow()))
+    try {
+      onB=true
+      await configure(alternate)
+      await act(async () => {
+        const store=useAppStore.getState()
+        useAppStore.setState({config:{...store.config!,workspaces:[alternate]},spaceZoneBindings:desktopBindingsFromSpatial(bSpatial.graph),
+          scratchTopicSnapshots:{[alternate.id]:{scope:scratchTopicsScope(alternate),revision:1,reading:false,error:null,topics:bTopics}},
+          workbenchSpaceSelection:{...store.workbenchSpaceSelection!,zoneId:b.zoneId}})
+        root!.render(createElement(Shell0845,{workspace:alternate}))
+      })
+      await settle(()=>pendingB && host.textContent!.includes('Last confirmed:') && Boolean(findRow()))
+      await click(findRow()!)
+      await click(button('Edit knowledge'))
+      await settle(() => Boolean(editor()))
+      expect(field().value).toBe(seed.content)
+      if (editor()) {
+        await input(field(),'User edited the still-marked last confirmed row from A')
+        const save=[...editor()!.querySelectorAll('button')].find(node=>node.textContent==='Save knowledge')
+        if (save && !save.disabled) { await click(save); await settle(()=>!editor()||!!alert()) }
+      }
+      const afterB = await readFile(bFile,'utf8')
+      const afterA = await readFile(aFile,'utf8')
+      expect(afterA).toBe(originalBytes)
+      expect(afterB,'Editing the last confirmed A row must not write replacement B before B listing returns').toBe(originalBytes)
+      expect(writesToHost).toEqual([expect.objectContaining({ expectedResource: knowledgeResource(f.workspace, a) })])
+      expect(field().value).toBe('User edited the still-marked last confirmed row from A')
+      await click(button('Cancel'))
+      await click(button('Discard draft'))
+      await settle(() => !editor())
+      held.release()
+      const listingB = await owner.call('topic.knowledge.ls', { topicId: b.topicId, includeEntryResources: true })
+      expect(listingB.entryResources, JSON.stringify(listingB)).toContainEqual({ topicId: b.topicId, resource: knowledgeResource(alternate, b) })
+      const category = host.querySelector<HTMLElement>('[data-space-nav="topic-category:' + f.category.categoryId + '"]')!
+      await click(category)
+      const allTopics = () => host.querySelector<HTMLInputElement>('input[aria-label="Search all Topics"]')
+      await settle(() => Boolean(allTopics()))
+      await input(allTopics()!, seed.title)
+      await act(async () => allTopics()!.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+      await settle(() => Boolean(findRow()), 300)
+      await click(findRow()!)
+      await click(button('Edit knowledge'))
+      await input(field(), 'User selected and changed B after its original listing returned')
+      await click(button('Save knowledge'))
+      await settle(() => !editor())
+      expect(writesToHost).toHaveLength(2)
+      expect(writesToHost[1]).toMatchObject({ expectedResource: knowledgeResource(alternate, b) })
+      expect(await readFile(aFile, 'utf8')).toBe(originalBytes)
+      expect(JSON.parse(await readFile(bFile, 'utf8')).content).toBe('User selected and changed B after its original listing returned')
+    } finally { held.release() }
+  })
+
+  it('never writes an alternate same-ID directory after the original file owner is held', async () => {
+    const f = await fixture(), gate = hold(), enteredFiles = hold()
+    const configurationPath = join(f.workspace.path, '..', 'workspace-files-race.json')
+    await writeFile(configurationPath, JSON.stringify({ workspaces: [f.workspace] }))
+    const files = new OrdinaryWorkspaceFiles({ helperPath: join(import.meta.dirname, '../resources/bin/agentmux-workspace-move') })
+    const owner = createHostContent({ configurationPath, spatial: f.state, files }).topics!
+    const actualWrite = files.write.bind(files)
+    const fileCalls: { scope: string; path: string }[] = []
+    vi.spyOn(files, 'write').mockImplementation(async (workspace, input, context) => {
+      fileCalls.push({ scope: workspace.path, path: input.path })
+      enteredFiles.release()
+      await gate.wait
+      return actualWrite(workspace, input, context)
+    })
+    const exact = { topicId: f.first.topicId, entryId: mintObjectId(), expectedResource: knowledgeResource(f.workspace, f.first) }
+    const input = { ...exact, expectedRevision: null, title: 'Original draft', content: 'Original content',
+      form: 'derived' as const, certainty: 'fact' as const, sources: [] }
+    const pending = owner.call('topic.knowledge.write', input).catch(error => error)
+    const original = f.first.directoryPath, moved = join(f.workspace.path, '..', 'held-original-topic')
+    const alternate = join(f.workspace.path, basename(original))
+    try {
+      await enteredFiles.wait
+      await rename(original, moved)
+      await mkdir(join(alternate, 'knowledge'), { recursive: true })
+      await writeFile(join(alternate, 'topic.md'), '# Later topic in same Scratch root\n')
+      gate.release()
+      await pending
+      expect(await access(join(alternate, 'knowledge', exact.entryId + '.json')).then(() => true, () => false),
+        'The alternate physical directory received the original knowledge write').toBe(false)
+      expect(fileCalls).toEqual([{ scope: join(original, 'knowledge'), path: exact.entryId + '.json' }])
+      await rename(alternate, join(f.workspace.path, '..', 'held-alternate-topic'))
+      await rename(moved, original)
+      expect(await owner.call('topic.knowledge.read', exact)).toEqual({ entry: null, resource: exact.expectedResource })
+      const saved = await owner.call('topic.knowledge.write', input)
+      expect(saved.entry.content).toBe(input.content)
+    } finally { gate.release(); await pending }
+  })
+
+  it('does not return an empty read receipt if the original Topic disappears during verification', async () => {
+    const f = await fixture(), checked = hold(), gate = hold()
+    const inspectOriginal = TopicSpatialOwner.prototype.inspect
+    vi.spyOn(TopicSpatialOwner.prototype, 'inspect').mockImplementationOnce(async function (this: TopicSpatialOwner, topic) {
+      const observation = await inspectOriginal.call(this, topic)
+      checked.release()
+      await gate.wait
+      return observation
+    })
+    const expectedResource = knowledgeResource(f.workspace, f.first)
+    const read = { topicId: f.first.topicId, entryId: mintObjectId(), expectedResource }
+    const result = f.owner.call('topic.knowledge.read', read).then(value => ({ value }), error => ({ error }))
+    const original = f.first.directoryPath
+    const moved = join(f.workspace.path, '..', 'missing-original-topic')
+    try {
+      await checked.wait
+      await rename(original, moved)
+      gate.release()
+      expect(await result, 'A vanished bound Topic must never confirm an empty original entry').toMatchObject({ error: { code: 'TOPIC_KNOWLEDGE_RESOURCE_UNCONFIRMED' } })
+      await rename(moved, original)
+      expect(await f.owner.call('topic.knowledge.read', read)).toEqual({ entry: null, resource: expectedResource })
+    } finally { gate.release(); await result }
+  })
+
+  it('rejects a contradictory directory on the same original Core Zone', async () => {
+    const f = await fixture(), state = (await f.state.read())!
+    await f.state.commit({ expectedRevision: state.revision, graph: { ...state.graph, zones: state.graph.zones.map(zone =>
+      zone.zoneId === f.first.zoneId ? { ...zone, directoryPath: f.second.directoryPath } : zone) } })
+    const read = { topicId: f.first.topicId, entryId: mintObjectId(), expectedResource: knowledgeResource(f.workspace, f.first) }
+    await expect(f.owner.call('topic.knowledge.read', read)).rejects.toMatchObject({ code: 'TOPIC_KNOWLEDGE_RESOURCE_UNCONFIRMED' })
+    await expect(f.owner.call('topic.knowledge.write', { ...read, title: 'Unconfirmed resource', content: '',
+      expectedRevision: null, form: 'derived', certainty: 'fact', sources: [] })).rejects.toMatchObject({ code: 'TOPIC_KNOWLEDGE_RESOURCE_UNCONFIRMED' })
+    await expect(access(join(f.first.directoryPath, 'knowledge'))).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(access(join(f.second.directoryPath, 'knowledge'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
 })

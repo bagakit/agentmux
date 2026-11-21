@@ -25,6 +25,18 @@ The short mixed reader also submits alpha, keeps its confirmed selected source
 after beta fails, and checks that the entire Last confirmed count/query/scope
 metadata line remains visible beside the real reader, not merely in hidden DOM.
 
+`--knowledge-draft` runs native Escape and scrim clicks for New and Edit, then
+continues the original draft, discards deliberately, reopens, and submits an
+explicit Save. It captures wide light and narrow dark confirmation frames plus
+the restored editor. It also captures an unknown save in both themes and its
+local discard confirmation. It then checks the exact resource without repeating the write,
+captures the still-unconfirmed original save when the content matches, and explicitly adopts the saved entry.
+It captures a temporarily unconfirmed original location and a correctable scope
+refusal and verifies an explicit save after correcting the field.
+This mode uses protocol-validated in-memory save receipts.
+The Desktop Topic UI tests separately use the original Host with isolated disk
+for zero-write, successful-save and revision-conflict checks.
+
 The optional first argument names a new, empty evidence directory. By default,
 each independent round is stored under the ignored local
 `.bagakit/feature-tracker/space-context-clarity/capture-*` directory. Failed

@@ -2,7 +2,7 @@ import { fixturePath as _historyFixturePath } from "../../../../../test/fixture-
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { createWorkspaceLayout } from '@agentmux/layout'
-import { parseTopicParams, parseTopicResult, type TopicMethod, type TopicParams, type TopicResult, type TopicUnavailable } from '@agentmux/core/control'
+import { parseTopicParams, parseTopicResult, sameTopicKnowledgeResource, type TopicKnowledge, type TopicKnowledgeResource, type TopicMethod, type TopicParams, type TopicResult, type TopicUnavailable } from '@agentmux/core/control'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import { SurfaceToolDock } from '../../../src/renderer/src/components/SurfaceToolDock'
 import { WorkspaceSidebar } from '../../../src/renderer/src/components/WorkspaceSidebar'
@@ -68,7 +68,7 @@ const unavailable: TopicUnavailable = { code: 'TOPIC_DOCUMENTS_UNREADABLE', mess
 const historyIssue: TopicUnavailable = { code: 'TOPIC_SEARCH_HISTORY_UNAVAILABLE', message: 'The search result is available but its history could not be saved.',
   source: 'fixture-search-history', recovery: 'Restore the original history storage and retry recording. Keep the available results.' }
 function fact(value: ScratchTopicSnapshot) {
-  return { topicId: value.id, hostId: scratch.hostId, zoneId: address(value).zoneId, directoryPath: value.physicalDirectoryPath!,
+  return { topicId: value.id, hostId: scratch.hostId, workspaceId: scratch.id, zoneId: address(value).zoneId, directoryPath: value.physicalDirectoryPath!,
     title: value.title, summary: value.summary, categorySpaceIds: value.kind === 'topic' ? [category.spaceId] : [],
     chatIds: [value.id + ':tab'], spatialRevision: 1 }
 }
@@ -79,12 +79,53 @@ function entries(topicId: string, count: number) {
     form: 'derived' as const, certainty: 'fact' as const, sources: [{ kind: 'file' as const, hostId: 'local', path: _historyFixturePath("fixture/sources/research-notes.md") }],
     revision: 'sha256:' + (index + 1).toString(16).padStart(64, '0'), updatedAt: _historyFixtureEpoch(0, 0, 0) }))
 }
+const draftProbe = new URLSearchParams(location.search).has('knowledge-draft')
+const savedInProbe = new Map<string, TopicKnowledge>()
+let loseNextKnowledgeReceipt = false
+let knowledgeResourceUnavailable = false
+function probeResource(topic: ScratchTopicSnapshot | undefined, expectedResource?: TopicKnowledgeResource) {
+  if (!topic) throw new Error('Choose the original fixture Topic')
+  const original = fact(topic)
+  const resource = { hostId: original.hostId, workspaceId: original.workspaceId, workspacePath: scratch.path,
+    zoneId: original.zoneId, zonePath: original.directoryPath }
+  if (expectedResource && !sameTopicKnowledgeResource(expectedResource, resource)) throw new Error('The original Topic resource changed')
+  return expectedResource ? { resource } : {}
+}
 async function call<M extends TopicMethod>(method: M, input: TopicParams<M>): Promise<TopicResult<M>> {
   const params = parseTopicParams(method, input), requested = 'topicId' in params ? topics.find(value => value.id === params.topicId) : undefined
   let result: unknown
   if (method === 'topic.category.ls') result = { categories: [category], unavailable: [] }
   else if (method === 'topic.ls') result = { topics: [first, second].map(fact), unavailable: [] }
   else if (method === 'topic.inspect') result = { topic: requested ? fact(requested) : null, unavailable: [] }
+  else if (method === 'topic.knowledge.write' && draftProbe) {
+    const write = parseTopicParams('topic.knowledge.write', input)
+    const original = entries(write.topicId, 3).find(entry => entry.entryId === write.entryId)
+    const key = JSON.stringify([write.topicId, write.entryId])
+    const previous = savedInProbe.get(key) ?? original
+    if (!requested || (previous?.revision ?? null) !== write.expectedRevision) throw new Error('Wrong original Topic or revision')
+    const { expectedRevision: _expected, expectedResource, ...fields } = write
+    const bound = probeResource(requested, expectedResource)
+    const entry = { ...fields, updatedAt: _historyFixtureEpoch(0, 0, 2), revision: 'sha256:' + 'f'.repeat(64) }
+    savedInProbe.set(key, entry)
+    if (loseNextKnowledgeReceipt) {
+      loseNextKnowledgeReceipt = false
+      record(method, params, { rejected: 'Original save response was lost' })
+      throw new Error('The original save response was not received.')
+    }
+    result = { entry, diskDurability: 'confirmed', ...bound }
+  }
+  else if (method === 'topic.knowledge.read' && draftProbe) {
+    const read = parseTopicParams('topic.knowledge.read', input)
+    if (knowledgeResourceUnavailable) {
+      const error = { code: 'TOPIC_KNOWLEDGE_RESOURCE_UNCONFIRMED',
+        message: 'The original Topic location could not be confirmed. Restore the original Workspace and Topic to continue.' }
+      record(method, read, { rejected: error })
+      throw Object.assign(new Error(error.message), error)
+    }
+    const entry = savedInProbe.get(JSON.stringify([read.topicId, read.entryId])) ??
+      entries(read.topicId, 3).find(row => row.entryId === read.entryId) ?? null
+    result = { entry, ...probeResource(requested, read.expectedResource) }
+  }
   else if (method === 'topic.knowledge.ls' || method === 'topic.knowledge.search') {
     if (observation === 'failed') {
       const error = { code: 'TOPIC_SEARCH_UNAVAILABLE', message: 'The requested search could not be read. The original confirmed result remains available.',
@@ -94,8 +135,20 @@ async function call<M extends TopicMethod>(method: M, input: TopicParams<M>): Pr
     }
     const topicId = requested?.id ?? first.id
     const issues = observation === 'complete' || observation === 'history' ? [] : [{ ...partial, source: topicId }, ...(observation === 'mixed' ? [unavailable] : [])]
-    const matches = entries(topicId, observation === 'empty' ? 0 : observation === 'complete' || observation === 'history' ? 3 : 100)
-    result = { entries: matches, documents: [], unavailable: issues,
+    const original = entries(topicId, observation === 'empty' ? 0 : draftProbe || observation === 'complete' || observation === 'history' ? 3 : 100)
+    const matches = draftProbe ? [
+      ...original.map(entry => savedInProbe.get(JSON.stringify([entry.topicId, entry.entryId])) ?? entry),
+      ...[...savedInProbe.values()].filter(entry => entry.topicId === topicId && !original.some(row => row.entryId === entry.entryId)),
+    ] : original
+    const entryResources = 'includeEntryResources' in params && params.includeEntryResources
+      ? [...new Set(matches.map(entry => entry.topicId))].flatMap(topicId => {
+        const source = topics.find(candidate => candidate.id === topicId)
+        if (!source) return []
+        return [{ topicId, resource: { hostId: scratch.hostId, workspaceId: scratch.id, workspacePath: scratch.path,
+          zoneId: address(source).zoneId, zonePath: source.physicalDirectoryPath! } }]
+      })
+      : undefined
+    result = { entries: matches, documents: [], unavailable: issues, ...(entryResources ? { entryResources } : {}),
       ...(method === 'topic.knowledge.search' ? { observation: { history: observation === 'history' ? 'unavailable' : 'saved', unavailable: observation === 'history' ? [historyIssue] : [], record: {
         searchId: '33333333-3333-4333-8333-' + String(++searchNumber).padStart(12, '0'), query: 'query' in params ? params.query : '',
         topicId: requested?.id ?? null, limit: 100, startedAt: _historyFixtureEpoch(0, 0, 0), finishedAt: _historyFixtureEpoch(0, 0, 1), durationMs: 1,
@@ -180,6 +233,8 @@ Object.assign(window, { spaceContextFixture: {
   observation(mode: typeof observation) { observation = mode },
   moteUnavailable(value: boolean) { moteUnavailable = value },
   transport() { return structuredClone(transport) },
+  loseNextKnowledgeReceipt() { loseNextKnowledgeReceipt = true },
+  knowledgeResourceUnavailable(value: boolean) { knowledgeResourceUnavailable = value },
   facts() {
     const state = useAppStore.getState(), selected = state.workbenchSpaceSelection
     const original = selected?.topicId ? state.scratchTopicSnapshots[scratch.id]?.topics?.find(value => value.id === selected.topicId) : undefined

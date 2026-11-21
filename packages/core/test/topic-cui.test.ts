@@ -17,6 +17,8 @@ import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 const RpcService: typeof SourceRpcService = process.env.AGENTMUX_TEST_TOPIC_FORWARD_ENTRY
   ? (await import(/* @vite-ignore */ pathToFileURL(process.env.AGENTMUX_TEST_TOPIC_FORWARD_ENTRY).href)).AgentMuxRpcService : SourceRpcService
 const category = { categoryId: '11111111-1111-4111-8111-111111111111', hostId: 'local', spaceId: ("[\"local\",\"" + (fixturePath("topics/category")) + "\"]"), directoryPath: fixturePath("topics/category"), title: '工作', revision: 'sha256:' + 'a'.repeat(64) }
+const expectedResource = { hostId: 'local', workspaceId: 'scratch', workspacePath: fixturePath('scratch'),
+  zoneId: 'original-topic-zone', zonePath: fixturePath('topics/original') }
 describe('Topic typed public contract', () => {
   it('rejects spoofed envelopes, malformed revisions and inexact content identities before mutation', () => {
     for (const params of [{ categoryId: category.categoryId, title: 'Valid', caller: { id: 'spoof' } }, { categoryId: '../escape', title: 'Valid' }])
@@ -33,12 +35,16 @@ describe('Topic typed public contract', () => {
     expect(() => parseTopicResult('topic.migrate.apply', { spatialRevision: 1, backupPath: null, migratedTopicIds: ['self'], diskDurability: 'confirmed' }, { expectedRevision: 0 })).toThrow()
   })
   it('discovers actual executable commands in help and skill without replacing Notebook capabilities', () => {
-    expect(agentMuxCommandHelp('topic')).toContain('amux topic category create')
-    expect(agentMuxCommandHelp('topic')).toContain('amux topic migrate preview')
+    expect(agentMuxCommandHelp('topic')).toContain('amux topic category')
+    expect(agentMuxCommandHelp('topic.category')).toContain('amux topic category create')
+    expect(agentMuxCommandHelp('topic.migrate')).toContain('amux topic migrate preview')
     expect(agentMuxCommandHelp('notebook')).toContain('amux notebook ls')
     expect(agentMuxCommandHelp('topic.move')).toContain('--revision NUMBER')
-    expect(agentMuxCommandHelp('topic')).toContain('amux topic knowledge search')
+    expect(agentMuxCommandHelp('topic.knowledge')).toContain('amux topic knowledge search')
     expect(agentMuxCommandHelp('topic.knowledge.write')).toContain('--input FILE|-')
+    expect(agentMuxCommandHelp('topic.knowledge.read')).toContain('--expected-resource FILE|-')
+    expect(agentMuxCommandHelp('topic.knowledge.ls')).toContain('--entry-resources')
+    expect(agentMuxCommandHelp('topic.knowledge.search')).toContain('--entry-resources')
   })
   it('requires typed original sources, exact revisions and bounded scopes for knowledge writes and results', () => {
     const input: TopicKnowledgeWrite = { topicId: 'view:topic', entryId: category.categoryId, title: 'Decision', content: 'A reviewed derivation.\nOriginal discussion retained.',
@@ -60,6 +66,14 @@ describe('Topic typed public contract', () => {
     expect(() => parseTopicResult('topic.knowledge.read', { entry: { ...entry, entryId: '22222222-2222-4222-8222-222222222222' } }, input)).toThrow()
     expect(() => parseTopicResult('topic.knowledge.write', { entry, diskDurability: 'unknown' }, input)).toThrow()
     expect(() => parseTopicResult('topic.knowledge.ls', { entries: [entry, entry], documents: [], unavailable: [] }, { topicId: input.topicId, limit: 1 })).toThrow()
+  })
+  it('requires the same resource in bound knowledge receipts, including absence', () => {
+    const read = { topicId: 'view:topic', entryId: category.categoryId, expectedResource }
+    expect(parseTopicParams('topic.knowledge.read', read)).toEqual(read)
+    expect(() => parseTopicParams('topic.knowledge.read', { ...read, expectedResource: { ...expectedResource, zonePath: '' } })).toThrow()
+    expect(parseTopicResult('topic.knowledge.read', { entry: null, resource: expectedResource }, read)).toEqual({ entry: null, resource: expectedResource })
+    expect(() => parseTopicResult('topic.knowledge.read', { entry: null }, read)).toThrow(/does not confirm the original Topic resource/)
+    expect(() => parseTopicResult('topic.knowledge.read', { entry: null, resource: { ...expectedResource, zoneId: 'another-zone' } }, read)).toThrow()
   })
   it('separates bounded exact original documents from authored UUID entries and validates every preview receipt', () => {
     const target = { zoneId: 'original-topic-zone', path: 'outcome/result.md', expectedResource: { hostId: 'local', workspaceId: 'scratch', workspacePath: fixturePath("scratch") }, maxBytes: 131072 }
@@ -101,12 +115,18 @@ describe('Topic typed public contract', () => {
         calls.push(method)
         const input = params as TopicKnowledgeWrite
         if (method === 'topic.knowledge.write') {
-          const { expectedRevision, ...authored } = input
+          const { expectedRevision, expectedResource, ...authored } = input
           const entry: TopicKnowledge = structuredClone({ ...authored, revision: category.revision!, updatedAt: 1 })
           entries.set(entry.entryId, entry)
-          return { entry, diskDurability: 'confirmed' } as TopicResult<typeof method>
+          return { entry, diskDurability: 'confirmed', ...(expectedResource ? { resource: expectedResource } : {}) } as TopicResult<typeof method>
         }
-        if (method === 'topic.knowledge.read') return { entry: entries.get(input.entryId) ?? null } as TopicResult<typeof method>
+        if (method === 'topic.knowledge.read') return { entry: entries.get(input.entryId) ?? null, ...(input.expectedResource ? { resource: input.expectedResource } : {}) } as TopicResult<typeof method>
+        if (method === 'topic.knowledge.ls') {
+          const { topicId, includeEntryResources } = params as { topicId?: string; includeEntryResources?: true }
+          const matches = [...entries.values()].filter(entry => entry.topicId === topicId)
+          return { entries: matches, documents: [], unavailable: [],
+            ...(includeEntryResources ? { entryResources: [{ topicId, resource: expectedResource }] } : {}) } as TopicResult<typeof method>
+        }
         throw new Error('Unexpected content owner operation: ' + method)
       }
     } })
@@ -137,13 +157,23 @@ describe('Topic typed public contract', () => {
         const written = await client.call('topic.knowledge.write', input)
         expect(written.entry.sources).toEqual(input.sources)
         expect((await client.call('topic.knowledge.read', { topicId: input.topicId, entryId: input.entryId })).entry).toEqual(written.entry)
-        const cliInput = { ...input, entryId: '22222222-2222-4222-8222-222222222222' }
+        const cliInput = { ...input, entryId: '22222222-2222-4222-8222-222222222222', expectedResource }
         const saved = await run(['topic', 'knowledge', 'write', '--input', '-'], JSON.stringify(cliInput))
         expect(saved.code, saved.stderr).toBe(0)
         expect(JSON.parse(saved.stdout).result.entry.sources).toEqual(input.sources)
         const read = await run(['topic', 'knowledge', 'read', '--topic', input.topicId, '--entry', cliInput.entryId])
         expect(read.code, read.stderr).toBe(0)
         expect(JSON.parse(read.stdout).result.entry).toEqual(entries.get(cliInput.entryId))
+        expect(JSON.parse(saved.stdout).result.resource).toEqual(expectedResource)
+        const bound = await run(['topic', 'knowledge', 'read', '--topic', input.topicId, '--entry', cliInput.entryId, '--expected-resource', '-'], JSON.stringify(expectedResource))
+        expect(bound.code, bound.stderr).toBe(0)
+        expect(JSON.parse(bound.stdout).result).toEqual({ entry: entries.get(cliInput.entryId), resource: expectedResource })
+        const listed = await run(['topic', 'knowledge', 'ls', '--topic', input.topicId, '--entry-resources'])
+        expect(listed.code, listed.stderr).toBe(0)
+        expect(JSON.parse(listed.stdout).result.entryResources).toEqual([{ topicId: input.topicId, resource: expectedResource }])
+        expect(await client.call('topic.knowledge.ls', { topicId: input.topicId })).toEqual({
+          entries: [...entries.values()], documents: [], unavailable: [],
+        })
         const admittedCalls = [...calls]
         await expect(client.call('topic.knowledge.write', { ...input, sources: [{ kind: 'notebook', notebookId: 'original-notebook', copiedChildren: [] }] } as unknown as TopicKnowledgeWrite))
           .rejects.toMatchObject({ code: 'INVALID_CONTROL_REQUEST' })
@@ -151,7 +181,8 @@ describe('Topic typed public contract', () => {
         expect(refused.code).not.toBe(0)
         expect(JSON.parse(refused.stderr).error.code).toBe('INVALID_CONTROL_REQUEST')
         expect(calls).toEqual(admittedCalls)
-        expect(admittedCalls).toEqual(['topic.knowledge.write', 'topic.knowledge.read', 'topic.knowledge.write', 'topic.knowledge.read'])
+        expect(admittedCalls).toEqual(['topic.knowledge.write', 'topic.knowledge.read', 'topic.knowledge.write', 'topic.knowledge.read', 'topic.knowledge.read',
+          'topic.knowledge.ls', 'topic.knowledge.ls'])
         expect(entries.size).toBe(2)
       } finally { await client.dispose() }
     } finally { await server.stop(); await rm(root, { recursive: true, force: true }) }

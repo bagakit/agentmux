@@ -2,6 +2,7 @@ const { app, BrowserWindow } = require('electron')
 const assert = require('node:assert/strict')
 const { writeFile } = require('node:fs/promises')
 const { join } = require('node:path')
+const { verifyKnowledgeDraft } = require('./knowledge-draft.cjs')
 
 const [url, privateRoot, evidence, mode] = process.argv.slice(2)
 app.setPath('userData', join(privateRoot, 'profile'))
@@ -209,7 +210,7 @@ app.whenReady().then(async () => {
     webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false } })
   window.webContents.on('render-process-gone', (_event, details) => actual.errors.push(details))
   window.webContents.on('console-message', (_event, level, message) => { if (level === 3) actual.errors.push({ message }) })
-  await window.loadURL(url)
+  await window.loadURL(mode === 'knowledge-draft' ? url + '?knowledge-draft' : url)
   window.showInactive()
   window.webContents.debugger.attach('1.3')
   await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
@@ -221,6 +222,9 @@ app.whenReady().then(async () => {
   await toggleFiles(true)
   await fileRoot(identities.first.directoryPath)
   await click('[aria-label="Show Knowledge"]')
+  if (mode === 'knowledge-draft') {
+    await verifyKnowledgeDraft({ window, actual, evidence, click, evaluate, key, waitFor, settle, facts, identities, mouse })
+  } else {
   await label('100 items shown')
   for (const [width, theme] of (mode === 'details-only' ? [[300, 'dark']] : [[300, 'dark'], [236, 'dark'], [300, 'light'], [236, 'light']])) {
     await size(width, theme); await frame('knowledge-' + width + '-' + theme)
@@ -372,6 +376,7 @@ app.whenReady().then(async () => {
   await waitFor('window.spaceContextFixture.facts().tool === "git" && window.spaceContextFixture.facts().view === "branches"')
   await waitFor(nodes('.branch-row__open') + '.length === 1')
   await frame('folder-git')
+  }
   }
   }
   actual.final = await facts()
