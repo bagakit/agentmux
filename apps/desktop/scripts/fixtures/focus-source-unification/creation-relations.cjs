@@ -10,28 +10,29 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   const view = '.focus-project-lanes__rows'
   const scrollTop = () => read(`document.querySelector(${JSON.stringify(view)}).scrollTop = 0`)
   const descendants = () => read(`[...document.querySelectorAll(${JSON.stringify(focus + ' [data-focus-creation-depth]')})].map(node => [node.dataset.focusPresentationSession, Number(node.dataset.focusCreationDepth)])`)
-  const lines = () => read(`[...document.querySelectorAll('.focus-creation-line')].map(line => ({from: JSON.parse(line.dataset.focusCreationFrom)[1], to: JSON.parse(line.dataset.focusCreationTo)[1], start: Boolean(line.getAttribute('marker-start')), end: Boolean(line.getAttribute('marker-end')), dash: getComputedStyle(line).strokeDasharray}))`)
+  const lines = () => read(`[...document.querySelectorAll('.focus-creation-line')].map(line => ({from: JSON.parse(line.dataset.focusCreationFrom)[1], to: JSON.parse(line.dataset.focusCreationTo)[1], start: Boolean(line.getAttribute('marker-start')), end: Boolean(line.getAttribute('marker-end')), curve: line.getAttribute('d').includes(' C '), dash: getComputedStyle(line).strokeDasharray}))`)
   const hasLine = (from, to) => lines().then(edges => edges.some(edge => edge.from === from && edge.to === to))
   const routeCollisions = () => read(`(() => {
       const board = document.querySelector(${JSON.stringify(view)})
-      const boxes = [...board.querySelectorAll('[data-focus-card-key], .focus-context-group__bucket, .focus-topic-section')].map(element => ({
-        bounds: element.getBoundingClientRect(), label: element.dataset.focusPresentationSession ?? element.textContent.trim(),
+      const boxes = [...board.querySelectorAll('[data-focus-scan-card] .focus-context__copy, .focus-context-group__bucket, .focus-topic-section')].map(element => ({
+        bounds: element.getBoundingClientRect(), label: element.closest('[data-focus-card-key]')?.dataset.focusPresentationSession ?? element.textContent.trim(),
       }))
       return [...document.querySelectorAll('.focus-creation-line')].flatMap(line => {
         const origin = line.ownerSVGElement.getBoundingClientRect()
         const length = line.getTotalLength()
         for (let offset = 0; offset < length; offset += 0.5) {
           const point = line.getPointAtLength(offset), x = point.x + origin.left, y = point.y + origin.top
-          const hit = boxes.find(({bounds}) => x > bounds.left + 0.25 && x < bounds.right - 0.25 && y > bounds.top + 0.25 && y < bounds.bottom - 0.25)
+          const hit = boxes.find(({bounds}) => x > bounds.left + 2 && x < bounds.right - 2 && y > bounds.top + 2 && y < bounds.bottom - 2)
           if (hit) return [{from: line.dataset.focusCreationFrom, to: line.dataset.focusCreationTo, card: hit.label,
             path: line.getAttribute('d'), point: [x, y], bounds: hit.bounds.toJSON()}]
         }
         return []
       })
     })()`)
-  const expectClearRoutes = async () => {
+  const expectReadableRoutes = async () => {
     await settle()
-    assert.deepEqual(await routeCollisions(), [], 'Selected creation links stay outside cards and headings')
+    assert.ok((await lines()).some(line => line.curve), 'The actual selected relationships use Bezier curves')
+    assert.deepEqual(await routeCollisions(), [], 'These routes have space to leave card text and headings clear')
   }
   const key = async (value, code) => {
     for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
@@ -78,7 +79,7 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
     const wingX = 1.875 * Math.abs(dy / delta), wingY = 1.875 * Math.abs(dx / delta)
     return tailX - wingX >= 0 && tailX + wingX <= board.clientWidth && tailY - wingY >= 0 && tailY + wingY <= board.clientHeight
   })()`), true, 'The entire arrowhead fits inside the scrollport')
-  await expectClearRoutes()
+  await expectReadableRoutes()
   assert.equal(await read(`getComputedStyle(document.querySelector('.focus-creation-connections')).pointerEvents`), 'none')
   result.cardOutgoing = await lines()
   await capture('cards-creation-outgoing.png', 'Selected creator links to visible Agents, with a start dot and arrowheads')
@@ -92,7 +93,7 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
     return Math.abs(target.x - source.x) >= 20 && target.top >= source.bottom - 4
   })()`), true, 'The Results target is staggered across a column and row')
   assert.ok(!(await lines()).some(line => line.from === 'coverage' && line.to === 'working'))
-  await expectClearRoutes()
+  await expectReadableRoutes()
   await capture('cards-creation-incoming.png', 'The staggered Results link follows the available gutter')
   result.cardIncoming = await lines()
 
@@ -140,7 +141,7 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   win.setContentSize(1200, 1000)
   await settle()
   await until('resizing keeps the selected relation visible', () => hasLine('coverage', 'audit'))
-  await expectClearRoutes()
+  await expectReadableRoutes()
   await capture('cards-creation-reflow.png', 'Cards keep the same directed relationship after the pane narrows')
   await normalMotion('reduce')
   await read('window.unifiedFocusProof.theme("light")')
@@ -153,7 +154,7 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   assert.deepEqual(await read('window.taskLayoutProof.topology()'), topology)
   assert.deepEqual(await read('window.taskLayoutProof.selection()'), selection)
   result.linkReading = { hover: true, keyboard: true, motion: animation, reducedMotion: true, exactNames: names }
-  result.routing = { staggered: true, clearedCardsAndHeadings: true, reflow: true }
+  result.routing = { staggered: true, clearedTextAndHeadings: true, reflow: true }
   win.setContentSize(1440, 900)
   await settle()
 

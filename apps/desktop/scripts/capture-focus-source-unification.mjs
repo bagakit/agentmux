@@ -100,9 +100,9 @@ try{
       return {contents:code,loader:'tsx'}
     }
     if(creationRelations && creationMutation==='ignore-route-obstacles' && component==='focus-card-link-path.ts'){
-      const target='...obstacles.filter(box => box !== from && box !== to)'
-      assert.equal(source.split(target).length,2,'One source of third-party routing obstacles')
-      const code=source.replace(target,'...[].filter(box => box !== from && box !== to)')
+      const target='for (const box of content) overlap += step * insideFraction(previous, point, box) * 6'
+      assert.equal(source.split(target).length,2,'One priority for protected text along the curve')
+      const code=source.replace(target,'void content')
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'ts'}
     }
