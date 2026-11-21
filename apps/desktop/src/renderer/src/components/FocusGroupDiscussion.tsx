@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusScanLane } from '../lib/focus-collection-lanes'
-import { FOCUS_GROUP_TASKS, focusGroupProjectKey, focusGroupTask, focusGroupTaskScopeKey } from '../lib/focus-group-task'
+import { FOCUS_GROUP_TASKS, focusGroupProjectKey, focusGroupTask, focusGroupTaskPrompt, focusGroupTaskScopeKey } from '../lib/focus-group-task'
 import { moteTaskPacketKey } from '../lib/mote-task-packet'
 import { openFocusGroupAgentLauncher, type FocusGroupLauncher } from '../lib/focus-group-launcher'
 import { useAppStore } from '../store'
@@ -28,7 +28,9 @@ export function FocusGroupDiscussion({ lane, contexts, active, container }: {
   const projectLocation = ({ hostId, path }: typeof projects[number]) => `${hosts?.find(host => host.id === hostId)?.label ?? hostId} · ${path}`
   const prepared = useRef(new Map<string, { target: FocusGroupLauncher; projectKey: string }>())
   return <MoteTaskAction scopeKey={scopeKey} orientation="vertical" active={active} portalContainer={container}
-    actions={FOCUS_GROUP_TASKS.map(action => ({ ...action, icon: taskIcons[action.id], createTask: async recipient => focusGroupTask(action.id, lane, resources, recipient) }))}
+    actions={FOCUS_GROUP_TASKS.map(action => ({ ...action, icon: taskIcons[action.id],
+      previewPrompt: recipient => focusGroupTaskPrompt(action.id, recipient),
+      createTask: async recipient => focusGroupTask(action.id, lane, resources, recipient) }))}
     newAgent={{ key: selectedKey || JSON.stringify(['unselected-project', scopeKey]), label: '新 Agent',
       details: <div className="focus-group-discussion__project">{exactProject ? <div className="focus-group-discussion__destination" role="group" aria-label="Launcher destination">
         <strong>{exactProject.name}</strong><small>{projectLocation(exactProject)}</small>

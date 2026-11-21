@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { focusReadCommand, focusTaskReadInputs } from '@agentmux/core/focus-task-guidance'
 import { createPortal } from 'react-dom'
 import { SemanticIcon, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { Textarea } from '@agentmux/client-ui/input'
 import { useScratchTopics } from '../hooks/useScratchTopics'
 import { scratchMoteTopics } from '../lib/scratch-topic-snapshots'
 import { useLauncherState } from '../lib/launcher-state'
@@ -16,12 +17,14 @@ import { prepareMoteTask, type MoteTaskPacket, type PreparedMoteTask } from '../
 export type MoteTaskRecipient = { kind: 'mote'; topicId: string } | { kind: 'new-agent'; targetKey: string }
 export type MoteTaskActionItem = {
   id: string; label: string; description?: string; icon?: SemanticIconId
+  previewPrompt?(recipient: MoteTaskRecipient): string
   createTask(recipient: MoteTaskRecipient): Promise<MoteTaskPacket>
 }
 type NewAgentTarget = { key: string; label?: string; details?: ReactNode
   onTask(prompt: string, current: () => boolean, focusTask?: PreparedMoteTask['focusTask']): void | Promise<void>
   onOpen?(prompt: string, focusTask?: PreparedMoteTask['focusTask']): void }
 type TaskResult = PreparedMoteTask & { state: 'queued' | 'not-queued' | 'retained' | 'unconfirmed' | 'prepared'; detail?: string; reason?: string; code?: string; draftSaved?: boolean; delivery?: MoteTaskDelivery }
+const hasRetainedTask = (result: TaskResult | undefined) => Boolean(result && (result.state !== 'not-queued' || result.draftSaved))
 type TaskProps = { scopeKey: string; active?: boolean; orientation?: 'horizontal' | 'vertical'
   newAgent?: NewAgentTarget; portalContainer?: HTMLElement | null } & (
   { actions: readonly MoteTaskActionItem[]; preview?: never; createTask?: never }
@@ -62,6 +65,29 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
   const actions: readonly MoteTaskActionItem[] = input.actions ?? [{ id: 'task', label: 'Ask Mote to handle setup', createTask: input.createTask! }]
   const resultKey = (action: MoteTaskActionItem) => JSON.stringify([ownerKey, action.id])
+  const previewId = useId(), editorField = useRef<HTMLTextAreaElement>(null)
+  const [preview, setPreview] = useState<string | null>(null)
+  const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [draftIssue, setDraftIssue] = useState(false)
+  const editorAction = editing ? actions.find(action => resultKey(action) === editing && !hasRetainedTask(results[editing])) : undefined
+  const editorKey = editorAction ? editing : null
+  const savedPrompt = useLauncherState(state => editorKey ? state.drafts[`focus-task-prompt:${editorKey}`]?.prompt : undefined)
+  const editValue = savedPrompt ?? editorAction?.previewPrompt?.(recipient) ?? ''
+  useLayoutEffect(() => { if (active && editorKey) editorField.current?.focus({ preventScroll: true }) }, [active, editorKey, portalContainer])
+  useEffect(() => {
+    if (!active) { setPreview(null); setEditing(null) }
+    return () => clearTimeout(previewTimer.current)
+  }, [active])
+  function changePreview(id: string | null, delay = 0) {
+    clearTimeout(previewTimer.current)
+    if (delay) previewTimer.current = setTimeout(() => setPreview(id), delay)
+    else setPreview(id)
+  }
+  function editPrompt(key: string) {
+    setDraftIssue(Boolean(useLauncherState.getState().persistenceIssue))
+    changePreview(null); setEditing(key)
+  }
   const open = (target: MoteTaskRecipient, task: PreparedMoteTask & { delivery?: MoteTaskDelivery } = { prompt: '' }) => {
     if (target.kind === 'mote') {
       const reference = task.delivery?.reference
@@ -71,20 +97,24 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
     else if (task.focusTask) newAgent?.onOpen?.(task.prompt, task.focusTask)
     else newAgent?.onOpen?.(task.prompt)
   }
-  async function handoff(action: MoteTaskActionItem, invoker: HTMLElement) {
+  async function handoff(action: MoteTaskActionItem, invoker: HTMLElement, editedPrompt?: string) {
     if (inFlight.current) return
     const capturedRecipient = recipient, key = resultKey(action), original = results[key]
-    if (original && (original.state !== 'not-queued' || original.draftSaved)) { open(capturedRecipient, original); return }
+    if (original && hasRetainedTask(original)) { open(capturedRecipient, original); return }
     const generation = lifetime.current.generation
     const current = () => live.current && lifetime.current.permitted && lifetime.current.key === ownerKey && lifetime.current.generation === generation
     const mayNavigate = () => current() && activeRef.current && root.current?.isConnected &&
       !root.current.closest('[hidden], [inert]') &&
       (document.activeElement === invoker || document.activeElement === document.body)
     inFlight.current = true; setBusy(true)
-    let task: PreparedMoteTask = { prompt: legacy ? input.preview! : '' }
+    let task: PreparedMoteTask = { prompt: editedPrompt ?? (legacy ? input.preview! : '') }
     let deliveryIssue: MoteTaskDeliveryIssue | undefined
     const remember = (value: TaskResult) => { if (live.current) setResults(previous => ({ ...previous, [key]: value })) }
-    const create = async () => { task = prepareMoteTask(await action.createTask(capturedRecipient)); return task.focusTask ? { prompt: task.prompt, focusTask: task.focusTask } : task.prompt }
+    const create = async () => {
+      task = prepareMoteTask(await action.createTask(capturedRecipient))
+      if (editedPrompt !== undefined) task = { ...task, prompt: editedPrompt }
+      return task.focusTask ? { prompt: task.prompt, focusTask: task.focusTask } : task.prompt
+    }
     try {
       if (capturedRecipient.kind === 'new-agent') {
         await create()
@@ -120,18 +150,62 @@ export function MoteTaskAction({ scopeKey, active = true, orientation = 'horizon
     onSelect={id => { setAgentChoice(null); selectMote(id) }} newAgent={newAgent ? { kind: 'new-agent', key: newAgent.key,
       ...(newAgent.label !== undefined ? { label: newAgent.label } : {}), selected: recipient.kind === 'new-agent', onSelect: () => setAgentChoice(agentKey) } : undefined} />
   function actionButton(action: MoteTaskActionItem) {
-    const original = results[resultKey(action)]
+    const key = resultKey(action), original = results[key]
     const retainedAgent = recipient.kind === 'new-agent' && original && original.state !== 'not-queued'
     const label = legacy ? busy ? 'Preparing task…' : original?.state === 'queued' ? 'Open queued task'
       : original?.state === 'unconfirmed' || original?.state === 'retained' ? 'Check original task' : original?.draftSaved ? 'Open task draft' : action.label : action.label
-    return <button type="button" key={action.id} className={orientation === 'vertical' ? 'tab-context-menu__item mote-task-action__button' : 'launcher-mote__create'} title={action.description} aria-description={action.description} data-mote-task-action-id={action.id}
-      disabled={busy || Boolean(retainedAgent && !newAgent?.onOpen)} onClick={event => void handoff(action, event.currentTarget)}>
+    const prompt = action.previewPrompt?.(recipient), hasPreview = orientation === 'vertical' && prompt !== undefined
+    const expanded = hasPreview && preview === action.id && !editorKey
+    const canEdit = !hasRetainedTask(original)
+    const draft = hasPreview && canEdit ? useLauncherState.getState().drafts[`focus-task-prompt:${key}`]?.prompt : undefined
+    const panelId = `${previewId}-${action.id}`
+    const button = <button type="button" key={action.id} className={orientation === 'vertical' ? 'tab-context-menu__item mote-task-action__button' : 'launcher-mote__create'} title={hasPreview ? undefined : action.description} aria-description={action.description} data-mote-task-action-id={action.id}
+      aria-controls={hasPreview ? panelId : undefined} aria-expanded={hasPreview ? expanded : undefined}
+      onFocus={hasPreview ? event => { if (event.currentTarget.matches(':focus-visible')) changePreview(action.id) } : undefined}
+      disabled={busy || Boolean(retainedAgent && !newAgent?.onOpen)} onClick={event => {
+        if (draft !== undefined) editPrompt(key)
+        else void handoff(action, event.currentTarget)
+      }}>
       {orientation === 'vertical' && action.icon ? <SemanticIcon name={action.icon} size={13} /> : null}<span>{label}</span>{orientation !== 'vertical' && action.description ? <small>{action.description}</small> : null}
     </button>
+    if (!hasPreview) return button
+    const displayedPrompt = canEdit ? draft ?? prompt : original?.prompt || prompt
+    return <div key={action.id} className="mote-task-prompt" onPointerEnter={event => {
+      if (event.pointerType === 'mouse') changePreview(action.id, expanded ? 0 : 125)
+    }} onPointerLeave={event => {
+      if (event.pointerType === 'mouse' && !event.currentTarget.querySelector(':focus-visible')) changePreview(null, 145)
+    }} onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) changePreview(null)
+    }}>
+      {button}
+      <div id={panelId} className="mote-task-prompt__reveal" data-prompt-preview={expanded ? action.id : undefined} inert={!expanded} aria-hidden={!expanded}>
+        {canEdit ? <button type="button" className="mote-task-prompt__sheet" aria-label={`Edit prompt · ${action.label}`} onClick={() => editPrompt(key)}>
+          <span className="mote-task-prompt__caption"><SemanticIcon name="action.edit" size={12} />Edit prompt</span>
+          <span className="mote-task-prompt__body">{displayedPrompt}</span>
+        </button> : <div className="mote-task-prompt__sheet"><span className="mote-task-prompt__body">{displayedPrompt}</span></div>}
+      </div>
+    </div>
   }
   const content = <div ref={root} className={`mote-task-action mote-task-action--${orientation}`} data-mote-task-action aria-busy={busy || undefined}>
     {orientation === 'vertical' ? <><div className="mote-task-action__recipient"><span>Talk with</span>{chooser}</div>
-      {recipient.kind === 'new-agent' ? newAgent?.details : null}<div className="launcher-mote__actions">{actions.map(actionButton)}</div></>
+      {recipient.kind === 'new-agent' ? newAgent?.details : null}
+      {editorAction && editorKey ? <div className="mote-task-prompt__editor" data-prompt-editor={editorAction.id}>
+        <label htmlFor={`${previewId}-editor`}>{editorAction.label}</label>
+        <Textarea ref={editorField} id={`${previewId}-editor`} aria-label={`Task prompt · ${editorAction.label}`} value={editValue} readOnly={busy}
+          onChange={event => setDraftIssue(!useLauncherState.getState().setDraft(`focus-task-prompt:${editorKey}`, 'prompt', event.currentTarget.value))} />
+        {draftIssue ? <p role="status">Could not confirm saving this draft. Your text is still available here.</p> : null}
+        <div className="mote-task-prompt__actions">
+          <Button type="button" disabled={busy} onClick={() => {
+            setEditing(null)
+            root.current?.ownerDocument.defaultView?.requestAnimationFrame(() => {
+              Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[data-mote-task-action-id]') ?? []).find(button => button.dataset.moteTaskActionId === editorAction.id)?.focus({ preventScroll: true })
+            })
+          }}>Back</Button>
+          <Button type="button" disabled={busy || !editValue.trim()} onClick={event => void handoff(editorAction, event.currentTarget, editValue)}>
+            {recipient.kind === 'new-agent' ? 'Prepare task' : 'Send task'}
+          </Button>
+        </div>
+      </div> : <div className="launcher-mote__actions">{actions.map(actionButton)}</div>}</>
       : <div className="launcher-mote__actions">{actions.map(actionButton)}{chooser}</div>}
     {!legacy && busy ? <p role="status">Preparing task…</p> : null}
     {actions.map(action => { const original = results[resultKey(action)]; return original ? <div className="mote-task-action__result" key={action.id}>

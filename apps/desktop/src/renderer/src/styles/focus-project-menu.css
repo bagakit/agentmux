@@ -1,8 +1,11 @@
 .focus-project-preferences__trigger { flex: none; width: 22px; height: 22px; margin-inline-start: auto; }
-.focus-project-preferences.tab-context-menu { display: flex; flex-direction: column; gap: var(--sp-1); box-sizing: border-box; width: min(248px, calc(100vw - 16px)); min-width: min(176px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto;
+.focus-project-preferences.tab-context-menu { display: flex; flex-direction: column; gap: var(--sp-1); box-sizing: border-box; inline-size: max-content; min-inline-size: 0; max-inline-size: min(410px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto;
   background: var(--surface-1); box-shadow: var(--elev-2); outline: .5px solid color-mix(in srgb, var(--text) 14%, transparent); outline-offset: -.5px;
   font-family: var(--font-sans); font-size: var(--fs-body); line-height: 18px; color: var(--text-2);
+  interpolate-size: allow-keywords; transition: inline-size 240ms var(--ease-enter);
 }
+.focus-project-preferences:has([data-prompt-preview], [data-prompt-editor], [data-focus-project-appearance]) { inline-size: 410px; }
+.focus-project-preferences:has([data-focus-project-appearance]):not(:has([data-prompt-preview], [data-prompt-editor])) { inline-size: 248px; }
 /* A scaling host changes the fixed recipient menu's containing block mid-opening. */
 .focus-project-preferences.tab-context-menu[data-state='open'] { animation: none; }
 .focus-project-preferences__name { margin: 0; padding: var(--sp-1) var(--sp-4); color: var(--text-3); font-size: var(--fs-micro); font-weight: 500; overflow-wrap: anywhere; }
@@ -15,8 +18,27 @@
 .focus-project-preferences .mote-task-action--vertical { font-size: inherit; line-height: inherit; }
 .focus-project-preferences .mote-task-action__recipient { padding: var(--sp-1) var(--sp-4); gap: var(--sp-1); font-size: var(--fs-meta); }
 .focus-project-preferences .mote-task-action__recipient .launcher-mote__target { min-width: 0; min-height: 24px; padding-block: 2px; }
-.focus-project-preferences .mote-task-action--vertical .launcher-mote__actions { gap: 0; }
+.focus-project-preferences .mote-task-action--vertical .launcher-mote__actions { display: block; }
 .focus-project-preferences .mote-task-action__button { white-space: normal; }
+.focus-project-preferences .mote-task-action__button[aria-expanded='true'] { color: var(--text); background: var(--wash-2); }
+.focus-project-preferences .mote-task-action__button[aria-expanded='true'] > svg { color: var(--green); }
+.mote-task-prompt__reveal { contain: inline-size; display: flow-root; block-size: 0; overflow: clip; opacity: 0; transition: block-size 240ms var(--ease-enter), opacity 160ms ease; }
+.mote-task-prompt__reveal[data-prompt-preview] { block-size: auto; opacity: 1; }
+.mote-task-prompt__sheet { display: block; inline-size: calc(100% - var(--sp-4)); max-block-size: min(250px, 45vh); margin: var(--sp-1) var(--sp-2) var(--sp-2); padding: var(--sp-3) var(--sp-4); overflow: auto;
+  border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-0); color: var(--text-2); text-align: start; font: inherit; }
+button.mote-task-prompt__sheet { cursor: pointer; transition: border-color 120ms ease, color 120ms ease; }
+.mote-task-prompt__sheet:is(:hover, :focus-visible) { border-color: var(--line); color: var(--text); }
+.mote-task-prompt__sheet:focus-visible { outline: 1px solid var(--focus-line); outline-offset: -1px; }
+.mote-task-prompt__caption { display: flex; align-items: center; gap: var(--sp-2); margin-block-end: var(--sp-2); color: var(--text-3); font-size: var(--fs-meta); }
+.mote-task-prompt__body { display: block; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+.mote-task-prompt__editor { display: grid; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); }
+.mote-task-prompt__editor label { font-weight: 550; color: var(--text); }
+.mote-task-prompt__editor textarea { inline-size: 100%; min-inline-size: 0; block-size: min(230px, 39vh); resize: none; font: inherit; line-height: 1.55; }
+.mote-task-prompt__editor p { margin: 0; color: var(--amber); }
+.mote-task-prompt__actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+@media (prefers-reduced-motion: reduce) {
+  .focus-project-preferences.tab-context-menu, .mote-task-prompt__reveal, button.mote-task-prompt__sheet { transition: none; }
+}
 .focus-group-discussion__destination { display: grid; gap: var(--sp-1); min-width: 0; overflow-wrap: anywhere; }
 .focus-group-discussion__destination small { color: var(--text-2); }
 .focus-project-preferences__editor { display: grid; gap: 6px; padding: var(--sp-2) var(--sp-4); }
