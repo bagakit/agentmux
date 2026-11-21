@@ -5,7 +5,7 @@ import { draft } from './fixtures/conversation-progressive-reading/scene.mjs'
 
 const scenes = ['dense', 'longbody']
 const harnessFiles = ['apps/desktop/scripts/verify-conversation-progressive-reading.mjs',
-  ...['entry.tsx', 'main.ts', 'scene.mjs', 'directional-input.mjs'].map(file => `apps/desktop/scripts/fixtures/conversation-progressive-reading/${file}`)]
+  ...['entry.tsx', 'main.ts', 'scene.mjs', 'directional-input.mjs', 'earlier-frame.mjs'].map(file => `apps/desktop/scripts/fixtures/conversation-progressive-reading/${file}`)]
 
 function quantile(samples, p) {
   const ordered = [...samples].sort((a, b) => a - b)

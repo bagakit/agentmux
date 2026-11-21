@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { CONVERSATION_MAX_WINDOW_RECORDS } from '@agentmux/core/conversation'
+import { originalCursorForms } from './earlier-frame.mjs'
 
 export async function exerciseDirectionalInput({ read, ready, shot, scene, phase, native }) {
   const head = `${scene}-answer-96`
@@ -40,7 +41,7 @@ export async function exerciseDirectionalInput({ read, ready, shot, scene, phase
       ${kind === 'keyboard' ? "&& event.detail.key === 'PageUp'" : ''})`)
     const sent = await ready(`readingProof.reads.slice(${before.readIndex}).find(read =>
       read.method === 'readAgentConversation' && !read.input.preserveCurrent &&
-      read.input.cursor === ${JSON.stringify(cursor)} && read.window.id === ${JSON.stringify(before.id)})`)
+      ${JSON.stringify(originalCursorForms(cursor))}.includes(read.input.cursor) && read.window.id === ${JSON.stringify(before.id)})`)
     assert.ok(sent.started >= gesture.at, 'The trusted input precedes this exact adjacent-page request')
     const after = await ready(`(() => { const value = readingProof.directionState();
       return value?.id === ${JSON.stringify(before.id)} && value.revision > ${before.revision} && value;
