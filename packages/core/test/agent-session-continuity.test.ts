@@ -503,6 +503,26 @@ describe('Core-owned continuity policy and original-operation receipts', () => {
     })
   }
   const original = { agentSessionId: 'agent-1', expectedRun: { runId: 'run-1' }, operationId: 'continuity-original', trigger: 'startup' as const }
+  it('retains confirmed disk capacity on the original pending recovery and clears it after success', async () => {
+    const harness = await continuityHarness()
+    const diskFull = Object.assign(new Error('Saving the original Provider preparation failed.'), { code: 'ENOSPC' })
+    const probe = vi.spyOn(harness.client as unknown as { probePreparedAgent: AgentMuxClient['probeAgent'] }, 'probePreparedAgent')
+      .mockRejectedValueOnce(diskFull)
+    const request = { ...original, trigger: 'manual' as const, policy: { recheckMaxAttempts: 0 } }
+    try {
+      const pending = await harness.client.ensureAgentContinuity(request)
+      expect(pending).toMatchObject({ kind: 'pending', continuity: { operationId: request.operationId,
+        previousRun: request.expectedRun, storageCapacity: 'disk-full', error: diskFull.message } })
+      expect((await harness.store.readMetadata('agent-1'))?.continuity?.storageCapacity).toBe('disk-full')
+      expect(harness.spawnCount()).toBe(0)
+      probe.mockResolvedValue(CODEX_RESUME_CAPABILITY)
+      const restored = await harness.client.ensureAgentContinuity(request)
+      expect(restored).toMatchObject({ kind: 'resumed', continuity: { operationId: request.operationId } })
+      expect(restored.continuity?.storageCapacity).toBeUndefined()
+      expect((await harness.store.readMetadata('agent-1'))?.continuity?.storageCapacity).toBeUndefined()
+      expect(harness.spawnCount()).toBe(1)
+    } finally { await harness.client.dispose() }
+  })
   it('retains the exact missing executable cause and clears only the recovered operation failure', async () => {
     const harness = await continuityHarness()
     const missingCommand = join((await harness.store.readMetadata('agent-1'))!.workspacePath, 'missing wrapper')

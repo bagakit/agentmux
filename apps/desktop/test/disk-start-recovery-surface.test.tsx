@@ -12,6 +12,8 @@ import { composerConfig, composerDOM, composerSession } from './helpers/composer
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
 import type { RuntimeEvent } from '../src/shared/contracts'
 import { deliveryFailure } from '@agentmux/core/delivery-attempt'
+import { DEFAULT_AGENT_CONTINUITY_POLICY } from '@agentmux/core/agent-session-recovery'
+import { projectContinuityOperation } from '../src/main/session-continuity-display'
 
 const dom = composerDOM(), sid = 'storage-wait-original', tabId = 'storage-tab', regionId = 'storage-region'
 function event(hostId = 'local', agentSessionId = sid, message = 'ENOSPC: original Session journal is full. Next attempt in 1 second.'): RuntimeEvent {
@@ -44,6 +46,26 @@ it('shows a typed disk-full reason while the original Core creation can still co
   expect(dom.container.querySelector('.session-connecting')?.textContent).toContain('Free up disk space on this machine.')
   expect(dom.container.textContent).toContain('continue automatically')
   expect(api.sessions.launchAgent).not.toHaveBeenCalled()
+})
+
+it('shows disk full from the original pending recovery without changing its continuation action', async () => {
+  const session = { ...composerSession(sid), processState: 'exited' as const }
+  const tab = createWorkbenchTab(tabId, { regionId, kind: 'agent', phase: 'attached', sessionId: sid, workspaceId: 'workspace' })
+  useAppStore.setState({ sessions: [session], tabs: { [tabId]: tab }, pendingAgentLaunches: {} })
+  const evidence = { kind: 'run-ended', state: 'exited', observedAt: 2 } as const
+  const receipt = projectContinuityOperation({ operationId: 'original-resume', agentSessionId: sid, trigger: 'manual',
+    policy: DEFAULT_AGENT_CONTINUITY_POLICY, previousRun: session.control.run, admittedAt: 1, observedAt: 2, rechecks: 0,
+    kind: 'pending', reason: 'operation-unconfirmed', evidence,
+    storageCapacity: 'disk-full', error: 'The original storage write failed.' })
+  const recover = vi.spyOn(api.sessions, 'recover').mockResolvedValue({ kind: 'pending', agentSessionId: sid,
+    previousRun: session.control.run, reason: 'operation-unconfirmed', evidence, continuity: receipt })
+  await mount()
+  await act(async () => useAppStore.getState().recoverSession(sid, receipt.operationId))
+  expect(dom.container.querySelector('.surface-state__title')?.textContent).toBe('Disk full')
+  expect(dom.container.textContent).toContain('Free up disk space on this machine. Then choose Continue original.')
+  expect(button('Continue original')).toBeDefined()
+  expect(recover).toHaveBeenCalledTimes(1)
+  expect(useAppStore.getState().sessions[0]?.control).toEqual(session.control)
 })
 
 it('routes the original storage wait through actual Store and Pane, keeps read failures secondary, then settles on actual creation projection', async () => {
