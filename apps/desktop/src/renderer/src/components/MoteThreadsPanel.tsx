@@ -73,8 +73,16 @@ function originalLocationChoices(references: WorkbenchProjectionSelection[]): Or
 }
 
 /** Threads reads original work sources even when the Main native conversation is unavailable. */
-export function MoteThreadsPanel({ scope, active, observe = active, onSelect, onOpenOriginal, onOpenProject = onOpenOriginal, requestedEvent, view, externalKind, onViewChange, onCount }: {
+const threadPageIntro = {
+  work: { icon: 'object.link', title: '委派记录', description: '查阅主 Agent 交出去的工作、回报和原会话。' },
+  group: { icon: 'object.club', title: 'Club 群聊', description: '查看这个 Mote 在各个 Club 的对话，回到对应的群聊。' },
+  private: { icon: 'object.settings-channels', title: '外部交互', description: '查看来自连接器的群聊与私聊，回到对应的会话。' },
+  members: { icon: 'object.agent', title: '空间成员', description: '查看在这个 Mote 内工作的 Agent，打开各自的原会话。' },
+} as const
+
+export function MoteThreadsPanel({ scope, active, observe = active, onSelect, onOpenDiscussion, onOpenOriginal, onOpenProject = onOpenOriginal, requestedEvent, view, externalKind, onViewChange, onCount }: {
   scope: MoteWorkfaceScope; active: boolean; requestedEvent?: { eventId: string; token: string } | undefined; onSelect(reference: WorkbenchProjectionSelection): boolean
+  onOpenDiscussion(): void
   onOpenOriginal(reference: WorkbenchProjectionSelection): boolean
   onOpenProject?(reference: WorkbenchProjectionSelection): boolean
   observe?: boolean; view?: MoteThreadPage | undefined; onViewChange?: ((view: MoteThreadPage) => void) | undefined
@@ -133,7 +141,13 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
     else setIssue('这个原执行成员的位置暂未确认。原工作仍可读；请重读原空间位置。')
   }
   if (!dialogue) return null
+  const intro = view && view !== 'handson' && !workEvent ? threadPageIntro[view] : null
   return <div className="mote-threads-panel" data-handson-page={handsonPage || undefined} hidden={!active}>
+    {active && intro ? <header className="mote-thread-intro">
+      <span className="mote-thread-intro__icon"><SemanticIcon name={intro.icon} size={21} aria-hidden="true" /></span>
+      <div><h3>{intro.title}</h3><p>{intro.description}</p></div>
+      {view === 'private' ? <Button type="button" onClick={onOpenDiscussion}>返回主对话</Button> : null}
+    </header> : null}
     {active && handsonPage && dialogue.target ? <MoteHandsonThreads key={JSON.stringify(dialogue.target)}
       scope={scope} target={dialogue.target} active={active} onOpenProject={onOpenProject} onLeaveRequested={() => onViewChange?.('handson')}
       requested={requestedEvent && handson !== undefined ? { ...requestedEvent, operationId: handson } : undefined} /> : null}

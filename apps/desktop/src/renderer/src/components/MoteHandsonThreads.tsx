@@ -124,9 +124,10 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
         </div> : null}
       </article> : <p className="mote-conversation__issue" role="status">{issue || '读取原 Handson Thread…'}{issue ? <Button type="button" onClick={() => void read({ operationId: selection })}>重读原 Thread</Button> : null}</p>}
     </> : <>
-      <header className="mote-handson-threads__bar">
-        <h3>项目会话</h3>
-        <div><Button type="button" ref={invoker} onClick={() => setCreate(true)}>{savedRequest ? '查看原 Handson 请求' : '新建 Handson Thread'}</Button></div>
+      <header className="mote-thread-intro">
+        <span className="mote-thread-intro__icon"><SemanticIcon name="object.folder-link" size={21} aria-hidden="true" /></span>
+        <div><h3>项目会话</h3><p>让 Agent 在项目里工作，在这里继续同一段对话。</p></div>
+        <Button type="button" ref={invoker} onClick={() => setCreate(true)}>{savedRequest ? '查看原 Handson 请求' : '新建 Handson Thread'}</Button>
       </header>
       {issue ? <p className="mote-conversation__issue" role="status">{issue}<Button type="button" disabled={reading} onClick={() => void read()}>重读</Button></p> : null}
       {threads.length ? <ul className="mote-handson-threads__list">{threads.map(item => <li key={item.operationId}>
@@ -134,7 +135,7 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
           onOpen={() => { setContinuationIssue(''); setSelection(item.operationId) }} />
       </li>)}</ul> : null}
       {!threads.length && !issue ? <div className="mote-handson-threads__empty" role="status">{listed ? <>
-        <strong>还没有项目会话</strong><p>在项目里启动 Agent，然后在这里继续同一段对话。</p>
+        <strong>还没有项目会话</strong>
       </> : '正在读取项目会话…'}</div> : null}
       {next !== null ? <Button type="button" disabled={reading} onClick={() => void read({ before: next })}>更多 Handson Threads</Button> : null}
     </>}

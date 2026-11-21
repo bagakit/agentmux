@@ -45,16 +45,23 @@ function PrivateConversations({ target, active, observe, onCount, conversationKi
   const [source, setSource] = useState<{ owner: ConnectionHostingTarget; configuration: MoteChatConfiguration | null; people: MoteChatPerson[]; peopleIssue: string } | null>(null)
   const [issue, setIssue] = useState(''), [reading, setReading] = useState(false)
   const lifetime = useRef(0)
-  async function read() {
+  async function read(previousOwner?: ConnectionHostingTarget) {
     const epoch = ++lifetime.current
+    let sameOwner = false
     setReading(true)
     try {
       if (selection === null) throw Error('原机器人托管 Host 尚未确认，请在 Profile 核对原连接器位置。已读对话仍保留。')
       const owner = selection ?? await api.connections.hostingTarget()
+      sameOwner = owner.hostId === previousOwner?.hostId && owner.runtimeId === previousOwner?.runtimeId
       const inspection = await api.moteChat.call('space.mote.chat.inspect', { target }, owner)
-      if (lifetime.current !== epoch) return
+      if (lifetime.current !== epoch) return false
       setSource(previous => ({ owner: JSON.stringify(previous?.owner) === JSON.stringify(owner) ? previous!.owner : owner, configuration: inspection.configuration, people: JSON.stringify(previous?.owner) === JSON.stringify(owner) ? previous!.people : [], peopleIssue: '' })); setIssue('')
-    } catch (error) { if (lifetime.current === epoch) setIssue(presentError(error)) }
+      return sameOwner
+    } catch (error) {
+      if (lifetime.current !== epoch) return false
+      setIssue(presentError(error))
+      return sameOwner
+    }
     finally { if (lifetime.current === epoch) setReading(false) }
   }
   useEffect(() => { if (observe) void read(); return () => { lifetime.current++ } }, [observe, selection])
@@ -72,10 +79,9 @@ function PrivateConversations({ target, active, observe, onCount, conversationKi
   }, [issue, onCount])
   useEffect(() => { if (!source && issue) onCount?.({ value: null, unavailable: true }) }, [source, issue, onCount])
   return <section className="mote-private-conversations" aria-label={conversationKind ? "Mote external group conversations" : "Mote private conversations"} aria-busy={reading}>
-    {!conversationKind ? <header><p>原独立私聊记录。与你的 Mote 继续交流，请返回主对话。</p><Button type="button" disabled={reading} onClick={() => void read()}>刷新私聊</Button></header> : null}
-    {issue ? <p role="status" className="mote-conversation__issue">{issue}</p> : null}
+    {issue ? <p role="status" className="mote-conversation__issue">{issue}{!source ? <Button type="button" disabled={reading} onClick={() => void read()}>重读连接器</Button> : null}</p> : null}
     {source?.peopleIssue ? <p role="status" className="mote-conversation__muted">人物资料暂未确认，原对话仍可读取。{source.peopleIssue}</p> : null}
-    {source ? <MoteChatHistory key={JSON.stringify([target, source.owner])} target={target} hostingTarget={source.owner} people={source.people} conversationKind={conversationKind} active={active} observe={observe} onCount={onCount ? observeCount : undefined} />
+    {source ? <MoteChatHistory key={JSON.stringify([target, source.owner])} target={target} hostingTarget={source.owner} people={source.people} conversationKind={conversationKind} active={active} observe={observe} refreshSource={conversationKind ? undefined : () => read(source.owner)} refreshingSource={!conversationKind && reading} onCount={onCount ? observeCount : undefined} />
       : !issue ? <p className="mote-conversation__muted">{reading ? '读取原连接器位置…' : '选择外部交互后读取原记录。'}</p> : null}
   </section>
 }

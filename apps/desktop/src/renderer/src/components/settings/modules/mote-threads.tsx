@@ -8,26 +8,26 @@ const ThreadsIcon = semanticIconComponent('object.conversations')
 
 const threadKinds = [
   {
-    id: 'mote-thread-internal', title: 'Internal', icon: 'object.agent', destination: 'Within a Mote',
-    description: 'Start a separate Agent for work inside a Mote. Main is the default conversation, with its own Agent and continuation settings.',
+    id: 'mote-thread-internal', title: 'Internal', icon: 'object.agent', destination: 'Inside the Mote',
+    description: 'Main is the default conversation. Start a separate Agent to keep a strand of work in its own Thread.',
     action: 'Main settings', route: 'main-settings',
     keywords: 'internal default main executor 分身 主对话'
   },
   {
     id: 'mote-thread-club', title: 'Club', icon: 'object.club', destination: 'Mote group chat',
-    description: 'Each participating Mote has its own conversation in an AMUX Club. Reopening the Thread returns to that conversation.',
+    description: 'Each participating Mote has its own conversation in the Club. Open its Thread to pick up where it left off.',
     action: 'Open Club Threads', route: 'group',
     keywords: 'club group member 群 群内会话'
   },
   {
     id: 'mote-thread-external', title: 'External', icon: 'object.settings-channels', destination: 'Connected conversation',
-    description: 'Authorized messages start or continue the Agent for the original conversation. Available types and replies depend on the connection.',
+    description: 'Authorized messages from a connection can start or resume its Agent. Available conversation types depend on the connector.',
     action: 'Open External Threads', route: 'private',
     keywords: 'external connector private direct group 外部 连接器 私聊 群聊'
   },
   {
     id: 'mote-thread-handson', title: 'Handson', icon: 'object.folder-link', destination: 'Project',
-    description: 'Choose a Project when starting a Handson Thread. The Agent works there. Both the Project and the Mote Thread open the same Session.',
+    description: 'Choose a Project for the Agent to work in. Both the Project and the Mote Thread open the same Session.',
     action: 'Open Handson Threads', route: 'handson',
     keywords: 'handson project session work thread 项目 执行'
   }
@@ -47,7 +47,7 @@ function MoteThreadsSettingsPane({ onClose }: Pick<SettingsPaneProps, 'onClose'>
     </div>
     <section className="settings-group mote-thread-settings__destination" data-settings-field="mote-thread-workface">
       <div><h3>Threads and settings per Mote</h3>
-        <p>Open a Mote to start work in Threads, set Executor priority and Main continuation in Quick mode, or manage connected conversations in Profile.</p></div>
+        <p>Choose a Mote to find its Main settings, connected conversations and active work.</p></div>
       <Button type="button" onClick={() => { onClose(); requestPmoTeamsTopicFloatingOpen() }}>Open Motes</Button>
     </section>
   </div>
@@ -55,7 +55,7 @@ function MoteThreadsSettingsPane({ onClose }: Pick<SettingsPaneProps, 'onClose'>
 
 export const moteThreadsSettingsModule = {
   id: 'mote-threads', archetype: 'reference', group: 'mote', title: 'Threads', icon: ThreadsIcon,
-  description: 'See how a Mote starts or continues work in its own conversations, Clubs, connections and Projects.',
+  description: 'Where a Mote’s Agents work, and where to return to their conversations.',
   keywords: 'mote thread agent session type 线程 会话 创建 接续',
   searchTargets: [
     ...threadKinds.map(({ id, title, keywords }) => ({ id, title: `${title} Thread`, keywords, kind: 'info' as const })),

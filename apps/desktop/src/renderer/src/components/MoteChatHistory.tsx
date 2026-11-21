@@ -21,8 +21,9 @@ const historyKey = (generation: MoteChatGeneration) => generation.conversationKi
   ? moteChatGroupLaneKey(generation.target.spaceId, generation) : generation.generationId
 
 /** Original generations. Selection reads the exact source without creating or resuming it. */
-export function MoteChatHistory({ target, actor, people = [], hostingTarget, active, observe = active, onCount, conversationKind, configureGroup }: {
+export function MoteChatHistory({ target, actor, people = [], hostingTarget, active, observe = active, onCount, conversationKind, configureGroup, refreshSource, refreshingSource = false }: {
   target: MoteChatTarget; actor?: ConnectionActor; people?: readonly MoteChatPerson[]; hostingTarget: ConnectionHostingTarget; active: boolean
+  refreshSource?: (() => Promise<boolean>) | undefined; refreshingSource?: boolean
   observe?: boolean; onCount?: ((count: MoteThreadCount) => void) | undefined; conversationKind?: 'group' | undefined; configureGroup?: boolean
 }) {
   const group = conversationKind === 'group', subject = group ? '群聊' : '私聊'
@@ -67,14 +68,22 @@ export function MoteChatHistory({ target, actor, people = [], hostingTarget, act
         ? <ExternalGroupConversation key={JSON.stringify([target, hostingTarget, historyKey(generation)])} head={generation} target={target} hostingTarget={hostingTarget} configure={!!configureGroup} active={visible} />
         : <OriginalChatSession generation={generation} active={visible} /> }
   })
+  const privateHeading = group ? null : <p className="mote-details__hint">原私聊 · 创建时间从新到旧</p>
+  const privateWorkface = !group && Boolean(refreshSource)
+  const refresh = <Button type="button" disabled={reading || refreshingSource} onClick={async () => {
+    if (!refreshSource || await refreshSource()) await read()
+  }}>{group ? '刷新群聊' : privateWorkface ? '刷新私聊' : 'Refresh conversations'}</Button>
   return <section className="mote-chat-history" aria-label={group ? 'External group conversations' : 'Private conversations'} aria-busy={reading}>
+    {privateWorkface ? <header className="mote-chat-history__bar">{privateHeading}{refresh}</header> : null}
     <MoteConversationBrowser choices={choices} active={active}
-      heading={group ? undefined : <p className="mote-details__hint">原私聊 · 创建时间从新到旧</p>}
+      heading={privateWorkface ? undefined : privateHeading}
       empty={!reading && !issue ? <p className="mote-details__hint">{group ? '还没有这个 Mote 的外部群 Thread。' : actor ? '还没有这个人的原私聊记录。' : '还没有读取到这个 Mote 的原独立私聊记录。'}</p> : null}
       footer={<>
         {reading ? <p className="mote-private-chat__activity" role="status"><LoadingIcon size={13} animation="spin" />读取{subject}…</p> : null}
         {issue ? <p role="status" className="mote-details__issue">{generations.length ? '已读原对话保留。' : ''}{issue}</p> : null}
-        <div className="mote-chat-actions"><Button type="button" disabled={reading} onClick={() => void read()}>{group ? '刷新群聊' : 'Refresh conversations'}</Button>{next ? <Button type="button" disabled={reading} onClick={() => void read(next)}>{group ? '更早的群聊' : 'Earlier conversations'}</Button> : null}</div>
+        {!privateWorkface || next ? <div className="mote-chat-actions">{privateWorkface ? null : refresh}
+          {next ? <Button type="button" disabled={reading} onClick={() => void read(next)}>{group ? '更早的群聊' : privateWorkface ? '更早的私聊' : 'Earlier conversations'}</Button> : null}
+        </div> : null}
       </>} />
   </section>
 }

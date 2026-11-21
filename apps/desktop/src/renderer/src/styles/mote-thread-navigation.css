@@ -19,3 +19,32 @@
 .mote-scheduled-threads > div { max-height: 11rem; overflow: auto; padding: 4px 0; }
 .mote-scheduled-threads ul { list-style: none; padding: 0; margin: 0; }
 .mote-scheduled-threads p { margin: 4px 0; color: var(--text-3); }
+
+.mote-thread-intro {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  flex: none;
+  gap: 8px 12px;
+  margin: 0 0 10px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--green) 14%, var(--line-soft));
+  border-radius: var(--radius-lg);
+  background: radial-gradient(ellipse at 9% 0%, color-mix(in srgb, var(--green) 9%, var(--surface-1)), var(--surface-1) 77%);
+}
+.mote-thread-intro__icon {
+  display: grid;
+  place-items: center;
+  inline-size: 37px;
+  aspect-ratio: 1;
+  border-radius: var(--radius);
+  color: var(--text);
+  background: color-mix(in srgb, var(--green) 15%, var(--surface-2));
+}
+.mote-thread-intro h3 { margin: 0; color: var(--text); font-size: var(--fs-title); font-weight: 640; }
+.mote-thread-intro p { margin: 3px 0 0; color: var(--text-2); font-size: var(--fs-meta); line-height: 1.5; }
+.mote-thread-intro > button { grid-column: 2; justify-self: start; max-inline-size: 100%; white-space: normal; }
+@container (min-width: 550px) {
+  .mote-thread-intro:has(> button) { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .mote-thread-intro > button { grid-column: 3; }
+}

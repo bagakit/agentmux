@@ -16,11 +16,9 @@
   justify-content: space-between;
   gap: var(--sp-3);
 }
-.mote-handson-threads__bar h3, .mote-handson-thread__header h3 { margin: 0; color: var(--text); }
-.mote-handson-threads__bar h3 { font-size: var(--fs-title); font-weight: 600; }
+.mote-handson-thread__header h3 { margin: 0; color: var(--text); }
 .mote-handson-threads__empty { padding-block: var(--sp-6); color: var(--text-2); font-size: var(--fs-body); line-height: var(--lh-body); }
 .mote-handson-threads__empty strong { color: var(--text); font-weight: 600; }
-.mote-handson-threads__empty p { margin: var(--sp-1) 0 0; }
 .mote-handson-threads__list, .mote-handson-origins ul { display: grid; gap: var(--sp-2); list-style: none; margin: 0; padding: 0; }
 .mote-handson-thread-row {
   inline-size: 100%;

@@ -62,5 +62,5 @@
 .mote-chat-inputs .composer-mailbox__detail { min-width: 0; overflow-wrap: anywhere; }
 .mote-chat-inputs pre { max-width: 100%; overflow: auto; }
 .mote-private-conversations { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--sp-3); padding-block: var(--sp-3); }
-.mote-private-conversations > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); }
-.mote-private-conversations > header p { margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.6; }
+.mote-chat-history__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.mote-chat-history__bar p { margin: 0; color: var(--text-3); font-size: var(--fs-meta); line-height: 1.6; }
