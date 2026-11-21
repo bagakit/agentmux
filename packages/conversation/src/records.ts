@@ -129,6 +129,8 @@ export type AgentSessionHistoryItem = {
   /** Qualified by this original item, native source and turnId. */
   turnOutcome?: AgentTurnOutcome
   turnOutcomeDiagnostic?: { code: string; message: string }
+  /** Terminal result of an exact Provider background task in this native history source. */
+  backgroundTask?: { taskId: string; nativeTaskRunId?: string; nativeToolCallId: string; status: 'completed' | 'failed' | 'stopped' }
   metrics?: AgentSessionHistoryMetrics
   /** Optional metrics unavailable; original content, identity and reading remain available. */
   metricsDiagnostic?: { code: string; message: string }
@@ -156,6 +158,7 @@ export type AgentMuxEvidenceSource =
   | 'run-process'
   | 'native-hook'
   | 'native-transcript'
+  | 'native-rpc'
   | 'acp'
   | 'user'
   | 'agentmux'

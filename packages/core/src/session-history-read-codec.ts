@@ -9,7 +9,7 @@ import { rpcRecord } from './rpc-data.js'
 import { decodeBase64, encodeBase64 } from './hosted-value.js'
 import { normalizeMessageChannel } from './message-origin.js'
 import { normalizeOperationDevice } from './operation-device.js'
-import { normalizeSessionHistoryContentEligibility, normalizeSessionHistoryContentRole, normalizeSessionHistoryMetrics, normalizeSessionHistoryPage, sessionHistoryWithoutMetrics } from './session-history.js'
+import { normalizeSessionHistoryBackgroundTask, normalizeSessionHistoryContentEligibility, normalizeSessionHistoryContentRole, normalizeSessionHistoryMetrics, normalizeSessionHistoryPage, sessionHistoryWithoutMetrics } from './session-history.js'
 import { normalizeAgentTimelineMutation } from './session-timeline.js'
 import { parseConversationLandmarkRef } from './conversation-landmarks.js'
 import { parseConversationProvenance } from './conversation-provenance.js'
@@ -115,8 +115,8 @@ export function parseAgentSessionHistoryReadPage(value: unknown, input: AgentSes
       if (item.turnOutcome !== undefined) {
         try { parseAgentTurnOutcome(item.turnOutcome, typeof item.turnId === 'string' ? item.turnId : undefined) } catch { return bad() }
       }
-      const { metrics: _metrics, metricsDiagnostic: _diagnostic, ...original } = item
-      items.push(input.source === 'native' ? { kind: 'item', item: { ...original, ...normalizeSessionHistoryMetrics(item), ...normalizeTurnOutcome(item) } as AgentSessionHistoryItem }
+      const { backgroundTask: _backgroundTask, metrics: _metrics, metricsDiagnostic: _diagnostic, ...original } = item
+      items.push(input.source === 'native' ? { kind: 'item', item: { ...original, ...normalizeSessionHistoryBackgroundTask(item), ...normalizeSessionHistoryMetrics(item), ...normalizeTurnOutcome(item) } as AgentSessionHistoryItem }
         : row as AgentSessionHistoryReadEntry)
     } else if (row.kind === 'fragment') {
       rpcRecord(row, ['kind', 'itemId', 'encoding', 'sha256', 'offsetBytes', 'totalBytes', 'dataBase64'], 'CONTROL_PROTOCOL_ERROR')

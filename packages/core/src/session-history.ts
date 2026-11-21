@@ -63,6 +63,17 @@ export function normalizeSessionHistoryContentRole(value: unknown): AgentSession
   return value === undefined ? undefined : choice<NonNullable<AgentSessionHistoryContentPart['contentRole']>>(value, ['tool', 'reasoning'])
 }
 
+export function normalizeSessionHistoryBackgroundTask(item: { kind?: unknown; backgroundTask?: unknown }): Pick<AgentSessionHistoryItem, 'backgroundTask'> {
+  if (item.kind !== 'activity' || !item.backgroundTask || typeof item.backgroundTask !== 'object' || Array.isArray(item.backgroundTask)) return {}
+  const task = item.backgroundTask as Record<string, unknown>
+  const id = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && !/\s|\p{Cc}/u.test(value)
+  if (!id(task.taskId) || !id(task.nativeToolCallId) || task.nativeTaskRunId !== undefined && !id(task.nativeTaskRunId) ||
+    task.status !== 'completed' && task.status !== 'failed' && task.status !== 'stopped' ||
+    Object.keys(task).some(key => !['taskId', 'nativeTaskRunId', 'nativeToolCallId', 'status'].includes(key))) return {}
+  return { backgroundTask: { taskId: task.taskId, nativeToolCallId: task.nativeToolCallId, status: task.status,
+    ...(task.nativeTaskRunId === undefined ? {} : { nativeTaskRunId: task.nativeTaskRunId }) } }
+}
+
 
 function nativeReference(value: unknown): AgentSessionHistorySource {
   const reference = object(value)
@@ -306,6 +317,7 @@ export function normalizeSessionHistoryPage(
       ? normalizeFollowUpPrompts(item.followUpPrompts) : undefined
     return { id, kind: item.kind, contentParts,
       ...(item.kind === 'activity' && item.recordPurpose === 'system-event' ? { recordPurpose: 'system-event' as const } : {}),
+      ...normalizeSessionHistoryBackgroundTask(item),
       ...conversationProvenanceFields(item),
       ...collaborationMetadata,
       ...normalizeSessionHistoryMetrics(item),

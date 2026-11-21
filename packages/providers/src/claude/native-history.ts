@@ -3,12 +3,14 @@
 // exact ordered content/resources, neutral unknown activities and native UUID identity.
 import type { NativeHistoryItem, NativeHistoryPart, NativeHistoryReaderContext, NativeHistoryTarget,
   NativeHistoryText, NativeJsonlHistoryReader, NativeJsonlHistoryServices } from '../jsonl-history-services.js'
+import { readClaudeBackgroundTaskOutcome } from './background-task-history.js'
 
 type HistoryContext = NativeHistoryTarget & { limit: number }
 type ClaudeHistoryReader<Text, Item> = NativeJsonlHistoryReader<Text, Item> & {
   sourceSizeBytes: number
   historyChangesCursor(): Promise<string>
   historyReplayCursor(): Promise<string>
+  readBefore(position: number): Promise<{ value: Record<string, unknown>; start: number } | null>
 }
 
 export function createClaudeNativeHistory<Text extends { length: number }, Context extends HistoryContext, Item,
@@ -20,7 +22,7 @@ export function createClaudeNativeHistory<Text extends { length: number }, Conte
     nativeConversationProvenance(parts: readonly NativeHistoryPart<Text>[], source: NativeHistoryTarget['source']): object | undefined
     normalizeSessionHistoryMetrics(value: { metrics: unknown }): object
     readNativeConversationChanges(reader: Reader, context: Changes,
-      convert: (record: Record<string, unknown>, start: number) => NativeHistoryItem<Text> | null,
+      convert: (record: Record<string, unknown>, start: number) => NativeHistoryItem<Text> | null | Promise<NativeHistoryItem<Text> | null>,
       identify: (record: Record<string, unknown>, start: number) => string | null,
       stable: (record: Record<string, unknown>) => boolean): Promise<ChangesPage>
   }
@@ -198,6 +200,22 @@ export function createClaudeNativeHistory<Text extends { length: number }, Conte
     return { ...item, ...(conversation ? { conversation } : {}) }
   }
 
+  async function readMainRecord(reader: Reader, context: NativeHistoryTarget, record: Record<string, unknown>, start: number) {
+    const item = mainRecord(record, start, context.source.nativeSessionId)
+    if (item?.kind !== 'system-message' && item?.kind !== 'activity') return item
+    try {
+      const backgroundTask = await readClaudeBackgroundTaskOutcome(record, start, context.source.nativeSessionId, position => reader.readBefore(position))
+      if (backgroundTask) {
+        return { ...item, kind: 'activity' as const, backgroundTask, title: `Background task ${backgroundTask.status}`,
+          ...(item.startedAt === undefined ? {} : { completedAt: item.startedAt }) }
+      }
+    } catch {
+      // The optional lookup cannot withdraw the original record or grant a task outcome.
+      context.signal.throwIfAborted()
+    }
+    return item
+  }
+
   async function readClaudeSessionHistoryPage(context: Context) {
     const reader = await NativeJsonlHistoryReader.open(context)
     try {
@@ -205,7 +223,7 @@ export function createClaudeNativeHistory<Text extends { length: number }, Conte
       while (items.length < context.limit) {
         const entry = await reader.readPrevious()
         if (!entry) break
-        const item = mainRecord(entry.value, entry.start, context.source.nativeSessionId)
+        const item = await readMainRecord(reader, context, entry.value, entry.start)
         if (item) items.push(item)
       }
       const nextCursor = await reader.nextCursor()
@@ -219,7 +237,7 @@ export function createClaudeNativeHistory<Text extends { length: number }, Conte
     const reader = await NativeJsonlHistoryReader.open({ ...context, limit: 1 })
     try {
       for (let entry = await reader.readPrevious(); entry; entry = await reader.readPrevious()) {
-        const item = mainRecord(entry.value, entry.start, context.source.nativeSessionId)
+        const item = await readMainRecord(reader, context, entry.value, entry.start)
         if (item?.id === context.recordId && (context.turnId === undefined || item.turnId === context.turnId)) {
           await reader.verifyUnchanged()
           return await reader.materializeItem(item)
@@ -233,7 +251,7 @@ export function createClaudeNativeHistory<Text extends { length: number }, Conte
   async function readClaudeConversationChanges(context: Changes): Promise<ChangesPage> {
     const reader = await NativeJsonlHistoryReader.open(context)
     try {
-      return await readNativeConversationChanges(reader, context, (row, start) => mainRecord(row, start, context.source.nativeSessionId),
+      return await readNativeConversationChanges(reader, context, (row, start) => readMainRecord(reader, context, row, start),
         (row, start) => { try { return mainRecord(row, start, context.source.nativeSessionId)?.id ?? null } catch { return null } }, row => (row.type === 'assistant' || row.type === 'user') && typeof row.uuid === 'string' && !!row.uuid)
     } finally { await reader.close() }
   }
