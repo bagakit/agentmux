@@ -23,6 +23,10 @@ const variants = {
     from: 'admitted = true; clearTimeout(deadline)',
     to: 'admitted = true; clearTimeout(deadline); void openingReader.then(reader => reader.confirmWorkface?.())',
     pattern: 'refuses its original event reader.*first event' },
+  'displace-pending-reader': { path: 'packages/core/src/relay-hosted-routes.ts',
+    from: 'const hasWorkface = route.workfaceReader && !route.workfaceReader.signal.aborted',
+    to: 'const hasWorkface = route.workfaceReader?.confirmed && !route.workfaceReader.signal.aborted',
+    pattern: 'cannot displace a workface reader' },
   'skip-description-host': { path: 'packages/core/src/relay-hosted-routes.ts', from: 'description.serverId !== offer.serverId || ', to: '', pattern: 'saved route with a foreign description' }
 } as const
 if (mutation && !(mutation in variants)) throw Error('Unknown hello subject mutant')

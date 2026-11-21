@@ -299,6 +299,63 @@ it.each(['opening reply', 'first event'] as const)('the workface reconnect skips
   expect(f.authority.devices().map(device => device.deviceId)).toEqual(originalDevices)
 })
 
+it('a failed finite RPC cannot displace a workface reader awaiting its first state', async () => {
+  const f = await actualRelayOwner()
+  await f.rpc.call('device.hello', { name: 'paired workface observation' })
+  const { owner } = await f.local.call('runtime.owner.identity', {})
+  const { offer } = f.options
+  const alternateRelays = ['127.0.0.2:', '127.0.0.3:'].map(address => ({
+    endpoint: offer.relay.endpoint.replace('127.0.0.1:', address), useTls: false,
+  }))
+  const [backup, other] = alternateRelays
+  const sockets = new Map<string, WebSocket[]>()
+  const controller = new AbortController()
+  const allowInitial = held()
+  let lost = false, workfaceSocket: WebSocket | undefined
+  const { client, readCurrentWorkface } = await openRelayHostedWorkface({ ...f.options, offer: { ...offer, alternateRelays },
+    expectedRuntimeId: owner.runtimeId, signal: controller.signal, createWebSocket: address => {
+      const url = new URL(address), route = url.host
+      url.host = offer.relay.endpoint
+      if (lost && route === offer.relay.endpoint) url.pathname = '/disabled-interface'
+      const socket = new WebSocket(url)
+      const readers = sockets.get(route) ?? []
+      readers.push(socket)
+      sockets.set(route, readers)
+      return socket
+    } })
+  f.cleanup(async () => { await client.dispose(); controller.abort() })
+  const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+  f.reply(async (frame, connection, send) => {
+    const request = f.requests.find(value => value.connection === connection && value.frame.id === frame.id)
+    if (!workfaceSocket && frame.method === 'system.subscription.event' && frame.params?.method === 'runtime.events' && frame.params.sequence === 1) {
+      workfaceSocket = sockets.get(backup!.endpoint)?.at(-1)
+      await allowInitial.promise
+    }
+    if (request?.frame.method === 'runtime.bootstrap' && request.frame.params?.consumerId === 'separate-finite-reader') {
+      for (const socket of sockets.get(backup!.endpoint) ?? []) {
+        if (socket !== workfaceSocket) socket.close(4001, 'Independent finite reader disconnected')
+      }
+      return
+    }
+    await send(frame)
+  })
+  lost = true
+  for (const socket of sockets.get(offer.relay.endpoint) ?? []) socket.close(4001, 'Original carrier disconnected')
+
+  const read = (consumerId: string) => client.forwardRpc!('runtime.bootstrap', { consumerId, fence, agentSessionIds: [] }, { signal: controller.signal }, fence)
+  try {
+    await expect.poll(() => workfaceSocket?.readyState).toBe(WebSocket.OPEN)
+    await expect(read('separate-finite-reader')).rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+    await expect(read('next-finite-reader')).resolves.toMatchObject({ owner: { runtimeId: owner.runtimeId } })
+    expect(sockets.has(other!.endpoint)).toBe(false)
+  } finally { allowInitial.resolve() }
+  await expect.poll(() => readCurrentWorkface(fence, controller.signal))
+    .toEqual({ relay: backup, runtimeId: owner.runtimeId })
+  expect(workfaceSocket?.readyState).toBe(WebSocket.OPEN)
+  expect(f.requests.filter(request => request.frame.method === 'runtime.events')).toHaveLength(2)
+  expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
+})
+
 it.each(['pin', 'saved single route', 'saved route with a foreign description', 'saved route with a legacy description'] as const)('the same mobile client reconnects from the direct listener to the configured gateway (%s)', async mode => {
   const reservation = createServer()
   await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))
