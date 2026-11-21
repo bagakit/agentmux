@@ -5,11 +5,16 @@ import type { DesktopNodePublishingPort } from '../../../../shared/node-publishi
 import type { SavedDevice } from './saved-mesh-devices'
 
 type RelaySource = Pick<HostRouteEdge, 'edgeId' | 'label'> & { runtimeId: string }
-export type ClusterMachine = { id: string; label: string; runtimeId?: string; host?: HostConfig; relay?: RelaySource; hosts: HostConfig[]; relays: RelaySource[]; devices: SavedDevice[] }
-export type ClusterResourceRead = { reply: NodeResources; access: 'private' | 'published'; relayEdgeId?: string; privateIssue?: string; hostIssue?: string }
+export type ClusterMachine = { id: string; label: string; runtimeId?: string; hosts: HostConfig[]; relays: RelaySource[]; devices: SavedDevice[] }
+type ResourceCarrier = { kind: 'host' | 'relay' | 'device'; id: string }
+export type ClusterResourceRead = { reply: NodeResources; access: 'private' | 'published'; carrier: ResourceCarrier; privateIssue?: string; earlierIssue?: string }
 export function clusterHostKey({ label: _label, ...host }: HostConfig): string { return JSON.stringify(host) }
-export function clusterMachineKey({ host, relay }: ClusterMachine): string {
-  return JSON.stringify([host && clusterHostKey(host), relay?.edgeId, relay?.runtimeId])
+function pairedLinks(machine: ClusterMachine): string[] {
+  if (!machine.runtimeId) return []
+  return [...new Set(machine.devices.flatMap(device => device.routes.map(route => route.url)))]
+}
+export function clusterMachineKey(machine: ClusterMachine): string {
+  return JSON.stringify([machine.hosts.map(clusterHostKey), machine.relays.map(relay => relay.edgeId), pairedLinks(machine)])
 }
 
 /** Associate only unique, already pinned routes. An unbound Host keeps its own row. */
@@ -27,14 +32,12 @@ export function clusterMachines(hosts: readonly HostConfig[], edges: readonly Ho
   for (const host of hosts) {
     const item = row(host.kind === 'ssh' ? host.runtimeId : undefined, 'host', host.id, host.label)
     item.hosts.push(host)
-    item.host ??= host
   }
   for (const edge of edges) {
     if (edge.kind !== 'relay' || edge.runtimeId === undefined) continue
     const relay = { edgeId: edge.edgeId, label: edge.label, runtimeId: edge.runtimeId }
     const item = row(relay.runtimeId, 'relay', relay.edgeId, relay.label)
     item.relays.push(relay)
-    item.relay ??= relay
   }
   for (const device of devices) row(device.runtimeId, 'device', device.id, device.alias || 'Relay access link').devices.push(device)
   return [...rows.values()]
@@ -48,24 +51,19 @@ const interval = (signal: AbortSignal) => new Promise<void>((resolve, reject) =>
 })
 
 async function readSavedHost(host: HostConfig, port: DesktopNodePublishingPort, signal: AbortSignal, originalRuntimeId?: string) {
-  let runtimeId = host.kind === 'ssh' ? host.runtimeId : undefined
-  runtimeId ??= originalRuntimeId
-  if (!runtimeId) {
-    const original = await port.call('node.inspect', { hostId: host.id }, signal)
-    signal.throwIfAborted()
-    runtimeId = original.node.runtimeId
-  }
+  const runtimeId = (host.kind === 'ssh' ? host.runtimeId : undefined) ?? originalRuntimeId
+    ?? (await port.call('node.inspect', { hostId: host.id }, signal)).node.runtimeId
   let access: 'private' | 'published' = 'private', privateIssue: string | undefined
   return async (): Promise<ClusterResourceRead> => {
     signal.throwIfAborted()
     let reply: NodeResources
     if (access === 'private') {
-      try { reply = await port.owner({ hostId: host.id, expectedRuntimeId: runtimeId! }, 'settings.node.resources', {}, signal) }
-      catch (cause) { signal.throwIfAborted(); privateIssue = message(cause); access = 'published'; reply = await port.call('node.resources', { hostId: host.id, expectedRuntimeId: runtimeId! }, signal) }
-    } else reply = await port.call('node.resources', { hostId: host.id, expectedRuntimeId: runtimeId! }, signal)
+      try { reply = await port.owner({ hostId: host.id, expectedRuntimeId: runtimeId }, 'settings.node.resources', {}, signal) }
+      catch (cause) { signal.throwIfAborted(); privateIssue = message(cause); access = 'published'; reply = await port.call('node.resources', { hostId: host.id, expectedRuntimeId: runtimeId }, signal) }
+    } else reply = await port.call('node.resources', { hostId: host.id, expectedRuntimeId: runtimeId }, signal)
     signal.throwIfAborted()
-    checkSample(reply, runtimeId!)
-    return { reply, access, ...(privateIssue ? { privateIssue } : {}) }
+    checkSample(reply, runtimeId)
+    return { reply, access, carrier: { kind: 'host', id: host.id }, ...(privateIssue ? { privateIssue } : {}) }
   }
 }
 
@@ -78,37 +76,50 @@ function checkSample(reply: NodeResources, runtimeId: string) {
 /** The interval stays on the carrier that produced its first sample. */
 export async function observeClusterResources(machine: ClusterMachine, port: DesktopNodePublishingPort, signal: AbortSignal,
   publish: (read: ClusterResourceRead) => void, originalRuntimeId?: string): Promise<void> {
-  let hostIssue: string | undefined
-  const { host, relay } = machine
-  const readRelay = async (relay: RelaySource): Promise<ClusterResourceRead> => {
-    const reply = await port.call('node.resources', { relayEdgeId: relay.edgeId, expectedRuntimeId: relay.runtimeId }, signal)
-    signal.throwIfAborted()
-    checkSample(reply, relay.runtimeId)
-    return { reply, access: 'published', relayEdgeId: relay.edgeId, ...(hostIssue ? { hostIssue } : {}) }
+  type Read = () => Promise<ClusterResourceRead>
+  const candidates: Read[] = machine.hosts.map(host => {
+    let read: Read | undefined
+    return async () => {
+      read ??= await readSavedHost(host, port, signal, originalRuntimeId)
+      return await read()
+    }
+  })
+  function published(carrier: ResourceCarrier, runtimeId: string, read: () => Promise<NodeResources | null>): Read {
+    return async () => {
+      signal.throwIfAborted()
+      const reply = await read()
+      signal.throwIfAborted()
+      if (!reply) throw new Error('This saved device link still needs pairing.')
+      checkSample(reply, runtimeId)
+      return { reply, access: 'published', carrier }
+    }
   }
-  let read: () => Promise<ClusterResourceRead>
-  let first: ClusterResourceRead
-  if (host) {
+  for (const relay of machine.relays) {
+    candidates.push(published({ kind: 'relay', id: relay.edgeId }, relay.runtimeId, () =>
+      port.call('node.resources', { relayEdgeId: relay.edgeId, expectedRuntimeId: relay.runtimeId }, signal)))
+  }
+  const runtimeId = machine.runtimeId
+  if (runtimeId) for (const link of pairedLinks(machine)) {
+    candidates.push(published({ kind: 'device', id: link }, runtimeId, () =>
+      port.readDevice({ link, method: 'node.resources', expectedRuntimeId: runtimeId }, signal)))
+  }
+  let earlierIssue: string | undefined
+  for (const read of candidates) {
+    let first: ClusterResourceRead
     try {
-      read = await readSavedHost(host, port, signal, originalRuntimeId)
       first = await read()
     } catch (cause) {
-      if (!relay) throw cause
       signal.throwIfAborted()
-      hostIssue = message(cause)
-      read = () => readRelay(relay)
-      first = await read()
+      earlierIssue ??= message(cause)
+      continue
     }
-  } else if (relay) {
-    read = () => readRelay(relay)
-    first = await read()
-  } else {
+    publish({ ...first, ...(earlierIssue ? { earlierIssue } : {}) })
+    // The interval belongs to this read and stays on the adopted carrier.
+    if (first.reply.status === 'available') {
+      await interval(signal)
+      publish({ ...await read(), ...(earlierIssue ? { earlierIssue } : {}) })
+    }
     return
   }
-  publish(first)
-  // Cumulative CPU counters need an actual interval. This finite second sample
-  // belongs to the same explicit read, not a recurring monitoring clock.
-  if (first.reply.status !== 'available') return
-  await interval(signal)
-  publish(await read())
+  if (earlierIssue) throw new Error(earlierIssue)
 }

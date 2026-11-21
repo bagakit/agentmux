@@ -86,7 +86,8 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
           if (signal.aborted) return
           setRows(current => {
             const previous = current[id]?.key === key ? current[id] : undefined
-            const same = previous?.read?.access === read.access && previous.read.relayEdgeId === read.relayEdgeId
+            const same = previous?.read?.access === read.access && previous.read.carrier.kind === read.carrier.kind && previous.read.carrier.id === read.carrier.id
+              && previous.read.reply.policyRevision === read.reply.policyRevision
               && previous.read.reply.node.runtimeId === read.reply.node.runtimeId && previous.read.reply.node.ownerInstanceId === read.reply.node.ownerInstanceId
             const lastSample = read.reply.status === 'available' ? read.reply.sample : read.reply.status === 'unavailable' && same ? previous?.lastSample : undefined
             const frames = read.reply.status === 'available' ? appendNodeSample(same ? previous!.frames : [], read.reply.sample) : read.reply.status === 'unavailable' && same ? previous!.frames : []
@@ -162,17 +163,22 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
   }, [active, visible])
   useEffect(() => { syncMachines.current() }, [fingerprint])
   const originals = machines.map(machine => ({ machine, row: rows[machine.id]?.key === clusterMachineKey(machine) ? rows[machine.id] : undefined }))
+  const unconfirmed = machines.filter(machine => !machine.runtimeId && machine.hosts.length === 0)
+  const unconfirmedLinks = unconfirmed.reduce((count, machine) =>
+    count + machine.devices.reduce((links, device) => links + uniqueDeviceRoutes(device).length, 0), 0)
+  const deviceCount = machines.length - unconfirmed.length
   const observed = originals.filter(({ row }) => row?.phase === 'observed' && row.read?.reply.status === 'available').length
   const attention = ({ row }: { row?: Row | undefined }) => row?.phase === 'unavailable' || row?.read?.reply.status === 'withheld' || row?.read?.reply.status === 'unavailable' || row?.read?.reply.status === 'available' && partialSample(row.read.reply.sample)
   const inFilter = (item: typeof originals[number]) => filter === 'all' || (filter === 'attention' ? attention(item) : item.row?.read?.reply.status === 'available')
   const needle = query.trim().toLocaleLowerCase()
   const shown = originals.filter(item => {
     const { machine, row } = item
-    const { host, relay } = machine
     const fields = [machine.label, row?.read?.reply.node.runtimeId ?? '']
-    if (host) fields.push(host.id, hostConnectionSummary(host))
-    if (host?.kind === 'ssh') fields.push(host.runtimeId ?? '', ...(host.transport === 'tailcat' ? [] : [host.hostname, host.port?.toString() ?? '']))
-    if (relay) fields.push('Relay', relay.label, relay.edgeId, relay.runtimeId)
+    for (const host of machine.hosts) {
+      fields.push(host.id, hostConnectionSummary(host))
+      if (host.kind === 'ssh') fields.push(host.runtimeId ?? '', ...(host.transport === 'tailcat' ? [] : [host.hostname, host.port?.toString() ?? '']))
+    }
+    for (const relay of machine.relays) fields.push('Relay', relay.label, relay.edgeId, relay.runtimeId)
     for (const device of machine.devices) fields.push(device.serverId, device.alias ?? '', device.runtimeId ?? '')
     return fields.some(field => field.toLocaleLowerCase().includes(needle)) && inFilter(item)
   })
@@ -180,8 +186,8 @@ export function ClusterMachinesPane({ hosts, relayEdges = noRelayEdges, devices 
     <header className="cluster-machines-hero">
       <img src={devicesArt} alt="" width="1100" height="619" draggable={false} />
       <div className="cluster-machines-hero__content">
-        <strong>{machines.length} {machines.length === 1 ? 'device' : 'devices'}</strong>
-        <span className="cluster-machines-coverage" role="status">{observed} / {machines.length} sampled</span>
+        <strong>{deviceCount} {deviceCount === 1 ? 'device' : 'devices'}{unconfirmedLinks ? ` · ${unconfirmedLinks} unconfirmed ${unconfirmedLinks === 1 ? 'link' : 'links'}` : null}</strong>
+        <span className="cluster-machines-coverage" role="status">{observed} / {deviceCount} sampled</span>
         {onAddDevice || onShareDevice ? <div className="cluster-machines-hero__actions">
           {onAddDevice ? <Button variant="primary" className="cluster-add-device" aria-expanded={Boolean(addDeviceContent)} onClick={onAddDevice}>
             <SemanticIcon name="action.add-item" size={14} /> Add device
@@ -219,7 +225,8 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
   updateOpening(update: (current: OpeningObservation | undefined) => OpeningObservation | undefined): void
   onConnections?: ((hostId: string) => void) | undefined
 }) {
-  const { host, relay, label } = machine
+  const { label } = machine
+  const host = machine.hosts[0], relay = machine.relays[0]
   const detailsId = useId()
   const opening = openingResult?.pending === true
   const openIssue = openingResult?.issue
@@ -273,8 +280,8 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
   const point = nodeTrendPoints(row?.frames ?? []).at(-1)
   const stale = row?.phase === 'unavailable' || row?.phase === 'reading' || row?.phase === 'idle' || row?.phase === 'queued' || reply?.status === 'unavailable'
   const partial = sample && partialSample(sample)
-  const state = row?.phase === 'queued' ? 'Queued' : row?.phase === 'idle' && sample ? 'Last sampled' : row?.phase === 'unavailable' ? relay ? 'Connection check failed' : 'Resources unavailable' : row?.phase === 'reading' ? 'Reading' : reply?.status === 'withheld' ? 'Not shared' : reply?.status === 'unavailable' ? 'Sample unavailable' : sample ? partial ? 'Partial sample' : 'Sampled' : 'Not observed'
-  const connected = row?.phase === 'observed' && row.read?.relayEdgeId
+  const state = row?.phase === 'queued' ? 'Queued' : row?.phase === 'idle' && sample ? 'Last sampled' : row?.phase === 'unavailable' ? 'Resources unavailable' : row?.phase === 'reading' ? 'Reading' : reply?.status === 'withheld' ? 'Not shared' : reply?.status === 'unavailable' ? 'Sample unavailable' : sample ? partial ? 'Partial sample' : 'Sampled' : 'Not observed'
+  const resourceCarrier = row?.phase === 'observed' ? row.read?.carrier : undefined
   const memory = sample?.memory.state === 'available' && sample.memory.value.totalBytes > 0 ? sample.memory.value : undefined
   const volume = sample?.filesystem.state === 'available' ? sample.filesystem.value : undefined
   const cpu = point?.hostCpu
@@ -302,7 +309,7 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
         <span id={detailsId + '-status'} className="cluster-machine-sample">
           <strong className="cluster-machine-state" data-state={row?.phase ?? 'unknown'} data-tone={attention ? 'attention' : sample && !stale ? 'confirmed' : 'neutral'}>{state}</strong>
           {sample ? <small>{stale ? 'Last confirmed ' : ''}{when(sample.observedAt)}</small> : null}
-          {connected && reply?.status === 'withheld' && row?.completedAt ? <small>Checked {when(row.completedAt)}</small> : null}
+          {resourceCarrier && reply?.status === 'withheld' && row?.completedAt ? <small>Checked {when(row.completedAt)}</small> : null}
         </span>
         <SemanticIcon className="cluster-machine-chevron" name="navigation.disclosure" size={14} aria-hidden="true" />
       </button>
@@ -347,12 +354,12 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
                 </div>
               </li>)}
               {machine.relays.map(connection => <li className="cluster-machine-path" key={connection.edgeId}>
-                <span><strong>Relay</strong><small>{connection.label}{connected === connection.edgeId ? ' · Relay connected' : ''}</small></span>
+                <span><strong>Relay</strong><small>{connection.label}{resourceCarrier?.kind === 'relay' && resourceCarrier.id === connection.edgeId ? ' · Relay connected' : ''}</small></span>
                 {mixed || connection !== relay || host || primaryLink ? <Button disabled={opening} aria-label={`Remote View via ${connection.label} (Relay)`}
                   onClick={() => void openRemoteView({ relayEdgeId: connection.edgeId, expectedRuntimeId: connection.runtimeId })}>Remote View via Relay</Button> : null}
               </li>)}
               {machine.devices.flatMap(device => uniqueDeviceRoutes(device).map(route => <li key={route.url} className="cluster-machine-path">
-                <span><strong>Relay access link</strong><small>{route.gateway}</small></span>
+                <span><strong>Relay access link</strong><small>{route.gateway}{resourceCarrier?.kind === 'device' && resourceCarrier.id === route.url ? ' · Resources checked' : ''}</small></span>
                 {mixed || deviceLinks.length > 1 || route.url !== primaryLink ? <Button disabled={opening}
                   aria-label={`Remote View via ${route.gateway}`} onClick={() => void openRemoteView(savedDeviceLinkTarget(route.url, device.runtimeId))}>Remote View via link</Button> : null}
               </li>))}
@@ -384,7 +391,7 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
             <dt>Checked</dt><dd>{row?.completedAt ? when(row.completedAt) : 'Not observed'}</dd>
           </dl>
           {row?.read?.privateIssue ? <p>Private read: {row.read.privateIssue}</p> : null}
-          {row?.read?.hostIssue ? <p>Saved Host read: {row.read.hostIssue}</p> : null}
+          {row?.read?.earlierIssue ? <p>Earlier resource route: {row.read.earlierIssue}</p> : null}
           {details.map((value, index) => <p key={index}>{value.state === 'unavailable' ? value.message : ''}</p>)}
         </details>
       </>}
