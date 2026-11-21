@@ -1,4 +1,4 @@
-import { AutomationQueue, type AutomationTarget } from '@agentmux/automation'
+import { AutomationQueue, type AutomationTarget } from '@agentmux/cadence'
 import { decideAutomationProgress, resolveGoalLoopExecution } from './goal-loop-execution.js'
 import { getAmuxProtocolTemplate, renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { formatAmuxTriggerNote } from '@agentmux/core/agent-outbound-message'

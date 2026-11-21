@@ -305,9 +305,9 @@ importers:
 
   apps/host:
     dependencies:
-      '@agentmux/automation':
+      '@agentmux/cadence':
         specifier: workspace:*
-        version: link:../../packages/automation
+        version: link:../../packages/cadence
       '@agentmux/capsule':
         specifier: workspace:*
         version: link:../../packages/capsule
@@ -474,6 +474,12 @@ importers:
       '@types/node':
         specifier: ^24.0.0
         version: 24.13.3
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+
+  packages/cadence:
+    devDependencies:
       typescript:
         specifier: ^5.9.0
         version: 5.9.3
@@ -707,17 +713,11 @@ importers:
         specifier: ^5.9.0
         version: 5.9.3
 
-  packages/automation:
-    devDependencies:
-      typescript:
-        specifier: ^5.9.0
-        version: 5.9.3
-
   packages/core:
     dependencies:
-      '@agentmux/automation':
+      '@agentmux/cadence':
         specifier: workspace:*
-        version: link:../automation
+        version: link:../cadence
       '@agentmux/capsule':
         specifier: workspace:*
         version: link:../capsule

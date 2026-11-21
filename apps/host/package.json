@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@agentmux/automation": "workspace:*",
+    "@agentmux/cadence": "workspace:*",
     "@agentmux/capsule": "workspace:*",
     "@agentmux/connectors": "workspace:*",
     "@agentmux/core": "workspace:*",

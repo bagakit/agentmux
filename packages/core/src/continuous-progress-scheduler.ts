@@ -1,4 +1,4 @@
-import { AutomationClock } from '@agentmux/automation'
+import { AutomationClock } from '@agentmux/cadence'
 import type { MotePreferencesTarget } from './mote/preferences.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { optionalInputEpoch } from './agent-prompt-condition.js'

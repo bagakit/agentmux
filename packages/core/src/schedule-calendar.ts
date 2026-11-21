@@ -1,5 +1,5 @@
 import { DateTime } from 'luxon'
-import { nextIntervalOccurrence } from '@agentmux/automation'
+import { nextIntervalOccurrence } from '@agentmux/cadence'
 import { isAgentSchedule, type ContinuousProgressLoop } from './continuous-progress-scheduler.js'
 import { parseAgentScheduleCalendar, type AgentScheduleCalendar } from './agent-schedule.js'
 
@@ -47,7 +47,7 @@ export function latestCalendarOccurrence(input: AgentScheduleCalendar, due: numb
   return due
 }
 
-export { latestIntervalOccurrence, nextIntervalOccurrence } from '@agentmux/automation'
+export { latestIntervalOccurrence, nextIntervalOccurrence } from '@agentmux/cadence'
 
 export type ScheduleOccurrenceWindow = Readonly<{ from: number; to: number }>
 /** A display reference to the original record, never an input claim or mutation receipt. */

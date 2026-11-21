@@ -21,7 +21,7 @@ export async function inspectRuntimeApplicationPayload(repositoryRoot) {
   const manifest = JSON.parse(await readFile(join(desktop, 'package.json'), 'utf8'))
   const copies = [], generated = [], links = [], modes = []
   // Every workspace package is read with one npm call; installed packages ship as installed.
-  const packageFiles = await runtimePackageSelection(['automation', 'capsule', 'demand', 'diagnostic-evidence', 'git', 'identity', 'providers', 'relay']
+  const packageFiles = await runtimePackageSelection(['cadence', 'capsule', 'demand', 'diagnostic-evidence', 'git', 'identity', 'providers', 'relay']
     .map(name => join(repositoryRoot, 'packages', name)))
   const clone = (source, target) => copies.push({ source, target, clone: true })
   const copy = (source, target, recursive = false) => copies.push({ source, target, recursive })
@@ -77,7 +77,7 @@ export async function inspectRuntimeApplicationPayload(repositoryRoot) {
   for (const name of ['fs-native-extensions', '@larksuiteoapi/node-sdk', '@discordjs/ws', '@discordjs/rest', 'discord-api-types']) {
     await dependency(connectors, name, join('node_modules', ...name.split('/')))
   }
-  await dependency(core, '@agentmux/automation', 'node_modules/@agentmux/automation')
+  await dependency(core, '@agentmux/cadence', 'node_modules/@agentmux/cadence')
   await dependency(core, '@agentmux/relay', 'node_modules/@agentmux/relay')
   const optionalCache = await realpath(await mkdtemp(join(tmpdir(), 'amux-app-target-')))
   try {

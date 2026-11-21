@@ -1,4 +1,4 @@
-import type { AutomationAdmission } from '@agentmux/automation'
+import type { AutomationAdmission } from '@agentmux/cadence'
 import { decideContinuousProgress, decideFutureProgress, sessionSemanticResumeSourceRuns,
   type AgentMuxRunRef, type ContinuousProgressDecision, type ContinuousProgressLoop, type ContinuousProgressObservation,
   type ContinuousProgressTarget, type FutureProgressDecision } from '@agentmux/core'

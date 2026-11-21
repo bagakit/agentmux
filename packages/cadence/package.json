@@ -1,7 +1,7 @@
 {
-  "name": "@agentmux/automation",
+  "name": "@agentmux/cadence",
   "version": "0.1.0",
-  "description": "Host-independent automation timing, occurrence claims, and execution isolation",
+  "description": "Timing, occurrence claims, and per-target queues",
   "license": "UNLICENSED",
   "type": "module",
   "exports": {
