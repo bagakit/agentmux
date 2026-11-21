@@ -1,3 +1,4 @@
+import { parseAgentScheduleTiming } from '@agentmux/core/schedule'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
 import { Button } from '@agentmux/client-ui/components/Button'
@@ -5,7 +6,7 @@ import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { parseScheduleRpcParams, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
 import type { ContinuousProgressLoop, ScheduleCatalogEntry, ScheduleCategory } from '@agentmux/core'
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from '../lib/api'
 import { useScheduleOperation } from '../lib/schedule-controller'
@@ -13,6 +14,8 @@ import { useLauncherState } from '../lib/launcher-state'
 import type { ScheduleSubscriptionDraft } from '../lib/schedule-draft'
 import { ScheduleOperationNotice } from './ScheduleOperationNotice'
 import { scheduleRuleLabel } from './ScheduleArrangementRow'
+import { ScheduleThumbnail } from './ScheduleThumbnail'
+import { BrandIcon } from './BrandIcon'
 import { MoteScheduleThreadChoice } from './MoteScheduleThreadChoice'
 import { DocumentOverlayPortal } from './WindowOverlayHost'
 import '../styles/mote-calendar-subscriptions.css'
@@ -39,6 +42,11 @@ function subscriptionTiming(draft?: ScheduleSubscriptionDraft) {
     calendar: { kind: cadence, time: clock, timezone: zone, ...(cadence === 'weekly' ? { weekday } : {}),
       policies: { gap: 'skip', fold: 'earlier', monthEnd: 'clamp', overdue: 'latest' } }
   }
+}
+
+function confirmedPreviewTiming(timing: NonNullable<ReturnType<typeof subscriptionTiming>>) {
+  try { return parseAgentScheduleTiming(timing) }
+  catch { return undefined }
 }
 
 function SubscriptionOptions({ entry, draft, locked, busy, canSubscribe, error, onChange, onSubmit }: {
@@ -76,10 +84,11 @@ function SubscriptionOptions({ entry, draft, locked, busy, canSubscribe, error, 
   </form>
 }
 
-export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, trigger, care, onManageCare, onClose, onReceipt, onView }: {
+export function ScheduleSubscriptionDialog({ draftKey, records, mote, avatar, timezone, trigger, care, onManageCare, onClose, onReceipt, onView }: {
   draftKey: string
   records: readonly ContinuousProgressLoop[]
   mote: { target: MotePreferencesTarget | null; title: string }
+  avatar?: ReactNode
   timezone: string
   trigger: RefObject<HTMLButtonElement | null>
   care: { label: string; detail: string; schedule?: ContinuousProgressLoop }
@@ -164,7 +173,7 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
         onOpenAutoFocus={event => { event.preventDefault(); searchField.current?.focus() }}
         onCloseAutoFocus={event => { event.preventDefault(); if (!viewing.current) trigger.current?.focus({ preventScroll: true }) }}>
         <header className="schedule-subscription-dialog__heading">
-          <span className="schedule-subscription-dialog__symbol"><Schedule size={21} aria-hidden /></span>
+          <span className="schedule-subscription-dialog__symbol"><BrandIcon size={32} /></span>
           <div>
             <Dialog.Title>Subscribe to schedules</Dialog.Title>
             <Dialog.Description>For <strong>{mote.title}</strong> · New subscriptions reuse a dedicated thread by default.</Dialog.Description>
@@ -208,8 +217,12 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
                   const expanded = !managed && saved?.selected && definitionKey(saved.selected.reference) === key
                   const error = formError?.key === key ? formError.message : undefined
                   const saving = operation.busy && pendingDefinition && definitionKey(pendingDefinition) === key
+                  const draftTiming = expanded && saved ? subscriptionTiming(saved) : undefined
+                  const parsed = draftTiming ? confirmedPreviewTiming(draftTiming) : undefined
+                  const timing = parsed ?? (managed ? care.schedule : original) ?? entry.defaultTiming
                   return <li key={key} data-expanded={expanded || undefined} className="schedule-subscription-dialog__entry">
                     <div className="schedule-subscription-dialog__row">
+                      <ScheduleThumbnail entry={entry} timing={timing} avatar={avatar} />
                       <div className="schedule-subscription-dialog__summary">
                         <div className="schedule-subscription-dialog__name">
                           <h4>{entry.title}</h4>
@@ -219,7 +232,7 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
                       </div>
                       <div className="schedule-subscription-dialog__meta">
                         {managed ? <span title={care.detail}>{care.label}</span> : null}
-                        {!managed || care.schedule ? <span><Schedule size={13} aria-hidden />{scheduleRuleLabel((managed ? care.schedule : original) ?? entry.defaultTiming)}</span> : null}
+                        {!managed || care.schedule ? <span><Schedule size={13} aria-hidden />{scheduleRuleLabel(timing)}</span> : null}
                         {entry.source === 'third-party' ? <span>{entry.reference.pluginId} · v{entry.reference.version}</span> : null}
                       </div>
                       <div className="schedule-subscription-dialog__actions">
@@ -233,7 +246,7 @@ export function ScheduleSubscriptionDialog({ draftKey, records, mote, timezone, 
                         {original ? <Button type="button" className="schedule-subscription-dialog__view" aria-label={`View ${entry.title} subscription`} title={count > 1 ? 'View the latest subscription' : undefined}
                           onClick={() => { viewing.current = true; onView(original) }}>View</Button> : !expanded ?
                           <Button type="button" className="schedule-subscription-dialog__subscribe" disabled={blocked} aria-label={`Subscribe to ${entry.title}`}
-                            onClick={() => void subscribe(entry)}>{saving ? 'Saving…' : 'Subscribe'}</Button> : null}
+                            onClick={() => void subscribe(entry)} aria-busy={saving || undefined}>{saving ? 'Saving…' : 'Subscribe'}</Button> : null}
                         </>}
                       </div>
                     </div>

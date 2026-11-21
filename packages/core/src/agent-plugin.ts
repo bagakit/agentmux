@@ -9,7 +9,7 @@ import officialScheduleCatalog from '@agentmux/official-schedules/catalog.json' 
 import { parseScheduleDefinition, parseSchedulePluginContribution, type AgentMuxScheduleDefinition, type ScheduleCatalogEntry, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
 import { continuousProgressRequestDigest } from './continuous-progress-scheduler.js'
 export { parseSchedulePluginContribution } from './agent-schedule-plugin.js'
-export type { AgentMuxScheduleDefinition, RecurringScheduleTiming, SavedScheduleSubscription, ScheduleCatalogEntry, ScheduleCategory, ScheduleDefinitionReference } from './agent-schedule-plugin.js'
+export type { AgentMuxScheduleDefinition, RecurringScheduleTiming, SavedScheduleSubscription, ScheduleCatalogEntry, ScheduleCategory, ScheduleDefinitionReference, SchedulePreview } from './agent-schedule-plugin.js'
 
 const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const BUILT_IN_PLUGIN_ID = 'agentmux.builtins'
@@ -171,13 +171,13 @@ export class AgentMuxPluginRegistry {
     for (const command of plugin.commands ?? []) this.commands.set(command.id, { ...command })
     for (const capability of plugin.pmoCapabilities ?? []) this.pmoCapabilities.set(capability.id, { ...capability, inputSchema: { ...capability.inputSchema }, outputSchema: { ...capability.outputSchema } })
     if (schedules.length) this.schedules.set(plugin.id, new Map(schedules.map(schedule => {
-      const { category, management, version, ...definition } = schedule
+      const { category, management, version, preview, ...definition } = schedule
       const { id, title, description, defaultTiming, prompt } = definition
       const entry: ScheduleCatalogEntry = { title, description, defaultTiming,
         reference: { pluginId: plugin.id, version: version ?? plugin.version, scheduleId: id, digest: continuousProgressRequestDigest(definition) },
         source: plugin.id === BUILT_IN_PLUGIN_ID ? 'official' : 'third-party',
         category: category ?? (plugin.id === BUILT_IN_PLUGIN_ID ? 'general' : 'scenario'),
-        ...(management ? { management } : {}) }
+        ...(management ? { management } : {}), ...(preview ? { preview } : {}) }
       return [id, { entry, prompt }]
     })))
     this.plugins.set(plugin.id, summarize(plugin))

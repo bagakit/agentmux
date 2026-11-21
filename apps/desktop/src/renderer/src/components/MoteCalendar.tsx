@@ -25,6 +25,9 @@ import '../styles/mote-calendar-filter.css'
 import { MoteCalendarTimes } from './MoteCalendarTimes'
 import { MoteCalendarEvents } from './MoteCalendarEvents'
 import { ScheduleSubscriptionDialog } from './ScheduleSubscriptionDialog'
+import { ScheduleThumbnail } from './ScheduleThumbnail'
+import { topicSpaceIconTarget } from '../lib/space-object-appearance'
+import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { MoteQuickModeDialog } from './MoteQuickMode'
 import { useMoteHeartbeatReading } from '../lib/mote-heartbeat-reading'
 import { moteHeartbeatReadingPresentation } from '../lib/mote-heartbeat-presentation'
@@ -35,6 +38,7 @@ const ChevronLeft = semanticIconComponent('navigation.back')
 const ChevronRight = semanticIconComponent('navigation.forward')
 const Plus = semanticIconComponent('action.create')
 const Heartbeat = semanticIconComponent('object.heartbeat')
+const CalendarSources = semanticIconComponent('object.schedule')
 const Close = semanticIconComponent('action.close')
 type CalendarMode = 'day' | 'three-days' | 'week' | 'month' | 'upcoming'
 const hourLabel = (hour: number) => String(hour).padStart(2, '0') + ':00'
@@ -78,6 +82,11 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const [hideHeartbeat, setHideHeartbeat] = useState(false)
   const [subscriptionsOpen, setSubscriptionsOpen] = useState(false)
   const [catalogScope, setCatalogScope] = useState<string>()
+  const avatarTarget = topicSpaceIconTarget(scope.workspace, scope.topic, bindings)
+  const avatarIcon = useAppStore(state => avatarTarget ? state.spaceObjectIcons[avatarTarget.key] ?? null : null)
+  const avatar = <SpaceObjectIcon kind="mote" name={scope.topic.title} manualIcon={avatarIcon}
+    avatarWorkspaceId={avatarTarget?.avatarTarget?.workspaceId} avatarTopicId={avatarTarget?.avatarTarget?.topicId}
+    avatarObjectKey={avatarTarget?.avatarTarget?.objectKey} visible={false} />
   const [hiddenSubscriptions, setHiddenSubscriptions] = useState<ReadonlySet<string>>(() => new Set())
   const subscribeTrigger = useRef<HTMLButtonElement>(null)
   const scheduleScopeKey = JSON.stringify([scope.workspace.hostId, scope.workspace.id, scope.workspace.path, scope.topic.id])
@@ -355,8 +364,12 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
       </div>
       <SurfaceModeSwitch value={mode} active={active} ariaLabel="Calendar view" options={[{ value: 'day', label: 'Day' }, { value: 'three-days', label: '3 Days' }, { value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }, { value: 'upcoming', label: 'Upcoming' }]} onChange={changeMode} />
       <div className="mote-calendar__subscribe-tools">
-        <Button type="button" onClick={() => setSubscriptionsOpen(value => !value)} aria-expanded={subscriptionsOpen}>Subscriptions</Button>
-        <Button type="button" ref={subscribeTrigger} aria-haspopup="dialog" onClick={openCatalog}>Subscribe</Button>
+        <Button type="button" className="mote-calendar__saved-button" onClick={() => setSubscriptionsOpen(value => !value)} aria-expanded={subscriptionsOpen}>
+          <CalendarSources size={14} aria-hidden />Subscriptions
+        </Button>
+        <Button type="button" className="mote-calendar__discover-button" ref={subscribeTrigger} aria-haspopup="dialog" onClick={openCatalog}>
+          <Plus size={14} aria-hidden />Subscribe
+        </Button>
       </div>
       <Button variant="primary" className="mote-calendar__create" ref={createTrigger} aria-haspopup="dialog" aria-label="New arrangement" title="New arrangement" onClick={event => prepare(event.currentTarget)}><Plus size={14} aria-hidden /><span>New<span className="mote-calendar__create-label"> arrangement</span></span></Button>
     </header>
@@ -376,6 +389,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
                 return next
               })
             }} />
+          {record.subscription ? <ScheduleThumbnail entry={record.subscription.definition} timing={record} avatar={avatar} compact /> : null}
           <div><button type="button" onClick={() => {
             setHiddenSubscriptions(previous => {
               const next = new Set(previous)
@@ -493,7 +507,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     </div>}
     </div></div></div>
     {catalogOpen ? <ScheduleSubscriptionDialog key={scheduleScopeKey} draftKey={'mote-schedule-subscribe:' + scheduleScopeKey}
-      records={source.records} mote={mote} timezone={timezone} trigger={subscribeTrigger}
+      records={source.records} mote={mote} avatar={avatar} timezone={timezone} trigger={subscribeTrigger}
       care={{ label: care.loading && !care.saved ? 'Checking care…' : carePresentation.label,
         detail: carePresentation.detail,
         ...(currentHeartbeat && !care.unavailable && carePresentation.state !== 'unknown' ? { schedule: currentHeartbeat } : {}) }}

@@ -1,8 +1,30 @@
 .mote-calendar__content, .mote-calendar__board { display: flex; flex: 1; min-block-size: 0; min-inline-size: 0; }
 .mote-calendar__board { flex-direction: column; }
-.mote-calendar__subscribe-tools { display: flex; min-width: 0; gap: var(--sp-1); }
+.mote-calendar__subscribe-tools {
+  display: flex;
+  min-width: 0;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line-soft);
+  border-radius: 13px;
+  background: var(--surface-2);
+  box-shadow: inset 0 1px 1px #0000000d;
+}
+.mote-calendar__subscribe-tools > button { border: 1px solid transparent; gap: 6px; border-radius: 9px; font-weight: 620; }
+.mote-calendar__subscribe-tools > .mote-calendar__saved-button[aria-expanded="true"] {
+  background: var(--surface-0);
+  border-color: var(--line);
+}
+.mote-calendar__subscribe-tools > .mote-calendar__discover-button {
+  color: var(--green-text);
+  background: var(--green-bg);
+  border-color: color-mix(in srgb, var(--green-text) 24%, var(--line-soft));
+}
+.mote-calendar__subscribe-tools > .mote-calendar__discover-button:hover {
+  background: color-mix(in srgb, var(--green-text) 19%, var(--surface-1));
+}
 .mote-calendar__subscriptions {
-  flex: 0 0 clamp(165px, 20cqi, 220px);
+  flex: 0 0 clamp(200px, 24cqi, 248px);
   overflow-y: auto;
   padding: var(--sp-3);
   background: var(--surface-2);
@@ -10,7 +32,7 @@
 }
 .mote-calendar__subscriptions h4 { margin: 0 0 var(--sp-2); font-size: 0.8rem; }
 .mote-calendar__subscriptions ul { padding: 0; margin: 0; list-style: none; }
-.mote-calendar__subscriptions li { display: flex; align-items: flex-start; gap: var(--sp-2); padding-block: var(--sp-2); border-block-start: 1px solid var(--line-soft); }
+.mote-calendar__subscriptions li { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-2); border: 1px solid var(--line-soft); border-radius: 12px; margin-block: 6px; background: var(--surface-1); }
 .mote-calendar__subscriptions li input { margin-block-start: 2px; }
 .mote-calendar__subscriptions li > div { display: grid; min-width: 0; }
 .mote-calendar__subscriptions li button {
@@ -30,7 +52,7 @@
   position: fixed;
   inset: 50% auto auto 50%;
   transform: translate(-50%, -50%);
-  inline-size: min(720px, calc(100vw - 32px));
+  inline-size: min(792px, calc(100vw - 32px));
   max-block-size: min(780px, calc(100dvh - 32px));
   box-sizing: border-box;
   display: flex;
@@ -51,8 +73,8 @@
   place-items: center;
   block-size: 40px;
   border-radius: var(--radius);
-  background: var(--green-bg);
-  color: var(--green-text);
+  background: color-mix(in srgb, var(--green-bg) 60%, var(--surface-2));
+  box-shadow: inset 0 0 0 1px var(--line-soft);
 }
 .schedule-subscription-dialog__heading h2 {
   margin: 0 0 4px;
@@ -105,7 +127,8 @@
   gap: 2px;
   flex: none;
   padding: 3px;
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
   background: var(--surface-2);
 }
 .schedule-subscription-dialog__categories button {
@@ -121,7 +144,7 @@
 }
 .schedule-subscription-dialog__categories button:hover { color: var(--text); }
 .schedule-subscription-dialog__categories button:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
-.schedule-subscription-dialog__categories button[aria-pressed="true"] { color: var(--text); background: var(--surface-1); border-color: var(--line-soft); }
+.schedule-subscription-dialog__categories button[aria-pressed="true"] { color: var(--text); background: var(--surface-0); border-color: var(--line-soft); box-shadow: 0 1px 2px #00000019; }
 
 .schedule-subscription-dialog__body { min-block-size: 0; overflow: auto; overscroll-behavior: contain; padding: 5px 22px 16px; }
 .schedule-subscription-dialog__announcement { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -136,9 +159,9 @@
   font-size: var(--fs-meta);
   font-weight: 560;
 }
-.schedule-subscription-dialog__group ul { margin: 0; padding: 0; list-style: none; }
-.schedule-subscription-dialog__entry { border: 1px solid transparent; border-block-end-color: var(--line-soft); }
-.schedule-subscription-dialog__entry:last-child { border-block-end-color: transparent; }
+.schedule-subscription-dialog__group ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.schedule-subscription-dialog__entry { border: 1px solid var(--line-soft); border-radius: 15px; background: var(--surface-1); }
+.schedule-subscription-dialog__entry:focus-within { border-color: var(--line); }
 .schedule-subscription-dialog__entry[data-expanded] {
   border-color: var(--line);
   border-radius: var(--radius);
@@ -146,12 +169,15 @@
 }
 .schedule-subscription-dialog__row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "summary actions" "meta actions";
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-content: center;
+  grid-template-areas: "art summary actions" "art meta actions";
   align-items: center;
-  gap: 5px 16px;
-  padding: 12px 10px;
+  gap: 3px 12px;
+  padding: 8px 11px 8px 8px;
 }
+.schedule-subscription-dialog__row > .schedule-thumbnail { grid-area: art; }
 .schedule-subscription-dialog__name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; }
 .schedule-subscription-dialog__name h4 { margin: 0; font-size: var(--fs-body); font-weight: 630; line-height: 1.35; overflow-wrap: anywhere; }
 .schedule-subscription-dialog__summary { grid-area: summary; min-inline-size: 0; }
@@ -161,7 +187,7 @@
 .schedule-subscription-dialog__meta svg, .schedule-subscription-dialog__subscribed svg { flex: none; }
 .schedule-subscription-dialog__subscribed { color: var(--green-text); font-size: var(--fs-meta); font-weight: 550; }
 .schedule-subscription-dialog__actions { grid-area: actions; display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
-.schedule-subscription-dialog__actions > button { min-block-size: 34px; }
+.schedule-subscription-dialog__actions > button { min-block-size: 34px; border-radius: 9px; }
 .schedule-subscription-dialog__options-button { gap: 4px; }
 .schedule-subscription-dialog__options-button svg { flex: none; }
 .schedule-subscription-dialog__options-button[aria-expanded="true"] svg { transform: rotate(180deg); }
@@ -205,11 +231,30 @@
   .schedule-subscription-dialog__toolbar { align-items: stretch; flex-direction: column; gap: 8px; padding: 0 14px 8px; }
   .schedule-subscription-dialog__categories { align-self: flex-start; }
   .schedule-subscription-dialog__body { padding: 3px 14px 12px; }
-  .schedule-subscription-dialog__row { grid-template-areas: "summary summary" "meta actions"; gap: 4px 8px; padding: 10px 8px; }
-  .schedule-subscription-dialog__actions { margin-block-start: -1px; }
+  .schedule-subscription-dialog__row {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    grid-template-areas: "art summary" "art meta" "art actions";
+    gap: 6px 9px;
+    padding: 8px;
+  }
+  .schedule-subscription-dialog__row > .schedule-thumbnail { align-self: start; }
+  .schedule-subscription-dialog__actions { justify-content: flex-end; }
+  .mote-calendar__subscribe-tools > button { padding-inline: 6px; }
   .schedule-subscription-dialog__options { padding: 10px 8px; }
   .schedule-subscription-dialog__weekday, .schedule-subscription-dialog__time { grid-column: 1 / -1; }
 }
 @media (pointer: coarse) {
   .schedule-subscription-dialog__actions > button, .schedule-subscription-dialog__categories button { min-block-size: 44px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mote-calendar__subscribe-tools > button,
+  .schedule-subscription-dialog__actions > button,
+  .schedule-subscription-dialog__categories button {
+    transition: background-color 145ms ease, border-color 145ms ease, transform 145ms cubic-bezier(.2,.8,.25,1);
+  }
+  .mote-calendar__subscribe-tools > button:active:enabled,
+  .schedule-subscription-dialog__actions > button:active:enabled,
+  .schedule-subscription-dialog__categories button:active:enabled { transform: scale(.96); }
 }
