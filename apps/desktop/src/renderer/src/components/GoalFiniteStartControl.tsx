@@ -1,5 +1,6 @@
 import { demandAgentReferenceKey, mergeDemandAgentReferences } from '@agentmux/demand/relations'
 import type { DemandDispatch } from '@agentmux/demand'
+import { goalConclusion } from '@agentmux/demand/goals'
 import type { GoalInspectionAccess } from '@agentmux/core/goal-agent-reference'
 import type { DemandSpaceMemberReference } from '@agentmux/demand/relations'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -53,6 +54,7 @@ function GoalFiniteStartWorkface({ demand, primary = false, embedded = false, co
   const scope = useRef(inputScope); scope.current = inputScope
   const busy = busyScope === inputScope
   const hasOriginalTask = Boolean(demand.dispatches?.some(item => item.execution === 'finite' && item.stage === 'confirmed'))
+  const closed = goalConclusion(demand).closed
   async function inspect(operationId: string, originalIntent = intent, expected: unknown = rawIntent) {
     const goalId = demand.id, reference = { goalId, operationId }
     let original: DemandDispatch | null | undefined
@@ -210,7 +212,7 @@ function GoalFiniteStartWorkface({ demand, primary = false, embedded = false, co
     {rejected ? recipients : null}
     {intent?.agentReference && !attempted && intent.expectedUpdatedAt !== demand.updatedAt ? <p className="goals-service" role="status">The Goal changed after this task selection. Review its current content.<Button type="button" disabled={busy} onClick={() => void run(updateVersion)}>Use current Goal version for this task</Button></p> : null}
     {rawIntent !== undefined && !savedInput ? <p className="goals-service" role="status">Original Start input is retained but cannot be read. It has not been replaced or submitted again. The Agent and its original work record are retained.</p> : pending ? <div className="goals-inline-actions"><span className="goals-caption" data-goal-current-conclusion={conclusion ? true : undefined} data-goal-current-source={conclusion ? 'start' : undefined}>{conclusion ?? 'Original request retained'}</span><button className={primary ? 'primary-button' : 'small-button'} type="button" disabled={busy} onClick={() => void run(() => intent && !attempted ? start() : inspect(pending.operationId))}>{busy ? 'Checking…' : intent && !attempted ? 'Submit retained task' : 'Inspect original Start'}</button>{intent?.agentReference && rejected ? <Button type="button" disabled={busy} onClick={() => void run(prepareCurrentTask)}>Prepare current task</Button> : intent?.agentReference && attempted ? <Button type="button" disabled={busy} onClick={() => void run(resumeOriginal)}>Continue original Start</Button> : intent && !attempted ? <Button type="button" disabled={busy} onClick={() => void run(discardUnsent)}>Discard unsent selection</Button> : null}</div>
-      : hasOriginalTask ? <>{!embedded ? <a className="small-button" href={`#goal-work-${demand.id}`}>View original work</a> : null}<details className="goal-finite-start__another"><summary>Start another one-time task</summary>{newTask}</details></> : newTask}
+      : closed ? null : hasOriginalTask ? <>{!embedded ? <a className="small-button" href={`#goal-work-${demand.id}`}>View original work</a> : null}<details className="goal-finite-start__another"><summary>Start another one-time task</summary>{newTask}</details></> : newTask}
     {message ? <p className="goals-service" role="status">{message}</p> : null}
     {picker ? <GoalAgentPicker demand={demand} role="assignees" onSave={async (patch, expectedUpdatedAt, relationAccess) => { await useAppStore.getState().updateDemand(demand.id, patch, undefined, expectedUpdatedAt, relationAccess); return true }} onClose={() => setPicker(false)} /> : null}
   </section>

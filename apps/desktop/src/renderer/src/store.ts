@@ -1495,6 +1495,7 @@ export type AppState = GitReadingActions & {
   requestDemandPmoTask(demandId: string, mode: GoalDiscussionTaskMode, options?: { newRequest?: boolean; creationOperationId?: string | undefined; onReceipt?: ((receipt: GoalPmoReceipt) => void) | undefined }): Promise<string | null>
   refreshDemand(demandId: string): Promise<void>
   confirmDemandGoal(demandId: string, expectedRevision: number, continueWith?: import('@agentmux/demand/goal-patrol').GoalConfirmationRecipient): Promise<void>
+  closeDemandGoal(demandId: string, request: import('@agentmux/demand/goals').GoalClosureRequest): Promise<void>
   acceptDemandResult(demandId: string, expectedAlignmentRevision: number, expectedSubmissionId: string, acceptGaps?: boolean, finish?: boolean, unknownResults?: import('@agentmux/demand/goals').UnknownGoalResult[]): Promise<void>
   createDemand(input: {
     title: string
@@ -2146,6 +2147,7 @@ function demandRecordFromFilesystem(demand: FilesystemDemand & Pick<DemandRecord
     decisions: demand.decisions,
     ...(demand.alignment === undefined ? {} : { alignment: demand.alignment }),
     ...(demand.grounding === undefined ? {} : { grounding: demand.grounding }),
+    ...(demand.closures === undefined ? {} : { closures: demand.closures }),
     sessionIds: [...demand.sessionIds],
     ...(demand.contentRefs === undefined ? {} : { contentRefs: [...demand.contentRefs] }),
     createdAt: demand.createdAt,
@@ -10243,6 +10245,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       ...(continueWith ? { continueWith } : {}) })
     if (result.operation !== 'demand.confirm') throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original Goal confirmation changed.')
     set(state => ({ demands: { ...state.demands, [id]: demandRecordFromFilesystem(hostGoalRecord(result.demand), state.demands[id]) } }))
+    refreshKnownGoalResponsibilities([id])
+  },
+  async closeDemandGoal(id, { operationId, ...request }) {
+    const result = await api.goals.execute({ schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, operation: 'demand.close', requestId: operationId, demandId: id, ...request })
+    if (result.operation !== 'demand.close') throw controlFailure('CONTROL_PROTOCOL_ERROR', 'The original Goal closure is unconfirmed.')
+    const demand = hostGoalRecord(result.demand)
+    set(state => {
+      const current = state.demands[id]
+      return current && current.updatedAt > demand.updatedAt ? state : { demands: { ...state.demands, [id]: demandRecordFromFilesystem(demand, current) } }
+    })
     refreshKnownGoalResponsibilities([id])
   },
   async acceptDemandResult(id, expectedAlignmentRevision, expectedSubmissionId, acceptGaps, finish, unknownResults) {

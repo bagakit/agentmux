@@ -4,7 +4,7 @@ import { AgentMarkdown } from '@agentmux/client-ui/components/AgentMarkdown'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION } from '@agentmux/core/control'
 import { goalPlanAttemptState, type GoalPlanAttemptState, type GoalPlanNodeProjection } from '@agentmux/demand/goal-plan'
-import { goalPlanReviewState, isCurrentGroundingAccepted } from '@agentmux/demand/goals'
+import { goalConclusion, goalPlanReviewState } from '@agentmux/demand/goals'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { demandAgentReferenceLabel, goalSupervisorHostWitnesses, type DemandAgentReference } from '@agentmux/demand/relations'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
@@ -47,6 +47,7 @@ const finishIcons = {
   'Closed with gaps': semanticIconComponent('status.gap'),
   Unverified: semanticIconComponent('status.unknown'),
   Cancelled: semanticIconComponent('status.disabled'),
+  Closed: semanticIconComponent('status.completed'),
   'Report needed': semanticIconComponent('status.queued'),
   'Evidence needed': semanticIconComponent('status.unknown'),
   'Awaiting acceptance': semanticIconComponent('action.review-source'),
@@ -382,10 +383,12 @@ export function GoalPlanGraph({ demand, projection: provided, planLink, planning
   const reviewKey = selected?.delegation && goalPlanReviewDraftKey(selected.node.id, selected.delegation.operationId)
   const reviewNoticeKey = JSON.stringify([demand.id, reviewKey])
   const { progress } = projection
-  const accepted = demand.status === 'done' && isCurrentGroundingAccepted(demand.alignment, demand.grounding)
+  const conclusion = goalConclusion(demand)
   const review = goalPlanReviewState(demand.status, demand.alignment, demand.grounding)
-  const finishState = demand.status === 'cancelled' ? 'Cancelled' : demand.status !== 'done' ? review ? planFinishLabels[review] : 'Pending'
-    : !accepted || demand.grounding?.unknownDecision ? 'Unverified' : demand.grounding?.checks.some(check => check.outcome === 'gap') ? 'Closed with gaps' : 'Succeeded'
+  const finishState = conclusion.kind === 'closed' ? 'Closed' : conclusion.kind === 'cancelled' ? 'Cancelled'
+    : conclusion.kind === 'marked-done' || conclusion.kind === 'finished-unverified' ? 'Unverified'
+    : conclusion.kind === 'finished-with-gaps' ? 'Closed with gaps' : conclusion.kind === 'finished' ? 'Succeeded'
+    : review ? planFinishLabels[review] : 'Pending'
   const FinishIcon = finishIcons[finishState]
   return <section className={`goal-plan${wholeGoal || progress ? '' : ' goal-plan--unavailable'}`} aria-label="Goal plan" data-goal-plan-revision={projection.revision ?? undefined}>
     <div className="goals-section-heading">

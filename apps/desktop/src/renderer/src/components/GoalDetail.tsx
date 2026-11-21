@@ -1,5 +1,6 @@
 import type { GoalFreshness } from '../lib/goal-freshness'
 import { GoalFreshnessBanner } from './GoalFreshness'
+import { GoalClosure } from './GoalClosure'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import dialogueArtworkUrl from '@agentmux/client-ui/brand/illustrations/goals/demand-dialogue.png'
@@ -368,6 +369,7 @@ export function GoalDetail({ demand, freshness, onClose, onOpenMote, onGrill, on
               <GoalAlignment emphasis={fact.source.kind === 'definition' || fact.source.kind === 'results' ? fact.source.kind : null}
                 feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange}
                 demand={demand} onGrill={onGrill} onGrounding={onGrounding} motePending={motePending} />
+              <GoalClosure key={demand.id} goal={demand} />
             </div>
           </section>
           <GoalWorkArea key={demand.id} demand={demand} sectionRef={executionRef} primary={!acknowledgementFeedback.failure && !currentDelivery} onRevealResults={() => revealGoalReview(false)} />

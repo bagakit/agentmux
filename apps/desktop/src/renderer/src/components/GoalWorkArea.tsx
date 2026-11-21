@@ -1,4 +1,5 @@
 import type { Ref } from 'react'
+import { goalConclusion } from '@agentmux/demand/goals'
 import type { DemandProjection } from '../lib/global-demand-board'
 import { goalHasOriginalWork, goalNextStepFact } from '../lib/goal-presentation'
 import { useAppStore } from '../store'
@@ -22,7 +23,7 @@ export function GoalWorkArea({ demand, sectionRef, onRevealResults, active = tru
   const finite = <GoalFiniteStartControl demand={current} active={active} embedded primary={finitePrimary} conclusion={pending && fact.source.kind === 'start' && fact.source.operationId === pending.operationId ? fact.text : undefined} />
   const showOriginalInput = hasWork && originalInput
   const discloseNewTask = !originalInput && (hasWork || hasPlan) && !current.dispatches?.some(item => item.execution === 'finite' && item.stage === 'confirmed')
-  const next = discloseNewTask
+  const next = goalConclusion(current).closed && !originalInput ? undefined : discloseNewTask
     ? <details><summary>Start a one-time task</summary>{finite}</details> : finite
   return <section ref={sectionRef} tabIndex={-1} data-goal-reading-section="execution" className="goal-work-area" data-goal-work-area={current.id} data-goal-work-context={hasWork ? 'recorded' : 'fresh'} aria-label="Execution records">
     <div className="goals-section-heading"><h2>Execution records</h2></div>

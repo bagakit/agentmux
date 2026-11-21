@@ -3,7 +3,7 @@ import type { DemandContentReference } from '@agentmux/demand'
 import type { SessionSnapshot } from '../../../shared/contracts'
 import type { AgentMuxDemand, AgentMuxDemandDecision } from '@agentmux/core/control'
 import type { DemandActivity, DemandDecision } from '@agentmux/demand'
-import type { DemandAlignment, DemandGrounding } from '@agentmux/demand/goals'
+import type { DemandAlignment, DemandGrounding, GoalClosure } from '@agentmux/demand/goals'
 
 export const DEMAND_STATUS_IDS = ['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled'] as const
 export type DemandStatus = (typeof DEMAND_STATUS_IDS)[number]
@@ -62,6 +62,7 @@ export type DemandRecord = {
   activities?: DemandActivity[]
   decisions?: DemandDecision[]
   alignment?: DemandAlignment
+  closures?: GoalClosure[]
   grounding?: DemandGrounding
 }
 

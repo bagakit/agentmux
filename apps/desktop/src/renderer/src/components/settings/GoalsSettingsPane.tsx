@@ -30,7 +30,7 @@ function FreshnessSettings({ preferences, onSave }: {
   }
   return <section className="settings-group" data-settings-field="goal-freshness">
     <header><span>Goal freshness</span><small>Days</small></header>
-    <p className="settings-workflows__note">Older active goals stay visible. Finished goals move to the history below your current work.</p>
+    <p className="settings-workflows__note">Older active goals stay visible. Closed, accepted and finished, or cancelled goals move to History after their retention period.</p>
     <div className="settings-goals-freshness">
       {freshnessFields.map(([field, label]) => <label key={field}>{label}
         <input type="number" aria-label={label} min={field === 'daysPerDoubling' ? 0 : 1} max={3650} step={1}

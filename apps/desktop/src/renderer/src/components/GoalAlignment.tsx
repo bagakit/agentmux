@@ -1,6 +1,6 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { useRef, useState } from 'react'
-import { alignmentConfirmationIssue, groundingAcceptanceIssue, isCurrentGroundingAccepted, type DemandGroundingCheck, type UnknownGoalResult } from '@agentmux/demand/goals'
+import { alignmentConfirmationIssue, goalConclusion, groundingAcceptanceIssue, isCurrentGroundingAccepted, type DemandGroundingCheck, type UnknownGoalResult } from '@agentmux/demand/goals'
 import { currentGoalConfirmationNotice, type GoalConfirmationRecipient } from '@agentmux/demand/goal-patrol'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { useAppStore } from '../store'
@@ -48,6 +48,7 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
   const acceptDemandResult = useAppStore((state) => state.acceptDemandResult)
   const recipient = useGoalDiscussionRecipient(demand.id)
   const alignment = demand.alignment, grounding = demand.grounding
+  const conclusion = goalConclusion(demand)
   const active = useWorkbenchPresentationActive()
   const heading = useRef<HTMLHeadingElement>(null)
   const resultSection = useRef<HTMLElement>(null)
@@ -99,12 +100,12 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
   const criterionIds = new Set(alignment?.criteria.map(criterion => criterion.id))
   const extraChecks = grounding?.checks.filter(check => !criterionIds.has(check.criterionId)) ?? []
   const resultExplanation = goalResultExplanation(demand)
-  const missingDoneReport = demand.status === 'done' && !grounding
+  const missingDoneReport = conclusion.kind === 'marked-done' && !grounding
   const needsDefinition = focus === 'definition' || focus === 'results' && missingDoneReport && !alignment?.confirmedAt
   const useBrief = missingDoneReport && !alignment && Boolean(demand.description.trim())
-  const goalRequestButton = <button type="button" className={!failure && needsDefinition && (!alignment || confirmIssue) ? 'primary-button' : 'small-button'} data-goal-grill disabled={Boolean(motePending)} onClick={onGrill}>{motePending === 'grill' ? 'Sending request…' : useBrief ? 'Draft criteria from brief' : recipient.requestLabel('grill')}</button>
-  const goalRequestNote = <span className="goals-request-action goals-caption">{recipient.description}</span>
-  const resultRequest = alignment?.confirmedAt ? <button type="button" className={!failure && focus === 'results' && demand.status === 'done' && !grounding ? 'primary-button' : 'small-button'} data-goal-grounding disabled={Boolean(motePending)} onClick={onGrounding}>{motePending === 'grounding' ? 'Sending request…' : recipient.requestLabel('grounding')}</button> : null
+  const goalRequestButton = conclusion.closed ? null : <button type="button" className={!failure && needsDefinition && (!alignment || confirmIssue) ? 'primary-button' : 'small-button'} data-goal-grill disabled={Boolean(motePending)} onClick={onGrill}>{motePending === 'grill' ? 'Sending request…' : useBrief ? 'Draft criteria from brief' : recipient.requestLabel('grill')}</button>
+  const goalRequestNote = conclusion.closed ? null : <span className="goals-request-action goals-caption">{recipient.description}</span>
+  const resultRequest = !conclusion.closed && alignment?.confirmedAt ? <button type="button" className={!failure && focus === 'results' && demand.status === 'done' && !grounding ? 'primary-button' : 'small-button'} data-goal-grounding disabled={Boolean(motePending)} onClick={onGrounding}>{motePending === 'grounding' ? 'Sending request…' : recipient.requestLabel('grounding')}</button> : null
   const unknownDecision = grounding?.unknownDecision
   const closingReasons = new Map(unknownDecision?.checks.map(check => [check.criterionId, check.reason]))
   const reportCaption = accepted ? unknownDecision ? 'Closed with unverified results' : hasGaps ? 'Accepted with gaps' : 'Accepted by you' : stale ? 'Report needs updating' : 'Agent report · Not accepted yet'
@@ -114,15 +115,15 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
     {accepted && hasGaps ? <p className="goals-condition">You accepted this result with the reported gaps. Those gaps remain part of the record.</p> : null}
     {accepted ? <p className="goals-caption" data-goal-completion-state>{demand.status === 'done' ? 'Goal finished · Results and original work are kept.' : 'Results accepted · Goal remains open.'}</p> : null}
     <div className="goals-inline-actions">
-      {!failure && alignment && gapIssue === null && demand.status !== 'done' ? <button type="button" className={focus === 'results' ? 'primary-button' : 'small-button'} data-goal-finish disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps, finish: true })}>{pending ? 'Saving…' : accepted ? 'Finish goal' : hasGaps ? 'Accept with gaps and finish' : 'Accept and finish'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
+      {!failure && alignment && gapIssue === null && !conclusion.closed && demand.status !== 'done' ? <button type="button" className={focus === 'results' ? 'primary-button' : 'small-button'} data-goal-finish disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps, finish: true })}>{pending ? 'Saving…' : accepted ? 'Finish goal' : hasGaps ? 'Accept with gaps and finish' : 'Accept and finish'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
       {!failure && !accepted && alignment && gapIssue === null ? <button type="button" className={focus === 'results' && demand.status === 'done' ? 'primary-button' : 'small-button'} {...(hasGaps ? { 'data-goal-accept-gaps': true } : { 'data-goal-accept': true })} disabled={pending} onClick={() => void acknowledge({ kind: 'accept', revision: alignment.revision, submissionId: grounding.submissionId, gaps: hasGaps })}>{pending ? 'Saving…' : hasGaps ? 'Accept results, keep gaps' : 'Accept results'}<ThemeActionAcceptResultsIcon size={13} /></button> : null}
       {!failure && canCloseWithUnknown ? <Button type="button" disabled={pending} onClick={openCloseout}>Close with unverified results</Button> : null}
       {resultRequest}
     </div>
-    {!accepted && gapIssue === null && demand.status !== 'done' ? <p className="goals-caption">Accept and finish also closes the goal.</p> : null}
+    {!accepted && gapIssue === null && !conclusion.closed && demand.status !== 'done' ? <p className="goals-caption">Accept and finish also closes the goal.</p> : null}
   </> : null
   const definitionActions = <div className="goals-inline-actions">
-    {!failure && alignment && !alignment.confirmedAt && !confirmIssue ? <button type="button" className={needsDefinition ? 'primary-button' : 'small-button'} data-goal-confirm disabled={pending}
+    {!conclusion.closed && !failure && alignment && !alignment.confirmedAt && !confirmIssue ? <button type="button" className={needsDefinition ? 'primary-button' : 'small-button'} data-goal-confirm disabled={pending}
       aria-label={pending || !supervisor ? undefined : `Confirm goal and let ${supervisor.name ?? supervisor.label} continue`}
       onClick={() => {
         const target = supervisor?.subject
@@ -167,7 +168,7 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
   </section> : null
   const noResults = <div className={`goals-no-results${compactAgreement ? ' goal-review__no-results--compact' : ''}`} data-goal-result-state="missing">
     {!compactAgreement && !missingDoneReport ? <div className="goals-section-heading"><h2>Results review</h2><span className="goals-caption">No report yet</span></div> : null}
-    {missingDoneReport ? <p className="goals-muted">Ask the agent to check the finished work against the confirmed criteria.</p>
+    {conclusion.closed ? null : missingDoneReport ? <p className="goals-muted">Ask the agent to check the finished work against the confirmed criteria.</p>
       : !confirmation ? <p className="goals-muted">Agents work on this goal next. Ask for a result check when the work is ready.</p> : null}
     {resultRequest ? <div className="goals-inline-actions">{resultRequest}</div> : null}
   </div>
@@ -195,7 +196,7 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
             }} /></label>
         </div>)}
       </div>} /> : null}
-    {confirmation ? <div className="goal-review__notification" data-goal-confirmation-notification={notification?.state ?? 'checking'}>
+    {!conclusion.closed && confirmation ? <div className="goal-review__notification" data-goal-confirmation-notification={notification?.state ?? 'checking'}>
       <span role="status" title={notification?.reason}>{notification?.state === 'delivered' ? notification.reason
         : notification?.state === 'stale' ? notification.reason
         : notification?.state === 'unknown' || demand.delegationObservationIssue ? 'Goal confirmed · Supervisor notification unconfirmed'

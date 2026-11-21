@@ -1,6 +1,6 @@
 import { GOAL_FRESHNESS_LABELS, type GoalFreshness } from '../lib/goal-freshness'
 
-const basisLabels = { created: 'Created', 'last-saved': 'Last saved' } as const
+const basisLabels = { created: 'Created', 'last-saved': 'Last saved', closed: 'Closed' } as const
 const shortDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 const exactDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -13,7 +13,7 @@ function FreshnessTime({ at, exact = false }: { at: number; exact?: boolean }) {
 export function GoalFreshnessStamp({ freshness, id }: { freshness: GoalFreshness; id: string }) {
   const { basis, stage } = freshness
   return <span id={id} className="goal-freshness-stamp">
-    {stage !== 'history' ? <><strong>{GOAL_FRESHNESS_LABELS[stage]}</strong>{' '}</> : null}
+    {basis.kind === 'created' ? <><strong>{GOAL_FRESHNESS_LABELS[stage]}</strong>{' '}</> : null}
     <span>{basisLabels[basis.kind]} <FreshnessTime at={basis.at} /></span>
   </span>
 }
@@ -22,7 +22,7 @@ export function GoalFreshnessBanner({ freshness }: { freshness: GoalFreshness })
   const { basis, stage, threshold } = freshness
   const thresholdLabel = threshold.stage === 'history' ? 'History' : GOAL_FRESHNESS_LABELS[threshold.stage]
   return <section className="goal-freshness-banner" data-goal-freshness={stage} aria-label="Goal freshness">
-    <div className="goal-freshness-banner__stage"><span>Freshness</span><strong>{GOAL_FRESHNESS_LABELS[stage]}</strong></div>
+    <div className="goal-freshness-banner__stage"><span>Freshness</span><strong>{basis.kind !== 'created' && stage !== 'history' ? 'Retained' : GOAL_FRESHNESS_LABELS[stage]}</strong></div>
     <dl>
       <div><dt>{basisLabels[basis.kind]}</dt><dd><FreshnessTime at={basis.at} exact /></dd></div>
       <div><dt>{thresholdLabel} {threshold.reached ? 'since' : 'on'}</dt><dd><FreshnessTime at={threshold.at} exact /></dd></div>

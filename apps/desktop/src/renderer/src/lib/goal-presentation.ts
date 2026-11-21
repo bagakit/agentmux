@@ -1,6 +1,6 @@
 import { demandAgentReferenceKey } from '@agentmux/demand/relations'
 import type { DemandSpaceMemberReference } from '@agentmux/demand/relations'
-import { alignmentConfirmationIssue, goalPlanReviewState, groundingAcceptanceIssue, isDemandEvidenceReference, isCurrentGroundingAccepted } from '@agentmux/demand/goals'
+import { alignmentConfirmationIssue, goalConclusion, goalPlanReviewState, groundingAcceptanceIssue, isDemandEvidenceReference, isCurrentGroundingAccepted } from '@agentmux/demand/goals'
 import { delegationWorkerHostId } from '@agentmux/demand/delegations'
 import type { DemandRecord } from './global-demand-board'
 import { goalDelegationNextRow, type GoalDelegationRow } from './goal-delegation-presentation'
@@ -15,7 +15,7 @@ import { goalStartNextRow, type GoalStartRow } from './goal-start-presentation'
  * - agents: an Agent owns the next step and nothing is known to be wrong
  * - attention: something stopped, is stale or unverified and needs a decision
  * - unknown: the original observation is missing; nothing is inferred
- * - finished: the current result was accepted, or work was cancelled
+ * - finished: the Goal has a recorded conclusion
  */
 export const GOAL_STAGES = ['you', 'attention', 'define', 'agents', 'unknown', 'finished'] as const
 export type GoalStage = (typeof GOAL_STAGES)[number]
@@ -27,7 +27,7 @@ export type GoalNextStepSource =
   | { kind: 'patrol'; operationId: string }
   | { kind: 'goal' }
 export type GoalNextStepFact = { stage: GoalStage; text: string; source: GoalNextStepSource; mark?: 'unknown' }
-type GoalNextStepInput = Pick<DemandRecord, 'id' | 'alignment' | 'grounding' | 'status' | 'supervisorSessionId' | 'delegations' | 'delegationObservations' | 'delegationObservationIssue' | 'dispatches' | 'startObservations' | 'patrols' | 'patrolObservations' | 'plan' | 'planState'>
+type GoalNextStepInput = Pick<DemandRecord, 'id' | 'alignment' | 'grounding' | 'closures' | 'status' | 'supervisorSessionId' | 'delegations' | 'delegationObservations' | 'delegationObservationIssue' | 'dispatches' | 'startObservations' | 'patrols' | 'patrolObservations' | 'plan' | 'planState'>
 
 const DELEGATION_STAGE: Record<GoalDelegationRow['state'], GoalStage> = {
   // A worker report is collected and verified by the Supervisor Agent before a person reviews it.
@@ -62,13 +62,16 @@ export function goalNextStepFact(demand: GoalNextStepInput, retainedInput?: unkn
   const planReview = goalPlanReviewState(demand.status, alignment, grounding)
   const resultSource: GoalNextStepSource = { kind: 'results', submissionId: grounding?.submissionId ?? null, revision: alignment?.revision ?? null }
   const definitionSource: GoalNextStepSource = { kind: 'definition', revision: alignment?.revision ?? null }
-  if (demand.status === 'cancelled') return { stage: 'finished', text: 'Cancelled', source: { kind: 'goal' } }
-  if (planReview ? planReview === 'accepted' : isCurrentGroundingAccepted(alignment, grounding)) {
-    if (grounding!.unknownDecision) return { stage: 'finished', mark: 'unknown', text: 'Closed with unverified results', source: resultSource }
-    const result = grounding!.checks.some(check => check.outcome === 'gap') ? 'Accepted with gaps' : 'Accepted'
-    return { stage: 'finished', text: demand.status === 'done' ? `${result} · Finished` : result, source: resultSource }
+  const conclusion = goalConclusion(demand)
+  if (conclusion.kind === 'cancelled') return { stage: 'finished', text: 'Cancelled', source: { kind: 'goal' } }
+  if (conclusion.kind === 'closed') return { stage: 'finished', text: 'Closed', source: grounding ? resultSource : { kind: 'goal' } }
+  if (conclusion.kind === 'finished-unverified') return { stage: 'finished', mark: 'unknown', text: 'Closed with unverified results', source: resultSource }
+  if (conclusion.kind === 'finished' || conclusion.kind === 'finished-with-gaps') {
+    return { stage: 'finished', text: conclusion.kind === 'finished' ? 'Accepted · Finished' : 'Accepted with gaps · Finished', source: resultSource }
   }
-  if (demand.status === 'done' && !grounding) return { stage: 'attention', text: 'Marked done · No verification report', source: resultSource }
+  if (conclusion.kind === 'accepted-open') return { stage: 'agents',
+    text: grounding?.checks.some(check => check.outcome === 'gap') ? 'Accepted with gaps · Goal open' : 'Accepted · Goal open', source: resultSource }
+  if (conclusion.kind === 'marked-done') return { stage: 'attention', text: grounding ? 'Marked done · Result not accepted' : 'Marked done · No verification report', source: resultSource }
   if (demand.status !== 'done') {
     if (retained?.phase === 'selecting-access') return { stage: 'attention', text: 'Choose task connections · No task submitted', source: { kind: 'goal' } }
     if (retainedGoalInputHere(retainedInput, demand.id) && !retained) return { stage: 'unknown', text: 'Original task input unreadable · Retained', source: { kind: 'goal' } }

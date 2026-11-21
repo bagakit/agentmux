@@ -1,4 +1,4 @@
-import { isCurrentGroundingAccepted } from '@agentmux/demand/goals'
+import { goalConclusion } from '@agentmux/demand/goals'
 import { demandAgentReferenceKey, mergeDemandAgentReferences, type DemandSpaceMemberReference } from '@agentmux/demand/relations'
 import type { DemandContentReference } from '@agentmux/demand'
 import { spatialAgentOpenRecord, spatialAgentAssociationRecord, type AgentMuxSpatialGraph } from '@agentmux/core/spatial-graph'
@@ -199,7 +199,8 @@ export function moteGoalSummary(goal: DemandRecord): { next: string; detail: str
   const latest = [...(goal.activities ?? []).map(item => ({ at: item.createdAt, text: item.message })),
     ...(goal.decisions ?? []).map(item => ({ at: item.createdAt, text: item.decision }))]
     .sort((left, right) => right.at - left.at)[0]
-  return { next: goalNextStep(goal), detail: goal.grounding?.summary ?? latest?.text ?? null }
+  const conclusion = goalConclusion(goal)
+  return { next: goalNextStep(goal), detail: conclusion.kind === 'closed' ? conclusion.closure.reason : goal.grounding?.summary ?? latest?.text ?? null }
 }
 
 /** A bounded reading summary; original Goal status and acceptance remain authoritative. */
@@ -208,7 +209,7 @@ export function moteCurrentGoals(goals: readonly DemandRecord[]): DemandRecord[]
   for (const goal of goals) {
     if (goal.status === 'cancelled') continue
     const rows = goalDelegationRows(goal).filter(row => !isHistoricalGoalDelegation(row))
-    if (goal.status === 'done' && isCurrentGroundingAccepted(goal.alignment, goal.grounding) &&
+    if (goalConclusion(goal).closed &&
         rows.every(row => row.state === 'accepted')) continue
     const priority = goal.status === 'blocked' || rows.some(row => row.state === 'report' || row.state === 'exited' || row.state === 'question') ? 0
       : goal.status === 'in_review' || goal.grounding?.acceptedAt === null || !goal.alignment || goal.alignment.confirmedAt === null ? 1 : 2
