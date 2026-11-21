@@ -91,19 +91,17 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
   const calendarOpen = floating && currentLocal.calendarVisit === 'open'
   const visible = surfaceVisible && !calendarOpen
   const sharedFrame = !floating && frame?.topicId === scope?.topic.id ? frame : null
-  const [threads, setThreads] = useState({ owner, view: 'work' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined as { eventId: string; token: string } | undefined })
-  const currentThreads = threads.owner === owner ? threads : { owner, view: 'work' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined }
+  const [threads, setThreads] = useState({ owner, view: 'members' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined as { eventId: string; token: string } | undefined })
+  const currentThreads = threads.owner === owner ? threads : { owner, view: 'members' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [] as MoteWorkingMember[], event: undefined }
   const threadView = sharedFrame?.threadView ?? currentThreads.view
   const externalKind = sharedFrame?.externalKind ?? currentThreads.externalKind
-  const frameReportCount = sharedFrame?.reportCount
   const reportCount = useCallback((view: MoteThreadView, count: MoteThreadCount) => {
-    frameReportCount?.(view, count)
     setThreads(previous => {
-      const current = previous.owner === owner ? previous : { owner, view: 'work' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [], event: undefined }
+      const current = previous.owner === owner ? previous : { owner, view: 'members' as MoteThreadPage, externalKind: 'group' as MoteExternalKind, counts: emptyMoteThreadCounts(), working: [], event: undefined }
       const retained = count.value === null && count.unavailable && current.counts[view].value !== null ? { ...current.counts[view], unavailable: true } : count
       return JSON.stringify(current.counts[view]) === JSON.stringify(retained) ? current : { ...current, counts: { ...current.counts, [view]: retained } }
     })
-  }, [owner, frameReportCount])
+  }, [owner])
   const reportMembers = useCallback((count: MoteThreadCount, working: MoteWorkingMember[]) => {
     reportCount('members', count)
     setThreads(previous => previous.owner !== owner || JSON.stringify(previous.working) === JSON.stringify(working) ? previous : { ...previous, working })
@@ -121,7 +119,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     setLocal({ owner, section: 'discussion', member: false, original: false, token: crypto.randomUUID() })
     sharedFrame?.select('discussion')
   }
-  function showThreads(view: MoteThreadPage = 'work', event?: { eventId: string; token: string }) {
+  function showThreads(view: MoteThreadPage = threadView, event?: { eventId: string; token: string }) {
     setLocal({ owner, section: 'threads', member: false, original: false })
     setThreads(previous => ({ ...(previous.owner === owner ? previous : currentThreads), owner, view, event }))
     sharedFrame?.selectThreads(view, event)
@@ -301,19 +299,18 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     conversation={floating ? undefined : { mode: section === 'discussion' ? 'main' : memberIntent ? 'member' : 'threads', original: currentLocal.original,
       onMain: showDiscussion, onThreads: () => showThreads(), onWorkspace: () => setLocal(previous => ({ ...previous, owner, original: !previous.original })) }}
     actions={floating ? null : newDiscussion} /> : null
-  const conversationPage = section === 'threads' ? memberIntent ? 'members' : threadView : 'discussion'
+  const conversationPage = section
   const notice = issue ? <ServiceWindowNotice disclosure={{ scope: JSON.stringify(['mote-context', scope?.workspace.hostId, workspaceId, topicId ?? scope?.topic.id]), id: 'mote-context', occurrence: issue, cause: 'mote-context-observation', visible }} notice={{ kind: 'indeterminate', notice: {
     step: 'Mote context read incomplete', mode: issue, restore: 'Retry this Mote context. Its original Agents and drafts remain available.' } }} /> : null
   const body = <MoteComposerPresentation value={context} dialogue={dialogue}
     publishKey={floating && surfaceVisible && scope ? motePresentationContextKey(scope.topic.id, conversationEntry) : undefined}>
     <div className={`${floating ? 'mote-workface' : 'workbench-context-frame'}${scope ? ' mote-composer-workface' : ''}`} data-mote-workface={scope?.topic.id} data-mote-section={calendarOpen ? 'calendar' : section} data-mote-workface-presentation={scope ? presentation : undefined}>
-      {floating && scope ? <MotePageNavigation surface="floating" scope={scope} active={surfaceVisible} counts={currentThreads.counts}
-        externalKind={externalKind} onExternalKindChange={showExternalKind}
+      {floating && scope ? <MotePageNavigation surface="floating" scope={scope} active={surfaceVisible}
         value={calendarOpen ? 'calendar' : conversationPage} onChange={next => {
           if (next === 'calendar' || calendarOpen && next === conversationPage) {
             setLocal({ ...currentLocal, calendarVisit: next === 'calendar' ? 'open' : 'returned' })
           } else if (next === 'discussion') showDiscussion()
-          else showThreads(next)
+          else showThreads()
         }} actions={<>{calendarOpen ? null : <>{conversations}{memberIntent ? <button type="button" className="mote-main-actions__trigger"
           onClick={() => setLocal(previous => ({ ...previous, owner, original: !previous.original }))}>{currentLocal.original ? '返回成员对话' : '原工作面'}</button> : null}
           <span className="mote-main-slot" ref={setFloatingActionsHost} /></>}{navigationActions}</>} /> : null}
@@ -360,7 +357,7 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
       })}>{currentLocal.periodOriginal ? '← 返回这段历史' : '← 返回对话'}</Button>
         {currentLocal.periodOriginal ? <MoteOriginalConversation source={currentLocal.period} client={api.conversation} visible={visible} name={scope.topic.title} />
           : <MotePeriodConversation source={currentLocal.period} client={api.conversation} visible={visible} name={scope.topic.title} onOpenOriginal={() => setLocal(previous => ({ ...previous, periodOriginal: true }))} />}</div> : null}
-      {scope ? <MoteThreadsPanel scope={scope} requestedEvent={sharedFrame ? sharedFrame.threadEvent : currentThreads.event} active={visible && section === 'threads' && !memberIntent && presentation !== 'workface'} observe={visible} view={threadView} externalKind={externalKind} onViewChange={showThreads} onCount={reportCount} onSelect={showThread} onOpenDiscussion={showDiscussion} onOpenOriginal={openOriginalWork}
+      {scope ? <MoteThreadsPanel key={owner} scope={scope} requestedEvent={sharedFrame ? sharedFrame.threadEvent : currentThreads.event} active={visible && section === 'threads' && !memberIntent && presentation !== 'workface'} view={threadView} externalKind={externalKind} counts={currentThreads.counts} onViewChange={showThreads} onSelectCategory={(view, kind) => { if (view === threadView && (!kind || kind === externalKind)) return; if (kind) showExternalKind(kind); showThreads(view) }} onCount={reportCount} onSelect={showThread} onOpenDiscussion={showDiscussion} onOpenOriginal={openOriginalWork}
         onOpenProject={next => openOriginalWork(next, 'workbench')} /> : null}
       {scope && section === 'discussion' && !showOriginal && !currentMain && main?.current ? <p role="status" className="mote-conversation__issue">原主对话的角色或位置尚未确认，原身份、工作和输入仍保留。<Button type="button" onClick={dialogue?.refresh}>重新核对</Button><Button type="button" onClick={() => showThreads()}>查看 Threads</Button></p> : null}
       <div className="mote-workface__original" hidden={!showOriginal} inert={!showOriginal}>{children}</div>

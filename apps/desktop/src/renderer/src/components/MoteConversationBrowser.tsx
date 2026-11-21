@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
+import { MoteThreadPicker } from './MoteThreadNavigation'
 import '../styles/mote-conversation-browser.css'
 
 const Back = semanticIconComponent('navigation.back')
@@ -8,20 +9,19 @@ export type MoteConversationChoice = {
   id: string
   title: string
   row: ReactNode
-  branch?: ReactNode
   actions?: ReactNode
   conversation(active: boolean): ReactNode
 }
 
 /** Presentation only. Each source owns its identity and original Reader. Visited
  * panes keep their reading position; only the visible pane observes its source. */
-export function MoteConversationBrowser({ choices, active, heading, footer, empty, initialSelection, query }: {
-  choices: readonly MoteConversationChoice[]; active: boolean; initialSelection?: string | undefined; heading?: ReactNode; footer?: ReactNode; empty?: ReactNode; query?: string
+export function MoteConversationBrowser({ choices, active, heading, footer, empty, listFirst = false, query }: {
+  choices: readonly MoteConversationChoice[]; active: boolean; listFirst?: boolean; heading?: ReactNode; footer?: ReactNode; empty?: ReactNode; query?: string
 }) {
   const root = useRef<HTMLDivElement>(null), detailId = useId()
   const [wide, setWide] = useState(false), [detailOpen, setDetailOpen] = useState(false)
   const [selected, setSelected] = useState<{ id: string; explicit: boolean } | null>(null), [visited, setVisited] = useState<Set<string>>(() => new Set())
-  const fallback = active ? initialSelection ?? choices[0]?.id ?? null : null
+  const fallback = active && !listFirst ? choices[0]?.id ?? null : null
   const current = selected && (selected.explicit || !fallback || choices.some(choice => choice.id === selected.id)) ? selected.id : fallback
   const retained = useRef<MoteConversationChoice | null>(null)
   const selectedChoice = choices.find(choice => choice.id === current)
@@ -34,39 +34,50 @@ export function MoteConversationBrowser({ choices, active, heading, footer, empt
   }, [active, selected?.id, current])
   useEffect(() => {
     const node = root.current
-    if (!active || !node) return
+    if (!active || !node || listFirst) return
     const measure = () => setWide(node.getBoundingClientRect().width >= 640)
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(node)
     return () => observer.disconnect()
-  }, [active])
-  const open = (id: string) => { setSelected({ id, explicit: true }); setVisited(previous => new Set(previous).add(id)); setDetailOpen(true); if (!wide) requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>('.mote-conversation-browser__pane:not([hidden]) [aria-label="返回对话列表"]')?.focus({ preventScroll: true })) }
-  const showDetail = wide || detailOpen
+  }, [active, listFirst])
+  const split = wide && !listFirst
+  const list = useRef<HTMLDivElement>(null)
+  const previousScroll = useRef(0)
+  function open(id: string) {
+    previousScroll.current = list.current?.scrollTop ?? 0
+    setSelected({ id, explicit: true }); setVisited(previous => new Set(previous).add(id)); setDetailOpen(true)
+    if (!split) requestAnimationFrame(() => root.current?.querySelector<HTMLButtonElement>('.mote-conversation-browser__pane:not([hidden]) [data-mote-reader-back]')?.focus({ preventScroll: true }))
+  }
+  function back() {
+    setDetailOpen(false)
+    requestAnimationFrame(() => {
+      if (!list.current) return
+      list.current.scrollTop = previousScroll.current
+      const original = [...list.current.querySelectorAll<HTMLButtonElement>('[data-mote-conversation-choice]')]
+        .find(button => button.dataset.moteConversationChoice === current)
+      ;(original ?? list.current).focus({ preventScroll: true })
+    })
+  }
+  const showDetail = split || detailOpen
   const listed = query ? choices.filter(choice => choice.title.toLocaleLowerCase().includes(query)) : choices
-  return <div ref={root} className="mote-conversation-browser" data-layout={wide ? 'split' : 'stack'} data-detail-open={detailOpen || undefined}>
-    <aside className="mote-conversation-browser__list" data-task-layout="list" hidden={!wide && detailOpen} aria-label="对话列表">
+  return <div ref={root} className="mote-conversation-browser" data-layout={split ? 'split' : 'stack'} data-list-first={listFirst || undefined} data-detail-open={detailOpen || undefined}>
+    <div className="mote-conversation-browser__list" ref={list} data-task-layout="list" hidden={!split && detailOpen} role="region" tabIndex={-1} aria-label="对话列表">
       {heading}
-      <ol className="focus-context-group__cards">{listed.map(choice => {
-        const row = <button type="button" className="mote-conversation-browser__choice focus-context focus-context--card focus-context--list" data-mote-conversation-choice={choice.id}
+      <ol className="focus-context-group__cards">{listed.map(choice => <li key={choice.id} data-focus-card-key={choice.id}>
+        <button type="button" className="mote-conversation-browser__choice focus-context focus-context--card focus-context--list" data-mote-conversation-choice={choice.id}
           aria-label={`阅读 ${choice.title}`} aria-current={choice.id === current ? 'page' : undefined} aria-controls={detailId} onClick={() => open(choice.id)}>{choice.row}</button>
-        return <li key={choice.id} data-focus-card-key={choice.id}>
-          {choice.branch ? <details className="mote-conversation-browser__branch" open={choice.id === current}>
-            <summary className="focus-context focus-context--card focus-context--list">{choice.branch}</summary>
-            <ol data-focus-creation-tree><li data-focus-card-key={choice.id} data-focus-creation-depth="1">{row}</li></ol>
-          </details> : row}
-        </li>
-      })}</ol>
+      </li>)}</ol>
       {query && !listed.length ? <p className="mote-cooperation__empty" role="status">没有匹配的成员。</p> : null}
-      {!showDetail && !panes.length ? empty : null}
+      {!showDetail && !choices.length && !query ? empty : null}
       {footer}
-    </aside>
+    </div>
     <div id={detailId} className="mote-conversation-browser__detail" hidden={!showDetail}>
       {panes.map(choice => <section key={choice.id}
         className="mote-conversation-browser__pane" data-mote-conversation-pane={choice.id} hidden={choice.id !== current}>
         <header className="mote-conversation-browser__heading">
-          {!wide ? <button type="button" className="icon-button" aria-label="返回对话列表" onClick={() => { setDetailOpen(false); requestAnimationFrame(() => [...root.current?.querySelectorAll<HTMLButtonElement>('[data-mote-conversation-choice]') ?? []].find(button => button.dataset.moteConversationChoice === current)?.focus({ preventScroll: true })) }}><Back size={16} /></button> : null}
-          <strong title={choice.title}>{choice.title}</strong>{choice.actions}
+          {!split ? <button type="button" className="icon-button" data-mote-reader-back aria-label="返回对话列表" title="返回对话列表" onClick={back}><Back size={16} /></button> : null}
+          <strong title={choice.title}>{choice.title}</strong>{choice.actions}{listFirst ? <MoteThreadPicker label="分类" /> : null}
         </header>
         <div className="mote-conversation-browser__reading">{!selectedChoice && choice.id === current ? <p role="status" className="mote-conversation__issue">原列表来源暂未确认，所选原对话保留。</p> : null}{choice.conversation(active && showDetail && choice.id === current)}</div>
       </section>)}

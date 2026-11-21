@@ -16,6 +16,7 @@ import { AgentSessionComposer } from './AgentSessionComposer'
 import { handsonDraftKey, MoteHandsonCreation } from './MoteHandsonCreation'
 import { MoteSessionConversation } from './MoteSessionConversation'
 import { useLauncherState } from '../lib/launcher-state'
+import { MoteThreadHeading, MoteThreadPicker } from './MoteThreadNavigation'
 import '../styles/mote-handson.css'
 
 type Selection = { eventId: string; token: string; operationId: string }
@@ -36,6 +37,8 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
   const [create, setCreate] = useState(false)
   const savedRequest = useLauncherState(state => Boolean(state.drafts[handsonDraftKey(target)]?.moteHandson?.request))
   const invoker = useRef<HTMLButtonElement>(null), heading = useRef<HTMLHeadingElement>(null)
+  const panel = useRef<HTMLElement>(null)
+  const listReturn = useRef<{ row: HTMLButtonElement; scroll: number } | null>(null)
   const readGeneration = useRef(0), selectedFromLink = useRef<string | undefined>(undefined)
   const write = useRef<string | null>(null)
   const live = useRef(false)
@@ -104,12 +107,20 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
     setSelection(null); setIssue(''); setContinuationIssue('')
     if (requested) onLeaveRequested()
     else void read()
+    requestAnimationFrame(() => {
+      const entry = listReturn.current
+      if (entry?.row.isConnected && panel.current) {
+        panel.current.scrollTop = entry.scroll
+        entry.row.focus({ preventScroll: true })
+      } else invoker.current?.focus({ preventScroll: true })
+    })
   }
 
-  return <section className="mote-handson-threads" aria-label="Handson Threads">
+  return <section ref={panel} className="mote-handson-threads" aria-label="Handson Threads">
     {selection ? <>
       <header className="mote-handson-threads__bar">
         <Button type="button" onClick={goBack}>返回 Handson 列表</Button>
+        <MoteThreadPicker label="分类" />
         {selected ? <Button type="button" onClick={() => void copyMoteAddress({ spaceId: target.spaceId, eventId: handsonEvent(selected.operationId) }, useAppStore.getState().reportError)}>复制链接</Button> : null}
       </header>
       {selected ? <article className="mote-handson-thread" data-mote-work-thread={handsonEvent(selected.operationId)}>
@@ -123,34 +134,37 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
             {selected.state !== 'ready' ? <Button type="button" variant="primary" disabled={continuing} onClick={() => void continueOriginal(selected)}>{continuing ? '正在提交…' : selected.state === 'link-pending' ? '确认关联' : '继续原请求'}</Button> : null}</div> : null}
         </div> : null}
       </article> : <p className="mote-conversation__issue" role="status">{issue || '读取原 Handson Thread…'}{issue ? <Button type="button" onClick={() => void read({ operationId: selection })}>重读原 Thread</Button> : null}</p>}
-    </> : <>
-      <header className="mote-thread-intro">
-        <span className="mote-thread-intro__icon"><SemanticIcon name="object.folder-link" size={21} aria-hidden="true" /></span>
-        <div><h3>项目会话</h3><p>让 Agent 在项目里工作，在这里继续同一段对话。</p></div>
+    </> : null}
+    <div className="mote-handson-threads__directory" hidden={selection !== null}>
+      <MoteThreadHeading title="项目会话">
         <Button type="button" ref={invoker} onClick={() => setCreate(true)}>{savedRequest ? '查看原 Handson 请求' : '新建 Handson Thread'}</Button>
-      </header>
+      </MoteThreadHeading>
       {issue ? <p className="mote-conversation__issue" role="status">{issue}<Button type="button" disabled={reading} onClick={() => void read()}>重读</Button></p> : null}
       {threads.length ? <ul className="mote-handson-threads__list">{threads.map(item => <li key={item.operationId}>
         <HandsonThreadRow thread={item} project={projectNames.get(item.project.spaceId) ?? '原项目'}
-          onOpen={() => { setContinuationIssue(''); setSelection(item.operationId) }} />
+          onOpen={row => {
+            listReturn.current = { row, scroll: panel.current?.scrollTop ?? 0 }
+            setContinuationIssue(''); setSelection(item.operationId)
+            if (panel.current) panel.current.scrollTop = 0
+          }} />
       </li>)}</ul> : null}
       {!threads.length && !issue ? <div className="mote-handson-threads__empty" role="status">{listed ? <>
-        <strong>还没有项目会话</strong>
+        <strong>还没有项目会话</strong><p>新建 Handson 后，Agent 在项目中执行，Mote 和项目都能打开同一原会话。</p>
       </> : '正在读取项目会话…'}</div> : null}
       {next !== null ? <Button type="button" disabled={reading} onClick={() => void read({ before: next })}>更多 Handson Threads</Button> : null}
-    </>}
+    </div>
     {active && create ? <MoteHandsonCreation scope={scope} target={target} onClose={() => setCreate(false)} onRecord={record} returnFocus={invoker.current} /> : null}
   </section>
 }
 
-function HandsonThreadRow({ thread, project, onOpen }: { thread: MoteHandsonThread; project: string; onOpen(): void }) {
+function HandsonThreadRow({ thread, project, onOpen }: { thread: MoteHandsonThread; project: string; onOpen(row: HTMLButtonElement): void }) {
   const agent = useAppStore(state => {
     const session = handsonSession(state, thread.agent)
     return session ? state.agentNames[session.id] ?? session.label : null
   })
-  return <button type="button" className="mote-handson-thread-row" onClick={onOpen}>
+  return <button type="button" className="mote-handson-thread-row" onClick={event => onOpen(event.currentTarget)}>
     <SemanticIcon name="object.folder" size={17} aria-hidden="true" />
-    <span><strong>{thread.title}</strong><small>{agent ? `${project} · ${agent}` : project}</small></span>
+    <span><strong>{thread.title}</strong><small>执行项目 · {project}{agent ? ` · ${agent}` : null}</small></span>
     <small>{threadStatus[thread.state]}</small><SemanticIcon name="navigation.forward" size={13} aria-hidden="true" />
   </button>
 }

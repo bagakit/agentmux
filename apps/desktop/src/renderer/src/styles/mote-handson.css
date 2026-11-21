@@ -6,9 +6,8 @@
   flex-direction: column;
   gap: var(--sp-3);
   overflow: auto;
-  padding-block: var(--sp-2) var(--sp-4);
 }
-.mote-threads-panel[data-handson-page] > .mote-threads { display: none; }
+.mote-handson-threads__directory:not([hidden]) { display: flex; flex-direction: column; gap: 5px; }
 .mote-handson-threads__bar, .mote-handson-thread__header, .mote-handson-thread__service {
   display: flex;
   flex-wrap: wrap;
@@ -16,8 +15,11 @@
   justify-content: space-between;
   gap: var(--sp-3);
 }
+.mote-handson-threads__bar, .mote-handson-thread { margin-inline: 16px; }
+.mote-handson-threads__bar { padding-top: 8px; }
 .mote-handson-thread__header h3 { margin: 0; color: var(--text); }
-.mote-handson-threads__empty { padding-block: var(--sp-6); color: var(--text-2); font-size: var(--fs-body); line-height: var(--lh-body); }
+.mote-handson-threads__empty { padding: 18px 16px; color: var(--text-2); font-size: var(--fs-body); line-height: var(--lh-body); }
+.mote-handson-threads__empty p { margin: 4px 0 0; color: var(--text-3); }
 .mote-handson-threads__empty strong { color: var(--text); font-weight: 600; }
 .mote-handson-threads__list, .mote-handson-origins ul { display: grid; gap: var(--sp-2); list-style: none; margin: 0; padding: 0; }
 .mote-handson-thread-row {
@@ -25,15 +27,19 @@
   min-inline-size: 0;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
-  gap: var(--sp-3);
+  gap: 10px;
   align-items: center;
-  padding: var(--sp-3);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius);
-  background: var(--surface-1);
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   text-align: start;
   color: var(--text-2);
 }
+.mote-handson-threads__list { gap: 0; margin-inline: 12px; }
+.mote-handson-threads__list > li + li { border-block-start: 1px solid var(--line-soft); }
+.mote-handson-threads__directory > button { align-self: flex-start; margin-inline: 12px; }
+.mote-handson-thread-row:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
 .mote-handson-thread-row:hover { background: var(--surface-2); }
 .mote-handson-thread-row > span { display: grid; gap: var(--sp-1); min-inline-size: 0; overflow-wrap: anywhere; }
 .mote-handson-thread-row strong { color: var(--text); font-weight: 600; }

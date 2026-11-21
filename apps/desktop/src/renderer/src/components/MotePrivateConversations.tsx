@@ -8,7 +8,7 @@ import { moteConnectionTarget } from '../lib/mote-connection-default'
 import { api } from '../lib/api'
 import { useAppStore } from '../store'
 import { MoteChatHistory } from './MoteChatHistory'
-import type { MoteExternalKind, MoteThreadCount } from './MoteThreadNavigation'
+import { MoteThreadHeading, type MoteExternalKind, type MoteThreadCount } from './MoteThreadNavigation'
 
 export function MoteExternalThreads({ scope, active, observe, kind, onCount }: {
   scope: MoteWorkfaceScope; active: boolean; observe: boolean; kind: MoteExternalKind; onCount(count: MoteThreadCount): void
@@ -37,7 +37,7 @@ export function MotePrivateConversations({ scope, active, observe = active, onCo
   const address = moteConnectionTarget(scope, bindings)
   const target = useMemo(() => address, [JSON.stringify(address)])
   return target ? <PrivateConversations key={JSON.stringify(target)} target={target} active={active} observe={observe} onCount={onCount} conversationKind={conversationKind} />
-    : <p role="status" className="mote-conversation__issue">原 Mote 位置尚未确认，无法读取外部交互。原对话仍保留。</p>
+    : <><MoteThreadHeading title={conversationKind ? '外部群聊' : '连接器私聊'} /><p role="status" className="mote-conversation__issue">原 Mote 位置尚未确认，无法读取外部交互。原对话仍保留。</p></>
 }
 
 function PrivateConversations({ target, active, observe, onCount, conversationKind }: { target: MoteChatTarget; active: boolean; observe: boolean; onCount?: ((count: MoteThreadCount) => void) | undefined; conversationKind?: 'group' | undefined }) {
@@ -79,9 +79,10 @@ function PrivateConversations({ target, active, observe, onCount, conversationKi
   }, [issue, onCount])
   useEffect(() => { if (!source && issue) onCount?.({ value: null, unavailable: true }) }, [source, issue, onCount])
   return <section className="mote-private-conversations" aria-label={conversationKind ? "Mote external group conversations" : "Mote private conversations"} aria-busy={reading}>
+    {!source ? <MoteThreadHeading title={conversationKind ? '外部群聊' : '连接器私聊'} /> : null}
     {issue ? <p role="status" className="mote-conversation__issue">{issue}{!source ? <Button type="button" disabled={reading} onClick={() => void read()}>重读连接器</Button> : null}</p> : null}
     {source?.peopleIssue ? <p role="status" className="mote-conversation__muted">人物资料暂未确认，原对话仍可读取。{source.peopleIssue}</p> : null}
-    {source ? <MoteChatHistory key={JSON.stringify([target, source.owner])} target={target} hostingTarget={source.owner} people={source.people} conversationKind={conversationKind} active={active} observe={observe} refreshSource={conversationKind ? undefined : () => read(source.owner)} refreshingSource={!conversationKind && reading} onCount={onCount ? observeCount : undefined} />
+    {source ? <MoteChatHistory listFirst key={JSON.stringify([target, source.owner])} target={target} hostingTarget={source.owner} people={source.people} conversationKind={conversationKind} active={active} observe={observe} refreshSource={conversationKind ? undefined : () => read(source.owner)} refreshingSource={!conversationKind && reading} onCount={onCount ? observeCount : undefined} />
       : !issue ? <p className="mote-conversation__muted">{reading ? '读取原连接器位置…' : '选择外部交互后读取原记录。'}</p> : null}
   </section>
 }

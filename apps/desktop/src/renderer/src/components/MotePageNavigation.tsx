@@ -1,19 +1,15 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import type { MoteWorkfaceScope } from '../lib/mote-workface'
 import { MoteConversationIdentity } from './MoteConversationIdentity'
-import { MoteExternalKindSwitch, moteThreadOptions, type MoteExternalKind, type MoteThreadCounts, type MoteThreadPage } from './MoteThreadNavigation'
 import { SurfaceModeSwitch } from './SurfaceModeSwitch'
 import '../styles/mote-page-navigation.css'
 
-type CommonPage = 'discussion' | 'calendar' | MoteThreadPage
+type CommonPage = 'discussion' | 'calendar' | 'threads'
 type SpacePage = CommonPage | 'ideas' | 'profile'
 
 type Props = {
   scope: MoteWorkfaceScope
-  counts: MoteThreadCounts
   active: boolean
-  externalKind: MoteExternalKind
-  onExternalKindChange(kind: MoteExternalKind): void
   leading?: ReactNode
   actions?: ReactNode
 } & (
@@ -32,9 +28,7 @@ export function MotePageNavigation(props: Props) {
     const reveal = () => {
       if (track.scrollWidth <= track.clientWidth) return
       const bounds = track.getBoundingClientRect(), current = tab.getBoundingClientRect()
-      const adjacent = tab.nextElementSibling?.classList.contains('mote-external-kind') ? tab.nextElementSibling.getBoundingClientRect() : null
-      const right = adjacent ? Math.max(current.right, adjacent.right) : current.right
-      if (right > bounds.right) track.scrollLeft += right - bounds.right
+      if (current.right > bounds.right) track.scrollLeft += current.right - bounds.right
       else if (current.left < bounds.left) track.scrollLeft -= bounds.left - current.left
     }
     reveal()
@@ -47,10 +41,7 @@ export function MotePageNavigation(props: Props) {
     { value: 'discussion', label: space ? 'Discussion' : '主对话' },
     { value: 'calendar', label: 'Calendar' },
     ...(space ? [{ value: 'ideas', label: 'Ideas' }, { value: 'profile', label: 'Profile' }] as const : []),
-    ...moteThreadOptions(props.counts).map(option => ({ ...option,
-      adjacentAction: option.value === 'private' && props.value === 'private'
-        ? <MoteExternalKindSwitch kind={props.externalKind} active={props.active} onChange={props.onExternalKindChange} /> : undefined
-    }))
+    { value: 'threads', label: 'Threads' }
   ] as const
 
   function select(page: SpacePage) {
