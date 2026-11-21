@@ -13,8 +13,10 @@ export function ServiceNoticeRow({ item, unread, onOpen }: {
     recordKey={`notice:${item.id}:${serviceNoticeFingerprint(item)}`} label={notice.step} text={notice.mode.slice(0, 240)}
     avatar={<span className="composer-notice__glyph"><SemanticIcon name={indeterminate ? 'status.unknown' : 'status.warning'} size={15} aria-hidden="true" />
       {unread ? <span className="composer-notice__unread" role="img" aria-label="Unread" title="Unread" /> : null}</span>}
-    context={<span className="composer-notice__state">{indeterminate ? 'Result unconfirmed' : 'Needs attention'}</span>}
-    metadata={item.observedAt === undefined ? null : <MailboxTime value={item.observedAt} />}
+    metadata={<>
+      <span className="composer-notice__state">{indeterminate ? 'Result unconfirmed' : 'Needs attention'}</span>
+      {item.observedAt === undefined ? null : <MailboxTime value={item.observedAt} />}
+    </>}
     actions={item.action ? <button type="button" className="composer-notice__action" aria-label={`${item.action.label}: ${notice.step}`}
       onClick={() => item.action!.run()}><span>{item.action.label}</span><span aria-hidden="true">→</span></button> : undefined}
     onOpen={onOpen} />

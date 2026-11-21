@@ -62,6 +62,7 @@ const ThemeObjectMailIcon = semanticIconComponent('object.mail')
 const ThemeSessionMessagesIcon = semanticIconComponent('object.session-messages')
 const ThemeActionCloseIcon = semanticIconComponent('action.close')
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
+const ThemeNavigationNextIcon = semanticIconComponent('navigation.next')
 const RevealIcon = semanticIconComponent('action.locate')
 
 
@@ -697,7 +698,10 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
         {folder === 'progress' ? <button type="button" className="composer-tool" aria-label="Back to messages" title="Back to messages"
           onClick={returnToMessages}><ThemeNavigationBackIcon size={15} /></button> : null}
         {folder === 'progress' ? <ThemeObjectAutomationIcon className="composer-mailbox__heading-icon" size={15} aria-hidden="true" /> : <ThemeObjectMailIcon className="composer-mailbox__heading-icon" size={15} aria-hidden="true" />}
-        <strong>{folder === 'progress' ? 'Automation' : 'Messages'}</strong><span className="composer-mailbox__subject" title={mailboxSessionId}>{mailboxSessionId ? reading?.describeSpeaker?.({ role: 'agent', id: mailboxSessionId }, 18)?.name || mailboxSessionId : 'Agent unknown'}</span>
+        <div className="composer-mailbox__heading-text">
+          <strong>{folder === 'progress' ? 'Automation' : 'Messages'}</strong>
+          <span className="composer-mailbox__subject" title={mailboxSessionId}>{mailboxSessionId ? reading?.describeSpeaker?.({ role: 'agent', id: mailboxSessionId }, 18)?.name || mailboxSessionId : 'Agent unknown'}</span>
+        </div>
         <button type="button" className="composer-tool" aria-label="Close mailbox" popoverTarget={id} popoverTargetAction="hide"
           onClick={() => trigger.current!.focus({ preventScroll: true })}><ThemeActionCloseIcon size={14} /></button></div>
       {folder !== 'progress' ? <MailboxWorkspaceNavigation id={id} folder={folder} agentFolder={agentFolder.current}
@@ -782,7 +786,7 @@ export function SessionMailbox({ pendingLayout, system, queued: workbenchQueue, 
         <ThemeObjectAutomationIcon size={14} aria-hidden="true" /><span>Automation</span>
         <span id={`${id}-automation-status`} className="composer-mailbox__automation-status" data-status={saveUnconfirmed ? 'unconfirmed' : progressStatus}>
           {saveUnconfirmed ? 'Save unconfirmed' : progressStatus === 'active' ? 'Running' : progressStatus === 'paused' ? 'Paused' : progressStatus === 'inactive' ? 'Not enabled' : 'Status unknown'}</span>
-        <span aria-hidden="true">›</span>
+        <ThemeNavigationNextIcon size={14} className="composer-mailbox__automation-arrow" aria-hidden="true" />
       </button> : null}
     </div>
     <ModalAttachmentDismissal active={Boolean(open && visible && popover.current && getModalOverlayContainer(popover.current))} targetRef={popover}
