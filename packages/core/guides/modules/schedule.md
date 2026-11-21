@@ -74,6 +74,21 @@ with counts, first/last occurrence times and the shared short original input lab
 boundaries and add the counts across pages. A partial or unconfirmed read cannot certify
 a total. Read the original period without bucketStarts for individual receipts and recaps.
 
+Use `amux schedule result read --data FILE|-` to read the attributed business report for
+one occurrence. The request is `{scheduleId,occurrenceAt,inputOperationId}`. For a history
+row, use its `operationId` as `inputOperationId`. A null record confirms that no report was
+found at that address.
+
+The original reporting Agent can use `amux schedule result publish --data FILE|-` with
+`{reference,result}`. The `reference` contains the same three fields. When inspecting the
+Agent's current original input, read `input.reference.futureIntent.occurrenceAt` and use
+`input.reference.inputKey.attemptId` when present or `submissionId` otherwise. The Host
+checks the authenticated Agent and Run against the original accepted input. Use leaf help for
+summary, method-candidate and no-candidate formats. Read the same report after an unknown
+save. The original Run can retry the identical immutable body. A saved report preserves its
+attribution and source references. Native completion, candidate adoption and independent
+validation need their own evidence.
+
 Read amux schedule create --help for the complete current schema. The first creation of the original
 operation fixes nextCheckAt as its absolute deadline. Repeating the same operationId, restarting the owner
 or pausing and resuming keeps that deadline. Pause suspends delivery, not time; resuming an overdue
