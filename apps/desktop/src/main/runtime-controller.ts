@@ -156,8 +156,12 @@ function runtimeOwner(client: AgentMuxClient) {
 
 /** This synchronous metadata getter performs no connection or Runtime observation. */
 function hostTransportSnapshot(client: AgentMuxClient): HostTransportSnapshot | null {
-  try { return 'remoteTransportObservation' in client && typeof client.remoteTransportObservation === 'function' ? client.remoteTransportObservation() : null }
-  catch { return null } // Only this optional observation is unknown; the original client remains available.
+  try {
+    const observation = client.remoteTransportObservation?.()
+    if (!observation) return null
+    const runtimeId = runtimeOwner(client)?.runtimeId
+    return runtimeId ? { ...observation, runtimeId } : observation
+  } catch { return null } // Only this optional observation is unknown; the original client remains available.
 }
 
 function isSshHostedClient(client: AgentMuxClient): client is AgentMuxSshHostedClient {

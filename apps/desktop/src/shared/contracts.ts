@@ -1261,7 +1261,7 @@ export type AgentSessionNameMetadata = {
 }
 
 /** Ephemeral original-client channel observation; never persisted or inferred from Host configuration. */
-export type HostTransportSnapshot = import('@agentmux/core').RemoteTransportObservation
+export type HostTransportSnapshot = import('@agentmux/core').RemoteTransportObservation & { runtimeId?: string }
 
 export type RuntimeSnapshot = {
   hostTransports?: Record<string, HostTransportSnapshot | null>
