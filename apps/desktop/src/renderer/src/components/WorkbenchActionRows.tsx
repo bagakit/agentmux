@@ -5,7 +5,7 @@ import { isImeOwnedKeyboardEvent } from '@agentmux/client-ui/ime-keyboard-event'
 import { WindowOverlayPortal } from './WindowOverlayHost'
 
 type Hint = { label: string; row: string; anchor: HTMLElement }
-export type WorkbenchRowLabelPresentation = 'inline' | 'tooltip'
+export type WorkbenchRowLabelPresentation = 'inline' | 'tooltip' | 'group'
 export type WorkbenchActionRowItemProps = Pick<HTMLAttributes<HTMLElement>,
   'aria-describedby' | 'onFocus' | 'onBlur' | 'onPointerMove'>
 
@@ -65,8 +65,8 @@ export function WorkbenchActionRows<T extends { label: string }>({ rows, itemKey
       const active = hint?.row === row.id
       return clusters.length > 0 ? <Group key={row.id} className="workbench-menu-row" role="group" aria-label={row.label}
         onPointerLeave={() => setHovered(current => current?.row === row.id ? null : current)}>
-        {labelPresentation === 'inline' ? <Label className="workbench-menu-row__label" aria-hidden="true" data-active={active || undefined}>
-          <span className="workbench-menu-row__label-text">{active ? hint.label : row.label}</span>
+        {labelPresentation !== 'tooltip' ? <Label className="workbench-menu-row__label" aria-hidden="true" data-active={active || undefined}>
+          <span className="workbench-menu-row__label-text">{labelPresentation === 'inline' && active ? hint.label : row.label}</span>
         </Label> : null}
         <div className="workbench-menu-row__actions">
           {clusters.map((items, cluster) => <div key={cluster} className="workbench-menu-row__cluster">

@@ -7,7 +7,7 @@ import { ModalAttachmentDismissal } from '@agentmux/client-ui/components/Modal'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { OPEN_DESTINATIONS, openDestinationNeedsRegion, type OpenDestination } from '../lib/open-destination'
 import { useWindowOverlayHost } from './WindowOverlayHost'
-import { WorkbenchActionRows } from './WorkbenchActionRows'
+import { WorkbenchActionRows, type WorkbenchRowLabelPresentation } from './WorkbenchActionRows'
 import { workbenchSplitDirectionIcon } from './workbench-split-menu-icons'
 
 const ThemeActionOpenExternalIcon = semanticIconComponent('action.open-external')
@@ -66,17 +66,18 @@ function moveToolbarFocus(event: ReactKeyboardEvent<HTMLDivElement>): void {
 
 /** Original destination semantics, rendered by the same compact rows as the Region menus. */
 export function OpenDestinationBar({ canSplit, onSelect, allowedDestinations = OPEN_DESTINATIONS,
-  accessibleContext = 'Choose where to open the link'
+  accessibleContext = 'Choose where to open the link', labelPresentation
 }: {
   canSplit: boolean; onSelect(destination: OpenDestination): void
   allowedDestinations?: readonly OpenDestination[]; accessibleContext?: string
+  labelPresentation?: WorkbenchRowLabelPresentation
 }) {
   const items = OPEN_DESTINATION_BAR_ITEMS.filter(item => allowedDestinations.includes(item.destination))
     .map(item => ({ ...item, label: openDestinationNeedsRegion(item.destination) && !canSplit
       ? `${item.label} — ${NEEDS_PANE_REASON}` : item.label }))
   const firstEnabled = items.find(item => !openDestinationNeedsRegion(item.destination) || canSplit)
   return <div className="open-destination-bar__toolbar" role="toolbar" tabIndex={-1} aria-label={accessibleContext} onKeyDown={moveToolbarFocus}>
-    <WorkbenchActionRows rows={[
+    <WorkbenchActionRows labelPresentation={labelPresentation} rows={[
       { id: 'open', label: 'Open in', clusters: [items.filter(item => !openDestinationNeedsRegion(item.destination))] },
       { id: 'split', label: 'New region', clusters: [items.filter(item => openDestinationNeedsRegion(item.destination))] }
     ]} itemKey={item => item.destination} renderItem={(item, props) => {
@@ -183,7 +184,7 @@ export function OpenDestinationPopover({
         <span id={targetId}>{request.url}</span>
         <ThemeNavigationDownIcon size={11} aria-hidden="true" />
       </button>
-      <OpenDestinationBar canSplit={canSplit} onSelect={onSelect} />
+      <OpenDestinationBar canSplit={canSplit} onSelect={onSelect} labelPresentation="group" />
       {!canSplit ? (
         <p className="open-destination-bar__hint" data-split-destination-explanation="">
           {NEEDS_PANE_HINT}
