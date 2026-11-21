@@ -4,7 +4,7 @@
 公共调用入口归 [公共能力来源](public-capabilities.md)。语法实现由共享 [Markdown codec](../../packages/client-ui/src/note/note-markdown.ts)
 及 [Core 身份头](../../packages/core/src/note-format.ts) 持有。
 
-文件格式与后续演进须遵守知识工作流中「文件自足是 Note 的基础原则」。本文记录当前格式、元数据与公共写入合同；编辑器怎样消费它们见 [Note 编辑与文件会话的实现](../architecture/note-editing.md)。`notebook.scan` 可只读重建指定物理目录中的正文索引；本文的格式合同不代表产品界面或安装已通过验收。
+文件格式与后续演进须遵守[知识库的第一性原则](../design/behavior/knowledge-workflows.md#知识库的第一性原则)及[Note 的文件自足要求](../design/behavior/knowledge-workflows.md#notebook-与-note-的共同合同)。本文记录当前格式、元数据与公共写入合同。编辑器怎样消费它们见 [Note 编辑与文件会话的实现](../architecture/note-editing.md)。`notebook.scan` 可只读重建指定物理目录中的正文索引。产品界面与安装的验收以各自的实际验证为准。
 
 ## 正文和身份
 
