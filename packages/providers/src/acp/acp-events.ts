@@ -124,7 +124,6 @@ export function parseAcpConfiguration(value: unknown): NativeConfigurationOption
           ...(groups ? { group: { id: group.group as string, name: group.name as string } } : {}) })
       }
     }
-    if (!choiceIds.has(o.currentValue)) return undefined
     options.push({ ...fields, type: 'select', currentValue: o.currentValue, choices })
   }
   return options
