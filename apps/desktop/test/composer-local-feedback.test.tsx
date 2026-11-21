@@ -3,6 +3,8 @@ const { fixturePath: _hygiene_fixturePath } = await vi.hoisted(async () => await
 import { act } from 'react'
 import type { Editor } from '@tiptap/core'
 import { expect, it, vi } from 'vitest'
+import { expandComposerInput, parseComposerDraft } from '@agentmux/client-ui/composer-semantic-reference'
+import { fileUploadRevision } from '@agentmux/core/files'
 vi.hoisted(() => { vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true) })
 vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => null }))
 import { AgentSessionComposer } from '../src/renderer/src/components/AgentSessionComposer'
@@ -16,6 +18,8 @@ import { promptCarrierWaiting } from './helpers/prompt-carrier-receipt'
 const dom = composerDOM()
 const failure = () => document.querySelector('.composer-mailbox .composer-notice, .composer-feedback')
 const retry = '.composer-mailbox .composer-notice__body button, .composer-feedback button:first-of-type'
+const selectedFileReferences = (draft: string) => parseComposerDraft(draft).flatMap(part =>
+  'reference' in part && part.reference.kind === 'file' ? [part.reference.reference] : [])
 async function retryFeedback() {
   const button = document.querySelector<HTMLButtonElement>(retry)
   expect(button).not.toBeNull(); await act(async () => button!.click())
@@ -33,25 +37,33 @@ it('keeps file errors next to the Session draft, retries, and appends every chos
   await retryFeedback()
   expect(choose).toHaveBeenCalledTimes(2)
   expect(dom.draft()).toContain('Edited after failure')
-  expect(dom.draft()).toContain('@a.ts')
-  expect(dom.draft()).toContain('@b.ts')
+  expect(selectedFileReferences(dom.draft()!)).toEqual(['@a.ts', '@b.ts'])
   expect(failure()).toBeNull()
 })
 
 it('pasted-image failures are visible locally and retry the same image without losing the draft', async () => {
-  const save = vi.spyOn(api.ui, 'savePastedImage').mockRejectedValueOnce(new Error('Disk full')).mockResolvedValueOnce(_hygiene_fixturePath("repo/pasted.png"))
+  const source = _hygiene_fixturePath('repo/pasted.png')
+  const bytes = new Uint8Array([1, 2, 3])
+  const upload = { hostId: 'local', agentSessionId: 'agent-1', expectedRun: { runId: 'run-agent-1' },
+    operationId: 'pasted-image', name: 'image', mimeType: 'image/png', byteLength: bytes.length, revision: fileUploadRevision(bytes) }
+  const save = vi.spyOn(api.ui, 'savePastedImage').mockRejectedValueOnce(new Error('Disk full')).mockResolvedValueOnce(source)
+  const retain = vi.spyOn(api.ui, 'retainInputImage').mockResolvedValue({ upload, observation: 'confirmed' })
   await dom.render(<AgentSessionComposer sessionId="agent-1" />)
-  const file = new File([new Uint8Array([1, 2, 3])], 'paste.png', { type: 'image/png' })
+  const file = new File([bytes], 'paste.png', { type: 'image/png' })
   const event = new Event('paste', { bubbles: true, cancelable: true })
   Object.defineProperty(event, 'clipboardData', { value: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }], getData: () => '' } })
   await act(async () => dom.container.querySelector('.tiptap')!.dispatchEvent(event))
   await vi.waitFor(() => expect(failure()?.textContent).toContain('Disk full'))
   expect(dom.draft()).toBe('Keep my draft')
   expect(useAppStore.getState().error).toBeNull()
+  expect(retain).not.toHaveBeenCalled()
   await retryFeedback()
   expect(save).toHaveBeenCalledTimes(2)
   expect(save.mock.calls[1]).toEqual(save.mock.calls[0])
-  expect(dom.draft()).toContain(("@" + _hygiene_fixturePath("repo/pasted.png")))
+  expect(retain).toHaveBeenCalledExactlyOnceWith({ session: composerSession().control, bytes, mimeType: 'image/png' })
+  const input = expandComposerInput(dom.draft()!)
+  expect(input.text).toContain('@' + source)
+  expect(input.inputImages).toMatchObject([{ upload }])
   expect(failure()).toBeNull()
 })
 
@@ -95,11 +107,9 @@ it('reports full queue admission locally and preserves the exact draft', async (
   expect(failure()?.textContent).toMatch(/queue is full/)
   expect(dom.draft()).toBe(draft)
   expect(useAppStore.getState().error).toBeNull()
-  expect(dom.container.querySelector('.composer__mailbox')?.getAttribute('data-unread')).toBe('true')
-  const event = new Event('toggle')
-  Object.defineProperty(event, 'newState', { value: 'open' })
-  await act(async () => dom.container.querySelector('.composer-mailbox')!.dispatchEvent(event))
-  await dom.click('[role="tab"][id$="-inbox-tab"]')
+  expect(useAppStore.getState().agentSteerQueues['agent-1']?.map(input => input.operationId))
+    .toEqual(Array.from({ length: MAX_AGENT_STEER_QUEUE_ENTRIES }, (_, index) => `op-${index}`))
+  await dom.click('.composer__mailbox')
   expect(dom.container.querySelector('.composer__mailbox')?.getAttribute('data-unread')).toBe('false')
   expect(failure()?.textContent).toMatch(/queue is full/)
   expect(dom.draft()).toBe(draft)
@@ -121,8 +131,13 @@ it('the mounted composer sends a complete multibyte draft above the old cap', as
 })
 
 async function launcher() {
-  useAppStore.setState({ tabs: { launcher: createWorkbenchTab('launcher', { regionId: 'region', kind: 'launcher', workspaceId: 'workspace' }) }, activeWorkspaceId: 'workspace', agentComposerDrafts: { region: 'Launch draft' } })
-  await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" visible={false} />)
+  useAppStore.setState({
+    tabs: { launcher: createWorkbenchTab('launcher', { regionId: 'region', kind: 'launcher', workspaceId: 'workspace', executorId: 'codex' }) },
+    activeWorkspaceId: 'workspace',
+    agentComposerDrafts: { region: 'Launch draft' }
+  })
+  await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
+  expect(dom.container.querySelector('.tiptap[contenteditable="true"]')).not.toBeNull()
 }
 it('Launcher exposes usable tools without a dead layout toggle; multi-selection keeps all files and intervening edits', async () => {
   let resolve!: (paths: string[]) => void
@@ -134,8 +149,7 @@ it('Launcher exposes usable tools without a dead layout toggle; multi-selection 
   await act(async () => useAppStore.getState().setAgentComposerDraft('region', 'Newer launch draft'))
   await act(async () => resolve([_hygiene_fixturePath("repo/a.ts"), _hygiene_fixturePath("repo/b.ts")]))
   expect(dom.draft('region')).toContain('Newer launch draft')
-  expect(dom.draft('region')).toContain('@a.ts')
-  expect(dom.draft('region')).toContain('@b.ts')
+  expect(selectedFileReferences(dom.draft('region')!)).toEqual(['@a.ts', '@b.ts'])
 })
 it('Launcher picker failure is retryable in place; cancellation leaves its prompt intact', async () => {
   const choose = vi.spyOn(api.ui, 'chooseFiles').mockRejectedValueOnce(new Error('Launcher picker failed')).mockResolvedValueOnce(null)
@@ -161,10 +175,11 @@ it('success from the original Capture button clears the previous error', async (
   expect(dom.draft()).toContain(("@" + _hygiene_fixturePath("repo/capture.png")))
 })
 async function openSkills() {
-  await act(async () => dom.container.querySelector('[aria-label="Choose a skill"]')!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, buttons: 0, button: 0, pointerType: 'mouse' })))
+  await dom.click('[aria-label="Choose a skill"]')
 }
 async function closeSkills() {
-  await act(async () => document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+  await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  expect(document.querySelector('.composer-menu--search[role="dialog"]')).toBeNull()
 }
 it('reopening Skills successfully clears its previous error outside the menu', async () => {
   vi.spyOn(api.ui, 'listAgentSkills').mockRejectedValueOnce(new Error('First discovery failed')).mockResolvedValueOnce([])
@@ -187,8 +202,7 @@ it('two tool results in one React batch both append to the Launcher draft', asyn
   await dom.click('[aria-label="Capture a screen region"]')
   await act(async () => { files([_hygiene_fixturePath("repo/a.ts"), _hygiene_fixturePath("repo/b.ts")]); capture(_hygiene_fixturePath("repo/screen.png")) })
   expect(dom.draft('region')).toContain('Launch draft')
-  expect(dom.draft('region')).toContain('@a.ts')
-  expect(dom.draft('region')).toContain('@b.ts')
+  expect(selectedFileReferences(dom.draft('region')!)).toEqual(['@a.ts', '@b.ts'])
   expect(dom.draft('region')).toContain(("@" + _hygiene_fixturePath("repo/screen.png")))
 })
 async function twoProviderLauncher() {
@@ -225,10 +239,10 @@ it.each(['resolve', 'reject'] as const)('old Provider %s cannot replace new skil
     .mockResolvedValueOnce([{ name: 'New provider skill', description: '', path: _hygiene_fixturePath("skills/new/SKILL.md"), source: 'project' }])
   await twoProviderLauncher()
   await openSkills()
-  expect(discover).toHaveBeenCalledWith('workspace', 'codex')
   await closeSkills()
   await selectClaude()
   await openSkills()
+  expect(discover.mock.calls).toEqual([['workspace', 'codex'], ['workspace', 'claude']])
   expect(document.querySelector('.composer-menu--search[role="dialog"]')?.textContent).toContain('New provider skill')
   await act(async () => { if (outcome === 'resolve') resolve([]); else reject(new Error('Old request failed late')) })
   expect(document.querySelector('.composer-menu--search[role="dialog"]')?.textContent).toContain('New provider skill')
@@ -281,12 +295,13 @@ it('an old A request cannot overwrite the new A error after A→B→A', async ()
 async function switchCaptureTarget(target: 'Provider' | 'Workspace' | 'Region', back = false) {
   if (target === 'Provider') return back ? selectCodex() : selectClaude()
   if (target === 'Workspace') {
-    await act(async () => useAppStore.setState((state) => ({ tabs: { ...state.tabs,
-      launcher: { ...state.tabs.launcher!, workspaceId: back ? 'workspace' : 'workspace-other' }
-    } })))
+    await act(async () => useAppStore.getState().setLauncherExecutionWorkspace(
+      { tabId: 'launcher', regionId: 'region' }, back ? 'workspace' : 'workspace-other'
+    ))
+    expect(dom.container.querySelector('.launcher-environment__path')?.textContent).toBe(_hygiene_fixturePath(back ? 'repo' : 'other'))
     return
   }
-  await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId={back ? 'region' : 'region-other'} visible={false} />)
+  await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId={back ? 'region' : 'region-other'} />)
 }
 it.each(['Provider', 'Workspace', 'Region'] as const)('late screenshot after %s changes does not attach to either draft', async (target) => {
   let capture!: (path: string) => void
@@ -329,7 +344,7 @@ it('an unmounted Launcher screenshot cannot write into the remounted draft', asy
   await launcher()
   await dom.click('[aria-label="Capture a screen region"]')
   await dom.render(null)
-  await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" visible={false} />)
+  await dom.render(<NewTabSurface tabGroupId="group" tabId="launcher" regionId="region" />)
   expect(dom.container.querySelector('.tiptap')).not.toBeNull()
   await act(async () => capture(_hygiene_fixturePath("repo/unmounted.png")))
   expect(dom.draft('region')).toBe('Launch draft')
