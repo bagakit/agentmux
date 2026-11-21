@@ -30,7 +30,7 @@ export type ConversationReaderPort = {
 }
 type Position = { native?: string | null; capturedBefore?: number | null; capturedCut?: { epoch: string; sequence: number; inputJournal?: import('./agent-input-conversation.js').AgentInputJournalCut }; unavailable?: ConversationSourceCoverage[] }
 type CapturedBodyGap = AgentCapturedTimelinePage['stream']['gaps'][number]
-type Batch = { index: number; offset: number; digests: { id: string; sha256: string }[];
+type Batch = { index: number; offset: number; digests: string[];
   after: Position; coverage: ConversationSourceCoverage[]; capturedBodyGap?: CapturedBodyGap; end?: ConversationFrontier; more: boolean; nativeRecoveryRange?: ConversationChangesPage['nativeRecoveryRange'] }
 type Cursor = ConversationRef & { processDetails?: 'deferred'; version: 1; mode: 'inspect' | 'changes'; scope: ConversationFrontier['scope']; position: Position;
   through?: ConversationCheckpoint; recover?: ConversationCheckpoint; batch?: Pick<Batch, 'index' | 'offset'>; checkpoint?: ConversationFrontier; anchor?: ConversationVersionedAnchor; record?: ConversationItemRef; viewId?: string; viewRevision?: number; snapshotId?: string; pageIndex?: number; direction?: 'newer'; preserveCurrent?: true }
@@ -82,6 +82,7 @@ export class ConversationReaderState {
 }
 const key = randomBytes(32)
 const hash = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+const FRAGMENT_DIGEST_PLACEHOLDER = '0'.repeat(64)
 const fail = (message: string, code = 'AGENT_SESSION_HISTORY_SOURCE_CHANGED'): never => { throw new AgentMuxError(message, code) }
 function encode(value: Cursor): string {
   const body = Buffer.from(JSON.stringify(value)).toString('base64url')
@@ -643,8 +644,6 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     const batch = snapshot.batch, units: ConversationUnit[] = state.processDetails === 'deferred'
       ? snapshot.deferredUnits ??= snapshot.units.map(unit => unit.event.role === 'process' && unit.records.every(record => conversationRecordRole(record) === 'process' && (record.original.kind === 'captured' || port.nativeRecordAvailable === true))
         ? { event: unit.event, records: unit.records.map(deferConversationProcessRecord) } : unit) : snapshot.units
-    const digests = batch.digests.length ? batch.digests : units.map(unit => ({ id: unit.event.id, sha256: hash(JSON.stringify(unit)) }))
-    batch.digests = digests
     const budgetBytes = input.maxBytes ?? CONVERSATION_DEFAULT_READ_BYTES, items: ConversationUnitEntry[] = []
     const navigation = snapshot.navigation
     const historyCursor = (index: number | null, direction?: 'newer'): string | null => {
@@ -673,17 +672,33 @@ async function read(input: ConversationTimelineReadInput | ConversationChangesIn
     // original JSON bytes and commas without re-encoding the accepted prefix.
     let itemsBytes = 0
     const entryBytes = (entry: ConversationUnitEntry) => Buffer.byteLength(JSON.stringify(entry)) + (items.length ? 1 : 0)
-    const fits = (entry: ConversationUnitEntry, index: number, offset: number) => Buffer.byteLength(JSON.stringify(result(index, offset, []))) + itemsBytes + entryBytes(entry) <= budgetBytes
-    const append = (entry: ConversationUnitEntry) => { itemsBytes += entryBytes(entry); items.push(entry) }
+    const fits = (entrySize: number, index: number, offset: number) => Buffer.byteLength(JSON.stringify(result(index, offset, []))) + itemsBytes + entrySize <= budgetBytes
+    const append = (entry: ConversationUnitEntry, entrySize: number) => { itemsBytes += entrySize; items.push(entry) }
     let index = state.batch!.index, offset = state.batch!.offset
     while (index < units.length && items.length < (input.limit ?? 30)) {
-      const unit = units[index]!, buffer = Buffer.from(JSON.stringify(unit)), whole: ConversationUnitEntry = { kind: 'item', item: unit }
-      if (!offset && fits(whole, index + 1, 0)) { append(whole); index++; continue }
-      const fragment = (length: number): ConversationUnitEntry => ({ kind: 'fragment', itemId: unit.event.id, encoding: 'json-utf8-base64', sha256: digests[index]!.sha256, offsetBytes: offset, totalBytes: buffer.length, dataBase64: buffer.subarray(offset, offset + length).toString('base64') })
+      const unit = units[index]!
+      if (!offset) {
+        const whole: ConversationUnitEntry = { kind: 'item', item: unit }, size = entryBytes(whole)
+        if (fits(size, index + 1, 0)) { append(whole, size); index++; continue }
+      }
+      const buffer = Buffer.from(JSON.stringify(unit))
+      // Hex and base64 are JSON-safe ASCII. A fixed-width digest and an empty
+      // payload measure the header once; only the admitted fragment needs bytes.
+      const fragment: ConversationUnitEntry = { kind: 'fragment', itemId: unit.event.id, encoding: 'json-utf8-base64', sha256: FRAGMENT_DIGEST_PLACEHOLDER, offsetBytes: offset, totalBytes: buffer.length, dataBase64: '' }
+      const headerBytes = entryBytes(fragment)
+      const fragmentBytes = (length: number) => headerBytes + 4 * Math.ceil(length / 3)
       let low = 0, high = buffer.length - offset
-      while (low < high) { const middle = Math.ceil((low + high) / 2), complete = offset + middle === buffer.length; if (fits(fragment(middle), complete ? index + 1 : index, complete ? 0 : offset + middle)) low = middle; else high = middle - 1 }
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2), complete = offset + middle === buffer.length
+        if (fits(fragmentBytes(middle), complete ? index + 1 : index, complete ? 0 : offset + middle)) low = middle
+        else high = middle - 1
+      }
       if (!low) break
-      append(fragment(low)); offset += low; if (offset === buffer.length) { index++; offset = 0 }; break
+      const sha256 = batch.digests[index] ??= hash(buffer)
+      append({ ...fragment, sha256, dataBase64: buffer.subarray(offset, offset + low).toString('base64') }, fragmentBytes(low))
+      offset += low
+      if (offset === buffer.length) { index++; offset = 0 }
+      break
     }
     const page = result(index, offset)
     if (Buffer.byteLength(JSON.stringify(page)) > budgetBytes || index < units.length && !items.length) return fail('The original unit and continuation cannot fit this budget. Increase maxBytes; no record or cut was skipped.', 'AGENT_SESSION_HISTORY_BUDGET')
