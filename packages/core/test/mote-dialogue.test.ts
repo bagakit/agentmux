@@ -73,6 +73,9 @@ async function handsonFixture(useDefaultGroup = false) {
 
 it('Handson opens one original project Session through public Core, lists it from CLI and returns the same Mote backlink', async () => {
   const f = await handsonFixture()
+  const declined = await f.rpc.call('space.mote.dialogue.handson.open', { ...f.input, operationId: 'rejected-before-restart',
+    project: { ...f.input.project, groupId: 'unavailable-group' } })
+  expect(declined.state).toBe('rejected')
   const created = await f.rpc.call('space.mote.dialogue.handson.open', f.input)
   expect(created.state, JSON.stringify(created)).toBe('ready')
   expect(created.agent?.agentSessionId).toBeTruthy()
@@ -99,7 +102,7 @@ it('Handson opens one original project Session through public Core, lists it fro
     import {MoteDialogueStore} from ${from('../src/mote/dialogue-store.ts')};
     import {createHostMoteMainReader, createHostMoteDialogue} from ${from('../../../apps/host/src/mote-dialogue.ts')};
     import {createHostContent} from ${from('../../../apps/host/src/content-owner.ts')};
-    const [socketPath, spatialPath, configurationPath, journal, agent] = process.argv.slice(1);
+    const [socketPath, spatialPath, configurationPath, journal, agent, rejectedRequest] = process.argv.slice(1);
     const spatial = new AgentMuxSpatialStateStore(spatialPath);
     const files = createHostContent({configurationPath, spatial}).files;
     const main = createHostMoteMainReader({configurationPath, spatial, files});
@@ -110,15 +113,18 @@ it('Handson opens one original project Session through public Core, lists it fro
     const rpc = await connectAgentMuxRpc({endpoint: {transport: 'unix', path: server.path}});
     try {
       const origin = await rpc.call('space.mote.dialogue.handson.origins', {agent: JSON.parse(agent)});
+      const declined = await rpc.call('space.mote.dialogue.handson.open', JSON.parse(rejectedRequest));
       const {catalog} = await rpc.call('space.ls', {target: {}});
-      console.log(JSON.stringify({pid: process.pid, origin, regions: catalog.regions}));
+      console.log(JSON.stringify({pid: process.pid, origin, declined, regions: catalog.regions}));
     } finally { await rpc.dispose(); await server.stop(); }`
   const read = await promisify(execFile)(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(registration),
     '--input-type=module', '--eval', inspect, join(f.root, 'recovery.sock'), f.spatial.path, f.configurationPath,
-    f.store.path, JSON.stringify(created.agent)], { env: objectCliEnvironment(f.root), timeout: 20_000 })
+    f.store.path, JSON.stringify(created.agent), JSON.stringify({ kind: 'continue', target: f.input.target, operationId: declined.operationId })],
+  { env: objectCliEnvironment(f.root), timeout: 20_000 })
   const result = JSON.parse(read.stdout)
   expect(result.pid).not.toBe(process.pid)
   expect(result.origin).toEqual({ threads: [created], next: null })
+  expect(result.declined).toEqual(declined)
   expect(result.regions.find((region: { regionId: string }) => region.regionId === created.address?.regionId)).toMatchObject({
     tabId: created.address?.tabId, agentSessionId: created.agent!.agentSessionId,
     runId: graph.regions.find(region => region.regionId === created.address?.regionId)?.runId })
@@ -141,15 +147,24 @@ it('Handson rejects a rebound Display Group or foreign Host and recovers the sam
   const f = await handsonFixture()
   await expect(f.rpc.call('space.mote.dialogue.handson.open', f.input, { credentials: f.credentials }))
     .rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
-  await expect(f.rpc.call('space.mote.dialogue.handson.open', { ...f.input,
-    project: { ...f.input.project, displayWorkspaceId: 'project-a', groupId: 'original-group' } })).rejects.toMatchObject({ code: 'MOTE_HANDSON_PROJECT_UNCONFIRMED' })
+  const rebound = { ...f.input, operationId: 'rebound-display-group', project: { ...f.input.project, displayWorkspaceId: 'project-a', groupId: 'original-group' } }
+  const declined = await f.rpc.call('space.mote.dialogue.handson.open', rebound)
+  expect(declined).toMatchObject({ state: 'rejected', agent: null, address: null, operationId: rebound.operationId })
+  const cli = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpointPath, 'space', 'mote', 'dialogue', 'handson', 'list', '--input', '-'],
+    objectCliEnvironment(f.root), JSON.stringify({ target: f.input.target, operationId: rebound.operationId }))
+  expect(cli.code, cli.stdout + cli.stderr).toBe(0)
+  expect(JSON.parse(cli.stdout).result).toEqual({ threads: [declined], next: null })
   const spatial = (await f.spatial.read())!
   const foreign = structuredClone(spatial.graph)
   foreign.zones.find(zone => zone.zoneId === f.b.zoneId)!.hostId = 'other-project-host'
   await f.spatial.commit({ expectedRevision: spatial.revision, graph: foreign })
-  await expect(f.rpc.call('space.mote.dialogue.handson.open', f.input)).rejects.toMatchObject({ code: 'MOTE_HANDSON_PROJECT_RUNTIME_UNAVAILABLE' })
+  const foreignInput = { ...f.input, operationId: 'foreign-project' }
+  const foreignDeclined = await f.rpc.call('space.mote.dialogue.handson.open', foreignInput)
+  expect(foreignDeclined).toMatchObject({ state: 'rejected', agent: null, address: null })
   expect((await f.rpc.call('space.mote.dialogue.handson.list', { target: f.input.target })).threads).toEqual([])
   await f.spatial.commit({ expectedRevision: (await f.spatial.read())!.revision, graph: spatial.graph })
+  expect(await f.rpc.call('space.mote.dialogue.handson.open', foreignInput)).toEqual(foreignDeclined)
+  expect(await f.rpc.call('space.mote.dialogue.handson.open', { kind: 'continue', target: f.input.target, operationId: foreignInput.operationId })).toEqual(foreignDeclined)
   expect(f.started).toHaveLength(0)
   vi.spyOn(f.store, 'observeHandson').mockRejectedValueOnce(new Error('The Thread owner lost its original write receipt.'))
   await expect(f.rpc.call('space.mote.dialogue.handson.open', f.input)).rejects.toThrow('original write receipt')
@@ -157,7 +172,7 @@ it('Handson rejects a rebound Display Group or foreign Host and recovers the sam
   expect((await f.rpc.call('space.mote.dialogue.handson.list', { target: f.input.target })).threads).toMatchObject([{ state: 'pending', agent: null }])
   const bytes = await readFile(f.store.path)
   const observed = await f.rpc.call('space.mote.dialogue.handson.list', { target: f.input.target, operationId: f.input.operationId })
-  expect(observed.threads[0]).toMatchObject({ state: 'unconfirmed', agent: { hostId: 'local', agentSessionId: expect.any(String) } })
+  expect(observed.threads[0]).toMatchObject({ state: 'link-pending', agent: { hostId: 'local', agentSessionId: expect.any(String) } })
   expect(await readFile(f.store.path)).toEqual(bytes)
   await expect(f.rpc.call('space.mote.dialogue.handson.open', { ...f.input, prompt: 'A different task' })).rejects.toMatchObject({ code: 'MOTE_DIALOGUE_OPERATION_CONFLICT' })
   const original = await f.rpc.call('space.mote.dialogue.handson.open', { kind: 'continue', target: f.input.target, operationId: f.input.operationId })
