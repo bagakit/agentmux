@@ -34,7 +34,7 @@
 .mote-group__avatar[data-initial]::before { content: attr(data-initial); }
 .mote-group__avatar[data-size="small"] { inline-size: 22px; block-size: 22px; border-radius: 50%; font-size: 11px; }
 .mote-group__avatar[data-size="small"] .space-object-icon { inline-size: 22px; block-size: 22px; }
-.mote-group__conversation-header { position: relative; z-index: 2; padding-block: 12px 8px; background: var(--surface-0); }
+.mote-group__conversation-header { position: relative; z-index: 2; padding-block: 12px 9px; background: var(--surface-0); }
 .mote-group__conversation-header h2 { font-size: 17px; line-height: 1.25; }
 .mote-group__conversation-header p { margin-block-start: 2px; color: var(--text-3); }
 .mote-group__conversation-header .mote-group-avatar { inline-size: 30px; block-size: 30px; border-radius: 10px; }
@@ -43,11 +43,13 @@
 .mote-group__quiet-action { display: inline-flex; align-items: center; gap: 5px; min-inline-size: 36px; min-block-size: 32px; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: inherit; white-space: nowrap; cursor: pointer; }
 .mote-group__quiet-action:hover, .mote-group__quiet-action[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
 .mote-group__quiet-action span { max-inline-size: 15ch; overflow: hidden; text-overflow: ellipsis; }
-.mote-group__current-announcement { flex: none; margin: 0 var(--group-inset) 6px; padding: 8px 12px; border-radius: 10px; background: var(--surface-1); color: var(--text-2); }
+.mote-group__member-view-toggle { margin-inline-start: 3px; }
+.mote-group__member-view-toggle > .semantic-icon:last-child { color: var(--text-3); }
+.mote-group__current-announcement { flex: none; margin: 0 var(--group-inset) 2px; padding: 5px 0 7px; background: transparent; color: var(--text-2); font-size: var(--fs-meta, 12px); }
 .mote-group__current-announcement summary { display: flex; align-items: baseline; gap: 10px; cursor: pointer; list-style: none; }
 .mote-group__current-announcement summary::after { content: '＋'; margin-inline-start: auto; }
 .mote-group__current-announcement[open] summary::after { content: '−'; }
-.mote-group__current-announcement summary strong { flex: none; color: var(--text); }
+.mote-group__current-announcement summary strong { flex: none; color: var(--text-3); font-weight: 500; }
 .mote-group__current-announcement summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mote-group__current-announcement[open] summary span { visibility: hidden; }
 .mote-group__current-announcement p { max-block-size: 18vh; overflow: auto; margin: 6px 0 2px; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -66,7 +68,7 @@
 }
 .mote-group__conversation-views {
   position: relative; z-index: 2; align-self: stretch; box-sizing: border-box; max-inline-size: none;
-  gap: 4px; margin: 0; padding: 0 var(--group-inset) 8px; border-bottom: 1px solid var(--line-soft); border-radius: 0; background: var(--surface-0);
+  gap: 4px; margin: 0; padding: 0 var(--group-inset) 8px; border: 0; background: var(--surface-0);
 }
 .mote-group__conversation-views .mote-group__avatar[data-size="small"], .mote-group__conversation-views .mote-group__avatar[data-size="small"] .space-object-icon { inline-size: 18px; block-size: 18px; }
 .mote-group__conversation-views button { gap: 7px; min-block-size: 32px; padding-inline: 9px; }
@@ -280,8 +282,8 @@
   .mote-group__create-actions .primary-button { min-inline-size: 112px; }
   .mote-group__selected .icon-button { inline-size: 34px; block-size: 34px; }
 }
-@container (max-width: 440px) {
-  .mote-group__topic-title { display: none; }
+@container (max-width: 560px) {
+  .mote-group__topic-title, .mote-group__details-action > span, .mote-group__back-action > span { display: none; }
 }
 @container (max-width: 300px) {
   .mote-group__conversation-header { flex-wrap: wrap; row-gap: 6px; }

@@ -314,6 +314,9 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   const [cursor, setCursor] = useState<number | null>(null)
   const [moteId, setMoteId] = useState(initialMoteId)
   const [membersOpen, setMembersOpen] = useState(initialMembers ?? false)
+  const [memberViewsOpen, setMemberViewsOpen] = useState(false)
+  const memberViewsId = useId()
+  const memberViewsButton = useRef<HTMLButtonElement>(null)
   const [value, setValue] = useState(() => draft?.read(groupId) ?? EMPTY_DRAFT)
   const [issue, setIssue] = useState<string | null>(null)
   const [sendIssue, setSendIssue] = useState<string | null>(null)
@@ -517,6 +520,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
   function selectView(next: string | undefined) {
     if (list.current) readingPositions.set(positionKey, { top: list.current.scrollTop, atTail: keepTail.current })
     focusView.current = membersOpen
+    if (membersOpen) setMemberViewsOpen(true)
     setMembersOpen(false)
     setMoteId(next)
     onPerspectiveChange?.(next)
@@ -554,6 +558,10 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     } else if (membersOpen) {
       event.preventDefault()
       closeDetails()
+    } else if (memberViewsOpen && target?.closest('.mote-group__conversation-views')) {
+      event.preventDefault()
+      setMemberViewsOpen(false)
+      memberViewsButton.current?.focus({ preventScroll: true })
     }
   }
   const locked = Boolean(value.operationId)
@@ -578,11 +586,15 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
         {group ? <CopyMoteGroupLink key={group.id} groupId={group.id} /> : null}
         {boundTopic && onOpenTopicFiles ? <button type="button" className="mote-group__quiet-action" aria-label="群文件" title={topicName || '群文件'}
           onClick={event => onOpenTopicFiles(boundTopic, event.currentTarget)}><SemanticIcon name="object.folder" size={13} /><span className="mote-group__topic-title">{topicName || '群文件'}</span></button> : null}
-        {group ? <button ref={groupDetailsButton} type="button" className="mote-group__quiet-action" aria-expanded={membersOpen} onClick={() => setMembersOpen(open => !open)}>群资料</button> : null}
-        <button type="button" className="mote-group__quiet-action" onClick={membersOpen ? closeDetails : onClose}><SemanticIcon name="navigation.back" size={13} />返回</button>
+        {group && !membersOpen ? <button ref={memberViewsButton} type="button" className="mote-group__quiet-action mote-group__member-view-toggle"
+          aria-expanded={memberViewsOpen} aria-controls={memberViewsId} onClick={() => setMemberViewsOpen(open => !open)}>
+          <span>Club 成员</span><SemanticIcon name={memberViewsOpen ? 'navigation.up' : 'navigation.down'} size={11} />
+        </button> : null}
+        {group ? <button ref={groupDetailsButton} type="button" className="mote-group__quiet-action mote-group__details-action" aria-label="群资料" title="群资料" aria-expanded={membersOpen} onClick={() => setMembersOpen(open => !open)}><SemanticIcon name="status.info" size={13} /><span>群资料</span></button> : null}
+        <button type="button" className="mote-group__quiet-action mote-group__back-action" aria-label="返回" title="返回" onClick={membersOpen ? closeDetails : onClose}><SemanticIcon name="navigation.back" size={13} /><span>返回</span></button>
       </div>
     </header>
-    {group && !membersOpen ? <nav ref={viewTabs} className="mote-group__views mote-group__conversation-views" role="tablist" aria-label="群聊与成员会话" onKeyDown={navigateViews}>
+    {group && !membersOpen && memberViewsOpen ? <nav id={memberViewsId} ref={viewTabs} className="mote-group__views mote-group__conversation-views" role="tablist" aria-label="群聊与成员会话" data-group-local-escape onKeyDown={navigateViews}>
       <button type="button" role="tab" aria-selected={!moteId} title="公开群聊" tabIndex={moteId ? -1 : 0} aria-controls={timelineId} onClick={() => selectView(undefined)}><SemanticIcon name="object.team" size={13} />群聊</button>
       {group.members.map(item => <button type="button" key={item.moteId} role="tab" aria-selected={item.moteId === moteId} title={`${item.name}的群内会话`}
         tabIndex={item.moteId === moteId ? 0 : -1} aria-controls={timelineId} onClick={() => selectView(item.moteId)}>
