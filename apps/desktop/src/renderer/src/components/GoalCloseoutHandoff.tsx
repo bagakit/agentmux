@@ -12,7 +12,7 @@ export function GoalCloseoutHandoff({ goalId, delivery, pending, error, onHandof
   const recipient = useGoalDiscussionRecipient(goalId)
   const name = recipient.name ?? 'Mote'
   const recover = Boolean(error) || delivery === 'unconfirmed'
-  return <div className="goal-closeout-handoff" data-goal-closeout-handoff={delivery ?? (recover ? 'unconfirmed' : 'available')}>
+  return <div className="goal-next-action goal-closeout-handoff" data-goal-closeout-handoff={delivery ?? (recover ? 'unconfirmed' : 'available')}>
     {delivery === 'confirmed' ? <Button type="button" onClick={onOpen}>Open {name} discussion</Button>
       : <Button type="button" disabled={pending} onClick={onHandoff}
           title={`${name} will verify existing work, coordinate remaining work and finish verified results.`}

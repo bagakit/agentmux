@@ -6,7 +6,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { projectWorkspaces } from '../lib/workspace-projects'
-import type { GoalStage } from '../lib/goal-presentation'
+import { goalNextStepFact, type GoalNextStepFact, type GoalStage } from '../lib/goal-presentation'
 import { GOAL_GROUP_LABELS, goalGroupSummary, groupGoals } from '../lib/goal-groups'
 import { adjacentGoalId, createGoalRetainedStartsSelector, goalQueuePosition, stageIndex, stageTransitions } from '../lib/goal-navigation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -14,7 +14,6 @@ import { useAppStore } from '../store'
 import { executionFocusSessionId } from '../lib/agent-focus'
 import { DEMAND_STATUS_IDS, DEMAND_STATUS_LABELS, goalBoardColumns, projectDemands, type DemandProjection, type DemandStatus } from '../lib/global-demand-board'
 import { useGoalFreshness } from '../lib/goal-freshness'
-import { goalConclusion } from '@agentmux/demand/goals'
 import { GoalCloseoutHandoff } from './GoalCloseoutHandoff'
 import type { GoalDiscussionTaskMode } from '../lib/goal-discussion-request'
 import { requestPmoTeamsTopicFloatingOpen } from '../lib/pmo-teams-topic-floating'
@@ -140,13 +139,16 @@ export function GlobalBoardSurface() {
 
   function closeDetail() {
     const row = selectedRowRef.current
-    const rowId = row?.dataset.demandId ?? selectedDemandId
+    const actionId = row?.dataset.goalNextEntry
+    const rowId = row?.dataset.demandId ?? actionId ?? selectedDemandId
     selectedRowRef.current = null
     setSelectedDemand(null)
     requestAnimationFrame(() => {
       const { mainSurface, selectedDemandId: currentGoal } = useAppStore.getState()
       if (mainSurface !== 'board' || currentGoal !== null) return
-      const restored = row?.isConnected ? row : rowId ? surfaceRef.current?.querySelector<HTMLElement>(`[data-demand-id="${CSS.escape(rowId)}"]`) : null
+      const surface = surfaceRef.current
+      const restoredAction = actionId ? surface?.querySelector<HTMLElement>(`[data-goal-next-entry="${CSS.escape(actionId)}"]`) : null
+      const restored = row?.isConnected ? row : restoredAction ?? (rowId ? surface?.querySelector<HTMLElement>(`[data-demand-id="${CSS.escape(rowId)}"]`) : null)
       if (restored) restored.focus()
       else newGoalRef.current?.focus()
     })
@@ -171,14 +173,32 @@ export function GlobalBoardSurface() {
     if (projectFilter !== 'all' && !project) setProjectFilter('all')
     void startDirectGoal(project)
   }
-  function closeoutAction(demand: DemandProjection) {
-    if (!demand.closeoutHandoff && (!demand.closureBasis || goalConclusion(demand).kind !== 'marked-done')) return null
+  function closeoutAction(demand: DemandProjection, action: GoalNextStepFact['action'] = goalNextStepFact(demand, retainedStarts[demand.id]).action) {
+    if (acknowledgementFailed(demand.id) || !demand.closureBasis ||
+        action !== 'handoff') return null
     return <GoalCloseoutHandoff goalId={demand.id} delivery={demand.closeoutHandoff?.delivery} pending={Boolean(motePending[demand.id])}
       error={moteErrors[demand.id]?.mode === 'closeout' ? moteErrors[demand.id]?.message : undefined}
       onHandoff={() => void openMote(demand.id, 'closeout')} onOpen={() => void openMote(demand.id)} />
   }
-  function renderRow(demand: DemandProjection) { return <GoalRow key={demand.id} board={view === 'board' && !selectedDemandId} demand={demand}
-    closeoutAction={!selectedDemandId && view === 'board' ? closeoutAction(demand) : null} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={Boolean(selectedDemandId)} onSelect={(row, section) => { selectedRowRef.current = row; setSelectedDemand(demand.id, section) }} /> }
+  function rowAction(demand: DemandProjection, action: GoalNextStepFact['action']) {
+    const entry = (label: string, section?: 'plan' | 'results') => <div className="goal-next-action">
+      <Button type="button" data-goal-next-entry={demand.id} onClick={event => {
+        selectedRowRef.current = event.currentTarget
+        setSelectedDemand(demand.id, section)
+      }}>{label}</Button>
+    </div>
+    if (acknowledgementFailed(demand.id)) return entry('Check acknowledgement')
+    if (action === 'handoff') return closeoutAction(demand, action)
+    if (action === 'review-results' || action === 'review-proposal')
+      return entry(action === 'review-results' ? 'Review results' : 'Review proposal', 'results')
+    if (action === 'view-ready') return entry('View ready Tickets', 'plan')
+    return null
+  }
+  function renderRow(demand: DemandProjection) {
+    const fact = goalNextStepFact(demand, retainedStarts[demand.id])
+    return <GoalRow key={demand.id} board={view === 'board' && !selectedDemandId} demand={demand} fact={fact}
+      nextAction={!selectedDemandId ? rowAction(demand, fact.action) : null} freshness={freshness.get(demand.id)} selected={demand.id === selectedDemandId} acknowledgementFailed={acknowledgementFailed(demand.id)} stageChanged={changedStages.has(demand.id)} selectedSessionId={selectedSessionId} compact={Boolean(selectedDemandId)} onSelect={(row, section) => { selectedRowRef.current = row; setSelectedDemand(demand.id, section) }} />
+  }
 
   return <section ref={surfaceRef} data-desktop-goals-view className={`global-board-surface goals-surface${selectedDemandId ? ' goals-surface--detail-open' : ''}`} onKeyDown={(event) => {
     const row = (event.target as HTMLElement).closest<HTMLElement>('.goals-collection [data-demand-id]')

@@ -44,13 +44,13 @@ export function GoalAgentFace({ row }: { row: GoalAgentRow }) {
 }
 
 /** One editor for explicit business relationships; creation uses the original spatial/Core owner. */
-export function GoalAgentPicker({ demand, role, onSave, onClose }: { demand: DemandRecord; role: GoalAgentRole; onSave: GoalRelationSave; onClose(): void }) {
+export function GoalAgentPicker({ demand, role, inspectOnAssign = false, onSave, onClose }: { demand: DemandRecord; role: GoalAgentRole; inspectOnAssign?: boolean; onSave: GoalRelationSave; onClose(): void }) {
   const raw = useAppStore(state => state.goalAgentSelectionDrafts[goalCreationDraftKey(demand.id, role)])
   const saved = useMemo(() => readGoalAgentSelectionDraft(raw, demand.id, role), [raw, demand.id, role])
   if (raw !== undefined && !saved) return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}><DocumentOverlayPortal component={Dialog.Portal}><Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" /><Dialog.Content className="confirmation-dialog dialog-surface goal-agent-picker"><Dialog.Title className="confirmation-dialog__title">Original selection retained</Dialog.Title><Dialog.Description>This version cannot read the original selection. Its saved bytes and other drafts remain intact; no relationship or Agent action was submitted.</Dialog.Description><details className="goal-team__identity-details"><summary>Original selection details</summary><code>{JSON.stringify(raw)}</code></details><footer><Button type="button" onClick={onClose}>Close</Button></footer></Dialog.Content></DocumentOverlayPortal></Dialog.Root>
-  return <GoalAgentPickerEditor key={goalCreationDraftKey(demand.id, role)} demand={demand} role={role} saved={saved} onSave={onSave} onClose={onClose} />
+  return <GoalAgentPickerEditor key={goalCreationDraftKey(demand.id, role)} demand={demand} role={role} inspectOnAssign={inspectOnAssign} saved={saved} onSave={onSave} onClose={onClose} />
 }
-function GoalAgentPickerEditor({ demand, role, saved, onSave, onClose }: { demand: DemandRecord; role: GoalAgentRole; saved: GoalAgentSelectionDraft | undefined; onSave: GoalRelationSave; onClose(): void }) {
+function GoalAgentPickerEditor({ demand, role, inspectOnAssign, saved, onSave, onClose }: { demand: DemandRecord; role: GoalAgentRole; inspectOnAssign: boolean; saved: GoalAgentSelectionDraft | undefined; onSave: GoalRelationSave; onClose(): void }) {
   const document = useWorkbenchDocument()
   const state = useAppStore(useShallow(state => ({ sessions: state.sessions, config: state.config, agentNames: state.agentNames,
     timelines: state.timelines, scratchTopicSnapshots: state.scratchTopicSnapshots, hostExecutorInventories: state.hostExecutorInventories,
@@ -81,8 +81,10 @@ function GoalAgentPickerEditor({ demand, role, saved, onSave, onClose }: { deman
   const observed = scratchTopicsForWorkspace(state.scratchTopicSnapshots, scratch)
   const motes = observed?.filter(topic => !topic.readError && scratchTopicKind(topic.id, observed) === 'mote') ?? []
   const rows = useMemo(() => goalAgentRows(state, demand, [...selected, ...(role === 'supervisor' ? demand.assigneeSessionIds ?? [] : [])]), [state, demand, selected, role])
-    .filter(row => role !== 'supervisor' || (demand.assigneeSessionIds ?? []).some(ref => demandAgentReferenceKey(ref) === demandAgentReferenceKey(goalAgentRowReference(row))))
+    .filter(row => inspectOnAssign ? row.selectable && row.session?.processState === 'running' && typeof row.reference === 'string'
+      : role !== 'supervisor' || (demand.assigneeSessionIds ?? []).some(ref => demandAgentReferenceKey(ref) === demandAgentReferenceKey(goalAgentRowReference(row))))
   const filtered = rows.filter(row => `${row.name} ${row.context} ${row.status} ${row.id}`.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+  const inspectionTarget = inspectOnAssign ? rows.find(row => row.reference === selected[0])?.reference : undefined
   const removingSupervisor = role === 'assignees' && demand.supervisorSessionId && !selected.some(ref => demandAgentReferenceKey(ref) === demandAgentReferenceKey(demand.supervisorSessionId!))
   const changed = expectedUpdatedAt !== demand.updatedAt
 
@@ -141,11 +143,13 @@ function GoalAgentPickerEditor({ demand, role, saved, onSave, onClose }: { deman
     finally { creating.current = null; setBusy(false) }
   }
   function relationshipPatch() {
+    if (inspectionTarget) return { supervisorSessionId: inspectionTarget, assigneeSessionIds: mergeDemandAgentReferences(demand.assigneeSessionIds ?? [], [inspectionTarget]) }
     return role === 'supervisor' ? { supervisorSessionId: selected[0] ?? null }
       : role === 'related' ? { sessionIds: selected }
       : { assigneeSessionIds: selected, ...(removingSupervisor ? { supervisorSessionId: replacement || null } : {}) }
   }
   async function save() {
+    if (inspectOnAssign && !inspectionTarget) return
     if (removingSupervisor && replacement === undefined) { setIssue('Choose a replacement Supervisor or explicitly clear it before saving.'); return }
     const patch = relationshipPatch()
     const submittedSelection = selectionRef.current
@@ -166,7 +170,7 @@ function GoalAgentPickerEditor({ demand, role, saved, onSave, onClose }: { deman
     <DocumentOverlayPortal component={Dialog.Portal}><Dialog.Overlay className="confirmation-dialog__overlay dialog-scrim" />
       <Dialog.Content className="confirmation-dialog dialog-surface goal-agent-picker" aria-busy={busy} onOpenAutoFocus={event => { event.preventDefault(); previousFocus.current = document.activeElement?.nodeType === 1 ? document.activeElement as HTMLElement : null; openedContent.current = (event.target as Node | null)?.nodeType === 1 ? event.target as Element : null; search.current?.focus() }} onCloseAutoFocus={event => { event.preventDefault(); const original = previousFocus.current, active = document.activeElement; if (original?.isConnected && (active === document.body || active === original || !active?.isConnected || openedContent.current?.contains(active))) original.focus({ preventScroll: true }) }} onEscapeKeyDown={event => { if (busy) event.preventDefault() }} onInteractOutside={event => { if (busy) event.preventDefault() }}>
         <header className="confirmation-dialog__heading"><Dialog.Title className="confirmation-dialog__title">{labels[role]}</Dialog.Title><Dialog.Close className="icon-button" aria-label="Close Agent picker" disabled={busy}><ThemeActionCloseIcon size={15} /></Dialog.Close></header>
-        <Dialog.Description className="confirmation-dialog__description">{demand.title}<br />{role === 'assignees' ? 'Choose who advances this Goal. Their related history is retained.' : role === 'related' ? 'Keep the conversations involved in this Goal. Responsibilities are edited separately.' : '从负责人中选择此 Goal 的 Supervisor；需要其他 Agent 时，先在负责人中添加。保存不会启动执行或发送巡查。'}</Dialog.Description>
+        <Dialog.Description className="confirmation-dialog__description">{demand.title}<br />{inspectOnAssign ? 'Choose a running Agent to become Supervisor and inspect this Goal. Earlier work and Sessions are kept.' : role === 'assignees' ? 'Choose who advances this Goal. Their related history is retained.' : role === 'related' ? 'Keep the conversations involved in this Goal. Responsibilities are edited separately.' : '从负责人中选择此 Goal 的 Supervisor；需要其他 Agent 时，先在负责人中添加。保存不会启动执行或发送巡查。'}</Dialog.Description>
         {role !== 'supervisor' ? <SegmentedControl className="goal-agent-picker__modes" aria-label="Agent source" value={mode}
           options={agentSources.map(source => ({ ...source, disabled: busy }))} onValueChange={value => {
             setMode(value)
@@ -178,7 +182,7 @@ function GoalAgentPickerEditor({ demand, role, saved, onSave, onClose }: { deman
             <SearchInput className="goal-agent-picker__search" ref={search} aria-label="Search Agents" clearLabel="Clear Agent search"
               value={query} onValueChange={setQuery} placeholder="Search name, Project or Session…" />
             <div className="goal-agent-picker__rows" aria-label={`Choose ${labels[role].toLowerCase()}`}>
-              {role === 'supervisor' ? <label className="goal-agent-picker__row"><input type="radio" name="goal-supervisor" checked={!selected.length} disabled={busy} onChange={() => changeSelection({ selected: [] })} /><span><strong>No Supervisor</strong><small>Explicitly clear the selection</small></span></label> : null}
+              {role === 'supervisor' && !inspectOnAssign ? <label className="goal-agent-picker__row"><input type="radio" name="goal-supervisor" checked={!selected.length} disabled={busy} onChange={() => changeSelection({ selected: [] })} /><span><strong>No Supervisor</strong><small>Explicitly clear the selection</small></span></label> : null}
               {filtered.map(row => {
                 const required = role === 'related' && (demand.assigneeSessionIds ?? []).some(ref => demandAgentReferenceKey(ref) === demandAgentReferenceKey(goalAgentRowReference(row)))
                 return <label key={row.id} className="goal-agent-picker__row" data-goal-agent-key={row.id} data-session-id={typeof row.reference === 'string' ? row.reference : undefined}>
@@ -187,7 +191,7 @@ function GoalAgentPickerEditor({ demand, role, saved, onSave, onClose }: { deman
                   <GoalAgentFace row={row} /><span><strong>{row.name} {typeof row.reference === 'string' ? <AgentWorkModeBadge source={row.session} hosts={state.config?.hosts} embedded /> : null}</strong><small>{row.context}</small><small>{row.status}{required ? ' · Assignee retains this relationship' : row.related ? ' · Related to this Goal' : row.participated ? ' · Participated in this Goal' : row.project ? ' · Bound Project' : ''}</small>{typeof row.reference === 'string' ? <small className="goal-agent-picker__identity">{row.reference}</small> : <details className="goal-team__identity-details"><summary>Reference details</summary><code>{JSON.stringify(row.reference)}</code></details>}</span>
                 </label>
               })}
-              {!filtered.length ? <p className="goals-muted">{query ? 'No matching Agents.' : role === 'supervisor' ? 'Choose an assignee first.' : 'No Agent Sessions are currently observed. Saved references remain.'}</p> : null}
+              {!filtered.length ? <p className="goals-muted">{query ? 'No matching Agents.' : inspectOnAssign ? 'No running Agent is available for this inspection.' : role === 'supervisor' ? 'Choose an assignee first.' : 'No Agent Sessions are currently observed. Saved references remain.'}</p> : null}
             </div>
           </> : <div className="goal-agent-picker__creation">
             {mode === 'mote' ? <>
@@ -223,7 +227,7 @@ function GoalAgentPickerEditor({ demand, role, saved, onSave, onClose }: { deman
           <GoalRelationAccessFields references={addedGoalSourceReferences(demand, relationshipPatch())} hosts={state.config?.hosts ?? []} accesses={selection.relationAccess ?? []} disabled={busy} onChange={relationAccess => changeSelection({ relationAccess })} />
           {changed ? <div className="goals-service" role="status">The Goal changed while this selection was open. Your draft is retained.<Button type="button" disabled={busy} onClick={() => { changeSelection({ expectedUpdatedAt: demand.updatedAt }); setIssue(null) }}>Use current Goal version for this draft</Button></div> : null}
           {issue ? <p className="goals-service" role="status">{issue}</p> : null}
-          <footer><span>{role === 'supervisor' ? selected.length ? 'One Supervisor selected' : 'Supervisor cleared' : `${selected.length} selected`}</span><Button type="button" onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" variant="primary" disabled={busy}>{busy ? 'Working…' : 'Save relationships'}</Button></footer>
+          <footer><span>{inspectOnAssign ? inspectionTarget ? 'One Supervisor selected' : 'Choose a running Agent' : role === 'supervisor' ? selected.length ? 'One Supervisor selected' : 'Supervisor cleared' : `${selected.length} selected`}</span><Button type="button" onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" variant="primary" disabled={busy || inspectOnAssign && !inspectionTarget}>{busy ? 'Working…' : inspectOnAssign ? 'Assign and inspect' : 'Save relationships'}</Button></footer>
         </form>
       </Dialog.Content></DocumentOverlayPortal>
   </Dialog.Root>

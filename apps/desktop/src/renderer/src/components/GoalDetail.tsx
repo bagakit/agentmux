@@ -3,6 +3,7 @@ import { GoalFreshnessBanner } from './GoalFreshness'
 import { GoalClosure } from './GoalClosure'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
+import { deriveObjectId } from '@agentmux/identity'
 import dialogueArtworkUrl from '@agentmux/client-ui/brand/illustrations/goals/demand-dialogue.png'
 import { GoalReadingOutline, type GoalReadingSection } from './GoalReadingOutline'
 import * as Menu from './DropdownMenu'
@@ -15,7 +16,8 @@ import { GoalCommonProperties, GoalProperties } from './GoalProperties'
 import { GoalWorkArea } from './GoalWorkArea'
 import { GoalIntent } from './GoalIntent'
 import { ConfirmationDialog } from './ConfirmationDialog'
-import type { GoalAgentRole } from '../lib/goal-agent-selection'
+import { goalAgentPresentation, type GoalAgentRole } from '../lib/goal-agent-selection'
+import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { GoalAgentPicker } from './GoalAgentPicker'
 import { GoalExecution } from './GoalExecution'
 import { GoalPlanGraph, goalPlanDeliveries, goalPlanProjection, type GoalPlanReveal } from './GoalPlanGraph'
@@ -32,6 +34,8 @@ import type { GoalQueuePosition } from '../lib/goal-navigation'
 import type { GoalStage } from '../lib/goal-presentation'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
 import { desktopPresentationCommitted } from '../lib/desktop-presentation'
+import { api } from '../lib/api'
+import { applyGoalDelegationResult, beginGoalDelegationRead, refreshGoalDelegations } from '../lib/goal-delegation-work'
 import '../styles/goal-reading.css'
 
 const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
@@ -62,7 +66,8 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const planningControls = useRef<HTMLDivElement>(null)
   const resultsRef = useRef<HTMLDivElement>(null)
   const executionRef = useRef<HTMLElement>(null)
-  const [inspectorRole, setInspectorRole] = useState<GoalAgentRole | null>(null)
+  const [inspectorRole, setInspectorRole] = useState<GoalAgentRole | 'assign-and-inspect' | null>(null)
+  const [inspectionIssue, setInspectionIssue] = useState<{ operationId: string; message: string } | null>(null)
   const activityRef = useRef<HTMLDivElement>(null)
   const [showSupervisor, setShowSupervisor] = useState(false)
   const [planReveal, setPlanReveal] = useState<GoalPlanReveal | null>(null)
@@ -250,7 +255,10 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     if (readingEntry.runtimeId !== undefined && readingEntry.runtimeId !== demand.address?.runtimeId || readingEntry.namespace !== undefined && readingEntry.namespace !== demand.address?.namespace) return
     if (readingEntry.section === 'results') {
       const current = goalNextStepFact(demand, retainedStart)
-      if (current.stage === 'you' && current.source.kind === 'results' && !acknowledgementFeedback.failure) revealGoalReview(false)
+      if (!acknowledgementFeedback.failure && (current.action === 'review-results' || current.action === 'review-proposal')) {
+        revealedEntry.current = readingEntry.token
+        revealGoalReview(current.action === 'review-proposal')
+      }
       return
     }
     if (!planRef.current) return
@@ -283,6 +291,32 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   }
   const finished = demand.status === 'done' || demand.status === 'cancelled'
   const fact = useMemo(() => goalNextStepFact(demand, retainedStart), [demand, retainedStart])
+  const chooseInspectionOwner = Boolean(closeoutAction && !demand.closeoutHandoff && demand.status !== 'done')
+  async function assignAndInspect(patch: Parameters<typeof updateDemand>[1], expectedUpdatedAt: number) {
+    const selected = patch.supervisorSessionId
+    if (typeof selected !== 'string') return false
+    const candidates = agentSessionPresentationIndex(useAppStore.getState().sessions).get(selected)
+    const agent = goalAgentPresentation(candidates ?? [], selected)
+    if (!agent || agent.processState !== 'running') return false
+    const expectedSupervisor = { hostId: agent.control.hostId, agentSessionId: agent.control.agentSessionId, runId: agent.control.run.runId }
+    if (!await update(patch, expectedUpdatedAt)) return false
+    const operationId = deriveObjectId('goal-assignment-inspection', JSON.stringify([demand.id, expectedUpdatedAt, expectedSupervisor]))
+    setInspectionIssue(null)
+    try {
+      const cut = beginGoalDelegationRead()
+      applyGoalDelegationResult(await api.demands.delegation('goal.patrol', { goalId: demand.id, operationId, expectedSupervisor }), cut)
+    } catch (error) {
+      setInspectionIssue({ operationId, message: error instanceof Error ? error.message : String(error) })
+    }
+    return true
+  }
+  async function checkAssignedInspection() {
+    const original = inspectionIssue
+    if (!original) return
+    await refreshGoalDelegations(demand.id)
+    if (useAppStore.getState().demands[demand.id]?.patrols?.some(patrol => patrol.operationId === original.operationId))
+      setInspectionIssue(current => current?.operationId === original.operationId ? null : current)
+  }
   const projection = useMemo(() => goalPlanProjection(demand, fact), [demand, fact])
   const deliveries = useMemo(() => goalPlanDeliveries(projection), [projection])
   const currentDelivery = deliveries[0]
@@ -302,7 +336,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
   const next = acknowledgementFeedback.failure ? 'Acknowledgement unconfirmed' : fact.text
   const missingDoneReport = demand.status === 'done' && !demand.grounding
   const readReport = Boolean(demand.grounding) && (fact.source.kind === 'results' || fact.source.kind === 'definition' && !demand.alignment)
-  const reviewResults = fact.stage === 'you' && fact.source.kind === 'results'
+  const reviewResults = fact.action === 'review-results'
   const readDefinition = Boolean(demand.alignment) && (fact.source.kind === 'definition' || missingDoneReport && !demand.alignment?.confirmedAt)
   const reviewFromPlan = readDefinition && fact.stage === 'you' && projection.revision !== null && visibleSection === 'plan' && !showSupervisor && !acknowledgementFeedback.failure
   const requestFeedback = moteError ? <div className="goals-service" role="status">
@@ -349,7 +383,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
             <div className="goals-detail__identity">
               <div className="goals-detail__title">
                 <ComposerTextarea className="goals-title" aria-label="Goal title" value={title} onValueChange={value => editGoalDraft(demand.id, 'title', value)} rows={1} onBlur={() => { if (titleDirty && title.trim()) void saveGoalDrafts(demand.id, ['title']) }} />
-                <p className="goals-detail__stage"><span className="goals-detail__status"><GoalStageMark stage={acknowledgementFeedback.failure ? stage : fact.mark ?? stage} cancelled={demand.status === 'cancelled'} /><strong data-goal-detail-stage>{next}</strong></span>{currentWork ? <button type="button" className="goals-detail__current-work" onClick={() => revealOriginalWork(currentWork)}>{currentWork.kind === 'patrol' ? 'View original inspection' : 'View current work'}<ThemeNavigationForwardIcon size={12} aria-hidden="true" /></button> : null}</p>
+                <p className="goals-detail__stage"><span className="goals-detail__status"><GoalStageMark stage={acknowledgementFeedback.failure ? stage : fact.mark ?? stage} cancelled={demand.status === 'cancelled'} /><strong data-goal-detail-stage>{next}</strong></span>{currentWork ? <button type="button" className="goals-detail__current-work" onClick={() => revealOriginalWork(currentWork)}>{currentWork.kind === 'patrol' ? 'View original inspection' : closeoutAction ? 'View original execution' : 'View current work'}<ThemeNavigationForwardIcon size={12} aria-hidden="true" /></button> : null}</p>
               </div>
             </div>
             <div className="goals-detail__actions">
@@ -358,7 +392,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
                 {projection.progress.done} of {projection.progress.total} Tickets passed</span> : null}
               {currentDelivery ? <Button variant="primary" onClick={event => revealAttempt(currentDelivery.node.id, currentDelivery.delegation.operationId, event.currentTarget)}>View delivery<ThemeNavigationForwardIcon size={13} aria-hidden="true" /></Button> : null}
               {!acknowledgementFeedback.failure && (fact.source.kind === 'plan' || parallelReady > 0) ? <Button type="button" onClick={() => revealWork(planRef.current)}>
-                {parallelReady ? `View ${parallelReady} ready ${parallelReady === 1 ? 'Ticket' : 'Tickets'}` : 'View plan'}<ThemeNavigationForwardIcon size={13} aria-hidden="true" />
+                {parallelReady ? `View ${parallelReady} ready ${parallelReady === 1 ? 'Ticket' : 'Tickets'}` : fact.action === 'view-ready' ? 'View ready Tickets' : 'View plan'}<ThemeNavigationForwardIcon size={13} aria-hidden="true" />
               </Button> : null}
               {(readReport || readDefinition && !reviewFromPlan) && !acknowledgementFeedback.failure
                 ? <Button type="button" variant={reviewResults && !currentDelivery ? 'primary' : 'secondary'} onClick={() => revealGoalReview(readDefinition)}>{reviewResults ? 'Review results' : readReport ? 'Read results' : demand.alignment?.criteria.length ? 'Read success criteria' : 'Read proposal'}</Button> : null}
@@ -366,8 +400,13 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
             </div>
             <p className="goals-detail__edit-status" aria-live="polite">{hasEditDraft ? draftIssue ? 'Edits kept · Save unconfirmed' : 'Unsaved edits' : null}</p>
           </header>
-          {closeoutAction}
-          {freshness ? <GoalFreshnessBanner freshness={freshness} muted={goalNeedsCloseout(demand)} /> : null}
+          {chooseInspectionOwner ? <div className="goal-handoff-options">{closeoutAction}
+            <button type="button" className="goals-detail__current-work" onClick={() => setInspectorRole('assign-and-inspect')}>Choose Supervisor to inspect</button>
+          </div> : closeoutAction}
+          {inspectionIssue ? <div className="goals-service" role="status">Supervisor saved · Inspection unconfirmed. <span>{inspectionIssue.message}</span>
+            <Button type="button" onClick={() => void checkAssignedInspection()}>Check original inspection</Button>
+          </div> : null}
+          {freshness ? <GoalFreshnessBanner freshness={freshness} muted={goalNeedsCloseout(demand) || Boolean(fact.action)} /> : null}
           {copyIssue ? <p className="goals-service" role="status">Link could not be copied. {copyIssue}</p> : null}
           {moteError?.mode !== 'open' ? requestFeedback : null}
           {acknowledgementFeedback.failure ? <GoalAcknowledgementRecovery goalId={demand.id} feedback={acknowledgementFeedback} onFeedbackChange={onAcknowledgementFeedbackChange} /> : null}
@@ -397,7 +436,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
               <GoalClosure key={demand.id} goal={demand} />
             </div>
           </section>
-          <GoalWorkArea key={demand.id} demand={demand} sectionRef={executionRef} primary={!acknowledgementFeedback.failure && !currentDelivery} onRevealResults={() => revealGoalReview(false)} />
+          <GoalWorkArea key={demand.id} demand={demand} sectionRef={executionRef} primary={!acknowledgementFeedback.failure && !currentDelivery && !closeoutAction} onRevealResults={() => revealGoalReview(false)} />
           {hasActivity ? <div ref={activityRef} tabIndex={-1} className="goals-detail__activity" data-goal-reading-section="activity" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>{partialActivity ? <div role="status">{activityIssue ?? 'Reading original activity…'}
             {activityIssue && <Button type="button" onClick={() => retryActivity(value => value + 1)}>Read again</Button>}
           </div> : <GoalActivity demand={demand} />}</div> : null}
@@ -417,7 +456,9 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
           <details className="goals-detail__properties" aria-label="Goal properties"><summary><ThemeNavigationForwardIcon className="goals-detail__properties-chevron" size={12} aria-hidden="true" />Properties<span>Status, priority, project</span></summary><GoalCommonProperties demand={demand} onUpdate={patch => void update(patch)} /><GoalProperties demand={demand} onUpdate={patch => void update(patch)} /></details>
         </aside>
     </article>
-    {inspectorRole ? <GoalAgentPicker demand={demand} role={inspectorRole} onSave={update} onClose={() => setInspectorRole(null)} /> : null}
+    {inspectorRole ? <GoalAgentPicker demand={demand} role={inspectorRole === 'assign-and-inspect' ? 'supervisor' : inspectorRole}
+      inspectOnAssign={inspectorRole === 'assign-and-inspect'} onSave={inspectorRole === 'assign-and-inspect' ? assignAndInspect : update}
+      onClose={() => setInspectorRole(null)} /> : null}
     <ConfirmationDialog open={deleteRequested} title="Delete goal?" subject={demand.title}
       description="This removes the goal and its saved planning records. Linked Sessions keep running."
       confirmLabel="Delete goal" onCancel={() => setDeleteRequested(false)}
