@@ -19,10 +19,10 @@ import { chmod, mkdir } from 'node:fs/promises'
 import { watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, relative, sep } from 'node:path'
 import type { RecoverySource } from './storage-recovery.js'
-import { openMessageJournalMutex, messageRestorationHold, restoreMessageJournalMember, captureMessageJournalRecovery } from './agent-message-journal.js'
+import { openMessageJournalMutex, messageRestorationHold, restoreMessageJournalMember, captureMessageJournalRecovery, messageJournalAbsent, hasLegacyMessageJournal } from './agent-message-journal.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { DatabaseSync } from 'node:sqlite'
-import { AgentMuxError } from './errors.js'
+import { AgentMuxError, storageCapacityFailure, type AgentMuxStorageFailure } from './errors.js'
 import { assertDispatchEventKind, assertDispatchMessage, openDispatch, recordDispatchEvent, type Dispatch, type DispatchEvent, type DispatchEventKind,
   type DispatchObservation, type DispatchIdentityDiagnostic, type DispatchPage } from './agent-handoff.js'
 import { validateAgentPromptAdmissionIntent, validateAgentPromptCondition, type AgentPromptAdmissionIntent, type AgentPromptCondition } from './agent-prompt-condition.js'
@@ -190,14 +190,31 @@ function storageCause(error: unknown, depth = 0): Record<string, unknown> {
     ...(depth >= 3 || value.cause === undefined ? {} : { cause: storageCause(value.cause, depth + 1) }) }
 }
 
+const journalAppendOwner = Symbol('message-journal-append-owner')
+class MessageJournalStorageError extends AgentMuxError {
+  [journalAppendOwner]?: DurableAgentMuxMessageQueue
+}
+
 function storageFailure(stage: string, cause: unknown,
   cleanup: readonly { stage: string; error: unknown }[] = [],
-  message = 'Message queue store is unavailable.', code = 'MESSAGE_QUEUE_UNAVAILABLE'): AgentMuxError {
+  message = 'Message queue store is unavailable.', code = 'MESSAGE_QUEUE_UNAVAILABLE'): MessageJournalStorageError {
   const original = cause instanceof AgentMuxError ? cause : undefined
-  const error = new AgentMuxError(original?.message ?? message, original?.code ?? code,
+  const underlying = cause as { code?: unknown; errcode?: unknown; errno?: unknown } | null | undefined
+  const extended = underlying?.code === 'ERR_SQLITE_ERROR' && typeof underlying.errcode === 'number' &&
+    Number.isSafeInteger(underlying.errcode) && underlying.errcode > 0 ? underlying.errcode : null
+  const systemErrno = typeof underlying?.errno === 'number' && Number.isSafeInteger(underlying.errno) && underlying.errno !== 0 ? Math.abs(underlying.errno) : null
+  const prior = cause instanceof MessageJournalStorageError ? cause.storageFailure : undefined
+  const facts: AgentMuxStorageFailure = prior ? { ...prior } : {
+    stage: stage === 'journal-write' ? 'append' : stage === 'journal-read' ? 'read' : stage.includes('acquire') ? 'start' :
+      stage.includes('open') || stage === 'journal-directory' ? 'open' :
+      stage.includes('commit') || stage === 'journal-confirm' ? 'finalize' : 'maintenance',
+    sqlitePrimaryCode: extended === null ? null : extended & 0xff,
+    sqliteExtendedCode: extended, systemErrno, transactionOutcome: 'unknown'
+  }
+  const error = new MessageJournalStorageError(original?.message ?? message, original?.code ?? code,
     JSON.stringify({ stage, cause: storageCause(cause),
       ...(cleanup.length ? { cleanup: cleanup.map(item => ({ stage: item.stage, cause: storageCause(item.error) })) } : {}) }),
-    original?.controlFailure, original?.logId)
+    original?.controlFailure, original?.logId, original?.creationFailure, facts, original?.executionFailure)
   Object.defineProperty(error, 'cause', { value: cause, configurable: true })
   return error
 }
@@ -379,8 +396,10 @@ export class DurableAgentMuxMessageQueue {
     let acquired = false, freshMutex = false, initializedMutex = false, mutexIdentity:string|undefined
     let failed = false
     let failure: unknown
+    let ownsFailure = false
     let result!: T
     let stage = 'journal-directory'
+    let outcome: AgentMuxStorageFailure['transactionOutcome'] = 'not_started'
     try {
       transaction.signal?.throwIfAborted()
       if (!transaction.snapshot) await mkdir(dirname(this.path), { recursive: true, mode: 0o700 })
@@ -415,6 +434,7 @@ export class DurableAgentMuxMessageQueue {
         },freshMutex,()=>{initializedMutex=true})
         stage = 'journal-acquire'
         this.db.exec('BEGIN IMMEDIATE')
+        outcome = 'unknown'
         // Existing journals are validated before their owner adds internal projections.
         this.db.exec(inputControlJournalSchema)
         initializeInputDeliveryIndex(this.db)
@@ -431,7 +451,18 @@ export class DurableAgentMuxMessageQueue {
       stage = 'operation'
       result = await operation()
       stage = 'journal-commit'
-      this.db.exec('COMMIT')
+      for (let attempt = 0; ; attempt++) {
+        try { this.db.exec('COMMIT'); break }
+        catch (error) {
+          const sqlite = error as { code?: string; errcode?: number }
+          // Retry only the same uncommitted SQLite transaction. Its callback may
+          // have already contributed a durable Session Store claim.
+          if (transaction.snapshot || !this.db.isTransaction || sqlite.code !== 'ERR_SQLITE_ERROR' ||
+              sqlite.errcode !== 5 || attempt >= 5) throw error
+          await delay(10 * (attempt + 1), undefined, { signal: transaction.signal })
+        }
+      }
+      if (!transaction.snapshot) outcome = 'committed'
       // An idempotent return also confirms a previous lost durability ACK. Reading a row
       // alone cannot establish that the prior file or directory sync succeeded.
       if (durableReceipt) { stage = 'journal-confirm'; await syncMessageJournal(this.path) }
@@ -440,17 +471,28 @@ export class DurableAgentMuxMessageQueue {
       acquired = false
     } catch (error) {
       failed = true
-      const sqlite = error as { code?: string; errcode?: number }
+      const sqlite = error as { code?: string; errcode?: number } | undefined
+      const failureStage = transaction.snapshot && stage === 'operation' ? 'journal-read' : stage
       // SQLite may also report busy while committing/releasing its mutex. The file may already
       // be published: retain that stage and never attach a not-applied input claim to this retry.
-      failure = sqlite?.code === 'ERR_SQLITE_ERROR' && sqlite.errcode === 5
-        ? storageFailure(stage, error, [], 'Message queue lock is busy.', 'MESSAGE_QUEUE_BACKPRESSURE')
-        : error instanceof AgentMuxError || stage === 'operation' && sqlite?.code !== 'ERR_SQLITE_ERROR' ? error : storageFailure(stage, error)
+      failure = transaction.signal?.aborted && (error === transaction.signal.reason || sqlite?.code === 'ABORT_ERR')
+        ? transaction.signal.reason
+        : sqlite?.code === 'ERR_SQLITE_ERROR' && sqlite.errcode === 5
+          ? storageFailure(failureStage, error, [], 'Message queue lock is busy.', 'MESSAGE_QUEUE_BACKPRESSURE')
+          : error instanceof AgentMuxError || stage === 'operation' && sqlite?.code !== 'ERR_SQLITE_ERROR' ? error
+            : storageFailure(failureStage, error)
+      ownsFailure = failure !== error || error instanceof MessageJournalStorageError && error[journalAppendOwner] === this
     } finally {
       const cleanup: { stage: string; error: unknown }[] = []
       if (this.database) {
         try {
-          if (this.database.isTransaction) this.database.exec('ROLLBACK')
+          if (this.database.isTransaction) {
+            this.database.exec('ROLLBACK')
+            if (!transaction.snapshot) outcome = 'not_committed'
+          } else if (outcome === 'unknown' && stage !== 'journal-commit') {
+            // Before attempting COMMIT, SQLite can end its own transaction on IO failure.
+            outcome = 'not_committed'
+          }
         } catch (error) { cleanup.push({ stage: 'journal-rollback', error }) }
         try { this.database.close() } catch (error) { cleanup.push({ stage: 'journal-close', error }) }
         this.database = undefined
@@ -462,10 +504,16 @@ export class DurableAgentMuxMessageQueue {
       if (cleanup.length) {
         failure = failed ? storageFailure('mutex-cleanup', failure, cleanup)
           : storageFailure(cleanup[0]!.stage, cleanup[0]!.error, cleanup.slice(1))
+        ownsFailure = true
         failed = true
       }
     }
-    if (failed) throw failure
+    if (failed) {
+      if (ownsFailure && failure instanceof MessageJournalStorageError && failure.storageFailure) {
+        failure.storageFailure.transactionOutcome = outcome
+      }
+      throw failure
+    }
     return result
   }
 
@@ -946,24 +994,37 @@ export class DurableAgentMuxMessageQueue {
 
   /** The original journal preserves SDK content and its platform note separately. */
   async savePromptInput(intent: AgentInputJournalIntent, originalClaimAbsent?: () => Promise<boolean>, requestSignal?: AbortSignal): Promise<AgentInputJournalEntry | null> {
-    return this.withLock(async () => {
-      const key = validateAgentPromptInputKey(intent.key), existing = this.input(key)
-      if (!isDeepStrictEqual(this.inputOwnerKey(key), key)) throw new AgentMuxError(
-        'This delivery belongs to an original controlled input; retain its original waiting reference.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-      if (key.kind === 'prompt' && isDeepStrictEqual(this.notification(key.submissionId)?.key, key)) throw new AgentMuxError(
-        'This input identity belongs to an original Inbox notification.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-      if (existing) {
-        if (!isDeepStrictEqual(existing.intent.source, intent.source) || !isDeepStrictEqual(existing.intent.admissionIntent, intent.admissionIntent) || existing.intent.execution !== intent.execution) throw new AgentMuxError('Input identity already names another original content, author or target intent.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-        return existing
+    let firstAppendFailed = false
+    try {
+      return await this.withLock(async () => {
+        const key = validateAgentPromptInputKey(intent.key), existing = this.input(key)
+        if (!isDeepStrictEqual(this.inputOwnerKey(key), key)) throw new AgentMuxError(
+          'This delivery belongs to an original controlled input; retain its original waiting reference.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+        if (key.kind === 'prompt' && isDeepStrictEqual(this.notification(key.submissionId)?.key, key)) throw new AgentMuxError(
+          'This input identity belongs to an original Inbox notification.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+        if (existing) {
+          if (!isDeepStrictEqual(existing.intent.source, intent.source) || !isDeepStrictEqual(existing.intent.admissionIntent, intent.admissionIntent) || existing.intent.execution !== intent.execution) throw new AgentMuxError('Input identity already names another original content, author or target intent.', 'AGENT_PROMPT_OPERATION_CONFLICT')
+          return existing
+        }
+        if (this.db.prepare('SELECT 1 FROM input_intents WHERE input_id=?').get(agentInputJournalKey(key))) return null
+        if (intent.source.kind !== 'prompt') throw new AgentMuxError('Prompt journal requires its original prompt producer.', 'INVALID_AGENT_INPUT_CONTROL')
+        if (originalClaimAbsent && !await originalClaimAbsent()) return null
+        await this.assertNewInputRun?.(key.agentSessionId, key.expectedRun.runId)
+        requestSignal?.throwIfAborted()
+        try { await this.appendRecord({ kind: 'input-intent', sequence: this.nextSequence, intent: structuredClone(intent), at: Date.now() }) }
+        catch (error) { firstAppendFailed = Boolean(originalClaimAbsent); throw error }
+        return this.input(key)!
+      }, true, { ...(requestSignal ? { signal: requestSignal } : {}) })
+    } catch (error) {
+      if (firstAppendFailed && error instanceof AgentMuxError && error.storageFailure?.stage === 'append' &&
+          error.storageFailure.transactionOutcome === 'not_committed' &&
+          (storageCapacityFailure(error) || error.storageFailure.sqlitePrimaryCode === 14)) {
+        throw new AgentMuxError('Storage blocked the first save of this original input. Its dispatch was not attempted.',
+          'AGENT_INPUT_INTAKE_RETRYABLE', error.detail, { disposition: 'not_applied', confirmedInputBytes: 0 },
+          error.logId, undefined, error.storageFailure)
       }
-      if (this.db.prepare('SELECT 1 FROM input_intents WHERE input_id=?').get(agentInputJournalKey(key))) return null
-      if (intent.source.kind !== 'prompt') throw new AgentMuxError('Prompt journal requires its original prompt producer.', 'INVALID_AGENT_INPUT_CONTROL')
-      if (originalClaimAbsent && !await originalClaimAbsent()) return null
-      await this.assertNewInputRun?.(key.agentSessionId, key.expectedRun.runId)
-      requestSignal?.throwIfAborted()
-      await this.appendRecord({ kind: 'input-intent', sequence: this.nextSequence, intent: structuredClone(intent), at: Date.now() })
-      return this.input(key)!
-    }, true)
+      throw error
+    }
   }
 
   /** Called only for a newly accepted original claim. Reopening old claims never backfills rows. */
@@ -1129,25 +1190,41 @@ export class DurableAgentMuxMessageQueue {
   }
 
   async inspectInput(selector: AgentInputSelector): Promise<AgentInputJournalEntry | null> {
-    return this.withLock(async () => this.selectedInput(selector), true)
+    return this.readInputSnapshot(async () => this.selectedInput(selector))
   }
 
-  /** A readable original record outlives a failed durability fence. A later missing
-   * observation cannot replace the original failure with an authoritative absence. */
+  async inspectInputForIntake(selector: AgentInputSelector): Promise<AgentInputJournalEntry | null> {
+    try { return await this.inspectInput(selector) }
+    catch (error) {
+      if (!(error instanceof MessageJournalStorageError) ||
+          !await hasLegacyMessageJournal(this.path).catch(() => false)) throw error
+      return this.withLock(async () => this.selectedInput(selector))
+    }
+  }
+
+  private async readInputSnapshot<T>(read: () => Promise<T>): Promise<T | null> {
+    try { return await this.withLock(read, false, { snapshot: true }) }
+    catch (error) {
+      if (error instanceof AgentMuxError && (error.cause as NodeJS.ErrnoException | undefined)?.code === 'ENOENT' &&
+          await messageJournalAbsent(this.path)) return null
+      throw error
+    }
+  }
+
+  /** An exact absence needs no durability confirmation. A visible record can be
+   * returned even if its original durability fence is currently unavailable. */
   async observeInput(selector: AgentInputSelector): Promise<{ entry: AgentInputJournalEntry; persistence: 'confirmed' | 'observed'; restorationHeld: boolean } | null> {
-    const read = async () => {
+    return this.readInputSnapshot(async () => {
       const entry = this.selectedInput(selector, true)
-      return entry && { entry, restorationHeld: this.inputRestorationHeld(entry.intent.key) }
-    }
-    try {
-      const original = await this.withLock(read, true)
-      return original ? { ...original, persistence: 'confirmed' } : null
-    } catch (error) {
-      if (!(error instanceof AgentMuxError) || error.code !== 'MESSAGE_QUEUE_UNAVAILABLE') throw error
-      const original = await this.withLock(read, false, { snapshot: true }).catch(() => null)
-      if (!original) throw error
-      return { ...original, persistence: 'observed' }
-    }
+      if (!entry) return null
+      const restorationHeld = this.inputRestorationHeld(entry.intent.key)
+      try {
+        await syncMessageJournal(this.path)
+        return { entry, restorationHeld, persistence: 'confirmed' as const }
+      } catch {
+        return { entry, restorationHeld, persistence: 'observed' as const }
+      }
+    })
   }
 
   async recordInputWaiting(refValue: AgentInputWaitRef, waiting: AgentInputWaitReason,
@@ -1485,7 +1562,10 @@ export class DurableAgentMuxMessageQueue {
 
   private async appendRecord(record: JournalRecord): Promise<void> {
     try { this.applyRecord(record) } catch (error) {
-      throw error instanceof AgentMuxError ? error : storageFailure('journal-write', error)
+      if (error instanceof AgentMuxError) throw error
+      const failure = storageFailure('journal-write', error)
+      failure[journalAppendOwner] = this
+      throw failure
     }
   }
 

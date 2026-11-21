@@ -27,13 +27,22 @@ export type AgentMuxCreationFailure = {
   disposition: 'not_applied' | 'unknown'
 }
 
-/** Native persistence facts are diagnostic; they do not establish process effects. */
+/** The original storage owner's persistence facts do not establish process effects. */
 export type AgentMuxStorageFailure = {
   stage: 'open' | 'read' | 'start' | 'append' | 'finalize' | 'maintenance' | 'checkpoint' | null
   sqlitePrimaryCode: number | null
   sqliteExtendedCode: number | null
   systemErrno: number | null
   transactionOutcome: 'not_started' | 'not_committed' | 'committed' | 'unknown'
+}
+
+/** Safe to continue only the same original save with a fresh authority check. */
+export function isAgentInputIntakeRetryable(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const { code, controlFailure, storageFailure } = error as Partial<AgentMuxError>
+  return code === 'AGENT_INPUT_INTAKE_RETRYABLE' && controlFailure?.disposition === 'not_applied' &&
+    controlFailure.confirmedInputBytes === 0 && storageFailure?.stage === 'append' &&
+    storageFailure.transactionOutcome === 'not_committed'
 }
 
 export type StorageCapacityFailure = 'disk-full' | 'quota' | 'capacity'

@@ -478,13 +478,31 @@ async function* legacyRecords(path: string): AsyncGenerator<AgentMuxMessageJourn
 /** A retained archive occupies this exact machine-owned namespace; its content hash is the original archive contract. */
 async function hasOriginalMessageArchive(path:string):Promise<boolean>{
  const prefix=basename(path)+'.original-'
- for(const name of await readdir(dirname(path))){
+ for(const name of await readdir(dirname(path)).catch(error => {
+  if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+  throw error
+ })){
   if(!name.startsWith(prefix)||!/^[a-f0-9]{64}$/u.test(name.slice(prefix.length)))continue
   const original=join(dirname(path),name),stat=await lstat(original)
   if(!stat.isFile()||stat.isSymbolicLink()||await hashFile(original)!==name.slice(prefix.length))throw new Error('The original message archive namespace is unconfirmed.')
   return true
  }
  return false
+}
+
+/** A missing half of an original pair is unavailable, not an empty input cut. */
+export async function messageJournalAbsent(path: string): Promise<boolean> {
+  const missing = async (file: string) => !await lstat(file).catch(error => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  })
+  return await missing(path + '.mutex.sqlite') && await missing(path) && !await hasOriginalMessageArchive(path)
+}
+
+/** Only a mutating input intake can ask the original writer to import this file. */
+export async function hasLegacyMessageJournal(path: string): Promise<boolean> {
+  const prefix = await header(path)
+  return prefix !== null && !prefix.equals(sqliteHeader) && !await hasOriginalMessageArchive(path)
 }
 
 /** Open the original lock without SQLite implicit CREATE. Fresh creation is an exclusive original-owner fact. */
