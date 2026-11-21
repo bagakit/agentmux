@@ -26,7 +26,10 @@ and a new operationId. For Mote work supply `mote: {target, thread?}`, where tar
 original Mote preference address. The default `reuse` keeps a dedicated Thread under the
 Mote and `per-occurrence` opens a fresh Thread each time. The original Host selects the
 Executor when due. The same Mote destination works with schedule create, and
-`schedule list` accepts `{mote: target}` to read its arrangements.
+`schedule list` accepts `{mote: target}` to read arrangements owned by the original Mote. The Host
+includes explicitly assigned work, its own managed care, and ordinary Session arrangements from its
+confirmed execution directories. When `moteScope.status` is `unconfirmed`, the result still carries
+explicitly assigned work. Retry the same Mote query to confirm the directory scope.
 Direct Session scheduling accepts the complete Agent target and its original input epoch. Optional `timing` overrides the definition's
 default with a repeating `{calendar}` or `{everyMs}`. Save holds the definition version and
 digest. The schedule already contains its input and original identity. Inspect by the original
