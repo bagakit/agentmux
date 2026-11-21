@@ -1,11 +1,13 @@
 import type { AgentMuxDesktopApi, RuntimeEvent } from '../../../shared/contracts'
+import { terminalEventRunId } from '../../../shared/contracts'
 
 type Listener = (event: RuntimeEvent) => void
 type Registration = { listener: Listener }
 
-/** One bridge subscription; terminal bytes only enter their current host/Run consumers. */
+/** One bridge subscription. First and last readers update the window's Main route. */
 export function createRendererSessionEvents(
-  subscribe: (listener: Listener) => () => void
+  subscribe: (listener: Listener) => () => void,
+  setTerminalDemand?: (hostId: string, runId: string, active: boolean) => void
 ): AgentMuxDesktopApi['sessions']['onEvent'] {
   const semantic = new Set<Registration>()
   const hosts = new Map<string, Map<string, Set<Registration>>>()
@@ -15,8 +17,9 @@ export function createRendererSessionEvents(
 
   const dispatch = (event: RuntimeEvent): void => {
     const core = event.event
-    const registrations = core.type === 'terminal-output' || core.type === 'terminal-resized' || core.type === 'terminal-snapshot' || core.type === 'attachment-state'
-      ? hosts.get(event.hostId)?.get(core.run.runId)
+    const runId = terminalEventRunId(core)
+    const registrations = runId !== undefined
+      ? hosts.get(event.hostId)?.get(runId)
       : core.type === 'connection-state'
         ? [...semantic, ...(observations.get(event.hostId) ?? []), ...[...(hosts.get(event.hostId)?.values() ?? [])].flatMap(readers => [...readers])]
       : core.type === 'session-observation-state'
@@ -53,6 +56,7 @@ export function createRendererSessionEvents(
       if (current) registrations = current
       else { registrations = new Set(); runs.set(runId, registrations) }
     }
+    const first = registrations.size === 0
     registrations.add(registration)
     count++
     let active = true
@@ -66,6 +70,7 @@ export function createRendererSessionEvents(
         const runs = hosts.get(hostId)!
         runs.delete(runId)
         if (runs.size === 0) hosts.delete(hostId)
+        setTerminalDemand?.(hostId, runId, false)
       }
       if (count === 0 && unsubscribe) {
         const release = unsubscribe
@@ -76,6 +81,7 @@ export function createRendererSessionEvents(
     if (!unsubscribe) {
       try { unsubscribe = subscribe(dispatch) } catch (error) { dispose(); throw error }
     }
+    if (first && hostId !== undefined && runId !== undefined) setTerminalDemand?.(hostId, runId, true)
     return dispose
   }
 }

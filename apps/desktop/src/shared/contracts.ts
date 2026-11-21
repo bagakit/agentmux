@@ -1092,6 +1092,17 @@ export type DesktopRuntimeEvent = Exclude<AgentMuxClientEvent, { type: 'agent-se
   Omit<Extract<AgentMuxClientEvent, { type: 'terminal-output' }>, 'data'> |
   (Omit<Extract<AgentMuxClientEvent, { type: 'agent-session' }>, 'session'> & { session: DesktopAgentSessionDisplay })
 
+/** Events delivered only to views observing this exact Run. */
+export function terminalEventRunId(event: DesktopRuntimeEvent | AgentMuxClientEvent): string | undefined {
+  switch (event.type) {
+    case 'terminal-output':
+    case 'terminal-resized':
+    case 'terminal-snapshot':
+    case 'attachment-state':
+      return event.run.runId
+  }
+}
+
 export type SessionSnapshot = SessionSnapshotBase & (
   | {
       kind: 'agent'
@@ -2538,6 +2549,7 @@ export type AgentMuxPreloadApi = Omit<AgentMuxDesktopApi, 'control' | 'sessions'
     rejoinInputWaiting(...args: Parameters<AgentMuxDesktopApi['sessions']['rejoinInputWaiting']>): Promise<SessionInputOperationResult<Awaited<ReturnType<AgentMuxDesktopApi['sessions']['rejoinInputWaiting']>>>>
     /** Raw native transport. Renderer owns scoped subscriptions and its single bridge callback. */
     onEvent(listener: (event: RuntimeEvent) => void): () => void
+    setTerminalEventDemand(hostId: string, runId: string, active: boolean): Promise<void>
     /** Functions cross contextBridge; AbortSignal and its prototype stay in Renderer. */
     readHistory(session: SessionHistoryReference, options: Omit<import('@agentmux/core').AgentSessionHistoryReadInput, 'hostId' | 'agentSessionId'>,
       context?: { onAbort?: (cancel: () => void) => () => void }): Promise<SessionInputOperationResult<import('@agentmux/core').AgentSessionHistoryReadPage>>

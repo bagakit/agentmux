@@ -2084,6 +2084,9 @@ export async function registerIpc(args: {
   handleWithEvent('sessions:releaseHistoryObservation', (event, token: string) => {
     historyObservations.release(event.sender.id, token)
   })
+  handleWithEvent('sessions:setTerminalEventDemand', (event, hostId: string, runId: string, active: boolean) => {
+    args.runtime.setTerminalEventDemand(event.sender, hostId, runId, active)
+  })
   handleWithEvent('sessions:attach', async (event, session: SessionControl, afterSequence: number = 0) => sessionObservationResult(async () => {
     const result = await args.runtime.attachSession(event.sender.id, session, afterSequence, config)
     if (!event.sender.isDestroyed()) return result

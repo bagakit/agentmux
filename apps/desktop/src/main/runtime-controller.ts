@@ -88,7 +88,7 @@ import type {
   SessionQuestionReplyInput,
   TerminalLaunchInput
 } from '../shared/contracts.js'
-import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, runInterruptionFact, SESSION_EVENT_CHANNEL } from '../shared/contracts.js'
+import { CONNECTION_OBSERVATION_SOURCE_STEP, CONTROL_ENDPOINT_PUBLICATION_STEP, runInterruptionFact, SESSION_EVENT_CHANNEL, terminalEventRunId } from '../shared/contracts.js'
 import { projectStorageRecoveryRead, type DesktopStorageRecoveryRead } from '../shared/storage-recovery.js'
 import { projectNativeSourceFacts } from '../shared/agent-native-source.js'
 import {
@@ -466,6 +466,8 @@ export class RuntimeController {
   private readonly toolkitRuns = new Map<string, (event: AgentMuxClientEvent) => void>()
   private readonly toolkitRunObservers = new Map<string, Set<(event: AgentMuxClientEvent) => void>>()
   private readonly clients = new Set<WebContents>()
+  // View subscriptions outlive a failed attachment or revocation of a control lease.
+  private readonly terminalEventReaders = new Map<string, Set<WebContents>>()
   private readonly sessionAttachmentOwners = new Map<string, SessionAttachmentOwner>()
   private readonly sessionAttachmentLeases = new Map<string, SessionAttachmentLease>()
   private readonly sessionAttachmentTails = new Map<string, Promise<void>>()
@@ -747,6 +749,10 @@ export class RuntimeController {
     if (!this.rendererGenerations.has(client.id)) this.rendererGenerations.set(client.id, 0)
     const releaseAttachments = (): void => {
       this.rendererGenerations.set(client.id, (this.rendererGenerations.get(client.id) ?? 0) + 1)
+      for (const [key, readers] of this.terminalEventReaders) {
+        readers.delete(client)
+        if (readers.size === 0) this.terminalEventReaders.delete(key)
+      }
       void this.releaseSessionAttachments(client.id).catch((error) => {
         console.error('Failed to release Renderer-owned Session Attachments', error)
       })
@@ -770,6 +776,18 @@ export class RuntimeController {
   /** Read the existing navigation owner; absence is not a ready Renderer. */
   rendererGeneration(client: WebContents): number | null {
     return this.clients.has(client) && !client.isDestroyed() ? this.rendererGenerations.get(client.id) ?? null : null
+  }
+
+  setTerminalEventDemand(client: WebContents, hostId: string, runId: string, active: boolean): void {
+    const key = terminalInputKey(hostId, runId)
+    const readers = this.terminalEventReaders.get(key)
+    if (active) {
+      if (readers) readers.add(client)
+      else this.terminalEventReaders.set(key, new Set([client]))
+    } else if (readers) {
+      readers.delete(client)
+      if (readers.size === 0) this.terminalEventReaders.delete(key)
+    }
   }
 
   /** Cached public identities from connected hosts only; no lifecycle or probing action. */
@@ -2694,6 +2712,7 @@ export class RuntimeController {
       await disposePrepared(hosts.map(([id, host]) => ({ id, ...host })))
       this.hosts.clear()
       this.clients.clear()
+      this.terminalEventReaders.clear()
       this.sessionAttachmentOwners.clear()
       this.sessionAttachmentLeases.clear()
       this.sessionAttachmentTails.clear()
@@ -3653,6 +3672,11 @@ export class RuntimeController {
         warningChange = null
       }
     }
+    const terminalRunId = terminalEventRunId(event)
+    const recipients = terminalRunId === undefined
+      ? this.clients
+      : this.terminalEventReaders.get(terminalInputKey(hostId, terminalRunId))
+    if (!recipients) return
     const projectedEvent = projectDesktopRuntimeEvent(event)
     if (projectedEvent.type === 'agent-session') {
       const { session } = projectedEvent
@@ -3663,7 +3687,7 @@ export class RuntimeController {
       ...(event.type === 'connection-state' ? { hostTransport: this.hosts.has(hostId) ? hostTransportSnapshot(this.hosts.get(hostId)!.client) : null, hostTransportSequence: ++this.hostTransportSequence } : {}),
       ...(endpointObservation ? { endpointObservation } : {}),
       ...(warningChange !== undefined ? { endpointWarning: warningChange } : {}) }
-    for (const client of this.clients) {
+    for (const client of recipients) {
       if (client.isDestroyed()) continue
       try {
         client.send(SESSION_EVENT_CHANNEL, runtimeEvent)

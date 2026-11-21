@@ -815,7 +815,8 @@ const api: AgentMuxPreloadApi = {
       const wrapped = (_event: Electron.IpcRendererEvent, value: RuntimeEvent): void => listener(value)
       ipcRenderer.on(SESSION_EVENT_CHANNEL, wrapped)
       return () => ipcRenderer.off(SESSION_EVENT_CHANNEL, wrapped)
-    }
+    },
+    setTerminalEventDemand: (hostId, runId, active) => ipcRenderer.invoke('sessions:setTerminalEventDemand', hostId, runId, active)
   },
   toolkit: {
     list: async () => (await ipcRenderer.invoke('toolkit:list')).tools,

@@ -1807,7 +1807,11 @@ function requireDesktopApi(): AgentMuxDesktopApi {
       readUsage: createRendererUsageRead(preload.sessions.readUsage),
       inspectRecord: createRendererRecordInspect(preload.sessions.inspectRecord),
       deleteRecord: createRendererRecordDelete(preload.sessions.deleteRecord),
-      onEvent: createRendererSessionEvents(preload.sessions.onEvent)
+      onEvent: createRendererSessionEvents(preload.sessions.onEvent, (hostId, runId, active) => {
+        void preload.sessions.setTerminalEventDemand(hostId, runId, active).catch(error => {
+          console.error('Failed to update terminal output observation', error)
+        })
+      })
     }
   }
 }
