@@ -2,8 +2,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError } from './errors.js'
 import { mintObjectId } from './object-id.js'
 import type { HostRouteTransport } from './host-route-gateway.js'
-import { hostRouteScope, type AdoptedHostRoute, type HostRouteObservation } from './host-route.js'
-import type { AgentMuxRpcClient, AgentMuxRpcSubscriptionOptions, AgentMuxRpcSubscription } from './public-rpc-client.js'
+import { hostRouteScope, type AdoptedHostRoute, type HostRouteActor, type HostRouteCall, type HostRouteObservation } from './host-route.js'
+import type { AgentMuxRpcCallOptions, AgentMuxRpcClient, AgentMuxRpcSubscriptionOptions, AgentMuxRpcSubscription } from './public-rpc-client.js'
 import type { AgentMuxRpcMethod, AgentMuxRpcParams, AgentMuxRpcResult, AgentMuxRpcStreamMethod, AgentMuxRpcStreamParams, AgentMuxRpcStreamInitial, AgentMuxRpcStreamEvent } from './public-rpc.js'
 import { decodeHostedValue } from './hosted-value.js'
 import { AGENTMUX_HOSTED_TRANSFER_MAX_BYTES } from './hosted-value.js'
@@ -49,23 +49,33 @@ export function hostRouteTransport(rpc: RpcPort): HostRouteTransport {
 }
 
 /** SDK carrier over one explicitly adopted configured route; never auto-discovers or retries. */
-export function routedAgentMuxRpc(rpc: RpcPort, routeId: string, adoptedRoute: AdoptedHostRoute): RpcPort {
+export function routedAgentMuxRpc(rpc: RpcPort, routeId: string, adoptedRoute: AdoptedHostRoute,
+  qualification?: { expectedActor: HostRouteActor; observeWorkfaceAccess?: (observation: HostRouteObservation) => void }): RpcPort {
+  const expectedActor = qualification?.expectedActor
   const check = (observation: HostRouteObservation, requestId: string) => {
-    if (observation.requestId !== requestId || !isDeepStrictEqual(observation.route, adoptedRoute) || observation.logicalHops !== adoptedRoute.hops.length)
+    if (observation.requestId !== requestId || !isDeepStrictEqual(observation.route, adoptedRoute) || observation.logicalHops !== adoptedRoute.hops.length ||
+      expectedActor && !isDeepStrictEqual(observation.actor, expectedActor))
       throw new AgentMuxError('The reply names another adopted route. Keep the original operation and inspect its owner.', 'HOST_ROUTE_TARGET_MISMATCH')
   }
   return {
-    async call<M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>, options = {}): Promise<AgentMuxRpcResult<M>> {
-      const call = { method, params: params as Record<string, unknown> }; hostRouteScope(call, false)
-      const requestId = mintObjectId(), result = await rpc.call('route.call', { routeId, adoptedRoute, requestId, call }, options)
+    async call<M extends AgentMuxRpcMethod>(method: M, params: AgentMuxRpcParams<M>, options: AgentMuxRpcCallOptions = {}): Promise<AgentMuxRpcResult<M>> {
+      const { runtimeFence, ...transport } = options
+      const workfaceAccess = qualification?.observeWorkfaceAccess && method === 'runtime.bootstrap'
+      const call: HostRouteCall = { method, params: params as Record<string, unknown>,
+        ...(runtimeFence ? { runtimeFence } : {}), ...(workfaceAccess ? { workfaceAccess: true } : {}) }
+      hostRouteScope(call, false)
+      const requestId = mintObjectId(), result = await rpc.call('route.call',
+        { routeId, adoptedRoute, requestId, call, ...(expectedActor ? { expectedActor } : {}) }, transport)
       check(result.observation, requestId)
+      if (workfaceAccess) qualification?.observeWorkfaceAccess?.(result.observation)
       // The original receiving dispatcher validates the original result; the route owner does not reinterpret it.
       return result.value as AgentMuxRpcResult<M>
     },
     async subscribe<M extends AgentMuxRpcStreamMethod>(method: M, params: AgentMuxRpcStreamParams<M>, handlers: AgentMuxRpcSubscriptionOptions<M>): Promise<AgentMuxRpcSubscription> {
-      const call = { method, params: params as Record<string, unknown> }; hostRouteScope(call, true)
+      const call: HostRouteCall = { method, params: params as Record<string, unknown>, ...(handlers.runtimeFence ? { runtimeFence: handlers.runtimeFence } : {}) }
+      hostRouteScope(call, true)
       const requestId = mintObjectId()
-      return await rpc.subscribe('route.watch', { routeId, adoptedRoute, requestId, call }, {
+      return await rpc.subscribe('route.watch', { routeId, adoptedRoute, requestId, call, ...(expectedActor ? { expectedActor } : {}) }, {
         ...(handlers.signal ? { signal: handlers.signal } : {}),
         onInitial: result => { check(result.observation, requestId); handlers.onInitial(result.value as AgentMuxRpcStreamInitial<M>) },
         onEvent: event => handlers.onEvent((event.type === 'route-event' ? event.event : event) as AgentMuxRpcStreamEvent<M>),

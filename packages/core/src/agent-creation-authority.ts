@@ -145,8 +145,11 @@ export function verifyHostRouteSignatures(value: HostRouteEnvelope, receiver: Ho
 
 export function verifyHostRouteEnvelope(value: HostRouteEnvelope, call: HostRouteCall, receiver: HostRouteIdentity, stream: boolean): HostRouteEnvelope {
   const envelope = verifyHostRouteSignatures(value, receiver)
-  parseHostRouteCall(call, stream)
-  if (envelope.statement.method !== call.method || envelope.statement.paramsDigest !== agentCreationIntentDigest(call.params))
+  const original = parseHostRouteCall(call, stream)
+  const { statement } = envelope
+  if (statement.method !== original.method || statement.paramsDigest !== agentCreationIntentDigest(original.params) ||
+    statement.runtimeFence?.runtimeId !== original.runtimeFence?.runtimeId || statement.runtimeFence?.ownerInstanceId !== original.runtimeFence?.ownerInstanceId ||
+    statement.workfaceAccess !== original.workfaceAccess)
     failure('This route statement names another original request.', 'HOST_ROUTE_TARGET_MISMATCH')
   assertExecutionChild(envelope.statement, call, stream)
   return envelope

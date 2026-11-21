@@ -326,6 +326,11 @@ export class HostRouteGateway {
     const call = parseHostRouteCall(input.call, stream), identity = await this.identity()
     if (!isDeepStrictEqual(route.source, identity)) denied('The saved source key changed; retain the original route and identity.', 'HOST_ROUTE_SOURCE_MISMATCH')
     const actor: HostRouteActor = { source: identity, kind: principal.kind, id: principal.id }
+    if (input.expectedActor && !isDeepStrictEqual(input.expectedActor, actor)) denied('The route caller differs from the original authenticated actor.', 'HOST_ROUTE_ACTOR_REQUIRED')
+    if (call.runtimeFence && call.runtimeFence.runtimeId !== route.hops.at(-1)!.target.runtimeId)
+      denied('This routed call pins another Runtime.', 'HOST_ROUTE_TARGET_MISMATCH')
+    if (call.workfaceAccess && route.hops.length !== 1)
+      denied('Workface access observation requires an exact directly delegated route.', 'HOST_ROUTE_INVALID')
     const authority = this.activeContext(context, (policy = this.policy) => {
       if (!isDeepStrictEqual(policy.routes.get(input.routeId), route)) denied('The original route was changed or removed.', 'HOST_ROUTE_CHANGED')
     })
@@ -333,6 +338,7 @@ export class HostRouteGateway {
       await authority.current()
       const envelope = await this.options.authority.attestHostRoute({ schema: 'agentmux.host-route.v1', purpose: 'host-route', route, actor,
         requestId: input.requestId, method: call.method, paramsDigest: digest(call.params),
+        ...(call.runtimeFence ? { runtimeFence: call.runtimeFence } : {}), ...(call.workfaceAccess ? { workfaceAccess: true } : {}),
         ...(hostRouteOperation(call) ? { operation: hostRouteOperation(call)! } : {}) })
       return { envelope, call, authority }
     } catch (error) { authority.dispose(); throw error }
@@ -501,8 +507,16 @@ export class HostRouteGateway {
         return await value.authority.retainForInput()
       } : undefined
       const result = await this.options.call(value.call.method as AgentMuxRpcMethod, value.call.params as AgentMuxRpcParams<AgentMuxRpcMethod>,
-        { ...context, signal: value.authority.signal, assertCurrent: value.authority.current, routeDelegation: token, ...(retain ? { retainAcceptedInputAuthority: retain } : {}) })
-      return { value: result, observation: this.observation(value.envelope) }
+        { ...context, ...(value.call.runtimeFence ? { runtimeFence: value.call.runtimeFence } : {}),
+          signal: value.authority.signal, assertCurrent: value.authority.current, routeDelegation: token, ...(retain ? { retainAcceptedInputAuthority: retain } : {}) })
+      const observation = this.observation(value.envelope)
+      if (value.call.workfaceAccess && observation.logicalHops === 1) {
+        await value.authority.current()
+        const hasGrant = (scope: string) => this.policy.grants.has(grantKey(observation.route.source, observation.actor, observation.route.hops[0]!.target, scope))
+        observation.workfaceAccess = { events: hasGrant('runtime.events'), promptInput: hasGrant('runtime.invoke/submitAgentPrompt'),
+          terminalInput: hasGrant('runtime.invoke/writeAgent') }
+      }
+      return { value: result, observation }
     } finally { value.authority.dispose() }
   }
   async watch(input: HostRouteParams['route.watch'] | HostRouteParams['route.receive-watch'], emit: (event: unknown) => void | Promise<void>, context: AgentMuxRpcCallContext, receive = false, derived?: { authorization: HostRouteExecutionAuthorization; helper?: HostRouteStatement['helper']; preparationSessionId?: string }) {
@@ -517,7 +531,8 @@ export class HostRouteGateway {
         const token = {} as VerifiedHostRouteDelegation
         verified.set(token, { envelope: value.envelope, actor: value.envelope.statement.actor, call: value.call, stream: true, assertCurrent: value.authority.current })
         const original = await this.options.subscribe(value.call.method as AgentMuxRpcStreamMethod, value.call.params,
-          event => relay(event), { ...context, signal: value.authority.signal, assertCurrent: value.authority.current, routeDelegation: token })
+          event => relay(event), { ...context, ...(value.call.runtimeFence ? { runtimeFence: value.call.runtimeFence } : {}),
+            signal: value.authority.signal, assertCurrent: value.authority.current, routeDelegation: token })
         subscription = { ...original, initial: { value: original.initial, observation: this.observation(value.envelope) } }
       }
       let closed = false

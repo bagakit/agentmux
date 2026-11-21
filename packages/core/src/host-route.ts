@@ -5,6 +5,7 @@ import { rpcRecord, rpcString } from './rpc-data.js'
 import { SPACE_MEMBER_INVOCATIONS, SPACE_MEMBER_NATIVE_CALLS, parseSpaceMemberAdmission, type SpaceMemberAdmission } from './space-member.js'
 import { parseHostExecutorInventory, type AgentMuxHostExecutorInventory } from './executor-contract.js'
 import type { AgentMuxSpaceAgentTarget } from './space-control.js'
+import type { AgentMuxRuntimeFence } from './hosted-client-contract.js'
 
 /** Semantic pins survive an owner restart; transport instance fences do not. */
 export type HostRouteIdentity = { runtimeId: string; publicKey: string; fingerprint: string }
@@ -46,7 +47,8 @@ export const HOST_ROUTE_STREAMS = [
   'space.snapshot', 'space.watch', 'space.sessions.watch',
   'space.member.watch',
 ] as const
-export type HostRouteCall = { method: string; params: Record<string, unknown> }
+export type HostRouteCall = { method: string; params: Record<string, unknown>; runtimeFence?: AgentMuxRuntimeFence; workfaceAccess?: true }
+export type HostRouteWorkfaceAccess = { events: boolean; promptInput: boolean; terminalInput: boolean }
 export type HostRouteGrant = {
   id: string
   /** Receiver-approved immediate signer, independently from the original actor. */
@@ -69,6 +71,7 @@ export type HostRouteStatement = {
   schema: 'agentmux.host-route.v1'; purpose: 'host-route'
   route: AdoptedHostRoute; actor: HostRouteActor; requestId: string
   method: string; paramsDigest: string
+  runtimeFence?: AgentMuxRuntimeFence; workfaceAccess?: true
   /** Safe selectors signed with the original call, never its prompt/environment. */
   operation?: HostRouteOperation
   /** B signs a child of the original admission; it never impersonates A. */
@@ -119,6 +122,7 @@ export type HostRouteObservation = {
   route: AdoptedHostRoute; requestId: string; actor: HostRouteActor
   /** Adopted protocol edges, not physical network/ProxyJump hops. */
   logicalHops: number; observedAt: number; complete: true
+  workfaceAccess?: HostRouteWorkfaceAccess
 }
 export const HOST_ROUTE_METHODS = {
   'route.identity': 'short', 'route.inspect': 'short', 'route.configure': 'long',
@@ -134,8 +138,8 @@ export type HostRouteParams = {
   'route.choices': Record<string, never>
   'route.executors': HostRouteExecutorRead
   'route.configure': { expectedRevision: string; operationId: string; configuration: HostRouteConfiguration }
-  'route.call': { routeId: string; adoptedRoute: AdoptedHostRoute; requestId: string; call: HostRouteCall }
-  'route.watch': { routeId: string; adoptedRoute: AdoptedHostRoute; requestId: string; call: HostRouteCall }
+  'route.call': { routeId: string; adoptedRoute: AdoptedHostRoute; requestId: string; call: HostRouteCall; expectedActor?: HostRouteActor }
+  'route.watch': HostRouteParams['route.call']
   'route.receive': { envelope: HostRouteEnvelope; call: HostRouteCall }
   'route.receive-watch': { envelope: HostRouteEnvelope; call: HostRouteCall }
 }
@@ -192,9 +196,20 @@ export function hostRouteScope(call: HostRouteCall, stream: boolean): string {
   if (!HOST_ROUTE_INVOCATIONS.some(value => value === method)) invalid('This Hosted invocation is outside the finite execution route surface.')
   return `runtime.invoke/${method}`
 }
+function parseRouteCallQualification(p: Record<string, unknown>, method: string): Pick<HostRouteCall, 'runtimeFence' | 'workfaceAccess'> {
+  let runtimeFence: AgentMuxRuntimeFence | undefined
+  if (p.runtimeFence !== undefined) {
+    const fence = rpcRecord(p.runtimeFence, ['runtimeId', 'ownerInstanceId'])
+    runtimeFence = { runtimeId: rpcString(fence.runtimeId, 'Original target Runtime'), ownerInstanceId: rpcString(fence.ownerInstanceId, 'Original target owner instance') }
+  }
+  if (p.workfaceAccess !== undefined && (p.workfaceAccess !== true || method !== 'runtime.bootstrap' || !runtimeFence))
+    invalid('Workface access observation requires the original fenced Runtime bootstrap.')
+  return { ...(runtimeFence ? { runtimeFence } : {}), ...(p.workfaceAccess === true ? { workfaceAccess: true as const } : {}) }
+}
 export function parseHostRouteCall(value: unknown, stream: boolean): HostRouteCall {
-  const p = rpcRecord(value, ['method', 'params'])
-  const call = { method: rpcString(p.method, 'Original routed method'), params: rpcRecord(p.params) }
+  const p = rpcRecord(value, ['method', 'params', 'runtimeFence', 'workfaceAccess'])
+  const method = rpcString(p.method, 'Original routed method')
+  const call: HostRouteCall = { method, params: rpcRecord(p.params), ...parseRouteCallQualification(p, method) }
   hostRouteScope(call, stream)
   return call
 }
@@ -320,9 +335,11 @@ export function parseHostRouteExecutionAuthorization(value: unknown): HostRouteE
 }
 export function parseHostRouteEnvelope(value: unknown, parent = false): HostRouteEnvelope {
   const p = rpcRecord(value, ['statement', 'signature', 'endorsements'])
-  const s = rpcRecord(p.statement, ['schema', 'purpose', 'route', 'actor', 'requestId', 'method', 'paramsDigest', 'operation', 'authorization', 'helper', 'preparationSessionId'])
+  const s = rpcRecord(p.statement, ['schema', 'purpose', 'route', 'actor', 'requestId', 'method', 'paramsDigest', 'runtimeFence', 'workfaceAccess', 'operation', 'authorization', 'helper', 'preparationSessionId'])
   if (s.schema !== 'agentmux.host-route.v1' || s.purpose !== 'host-route') invalid('This signature has another protocol purpose.')
-  const statement: HostRouteStatement = { schema: 'agentmux.host-route.v1', purpose: 'host-route', route: parseAdoptedHostRoute(s.route), actor: parseHostRouteActor(s.actor), requestId: rpcString(s.requestId, 'Original route request'), method: rpcString(s.method, 'Original routed method'), paramsDigest: rpcString(s.paramsDigest, 'Original call digest') }
+  const method = rpcString(s.method, 'Original routed method')
+  const statement: HostRouteStatement = { schema: 'agentmux.host-route.v1', purpose: 'host-route', route: parseAdoptedHostRoute(s.route), actor: parseHostRouteActor(s.actor),
+    requestId: rpcString(s.requestId, 'Original route request'), method, paramsDigest: rpcString(s.paramsDigest, 'Original call digest'), ...parseRouteCallQualification(s, method) }
   if (s.operation !== undefined) statement.operation = parseHostRouteOperation(s.operation)
   if (s.authorization !== undefined) {
     if (parent) invalid('A derived child cannot become another original parent.')
@@ -358,16 +375,24 @@ export function parseHostRouteParams<M extends keyof HostRouteParams>(method: M,
     return { expectedRevision: rpcString(p.expectedRevision, 'Original route revision'), operationId: rpcString(p.operationId, 'Original save operation'), configuration: parseHostRouteConfiguration(p.configuration) } as HostRouteParams[M]
   }
   const receive = method === 'route.receive' || method === 'route.receive-watch', stream = method === 'route.watch' || method === 'route.receive-watch'
-  const p = rpcRecord(value, receive ? ['envelope', 'call'] : ['routeId', 'adoptedRoute', 'requestId', 'call'])
+  const p = rpcRecord(value, receive ? ['envelope', 'call'] : ['routeId', 'adoptedRoute', 'requestId', 'call', 'expectedActor'])
   const call = parseHostRouteCall(p.call, stream)
   return (receive ? { envelope: parseHostRouteEnvelope(p.envelope), call } : {
     routeId: rpcString(p.routeId, 'Exact configured route'), adoptedRoute: parseAdoptedHostRoute(p.adoptedRoute), requestId: rpcString(p.requestId, 'Original route request'), call,
+    ...(p.expectedActor === undefined ? {} : { expectedActor: parseHostRouteActor(p.expectedActor) }),
   }) as HostRouteParams[M]
 }
 export function parseHostRouteObservation(value: unknown): HostRouteObservation {
-  const p = rpcRecord(value, ['route', 'requestId', 'actor', 'logicalHops', 'observedAt', 'complete']), route = parseAdoptedHostRoute(p.route)
+  const p = rpcRecord(value, ['route', 'requestId', 'actor', 'logicalHops', 'observedAt', 'complete', 'workfaceAccess']), route = parseAdoptedHostRoute(p.route)
   if (p.logicalHops !== route.hops.length || p.complete !== true || typeof p.observedAt !== 'number' || !Number.isFinite(p.observedAt)) invalid('The exact adopted route observation is invalid.')
-  return { route, actor: parseHostRouteActor(p.actor), requestId: rpcString(p.requestId, 'Original route request'), logicalHops: route.hops.length, observedAt: p.observedAt as number, complete: true }
+  let workfaceAccess: HostRouteWorkfaceAccess | undefined
+  if (p.workfaceAccess !== undefined) {
+    const { events, promptInput, terminalInput } = rpcRecord(p.workfaceAccess, ['events', 'promptInput', 'terminalInput'])
+    if (typeof events !== 'boolean' || typeof promptInput !== 'boolean' || typeof terminalInput !== 'boolean') return invalid('The original workface access observation is invalid.')
+    workfaceAccess = { events, promptInput, terminalInput }
+  }
+  return { route, actor: parseHostRouteActor(p.actor), requestId: rpcString(p.requestId, 'Original route request'), logicalHops: route.hops.length,
+    observedAt: p.observedAt as number, complete: true, ...(workfaceAccess ? { workfaceAccess } : {}) }
 }
 export function parseHostRouteResult(method: keyof HostRouteParams, value: unknown): unknown {
   if (method === 'route.identity') return parseHostRouteIdentity(value)
