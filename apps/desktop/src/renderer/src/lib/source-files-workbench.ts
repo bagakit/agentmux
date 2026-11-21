@@ -1,6 +1,6 @@
 import { sourceFilesQuery, sourceFilesMappingMatches } from '../../../shared/source-files'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { parseFileDeleteParams, parseFileMkdirParams, parseFileMoveParams, type FileMutationEffect } from '@agentmux/core/files'
+import { parseFileDeleteParams, parseFileMkdirParams, parseFileMoveParams, type FileMutationEffect, type FileReadParams, type FileReadResource } from '@agentmux/core/files'
 import type { FolderDirectoryRegistration } from '@agentmux/core/space-folder'
 import type { SpaceMountSourceTarget } from '../../../shared/space-mount'
 import type { SpaceMountRecord } from '../../../shared/space-mount'
@@ -22,7 +22,7 @@ export type SourceFilesInput = {
   locator?: SourceFilesLocator | undefined
   issue?: string | undefined
 }
-export type SourceFilesPending = Mutation & { target: SpaceMountSourceTarget; workspace: SourceFilesInput['workspace']; objectDirectory?: string; observed?: FileMutationEffect; issue?: string | undefined }
+export type SourceFilesPending = Mutation & { target: SpaceMountSourceTarget; workspace: SourceFilesInput['workspace']; objectDirectory?: string; exactFile?: true; observed?: FileMutationEffect; issue?: string | undefined }
 export type SourceFileCreation = { workspace: SourceFilesInput['workspace']; target: SpaceMountSourceTarget; request: import('@agentmux/core/files').FileCreateParams; objectDirectory?: string; issue?: string }
 export type SourceFolderRequest = { workspace: SourceFilesInput['workspace']; target: SpaceMountSourceTarget; packet: FolderDirectoryRegistration; issue?: string }
 export type SourceFileReadPointer = { workspaceId: string; path: string; source: NonNullable<import('../../../shared/contracts').FileDocument['readSource']> }
@@ -190,11 +190,12 @@ export function createSourceFilesWorkbench(ports: {
   }
   const sameOwner = (held: SourceFilesPending | SourceFileCreation, input: FileMutationLocation) =>
     sourceFilesWorkspaceMatches(held.workspace, input.workspace) && sameFilesRuntime(held.target, input.target) && held.request.zoneId === input.resource.zoneId
-  const dispatch = async (input: FileMutationLocation, mutation: Mutation) => {
+  const dispatch = async (input: FileMutationLocation, mutation: Mutation, exactFile?: true) => {
     const operationId = mutation.request.operationId
     if (Object.values(ports.get().pending).some(item => sameOwner(item, input) && item.action === mutation.action &&
         item.request.expectedResource.path === mutation.request.expectedResource.path)) throw new Error('Check the retained original request before repeating this action.')
     const pending: SourceFilesPending = structuredClone({ ...mutation, workspace: input.workspace, target: input.target,
+      ...(exactFile ? { exactFile } : {}),
       ...(input.displayRoot ? { objectDirectory: input.displayRoot } : {}) })
     ports.set(state => ({ ...state, pending: { ...state.pending, [operationId]: pending } }))
     const consumeEffect = ports.prepareEffect(input)
@@ -227,6 +228,20 @@ export function createSourceFilesWorkbench(ports: {
   }
   return {
     resolve, useFolder,
+    async deleteConfirmedFile(location: FileMutationLocation, query: FileReadParams, expected: FileReadResource, expectedRevision: string) {
+      const observed = await ports.api.call(location.target, 'file.stat', { ...query, includeRevision: true })
+      const { resource, result } = observed.result
+      if (!location.current() || !observed.carrierCurrent || !resource ||
+          !['hostId', 'workspaceId', 'workspacePath', 'zoneId', 'zonePath', 'path', 'logicalDirectory'].every(key =>
+            resource[key as keyof FileReadResource] === expected[key as keyof FileReadResource]) ||
+          result.status !== 'observed' || result.observation.entry.kind !== 'file' ||
+          result.observation.revision?.status !== 'observed' || result.observation.revision.revision !== expectedRevision)
+        throw new Error('The original Note changed before deletion. Its file is kept. Review the current Note before deleting.')
+      const { root, parent, entry } = result.observation
+      await dispatch(location, { action: 'delete', request: parseFileDeleteParams({
+        ...query, expectedResource: resource, expectedRevision, expected: { root, parent, entry }, operationId: mintObjectId()
+      }) }, true)
+    },
     async selectCurrentSource(workspaceId: string) {
       const original = ports.get().selections[workspaceId], workspace = ports.workspace(workspaceId)
       if (!workspace) throw new Error('The current display directory is unavailable. Original requests are retained.')
@@ -340,7 +355,11 @@ export function createSourceFilesWorkbench(ports: {
         // Inspect settles the original request. Apply its effect only to the same live file namespace.
         const selected = selectedLocation(pending.workspace.id)
         const topicCurrent = () => !!directory && ownsTopic(pending.workspace, directory, retained.zoneId)
-        const originalLocation = directory && topicCurrent() ? {
+        const exactCurrent = () => sourceFilesWorkspaceMatches(pending.workspace, ports.workspace(pending.workspace.id))
+        const originalLocation = pending.exactFile && exactCurrent() ? {
+          workspace: pending.workspace, target: pending.target,
+          resource: { ...retained, path: '.' }, current: exactCurrent
+        } : directory && topicCurrent() ? {
           workspace: pending.workspace, target: pending.target, resource: { ...retained, path: directory }, displayRoot: directory,
           current: topicCurrent
         } : selected

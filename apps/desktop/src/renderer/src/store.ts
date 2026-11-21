@@ -131,8 +131,8 @@ import { scratchTopicsForConfig } from './lib/scratch-topic-snapshots'
 import { conversationReplySourceKey, type ConversationReplySource } from '@agentmux/core/prompt-reaction'
 
 import type { AgentPromptExecution, AgentInputSubmissionReceipt, AgentPromptInputBinding } from '@agentmux/core'
-import { changeNotebook, type NoteNotebookContext } from './lib/notebook-library'
-import { DEFAULT_NOTEBOOK_ID } from '@agentmux/core/notebook-catalog'
+import { changeNotebook, sameNoteResource, type NoteNotebookContext } from './lib/notebook-library'
+import { DEFAULT_NOTEBOOK_ID, type NotebookPage } from '@agentmux/core/notebook-catalog'
 import { validateProjectGroup } from './lib/cross-device-project-groups'
 import type { AgentMuxProjectGroupFact, TopicCategory } from '@agentmux/core/control'
 import { refreshTopicSpatial } from './lib/topic-knowledge-actions'
@@ -6545,6 +6545,31 @@ function sourceFilesWorkbenchOwner(): ReturnType<typeof createSourceFilesWorkben
     register: (hostId, registration) => api.spaceMounts.call('register', { hostId, registration }),
     topicAddress: originalTopicFilesAddress,
     prepareEffect: prepareSourceFileEffect
+  })
+}
+
+/** Directory deletion selects an exact Note without changing the user's Files selection. */
+export async function deleteRecallNoteFile(page: NotebookPage): Promise<void> {
+  const { noteId, resource } = page, { hostId, workspaceId, workspacePath, path } = resource
+  const key = documentKey(workspaceId, path)
+  const current = () => {
+    const state = useAppStore.getState(), original = useNotebookLibrary.getState().state?.pages[noteId]
+    const workspace = state.config?.workspaces.find(item => item.id === workspaceId)
+    const editing = state.documents[key]?.noteEditing
+    return !!original && sameNoteResource(original.resource, resource) && workspace?.hostId === hostId && workspace.path === workspacePath &&
+      !state.dirtyDocuments[key] && !state.savingDocuments[key] && !hasNoteComposition(key) &&
+      !editing?.input && !editing?.attempt && !editing?.share && !editing?.shareUndo && !Object.keys(editing?.shares ?? {}).length
+  }
+  await withWorkspaceFileMutation(workspaceId, path, async () => {
+    if (!current()) throw new Error('The original resource or its editing state changed. Keep the file and resolve any pending edits before deleting.')
+    const state = useAppStore.getState()
+    const query = noteResourceReadParams(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? [], resource, page.workface)
+    const exact = confirmNoteHistoryTarget(query, noteId, await api.files.readPublic(query), path)
+    const expectedRuntimeId = (await api.spaceMounts.call('resources', { hostId })).runtimeId
+    await sourceFilesWorkbenchOwner().deleteConfirmedFile({
+      workspace: { id: workspaceId, hostId, path: workspacePath }, target: { hostId, expectedRuntimeId },
+      resource: { ...exact.target.expectedResource, path: '.' }, current
+    }, query, exact.target.expectedResource, exact.document.revision)
   })
 }
 
