@@ -658,11 +658,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
             </div>
             {deliveries.length || discussions.has(message.id) ? <MoteGroupProgress deliveries={deliveries} discussions={discussions.get(message.id)} members={roster} replies={byReply.get(message.id)} contextual={message.participation === 'contextual'}
               renderAvatar={renderMoteAvatar} retrying={retrying !== null} onRetry={id => void retry(message.id, id)} onOpenReply={revealReply}
-              onObserve={() => {
-                void readProgress(message.id)
-                const viewport = list.current
-                if (viewport && keepTail.current && message.id === messages.at(-1)?.id) viewport.scrollTop = viewport.scrollHeight
-              }} /> : null}
+              active={active} own={own} onObserve={() => void readProgress(message.id)} /> : null}
             {message.author.kind === 'mote' && message.deliveries.length > 0
               ? <MoteAssignmentButton target={{ kind: 'group', conversationId: groupId, messageId: message.id, read: call }} /> : null}
           </div>

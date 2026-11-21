@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactElement } from 'react'
-import { autoUpdate, computePosition, flip, offset, shift, size, type Placement } from '@floating-ui/dom'
+import { autoUpdate, computePosition, flip, hide, offset, shift, size, type Placement } from '@floating-ui/dom'
 import * as Dialog from './Modal.js'
 
 type Surface = Omit<ComponentProps<typeof Dialog.Content>, 'children' | 'ref' | 'style'> & Record<`data-${string}`, unknown>
 
-export function AnchoredChoice({ open, onOpenChange, trigger, label, placement = 'top-start', container, boundary,
-  surface, onPlaced, children }: {
+export function AnchoredChoice({ open, onOpenChange, trigger, label, placement = 'top-start', container, boundary, dismissWhenAnchorHidden,
+  anchorGap, surface, onPlaced, children }: {
   open: boolean
   onOpenChange(open: boolean): void
   trigger: ReactElement
@@ -13,6 +13,8 @@ export function AnchoredChoice({ open, onOpenChange, trigger, label, placement =
   placement?: Placement
   container?: Element | DocumentFragment | null | undefined
   boundary?: Element | ((trigger: HTMLButtonElement) => Element | null) | null | undefined
+  dismissWhenAnchorHidden?: boolean
+  anchorGap?(trigger: HTMLButtonElement, placement: Placement): number
   surface?: Surface
   onPlaced?(): void
   children: ComponentProps<typeof Dialog.Content>['children']
@@ -20,6 +22,7 @@ export function AnchoredChoice({ open, onOpenChange, trigger, label, placement =
   const anchor = useRef<HTMLButtonElement>(null)
   const [panel, setPanel] = useState<HTMLDivElement | null>(null)
   const placed = useRef(onPlaced); placed.current = onPlaced
+  const change = useRef(onOpenChange); change.current = onOpenChange
   useLayoutEffect(() => {
     const original = anchor.current
     if (!open || !original || !panel) return
@@ -32,20 +35,21 @@ export function AnchoredChoice({ open, onOpenChange, trigger, label, placement =
     const update = async () => {
       const generation = ++revision
       const position = await computePosition(original, panel, { strategy: 'fixed', placement,
-        middleware: [offset(4), flip(collision), shift(collision), size({ ...collision, apply({ availableHeight, availableWidth, rects }) {
+        middleware: [offset(({ placement }) => anchorGap?.(original, placement) ?? 4), flip(collision), shift(collision), size({ ...collision, apply({ availableHeight, availableWidth, rects }) {
           if (!current || generation !== revision) return
           panel.style.setProperty('--choice-anchor-width', rects.reference.width + 'px')
           panel.style.setProperty('--choice-available-height', Math.max(0, availableHeight) + 'px')
           panel.style.setProperty('--choice-available-width', Math.max(0, availableWidth) + 'px')
-        } })] })
+        } }), ...(dismissWhenAnchorHidden ? [hide()] : [])] })
       if (current && generation === revision) {
+        if (ready && position.middlewareData.hide?.referenceHidden) { change.current(false); return }
         Object.assign(panel.style, { left: position.x + 'px', top: position.y + 'px', visibility: 'visible' })
         if (!ready) { ready = true; placed.current?.() }
       }
     }
     const stop = autoUpdate(original, panel, () => { void update() })
     return () => { current = false; stop() }
-  }, [open, panel, placement, boundary])
+  }, [open, panel, placement, boundary, dismissWhenAnchorHidden, anchorGap])
 
   return <Dialog.Root modal={false} open={open} onOpenChange={onOpenChange}>
     <Dialog.Trigger asChild ref={anchor}>{trigger}</Dialog.Trigger>

@@ -107,28 +107,27 @@
 .mote-group__bubble > p.md-paragraph { margin-block-start: 0; }
 .mote-group__markdown pre { max-inline-size: 100%; }
 .mote-group__quote, .mote-group__quote-preview > span { min-width: 0; max-width: 100%; margin: 0 0 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-2); font-size: var(--fs-meta, 12px); }
-.mote-group__quote-action, .mote-group__receipts button {
+.mote-group__quote-action, .mote-group__progress-preview {
   padding: 2px 3px; border: 0; border-radius: 4px; background: transparent; color: var(--text-2); font: inherit; cursor: pointer;
 }
-.mote-group__quote-action:hover, .mote-group__receipts button:hover { color: var(--text); background: var(--surface-2); }
-.mote-group__progress { min-inline-size: 0; max-inline-size: 100%; }
-.mote-group :is(.mote-group__progress, .mote-group__audience, .mote-group__current-announcement) > summary::before { content: none; }
-.mote-group :is(.mote-group__progress, .mote-group__audience, .mote-group__current-announcement) > summary::-webkit-details-marker { display: none; }
-.mote-group__progress > summary, .mote-group__audience > summary {
+.mote-group__quote-action:hover { color: var(--text); background: var(--surface-2); }
+.mote-group__progress-preview:hover { color: var(--text); background: var(--surface-3); }
+.mote-group :is(.mote-group__audience, .mote-group__current-announcement) > summary::before { content: none; }
+.mote-group :is(.mote-group__audience, .mote-group__current-announcement) > summary::-webkit-details-marker { display: none; }
+.mote-group__progress, .mote-group__audience > summary {
   display: flex; align-items: center; gap: 6px; width: fit-content; max-inline-size: 100%;
   border-radius: 7px; cursor: pointer; color: var(--text-2); list-style: none;
 }
-.mote-group__progress > summary { padding: 3px 5px; font-size: var(--fs-meta, 12px); }
-.mote-group__message[data-own] .mote-group__progress > summary { margin-inline-start: auto; }
-.mote-group__progress > summary::after, .mote-group__audience > summary::after {
+.mote-group__progress { min-inline-size: 0; border: 0; background: transparent; padding: 3px 5px; font-size: var(--fs-meta, 12px); text-align: start; }
+.mote-group__message[data-own] .mote-group__progress { margin-inline-start: auto; }
+.mote-group__progress::after, .mote-group__audience > summary::after {
   content: ''; flex: none; inline-size: 5px; block-size: 5px;
   border-inline-end: 1px solid currentColor; border-block-end: 1px solid currentColor; transform: rotate(45deg) translateY(-1px);
 }
-.mote-group__progress[open] > summary::after, .mote-group__audience[open] > summary::after { transform: rotate(225deg) translate(-1px, -1px); }
+.mote-group__progress[aria-expanded="true"]::after, .mote-group__audience[open] > summary::after { transform: rotate(225deg) translate(-1px, -1px); }
 .mote-group__progress-summary { display: flex; flex-wrap: wrap; gap: 3px 10px; }
 .mote-group__progress-summary > [data-status] { display: inline-flex; align-items: baseline; gap: 4px; }
 .mote-group__exchange-summary, .mote-group__exchange-preview { display: inline-flex; gap: 4px; align-items: center; }
-.mote-group__progress[open] .mote-group__exchange-preview, .mote-group__progress[open][data-deliveries] .mote-group__exchange-summary { display: none; }
 .mote-group__exchange-summary .mote-group-avatar { inline-size: 15px; block-size: 15px; font-size: 8px; }
 .mote-group__progress-summary :is([data-status="working"], [data-status="pending"])::before {
   content: ''; display: inline-block; inline-size: 4px; block-size: 4px; margin-inline-end: 4px; vertical-align: .2em;
@@ -140,7 +139,15 @@
   display: flex; justify-content: end; flex: none; inline-size: min(calc(100% - 2 * var(--group-inset)), var(--group-reading-width));
   align-self: center; margin-block-end: 4px;
 }
-.mote-group__receipts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; inline-size: min(100%, 440px); margin: 4px 0 0; padding: 0; list-style: none; color: var(--text-2); }
+.mote-group__receipt-popover {
+  box-sizing: border-box; pointer-events: auto; overflow: auto; overscroll-behavior: contain;
+  inline-size: 352px; max-inline-size: min(calc(100vw - 16px), var(--choice-available-width, 100vw));
+  max-block-size: min(400px, var(--choice-available-height, 100vh)); padding: 10px 12px;
+  border-radius: var(--radius); background: var(--surface-2); color: var(--text);
+  box-shadow: var(--elev-3), var(--hl-strong), 0 0 0 1px var(--scrim-2);
+}
+.mote-group__receipt-heading { margin: 0 0 4px; font-size: var(--fs-meta, 12px); font-weight: 650; outline: none; }
+.mote-group__receipts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; list-style: none; color: var(--text-2); }
 .mote-group__receipts li { display: flex; gap: 7px; align-items: flex-start; min-inline-size: 0; padding: 5px 2px; background: transparent; }
 .mote-group__exchanges { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line-soft); }
 .mote-group__progress-copy { display: grid; flex: 1; gap: 3px; min-inline-size: 0; font-size: var(--fs-meta, 12px); }
@@ -148,6 +155,7 @@
 .mote-group__progress-copy strong { color: var(--text); font-weight: 600; }
 .mote-group__progress-copy small, .mote-group__progress-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start; font: inherit; }
 .mote-group__progress-copy .mote-group__delivery-issue { white-space: normal; overflow-wrap: anywhere; }
+.mote-group__receipts .mote-group__receipt-action { flex: none; min-height: 24px; padding: 1px 7px; font-size: var(--fs-meta, 12px); white-space: nowrap; }
 .mote-group__milestone { display: inline-flex; gap: 4px; align-items: center; color: var(--text-3); font-size: 11px; white-space: nowrap; animation: mote-group-milestone-in 180ms ease-out both; }
 .mote-group__milestone i { inline-size: 5px; block-size: 5px; border-radius: 50%; background: currentColor; }
 .mote-group__receipts li:is([data-status="pending"], [data-status="working"]) i { animation: mote-group-pending 1200ms ease-in-out 3; }
@@ -173,7 +181,7 @@
 .mote-group__composer-footer { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
 .mote-group__audience { flex: 1; min-inline-size: 0; }
 .mote-group__audience > summary { min-block-size: 30px; padding-inline: 6px; font-size: var(--fs-meta, 12px); }
-.mote-group__audience > summary:hover, .mote-group__progress > summary:hover { background: var(--surface-2); color: var(--text); }
+.mote-group__audience > summary:hover, .mote-group__progress:hover, .mote-group__progress[aria-expanded="true"] { background: var(--surface-2); color: var(--text); }
 .mote-group__audience > summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mote-group__recipients { padding: 0; }
 .mote-group__audience[open] { flex-basis: 100%; }
