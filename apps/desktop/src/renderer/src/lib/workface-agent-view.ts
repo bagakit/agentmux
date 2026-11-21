@@ -79,7 +79,8 @@ export async function executeWorkfaceAgentView(ports: WorkfaceAgentViewPorts,
       message: 'The exact Agent Session or its original Agent Region reference is not currently confirmed.',
       recovery: sourceAmbiguous ? 'Inspect the original Runtime and use its exact runtimeId; a bare Session ID is ambiguous.'
         : 'Inspect the original Session or Region; missing facts do not establish retirement.' }] }
-  if (request.mode === undefined) return { ...base, storedOverride: before, effectiveMode: effectiveSessionViewMode(state, presentationId),
+  // Source Session facts belong to the mounted reader, outside the workbench Session index.
+  if (request.mode === undefined) return { ...base, storedOverride: before, effectiveMode: selectedSource ? before : effectiveSessionViewMode(state, presentationId),
     changed: false, outcome: 'read', save: null, issues: [] }
   const input = captureDesktopInput(state.tabs)
   ports.setViewMode(presentationId, request.mode, { focus: false })

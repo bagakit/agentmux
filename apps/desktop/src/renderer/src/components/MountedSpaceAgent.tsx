@@ -11,7 +11,7 @@ import { AgentSessionComposer } from './AgentSessionComposer'
 import { TerminalView } from './TerminalView'
 import { ActivityView } from './ActivityView'
 import { sourceComposerInputReading, sourceConversationPort } from '../lib/focus-source-conversation'
-import { createSessionViewModeSelector, sessionStatusLabel } from '../lib/session-presentation'
+import { sessionStatusLabel, storedSessionViewMode, structuredSessionViewMode } from '../lib/session-presentation'
 import { activityCapability } from '../lib/agent-observation'
 import { originalSourceInputOwnerKey } from '../lib/original-space-navigation'
 import { usePendingDeliveryLayout } from '../lib/pending-delivery-layout'
@@ -25,13 +25,7 @@ import { sourceMemberProgress, sourceMemberImageRetention, sourceMemberMail } fr
 export function SpaceMemberWorkface({ target, visible, active, interactiveResize = false, privateInput, sourceTabId, onRefreshSource, runtimeRecovery, sessionMetadata }: { target: SpaceMountMemberTarget; visible: boolean; active: boolean; interactiveResize?: boolean; privateInput?: SpaceMountRecord | undefined; sourceTabId?: string | undefined; onRefreshSource?: (() => void) | undefined; runtimeRecovery?: ((layout: 'inline' | 'surface') => ReactNode) | undefined; sessionMetadata?: Pick<import('@agentmux/core/hosted').AgentMuxHostedAgentSessionSummary, 'providerId' | 'workspacePath' | 'run'> | undefined }) {
   const key = JSON.stringify(target)
   const ownerKey = originalSourceInputOwnerKey(target.target.runtimeId, target.target.agentSessionId)
-  const viewModeSelector = useMemo(() => createSessionViewModeSelector(ownerKey), [ownerKey])
-  const mode = useAppStore(viewModeSelector)
-  const terminalOpened = useRef<string | null>(null)
-  if (mode === 'terminal') terminalOpened.current = key
-  const terminalRequested = terminalOpened.current === key
-  const activityOpened = useRef(false)
-  if (mode === 'activity') activityOpened.current = true
+  const viewPreference = useAppStore(state => storedSessionViewMode(state.viewModes, ownerKey))
   const readingTarget = useMemo<SpaceMountReadingTarget | undefined>(() => {
     const { expectedRun: _run, expectedAdmission, ...identity } = target.target
     return expectedAdmission ? { hostId: target.hostId, target: { ...identity, kind: 'conversation', expectedAdmission } } : undefined
@@ -49,6 +43,14 @@ export function SpaceMemberWorkface({ target, visible, active, interactiveResize
   const mounted = useRef(false)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   const [read, setRead] = useState<{ key: string; session?: SessionSnapshot; readIssue?: string | undefined; watchIssue?: string | undefined; inputIssue?: string | undefined }>({ key })
+  const observed = read.key === key ? read : undefined
+  const session = observed?.session
+  const mode = viewPreference ?? structuredSessionViewMode(session) ?? 'terminal'
+  const terminalOpened = useRef<string | null>(null)
+  if (mode === 'terminal') terminalOpened.current = key
+  const terminalRequested = terminalOpened.current === key
+  const activityOpened = useRef(false)
+  if (mode === 'activity') activityOpened.current = true
   const [attempt, setAttempt] = useState(0)
   const [reader, setReader] = useState<{ key: string; surface: SpaceMountMemberSurface; source: ReturnType<typeof spaceMemberTerminalSource>; terminal?: TerminalSessionSnapshot; conversation: ReturnType<typeof sourceConversationPort> }>()
   const [conversationReader, setConversationReader] = useState<{ key: string; surface: SpaceMountReadingSurface; port: ReturnType<typeof sourceConversationPort> }>()
@@ -135,7 +137,7 @@ export function SpaceMemberWorkface({ target, visible, active, interactiveResize
     }).catch(issue)
     return () => { controller.abort(); if (acquired) release(acquired) }
   }, [key, visible, listeners, attempt, subscribe, terminalRequested])
-  const observed = read.key === key ? read : undefined, original = reader?.key === key ? reader : undefined
+  const original = reader?.key === key ? reader : undefined
   async function refresh() {
     onRefreshSource?.()
     if (!original) { setAttempt(value => value + 1); return }
@@ -153,7 +155,6 @@ export function SpaceMemberWorkface({ target, visible, active, interactiveResize
     } catch (cause) { if (currentKey.current === key) setRead(prior => ({ ...prior, inputIssue: cause instanceof Error ? cause.message : String(cause) })) }
   }
   const hasIssue = observed?.watchIssue || observed?.readIssue
-  const session = observed?.session
   const terminalSession = original?.terminal ? session ?? original.terminal : undefined
   const originalReading = conversationReader?.key === readingKey ? conversationReader : undefined
   // Legacy full members retain their original reader; they do not acquire a
@@ -216,7 +217,7 @@ export function SpaceMemberWorkface({ target, visible, active, interactiveResize
     </div></div>
     <SourceComposerRecovery target={target} tabId={sourceTabId} surfaceRef={recoveryRef} />
     <div className="agent-input-stack" data-input-surface={mode}><AgentSessionComposer sessionId={ownerKey}
-      source={{ target, ...(session ? { session } : {}), ...(inputReading ? { inputReading } : {}), ...(originalProgress ? { originalProgress } : {}), ...(originalMail ? { originalMail } : {}), ...(retainImage ? { retainImage } : {}), onRefreshTools: onRefreshSource }} resourceWorkspaceId={privateInput?.workspaceId} {...(session?.label === undefined ? {} : { tabName: session.label })} pendingLayout={pendingLayout} visible={visible} /></div>
+      source={{ target, viewMode: mode, ...(session ? { session } : {}), ...(inputReading ? { inputReading } : {}), ...(originalProgress ? { originalProgress } : {}), ...(originalMail ? { originalMail } : {}), ...(retainImage ? { retainImage } : {}), onRefreshTools: onRefreshSource }} resourceWorkspaceId={privateInput?.workspaceId} {...(session?.label === undefined ? {} : { tabName: session.label })} pendingLayout={pendingLayout} visible={visible} /></div>
   </div>
 }
 export { SpaceMemberWorkface as MountedSpaceAgent }

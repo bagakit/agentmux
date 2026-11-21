@@ -11,6 +11,7 @@ import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
 import { NativeConfigurationPicker, PosturePicker } from './PosturePicker'
 import { useAgentNativeConfiguration } from '../lib/use-agent-native-configuration'
 import { createFirstPromptSelector, createSessionViewModeSelector, sessionPresentationById } from '../lib/session-presentation'
+import type { SessionViewMode } from '../lib/session-state'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ComposerInsertionHandle } from '@agentmux/client-ui/composer-insertion'
@@ -218,7 +219,7 @@ export function AgentSessionComposer({
   mailboxOrigin?: OpenHttpLinkOrigin | undefined
   resultReview?: ((onNavigate: () => void) => ReactNode) | undefined
   /** Foreign execution facts and locator; drafts and queues still use sessionId as their canonical owner. */
-  source?: { target: SpaceMountMemberTarget; session?: SessionSnapshot | undefined; inputReading?: ComposerInputReading | undefined; originalProgress?: import('../../../shared/continuous-progress').OriginalContinuousProgressControl | undefined; originalMail?: import('../lib/use-session-messages').SessionMailReading | undefined; retainImage?: ComposerImageRetention | undefined; onRefreshTools?: (() => void) | undefined } | undefined
+  source?: { target: SpaceMountMemberTarget; viewMode?: SessionViewMode; session?: SessionSnapshot | undefined; inputReading?: ComposerInputReading | undefined; originalProgress?: import('../../../shared/continuous-progress').OriginalContinuousProgressControl | undefined; originalMail?: import('../lib/use-session-messages').SessionMailReading | undefined; retainImage?: ComposerImageRetention | undefined; onRefreshTools?: (() => void) | undefined } | undefined
   visible?: boolean
 }) {
   const moteWorkface = useContext(MoteWorkfaceContext)
@@ -305,7 +306,7 @@ export function AgentSessionComposer({
   const nativeConfiguration = useAgentNativeConfiguration(session?.kind === 'agent' ? session.control : undefined, visible,
     session?.kind === 'agent' ? session.nativeConfiguration : undefined, session?.kind === 'agent' ? session.nativeHandle?.sessionId : undefined)
   const viewModeSelector = useMemo(() => createSessionViewModeSelector(sessionId), [sessionId])
-  const viewMode = useObservedAppStore('composer', visible, consumerScope, viewModeSelector)
+  const viewMode = useObservedAppStore('composer', visible, consumerScope, state => source?.viewMode ?? viewModeSelector(state))
   const setViewMode = useAppStore.getState().setViewMode
   const userName = useObservedAppStore('composer', visible, consumerScope, (state) => state.agentNames?.[sessionId])
   // The original input owner reconciles queue receipts independently of the Composer.

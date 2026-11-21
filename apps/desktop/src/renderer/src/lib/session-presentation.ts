@@ -116,7 +116,12 @@ export function storedSessionViewMode(viewModes: Readonly<Record<string, Session
   return mode === 'terminal' || mode === 'activity' ? mode : null
 }
 
-/** An explicit choice wins; known Motes have one read-only Activity default in every consumer. */
+/** The original Run's structured prompt route only informs presentation here. */
+export function structuredSessionViewMode(session: SessionSnapshot | undefined): SessionViewMode | null {
+  return session?.kind === 'agent' && session.structuredPromptInput ? 'activity' : null
+}
+
+/** An explicit choice wins, then the Run's route, then the workface default. */
 export function effectiveSessionViewMode(state: {
   viewModes: Readonly<Record<string, SessionViewMode>>; sessions: readonly SessionSnapshot[]
   config: AppConfig | null; scratchTopicSnapshots: Readonly<Record<string, ScratchTopicsSnapshot>>
@@ -124,6 +129,8 @@ export function effectiveSessionViewMode(state: {
   const explicit = storedSessionViewMode(state.viewModes, sessionId)
   if (explicit !== null) return explicit
   const session = sessionPresentationById(state.sessions).get(sessionId)
+  const structured = structuredSessionViewMode(session)
+  if (structured !== null) return structured
   return session && focusLaneForSession(topicIdForSession(state.config, session, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)),
     scratchTopicsForWorkspace(state.scratchTopicSnapshots, workspaceForSession(state.config, session, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots)))) === 'pmo'
     ? 'activity' : 'terminal'
@@ -137,7 +144,8 @@ export function createSessionViewModeSelector(sessionId: string) {
     const explicit = storedSessionViewMode(state.viewModes, sessionId)
     if (explicit !== null) return explicit
     const session = sessionPresentationById(state.sessions).get(sessionId)
-    const facts = [state.config, state.scratchTopicSnapshots, session?.kind, session?.hostId, session?.workspacePath]
+    const facts = [state.config, state.scratchTopicSnapshots, session?.kind, session?.hostId, session?.workspacePath,
+      structuredSessionViewMode(session)]
     if (!previous || facts.some((fact, i) => fact !== previous![i])) {
       mode = effectiveSessionViewMode(state, sessionId)
       previous = facts

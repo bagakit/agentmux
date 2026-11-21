@@ -14679,8 +14679,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       : await api.sessions.reopen(reference, source.retiredAt, operationId)
     if (!matches(session)) throw new Error('The continued Session returned another conversation identity.')
     if (reveal) {
-      set(state => ({ ...projectRecoveredSession(state, reference.agentSessionId, session),
-        viewModes: { ...state.viewModes, [reference.agentSessionId]: 'terminal' as const } }))
+      set(state => projectRecoveredSession(state, reference.agentSessionId, session))
       reconcileRetainedQuestionReplies([reference.agentSessionId])
       if (reveal()) get().selectSession(session.id)
       return session
@@ -14690,8 +14689,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (!workbenchViewCloseAllowsSession(state.closingWorkbenchViews, reference.agentSessionId) ||
         !hasAttachedSessionView(state.tabs, reference.agentSessionId)) return state
       attached = true
-      return { ...projectRecoveredSession(state, reference.agentSessionId, session),
-        viewModes: { ...state.viewModes, [reference.agentSessionId]: 'terminal' as const } }
+      return projectRecoveredSession(state, reference.agentSessionId, session)
     })
     if (attached) reconcileRetainedQuestionReplies([reference.agentSessionId])
     // Closing the display while Core works does not authorize stopping the new healthy Run or

@@ -416,10 +416,7 @@ export function reduceSessionLaunchAttached(
               : surface
           ))
         }
-      : projected.tabs,
-    ...(session.kind === 'agent'
-      ? { viewModes: { ...projected.viewModes, [session.id]: 'terminal' as const } }
-      : {})
+      : projected.tabs
   }
 }
 
@@ -589,8 +586,7 @@ export function reduceAgentSessionLaunchAttached(
     ...state,
     tabs: { ...state.tabs, [owner.tab.id]: updateWorkbenchRegion(owner.tab, regionId, (surface) => (
       surface.kind === 'agent' ? { ...surface, phase: 'attached' } : surface
-    )) },
-    viewModes: { ...state.viewModes, [result.created.agentSessionId]: 'terminal' as const }
+    )) }
   }
   return projectAgentLaunchResult(attached, result)
 }

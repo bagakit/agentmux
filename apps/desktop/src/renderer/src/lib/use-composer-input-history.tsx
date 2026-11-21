@@ -80,7 +80,8 @@ export function useComposerInputHistory({ sessionId, control, visible, readOnly,
     ...(sourceHostId ? { sourceHostId } : {}), messages: userMessages, inputs: native.messages }),
   [reference?.hostId, sid, sourceHostId, userMessages, native.messages])
   useEffect(() => () => action.current?.abort(), [scope, visible, mailboxOpen, history.query])
-  const local = useAppStore(state => state.agentComposerHistory[sessionId] ?? EMPTY)
+  const local = useAppStore(state => Object.hasOwn(state.agentComposerHistory, sessionId)
+    ? state.agentComposerHistory[sessionId] ?? EMPTY : EMPTY)
   const entries = useMemo(() => [...groups.flatMap(group => group.primary ? [group.primary] : []).filter(message =>
     message.contentParts.every(part => part.kind === 'text')).map(message => message.content).reverse(), ...local], [local, groups])
   const resourceReader = useCallback(async (request: AgentSessionHistoryResourceRequest) => {
