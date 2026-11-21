@@ -30,7 +30,7 @@ export function groupRoutedInputDigest(input: MoteGroupRoutedInput): string {
 type InputKey = Extract<AgentPromptInputKey, { kind: 'prompt' }>
 export type MoteGroupDiscussionOriginRef = {
   messageId: string; operationId: string; threadId: string; sourceMessageId: string
-  senderMoteId: string; recipientMoteId: string; recipient: MoteGroupRemoteThread
+  senderMoteId: string; recipientMoteId: string; sender: MoteGroupRemoteThread; recipient: MoteGroupRemoteThread
   recipientRunId: string; recipientKeyFingerprint: string; bodyDigest: string
 }
 export type MoteGroupMemberOriginAction =
@@ -87,9 +87,12 @@ export function parseMoteGroupMemberOrigin(value: unknown): MoteGroupMemberOrigi
   }
   if (action === 'inspect-discussion') {
     const entry = rpcRecord(value, ['member', 'action', 'discussion'])
-    const d = rpcRecord(entry.discussion, ['messageId', 'operationId', 'threadId', 'sourceMessageId', 'senderMoteId', 'recipientMoteId', 'recipient',
+    const d = rpcRecord(entry.discussion, ['messageId', 'operationId', 'threadId', 'sourceMessageId', 'senderMoteId', 'recipientMoteId', 'sender', 'recipient',
       'recipientRunId', 'recipientKeyFingerprint', 'bodyDigest'])
-    const target = rpcRecord(d.recipient, ['runtimeId', 'agentSessionId'])
+    const thread = (value: unknown): MoteGroupRemoteThread => {
+      const party = rpcRecord(value, ['runtimeId', 'agentSessionId'])
+      return { runtimeId: rpcString(party.runtimeId, 'Original discussion Runtime'), agentSessionId: rpcString(party.agentSessionId, 'Original discussion Session') }
+    }
     if (typeof d.bodyDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(d.bodyDigest) ||
         typeof d.recipientKeyFingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(d.recipientKeyFingerprint))
       throw new AgentMuxError('The original discussion needs its body digest and exact peer key.', 'INVALID_CONTROL_REQUEST')
@@ -97,7 +100,7 @@ export function parseMoteGroupMemberOrigin(value: unknown): MoteGroupMemberOrigi
       messageId: rpcString(d.messageId, 'Original A2A message'), operationId: rpcString(d.operationId, 'Original A2A operation'),
       threadId: rpcString(d.threadId, 'Original A2A Thread'), sourceMessageId: rpcString(d.sourceMessageId, 'Public Group message'),
       senderMoteId: rpcString(d.senderMoteId, 'Original Group sender'), recipientMoteId: rpcString(d.recipientMoteId, 'Original Group peer'),
-      recipient: { runtimeId: rpcString(target.runtimeId, 'Original peer Runtime'), agentSessionId: rpcString(target.agentSessionId, 'Original peer Session') },
+      sender: thread(d.sender), recipient: thread(d.recipient),
       recipientRunId: rpcString(d.recipientRunId, 'Original peer Run'), recipientKeyFingerprint: d.recipientKeyFingerprint, bodyDigest: d.bodyDigest
     } }
   }

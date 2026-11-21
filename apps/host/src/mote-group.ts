@@ -296,10 +296,11 @@ export function createHostMoteGroups(options: {
   }
 
   async function observeLinkedDiscussion(ref: RoutedGroupDiscussionRef): Promise<'queued' | 'unconfirmed'> {
-    if (!ref.senderAuthority) return 'unconfirmed'
-    const membership = await store.member(ref.groupId, ref.senderMoteId)
+    const recipient = ref.sender.runtimeId === options.remote?.runtimeId()
+    const membership = await store.member(ref.groupId, recipient ? ref.recipientMoteId : ref.senderMoteId)
     const result = await boundedLinkedObservation(signal => routeMember(ref.groupId, membership,
-      { action: 'inspect-discussion', discussion: groupDiscussionOriginRef(ref) }, undefined, ref.senderAuthority, ref.senderGeneration, signal))
+      { action: 'inspect-discussion', discussion: groupDiscussionOriginRef(ref) }, undefined, ref.observerAuthority,
+      recipient ? ref.recipientGeneration : ref.senderGeneration, signal))
     return result?.kind === 'discussion' ? result.state : 'unconfirmed'
   }
 

@@ -72,7 +72,10 @@ export function createMoteGroupMemberOrigin(options: {
     if (input.action === 'inspect-discussion') {
       const { discussion } = input
       const launch = await readLaunch(agentSessionId)
-      if (!launch?.source || discussion.senderMoteId !== linkedMoteGroupMemberId(mote) ||
+      const address = { runtimeId, agentSessionId }, moteId = linkedMoteGroupMemberId(mote)
+      const participates = discussion.senderMoteId === moteId && isDeepStrictEqual(discussion.sender, address) ||
+        discussion.recipientMoteId === moteId && isDeepStrictEqual(discussion.recipient, address)
+      if (!launch?.source || !participates ||
           launch.prepared.input.agentSessionId !== agentSessionId || launch.prepared.input.createOperationId !== createOperationId ||
           !isDeepStrictEqual(launch.source.groupAuthority, groupAuthority) || !isDeepStrictEqual(launch.source.member.group, group) ||
           !isDeepStrictEqual(launch.source.member.mote, mote)) return { kind: 'discussion', state: 'unconfirmed' }
@@ -80,7 +83,7 @@ export function createMoteGroupMemberOrigin(options: {
       const localFingerprint = discussion.recipient.runtimeId === runtimeId ? (await runtime.client.agentMessageAuthority()).fingerprint : undefined
       await assertCurrent()
       return { kind: 'discussion', state: routedGroupDiscussionState(original, {
-        ...discussion, groupId: group.groupId, sender: { runtimeId, agentSessionId }
+        ...discussion, groupId: group.groupId
       }, localFingerprint) }
     }
     async function session(): Promise<Extract<MoteGroupMemberOriginResult, { kind: 'thread' }>> {

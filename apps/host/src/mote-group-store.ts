@@ -45,7 +45,7 @@ type GroupDiscussionIdentity = {
 export type RoutedGroupDiscussionRef = GroupDiscussionIdentity & {
   sender: MoteGroupRemoteThread; recipient: MoteGroupRemoteThread
   operationId: string; recipientRunId: string; peerAuthority: HostRouteIdentity; bodyDigest: string
-  senderAuthority?: HostRouteExecutionAuthorization
+  observerAuthority: HostRouteExecutionAuthorization
 }
 export type GroupDiscussionRef = (GroupDiscussionIdentity & { senderThreadId: string; recipientThreadId: string; hostId: string }) | RoutedGroupDiscussionRef
 
@@ -309,7 +309,10 @@ export class MoteGroupStore {
     const sender = 'sender' in reference ? reference.sender : { hostId: reference.hostId, agentSessionId: reference.senderThreadId }
     const recipient = 'recipient' in reference ? reference.recipient : { hostId: reference.hostId, agentSessionId: reference.recipientThreadId }
     if (!matches(from.member.thread, sender) || !matches(to.member.thread, recipient)) return false
-    if ('sender' in reference && reference.senderAuthority && !isDeepStrictEqual(from.remoteAuthority, reference.senderAuthority)) return false
+    if ('sender' in reference) {
+      const observer = reference.sender.runtimeId === localRuntimeId ? to : from
+      if (!isDeepStrictEqual(observer.remoteAuthority, reference.observerAuthority)) return false
+    }
     if ('peerAuthority' in reference && reference.recipient.runtimeId !== localRuntimeId) {
       const scope = to.remoteAuthority?.scope
       if (scope?.kind !== 'mote-group-member' || !isDeepStrictEqual(scope.adoptedRoute.hops.at(-1)?.target, reference.peerAuthority))
@@ -319,8 +322,12 @@ export class MoteGroupStore {
   }
 
   async assertDiscussionMembership(reference: GroupDiscussionRef, localRuntimeId?: string): Promise<void> {
-    const confirmed = await this.read(false, db => this.discussionMembersCurrent(db, reference, localRuntimeId))
-    if (!confirmed) groupFailure('The original Group Threads are no longer authorized to continue this discussion.', 'CONTROL_PERMISSION_DENIED')
+    if (!await this.discussionMembershipCurrent(reference, localRuntimeId))
+      groupFailure('The original Group Threads are no longer authorized to continue this discussion.', 'CONTROL_PERMISSION_DENIED')
+  }
+
+  discussionMembershipCurrent(reference: GroupDiscussionRef, localRuntimeId?: string): Promise<boolean> {
+    return this.read(false, db => this.discussionMembersCurrent(db, reference, localRuntimeId))
   }
 
   async claimDiscussion(reference: GroupDiscussionRef, digest: string, localRuntimeId?: string): Promise<{ reference: GroupDiscussionRef; admitNew: boolean }> {
