@@ -7,9 +7,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxClient } from '../../src/client.js'
 import { AgentProviderRegistry } from '../../src/agent-provider.js'
 import { AgentMuxFileAgentSessionStore, loadAgentSessions } from '../../src/agent-session-store.js'
+import { consumeConversationWindowPage } from '../../src/conversation.js'
 import type { CtxmuxRunAdapter } from '../../src/ctxmux-run-adapter.js'
+import { AgentMuxControlServer } from '../../src/public-rpc-server.js'
 import type { AgentMuxStoredAgentSession, AgentProviderNativeSessionDiscoveryContext, AgentSessionHistoryObservation } from '../../src/types.js'
-import { projectConversationRecords } from '../../../client-ui/src/lib/conversation-records.js'
+import { projectConversationRecords, projectConversationWindow } from '../../../client-ui/src/lib/conversation-records.js'
+import { objectCliEnvironment, runCompiledObjectCli } from '../helpers/object-cli-rpc.js'
 
 const openRace = vi.hoisted(() => ({ path: '' }))
 vi.mock('node:fs/promises', async importOriginal => {
@@ -31,17 +34,18 @@ const assistant = (index: number, body: string) => ({ step_index: index, source:
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { openRace.path = ''; for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); vi.restoreAllMocks() })
 
-async function fixture(records: unknown[] = [user(0, 'Original question'), assistant(1, 'Original answer')]) {
+async function fixture(records: unknown[] = [user(0, 'Original question'), assistant(1, 'Original answer')], boundFile: 'compact' | 'full' = 'compact') {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-antigravity-native-')))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const path = join(root, 'native-app', 'brain', NATIVE, '.system_generated', 'logs', 'transcript.jsonl')
   const full = join(dirname(path), 'transcript_full.jsonl')
+  const transcriptPath = boundFile === 'full' ? full : path
   await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, jsonl(records))
+  await writeFile(transcriptPath, jsonl(records))
   const storePath = join(root, 'sessions.json'), store = new AgentMuxFileAgentSessionStore(storePath)
   const session: AgentMuxStoredAgentSession = { kind: 'agent', agentSessionId: SID, providerId: 'antigravity', executorId: 'antigravity', hostId: 'local', workspacePath: root,
     run: { runId: 'owned-antigravity-run' }, retiredRuns: [], createdAt: 1, updatedAt: 1, hookBindingId: 'private-binding', hookToken: 'private-token',
-    nativeHandle: { kind: 'provider', providerId: 'antigravity', sessionId: NATIVE, transcriptPath: path } }
+    nativeHandle: { kind: 'provider', providerId: 'antigravity', sessionId: NATIVE, transcriptPath } }
   await store.compareAndSwap(null, session)
   const client = new AgentMuxClient({ store }), kernel = Reflect.get(client, 'kernel') as CtxmuxRunAdapter
   const controls = (['connect', 'start', 'input', 'resize', 'stop', 'attach'] as const).map(name => vi.spyOn(kernel, name).mockImplementation(() => { throw new Error('Forbidden fixture Run control: ' + name) }))
@@ -125,6 +129,65 @@ it('compact append through an already-open writer invalidates public history and
   observed.dispose(); observed.dispose(); expect(await readFile(f.storePath)).toEqual(f.before)
 })
 
+it('the real CLI reads a retained full transcript through native history and unified conversation', async () => {
+  const f = await fixture([user(0, 'Question in the full transcript'), assistant(1, 'Complete answer')], 'full')
+  await writeFile(f.path, jsonl([user(0, 'Compact question'), assistant(1, 'Compact answer')]))
+  const server = new AgentMuxControlServer({ socketPath: join(f.root, 'control.sock'), coreClients: () => [{ hostId: 'local', client: f.client }] })
+  await server.start()
+  cleanups.push(() => server.stop())
+  const cli = async (args: string[], stdin?: string) => {
+    const result = await runCompiledObjectCli(['--endpoint', `unix:${server.path}`, 'agent', ...args], objectCliEnvironment(f.root), stdin)
+    expect(result.code, result.stderr).toBe(0)
+    return JSON.parse(result.stdout).result
+  }
+  const target = ['--host', 'local', '--session', SID]
+  const nativeHistory = ['history', ...target, '--source', 'native', '--limit', '1']
+
+  const history = await cli(nativeHistory)
+  expect(history.items).toMatchObject([{ kind: 'item', item: { id: NATIVE + ':1', kind: 'assistant-message',
+    contentParts: [{ kind: 'text', text: 'Complete answer' }] } }])
+  const older = await cli([...nativeHistory, '--cursor', history.nextCursor])
+  expect(older.items).toMatchObject([{ kind: 'item', item: { id: NATIVE + ':0', kind: 'user-message',
+    contentParts: [{ kind: 'text', text: 'Question in the full transcript' }] } }])
+  expect(older.nextCursor).toBeNull()
+
+  const page = await cli(['conversation', 'inspect', ...target])
+  expect(page.coverage).toContainEqual(expect.objectContaining({
+    source: { kind: 'native', ...SOURCE }, gaps: []
+  }))
+  const consumed = consumeConversationWindowPage(page)
+  if (consumed.kind !== 'complete') throw Error('Expected the complete conversation window')
+  const projected = projectConversationWindow(consumed.snapshot)
+  expect(projected.records.map(record => [record.kind, record.content])).toEqual([
+    ['user-message', 'Question in the full transcript'], ['assistant-message', 'Complete answer']
+  ])
+
+  await appendFile(f.full, jsonl([assistant(2, 'Appended full answer')]))
+  const changes = await cli(['conversation', 'changes', '--input', '-'], JSON.stringify({
+    hostId: 'local', agentSessionId: SID, checkpoint: page.window.checkpoint, view: page.window.view
+  }))
+  const updated = consumeConversationWindowPage(changes)
+  if (updated.kind !== 'complete') throw Error('Expected the complete updated conversation window')
+  expect(changes.window.id).toBe(page.window.id)
+  expect(projectConversationWindow(updated.snapshot).records.map(record => [record.rawId, record.content])).toEqual([
+    [NATIVE + ':0', 'Question in the full transcript'], [NATIVE + ':1', 'Complete answer'], [NATIVE + ':2', 'Appended full answer']
+  ])
+  await cli(['conversation', 'release', ...target, '--view', changes.window.view])
+  expect(await f.store.readMetadata(SID)).toMatchObject({ nativeHandle: f.session.nativeHandle, run: f.session.run })
+}, 20_000)
+
+it('observes the bound full transcript even without a compact sibling', async () => {
+  const f = await fixture(undefined, 'full'), events: AgentSessionHistoryObservation[] = []
+  const writer = await open(f.full, 'a'); cleanups.push(() => writer.close())
+  const observed = await f.client.observeSessionHistory(SID, event => events.push(event))
+  cleanups.push(() => observed.dispose())
+  await writer.writeFile(jsonl([assistant(2, 'Appended to the full transcript')]))
+  await vi.waitFor(() => expect(events).toContainEqual(expect.objectContaining({ kind: 'invalidated', source: SOURCE })))
+  const newest = await f.client.sessionHistoryPage(SID, { limit: 1 })
+  expect(newest.items).toMatchObject([{ id: NATIVE + ':2', contentParts: [{ kind: 'text', text: 'Appended to the full transcript' }] }])
+  expect(events).toHaveLength(1)
+})
+
 it('full-only file creation recovers compact truncation and invalidates without changing compact bytes', async () => {
   const f = await fixture([{ ...assistant(0, 'cut'), truncated_fields: ['content'] }]), events: AgentSessionHistoryObservation[] = []
   const compactBefore = await readFile(f.path)
@@ -161,10 +224,10 @@ it('physical full replacement reports unavailable while the last public page rem
   observed.dispose()
 })
 
-it('aborted observation and foreign canonical locator cannot acquire native source authority', async () => {
+it.each(['transcript.jsonl', 'transcript_full.jsonl'])('aborted observation and foreign %s locator cannot acquire native source authority', async filename => {
   const f = await fixture(), cancelled = new AbortController(); cancelled.abort(new Error('cancel owning observer'))
   await expect(f.client.observeSessionHistory(SID, () => {}, { signal: cancelled.signal })).rejects.toThrow('cancel owning observer')
-  const foreign = join(f.root, 'native-app', 'brain', CHILD, '.system_generated', 'logs', 'transcript.jsonl')
+  const foreign = join(f.root, 'native-app', 'brain', CHILD, '.system_generated', 'logs', filename)
   await mkdir(dirname(foreign), { recursive: true }); await writeFile(foreign, jsonl([assistant(0, 'Foreign answer')]))
   const original = (await loadAgentSessions(f.store))[0]!
   await f.store.compareAndSwap(original, { ...original, nativeHandle: { kind: 'provider', providerId: 'antigravity', sessionId: NATIVE, transcriptPath: foreign } })
