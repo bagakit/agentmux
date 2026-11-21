@@ -230,7 +230,7 @@ export class FilePathMutations {
       result: { action: 'unknown', phase: 'absent', filesystem: 'unknown', durability: 'unconfirmed', code: 'FILE_MUTATION_NOT_OBSERVED', message: 'No original operation record was observed. No filesystem action was replayed.' } }
     this.authorizeRead(original, context); this.sameTarget(original.request, input)
     if (original.action === 'delete') return { operationId: input.operationId, resource: workspace ? original.request.expectedResource : null,
-      result: { ...this.observeDelete(original), original: structuredClone(original.request) } }
+      result: { ...await this.inspectDelete(original), original: structuredClone(original.request) } }
     if (original.action === 'move') return { operationId: input.operationId, resource: workspace ? original.request.expectedResource : null,
       result: { ...await this.observeMove(original, workspace), original: structuredClone(original.request) } }
     return { operationId: input.operationId, resource: workspace ? original.request.expectedResource : null,
@@ -418,6 +418,29 @@ export class FilePathMutations {
     return { ...receipt, phase: value.producer.claimed ? 'claimed' : 'prepared',
       retainedPath: join(dirname(value.producer.location.path), value.stage, 'entry') }
   }
+  private async inspectDelete(original: DeleteOriginal): Promise<FileDeleteReceipt> {
+    if (original.result?.durability !== 'confirmed') return this.observeDelete(original)
+    // The owner flushed the result bytes before rename. Confirm that exact
+    // journal entry's directory now, even if the first reply was lost.
+    const { operationId } = original.request
+    const path = this.operationDirectory(operationId)
+    try {
+      const directory = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW)
+      try {
+        const pinned = await directory.stat({ bigint: true })
+        await directory.sync()
+        const retained = await this.load(operationId, original.digest)
+        const current = await lstat(path, { bigint: true })
+        if (current.dev === pinned.dev && current.ino === pinned.ino &&
+            current.birthtimeNs === pinned.birthtimeNs && isDeepStrictEqual(retained, original)) return original.result
+      } finally { await directory.close() }
+    } catch (cause) {
+      return { ...this.observeDelete(original), code: 'FILE_MUTATION_RESULT_UNCONFIRMED',
+        message: 'The original deletion record could not be confirmed. ' + (cause instanceof Error ? cause.message : String(cause)) }
+    }
+    return { ...this.observeDelete(original), code: 'FILE_MUTATION_RESULT_UNCONFIRMED',
+      message: 'The original deletion record changed while confirming its directory.' }
+  }
   delete(workspace: WorkspaceRecord, raw: FileDeleteParams, context: FilePathMutationContext | undefined): Promise<FileDeleteResult> {
     const input = structuredClone(parseFileDeleteParams(raw)), originalActor = actor(context)
     if (workspace.id !== input.expectedResource.workspaceId || workspace.hostId !== input.expectedResource.hostId || workspace.path !== input.expectedResource.workspacePath) throw new AgentMuxError('The original deletion Workspace mapping changed.', 'FILE_RESOURCE_MISMATCH')
@@ -464,18 +487,21 @@ export class FilePathMutations {
       if (current.entry.kind === 'absent' || current.entry.kind !== input.expected.entry.kind) return conflict
       if ([current.root, current.parent, current.entry.witness, input.expected.root, input.expected.parent, input.expected.entry.witness].some(witness => witness.birthtimeNs === null)) return { ...conflict, code: 'FILE_PATH_GENERATION_UNAVAILABLE', message: 'The original source or scope generation is unavailable; files and ordinary reads remain available.' }
       if (!sameIdentity(current.entry.witness, input.expected.entry.witness)) return conflict
-      const location = await this.ports.files.pathMutationLocation(workspace, input.expectedResource.path), sourceWitness = current.entry.witness
-      const names = [resolve(workspace.path, input.expectedResource.path), resolve(location.root, location.requested)]
-      const scope = this.ports.directoryScope(async cwd => {
+      const sourceWitness = current.entry.witness
+      // The Native claim checks the exact kind and identity again before effects.
+      // A regular file cannot contain a cwd or act as its directory alias.
+      const location = current.entry.kind === 'file' ? undefined : await this.ports.files.pathMutationLocation(workspace, input.expectedResource.path)
+      const names = location && [resolve(workspace.path, input.expectedResource.path), resolve(location.root, location.requested)]
+      const scope = this.ports.directoryScope(names ? async cwd => {
         if (!isAbsolute(cwd)) throw new AgentMuxError('The original execution directory observation is not absolute.', 'EXECUTION_DIRECTORY_REFERENCES_UNCONFIRMED')
         if (names.some(name => cwd === name || cwd.startsWith(name + sep))) return true
         const related = await this.ports.files.executionDirectoryRelated(cwd, sourceWitness)
         if (related === 'unavailable') throw new AgentMuxError('The original execution directory relation could not be observed.', 'EXECUTION_DIRECTORY_REFERENCES_UNCONFIRMED')
         return related === 'related'
-      })
+      } : async () => false)
       const history = this.ports.deleteHistory(workspace, input, fingerprint, originalActor)
       try {
-        try { await scope.assertUnreferenced() }
+        try { if (location) await scope.assertUnreferenced() }
         catch (cause) { if ((cause as { code?: string }).code === 'EXECUTION_DIRECTORY_REFERENCED') return { ...conflict, code: 'EXECUTION_DIRECTORY_REFERENCED', message: 'The original directory is retained by execution or recovery; no delete helper was dispatched and existing work remains available.' }; throw cause }
         let effect: FileDeleteReceipt
         try { effect = parseFileDeleteReceipt(await this.ports.files.deletePath(workspace, { request: input, stage: prepared.stage, spawnFileProducer: scope.spawnFileProducer,
@@ -488,7 +514,7 @@ export class FilePathMutations {
             await durableWriteFile(this.path(input.operationId), JSON.stringify({ ...prepared, producer }), { mode: 0o600, requireDirectorySync: true })
             prepared.producer = producer
             if (retained) await retained([producer.location])
-            await scope.assertUnreferenced()
+            if (location) await scope.assertUnreferenced()
           }, snapshot: value => history.snapshot(value)
         }), input.expected.entry.witness) }
         catch (cause) { return { ...deleteUnknown(cause), phase: prepared.producer?.claimed ? 'claimed' : 'prepared',
