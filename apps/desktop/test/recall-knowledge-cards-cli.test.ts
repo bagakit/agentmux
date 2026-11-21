@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { AgentMuxControlServer, type ExecutionHost } from '@agentmux/core'
-import { AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
+import { AgentMuxNotesStorage, AgentMuxNotebookStore } from '@agentmux/core/notebook-store'
 import { recallCardBlocks, recallCardHref, type RecallCard } from '@agentmux/core/notebook-observation'
 import { newNoteDocument, readNoteDocument, recallCardNoteBlock, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { WorkspaceFiles } from '../src/main/workspace-files'
@@ -161,17 +161,19 @@ it('finds and connects hand-written cards from new file revisions through the or
 it('opens Recall URIs through the existing public app.focus request without rewriting the original identity', async () => {
   const { ObjectCliProbe } = await import('../../../packages/core/test/helpers/object-cli-rpc')
   const { formatAmuxObjectLink, parseAmuxObjectLink } = await import('@agentmux/core')
-  const target = { kind: 'recall' as const, noteId: '研究/笔记', blockId: 'finding-a' }
+  const target = { kind: 'recall' as const, libraryId: 'origin/library', noteId: '研究/笔记', blockId: 'finding-a' }
   const uri = formatAmuxObjectLink(target)
-  expect(uri).toBe('amux://recall/%E7%A0%94%E7%A9%B6%2F%E7%AC%94%E8%AE%B0/block/finding-a')
+  expect(uri).toBe('amux://recall/%E7%A0%94%E7%A9%B6%2F%E7%AC%94%E8%AE%B0/block/finding-a?library=origin%2Flibrary')
   expect(parseAmuxObjectLink(uri)).toEqual(target)
-  for (const bad of [uri + '?open=true', uri + '#other', 'amux://recall/card/only-note', 'amux://recall/note/..', 'amux://recall/note/%00'])
+  for (const bad of [uri + '&library=another', uri + '#other', 'amux://recall/card/only-note', 'amux://recall/note/..', 'amux://recall/note/%00'])
     expect(() => parseAmuxObjectLink(bad)).toThrow()
   const legacy = 'amux://recall/card/%E7%A0%94%E7%A9%B6%2F%E7%AC%94%E8%AE%B0/finding-a'
-  expect(parseAmuxObjectLink(legacy)).toEqual(target)
+  const { libraryId: _library, ...unscoped } = target
+  expect(parseAmuxObjectLink(legacy)).toEqual(unscoped)
+  expect(() => formatAmuxObjectLink(unscoped)).toThrow(/Notes library/u)
   expect(parseAmuxObjectLink('amux://recall/note/reading')).toEqual({ kind: 'recall', noteId: 'reading' })
-  const colliding = { kind: 'recall' as const, noteId: 'card', blockId: 'finding-a' }
-  expect(formatAmuxObjectLink(colliding)).toBe('amux://recall/%63ard/block/finding-a')
+  const colliding = { ...target, noteId: 'card' }
+  expect(formatAmuxObjectLink(colliding)).toBe('amux://recall/card/block/finding-a?library=origin%2Flibrary')
   expect(parseAmuxObjectLink(formatAmuxObjectLink(colliding))).toEqual(colliding)
   expect(parseAmuxObjectLink('amux://recall/card/block/finding-a')).toEqual({ kind: 'recall', noteId: 'block', blockId: 'finding-a' })
   const probe = new ObjectCliProbe()
@@ -182,9 +184,61 @@ it('opens Recall URIs through the existing public app.focus request without rewr
     expect(probe.requests).toEqual([expect.objectContaining({ method: 'app.focus', params: expect.objectContaining({ target, inputPolicy: 'preserve' }) })])
     const previous = await probe.run(['app', 'focus', '--recall', legacy])
     expect(JSON.parse(previous.stderr).error.code).toBe('CLI_ROUTE_PROBE')
-    expect(probe.requests[1]?.params).toMatchObject({ target, inputPolicy: 'preserve' })
+    expect(probe.requests[1]?.params).toMatchObject({ target: unscoped, inputPolicy: 'preserve' })
     const mixed = await probe.run(['app', 'focus', '--recall', uri, '--surface', 'survey'])
     expect(JSON.parse(mixed.stderr).error.code).toBe('INVALID_CLI_ARGUMENT')
     expect(probe.requests).toHaveLength(2)
   } finally { await probe.stop() }
 })
+
+it('reads only the original Daily library through CLI and confirms a complete adopted copy from another device', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-recall-owners-')))
+  const original = join(root, 'original'), independent = join(root, 'independent'), replica = join(root, 'replica')
+  const noteId = 'daily-same-day', blockId = 'finding', path = 'Daily.note.md'
+  const servers: AgentMuxControlServer[] = []
+  const workspace = (directory: string) => ({ id: 'notes', hostId: 'local', path: directory, name: 'Notes', kind: 'folder' as const })
+  async function create(directory: string, body: string) {
+    await mkdir(directory)
+    const store = new AgentMuxNotebookStore(join(directory, 'notebooks.root.json'))
+    const note = newNoteDocument(body, noteId, 'original-text', 'Daily')
+    note.content.content!.push({ type: 'noteCard', attrs: { blockId }, content: [{ type: 'paragraph', content: [{ type: 'text', text: body }] }] })
+    await writeFile(join(directory, path), serializeNoteDocument(note))
+    await store.apply({ expectedRevision: 0, operationId: 'same-day-create', change: { kind: 'register', noteId, title: 'Daily',
+      resource: { hostId: 'local', workspaceId: 'notes', workspacePath: directory, path } } }, { kind: 'user', id: 'owner' })
+    return store
+  }
+  async function listen(directory: string, store: AgentMuxNotebookStore, socketName: string) {
+    const owner = new NotebookObservationOwner({ workspace: id => id === 'notes' ? workspace(directory) : undefined,
+      files: new WorkspaceFiles(() => ({ kind: 'local' }) as ExecutionHost) })
+    const server = new AgentMuxControlServer({ socketPath: join(root, socketName), coreClients: () => [], notebookStore: store, notebookObservation: owner })
+    servers.push(server)
+    await server.start()
+    const run = (args: string[]) => runCompiledObjectCli(['notebook', ...args], objectCliEnvironment(directory, { AGENTMUX_RPC_ENDPOINT: 'unix:' + server.path }))
+    const ls = await run(['ls', '--with-library']); expect(ls.code, ls.stderr).toBe(0)
+    return { run, libraryId: JSON.parse(ls.stdout).result.libraryId }
+  }
+  try {
+    const source = await listen(original, await create(original, 'Original card evidence.'), 'original.sock')
+    const foreign = await listen(independent, await create(independent, 'Independent card evidence.'), 'independent.sock')
+    expect(source.libraryId).toEqual(expect.any(String))
+    expect(foreign.libraryId).not.toBe(source.libraryId)
+    const legacyList = await foreign.run(['ls'])
+    expect(legacyList.code, legacyList.stderr).toBe(0)
+    expect(Object.keys(JSON.parse(legacyList.stdout).result)).toEqual(['state'])
+    const args = ['inspect', '--library', source.libraryId, '--note', noteId, '--content']
+    const rejected = await foreign.run(args)
+    expect(rejected.code).not.toBe(0)
+    expect(JSON.parse(rejected.stderr).error.code).toBe('NOTEBOOK_READ_UNCONFIRMED')
+    expect(rejected.stdout).not.toContain('Independent card evidence.')
+    await cp(original, replica, { recursive: true })
+    const copy = await listen(replica, new AgentMuxNotebookStore(undefined, new AgentMuxNotesStorage(join(root, 'new-profile', 'library.json'), replica)), 'replica.sock')
+    expect(copy.libraryId).toBe(source.libraryId)
+    const confirmed = await copy.run(args)
+    expect(confirmed.code, confirmed.stderr).toBe(0)
+    expect(JSON.parse(confirmed.stdout).result.content).toMatchObject({ libraryId: source.libraryId, noteId,
+      status: 'read', blockIds: ['original-text', blockId], resource: { workspacePath: replica }, content: expect.stringContaining('Original card evidence.') })
+  } finally {
+    for (const server of servers.reverse()) await server.stop()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 30_000)

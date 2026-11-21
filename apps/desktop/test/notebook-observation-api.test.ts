@@ -49,12 +49,14 @@ function gui(requests:NotebookObservationRequests,sender=new Sender(),trusted=se
 describe('Note graph original owner through Renderer, preload and scoped Main observation',()=>{
   it('uses one original reader for actual GUI and shipping CLI, including closed Note incoming references',async()=>{
     const f=await fixture(),desktop=gui(f.services.requests), server=new AgentMuxControlServer({socketPath:join(f.root,'rpc.sock'),coreClients:()=>[],notebookStore:f.store,notebookObservation:f.services.owner});servers.push(server);await server.start()
-    const snapshot=await desktop.api.graph({}),content=await desktop.api.content('target')
+    const { libraryId } = await f.store.readLibrary()
+    if (!libraryId) throw new Error('Original library was not established.')
+    const snapshot=await desktop.api.graph({}),content=await desktop.api.content('target', { libraryId })
     expect(snapshot.catalog.revision).toBe(snapshot.graph.catalogRevision);expect(snapshot.catalog.pages.target!.title).toBe('Original target');expect(snapshot.graph.references).toHaveLength(1)
     expect(snapshot.graph.references[0]).toMatchObject({source:{noteId:'source',blockId:'ref-block'},target:{noteId:'target',blockId:'target-block'},resolution:'resolved'})
     expect(noteContentMatchesGraph(snapshot,content)).toBe(true)
     const env=objectCliEnvironment(f.root,{AGENTMUX_RPC_ENDPOINT:'unix:'+server.path})
-    const cliGraph=await runCompiledObjectCli(['notebook','graph','--all'],env), cliContent=await runCompiledObjectCli(['notebook','inspect','--note','target','--content'],env)
+    const cliGraph=await runCompiledObjectCli(['notebook','graph','--all'],env), cliContent=await runCompiledObjectCli(['notebook','inspect','--library',libraryId,'--note','target','--content'],env)
     expect(cliGraph.code,cliGraph.stderr).toBe(0);expect(JSON.parse(cliGraph.stdout).result).toEqual(snapshot.graph)
     expect(cliContent.code,cliContent.stderr).toBe(0);expect(JSON.parse(cliContent.stdout).result.content).toEqual(content)
     expect(desktop.calls.map(c=>c.channel)).toEqual(['notebook:graph','notebook:content']);expect(desktop.calls.every(c=>!('signal' in (c.args[0] as object)))).toBe(true)
@@ -104,7 +106,7 @@ describe('Note graph original owner through Renderer, preload and scoped Main ob
       const signal=options!.signal!;signals.set(noteId,signal);if(signals.size===2)entered.resolve()
       await new Promise<void>((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));throw new Error('Unreachable')
     }}
-    const requests=new NotebookObservationRequests({read:async()=>state},owner),a=new Sender(),b=new Sender()
+    const requests=new NotebookObservationRequests({read:async()=>state,readLibrary:async()=>({state,libraryId:'library'})},owner),a=new Sender(),b=new Sender()
     const first=requests.content(a,{requestId:'same',noteId:'a'}),second=requests.content(b,{requestId:'same',noteId:'b'});const firstResult=first.catch(e=>e),secondResult=second.catch(e=>e)
     await entered.promise;requests.cancel(a,'same');await firstResult;expect(signals.get('b')!.aborted).toBe(false)
     b.emit('did-start-navigation',{isMainFrame:false,isSameDocument:false});expect(signals.get('b')!.aborted).toBe(false)
@@ -114,7 +116,7 @@ describe('Note graph original owner through Renderer, preload and scoped Main ob
   })
   it('cancels a pending catalog read before invoking the original scanner, and rejects duplicate active request IDs',async()=>{
     const captured=deferred<ReturnType<typeof emptyNotebookState>>(),entered=deferred<void>(),graph=vi.fn()
-    const requests=new NotebookObservationRequests({read:()=>{entered.resolve();return captured.promise}},{resolve:vi.fn(),graph,content:vi.fn()}),sender=new Sender()
+    const requests=new NotebookObservationRequests({read:()=>{entered.resolve();return captured.promise},readLibrary:vi.fn()},{resolve:vi.fn(),graph,content:vi.fn()}),sender=new Sender()
     const pending=requests.graph(sender,{requestId:'original',params:{}});const result=pending.catch(e=>e);await entered.promise
     await expect(requests.graph(sender,{requestId:'original',params:{}})).rejects.toMatchObject({code:'INVALID_CONTROL_REQUEST'})
     requests.cancel(sender,'original');captured.resolve(emptyNotebookState());expect((await result).name).toBe('AbortError');expect(graph).not.toHaveBeenCalled();expect(sender.listenerCount('destroyed')).toBe(0)

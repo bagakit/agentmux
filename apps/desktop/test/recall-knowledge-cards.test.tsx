@@ -3,7 +3,7 @@ import { act, type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parseAgentMuxControlReceipt, type AgentMuxControlRequest, type AgentSessionHistoryItem } from '@agentmux/core'
 import { applyNotebookChange, DEFAULT_NOTEBOOK_ID, emptyNotebookState, type NoteResource } from '@agentmux/core/notebook-catalog'
-import { parseNotebookGraph, readRecallCard, recallCardBlocks, recallCardHref, type RecallCard } from '@agentmux/core/notebook-observation'
+import { observeNotebookLibraryContent, parseNotebookGraph, readRecallCard, recallCardBlocks, recallCardHref, type RecallCard } from '@agentmux/core/notebook-observation'
 import { fileUploadRevision } from '@agentmux/core/files'
 import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
 import { createWorkspaceLayout } from '@agentmux/layout'
@@ -276,7 +276,7 @@ it('writes structured Reading Point Markdown and preserves source identity when 
   expect(occurrence!.body?.map(block => block.type)).toEqual(['heading', 'bulletList', 'codeBlock'])
   expect(occurrence!.body?.[2]?.content?.[0]?.text).toBe('Literal code text.')
   const observed = await originalObservation.graph(catalog, {})
-  expect(observed.observations[0]?.blockIds).toEqual(['source-block', saved.blockId])
+  expect(observed.observations[0]).toMatchObject({ status: 'read', blockIds: ['source-block', saved.blockId] })
   expect(observed.recallCards).toEqual([{ source: { noteId: saved.page.noteId, blockId: saved.blockId }, card: occurrence!.card }])
 })
 
@@ -583,8 +583,12 @@ it('keeps the exact pending destination after a lost write reply and checks the 
   const history = vi.spyOn(api.files, 'historyPublic').mockImplementation(async input => {
     expect(input.eventId).toBe(originalIntent.writeAttempt)
     expect(input.path).toBe(path)
-    return { resource: input.expectedResource, result: { status: 'read', noteId: 'selected-note', resource: resource(path),
-      batches: [], hasMore: false, entries: [{ eventId: input.eventId, status: 'committed' }] } } as Awaited<ReturnType<typeof api.files.historyPublic>>
+    const saved = read(path), { eventId, expectedResource } = input
+    if (saved.status !== 'read' || !eventId || !expectedResource) throw new Error('Original saved history fixture is incomplete.')
+    const original = resource(path), noteId = 'selected-note'
+    return { resource: expectedResource, result: { status: 'read', noteId, resource: original, batches: [], hasMore: false,
+      entries: [{ eventId, batchId: eventId, sequence: 1, noteId, resource: original, originalResource: original,
+        at: date.getTime(), actor, parentEventId: null, status: 'committed', operation: 'edit', baseRevision: revision(body), revision: saved.document.revision }] } }
   })
   await expect(saveRecallCard(card, null, date)).rejects.toThrow('Check the original Recall save')
   await display(<ConversationRecallCard card={card} />)
@@ -746,7 +750,9 @@ it('keeps the Reading Point connected to its original card in a confirmed shared
 it('copies exact Note and saved card URLs from their Recall controls', async () => {
   const saved = await saveRecallCard(card, catalog.pages['selected-note']!, date)
   const clipboard = vi.spyOn(api.ui, 'writeClipboardText').mockResolvedValue(undefined)
-  vi.spyOn(api.notebooks, 'content').mockImplementation(noteId => originalObservation.content(catalog, noteId))
+  const library = { libraryId: 'original-library', state: catalog }
+  vi.spyOn(api.notebooks, 'readLibrary').mockResolvedValue(library)
+  vi.spyOn(api.notebooks, 'content').mockImplementation((noteId, options) => observeNotebookLibraryContent(library, originalObservation, noteId, options))
   const page = saved.page
   await display(<NotebookDirectoryContextMenu pages={[page]}><div><button data-note-id={page.noteId}>Research Note</button></div></NotebookDirectoryContextMenu>)
   const trigger = container!.querySelector('button')!
@@ -754,7 +760,7 @@ it('copies exact Note and saved card URLs from their Recall controls', async () 
   const menu = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(row => row.textContent === 'Copy Note link')
   expect(menu).toBeDefined()
   await act(async () => menu!.click())
-  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/' + page.noteId)
+  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/' + page.noteId + '?library=original-library')
 
   const actual = read(path)
   if (actual.status !== 'read') throw new Error('Fixture Note is unavailable')
@@ -763,12 +769,12 @@ it('copies exact Note and saved card URLs from their Recall controls', async () 
   const copy = container!.querySelector<HTMLButtonElement>('[aria-label="Copy card link"]')
   expect(copy?.closest('[data-note-card]')).toBeTruthy()
   await act(async () => copy!.click())
-  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/' + page.noteId + '/block/' + saved.blockId)
+  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/' + page.noteId + '/block/' + saved.blockId + '?library=original-library')
   expect(copy?.getAttribute('aria-label')).toBe('Card link copied')
   const blockCopy = container!.querySelector<HTMLButtonElement>('[aria-label="Copy block link"]')!
   expect(blockCopy.disabled).toBe(false)
   await act(async () => blockCopy.click())
-  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/' + page.noteId + '/block/source-block')
+  expect(clipboard).toHaveBeenLastCalledWith('amux://recall/' + page.noteId + '/block/source-block?library=original-library')
   expect(blockCopy.getAttribute('aria-label')).toBe('Block link copied')
   expect(api.files.writePublic).toHaveBeenCalledTimes(1)
 })
@@ -782,7 +788,10 @@ it('opens the copied Recall link through Desktop and reveals the exact saved blo
   files.set(renamedPath, serializeNoteDocument(note))
   const page = catalog.pages[note.noteId]!
   catalog = { ...catalog, pages: { ...catalog.pages, [note.noteId]: { ...page, title: 'Renamed Note', resource: resource(renamedPath) } } }
-  vi.spyOn(api.notebooks, 'content').mockImplementation(noteId => originalObservation.content(catalog, noteId))
+  let library = { libraryId: 'different-device-library', state: catalog }
+  const originalContent = vi.spyOn(originalObservation, 'content')
+  const catalogRead = vi.spyOn(api.notebooks, 'readLibrary').mockImplementation(async () => library)
+  vi.spyOn(api.notebooks, 'content').mockImplementation((noteId, options) => observeNotebookLibraryContent(library, originalObservation, noteId, options))
   vi.spyOn(api.files, 'read').mockImplementation(async (_, requested) => read(requested))
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 600, 200))
   const clipboardOpen = { currentCapsuleAddress: vi.fn() }
@@ -817,17 +826,28 @@ it('opens the copied Recall link through Desktop and reveals the exact saved blo
       return response
     })
     ingress.ready(execute, vi.fn())
-    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/selected-note/block/my-card')).resolves.toBeUndefined()
+    const cardLink = 'amux://recall/selected-note/block/my-card?library=original-library'
+    const wrongLibrary = await openDesktopObjectLink(ingress, clipboardOpen, cardLink).catch(error => error)
+    expect(originalContent).not.toHaveBeenCalled()
+    expect(wrongLibrary).toEqual(expect.objectContaining({ message: expect.stringMatching(/linked Notes library/u) }))
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/card/selected-note/my-card')).rejects.toThrow(/older Recall link/u)
+    expect(originalContent).not.toHaveBeenCalled()
+    expect(workbench.useAppStore.getState().mainSurface).toBe('board')
+    library = { ...library, libraryId: 'original-library' }
+    catalogRead.mockResolvedValueOnce({ ...library, libraryId: 'different-device-library' })
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, cardLink)).rejects.toThrow(/selected Notes library changed/u)
+    expect(workbench.useAppStore.getState().mainSurface).toBe('board')
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, cardLink)).resolves.toBeUndefined()
     expect(verified).toBe(true)
     expect(container!.querySelector('[data-recall-revealed-block="my-card"]')).toBeTruthy()
-    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/card/selected-note/my-card')).resolves.toBeUndefined()
-    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/selected-note/block/intro')).resolves.toBeUndefined()
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/selected-note/block/intro?library=original-library')).resolves.toBeUndefined()
     expect(container!.querySelector('[data-recall-revealed-block="intro"]')).toBeTruthy()
     const before = workbench.useAppStore.getState().recallZoneSelection
-    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/selected-note/block/missing')).rejects.toThrow(/no block/u)
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/selected-note/block/missing?library=original-library')).rejects.toThrow(/no block/u)
     expect(workbench.useAppStore.getState().recallZoneSelection).toBe(before)
-    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/note/selected-note')).resolves.toBeUndefined()
-    expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ target: { kind: 'recall', noteId: 'selected-note' } })
+    await expect(openDesktopObjectLink(ingress, clipboardOpen, 'amux://recall/selected-note?library=original-library')).resolves.toBeUndefined()
+    expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ target: { kind: 'recall', libraryId: 'original-library', noteId: 'selected-note' } })
+    expect(await execute.mock.results.at(-1)?.value).toMatchObject({ presentation: { recall: { libraryId: 'original-library', noteId: 'selected-note' } } })
   } finally {
     owner()
     await display(null)
@@ -836,7 +856,7 @@ it('opens the copied Recall link through Desktop and reveals the exact saved blo
 })
 
 it('opens a Markdown Recall link from a Note through the desktop object-link adapter', async () => {
-  const uri = 'amux://recall/selected-note'
+  const uri = 'amux://recall/selected-note?library=original-library'
   const note = newNoteDocument('See the original Note', 'selected-note', 'source-block', 'Research Note')
   note.content.content![0]!.content![0]!.marks = [{ type: 'link', attrs: { href: uri } }]
   const content = serializeNoteDocument(note)

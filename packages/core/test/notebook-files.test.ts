@@ -169,6 +169,14 @@ it('opens a selected library copied to a new physical location without the old p
   expect(event.originalResource).toEqual(f.resource); expect(event.requestFingerprint).toBe(f.event.requestFingerprint)
   expect(await readFile(join(destination, f.resource.path), 'utf8')).toBe(f.content)
 })
+it('keeps a healthy catalog available while its shareable library identity is unconfirmed', async () => {
+  const f = await originalSql(), store = new AgentMuxNotebookStore(f.path)
+  const confirmed = await store.readLibrary()
+  expect(confirmed.libraryId).toBe(f.snapshot.incarnation)
+  await rm(f.path + '.identity')
+  expect(await store.readLibrary()).toEqual({ libraryId: null, state: confirmed.state })
+  expect(await store.read()).toEqual(confirmed.state)
+})
 it.each(['prepared', 'committed'] as const)('resumes an original %s SQLite directory operation under its existing identity and snapshot', async phase => {
   const f = await originalSql(), target = f.directory + '-outside', locator = join(f.directory, 'location.json')
   roots.push(target); await mkdir(target)
