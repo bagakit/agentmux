@@ -164,10 +164,11 @@ it('opens an independent group from the Mobile Mote directory and the exact part
   const originalRequest = writes()[0]?.[1]
   expect(owner.snapshot().record.conversation.drafts.some(([, draft]) => draft.includes('这条消息只请研究参与'))).toBe(true)
   expect(originalRequest).toMatchObject({ groupId, body: expect.stringMatching(/^这条消息只请研究参与 @研究\s*$/u), recipientIds: [spaceId] })
+  const postedGroup = () => queryButton(sheet(), group.name + messages[0]?.body.trimEnd())
 
   await close()
   await click(button(directory, '群聊'))
-  await vi.waitFor(() => expect(queryButton(sheet(), group.name + messages[0]?.body.trimEnd())).toBeDefined())
+  await vi.waitFor(() => expect(postedGroup()).toBeDefined())
   await click(button(sheet(), '查看 研究与设计群 的群资料'))
   const detailsPanel = await waitForElement(sheet(), '.mote-group__members[aria-label="群资料"]')
   expect(detailsPanel.textContent).toContain('管理员')
@@ -211,8 +212,8 @@ it('opens an independent group from the Mobile Mote directory and the exact part
   await click(threadsTab)
   const threads = await waitForElement<HTMLElement>(view.element, '.mobile-mote-threads-panel:not([hidden])')
   await click(button(threads, '群聊'))
-  await vi.waitFor(() => expect(queryButton(sheet(), group.name + messages[0]?.body)).toBeDefined())
-  await click(queryButton(sheet(), group.name + messages[0]?.body)!)
+  await vi.waitFor(() => expect(postedGroup()).toBeDefined())
+  await click(postedGroup()!)
   await vi.waitFor(() => expect(rpc.mock.calls.map(([method, input]) => [method, input])).toContainEqual(['space.mote.group.list', { moteId: spaceId, limit: 30, receiptProjection: 'stored' }]))
   await waitForElement(sheet(), '[role="tabpanel"][aria-label="研究 的群内会话"]')
   expect(sheet().querySelector('[aria-label="群消息"]')).toBeNull()
