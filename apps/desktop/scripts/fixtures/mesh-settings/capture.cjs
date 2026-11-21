@@ -121,10 +121,26 @@ app.whenReady().then(async()=>{try{
    })()`)
    assert.deepEqual(receipt.motion, { name: 'device-details-enter', offset: 72 })
    const expandedPanel = "document.querySelector('[data-cluster-host=studio] .cluster-machine-details')"
+   const detailLayout = () => evaluate(`(() => {
+     const panel = ${expandedPanel}
+     const sheet = panel.querySelector('.cluster-machine-detail-surface')
+     const [connections, resources] = sheet.querySelectorAll('.cluster-machine-detail-grid > section')
+     const a = connections.getBoundingClientRect()
+     const b = resources.getBoundingClientRect()
+     const footer = sheet.querySelector('.cluster-machine-diagnostics').getBoundingClientRect()
+     return {
+       sideBySide: Math.abs(a.top - b.top) <= 1 && Math.abs(a.right - b.left) <= 1,
+       stacked: Math.abs(a.left - b.left) <= 1 && Math.abs(a.bottom - b.top) <= 1,
+       footerBelow: footer.top >= Math.max(a.bottom, b.bottom) - 1,
+       overflow: sheet.scrollWidth - sheet.clientWidth
+     }
+   })()`)
    const midHeight = await evaluate(`${expandedPanel}.getBoundingClientRect().height`)
    await frame('mesh-device-detail-transition')
-   await evaluate(`${expandedPanel}.getAnimations()[0].play()`)
+   await evaluate(`${expandedPanel}.getAnimations()[0].play(); ${studio}.blur()`)
    await frame('mesh-device-detail-wide')
+   receipt.detailWide = await detailLayout()
+   assert.deepEqual(receipt.detailWide, { sideBySide: true, stacked: false, footerBelow: true, overflow: 0 })
    const expandedHeight = await evaluate(`${expandedPanel}.getBoundingClientRect().height`)
    assert.ok(midHeight > 0 && midHeight < expandedHeight, 'the panel occupies an intermediate height before the settled state')
    receipt.motion.heights = { intermediate: midHeight, expanded: expandedHeight }
@@ -181,6 +197,8 @@ app.whenReady().then(async()=>{try{
    assert.equal(await evaluate("document.querySelector('[data-cluster-host=studio] .cluster-machine-details').getAnimations().length"), 0)
    assert.equal(await evaluate(selectionVisible), true, 'the exact opening result survives filtering its device out and back in')
    await frame('mesh-device-detail-narrow')
+   receipt.detailNarrow = await detailLayout()
+   assert.deepEqual(receipt.detailNarrow, { sideBySide: false, stacked: true, footerBelow: true, overflow: 0 })
    await evaluate("document.querySelector('.settings-content__scroll:not([hidden])').scrollTop = 0")
    await evaluate("Array.from(document.querySelectorAll('.cluster-machines-hero button')).find(button => button.textContent === 'Share this device').click()")
    await wait("document.querySelector('[data-quick-view=mesh-share] [data-settings-field=mesh-share]')?.checkVisibility()")
