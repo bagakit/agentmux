@@ -1,5 +1,5 @@
-import { connectRelayHostedClient } from '@agentmux/core/relay-hosted'
-import { parseConnectionOfferUrl, type ConnectionOffer } from '@agentmux/relay/offer'
+import { openRelayHostedWorkface } from '@agentmux/core/relay-hosted'
+import { MAX_ALTERNATE_RELAYS, parseConnectionOfferUrl, type ConnectionOffer } from '@agentmux/relay/offer'
 import type { KeyPair } from '@agentmux/relay/e2ee'
 
 export type DesktopDeviceOpening = {
@@ -9,50 +9,27 @@ export type DesktopDeviceOpening = {
   unavailable(message: string): Promise<void>
 }
 
-/** Prefer the saved primary without waiting out its transport timeout. */
 export async function openDesktopDeviceWorkface(opening: DesktopDeviceOpening, keyPair: KeyPair, signal: AbortSignal) {
-  let startAlternates!: () => void
-  const alternates = new Promise<void>(resolve => { startAlternates = resolve })
-  const grace = setTimeout(startAlternates, 350)
-  signal.addEventListener('abort', startAlternates, { once: true })
-  const paths = opening.paths.map(path => ({ ...path, cancel: new AbortController() }))
-  type Client = Awaited<ReturnType<typeof connectRelayHostedClient<'summary'>>>
-  const opened = new Map<typeof paths[number], Client>()
-  let selected: typeof paths[number] | undefined
-  try {
-    const { path, client } = await Promise.any(paths.map(async (path, index) => {
-      if (index !== 0) await alternates
-      const reading = AbortSignal.any([signal, path.cancel.signal])
-      try {
-        reading.throwIfAborted()
-        const client = await connectRelayHostedClient({ offer: path.offer, keyPair, sessions: 'summary', signal: reading,
-          ...(opening.expectedRuntimeId ? { expectedRuntimeId: opening.expectedRuntimeId } : {}) })
-        if (reading.aborted) {
-          await client.dispose()
-          reading.throwIfAborted()
-        }
-        opened.set(path, client)
-        return { path, client }
-      } catch (error) {
-        if (index === 0) startAlternates()
-        throw new Error(path.offer.relay.endpoint + ' · ' + (error instanceof Error ? error.message : String(error)))
-      }
-    }))
-    signal.throwIfAborted()
-    selected = path
-    return { offer: path.offer, link: path.link, client }
-  } catch (error) {
-    if (error instanceof AggregateError) throw new Error(error.errors.map((cause: Error) => cause.message).join('\n'))
-    throw error
-  } finally {
-    signal.removeEventListener('abort', startAlternates)
-    clearTimeout(grace)
-    for (const path of paths) {
-      if (path === selected) continue
-      path.cancel.abort()
-      void opened.get(path)?.dispose().catch(() => {})
-    }
+  const [primary, ...backups] = opening.paths
+  if (!primary) throw new Error('Choose a saved device connection.')
+  const alternateRelays: ConnectionOffer['relay'][] = []
+  for (const { offer: { relay } } of backups) {
+    if (alternateRelays.length === MAX_ALTERNATE_RELAYS) break
+    if ([primary.offer.relay, ...alternateRelays].some(saved => saved.endpoint === relay.endpoint && saved.useTls === relay.useTls)) continue
+    alternateRelays.push(relay)
   }
+  const { client, relay } = await openRelayHostedWorkface({
+    offer: { ...primary.offer, alternateRelays },
+    keyPair, signal, sessions: 'summary', ...(opening.expectedRuntimeId ? { expectedRuntimeId: opening.expectedRuntimeId } : {}),
+  })
+  // Core returns an actual selected carrier. The document returns its exact
+  // saved URL so Main can verify the original opening intent.
+  const path = opening.paths.find(({ offer }) => offer.relay.endpoint === relay.endpoint && offer.relay.useTls === relay.useTls)
+  if (!path) {
+    await client.dispose()
+    throw new Error('The workface opened on an unrecognized device connection.')
+  }
+  return { ...path, client }
 }
 
 type OpeningBridge = Pick<DesktopDeviceOpening, 'admitted' | 'unavailable'>

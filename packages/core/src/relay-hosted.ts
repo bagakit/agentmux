@@ -12,6 +12,7 @@ import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { randomClientRequestId } from './client-request-id.js'
 import { parseAgentMuxRpcDeviceResult } from './public-rpc-device.js'
 import { parseConnectionOffer } from '@agentmux/relay/offer'
+import type { KeyPair } from '@agentmux/relay/e2ee'
 import { createHostedRelayRoutes, type HostedRelayRouteOptions } from './relay-hosted-routes.js'
 
 type RuntimeSubscription = Parameters<AgentMuxHostedRpcPort['subscribe']>
@@ -30,10 +31,11 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
   private readonly relay: AgentMuxRpcRelayClient
   private readonly routes?: ReturnType<typeof createHostedRelayRoutes>
   private readonly hostId: string
-  constructor(options: HostedRelayRouteOptions) {
+  constructor(options: HostedRelayRouteOptions, routes?: ReturnType<typeof createHostedRelayRoutes>) {
     const offer = parseConnectionOffer(options.offer)
     this.hostId = offer.serverId
-    if (offer.alternateRelays?.length || options.readSameOriginDescription) this.routes = createHostedRelayRoutes({ ...options, offer })
+    if (routes) this.routes = routes
+    else if (offer.alternateRelays?.length || options.readSameOriginDescription) this.routes = createHostedRelayRoutes({ ...options, offer })
     this.relay = this.routes ?? createAgentMuxRpcRelayClient(options)
   }
   pinRuntime(runtimeId: string): void { this.routes?.pinRuntime(runtimeId) }
@@ -185,17 +187,40 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
   }
 }
 
-export async function connectRelayHostedClient<P extends AgentMuxHostedSessionProjection = 'full'>(options: HostedRelayRouteOptions & { name?: string; signal: AbortSignal; sessions?: P; waitForReady?: boolean; expectedRuntimeId?: string }) {
-  const rpc = new HostedRelayRpcPort(options)
+type RelayHostedConnection<P extends AgentMuxHostedSessionProjection> = HostedRelayRouteOptions & {
+  signal: AbortSignal; sessions?: P; expectedRuntimeId?: string
+}
+
+export async function connectRelayHostedClient<P extends AgentMuxHostedSessionProjection = 'full'>(
+  options: RelayHostedConnection<P> & { name: string; waitForReady?: boolean }
+) {
+  return (await openRelayHostedClient(options)).client
+}
+
+/** Open one new Hosted workface using an already paired key and saved offers. */
+export function openRelayHostedWorkface<P extends AgentMuxHostedSessionProjection = 'full'>(
+  options: Omit<RelayHostedConnection<P>, 'readSameOriginDescription'> & { keyPair: KeyPair }
+) {
+  const offer = parseConnectionOffer(options.offer)
+  return openRelayHostedClient({ ...options, offer, waitForReady: true }, createHostedRelayRoutes({ ...options, offer }))
+}
+
+async function openRelayHostedClient<P extends AgentMuxHostedSessionProjection>(
+  options: RelayHostedConnection<P> & { name?: string; waitForReady?: boolean },
+  opening?: ReturnType<typeof createHostedRelayRoutes>
+) {
+  const rpc = new HostedRelayRpcPort(options, opening)
   let client: AgentMuxHostedClient<P> | undefined
   const abort = () => rpc.dispose()
   options.signal.addEventListener('abort', abort, { once: true })
   try {
     options.signal.throwIfAborted()
-    // Selecting a carrier for a paired workface does not rename the device.
-    if (options.name !== undefined) await rpc.hello(options.name)
+    const admission = await opening?.admitInitialWorkface(options.expectedRuntimeId, options.signal)
+    // Selection uses read-only workface admission with the existing credential.
+    if (!opening && options.name !== undefined) await rpc.hello(options.name)
+    const expectedRuntimeId = admission?.runtimeId ?? options.expectedRuntimeId
     client = await connectHostedAgentMux({ rpc, ...(options.sessions === undefined ? {} : { sessions: options.sessions }), ...(options.waitForReady === undefined ? {} : { waitForReady: options.waitForReady }),
-      ...(options.expectedRuntimeId === undefined ? {} : { expectedRuntimeId: options.expectedRuntimeId }), forwardRpc: (method, params, context) => rpc.forward(method, params, context),
+      ...(expectedRuntimeId === undefined ? {} : { expectedRuntimeId }), forwardRpc: (method, params, context) => rpc.forward(method, params, context),
       subscribeRpc: (method, params, handlers) => rpc.subscribePublic(method, params, handlers) })
     const dispose = client.dispose.bind(client)
     client.dispose = async () => {
@@ -208,7 +233,7 @@ export async function connectRelayHostedClient<P extends AgentMuxHostedSessionPr
     const owner = options.waitForReady === false ? await client.readRuntimeOwnerIdentity({ signal: options.signal }) : client.runtimeOwnerIdentity()
     if (owner) rpc.pinRuntime(owner.runtimeId)
     if (options.signal.aborted) { await client.dispose(); throw cancelled() }
-    return client
+    return { client, relay: admission?.address ?? options.offer.relay }
   } catch (error) {
     const errors: unknown[] = [error]
     try { await client?.dispose() } catch (cleanup) { errors.push(cleanup) }

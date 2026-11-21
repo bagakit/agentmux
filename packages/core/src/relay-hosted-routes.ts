@@ -2,29 +2,48 @@ import { generateKeyPair } from '@agentmux/relay/e2ee'
 import { parseConnectionOffer, type ConnectionOffer } from '@agentmux/relay/offer'
 import { randomClientRequestId } from './client-request-id.js'
 import { AgentMuxError } from './errors.js'
-import { parseHostedRuntimeOwnerIdentity } from './hosted-value.js'
+import { parseHostedBootstrap, parseHostedRuntimeOwnerIdentity } from './hosted-value.js'
 import { observeRead } from './observation-read.js'
 import { parseRpcResponse, rpcRecord, rpcResponseError } from './public-rpc-http.js'
 import { createAgentMuxRpcRelayClient, type AgentMuxRpcRelayClient, type AgentMuxRpcRelayOptions, type AgentMuxRpcRelayReader } from './public-rpc-relay.js'
 
-async function confirmsRuntime(relay: AgentMuxRpcRelayClient, runtimeId: string, signal: AbortSignal): Promise<boolean> {
+async function readRelay(relay: AgentMuxRpcRelayClient, method: string, params: object, signal: AbortSignal): Promise<unknown> {
   const id = randomClientRequestId()
   let opening: Promise<AgentMuxRpcRelayReader> | undefined
   try {
     const frame = await new Promise<unknown>((resolve, reject) => {
-      opening = relay.open({ jsonrpc: '2.0', id, method: 'runtime.owner.identity', params: { expectedRuntimeId: runtimeId } },
+      opening = relay.open({ jsonrpc: '2.0', id, method, params },
         resolve, error => reject(error ?? unavailable()), signal, false)
       void opening.catch(reject)
     })
     const response = parseRpcResponse(frame)
-    if (response.id !== id || rpcResponseError(response)) return false
-    const owner = parseHostedRuntimeOwnerIdentity(rpcRecord(response.result, ['owner'], 'CONTROL_PROTOCOL_ERROR').owner)
-    return owner.runtimeId === runtimeId
-  } catch {
-    return false
+    if (response.id !== id) throw new AgentMuxError('The Relay observation belongs to another request.', 'CONTROL_PROTOCOL_ERROR')
+    const error = rpcResponseError(response)
+    if (error) throw error
+    return response.result
   } finally {
     await opening?.then(reader => reader.dispose(), () => {})
   }
+}
+
+async function readRuntime(relay: AgentMuxRpcRelayClient, expectedRuntimeId: string | undefined, signal: AbortSignal) {
+  const result = await readRelay(relay, 'runtime.owner.identity', expectedRuntimeId ? { expectedRuntimeId } : {}, signal)
+  const owner = parseHostedRuntimeOwnerIdentity(rpcRecord(result, ['owner'], 'CONTROL_PROTOCOL_ERROR').owner)
+  if (expectedRuntimeId && owner.runtimeId !== expectedRuntimeId) {
+    throw new AgentMuxError('The Relay replied for a different original Runtime.', 'RUNTIME_OWNER_MISMATCH')
+  }
+  return owner
+}
+
+async function admitWorkface(relay: AgentMuxRpcRelayClient, expectedRuntimeId: string | undefined, signal: AbortSignal) {
+  const { runtimeId, ownerInstanceId } = await readRuntime(relay, expectedRuntimeId, signal)
+  const result = await readRelay(relay, 'runtime.bootstrap', { consumerId: randomClientRequestId(),
+    fence: { runtimeId, ownerInstanceId }, agentSessionIds: [] }, signal)
+  const { owner } = parseHostedBootstrap(result, 'full', [])
+  if (owner.runtimeId !== runtimeId || owner.ownerInstanceId !== ownerInstanceId) {
+    throw new AgentMuxError('The workface read belongs to another Runtime owner.', 'RUNTIME_OWNER_MISMATCH')
+  }
+  return runtimeId
 }
 
 const unavailable = () => new AgentMuxError('No known Relay address currently confirms the original Runtime. The original Sessions are retained.', 'CONTROL_UNAVAILABLE')
@@ -37,7 +56,10 @@ export type HostedRelayRouteOptions = AgentMuxRpcRelayOptions & {
 
 /** Selects only a carrier. The Hosted client retains the consumer, leases and reconnect policy. */
 export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...offer }, readSameOriginDescription,
-  keyPair = generateKeyPair(), createWebSocket }: HostedRelayRouteOptions): AgentMuxRpcRelayClient & { pinRuntime(runtimeId: string): void } {
+  keyPair = generateKeyPair(), createWebSocket }: HostedRelayRouteOptions): AgentMuxRpcRelayClient & {
+    pinRuntime(runtimeId: string): void
+    admitInitialWorkface(expectedRuntimeId: string | undefined, signal: AbortSignal): Promise<{ address: RelayAddress; runtimeId: string }>
+  } {
   const relays = new Map<string, AgentMuxRpcRelayClient>()
   const relayFor = (relay: RelayAddress) => {
     const key = JSON.stringify([relay.useTls, relay.endpoint])
@@ -55,6 +77,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   let checking: Promise<typeof current> | undefined
   let alternates = offered ?? []
   let reading: Promise<void> | undefined
+  let initialOnly = false
 
   const readAlternates = async (read: NonNullable<HostedRelayRouteOptions['readSameOriginDescription']>) => {
     const signal = AbortSignal.any([closing.signal, AbortSignal.timeout(3_000)])
@@ -72,7 +95,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     const confirm = async (address: RelayAddress) => {
       closing.signal.throwIfAborted()
       const signal = AbortSignal.any([closing.signal, AbortSignal.timeout(2_000)])
-      const confirmed = await confirmsRuntime(relayFor(address), expectedRuntimeId, signal)
+      const confirmed = await readRuntime(relayFor(address), expectedRuntimeId, signal).then(() => true, () => false)
       closing.signal.throwIfAborted()
       if (!interrupted) return current
       if (!confirmed) return undefined
@@ -93,15 +116,59 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   }
 
   return {
+    async admitInitialWorkface(expectedRuntimeId, signal) {
+      const lifetime = AbortSignal.any([signal, closing.signal])
+      lifetime.throwIfAborted()
+      let startAlternates!: () => void
+      const readyForAlternates = new Promise<void>(resolve => { startAlternates = resolve })
+      // Let the saved primary open first while its handshake is still in progress.
+      const grace = setTimeout(startAlternates, 350)
+      lifetime.addEventListener('abort', startAlternates, { once: true })
+      const probing = new AbortController()
+      const readSignal = AbortSignal.any([lifetime, probing.signal])
+      let selected: RelayAddress | undefined
+      try {
+        const { address, runtimeId: original } = await Promise.any([offer.relay, ...alternates].map(async (address, index) => {
+          if (index !== 0) await readyForAlternates
+          try {
+            readSignal.throwIfAborted()
+            const runtimeId = await admitWorkface(relayFor(address), expectedRuntimeId, readSignal)
+            return { address, runtimeId }
+          } catch (error) {
+            if (index === 0) startAlternates()
+            throw new Error(address.endpoint + ' · ' + (error instanceof Error ? error.message : String(error)))
+          }
+        }))
+        lifetime.throwIfAborted()
+        selected = address
+        current = { address }
+        initialOnly = true
+        return { address, runtimeId: original }
+      } catch (error) {
+        lifetime.throwIfAborted()
+        if (error instanceof AggregateError) throw new AgentMuxError(error.errors.map((cause: Error) => cause.message).join('\n'), 'CONTROL_UNAVAILABLE')
+        throw error
+      } finally {
+        clearTimeout(grace)
+        lifetime.removeEventListener('abort', startAlternates)
+        probing.abort()
+        const retained = selected && relayFor(selected)
+        for (const [key, relay] of relays) {
+          if (relay === retained) continue
+          relays.delete(key)
+          try { relay.dispose() } catch (error) { console.warn('Releasing an unused Relay reader is unconfirmed.', error) }
+        }
+      }
+    },
     pinRuntime(value) {
       if (runtimeId !== undefined) return
       runtimeId = value
-      if (readSameOriginDescription) reading = readAlternates(readSameOriginDescription).finally(() => { reading = undefined })
+      if (!initialOnly && readSameOriginDescription) reading = readAlternates(readSameOriginDescription).finally(() => { reading = undefined })
     },
     async open(request, onFrame, onEnd, signal, stream) {
       signal.throwIfAborted()
       closing.signal.throwIfAborted()
-      const route = interrupted && runtimeId !== undefined && (reading !== undefined || alternates.length > 0)
+      const route = !initialOnly && interrupted && runtimeId !== undefined && (reading !== undefined || alternates.length > 0)
         ? await observeRead(checking ??= select(runtimeId).finally(() => { checking = undefined }), signal) : current
       signal.throwIfAborted()
       closing.signal.throwIfAborted()
