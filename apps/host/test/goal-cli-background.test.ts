@@ -1,0 +1,58 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { join, resolve } from 'node:path'
+import { formatAmuxObjectLink, parseGoalLink } from '@agentmux/core/sharing'
+import { openDemandStore } from '@agentmux/demand'
+import { crossHostOwner, type CrossHostCleanup } from './helpers/goal-cross-host-fixture.js'
+
+const cleanup: CrossHostCleanup = []
+beforeEach(() => {
+  vi.stubEnv('NODE_OPTIONS', [process.env.NODE_OPTIONS, '--import ' + resolve('apps/host/test/goal-planning-discussion-node-loader.mjs')].filter(Boolean).join(' '))
+})
+afterEach(async () => {
+  for (const close of cleanup.splice(0).reverse()) await close()
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
+
+const proposal = { summary: 'Deliver a checked outcome', criteria: [{ id: 'result', text: 'Independently verified' }], openQuestions: [] }
+const create = ['goal', 'create', '--title', 'Preserve this Goal', '--risk', 'low', '--confirm', 'user']
+const supervisor = ['--supervisor', 'supervisor', '--assignees', '["supervisor"]']
+const errorCode = (receipt: { code: number | null; stderr: string }) => {
+  expect(receipt.code).toBe(1)
+  const line = receipt.stderr.split('\n').findLast(value => value.startsWith('{'))
+  expect(line, receipt.stderr).toBeDefined()
+  return JSON.parse(line!).error.code
+}
+
+it('Goal link reads the original Goal and Ticket through the real CLI without a Desktop', async () => {
+  const owner = await crossHostOwner(cleanup, 'background-link', ['supervisor'])
+  const { goal } = await owner.call(null, [...create, ...supervisor])
+  const { id, address } = goal
+  await owner.call('supervisor', ['goal', 'update', '--goal', id, '--alignment', JSON.stringify(proposal)])
+  const plan = await owner.call('supervisor', ['goal', 'plan', 'append', '--goal', id, '--alignment-revision', '1',
+    '--operation-id', 'append-original', '--input', '-'], {
+    nodes: [{ id: 'draft', title: 'Verification', outcome: 'Evidence', dependsOn: [], criterionIds: ['result'], check: 'verify', executor: null }],
+  })
+  const ticket = parseGoalLink(plan.ticketLinks[0])
+  const text = (link: string) => ['goal', 'inspect', '--link', link]
+  const qualified = { kind: 'goal' as const, goalId: id, runtimeId: address.runtimeId, namespace: address.namespace }
+  for (const link of [address.goalUrl, address.planUrl, plan.ticketLinks[0], formatAmuxObjectLink({ ...qualified, nodeId: ticket.nodeId! })]) {
+    const read = await owner.call('supervisor', text(link))
+    expect(read.goal).toMatchObject({ id, address, plan: { nodes: [{ id: ticket.nodeId, title: 'Verification' }] } })
+  }
+  const wrongOwner = formatAmuxObjectLink({ ...qualified, namespace: 'different-store' })
+  expect(errorCode(await owner.cli('supervisor', text(wrongOwner)))).toBe('CONTROL_REQUEST_CONFLICT')
+  const unknownTicket = (await owner.call('supervisor', ['goal', 'plan', 'append', '--goal', id, '--alignment-revision', '1',
+    '--operation-id', 'append-distinct', '--input', '-'], {
+    nodes: [{ id: 'distinct', title: 'Another verification', outcome: 'Evidence', dependsOn: [], criterionIds: ['result'], check: 'verify', executor: null }],
+  })).plan.nodes[1].id
+  // A correctly formed Ticket ID still needs membership in this Goal.
+  const old = await openDemandStore({ root: join(owner.original.root, 'demands') }).create({ title: 'Older Goal', description: '' })
+  const olderId = old.demand.id
+  expect(errorCode(await owner.cli('supervisor', text('amux://goal/' + encodeURIComponent(olderId))))).toBe('CONTROL_REQUEST_CONFLICT')
+  expect(errorCode(await owner.cli('supervisor', text(formatAmuxObjectLink({ ...qualified, goalId: olderId, nodeId: unknownTicket }))))).toBe('TICKET_UNKNOWN')
+  expect((await owner.call('supervisor', ['goal', 'inspect', '--goal', olderId])).goal.id).toBe(olderId)
+  expect(errorCode(await owner.cli('supervisor', [...text(address.goalUrl), '--goal', id]))).toBe('INVALID_CLI_ARGUMENT')
+  expect(owner.original.rawInput).not.toHaveBeenCalled()
+  expect(owner.native.input).not.toHaveBeenCalled()
+})
