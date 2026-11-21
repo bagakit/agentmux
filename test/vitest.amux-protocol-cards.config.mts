@@ -11,11 +11,14 @@ const tests = {
     'packages/core/test/agent-message-reference-reading.test.ts', 'packages/core/test/agent-outbound-message.test.ts',
     'packages/core/test/goal-role-guidance.test.ts', 'packages/core/test/channel-reply-norm.test.ts'],
   cards: ['packages/client-ui/test/amux-protocol-reading.test.tsx', 'packages/client-ui/test/a2a-reference-reading.test.tsx',
-    'packages/client-ui/test/conversation-leading-context.test.tsx', 'apps/desktop/test/amux-protocol-consumers.test.tsx',
+    'packages/client-ui/test/conversation-leading-context.test.tsx', 'packages/client-ui/test/conversation-browser-context.test.tsx',
+    'apps/desktop/test/amux-protocol-consumers.test.tsx',
     'apps/desktop/test/conversation-message-wrapper.integration.test.tsx'],
+  quotes: ['apps/desktop/test/channel-quote-input-consumer.test.tsx'],
   settings: ['apps/desktop/test/amux-protocol-settings.test.tsx']
 }
 const mutations = {
+  'context-before-request': ['packages/client-ui/src/components/ConversationInputText.tsx', ': <>{reading}{reminder}</>}\n    {contexts}', ': <>{contexts}{reading}{reminder}</>}\n    {a2a || trigger ? contexts : null}'],
   'drop-generic': ['packages/core/src/agent-message-render.ts', 'const protocol = parseStandaloneProtocol(text)', 'const protocol = null'],
   'allow-invalid-known': ['packages/core/src/agent-message-render.ts', 'if (Object.values(AMUX_PROTOCOL_DEFINITIONS).some(definition => definition.tag === tag)) return null', 'if (false) return null'],
   'lose-opaque-body': ['packages/core/src/agent-message-render.ts', 'const body = selfClosing ? null : text.slice(header[0].length, -closing.length)', 'const body = null'],

@@ -49,7 +49,7 @@ it('shows original packet citations and a secondary reminder without changing re
   expect(reminder).not.toBeNull(); expect(reminder.open).toBe(false)
   expect(reminder.querySelector('p')?.textContent).toBe(getAmuxProtocolTemplate('peer-messaging', 'reminder'))
   expect(reminder.parentElement?.getAttribute('data-protocol-kind')).toBe('a2a')
-  expect(reminder.nextElementSibling?.className).toBe('conversation-protocol__original')
+  expect(reminder.nextElementSibling?.matches('details.conversation-protocol__original')).toBe(true)
 })
 
 it('keeps leading contexts and reminder disclosure, body Range and full Copy across a status update', async () => {

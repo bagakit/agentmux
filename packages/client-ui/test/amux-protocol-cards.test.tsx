@@ -19,9 +19,13 @@ it('the real shared message displays standalone protocols and copies original wi
   const platform: ClientUiPlatform = { copyText: copy, overlayContainer: () => document.body, bindComposerFocus: () => () => {},
     renderMessageAvatar: () => null, renderProjectIcon: () => null, renderProjectLabel: () => null, renderIcon: () => null }
   await act(async () => root.render(<ClientUiProvider platform={platform}><ConversationMessage content={wire} speaker={{ role: 'human', id: 'human' }} messageId="input" onCopy={copy} /></ClientUiProvider>))
-  expect(host.querySelector('.conversation-protocol')?.getAttribute('data-protocol-kind')).toBe('generic')
-  expect(host.querySelector('dd')?.textContent).toBe('Long & readable')
-  expect(host.querySelector('.conversation-protocol__body')?.textContent).toBe('Original &unknown; body.')
+  const card = host.querySelector('[data-protocol-kind="generic"]')!
+  expect(card.querySelector('.conversation-protocol__title')?.textContent).toBe('amux:future')
+  expect(card.querySelector('.conversation-protocol__body')?.textContent).toBe('Original &unknown; body.')
+  const details = card.querySelector<HTMLDetailsElement>('.conversation-protocol__original')!
+  expect(details.open).toBe(false)
+  expect(details.querySelector('dd')?.textContent).toBe('Long & readable')
+  expect(details.querySelector('pre')?.textContent).toBe(wire)
   const button = host.querySelector<HTMLButtonElement>('button[aria-label="Copy message"]')!
   expect(button).not.toBeNull()
   await act(async () => button.click())

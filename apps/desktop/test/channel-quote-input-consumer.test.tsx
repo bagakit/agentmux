@@ -8,6 +8,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { rpcOwnerFixture } from '../../../packages/core/test/helpers/public-rpc-owner.js'
 import { quotedEnvelope } from '../../../packages/core/test/helpers/channel-quote-fixture.js'
 import * as rendering from '../../../packages/core/src/agent-message-render.js'
+import { prepareMessageInputRepresentation } from '../../../packages/core/src/agent-message-input.js'
 import { AgentMuxError } from '../../../packages/core/src/errors.js'
 import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-runtime-service.js'
 import { hostedTestOwner } from '../../../packages/core/test/helpers/hosted-runtime-port.js'
@@ -91,23 +92,28 @@ it.each([false, true])('firstsaves quoted external input through real Hosted Cor
   await expect(pending).resolves.toMatchObject({ persistence: 'confirmed', status: 'waiting', admission: null })
   const saved = await pending
   const item = await originalItem(f)
+  const wire = prepareMessageInputRepresentation(f.input.envelope).promptWire
   if (previewDirectory) { await mkdir(previewDirectory, { recursive: true }); await writeFile(join(previewDirectory, partial ? 'partial.json' : 'complete.json'), JSON.stringify(item)) }
-  expect(item.intent.source).toMatchObject({ kind: 'message', promptWire: f.wire })
+  expect(item.intent.source).toMatchObject({ kind: 'message', promptWire: wire })
   expect(item.receipt?.admission).toBeNull(); expect(f.inner.kernel.input).not.toHaveBeenCalled()
   const view = await mount(item), history = view.container.querySelector<HTMLDetailsElement>('[data-channel-quote]')
   expect(history).not.toBeNull()
   expect(view.container.querySelector('.log-turn')?.getAttribute('data-speaker-role')).toBe('external')
-  expect(view.container.textContent).toContain('Current request')
+  const current = view.container.querySelector('.md-paragraph')!
+  expect(current.textContent).toContain('Current request')
+  expect(current.compareDocumentPosition(history!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(history?.querySelector('.conversation-channel-quote__records')).toBeNull()
   await act(async () => { history!.open = true; history!.dispatchEvent(new Event('toggle')) })
   expect(view.container.querySelector('.conversation-channel-quote__records pre')?.textContent).toBe(f.input.envelope.channelQuote!.records[0]!.content)
   expect(view.container.textContent).toContain('Original.txt')
   const resource = view.container.querySelector<HTMLDetailsElement>('[data-quote-resource]')
   expect(resource?.open).toBe(false)
   expect(JSON.parse(resource!.querySelector('pre')!.textContent!)).toEqual(f.input.envelope.channelQuote!.records[1]!.resources![0])
+  expect(history?.querySelector('.conversation-protocol__original pre')?.textContent).toBe(rendering.renderChannelTranscriptQuote(f.input.envelope.channelQuote!))
   expect(Array.from(view.container.querySelectorAll('*')).filter(node => ['amux:channel', 'script'].includes(node.localName))).toHaveLength(0)
   const copy = view.container.querySelector<HTMLButtonElement>('[aria-label="Copy message"]')
   expect(copy).not.toBeNull(); await act(async () => copy!.click())
-  expect(view.copy).toHaveBeenCalledExactlyOnceWith(f.wire)
+  expect(view.copy).toHaveBeenCalledExactlyOnceWith(wire)
   expect(f.assertCurrent).toHaveBeenCalledWith(f.input.envelope.sender, f.expected)
   expect(f.inner.kernel.input).not.toHaveBeenCalled(); expect(f.inner.kernel.stop).not.toHaveBeenCalled()
 })
