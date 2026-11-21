@@ -103,7 +103,14 @@ export function goalPlanPreview(seed: (mode: string) => void, render: () => void
       const patrols = participation ? parseDemandPatrols([{ purpose: 'confirmation', operationId: 'original-continue-request',
         expectedScope: JSON.stringify([goal.id, owner.control.agentSessionId, alignment.revision, alignment.confirmedAt]), executions: [], alignment,
         supervisorAgentSessionId: owner.control.agentSessionId, recipientHostId: owner.control.hostId, context: 'Continue the original recovery.',
-        requestedBy: { kind: 'device', id: 'workspace-console' }, requestedAt: at(2), attempts: [] }]) : undefined
+        requestedBy: { kind: 'device', id: 'workspace-console' }, requestedAt: at(2), attempts: [] }, {
+        purpose: 'advance', operationId: 'original-supervisor-reminder', expectedScope: 'original-ready-work', executions: [], alignment,
+        supervisorAgentSessionId: owner.control.agentSessionId, recipientHostId: owner.control.hostId, context: 'Check the ready recovery Ticket.',
+        requestedBy: { kind: 'user', id: person.id }, requestedAt: at(4), attempts: [{ operationId: 'original-supervisor-reminder',
+          actionOperationId: 'original-supervisor-reminder', intentId: 'original-supervisor-reminder', preparedAt: at(4),
+          agentMuxNote: 'Check the ready recovery Ticket.', target: { hostId: owner.control.hostId, agentSessionId: owner.control.agentSessionId,
+            runId: owner.control.run.runId, providerId: owner.providerId, workspacePath: owner.workspacePath, runtimeId: 'workbench-preview-runtime' } }],
+      }]) : undefined
       const authoredStart = participation ? parseDemandDispatch({ operationId: 'authored-recovery-start', stage: 'confirmed', execution: 'finite',
         target: { kind: 'space-member', source: { runtimeId: 'workbench-preview-runtime', spaceId: 'workspace-recovery',
           regionId: 'recovery-worker', admission: { kind: 'creation', operationId: 'original-recovery-agent' } },

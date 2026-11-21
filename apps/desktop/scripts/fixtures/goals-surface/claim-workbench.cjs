@@ -44,6 +44,8 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
     const detailOpen = detail + ' > button'
     const originalAssignment = '[data-goal-coordination="plan:original-assignment"] details'
     const originalRequest = '[data-goal-coordination="patrol:original-continue-request"] details'
+    const reminder = '[data-goal-coordination="patrol:original-supervisor-reminder"]'
+    const supervisorToggle = '[data-goal-supervisor-toggle]'
     const task = '[data-goal-time-row="start:authored-recovery-start"] [data-goal-time-event="Task requested"]'
     const originalTask = '[data-goal-work-operation="authored-recovery-start"]'
     const proposal = '[aria-label="Criteria and results"]'
@@ -60,6 +62,19 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
         ['node:workspace', 'user', 'Executor assigned'], ['attempt:history', 'user', 'Changes requested'],
         ['start:authored-recovery-start', 'user', 'Task requested'],
       ])
+      const separateSupervisor = await evaluate(`getComputedStyle(${query(supervisorToggle)}).display !== 'none'`)
+      if (separateSupervisor) await hitControl(supervisorToggle)
+      await waitFor(`Boolean(${query(reminder)})`)
+      assert.equal(await evaluate(`${query(reminder + ' .goal-supervisor-rail__author')}.textContent`), 'AgentMux')
+      await evaluate(`${query(reminder)}.scrollIntoView({block:'center', behavior:'instant'})`)
+      await hitControl(reminder + ' summary')
+      await waitFor(`${query(reminder + ' details')}.open`)
+      assert.match(await evaluate(`${query(reminder)}.innerText`), /Supervisor reminder prepared.*original-supervisor-reminder.*AgentMux/su)
+      await evaluate(`${query(reminder)}.scrollIntoView({block:'center'})`)
+      await paint()
+      await capture(`${width}-${theme}-supervisor-reminder`, width)
+      await hitControl(reminder + ' summary')
+      if (separateSupervisor) await hitControl(supervisorToggle)
       await evaluate(`${query('[data-goal-execution-time]')}.scrollIntoView({block:'center'})`)
       await paint()
       await capture(`${width}-${theme}-participation-overview`, width)
