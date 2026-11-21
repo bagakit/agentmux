@@ -45,6 +45,20 @@ it('accepts only a complete original endpoint offer at the selected gateway', ()
   expect(() => readMeshDeviceLink('http://localhost:4123/')).toThrow()
 })
 
+it('resolves a direct link only when opened and saves its exact original offer', async () => {
+  const pin = connectionLinkUrl('http://localhost:4123/', original)
+  useAppStore.setState({ meshDeviceLinks: { saved: [], draft: pin } })
+  const resolve = vi.spyOn(api.ui, 'resolveMeshDeviceLink').mockResolvedValue(link(original))
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue(undefined)
+  await dom.render(<MeshDeviceAccess embedded />)
+  expect(resolve).not.toHaveBeenCalled()
+  expect(dom.container.querySelector('.mesh-network-note')?.textContent).toContain('localhost:4123')
+  await dom.click('.mesh-recovery-actions button')
+  expect(resolve).toHaveBeenCalledExactlyOnceWith(pin)
+  expect(open).toHaveBeenCalledExactlyOnceWith(link(original))
+  expect(useAppStore.getState().meshDeviceLinks).toEqual({ saved: [link(original)], draft: '' })
+})
+
 it('opens the chosen path and requires explicit pairing before using a replacement key', async () => {
   useAppStore.setState({ meshDeviceLinks: { saved: [link(original)], draft: link(newKey) } })
   const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue(undefined)

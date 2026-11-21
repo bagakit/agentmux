@@ -4,13 +4,13 @@ const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { once } = require('node:events')
 const { writeFile } = require('node:fs/promises')
-const [work, url, socketPath] = process.argv.slice(2)
+const [work, url, socketPath, direct] = process.argv.slice(2)
 app.setPath('userData', join(work, 'profile'))
 app.on('window-all-closed', () => {})
 
 async function exercise() {
   await app.whenReady()
-  const { openMeshDeviceWindow, existingMeshDeviceWindow, openRemoteView } = await import(pathToFileURL(join(work, 'main/mesh-device-window.mjs')).href)
+  const { openMeshDeviceWindow, existingMeshDeviceWindow, openRemoteView, resolvePinnedMeshDeviceLink } = await import(pathToFileURL(join(work, 'main/mesh-device-window.mjs')).href)
   const open = () => openMeshDeviceWindow(url, join(work, 'mobile'))
   await Promise.all([open(), open()])
   assert.equal(BrowserWindow.getAllWindows().length, 1)
@@ -43,6 +43,9 @@ async function exercise() {
   await capture('device-pair')
   await clickText('复制访问公钥')
   const publicKey = await waitFor("document.querySelector('.mobile-startup-observation code')?.innerText", 'public key')
+  await assert.rejects(openRemoteView({}, { deviceLinks: [url] }, join(work, 'mobile')))
+  assert.equal(window.isDestroyed(), false, 'An unapproved automatic opening retains the pairing window')
+  assert.equal(await ev("document.body.innerText.includes('Original device agent')"), false)
   const approval = once(process, 'message')
   process.send({ publicKey })
   assert.equal((await approval)[0].approved, true)
@@ -112,6 +115,47 @@ async function exercise() {
     window = hostWindow()
     await waitFor(`${editor}?.innerText.includes('Retained configured Host draft')`, 'configured Host draft after reopening')
     await capture('configured-host-remote-view')
+
+    // Recover the direct LAN address through the complete public-key pin supplied
+    // by the original Device. The other link traverses the separately running Gateway.
+    const directOffer = JSON.parse(direct)
+    const encoded = Buffer.concat([Buffer.from([4]), Buffer.from(directOffer.daemonPublicKeyB64, 'base64')]).toString('base64url')
+    const directLink = await resolvePinnedMeshDeviceLink('http://' + directOffer.relay.endpoint + '/#' + encoded)
+    const originalDevices = (await rpc.call('device.ls', {})).devices.map(device => device.deviceId)
+    assert.equal(originalDevices.length, 1, 'The original Core approved one viewer')
+    const opening = { deviceLinks: [directLink, url], expectedRuntimeId: owner.runtimeId }
+    const openDefault = input => openRemoteView(runtime, input, join(work, 'mobile'))
+    await assert.rejects(openDefault({ ...opening, expectedRuntimeId: 'unrelated-runtime' }))
+    const directReceipt = await openDefault(opening)
+    assert.deepEqual(directReceipt, { runtimeId: owner.runtimeId, link: directLink })
+    window = existingMeshDeviceWindow(directLink)
+    await waitFor("document.body.innerText.includes('Original device agent')", 'authorized LAN workface')
+    const originalPartition = window.webContents.session
+    window.destroy()
+
+    // Hold only the LAN observer at its WebSocket dial. Keep the actual Host,
+    // its original Device authority and the separate Gateway process running.
+    let stalledDirect = false
+    originalPartition.webRequest.onBeforeRequest({ urls: ['ws://' + directOffer.relay.endpoint + '/*'] }, (_details, _callback) => {
+      stalledDirect = true
+    })
+    try {
+      const fallbackReceipt = await openDefault(opening)
+      assert(stalledDirect, 'The primary must have attempted the actual LAN dial')
+      assert.deepEqual(fallbackReceipt, { runtimeId: owner.runtimeId, link: url })
+      const windows = BrowserWindow.getAllWindows().filter(candidate => candidate.webContents.session === originalPartition)
+      const selected = windows.find(candidate => candidate.webContents.getURL().includes('opening='))
+      assert(selected && selected.isVisible(), 'A qualified workface was presented')
+      window = selected
+      await waitFor("document.body.innerText.includes('Original device agent')", 'authorized Gateway workface')
+      if (!await ev(editor)) await clickText('Original device agent')
+      await waitFor(`${editor}?.innerText.includes('Retained mesh draft')`, 'same device draft over Gateway')
+      await assert.rejects(openDefault({ ...opening, expectedRuntimeId: 'another-runtime' }), /different original Runtime/)
+      assert.equal(window.isDestroyed(), false, 'A mismatched open retains the existing workface')
+      assert.deepEqual((await rpc.call('device.ls', {})).devices.map(device => device.deviceId), originalDevices,
+        'LAN and Gateway retained the same original device principal')
+      console.log('Remote View proved direct LAN, a stalled primary, and authenticated Gateway on the same original Runtime')
+    } finally { originalPartition.webRequest.onBeforeRequest(null) }
   } finally { await rpc.dispose() }
 
 }

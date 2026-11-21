@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
-import { connectionLinkUrl } from '@agentmux/relay/offer'
+import { connectionLinkUrl, connectionOfferUrl } from '@agentmux/relay/offer'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { SettingsPanel } from '../src/renderer/src/components/SettingsPanel'
 import { HostSettingsPane } from '../src/renderer/src/components/settings/HostSettingsPane'
@@ -597,6 +597,30 @@ it('shares the connected separate Mesh identity from the device directory', asyn
   expect(vi.mocked(api.mesh.call).mock.calls.some(([method, , context]) =>
     method === 'settings.mesh.inspect' && context?.separateRuntimeId === 'separate-mesh-core')).toBe(true)
   expect(dom.container.querySelector(panel + ' .mesh-network-heading')?.textContent).toContain('Separate Mesh identity')
+})
+
+it('opens the paired device links from the Devices row and keeps its SSH entry explicit', async () => {
+  const runtimeId = 'neighbor-original-runtime'
+  const offer = { v: 2 as const, serverId: 'original-lan-device', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: 'original-device.local:8443', useTls: false } }
+  const direct = connectionOfferUrl('http://original-device.local:8443', offer)
+  const gateway = connectionOfferUrl('https://first-gateway.example', { ...offer, relay: { endpoint: 'first-gateway.example', useTls: true } })
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ runtimeId, link: gateway })
+  config = { ...config, hosts: config.hosts.map(host => host.id === 'neighbor-farm' && host.kind === 'ssh'
+    ? { ...host, hostname: 'original-device.local', runtimeId } : host) }
+  useAppStore.setState({ config, meshDeviceLinks: { draft: '', saved: [direct, gateway] } })
+  vi.spyOn(api.nodePublishing, 'deviceLocation').mockResolvedValue({
+    node: { runtimeId, ownerInstanceId: 'original-instance', alias: 'Original device' }, location: null,
+  })
+  await dom.render(<SettingsPanel initialSection="devices" onClose={vi.fn()} />)
+  await vi.waitFor(() => expect(dom.container.querySelector('.cluster-machine[data-cluster-host^="device:"]')).toBeNull())
+  await dom.click('[data-cluster-host="neighbor-farm"] [aria-label^="Remote View for"]')
+  expect(open).toHaveBeenCalledExactlyOnceWith({ deviceLinks: [direct, gateway], expectedRuntimeId: runtimeId })
+  await showDevice('neighbor-farm')
+  const explicit = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-cluster-host="neighbor-farm"] button')]
+    .find(button => button.textContent?.startsWith('Remote View via SSH'))
+  expect(explicit).toBeDefined()
+  await act(async () => explicit!.click())
+  expect(open).toHaveBeenLastCalledWith({ hostId: 'neighbor-farm', expectedRuntimeId: runtimeId })
 })
 
 it('searches for machine resources and opens the original section in Devices', async () => {

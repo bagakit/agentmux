@@ -27,8 +27,21 @@ try {
   assert.equal((await once(builder, 'exit'))[0], 0, 'Actual device client build')
   const snapshot = await loadMobileSnapshot(join(work, 'mobile'))
   assert(!snapshot.files.has('device.html'), 'The private local document stays outside Web service')
+  const mutant = process.env.AGENTMUX_REMOTE_VIEW_MUTANT
+  assert(!mutant || mutant === 'primary-only', 'Unknown Remote View mutant')
+  let mutated = false
   await build({ entryPoints: [join(root, 'apps/desktop/src/main/mesh-device-window.ts'), join(root, 'apps/desktop/src/main/remote-host-view.ts'), join(root, 'packages/core/src/public-rpc-client.ts')], bundle: true, platform: 'node', format: 'esm',
-    external: ['electron'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module'; const require = fixtureRequire(import.meta.url);" }, entryNames: '[name]', outExtension: { '.js': '.mjs' }, outdir: join(work, 'main') })
+    external: ['electron'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module'; const require = fixtureRequire(import.meta.url);" }, entryNames: '[name]', outExtension: { '.js': '.mjs' }, outdir: join(work, 'main'),
+    plugins: mutant ? [{ name: 'remote-view-main-mutation', setup(builder) {
+      builder.onLoad({ filter: /\/mesh-device-window\.ts$/ }, async ({ path }) => {
+        const source = await readFile(path, 'utf8')
+        const anchor = 'links: links.map(link => link.url)'
+        assert.equal(source.split(anchor).length, 2, 'The mutation must change one actual Main opening path')
+        mutated = true
+        return { contents: source.replace(anchor, 'links: [links[0]!.url]'), loader: 'ts', resolveDir: dirname(path) }
+      })
+    } }] : [] })
+  assert(!mutant || mutated, 'The actual Main opening path must load the mutation')
 
   await build({ entryPoints: [join(root, 'apps/desktop/src/preload/remote-view.ts')], bundle: true, platform: 'node', format: 'cjs',
     external: ['electron'], outfile: join(work, 'preload/remote-view.cjs') })
@@ -82,7 +95,7 @@ try {
   await until(() => readFile(recording, 'utf8'), bytes => bytes.includes('task_complete'), 'Original Provider finished its initial turn')
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
-  const probe = spawn(desktopRequire(join(dirname(desktopRequire.resolve('electron/package.json')), 'index.js')), [join(root, 'apps/desktop/test/fixtures/mesh-device-workspace.cjs'), work, url, device.native.socketPath],
+  const probe = spawn(desktopRequire(join(dirname(desktopRequire.resolve('electron/package.json')), 'index.js')), [join(root, 'apps/desktop/test/fixtures/mesh-device-workspace.cjs'), work, url, device.native.socketPath, JSON.stringify(device.info.offer)],
     { env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
   cleanups.push(() => { if (probe.exitCode === null && probe.signalCode === null) probe.kill() })
   const exited = once(probe, 'exit')
