@@ -26,7 +26,7 @@ const mutations = {
   'omit-saved-discussion-progress': ['MoteGroupConversation.tsx', 'if (result.discussions?.length) setDiscussions', 'if (false) setDiscussions'],
   'stale-group-identity': ['MoteGroupConversation.tsx', 'if (result.group.revision < known.revision) return known', 'if (result.group.revision < known.revision) return result.group'],
   'live-only-timeline': ['MoteGroupConversation.tsx', "receiptProjection: 'stored', ...(beforeSequence", "...(beforeSequence"],
-  'no-keyboard-send': ['MoteGroupMessageInput.tsx', '      onSend()', '      void onSend'],
+  'no-keyboard-send': ['AgentComposer.tsx', '            onSubmit?.()', '            void onSubmit'],
   'plain-group-reply': ['MoteGroupConversation.tsx', "return message.author.kind === 'mote'", 'return false'],
   'wrong-group-attachment-root': ['MoteGroupFiles.tsx', 'resource.zoneId !== target.zoneId', 'false'],
 } as const

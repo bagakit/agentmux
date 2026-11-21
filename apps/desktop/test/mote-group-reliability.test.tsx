@@ -25,7 +25,7 @@ function mount(renderMessageAvatar: ClientUiPlatform['renderMessageAvatar'] = ()
     bindComposerFocus: () => () => {}, renderMessageAvatar, renderProjectIcon: () => null,
     renderProjectLabel: () => null, renderIcon: () => null }
   return { root: { render: (node: ReactNode) => root.render(<ClientUiProvider platform={platform}>{node}</ClientUiProvider>) },
-    container, button: (name: string) => [...container.querySelectorAll('button')].find(button => button.textContent === name) }
+    container, button: (name: string) => [...container.querySelectorAll('button')].find(button => button.textContent === name || button.getAttribute('aria-label') === name) }
 }
 afterEach(async () => {
   for (const dispose of disposals.splice(0)) await dispose()
@@ -73,7 +73,7 @@ it('reads an older public message’s private progress by its exact source', asy
 })
 
 it('selects an exact active recipient from a typed group mention and sends by keyboard', async () => {
-  const { root, container } = mount()
+  const { root, container, button } = mount()
   const removed = { ...group.members[0]!, moteId: 'removed', name: 'Original departed', state: 'removed' as const }
   const room = { ...group, members: [...group.members, removed] }
   const rpc = vi.fn(async (method: string, params: { body?: string }) => method === 'space.mote.group.send'
@@ -83,6 +83,7 @@ it('selects an exact active recipient from a typed group mention and sends by ke
   await act(async () => root.render(<MoteGroupConversation call={rpc as MoteGroupCall} groupId={room.id}
     candidates={[]} onOpen={() => {}} onClose={() => {}} />))
   const input = container.querySelector<HTMLElement & { editor: Editor }>('[aria-label="群消息"]')!
+  expect(input.closest('[data-agent-composer]')?.querySelector('.composer-tools')?.getAttribute('data-mode')).toBe('collapsed')
   await act(async () => { input.editor.commands.focus(); input.editor.commands.insertContent('请 @Original') })
   const menu = container.querySelector('[aria-label="点名成员"]')!
   expect(menu.textContent).toBe('Original member')
@@ -90,8 +91,10 @@ it('selects an exact active recipient from a typed group mention and sends by ke
   expect(document.activeElement).toBe(menu.querySelector('button'))
   await act(async () => menu.querySelector('button')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
   expect(input.querySelector('[data-tool-reference="mote"]')?.textContent).toBe('@Original member')
-  expect(container.querySelector('[aria-label="本次受众"] [aria-pressed="true"]')?.textContent).toBe('Original member')
   expect(container.querySelector('[aria-label="选择参与成员"]')?.textContent).toContain('已点名 Original member')
+  await act(async () => button('选择参与成员')!.click())
+  expect(container.querySelector('[aria-label="本次受众"] [aria-pressed="true"]')?.textContent).toBe('Original member')
+  await act(async () => button('选择参与成员')!.click())
   await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true })))
   expect(rpc.mock.calls.filter(([method]) => method === 'space.mote.group.send')).toHaveLength(0)
   await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
@@ -113,7 +116,9 @@ it('uses the saved group identity and retains it against an older observation', 
   expect(container.querySelector('.mote-group__identity [data-original-face="member"]')).not.toBeNull()
   expect(container.querySelector('[aria-label="群文件"]')?.textContent).toBe('Research sources')
   expect(container.querySelector('.mote-group__current-announcement summary')?.textContent).toContain('Publish the original scope')
+  await act(async () => button('选择参与成员')!.click())
   expect(container.querySelector('[aria-label="本次受众"] [data-original-face="member"]')).not.toBeNull()
+  await act(async () => button('选择参与成员')!.click())
   expect(container.querySelector('[role="tablist"]')).toBeNull()
   expect(button('Club 成员')?.getAttribute('aria-expanded')).toBe('false')
   await act(async () => button('Club 成员')!.click())
@@ -168,6 +173,24 @@ it.each([
   const sent = rpc.mock.calls.find(([method]) => method === 'space.mote.group.send')?.[1]
   expect(sent).toMatchObject({ body: 'Can anyone confirm the result?', recipientIds: [] })
   expect(sent?.participation).toBe(participation)
+})
+
+it('shows an unavailable recipient and clears its selection only on explicit request', async () => {
+  const { root, button, container } = mount()
+  const room = { ...group, members: [{ ...group.members[0]!, state: 'removed' as const }] }
+  const rpc = vi.fn(async (method: string, request: { body?: string; participation?: string }) => method === 'space.mote.group.send'
+    ? { message: { id: 'sent', groupId: group.id, sequence: 1, body: request.body, createdAt: 1, author: { kind: 'human', id: 'user' }, deliveries: [] } }
+    : { group: room, viewerId: 'user', messages: [], nextBeforeSequence: null })
+  await act(async () => root.render(<MoteGroupConversation initialGroup={room} groupId={room.id} call={rpc as MoteGroupCall} candidates={[]}
+    draft={{ read: () => ({ body: 'Keep my original wording', recipientIds: ['member'] }), write() {} }} onOpen={() => {}} onClose={() => {}} />))
+  expect(container.querySelector('.mote-group__audience-compact')?.textContent).toBe('1 个点名已失效')
+  await act(async () => button('选择参与成员')!.click())
+  await act(async () => button('清除失效点名')!.click())
+  expect(container.querySelector('.mote-group__audience-compact')?.textContent).toBe('按需回应')
+  await act(async () => button('发送')!.click())
+  expect(rpc.mock.calls.find(([method]) => method === 'space.mote.group.send')?.[1]).toMatchObject({
+    body: 'Keep my original wording', recipientIds: [], participation: 'contextual'
+  })
 })
 
 it('uses the precise original reply and shows each member’s delivery milestone', async () => {

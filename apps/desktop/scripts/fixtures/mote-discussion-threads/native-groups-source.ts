@@ -56,13 +56,15 @@ export function connectGroupFixture(target: MotePreferencesTarget) {
   ]
   const human = { kind: 'human', id: viewerId } as const
   const researcher = { kind: 'mote', moteId: target.spaceId, name: '研究搭档' } as const
+  const earlier: MoteGroupMessage = { id: 'earlier', sequence: 1, groupId, createdAt: createdAt - 45_000, author: researcher,
+    body: '上一次讨论确定了初版验证范围。\n\n接下来先收集会话列表、群资料和原消息阅读位置的观察，再决定哪些内容需要写入研究记录。', deliveries: [] }
   const messages: MoteGroupMessage[] = [
-    { id: 'initial', sequence: 1, groupId, createdAt, author: human, body: '我们先把新手第一次找到群聊的路径走一遍。研究搭档，能帮忙对照一下现有会话列表吗？', deliveries: [{ moteId: target.spaceId, operationId: 'original-input', status: 'accepted', read: true },
+    { id: 'initial', sequence: 2, groupId, createdAt, author: human, body: '我们先把新手第一次找到群聊的路径走一遍。研究搭档，能帮忙对照一下现有会话列表吗？', deliveries: [{ moteId: target.spaceId, operationId: 'original-input', status: 'accepted', read: true },
       { moteId: 'design-mote', operationId: 'waiting-input', status: 'pending' }] },
-    { id: 'public-reply', sequence: 2, groupId, createdAt: createdAt + 45_000, author: researcher, replyToMessageId: 'initial',
+    { id: 'public-reply', sequence: 3, groupId, createdAt: createdAt + 45_000, author: researcher, replyToMessageId: 'initial',
       body: '看过了。公开讨论可以先集中在两个可验证的动作。\n\n**会话列表**\n\n- 群聊和私聊按最近消息排在一起。\n- 群成员的进展从原消息就地展开。\n\n**阅读确认**\n\n先用 `open group` 回到原讨论，再验证长回复中的列表和代码在窄窗口中可读。', deliveries: [] },
-    { id: 'public-only', sequence: 3, groupId, createdAt: createdAt + 90_000, author: human, body: '好，先用这条路径做第一轮体验验证。', deliveries: [] },
-    { id: 'saved-group-wait', sequence: 4, groupId, createdAt: createdAt + 95_000, author: human, body: '再核对一下原会话里的接续情况。', deliveries: [
+    { id: 'public-only', sequence: 4, groupId, createdAt: createdAt + 90_000, author: human, body: '好，先用这条路径做第一轮体验验证。', deliveries: [] },
+    { id: 'saved-group-wait', sequence: 5, groupId, createdAt: createdAt + 95_000, author: human, body: '再核对一下原会话里的接续情况。', deliveries: [
       { moteId: target.spaceId, operationId: 'original-saved-wait', status: 'pending', continuation: 'rejoin-wait',
         issue: '运行中的 Agent 与历史路径指向不同文件。请保留原会话，核对历史后继续投递。' },
       { moteId: 'design-mote', operationId: 'other-saved-wait', status: 'accepted' },
@@ -88,11 +90,13 @@ export function connectGroupFixture(target: MotePreferencesTarget) {
     if (method === 'space.mote.group.inspect') {
       const request = input as MoteGroupParamsMap['space.mote.group.inspect']
       const original = created.find(item => item.id === request.groupId)
-      const visible = (original ? notifications.get(original.id) ?? [] : messages)
+      const source = original ? notifications.get(original.id) ?? [] : request.beforeSequence === undefined ? messages : [earlier]
+      const visible = source
         .filter(message => !request.messageId || message.id === request.messageId)
       const progress = original ? [] : discussions.filter(entry => visible.some(message => message.id === entry.sourceMessageId))
       return { group: original ?? group(), messages: visible, discussions: request.receiptProjection === 'stored'
-        ? progress.map(entry => ({ ...entry, state: 'unconfirmed' as const })) : progress, nextBeforeSequence: null, viewerId }
+        ? progress.map(entry => ({ ...entry, state: 'unconfirmed' as const })) : progress,
+        nextBeforeSequence: !original && !request.messageId && request.beforeSequence === undefined ? messages[0]!.sequence : null, viewerId }
     }
     if (method === 'space.mote.group.file.list' || method === 'space.mote.group.file.read') {
       const request = input as MoteGroupParamsMap[typeof method]
