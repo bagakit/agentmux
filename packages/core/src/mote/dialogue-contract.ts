@@ -19,7 +19,7 @@ import { normalizeAgentContinuityOperation, type AgentMuxContinuityOperation } f
 import { parseMoteMainEntrySource, sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation, type MoteMainEntrySource } from './main-entry-source.js'
 export { sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation } from './main-entry-source.js'
 import type { AgentMuxRunRef } from '../types.js'
-import { moteMainHandoverInputId, moteMainBindingDefaults, validateMoteMainBindingObservation, validateMoteMainBindingReceipt, spatialAgentOpenRecord, type AgentMuxSpatialAgentOpenRecord, type MoteMainBindingObservation, type MoteMainBindingReceipt } from '../spatial-agent-open-contract.js'
+import { moteMainHandoverInputId, moteMainBindingDefaults, validateMoteMainBindingObservation, validateMoteMainBindingReceipt, validateMoteMainFollowUps, type AgentMuxSpatialAgentOpenRecord, type MoteMainBindingObservation, type MoteMainBindingReceipt } from '../spatial-agent-open-contract.js'
 
 export type MoteDialogueLink = {
   sequence: number
@@ -65,6 +65,8 @@ export type MoteDialogueInputReference = { inputKey: Extract<AgentPromptInputKey
 export type MoteMainSetupRequest = { target: MotePreferencesTarget; creation: { hostId: string; operationId: string } }
 export type MoteMainSetupResult = {
   operationId: string; ownerHostId: string; record: AgentMuxSpatialAgentOpenRecord | null
+  /** The creation was a Takeover. Its initial task and context stay with the original admission. */
+  initialTakeover?: true
   reference: import('./preferences.js').MoteDefaultConversation | null
   creation: 'confirmed' | 'unconfirmed'; source: 'confirmed' | 'not-needed' | 'unconfirmed'
   binding: 'confirmed' | 'refused' | 'unconfirmed'; issue: string | null
@@ -209,9 +211,10 @@ export function parseMoteDialogueResult<M extends MoteDialogueMethod>(method:M,v
       arrangements: parseMoteSupervisionArrangements(arrangements, result, (input as MoteSupervisionRead).limit) } as MoteDialogueResultMap[M]
   }
   if (method === 'space.mote.dialogue.setup.inspect' || method === 'space.mote.dialogue.setup.advance') {
-    const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['operationId','ownerHostId','record','reference','creation','source','binding','issue','bindingReceipt','bindingObserved','deferredInput','handoverInput'], code), query = input as MoteMainSetupRequest
+    const code = 'CONTROL_PROTOCOL_ERROR', p = rpcRecord(value, ['operationId','ownerHostId','record','initialTakeover','reference','creation','source','binding','issue','bindingReceipt','bindingObserved','deferredInput','handoverInput'], code), query = input as MoteMainSetupRequest
     if (p.operationId !== query.creation.operationId || p.ownerHostId !== query.creation.hostId || !['confirmed','unconfirmed'].includes(String(p.creation)) ||
       !['confirmed','not-needed','unconfirmed'].includes(String(p.source)) || !['confirmed','refused','unconfirmed'].includes(String(p.binding)) || p.issue !== null && typeof p.issue !== 'string') return fail(code)
+    if (p.initialTakeover !== undefined && (p.initialTakeover !== true || p.record === null)) return fail(code)
     if (p.reference !== null) parseMoteDefaultConversation(p.reference,code)
     if (p.record !== null) {
       const raw = rpcRecord(p.record,['requestId','digest','agentSessionId','executorId','address','execution','moteMain','moteMainFollowUps'],code)
@@ -221,7 +224,9 @@ export function parseMoteDialogueResult<M extends MoteDialogueMethod>(method:M,v
       const execution = rpcRecord(raw.execution,['hostId','workspacePath','workspaceId','runtimeId','executorRevision'],code)
       for (const key of ['hostId','workspacePath','workspaceId']) text(execution[key],code)
       for (const key of ['runtimeId','executorRevision']) if (execution[key] !== undefined) text(execution[key],code)
-      const record = spatialAgentOpenRecord({ resources: { 'core:agent-open': {schema:'agentmux.spatial-agent-open.v1', requests:{ [query.creation.operationId]:p.record }} } } as unknown as import('../spatial-graph.js').AgentMuxSpatialGraph, query.creation.operationId)
+      const record = raw as AgentMuxSpatialAgentOpenRecord
+      if (record.requestId !== query.creation.operationId) return fail(code)
+      validateMoteMainFollowUps(record, p.initialTakeover ? 'takeover' : undefined)
       if (!record?.moteMain || !sameMotePreferencesTarget(record.moteMain.target,query.target) || !dequal(p.reference, {hostId:record.execution.hostId,sessionId:record.agentSessionId,displayWorkspaceId:record.address.displayWorkspaceId,groupId:record.address.groupId,tabId:record.address.tabId,regionId:record.address.regionId}) && p.reference !== null) return fail(code)
       if (p.creation === 'confirmed' && p.reference === null || p.source === 'not-needed' && record?.moteMain?.baseline.defaults.conversation || p.source === 'confirmed' && !record?.moteMain?.baseline.defaults.conversation || p.binding === 'confirmed' && p.bindingObserved === null && !['saved','unchanged'].includes(String((p.bindingReceipt as MoteMainBindingReceipt | null)?.status)) || p.binding === 'refused' && !record?.moteMainFollowUps?.refusedBeforeBinding && (p.bindingReceipt as MoteMainBindingReceipt | null)?.status !== 'refused-before-write') return fail(code)
       if (record && p.bindingReceipt !== null) validateMoteMainBindingReceipt(record,p.bindingReceipt as MoteMainBindingReceipt)

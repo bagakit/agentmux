@@ -461,6 +461,9 @@ export class AgentMuxSpatialStateStore {
     return this.locked(async () => {
       const current = await this.requiredState(), record = spatialAgentOpenRecord(current.graph, input.requestId)
       if (!record?.moteMain || !['source','binding'].includes(input.step)) throw new AgentMuxError('The original Main creation admission is unconfirmed.', 'SPATIAL_CREATION_UNCONFIRMED')
+      if (record.takeover && input.step === 'binding' && !input.receipt && !record.moteMainFollowUps?.bindStarted &&
+          takeoverCancellationRecord(current.graph, record.requestId)) throw new AgentMuxError(
+        'The original Takeover was cancelled before the Main binding. The created Agent remains available.', 'AGENT_TAKEOVER_CANCELLED')
       if (input.baselineChanged) {
         const observed = parseMoteMainBaseline(input.baselineChanged, record.moteMain.target)
         if (input.step !== 'binding' || input.receipt || record.moteMainFollowUps?.bindStarted || sameMoteMainBaseline(observed, record.moteMain.baseline)) throw new AgentMuxError('Inspect the original dispatched binding; it cannot become a pre-submission refusal.', 'SPATIAL_CREATION_UNCONFIRMED')

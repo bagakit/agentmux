@@ -130,7 +130,7 @@ export function moteMainCreatedReference(record: AgentMuxSpatialAgentOpenRecord)
 export function moteMainBindingDefaults(record: AgentMuxSpatialAgentOpenRecord) {
   const intent = record.moteMain!
   return { ...intent.baseline.defaults,
-    ...(record.takeover && !intent.baseline.defaults.executorId ? { executorId: record.executorId } : {}),
+    executorId: intent.baseline.defaults.executorId ?? record.executorId,
     conversation: moteMainCreatedReference(record), conversationRevision: moteChangedMainRoleRevision(intent.target.spaceId, intent.bindOperationId, intent.baseline.documentRevision) }
 }
 /** Original CAS, using full bytes only from a fresh read of that same original revision. */
@@ -235,7 +235,13 @@ export function spatialAgentOpenRecord(graph: AgentMuxSpatialGraph, requestId: s
       if (typeof context.text !== 'string' || typeof context.omittedText !== 'string') throw new AgentMuxError('The original frozen Takeover context is unconfirmed.', 'SPATIAL_CREATION_UNCONFIRMED')
     }
   }
-  if (original.moteMain) parseMoteMainCreationIntent(original.moteMain, 'CONTROL_PROTOCOL_ERROR', original.takeover ? 'takeover' : undefined)
+  validateMoteMainFollowUps(original, original.takeover ? 'takeover' : undefined)
+  return structuredClone(original)
+}
+
+/** Both the durable record and its public Main receipt validate the same follow-ups. */
+export function validateMoteMainFollowUps(original: AgentMuxSpatialAgentOpenRecord, mode?: 'takeover'): void {
+  if (original.moteMain) parseMoteMainCreationIntent(original.moteMain, 'CONTROL_PROTOCOL_ERROR', mode)
   if (original.moteMainFollowUps && Object.entries(original.moteMainFollowUps).some(([key,value]) => !['sourceStarted','bindStarted','bindingReceipt','refusedBeforeBinding','bindingObserved','deferredInputKey','handoverInputKey','deferredInputObserved'].includes(key) || !['bindingReceipt','refusedBeforeBinding','bindingObserved','deferredInputKey','handoverInputKey','deferredInputObserved'].includes(key) && value !== true))
     throw new AgentMuxError('The original Main follow-up admission is unreadable.', 'SPATIAL_CREATION_UNCONFIRMED')
   if(original.moteMainFollowUps?.deferredInputObserved&&!original.moteMainFollowUps.deferredInputKey)throw new AgentMuxError('An input observation needs its exact original input key.','SPATIAL_CREATION_UNCONFIRMED')
@@ -250,7 +256,6 @@ export function spatialAgentOpenRecord(graph: AgentMuxSpatialGraph, requestId: s
     const observed = parseMoteMainBaseline(original.moteMainFollowUps.refusedBeforeBinding, original.moteMain!.target, 'CONTROL_PROTOCOL_ERROR')
     if (original.moteMainFollowUps.bindStarted || sameMoteMainBaseline(observed, original.moteMain!.baseline)) throw new AgentMuxError('The original pre-submission refusal is invalid.', 'CONTROL_PROTOCOL_ERROR')
   }
-  return structuredClone(original)
 }
 
 /** Actual writer input must still match every original target, baseline, role and occurrence. */

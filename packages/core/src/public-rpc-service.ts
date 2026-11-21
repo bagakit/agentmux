@@ -4991,6 +4991,14 @@ export class AgentMuxRpcService {
         }
       }catch(error){result.issue=[result.issue,'The original saved role source remains unconfirmed: '+String(error)].filter(Boolean).join('\n')}
     }
+    if (record?.takeover) {
+      const { requestId, digest, agentSessionId, executorId, address, moteMain, moteMainFollowUps } = record
+      const { hostId, workspacePath, workspaceId, runtimeId, executorRevision } = record.execution
+      return { ...result, initialTakeover: true, record: {
+        requestId, digest, agentSessionId, executorId, address, execution: { hostId, workspacePath, workspaceId, runtimeId, executorRevision },
+        moteMain, moteMainFollowUps
+      } }
+    }
     if(!record||!intent||!intent.deferredInput&&!intent.handover) return result
     const advance=method==='space.mote.dialogue.setup.advance'
     const stage=async (field:'deferredInputKey'|'handoverInputKey',body:import('./spatial-agent-open-contract.js').MoteMainDeferredInput) => {

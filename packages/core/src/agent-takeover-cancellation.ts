@@ -27,7 +27,7 @@ export type AgentTakeoverCancellationResult = {
 export * from './agent-creation-cancellation.js'
 export function parseAgentTakeoverCancellation(value: unknown): AgentTakeoverCancellationInput {
   const p = rpcRecord(value, ['expectedRuntimeId', 'operationId', 'request'])
-  const request = rpcRecord(p.request, ['operationId','destination','content','focus'])
+  const request = rpcRecord(p.request, ['operationId','destination','content','focus','moteMain'])
   rpcRecord(request.destination)
   const content = rpcRecord(request.content)
   if (request.focus !== undefined && typeof request.focus !== 'boolean' || content.kind !== 'takeover-agent') throw new AgentMuxError('Cancel the exact original Takeover request.', 'INVALID_CONTROL_REQUEST')
