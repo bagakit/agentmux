@@ -7,7 +7,7 @@ import type { ChannelStoragePort } from '../../channel-storage.js'
 import { discordId, discordFailure } from './protocol.js'
 import type { DiscordClients } from './client.js'
 
-import { prepareDiscordPublication, discordNonce } from './render.js'
+import { DISCORD_PUBLICATION, prepareDiscordPublication, discordNonce } from './render.js'
 import { readDiscordQueryReaction } from './reaction.js'
 function nativeFieldsMatch(expected: unknown, actual: unknown): boolean {
   if (Array.isArray(expected)) return Array.isArray(actual) && expected.length === actual.length && expected.every((value, index) => nativeFieldsMatch(value, actual[index]))
@@ -33,6 +33,7 @@ export class DiscordPublicationAdapter implements PublicationAdapter {
   readonly questionActions = true as const
   readonly replyMetadata = true as const
   readonly queryFeedback = true as const
+  readonly queryReactions = DISCORD_PUBLICATION.queryReactions
   readonly directResources = true as const
   readonly images = { maxBytes: 16 * 1024 * 1024, accepts: () => true }
   readonly files = { maxBytes: 16 * 1024 * 1024, accepts: () => true }

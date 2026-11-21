@@ -14,7 +14,7 @@ import { feishuRoleCard, type FeishuRoleSpeaker } from './role-card.js'
 import { feishuReplyFooterBudget } from './reply-footer.js'
 import type { PublicationSpeaker } from '../../publication-speaker.js'
 import type { PublicationCardAdapter } from '../../publication-card.js'
-import { feishuQueryReaction, readFeishuQueryReaction, feishuReactionMapping, feishuReactionReceipt } from './reaction.js'
+import { feishuQueryReactions, feishuQueryReaction, readFeishuQueryReaction, feishuReactionMapping, feishuReactionReceipt } from './reaction.js'
 
 const path = '/open-apis/im/v1/messages'
 const currentCardRenderVersion = 'feishu-conversation-v14'
@@ -214,6 +214,7 @@ export class FeishuPublicationAdapter implements PublicationAdapter {
   readonly permissionActions = true as const
   readonly questionActions = true as const
   readonly queryFeedback = true as const
+  readonly queryReactions = feishuQueryReactions
   readonly replyMetadata = true as const
   rateLimitScopes(prepared: Readonly<PreparedPublication>, target: Readonly<PublicationTarget>) {
     if (prepared.adapterId !== this.adapterId || prepared.request.method !== 'POST') return

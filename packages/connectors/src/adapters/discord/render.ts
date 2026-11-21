@@ -5,8 +5,8 @@ import { publicationResourceDescriptor } from '../../publication-resource.js'
 import { discordQuestionComponents } from './actions.js'
 import { createHash } from 'node:crypto'
 import { publicationReplyText } from '../../publication-reply-text.js'
-import { discordQueryReaction } from './reaction.js'
-export const DISCORD_PUBLICATION = { adapterId: 'discord', renderVersion: 'discord-components-v1', fragmentBytes: 1900, directResources: true, permissionActions: true, questionActions: true, replyMetadata: true, queryFeedback: true } as const
+import { discordQueryReactions, discordQueryReaction } from './reaction.js'
+export const DISCORD_PUBLICATION = { adapterId: 'discord', renderVersion: 'discord-components-v1', fragmentBytes: 1900, directResources: true, permissionActions: true, questionActions: true, replyMetadata: true, queryFeedback: true, queryReactions: discordQueryReactions } as const
 export const discordNonce = (operationId: string): string => createHash('sha256').update(operationId).digest('base64url').slice(0, 25)
 export function prepareDiscordPublication(operation: Readonly<PublicationOperation>): PreparedPublication {
   const channel = discordId(operation.target.externalConversationId), mapping = operation.mapping

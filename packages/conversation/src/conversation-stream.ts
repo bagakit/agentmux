@@ -66,7 +66,7 @@ export type ConversationSourceRecord<Captured extends ConversationCapturedItem =
 }
 /** Minimal original relation facts; readers need not copy full original bodies to reuse association. */
 export type ConversationInputRecord = Pick<ConversationSourceRecord, 'id' | 'reference' | 'revision'> & {
-  original: { kind: 'native'; item: Pick<AgentSessionHistoryItem, 'kind' | 'turnId' | 'turnOutcome' | 'conversation'> }
+  original: { kind: 'native'; item: Pick<AgentSessionHistoryItem, 'kind' | 'turnId' | 'turnOutcome' | 'messagePhase' | 'conversation'> }
     | { kind: 'captured'; item: Pick<ConversationCapturedItem, 'kind' | 'source' | 'inputRef' | 'a2aNotificationId' | 'conversation'> }
 }
 /** Bounded original-reading witnesses, not a claim of whole-Session uniqueness. No bodies or write authority. */
@@ -365,8 +365,9 @@ export function conversationInputAdoptionEdges(records: readonly ConversationInp
     if (record.original.kind === 'native' && record.reference) {
       for (const known of keysByOriginal.get(record.id) ?? []) keys.add(known)
       const turn = record.original.item.turnId
-      if (turn && record.original.item.turnOutcome) for (const known of keysByTurn.get(conversationInputWitnessTurn(record.reference, turn)) ?? []) {
-        if (ambiguous.has(known) || unconfirmedKeys.has(known) || context?.unconfirmed) keys.add(known)
+      const finalReply = record.original.item.kind === 'assistant-message' && record.original.item.messagePhase === 'final'
+      if (turn && (finalReply || record.original.item.turnOutcome)) for (const known of keysByTurn.get(conversationInputWitnessTurn(record.reference, turn)) ?? []) {
+        if (finalReply || ambiguous.has(known) || unconfirmedKeys.has(known) || context?.unconfirmed) keys.add(known)
       }
     }
     if (keys.size) recordKeys.set(record.id, keys)

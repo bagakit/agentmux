@@ -11,8 +11,11 @@ const object = (value: unknown): Record<string, unknown> | null => value && type
 export type FeishuQueryReaction = { messageId: string; emojiType?: string; reactionId?: string }
 
 /** Stage changes retire only an exact retained reaction, never the original user message. */
+export const feishuQueryReactions = { waiting: reactions.received, delivered: reactions.dispatched,
+  choices: Object.entries({ OneSecond: '⏳ Wait', Get: '📨 Received', OnIt: '👀 Noted', THUMBSUP: '👍 Thumbs up', OK: '👌 OK', DONE: '✅ Done' }).map(([id, label]) => ({ id, label })) }
+
 export function feishuQueryReaction(payload: QueryFeedbackPayload, effect: 'upsert' | 'withdraw', mapping?: Readonly<PublicationMapping>): PreparedPublication['request'] {
-  const messageId = feishuIdentity(payload.messageId), emojiType = reactions[payload.stage]
+  const messageId = feishuIdentity(payload.messageId), emojiType = payload.emoji ?? reactions[payload.stage]
   if (!emojiType) feishuFailure('FEISHU_QUERY_FEEDBACK_INVALID')
   if (effect === 'withdraw') return { method: 'DELETE', path: `${path}${encodeURIComponent(messageId)}/reactions/${encodeURIComponent(feishuIdentity(mapping?.reactionId))}` }
   return { method: 'POST', path: `${path}${encodeURIComponent(messageId)}/reactions`, contentType: 'application/json',
@@ -35,7 +38,7 @@ export function readFeishuQueryReaction(prepared: PreparedPublication): FeishuQu
     if (request.path !== `${path}${encodeURIComponent(messageId)}/reactions`) return null
     const body = object(JSON.parse(request.body!)), reaction = object(body?.reaction_type)
     if (!body || Object.keys(body).length !== 1 || !reaction || Object.keys(reaction).length !== 1 ||
-        !retainedEmojiTypes.some(emojiType => emojiType === reaction.emoji_type)) return null
+        (!retainedEmojiTypes.some(emojiType => emojiType === reaction.emoji_type) && !feishuQueryReactions.choices.some(choice => choice.id === reaction.emoji_type))) return null
     return { messageId, emojiType: reaction.emoji_type as string }
   } catch { return null }
 }

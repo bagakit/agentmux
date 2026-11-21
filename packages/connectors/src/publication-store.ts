@@ -3,7 +3,7 @@ import { sourceReviewItems, recoveryRecordClosed } from './publication-source-re
 import type { ConnectionSourceReview, ConnectionSourceReviewAction } from '@agentmux/core/connections'
 import { queryInputPosition, queryInputPage, queryInputPending, queryInputReceipt, type QueryInputPosition } from './publication-query-input.js'
 import { isCompleteConversationRecord } from '@agentmux/core/conversation'
-import { projectQueryFeedback, queueQueryFeedback, queryFeedbackOperationId, reconcileQueryFeedback } from './publication-query-feedback.js'
+import { closeQueryFeedbackForReply, projectQueryFeedback, queryForFinalReply, queueQueryFeedback, queryFeedbackOperationId, reconcileQueryFeedback } from './publication-query-feedback.js'
 import { externalConversationAuthor, externalConversationRecordId } from '@agentmux/core'
 import { createHash } from 'node:crypto'
 import { publicationRateLimitObservation, publicationRateLimitScopes, type PublicationRateLimitAdvice, type PublicationRateLimitObservation, type PublicationRateLimitScopes, type PublicationRateLimitCursor, type PublicationRateLimitPendingCursor } from './publication-rate-limit.js'
@@ -49,7 +49,7 @@ export type BindingLifecyclePayload = {
   synchronization: boolean | null
 }
 export type PublicationTextFragment = { text: string; presentationContext?: { before: string; after: string; literal?: true } }
-export type QueryFeedbackPayload = { kind: 'query-feedback'; stage: NonNullable<ConnectionDelivery['queryFeedback']>['stage']; messageId: string }
+export type QueryFeedbackPayload = { kind: 'query-feedback'; stage: NonNullable<ConnectionDelivery['queryFeedback']>['stage']; messageId: string; emoji?: string }
 /** Only Provider-qualified public fields; native message and nativeCode stay in Core history. */
 export type FailurePublicationPayload = { kind: 'failure'; turnId: string; code: string; message?: string; recovery: string; httpStatusCode?: number }
 export type PublicationPayload = FailurePublicationPayload | QueryFeedbackPayload | PermissionPublicationPayload | QuestionPublicationPayload | BindingLifecyclePayload | ImagePublicationPayload | FilePublicationPayload | {
@@ -92,6 +92,10 @@ export type PublicationOperation = Omit<ConnectionDelivery, 'retrySource' | 'las
   queryPending?: true
   /** Only the exact original query reaction may publish from an input-only admission. */
   inputOnlyFeedback?: true
+  /** Presentation settings and the exact reply that closed feedback live on the received anchor. */
+  queryReactionPolicy?: import('@agentmux/core/connections').ConnectionQueryReactions
+  queryReactionClosedBy?: string
+  replyQueryIngressId?: string
   /** Original qualified adoption proof retained with its effect for later turn completion. */
   queryTurn?: import('@agentmux/core/conversation').ConversationInputWitness
   queryCompletion?: { record: ConversationItemRef; revision: string }
@@ -109,7 +113,7 @@ export type PublicationOperation = Omit<ConnectionDelivery, 'retrySource' | 'las
 /** Reuse the original public receipt codec without accepting private request or body fields. */
 const parseReceipt = parseConnectionDeliveryReceipt
 export function publicDelivery(operation: PublicationOperation): ConnectionDelivery {
-  const { continuations: _continuations, rateLimitScopes: _rateLimitScopes, rateLimit: _rateLimit, payload: _payload, publicationScope: _scope, prepared: _prepared, attempt: _attempt, sourceRecords: _records, sourceProofs: _proofs, originalMessage: _originalMessage, uploads: _uploads, presentationTime: _presentationTime, speaker: _speaker, avatarUploads: _avatarUploads, avatarSource: _avatarSource, queryTurn: _queryTurn, queryCompletion: _queryCompletion, queryPending: _queryPending, inputOnlyFeedback: _inputOnlyFeedback, cardPreparation, cardSequence: _cardSequence, portrait, ...delivery } = operation
+  const { continuations: _continuations, rateLimitScopes: _rateLimitScopes, rateLimit: _rateLimit, payload: _payload, publicationScope: _scope, prepared: _prepared, attempt: _attempt, sourceRecords: _records, sourceProofs: _proofs, originalMessage: _originalMessage, uploads: _uploads, presentationTime: _presentationTime, speaker: _speaker, avatarUploads: _avatarUploads, avatarSource: _avatarSource, queryTurn: _queryTurn, queryCompletion: _queryCompletion, queryPending: _queryPending, inputOnlyFeedback: _inputOnlyFeedback, queryReactionPolicy: _queryReactionPolicy, queryReactionClosedBy: _queryReactionClosedBy, replyQueryIngressId: _replyQueryIngressId, cardPreparation, cardSequence: _cardSequence, portrait, ...delivery } = operation
   const last = operation.uploads?.at(-1)
   return parseConnectionDelivery({ ...delivery, ...(cardPreparation || portrait ? { presentation: {
     ...(cardPreparation ? { entity: { state: cardPreparation.receipt.state, ...('reason' in cardPreparation.receipt ? { reason: cardPreparation.receipt.reason } : {}) } } : {}),
@@ -254,7 +258,8 @@ export class PublicationStore {
   private readonly decisionWrite: StatementSync
 
   constructor(readonly database: DatabaseSync, private readonly bindings?: Pick<RoomBindingReadPort, 'readExact'>,
-    private readonly quietGroupResponse?: (bindingId: string, text: string) => boolean) {
+    private readonly quietGroupResponse?: (bindingId: string, text: string) => boolean,
+    readonly queryReactionPolicy?: (connectionId: string) => import('@agentmux/core/connections').ConnectionQueryReactions | undefined) {
     database.exec(`
       CREATE TABLE IF NOT EXISTS connector_publication_native_version_gap (
         binding_id TEXT NOT NULL, binding_revision INTEGER NOT NULL, record_key TEXT NOT NULL, revision TEXT NOT NULL,
@@ -1310,6 +1315,8 @@ export class PublicationStore {
       for (const record of unit.records) if (isCompleteConversationRecord(record) && record.original.item.turnOutcome?.status === 'failed')
         this.saveDecision(boundary, 'failure-record-' + digest(record.reference), 'current', { kind: 'failure-record', projectionId })
     }
+    const replyQueryIngressId = plan.complete && plan.phase === 'final' && !question && !originalMessage && !plan.failure && !recovering
+      ? queryForFinalReply(this, boundary, unit) : undefined
     const revision = digest(represented), parts = representationFragments(represented, fragmentBytes, fragmentText ? payload => fragmentText(payload, speaker, originalMessage) : undefined)
     const withoutMetadata = (payload: PublicationPayload) => payload.kind === 'speech' ? (({ replyMetadata: _metadata, ...body }) => body)(payload) : payload
     // Only a metadata-only change to a still-owned frozen request waits for its
@@ -1343,7 +1350,7 @@ export class PublicationStore {
         const presentationTime = originalMessage?.createdAt ?? (sourceTime !== undefined && Number.isFinite(sourceTime) && Math.abs(sourceTime) <= 8.64e15
           ? sourceTime : prior?.presentationTime ?? Date.now())
         const operation: PublicationOperation = { operationId, projectionId, sourceRevision: revision, presentationTime, ...(event ? { event } : {}), sourceRecords: [...references],
-          sourceProofs,
+          sourceProofs, ...(effect === 'upsert' && replyQueryIngressId ? { replyQueryIngressId } : {}),
           ...(speaker && (payload.kind === 'speech' || payload.kind === 'question') ? { speaker } : {}),
           ...(originalMessage ? { originalMessage: { messageId: originalMessage.messageId, senderSessionId: originalMessage.senderSessionId, ...(originalMessage.notificationId ? { notificationId: originalMessage.notificationId } : {}) } } : {}),
           bindingId: boundary.bindingId, bindingRevision: boundary.revision, publicationScope: boundary.scope.publication,
@@ -1943,7 +1950,10 @@ export class PublicationStore {
       this.write(settled)
       if (result.state === 'confirmed' && settled.effect === 'upsert' && settled.payload.kind === 'speech')
         this.refreshReplyMetadata({ bindingId: settled.bindingId, revision: settled.bindingRevision }, settled.projectionId)
-      if (result.state === 'confirmed' && settled.effect === 'upsert' && settled.queryFeedback) reconcileQueryFeedback(this, settled)
+      if (result.state === 'confirmed' && settled.effect === 'upsert') {
+        if (settled.queryFeedback) reconcileQueryFeedback(this, settled)
+        else closeQueryFeedbackForReply(this, settled)
+      }
       if (result.state === 'not-applied') {
         const successors = this.database.prepare("SELECT operation_json, state FROM connector_publication_operation WHERE projection_id=? AND fragment_ordinal=? AND state='pending' AND json_extract(operation_json,'$.predecessorOperationId')=? ORDER BY ordinal")
           .all(original.projectionId, original.fragment.ordinal, original.operationId).map(row => this.read(row)!)

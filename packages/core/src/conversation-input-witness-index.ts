@@ -59,14 +59,15 @@ export class ConversationInputWitnessIndex {
     }
     for (const record of records) {
       const key = conversationInputKey(record); if (key) addKey(key)
-      if (record.original.kind === 'native' && record.reference && record.original.item.turnId && record.original.item.turnOutcome) {
-        for (const group of this.turnGroups(conversationInputWitnessTurn(record.reference, record.original.item.turnId))) {
+      if (record.original.kind === 'native' && record.reference && record.original.item.turnId) {
+        const finalReply = record.original.item.kind === 'assistant-message' && record.original.item.messagePhase === 'final'
+        if (finalReply || record.original.item.turnOutcome) for (const group of this.turnGroups(conversationInputWitnessTurn(record.reference, record.original.item.turnId))) {
           const facts = this.group(group)
           const uncertain = this.groupUncertain(group) || facts.length > 1 || facts.some(fact => {
             const key = conversationInputWitnessKey(fact)
             return key && (this.keyUncertain(key) || this.keyGroups(key).size > 1)
           })
-          if (uncertain && !groups.has(group)) { groups.add(group); pending.push(group) }
+          if ((finalReply || uncertain) && !groups.has(group)) { groups.add(group); pending.push(group) }
         }
       }
       const fact = conversationNativeInputWitness(record), prior = this.record(record.id)

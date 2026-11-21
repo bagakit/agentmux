@@ -58,7 +58,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
   private closed = false
   private readonly timer: ReturnType<typeof setInterval>
   constructor(private readonly options: PublicationHostOptions) {
-    this.store = options.store ?? new PublicationStore(options.connections.database, options.bindings)
+    this.store = options.store ?? new PublicationStore(options.connections.database, options.bindings, undefined, id => options.connections.readConfiguration(id)?.config.queryReactions)
     // Recovery probes only failed/closed/unconfirmed lanes. Healthy source reads are notification-driven.
     this.timer = setInterval(() => this.refresh(true), 5_000); this.timer.unref()
     this.refresh()
@@ -1015,7 +1015,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
       // A late authoritative receipt can settle this same identity after timeout, never launch another effect.
       effect.then(receipt => {
         try { settle(receipt) } catch { try { settle({ state: 'unknown', reason: 'effect-unconfirmed' }) } catch { /* Retain an authoritative outcome or unconfirmed storage. */ } }
-        if (claimed.inputOnlyFeedback && claimed.queryFeedback?.stage === 'dispatched' && receipt.state === 'confirmed') this.wakeNotices()
+        if (receipt.state === 'confirmed' && (claimed.reference.source.kind === 'mote-chat-reply' || claimed.inputOnlyFeedback && claimed.queryFeedback?.stage === 'dispatched')) this.wakeNotices()
         this.wake(lane)
       }, () => {})
       try { await this.until(effect, dispatchSignal); if (signal.aborted) return }

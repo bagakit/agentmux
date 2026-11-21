@@ -25,7 +25,8 @@ export function queryInputPage(store: PublicationStore, binding: PublicationBoun
     for (const row of lookup.all(binding.executionHostId, change.key.agentSessionId, change.key.expectedRun.runId, change.key.messageId)) {
       const query = JSON.parse(String(row.record_json)) as ConnectionIngressMessage
       const anchor = store.queryReceived(binding, query.ingressId)
-      if (!anchor || anchor.queryFeedback?.messageId !== query.externalMessageId) continue
+      if (!anchor || anchor.queryReactionClosedBy || anchor.queryFeedback?.messageId !== query.externalMessageId ||
+          anchor.queryReactionPolicy?.waiting === null && anchor.queryReactionPolicy.delivered === null) continue
       // This durable work registration and the position below share the original Outbox transaction.
       store.database.prepare("UPDATE connector_publication_operation SET operation_json=json_set(operation_json,'$.queryPending',json('true')) WHERE operation_id=?")
         .run(anchor.operationId)

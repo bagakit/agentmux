@@ -166,10 +166,14 @@ export class ConnectionHost implements ConnectionPort {
       try { initialSetup = this.enrollmentOwner().initialSetupObservation(config) }
       catch { /* Association is unconfirmed; do not manufacture a managed requirement for a manual bot. */ }
     }
-    const adapter = this.adapters.get(config.adapterId)
-    const capabilities = adapter ? { roomDiscovery: !!adapter.roomDiscovery, roomCreation: !!adapter.rooms, roomLink: !!adapter.roomDiscovery?.createLink,
-      receiverRecovery: !!adapter.transport && !!adapter.ingress && !!this.receiverControl } : undefined
+    const capabilities = this.adapterCapabilities(config.adapterId)
     return parseConnectionRecord({ config, revision, observation, ...(receiver ? { receiver } : {}), ...(initialSetup ? { initialSetup } : {}), ...(capabilities ? { capabilities } : {}) })
+  }
+  private adapterCapabilities(adapterId: string): ConnectionRecord['capabilities'] {
+    const adapter = this.adapters.get(adapterId)
+    return adapter ? { roomDiscovery: !!adapter.roomDiscovery, roomCreation: !!adapter.rooms, roomLink: !!adapter.roomDiscovery?.createLink,
+      receiverRecovery: !!adapter.transport && !!adapter.ingress && !!this.receiverControl,
+      ...(adapter.publication?.queryReactions ? { queryReactions: adapter.publication.queryReactions } : {}) } : undefined
   }
   /** Synchronous exact configuration read for owners joining this same database transaction. */
   readConfiguration(connectionId: string): ConnectionRecord | null { return this.safe(() => this.read(connectionId, false)) }
@@ -345,7 +349,16 @@ export class ConnectionHost implements ConnectionPort {
         const current = this.read(input.connection.connectionId)
         if ((current?.revision ?? null) !== input.expectedRevision) throw new AgentMuxError('Connection configuration changed. Read the original connection before saving.', 'CONNECTION_REVISION_CONFLICT')
         if (current && (current.config.adapterId !== input.connection.adapterId || JSON.stringify(current.config.application) !== JSON.stringify(input.connection.application))) throw new AgentMuxError('An existing connection cannot be reassigned to another application. Create a new connection explicitly.', 'CONNECTION_IDENTITY_CONFLICT')
-        const connection: ConnectionRecord = { config: input.connection, revision: (current?.revision ?? 0) + 1, observation: input.connection.enabled ? unknown() : disabled() }
+        const policy = input.connection.queryReactions
+        if (policy) {
+          const support = this.adapters.get(input.connection.adapterId)?.publication?.queryReactions
+          if (!support || [policy.waiting, policy.delivered].some(value => typeof value === 'string' && !support.choices.some(choice => choice.id === value)))
+            throw new AgentMuxError('Choose a reaction offered by the original connection adapter.', 'CONNECTION_QUERY_REACTION_UNSUPPORTED')
+        }
+        const config = !policy && current?.config.queryReactions ? { ...input.connection, queryReactions: current.config.queryReactions } : input.connection
+        const capabilities = this.adapterCapabilities(config.adapterId)
+        const connection: ConnectionRecord = { config, revision: (current?.revision ?? 0) + 1,
+          observation: input.connection.enabled ? unknown() : disabled(), ...(capabilities ? { capabilities } : {}) }
         const operation: ConnectionOperation = { operationId: input.operationId, status: 'configured', connection }
         this.database.prepare('INSERT INTO connection_configuration (connection_id, config_json, revision) VALUES (?, ?, ?) ON CONFLICT(connection_id) DO UPDATE SET config_json=excluded.config_json, revision=excluded.revision').run(connection.config.connectionId, JSON.stringify(connection.config), connection.revision)
         this.database.prepare('INSERT INTO connection_configuration_operation (operation_id, input_json, result_json) VALUES (?, ?, ?)').run(input.operationId, JSON.stringify(input), JSON.stringify(operation))

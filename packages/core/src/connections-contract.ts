@@ -8,12 +8,16 @@ export function connectionApplicationScope(application: ConnectionApplication): 
 export function sameConnectionApplication(a: ConnectionApplication, b: ConnectionApplication): boolean {
   return a.domain === b.domain && a.appId === b.appId && a.issuer === b.issuer
 }
+/** Undefined uses the adapter default. Null disables this one marker. */
+export type ConnectionQueryReactions = { waiting?: string | null; delivered?: string | null; clearAfterReply?: boolean }
+export type ConnectionQueryReactionSupport = { waiting: string; delivered: string; choices: readonly { id: string; label: string }[] }
 export type ConnectionConfig = {
   connectionId: string
   adapterId: string
   application: ConnectionApplication
   label: string
   enabled: boolean
+  queryReactions?: ConnectionQueryReactions
   /** Opaque reference resolved only by the executing Host. Never a credential value or path. */
   credentialRef: string
 }
@@ -39,7 +43,7 @@ export type ConnectionRecord = {
   observation: ConnectionObservation
   receiver?: ConnectionReceiverObservation
   /** Original registered adapter implementations, not native permission or readiness. Absent means unknown. */
-  capabilities?: { roomDiscovery: boolean; roomCreation: boolean; roomLink: boolean; receiverRecovery?: boolean }
+  capabilities?: { roomDiscovery: boolean; roomCreation: boolean; roomLink: boolean; receiverRecovery?: boolean; queryReactions?: ConnectionQueryReactionSupport }
   /** The matching managed initial flow's recorded outcome, distinct from current platform readiness. */
   initialSetup?: { state: 'incomplete' | 'complete' | 'unconfirmed' }
 }

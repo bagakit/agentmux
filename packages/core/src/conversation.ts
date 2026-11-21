@@ -211,7 +211,7 @@ export type * from './conversation-stream.js'
 export { conversationValuesEqual, conversationRevision, conversationContentRevision, conversationRecordId, conversationInvocationId,
   conversationRecordRelations, conversationRecordRole, conversationRecordAuthor, conversationEventAuthor,
   conversationSourceKey, conversationTailComesAfter, conversationInvocationFacts, conversationInvocationMembers,
-  conversationSameEventTarget, conversationEventCoalesces, conversationInputKey, conversationInputIdentity, conversationInputWitnessKey,
+  conversationSameEventTarget, conversationEventCoalesces, conversationInputKey, conversationInputIdentity, conversationInputWitnessTurn, conversationInputWitnessKey,
   conversationNativeInputWitness, conversationInputAdoptionEdges, mergeConversationInputAdoptionContexts, conversationRecordAnchors,
   projectConversationStream } from './conversation-stream.js'
 export { projectConversationTimeline } from './conversation-timeline.js'
