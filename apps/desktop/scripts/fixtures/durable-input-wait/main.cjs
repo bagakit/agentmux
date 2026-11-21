@@ -66,6 +66,23 @@ app.whenReady().then(async () => {
       return {selector,exists:true,rect:{x:rect.x,y:rect.y,width:rect.width,height:rect.height},scrollTop:node.scrollTop,scrollHeight:node.scrollHeight,clientHeight:node.clientHeight,centerHit:hit!==null&&(hit===node||node.contains(hit))}
      })}
     })()`))
+    if (name.startsWith('composer-intake-storage-wait-')) {
+     const compact = await win.webContents.executeJavaScript(`(() => {
+      const card = document.querySelector('.composer-pending__card[data-storage-wait="true"]')
+      const nodes = [...['state', 'preview', 'stop', 'more'].map(part => card?.querySelector('.composer-pending__' + part))]
+      if (nodes.some(node => !node)) return null
+      const bounds = nodes.map(node => node.getBoundingClientRect())
+      const centers = bounds.map(rect => rect.top + rect.height / 2)
+      const stop = bounds[2], hit = document.elementFromPoint(stop.left + stop.width / 2, centers[2])
+      return { height: card.getBoundingClientRect().height, spread: Math.max(...centers) - Math.min(...centers),
+       truncated: nodes[1].scrollWidth > nodes[1].clientWidth, stopHit: nodes[2].contains(hit),
+       actions: Array.from(card.querySelectorAll('.composer-pending__actions > button'), node => node.classList.item(1)) }
+     })()`)
+     assert.ok(compact && compact.height <= 29 && compact.spread <= 1 && compact.stopHit, JSON.stringify(compact))
+     assert.equal(compact.truncated, true)
+     assert.deepEqual(compact.actions, ['composer-pending__stop', 'composer-pending__more'])
+     proof.visualGeometry.at(-1).compactStorageWait = compact
+    }
     await fs.writeFile(path.join(evidence, name + '-' + suffix + '.png'), (await win.webContents.capturePage()).toPNG())
    }
    win.setContentSize(960, 720); await pause(40)
@@ -107,14 +124,26 @@ app.whenReady().then(async () => {
   rpc = await product.connectAgentMuxRpc({ endpoint })
   connected = false; client.connected = false
   const originalBody = 'Original composer body 原文\n{"ready":true,"cancelled":true} stays opaque.'
+  const stoppedBody = 'Second original composer body to stop'
+  const selectedBody = 'The explicitly selected recovered message'
+  const originalCoreCall = runtime.callOriginalCore, pauseCalls = []
+  let resumedAutomaticProgress = false
+  if (storageIntake) runtime.callOriginalCore = async function(hostId, method, params, ...args) {
+   if (method === 'runtime.owner.identity') return { owner: { ownerInstanceId: 'private-automation-owner' } }
+   if (method === 'agent.automation.pause') {
+    pauseCalls.push({ hostId, ...params }); resumedAutomaticProgress = false
+    return { receipt: { status: 'confirmed' } }
+   }
+   return await originalCoreCall.call(this, hostId, method, params, ...args)
+  }
   // Hold intake across multiple independent IPC requests. Core's exact transaction
   // failure is controlled here; the worker-owned Core verification injects SQLite itself.
   const submitOriginal = runtime.submitPrompt
   let storageWritable = false
   const storageRequests = []
   if (storageIntake) runtime.submitPrompt = async function (target, body, operationId, binding, ...args) {
-   if (body === originalBody) {
-    storageRequests.push({ target, operationId, binding, body })
+   if (body === originalBody || body === stoppedBody) {
+    storageRequests.push({ target, operationId, binding, body, args })
     if (!storageWritable) throw new product.AgentMuxError('Storage blocked the first save of this original input. Its dispatch was not attempted.',
      'AGENT_INPUT_INTAKE_RETRYABLE', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 },
      undefined, undefined, { stage: 'append', sqlitePrimaryCode: 13, sqliteExtendedCode: 13, systemErrno: 28, transactionOutcome: 'not_committed' })
@@ -123,8 +152,13 @@ app.whenReady().then(async () => {
   }
   await win.webContents.executeJavaScript(`waitProof.draft(${JSON.stringify(sid)},${JSON.stringify(originalBody)})`)
   proof.composerInitialDOM = await win.webContents.executeJavaScript('document.body.innerHTML')
-  if (storageIntake) await eventual(() => win.webContents.executeJavaScript(`waitProof.draftSnapshot(${JSON.stringify(sid)})`),
-   value => value.draft === originalBody && value.editor?.includes('stays opaque.'))
+  let pauseCallsBeforeSend = 0
+  if (storageIntake) {
+   await eventual(() => win.webContents.executeJavaScript(`waitProof.draftSnapshot(${JSON.stringify(sid)})`),
+    value => value.draft === originalBody && value.editor?.includes('stays opaque.'))
+   // Draft occupation and the later explicit Send are independently authored actions.
+   pauseCallsBeforeSend = await eventual(async () => pauseCalls.length, count => count > 0)
+  }
 
   if (storageIntake) {
    win.show(); win.focus(); win.webContents.focus(); await pause(80)
@@ -142,19 +176,38 @@ app.whenReady().then(async () => {
    assert.equal(blocked.inputReceipt, undefined); assert.equal(dispatches.length, 0)
    const reasonSelector = '.composer-pending__card[data-operation-id="' + blocked.operationId + '"] .composer-pending__state'
    const readReason = () => win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(reasonSelector)})?.getAttribute('aria-label')`)
-   const reason = await eventual(readReason, value => value === '存储恢复后继续发送')
+   const reason = await eventual(readReason, value => value === '等待保存原消息')
    const draft = await eventual(() => win.webContents.executeJavaScript(`waitProof.draftSnapshot(${JSON.stringify(sid)})`),
     value => value.draft === '' && value.editor === '' && value.inFlight === null)
-   await capture('composer-intake-storage-wait')
+   await eventual(async () => pauseCalls.length, count => count > pauseCallsBeforeSend)
+   resumedAutomaticProgress = true
+   await capture('composer-intake-storage-wait-dark')
+   assert.equal(await win.webContents.executeJavaScript("waitProof.appearance('light')"), true)
+   await capture('composer-intake-storage-wait-light')
+   win.setContentSize(440, 720)
+   const keyboard = '.composer-pending__card[data-storage-wait="true"]'
+   await eventual(() => win.webContents.executeJavaScript(`Boolean(document.querySelector('${keyboard} .composer-pending__stop:enabled'))`), Boolean)
+   await win.webContents.executeJavaScript(`document.querySelector('${keyboard}').focus()`)
+   proof.storageKeyboardOrder = []
+   for (const action of ['stop', 'more']) {
+    for (const type of ['keyDown', 'keyUp']) win.webContents.sendInputEvent({ type, keyCode: 'Tab' })
+    const focused = await eventual(() => win.webContents.executeJavaScript('document.activeElement?.className'), name => name?.includes('composer-pending__' + action))
+    proof.storageKeyboardOrder.push(focused)
+   }
+   win.setContentSize(960, 720)
    await eventual(async () => storageRequests.length, count => count >= 2)
    storageWritable = true
    firstSave = { operationId: blocked.operationId, logId: blocked.logId, reason, draft }
   }
   const queued = await eventual(entries, rows => rows.length === 1 && rows[0].inputReceipt?.status === 'waiting')
   if (storageIntake) {
-   runtime.submitPrompt = submitOriginal
-   assert.equal(storageRequests.length, 3)
-   assert.deepEqual(storageRequests, Array(3).fill(storageRequests[0]))
+   assert.ok(storageRequests.length >= 3)
+   assert.deepEqual(storageRequests, Array(storageRequests.length).fill(storageRequests[0]))
+   assert.equal(pauseCalls.length - pauseCallsBeforeSend, 1)
+   assert.deepEqual(pauseCalls[pauseCallsBeforeSend].expectedRun, control.run)
+   assert.equal(resumedAutomaticProgress, true)
+   proof.cases.push({ name: 'one-actual-Main-priority-action-per-manual-send', pauseCalls: pauseCalls.slice(pauseCallsBeforeSend), resumedAutomaticProgress,
+    scope: 'actual Main IPC invocation with controlled automation receipt port' })
    assert.equal(queued[0].operationId, firstSave.operationId)
    proof.cases.push({ name: 'actual-Desktop-keeps-original-intake-after-RPC-storage-failure', firstSave, storageRequests,
     receipt: queued[0].inputReceipt, scope: 'real Renderer drain, IPC Error DTO, Core intake and journal; controlled original Main storage failure' })
@@ -174,7 +227,51 @@ app.whenReady().then(async () => {
    assert.equal(adopted.admission.admission.intent.message.userContent, originalBody)
    assert.deepEqual(dispatches, [])
    assert.deepEqual(raw, [`\x1b[200~${originalBody}\x1b[201~`, '\r'])
-   proof.cases.push({ name: 'actual-Core-dispatches-the-same-recovered-intake-exactly-once', receipt: adopted, runtimeWrites: raw })
+   proof.cases.push({ name: 'actual-Core-dispatches-the-same-recovered-intake-exactly-once', receipt: adopted, runtimeWrites: [...raw] })
+
+   storageWritable = false
+   assert.equal(await win.webContents.executeJavaScript(`waitProof.fresh(${JSON.stringify(sid)},${JSON.stringify(stoppedBody)})`), true)
+   const listed = () => rpc.call('message.pending.ls', { agentSessionId: sid })
+   const stoppedPending = (await eventual(listed, value => value.messages.some(item => item.text === stoppedBody && item.storageWait === 'waiting')))
+    .messages.find(item => item.text === stoppedBody)
+   assert.equal(stoppedPending.delivery, 'not-submitted')
+   const stoppedId = stoppedPending.pendingId
+   const blocked = (await entries()).find(row => row.operationId === stoppedId)
+   const recovered = { operationId: 'recovered-explicit-selection', text: selectedBody, status: 'deferred',
+    execution: 'immediate', runId, promptCondition: null, awaitingExplicitSend: true, origin: 'manual',
+    directInputBinding: blocked.directInputBinding, directInputControl: blocked.directInputControl }
+   const cold = { ...recovered, operationId: 'untouched-recovered-input', text: 'Untouched recovered body' }
+   for (const entry of [recovered, cold])
+    await win.webContents.executeJavaScript(`waitProof.retainEntry(${JSON.stringify(sid)},${JSON.stringify(entry)})`)
+   assert.equal((await rpc.call('message.pending.send', { agentSessionId: sid, pendingId: recovered.operationId })).disposition, 'unconfirmed')
+
+   const params = { agentSessionId: sid, pendingId: stoppedId }
+   const cliEnv = { ...process.env }; delete cliEnv.AGENTMUX_AGENT_CAPABILITY; delete cliEnv.AGENTMUX_AGENT_SESSION_ID
+   const child = spawn(process.env.AGENTMUX_RECEIPT_NODE, [cli, '--endpoint', 'unix:' + endpoint.path, 'message', 'pending', 'stop',
+    '--session', sid, '--pending-id', stoppedId], { env: cliEnv, stdio: ['ignore', 'pipe', 'pipe'] })
+   let stopOut = '', stopError = ''
+   child.stdout.on('data', data => stopOut += data); child.stderr.on('data', data => stopError += data)
+   const exit = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', (code, signal) => resolve({ code, signal })) })
+   assert.deepEqual(exit, { code: 0, signal: null }, stopError || stopOut)
+   const stopped = JSON.parse(stopOut).result
+   assert.equal(stopped.changed, true)
+   assert.equal(stopped.message.storageWait, 'stopped')
+   assert.equal(stopped.message.delivery, 'not-submitted')
+   assert.equal(stopped.message.text, stoppedBody)
+   assert.deepEqual(await rpc.call('message.pending.stop', params), { ...stopped, changed: false })
+   const requestsAtStop = storageRequests.length
+   storageWritable = true
+   const selectedKey = { ...key, submissionId: recovered.operationId }
+   const selectedReceipt = await eventual(() => client.inspectAgentInput({ key: selectedKey }), result => result?.status === 'terminal-confirmed')
+   assert.equal(selectedReceipt.key.submissionId, recovered.operationId)
+   await pause(1_100)
+   assert.equal(storageRequests.length, requestsAtStop)
+   assert.equal(await client.inspectAgentInput({ key: { ...key, submissionId: stoppedId } }), null)
+   assert.equal(await client.inspectAgentInput({ key: { ...key, submissionId: cold.operationId } }), null)
+   assert.deepEqual(raw, [`\x1b[200~${originalBody}\x1b[201~`, '\r', `\x1b[200~${selectedBody}\x1b[201~`, '\r'])
+   runtime.submitPrompt = submitOriginal; runtime.callOriginalCore = originalCoreCall
+   proof.cases.push({ name: 'compiled-CLI-stops-current-first-save-wait-and-releases-selected-recovered-input',
+    stoppedPending, stopped, selectedReceipt, pending: (await listed()).messages, runtimeWrites: raw })
    assert.deepEqual(proof.unhandled, []); proof.passed = true
    return
   }

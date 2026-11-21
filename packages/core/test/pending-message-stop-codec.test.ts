@@ -10,6 +10,21 @@ it('retains the exact typed stop request and stopped pending result through stri
   expect(rpcControlRequest('message.pending.stop', params)).toMatchObject({ operation: 'message.pending.stop', ...params })
   expect(parseRpcControlResult('message.pending.stop', result, params)).toEqual(result)
 })
+it('reports producer-owned first-save wait and Stop without inventing a Core waiting reference', () => {
+  const { preparationWait: _wait, ...base } = message
+  const waiting = { ...base, storageWait: 'waiting', editable: false }
+  const stopped = { ...base, storageWait: 'stopped' }
+  expect(parseRpcControlResult('message.pending.ls', { agentSessionId: params.agentSessionId, messages: [waiting] },
+    { agentSessionId: params.agentSessionId })).toMatchObject({ messages: [waiting] })
+  for (const changed of [true, false]) {
+    const receipt = { ...result, changed, message: stopped }
+    expect(parseRpcControlResult('message.pending.stop', receipt, params)).toEqual(receipt)
+  }
+  for (const unexpected of [waiting, { ...stopped, phase: 'submitting', editable: false },
+    { ...stopped, delivery: 'unconfirmed', editable: false }, { ...stopped, preparationWait: message.preparationWait }]) {
+    expect(() => parseRpcControlResult('message.pending.stop', { ...result, message: unexpected }, params)).toThrow()
+  }
+})
 it.each([
   { ...params, runId: 'another-run' }, { ...params, caller: 'forged' }, { ...params, pendingId: '' }
 ])('rejects extra or ambiguous stop target facts: %j', input => {

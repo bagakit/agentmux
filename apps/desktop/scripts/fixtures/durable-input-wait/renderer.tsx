@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client'
+import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import { api } from '../../../src/renderer/src/lib/api'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { AgentSessionComposer } from '../../../src/renderer/src/components/AgentSessionComposer'
@@ -7,6 +8,7 @@ import { DesktopClientUiProvider } from '../../../src/renderer/src/components/De
 import '../../../src/renderer/src/styles/index.css'
 
 let disposeStartup: (() => void) | undefined
+const unmountTheme = mountThemeRuntime(window, { appAppearance: 'dark' })
 const root = createRoot(document.querySelector('#composer')!)
 const noticeRoot = createRoot(document.querySelector('#notices')!)
 const observedErrors: any[] = []
@@ -22,6 +24,7 @@ Object.assign(window, { waitProof: {
     root.render(<DesktopClientUiProvider><AgentSessionComposer sessionId={session.id} /></DesktopClientUiProvider>)
     noticeRoot.render(<GlobalSystemNotices />)
   },
+  appearance(appAppearance: 'light' | 'dark') { return updateThemeSelection({ appAppearance }).applied },
   draft(sid: string, body: string) { useAppStore.getState().setAgentComposerDraft(sid, body) },
   draftSnapshot(sid: string) {
     const field = document.querySelector<HTMLElement>('#composer .composer__editor [contenteditable]')
@@ -49,5 +52,5 @@ Object.assign(window, { waitProof: {
   stop(sid: string, operationId: string) { return useAppStore.getState().cancelAgentSteerPreparation(sid, operationId) },
   exactControl(request: any) { return useAppStore.getState().executeControl(request) },
   raw(control: any) { return api.sessions.write(control, 'original raw bytes', 'user') },
-  dispose() { root.unmount(); noticeRoot.unmount(); disposeStartup?.() }
+  dispose() { root.unmount(); noticeRoot.unmount(); unmountTheme(); disposeStartup?.() }
 } })

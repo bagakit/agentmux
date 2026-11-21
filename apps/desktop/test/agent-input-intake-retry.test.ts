@@ -86,7 +86,10 @@ it('reaches its first save without a separate receipt read and continues the sam
   await vi.advanceTimersByTimeAsync(2_100)
   expect(submit).toHaveBeenCalledTimes(3)
   expect(submit.mock.calls[0]?.slice(0, 4)).toEqual([session.control, originalBody, 'selected', selected().directInputBinding])
-  expect(submit.mock.calls).toEqual(Array(3).fill(submit.mock.calls[0]))
+  const [first, ...retries] = submit.mock.calls
+  const continued = [...first!]
+  continued[4] = { ...first![4], resumeOriginalSave: true }
+  expect(retries).toEqual([continued, continued])
   expect(inspect).not.toHaveBeenCalled()
   expect(selected().inputReceipt).toEqual(inputWaiting())
   expect(isAgentInputIntakeWaiting(sessionId, selected())).toBe(false)
@@ -132,7 +135,8 @@ it('resumes the held original when its observation returns', async () => {
   useAppStore.setState({ sessions: [agent(originalRun)] })
   await vi.advanceTimersByTimeAsync(2_000)
   expect(submit).toHaveBeenCalledTimes(2)
-  expect(submit.mock.calls[0]).toEqual(submit.mock.calls[1])
+  expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]!.map((value, index) =>
+    index === 4 ? { ...submit.mock.calls[0]![4], resumeOriginalSave: true } : value))
   expect(selected().inputReceipt).toEqual(inputWaiting())
 })
 
@@ -145,7 +149,8 @@ it('an explicit Send can continue the same original before the next scheduled wa
   expect(await send()).toBe('unconfirmed')
   expect(await send()).toBe('unconfirmed')
   expect(submit).toHaveBeenCalledTimes(2)
-  expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0])
+  expect(submit.mock.calls[1]).toEqual(submit.mock.calls[0]!.map((value, index) =>
+    index === 4 ? { ...submit.mock.calls[0]![4], resumeOriginalSave: true } : value))
   expect(selected().inputReceipt).toEqual(inputWaiting())
   await vi.advanceTimersByTimeAsync(20_000)
   expect(submit).toHaveBeenCalledTimes(2)
@@ -153,21 +158,53 @@ it('an explicit Send can continue the same original before the next scheduled wa
 
 it('stops only the waiting original and lets an already selected message continue', async () => {
   vi.useFakeTimers()
-  seedOriginalIntake()
+  const session = seedOriginalIntake()
+  const inspect = vi.spyOn(api.sessions, 'inspectInput').mockResolvedValue(null)
   const submit = vi.mocked(api.sessions.submitPrompt)
   submit.mockRejectedValueOnce(unsavedIntake()).mockResolvedValueOnce(inputWaiting('following'))
   expect(await send()).toBe('unconfirmed')
-  expect(isAgentInputIntakeWaiting(sessionId, selected())).toBe(true)
-  expect(useAppStore.getState().enqueueAgentSteer(sessionId, 'A later explicit input', undefined, 'following', 'manual', undefined,
-    { execution: 'immediate' })).toBe(true)
+  const retained = { runId: originalRun, directInputControl: session.control,
+    directInputBinding: { expectedRun: session.control.run, admissionIntent: { kind: 'manual-actor' as const } },
+    status: 'deferred' as const, awaitingExplicitSend: true as const, promptCondition: null, origin: 'manual' as const }
+  useAppStore.setState({ agentSteerQueues: { [sessionId]: [selected(),
+    { ...retained, operationId: 'following', text: 'An explicitly selected recovered input' },
+    { ...retained, operationId: 'unselected', text: 'An unselected recovered input' }] } })
   expect(await useAppStore.getState().sendQueuedAgentSteer(sessionId, 'following')).toBe('unconfirmed')
   expect(submit).toHaveBeenCalledOnce()
+  expect(inspect).not.toHaveBeenCalled()
 
-  expect(await useAppStore.getState().cancelAgentSteerPreparation(sessionId, 'selected')).toBe(true)
+  const list = () => useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'list-storage-wait',
+    operation: 'message.pending.ls', agentSessionId: sessionId })
+  const stop = () => useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'stop-storage-wait',
+    operation: 'message.pending.stop', agentSessionId: sessionId, pendingId: 'selected' })
+  await expect(list()).resolves.toMatchObject({ messages: [{ pendingId: 'selected', storageWait: 'waiting', delivery: 'not-submitted', editable: false },
+    { pendingId: 'following', editable: false }, { pendingId: 'unselected', editable: true }] })
+  await expect(stop()).resolves.toMatchObject({ changed: true, message: { pendingId: 'selected', storageWait: 'stopped', delivery: 'not-submitted' } })
+  await expect(stop()).resolves.toMatchObject({ changed: false, message: { pendingId: 'selected', storageWait: 'stopped' } })
   await vi.advanceTimersByTimeAsync(20_000)
-  expect(selected()).toMatchObject({ text: originalBody, awaitingExplicitSend: true, errorCode: 'AGENT_INPUT_INTAKE_RETRYABLE' })
+  expect(selected()).toMatchObject({ text: originalBody, awaitingExplicitSend: true, inputIntakeStopped: true, errorCode: 'AGENT_INPUT_INTAKE_RETRYABLE' })
   expect(isAgentInputIntakeWaiting(sessionId, selected())).toBe(false)
+  expect(inspect).toHaveBeenCalledExactlyOnceWith(session.control, inputWaiting('following').key)
   expect(submit.mock.calls.map(call => call[2])).toEqual(['selected', 'following'])
+})
+
+it('does not report a stopped first-save wait while its retry can still commit', async () => {
+  vi.useFakeTimers()
+  seedOriginalIntake()
+  let resolveRetry!: (receipt: AgentInputSubmissionReceipt) => void
+  vi.mocked(api.sessions.submitPrompt).mockRejectedValueOnce(unsavedIntake()).mockImplementationOnce(() =>
+    new Promise(resolve => { resolveRetry = resolve }))
+  expect(await send()).toBe('unconfirmed')
+  await vi.advanceTimersByTimeAsync(1_100)
+  await expect(send()).rejects.toMatchObject({ code: 'AGENT_PROMPT_SUBMISSION_BUSY' })
+  expect(selected().awaitingExplicitSend).toBeUndefined()
+  const stop = useAppStore.getState().executeControl({ schemaVersion: 5, requestId: 'stop-inflight',
+    operation: 'message.pending.stop', agentSessionId: sessionId, pendingId: 'selected' })
+  await expect(stop).rejects.toMatchObject({ code: 'CONTROL_REQUEST_CONFLICT' })
+  expect(selected().inputIntakeStopped).toBeUndefined()
+  resolveRetry(inputWaiting())
+  await vi.advanceTimersByTimeAsync(0)
+  expect(selected().inputReceipt).toEqual(inputWaiting())
 })
 
 it('restores the unsaved original without restoring this producer’s send authority', async () => {
