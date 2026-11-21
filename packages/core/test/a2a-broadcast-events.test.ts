@@ -135,10 +135,14 @@ describe('original A2A broadcast and participant events', () => {
       await h.inner.registry.load('local')
       const inventories = vi.spyOn(h.client, 'readAgentSessions'), cachedInventories = vi.spyOn(h.client, 'agentSessions')
       const reads = vi.spyOn(h.client, 'readAgentSession')
-      const result = await h.rpc.call('agent.broadcast', { operationId: 'broadcast-point-reads', recipientSessionIds: ['recipient', 'stranger', 'recip'], text: 'Only exact IDs' })
+      const requestedIds = ['recipient', 'stranger', 'recip']
+      const result = await h.rpc.call('agent.broadcast', { operationId: 'broadcast-point-reads', recipientSessionIds: requestedIds, text: 'Only exact IDs' })
       expect(result.targets.map(target => [target.agentSessionId, target.outcome])).toEqual([['recip', 'not-applied'], ['recipient', 'saved'], ['stranger', 'saved']])
       expect(inventories).not.toHaveBeenCalled(); expect(cachedInventories).not.toHaveBeenCalled()
-      expect(reads.mock.calls.every(([id]) => ['recipient', 'stranger', 'recip'].includes(id))).toBe(true)
+      const readIds = reads.mock.calls.map(([id]) => id)
+      expect(readIds).toEqual(expect.arrayContaining(requestedIds))
+      // Public ingress also point-reads the original caller to bind its local authority.
+      expect(readIds.filter(id => id !== 'caller' && !requestedIds.includes(id))).toEqual([])
       expect(h.inner.kernel.input).not.toHaveBeenCalled()
     } finally { await h.close() }
   })
