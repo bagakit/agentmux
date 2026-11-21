@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { once } = require('node:events')
-const { writeFile } = require('node:fs/promises')
+const { readFile, writeFile } = require('node:fs/promises')
 const [work, url, socketPath, direct, stateDirectory] = process.argv.slice(2)
 const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
 app.setPath('userData', join(work, 'profile'))
@@ -373,12 +373,52 @@ async function exercise() {
       }
       return
     }
+    const originalAgent = "document.body.innerText.includes('Original device agent')"
+    const editor = "document.querySelector('[aria-label=\"Message Agent\"]')"
+    const draft = 'Retained explicit Gateway draft'
+    const hasDraft = `Object.keys(localStorage).some(key => localStorage.getItem(key).includes(${JSON.stringify(draft)}))`
+    await waitFor(originalAgent, 'original Gateway Session')
+    if (!await ev(editor)) await clickText('Original device agent')
+    await waitFor(`Boolean(${editor})`, 'original explicit composer')
+    await ev(`(${editor}.focus(), document.execCommand('insertText', false, ${JSON.stringify(draft)}))`)
+    await waitFor(hasDraft, 'original explicit draft')
+
+    window.destroy()
+    const command = join(stateDirectory, 'workface-stall-command')
+    await writeFile(command, 'explicit', { mode: 0o600 })
+    await open()
+    window = existingMeshDeviceWindow(url)
+    await waitFor(`window.readOriginalNodeLocation(crypto.randomUUID()).then(result => result?.location?.source === 'node', () => false)`,
+      'independent authorized short RPC on the waiting explicit reader')
+    const focusExplicit = window.focus.bind(window)
+    let explicitFocusRequests = 0
+    window.focus = () => { explicitFocusRequests++; focusExplicit() }
+    const opening = { expectedRuntimeId: qualifications.runtimeId, deviceLinks: [directLink, url] }
+    const openDefault = () => openRemoteView({}, opening, join(work, 'mobile'))
+    const ready = await openDefault()
+    assert.deepEqual(ready, { runtimeId: qualifications.runtimeId, link: directLink },
+      'default opening must use the ready alternate while the explicit Gateway reader has no first state')
+    assert.equal(explicitFocusRequests, 0, 'default opening must leave the unconfirmed explicit window alone')
+    const alternate = existingMeshDeviceWindow(directLink)
+    assert.deepEqual(ids().toSorted(), [window.id, alternate.id].toSorted(), 'default opening retains the waiting explicit Gateway window')
+    assert.equal(await ev(hasDraft), true, 'the waiting explicit window retains its draft')
+    const firstState = (await readFile(join(stateDirectory, 'workface-stall-events.jsonl'), 'utf8')).trim().split('\n').map(JSON.parse)
+    assert.deepEqual(firstState.map(({ phase, hold }) => [phase, hold]), [['explicit', true]], 'the original first state stayed withheld throughout default opening')
+    alternate.destroy()
+
+    await writeFile(command, 'release-explicit', { mode: 0o600 })
+    await waitFor(liveWorkface(new URL(url).host), 'explicit Gateway admission after its original first state arrives')
+    await waitFor(originalAgent, 'original Session after releasing the first state')
+    if (!await ev(editor)) await clickText('Original device agent')
+    await waitFor(`${editor}?.innerText === ${JSON.stringify(draft)}`, 'original explicit draft after admission')
+
     let attemptedLan = false
     partition.webRequest.onBeforeRequest({ urls: ['ws://' + directOffer.relay.endpoint + '/*'] }, () => { attemptedLan = true })
     try {
-      const receipt = await openRemoteView({}, { expectedRuntimeId: qualifications.runtimeId, deviceLinks: [directLink, url] }, join(work, 'mobile'))
+      const receipt = await openDefault()
       assert.deepEqual(receipt, { runtimeId: qualifications.runtimeId, link: url })
       assert.deepEqual(ids(), [window.id], 'default opening must reuse the authorized explicit Gateway window')
+      assert.equal(explicitFocusRequests, 1, 'default opening must focus the same explicit window once its reader is confirmed')
       assert.equal(attemptedLan, false)
       console.log('Remote View focused the existing authorized Gateway window')
     } finally { partition.webRequest.onBeforeRequest(null) }

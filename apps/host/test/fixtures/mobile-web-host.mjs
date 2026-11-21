@@ -59,30 +59,50 @@ if (process.env.REMOTE_VIEW_FIRST_STATE_TEST === '1') {
   const command = join(root, 'workface-stall-command')
   const readPhase = () => existsSync(command) ? readFileSync(command, 'utf8') : undefined
   const open = host.server.openAuthenticatedFrames.bind(host.server)
-  let heldPhase, closeObserved
+  let heldPhase, closeObserved, releaseExplicit
   watchFile(command, { persistent: false, interval: 50 }, () => {
-    if (readPhase() !== 'warm') return
+    const phase = readPhase()
+    if (phase === 'release-explicit') {
+      const resume = releaseExplicit
+      releaseExplicit = undefined
+      resume?.()
+    }
+    if (phase !== 'warm') return
     const close = closeObserved
     closeObserved = undefined
     close?.()
   })
   host.server.openAuthenticatedFrames = options => {
     let phase, hold, request, header
+    const delayedEvents = []
     const frames = open({ ...options, send: async frame => {
       if (request && frame.id === request.id) header = frame.result?.initial
       const first = frame.params?.method === 'runtime.events' && frame.params.sequence === 1
-      if (phase && first) {
-        appendFileSync(join(root, 'workface-stall-events.jsonl'), JSON.stringify({ phase, hold, header,
+      if (phase && first && (phase !== 'explicit' || hold)) {
+        const log = hold => appendFileSync(join(root, 'workface-stall-events.jsonl'), JSON.stringify({ phase, hold, header,
           consumerId: request.params.consumerId, fence: request.params.fence }) + '\n', { mode: 0o600 })
+        log(hold)
+        if (hold && phase === 'explicit') releaseExplicit = () => {
+          void (async () => {
+            for (const event of delayedEvents) await options.send(event)
+            delayedEvents.length = 0
+            hold = false
+            log(false)
+          })().catch(options.close)
+        }
         if (!hold) closeObserved = options.close
       }
-      if (hold && frame.params?.method === 'runtime.events') return
+      if (hold && frame.params?.method === 'runtime.events') {
+        if (phase === 'explicit') delayedEvents.push(frame)
+        return
+      }
       await options.send(frame)
     } })
     return { ...frames, receive: async frame => {
       if (frame.method === 'runtime.events') {
         request = frame
-        phase = readPhase()
+        const current = readPhase()
+        phase = current === 'release-explicit' ? undefined : current
         hold = Boolean(phase && phase !== heldPhase)
         if (hold) heldPhase = phase
       }

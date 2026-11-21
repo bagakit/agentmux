@@ -26,16 +26,28 @@ const cleanups = []
 const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
 assert(!scope || ['window-reuse', 'opening-budget', 'opening-unavailable', 'first-state-stall', 'live-continuity', 'authority', 'signed-route'].includes(scope), 'Unknown Remote View proof scope')
 const needsNativeRoundTrip = !scope || scope === 'authority'
+const mutant = process.env.AGENTMUX_REMOTE_VIEW_MUTANT
+const ignoreExplicitFirstState = mutant === 'ignore-explicit-first-state'
+assert(!ignoreExplicitFirstState || scope === 'window-reuse', 'Explicit first-state mutation needs the window reuse proof')
+let mutated = false
 let failed
 try {
   await symlink(join(root, 'packages/core/node_modules'), join(work, 'node_modules'), 'dir')
-  if (scope === 'live-continuity' || scope === 'signed-route') {
+  if (scope === 'live-continuity' || scope === 'signed-route' || ignoreExplicitFirstState) {
     const { build: buildMobile } = await import(pathToFileURL(join(dirname(vite), 'dist/node/index.js')).href)
     const viewer = join(mobile, 'src/terminal/MobileTerminalViewer.tsx')
+    const deviceLocation = join(mobile, 'src/connection/desktop-device-location.ts')
     let observed = false
     await buildMobile({ root: mobile, build: { outDir: join(work, 'mobile') }, plugins: [{
-      name: 'original-terminal-buffer-proof', enforce: 'pre',
+      name: 'remote-view-renderer-proof', enforce: 'pre',
       transform(source, id) {
+        if (ignoreExplicitFirstState) {
+          if (id !== deviceLocation) return
+          const anchor = "observation.state === 'ready' && observation.hasSnapshot &&"
+          assert.equal(source.split(anchor).length, 2, 'The mutation needs one actual explicit reader admission check')
+          mutated = true
+          return source.replace(anchor, 'true &&')
+        }
         if (id !== viewer) return
         const anchor = 'canvas.open(container.current)'
         assert.equal(source.split(anchor).length, 2, 'The actual terminal buffer needs one observation seam')
@@ -53,14 +65,13 @@ try {
           } })`)
       }
     }] })
-    assert.equal(observed, true, 'The real Renderer must load the original terminal buffer observation')
+    if (!ignoreExplicitFirstState) assert.equal(observed, true, 'The real Renderer must load the original terminal buffer observation')
   } else {
     const builder = spawn(process.execPath, [join(dirname(vite), 'bin/vite.js'), 'build', '--outDir', join(work, 'mobile')], { cwd: mobile, stdio: 'inherit' })
     assert.equal((await once(builder, 'exit'))[0], 0, 'Actual device client build')
   }
   const snapshot = await loadMobileSnapshot(join(work, 'mobile'))
   assert(!snapshot.files.has('device.html'), 'The private local document stays outside Web service')
-  const mutant = process.env.AGENTMUX_REMOTE_VIEW_MUTANT
   const mutations = {
     'primary-only': ['links: links.map(link => link.url)', 'links: [links[0]!.url]'],
     'no-window-reuse': ['const reused = findDeviceWorkface(observed, opening, signal)', 'const reused = Promise.resolve(null)'],
@@ -72,11 +83,10 @@ try {
     'drop-unavailable-stages': ['failures: error.failures', 'failures: []'],
     'drop-deadline-stages': ['new RemoteViewOpeningUnavailable(openingTimeout, failures)', 'new RemoteViewOpeningUnavailable(openingTimeout, [])'],
   }
-  assert(!mutant || Object.hasOwn(mutations, mutant), 'Unknown Remote View mutant')
-  let mutated = false
+  assert(!mutant || ignoreExplicitFirstState || Object.hasOwn(mutations, mutant), 'Unknown Remote View mutant')
   await build({ entryPoints: [join(root, 'apps/desktop/src/main/mesh-device-window.ts'), join(root, 'apps/desktop/src/main/remote-host-view.ts'), join(root, 'packages/core/src/public-rpc-client.ts')], bundle: true, platform: 'node', format: 'esm',
     external: ['electron'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module'; const require = fixtureRequire(import.meta.url);" }, entryNames: '[name]', outExtension: { '.js': '.mjs' }, outdir: join(work, 'main'),
-    plugins: mutant ? [{ name: 'remote-view-main-mutation', setup(builder) {
+    plugins: mutant && !ignoreExplicitFirstState ? [{ name: 'remote-view-main-mutation', setup(builder) {
       const filter = mutant === 'ignore-signed-reader-scope' || mutant === 'merge-signed-input-scopes'
         ? /\/remote-host-view\.ts$/ : /\/mesh-device-window\.ts$/
       builder.onLoad({ filter }, async ({ path }) => {
@@ -87,11 +97,12 @@ try {
         return { contents: source.replace(anchor, replacement), loader: 'ts', resolveDir: dirname(path) }
       })
     } }] : [] })
-  assert(!mutant || mutated, 'The actual Main opening path must load the mutation')
+  assert(!mutant || mutated, 'The actual opening path must load the mutation')
 
   await build({ entryPoints: [join(root, 'apps/desktop/src/preload/remote-view.ts')], bundle: true, platform: 'node', format: 'cjs',
     external: ['electron'], outfile: join(work, 'preload/remote-view.cjs') })
-  const device = await mobileWebFixture({ nativeRecord: true, firstStateStallTest: scope === 'first-state-stall', liveContinuityTest: scope === 'live-continuity' })
+  const device = await mobileWebFixture({ nativeRecord: true,
+    firstStateStallTest: scope === 'first-state-stall' || scope === 'window-reuse', liveContinuityTest: scope === 'live-continuity' })
   cleanups.push(device.close)
   const gateway = await headlessFixture({ cli: true })
   cleanups.push(gateway.cleanup)
@@ -268,13 +279,14 @@ try {
       throw error
     })
   const [exitCode] = await exited
-  if (scope === 'first-state-stall') {
+  if (scope === 'first-state-stall' || scope === 'window-reuse') {
     const { owner } = await source.call('runtime.owner.identity', {})
     const serialized = await readFile(join(device.native.env.AGENTMUX_STATE_DIRECTORY, 'workface-stall-events.jsonl'), 'utf8').catch(() => '')
     const events = serialized.trim().split('\n').filter(Boolean).map(JSON.parse)
     console.log('Remote View workface observations', JSON.stringify(events.map(({ phase, hold, consumerId }) => ({ phase, hold, consumerId }))))
     assert.equal(exitCode, 0, 'Device window did not finish the original workface handover')
-    assert.deepEqual(events.map(({ phase, hold }) => [phase, hold]), [['cold', true], ['cold', false], ['warm', true], ['warm', false]])
+    assert.deepEqual(events.map(({ phase, hold }) => [phase, hold]), scope === 'window-reuse'
+      ? [['explicit', true], ['explicit', false]] : [['cold', true], ['cold', false], ['warm', true], ['warm', false]])
     assert.equal(new Set(events.map(event => event.consumerId)).size, 1)
     for (const { header, fence } of events) {
       assert.equal(header.owner.runtimeId, owner.runtimeId)
@@ -282,10 +294,13 @@ try {
       assert.equal(typeof header.transferId, 'string')
       assert.deepEqual(fence, { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId })
     }
+    if (scope === 'window-reuse') assert.equal(events[0].header.transferId, events[1].header.transferId)
     const inspection = await source.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: device.session.agentSessionId } })
     assert.equal(inspection.status.run.runId, device.session.run.runId)
     assert.equal(inspection.status.run.state, 'running')
-    console.log('Remote View cold and warm first-state handover retained the original consumer and Native Run')
+    console.log(scope === 'window-reuse'
+      ? 'Remote View explicit first-state admission retained the original consumer and Native Run'
+      : 'Remote View cold and warm first-state handover retained the original consumer and Native Run')
   }
   assert.equal(exitCode, 0, 'Device window did not finish the original task and recovery')
   if (signedRoute) {
