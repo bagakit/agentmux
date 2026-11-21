@@ -76,7 +76,7 @@ A 的三种触发共用选区这一个数据源，所以它们同时失效时，
 **判别**：用户没有任何复制动作，系统剪贴板却变了。
 
 **当前机制**：
-- [terminal-capability-replies.ts](../../apps/desktop/src/renderer/src/lib/terminal-capability-replies.ts): `installTerminalOscHandlers` 同时安装 OSC 10/11 颜色查询与 OSC 52，两者共用一个 `isReplaying()` 闸。TerminalView 传入的判据是 `replayingContinuation || historicalOutputDepth > 0`，重放留存输出时既不回答颜色查询，也不写剪贴板。
+- [terminal-capability-replies.ts](../../apps/desktop/src/renderer/src/lib/terminal-capability-replies.ts) 用同一个 `isReplaying()` 判别 OSC 10/11 颜色查询和 OSC 52 的实时动作。TerminalView 使用 `replayingContinuation || historicalOutputDepth > 0`。历史中的 OSC 52 由 handler 消费，只有实时帧进入剪贴板载荷解码。
 - 只写不读：解析模块只产出文本，52 的 handler 拿不到 `sendInput`，读形式 `52;c;?` 在结构上无法回送字节。
 - base64 严格解码；空载荷与纯空白载荷不写，防止静默清空剪贴板；选区白名单 `{c, s, ''}`，不接 X11 primary。
 - 整帧上限 `TERMINAL_OSC_CLIPBOARD_MAX_PAYLOAD`（当前 128 KiB），在切分选区之前判断。
