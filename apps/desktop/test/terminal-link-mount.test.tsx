@@ -73,6 +73,7 @@ import { useAppStore } from '../src/renderer/src/store.js'
 import { terminalResourceOwnerCounts } from '../src/renderer/src/lib/terminal-resource-owners.js'
 import { WorkbenchPresentationContext, type WorkbenchPresentation } from '../src/renderer/src/lib/workbench-presentation.js'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs.js'
+import { moveSessionViewToWorkspace } from '../src/renderer/src/lib/move-session-view.js'
 import * as sessionLinkOpening from '../src/renderer/src/lib/session-link-opening.js'
 import * as navigation from '../src/renderer/src/lib/workbench-navigation-catalog.js'
 import type { RuntimeEvent, SessionSnapshot } from '../src/shared/contracts.js'
@@ -795,6 +796,32 @@ describe('mounted Terminal link exits', () => {
     await act(async () => file.activate(pointer(), file.text))
     expect(openFile).toHaveBeenCalledOnce()
     expect(reportError).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('registered file Workspace changed') }))
+  })
+
+  it('keeps original local Terminal file actions after moving the display to SSH', async () => {
+    const state = useAppStore.getState(), config = state.config!
+    const remote = { id: 'remote-display', hostId: 'remote', kind: 'folder' as const, name: 'SSH display', path: session.workspacePath + '-remote' }
+    const moved = moveSessionViewToWorkspace({ tabs: state.tabs, layouts: state.layouts, sessionId: session.id,
+      regionId: origin.regionId, targetWorkspaceId: remote.id, workspaceIds: [origin.workspaceId, remote.id],
+      mint: { tabId: 'moved-tab', regionId: 'moved-region', tabGroupId: 'remote-group' } })
+    if (moved.kind !== 'moved') throw new Error('The original Terminal display must move')
+    const movedOrigin = { ...moved.target, tabGroupId: 'remote-group' }
+    await act(async () => {
+      useAppStore.setState({ tabs: moved.tabs, layouts: moved.layouts, config: { ...config,
+        hosts: [...config.hosts, { id: 'remote', kind: 'ssh', label: 'Remote host', hostname: 'fixture' }],
+        workspaces: [...config.workspaces, remote] } })
+      root.render(<TerminalView session={session} themeId="graphite" interactiveResize={false} linkOrigin={movedOrigin} autoFocus={false} />)
+    })
+    const artifact = await fileLink('release/Example.dmg')
+    await act(async () => artifact.activate(pointer(), artifact.text))
+    expect(api.files.openSystem).toHaveBeenCalledExactlyOnceWith({ kind: 'workspace', workspaceId: origin.workspaceId, path: 'release/Example.dmg' })
+    expect(useAppStore.getState().sessions[0]).toBe(session)
+    expect(renderer.Terminal.instances).toEqual([terminal])
+
+    await act(async () => useAppStore.setState(current => ({ config: { ...current.config!, workspaces: [remote] } })))
+    await act(async () => artifact.activate(pointer(), artifact.text))
+    expect(api.files.openSystem).toHaveBeenCalledOnce()
+    expect(reportError).toHaveBeenCalled()
   })
 
   it('file primary retains editor/system seam, while right-button and drag do not open', async () => {
