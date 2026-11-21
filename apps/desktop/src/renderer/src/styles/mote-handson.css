@@ -18,6 +18,9 @@
 }
 .mote-handson-threads__bar h3, .mote-handson-thread__header h3 { margin: 0; color: var(--text); }
 .mote-handson-threads__bar h3 { font-size: var(--fs-title); font-weight: 600; }
+.mote-handson-threads__empty { padding-block: var(--sp-6); color: var(--text-2); font-size: var(--fs-body); line-height: var(--lh-body); }
+.mote-handson-threads__empty strong { color: var(--text); font-weight: 600; }
+.mote-handson-threads__empty p { margin: var(--sp-1) 0 0; }
 .mote-handson-threads__list, .mote-handson-origins ul { display: grid; gap: var(--sp-2); list-style: none; margin: 0; padding: 0; }
 .mote-handson-thread-row {
   inline-size: 100%;
@@ -52,6 +55,10 @@
 .mote-handson-create__fields > label:not(:first-child) { margin-top: var(--sp-2); }
 .mote-handson-create__fields > label { color: var(--text-2); font-size: var(--fs-body); font-weight: 550; }
 .mote-handson-create__fields > p { margin: 0; color: var(--text-2); }
+.mote-handson-create__directory { display: flex; align-items: baseline; gap: var(--sp-2); min-inline-size: 0; font-size: var(--fs-meta); }
+.mote-handson-create__directory > span { flex: none; }
+.mote-handson-create__directory > code { min-inline-size: 0; overflow-wrap: anywhere; }
+.mote-handson-create__fields > .mote-handson-create__reselect { padding: var(--sp-2); border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-meta); }
 .mote-handson-create__fields > :is(input, textarea, .selection-field) { min-inline-size: 0; width: 100%; }
 .mote-handson-create__fields textarea { resize: vertical; }
 .mote-handson-create .mote-handson-create__actions { margin: 0; justify-content: end; padding: var(--sp-4) var(--sp-5); border-block-start: 1px solid var(--line-soft); }
@@ -59,3 +66,10 @@
 .mote-handson-origins li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); padding-block: var(--sp-2); }
 .mote-handson-origins li > span { display: grid; gap: var(--sp-1); min-inline-size: 0; overflow-wrap: anywhere; }
 .mote-handson-origins li small { color: var(--text-2); }
+.agent-region-header .agent-handson-return { min-width: 0; max-inline-size: min(18ch, 40%); block-size: 22px; min-block-size: 22px;
+  display: inline-flex; align-items: center; gap: var(--sp-1); pointer-events: auto;
+  vertical-align: middle; text-align: start; padding: 0 var(--sp-2); border: 0; border-radius: var(--radius-sm);
+  background: var(--surface-2); color: var(--text); font-size: var(--fs-meta); }
+.agent-handson-return > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-handson-return > svg { flex: none; }
+.agent-region-header .agent-handson-return:is(:hover, :focus-visible) { color: var(--text); background: var(--surface-3); }

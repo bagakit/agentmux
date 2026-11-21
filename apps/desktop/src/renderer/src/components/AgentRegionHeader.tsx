@@ -2,6 +2,7 @@ import { AgentWorkModeBadge } from './AgentWorkModeBadge'
 import { AgentOperationFeedback } from './AgentOperationFeedback'
 import { RegionCurrentDemand } from './RegionCurrentDemand'
 import { AgentConnections } from './AgentConnections'
+import { AgentHandsonOrigins } from './AgentHandsonOrigins'
 import { useAppStore } from '../store'
 import { sessionPresentationById } from '../lib/session-presentation'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
@@ -55,6 +56,7 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     return session?.kind === 'agent' ? session : undefined
   })
   const presentation = useContext(WorkbenchPresentationContext)
+  const selectedRegion = useAppStore(state => Boolean(regionId && state.workbenchSpaceSelection?.regionId === regionId))
   const promotion = useAgentPromotion(readOnly ? null : connectorSession, name, presentation.reference && regionId ? { ...presentation.reference, regionId } : undefined, regionId)
   const entries = useRegionMenuEntries()
   const active = useWorkbenchPresentationActive()
@@ -149,6 +151,9 @@ export function AgentRegionHeader({ name, executorLabel, sessionId, sessionKind,
     {connectorSession?.kind === 'agent' ? <AgentOperationFeedback compact subject={{ hostId: connectorSession.control.hostId, agentSessionId: connectorSession.control.agentSessionId, regionId }} /> : null}
     {readOnly ? <span className="agent-region-header__mode">Read-only</span> : null}
     {promotion.feedback}
+    {!readOnly && connectorSession?.control.hostId === 'local' && presentation.surface !== 'mote' ?
+      <AgentHandsonOrigins key={connectorSession.control.agentSessionId} hostId={connectorSession.control.hostId}
+        agentSessionId={connectorSession.control.agentSessionId} active={active && selectedRegion} compact /> : null}
     {recordDetails}
     {resultReview}
     {!readOnly && connectorSession?.kind === 'agent' ? <AgentConnections session={connectorSession} regionId={regionId} visible={active} /> : null}

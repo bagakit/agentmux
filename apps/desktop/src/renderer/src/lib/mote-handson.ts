@@ -27,6 +27,7 @@ export function handsonProjectChoices(state: ProjectFacts) {
     const project = projects.get(spaceId), zone = zones.get(zoneId)
     if (!project || !zone?.workspaceId || zone.hostId !== 'local') return []
     const hostId = zone.hostId
+    const executionName = zone.branch || workspaces.get(zone.workspaceId)?.name
     return [...new Set([zone.workspaceId, project.projectId!])].flatMap(displayWorkspaceId => {
       const workspace = workspaces.get(displayWorkspaceId)
       if (!workspace || (displayWorkspaceId === zone.workspaceId && workspace.hostId !== hostId)) return []
@@ -34,7 +35,8 @@ export function handsonProjectChoices(state: ProjectFacts) {
       const groupIds = groups.length ? groups.map(group => group.id) : displayWorkspaceId === zone.workspaceId ? [null] : []
       return groupIds.map((groupId, index) => {
         const value: Project = { spaceId, zoneId, displayWorkspaceId, groupId }
-        return { value, key: JSON.stringify(value), hostId, label: [project.name, workspace.name !== project.name && workspace.name,
+        return { value, key: JSON.stringify(value), hostId, label: [project.name, executionName !== project.name && executionName,
+          displayWorkspaceId !== zone.workspaceId && `显示在 ${workspace.name}`,
           groups.length > 1 && `分组 ${index + 1}`].filter(Boolean).join(' · '), description: zone.directoryPath ?? workspace.path }
       })
     })

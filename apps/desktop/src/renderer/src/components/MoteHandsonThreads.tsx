@@ -20,7 +20,7 @@ import '../styles/mote-handson.css'
 
 type Selection = { eventId: string; token: string; operationId: string }
 
-const threadStatus = { ready: '已关联', pending: '原请求待核对', unconfirmed: '结果尚未确认' } as const
+const threadStatus = { ready: '已关联', pending: '待检查', unconfirmed: '结果待确认', 'link-pending': '关联待确认', rejected: '未受理' } as const
 
 /** Handson's original record remains usable separately from the Mote's Main and Dispatch. */
 export function MoteHandsonThreads({ scope, target, active, requested, onOpenProject, onLeaveRequested }: {
@@ -30,6 +30,7 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
   const [records, setRecords] = useState<MoteHandsonThread[]>([])
   const [next, setNext] = useState<number | null>(null)
   const [selection, setSelection] = useState<string | null>(null)
+  const [listed, setListed] = useState(false)
   const [reading, setReading] = useState(false), [issue, setIssue] = useState('')
   const [continuing, setContinuing] = useState(false), [continuationIssue, setContinuationIssue] = useState('')
   const [create, setCreate] = useState(false)
@@ -41,6 +42,7 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
   const spaces = useAppStore(state => workbenchSelectionCatalog(state).spaces)
   const projectNames = useMemo(() => new Map(spaces.filter(space => space.kind === 'folder').map(space => [space.spaceId, space.name])), [spaces])
   const selected = records.find(record => record.operationId === selection)
+  const threads = records.filter(record => record.state !== 'rejected')
   useEffect(() => { live.current = true; return () => { live.current = false; ++readGeneration.current } }, [])
 
   function merge(fresh: MoteHandsonThread[]) {
@@ -48,7 +50,9 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
       const all = new Map(previous.map(record => [record.operationId, record]))
       for (const thread of fresh) {
         const prior = all.get(thread.operationId)
-        if (prior?.state !== 'ready' || thread.state === 'ready') all.set(thread.operationId, thread)
+        if (prior?.state === 'ready' || prior?.state === 'rejected') continue
+        if (prior?.agent && !thread.agent && (thread.state === 'pending' || thread.state === 'unconfirmed')) continue
+        all.set(thread.operationId, thread)
       }
       return [...all.values()].sort((left, right) => right.sequence - left.sequence)
     })
@@ -63,7 +67,7 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
       if (result.threads.some(record => !sameMotePreferencesTarget(record.target, target) || options.operationId && record.operationId !== options.operationId))
         throw new Error('读取结果与原 Mote 或 Thread 不一致。已读记录仍保留。')
       merge(result.threads)
-      if (!options.operationId) setNext(result.next)
+      if (!options.operationId) { setNext(result.next); setListed(true) }
       if (options.operationId && !result.threads.length) setIssue('这个 Handson Thread 暂未确认。可重读原请求。')
     } catch (error) { if (generation === readGeneration.current) setIssue(presentError(error)) }
     finally { if (generation === readGeneration.current) setReading(false) }
@@ -109,24 +113,29 @@ export function MoteHandsonThreads({ scope, target, active, requested, onOpenPro
         {selected ? <Button type="button" onClick={() => void copyMoteAddress({ spaceId: target.spaceId, eventId: handsonEvent(selected.operationId) }, useAppStore.getState().reportError)}>复制链接</Button> : null}
       </header>
       {selected ? <article className="mote-handson-thread" data-mote-work-thread={handsonEvent(selected.operationId)}>
-        <HandsonThreadDetail key={selected.operationId} thread={selected} project={projectNames.get(selected.project.spaceId) ?? '原项目'}
-          active={active} heading={heading} onOpenProject={onOpenProject} />
+        {selected.state === 'rejected' ? <h3 ref={heading} tabIndex={-1}>{selected.title}</h3> : <HandsonThreadDetail key={selected.operationId} thread={selected} project={projectNames.get(selected.project.spaceId) ?? '原项目'}
+          active={active} heading={heading} onOpenProject={onOpenProject} />}
         {selected.state !== 'ready' || selected.issue || issue || continuationIssue ? <div className="mote-handson-thread__service" role="status">
-          <span>{continuationIssue || issue || selected.issue || '原请求已记录。可核对或继续同一次操作。'}</span>
-          <div><Button type="button" disabled={reading} onClick={() => { setContinuationIssue(''); void read({ operationId: selected.operationId }) }}>核对原请求</Button>
-            {selected.state !== 'ready' ? <Button type="button" disabled={continuing} onClick={() => void continueOriginal(selected)}>{continuing ? '继续中…' : '继续原请求'}</Button> : null}</div>
+          <span>{continuationIssue || issue || (selected.state === 'rejected' ? '这次请求未受理。可以返回列表重新选择项目。'
+            : selected.state === 'link-pending' ? '项目 Agent 已创建，首条任务已接收。确认后即可保存 Thread 关联。'
+              : selected.agent ? '可以使用原会话。首条任务或 Thread 关联仍待确认。' : '创建结果待确认。检查状态只读取原请求，继续提交会沿用同一次请求。')}</span>
+          {selected.state !== 'rejected' ? <div><Button type="button" disabled={reading} onClick={() => { setContinuationIssue(''); void read({ operationId: selected.operationId }) }}>检查状态</Button>
+            {selected.state !== 'ready' ? <Button type="button" variant="primary" disabled={continuing} onClick={() => void continueOriginal(selected)}>{continuing ? '正在提交…' : selected.state === 'link-pending' ? '确认关联' : '继续原请求'}</Button> : null}</div> : null}
         </div> : null}
       </article> : <p className="mote-conversation__issue" role="status">{issue || '读取原 Handson Thread…'}{issue ? <Button type="button" onClick={() => void read({ operationId: selection })}>重读原 Thread</Button> : null}</p>}
     </> : <>
       <header className="mote-handson-threads__bar">
-        <h3>Handson</h3>
+        <h3>项目会话</h3>
         <div><Button type="button" ref={invoker} onClick={() => setCreate(true)}>{savedRequest ? '查看原 Handson 请求' : '新建 Handson Thread'}</Button></div>
       </header>
       {issue ? <p className="mote-conversation__issue" role="status">{issue}<Button type="button" disabled={reading} onClick={() => void read()}>重读</Button></p> : null}
-      {records.length ? <ul className="mote-handson-threads__list">{records.map(item => <li key={item.operationId}>
+      {threads.length ? <ul className="mote-handson-threads__list">{threads.map(item => <li key={item.operationId}>
         <HandsonThreadRow thread={item} project={projectNames.get(item.project.spaceId) ?? '原项目'}
           onOpen={() => { setContinuationIssue(''); setSelection(item.operationId) }} />
       </li>)}</ul> : null}
+      {!threads.length && !issue ? <div className="mote-handson-threads__empty" role="status">{listed ? <>
+        <strong>还没有项目会话</strong><p>在项目里启动 Agent，然后在这里继续同一段对话。</p>
+      </> : '正在读取项目会话…'}</div> : null}
       {next !== null ? <Button type="button" disabled={reading} onClick={() => void read({ before: next })}>更多 Handson Threads</Button> : null}
     </>}
     {active && create ? <MoteHandsonCreation scope={scope} target={target} onClose={() => setCreate(false)} onRecord={record} returnFocus={invoker.current} /> : null}
@@ -198,7 +207,15 @@ function HandsonThreadDetail({ thread, project, active, heading, onOpenProject }
     </header>
     {issue ? <p role="status" className="mote-conversation__issue">{issue}</p> : null}
     {locations ? <div className="mote-threads-panel__locations" role="group" aria-label="选择原项目窗口">
-      {locations.map((reference, index) => <Button type="button" key={JSON.stringify(reference)} onClick={() => void openProject(reference)}>项目位置 {index + 1}</Button>)}
+      {locations.map(reference => {
+        const state = useAppStore.getState()
+        const workspace = state.config?.workspaces.find(value => value.id === reference.displayWorkspaceId)
+        const tab = catalog.tabs.find(value => value.tabId === reference.tabId)
+        const groupNumber = (state.layouts[reference.displayWorkspaceId]?.groups.findIndex(group => group.id === reference.groupId) ?? -1) + 1
+        const regionNumber = (tab?.regionIds.indexOf(reference.regionId) ?? -1) + 1
+        const label = [workspace?.name ?? project, tab?.name, groupNumber > 0 && `分组 ${groupNumber}`, regionNumber > 0 && `区域 ${regionNumber}`].filter(Boolean).join(' · ')
+        return <Button type="button" key={JSON.stringify(reference)} onClick={() => void openProject(reference)}>{label}</Button>
+      })}
       <Button type="button" onClick={() => setLocations(null)}>取消</Button>
     </div> : null}
     {agent ? <MoteSessionConversation hostId={agent.hostId} agentSessionId={agent.agentSessionId} identity={handsonEvent(thread.operationId)} active={active} />

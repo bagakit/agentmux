@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { mintObjectId } from '@agentmux/core/object-id'
-import type { MoteHandsonOpen, MoteHandsonThread } from '@agentmux/core/mote-dialogue'
+import { sameHandsonProject, type MoteHandsonOpen, type MoteHandsonThread } from '@agentmux/core/mote-dialogue'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { Button } from '@agentmux/client-ui/components/Button'
 import * as Dialog from '@agentmux/client-ui/components/Modal'
@@ -42,7 +42,9 @@ export function MoteHandsonCreation({ scope, target, onClose, onRecord, returnFo
     [facts.config, hostId, detections])
   const preferred = moteDefaultExecutor(facts, scope.workspace.id, scope.topic.id)
   const executorId = value.executorId ?? defaultExecutorChoice(executors, preferred)?.id
-  const [busy, setBusy] = useState(false), [issue, setIssue] = useState('')
+  const ready = choice && executorId && executors.some(item => item.id === executorId) && value.title.trim() && value.prompt.trim()
+  const [busy, setBusy] = useState<'submit' | 'check' | null>(null), [issue, setIssue] = useState('')
+  const [reselect, setReselect] = useState(false)
   const inFlight = useRef(false), live = useRef(false), heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { live.current = true; return () => { live.current = false } }, [])
 
@@ -52,12 +54,11 @@ export function MoteHandsonCreation({ scope, target, onClose, onRecord, returnFo
 
   async function run(action: 'submit' | 'check') {
     if (inFlight.current) return
-    const request: Request | undefined = frozen ?? (choice && executorId && value.title.trim() && value.prompt.trim() &&
-      executors.some(item => item.id === executorId) && action === 'submit' ? { kind: 'create', target, operationId: mintObjectId(),
+    const request: Request | undefined = frozen ?? (ready && choice && executorId && action === 'submit' ? { kind: 'create', target, operationId: mintObjectId(),
         title: value.title.trim(), prompt: value.prompt, project: choice.value, executorId } : undefined)
     if (!request || !sameMotePreferencesTarget(request.target, target)) return
     inFlight.current = true
-    if (live.current) { setBusy(true); setIssue('') }
+    if (live.current) { setBusy(action); setIssue('') }
     const retained = frozen ? draft : { ...value, executorId: request.executorId, request }
     try {
       if (!frozen) {
@@ -69,8 +70,15 @@ export function MoteHandsonCreation({ scope, target, onClose, onRecord, returnFo
       if (action === 'submit') await checkpointLauncherState()
       const thread = action === 'submit' ? await api.moteDialogue.handson.open(request)
         : (await api.moteDialogue.handson.list({ target, operationId: request.operationId, limit: 1 })).threads[0]
-      if (!thread || thread.operationId !== request.operationId || !sameMotePreferencesTarget(thread.target, target)) {
+      if (!thread || thread.operationId !== request.operationId || !sameMotePreferencesTarget(thread.target, target) ||
+        thread.title !== request.title || !sameHandsonProject(thread.project, request.project)) {
         if (live.current) setIssue('原请求尚未确认。你可以保留草稿，或用同一个请求重试。')
+        return
+      }
+      if (thread.state === 'rejected') {
+        const restored = useLauncherState.getState().setMoteHandsonDraft(draftKey, { title: value.title, prompt: value.prompt, executorId: request.executorId }, retained)
+        if (live.current && restored) setReselect(true)
+        if (live.current && !restored) setIssue('这次请求未受理。重新打开草稿，继续使用已保留的首条任务。')
         return
       }
       useLauncherState.getState().setMoteHandsonDraft(draftKey, undefined, retained)
@@ -80,32 +88,35 @@ export function MoteHandsonCreation({ scope, target, onClose, onRecord, returnFo
       if (live.current) setIssue(presentError(error))
     } finally {
       inFlight.current = false
-      if (live.current) setBusy(false)
+      if (live.current) setBusy(null)
     }
   }
 
   return <Dialog.Root open onOpenChange={open => { if (!open) onClose() }}>
     <DocumentOverlayPortal component={Dialog.Portal}>
       <Dialog.Overlay className="dialog-scrim" />
-      <Dialog.Content className="confirmation-dialog dialog-surface mote-handson-create" aria-busy={busy}
+      <Dialog.Content className="confirmation-dialog dialog-surface mote-handson-create" aria-busy={Boolean(busy)}
         onOpenAutoFocus={event => { event.preventDefault(); heading.current?.focus() }}
         onCloseAutoFocus={event => { event.preventDefault(); if (returnFocus?.isConnected && returnFocus.ownerDocument.activeElement === returnFocus.ownerDocument.body) returnFocus.focus({ preventScroll: true }) }}>
         <header className="mote-handson-create__header">
-          <div><Dialog.Title ref={heading} tabIndex={-1}>新建 Handson Thread</Dialog.Title>
-            <Dialog.Description>在指定项目启动 Agent，并在 {scope.topic.title} 的 Threads 跟进同一会话。</Dialog.Description></div>
+          <div><Dialog.Title ref={heading} tabIndex={-1}>{frozen ? '核对 Handson 创建' : '新建 Handson Thread'}</Dialog.Title>
+            <Dialog.Description>{frozen ? '检查状态只读取原请求。继续提交会沿用同一次请求。' : `在项目中启动 Agent，在 ${scope.topic.title} 继续同一段对话。`}</Dialog.Description></div>
           <Dialog.Close asChild><button type="button" className="mote-handson-close icon-button" aria-label="关闭">×</button></Dialog.Close>
         </header>
         <form onSubmit={event => { event.preventDefault(); void run('submit') }}>
           <div className="mote-handson-create__fields">
             <label htmlFor={id + '-title'}>Thread 名称</label>
             <TextInput id={id + '-title'} value={value.title} onChange={event => edit({ title: event.target.value })} readOnly={Boolean(frozen)} required />
-            <label htmlFor={id + '-project'}>项目与工作位置</label>
-            <SelectionField id={id + '-project'} label="项目与工作位置" value={projectKey || null} triggerLabel={projectKey ? undefined : '选择项目'} disabled={Boolean(frozen)}
+            <label htmlFor={id + '-project'}>项目位置</label>
+            <SelectionField id={id + '-project'} label="项目位置" value={projectKey || null} triggerLabel={projectKey ? undefined : '选择项目'} disabled={Boolean(frozen)}
               missingOptionLabel={frozen ? '原请求中的项目' : '原项目位置尚未确认'} options={projects.map(project => ({ value: project.key, label: project.label, description: project.description }))}
-              onValueChange={key => edit({ project: projects.find(project => project.key === key)?.value, executorId: undefined })} />
+              onValueChange={key => { edit({ project: projects.find(project => project.key === key)?.value }); setReselect(false) }} />
+            {reselect ? <p className="mote-handson-create__reselect" role="status">这次请求未受理。请改选项目位置，首条任务已保留。</p> : null}
+            {choice ? <p className="mote-handson-create__directory"><span>执行目录</span> <code title={choice.description}>{choice.description}</code></p> : null}
             {!projects.length && !frozen ? <p role="status">当前运行环境中没有可选的本地项目。可在 Space 添加此环境的项目后回来选择。</p> : null}
             <label htmlFor={id + '-executor'}>Executor</label>
-            <SelectionField id={id + '-executor'} label="Executor" value={executorId ?? null} triggerLabel={executorId ? undefined : '选择 Executor'} disabled={Boolean(frozen) || !choice}
+            <SelectionField id={id + '-executor'} label="Executor" value={choice || frozen ? executorId ?? null : null}
+              triggerLabel={!choice && !frozen ? '选择项目后可选' : executorId ? undefined : '选择 Executor'} disabled={Boolean(frozen) || !choice}
               missingOptionLabel={frozen ? '原请求中的 Executor' : '原 Executor 尚未确认'} options={executors.map(item => ({ value: item.id, label: item.label }))}
               onValueChange={next => edit({ executorId: next })} />
             {choice && !executors.length && !frozen ? <Button type="button" onClick={() => { void detect(choice.hostId) }}>核对项目 Host 的 Executors</Button> : null}
@@ -115,9 +126,9 @@ export function MoteHandsonCreation({ scope, target, onClose, onRecord, returnFo
           </div>
           <footer className="mote-handson-create__actions">
             <Button type="button" onClick={onClose}>关闭</Button>
-            {frozen ? <Button type="button" disabled={busy} onClick={() => void run('check')}>核对原请求</Button> : null}
-            <Button type="submit" variant="primary" disabled={busy || (!frozen && (!choice || !executors.some(item => item.id === executorId) || !value.title.trim() || !value.prompt.trim()))}>
-              {busy ? '正在核对…' : frozen ? '重试原请求' : '创建 Thread 并启动 Agent'}
+            {frozen ? <Button type="button" disabled={Boolean(busy)} onClick={() => void run('check')}>{busy === 'check' ? '检查中…' : '检查状态'}</Button> : null}
+            <Button type="submit" variant="primary" disabled={Boolean(busy) || (!frozen && !ready)}>
+              {busy === 'submit' ? '正在提交…' : frozen ? '继续提交' : '启动 Agent'}
             </Button>
           </footer>
         </form>

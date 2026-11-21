@@ -137,6 +137,7 @@ export function MoteThreadsPanel({ scope, active, observe = active, onSelect, on
     {active && handsonPage && dialogue.target ? <MoteHandsonThreads key={JSON.stringify(dialogue.target)}
       scope={scope} target={dialogue.target} active={active} onOpenProject={onOpenProject} onLeaveRequested={() => onViewChange?.('handson')}
       requested={requestedEvent && handson !== undefined ? { ...requestedEvent, operationId: handson } : undefined} /> : null}
+    {active && handsonPage && !dialogue.target ? <p role="status" className="mote-conversation__issue">暂时无法确认这个 Mote 的项目会话来源。已创建的项目 Agent 和原会话仍可从项目工作面打开。</p> : null}
     <MoteWorkThreads page={work?.page ?? null} issue={work?.issue ?? requestedIssue} loading={work?.loading ?? false} visible={active && !handsonPage} readWork={readWork} requestedEvent={workEvent} view={handsonPage ? 'work' : view} onViewChange={onViewChange} showViews={view === undefined}
       listPresentation={{
         event: ({ title, detail, time, expanded }) => <FocusListLine identity={<SemanticIcon name="object.link" size={16} />}
