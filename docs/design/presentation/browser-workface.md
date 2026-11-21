@@ -114,6 +114,8 @@ Browser 任务工具的界面简洁、聪明、紧凑，尽量少用线框。行
 
 存在多个 Profile 时，每个普通 Browser 工具栏在匿名标识的同一位置显示其 Profile 的标识与名称；窄 Pane 只留标识并保留可访问名称。菜单列出全部 Profile，当前项勾选、默认项标注，末项进入 Settings › Browser Profiles。菜单就近说明切换会在另一 Profile 中重新加载页面；Agent 持有控制时其余项呈不可用并说明需先接管。选中后 chip 立即显示目标标识，切换失败时给出简短说明；标识动效遵守减少动态。切换资格、原页面保留与失败回退只见交互合同[《Profile 管理、环境与指纹编辑》](../behavior/browser-workface.md#profile-管理环境与指纹编辑)。标识颜色与元素同[Browser Profiles 库与就地编辑](settings-and-observation.md#browser-profiles-库与就地编辑)。
 
+导航加载使用原 Reload 位置显示同尺寸的停止图标及「Stop loading」可访问名称，More 中复用同一动作。其它待处理命令的反馈留在对应控件，连接未确认时原位置显示连接恢复动作。停止资格和原导航范围见[Browser 工作面](../behavior/browser-workface.md#browser-工作面)。
+
 ## Browser 控制权提示
 
 协作者动作复用原紧凑控制位置：无关联时按[行为合同](../behavior/browser-workface.md#browser-协作者选择与交接)提供创建、交给唯一候选或打开选择菜单；已有协作者时显示可辨身份，交还和接管仍是一眼可达的主动作。“更换协作者”和创建设置放在渐进展开的菜单，避免把新建图标作为所有交接的含义。候选的名称、Provider／Host 与状态帮助识别，选中只以颜色之外的标记表达；未知状态给清楚的说明和查验动作，不能留下无解释的动作空位。
