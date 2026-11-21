@@ -581,7 +581,7 @@ app.whenReady().then(async () => {
     result.passed = true; return
   }
   if (mode === 'conversation-status') {
-    await require('./conversation-status.cjs')({ win, read, until, resize, tap, button, capture, result, openMote })
+    await require('./conversation-status.cjs')({ win, read, until, resize, tap, button, capture, result, openMote, detailsOnly: phase === 'details-only' })
     result.passed = true; return
   }
   if (mode === 'brand-attention' || mode === 'brand-refinement') {

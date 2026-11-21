@@ -39,6 +39,9 @@ try {
   } }
   const mutationId = process.argv.find(value => value.startsWith('--mutation='))?.slice('--mutation='.length)
   const variants = {
+    'notice-details-inert': { file: 'packages/client-ui/src/components/feedback/Notice.tsx',
+      before: 'return <details className=',
+      after: 'return <details onClick={event => event.preventDefault()} className=' },
     'topic-reload-forget-management': { file: 'apps/mobile/src/topics/MobileTopicOrganization.tsx',
       before: '    if (!saved) return\n    durable.current.set(scopeKey, saved)',
       after: '    if (!saved || saved) return\n    durable.current.set(scopeKey, saved)' },
@@ -336,7 +339,7 @@ try {
     productPage = `http://127.0.0.1:${privateServer.address().port}/index.html?${subset}=1`
     receipt.privateOrigin = new URL(productPage).origin
   }
-  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'product-main.cjs'), productPage, directory, ...(subset ? [subset] : []), ...(process.argv.includes('--tool-action-pressed') ? ['tool-action-pressed'] : []), ...(process.argv.includes('--positions-only') ? ['positions-only'] : []), ...(process.argv.includes('--quiet-status-details-only') ? ['details-only'] : []), ...(process.argv.includes('--mote-start-visual-fixes') ? ['visual-fixes'] : []), ...(process.argv.includes('--topic-confidence-scope-first') ? ['scope-first'] : []), ...(process.argv.includes('--topic-latest-readable') ? ['latest-readable'] : [])],
+  receipt.process = await runProbeProcess(require('electron'), [path.join(fixture, 'product-main.cjs'), productPage, directory, ...(subset ? [subset] : []), ...(process.argv.includes('--tool-action-pressed') ? ['tool-action-pressed'] : []), ...(process.argv.includes('--positions-only') ? ['positions-only'] : []), ...(process.argv.includes('--quiet-status-details-only') || process.argv.includes('--conversation-status-details-only') ? ['details-only'] : []), ...(process.argv.includes('--mote-start-visual-fixes') ? ['visual-fixes'] : []), ...(process.argv.includes('--topic-confidence-scope-first') ? ['scope-first'] : []), ...(process.argv.includes('--topic-latest-readable') ? ['latest-readable'] : [])],
     { temporaryRoot: directory, cwd: root, env, timeoutMs: 90000, onLine: line => logs.push(line) })
   if (['topic-reload', 'exact-first-read', 'mote-composer', 'responsive-primary-workfaces', 'compact-navigation', 'wide-agent-workface', 'spatial-resources', 'chat-start', 'goal-recovery', 'terminal-restore', 'mote-discussion-restore', 'mote-groups'].includes(subset) && !process.argv.includes('--positions-only') && JSON.parse(await fs.readFile(path.join(directory, 'renderer-result.json'), 'utf8')).passed) {
     receipt.restartProcess = await runProbeProcess(require('electron'), [path.join(fixture, 'product-main.cjs'), productPage, directory, subset, 'restore'],

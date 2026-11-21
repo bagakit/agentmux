@@ -101,7 +101,7 @@ try {
   receipt.compiler = { esbuild: browserSourceBuild(createRequire(require.resolve('vite'))('esbuild')).version, sourceBinding: 'actual-onLoad-bytes', currentSource: true, standardCoreBuild: false }
   for (const file of [floatingScenario ? 'PmoTeamsTopicFloatingPanel' : 'MoteFilesTool', 'MoteProfilePopover', 'MoteDetailsPanel', 'MoteCalendar', 'AgentSessionComposer', 'DesktopClientUiProvider'])
     assert.ok(receipt.source['apps/desktop/src/renderer/src/components/' + file + '.tsx'], 'Nonempty actual product input: ' + file)
-  if (scenario === 'ideas') for (const file of ['components/Notice.tsx', 'styles/notice.css'])
+  if (scenario === 'ideas') for (const file of ['components/feedback/Notice.tsx', 'styles/notice.css'])
     assert.ok(receipt.source['packages/client-ui/src/' + file], 'Ideas must consume the shared Client UI Notice: ' + file)
   if (scenario === 'calendar-assignments') {
     assert.ok(receipt.source['apps/desktop/src/renderer/src/components/ScheduleArrangementRow.tsx'])

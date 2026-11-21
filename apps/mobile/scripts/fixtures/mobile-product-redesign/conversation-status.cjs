@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 
-module.exports = async ({ win, read, until, resize, tap, button, capture, result, openMote }) => {
+module.exports = async ({ win, read, until, resize, tap, button, capture, result, openMote, detailsOnly }) => {
   await button('Focus', '.mobile-navigation')
   await button('日常协作', '.mobile-focus-project')
   await until('!!document.querySelector(".mobile-conversation-panel:not([hidden]) [contenteditable=true]")')
@@ -8,6 +8,50 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await win.webContents.insertText('保留这份草稿，状态变化不挤动阅读。')
   await until('mobileProductScene.facts().record.conversation.drafts.some(([,text])=>text.includes("状态变化"))')
   const start = await read('mobileProductScene.facts().calls.length')
+  if (detailsOnly) {
+    await resize(390, 660)
+    await read('mobileProductScene.setConversationStatus("parallel")')
+    await button('当前对话操作')
+    await until('!!document.querySelector(".mobile-session-diagnostic")')
+    const status = '.mobile-session-diagnostic'
+    const trigger = status + ' .ui-notice-details > summary'
+    await until(`[...document.querySelectorAll(${JSON.stringify(trigger)})].some(node => node.textContent.includes("连接详情"))`)
+    const notice = '.mobile-session-diagnostic__source:has(> .mobile-text-button) > .ui-notice-details'
+    const opened = `document.querySelector(${JSON.stringify(notice)})?.open`
+    for (const appearance of ['dark', 'light']) {
+      await read(`mobileProductScene.setAppearance(${JSON.stringify(appearance)})`)
+      if (appearance === 'dark') {
+        await read(`document.querySelector(${JSON.stringify(notice)}).addEventListener('animationstart', event => {
+          if (event.animationName !== 'notice-details-reveal') return
+          const animation = event.target.getAnimations().find(value => value.animationName === event.animationName)
+          animation.pause()
+          animation.currentTime = animation.effect.getComputedTiming().activeDuration / 3
+          window.connectionDisclosureAnimation = animation
+        }, { once: true })`)
+      } else await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+      await tap(notice + ' > summary', 'Read original connection details')
+      await until(opened)
+      const content = await read(`document.querySelector(${JSON.stringify(notice)}).innerText`)
+      assert.ok(content.includes('CONNECTION_OBSERVATION_FAILED'))
+      if (appearance === 'dark') {
+        await until('window.connectionDisclosureAnimation?.playState === "paused"')
+        await capture('connection-details-opening')
+        await read('window.connectionDisclosureAnimation.play()')
+      } else assert.equal(await read(`document.querySelector(${JSON.stringify(notice)}).getAnimations({subtree:true}).length`), 0)
+      await read(`Promise.allSettled(document.querySelector(${JSON.stringify(notice)}).getAnimations({subtree:true}).map(animation => animation.finished))`)
+      await capture('connection-details-' + appearance)
+      await tap(notice + ' > summary', 'Close original connection details')
+      await until('!' + opened)
+    }
+    await button('关闭面板', '[role=dialog]')
+    await until('!document.querySelector("[role=dialog]")')
+    assert.ok(await read('statusOriginalEditor.textContent.includes("状态变化")'))
+    await capture('connection-details-closed-draft')
+    const writes = await read(`mobileProductScene.facts().calls.slice(${start}).filter(call=>/submitAgentPrompt|signalAgent|resumeAgent|ensureAgentContinuity/.test(call.method))`)
+    assert.deepEqual(writes, [])
+    return
+  }
+
   const geometry = () => read(`(() => {
     const r=s=>{const n=document.querySelector(s);return n?n.getBoundingClientRect().toJSON():null}
     return {header:r('.mobile-header'),reader:r('.mobile-conversation-panel:not([hidden]) .mobile-conversation__reading'),composer:r('.mobile-conversation-panel:not([hidden]) .mobile-conversation__composer'),action:r('[aria-label="当前对话操作"]'),
