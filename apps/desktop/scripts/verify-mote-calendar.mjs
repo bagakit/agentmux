@@ -19,8 +19,8 @@ export async function verifyMoteCalendar(subject = 'all') {
   const config = join(root, 'apps/desktop/scripts/fixtures/mote-calendar/vitest.config.mts')
   const component = name => 'apps/desktop/src/renderer/src/components/' + name + '.tsx'
   const paths = [...['MoteCalendar', 'MoteCalendarTimes', 'MoteCalendarEvents', 'MoteDetailsPanel', 'MoteIdeaControls', 'CalendarScheduleControl', 'ScheduleArrangementRow', 'ScheduleCreateForm', 'ScheduleOperationNotice', 'ContinuousProgressControl', 'SessionMailbox'].map(component),
-    ...['mote-calendar-range', 'mote-calendar-receipts', 'schedule-controller', 'schedule-clock', 'schedule-draft', 'launcher-state', 'api'].map(name => 'apps/desktop/src/renderer/src/lib/' + name + '.ts'),
-    ...['mote-calendar', 'agent'].map(name => 'apps/desktop/src/renderer/src/styles/' + name + '.css'), 'apps/desktop/src/preload/index.ts', 'apps/desktop/src/shared/contracts.ts',
+    ...['mote-calendar-range', 'mote-calendar-receipts', 'schedule-controller', 'schedule-clock', 'schedule-draft', 'schedule-sources', 'launcher-state', 'api'].map(name => 'apps/desktop/src/renderer/src/lib/' + name + '.ts'),
+    ...['mote-calendar', 'agent', 'automation'].map(name => 'apps/desktop/src/renderer/src/styles/' + name + '.css'), 'apps/desktop/src/preload/index.ts', 'apps/desktop/src/shared/contracts.ts',
     ...['mote-calendar', 'mote-calendar-related-cost', 'calendar-schedule-control', 'continuous-progress-panel'].map(name => 'apps/desktop/test/' + name + '.test.tsx'),
     'apps/desktop/test/helpers/schedule-rpc-fixture.ts', 'apps/desktop/scripts/fixtures/mote-calendar/vitest.config.mts',
     'apps/desktop/scripts/fixtures/agent-schedules/vitest.ui.config.mts', 'apps/desktop/scripts/fixtures/agent-schedules/isolate-core.mjs',
@@ -39,9 +39,10 @@ export async function verifyMoteCalendar(subject = 'all') {
       ...(mutation ? { AGENT_SCHEDULE_MUTANT_OWNER: join(root, mutation.file), AGENT_SCHEDULE_MUTANT_COPY: mutation.copy } : {}) }
     let code = 0, output = ''
     const filter = mutation?.filter ?? (subscriptions ?
-      'subscribes from the real Calendar|filters the real Host schedule catalog by purpose|opens the original care settings from the official schedule catalog|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|retries the same one-click subscription' : '') : null)
+      'subscribes from the real Calendar|filters the real Host schedule catalog by purpose|opens the original care settings from the official schedule catalog|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|retries the same one-click subscription|filters the original fixed calendar sources|shows a fixed Personal calendar' : '') : null)
     try { const result = await run(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config, '--reporter=json', '--outputFile', reportPath,
-      'test/mote-calendar.test.tsx', ...(subscriptions ? [] : ['test/mote-calendar-related-cost.test.tsx', 'test/calendar-schedule-control.test.tsx', 'test/continuous-progress-panel.test.tsx']),
+      'test/mote-calendar.test.tsx', ...(subscriptions ? moteThreads ? ['test/calendar-schedule-control.test.tsx'] : []
+        : ['test/mote-calendar-related-cost.test.tsx', 'test/calendar-schedule-control.test.tsx', 'test/continuous-progress-panel.test.tsx']),
       ...(filter ? ['-t', filter] : [])], { cwd: root, env, timeout: 180000, maxBuffer: 8 * 1024 * 1024 }); output = result.stdout + result.stderr }
     catch (error) { code = error.code; output = (error.stdout ?? '') + (error.stderr ?? '') }
     finally { await rm(privateRoot, { recursive: true, force: true }) }
@@ -89,6 +90,11 @@ export async function verifyMoteCalendar(subject = 'all') {
   if (subscriptions) changes.push({ file: component('ScheduleSubscriptionDialog'), name: 'disconnect-managed-care',
     from: 'onClick={event => onManageCare(event.currentTarget)}', to: 'onClick={() => {}}',
     filter: 'opens the original care settings from the official schedule catalog' })
+  if (moteThreads) changes.push({ file: component('MoteCalendar'), name: 'ignore-schedule-creator-filter',
+    from: 'if (hiddenPersonalCalendars.size && record.createdByAgent && hiddenPersonalCalendars.has(scheduleCreatorKey(record.createdByAgent))) return',
+    to: 'if (false) return', filter: 'filters the original fixed calendar sources' })
+  if (moteThreads) changes.push({ file: component('CalendarScheduleControl'), name: 'ignore-agent-personal-filter',
+    from: 'const visible = personalVisible ? source.records', to: 'const visible = true ? source.records', filter: 'shows a fixed Personal calendar' })
   if (moteThreads) changes.push({ file: component('ScheduleThumbnail'), name: 'ignore-civil-weekday-preview',
     from: "rule.kind === 'daily' || index === rule.weekday", to: 'true',
     filter: 'customizes the subscription inline' })

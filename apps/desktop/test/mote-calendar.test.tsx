@@ -230,6 +230,60 @@ describe('Mote calendar original schedule consumer', () => {
     }
   })
 
+  it('filters the original fixed calendar sources by their authenticated creator without mutations', async () => {
+    const author = { hostId: neighborAgent.hostId, agentSessionId: neighborAgent.control.agentSessionId }
+    const sameNameOtherHost = { hostId: 'second-host', agentSessionId: author.agentSessionId }
+    const sourceId = 'mote-main:' + createHash('sha256').update(JSON.stringify({ hostId: scope.workspace.hostId, moteId: topic.id })).digest('hex')
+    await owner([
+      saved('fixed-care', { managedSource: { sourceId, revision: 'original' } }),
+      saved('owned-by-neighbor', { createdByAgent: author }),
+      saved('another-host', { createdByAgent: sameNameOtherHost }),
+      saved('original-unknown')
+    ])
+    const quickRead = vi.spyOn(api.motePreferences, 'read').mockImplementation(async input => {
+      if (input.kind !== 'quick') throw new Error('Expected quick preferences')
+      return { kind: input.kind, target: input.target, status: 'unconfirmed', source: null, defaults: null, choices: null, main: null,
+        issue: 'Fixture keeps original preferences unavailable.' }
+    })
+    try {
+      await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+      await button('Upcoming')
+      const row = (id: string) => dom.container.querySelector('[data-schedule-id="' + id + '"]')
+      await vi.waitFor(() => expect(row('owned-by-neighbor')).toBeTruthy())
+      expect(quickRead).not.toHaveBeenCalled()
+      await button('Subscriptions')
+      const pane = dom.container.querySelector('[aria-label="Subscribed schedules"]')!
+      const authorControl = pane.querySelector<HTMLInputElement>('[title="' + author.hostId + ' · ' + author.agentSessionId + '"]')!
+      const care = pane.querySelector<HTMLInputElement>('[aria-label="Show Automatic care on calendar"]')!
+      expect(authorControl.checked).toBe(true)
+      expect(care.checked).toBe(true)
+      await act(async () => { authorControl.click(); care.click() })
+      expect(row('owned-by-neighbor')).toBeNull()
+      expect(row('fixed-care')).toBeNull()
+      expect(row('another-host')).toBeTruthy()
+      expect(row('original-unknown')).toBeTruthy()
+      await dom.render(<MoteCalendar scope={scope} reference={reference} active openRequest={{ scheduleId: 'owned-by-neighbor' }} />)
+      await vi.waitFor(() => expect(row('owned-by-neighbor')?.querySelector('details')?.open).toBe(true))
+      expect(authorControl.checked).toBe(true)
+      expect(care.checked).toBe(false)
+      expect(row('fixed-care')).toBeNull()
+      await act(async () => care.click())
+      expect(row('fixed-care')).toBeTruthy()
+      expect(row('fixed-care')?.textContent).not.toContain('Cancel arrangement')
+      const manage = pane.querySelector<HTMLButtonElement>('[aria-label="Manage automatic care"]')!
+      await act(async () => { manage.click() })
+      await vi.waitFor(() => expect(document.querySelector('.mote-quick-mode-dialog .mote-quick-mode__heartbeat')).toBeTruthy())
+      expect(quickRead).toHaveBeenCalledWith({ kind: 'quick', target: moteTarget, includeChoices: false })
+      await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Close automatic care"]')!.click() })
+      expect(pane.contains(manage)).toBe(true)
+      expect(api.schedule.pause).not.toHaveBeenCalled()
+      expect(api.schedule.resume).not.toHaveBeenCalled()
+      expect(api.schedule.cancel).not.toHaveBeenCalled()
+    } finally {
+      quickRead.mockRestore()
+    }
+  })
+
   it('customizes the subscription inline and saves the exact timing and Thread policy', async () => {
     await owner([])
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
