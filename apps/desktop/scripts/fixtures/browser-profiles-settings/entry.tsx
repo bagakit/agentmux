@@ -7,6 +7,7 @@ import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
 import { createWorkbenchTab, workbenchSurfaces } from '../../../src/renderer/src/lib/workbench-tabs'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
+import { mintObjectId } from '@agentmux/core/object-id'
 import '../../../src/renderer/src/styles/index.css'
 
 // Real Settings › Browser Profiles over the web-preview Profile owner. The Profiles, Tabs and
@@ -17,11 +18,16 @@ const personal = list.profiles[0]!
 await api.browser.updateProfile(personal.id, { label: 'Personal', notes: '' }, list.profiles.find(value => value.id === personal.id)!.revision)
 const scene = new URLSearchParams(location.search).get('scene')
 const singleProfileScene = scene === 'switch' || scene === 'trash-empty' || scene === 'notes' || scene === 'cookie-files'
-const client = singleProfileScene ? personal : await api.browser.createProfile('Northwind client')
+const createProfile = async (label: string) => {
+  const result = await api.browser.createProfileIdentity({ operation: 'browser.profile.create', operationId: mintObjectId(), label })
+  const createdId = result.creation.receipt!.createdId
+  return (await api.browser.readProfiles()).profiles.find(profile => profile.id === createdId)!
+}
+const client = singleProfileScene ? personal : await createProfile('Northwind client')
 if (!singleProfileScene) {
   await api.browser.updateProfile(client.id, { notes: 'Launch QA for Northwind. Their staging only accepts the Tokyo gateway.' }, (await api.browser.readProfiles()).profiles.find(value => value.id === client.id)!.revision)
-  await api.browser.createProfile('QA de-DE')
-  await api.browser.createProfile('Release review')
+  await createProfile('QA de-DE')
+  await createProfile('Release review')
 }
 const workspaceId = config.workspaces[0]!.id
 const tab = (id: string, title: string, profileId: string, deferred: boolean) => {

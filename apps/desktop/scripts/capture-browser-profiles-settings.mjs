@@ -8,7 +8,8 @@ import { join, resolve } from 'node:path'
 
 // Capture-only: real Settings › Browser Profiles with preview config. Review the PNGs separately.
 const root = resolve(import.meta.dirname, '../../..'), desktop = join(root, 'apps/desktop')
-const fixture = join(desktop, 'scripts/fixtures/browser-profiles-settings'), directory = join(root, '.tmp/browser-profiles-visual', randomUUID())
+const fixture = join(desktop, 'scripts/fixtures/browser-profiles-settings')
+const directory = join(resolve(process.env.AGENTMUX_PROFILE_CAPTURE_ROOT ?? join(root, '.tmp/browser-profiles-visual')), randomUUID())
 const output = join(directory, 'compiled')
 const scene = process.argv.includes('--trash-empty') ? 'trash-empty'
   : process.argv.includes('--switch') ? 'switch'
@@ -23,6 +24,9 @@ const sourceFiles = [
   'packages/client-ui/src/input/SearchInput.tsx',
   'packages/client-ui/src/input/input.css',
   'apps/desktop/src/renderer/src/components/settings/BrowserProfilesSettingsPane.tsx',
+  'apps/desktop/src/renderer/src/components/settings/BrowserProfileBookmarks.tsx',
+  'apps/desktop/src/renderer/src/components/settings/BrowserProfileExtensions.tsx',
+  'apps/desktop/src/renderer/src/components/settings/BrowserProfileCookieFiles.tsx',
   'apps/desktop/src/renderer/src/components/settings/BrowserProfileTrash.tsx',
   'apps/desktop/src/renderer/src/components/settings/BrowserProfileLibrary.tsx',
   'apps/desktop/src/renderer/src/components/settings/SettingsResourceLibrary.tsx',
@@ -31,6 +35,9 @@ const sourceFiles = [
   'apps/desktop/src/renderer/src/styles/surface-state.css',
   'apps/desktop/src/renderer/src/components/settings/BrowserProfileNetwork.tsx',
   'apps/desktop/src/renderer/src/components/settings/settings-browser-profiles.css',
+  'apps/desktop/src/renderer/src/components/settings/settings-browser-profile-bookmarks.css',
+  'apps/desktop/src/renderer/src/components/settings/settings-browser-profile-extensions.css',
+  'apps/desktop/src/renderer/src/components/settings/settings-browser-profile-cookie-files.css',
   'apps/desktop/src/renderer/src/components/settings/modules/browser-profiles.tsx',
   'apps/desktop/src/renderer/src/components/BrowserPane.tsx',
   'apps/desktop/src/renderer/src/components/BrowserOperationSurface.tsx',

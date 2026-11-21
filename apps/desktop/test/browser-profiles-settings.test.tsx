@@ -97,6 +97,33 @@ describe('Settings › Browser Profiles', () => {
     expect($('.browser-profile-editor__name')?.textContent).toBe('Personal')
   })
 
+  it('keeps every Profile tool reachable through local section navigation', async () => {
+    const navigation = container.querySelector('[aria-label="Profile sections"]')!
+    const bookmarks = container.querySelector('.profile-bookmarks__heading')!
+    const advanced = container.querySelector<HTMLDetailsElement>('.browser-profile-editor__advanced')!
+    await act(async () => advanced.querySelector('summary')!.click())
+    await act(async () => $<HTMLButtonElement>('.browser-profile-editor__note')!.click())
+    const notes = $<HTMLTextAreaElement>('textarea[aria-label="Notes"]')!
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    await act(async () => { setValue.call(notes, 'Unsaved Profile draft'); notes.dispatchEvent(new Event('input', { bubbles: true })) })
+    const original = HTMLElement.prototype.scrollIntoView, visited: string[] = []
+    HTMLElement.prototype.scrollIntoView = function () { visited.push(this.getAttribute('data-profile-section') ?? '') }
+    try {
+      for (const [label, id] of [['Access & pages', 'access'], ['Bookmarks', 'bookmarks'], ['Extensions', 'extensions'], ['Data & network', 'data'], ['Activity', 'activity']]) {
+        const button = [...navigation.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === label)!
+        await act(async () => button.click())
+        expect(visited.at(-1)).toBe(id)
+      }
+    } finally { HTMLElement.prototype.scrollIntoView = original }
+    expect(visited).toHaveLength(5)
+    expect(bookmarks.getAttribute('aria-expanded')).toBe('false')
+    expect(advanced.open).toBe(true)
+    expect($('textarea[aria-label="Notes"]')).toBe(notes)
+    expect(notes.value).toBe('Unsaved Profile draft')
+    expect(port.updateProfile).not.toHaveBeenCalled()
+    expect(container.querySelectorAll('.browser-profile-editor [data-profile-section]')).toHaveLength(5)
+  })
+
   it('draws every automatic Profile in the list in its own color, the same in the list row and the editor header', async () => {
     // These four ids all hash to the same palette hue; only the list-wide assignment keeps them apart.
     const sameHash = ['p-1', 'p-10', 'p-11', 'p-14']

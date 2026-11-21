@@ -21,7 +21,7 @@ app.whenReady().then(async () => {
       throw new Error('Private visual document not ready: ' + expression + ' ' + JSON.stringify(observed))
     }
     const click = async selector => {
-      const point = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw new Error('Missing real control '+${JSON.stringify(selector)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+      const point = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw new Error('Missing real control '+${JSON.stringify(selector)});e.scrollIntoView({block:'nearest',behavior:'instant'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
       for (const type of ['mousePressed', 'mouseReleased']) await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, ...point, button: 'left', clickCount: 1 })
       await wait(200)
     }
@@ -37,8 +37,12 @@ app.whenReady().then(async () => {
         const box = child.getBoundingClientRect(); return box.width > 0 && box.left >= bounds.left - 1 && box.right <= bounds.right + 1;
       }) && (innerWidth < 520 ? getComputedStyle(name).display === 'none' : name.getBoundingClientRect().width > 0);
     })()`)
-    const capture = async (name, width, height) => {
+    const capture = async (name, width, height, selector) => {
       win.setContentSize(width, height); await wait(300)
+      if (selector) {
+        await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw new Error('Missing visual frame '+${JSON.stringify(selector)});e.scrollIntoView({block:'center',behavior:'instant'})})()`)
+        await wait(120)
+      }
       if (name.startsWith('profiles-toolbar') || name.startsWith('profiles-service-notice') || name.startsWith('profiles-environment-notice')) {
         const bounds = await evaluate('document.querySelector(".browser-surface").getBoundingClientRect().toJSON()')
         if (Math.abs(bounds.width - width) > 1 || Math.abs(bounds.x) > 1) throw new Error('The real BrowserPane must fill its fixture workface')
@@ -187,7 +191,15 @@ app.whenReady().then(async () => {
       if (await evaluate('Boolean(document.querySelector(".browser-operation-warning"))')) throw new Error('Dismiss hides only this service notice')
       receipt.complete = true
     } else {
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('[aria-label="Profile sections"] button')].map(node=>node.textContent)`), ['Access & pages', 'Bookmarks', 'Extensions', 'Data & network', 'Activity'])
     await capture('profiles-default-dark', 1250, 860)
+    await click('.profile-bookmarks__heading')
+    await click('[aria-label="Profile sections"] button:nth-child(2)')
+    assert.equal(await evaluate('document.querySelector(".profile-bookmarks__heading").getAttribute("aria-expanded")'), 'true')
+    assert.equal(await evaluate('document.querySelectorAll(".profile-bookmarks__library-actions .agent-button").length'), 5)
+    await capture('profiles-bookmarks-tools-dark', 1250, 860)
+    await click('.profile-bookmarks__heading')
+    await click('[aria-label="Profile sections"] button:first-child')
     await click('[aria-label="Sites with sign-ins"] button')
     await ready('document.querySelectorAll(\'.browser-profile-editor__sites li\').length === 3')
     await click('[aria-label="Clear figma.com"]')
@@ -203,6 +215,13 @@ app.whenReady().then(async () => {
     await evaluate('document.activeElement && document.activeElement.blur()')
     await evaluate('profilesVisual.appearance("light")')
     await capture('profiles-client-light', 1250, 860)
+    await click('.browser-profile-extensions__heading')
+    await click('[aria-label="Profile sections"] button:nth-child(3)')
+    assert.equal(await evaluate('document.querySelectorAll(".browser-profile-extensions__library-actions .agent-button").length'), 4)
+    await capture('profiles-extension-tools-light', 1250, 860)
+    await click('.browser-profile-extensions__heading')
+    await evaluate('document.querySelector(".settings-resource-editor").scrollTop = 0')
+    await wait(200)
     await click('[aria-label^="More for "]')
     await capture('profiles-menu-light', 1250, 860)
     await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))')
@@ -216,24 +235,25 @@ app.whenReady().then(async () => {
     await capture('profiles-library-narrow-light', 560, 860)
     await click('[data-resource-row="' + await evaluate('profilesVisual.client') + '"]')
     await evaluate('profilesVisual.appearance("dark")')
+    await click('[aria-label="Profile sections"] button:nth-child(4)')
+    await click('.browser-profile-editor__advanced > summary')
     await click('[aria-label="Network route"] [role="radio"]:nth-child(3)')
     await type('[aria-label="Proxy server"]', 'http://gateway.example.test:3128')
     await click('[aria-label="Network"] .browser-profile-editor__link')
     await type('[aria-label="Don’t proxy"]', '*.internal.example, localhost')
-    await capture('profiles-network-draft-narrow-dark', 560, 860)
+    await capture('profiles-network-draft-narrow-dark', 560, 860, '.browser-profile-editor__route-apply')
     await click('.browser-profile-editor__route-apply .primary-button')
     await ready('document.querySelector("[aria-label=\\"Proxy sign-in\\"]")?.textContent.includes("No sign-in")')
-    await evaluate('document.querySelector(".settings-resource-editor").scrollTop = 0')
-    await capture('profiles-network-dark', 1250, 940)
+    await capture('profiles-network-dark', 1250, 940, '[aria-label="Network"]')
     await click('[aria-label="Exit check"] button')
     await ready('document.querySelector("[aria-label=\\"Exit check\\"] [role=status]")?.textContent.includes("HTTP 200")')
     await evaluate('profilesVisual.appearance("light")')
     await capture('profiles-network-light', 1250, 940)
     await click('[aria-label="Proxy sign-in"] button')
     await type('[aria-label="Proxy user name"]', 'review-user')
-    await capture('profiles-proxy-sign-in-light', 1250, 940)
+    await capture('profiles-proxy-sign-in-light', 1250, 940, '[aria-label="Proxy sign-in"]')
     await evaluate('profilesVisual.appearance("dark")')
-    await capture('profiles-proxy-sign-in-narrow-dark', 560, 940)
+    await capture('profiles-proxy-sign-in-narrow-dark', 560, 940, '[aria-label="Proxy sign-in"]')
     await evaluate('profilesVisual.browser()')
     await ready('Boolean(document.querySelector(".browser-profile-chip"))')
     await capture('profiles-toolbar-dark', 900, 520)
@@ -259,9 +279,12 @@ app.whenReady().then(async () => {
     await evaluate('profilesVisual.signInReadFailure()')
     await ready('document.querySelectorAll("[data-resource-row]").length === 4')
     await click('[data-resource-row="' + await evaluate('profilesVisual.client') + '"]')
+    await click('[aria-label="Profile sections"] button:nth-child(4)')
+    await click('.browser-profile-editor__advanced > summary')
     await ready('document.querySelector("[aria-label=\\"Proxy sign-in\\"]")?.textContent.includes("Sign-in unknown")')
-    await capture('profiles-sign-in-unknown-light', 1250, 940)
+    await capture('profiles-sign-in-unknown-light', 1250, 940, '[aria-label="Proxy sign-in"]')
     await evaluate('profilesVisual.restoreSignInRead()')
+    await capture('profiles-sign-in-retry-light', 1250, 940, '[aria-label="Proxy sign-in"] [role="status"]')
     await click('[aria-label="Proxy sign-in"] [role="status"] button')
     await ready('document.querySelector("[aria-label=\\"Proxy sign-in\\"]")?.textContent.includes("No sign-in")')
     await evaluate('profilesVisual.partialProxyReconnect()')
@@ -270,7 +293,7 @@ app.whenReady().then(async () => {
     await type('[aria-label="Proxy password"]', 'fixture-only-password')
     await click('[aria-label="Proxy sign-in"] button[type="submit"]')
     await ready('document.querySelector("[aria-label=\\"Proxy sign-in\\"]")?.textContent.includes("Signs in as review-user")')
-    await capture('profiles-proxy-saved-reconnect-light', 1250, 940)
+    await capture('profiles-proxy-saved-reconnect-light', 1250, 940, '[aria-label="Proxy sign-in"]')
     receipt.complete = true
     }
   } catch (error) { receipt.complete = false; receipt.failure = { message: error instanceof Error ? error.message : String(error) } }
