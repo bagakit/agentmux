@@ -158,6 +158,10 @@
 .collaboration-evidence li { padding: 4px 0; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
 .collaboration-evidence li p { margin: 0; flex-basis: 100%; }
 .collaboration-evidence .composer-mailbox__detail { padding: 12px 0 0; }
+.collaboration-supervision__status { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--sp-2); margin-block: var(--sp-2); }
+.collaboration-supervision__status p { display: grid; justify-self: start; gap: var(--sp-1); margin: 0; overflow-wrap: anywhere; }
+.collaboration-supervision__status p:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 3px; border-radius: 2px; }
+.collaboration-supervision__status button[aria-disabled='true'] { opacity: .65; cursor: default; }
 /* Width tiers follow the Map's own width: in a split window its region is narrower than the window. */
 @container collaboration-map (max-width: 850px) { .collaboration-inspector { flex-basis: 230px; width: 230px; padding: 12px; } }
 
