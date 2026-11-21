@@ -577,7 +577,7 @@ it('the Devices page opens the exact Remote View across saved Relay, SSH and Tai
   await dom.click('[data-cluster-host="selected-farm"] [aria-label^="Remote View for"]')
   open.mockRejectedValueOnce(new Error('Tailcat authentication needs its original key.'))
   await dom.click('[data-cluster-host="tailcat-device"] [aria-label^="Remote View for"]')
-  expect(open.mock.calls).toEqual([[{ deviceLinks: [url], expectedRuntimeId: 'neighbor-original-runtime' }],
+  expect(open.mock.calls).toEqual([[{ candidates: [{ hostId: 'neighbor-farm' }, { deviceLinks: [url] }], expectedRuntimeId: 'neighbor-original-runtime' }],
     [{ hostId: 'selected-farm' }], [{ hostId: 'tailcat-device' }]])
   expect(dom.container.querySelector('[data-cluster-host="tailcat-device"] [role="status"]')?.textContent).toContain('original key')
   await dom.click('.cluster-add-device')
@@ -607,12 +607,17 @@ it('shares the connected separate Mesh identity from the device directory', asyn
   expect(dom.container.querySelector(panel + ' .mesh-network-heading')?.textContent).toContain('Separate Mesh identity')
 })
 
-it('opens the paired device links when the saved SSH check times out and keeps SSH explicit', async () => {
+it('submits same-Runtime SSH, signed Relay and paired links, and reports the actual choice', async () => {
   const runtimeId = 'neighbor-original-runtime'
   const offer = { v: 2 as const, serverId: 'original-lan-device', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: 'original-device.local:8443', useTls: false } }
   const direct = connectionOfferUrl('http://original-device.local:8443', offer)
   const gateway = connectionOfferUrl('https://first-gateway.example', { ...offer, relay: { endpoint: 'first-gateway.example', useTls: true } })
-  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ runtimeId, link: gateway })
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ runtimeId, candidate: 2, link: gateway,
+    failures: [{ candidate: 0, phase: 'transport', outcome: 'failed' }] })
+  vi.spyOn(api.hostRoutes, 'call').mockResolvedValue({ edges: [
+    { edgeId: 'paired-relay', kind: 'relay', runtimeId, label: 'Signed relay' },
+    { edgeId: 'unrelated-relay', kind: 'relay', runtimeId: 'other-runtime', label: 'Another signed relay' },
+  ] } as never)
   config = { ...config, hosts: config.hosts.map(host => host.id === 'neighbor-farm' && host.kind === 'ssh'
     ? { ...host, hostname: 'original-device.local', transport: 'ssh', runtimeId } : host) }
   const ssh = config.hosts.find(host => host.id === 'neighbor-farm')!
@@ -626,8 +631,12 @@ it('opens the paired device links when the saved SSH check times out and keeps S
     expect(dom.container.querySelector('.cluster-machine[data-cluster-host^="device:"]')).toBeNull()
   })
   await dom.click(openPairedDevice)
-  expect(open).toHaveBeenCalledExactlyOnceWith({ deviceLinks: [direct, gateway], expectedRuntimeId: runtimeId })
+  expect(open).toHaveBeenCalledExactlyOnceWith({ expectedRuntimeId: runtimeId,
+    candidates: [{ hostId: 'neighbor-farm' }, { relayEdgeId: 'paired-relay' }, { deviceLinks: [direct, gateway] }] })
   await showDevice('neighbor-farm')
+  expect(dom.container.querySelector('[aria-label="Remote View opening"]')?.textContent).toContain('first-gateway.example')
+  await dom.click('[aria-label="Remote View via Signed relay (Relay)"]')
+  expect(open).toHaveBeenLastCalledWith({ relayEdgeId: 'paired-relay', expectedRuntimeId: runtimeId })
   const explicit = [...dom.container.querySelectorAll<HTMLButtonElement>('[data-cluster-host="neighbor-farm"] button')]
     .find(button => button.textContent?.startsWith('Remote View via SSH'))
   expect(explicit).toBeDefined()

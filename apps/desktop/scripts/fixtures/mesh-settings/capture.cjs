@@ -110,6 +110,16 @@ app.whenReady().then(async()=>{try{
    const expandedHeight = await evaluate(`${expandedPanel}.getBoundingClientRect().height`)
    assert.ok(midHeight > 0 && midHeight < expandedHeight, 'the panel occupies an intermediate height before the settled state')
    receipt.motion.heights = { intermediate: midHeight, expanded: expandedHeight }
+   const studioRemote = `document.querySelector('[aria-label="Remote View for Studio Mac"]')`
+   const selectionVisible = `document.querySelector('[aria-label="Remote View opening"]')?.textContent.includes('Studio gateway')`
+   await evaluate(`${studioRemote}.click()`)
+   await wait(selectionVisible)
+   await frame('mesh-device-multi-carrier-wide')
+   await evaluate(`meshFixture.failDeviceCarriers(true); ${studioRemote}.click()`)
+   await wait(`document.querySelector('[aria-label="Remote View connection stages"]')?.textContent.includes('Stage unconfirmed')`)
+   await frame('mesh-device-multi-carrier-unavailable')
+   await evaluate(`meshFixture.failDeviceCarriers(false); ${studioRemote}.click()`)
+   await wait(selectionVisible)
    await evaluate("document.querySelector('[data-cluster-host=studio] .cluster-machine-diagnostics summary').click()")
    await frame('mesh-device-technical-wide')
    await evaluate("document.querySelector('.cluster-add-device').click()")
@@ -151,6 +161,7 @@ app.whenReady().then(async()=>{try{
    await mouse(option('all'))
    await evaluate(`${studio}.click(); ${studio}.scrollIntoView({ block: 'start' })`)
    assert.equal(await evaluate("document.querySelector('[data-cluster-host=studio] .cluster-machine-details').getAnimations().length"), 0)
+   assert.equal(await evaluate(selectionVisible), true, 'the exact opening result survives filtering its device out and back in')
    await frame('mesh-device-detail-narrow')
    await evaluate("document.querySelector('.settings-content__scroll:not([hidden])').scrollTop = 0")
    await evaluate("Array.from(document.querySelectorAll('.cluster-machines-hero button')).find(button => button.textContent === 'Share this device').click()")

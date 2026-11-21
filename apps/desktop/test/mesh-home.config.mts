@@ -10,6 +10,7 @@ const mutant = process.env.AGENTMUX_MESH_HOME_MUTANT
 const mutations: Record<string, [string, string, string]> = {
   'wrong-quick-task': ['MeshSettingsPane.tsx', "onNavigate('remote-execution', 'mesh-join')", "onNavigate('remote-execution', 'mesh-access-work')"],
   'wrong-remote-view': ['ClusterMachinesPane.tsx', 'api.ui.openMeshDevice(original)', "api.ui.openMeshDevice({ hostId: 'unrelated' })"],
+  'drop-alternate-carrier': ['ClusterMachinesPane.tsx', 'candidates: carriers.map(entry => entry.target)', 'candidates: carriers.slice(0, 1).map(entry => entry.target)'],
   'devices-link-stays-in-mesh': ['MeshSettingsPane.tsx', "onNavigate('devices')", "onNavigate('hosts')"],
   'wrong-device-disclosure': ['ClusterMachinesPane.tsx', 'current === machine.id ? undefined : machine.id', "current === machine.id ? undefined : 'other-device'"],
   'wrong-host': ['DevicesSettingsPane.tsx', "onNavigate('network-node', 'connection', hostId)", "onNavigate('network-node', 'connection', config.hosts[0]!.id)"],

@@ -72,7 +72,7 @@ async function exercise() {
         forwardRpc: (method, params, context, fence) => carrier.call(method, params, { signal: context.signal, runtimeFence: fence }),
         subscribeRpc: (method, params, handlers) => carrier.subscribe(method, params, handlers),
       }
-      const runtime = { openRemoteRelayView: (edge, expected) => remoteRelayHostView(original, () => true, edge, expected) }
+      const runtime = { openRemoteRelayView: (edge, expected, signal) => remoteRelayHostView(original, () => true, edge, expected, signal) }
       const openSigned = () => openRemoteView(runtime, { relayEdgeId: edgeId, expectedRuntimeId: qualifications.runtimeId }, join(work, 'mobile'))
       const ids = () => BrowserWindow.getAllWindows().map(candidate => candidate.id).sort()
       const resource = await carrier.call('node.resources', { relayEdgeId: edgeId, expectedRuntimeId: qualifications.runtimeId })
@@ -131,6 +131,11 @@ async function exercise() {
       const windows = ids()
       await openSigned()
       assert.deepEqual(ids(), windows, 'the same current signed reader should be reused')
+      const selected = await openRemoteViewForDevices(runtime, { expectedRuntimeId: qualifications.runtimeId,
+        candidates: [{ relayEdgeId: edgeId }, { deviceLinks: [url] }] }, join(work, 'mobile'))
+      assert.equal(selected.runtimeId, qualifications.runtimeId)
+      assert.ok([0, 1].includes(selected.candidate), 'Either independently granted original window can win')
+      assert.deepEqual(ids(), windows, 'Mixed opening keeps both expressly opened windows and reuses the confirmed choice')
 
       await ev(`(() => {
         const settings = document.querySelector('[aria-label="手机设置与连接"]')
@@ -470,16 +475,16 @@ async function exercise() {
       subscribeRpc: (method, params, handlers) => rpc.subscribe(method, params, handlers),
     }
     const runtime = {
-      openRemoteHostView: (host, expected) => {
+      openRemoteHostView: (host, expected, signal) => {
         assert.equal(host, 'fixture-host')
-        return remoteHostView(original, () => true, expected)
+        return remoteHostView(original, () => true, expected, signal)
       }
     }
     const { owner } = await rpc.call('runtime.owner.identity', {})
     if (scope !== 'authority') {
       await assert.rejects(openRemoteView(runtime, { hostId: 'fixture-host', expectedRuntimeId: 'wrong-runtime' }, join(work, 'mobile')))
       const openHost = () => openRemoteView(runtime, { hostId: 'fixture-host', expectedRuntimeId: owner.runtimeId }, join(work, 'mobile'))
-      const hostWindow = () => existingMeshDeviceWindow('host:' + owner.runtimeId)
+      const hostWindow = () => existingMeshDeviceWindow('host:' + JSON.stringify([owner.runtimeId, 'fixture-host']))
       await openHost()
       window = hostWindow()
       await waitFor("document.body.innerText.includes('Original device agent')", 'configured Host original Session')
@@ -495,6 +500,33 @@ async function exercise() {
       window = hostWindow()
       await waitFor(`${editor}?.innerText.includes('Retained configured Host draft')`, 'configured Host draft after reopening')
       await capture('configured-host-remote-view')
+      const choice = { expectedRuntimeId: owner.runtimeId, candidates: [{ hostId: 'fixture-host' }, { deviceLinks: [url] }] }
+      const reused = await openRemoteViewForDevices(runtime, choice, join(work, 'mobile'))
+      assert.equal(reused.candidate, 0, 'A confirmed original Host window takes precedence over a cold alternate')
+      assert.equal(hostWindow(), window)
+      assert.equal(await ev(`${editor}.innerText.includes('Retained configured Host draft')`), true)
+      window.destroy()
+      const alreadyOpen = new Set(BrowserWindow.getAllWindows())
+      const auto = () => openRemoteViewForDevices(runtime, choice, join(work, 'mobile'))
+      const [raced, joined] = await Promise.all([auto(), auto()])
+      assert.equal(raced.runtimeId, owner.runtimeId)
+      assert.deepEqual(raced, joined, 'Same opening intent shares the exact confirmed result')
+      const opened = BrowserWindow.getAllWindows().filter(candidate => !alreadyOpen.has(candidate) && candidate.isVisible())
+      assert.equal(opened.length, 1, 'Competing admitted carriers expose only one workface')
+      opened[0].destroy()
+      const unavailableHost = { openRemoteHostView(host, expected, signal) {
+        return runtime.openRemoteHostView(host, 'another-original-runtime', signal)
+      } }
+      const adopted = await openRemoteViewForDevices(unavailableHost, choice, join(work, 'mobile'))
+      assert.equal(adopted.candidate, 1, 'The other authorized carrier must win after the exact Host refuses a mismatched identity')
+      assert.equal(adopted.runtimeId, owner.runtimeId)
+      assert.equal(adopted.link, url)
+      assert.equal(adopted.failures[0].candidate, 0)
+      window = existingMeshDeviceWindow(url)
+      assert.ok(window && window.isVisible(), 'Only the admitted Relay workface is shown')
+      assert.equal(hostWindow(), undefined)
+      window.destroy()
+      console.log('Devices selected between the original configured Host and Relay and reused the confirmed draft window')
     }
 
     // Recover the direct LAN address through the complete public-key pin supplied

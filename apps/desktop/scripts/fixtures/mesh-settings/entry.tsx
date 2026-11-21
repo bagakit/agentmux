@@ -93,6 +93,7 @@ const render = (request?: SettingsNavigationRequest) => createRoot(document.getE
     <SettingsPanel onClose={() => {}} initialSection={request?.section ?? 'hosts'} navigationRequest={request} />
     <footer className="mesh-review-footer">Visual review fixture · production Settings and theme · controlled observations</footer>
   </div></DesktopClientUiProvider>)
+let allDeviceCarriersUnavailable = false
 async function mountInputReview() {
   const config = await api.config.get()
   const hosts: AppConfig['hosts'] = [
@@ -116,7 +117,11 @@ async function mountInputReview() {
   useAppStore.setState({ config: { ...config, hosts }, providerCatalog: await api.providers.list() })
   if (state === 'mesh-device-directory') {
     const identity = { runtimeId: settings.owner.runtimeId, publicKey: 'fixture-route-key', fingerprint: 'fixture-route-fingerprint' }
-    api.hostRoutes.call = async () => ({ identity, actor: { source: identity, kind: 'user', id: 'visual-review' }, observedAt: Date.now(), edges: [] }) as never
+    api.hostRoutes.call = async () => ({ identity, actor: { source: identity, kind: 'user', id: 'visual-review' }, observedAt: Date.now(),
+      edges: [
+        { edgeId: 'studio-relay', kind: 'relay', label: 'Studio gateway', runtimeId: 'managed-gateway' },
+        { edgeId: 'studio-backup-relay', kind: 'relay', label: 'Backup gateway', runtimeId: 'managed-gateway' },
+      ] }) as never
     const originalCall = api.nodePublishing.call
     const nodeFor = (hostId: string) => ({
       runtimeId: hostId === 'studio' ? 'managed-gateway' : `resources-${hostId}`,
@@ -156,7 +161,16 @@ async function mountInputReview() {
     api.nodePublishing.deviceLocation = async () => ({
       node: { runtimeId: 'relay-review-runtime', ownerInstanceId: 'relay-original', alias: 'Workshop Mac' }, location: null,
     })
-    api.ui.openMeshDevice = async () => { throw Error('This Mac’s device key needs approval. Ask the owner to approve it in Mesh.') }
+    api.ui.openMeshDevice = async target => {
+      if (typeof target === 'object' && 'candidates' in target && allDeviceCarriersUnavailable) return {
+        unavailable: 'The saved connections could not confirm the original workface. Try an individual connection from Devices.',
+        failures: [{ candidate: 0, phase: 'transport', outcome: 'failed' }, { candidate: 1, phase: 'workface-access', outcome: 'failed' }],
+      }
+      if (typeof target === 'object' && 'candidates' in target) return {
+        runtimeId: target.expectedRuntimeId, candidate: 1, failures: [{ candidate: 0, phase: 'transport', outcome: 'failed' }]
+      }
+      throw Error('This Mac’s device key needs approval. Ask the owner to approve it in Mesh.')
+    }
   }
   render(reviewCases[new URLSearchParams(location.search).get('case') ?? ''])
 }
@@ -177,4 +191,4 @@ else if (state === 'gateway-join') void useAppStore.getState().initialize().then
   render()
 })
 else render()
-Object.assign(window, { meshFixture: { originalOffer, workflowCode, workflowDeviceCode, confirmSeparate: () => confirmSeparate?.(), seedGatewayCode: () => useAppStore.setState({ meshGatewayCode: workflowCode ?? '' }), confirmGateway: () => { state = 'gateway-connected' }, holdGatewayObservation, releaseGatewayObservation, endpoint: () => { state = 'endpoint' }, localOnly: () => showHosts(true), allHosts: () => showHosts(false), theme: (mode: 'dark' | 'light') => updateThemeSelection({ appAppearance: mode }), failure: () => { state = 'failure'; settings = { ...settings, revision: 'saved-9' } } } })
+Object.assign(window, { meshFixture: { originalOffer, workflowCode, workflowDeviceCode, confirmSeparate: () => confirmSeparate?.(), seedGatewayCode: () => useAppStore.setState({ meshGatewayCode: workflowCode ?? '' }), confirmGateway: () => { state = 'gateway-connected' }, holdGatewayObservation, releaseGatewayObservation, endpoint: () => { state = 'endpoint' }, localOnly: () => showHosts(true), allHosts: () => showHosts(false), theme: (mode: 'dark' | 'light') => updateThemeSelection({ appAppearance: mode }), failDeviceCarriers: (value: boolean) => { allDeviceCarriersUnavailable = value }, failure: () => { state = 'failure'; settings = { ...settings, revision: 'saved-9' } } } })
