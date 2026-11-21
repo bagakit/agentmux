@@ -37,6 +37,23 @@ async function fixture() {
 
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 10 }))) })
 
+it('confirms the original admitted document after a SQLite reader briefly blocks commit', async () => {
+  const { path } = await fixture()
+  const owner = new WorkbenchUserStateStore(path)
+  await owner.write(value('Original draft'))
+  const reader = new DatabaseSync(owner.databasePath, { readOnly: true })
+  reader.exec('BEGIN')
+  reader.prepare('SELECT body FROM document_rows').get()
+  const release = setTimeout(() => { reader.exec('COMMIT'); reader.close() }, 100)
+  try {
+    await expect(owner.write(value('Updated draft'))).resolves.toMatchObject({ diskDurability: 'confirmed' })
+    expect(await readDocument(owner)).toEqual(decoded(value('Updated draft')))
+  } finally {
+    clearTimeout(release)
+    if (reader.isOpen) reader.close()
+  }
+})
+
 function child(args: string[]): Promise<any> {
   const source = pathToFileURL(resolve('apps/desktop/src/main/workbench-user-state.ts')).href
   const worker = `
