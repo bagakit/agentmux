@@ -23,8 +23,22 @@ function nativeTranscriptPath(root: string, id: string): string {
 
 /** The original ACP startup selects its native profile before returning the conversation ID. */
 export function antigravityAcpTranscriptPath(home: string, args: readonly string[], id: string): string | undefined {
-  if (!isAbsolute(home) || !nativeId.test(id) || args.some(arg => /^--(?:gemini[-_]dir|app[-_]data[-_]dir|cli[-_]dir[-_]name)(?:=|$)/u.test(arg))) return undefined
-  return nativeTranscriptPath(join(home, '.gemini', 'antigravity-cli'), id)
+  if (!isAbsolute(home) || !nativeId.test(id)) return undefined
+  let geminiDirectory = '', appDirectory = ''
+  for (let index = 0; index < args.length; index++) {
+    const argument = args[index]!
+    if (argument === '--') break
+    const match = /^--(gemini-dir|gemini_dir|app-data-dir|app_data_dir|cli_dir_name)(?:=([\s\S]*))?$/u.exec(argument)
+    if (!match) continue
+    const value = match[2] ?? args[++index]
+    if (value === undefined) return undefined
+    if (match[1] === 'gemini-dir' || match[1] === 'gemini_dir') geminiDirectory = value
+    if (match[1] === 'app-data-dir' || match[1] === 'app_data_dir') appDirectory = value
+    // cli_dir_name selects the settings and log subdirectory, not the native conversation store.
+  }
+  if (isAbsolute(appDirectory)) return undefined
+  const geminiRoot = isAbsolute(geminiDirectory) ? geminiDirectory : join(home, geminiDirectory || '.gemini')
+  return nativeTranscriptPath(join(geminiRoot, appDirectory || 'antigravity-cli'), id)
 }
 
 export function antigravityNativeSession<Event extends { kind: string }, Context extends HistoryTarget & {
