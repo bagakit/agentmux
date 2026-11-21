@@ -1,10 +1,13 @@
 const assert = require('node:assert/strict')
 module.exports = async ({ win, read, until, resize, tap, button, capture, result }) => {
   await read('mobileProductScene.prepareDensity()')
-  await button('Mote', '.mobile-navigation')
-  await button('选择 Mote · 我的 Mote', '.mobile-spatial-panel')
-  await button(await read('mobileProductScene.facts().menuAgentName'), '.mobile-mote-agents')
-  const editor = '.mobile-conversation .composer [contenteditable=true]', left = '.mobile-conversation .composer__toolbar > div:first-child'
+  await button('Focus', '.mobile-navigation')
+  await button(await read('mobileProductScene.facts().menuAgentName'), '.mobile-focus-project')
+  await until('mobileProductScene.facts().record.selectedSessionId === "session-mote"')
+  const panel = '.mobile-conversation-panel:not([hidden])'
+  const send = `${panel} .composer-send`
+  const history = '.mobile-session-tool-slot:not([hidden]) .mobile-message-tools__trigger'
+  const editor = `${panel} .composer [contenteditable=true]`, left = `${panel} .composer__toolbar > div:first-child`
   await until('!!document.querySelector(' + JSON.stringify(editor) + ')')
   const original = await read(`(()=>{window.originalCaptureEditor=document.querySelector(${JSON.stringify(editor)});const f=mobileProductScene.facts();return{sid:f.record.selectedSessionId,identity:f.record.presentation.identity,run:f.sessionIds.find(v=>v.sessionId===f.record.selectedSessionId)}})()`)
   for (let i=0;i<2;i++) await tap('.mobile-conversation .composer-tool--mode','Expand the original editor')
@@ -18,18 +21,48 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     win.webContents.insertText(draft)
     await until(`document.querySelector(${JSON.stringify(editor)}).textContent===${JSON.stringify(draft)}`)
     await read(`document.querySelector(${JSON.stringify(left)}).scrollLeft=0`)
-    const painted = await read(`(()=>{const c=document.querySelector('.mobile-conversation .composer'),l=c.querySelector('.composer__toolbar > div:first-child');return{left:l.getBoundingClientRect().toJSON(),editorHeight:c.querySelector('[contenteditable=true]').getBoundingClientRect().height,controls:['.composer-send','.mobile-message-tools__trigger'].map(selector=>{const n=document.querySelector('.mobile-conversation '+selector),s=n.querySelector('svg'),r=n.getBoundingClientRect(),g=s.getBoundingClientRect(),hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2),glyphHit=document.elementFromPoint(g.x+g.width/2,g.y+g.height/2);return{selector,rect:r.toJSON(),glyph:g.toJSON(),hit:hit===n||n.contains(hit),glyphHit:glyphHit===n||n.contains(glyphHit),disabled:n.disabled,visibility:getComputedStyle(s).visibility,opacity:getComputedStyle(s).opacity,hitOwner:hit?.outerHTML.slice(0,180)}})}})()`)
+    const painted = await read(`
+      (() => {
+        const controls = ${JSON.stringify([send, history])}.map(selector => {
+          const button = document.querySelector(selector)
+          const svg = button.querySelector('svg')
+          const rect = button.getBoundingClientRect()
+          const glyph = svg.getBoundingClientRect()
+          const hit = box => document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+          return {
+            selector, rect: rect.toJSON(), glyph: glyph.toJSON(), disabled: button.disabled,
+            hit: button.contains(hit(rect)), glyphHit: button.contains(hit(glyph)),
+            visibility: getComputedStyle(svg).visibility, opacity: getComputedStyle(svg).opacity
+          }
+        })
+        return {
+          controls,
+          left: document.querySelector(${JSON.stringify(left)}).getBoundingClientRect().toJSON(),
+          editorHeight: document.querySelector(${JSON.stringify(editor)}).getBoundingClientRect().height
+        }
+      })()
+    `)
     result.expandedHits.push({width,appearance,painted})
     assert.ok(painted.editorHeight>=200)
-    for(const control of painted.controls){assert.ok(control.hit&&control.glyphHit&&!control.disabled,'Actual expanded control and its visible glyph are hit-testable: '+control.selector);assert.notEqual(control.visibility,'hidden');assert.notEqual(control.opacity,'0');if(control.selector==='.composer-send')assert.ok(painted.left.right<=control.rect.left+.5)}
+    for (const control of painted.controls) {
+      assert.ok(control.hit && control.glyphHit && !control.disabled,
+        'Actual control and glyph are hit-testable: ' + control.selector)
+      assert.notEqual(control.visibility, 'hidden')
+      assert.notEqual(control.opacity, '0')
+      if (control.selector === send) {
+        assert.ok(painted.left.right <= control.rect.left + 0.5)
+        assert.ok(control.rect.width >= 44 && control.rect.height >= 44)
+        assert.equal(control.glyph.width, 16)
+      }
+    }
     await capture(`density-hit-${width}-${appearance}-expanded`)
-    await tap('.mobile-conversation .mobile-message-tools__trigger','Actual expanded History')
+    await tap(history,'Actual expanded History')
     await until('!!document.querySelector("[role=dialog] .mobile-message-tools__records")')
     if(appearance==='light') await capture(`density-hit-${width}-${appearance}-history`)
     await button('关闭通信记录','[role=dialog]')
     await until('!document.querySelector("[role=dialog]")')
     const before = await read('mobileProductScene.facts().calls.filter(c=>c.method==="sdk.submitAgentPrompt").length')
-    await tap('.mobile-conversation .composer-send','Actual expanded Send into the controlled original SDK')
+    await tap(send,'Actual expanded Send into the controlled original SDK')
     await until(`mobileProductScene.facts().calls.filter(c=>c.method==='sdk.submitAgentPrompt').length===${before+1}`)
     const call = await read('mobileProductScene.facts().calls.filter(c=>c.method==="sdk.submitAgentPrompt").at(-1)')
     assert.equal(call.params.agentSessionId,original.sid);assert.equal(call.params.expectedRun.runId,original.run.runId);assert.equal(call.params.prompt,draft)

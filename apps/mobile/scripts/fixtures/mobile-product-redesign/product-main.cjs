@@ -11,8 +11,10 @@ app.whenReady().then(async () => {
  let win
  try {
   Menu.setApplicationMenu(null)
+  // The density touch probe needs composited frames after resizing a hidden window.
+  const nativeTouchCapture = mode === 'conversation-density-hit'
   win = new BrowserWindow({ width: 390, height: 844, show: false, webPreferences: { contextIsolation: true,
-    nodeIntegration: false, sandbox: true, offscreen: true, backgroundThrottling: false } })
+    nodeIntegration: false, sandbox: true, offscreen: !nativeTouchCapture, backgroundThrottling: false } })
   win.setContentSize(390, 844)
   result.environment.versions = process.versions
   win.webContents.on('console-message', event => { if (event.level === 'error') result.errors.push(event.message) })
@@ -21,6 +23,7 @@ app.whenReady().then(async () => {
   else await win.loadFile(html, ['agent-locations', 'question-receipts', 'focus-availability', 'mote-composer', 'mote-notice-join', 'mote-dialogue', 'mote-direct', 'mote-groups', 'mote-main-setup', 'mote-main-retention', 'mote-start'].includes(mode) ? { query: { [['mote-main-setup','mote-main-retention','mote-start'].includes(mode) ? 'mote-dialogue' : mode]: '1' } } : undefined)
   win.webContents.debugger.attach('1.3')
   await win.webContents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+  if (nativeTouchCapture) await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
   console.log('mobile_product_stage=renderer-loaded')
   const read = code => win.webContents.executeJavaScript(code)
   // Deferred workfaces mount after their module arrives; a missing node is "not yet", not a failure.
