@@ -25,18 +25,64 @@ app.whenReady().then(async()=>{try{
    await evaluate("document.querySelector('.mesh-devices-action').click()")
    for (let i = 0; i < 120 && !await evaluate("document.querySelectorAll('.cluster-machine').length === 4"); i++) await delay(50)
    assert.equal(await evaluate("document.querySelectorAll('.cluster-machine').length"), 4)
+   const wait = async expression => {
+     for (let i = 0; i < 120; i++) { if (await evaluate(expression)) return; await delay(50) }
+     throw Error(expression)
+   }
+   const studio = "document.querySelector('[data-cluster-host=studio] .cluster-machine-disclosure')"
+   const local = "document.querySelector('[data-cluster-host=local] .cluster-machine-disclosure')"
+   await wait("document.querySelector('.cluster-machines-coverage')?.textContent.includes('2 / 4 sampled')")
    await frame('mesh-devices-wide')
+   receipt.columnAlignment = await evaluate(`(() => {
+     const x = element => element.getBoundingClientRect().left
+     const headings = [...document.querySelectorAll('.cluster-machines-column-headings > span')]
+     return [${local}, ${studio}].map(row => [...row.children].slice(0, 5).map((cell, i) => Math.abs(x(cell) - x(headings[i]))))
+   })()`)
+   assert.ok(receipt.columnAlignment.every(row => row.every(delta => delta <= 1)), 'headed comparison columns share a grid')
+   window.webContents.debugger.attach('1.3')
+   await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+   await evaluate(`${studio}.focus()`)
+   assert.equal(await evaluate(`document.hasFocus() && document.activeElement === ${studio}`), true)
+   await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', unmodifiedText: '\r', windowsVirtualKeyCode: 13 })
+   await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+   await wait(`${studio}.getAttribute('aria-expanded') === 'true'`)
+   assert.equal(await evaluate(`document.activeElement === ${studio}`), true, 'keyboard focus stays on the exact device')
+   receipt.motion = await evaluate(`(() => {
+     const animation = document.querySelector('[data-cluster-host=studio] .cluster-machine-details').getAnimations()[0]
+     if (!animation) return null
+     animation.pause()
+     animation.currentTime = 72
+     return { name: animation.animationName, offset: animation.currentTime }
+   })()`)
+   assert.deepEqual(receipt.motion, { name: 'device-details-enter', offset: 72 })
+   const expandedPanel = "document.querySelector('[data-cluster-host=studio] .cluster-machine-details')"
+   const midHeight = await evaluate(`${expandedPanel}.getBoundingClientRect().height`)
+   await frame('mesh-device-detail-transition')
+   await evaluate(`${expandedPanel}.getAnimations()[0].play()`)
+   await frame('mesh-device-detail-wide')
+   const expandedHeight = await evaluate(`${expandedPanel}.getBoundingClientRect().height`)
+   assert.ok(midHeight > 0 && midHeight < expandedHeight, 'the panel occupies an intermediate height before the settled state')
+   receipt.motion.heights = { intermediate: midHeight, expanded: expandedHeight }
+   await evaluate("document.querySelector('[data-cluster-host=studio] .cluster-machine-diagnostics summary').click()")
+   await frame('mesh-device-technical-wide')
    await evaluate("document.querySelector('.cluster-add-device').click()")
    await evaluate("document.querySelector('[data-mesh-add=relay]').click()")
    await frame('mesh-devices-add-wide')
    await evaluate("document.querySelector('.cluster-add-device').click()")
+   await evaluate(`${studio}.click()`)
    await evaluate("document.querySelector('[aria-label=\"Remote View for Workshop Mac\"]').click()")
    await frame('mesh-device-approval-wide')
    window.setContentSize(530, 810)
    await evaluate("meshFixture.theme('light')")
    await frame('mesh-devices-narrow')
-   await evaluate("Array.from(document.querySelectorAll('.cluster-machines-heading button')).find(button => button.textContent === 'Share this device').click()")
+   await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+   await evaluate(`${studio}.click(); ${studio}.scrollIntoView({ block: 'start' })`)
+   assert.equal(await evaluate("document.querySelector('[data-cluster-host=studio] .cluster-machine-details').getAnimations().length"), 0)
+   await frame('mesh-device-detail-narrow')
+   await evaluate("document.querySelector('.settings-content__scroll:not([hidden])').scrollTop = 0")
+   await evaluate("Array.from(document.querySelectorAll('.cluster-machines-hero button')).find(button => button.textContent === 'Share this device').click()")
    await frame('mesh-device-share-narrow')
+   window.webContents.debugger.detach()
    receipt.passed = true
    return
  }

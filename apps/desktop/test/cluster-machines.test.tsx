@@ -25,6 +25,11 @@ function reply(id: string, step: number, generation = 'process-1'): NodeResource
  return { node:sample.node,policyRevision:sample.policyRevision,status:'available',sample }
 }
 async function settle(predicate:()=>boolean) { await vi.waitFor(() => expect(predicate()).toBe(true), { timeout: 5000 }) }
+async function reveal(id: string, technical = false) {
+ const row = `[data-cluster-host="${id}"]`
+ await dom.click(`${row} .cluster-machine-disclosure`)
+ if (technical) await dom.click(`${row} .cluster-machine-diagnostics summary`)
+}
 function instrument() {
  const count:Record<string,number>={}
  const owner=vi.spyOn(api.nodePublishing,'owner').mockImplementation(async(target)=>reply(target.hostId,count[target.hostId]=(count[target.hostId]??0)+1) as never)
@@ -35,8 +40,9 @@ it('visible Machines consumes two compatible samples per original Host and expos
  const f=instrument();await dom.render(<ClusterMachinesPane hosts={hosts} active={false}/>);expect(f.owner).not.toHaveBeenCalled()
  await dom.render(<ClusterMachinesPane hosts={hosts} active/>);await settle(()=>Object.values(f.count).every(n=>n===2)&&Object.keys(f.count).length===2)
  await settle(()=>dom.container.textContent?.includes('2 / 2 sampled')??false)
+ await reveal('farm', true)
  const row=dom.container.querySelector('[data-cluster-host="farm"]')!
- expect(row.textContent).toContain('12.0%');expect(row.textContent).toContain('10.0 GiB / 16.0 GiB');expect(row.textContent).toContain('400.0 GiB available / 1000.0 GiB');expect(row.textContent).toContain('Private owner view')
+ expect(row.textContent).toContain('12.0%');expect(row.textContent).toContain('10.0 GiB of 16.0 GiB used');expect(row.textContent).toContain('400.0 GiB available of 1000.0 GiB');expect(row.textContent).toContain('Private owner view')
  expect(row.textContent).toContain('farm-runtime');expect(f.owner.mock.calls.filter(c=>c[0].hostId==='farm').every(c=>c[0].expectedRuntimeId==='farm-runtime')).toBe(true)
  expect(f.call.mock.calls.filter(c=>c[0]==='node.resources')).toHaveLength(0)
 })
@@ -45,11 +51,13 @@ it('denied private read retains independent published and withheld is distinct f
  f.call.mockImplementation(async(method,input)=>method==='node.resources'?{node:node((input as {hostId:string}).hostId),policyRevision:'policy-original',status:'withheld'} as never:{node:node('local'),policyRevision:'policy-original',resourcesShared:false,roots:[],landing:null} as never)
  await dom.render(<ClusterMachinesPane hosts={hosts} active/>);await settle(()=>dom.container.textContent?.includes('Not shared')??false)
  expect(f.call.mock.calls.some(c=>c[0]==='node.resources')).toBe(true);expect(dom.container.textContent).toContain('0 / 2 sampled');expect(dom.container.textContent).not.toContain('0.0%')
+ await reveal('farm', true)
  expect(dom.container.textContent).toContain('Published resources');expect(dom.container.textContent).toContain('Private owner not permitted')
 })
 it('wrong Runtime on a refresh preserves last confirmed sample and does not contaminate healthy neighboring Hosts',async()=>{
  const f=instrument();await dom.render(<ClusterMachinesPane hosts={hosts} active/>);await settle(()=>dom.container.textContent?.includes('2 / 2 sampled')??false)
  f.owner.mockImplementation(async target=>reply(target.hostId==='farm'?'wrong-runtime':target.hostId,3) as never)
+ await reveal('farm', true)
  await dom.click('[aria-label="Refresh Farm original"]');await settle(()=>dom.container.textContent?.includes('another original Runtime')??false)
  const row=dom.container.querySelector('[data-cluster-host="farm"]')!;expect(row.textContent).toContain('Last confirmed');expect(row.textContent).toContain('farm-runtime');expect(row.textContent).not.toContain('wrong-runtime')
  expect(dom.container.querySelector('[data-cluster-host="local"]')?.textContent).toContain('Sampled')
@@ -61,6 +69,7 @@ it('refreshing one finished Host never cancels a slow independent read; hiding c
   return reply(target.hostId,f.count[target.hostId]=(f.count[target.hostId]??0)+1) as never
  })
  await dom.render(<ClusterMachinesPane hosts={hosts} active/>);await settle(()=>f.count.local===2)
+ await reveal('local')
  await dom.click('[aria-label="Refresh This device"]');expect(slowSignal?.aborted).toBe(false)
  await dom.render(<ClusterMachinesPane hosts={hosts} active={false}/>);expect(slowSignal?.aborted).toBe(true)
  await act(async()=>finish(reply('farm',2)));expect(dom.container.querySelector('[data-cluster-host="farm"]')?.textContent).not.toContain('farm-runtime')
@@ -69,6 +78,7 @@ it('refreshing one finished Host never cancels a slow independent read; hiding c
 it('partial metric sources stay visibly unavailable rather than implying a pending CPU interval',async()=>{
  const f=instrument();f.owner.mockImplementation(async target=>{const result=reply(target.hostId,1);if(result.status==='available'){result.sample.cpu={state:'unavailable',code:'CPU_SOURCE_UNAVAILABLE',message:'Original CPU counters unavailable'};result.sample.memory={state:'unavailable',code:'MEMORY_SOURCE_UNAVAILABLE',message:'Original memory counters unavailable'}}return result as never})
  await dom.render(<ClusterMachinesPane hosts={[hosts[1]!]} active/>);await settle(()=>dom.container.textContent?.includes('Partial sample')??false)
+ await reveal('farm')
  expect(dom.container.textContent).toContain('CPU source unavailable');expect(dom.container.textContent).toContain('Memory source unavailable');expect(dom.container.textContent).not.toContain('Waiting for a compatible CPU interval');expect(dom.container.textContent).toContain('400.0 GiB available');await dom.click('[aria-label="Machine status filter"] button:nth-child(3)');expect(dom.container.querySelector('[data-cluster-host="farm"]')).not.toBeNull()
 })
 
@@ -79,6 +89,7 @@ it('exact Machines field navigation wins over a Host hint, and unrelated renders
  const render=()=>dom.render(<SettingsPanel onClose={close} initialSection="hosts" navigationRequest={request}/>)
  await render();await settle(()=>Boolean(dom.container.querySelector('[data-settings-field="mesh-machines"]')))
  expect(dom.container.querySelector('[data-settings-field="mesh-machines"]')?.closest('[hidden]')).toBeNull()
+ if (dom.container.querySelector('[data-cluster-host="farm"] .cluster-machine-disclosure')?.getAttribute('aria-expanded') !== 'true') await reveal('farm')
  await dom.click('[data-manage-connection="farm"]')
  await settle(()=>Boolean(dom.container.querySelector('[data-resource-editor="farm"] [data-host-panel="projects"]')))
  await dom.click('[data-resource-editor="farm"] [data-host-panel="projects"]')
@@ -90,6 +101,7 @@ it('exact Machines field navigation wins over a Host hint, and unrelated renders
  request = { ...request }
  await render()
  expect(dom.container.querySelector('[data-settings-field="mesh-machines"]')?.closest('[hidden]')).toBeNull()
+ if (dom.container.querySelector('[data-cluster-host="farm"] .cluster-machine-disclosure')?.getAttribute('aria-expanded') !== 'true') await reveal('farm')
  await dom.click('[data-manage-connection="farm"]')
  expect(dom.container.querySelector('[data-resource-editor="farm"] [data-host-panel="connection"]')?.getAttribute('aria-current')).toBe('page')
  expect(dom.container.querySelector('[data-resource-editor]')?.getAttribute('data-resource-editor')).toBe('farm')
@@ -124,7 +136,9 @@ it('the Devices page reads saved Relay edges and keeps the original Host row aft
     edges: [{ edgeId: 'farm-relay', kind: 'relay', label: 'Same farm over Relay', runtimeId: 'farm-runtime' }]
   })
   await dom.render(<SettingsPanel onClose={vi.fn()} initialSection="devices" />)
-  await settle(() => dom.container.querySelector('[data-cluster-host="farm"]')?.textContent?.includes('Relay connected') ?? false)
+  await settle(() => dom.container.querySelector('[data-cluster-host="farm"]')?.textContent?.includes('Not shared') ?? false)
+  await reveal('farm')
+  expect(dom.container.querySelector('[data-cluster-host="farm"]')?.textContent).toContain('Relay connected')
   expect(edges).toHaveBeenCalledWith({ hostId: 'local' }, 'route.edges', {}, expect.any(AbortSignal))
   expect(f.call).toHaveBeenCalledWith('node.resources', { relayEdgeId: 'farm-relay', expectedRuntimeId: 'farm-runtime' }, expect.any(AbortSignal))
   expect(dom.container.querySelector('[data-cluster-host="farm"]')?.textContent).toContain('Not shared')

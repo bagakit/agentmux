@@ -11,6 +11,7 @@ const mutations: Record<string, [string, string, string]> = {
   'wrong-quick-task': ['MeshSettingsPane.tsx', "onNavigate('remote-execution', 'mesh-join')", "onNavigate('remote-execution', 'mesh-access-work')"],
   'wrong-remote-view': ['ClusterMachinesPane.tsx', 'api.ui.openMeshDevice(original)', "api.ui.openMeshDevice({ hostId: 'unrelated' })"],
   'devices-link-stays-in-mesh': ['MeshSettingsPane.tsx', "onNavigate('devices')", "onNavigate('hosts')"],
+  'wrong-device-disclosure': ['ClusterMachinesPane.tsx', 'current === machine.id ? undefined : machine.id', "current === machine.id ? undefined : 'other-device'"],
   'wrong-host': ['DevicesSettingsPane.tsx', "onNavigate('network-node', 'connection', hostId)", "onNavigate('network-node', 'connection', config.hosts[0]!.id)"],
   'unmount-editor': ['ClusterNodeSettingsPane.tsx', 'shown || visited.has(value) ?', 'shown ?'],
   'duplicate-add': ['HostSettingsPane.tsx', ' || appliedAddRequest.current === addHostRequest.intentId', ''],

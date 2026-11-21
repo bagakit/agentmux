@@ -35,6 +35,15 @@ function editor() { return dom.container.querySelector<HTMLInputElement>('[data-
 async function meshReady() { await vi.waitFor(() => expect(dom.container.querySelector('[data-cluster-page="mesh"]')).not.toBeNull()) }
 async function ready() { await vi.waitFor(() => expect(dom.container.querySelector('[data-cluster-host="selected-farm"]')).not.toBeNull()) }
 
+async function showDevice(hostId: string) {
+  const selector = `[data-cluster-host="${hostId}"] .cluster-machine-disclosure`
+  if (dom.container.querySelector(selector)?.getAttribute('aria-expanded') !== 'true') await dom.click(selector)
+}
+async function manageDevice(hostId: string) {
+  await showDevice(hostId)
+  await dom.click(`[data-manage-connection="${hostId}"]`)
+}
+
 it('the SettingsPanel opens Mesh topology independently and follows its Devices shortcut', async () => {
   const routeReads = vi.spyOn(api.hostRoutes, 'call')
   const resourceReads = vi.spyOn(api.nodePublishing, 'owner')
@@ -60,9 +69,11 @@ it('the SettingsPanel opens Mesh topology independently and follows its Devices 
   expect(dom.container.querySelector(devicesNav)?.getAttribute('aria-current')).toBe('page')
   expect(routeReads).toHaveBeenCalledWith({ hostId: 'local' }, 'route.edges', {}, expect.any(AbortSignal))
   expect(dom.container.querySelector('[data-cluster-page="mesh"]')?.closest('[hidden]')).not.toBeNull()
+  await showDevice('selected-farm')
   expect(dom.container.querySelector('[data-cluster-host="selected-farm"]')?.textContent).toContain('farm-original.internal')
+  await showDevice('neighbor-farm')
   expect(dom.container.querySelector('[data-cluster-host="neighbor-farm"]')?.textContent).toContain('Tailcat')
-  expect(dom.container.querySelector('[aria-label="Cluster machine resources"]')?.textContent).toContain('Saved connections')
+  expect(dom.container.querySelector('[aria-label="Cluster machine resources"]')?.textContent).toContain('3 devices')
   expect(dom.container.querySelector('[aria-label="Selected network object"]')).toBeNull()
   expect(dom.container.querySelector('[data-cluster-page="node"]')).toBeNull()
   const filter = dom.container.querySelector<HTMLInputElement>('[aria-label="Filter saved devices"]')!, reads = vi.mocked(api.mesh.call).mock.calls.length
@@ -103,25 +114,25 @@ it('opens Quick from Mesh and keeps the map and original gateway input on return
 })
 
 it('a saved-device action reaches its exact original Host despite duplicate labels and neighboring reordering', async () => {
-  await dom.render(pane(undefined, 'devices')); await ready(); await dom.click('[data-manage-connection="selected-farm"]')
+  await dom.render(pane(undefined, 'devices')); await ready(); await manageDevice('selected-farm')
   expect(dom.container.querySelector('[data-resource-editor]')?.getAttribute('data-resource-editor')).toBe('selected-farm')
   expect(editor().value).toBe('Farm same label')
   config = { ...config, hosts: [config.hosts[2]!,config.hosts[0]!,config.hosts[1]!] }
   await act(async () => useAppStore.setState({ config }))
   expect(dom.container.querySelector('[data-resource-editor]')?.getAttribute('data-resource-editor')).toBe('selected-farm')
-  await dom.click(devicesNav); await dom.click('[data-manage-connection="neighbor-farm"]')
+  await dom.click(devicesNav); await manageDevice('neighbor-farm')
   expect(dom.container.querySelector('[data-resource-editor]')?.getAttribute('data-resource-editor')).toBe('neighbor-farm')
   expect(save).not.toHaveBeenCalled()
 })
 
 it('a visited editor remains mounted and consumes a late authored input after returning home without losing its exact draft', async () => {
-  await dom.render(pane(undefined, 'devices')); await ready(); await dom.click('[data-manage-connection="selected-farm"]')
+  await dom.render(pane(undefined, 'devices')); await ready(); await manageDevice('selected-farm')
   const original = editor(); await input(original, 'early-authored')
   await dom.click(devicesNav)
   expect(original.isConnected).toBe(true)
   expect(original.closest('[data-settings-pane]')?.hasAttribute('hidden')).toBe(true)
   await input(original, 'late original draft  ')
-  await dom.click('[data-manage-connection="selected-farm"]')
+  await manageDevice('selected-farm')
   expect(editor()).toBe(original)
   expect(editor().value).toBe('late original draft  ')
   expect(save).not.toHaveBeenCalled()
@@ -165,7 +176,7 @@ it.each(['saved-device', 'deep-link'] as const)('later %s navigation supersedes 
   })
   const render = () => dom.render(pane(navigationRequest, 'devices'))
   const saveButton = '[data-cluster-node-panel="mesh-devices"] .remote-management > [data-settings-save-bar] > button'
-  await render(); await ready(); await dom.click('[data-manage-connection="selected-farm"]')
+  await render(); await ready(); await manageDevice('selected-farm')
   await input(editor(), 'submitted original label')
   expect(dom.container.querySelector<HTMLButtonElement>(saveButton)?.disabled).toBe(false)
   await dom.click(saveButton)
@@ -175,7 +186,7 @@ it.each(['saved-device', 'deep-link'] as const)('later %s navigation supersedes 
   await dom.click(devicesNav); await dom.click('.cluster-add-device'); await dom.click('[data-mesh-add="ssh"]')
   expect(dom.container.querySelector('[data-resource-editor]')?.getAttribute('data-resource-editor')).toBe('selected-farm')
   if (route === 'saved-device') {
-    await dom.click(devicesNav); await dom.click('[data-manage-connection="neighbor-farm"]')
+    await dom.click(devicesNav); await manageDevice('neighbor-farm')
   } else {
     navigationRequest = { section: 'hosts', hostId: 'neighbor-farm', field: 'connection' }
     await render()
@@ -187,7 +198,7 @@ it.each(['saved-device', 'deep-link'] as const)('later %s navigation supersedes 
   expect(dom.container.querySelector('[data-resource-editor]')?.getAttribute('data-resource-editor')).toBe('neighbor-farm')
   expect(editor().value).toBe('new target late draft  ')
   expect([...dom.container.querySelectorAll('[data-host-disclosure]')].map(node => node.getAttribute('data-host-disclosure'))).toEqual(config.hosts.map(host => host.id))
-  await dom.click(devicesNav); await dom.click('[data-manage-connection="selected-farm"]')
+  await dom.click(devicesNav); await manageDevice('selected-farm')
   expect(editor().value).toBe('late original draft  ')
   expect(heldSave).toHaveBeenCalledTimes(1)
 })
@@ -579,7 +590,7 @@ it('shares the connected separate Mesh identity from the device directory', asyn
     expect(node).toBeTruthy()
     return node!
   }
-  await act(async () => button('.cluster-machines-heading', 'Share this device').click())
+  await act(async () => button('.cluster-machines-hero', 'Share this device').click())
   await act(async () => button('[data-quick-view="mesh-share"]', 'Create the access link').click())
   const panel = '[data-cluster-node-panel="mesh-configuration"]'
   await vi.waitFor(() => expect(dom.container.querySelector(panel + ' .mesh-access-links')?.hasAttribute('open')).toBe(true))
@@ -597,4 +608,31 @@ it('searches for machine resources and opens the original section in Devices', a
   await dom.click('[data-settings-search-result="devices:mesh-machines"]')
   expect(dom.container.querySelector('[data-settings-pane="devices"] [data-settings-field="mesh-machines"]')?.closest('[hidden]')).toBeNull()
   await vi.waitFor(() => expect(document.activeElement).toBe(dom.container.querySelector('[data-settings-field="mesh-machines"]')))
+})
+
+it('device row disclosure shows only its own details and leaves Remote View independent', async () => {
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue(undefined)
+  await dom.render(pane(undefined, 'devices')); await ready()
+  const row = (id: string) => dom.container.querySelector<HTMLElement>(`[data-cluster-host="${id}"]`)!
+  const trigger = (id: string) => row(id).querySelector<HTMLButtonElement>('.cluster-machine-disclosure')!
+  const details = (id: string) => document.getElementById(trigger(id).getAttribute('aria-controls')!)!
+  const first = 'selected-farm', other = 'neighbor-farm'
+  expect(details(first).hidden).toBe(true)
+  await showDevice(first)
+  expect(trigger(first).getAttribute('aria-expanded')).toBe('true')
+  expect(details(first).hidden).toBe(false)
+  expect(details(first).textContent).toContain('farm-original.internal')
+  expect(details(other).hidden).toBe(true)
+  expect(open).not.toHaveBeenCalled()
+  await dom.click('[data-cluster-host="neighbor-farm"] [aria-label^="Remote View for"]')
+  expect(open).toHaveBeenCalledExactlyOnceWith({ hostId: other, expectedRuntimeId: 'neighbor-original-runtime' })
+  expect(details(first).hidden).toBe(false)
+  expect(details(other).hidden).toBe(true)
+  await showDevice(other)
+  expect(details(first).hidden).toBe(true)
+  expect(details(other).hidden).toBe(false)
+  await dom.click(meshNav); await dom.click(devicesNav)
+  expect(details(other).hidden).toBe(false)
+  await dom.click('[data-cluster-host="neighbor-farm"] .cluster-machine-disclosure')
+  expect(details(other).hidden).toBe(true)
 })

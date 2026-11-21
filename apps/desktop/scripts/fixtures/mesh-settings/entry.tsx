@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import type { SettingsNavigationRequest } from '../../../src/renderer/src/components/SettingsNavigation'
-import type { NodeSettings } from '@agentmux/core/node-publishing'
+import type { NodeResourceSample, NodeSettings } from '@agentmux/core/node-publishing'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import { SettingsPanel } from '../../../src/renderer/src/components/SettingsPanel'
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
@@ -117,6 +117,37 @@ async function mountInputReview() {
   if (state === 'mesh-device-directory') {
     const identity = { runtimeId: settings.owner.runtimeId, publicKey: 'fixture-route-key', fingerprint: 'fixture-route-fingerprint' }
     api.hostRoutes.call = async () => ({ identity, actor: { source: identity, kind: 'user', id: 'visual-review' }, observedAt: Date.now(), edges: [] }) as never
+    const originalCall = api.nodePublishing.call
+    const nodeFor = (hostId: string) => ({
+      runtimeId: hostId === 'studio' ? 'managed-gateway' : `resources-${hostId}`,
+      ownerInstanceId: 'resource-sample-instance', alias: hostId,
+    })
+    api.nodePublishing.call = async (method, input, signal) => {
+      if (method === 'node.inspect' || method === 'node.resources') {
+        const hostId = 'hostId' in input ? input.hostId : 'local'
+        return { node: nodeFor(hostId), policyRevision: policy.policyRevision, status: 'withheld' } as never
+      }
+      return await originalCall(method, input, signal)
+    }
+    const samples = new Map<string, number>()
+    const observedAt = Date.now() - 60_000
+    api.nodePublishing.owner = async (target, method) => {
+      if (method !== 'settings.node.resources') return structuredClone(policy) as never
+      const hostId = target.hostId, node = nodeFor(hostId)
+      if (hostId === 'datacenter') return { node, policyRevision: policy.policyRevision, status: 'withheld' } as never
+      const step = (samples.get(hostId) ?? 0) + 1, local = hostId === 'local'
+      samples.set(hostId, step)
+      const sample: NodeResourceSample = { node, policyRevision: policy.policyRevision, processId: 4832, observedAt: observedAt + step * 1000,
+        system: { state: 'available', value: { platform: 'darwin', architecture: 'arm64', uptimeSeconds: local ? 67400 : 193482 } },
+        cpu: { state: 'available', value: { logicalCpus: local ? 8 : 10, userMs: (local ? 140 : 290) * step,
+          niceMs: 0, systemMs: 50 * step, idleMs: (local ? 810 : 660) * step, irqMs: 0, loadAverage: [1, 2, 3] } },
+        memory: { state: 'available', value: { totalBytes: (local ? 24 : 32) * 1024 ** 3, freeBytes: (local ? 14 : 12) * 1024 ** 3 } },
+        filesystem: { state: 'available', value: { root: null, totalBytes: 980 * 1024 ** 3, availableBytes: (local ? 577 : 334) * 1024 ** 3 } },
+        process: { state: 'available', value: { cpuUserMicros: 1000 * step, cpuSystemMicros: 50 * step, rssBytes: 118 * 1024 ** 2,
+          heapUsedBytes: 1, heapTotalBytes: 2, externalBytes: 1, uptimeSeconds: 100 } },
+      }
+      return { node, policyRevision: sample.policyRevision, status: 'available', sample } as never
+    }
     const relay = { v: 2 as const, serverId: 'review-remote-device', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=', relay: { endpoint: 'gateway.example', useTls: true } }
     const url = connectionLinkUrl('https://gateway.example', relay)
     useAppStore.setState(current => ({ config: { ...current.config!, hosts: [...hosts,
