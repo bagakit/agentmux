@@ -10,9 +10,9 @@ const provider = core.defineAgentProvider({ catalog: { id: 'resume-process', lab
 const store = new core.AgentMuxFileAgentSessionStore(config.storePath), client = new core.AgentMuxClient({ store, providers: [provider] })
 const inner = client
 Object.defineProperty(inner.hookServer, 'port', { value: 0 })
-const start = inner.kernel.start.bind(inner.kernel), input = inner.kernel.input.bind(inner.kernel)
+const start = inner.kernel.startPrepared.bind(inner.kernel), input = inner.kernel.input.bind(inner.kernel)
 let starts = 0, inputs = 0
-inner.kernel.start = async request => { starts++; return await start(request) }
+inner.kernel.startPrepared = async (...args) => { starts++; return await start(...args) }
 inner.kernel.input = async (...args) => { inputs++; return await input(...args) }
 try {
   await client.connect()

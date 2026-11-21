@@ -53,13 +53,14 @@ const variants = [
     target: 'observes a later exact Native exit even when no terminal consumer is attached', expected: 'to be called 2 times' },
   { name: 'replay-later-input', path: "packages/core/src/agent-session-recovery/continuity-attempt.ts",
     from: "} : {})\n    }, input.expectedRun, capability && capabilityContext ? { snapshot: capability, context: capabilityContext } : undefined)",
-    to: "} : receipt.intentOperationId ? { prompt: current!.continuityOperations![receipt.intentOperationId]!.launchInput!.input.prompt } : {})\n    }, input.expectedRun, capability && capabilityContext ? { snapshot: capability, context: capabilityContext } : undefined)",
-    target: 'supervises the original automatic intent with immediate exit after a confirmed nonzero recovery exit without replaying its input', expected: 'expected 4 to be 3' },
+    to: "} : receipt.intentOperationId ? { prompt: 'Unexpected replayed input' } : {})\n    }, input.expectedRun, capability && capabilityContext ? { snapshot: capability, context: capabilityContext } : undefined)",
+    target: 'supervises the original automatic intent with immediate exit after a confirmed nonzero recovery exit without replaying its input', expected: 'Unexpected replayed input' },
   { name: 'lose-native-lifecycle', path: 'packages/core/src/agent-session-recovery/supervisor.ts',
     from: 'if (this.disposed || this.watches.get(id)?.run === run.runId) return', to: 'if (true) return',
     target: 'observes a later exact Native exit even when no terminal consumer is attached', expected: 'to be called 2 times' },
   { name: 'reset-attempt-budget', path: 'packages/core/src/agent-session-recovery/supervisor.ts',
-    from: 'supervision.attemptCount >= supervision.attemptLimit', to: 'supervision.attemptCount > supervision.attemptLimit',
+    from: "supervision.attemptCount >= supervision.attemptLimit) return await settle('paused', 'retry-budget-exhausted', process)",
+    to: "supervision.attemptCount > supervision.attemptLimit) return await settle('paused', 'retry-budget-exhausted', process)",
     target: 'pauses at the frozen total attempt limit without resetting input or policy', expected: 'to match object { attemptCount: 3' },
   { name: 'retry-signal-termination', path: 'packages/core/src/agent-session-recovery/supervisor.ts',
     from: " || run.state.signal !== null", to: '',
@@ -71,9 +72,13 @@ const variants = [
     from: "if (continuity?.supervision || continuity?.intentOperationId) {\n          try {", to: "if (false) {\n          try {",
     target: 'a supervised fast fatal keeps its exact failed new Run while direct resume retains its rollback contract', expected: "expected 'pending' to be 'resumed'" },
   { name: 'forget-runtime-cause', path: 'packages/core/src/agent-session-recovery/supervisor.ts',
-    from: "message: error instanceof Error ? error.message : String(error), observedAt: Date.now() } }, undefined,",
-    to: "message: 'Observation unavailable', observedAt: Date.now() } }, undefined,",
-    target: 'explicit refresh reobserves unavailable Runtime without changing its frozen budget', expected: 'Original runtime observation cause' }
+    from: "message: error instanceof Error ? error.message : String(error), observedAt: now } }, undefined,",
+    to: "message: 'Observation unavailable', observedAt: now } }, undefined,",
+    target: 'keeps the exact observer failure cause and healthy Native capability after its bounded observation budget', expected: 'Original exact observer cause' },
+  { name: 'lose-lifecycle-recheck', path: 'packages/core/src/agent-session-recovery/supervisor.ts',
+    from: "catch (error) { return await recheckObservation(error, 'lifecycle-unverified') }",
+    to: 'catch (error) { throw error }',
+    target: 'rechecks a transient lifecycle read failure during a scheduled recovery retry on same Core', expected: 'lifecycle-unverified' }
 ]
 const receipt = { schema: 'agentmux.session-continuity-supervision-proof.v1', passed: false, sourceStable: false, results: [],
   scope: { actual: 'Private Native Runtime + two exit shapes + FileStore/new Core process/Hosted/public compiled CLI and direct fatal regression owner',
@@ -166,7 +171,10 @@ try {
       failed: tests.numFailedTests, total: tests.numTotalTests, semanticRed,
       bundleSha256: sha(await readFile(file)), failures: failed.map(test => ({ name: test.fullName, messages: test.failureMessages })) })
     await save()
-    if (!variant.from) assert.ok(result.code === 0 && tests.numPassedTests === 37 && tests.success, 'Actual nonempty supervision baseline failed: ' + report)
+    if (!variant.from) assert.ok(result.code === 0 && tests.success && tests.numPassedTests > 0 && tests.numPassedTests === assertions.length &&
+      ['a new Core process resumes the durable original schedule', 'existing Hosted ensure and actual inspect/refresh CLI',
+        'rechecks a transient lifecycle read failure'].every(name => assertions.some(test => test.status === 'passed' && test.fullName.startsWith(name))),
+      'Supervision baseline must pass all declared tests, including its process and public consumers: ' + report)
     else assert.ok(semanticRed, 'Loaded mutation did not produce its business failure: ' + variant.name)
   }
   const ts = require('typescript'), consumers = []
