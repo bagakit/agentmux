@@ -210,7 +210,7 @@ async function connectFolder(f: Awaited<ReturnType<typeof fixture>>) {
 }
 
 it.runIf(business)('recovers and saves same-path editors independently on their original Source owners', async () => {
-  const path = 'original.txt', tabId = 'shared-path-tab', left = 'left-file', right = 'right-file', mirror = 'mirrored-file'
+  const path = 'original.txt', tabId = 'shared-path-tab', left = 'left-file', right = 'right-file', mirror = 'mirrored-file', cold = 'cold-file'
   const f = await fixture({}, undefined, async ({ sources, runtime, bridge, store, workspace, spatial, user }) => {
     const { addWorkbenchRegion, createWorkbenchTab, documentKey, fileViewPointerKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
     const { desktopSpatialGraph } = await import('../src/renderer/src/lib/desktop-spatial-state.js')
@@ -229,7 +229,7 @@ it.runIf(business)('recovers and saves same-path editors independently on their 
     const surface = (regionId: string) => ({ kind: 'file' as const, workspaceId: workspace.id, path, regionId })
     const draft = { ...locations[0]!.document, content: 'Original left draft', readSource: locations[0]!.source }
     const key = documentKey(workspace.id, path)
-    const tab = addWorkbenchRegion(addWorkbenchRegion(createWorkbenchTab(tabId, surface(left)), left, 'right', surface(right)), left, 'down', surface(mirror))
+    const tab = addWorkbenchRegion(addWorkbenchRegion(addWorkbenchRegion(createWorkbenchTab(tabId, surface(left)), left, 'right', surface(right)), left, 'down', surface(mirror)), right, 'down', surface(cold))
     const graph = desktopSpatialGraph({ ...store.getState(), tabs: { [tabId]: tab }, layouts: { [workspace.id]: createWorkspaceLayout('file-group', [tabId]) } }, [])
     const previous = await spatial.read()
     await spatial.commit({ expectedRevision: previous?.revision ?? 0, graph })
@@ -237,11 +237,11 @@ it.runIf(business)('recovers and saves same-path editors independently on their 
       activeWorkspaceId: workspace.id, documents: { [key]: draft }, dirtyDocuments: { [key]: true },
       retainedDocumentDrafts: { [key]: [{ path, content: 'Earlier draft with an unknown source', revision: draft.revision }] },
       sourceFilesInputs: { selections: {}, pending: {}, creations: {}, folderRequests: {},
-        readSources: Object.fromEntries([left, right, mirror].map((regionId, index) => [fileViewPointerKey(tabId, regionId),
-          { workspaceId: workspace.id, path, source: locations[index === 1 ? 1 : 0]!.source }])) }
+        readSources: Object.fromEntries([left, right, mirror, cold].map(regionId => [fileViewPointerKey(tabId, regionId),
+          { workspaceId: workspace.id, path, source: locations[regionId === right || regionId === cold ? 1 : 0]!.source }])) }
     } }))
   })
-  const { fileDocumentKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
+  const { fileDocumentKey, fileViewPointerKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
   const { EditorPane } = await import('../src/renderer/src/components/EditorPane.js')
   const { createClientUiRoot } = await import('./helpers/client-ui-render.js')
   const { prepareRendererUpdate } = await import('../src/renderer/src/store.js')
@@ -258,6 +258,16 @@ it.runIf(business)('recovers and saves same-path editors independently on their 
   expect(fileDocumentKey(file(mirror))).toBe(leftKey)
   expect(f.store.getState().documents[leftKey]?.content).toBe('Original left draft')
   expect(f.store.getState().documents[rightKey]).toBeUndefined()
+
+  f.store.getState().promoteRegionToTab(f.workspace.id, tabId, cold)
+  const promoted = Object.values(f.store.getState().tabs).find(tab => tab.id !== tabId && tab.regions[cold])
+  if (!promoted) throw Error('Expected the promoted File Region')
+  expect(f.store.getState().documents[rightKey]).toBeUndefined()
+  await prepareRendererUpdate('reload')
+  const staged = JSON.parse((await f.user.read())!).state
+  const promotedPointer = staged.sourceFilesInputs.readSources[fileViewPointerKey(promoted.id, cold)]
+  expect(promotedPointer).toMatchObject({ workspaceId: rightView.documentScope, source: { target: { hostId: 'source-b' } } })
+  expect(staged.sourceFilesInputs.readSources[fileViewPointerKey(tabId, cold)]).toBeUndefined()
 
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const container = document.createElement('div'), ui = createClientUiRoot(container)
@@ -284,9 +294,12 @@ it.runIf(business)('recovers and saves same-path editors independently on their 
   const { captureWorkbenchClose } = await import('../src/renderer/src/lib/workbench-close-owner.js')
   const closing = captureWorkbenchClose(restored, { operationId: 'close-source-editors',
     target: { kind: 'tab-occurrence', displayWorkspaceId: f.workspace.id, groupId: 'file-group', tabId }, keepAgentSessions: true })
-  expect(closing.drafts.map(draft => [draft.document.hostId, draft.regionIds.sort()]).sort()).toEqual([
-    ['source-a', [left, mirror]], ['source-b', [right]],
+  expect(closing.drafts.map(draft => [draft.document.hostId, draft.regionIds.sort()])).toEqual([
+    ['source-a', [left, mirror]],
   ])
+  const promotedClose = captureWorkbenchClose(restored, { operationId: 'close-promoted-editor',
+    target: { kind: 'tab-occurrence', displayWorkspaceId: f.workspace.id, groupId: 'file-group', tabId: promoted.id }, keepAgentSessions: true })
+  expect(promotedClose.drafts).toEqual([])
   await Promise.all([restored.saveDocument(tabId, left), restored.saveDocument(tabId, right)])
   expect(await Promise.all(f.sources.map(source => readFile(join(source.project, path), 'utf8'))))
     .toEqual(['Original left draft', 'Independent right draft'])
@@ -295,8 +308,33 @@ it.runIf(business)('recovers and saves same-path editors independently on their 
   const selected = reopened.store.getState().sourceFilesInputs.selections[f.workspace.id]
   expect(await restored.openFileAndReveal(path, 'file-group', undefined, f.workspace.id, undefined, selected)).toBe(true)
   expect(reopened.store.getState().workbenchSpaceSelection?.regionId).toBe(right)
+  expect(restored.tabs[promoted.id]?.regions[cold]).toMatchObject({ documentScope: rightView.documentScope })
+  const placement = restored.tabs[tabId]?.space
+  const originalSource = restored.documents[rightKey]?.readSource
+  if (!placement || !originalSource) throw Error('Expected the original File Source and display Zone')
+  const receipts: import('../src/renderer/src/lib/file-workbench-state.js').FileOpenResult[] = []
+  await restored.openFile(path, 'file-group', undefined, f.workspace.id, undefined, {
+    displayWorkspaceId: f.workspace.id, resource: { hostId: f.workspace.hostId, path: f.workspace.path }, space: placement,
+    fileSource: originalSource, split: { tabId, regionId: left, direction: 'right' }, focus: false,
+    onResult: result => receipts.push(result)
+  })
+  expect(receipts).toMatchObject([{ data: { kind: 'text' }, placement: { status: 'reused', tabId, regionId: right } }])
   expect(Object.keys(reopened.store.getState().documents).sort()).toEqual([leftKey, rightKey].sort())
   expect(reopened.store.getState().tabs[tabId]?.regions[right]).toMatchObject({ workspaceId: f.workspace.id, path })
+
+  const leftSource = restored.documents[leftKey]?.readSource
+  const promotedSpace = reopened.store.getState().tabs[promoted.id]?.space
+  if (!promotedSpace || !leftSource) throw Error('Expected the promoted Zone and original left Source')
+  const inserted: typeof receipts = []
+  await restored.openFile(path, 'file-group', undefined, f.workspace.id, undefined, {
+    displayWorkspaceId: f.workspace.id, resource: { hostId: f.workspace.hostId, path: f.workspace.path }, space: promotedSpace,
+    fileSource: leftSource, split: { tabId: promoted.id, regionId: cold, direction: 'right' }, focus: false,
+    onResult: result => inserted.push(result)
+  })
+  expect(inserted).toMatchObject([{ data: { kind: 'text' }, placement: { status: 'created', tabId: promoted.id, regionId: expect.any(String) } }])
+  const insertedId = inserted[0]!.placement.regionId!
+  expect(insertedId).not.toBe(cold)
+  expect(reopened.store.getState().tabs[promoted.id]?.regions[insertedId]).toMatchObject({ path, documentScope: leftView.documentScope })
   const moved = 'renamed-source-file.txt'
   await restored.renamePath(path, moved, f.workspace.id)
   expect(await readFile(join(f.sources[0]!.project, path), 'utf8')).toBe('Original left draft')
