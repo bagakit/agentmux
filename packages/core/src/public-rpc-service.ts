@@ -63,6 +63,8 @@ import { agentTakeoverInput } from './agent-takeover-context.js'
 import { composeAgentDerivedAction, isAgentBuiltInDerivedActionId, parseAgentDerivedActionFields } from './agent-derived-actions.js'
 import { moteMainBindingNext, reconcileMoteMainSetup } from './mote/main-setup.js'
 import { isMoteDialogueMethod, moteHeartbeatFaultPause, parseMoteDialogueParams, parseMoteDialogueResult, sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation, type MoteDialoguePort, type MoteDialogueMethod } from './mote/dialogue.js'
+import { handsonBackgroundCandidate, isMoteHandsonMethod, parseMoteHandsonParams, parseMoteHandsonResult,
+  type MoteHandsonCallContext, type MoteHandsonPlacement } from './mote/handson.js'
 import { moteInputObservationId } from './mote/input.js'
 import { parseCreationContinueParams, parseCreationContinueReceipt, parseCreationContinueResult } from './agent-creation-continue.js'
 import { parseAgentExecutionReference } from './errors.js'
@@ -423,6 +425,8 @@ export type AgentMuxRpcCallContext = {
   retainAcceptedInputAuthority?: import('./agent-input-wait.js').AgentInputCallContext['retainAcceptedInputAuthority'];
   /** In-process-only authority for one already verified creator intake's original Main setup. */
   creatorMainSetup?: { target: MotePreferencesTarget; operationId: string };
+  /** A validated in-process Handson intake may place its own background Agent in an exact Project Group. */
+  handsonPlacement?: MoteHandsonPlacement;
   /** Local Main setup's dispatch admission, consumed only by the original quick settings writer. */
   beforeMoteMainBindingWrite?: () => Promise<void>;
   runtimeFence?: AgentMuxRuntimeFence; afterResponse?: Array<() => void | Promise<void>>;
@@ -1611,6 +1615,43 @@ export class AgentMuxRpcService {
         if (!this.ports.forwardControl) throw new AgentMuxError('The original Mote dialogue owner is unavailable. Keep its source references and existing work.', 'CONTROL_UNAVAILABLE')
         const result = await this.ports.forwardControl<MoteDialogueMethod>(method, input, context)
         return parseMoteDialogueResult(method, result, input) as AgentMuxRpcResult<M>
+      }
+      if (isMoteHandsonMethod(method)) {
+        const owner = this.ports.moteDialogue.handson
+        if (!owner) throw new AgentMuxError('The original Handson Thread owner is unavailable. Existing work remains available.', 'CONTROL_UNAVAILABLE')
+        const assertCurrent = async () => {
+          context.signal?.throwIfAborted()
+          await context.assertCurrent?.()
+          await this.assertRuntimeFence(context)
+          if (caller) {
+            const current = await this.authenticated(context)
+            if (current?.client !== caller.client || current.session.run.runId !== caller.session.run.runId)
+              throw new AgentMuxError('The original Handson actor changed. Keep the original Thread request.', 'CONTROL_PERMISSION_DENIED')
+          }
+        }
+        const original: MoteHandsonCallContext = {
+          actor: caller ? JSON.stringify(['agent', caller.hostId, caller.agentSessionId]) : JSON.stringify([context.principal!.kind, context.principal!.id]),
+          ...(caller ? { caller: { hostId: caller.hostId, agentSessionId: caller.agentSessionId } } : {}),
+          ...(context.signal ? { signal: context.signal } : {}), assertCurrent,
+          open: async (request, operationId, assertProject) => this.call('agent.open', {
+            operationId, focus: false, destination: { spaceId: request.project.spaceId, zoneId: request.project.zoneId, newTab: true,
+              ...(request.project.groupId === null ? {} : { displayWorkspaceId: request.project.displayWorkspaceId, groupId: request.project.groupId }) },
+            content: { kind: 'new-agent', executorId: request.executorId, prompt: request.prompt }
+          }, { ...context, handsonPlacement: { creationId: operationId, project: request.project },
+            assertCurrent: async () => { await assertCurrent(); await assertProject() } }),
+          inspect: async operationId => (await this.call('space.inspect', { target: { operationId } }, context)).request?.report ?? null
+        }
+        await assertCurrent()
+        if (method === 'space.mote.dialogue.handson.open') {
+          const request = parseMoteHandsonParams(method, params)
+          return parseMoteHandsonResult(method, await owner.open(request, original), request) as AgentMuxRpcResult<M>
+        }
+        if (method === 'space.mote.dialogue.handson.list') {
+          const request = parseMoteHandsonParams(method, params)
+          return parseMoteHandsonResult(method, await owner.list(request, original), request) as AgentMuxRpcResult<M>
+        }
+        const request = parseMoteHandsonParams(method, params)
+        return parseMoteHandsonResult(method, await owner.origins(request, original), request) as AgentMuxRpcResult<M>
       }
       if (method === 'space.mote.dialogue.recovery.ensure' || method === 'space.mote.dialogue.recovery.inspect') {
         if (caller) throw new AgentMuxError('Opening a Mote main dialogue requires its original person or device; an Agent observation cannot grant this intent.', 'CONTROL_PERMISSION_DENIED')
@@ -3352,9 +3393,10 @@ export class AgentMuxRpcService {
         ? { agentSessionId: caller.agentSessionId, capability: caller.capability } : undefined
       const originalControlOperation = AGENTMUX_RPC_CONTROL_METHODS[method as keyof typeof AGENTMUX_RPC_CONTROL_METHODS]
       const originalSpatialRequest = method === 'agent.open' || method === 'space.inspect' ? rpcControlRequest(method, params) : null
+      const backgroundCandidate = originalSpatialRequest?.operation === 'agent.open' ? handsonBackgroundCandidate(originalSpatialRequest, context.handsonPlacement) : null
       const originalResumeRequest = method === 'agent.resume' ? rpcControlRequest(method, params, internalCaller) : null
       const independentResume = originalResumeRequest?.operation === 'resume' && !originalResumeRequest.text.trim()
-      let independentSpatial = originalSpatialRequest && (originalSpatialRequest.operation === 'agent.open' && originalSpatialRequest.content.kind === 'takeover-agent' || isHeadlessSpatialAgentOpen(originalSpatialRequest) || isSpatialAgentAssociation(originalSpatialRequest) ||
+      let independentSpatial = originalSpatialRequest && (originalSpatialRequest.operation === 'agent.open' && originalSpatialRequest.content.kind === 'takeover-agent' || backgroundCandidate && isHeadlessSpatialAgentOpen(backgroundCandidate) || isSpatialAgentAssociation(originalSpatialRequest) ||
         originalSpatialRequest.operation === 'space.inspect' && 'requestId' in originalSpatialRequest.target)
       if (independentSpatial && method === 'space.inspect') {
         const originalContext = context
@@ -3365,7 +3407,9 @@ export class AgentMuxRpcService {
       }
       const originalSpatialState = independentSpatial && originalSpatialRequest?.operation === 'agent.open' ? await this.spatial.readForLayout() : null
       if (independentSpatial && originalSpatialRequest?.operation === 'agent.open') independentSpatial =
-        originalSpatialRequest.content.kind === 'takeover-agent' || isHeadlessSpatialAgentOpen(originalSpatialRequest, originalSpatialState?.graph) || isSpatialAgentAssociation(originalSpatialRequest)
+        originalSpatialRequest.content.kind === 'takeover-agent' || isHeadlessSpatialAgentOpen(backgroundCandidate!, originalSpatialState?.graph) || isSpatialAgentAssociation(originalSpatialRequest)
+      if (context.handsonPlacement && method === 'agent.open' && !independentSpatial)
+        throw new AgentMuxError('The selected Handson Project has no confirmed background creation on this owner. Its original Thread request is retained.', 'MOTE_HANDSON_PROJECT_UNCONFIRMED')
       const retainedSpatialLaunch = originalSpatialRequest?.operation === 'agent.open' && originalSpatialState &&
         spatialAgentOpenRecord(originalSpatialState.graph, originalSpatialRequest.requestId)
       if (originalSpatialRequest && isSpatialAgentAssociation(originalSpatialRequest) && !this.ports.callOriginalCore &&
@@ -4984,7 +5028,7 @@ export class AgentMuxRpcService {
         if (!preferences || !dialogue) throw new AgentMuxError('The original Mote Main owners are unavailable.', 'CONTROL_UNAVAILABLE')
         const result = leaf === 'space.mote.preferences.read' ? await preferences.read(parseMotePreferencesReadInput(request) as import('./mote/preferences.js').MoteQuickPreferencesReadInput)
           : leaf === 'space.mote.preferences.save' ? await preferences.save(parseMotePreferencesSaveParams(request) as import('./mote/preferences.js').MoteQuickPreferencesSaveParams, { assertCurrent, ...(beforeWrite ? { beforeWrite } : {}) })
-            : leaf === 'space.mote.dialogue.read' ? await dialogue.read(parseMoteDialogueParams(leaf, request), { assertCurrent })
+            : leaf === 'space.mote.dialogue.read' ? await dialogue.read(parseMoteDialogueParams('space.mote.dialogue.read', request), { assertCurrent })
               : await dialogue.link(parseMoteDialogueParams('space.mote.dialogue.link', request), { assertCurrent })
         return result as AgentMuxRpcResult<M>
       }

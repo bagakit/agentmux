@@ -2,6 +2,7 @@ import { cancelOriginalTakeover } from './takeover-cancellation.js'
 import { takeoverCancellationRecord } from '@agentmux/core/agent-takeover'
 import { assertAgentInputEpoch, optionalInputEpoch } from '@agentmux/core/prompt-condition'
 import { takeoverRequiresPromotion } from '@agentmux/core/agent-takeover'
+import { handsonBackgroundCandidate } from '@agentmux/core/mote-dialogue'
 import { assertPromotionEnabled } from './promotion-policy.js'
 import { isDeepStrictEqual } from 'node:util'
 import { AgentMuxError, spatialCatalog, selectSpatialCatalog, type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext,
@@ -237,7 +238,7 @@ export function createHostSpatialAgentControl(options: { configurationPath: stri
       if (!state) throw new AgentMuxError('The original spatial document is unavailable. Keep the chosen Space and original request.', 'SPATIAL_STATE_ABSENT')
       return await openSpatialAgentTarget({ ...options, reconcile, descriptor: regionDescriptor, assertTakeover }, request as Parameters<typeof openSpatialAgentTarget>[1], state, context)
     }
-    const candidate = takeover ? { ...request, destination: { ...request.destination, displayWorkspaceId: undefined, groupId: undefined } } : request
+    const candidate = takeover ? { ...request, destination: { ...request.destination, displayWorkspaceId: undefined, groupId: undefined } } : handsonBackgroundCandidate(request, context.handsonPlacement)
     // A Takeover's explicit display IDs are Core topology, never native focus or an execution override.
     const takeoverZone = takeover && state?.graph.zones.find(zone => zone.zoneId === request.destination.zoneId)
     const takeoverBackground = takeover && request.focus === false && takeoverZone?.hostId === 'local' && !request.destination.newZone && !request.destination.split &&

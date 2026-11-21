@@ -20,6 +20,8 @@ import { parseMoteMainEntrySource, sameMoteMainEntrySource, unconfirmedMoteMainE
 export { sameMoteMainEntrySource, unconfirmedMoteMainEntryOperation } from './main-entry-source.js'
 import type { AgentMuxRunRef } from '../types.js'
 import { moteMainHandoverInputId, moteMainBindingDefaults, validateMoteMainBindingObservation, validateMoteMainBindingReceipt, validateMoteMainFollowUps, type AgentMuxSpatialAgentOpenRecord, type MoteMainBindingObservation, type MoteMainBindingReceipt } from '../spatial-agent-open-contract.js'
+import { isMoteHandsonMethod, MOTE_HANDSON_METHODS, parseMoteHandsonParams, parseMoteHandsonResult,
+  type MoteHandsonParamsMap, type MoteHandsonResultMap, type MoteHandsonPort } from './handson.js'
 
 export type MoteDialogueLink = {
   sequence: number
@@ -76,14 +78,14 @@ export type MoteMainSetupResult = {
   bindingReceipt: MoteMainBindingReceipt | null; bindingObserved: MoteMainBindingObservation | null
   deferredInput?: MoteDialogueInputInspection | null; handoverInput?: MoteDialogueInputInspection | null
 }
-export type MoteDialogueParamsMap = { 'space.mote.dialogue.heartbeat.report': MoteHeartbeatReportRequest; 'space.mote.dialogue.supervision.read': MoteSupervisionRead; 'space.mote.dialogue.read': MoteDialogueRead; 'space.mote.dialogue.link': MoteDialogueWrite; 'space.mote.dialogue.input.submit': MoteDialogueInputSubmit; 'space.mote.dialogue.input.inspect': MoteDialogueInputRead;
+export type MoteDialogueParamsMap = MoteHandsonParamsMap & { 'space.mote.dialogue.heartbeat.report': MoteHeartbeatReportRequest; 'space.mote.dialogue.supervision.read': MoteSupervisionRead; 'space.mote.dialogue.read': MoteDialogueRead; 'space.mote.dialogue.link': MoteDialogueWrite; 'space.mote.dialogue.input.submit': MoteDialogueInputSubmit; 'space.mote.dialogue.input.inspect': MoteDialogueInputRead;
   'space.mote.dialogue.recovery.ensure': MoteDialogueRecoveryRequest; 'space.mote.dialogue.recovery.inspect': MoteDialogueRecoveryRequest;
   'space.mote.dialogue.setup.inspect': MoteMainSetupRequest; 'space.mote.dialogue.setup.advance': MoteMainSetupRequest }
-export type MoteDialogueResultMap = { 'space.mote.dialogue.heartbeat.report': MoteDialogueReceipt; 'space.mote.dialogue.supervision.read': MoteSupervisionPage; 'space.mote.dialogue.read': MoteDialoguePage; 'space.mote.dialogue.link': MoteDialogueReceipt; 'space.mote.dialogue.input.submit': MoteDialogueInputInspection; 'space.mote.dialogue.input.inspect': MoteDialogueInputInspection;
+export type MoteDialogueResultMap = MoteHandsonResultMap & { 'space.mote.dialogue.heartbeat.report': MoteDialogueReceipt; 'space.mote.dialogue.supervision.read': MoteSupervisionPage; 'space.mote.dialogue.read': MoteDialoguePage; 'space.mote.dialogue.link': MoteDialogueReceipt; 'space.mote.dialogue.input.submit': MoteDialogueInputInspection; 'space.mote.dialogue.input.inspect': MoteDialogueInputInspection;
   'space.mote.dialogue.recovery.ensure': MoteDialogueRecoveryInspection; 'space.mote.dialogue.recovery.inspect': MoteDialogueRecoveryInspection;
   'space.mote.dialogue.setup.inspect': MoteMainSetupResult; 'space.mote.dialogue.setup.advance': MoteMainSetupResult }
 export type MoteDialogueMethod = keyof MoteDialogueParamsMap
-export const MOTE_DIALOGUE_METHODS = { 'space.mote.dialogue.heartbeat.report': 'long', 'space.mote.dialogue.supervision.read': 'short', 'space.mote.dialogue.read': 'short', 'space.mote.dialogue.link': 'long', 'space.mote.dialogue.input.submit': 'long', 'space.mote.dialogue.input.inspect': 'short',
+export const MOTE_DIALOGUE_METHODS = { ...MOTE_HANDSON_METHODS, 'space.mote.dialogue.heartbeat.report': 'long', 'space.mote.dialogue.supervision.read': 'short', 'space.mote.dialogue.read': 'short', 'space.mote.dialogue.link': 'long', 'space.mote.dialogue.input.submit': 'long', 'space.mote.dialogue.input.inspect': 'short',
   'space.mote.dialogue.recovery.ensure': 'long', 'space.mote.dialogue.recovery.inspect': 'short', 'space.mote.dialogue.setup.inspect': 'short', 'space.mote.dialogue.setup.advance': 'long' } as const
 export function isMoteDialogueMethod(method: unknown): method is MoteDialogueMethod { return typeof method === 'string' && Object.hasOwn(MOTE_DIALOGUE_METHODS, method) }
 export type MoteDialogueCallContext = {
@@ -100,6 +102,7 @@ export type MoteDialogueCallContext = {
 export interface MoteDialoguePort {
   /** Trusted original MOTE owner for logical-main intake; not a wire-supplied snapshot. */
   mainInput?: import('./dialogue.js').MoteMainReader
+  handson?: MoteHandsonPort
   heartbeatReport?(input: MoteHeartbeatReportRequest, context: MoteDialogueCallContext): Promise<MoteDialogueReceipt>
   read(input: MoteDialogueRead, context?: MoteDialogueCallContext): Promise<MoteDialoguePage>
   supervision(input: MoteSupervisionRead, context?: MoteDialogueCallContext): Promise<MoteSupervisionPage>
@@ -142,6 +145,7 @@ export function parseMoteDialogueLink(value: unknown, code: 'CONTROL_PROTOCOL_ER
   return p as MoteDialogueLink
 }
 export function parseMoteDialogueParams<M extends MoteDialogueMethod>(method:M,value:unknown):MoteDialogueParamsMap[M] {
+  if (isMoteHandsonMethod(method)) return parseMoteHandsonParams(method, value) as MoteDialogueParamsMap[M]
   if (method === 'space.mote.dialogue.heartbeat.report') {
     const p = rpcRecord(value, ['target', 'operationId', 'source', 'report'])
     parseMotePreferencesReadInput({ kind: 'quick', target: p.target }); text(p.operationId, 'INVALID_CONTROL_REQUEST')
@@ -206,6 +210,7 @@ export function parseMoteDialogueParams<M extends MoteDialogueMethod>(method:M,v
   return p as MoteDialogueParamsMap[M]
 }
 export function parseMoteDialogueResult<M extends MoteDialogueMethod>(method:M,value:unknown,input:MoteDialogueParamsMap[M]):MoteDialogueResultMap[M]{
+  if (isMoteHandsonMethod(method)) return parseMoteHandsonResult(method, value, input as MoteHandsonParamsMap[typeof method]) as MoteDialogueResultMap[M]
   if (method === 'space.mote.dialogue.supervision.read') {
     const { observations, arrangements, ...page } = rpcRecord(value, ['main','links','incarnation','throughSequence','next','coverage','sourceStatus','sourceIssue','observations','arrangements'], 'CONTROL_PROTOCOL_ERROR')
     const result = parseMoteDialogueResult('space.mote.dialogue.read', page, { ...input as MoteSupervisionRead, kind: 'work' })

@@ -15,6 +15,7 @@ import { readMoteQuickModeSource, moteQuickModeDefaults } from './mote-quick-mod
 import { readOriginalMoteConfiguration } from './mote-resources.js'
 import { SCRATCH_WORKSPACE_ID } from './mote-topic-model.js'
 import { homeZoneId } from './mote-model.js'
+import { createHostMoteHandson } from './mote-handson.js'
 
 /** One original MOTE reader for dialogue, maintenance and input adapters. Reading never creates history. */
 export function createHostMoteMainReader(options: {
@@ -129,6 +130,7 @@ export function createHostMoteDialogue(options: {
   }
   return {
     mainInput: options.main,
+    handson: createHostMoteHandson({ ...options, authorizeRead }),
     heartbeatReport: (input, context) => reportMoteHeartbeat(input, context, options),
     async prepareMainSource(before,roleRevision,reference,operationId) {
       if(!before.identity)throw new AgentMuxError('The original role identity is unconfirmed.','MOTE_DIALOGUE_SOURCE_UNCONFIRMED')

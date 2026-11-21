@@ -38,6 +38,7 @@ export type MoteMainReader = {
 }
 
 export * from './dialogue-contract.js'
+export * from './handson.js'
 export { observeMoteWorkSource } from './supervision.js'
 export { MOTE_SUPERVISION_GUIDANCE } from './guidance.js'
 export { agentPromptSubmissionOutcome, type AgentPromptSubmissionOutcome } from '../agent-input-wait.js'
