@@ -33,12 +33,27 @@
 .recall-knowledge-card__reference:hover > span { text-decoration: underline; text-underline-offset: 3px; }
 .recall-knowledge-card__reference:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .recall-knowledge-card > p[role="status"] { font-size: var(--fs-meta); }
-.recall-knowledge-card__excerpt > summary { width: fit-content; padding-block: var(--sp-2); cursor: pointer; color: var(--text-2); }
-.recall-knowledge-card__excerpt[open] > summary { margin-bottom: var(--sp-2); }
 .recall-knowledge-card .note-embedded-content { min-width: 0; font-size: var(--fs-body); }
 .recall-card-capture .note-embedded-content { margin-top: 0; }
-.recall-knowledge-cards { display: grid; gap: 6px; }
-.recall-knowledge-cards > h2 { margin: 0; font-size: 12px; }
+.note-recall-card { margin-block: var(--sp-5); }
+.note-recall-heading { margin-block-end: var(--sp-2); }
+.note-recall-heading > a { font-weight: 600; }
+.note-recall-origin {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  margin-inline-start: 24px;
+  padding: var(--sp-1) var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: var(--fs-meta)/1.4 var(--font-sans);
+  vertical-align: middle;
+  cursor: pointer;
+}
+.note-recall-origin:hover, .note-recall-origin:focus-visible { background: var(--wash-1); color: var(--text); }
+.note-recall-origin:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .recall-card-capture { grid-column: 1 / -1; display: grid; gap: var(--sp-2); }
 /* Note authorship buttons sit just after the text and include a focus outline. */
 .recall-card-capture .note-embedded-content { padding-inline-end: 25px; }
@@ -49,20 +64,12 @@
 .conversation-landmark__row > form { grid-column: 1 / -1; }
 
 
-.note-original-editor > .recall-knowledge-cards {
-  width: calc(100% - var(--sp-8) - var(--sp-8));
-  max-width: calc(var(--note-content-width, 760px) - var(--sp-8) - var(--sp-8));
-  margin: var(--sp-4) auto;
-}
 .recall-card-capture__save > summary { list-style: none; display: flex; align-items: center; gap: 4px; cursor: pointer; width: fit-content; color: var(--text-3); }
 .recall-card-capture__save > summary::-webkit-details-marker { display: none; }
 .recall-card-capture__save[open] > summary svg { transform: rotate(180deg); }
 .recall-card-capture label { display: grid; gap: 4px; }
 @media (pointer: coarse) {
-  .recall-knowledge-card__reference { min-height: 44px; }
-}
-@container (max-width: 420px) {
-  .note-original-editor > .recall-knowledge-cards { width: calc(100% - var(--sp-4) - var(--sp-4)); }
+  .recall-knowledge-card__reference, .note-recall-origin { min-height: 44px; }
 }
 
 .recall-original-record {

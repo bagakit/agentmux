@@ -1,8 +1,4 @@
-import { RecallOriginalRecord } from './RecallOriginalRecord'
-import { recallCardBlocks, type RecallCard } from '@agentmux/core/notebook-observation'
-import { openRecallCardRecord } from '../lib/recall-card-navigation'
-import { RecallCardReference, RecallKnowledgeCard } from './RecallKnowledgeCard'
-import { RecallCardBody, RecallCardContent } from './RecallCardBody'
+import { useRecallSourceNavigation } from './RecallOriginalRecord'
 import { presentKnowledgeSurface } from '../lib/knowledge-surface-navigation'
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { NoteFileContext, NoteFileLinkContext, useNoteFileResource } from '@agentmux/client-ui/components/NoteFileContext'
@@ -64,7 +60,7 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
   const savedEditors = useMemo(() => noteSavedEditors(document, read.status === 'valid' ? read.note.noteId : '', resource),
     [document.noteProvenance, document.path, document.revision, read.status === 'valid' ? read.note.noteId : null, resource?.hostId, resource?.workspaceId, resource?.workspacePath, resource?.path])
   const sourceIdentity = JSON.stringify([resource?.hostId, resource?.workspaceId, resource?.workspacePath, document.path, read.status === 'valid' ? read.note.noteId : null])
-  const [originalRecord, setOriginalRecord] = useState<RecallCard | null>(null)
+  const recall = useRecallSourceNavigation(sourceIdentity, presentation.active)
   const [issue, setIssue] = useState<string | null>(null)
   const [restoreIssue, setRestoreIssue] = useState<string | null>(null)
   const [handle, setHandle] = useState<NoteEditorHandle | null>(null)
@@ -157,7 +153,6 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
     (link, target) => link.referenceId ? handle?.bindLink(link, target) ?? false : true,
     sourceIdentity, onOpenOriginal)
   const hasLinkedReferences = registered || read.status === 'valid' && read.note.kind === 'shared-block' && Boolean(resource)
-  const cards = useMemo(() => read.status === 'valid' ? recallCardBlocks(read.note.content) : [], [read])
   const footer = hasLinkedReferences || sourceCoverage ? <footer className="note-reading-footer" aria-label="Note references and sources">
     {read.status === 'valid' && hasLinkedReferences ? <NoteLinksPanel noteId={read.note.noteId} active={presentation.active} onOpen={openLinkedPage} onOpenFile={onOpenOriginal} selectedBlockId={restoredBlock?.blockId} /> : null}
     {sourceCoverage}
@@ -165,21 +160,15 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
   if (read.status === 'invalid') return <div className="note-file-view"><div className="note-invalid" role="status"><strong>Note source needs attention</strong>
     <p>{read.message}</p><p>The original source is preserved. Use Source to inspect it; no block identities have been repaired.</p></div>{footer}</div>
   const identityIcon = <NoteFileIdentity key={sourceIdentity} scope={sourceIdentity} document={document} resource={resource} dirty={dirty} active={presentation.active} />
-  const cardSection = cards.length ? <section className="recall-knowledge-cards" aria-label="Knowledge cards">
-    <h2>Knowledge cards</h2>
-    {cards.map(({ blockId, card, body }) => <RecallKnowledgeCard key={blockId} title={card.title} reference={
-      <RecallCardReference label="Original message" openLabel="Open original message" onOpen={() => { void openRecallCardRecord(card).then(opened => { if (!opened) setOriginalRecord(card) }).catch(error => setIssue(presentError(error))) }} />
-    }>{presentation.active && body?.length ? <RecallCardBody><RecallCardContent blocks={body} /></RecallCardBody> : null}</RecallKnowledgeCard>)}
-  </section> : null
   return <NoteFileLinkContext.Provider value={openAttachment}><NoteFileContext.Provider value={resource ?? parentResource}><div className="note-file-view">
-    {restoreIssue || issue ? <div className="note-knowledge-notice" role="status">{restoreIssue || issue}</div> : null}
+    {restoreIssue || issue || recall.issue ? <div className="note-knowledge-notice" role="status">{restoreIssue || issue || recall.issue}</div> : null}
     {resource && catalog?.pages[read.note.noteId] && sameNoteResource(catalog.pages[read.note.noteId]!.resource, resource) ? <NotebookPageDetails key={read.note.noteId} page={catalog.pages[read.note.noteId]!} savedEditors={savedEditors}
       {...(read.note.title === undefined ? {} : { sourceTitle: read.note.title })} {...(dirty === undefined ? {} : { sourceDirty: dirty })} {...(onCheckOriginal ? { onCheckOriginal } : {})} /> : null}
     {!registered ? <header className="notebook-page-heading"><h1 title={document.path} aria-description={`Original file: ${document.path}`}>{identityIcon} {read.note.title ?? 'Untitled note'}</h1></header> : null}
     {resource && catalog?.pages[read.note.noteId] && !sameNoteResource(catalog.pages[read.note.noteId]!.resource, resource) ? <p className="note-knowledge-notice" role="status">This file has a different recorded Note location. Editing stays available; recover its Notebook history or inspect the original resource.</p> : null}
     {resource && registered && toolbar && toolbar.documentKey === documentKey(resource.workspaceId, document.path) ? createPortal(identityIcon, toolbar.element) : null}
     <div className="note-original-editor">
-    <NoteBlockEditor note={read.note} knowledge={knowledge} onChange={onChange} onSave={onSave} onOpen={onOpen} onIssue={setIssue} handleRef={attachHandle} onOpenLink={links.openLink} active={presentation.active} showBacklinks={!hasLinkedReferences} sourceIdentity={sourceIdentity} afterEditor={cardSection} {...(onSelectedBlock ? { onSelectedBlock } : {})} {...(onCompositionChange ? { onCompositionChange } : {})}
+    <NoteBlockEditor note={read.note} knowledge={knowledge} onChange={onChange} onSave={onSave} onOpen={onOpen} onIssue={setIssue} handleRef={attachHandle} onOpenLink={links.openLink} active={presentation.active} showBacklinks={!hasLinkedReferences} sourceIdentity={sourceIdentity} onOpenRecall={recall.open} {...(onSelectedBlock ? { onSelectedBlock } : {})} {...(onCompositionChange ? { onCompositionChange } : {})}
       {...(onSnapshotIssue ? { onSnapshotIssue: (displayedRaw: string, incomingRaw: string, reason: string) => {
         // The PM snapshot is canonical, while a file edited outside the app may
         // use different Markdown whitespace. Fence the canonical target, then
@@ -191,7 +180,7 @@ export function NoteFileView({ document, knowledge, onChange, onSave, onOpen, re
       } } : {})} />
     </div>
     {links.dialog}
-    {originalRecord && presentation.active ? <RecallOriginalRecord key={originalRecord.id} card={originalRecord} onClose={() => setOriginalRecord(null)} /> : null}
+    {recall.dialog}
     {footer}
   </div></NoteFileContext.Provider></NoteFileLinkContext.Provider>
 }
