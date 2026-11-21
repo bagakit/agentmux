@@ -82,7 +82,7 @@ it('coalesces hidden lifecycle changes and fences a hidden late catalogue before
   await act(async () => { visible = 'hidden'; document.dispatchEvent(new Event('visibilitychange')) })
   await emit(removed(), active('other-host'), removed('other-host'))
   await act(async () => late.resolve([]))
-  expect(catalogue.sources).toBe(original); expect(read).toHaveBeenCalledTimes(2)
+  expect(catalogue.sources).toBe(original); expect(catalogue.error).toBeNull(); expect(read).toHaveBeenCalledTimes(2)
   await act(async () => { visible = 'visible'; document.dispatchEvent(new Event('visibilitychange')) })
   expect(read).toHaveBeenCalledTimes(3); expect(catalogue.sources).toBe(retired)
 })

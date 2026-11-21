@@ -5,11 +5,11 @@ import { relative } from 'node:path'
 import shared from './vitest.performance-reading.config.mts'
 
 export const focusHistoryMutations = [
-  { name: 'ordinary-tick-rescan', before: 'if (isActive && known.current.get(key)?.active) return', after: '', assertion: 'invalidates new exact Host identities and reopened sources without rescanning ordinary Session ticks' },
+  { name: 'ordinary-tick-rescan', before: "if (isActive && state === 'active') return", after: '', assertion: 'invalidates new exact Host identities and reopened sources without rescanning ordinary Session ticks' },
   { name: 'exact-lifecycle-host', before: 'JSON.stringify([event.hostId, id])', after: "JSON.stringify(['local', id])", assertion: 'invalidates new exact Host identities and reopened sources without rescanning ordinary Session ticks' },
-  { name: 'pending-lifecycle-revision', before: '      readCatalogue()', after: '', assertion: 'drains a lifecycle invalidation received during the original catalogue read without overlapping reads' },
-  { name: 'inactive-catalogue-demand', before: 'active.current = enabled && documentVisible', after: 'active.current = documentVisible', assertion: 'tracks lifecycle invalidation while disabled and ignores removal without an exact Session identity' },
-  { name: 'late-catalogue-generation', before: 'const current = () => active.current && generation.current === episode', after: 'const current = () => true', assertion: 'coalesces hidden lifecycle changes and fences a hidden late catalogue before resuming its original owner' }
+  { name: 'pending-lifecycle-revision', before: '        if (request.refresh) read(scope)', after: '', assertion: 'drains a lifecycle invalidation received during the original catalogue read without overlapping reads' },
+  { name: 'inactive-catalogue-demand', before: 'if (!enabled || !documentVisible) return', after: 'if (!documentVisible) return', assertion: 'tracks lifecycle invalidation while disabled and ignores removal without an exact Session identity' },
+  { name: 'late-catalogue-generation', before: 'const current = () => visibleScopes.current.has(scope) && generation.current === episode', after: 'const current = () => true', assertion: 'coalesces hidden lifecycle changes and fences a hidden late catalogue before resuming its original owner' }
 ] as const
 const selected = process.env.AGENTMUX_FOCUS_HISTORY_MUTATION
 const mutation = focusHistoryMutations.find(item => item.name === selected)

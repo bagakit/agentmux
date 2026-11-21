@@ -21,7 +21,7 @@ const workspace = config.workspaces[0]!
 const candidate = (id: string, native = 'native-original'): AgentSessionRecoveryCandidate => ({ agentSessionId: id, hostId: 'local', providerId: 'codex', executorId: 'codex', workspacePath: _tail_fixturePath("repo"), nativeSessionId: native, run: { runId: 'run-' + id }, label: id, createdAt: _reshape_fixtureEpoch(0, 0, 100), updatedAt: _reshape_fixtureEpoch(0, 0, 1000), capabilities: { providerResume: true } as AgentSessionRecoveryCandidate['capabilities'] })
 const running = (id: string, native = 'native-original') => ({ ...recoveryCandidateSession(candidate(id, native), { kind: 'pending', detail: 'Unconfirmed' }), processState: 'running' as const, status: { state: 'working' as const, source: 'native-hook' as const, observedAt: _reshape_fixtureEpoch(0, 0, 1000) } })
 function catalog(input: NativeAgentSessionsInput, revision = 'original-lifetime'): NativeAgentSessionsResult {
- return { ...input, providerId: 'codex', capabilities: candidate('cap').capabilities, availability: 'available', sessions: [{ source: { nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'native-original', transcriptPath: _tail_fixturePath("history/original.jsonl") }, workspacePath: _tail_fixturePath("repo"), revision }, title: 'Saved original', createdAt: _reshape_fixtureEpoch(0, 0, 100), updatedAt: _reshape_fixtureEpoch(0, 0, 2000) }], issues: [] }
+ return { ...input, executorSource: { ...(input.hostId === 'local' ? {} : { runtimeId: 'catalogue-host' }), configRevision: 'a'.repeat(64) }, providerId: 'codex', capabilities: candidate('cap').capabilities, availability: 'available', sessions: [{ source: { nativeHandle: { kind: 'provider', providerId: 'codex', sessionId: 'native-original', transcriptPath: _tail_fixturePath("history/original.jsonl") }, workspacePath: _tail_fixturePath("repo"), revision }, title: 'Saved original', createdAt: _reshape_fixtureEpoch(0, 0, 100), updatedAt: _reshape_fixtureEpoch(0, 0, 2000) }], issues: [] }
 }
 function seed(extra = {}) {
  const launcher = createWorkbenchTab('launcher', { regionId: 'launcher-region', kind: 'launcher', workspaceId: 'project' })
@@ -408,7 +408,7 @@ it('keeps equal native IDs at different transcript paths and dispatches the sele
  expect(resume).toHaveBeenCalledWith(expect.objectContaining({ nativeResumeSource: other.source }), other, expect.anything(), expect.any(Function), false)
 })
 
-it('observes the already-reopened canonical Session after a lost retirement resume ACK', async () => {
+it('reconciles a managed native candidate through the exact original operation after a lost reopen ACK', async () => {
  const native = catalog({ hostId: 'local', executorId: 'codex' }).sessions[0]!
  native.managed = { agentSessionId: 'retired-original', executorId: 'codex', run: { runId: 'retired-run' }, state: 'retired', retiredAt: _reshape_fixtureEpoch(0, 0, 500) }
  const restored = running('retired-original')
@@ -416,8 +416,15 @@ it('observes the already-reopened canonical Session after a lost retirement resu
  vi.spyOn(api.sessions, 'reconcileReopen').mockResolvedValue(restored)
  vi.spyOn(api.sessions, 'creation').mockResolvedValue({ kind: 'agent', agentSessionId: restored.id, hostId: 'local', providerId: 'codex', executorId: 'codex', workspacePath: _tail_fixturePath("repo"), run: restored.control.run, retiredRuns: [], createdAt: _reshape_fixtureEpoch(0, 0, 100), updatedAt: _reshape_fixtureEpoch(0, 0, 2000), nativeHandle: native.source.nativeHandle })
  vi.spyOn(api.sessions, 'refresh').mockResolvedValue(restored)
- const result = await useAppStore.getState().resumeNativeSession({ hostId: 'local', executorId: 'codex', workspacePath: _tail_fixturePath("repo"), agentSessionId: 'unused-new-id', createOperationId: 'original-retired-resume', nativeResumeSource: native.source }, native, candidate('cap').capabilities).catch(() => undefined)
- expect(result?.id, 'canonical original reopened identity is recoverable without new launch').toBe('retired-original')
+ const input = { hostId: 'local', executorId: 'codex', workspacePath: _tail_fixturePath("repo"), agentSessionId: 'unused-new-id',
+  createOperationId: 'original-retired-resume', nativeResumeSource: native.source }
+ const resume = useAppStore.getState().resumeNativeSession
+ await expect(resume(input, native, candidate('cap').capabilities)).rejects.toThrow('Original reopen ACK is unknown')
+ expect(api.sessions.creation).not.toHaveBeenCalled()
+ const result = await resume(input, native, candidate('cap').capabilities, undefined, true)
+ expect(result?.id).toBe('retired-original')
+ expect(api.sessions.reconcileReopen).toHaveBeenCalledExactlyOnceWith({ hostId: 'local', agentSessionId: 'retired-original' },
+   native.managed.retiredAt, input.createOperationId)
 })
 
 it('explains a native recovery that did not confirm a current Session while keeping the picker actionable', async () => {
@@ -532,4 +539,98 @@ it('pauses discovery observations without hiding completed choices and ignores t
  await act(async () => complete(later))
  expect(document.querySelectorAll('[role="option"]')).toHaveLength(1)
  expect(document.body.textContent).not.toContain('cancelled-source')
+})
+
+it.each([true, false])('retains known Sessions and refreshes a ready Host independently (unrelated pending=%s)', async unrelatedPending => {
+ const remote = { id: 'remote', kind: 'ssh' as const, label: 'Build Host', hostname: 'private.invalid' }
+ const input = { hostId: 'local', executorId: 'codex' }
+ const original = catalog(input).sessions[0]!
+ const source = { hostId: 'local', agentSessionId: 'audit-retired', state: 'retired' as const, retiredAt: 500,
+  history: { providerId: 'codex' as const, executorId: 'codex', workspacePath: workspace.path, createdAt: 100,
+   nativeHandle: original.source.nativeHandle } }
+ let localReads = 0
+ const reads = vi.spyOn(api.sessions, 'historySources').mockImplementation(async options => {
+  if (options?.hostId === 'remote' && unrelatedPending) return new Promise(() => {})
+  return { sources: ++localReads === 1 ? [source] : [], warnings: [] }
+ })
+ vi.spyOn(api.sessions, 'nativeSessions').mockResolvedValue({ ...catalog(input), sessions: [] })
+ vi.spyOn(api.executors, 'discover').mockResolvedValue({ routeHostId: remote.id, runtimeId: 'audit-runtime', executors: [] })
+ vi.spyOn(api.sessions, 'historyPage').mockResolvedValue({ agentSessionId: source.agentSessionId, ...nativePage({ ...input, source: original.source }) })
+ seed({ config: unrelatedPending ? { ...config, hosts: [...config.hosts, remote] } : config })
+ await open()
+ expect(document.querySelector('[role=option]')?.textContent).toContain(source.agentSessionId)
+ await click(document.querySelector('[aria-label="Close resume picker"]')!)
+ await click(button('Resume'))
+ expect(reads.mock.calls.filter(([options]) => options?.hostId === 'local')).toHaveLength(2)
+ const option = document.querySelector('[role=option]')
+ expect(option, 'retain a known Session without a confirmed deletion').not.toBeNull()
+ expect(option!.textContent).toContain(source.agentSessionId)
+})
+
+it('does not merge actual remote profile changes using an older inventory revision', async () => {
+ const remote = { id: 'remote', kind: 'ssh' as const, label: 'Build Host', hostname: 'private.invalid' }
+ const remoteWorkspace = { ...workspace, hostId: remote.id }
+ const descriptor = { executorId: 'remote-profile', providerId: 'codex', label: 'Remote profile', command: 'codex',
+   source: 'registered', availability: 'unknown', configRevision: 'old-profile' } as const
+ const inventory = vi.spyOn(api.executors, 'discover').mockResolvedValue({ routeHostId: remote.id, runtimeId: 'catalogue-host',
+   executors: [descriptor] })
+ const list = vi.spyOn(api.sessions, 'nativeSessions').mockImplementation(async input => catalog(input))
+ vi.spyOn(api.sessions, 'nativeHistoryPage').mockImplementation(async input => nativePage(input))
+ seed({ config: { ...config, hosts: [...config.hosts, remote], workspaces: [remoteWorkspace] }, hostExecutorInventories: {} })
+ await act(async () => root.render(<LauncherResumePicker workspace={remoteWorkspace} />))
+ await click(button('Resume'))
+ expect(document.querySelectorAll('[role=option]')).toHaveLength(1)
+ expect(document.querySelector('[role=option]')?.textContent).toContain('Saved original')
+ inventory.mockRejectedValue(new Error('Current remote inventory is unavailable'))
+ list.mockImplementation(async input => {
+  const result = catalog(input)
+  const item = result.sessions[0]!
+  result.sessions[0] = { ...item, title: 'New remote profile', source: { ...item.source, nativeHandle: { ...item.source.nativeHandle,
+   sessionId: 'new-remote-profile', transcriptPath: _tail_fixturePath('new-remote-profile/session.jsonl') } } }
+  return { ...result, executorSource: { runtimeId: 'catalogue-host', configRevision: 'b'.repeat(64) }, issues: [{ code: 'SOURCE_PARTIAL', message: 'The new profile returned a partial directory' }] }
+ })
+ await click(document.querySelector('[aria-label="Refresh discovery"]')!)
+ expect(document.body.textContent).toContain('New remote profile')
+ expect([...document.querySelectorAll('[role=option]')].map(row => row.textContent).join(' ')).not.toContain('Saved original')
+
+ const executorSource = { runtimeId: 'catalogue-host', configRevision: 'b'.repeat(64) }
+ list.mockImplementation(async input => ({ ...catalog(input), executorSource, sessions: [],
+  issues: [{ code: 'SOURCE_PARTIAL', message: 'An unchanged source is temporarily unavailable' }] }))
+ await act(async () => useAppStore.setState({ hostExecutorInventories: { [remote.id]: { input: remote, state: 'ready',
+  result: { routeHostId: remote.id, runtimeId: executorSource.runtimeId, executors: [{ ...descriptor, configRevision: executorSource.configRevision }] } } } }))
+ expect(document.querySelector('[role=option]')?.textContent).toContain('New remote profile')
+ expect(document.querySelectorAll('[role=option]')).toHaveLength(1)
+})
+
+
+it('keeps the original receipt unresolved and can open a Run started by another operation', async () => {
+ const input = { hostId: 'local', executorId: 'codex' }
+ const original = catalog(input).sessions[0]!
+ const source = { hostId: 'local', agentSessionId: 'audit-receipt', state: 'retired' as const, retiredAt: 500,
+   pendingReopen: { operationId: 'audit-intended-operation' },
+   history: { providerId: 'codex' as const, executorId: 'codex', workspacePath: workspace.path, createdAt: 100,
+    nativeHandle: original.source.nativeHandle } }
+ const active = running(source.agentSessionId)
+ vi.spyOn(api.sessions, 'historySources').mockResolvedValue({ sources: [source], warnings: [] })
+ vi.spyOn(api.sessions, 'nativeSessions').mockResolvedValue({ ...catalog(input), sessions: [] })
+ vi.spyOn(api.sessions, 'historyPage').mockResolvedValue({ agentSessionId: source.agentSessionId, ...nativePage({ ...input, source: original.source }) })
+ const check = vi.spyOn(api.sessions, 'reconcileReopen').mockRejectedValue(new Error('The Session has a different current lifecycle operation. Read its actual state.'))
+ const reopen = vi.spyOn(api.sessions, 'reopen')
+ vi.spyOn(api.sessions, 'creation').mockResolvedValue({ kind: 'agent', agentSessionId: source.agentSessionId, hostId: 'local',
+  providerId: 'codex', executorId: 'codex', workspacePath: workspace.path,
+  run: active.control.run, retiredRuns: [{ runId: 'old-run' }], createdAt: 100, updatedAt: 700,
+  nativeHandle: original.source.nativeHandle, reopenedFrom: { run: { runId: 'old-run' }, source: 'user', observedAt: source.retiredAt } })
+ vi.spyOn(api.sessions, 'refresh').mockResolvedValue(active)
+ await open()
+ await click(button('Check original resume'))
+ expect(check).toHaveBeenCalledExactlyOnceWith({ hostId: 'local', agentSessionId: source.agentSessionId }, source.retiredAt, 'audit-intended-operation')
+ expect(reopen).not.toHaveBeenCalled()
+ expect(document.body.textContent).toContain('Original resume unconfirmed')
+ expect(api.sessions.creation).not.toHaveBeenCalled()
+ await click(button('Open current Session'))
+ expect(api.sessions.refresh).toHaveBeenCalledExactlyOnceWith(active.control)
+ expect(useAppStore.getState().sessions.find(session => session.id === active.id)).toMatchObject(active)
+ await click(button('Resume'))
+ expect(button('Check original resume')).toBeDefined()
+ expect(reopen).not.toHaveBeenCalled()
 })
