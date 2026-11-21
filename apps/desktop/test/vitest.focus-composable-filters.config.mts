@@ -22,6 +22,7 @@ const mutations: Record<string, [string, string, string]> = {
   'forget-unavailable': [targets[0]!, '...value.projects.filter(option => !known.has(option.id)).map(', '...[].map('],
   'drop-coordination': [targets[3]!, 'const coordinationResults = filtering ? matched.filter(row => !executionIds.has(row.id)) : []', 'const coordinationResults = []'],
   'read-coordination-body': [targets[4]!, 'agentContextWithConversation(session, undefined, name, workspace, topicId, focusConversationFacts(undefined))', 'agentContextForSession(session, timeline, name, workspace, topicId)'],
+  'repeat-scope-resolution': [targets[4]!, 'const held = hostScopes.get(session.workspacePath)\n    if (held) return held', 'const held = hostScopes.get(session.workspacePath)\n    if (false && held) return held'],
   'recap-read': [targets[5]!, 'if (!summary || context.recap !== undefined) return', 'if (!summary) return'],
   'wrong-mote-scope': [targets[3]!, "if (!topicId || focusLaneForSession(topicId, scratchTopicsForWorkspace(current.scratchTopicSnapshots, workspace)) !== 'pmo') {", 'if (!topicId) {'],
   'duplicate-state-actions': [targets[0]!, '        <Menu.Item className="tab-context-menu__item" onSelect={() => { onChange(EMPTY_FOCUS_FILTERS); onClear() }}>Clear filters</Menu.Item>', `        <div><Menu.Item onSelect={() => onChange({ ...value, states: ['attention'] })}>Needs you</Menu.Item><Menu.Item onSelect={() => onChange({ ...value, states: ['results'] })}>Results</Menu.Item></div>
@@ -43,6 +44,6 @@ export default defineConfig({
     if (process.env.AGENTMUX_FOCUS_COMPOSABLE_LOADED) appendFileSync(process.env.AGENTMUX_FOCUS_COMPOSABLE_LOADED, JSON.stringify({path, originalSHA256:createHash('sha256').update(original).digest('hex'), loadedSHA256:createHash('sha256').update(code).digest('hex'), mutant:code!==original?mutant:null})+'\n')
     if (code !== original) return {code,map:null}
   } }],
-  test: { ...source.test, include: ['apps/desktop/test/focus-narrow-filters.test.tsx', 'apps/desktop/test/focus-composable-filters.test.tsx', 'apps/desktop/test/focus-source-filter-membership.test.ts', 'apps/desktop/test/focus-lane-origin.test.tsx', 'apps/desktop/test/focus-history-search.test.tsx', 'apps/desktop/test/focus-coordination-projection.test.tsx', 'apps/desktop/test/focus-context-cost.test.ts'],
+  test: { ...source.test, include: ['apps/desktop/test/focus-narrow-filters.test.tsx', 'apps/desktop/test/focus-composable-filters.test.tsx', 'apps/desktop/test/focus-source-filter-membership.test.ts', 'apps/desktop/test/focus-lane-origin.test.tsx', 'apps/desktop/test/focus-history-search.test.tsx', 'apps/desktop/test/focus-coordination-projection.test.tsx', 'apps/desktop/test/focus-context-cost.test.ts', 'apps/desktop/test/working-count-convergence.test.tsx'],
     setupFiles: [], globalSetup: [], maxWorkers: 1, fileParallelism: false, passWithNoTests: false }
 })

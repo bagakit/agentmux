@@ -183,7 +183,7 @@ it.each([14, 112])('keeps related metadata recomputation bounded with %i unrelat
   const changed = select({ ...input, agentNames: { [session.id]: 'Changed metadata only' } }, true, 'metadata', true)
   expect(changed.contexts).toBe(before.contexts); expect(changed.laneContexts).toBe(before.laneContexts)
   expect(changed.coordinationContexts[0]!.name).toBe('Changed metadata only'); expect(changed.coordinationContexts[1]).toBe(before.coordinationContexts[1])
-  expect(scopeReads).toBe(1); expect(reads.iteration).toBe(0); expect(reads.body).toBe(0); expect(project).not.toHaveBeenCalled()
+  expect(scopeReads).toBe(0); expect(reads.iteration).toBe(0); expect(reads.body).toBe(0); expect(project).not.toHaveBeenCalled()
   const inactive = { ...input, sessions: new Proxy(input.sessions, { get() { throw new Error('Inactive Focus read Session facts') } }) }
   expect(select(inactive, false, 'full', false)).toBe(changed)
 })

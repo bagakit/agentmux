@@ -11,6 +11,7 @@ import { createFocusProjectionSelector, focusBucketForSession, focusNavigationSu
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { moteConfig, moteSessions, moteTopics, scratchWorkspace, ordinaryTopicId } from './fixtures/mote-workface'
 import * as scratchTopics from '../src/renderer/src/lib/scratch-topic-snapshots'
+import * as workbenchTabs from '../src/renderer/src/lib/workbench-tabs'
 import { FocusNavigationButton } from '../src/renderer/src/components/FocusNavigationButton'
 import { useAppStore } from '../src/renderer/src/store'
 
@@ -80,21 +81,40 @@ it('matches complete Focus grouping without reading conversation bodies across e
     }
   } finally { clock.mockRestore() }
 })
-it('skips unrelated Timeline and name updates in the mounted Focus navigation count', async () => {
+it('reads each relevant scope once per update in the mounted Focus navigation count', async () => {
   const sessions = Array.from({ length: 26 }, (_, index) => agent(`working-${index}`, 'working'))
   useAppStore.setState({ sessions, config: composerConfig, scratchTopicSnapshots: {}, timelines: {}, agentNames: {} })
-  const reads = vi.spyOn(scratchTopics, 'scratchTopicsForConfig')
-  await dom.render(<FocusNavigationButton aria-label="Focus">Focus</FocusNavigationButton>)
-  const count = (kind: string) => dom.container.querySelector(`[data-focus-count="${kind}"]`)?.textContent
-  expect(count('working')).toBe('26')
-  expect(reads.mock.calls.length).toBeGreaterThan(0)
-  reads.mockClear()
-  for (let index = 0; index < 10; index++) await act(() => useAppStore.setState({ timelines: {}, agentNames: {} }))
-  expect(reads.mock.calls.length).toBe(0)
-  await act(() => useAppStore.setState({ sessions: [agent(sessions[0]!.id, 'waiting'), ...sessions.slice(1)] }))
-  expect(count('working')).toBe('25')
-  expect(count('requests')).toBe('1')
-  expect(reads.mock.calls.length).toBeGreaterThan(0)
+  const reads = vi.spyOn(workbenchTabs, 'workspaceForSession')
+  try {
+    await dom.render(<FocusNavigationButton aria-label="Focus">Focus</FocusNavigationButton>)
+    const count = (kind: string) => dom.container.querySelector(`[data-focus-count="${kind}"]`)?.textContent
+    expect(count('working')).toBe('26')
+    expect(reads).toHaveBeenCalledTimes(1)
+    reads.mockClear()
+    for (let index = 0; index < 10; index++) await act(() => useAppStore.setState({ timelines: {}, agentNames: {} }))
+    expect(reads).not.toHaveBeenCalled()
+    await act(() => useAppStore.setState({ sessions: [agent(sessions[0]!.id, 'waiting'), ...sessions.slice(1)] }))
+    expect(count('working')).toBe('25')
+    expect(count('requests')).toBe('1')
+    expect(reads).toHaveBeenCalledTimes(1)
+    reads.mockClear()
+    await act(() => useAppStore.setState({ sessions: sessions.map(session => agent(session.id, 'done')) }))
+    expect(count('working')).toBeUndefined()
+    expect(count('requests')).toBeUndefined()
+    expect(reads).not.toHaveBeenCalled()
+  } finally {
+    reads.mockRestore()
+  }
+})
+
+it('does not reuse the local Mote scope for the same path on another Host', () => {
+  const now = Date.now()
+  const local = { ...moteSessions[0]!, status: { state: 'working' as const, source: 'native-hook' as const, observedAt: now } }
+  const remote = { ...local, id: 'remote-agent', hostId: 'remote', control: { ...local.control, hostId: 'remote' } }
+  const scratchTopicSnapshots = { [scratchWorkspace.id]: { scope: scratchTopicsScope(scratchWorkspace), revision: 1, topics: moteTopics, error: null, reading: false } }
+  for (const sessions of [[local, remote], [remote, local]]) {
+    expect(focusNavigationSummary({ sessions, config: moteConfig, scratchTopicSnapshots }, now)).toEqual({ working: 1, requests: 0, errors: 0 })
+  }
 })
 
 it('the product projection delegates turn work rather than copying a literal status comparison', () => {
