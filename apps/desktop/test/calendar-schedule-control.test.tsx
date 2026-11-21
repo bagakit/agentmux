@@ -46,24 +46,18 @@ async function refreshVisible() {
 }
 
 describe('original calendar control', () => {
-  it('shows a fixed Personal calendar even before an Agent has created an arrangement', async () => {
+  it('lists all arrangements directly for the exact Agent', async () => {
     await mount()
-    const filter = () => dom.container.querySelector<HTMLInputElement>('.calendar-schedules__personal-filter input')!
-    expect(filter().checked).toBe(true)
+    expect(dom.container.textContent).not.toContain('Personal calendar')
     vi.mocked(api.schedule.list).mockResolvedValue({
-      schedules: [saved({ loopId: 'personal', createdByAgent: target }), saved({ loopId: 'manually-added' })],
+      schedules: [saved({ loopId: 'personal', createdByAgent: { hostId: target.hostId, agentSessionId: target.agentSessionId } }), saved({ loopId: 'manually-added' })],
       executionScope: 'connected-host'
     })
     await refreshVisible()
-    const personal = () => dom.container.querySelector('[data-schedule-id="personal"]')
-    await vi.waitFor(() => expect(personal()).toBeTruthy())
-    await act(async () => filter().click())
-    expect(filter().checked).toBe(false)
-    expect(personal()).toBeNull()
+    await vi.waitFor(() => expect(dom.container.querySelector('[data-schedule-id="personal"]')).toBeTruthy())
     expect(dom.container.querySelector('[data-schedule-id="manually-added"]')).toBeTruthy()
     expect(dom.container.querySelector('[data-schedule-state]')?.getAttribute('data-schedule-state')).toBe('active')
-    await act(async () => filter().click())
-    expect(personal()).toBeTruthy()
+    expect(dom.container.textContent).not.toContain('Personal calendar')
   })
 
   it('keeps an original scheduled message save visible after Back and retries only the original request', async () => {

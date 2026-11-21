@@ -247,6 +247,7 @@ async function automationScene(width, theme, short, original, before) {
   await waitFor(`${automation} && !${automation}.hidden && ${automation}.querySelector('[data-schedule-id="private-minute-arrangement"]') && ${automation}.querySelector('[data-progress-details="interval"]')`)
   const bounds = await evaluate(`(()=>{const p=${panel},r=p.getBoundingClientRect();return {top:r.top,bottom:r.bottom,width:p.clientWidth,scroll:p.scrollWidth}})()`)
   assert.ok(bounds.top >= 0 && bounds.bottom <= await evaluate('innerHeight') && bounds.scroll <= bounds.width + 1, 'The real Automation popover remains within its workface')
+  assert.equal(await evaluate(`${automation}.textContent.includes('Personal calendar')`), false, 'Automation lists arrangements directly')
   await frame(width, theme, 'automation-list' + suffix)
   await click(`${automation}.querySelector('[data-progress-details="interval"] > summary')`)
   const resume = `${automation}.querySelector('[aria-label="Resume and check continuous progress"]')`

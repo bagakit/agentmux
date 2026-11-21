@@ -219,6 +219,7 @@ it('keeps the three message paths distinct from Automation and retains its unsav
   expect(panel().querySelector('[aria-label="Automation"] [data-semantic-icon="object.automation"]')?.getAttribute('data-semantic-icon')).toBe('object.automation')
   await click(panel().querySelector('[aria-label="Automation"]'))
   expect(panel().querySelector('[role="tablist"]')).toBeNull()
+  expect(panel().textContent).not.toContain('Personal calendar')
   expect(panel().textContent).toContain('Calendar source unavailable')
   expect(panel().textContent).toContain('Retry arrangements')
   expect(panel().textContent).not.toContain('Reading arrangements…')

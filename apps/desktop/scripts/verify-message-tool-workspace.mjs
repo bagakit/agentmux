@@ -32,7 +32,8 @@ const emptyStates = process.argv.includes('--empty-states'), emptyMutation = pro
 const automation = process.argv.includes('--automation'), progressActions = process.argv.includes('--progress-actions')
 assert.ok([densityMutation, interactionStates, manualNotify, emptyStates, emptyMutation, automation, progressActions, process.argv.includes('--mutations')].filter(Boolean).length <= 1, 'Renderer and mutation modes are separate')
 const selectedMutation = process.argv.includes('--mutation') ? process.argv[process.argv.indexOf('--mutation') + 1] : undefined
-assert.ok(!selectedMutation || mutations.some(item => item.name === selectedMutation), 'The named mutation exists')
+const selectedCase = mutations.find(item => item.name === selectedMutation)
+assert.ok(!selectedMutation || selectedCase, 'The named mutation exists')
 const result = { schema: 'agentmux.message-workspace-proof.v1', passed: false, userRunTouched: false, productionWritten: false,
   mode: resumed ? 'notification-resumed' : recovery ? 'notification-recovery' : manualNotify ? 'manual-notify' : emptyMutation ? 'empty-mutation' : emptyStates ? 'empty-states' : densityMutation ? 'density-mutation' : interactionStates ? 'interaction-states' : progressActions ? 'progress-actions' : automation ? 'automation' : process.argv.includes('--mutations') ? 'mutations' : 'renderer', aestheticReview: 'not-performed', cleanup: {} }
 await mkdir(evidence, { recursive: true })
@@ -45,7 +46,8 @@ async function mounted(label, mutation) {
   let code = 0, output = ''
   try {
     const run = await exec(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config',
-      'apps/desktop/scripts/fixtures/message-tool-workspace/vitest.config.mts', 'apps/desktop/test/message-tool-workspace.test.tsx'],
+      'apps/desktop/scripts/fixtures/message-tool-workspace/vitest.config.mts', 'apps/desktop/test/message-tool-workspace.test.tsx',
+      ...(selectedCase?.testName ? ['-t', selectedCase.testName] : [])],
     { cwd: root, env, timeout: 60000, maxBuffer: 4 * 1024 * 1024 })
     output = run.stdout + run.stderr
   } catch (error) { code = error.code; output = (error.stdout ?? '') + (error.stderr ?? '') }

@@ -63,6 +63,11 @@ export const mutations = [
     before: 'setSelection(origin?.selection ?? null)', after: 'setSelection(null)' },
   { name: 'automation-visibility-disconnected', file: 'apps/desktop/src/renderer/src/components/SessionMailbox.tsx',
     before: 'presented={progressVisible || progressPresented} visible={progressVisible}', after: 'presented={progressVisible || progressPresented}' },
+  { name: 'automation-personal-calendar-filter', file: 'apps/desktop/src/renderer/src/components/CalendarScheduleControl.tsx',
+    testName: 'keeps the three message paths distinct from Automation and retains its unsaved form on return',
+    before: '{source.records.length > 0 && renderArrangements()}',
+    after: `{target && !mote ? <label><input type="checkbox" defaultChecked />Personal calendar</label> : null}
+        {source.records.length > 0 && renderArrangements()}` },
   { name: 'calendar-error-keeps-loading', file: 'apps/desktop/src/renderer/src/components/CalendarScheduleControl.tsx',
     before: ': !source.error ? <p className="continuous-progress-control__help">Reading arrangements…</p> : null}',
     after: ': <p className="continuous-progress-control__help">Reading arrangements…</p>}' },
