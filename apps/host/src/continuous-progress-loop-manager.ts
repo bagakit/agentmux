@@ -15,7 +15,8 @@ import { decideCheckIn, type CheckInObservation } from './agent-schedule-check-i
 import type { ContinuousProgressDefinitionReference, ContinuousProgressGuidanceAdoption } from '@agentmux/core'
 import { agentPromptInputId, projectContinuousProgressInput, type ContinuousProgressInputReading } from '@agentmux/core'
 import { scheduledDefinitionOperation } from './scheduled-input-source.js'
-import { scheduleRequestDigest, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext } from '@agentmux/core/schedule-rpc'
+import { motePresenceSourceId, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
+import { matchesScheduleList, type MoteScheduleScope, scheduleRequestDigest, type MoteWorkOccurrence, type MoteWorkPublication, type ScheduleCallContext } from '@agentmux/core/schedule-rpc'
 import type { createMoteScheduleThreads } from './mote-schedule-threads.js'
 import type { MoteInternalSchedule } from '@agentmux/core/schedule-rpc'
 import { createDefaultAgentMuxPluginRegistry, scheduleMatchesSubscription, type AgentMuxPluginRegistry } from '@agentmux/core'
@@ -35,7 +36,7 @@ type ScheduleOwnerContext = ScheduleCallContext & { managedScheduleNote?: string
 type MoteWorkOwner = {
   dispatch(work: Exclude<NonNullable<ContinuousProgressLoop['moteWork']>, MoteInternalSchedule>, body: string, occurrence: MoteWorkOccurrence & { previous?: MoteWorkPublication }, assertCurrent: () => Promise<void>): Promise<{ conversationId: string; messageId: string }>
   readHistory(work: Exclude<NonNullable<ContinuousProgressLoop['moteWork']>, MoteInternalSchedule>, query: ScheduleHistoryQuery, latest?: MoteWorkPublication): Promise<ScheduleHistoryReading>
-  owns(work: NonNullable<ContinuousProgressLoop['moteWork']>, caller: NonNullable<AgentMuxRpcCallContext['caller']>): Promise<boolean>
+  owns(mote: MotePreferencesTarget, caller: NonNullable<AgentMuxRpcCallContext['caller']>): Promise<boolean>
 }
 export type GoalProgressStart = ContinuousProgressTarget & { goalId: string; alignmentRevision: number; intervalMs: number; operationId: string; prompt: string; inputEpoch?: string; creationRequestDigest?: string; goalInstruction?: string }
 export type GoalLoopDefinition = { intervalMs?: number; instruction?: string }
@@ -92,6 +93,8 @@ export class ContinuousProgressLoopManager {
   private schedulePluginRefresh: Promise<SchedulePlugins> | undefined
   private maintenanceOwner: MaintenanceSourceOwner | undefined
   private moteWorkOwner: MoteWorkOwner | undefined
+  private moteScheduleScope: ((target: MotePreferencesTarget) => Promise<Omit<Extract<MoteScheduleScope, { status: 'confirmed' }>, 'status'>>) | undefined
+  setMoteScheduleScope(read: NonNullable<ContinuousProgressLoopManager['moteScheduleScope']>): void { this.moteScheduleScope = read }
   private moteThreads: ReturnType<typeof createMoteScheduleThreads> | undefined
   setMoteScheduleThreads(owner: ReturnType<typeof createMoteScheduleThreads>): void { this.moteThreads = owner }
   setMoteWorkOwner(owner: MoteWorkOwner): void { this.moteWorkOwner = owner }
@@ -768,11 +771,35 @@ export class ContinuousProgressLoopManager {
     await this.start()
     const scope = { executionScope: 'connected-host' as const }
     if (method === 'schedule.list') {
-      const { target, scope: directory, mote } = params as ScheduleParamsMap['schedule.list']
-      const schedules = mote ? this.scheduler.listMoteSchedules(mote) : this.scheduler.list(target ?? directory)
-        .filter(loop => isAgentSchedule(loop) && (!directory && !target || loop.moteWork?.kind !== 'internal'))
+      const query = params as ScheduleParamsMap['schedule.list']
+      const { target, scope: directory, mote } = query
       const caller = context?.caller
-      const visible = caller ? (await Promise.all(schedules.map(async loop => !loop.moteWork || await this.moteWorkOwner?.owns(loop.moteWork, caller) ? loop : null)))
+      if (mote) {
+        if (caller && !await this.moteWorkOwner?.owns(mote, caller))
+          throw new AgentMuxError('This caller cannot read the original Mote arrangements.', 'CONTROL_PERMISSION_DENIED')
+        const reason = 'The original Mote execution directories are unconfirmed.'
+        let moteScope: MoteScheduleScope = { status: 'unconfirmed', reason }
+        try {
+          const fact = await this.moteScheduleScope?.(mote)
+          if (fact) moteScope = { status: 'confirmed', ...fact }
+        } catch (error) {
+          moteScope = { status: 'unconfirmed', reason: error instanceof Error ? error.message : reason }
+        }
+        const candidates = this.scheduler.listMoteSchedules(mote)
+        if (moteScope.status === 'confirmed') {
+          const { hostId } = mote.expectedResource
+          candidates.push(...this.scheduler.listManaged(motePresenceSourceId({ hostId, moteId: moteScope.moteId })))
+          for (const workspacePath of moteScope.directoryPaths) {
+            for (const record of this.scheduler.list({ hostId, workspacePath })) {
+              if (!record.moteWork && !record.managedSource) candidates.push(record)
+            }
+          }
+        }
+        const schedules = candidates.filter(record => matchesScheduleList(record, query, moteScope))
+        return { ...scope, schedules, moteScope } as ScheduleResultMap[M]
+      }
+      const schedules = this.scheduler.list(target ?? directory).filter(loop => matchesScheduleList(loop, query))
+      const visible = caller ? (await Promise.all(schedules.map(async loop => !loop.moteWork || await this.moteWorkOwner?.owns(loop.moteWork.mote, caller) ? loop : null)))
         .filter(loop => loop !== null) : schedules
       return { ...scope, schedules: visible } as ScheduleResultMap[M]
     }
@@ -888,7 +915,7 @@ export class ContinuousProgressLoopManager {
     const work: MoteInternalSchedule = { kind: 'internal', mote: route.target, thread: route.thread ?? 'reuse' }
     if (!context?.caller && (!context?.principal || !['user', 'device'].includes(context.principal.kind)))
       throw new AgentMuxError('Scheduling for a Mote requires its original authorized person or Main.', 'CONTROL_PERMISSION_DENIED')
-    if (context?.caller && !await this.moteWorkOwner?.owns(work, context.caller))
+    if (context?.caller && !await this.moteWorkOwner?.owns(work.mote, context.caller))
       throw new AgentMuxError('Only the authenticated Main can schedule work for this Mote.', 'CONTROL_PERMISSION_DENIED')
     const existing = this.scheduler.findCreation(request.operationId)
     const scope = { executionScope: 'connected-host' as const, diskDurability: 'confirmed' as const }
@@ -931,7 +958,7 @@ export class ContinuousProgressLoopManager {
   private async authorizeCaller(target: ContinuousProgressTarget & Pick<ContinuousProgressLoop, 'moteWork'>, context?: AgentMuxRpcCallContext): Promise<void> {
     if (!context?.caller) return
     if (target.moteWork) {
-      if (await this.moteWorkOwner?.owns(target.moteWork, context.caller)) return
+      if (await this.moteWorkOwner?.owns(target.moteWork.mote, context.caller)) return
       throw new AgentMuxError('Only the coordinating Mote Main can access this assignment arrangement.', 'CONTROL_PERMISSION_DENIED')
     }
     if (!this.futureInputs?.authorizeFutureIntent) throw new AgentMuxError('The original target authorization owner is unavailable; the arrangement and manual Agent input are retained.', 'SCHEDULE_INPUT_OWNER_UNAVAILABLE')

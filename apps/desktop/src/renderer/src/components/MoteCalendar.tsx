@@ -13,7 +13,7 @@ import type { WorkbenchProjectionSelection } from '../lib/workbench-projection'
 import { locateScheduleDiscussion, matchesScheduleDiscussion } from '../lib/mote-schedule-discussion'
 import { agentSessionPresentationIndex } from '../lib/session-presentation'
 import { useScheduleClock } from '../lib/schedule-clock'
-import { useScheduleRecords, type ScheduleQuery } from '../lib/schedule-controller'
+import { useMoteScheduleRecords } from '../lib/mote-schedule-records'
 import { useAppStore } from '../store'
 import { useSpaceContentPresentation } from '../lib/space-content-presentation'
 import { useCalendarReceipts } from '../lib/mote-calendar-receipts'
@@ -31,7 +31,6 @@ import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { MoteQuickModeDialog } from './MoteQuickMode'
 import { useMoteHeartbeatReading } from '../lib/mote-heartbeat-reading'
 import { moteHeartbeatReadingPresentation } from '../lib/mote-heartbeat-presentation'
-import { moteConnectionTarget } from '../lib/mote-connection-default'
 
 const Search = semanticIconComponent('action.search')
 const ChevronLeft = semanticIconComponent('navigation.back')
@@ -59,11 +58,6 @@ function calendarSource(record: ContinuousProgressLoop, heartbeatSourceId: strin
 }
 
 /** Exact directory facts only. A logical path or scratch container never grants scope. */
-export function moteScheduleQueries(scope: MoteWorkfaceScope): ScheduleQuery[] {
-  if (scope.issue || scope.topic.readError) return []
-  const paths = scope.topic.confirmedDirectoryPaths ?? (scope.topic.physicalDirectoryPath ? [scope.topic.physicalDirectoryPath] : [])
-  return [...new Set(paths)].sort().map(workspacePath => ({ scope: { hostId: scope.workspace.hostId, workspacePath } }))
-}
 export function MoteCalendar({ scope, reference, active, openRequest, onSelectDiscussion }: {
   scope: MoteWorkfaceScope; reference?: WorkbenchProjectionSelection | null | undefined; active: boolean
   onSelectDiscussion?: (reference: WorkbenchProjectionSelection) => boolean
@@ -71,14 +65,9 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
 }) {
   const heartbeatSourceId = useMemo(() => motePresenceSourceId({ hostId: scope.workspace.hostId, moteId: scope.topic.id }), [scope.workspace.hostId, scope.topic.id])
   const contentPresentation = useSpaceContentPresentation()
-  const bindings = useAppStore(state => state.spaceZoneBindings)
-  const legacyQueries = moteScheduleQueries(scope)
-  const mote = { target: scope.issue || scope.topic.readError ? null : moteConnectionTarget(scope, bindings),
+  const { source, target, query } = useMoteScheduleRecords(scope, active)
+  const mote = { target: scope.issue || scope.topic.readError ? null : target,
     title: scope.topic.title, path: scope.topic.physicalDirectoryPath }
-  const queries: ScheduleQuery[] = mote.target ? [...legacyQueries, { mote: mote.target }] : legacyQueries
-  const retained = useRef(queries)
-  if (queries.length) retained.current = queries
-  const source = useScheduleRecords(queries.length ? queries : retained.current, active && queries.length > 0)
   const [timezone] = useState(() => automationCalendarTimezone(resolveAutomationPreferences(useAppStore.getState().config?.automation)))
   const [mode, setMode] = useState<CalendarMode>('month')
   const now = useScheduleClock(active, mode === 'upcoming' ? 1000 : 60000)
@@ -95,6 +84,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
   const [hideHeartbeat, setHideHeartbeat] = useState(false)
   const [subscriptionsOpen, setSubscriptionsOpen] = useState(false)
   const [catalogScope, setCatalogScope] = useState<string>()
+  const bindings = useAppStore(state => state.spaceZoneBindings)
   const avatarTarget = topicSpaceIconTarget(scope.workspace, scope.topic, bindings)
   const avatarIcon = useAppStore(state => avatarTarget ? state.spaceObjectIcons[avatarTarget.key] ?? null : null)
   const avatar = <SpaceObjectIcon kind="mote" name={scope.topic.title} manualIcon={avatarIcon}
@@ -222,7 +212,7 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
     return [key, { items, window, groups: calendarScheduleGroups(items, byId, minute) }]
   }) : []), [active, hourWindows, occurrences, byId, minute])
   const bucketStarts = useMemo(() => timed ? Array.from(hourWindows.values(), window => window.from) : visibleDates.map(date => date.toMillis()), [timed, hourWindows, visibleDates])
-  const history = useCalendarReceipts(visibleRecords, bucketStarts, windowTo, JSON.stringify(retained.current), active && mode !== 'upcoming' && queries.length > 0 && source.observed && windowFrom <= now)
+  const history = useCalendarReceipts(visibleRecords, bucketStarts, windowTo, JSON.stringify(query), active && mode !== 'upcoming' && Boolean(target) && source.observed && windowFrom <= now)
   const receiptLines = useMemo(() => calendarReceiptLines(history.rows, byId), [history.rows, byId])
   function openPeriod(invoker: HTMLElement) {
     detailsInvoker.current = invoker
@@ -466,13 +456,13 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
       {filtering ? <button type="button" onClick={showAllSources}>Clear filters</button> : null}
     </div> : null}
     {emptyFilter ? <div role="status" className="mote-calendar__filter-empty">No matching arrangements {!searchOpen ? <button type="button" onClick={showAllSources}>Show all</button> : null}</div> : null}
-    {!queries.length || source.error ? <div className="calendar-schedules__notice" role="status"><p>{!queries.length ? scope.issue || scope.topic.readError || 'The current arrangement scope is unconfirmed.' : source.error} Last confirmed arrangements are kept.</p>{queries.length ? <Button type="button" onClick={source.refresh}>Retry arrangements</Button> : null}</div> : null}
+    {!target || source.error ? <div className="calendar-schedules__notice" role="status"><p>{!target ? scope.issue || scope.topic.readError || 'The current arrangement scope is unconfirmed.' : source.error} Last confirmed arrangements are kept.</p>{target ? <Button type="button" onClick={source.refresh}>Retry arrangements</Button> : null}</div> : null}
     {navigationIssue ? <p role="status" className="calendar-schedules__notice">{navigationIssue}</p> : null}
-    {mode !== 'upcoming' && queries.length > 0 && source.complete && !source.records.length ? <div className="mote-calendar__empty"><strong>No arrangements yet</strong><p>Choose a date to schedule work for this Mote.</p></div> : null}
+    {mode !== 'upcoming' && Boolean(target) && source.complete && !source.records.length ? <div className="mote-calendar__empty"><strong>No arrangements yet</strong><p>Choose a date to schedule work for this Mote.</p></div> : null}
     {mode === 'upcoming' ? <section aria-label="Upcoming arrangements">
       {ordered.length ? <ol className="calendar-schedules__list" aria-label="Upcoming arrangements">{ordered.map(record => row(record))}</ol>
-        : emptyFilter ? null : queries.length > 0 && source.complete ? <div className="mote-calendar__empty"><strong>{ended ? 'No upcoming arrangements' : 'Time for a first arrangement'}</strong><p>{ended ? 'Ended arrangements are available below.' : 'Save a reminder or countdown for a Mote discussion. It will appear here.'}</p></div>
-          : <p className="continuous-progress-control__help">{source.error || !queries.length ? 'Arrangements have not been confirmed.' : 'Reading arrangements…'}</p>}
+        : emptyFilter ? null : target && source.complete ? <div className="mote-calendar__empty"><strong>{ended ? 'No upcoming arrangements' : 'Time for a first arrangement'}</strong><p>{ended ? 'Ended arrangements are available below.' : 'Save a reminder or countdown for a Mote discussion. It will appear here.'}</p></div>
+          : <p className="continuous-progress-control__help">{source.error || !target ? 'Arrangements have not been confirmed.' : 'Reading arrangements…'}</p>}
       {ended && statusFilter !== 'stopped' ? <label className="mote-calendar__ended"><input type="checkbox" checked={showEnded} onChange={event => setShowEnded(event.target.checked)} />Show ended ({ended})</label> : null}
     </section> : <div className="mote-calendar__workspace" data-detail={detailsOpen}>
       <div className="mote-calendar__canvas" ref={grid} data-days={timed ? cellCount : 7} style={{ '--mote-calendar-days': timed ? cellCount : 7 } as CSSProperties}>
@@ -547,9 +537,9 @@ export function MoteCalendar({ scope, reference, active, openRequest, onSelectDi
         <section className="mote-calendar__window-info" aria-label={timed ? 'Selected hour' : 'Selected date'}
           key={selected + ':' + (timed ? selectedHour : 'day')}>
           {source.observed && eventWindow ? <MoteCalendarEvents heartbeatSourceId={heartbeatSourceId}
-            key={JSON.stringify([retained.current, eventWindow.from, eventWindow.to])} window={eventWindow}
+            key={JSON.stringify([query, eventWindow.from, eventWindow.to])} window={eventWindow}
             schedules={byId} items={selectedEvents} timezone={timezone} now={now}
-            active={active && detailsOpen && queries.length > 0} onOpenRule={revealArrangement} onOpenDiscussion={openDiscussion} />
+            active={active && detailsOpen && Boolean(target)} onOpenRule={revealArrangement} onOpenDiscussion={openDiscussion} />
             : <p className="mote-calendar__period-empty">{source.observed ? 'This hour does not exist in the calendar timezone.' : 'Arrangements are unconfirmed.'}</p>}
           {selectedCount && timed && selectedSlot ? <MoteCalendarTimes heartbeatSourceId={heartbeatSourceId} items={selectedPlans}
             schedules={byId} timezone={timezone} now={now} repeatedHour={selectedSlot.window.to - selectedSlot.window.from > 3_600_000} onOpen={revealArrangement} /> : null}

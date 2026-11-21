@@ -133,6 +133,7 @@ export class ContinuousProgressScheduler {
   private readonly id: () => string
   private moteLoops = new Map<string, Map<string, number>>()
   private loops = new Map<string, ContinuousProgressLoop>()
+  private readonly directoryLoops = new Map<string, Map<string, number>>()
   private readonly sourceLoops = new Map<string, Map<string, number>>()
   private readonly targetLoops = new Map<string, Map<string, number>>()
   private nextOrdinal = 0
@@ -145,6 +146,7 @@ export class ContinuousProgressScheduler {
   restore(records: readonly ContinuousProgressLoop[]): void {
     this.loops = new Map(records.map((record) => [record.loopId, structuredClone(record)]))
     this.moteLoops.clear()
+    this.directoryLoops.clear()
     this.targetLoops.clear()
     this.sourceLoops.clear()
     this.nextOrdinal = 0
@@ -154,11 +156,12 @@ export class ContinuousProgressScheduler {
   list(target?: Readonly<Partial<ContinuousProgressTarget>>): ContinuousProgressLoop[] {
     // The ordinal preserves the original Map order when replace moves an older
     // loop to a target which already owns newer records. Only IDs are indexed.
-    const indexed = target?.hostId !== undefined && target.agentSessionId !== undefined
-      ? this.targetLoops.get(this.targetKey({ hostId: target.hostId, agentSessionId: target.agentSessionId })) : undefined
-    const records = target?.hostId !== undefined && target.agentSessionId !== undefined
-      ? [...(indexed ?? [])].sort((a, b) => a[1] - b[1]).map(([id]) => this.loops.get(id)!)
-      : [...this.loops.values()]
+    let records: ContinuousProgressLoop[]
+    if (target?.hostId !== undefined && target.agentSessionId !== undefined)
+      records = this.indexedRecords(this.targetLoops.get(this.targetKey({ hostId: target.hostId, agentSessionId: target.agentSessionId })))
+    else if (target?.hostId !== undefined && target.workspacePath !== undefined)
+      records = this.indexedRecords(this.directoryLoops.get(this.directoryKey({ hostId: target.hostId, workspacePath: target.workspacePath })))
+    else records = [...this.loops.values()]
     const selected = target ? records.filter(loop =>
       (['hostId', 'agentSessionId', 'providerId', 'workspacePath'] as const).every(key => target[key] === undefined || loop[key] === target[key])) : records
     return selected.map(loop => structuredClone(loop))
@@ -166,12 +169,15 @@ export class ContinuousProgressScheduler {
 
   /** Original IDs only; a source observation never clones unrelated prompt bodies. */
   listManaged(sourceId: string): ContinuousProgressLoop[] {
-    return [...(this.sourceLoops.get(sourceId) ?? [])].sort((a,b) => a[1]-b[1]).map(([id]) => structuredClone(this.loops.get(id)!))
+    return this.indexedRecords(this.sourceLoops.get(sourceId)).map(loop => structuredClone(loop))
   }
 
   listMoteSchedules(target: MotePreferencesTarget): ContinuousProgressLoop[] {
-    return [...(this.moteLoops.get(this.moteKey(target)) ?? [])]
-      .sort((a, b) => a[1] - b[1]).map(([id]) => structuredClone(this.loops.get(id)!))
+    return this.indexedRecords(this.moteLoops.get(this.moteKey(target))).map(loop => structuredClone(loop))
+  }
+
+  private indexedRecords(index?: ReadonlyMap<string, number>): ContinuousProgressLoop[] {
+    return [...(index ?? [])].sort((a, b) => a[1] - b[1]).map(([id]) => this.loops.get(id)!)
   }
 
   findCreation(operationId: string): ContinuousProgressLoop | undefined {
@@ -199,10 +205,17 @@ export class ContinuousProgressScheduler {
     return JSON.stringify([target.hostId, target.agentSessionId])
   }
 
+  private directoryKey(target: Pick<ContinuousProgressTarget, 'hostId' | 'workspacePath'>): string {
+    return JSON.stringify([target.hostId, target.workspacePath])
+  }
+
   private indexLoop(loop: ContinuousProgressLoop, ordinal: number): void {
     const key = this.targetKey(loop), entries = this.targetLoops.get(key) ?? new Map<string, number>()
     entries.set(loop.loopId, ordinal)
     this.targetLoops.set(key, entries)
+    const directory = this.directoryKey(loop), paths = this.directoryLoops.get(directory) ?? new Map<string, number>()
+    paths.set(loop.loopId, ordinal)
+    this.directoryLoops.set(directory, paths)
     if (loop.moteWork) {
       const key = this.moteKey(loop.moteWork.mote), schedules = this.moteLoops.get(key) ?? new Map<string, number>()
       schedules.set(loop.loopId, ordinal); this.moteLoops.set(key, schedules)
@@ -221,6 +234,12 @@ export class ContinuousProgressScheduler {
     if (oldKey !== undefined && oldKey !== this.targetKey(loop)) {
       oldEntries!.delete(loop.loopId)
       if (!oldEntries!.size) this.targetLoops.delete(oldKey)
+    }
+    const oldDirectory = previous && this.directoryKey(previous)
+    if (oldDirectory && oldDirectory !== this.directoryKey(loop)) {
+      const entries = this.directoryLoops.get(oldDirectory)!
+      entries.delete(loop.loopId)
+      if (!entries.size) this.directoryLoops.delete(oldDirectory)
     }
     const oldMote = previous?.moteWork && this.moteKey(previous.moteWork.mote)
     if (oldMote && (!loop.moteWork || oldMote !== this.moteKey(loop.moteWork.mote))) {

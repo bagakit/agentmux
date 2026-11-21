@@ -251,13 +251,14 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
       client: { readAgentSession: id => originalRuntime().client.readAgentSession(id),
         readMessage: input => originalRuntime().client.readMessage(input),
         enqueuePublishedMoteReport: (input, assertCurrent) => originalRuntime().client.enqueuePublishedMoteReport(input, assertCurrent) } }) : undefined
+  if (content && goals) goals.schedules.setMoteScheduleScope(target => content.moteTargets.readTarget(target))
   if (moteDirect && moteGroups && moteMain && moteGroupStore && moteDirectStore) {
     const main = moteMain
     goals?.schedules.setMoteWorkOwner({
       dispatch: (work, body, operationId, assertCurrent) => work.kind === 'group'
         ? moteGroups.dispatchWork(work, body, operationId, assertCurrent) : moteDirect.dispatchWork(work, body, operationId, assertCurrent),
       readHistory: (work, query, latest) => (work.kind === 'group' ? moteGroupStore : moteDirectStore).scheduledHistory(query, latest),
-      owns: (work, caller) => ownsMoteWork(main, originalRuntime().client, work, caller)
+      owns: (mote, caller) => ownsMoteWork(main, originalRuntime().client, mote, caller)
     })
   }
   const spatialAgentControl = configurationPath ? createHostSpatialAgentControl({ configurationPath, spatial: spatialState, runtime: originalRuntime,

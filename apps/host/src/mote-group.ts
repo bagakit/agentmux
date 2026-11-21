@@ -92,10 +92,10 @@ export async function authorizeMoteConversationMain(main: MoteMainReader | undef
 }
 
 export async function ownsMoteWork(main: MoteMainReader, client: Pick<AgentMuxClient, 'authorizeRetainedAgentCaller'>,
-  work: NonNullable<ContinuousProgressLoop['moteWork']>, caller: { agentSessionId: string; capability: string }): Promise<boolean> {
+  mote: NonNullable<ContinuousProgressLoop['moteWork']>['mote'], caller: { agentSessionId: string; capability: string }): Promise<boolean> {
   try {
-    const selected = await main.readCurrentMoteMain(work.mote)
-    if (!matchesMoteMainTarget(selected, work.mote) || selected.current?.sessionId !== caller.agentSessionId) return false
+    const selected = await main.readCurrentMoteMain(mote)
+    if (!matchesMoteMainTarget(selected, mote) || selected.current?.sessionId !== caller.agentSessionId) return false
     const session = await client.authorizeRetainedAgentCaller(caller.capability, caller.agentSessionId)
     if (selected.current.hostId !== session.hostId) return false
     await main.assertCurrent(selected)

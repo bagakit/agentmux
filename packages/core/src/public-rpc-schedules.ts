@@ -13,7 +13,7 @@ import { parseScheduleCatalogEntry, parseScheduleDefinitionReference, parseSched
 import { parseScheduleOccurrenceReference, parseScheduleResultPublish, parseScheduleResultRecord, type ScheduleOccurrenceReference, type ScheduleResultActor, type ScheduleResultPublish, type ScheduleResultRecord } from './schedule-result.js'
 export type { ScheduleOccurrenceReference, ScheduleBusinessResult, ScheduleResultRecord } from './schedule-result.js'
 export { parseScheduleResultRecord } from './schedule-result.js'
-import { parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from './mote/preferences.js'
+import { motePresenceSourceId, parseMotePreferencesTarget, sameMotePreferencesTarget, type MotePreferencesTarget } from './mote/preferences.js'
 import type { MoteScheduleThreadPolicy } from './mote/scheduled-work.js'
 export { moteScheduleInputOperationId } from './mote/scheduled-work.js'
 export type { MoteWorkOccurrence, MoteWorkPublication, MoteScheduleThreadPolicy, MoteInternalSchedule } from './mote/scheduled-work.js'
@@ -116,12 +116,48 @@ export type ScheduleParamsMap = {
   'schedule.cancel': ScheduleMutation
 }
 export type ScheduleReceipt = { schedule: ContinuousProgressLoop; diskDurability: 'confirmed'; executionScope: 'connected-host' }
+export type MoteScheduleScope =
+  | { status: 'confirmed'; moteId: string; directoryPaths: string[] }
+  | { status: 'unconfirmed'; reason: string }
+
+export function matchesScheduleList(schedule: ContinuousProgressLoop, query: ScheduleParamsMap['schedule.list'], moteScope?: MoteScheduleScope): boolean {
+  if (!isAgentSchedule(schedule)) return false
+  if (query.mote) {
+    if (schedule.moteWork) return sameMotePreferencesTarget(schedule.moteWork.mote, query.mote)
+    const { hostId } = query.mote.expectedResource
+    if (moteScope?.status !== 'confirmed' || schedule.hostId !== hostId) return false
+    if (schedule.managedSource) return schedule.managedSource.sourceId === motePresenceSourceId({ hostId, moteId: moteScope.moteId })
+    return moteScope.directoryPaths.includes(schedule.workspacePath)
+  }
+  const exact = query.target ?? query.scope
+  return !exact || schedule.moteWork?.kind !== 'internal' &&
+    schedule.hostId === exact.hostId && schedule.workspacePath === exact.workspacePath &&
+    (!query.target || schedule.agentSessionId === query.target.agentSessionId && schedule.providerId === query.target.providerId)
+}
+
+function parseMoteScheduleScope(value: unknown, code: string): MoteScheduleScope {
+  const scope = rpcRecord(value, ['status', 'moteId', 'directoryPaths', 'reason'], code)
+  if (scope.status === 'confirmed') {
+    const { moteId, directoryPaths } = rpcRecord(value, ['status', 'moteId', 'directoryPaths'], code)
+    if (!Array.isArray(directoryPaths) || directoryPaths.length === 0) invalid('Mote schedule directories are unconfirmed.', code)
+    string(moteId, code)
+    const paths = (directoryPaths as unknown[]).map(path => { string(path, code); return path })
+    return { status: 'confirmed', moteId, directoryPaths: paths }
+  }
+  if (scope.status === 'unconfirmed') {
+    const { reason } = rpcRecord(value, ['status', 'reason'], code)
+    string(reason, code)
+    return { status: 'unconfirmed', reason }
+  }
+  return invalid('Mote schedule scope is unconfirmed.', code)
+}
+
 export type ScheduleResultMap = {
   'schedule.result.read': { record: ScheduleResultRecord | null }
   'schedule.result.publish': { record: ScheduleResultRecord; diskDurability: 'confirmed' }
   'schedule.catalog': { definitions: ScheduleCatalogEntry[]; issues: string[]; executionScope: 'connected-host' }
   'schedule.subscribe': ScheduleReceipt
-  'schedule.list': { schedules: ContinuousProgressLoop[]; executionScope: 'connected-host' }
+  'schedule.list': { schedules: ContinuousProgressLoop[]; executionScope: 'connected-host'; moteScope?: MoteScheduleScope }
   'schedule.inspect': { schedule: ContinuousProgressLoop | null; executionScope: 'connected-host'; input?: ContinuousProgressInputReading }
   'schedule.history': ScheduleHistoryPage
   'schedule.create': ScheduleReceipt
@@ -371,9 +407,15 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
     catalog.issues.forEach(issue => string(issue, code))
     return catalog as ScheduleResultMap[M]
   }
-  const p = rpcRecord(value, method === 'schedule.list' ? ['schedules','executionScope'] : method === 'schedule.inspect' ? ['schedule','executionScope','input'] : ['schedule','executionScope','diskDurability'], code)
+  const p = rpcRecord(value, method === 'schedule.list' ? ['schedules','executionScope','moteScope'] : method === 'schedule.inspect' ? ['schedule','executionScope','input'] : ['schedule','executionScope','diskDurability'], code)
   if (p.executionScope !== 'connected-host') invalid('The schedule execution scope is unconfirmed.', code)
+  let moteScope: MoteScheduleScope | undefined
   if (method === 'schedule.list') {
+    const query = params as ScheduleParamsMap['schedule.list'] | undefined
+    if (query?.mote || p.moteScope !== undefined) {
+      if (query && !query.mote) invalid('Schedule list returned an unexpected Mote scope.', code)
+      moteScope = parseMoteScheduleScope(p.moteScope, code)
+    }
     if (!Array.isArray(p.schedules) || p.schedules.length > 4096) invalid('Schedule results must be bounded.', code);
     (p.schedules as unknown[]).forEach(parseScheduleRecord)
   } else if (p.schedule !== null || method !== 'schedule.inspect') parseScheduleRecord(p.schedule)
@@ -388,10 +430,8 @@ export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, v
     if (!isAgentSchedule(schedule) || !schedule.revision || !(schedule.futureIntentId || schedule.moteWork) || !schedule.creationOperationId) invalid('Schedule identity or admission is unconfirmed.', code)
     if (params) {
       if (method === 'schedule.list') {
-        const { target, scope, mote } = params as ScheduleParamsMap['schedule.list']
-        if (target && ['hostId','agentSessionId','providerId','workspacePath'].some(key => schedule[key as keyof ContinuousProgressTarget] !== target[key as keyof ContinuousProgressTarget])) invalid('Schedule list returned another target.', code)
-        if (mote && (!schedule.moteWork || !sameMotePreferencesTarget(schedule.moteWork.mote, mote))) invalid('Schedule list returned another Mote.', code)
-        if (scope && (schedule.moteWork?.kind === 'internal' || schedule.hostId !== scope.hostId || schedule.workspacePath !== scope.workspacePath)) invalid('Schedule list returned another execution-directory scope.', code)
+        if (!matchesScheduleList(schedule, params as ScheduleParamsMap['schedule.list'], moteScope))
+          invalid('Schedule list returned an arrangement outside its original scope.', code)
       } else if (method === 'schedule.create') {
         const request = params as ScheduleParamsMap['schedule.create']
         if (!scheduleMatchesCreation(schedule, request)) invalid('Schedule receipt belongs to different intent or target.', code)

@@ -1,21 +1,13 @@
-import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { isAgentSchedule, type ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
+import type { ContinuousProgressLoop } from '@agentmux/core/continuous-progress-scheduler'
 import type { ScheduleParamsMap } from '@agentmux/core'
-import { scheduleMatchesCreation, scheduleMatchesSubscription, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
+import { matchesScheduleList, type MoteScheduleScope, scheduleMatchesCreation, scheduleMatchesSubscription, validateScheduleRpcResult } from '@agentmux/core/schedule-rpc'
 import { presentError } from '@agentmux/client-ui/error-presentation'
 import { api } from './api'
 import { useLauncherState, checkpointLauncherState, initializeLauncherState } from './launcher-state'
 import type { ScheduleRequest } from './schedule-draft'
 
 export type ScheduleQuery = ScheduleParamsMap['schedule.list']
-export function matchesScheduleQuery(schedule: ContinuousProgressLoop, query: ScheduleQuery): boolean {
-  if (!isAgentSchedule(schedule)) return false
-  if (query.mote) return !!schedule.moteWork && sameMotePreferencesTarget(schedule.moteWork.mote, query.mote)
-  if ((query.target || query.scope) && schedule.moteWork?.kind === 'internal') return false
-  const target = query.target ?? query.scope
-  return !target || Object.entries(target).every(([key, value]) => schedule[key as keyof ContinuousProgressLoop] === value)
-}
 function mergeSchedules(previous: readonly ContinuousProgressLoop[], incoming: readonly ContinuousProgressLoop[]) {
   if (!incoming.length) return previous
   const result = new Map(previous.map(record => [record.loopId, record]))
@@ -28,71 +20,80 @@ function mergeSchedules(previous: readonly ContinuousProgressLoop[], incoming: r
 }
 
 type ScheduleRead = { concurrent: readonly ContinuousProgressLoop[]; promise: Promise<void> }
+type ScheduleProjection = {
+  key: string
+  records: readonly ContinuousProgressLoop[]
+  confirmedScope?: Extract<MoteScheduleScope, { status: 'confirmed' }>
+  observed?: boolean
+  directoryIssue?: string
+  readError?: string
+}
 
-/** Local reading projection over the original owner; no independent schedule Store. */
-export function useScheduleRecords(queries: readonly ScheduleQuery[], enabled: boolean) {
-  const key = JSON.stringify(queries), current = useRef(key); current.current = key
+/** One exact query and its last observation. Persisted arrangements stay with the Host. */
+export function useScheduleRecords(query: ScheduleQuery | undefined, enabled: boolean) {
+  const key = JSON.stringify(query), current = useRef(key); current.current = key
   const reading = useRef(new Map<string, ScheduleRead>())
-  const [held, setHeld] = useState<{ key: string; records: readonly ContinuousProgressLoop[]; outcomes: Record<number, true | string> }>({ key, records: [], outcomes: {} })
+  const [held, setHeld] = useState<ScheduleProjection>()
+  const projection = held?.key === key ? held : undefined
+  const confirmedScope = useRef(projection?.confirmedScope); confirmedScope.current = projection?.confirmedScope
   const [refresh, setRefresh] = useState(0)
   const accept = useCallback((record: ContinuousProgressLoop) => {
-    const scope = JSON.parse(key) as ScheduleQuery[]
-    const matching = scope.flatMap((query, index) => matchesScheduleQuery(record, query) ? [index] : [])
-    if (!matching.length) throw new Error('The Host returned another arrangement target. Original input is kept.')
-    for (const index of matching) {
-      const pending = reading.current.get(index + ':' + key)
-      if (pending) pending.concurrent = mergeSchedules(pending.concurrent, [record])
-    }
-    if (current.current === key) setHeld(previous => previous.key === key
+    if (!key || current.current !== key) return
+    const exact = JSON.parse(key) as ScheduleQuery
+    if (!matchesScheduleList(record, exact, confirmedScope.current))
+      throw new Error('The Host returned another arrangement target. Original input is kept.')
+    const pending = reading.current.get(key)
+    if (pending) pending.concurrent = mergeSchedules(pending.concurrent, [record])
+    setHeld(previous => previous?.key === key
       ? { ...previous, records: mergeSchedules(previous.records, [record]) }
-      : { key, records: [record], outcomes: {} })
+      : { key, records: [record] })
   }, [key])
   useEffect(() => {
-    if (!enabled || !queries.length) return
-    const scope = JSON.parse(key) as ScheduleQuery[]
-    let alive = true, cut = 0
-    const waiting = new Set<number>()
-    const read = (query: ScheduleQuery, index: number, waitForPrevious: boolean) => {
+    if (!enabled || !key) return
+    const exact = JSON.parse(key) as ScheduleQuery
+    let alive = true, cut = 0, queued = false
+    const read = (waitForPrevious: boolean) => {
       if (!alive || document.hidden) return
-      const flightKey = index + ':' + key
-      const pending = reading.current.get(flightKey)
+      const pending = reading.current.get(key)
       if (pending) {
-        // Reopening this exact scope waits for its old reader, then takes one fresh cut.
-        if (waitForPrevious && !waiting.has(index)) {
-          waiting.add(index)
-          void pending.promise.then(() => { waiting.delete(index); read(query, index, true) })
+        if (waitForPrevious && !queued) {
+          queued = true
+          void pending.promise.then(() => { queued = false; read(true) })
         }
         return
       }
       const started = cut, flight: ScheduleRead = { concurrent: [], promise: Promise.resolve() }
       const isCurrent = () => alive && current.current === key && !document.hidden && started === cut
-      reading.current.set(flightKey, flight)
+      reading.current.set(key, flight)
       flight.promise = Promise.resolve().then(async () => {
         if (!isCurrent()) return
-        const { schedules } = await api.schedule.list(query)
+        const { schedules, moteScope } = await api.schedule.list(exact)
         if (!isCurrent()) return
-        if (!schedules.every(record => matchesScheduleQuery(record, query))) throw new Error('The Host returned arrangements outside this original scope.')
-        // Later action receipts win over the observation that was already in flight.
-        setHeld(previous => ({ key, records: mergeSchedules(mergeSchedules(previous.records, schedules), flight.concurrent),
-          outcomes: { ...previous.outcomes, [index]: true } }))
+        setHeld(previous => {
+          const prior = previous?.key === key ? previous : undefined
+          const ids = new Set(schedules.map(record => record.loopId))
+          const partial = moteScope?.status === 'unconfirmed'
+          const preserved = prior?.records.filter(record => ids.has(record.loopId) || partial && !record.moteWork) ?? []
+          const concurrent = flight.concurrent.filter(record => matchesScheduleList(record, exact, partial ? prior?.confirmedScope : moteScope))
+          return { key, records: mergeSchedules(mergeSchedules(preserved, schedules), concurrent), observed: true,
+            confirmedScope: moteScope?.status === 'confirmed' ? moteScope : prior?.confirmedScope,
+            directoryIssue: partial ? moteScope.reason : undefined }
+        })
       }).catch(error => {
-        if (isCurrent()) setHeld(previous => ({ ...previous, outcomes: { ...previous.outcomes, [index]: presentError(error) } }))
-      }).finally(() => { if (reading.current.get(flightKey) === flight) reading.current.delete(flightKey) })
+        if (isCurrent()) setHeld(previous => ({ ...(previous?.key === key ? previous : { key, records: [] }), readError: presentError(error) }))
+      }).finally(() => { reading.current.delete(key) })
     }
-    const refreshAll = (waitForPrevious: boolean) => scope.forEach((query, index) => read(query, index, waitForPrevious))
-    setHeld(previous => previous.key === key ? previous : { key, records: [], outcomes: {} })
-    refreshAll(true)
-    const foreground = () => { cut++; refreshAll(true) }
+    read(true)
+    const foreground = () => { cut++; read(true) }
     document.addEventListener('visibilitychange', foreground)
-    const timer = window.setInterval(() => refreshAll(false), 5000)
+    const timer = window.setInterval(() => read(false), 5000)
     return () => { alive = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', foreground) }
-  // The serialized query is the exact immutable observation scope.
-  }, [key, enabled, refresh, accept])
-  const records = held.key === key ? held.records : []
-  const outcomes = held.key === key ? Object.values(held.outcomes) : []
-  return { records, observed: records.length > 0 || outcomes.includes(true),
-    complete: outcomes.length === queries.length && outcomes.every(outcome => outcome === true),
-    error: outcomes.find(outcome => typeof outcome === 'string'), accept, refresh: () => setRefresh(value => value + 1) }
+  }, [key, enabled, refresh])
+  const records = projection?.records ?? []
+  const readError = projection?.readError, error = readError ?? projection?.directoryIssue
+  return { records, observed: records.length > 0 || projection?.observed === true,
+    complete: projection?.observed === true && !error,
+    error, readError, accept, refresh: () => setRefresh(value => value + 1) }
 }
 
 function sameRequest(a: ScheduleRequest | undefined, b: ScheduleRequest) {
@@ -162,7 +163,7 @@ export function useScheduleOperation(draftKey: string, accept: (record: Continuo
     try {
       const receipt = await api.schedule.inspect({ operationId: request.params.operationId })
       const sameIdentity = receipt.schedule && (request.action === 'create' || request.action === 'subscribe'
-        ? receipt.schedule.creationOperationId === request.params.operationId && matchesScheduleQuery(receipt.schedule, request.params.mote ? { mote: request.params.mote.target } : { target: request.params.target })
+        ? receipt.schedule.creationOperationId === request.params.operationId && matchesScheduleList(receipt.schedule, request.params.mote ? { mote: request.params.mote.target } : { target: request.params.target })
         : receipt.schedule.loopId === request.params.scheduleId)
       if (sameIdentity && isCurrent()) accept(receipt.schedule!)
       // Inspection reports current facts, not the durable confirmation of a past write.

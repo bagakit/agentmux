@@ -1,13 +1,12 @@
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { DateTime } from 'luxon'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { automationCalendarTimezone, resolveAutomationPreferences } from '../../../shared/automation-preferences'
 import type { MoteWorkfaceScope } from '../lib/mote-workface'
-import { useScheduleRecords } from '../lib/schedule-controller'
+import { useMoteScheduleRecords } from '../lib/mote-schedule-records'
 import { useScheduleClock } from '../lib/schedule-clock'
 import { useAppStore } from '../store'
-import { moteScheduleQueries } from './MoteCalendar'
 import { scheduleStateLabel } from './ScheduleArrangementRow'
 
 const Forward = semanticIconComponent('navigation.forward')
@@ -16,9 +15,7 @@ const Forward = semanticIconComponent('navigation.forward')
 export function MoteUpcoming({ scope, active, onOpenCalendar }: {
   scope: MoteWorkfaceScope; active: boolean; onOpenCalendar(scheduleId?: string): void
 }) {
-  const queries = moteScheduleQueries(scope), retained = useRef(queries)
-  if (queries.length) retained.current = queries
-  const source = useScheduleRecords(queries.length ? queries : retained.current, active && queries.length > 0)
+  const { source, target } = useMoteScheduleRecords(scope, active)
   const now = useScheduleClock(active)
   const [timezone] = useState(() => automationCalendarTimezone(resolveAutomationPreferences(useAppStore.getState().config?.automation)))
   const upcoming = useMemo(() => source.records.filter(record => record.status !== 'stopped')
@@ -29,9 +26,9 @@ export function MoteUpcoming({ scope, active, onOpenCalendar }: {
         <span>Coming up<small>{timezone}</small></span><Forward size={14} />
       </button>
     </div>
-    {!queries.length || source.error ? <div className="mote-details__issue" role="status">
-      <span>{!queries.length ? 'The current arrangement scope is unconfirmed.' : source.error} Last confirmed arrangements are kept.</span>
-      {queries.length ? <Button type="button" onClick={source.refresh}>Retry arrangements</Button> : null}
+    {!target || source.error ? <div className="mote-details__issue" role="status">
+      <span>{!target ? 'The current arrangement scope is unconfirmed.' : source.error} Last confirmed arrangements are kept.</span>
+      {target ? <Button type="button" onClick={source.refresh}>Retry arrangements</Button> : null}
     </div> : null}
     {upcoming.length ? <ol className="mote-upcoming__list">{upcoming.map(record => {
       const date = DateTime.fromMillis(record.nextCheckAt, { zone: timezone })
@@ -42,7 +39,7 @@ export function MoteUpcoming({ scope, active, onOpenCalendar }: {
           <small>{date.toFormat('ccc · HH:mm')}<span> · {scheduleStateLabel(record, now)}</span></small></span>
         <Forward size={13} />
       </button></li>
-    })}</ol> : <p className="mote-details__hint">{queries.length > 0 && source.complete ? 'Room for the next thing. Add an arrangement in Calendar.'
-      : source.error || !queries.length ? 'Arrangements are not confirmed.' : 'Reading arrangements…'}</p>}
+    })}</ol> : <p className="mote-details__hint">{target && source.complete ? 'Room for the next thing. Add an arrangement in Calendar.'
+      : source.error || !target ? 'Arrangements are not confirmed.' : 'Reading arrangements…'}</p>}
   </section>
 }

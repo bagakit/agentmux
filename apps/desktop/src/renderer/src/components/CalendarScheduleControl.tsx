@@ -54,7 +54,7 @@ export function CalendarScheduleControl({ target, mote, onStatusChange, initialM
       restoreFocus?.focus({ preventScroll: true })
     })
   }
-  const source = useScheduleRecords(mote ? mote.target ? [{ mote: mote.target }] : [] : target ? [{ target }] : [], observing)
+  const source = useScheduleRecords(mote ? mote.target ? { mote: mote.target } : undefined : target ? { target } : undefined, observing)
   const now = useScheduleClock(presented)
   const pendingCreation = useLauncherState(state => state.drafts[draftKey]?.schedule?.pending?.action === 'create')
   const status: CalendarScheduleStatus = pendingCreation ? 'save-unconfirmed' : source.error || source.records.some(record => record.lastOutcome === 'unknown')
@@ -66,7 +66,7 @@ export function CalendarScheduleControl({ target, mote, onStatusChange, initialM
       <ScheduleArrangementRow key={record.loopId} schedule={record} timezone={timezone} now={now} onReceipt={source.accept} quickActions={!!unified} />)}</ol>
   }
   if (!detailsPresented) return null
-  const empty = source.observed && !source.records.length
+  const empty = source.complete && !source.records.length
   return <section className="calendar-schedules" aria-label={unified ? 'Agent automation' : 'Calendar arrangements'} data-schedule-state={status} data-unified={unified || undefined} hidden={!presented}>
     <div className="automation-overview" data-automation-view="overview" hidden={unified && editor !== null}>
       {presented ? <>

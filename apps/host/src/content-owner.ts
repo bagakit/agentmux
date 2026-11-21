@@ -23,6 +23,7 @@ import { NoteSharedFileDeleteOwner } from './note-shared-file-delete-owner.js'
 import { writeOriginalNoteResource } from './note-resource-write.js'
 import { readOriginalMoteConfiguration } from './mote-resources.js'
 import { ScratchTopics } from './mote-resources.js'
+import { MoteConnectionTargetOwner } from './mote-connection-target.js'
 import { SCRATCH_WORKSPACE_ID } from './mote-topic-model.js'
 import { TopicKnowledgeOwner } from './topic-knowledge.js'
 import { TopicSpatialOwner } from './topic-spatial-owner.js'
@@ -31,7 +32,7 @@ import { TopicSearchHistoryOwner } from './topic-search-history.js'
 import { createHostMoteGroupFiles } from './mote-group-files.js'
 import type { HostMoteGroupFiles } from './mote-group.js'
 
-type ContentPorts = { moteGroupFiles: HostMoteGroupFiles } & Pick<AgentMuxRpcServiceOptions, 'files' | 'topics' | 'notebookStore' | 'notebookObservation' | 'agentPromotions'>
+type ContentPorts = { moteGroupFiles: HostMoteGroupFiles; moteTargets: MoteConnectionTargetOwner<WorkspaceRecord> } & Pick<AgentMuxRpcServiceOptions, 'files' | 'topics' | 'notebookStore' | 'notebookObservation' | 'agentPromotions'>
 /** Borrows the original configuration, spatial graph and Notes storage. No Desktop connection. */
 export function createHostContent(options: {
   configurationPath: string
@@ -178,10 +179,15 @@ export function createHostContent(options: {
       if (matches.length !== 1) throw new AgentMuxError('The original Mote content Workspace is unconfirmed. Existing Agents and promotions are retained.', 'AGENT_PROMOTION_RESOURCE_UNAVAILABLE')
       return matches[0]!
     } })
-  return { files: publicFiles, moteGroupFiles: createHostMoteGroupFiles({ spatial: options.spatial, workspace: async id => {
+  const workspace = async (id: string) => {
     const matches = (await configuration()).workspaces.filter(workspace => workspace.id === id)
     return matches.length === 1 ? matches[0] : undefined
-  }, topics: scratch, files: ordinary }), notebookStore, notebookObservation, agentPromotions, topics: {
+  }
+  const moteTargets = new MoteConnectionTargetOwner({ workspace,
+    catalog: async () => { const state = await options.spatial.read(); return state ? spatialCatalog(state.graph) : null },
+    topicForDirectory: (owner, directory) => scratch.readForDirectory(owner, directory) })
+  return { files: publicFiles, moteTargets,
+    moteGroupFiles: createHostMoteGroupFiles({ spatial: options.spatial, workspace, topics: scratch, files: ordinary }), notebookStore, notebookObservation, agentPromotions, topics: {
     call: async (method, params, context) => {
       const content = await owners()
       const workspace = () => {

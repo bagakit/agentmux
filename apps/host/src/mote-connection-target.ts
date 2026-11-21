@@ -20,6 +20,10 @@ export class MoteConnectionTargetOwner<W extends FileWorkspace = FileWorkspace> 
     }
   ) {}
   async assertTarget(target: MotePreferencesTarget): Promise<void> {
+    await this.readTarget(target)
+  }
+
+  async readTarget(target: MotePreferencesTarget): Promise<{ moteId: string; directoryPaths: string[] }> {
     try {
       const catalog = await this.ports.catalog()
       const spaces = catalog?.spaces.filter((s) => s.spaceId === target.spaceId),
@@ -54,6 +58,7 @@ export class MoteConnectionTargetOwner<W extends FileWorkspace = FileWorkspace> 
         !fact.confirmedDirectoryPaths?.includes(zone.directoryPath)
       )
         throw unconfirmed()
+      return { moteId: fact.id, directoryPaths: [...fact.confirmedDirectoryPaths] }
     } catch { throw unconfirmed() }
   }
 }

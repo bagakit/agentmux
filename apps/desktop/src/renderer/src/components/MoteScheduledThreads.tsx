@@ -12,7 +12,7 @@ export function MoteScheduledThreads({ mote, onOpen }: {
 }) {
   const [open, setOpen] = useState(false)
   const [issue, setIssue] = useState<string>()
-  const { records, observed, error } = useScheduleRecords([{ mote }], open)
+  const { records, observed, readError } = useScheduleRecords({ mote }, open)
   const threads = records.filter(record => record.moteWork?.kind === 'internal' && record.lastMotePublication)
     .sort((a, b) => b.lastMotePublication!.occurrenceAt - a.lastMotePublication!.occurrenceAt)
   return <details className="mote-scheduled-threads" onToggle={event => setOpen(event.currentTarget.open)}>
@@ -24,8 +24,8 @@ export function MoteScheduledThreads({ mote, onOpen }: {
           if (!original.location || !onOpen(original.location))
             setIssue(original.issue ?? 'The original Thread could not be opened. Its occurrence is kept.')
         }}>{scheduleDisplayTitle(record)}</Button>
-      </li>)}</ul> : !error ? <p role="status">{observed ? 'Threads appear here after a scheduled occurrence starts.' : 'Reading scheduled threads…'}</p> : null}
-      {error || issue ? <p role="status">{issue ?? error}</p> : null}
+      </li>)}</ul> : !readError ? <p role="status">{observed ? 'Threads appear here after a scheduled occurrence starts.' : 'Reading scheduled threads…'}</p> : null}
+      {readError || issue ? <p role="status">{issue ?? readError}</p> : null}
     </div> : null}
   </details>
 }
