@@ -10,7 +10,7 @@ import { parseStorageRecoveryParams } from './storage-recovery-rpc.js'
 import { CAPTURE_SEQUENCE_CLI_COMMANDS } from './capture-sequence-cli.js'
 import { parseAgentTakeoverSource, parseAgentTakeoverQuery } from './agent-takeover.js'
 import { parseFocusParams } from './focus-control.js'
-import { parseAmuxObjectLink } from './sharing.js'
+import { hasRecallLinkLibrary, parseAmuxObjectLink, RECALL_LINK_LIBRARY_REQUIRED } from './sharing.js'
 import { SPACE_LINK_CLI_COMMANDS } from './space-link-cli.js'
 import { parseAgentPromotionParams } from './agent-promotion.js'
 import { browserCaptureProgram } from './browser-capture-cli.js'
@@ -1483,7 +1483,8 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
       if ([surface, sectionId, hostId, agentSessionId, view, mote, eventId, moteGroup, browserId, zoneId, regionId].some(value => value !== undefined) ||
           occurrence || f.booleans.has('--close-settings')) invalid('Use --recall with one exact Note or block URI and no other navigation target.')
       const target = parseAmuxObjectLink(recall)
-      if (target.kind !== 'recall') invalid('Use a Recall Note or block link with its original ?library=LIBRARY_ID.')
+      if (target.kind !== 'recall') return invalid('Use a Recall Note or block link with its original ?library=LIBRARY_ID.')
+      if (!hasRecallLinkLibrary(target)) return invalid(RECALL_LINK_LIBRARY_REQUIRED)
       return { ...operation(f), target, inputPolicy: value(f, '--input') ?? 'preserve' }
     }
     if (moteGroup !== undefined) {

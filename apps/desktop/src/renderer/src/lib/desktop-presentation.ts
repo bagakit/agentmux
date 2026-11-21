@@ -221,9 +221,9 @@ export function readDesktopPresentation(selection: AgentMuxDesktopSelection, tab
 }
 
 /** Only the visible original Note editor in the selected Recall Region can confirm a link. */
-export function readRecallLinkPresentation(target: { libraryId?: string; noteId: string; blockId?: string }, resource: NoteResource,
+export function readRecallLinkPresentation(target: NonNullable<AgentMuxDesktopPresentation['recall']>, resource: NoteResource,
   selection: { active?: { regionId: string } | null } | null | undefined): AgentMuxDesktopPresentation['recall'] | null {
-  if (typeof document === 'undefined' || !selection?.active || target.libraryId === undefined) return null
+  if (typeof document === 'undefined' || !selection?.active) return null
   const doc = workbenchSurfaceDocument('recall')
   const pages = [...doc.querySelectorAll<HTMLElement>('[data-knowledge-surface="recall"] [data-recall-note-id]')]
   const resourceKey = noteProvenanceResourceKey(resource)

@@ -1,7 +1,7 @@
 import { isGoalTicketHash } from '@agentmux/demand/goal-plan'
 import { parseSpaceLinkAddress, parseSpaceLinkTarget } from './space-link.js'
 import { AGENTMUX_CONTROL_MAX_MESSAGE_BYTES, type AgentMuxControlFocusRequest, type AgentMuxControlSuccessReceipt } from './control.js'
-import { formatAmuxObjectLink } from './sharing.js'
+import { RECALL_LINK_LIBRARY_REQUIRED } from './sharing.js'
 import { isNotebookAddressId } from './notebook-catalog.js'
 import { AgentMuxError } from './errors.js'
 import { settingsResourceEnvelope } from './settings-resource-json.js'
@@ -55,15 +55,11 @@ function budget(value: unknown, code: Code): void {
 }
 
 function recallAddress(source: Record<string, unknown>, code: Code) {
-  const noteId = text(source.noteId, 'Recall Note', code)
-  const blockId = source.blockId === undefined ? undefined : text(source.blockId, 'Recall block', code)
-  const libraryId = source.libraryId === undefined ? undefined : text(source.libraryId, 'Recall Notes library', code)
-  const address = { noteId, ...(blockId === undefined ? {} : { blockId }), ...(libraryId === undefined ? {} : { libraryId }) }
-  try {
-    if (!isNotebookAddressId(noteId) || blockId !== undefined && !isNotebookAddressId(blockId)) throw new TypeError()
-    if (libraryId !== undefined) formatAmuxObjectLink({ kind: 'recall', ...address })
-  } catch { return fail('A Recall link needs an exact original library, Note or block address.', code) }
-  return address
+  const { libraryId, noteId, blockId } = source
+  if (libraryId === undefined) return fail(RECALL_LINK_LIBRARY_REQUIRED, code)
+  if (!isNotebookAddressId(libraryId) || !isNotebookAddressId(noteId) || blockId !== undefined && !isNotebookAddressId(blockId))
+    return fail('A Recall link needs an exact original library, Note or block address.', code)
+  return { libraryId, noteId, ...(blockId === undefined ? {} : { blockId }) }
 }
 
 function parseDesktopFocusTarget(value: unknown, code: Code): AgentMuxDesktopFocusTarget {
@@ -297,7 +293,7 @@ export function parseDesktopFocusSuccessReceipt(value: unknown): AgentMuxControl
   const presentedSurface = independent ?? navigation.selection.surface
   if ((navigation.state === 'applied' || navigation.state === 'unchanged')) {
     const requested = navigation.requested, actual = navigation.selection
-    if (requested.kind === 'recall' && (requested.libraryId === undefined || result.presentation.recall?.libraryId !== requested.libraryId ||
+    if (requested.kind === 'recall' && (result.presentation.recall?.libraryId !== requested.libraryId ||
       presentedSurface !== 'recall' || !['main-visible', 'window'].includes(result.presentation.state) ||
       result.presentation.recall?.noteId !== requested.noteId || result.presentation.recall.blockId !== requested.blockId))
       fail('Recall receipt does not confirm the exact saved reading target.', code)
@@ -336,7 +332,7 @@ export function parseDesktopFocusSuccessReceipt(value: unknown): AgentMuxControl
     }
   }
   const shownRecall = result.presentation.recall, requestedRecall = navigation.requested
-  if (shownRecall && (requestedRecall.kind !== 'recall' || shownRecall.libraryId === undefined || shownRecall.libraryId !== requestedRecall.libraryId || shownRecall.noteId !== requestedRecall.noteId ||
+  if (shownRecall && (requestedRecall.kind !== 'recall' || shownRecall.libraryId !== requestedRecall.libraryId || shownRecall.noteId !== requestedRecall.noteId ||
     shownRecall.blockId !== requestedRecall.blockId || !['main-visible', 'window'].includes(result.presentation.state)))
     fail('Invalid Recall reading presentation.', code)
   const groupView = result.presentation.moteGroup

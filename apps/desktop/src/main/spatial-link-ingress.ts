@@ -1,5 +1,6 @@
 import { mintObjectId } from '@agentmux/core/object-id'
 import { AGENTMUX_CONTROL_SCHEMA_VERSION, parseAmuxObjectLink, formatAmuxObjectLink, agentSessionInspectCommand, type AgentMuxControlFocusRequest, type AgentMuxControlRequest, type AgentMuxControlResult } from '@agentmux/core'
+import { hasRecallLinkLibrary, RECALL_LINK_LIBRARY_REQUIRED, type AmuxObjectLinkTarget, type ScopedAmuxRecallLinkTarget } from '@agentmux/core/sharing'
 import type { CapsuleOpenResult, CapsuleParamsMap } from '@agentmux/core/capsule'
 import { parseNodeLocateResult, type NodeLocateParams, type NodeLocateResult, type NodeLocatedMatch } from '@agentmux/core/node-locator'
 import { nearbyCapsulePlacement, type ObjectLinkOccurrence } from '../shared/object-link-source.js'
@@ -23,7 +24,8 @@ export async function locateObjectLinkHost(target: HostLink, locate: (input: Nod
 }
 
 type Execute = (request: AgentMuxControlRequest, signal: AbortSignal) => Promise<AgentMuxControlResult>
-type Opening = { target: ReturnType<typeof parseAmuxObjectLink>; occurrence?: ObjectLinkOccurrence; finish: (issue: string | null) => void }
+type OpeningTarget = Exclude<AmuxObjectLinkTarget, { kind: 'recall' }> | ScopedAmuxRecallLinkTarget
+type Opening = { target: OpeningTarget; occurrence?: ObjectLinkOccurrence; finish: (issue: string | null) => void }
 type Execution = Opening & { controller: AbortController }
 const SUPERSEDED = 'This object link opening was superseded by a newer link before confirmation. Inspect its exact original object before retrying. The original workface and healthy Agents are kept.'
 const INTERRUPTED = 'Object link opening was interrupted before confirmation. Your current workface and healthy Agents are kept; retry the exact object link.'
@@ -40,13 +42,20 @@ export class SpatialLinkIngress {
 
   /** Resolves only this opening's original diagnostic; fire-and-forget consumers never reject. */
   receive(raw: string, occurrence?: ObjectLinkOccurrence): Promise<string | null> {
-    let target: Opening['target']
-    try { target = parseAmuxObjectLink(raw); this.issue = null }
+    let decoded: AmuxObjectLinkTarget
+    try { decoded = parseAmuxObjectLink(raw) }
     catch (error) {
       const issue = `This object link was not opened. ${error instanceof Error ? error.message : String(error)} Copy its exact object link again. Your current workface is kept.`
       this.publish(issue)
       return Promise.resolve(issue)
     }
+    if (decoded.kind === 'recall' && !hasRecallLinkLibrary(decoded)) {
+      const issue = `${RECALL_LINK_LIBRARY_REQUIRED} Your current workface is kept.`
+      this.publish(issue)
+      return Promise.resolve(issue)
+    }
+    const target: OpeningTarget = decoded
+    this.issue = null
     const contextual = occurrence && (target.kind === 'capsule' || target.kind === 'host' && target.resource?.kind === 'capsule')
     const key = contextual ? occurrence.tabId : ''
     const previous = this.executions.get(key)
@@ -162,7 +171,7 @@ export class SpatialLinkIngress {
       const visible = target.kind === 'host'
         ? result.overlays.settingsPage?.visible === true && result.overlays.settingsPage.sectionId === 'hosts' && result.overlays.settingsPage.hostId === node?.hostId
         : target.kind === 'mote-group' ? result.presentation.state === 'floating' && result.presentation.moteGroup?.groupId === target.groupId
-        : target.kind === 'recall' ? target.libraryId !== undefined && result.presentation.recall?.libraryId === target.libraryId &&
+        : target.kind === 'recall' ? result.presentation.recall?.libraryId === target.libraryId &&
           result.presentation.recall.noteId === target.noteId && result.presentation.recall.blockId === target.blockId
           && (result.presentation.state === 'main-visible' || result.presentation.state === 'window')
         : result.presentation.state === 'main-visible' || result.presentation.state === 'floating'

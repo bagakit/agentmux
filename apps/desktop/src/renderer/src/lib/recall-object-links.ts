@@ -1,4 +1,4 @@
-import { formatAmuxObjectLink, type AmuxRecallLinkTarget } from '@agentmux/core/sharing'
+import { formatAmuxObjectLink, type AmuxRecallLinkTarget, type ScopedAmuxRecallLinkTarget } from '@agentmux/core/sharing'
 import { DEFAULT_NOTEBOOK_ID, type NoteResource } from '@agentmux/core/notebook-catalog'
 import { api } from './api'
 import { copyTextToClipboard } from './clipboard-copy'
@@ -20,9 +20,7 @@ async function readRecallLinkTarget(target: AmuxRecallLinkTarget, signal?: Abort
   return { ...observed, libraryId: observed.libraryId }
 }
 
-export async function locateRecallLink(target: AmuxRecallLinkTarget, signal?: AbortSignal) {
-  if (target.libraryId === undefined)
-    throw new Error('This older Recall link has no Notes library ID. Open the original Note in its own library and copy a new link.')
+export async function locateRecallLink(target: ScopedAmuxRecallLinkTarget, signal?: AbortSignal) {
   const observed = await readRecallLinkTarget(target, signal)
   const { libraryId, state: catalog } = await api.notebooks.readLibrary()
   signal?.throwIfAborted()
@@ -35,7 +33,7 @@ export async function locateRecallLink(target: AmuxRecallLinkTarget, signal?: Ab
     notebookId: page?.notebookId ?? DEFAULT_NOTEBOOK_ID, ...(page?.workface ? { workface: page.workface } : {}) })
 }
 
-export async function openLocatedRecallLink(target: AmuxRecallLinkTarget, page: Awaited<ReturnType<typeof locateRecallLink>>, signal?: AbortSignal) {
+export async function openLocatedRecallLink(target: ScopedAmuxRecallLinkTarget, page: Awaited<ReturnType<typeof locateRecallLink>>, signal?: AbortSignal) {
   signal?.throwIfAborted()
   const state = useAppStore.getState()
   state.setRecallNotebook(page.notebookId, page.noteId)

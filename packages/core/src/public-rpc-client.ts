@@ -38,8 +38,7 @@ import { AgentMuxError, parseAgentMuxCreationFailure, parseAgentMuxStorageFailur
 import { isAgentMuxRpcDeviceMethod } from './public-rpc-device.js'
 import { agentMuxControlTimeoutMs } from './control.js'
 import { defaultAgentMuxControlSocketPath } from './runtime-paths.js'
-import { rpcRecord, rpcString } from './rpc-business-codec.js'
-import { parseRpcControlResult } from './rpc-business-codec.js'
+import { rpcRecord, rpcString, parseRpcControlResult, rpcControlRequest } from './rpc-business-codec.js'
 import { parseRpcNativeResult, rpcSessionTargetMatches } from './rpc-native-codec.js';
 import { parseRpcAgentSession } from "./agent-session-codec.js";
 import { parseMetricsObservation } from './metrics.js'
@@ -574,7 +573,9 @@ class RpcClient implements AgentMuxRpcClient {
     if (isAgentMuxRpcDeviceMethod(method) && method !== 'device.hello' && method !== 'device.link' && this.endpoint.transport !== 'unix') {
       throw new AgentMuxError('Device management requires the local Unix endpoint and a local user. Nothing was connected or submitted.', 'CONTROL_PERMISSION_DENIED')
     }
-    if (isAgentMuxRpcStream(method, rpcRecord(params))) throw new AgentMuxError('This method returns a subscription; use subscribe().', 'INVALID_CONTROL_REQUEST')
+    const body = rpcRecord(params)
+    if (isAgentMuxRpcStream(method, body)) throw new AgentMuxError('This method returns a subscription; use subscribe().', 'INVALID_CONTROL_REQUEST')
+    if (method === 'app.focus' && rpcRecord(body.target).kind === 'recall') rpcControlRequest('app.focus', body)
     const exchange = await this.exchange(method, params, undefined, options.signal, options)
     try {
       const result = resultBody(method, exchange.response.result, params, options.credentials ?? this.credentials) as AgentMuxRpcResult<M>

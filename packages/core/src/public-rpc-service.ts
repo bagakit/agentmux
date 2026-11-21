@@ -3521,7 +3521,12 @@ export class AgentMuxRpcService {
         const receipt = await selected.client.stopAgent(selected.agentSessionId, request.expectedRun, { operationId: request.requestId })
         return rpcControlResult('agent.stop', { operation: 'stop', agentSessionId: selected.agentSessionId, receipt }) as AgentMuxRpcResult<M>
       }
-      if (this.ports.forwardControl && !independentResume && !(this.ports.spatialAgentControl && independentSpatial) && !(this.ports.goalControl && method.startsWith('goal.') && method !== 'goal.focus')) return await this.ports.forwardControl(method, params, context)
+      if (this.ports.forwardControl && !independentResume && !(this.ports.spatialAgentControl && independentSpatial) && !(this.ports.goalControl && method.startsWith('goal.') && method !== 'goal.focus')) {
+        const recallFocus = method === 'app.focus' && rpcRecord(p.target).kind === 'recall'
+        if (recallFocus) rpcControlRequest('app.focus', p)
+        const forwarded = await this.ports.forwardControl(method, params, context)
+        return recallFocus ? parseRpcControlResult('app.focus', forwarded, p) as AgentMuxRpcResult<M> : forwarded
+      }
       let body = p
       if (method === 'space.inspect') {
         const target = rpcRecord(p.target)

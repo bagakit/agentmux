@@ -54,6 +54,13 @@ export type AmuxObjectLinkTarget =
 
 /** Missing libraryId identifies a previously issued, unscoped link. */
 export type AmuxRecallLinkTarget = { kind: 'recall'; libraryId?: string; noteId: string; blockId?: string }
+export type ScopedAmuxRecallLinkTarget = AmuxRecallLinkTarget & { libraryId: string }
+
+export const RECALL_LINK_LIBRARY_REQUIRED = 'This older Recall link has no Notes library ID. Open the original Note in its own library and copy a new link.'
+
+export function hasRecallLinkLibrary(target: AmuxRecallLinkTarget): target is ScopedAmuxRecallLinkTarget {
+  return target.libraryId !== undefined
+}
 
 function recallLinkSegment(value: string): string {
   if (!isNotebookAddressId(value))
@@ -111,7 +118,7 @@ function protocolLink(target: string): string {
 export function formatAmuxObjectLink(target: AmuxObjectLinkTarget): string {
   if (target.kind === 'mote' && target.address) return formatSpaceLink(target.address)
   if (target.kind === 'recall') {
-    if (target.libraryId === undefined) throw new TypeError('A new Recall link requires its original Notes library.')
+    if (!hasRecallLinkLibrary(target)) throw new TypeError(RECALL_LINK_LIBRARY_REQUIRED)
     return protocolLink(`${recallLinkPath(target.noteId, target.blockId)}?library=${recallLinkSegment(target.libraryId)}`)
   }
   if (target.kind === 'goal') {
