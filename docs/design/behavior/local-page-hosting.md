@@ -214,7 +214,9 @@ Capsule 的日常闭环是：Agent 生成或更新页面，经 Capsule owner 取
 ### Browser 是统一页面消费者
 
 - 打开、定位和恢复沿同一 Capsule owner 与原 Browser 公共能力，保留原 Capsule 页面 ID、Browser 身份、准确 Tab／Region 与本次展示回执；当前服务端点只是派生入口。服务重启或端口变化后根据原 ID 恢复，不把旧 URL 失效解释成页面被删，也不新造空页面。
-- 已有关联 Browser 时优先复用本任务确认的准确实例；多位置或多个合法 Browser 由原空间与导航合同消歧，不猜第一个位置。需要新展示时沿[Browser 就近放置和焦点保护](browser-workface.md#browser-工作面-1)，保用户输入与原工作面；生成页面、读工具结果或 hover 均不自动打开、导航、聚焦或授予控制权。
+- 从对话、终端或 Browser 的准确 Region 打开链接时，在该 Tab 中寻找页面。当前 Browser 正在显示同一 Capsule 时原样保留文档、路由和输入；否则复用原 Tab 中唯一匹配的 Browser，或在原 Region 旁放置读得清的分屏。多个位置只有在能确认当前准确 Browser 时才直接选定，否则显示可定位的位置供用户选择。其他 Tab 中的展示保留，可经显式定位返回。当前 Tab 的展示观察不会切换 Tab、工作面或接管输入。
+- 没有来源 Region 的系统链接沿全局打开合同；用户显式选择的放置仍有效。需要新展示时沿[Browser 就近放置和焦点保护](browser-workface.md#browser-工作面-1)。普通 HTTP 导航保留原 Browser；进入另一 Capsule 的 HTTP 地址不会改变该 Browser 的持久隔离归属。生成页面、读工具结果或 hover 均不自动打开、导航、聚焦或授予控制权。
+- 工作区书签沿文件动作确定放置，按原 Capsule 引用取得页面。跨 Host 书签的 Runtime 身份随引用保留，客户端仍使用原来为该页面取得的隔离容器。
 - Browser 恢复记录保留原 Capsule 引用及 Browser／Region 关系，恢复时先确认页面和本次实际模式，再取得当前服务。普通网页与现有[本地文件预览](files-and-git.md#本地链接的真实格式预览与二进制保全)继续沿各自原入口；本地 URL、相似样式或页面脚本不能自行升级为 Capsule 或获得注入通道。
 - 关闭或释放 Browser 仅改变展示／原生资源，Capsule 内容与未完成交互保留。注入通道跟随准确页面、当前文档和已确认授权，导航到其他内容不得沿用原通道；原有 in-flight／unknown 操作仍沿原身份可核对，不重放。
 
