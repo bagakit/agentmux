@@ -12,6 +12,16 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
    assert.deepEqual(await read('JSON.parse(' + groupThread + '.dataset.moteSessionConversation)'), { hostId: 'local', agentSessionId: 'mote-neighbor' })
    assert.equal(await read('!!' + panel + '.querySelector(".mote-group__timeline, .mote-group__composer")'), false)
  }
+ const verifyPeerSpeaker = async thread => {
+   const senderCard = text => `Array.from(${thread}.querySelectorAll('.log-turn')).find(row=>row.querySelector('.log-turn__body')?.innerText.includes(${JSON.stringify(text)}))`
+   const knownSender = senderCard('我把两条验证路径的差异整理好了')
+   const declaredSender = senderCard('这条记录只在正文里声明发件人')
+   await until(knownSender + '?.querySelector(".log-turn__who")?.textContent === "设计搭档"', 'Original recorded A2A author uses the Mote name')
+   assert.ok(await read(knownSender + '?.querySelector(".log-turn__node .mote-group__avatar")?.checkVisibility()'), 'The speaker uses the same Group Avatar as the roster')
+   await until(declaredSender + '?.checkVisibility()', 'The text declaration remains readable')
+   assert.notEqual(await read(declaredSender + '?.querySelector(".log-turn__who")?.textContent'), '设计搭档')
+   assert.equal(await read('!!' + declaredSender + '?.querySelector(".log-turn__node .mote-group__avatar")'), false, 'A text declaration cannot borrow the Mote avatar')
+ }
  await until(panel + '.innerText.includes("协作体验研究")', 'Native group drives actual IM rail')
  await until(panel + '.querySelector(".mote-chooser__group-label")?.innerText === "群聊"', 'The Group shares the IM rail with a type label')
  const openOriginalThread = async () => {
@@ -28,6 +38,7 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
    assert.deepEqual(await read('JSON.parse(' + thread + '.dataset.moteSessionConversation)'), { hostId: 'local', agentSessionId: 'mote-neighbor' })
    await until(thread + '.innerText.includes("原会话来源")')
    if (!threadReview) return
+   await verifyPeerSpeaker(thread)
    await capture('group-native-thread-narrow-light')
    win.setContentSize(1180, 850); await theme(false)
    const grip = panel + '.querySelector(\'[aria-label="Resize Mote window"]\')'
@@ -49,12 +60,7 @@ module.exports = async ({ win, panel, findButton, read, until, click, type, capt
    press('Right')
    await verifyOriginalThread()
    await until(groupThread + '.innerText.includes("引用和原操作身份已经整理好")', 'The original record is visible immediately in the member panel')
-   const senderCard = text => `Array.from(${groupThread}.querySelectorAll('.log-turn')).find(row=>row.querySelector('.log-turn__body')?.innerText.includes(${JSON.stringify(text)}))`
-   const knownSender = senderCard('我把两条验证路径的差异整理好了')
-   const declaredSender = senderCard('这条记录只在正文里声明发件人')
-   await until(knownSender + '?.querySelector(".log-turn__who")?.textContent === "设计搭档"', 'Original recorded A2A author uses the Mote name')
-   assert.ok(await read(knownSender + '?.querySelector(".log-turn__node .mote-group__avatar")?.checkVisibility()'), 'The speaker uses the same Group Avatar as the roster')
-   assert.equal(await read(declaredSender + '?.querySelector(".log-turn__node .mote-group__avatar")'), null, 'A text declaration cannot borrow the Mote avatar')
+   await verifyPeerSpeaker(groupThread)
    await capture('group-member-thread-wide-dark')
    win.setContentSize(720, 700); await theme(true)
    await capture('group-member-thread-narrow-light')
