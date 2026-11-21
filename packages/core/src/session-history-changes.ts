@@ -9,6 +9,8 @@ export type NativeConversationCheckpoint = {
   agentSessionId: string
   source: AgentSessionHistorySource
   cursor: string
+  /** Only ranges with the same auxiliary read boundary can be replayed together. */
+  replayGroup?: string
   /** Immutable original start custody, not proof of every later live cut. */
   scopeEvidence?: { reference: string }
 }
@@ -35,7 +37,7 @@ export type ProviderConversationChangesContext = Omit<AgentProviderSessionHistor
   /** Cut-only at the original source beginning, without consuming its first record. Not combined with after/tail. */
   head?: true
 }
-export type ProviderConversationChangesPage = { source: AgentSessionHistorySource; items: AgentSessionHistoryItem[]; digests?: Readonly<Record<string, string>>; identities?: Readonly<Record<string, 'protocol' | 'position'>>; cursor: string; more: boolean; recoveryRange?: { from: string; through: string } }
+export type ProviderConversationChangesPage = { source: AgentSessionHistorySource; items: AgentSessionHistoryItem[]; digests?: Readonly<Record<string, string>>; identities?: Readonly<Record<string, 'protocol' | 'position'>>; cursor: string; replayGroup?: string; more: boolean; recoveryRange?: { from: string; through: string } }
 
 function rpcString(value: unknown, label: string): string {
   if (typeof value !== 'string' || !value || value.length > 16_384) throw new AgentMuxError(`${label} requires bounded original identity.`, 'INVALID_CONTROL_REQUEST')
@@ -47,10 +49,12 @@ export function parseConversationRef(value: unknown): ConversationRef {
   return { hostId: rpcString(p.hostId, 'Host ID'), agentSessionId: rpcString(p.agentSessionId, 'Session ID') }
 }
 export function parseNativeConversationCheckpoint(value: unknown): NativeConversationCheckpoint {
-  const p = rpcRecord(value, ['agentSessionId', 'source', 'cursor', 'scopeEvidence']), source = rpcRecord(p.source, ['providerId', 'nativeSessionId'])
+  const p = rpcRecord(value, ['agentSessionId', 'source', 'cursor', 'scopeEvidence', 'replayGroup']), source = rpcRecord(p.source, ['providerId', 'nativeSessionId'])
   return { agentSessionId: rpcString(p.agentSessionId, 'Session ID'),
     source: { providerId: rpcString(source.providerId, 'Provider ID'), nativeSessionId: rpcString(source.nativeSessionId, 'Native Session ID') },
-    cursor: rpcString(p.cursor, 'Source cursor'), ...(p.scopeEvidence === undefined ? {} : { scopeEvidence: { reference: rpcString(rpcRecord(p.scopeEvidence, ['reference']).reference, 'Original scope evidence') } }) }
+    cursor: rpcString(p.cursor, 'Source cursor'),
+    ...(p.replayGroup === undefined ? {} : { replayGroup: rpcString(p.replayGroup, 'Original replay group') }),
+    ...(p.scopeEvidence === undefined ? {} : { scopeEvidence: { reference: rpcString(rpcRecord(p.scopeEvidence, ['reference']).reference, 'Original scope evidence') } }) }
 }
 export function parseNativeConversationChangesInput(value: unknown): NativeConversationChangesInput {
   const p = rpcRecord(value, ['hostId', 'agentSessionId', 'checkpoint', 'limit'])

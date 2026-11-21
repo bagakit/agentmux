@@ -4622,7 +4622,9 @@ export class AgentMuxClient {
       if (options.snapshot && !page.cursor.startsWith('nsc1.')) throw new AgentMuxError('This Provider does not expose immutable source custody. Ordinary reads remain available.', 'AGENT_SESSION_HISTORY_SNAPSHOT_UNAVAILABLE')
       await read(binding.assertCurrent())
       const nativeSnapshot = decodeNativeSnapshotCursor({ agentSessionId, source, ...(nativeSnapshotSecret ? { nativeSnapshotSecret } : {}), contentSigningSecret: contentSigningSecret ?? '', transcriptPath: handle.transcriptPath ?? '', command: '', args: [], env: {}, workspacePath: session.workspacePath, limit, signal: controller.signal }, page.cursor)
-      const checkpoint = { agentSessionId, source, cursor: page.cursor, ...(nativeSnapshot?.kind === 'scope' ? { scopeEvidence: { reference: nativeSnapshot.reference } } : {}) }, ref = { hostId: 'local', agentSessionId }
+      const checkpoint = { agentSessionId, source, cursor: page.cursor,
+        ...(page.replayGroup === undefined ? {} : { replayGroup: page.replayGroup }),
+        ...(nativeSnapshot?.kind === 'scope' ? { scopeEvidence: { reference: nativeSnapshot.reference } } : {}) }, ref = { hostId: 'local', agentSessionId }
       const normalized = parseNativeConversationChangesPage({ ...ref, source: page.source, items: page.items, ...(page.digests ? { digests: page.digests } : {}), ...(page.identities ? { identities: page.identities } : {}), ...(page.recoveryRange ? { recoveryRange: { from: { agentSessionId, source, cursor: page.recoveryRange.from }, through: { agentSessionId, source, cursor: page.recoveryRange.through } } } : {}), checkpoint, more: page.more }, { ...ref, checkpoint: options.checkpoint ?? checkpoint, limit })
       const items = await read(confirmNativeInputAdoptions(normalized.items, { hostId: binding.sourceHostId, agentSessionId }, source, key => this.inspectAgentPromptSubmission(key), controller.signal))
       await this.observeNotificationAdoptions(items)

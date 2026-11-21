@@ -2,7 +2,7 @@ import type { NativeProviderError } from './provider-error.js'
 
 /* Native protocol readers project records through the original Core's JSONL source and materializer. */
 export type NativeHistoryTarget = { source: { providerId: string; nativeSessionId: string }; signal: AbortSignal }
-export type NativeHistoryReadBudget = { bytesRead: number; startedAt: number }
+export type NativeHistoryReadBudget = { bytesRead: number; startedAt: number; maxBytes?: number }
 export type NativeHistoryText<Text> = string | Text
 
 export type NativeHistoryPart<Text> = (

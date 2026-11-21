@@ -2,17 +2,21 @@ import type {
   NativeHistoryItem, NativeHistoryPart, NativeHistoryReadBudget, NativeHistoryReaderContext, NativeHistoryTarget,
   NativeHistoryText, NativeJsonlHistoryReader, NativeJsonlHistoryServices
 } from '../jsonl-history-services.js'
+import { createHash } from 'node:crypto'
 import { antigravityTranscriptSource } from './transcript-source.js'
 
 type HistoryTarget = Pick<NativeHistoryTarget, 'source'> & { transcriptPath?: string }
 type HistoryContext = HistoryTarget & { limit: number; signal: AbortSignal }
-type ChangesContext = HistoryContext & { snapshot?: 'scope' | 'range'; recover?: string; through?: string }
+type ChangesContext = HistoryContext & { snapshot?: 'scope' | 'range'; recover?: string; after?: string; through?: string }
+type PairedCut = { main?: string; supplement?: string | null }
+const companionScanBytes = 16 * 1024 * 1024
 type AntigravityHistoryReader<Text, Item> = NativeJsonlHistoryReader<Text, Item> & {
   historyChangesCursor(): Promise<string>
+  limitChanges(through: string): Promise<void>
 }
 
 export function antigravityNativeHistory<Text extends { length: number }, Context extends HistoryContext & { cursor?: string }, Item,
-  Changes extends ChangesContext, ChangesPage, Reader extends AntigravityHistoryReader<Text, Item>
+  Changes extends ChangesContext, ChangesPage extends { cursor: string; replayGroup?: string }, Reader extends AntigravityHistoryReader<Text, Item>
 >(services: Omit<NativeJsonlHistoryServices<Text, Context, Item>, 'NativeJsonlHistoryReader'> & {
   NativeJsonlHistoryReader: { open(context: NativeHistoryReaderContext<Context> | Changes, budget?: NativeHistoryReadBudget): Promise<Reader> }
   readNativeConversationChanges(reader: Reader, context: Changes,
@@ -400,52 +404,96 @@ export function antigravityNativeHistory<Text extends { length: number }, Contex
       'AGENT_CONVERSATION_CHANGES_UNSUPPORTED'
     )
     if (companion && (context.snapshot || context.recover)) throw pairedCutUnavailable()
-    const reader = await NativeJsonlHistoryReader.open(context)
+    const { after, through } = context
+    function compactCut(cursor: string | undefined): PairedCut {
+      if (!companion || !cursor?.startsWith('agy1.')) return cursor === undefined ? {} : { main: cursor }
+      const [, main, supplement, extra] = cursor.split('.')
+      if (extra !== undefined || !main || !supplement || !/^[\w-]+$/u.test(main) ||
+          supplement !== '~' && !/^[\w-]+$/u.test(supplement)) {
+        throw new AgentMuxError('The original Antigravity paired cut is malformed.', 'AGENT_SESSION_HISTORY_INVALID_CURSOR')
+      }
+      return { main, supplement: supplement === '~' ? null : supplement }
+    }
+    const lower = compactCut(after), upper = compactCut(through)
+    const primary = { ...context }
+    if (lower.main !== undefined) primary.after = lower.main
+    if (upper.main !== undefined) primary.through = upper.main
+    let supplement = through === undefined ? lower.supplement : upper.supplement
+    const reader = await NativeJsonlHistoryReader.open(primary)
+    let fullReader: Reader | undefined
     try {
       const complete = new Map<string, Record<string, unknown>[]>()
       const fullState: { unavailable?: boolean; budgetExceeded?: boolean } = {}
-      const searchBudget: NativeHistoryReadBudget = { bytesRead: 0, startedAt: Date.now() }
-      let fullReader: Reader | undefined
-      let searched = false
+      const searchBudget: NativeHistoryReadBudget = { bytesRead: 0, startedAt: Date.now(), maxBytes: companionScanBytes }
+      let exhausted = false
       async function companionRecord(path: string, key: string, compact: Record<string, unknown>) {
-        if (!searched) {
-          searched = true
+        if (through !== undefined && upper.supplement === undefined) throw pairedCutUnavailable()
+        if (through !== undefined && upper.supplement === null) {
+          fullState.unavailable = true
+          return
+        }
+        if (fullState.unavailable) return
+        if (!fullReader) {
           try {
-            fullReader = await NativeJsonlHistoryReader.open({ ...context, transcriptPath: path }, searchBudget)
-            // This lookup stays with the related tail. Distant or delayed fields
-            // keep their omission marker and can still be read via history.
-            while (searchBudget.bytesRead < 16 * 1024 * 1024) {
-              const entry = await fullReader.readPrevious()
-              if (!entry) break
-              const id = fullRecordKey(entry.value)
-              if (id) {
-                const versions = complete.get(id) ?? []
-                versions.push(entry.value)
-                complete.set(id, versions)
-              }
-              if (id === key && matchingFullVersion(compact, entry.value)) break
-            }
-            fullState.budgetExceeded = searchBudget.bytesRead >= 16 * 1024 * 1024
-            await fullReader.verifyUnchanged()
+            const full = { ...context, transcriptPath: path }
+            delete full.after
+            delete full.through
+            fullReader = await NativeJsonlHistoryReader.open(full, searchBudget)
+            const cut = upper.supplement ?? await fullReader.historyChangesCursor()
+            await fullReader.limitChanges(cut)
+            supplement = cut
+            // Pin the newline cut first. Boundary validation is separate from the lookup budget.
+            searchBudget.bytesRead = 0
           } catch (error) {
             context.signal.throwIfAborted()
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT') fullState.unavailable = true
-            else throw error
-          } finally {
+            const missing = (error as NodeJS.ErrnoException).code === 'ENOENT'
+            if (through !== undefined && missing) throw new AgentMuxError('The original Antigravity companion file is unavailable.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
+            if (!missing && (through !== undefined || !(error instanceof AgentMuxError) || error.code !== 'AGENT_SESSION_HISTORY_TOO_LARGE')) throw error
             await fullReader?.close()
+            fullReader = undefined
+            supplement = null
+            fullState.unavailable = true
+            return
           }
         }
-        return complete.get(key)?.find(full => matchingFullVersion(compact, full))
+        const cached = complete.get(key)?.find(full => matchingFullVersion(compact, full))
+        if (cached) return cached
+        // One reverse scan serves the entire page, including out-of-order writes.
+        while (!exhausted) {
+          let entry: { value: Record<string, unknown> } | null
+          try { entry = await fullReader.readPrevious() }
+          catch (error) {
+            context.signal.throwIfAborted()
+            if (!(error instanceof AgentMuxError) || error.code !== 'AGENT_SESSION_HISTORY_TOO_LARGE') throw error
+            fullState.budgetExceeded = true
+            exhausted = true
+            break
+          }
+          if (!entry) { exhausted = true; break }
+          const id = fullRecordKey(entry.value)
+          if (id === undefined) continue
+          const versions = complete.get(id) ?? []
+          versions.push(entry.value)
+          complete.set(id, versions)
+          if (id === key && matchingFullVersion(compact, entry.value)) return entry.value
+        }
       }
       // Only the retained file owns append order and advances this cut.
-      return await readNativeConversationChanges(reader, context,
+      const page = await readNativeConversationChanges(reader, primary,
         async (record, start) => {
           const key = companion && truncatedRecordKey(record)
-          if (key && context.through) throw pairedCutUnavailable()
-          const full = key && companion ? await companionRecord(companion, key, record) : undefined
-          return await convert(record, start, context.source.nativeSessionId, full, fullState, context.signal)
+          const full = companion && key ? await companionRecord(companion, key, record) : undefined
+          return await convert(record, start, context.source.nativeSessionId, full, key && full === undefined ? fullState : {}, context.signal)
         })
-    } finally { await reader.close() }
+      delete searchBudget.maxBytes
+      await fullReader?.verifyUnchanged()
+      if (supplement === undefined) return page
+      const encoded = supplement ?? '~'
+      return { ...page, cursor: `agy1.${page.cursor}.${encoded}`, replayGroup: createHash('sha256').update(encoded).digest('base64url') }
+    } finally {
+      try { await fullReader?.close() }
+      finally { await reader.close() }
+    }
   }
 
   return { readAntigravitySessionHistoryPage, readAntigravityConversationChanges }

@@ -534,7 +534,11 @@ function recordLiveSpan(history: HistoryPosition[], loaded: LoadedBatch, lower: 
   }
   const native = [...additions.values()]
   if (!native.length && !captured.length) return restoresNativePosition
-  const newest = history[0], extend = newest?.live && (newest.native?.count ?? 0) + native.length <= LIVE_SPAN_RECORDS && (newest.live.captured?.length ?? 0) + captured.length <= LIVE_SPAN_RECORDS ? newest : undefined
+  const newest = history[0], lastNative = newest?.live?.native
+  const mergeNativeRanges = !native.length || !lastNative || lastNative.through.replayGroup === through?.replayGroup
+  const extend = newest?.live && mergeNativeRanges &&
+    (newest.native?.count ?? 0) + native.length <= LIVE_SPAN_RECORDS &&
+    (newest.live.captured?.length ?? 0) + captured.length <= LIVE_SPAN_RECORDS ? newest : undefined
   const nativeReceipt = extend?.live?.native, capturedReceipt = captured.length ? [...extend?.live?.captured ?? [], ...captured] : extend?.live?.captured
   const base = nativeReceipt?.members.length ?? 0, witness = extend?.native?.witness ?? (native[0]?.order.kind === 'native-page' ? native[0].order.pageWitness! : '')
   native.forEach((row, index) => { row.order = { ...row.order as Extract<ConversationSourceRecord['order'], { kind: 'native-page' }>, pageWitness: witness, indexInPage: base + index } })

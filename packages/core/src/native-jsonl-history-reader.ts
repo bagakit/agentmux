@@ -35,7 +35,7 @@ type Cursor = {
 export type NativeJsonlHistoryRecord = { value: Record<string, unknown>; start: number; end: number }
 
 /** startedAt is the page's last progress: each completed physical read moves it, so the deadline measures a stall. */
-export type NativeHistoryReadBudget = { bytesRead: number; startedAt: number }
+export type NativeHistoryReadBudget = { bytesRead: number; startedAt: number; maxBytes?: number }
 
 function failure(code: string, message: string): never {
   throw new AgentMuxError(message, `AGENT_SESSION_HISTORY_${code}`)
@@ -75,6 +75,9 @@ export async function readNativeHistoryBytes(
   }
   if (length > SESSION_HISTORY_MAX_PAGE_BYTES) {
     failure('TOO_LARGE', 'A native history physical read exceeds its allocation budget.')
+  }
+  if (budget.maxBytes !== undefined && budget.bytesRead + length > budget.maxBytes) {
+    failure('TOO_LARGE', 'The original native history scan reached its byte budget.')
   }
   budget.bytesRead += length
   const data = Buffer.alloc(length)
