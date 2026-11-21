@@ -1,37 +1,85 @@
 import { fixturePath as _hygiene_fixturePath } from "./lib/fixture-values.mjs"
 import assert from 'node:assert/strict'
 import { spawn, execFile } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
 
 // Ordinary compiled Main/preload/Renderer and public Core/SDK owners. The existing
-// pre-home Inspector seam isolates the fixture; no Store seeding or handle drag.
+// private Electron bootstrap binds filesystem paths before loading the original Main.
 const repositoryRoot = resolve(import.meta.dirname, '../../..'), desktopRoot = join(repositoryRoot, 'apps/desktop')
 const require = createRequire(join(desktopRoot, 'package.json')), exec = promisify(execFile)
 const hash = bytes => createHash('sha256').update(bytes).digest('hex'), delay = ms => new Promise(done => setTimeout(done, ms))
 const root = await mkdtemp(_hygiene_fixturePath("tmp/amx-split-ratio-")), home = join(root, 'home'), userData = join(root, 'user-data')
+const appData = join(root, 'app-data'), sessionData = join(root, 'session-data')
 const runtimeDirectory = join(root, 'runtime'), workspacePath = join(root, 'workspace'), workspaceId = 'private-split-ratio'
 const socketPath = join(runtimeDirectory, 'ctxmux.sock'), deadline = Date.now() + 180000
+const sourceManifestPath = process.env.AGENTMUX_VERIFY_SOURCE_MANIFEST
+const output = process.env.AGENTMUX_VERIFY_RECEIPT ?? join(repositoryRoot, '.tmp/workbench-region-split-ratio-last.json')
 const fixtureEnvironment = { HOME: home, AGENTMUX_DESKTOP_USER_DATA: userData, AGENTMUX_RUNTIME_DIRECTORY: runtimeDirectory, AGENTMUX_STATE_DIRECTORY: join(runtimeDirectory, 'state'),
-  AGENTMUX_MESSAGE_QUEUE_PATH: join(userData, 'messages.ndjson'), CODEX_HOME: join(home, 'codex') }
-const environmentBefore = new Map(Object.keys(fixtureEnvironment).map(key => [key, process.env[key]]))
-const cwdEnv = { ...process.env, ...fixtureEnvironment }
-for (const key of Object.keys(cwdEnv)) if (key.startsWith('AGENTMUX_') && !Object.hasOwn(fixtureEnvironment, key)) delete cwdEnv[key]
+  AGENTMUX_MESSAGE_QUEUE_PATH: join(userData, 'messages.ndjson'), AGENTMUX_DISABLE_CRASH_REPORTER: '1', CODEX_HOME: join(home, 'codex') }
+const inheritedRuntimeKeys = Object.keys(process.env).filter(key => /^(?:AGENTMUX_|CTXMUX_|ELECTRON_)/.test(key))
+const environmentBefore = new Map([...inheritedRuntimeKeys, ...Object.keys(fixtureEnvironment)].map(key => [key, process.env[key]]))
+for (const key of inheritedRuntimeKeys) delete process.env[key]
 Object.assign(process.env, fixtureEnvironment)
+const cwdEnv = { ...process.env }
 const { CtxmuxClient } = await import(pathToFileURL(join(repositoryRoot, 'packages/core/node_modules/@ctxmux/sdk/dist/index.js')))
-const { connectLocalAgentMux, AgentMuxFileAgentSessionStore } = await import(pathToFileURL(join(repositoryRoot, 'packages/core/dist/index.js')))
 const { connectAgentMuxRpc } = await import(pathToFileURL(join(repositoryRoot, 'packages/core/dist/public-rpc-client.js')).href)
 const receipt = { schema: 'agentmux.workbench-split-ratio-sync.v1', passed: false, temporaryRoot: root, userRuntimeTouched: false,
   startedAt: Date.now(), limitations: ['Private ordinary compiled GUI processes; no installed-package qualification.',
     'Same-process xterm reference is read from its real React owner after the two splits and through a same-value public balance; restart creates a new xterm.'], cleanup: {} }
 const children = new Set(), owners = new Map(), connections = new Set(), probes = []
-let phase = 'prepare', failure, daemon, sdk, creator, active, server, agent, terminal
+let phase = 'prepare', failure, daemon, sdk, active, server, agent, terminal, host
+const hostReady = join(root, 'host-ready'), windowCreated = join(root, 'first-main-window')
+const hostMain = join(desktopRoot, 'out/main/agentmux-host.js')
+// The workspace bundle externalizes these connector modules. Load the same
+// locked dependencies through their workspace owner without changing the bundle.
+const connectorsRequire = createRequire(join(repositoryRoot, 'packages/connectors/package.json'))
+const connectorModules = Object.fromEntries(['@larksuiteoapi/node-sdk', '@discordjs/rest'].map(name => [name, connectorsRequire.resolve(name)]))
+const hostServicePath = join(repositoryRoot, 'apps/host/dist/macos-service.js')
+const { macosHostServiceAddress, macosHostServiceRegistration } = await import(pathToFileURL(hostServicePath))
+const privateService = macosHostServiceAddress(join(runtimeDirectory, 'control.sock'))
+async function startPrivateHost() {
+  const hostBootstrap = join(root, 'host.mjs')
+  const connectorUrls = Object.fromEntries(Object.entries(connectorModules).map(([name, path]) => [name, pathToFileURL(path).href]))
+  const source = `import { registerHooks } from 'node:module';
+const connectorModules = ${JSON.stringify(connectorUrls)};
+const hook = registerHooks({ resolve(specifier, context, nextResolve) {
+  return nextResolve(Object.hasOwn(connectorModules, specifier) ? connectorModules[specifier] : specifier, context);
+} });
+await import(${JSON.stringify(pathToFileURL(hostMain).href)});
+hook.deregister();
+`
+  await writeFile(hostBootstrap, source)
+  const configPath = join(userData, 'agentmux.config.json')
+  const storePath = join(userData, 'agent-sessions.json')
+  const environment = { ...cwdEnv, ELECTRON_RUN_AS_NODE: '1', AGENTMUX_AGENT_SESSION_STORE: storePath,
+    AGENTMUX_HOST_CONFIGURATION_PATH: configPath, AGENTMUX_MOTE_CONFIGURATION_PATH: configPath,
+    AGENTMUX_CONNECTOR_DIRECTORY: join(userData,'connectors'), AGENTMUX_MOBILE_BUILD_DIRECTORY: join(desktopRoot,'out/mobile') }
+  host = spawn(require('electron'), [hostBootstrap, '--store', storePath], { cwd: desktopRoot, env: environment, detached: true, stdio: ['ignore','pipe','pipe'] })
+  children.add(host)
+  receipt.privateHost = { pid:host.pid, configPath, storePath, home, main:hostMain, connectorModules, loaderSha256:hash(source), diagnostics:'' }
+  for (const stream of [host.stdout,host.stderr]) stream.on('data', bytes => { receipt.privateHost.diagnostics = (receipt.privateHost.diagnostics+bytes).slice(-16384) })
+  await own(host.pid)
+  receipt.privateHost.owner = (await waitFor('private Host confirms the exact owner', async () => {
+    if (host.exitCode !== null || host.signalCode !== null) throw Error('Private Host exited: '+receipt.privateHost.diagnostics)
+    let identity
+    try { identity = await control('runtime.owner.identity',{}) } catch { return null }
+    assert.equal(identity.owner.processId,host.pid,'Only the fixture-owned Host process may answer')
+    const {runtimeId,ownerInstanceId} = identity.owner
+    receipt.privateHost.observedOwner = identity.owner
+    const original = await control('runtime.bootstrap',{consumerId:'split-ratio-audit',fence:{runtimeId,ownerInstanceId}})
+    assert.equal(original.storePath,storePath)
+    assert.equal(original.owner.runtimeId,runtimeId)
+    return identity
+  },45000)).owner
+  await writeFile(hostReady, String(host.pid), {flag:'wx'})
+}
 async function identity(pid) {
   try { return (await exec('/bin/ps', ['-p', String(pid), '-o', 'pid=,pgid=,lstart='], { timeout: 1500 })).stdout.trim() }
   catch (error) { if (error.code === 1) return ''; throw error }
@@ -43,15 +91,15 @@ async function waitFor(label, read, budget = 25000, cleanup = false) {
   throw new Error(`Split ratio gate timed out: ${label}`)
 }
 async function cdpConnect(url) {
-  const socket = new WebSocket(url), pending = new Map(), pauses = []; let serial = 0
-  const cdp = { pauses, close: () => socket.close() }; connections.add(cdp)
+  const socket = new WebSocket(url), pending = new Map(); let serial = 0
+  const cdp = { close: () => socket.close() }; connections.add(cdp)
   await new Promise((done, fail) => {
     const timer = setTimeout(() => fail(new Error('Private CDP handshake timed out')), 12000)
     socket.addEventListener('open', () => { clearTimeout(timer); done() }, { once: true })
     socket.addEventListener('error', error => { clearTimeout(timer); fail(error) }, { once: true })
   })
   socket.addEventListener('message', ({ data }) => {
-    const message = JSON.parse(data); if (message.method === 'Debugger.paused') pauses.push(message.params)
+    const message = JSON.parse(data)
     const request = pending.get(message.id); if (!request) return
     pending.delete(message.id); clearTimeout(request.timer)
     message.error ? request.fail(new Error(message.error.message)) : request.done(message.result)
@@ -81,9 +129,11 @@ async function control(method, params) {
 }
 async function observe() { return (await control('app.inspect', {})).observation }
 async function inspected(regionId) {
-  const reply = await control('space.inspect', { target: { regionId } })
-  assert.ok(reply.presentation?.region, 'The exact original Region presentation must exist')
-  return reply.presentation.region
+  const reply = await control('space.inspect', { target: { regionId }, presentation:'status' })
+  const region = reply.catalog.regions.find(value => value.regionId === regionId)
+  assert.ok(region, 'The exact original Region must exist in the original Core spatial catalog')
+  const mounted = (await observe()).workbench.tabs.flatMap(tab => tab.regions).find(value => value.regionId === regionId)
+  return { region, mounted }
 }
 async function spatialState() {
   const reply = await control('space.state', {})
@@ -101,7 +151,30 @@ function durableWorkbench(observation) {
 }
 async function launch(label) {
   phase = `launch-${label}`
-  const child = spawn(require('electron'), ['--inspect-brk=0', join(desktopRoot, 'out/main/index.js'), '--remote-debugging-port=0'], {
+  const mainPath = join(desktopRoot, 'out/main/index.js'), entry = join(root, `main-${label}.cjs`)
+  const paths = { home, appData, userData, sessionData }
+  // Creating the first ordinary window confirms empty-profile recovery finished.
+  // Give the private Host its own HOME before Desktop starts looking for it.
+  const bootstrap = `const { app } = require('electron');
+app.setAppPath(${JSON.stringify(desktopRoot)});
+for (const [name, path] of Object.entries(${JSON.stringify(paths)})) {
+  app.setPath(name, path);
+  if (app.getPath(name) !== path) throw new Error('Private Electron path was not bound: ' + name);
+}
+${label === 'before' ? `const { existsSync, writeFileSync } = require('node:fs');
+app.once('browser-window-created', () => {
+  writeFileSync(${JSON.stringify(windowCreated)}, String(process.pid), {flag:'wx'});
+  const deadline = Date.now() + 55000;
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  while (!existsSync(${JSON.stringify(hostReady)})) {
+    if (Date.now() > deadline) { console.error('Private original Host did not start'); app.exit(1); return; }
+    Atomics.wait(wait,0,0,30);
+  }
+});` : ''}
+import(${JSON.stringify(pathToFileURL(mainPath).href)}).catch(error => { console.error(error); app.exit(1); });
+`
+  await writeFile(entry, bootstrap)
+  const child = spawn(require('electron'), ['--inspect=127.0.0.1:0', entry, '--remote-debugging-port=0', `--agentmux-probe-root=${root}`], {
     cwd: desktopRoot, env: cwdEnv, detached: true, stdio: ['ignore', 'ignore', 'pipe'] })
   children.add(child); let spawnError, diagnostics = '', mainUrl, rendererUrl, main
   child.on('error', error => { spawnError = error }); child.stderr.on('data', bytes => {
@@ -110,24 +183,26 @@ async function launch(label) {
     rendererUrl ??= /DevTools listening on (ws:\/\/\S+)/.exec(diagnostics)?.[1]
     if (diagnostics.includes('Waiting for the debugger to disconnect')) main?.close()
   })
+  const probe = { child, label, diagnostics: () => diagnostics }; probes.push(probe)
   await own(child.pid)
   const alive = () => { if (spawnError) throw spawnError; if (child.exitCode !== null || child.signalCode !== null) throw new Error(`Private GUI exited ${child.exitCode}/${child.signalCode}: ${diagnostics}`) }
   main = await cdpConnect(await waitFor('Main inspector', () => { alive(); return mainUrl }))
-  await main.call('Runtime.enable'); await main.call('Debugger.enable')
-  const mainPath = join(desktopRoot, 'out/main/index.js'), lines = (await readFile(mainPath, 'utf8')).split('\n')
-  const anchors = lines.flatMap((line, index) => line.includes('const SCRATCH_BACKING_PATH = join(app.getPath("home")') ? [index] : [])
-  assert.equal(anchors.length, 1)
-  const breakpoint = await main.call('Debugger.setBreakpointByUrl', { url: pathToFileURL(mainPath).href, lineNumber: anchors[0] })
-  await main.call('Runtime.runIfWaitingForDebugger')
-  let paused = await waitFor('initial Main pause', () => main.pauses.shift())
-  if (!paused.hitBreakpoints?.includes(breakpoint.breakpointId)) { await main.call('Debugger.resume'); paused = await waitFor('exact pre-home pause', () => main.pauses.shift()) }
-  assert.ok(paused.hitBreakpoints?.includes(breakpoint.breakpointId))
-  const isolated = await main.call('Debugger.evaluateOnCallFrame', { callFrameId: paused.callFrames[0].callFrameId,
-    expression: `(() => { app.setPath('home',${JSON.stringify(home)}); return app.getPath('home') })()`, returnByValue: true })
-  assert.equal(isolated.exceptionDetails, undefined); assert.equal(isolated.result.value, home)
-  await main.call('Debugger.removeBreakpoint', { breakpointId: breakpoint.breakpointId }); await main.call('Debugger.resume')
-  const probe = { child, main, label, diagnostics: () => diagnostics }; probes.push(probe); active = probe
+  await main.call('Runtime.enable')
+  if (label === 'before') {
+    await waitFor('first ordinary App reaches original BrowserWindow after recovery', async () => {
+      alive()
+      try { return await readFile(windowCreated,'utf8') === String(child.pid) }
+      catch (error) { if (error.code === 'ENOENT') return false; throw error }
+    },45000)
+    await startPrivateHost()
+  }
   const endpoint = new URL(await waitFor('Renderer debugger', () => { alive(); return rendererUrl }))
+  const identity = await main.evaluate(`(() => {
+    const { app } = process.getBuiltinModule('module').createRequire(${JSON.stringify(entry)})('electron');
+    return { pid: process.pid, appPath: app.getAppPath(), paths: Object.fromEntries(${JSON.stringify(Object.keys(paths))}.map(name => [name, app.getPath(name)])), runtimeDirectory: process.env.AGENTMUX_RUNTIME_DIRECTORY };
+  })()`)
+  assert.deepEqual(identity, { pid: child.pid, appPath: desktopRoot, paths, runtimeDirectory })
+  probe.main = main; probe.identity = identity; probe.bootstrapSha256 = hash(bootstrap); active = probe
   const page = await waitFor('real loaded Renderer', async () => { alive(); return (await (await fetch(`http://${endpoint.host}/json/list`)).json()).find(row => row.type === 'page' && row.url.startsWith('file:')) })
   probe.cdp = await cdpConnect(page.webSocketDebuggerUrl); await probe.cdp.call('Runtime.enable')
   await waitFor('public IPC and loaded Store', () => probe.cdp.evaluate('Boolean(window.agentmux && document.querySelector(".project-list"))'))
@@ -146,7 +221,7 @@ async function quit(probe, cleanup = false) {
   return probe.exit
 }
 async function click(selector) {
-  const point = await waitFor('exact visible control', () => active.cdp.evaluate(`(() => { const es=Array.from(document.querySelectorAll(${JSON.stringify(selector)})).filter(e=>e.getClientRects().length);if(es.length!==1)return null;const r=es[0].getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2} })()`))
+  const point = await waitFor('exact visible control: '+selector, () => active.cdp.evaluate(`(() => { const es=Array.from(document.querySelectorAll(${JSON.stringify(selector)})).filter(e=>e.getClientRects().length);if(es.length!==1)return null;const r=es[0].getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2} })()`))
   await active.cdp.call('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point })
   await active.cdp.call('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point })
 }
@@ -157,9 +232,9 @@ async function geometry(browser, pageUrl) {
     if (!dom || dom.panels.length !== 2 || dom.viewport.width < 50 || dom.screen.width > dom.viewport.width + 1 || dom.screen.width < dom.viewport.width - 32) return null
     const native = await active.main.evaluate(`(async()=>{const{BrowserWindow}=process.getBuiltinModule('module').createRequire(${JSON.stringify(join(desktopRoot,'package.json'))})('electron');const w=BrowserWindow.getAllWindows()[0];if(!w)return null;const vs=w.contentView.children.filter(v=>v.webContents&&!v.webContents.isDestroyed()&&v.webContents.getURL()===${JSON.stringify(pageUrl)});if(vs.length!==1)return null;return{bounds:vs[0].getBounds(),webContentsId:vs[0].webContents.id,text:await vs[0].webContents.executeJavaScript('document.querySelector("h1")?.textContent'),windowBounds:w.getBounds()}})()`)
     if (!native || native.text !== 'Private split ratio Browser' || !['x','y','width','height'].every(key => Math.abs(native.bounds[key] - dom.stage[key]) < 2)) return null
-    const view = (await inspected(terminal.regionId)).terminalView, run = await sdk.status(terminal.runId)
-    if (!view?.liveReady || view.runId !== terminal.runId || view.viewGrid.cols !== run.current_size?.cols || view.viewGrid.rows !== run.current_size?.rows) return null
-    return { native, dom, grid: view.viewGrid, run: { id: run.id, pid: run.pid, current_size: run.current_size }, browserRegionId: browser.regionId }
+    const view = await xtermReference(false), {region,mounted} = await inspected(terminal.regionId), run = await sdk.status(terminal.runId)
+    if (!view || mounted?.phase !== 'attached' || mounted?.processState !== 'running' || mounted.control.run.runId !== terminal.runId || view.cols !== run.current_size?.cols || view.rows !== run.current_size?.rows) return null
+    return { native, dom, region, grid: {cols:view.cols,rows:view.rows}, run: { id: run.id, pid: run.pid, current_size: run.current_size }, browserRegionId: browser.regionId }
   })
 }
 // Read the actual Terminal ref from its mounted React owner. This fixture keeps
@@ -178,16 +253,27 @@ async function healthyInput(regionId, runId, label) {
   // the input receipt above still checks every transmitted byte, including LF.
   const needle = Buffer.from(label.replace(/[\r\n]+$/, '')); assert.ok(needle.length > 0)
   const replay = await waitFor('original PTY output ACK', async () => { const attachment = await sdk.attach(runId, 0); try { const bytes = Buffer.concat(attachment.snapshot.replay.chunks.map(chunk => Buffer.from(chunk.data))); return bytes.includes(needle) ? bytes : null } finally { attachment.close() } })
-  return { regionId, runId, pid: after.pid, inputBefore: before.applied_input_bytes, inputAfter: after.applied_input_bytes, outputBytes: after.latest_output_bytes, outputReplayBase64: replay.toString('base64') }
+  let rendererEcho = null
+  if (regionId === terminal.regionId) rendererEcho = await waitFor('original xterm consumes its real PTY output', ()=>active.cdp.evaluate(`(() => {
+    const owner=window.__privateRatioXterm
+    if(!owner?.region.isConnected || !owner.element.isConnected)return null
+    const buffer=owner.terminal.buffer.active
+    for(let i=0;i<buffer.length;i++){
+      const value=buffer.getLine(i)?.translateToString(true)
+      if(value?.includes(${JSON.stringify(needle.toString('utf8'))}))return value
+    }
+    return null
+  })()`))
+  return { regionId, runId, pid: after.pid, inputBefore: before.applied_input_bytes, inputAfter: after.applied_input_bytes, outputBytes: after.latest_output_bytes, outputReplayBase64: replay.toString('base64'), rendererEcho }
 }
 async function inputs() {
-  const manifestPath = process.env.AGENTMUX_VERIFY_SOURCE_MANIFEST
+  const manifestPath = sourceManifestPath
   const manifest = manifestPath ? JSON.parse(await readFile(manifestPath, 'utf8')) : null, paths = []
   if (manifest) { assert.equal(manifest.sourceRoot, repositoryRoot); assert.ok(Object.keys(manifest.files).length > 5000); paths.push(...Object.keys(manifest.files)) }
   else for (const directory of ['apps/desktop/src','packages/core/src','packages/layout/src','packages/demand/src']) await visit(join(repositoryRoot, directory))
   async function visit(directory) { for (const entry of await readdir(directory, { withFileTypes: true })) { const path = join(directory, entry.name); if (entry.isDirectory()) await visit(path); else if (entry.isFile()) paths.push(path) } }
   await visit(join(desktopRoot, 'out')); await visit(join(repositoryRoot, 'packages/core/dist')); await visit(join(repositoryRoot, 'packages/demand/dist'))
-  paths.push('pnpm-lock.yaml','pnpm-workspace.yaml','apps/desktop/scripts/verify-workbench-region-split-ratio.mjs',
+  paths.push('pnpm-lock.yaml','pnpm-workspace.yaml',fileURLToPath(import.meta.url),hostServicePath,...Object.values(connectorModules),
     'packages/core/vendor/ctxmux/darwin-arm64/bin/ctxmuxd','packages/core/vendor/ctxmux/darwin-arm64/manifest.json',
     'packages/core/node_modules/@ctxmux/sdk/dist/index.js','apps/desktop/node_modules/react-resizable-panels/dist/react-resizable-panels.browser.development.esm.js',require('electron'))
   const result = Object.fromEntries(await Promise.all([...new Set(paths)].map(async path => { const full = resolve(repositoryRoot,path), bytes = await readFile(full); assert.ok(bytes.length > 0 || manifest?.files[path] === hash(bytes)); return [full, hash(bytes)] })))
@@ -196,24 +282,25 @@ async function inputs() {
   return result
 }
 try {
-  await Promise.all([mkdir(home,{recursive:true}),mkdir(userData,{recursive:true}),mkdir(workspacePath,{recursive:true}),mkdir(runtimeDirectory,{recursive:true}),mkdir(join(home,'codex'),{recursive:true})])
+  await Promise.all([home,userData,appData,sessionData,workspacePath,fixtureEnvironment.AGENTMUX_STATE_DIRECTORY,join(home,'codex')].map(path=>mkdir(path,{recursive:true})))
   receipt.inputsBefore = await inputs()
-  daemon = spawn(join(repositoryRoot,'packages/core/vendor/ctxmux/darwin-arm64/bin/ctxmuxd'), ['--socket',socketPath,'--state-dir',join(runtimeDirectory,'state','ctxmux')], {detached:true,stdio:['ignore','ignore','pipe']});children.add(daemon);daemon.stderr.on('data',()=>{});await own(daemon.pid)
+  daemon = spawn(join(repositoryRoot,'packages/core/vendor/ctxmux/darwin-arm64/bin/ctxmuxd'), ['--socket',socketPath,'--state-dir',join(runtimeDirectory,'state','ctxmux')], {env:cwdEnv,detached:true,stdio:['ignore','ignore','pipe']});children.add(daemon);daemon.stderr.on('data',()=>{});await own(daemon.pid)
   sdk = new CtxmuxClient({socketPath});receipt.runtime = await waitFor('public private Runtime',async()=>{try{return await sdk.runtimeInfo()}catch{return null}});receipt.daemonPid=daemon.pid
   const executable=join(root,'private-agent.sh');await writeFile(executable,"#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.159.2'; exit 0; fi\nstty -echo -icanon\nprintf 'Private Agent ready\\r\\n'\nexec /bin/cat\n",{mode:0o700})
-  creator=await connectLocalAgentMux({store:new AgentMuxFileAgentSessionStore(join(userData,'agent-sessions.json'))})
-  agent=await creator.createAgent({createOperationId:randomUUID(),executorId:'private-agent',providerId:'codex',commandOverride:executable,workspacePath,env:{CODEX_HOME:fixtureEnvironment.CODEX_HOME},injectAgentMuxGuide:false,cols:90,rows:25})
-  await own((await sdk.status(agent.run.runId)).pid);await creator.dispose();creator=null
   await writeFile(join(userData,'agentmux.config.json'),JSON.stringify({version:9,hosts:[{id:'local',kind:'local',label:'Private local'}],executors:{'private-agent':{label:'Private Agent',providerId:'codex',command:executable,args:[],env:{CODEX_HOME:fixtureEnvironment.CODEX_HOME},injectAgentMuxGuide:false}},workspaces:[{id:workspaceId,name:'Private split ratio',hostId:'local',path:workspacePath,kind:'folder'}],appearance:{terminalTheme:'graphite'},browser:{agentAutomation:false,toolbar:{selectElement:true,screenshot:true,devTools:true,viewport:true,saveBookmark:true,more:true}},notifications:{mode:'off'}}))
   server=createServer((request,response)=>{response.writeHead(200,{'content-type':'text/html'});response.end('<!doctype html><title>Private Browser</title><h1>Private split ratio Browser</h1>')});await new Promise((done,fail)=>{server.once('error',fail);server.listen(0,'127.0.0.1',done)})
   const pageUrl=`http://127.0.0.1:${server.address().port}/page`
-  await launch('before');await click(`.project-rail-row[data-workspace-id="${workspaceId}"]`);await click('[aria-label="Browser Tools"]')
-  const button=await waitFor('New Browser menu',()=>active.cdp.evaluate(`(()=>{const es=Array.from(document.querySelectorAll('button')).filter(e=>e.getClientRects().length&&e.textContent.trim()==='New Browser');if(es.length!==1)return null;const r=es[0].getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`))
-  await active.cdp.call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',clickCount:1,...button});await active.cdp.call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...button})
-  const browser=await waitFor('UI-created Browser',async()=>{const value=await observe();return value.workbench.tabs.flatMap(tab=>tab.regions).find(region=>region.kind==='browser')})
-  await active.cdp.evaluate(`window.agentmux.browser.navigate(${JSON.stringify(browser.browserId)},${JSON.stringify(pageUrl)})`)
+  await launch('before'); phase='browser-product-open'
+  await click(`.project-rail-row[data-workspace-id="${workspaceId}"]`)
+  const privateLauncher = async () => (await observe()).workbench.tabs.flatMap(tab=>tab.regions).find(region=>region.kind==='launcher'&&region.workspaceId===workspaceId)
+  let launcher = await privateLauncher()
+  if (!launcher) { await click('button[aria-label="New Tab"]'); launcher = await waitFor('product-created original launcher', privateLauncher) }
+  const browser=(await control('browser.open',{url:pageUrl,destination:{kind:'launcher',regionId:launcher.regionId}})).region
+  assert.equal(browser.regionId,launcher.regionId)
   phase='two-public-splits'
-  const opened=await control('agent.open',{content:{kind:'agent-session',agentSessionId:agent.agentSessionId},destination:{regionId:browser.regionId,split:'right'},focus:true});assert.equal(opened.outcome,'opened');assert.ok(opened.to)
+  const opened=await control('agent.open',{content:{kind:'new-agent',executorId:'private-agent',executionWorkspaceId:workspaceId},destination:{regionId:browser.regionId,split:'right'},focus:true});assert.equal(opened.outcome,'opened');assert.ok(opened.to);assert.ok(opened.agent)
+  agent=await waitFor('original product-created private Agent',async()=>{ const view=await active.cdp.evaluate('window.agentmux.sessions.snapshot()'); const state=view.sessions.find(value=>value.kind==='agent'&&value.control.agentSessionId===opened.agent.agentSessionId&&value.processState==='running');return state?.control??null })
+  await own((await sdk.status(agent.run.runId)).pid)
   terminal=(await control('terminal.open',{shellCommand:'/bin/cat',destination:{kind:'split',direction:'down',region:{kind:'region',regionId:opened.to.regionId}}})).region;await own((await sdk.status(terminal.runId)).pid)
   await control('space.focus',{inputPolicy:'preserve',target:{kind:'space',regionId:browser.regionId}})
   receipt.before=await waitFor('public Browser descriptor reaches the actual page',async()=>{const value=await observe(),region=value.workbench.tabs.flatMap(tab=>tab.regions).find(region=>region.regionId===browser.regionId);return region?.kind==='browser'&&region.url===pageUrl?value:null});const tab=receipt.before.workbench.tabs.find(tab=>tab.regions.some(region=>region.regionId===terminal.regionId));assert.ok(tab);assert.equal(tab.regions.length,3);assert.equal(tab.layout.root.type,'split');assert.equal(tab.layout.root.ratio,1/3)
@@ -238,7 +325,13 @@ try {
 } catch(error) { failure={phase,message:error.message,stack:error.stack};receipt.passed=false }
 finally {
   const errors=[]
-  if(creator)try{await creator.dispose()}catch(error){errors.push(error.message)}
+  try {
+    if(await macosHostServiceRegistration(privateService)) {
+      await exec('/bin/launchctl',['bootout',privateService.target],{timeout:10000});
+      if(await macosHostServiceRegistration(privateService)) throw Error('Unexpected private Host service remains active')
+      errors.push('A competing private LaunchAgent was registered')
+    }
+  } catch(error) {errors.push(error.message)}
   if(active&&active.child.exitCode===null&&active.child.signalCode===null)try{await quit(active,true)}catch(error){errors.push(error.message)}
   for(const cdp of connections)try{cdp.close()}catch(error){errors.push(error.message)}
   // Only after the continuity observations: terminate this private invocation's
@@ -251,6 +344,6 @@ finally {
   for(const[key,value]of environmentBefore)value===undefined?delete process.env[key]:process.env[key]=value
   if(errors.length||remaining.length){receipt.passed=false;failure??={phase:'cleanup',message:errors.join('; ')||remaining.join(',')}}
 }
-receipt.guis=probes.map(probe=>({label:probe.label,pid:probe.child.pid,exitCode:probe.child.exitCode,signalCode:probe.child.signalCode,ordinaryQuit:probe.exit??null,diagnostics:probe.diagnostics()}));receipt.finishedAt=Date.now();receipt.failure=failure??null
-const output=process.env.AGENTMUX_VERIFY_RECEIPT??join(repositoryRoot,'.tmp/workbench-region-split-ratio-last.json');await mkdir(resolve(output,'..'),{recursive:true});await writeFile(output,JSON.stringify(receipt,null,2)+'\n')
+receipt.guis=probes.map(probe=>({label:probe.label,pid:probe.child.pid,identity:probe.identity,bootstrapSha256:probe.bootstrapSha256,exitCode:probe.child.exitCode,signalCode:probe.child.signalCode,ordinaryQuit:probe.exit??null,diagnostics:probe.diagnostics()}));receipt.finishedAt=Date.now();receipt.failure=failure??null
+await mkdir(resolve(output,'..'),{recursive:true});await writeFile(output,JSON.stringify(receipt,null,2)+'\n')
 process.stdout.write(JSON.stringify({passed:receipt.passed,failure:receipt.failure,cleanup:receipt.cleanup})+'\n');process.exitCode=receipt.passed?0:1
