@@ -89,6 +89,34 @@ it('adds waiting and delivered reactions to the exact creator input without expo
   expect(posts()).toHaveLength(2)
 }, 30000)
 
+it('clears the original private Main reaction only when every fragment of its explicit reply is delivered', async () => {
+  const remote = feishuReactions()
+  const f = await journey(4, 60_000, 'headless', false, 'grok', remote.handle, 'bound')
+  expect(await f.wire.post(f.message('main-fragment-cleanup'))).toBe(202)
+  const record = await f.claimed('main-fragment-cleanup')
+  await vi.waitFor(() => expect(remote.active.map(reaction => reaction.reaction_type.emoji_type)).toEqual(['Get']), { timeout: 5000 })
+  const adapter = f.adapter.publication!, dispatch = adapter.dispatch.bind(adapter)
+  const hold = Promise.withResolvers<void>(), last = Promise.withResolvers<void>()
+  let bodySends = 0
+  vi.spyOn(adapter, 'dispatch').mockImplementation(async (...args) => {
+    if (args[0].request.method === 'POST' && args[0].request.path === '/open-apis/im/v1/messages' && ++bodySends === 2) {
+      last.resolve()
+      await hold.promise
+    }
+    return await dispatch(...args)
+  })
+  const reply = await f.cli('reply', { operationId: 'explicit-main-fragment-cleanup', ingressId: record.ingressId,
+    body: Array.from({ length: 300 }, (_, i) => 'Reply paragraph ' + i + ' ' + 'a'.repeat(120)).join('\n\n') }, f.credentials(0))
+  try {
+    expect(reply.operation.deliveryOperationIds.length).toBeGreaterThan(1)
+    await Promise.race([last.promise, new Promise((_, reject) => setTimeout(() => reject(Error('Expected a second native reply fragment')), 6000))])
+    const original = await f.sdk.call('connection.delivery.inspect', { operationId: reply.operation.deliveryOperationIds[0] })
+    expect(original.delivery?.state).toBe('confirmed')
+    expect(remote.active.map(reaction => reaction.reaction_type.emoji_type)).toEqual(['Get'])
+  } finally { hold.resolve() }
+  await vi.waitFor(() => expect(remote.active).toEqual([]), { timeout: 6000 })
+}, 30000)
+
 it('starts one Main for concurrent original creator messages and skips a missing first Executor', async () => {
   const f = await fixture(false)
   await writeFile(join(f.topic.physicalDirectoryPath!, 'MOTE.md'), '---\nversion: 1\ndefaults:\n  executorId: removed-executor\n  fallbackExecutorIds: [saved-chat]\n---\n')

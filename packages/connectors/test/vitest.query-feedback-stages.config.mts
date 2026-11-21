@@ -8,11 +8,15 @@ export default defineConfig({ ...native, cacheDir: resolve(root, '.cache/query-f
   transform(original, id) {
     const path = relative(root, id.split('?')[0]!)
     let loaded = original, mutation: string | undefined
-    if (process.env.AGENTMUX_TEST_QUERY_MUTATION && path === 'packages/connectors/src/publication-query-input.ts') {
-      if (process.env.AGENTMUX_TEST_QUERY_MUTATION !== 'forget-reregister') throw Error('Unknown query feedback mutation')
+    if (process.env.AGENTMUX_TEST_QUERY_MUTATION === 'forget-reregister' && path === 'packages/connectors/src/publication-query-input.ts') {
       const before = '.run(anchor.operationId)'
       if (original.split(before).length !== 2) throw Error('Exact durable registration anchor must occur once')
       loaded = original.replace(before, ".run('unrelated-no-anchor')"); mutation = 'forget-reregister'
+    }
+    if (process.env.AGENTMUX_TEST_QUERY_MUTATION === 'skip-confirmed-reply-cleanup' && path === 'packages/connectors/src/publication-store.ts') {
+      const before = 'else closeQueryFeedbackForReply(this, settled)'
+      if (original.split(before).length !== 2) throw Error('Exact confirmed reply hook must occur once')
+      loaded = original.replace(before, 'else void settled'); mutation = 'skip-confirmed-reply-cleanup'
     }
     if (process.env.AGENTMUX_TEST_QUERY_LOADED && path.endsWith('.ts') && /^(packages\/(core|connectors)\/src|apps\/host\/src)\//u.test(path)) {
       const hash = (text: string) => createHash('sha256').update(text).digest('hex')

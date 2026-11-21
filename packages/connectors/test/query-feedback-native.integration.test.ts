@@ -152,6 +152,53 @@ it('default group confirms waiting and delivery through the real Provider while 
   expect(f.reactions.every(value => value.path.endsWith('/original-query/reactions'))).toBe(true)
 }, 30000)
 
+it('configured feedback freezes the original policy and clears only after its qualified final reply is delivered', async () => {
+  let acknowledge!: () => void
+  const hold = new Promise<void>(resolve => { acknowledge = resolve })
+  const f = await fixture({ nativeAcknowledgement: () => hold }); cleanup.push(acknowledge)
+  const control = new AgentMuxControlServer({ socketPath: join(f.root, 'reaction-settings.sock'), coreClients: f.coreClients, connections: f.services.connections })
+  await control.start(); cleanup.push(() => control.stop())
+  const cli = (args: string[], input = '') => runSourceObjectCli(['--endpoint', 'unix:' + control.path, ...args], objectCliEnvironment(f.root), input, 20000,
+    new URL('../../core/test/fixtures/a2a-resumed-inbox/source-loader.mjs', import.meta.url))
+  const identity = await cli(['connection', 'inspect', '--connection', f.binding.connectionId])
+  expect(identity.code, identity.stderr + identity.stdout).toBe(0)
+  const original = JSON.parse(identity.stdout).result.connection
+  expect(original.capabilities.queryReactions).toMatchObject({ waiting: 'OneSecond', delivered: 'Get', choices: expect.arrayContaining([expect.objectContaining({ id: 'THUMBSUP' })]) })
+  const configured = await cli(['connection', 'configure', '--input', '-'], JSON.stringify({
+    operationId: 'configure-reactions', expectedRevision: original.revision,
+    connection: { ...original.config, queryReactions: { waiting: null, delivered: 'THUMBSUP' } }
+  }))
+  expect(configured.code, configured.stderr + configured.stdout).toBe(0)
+  const applied = JSON.parse(configured.stdout).result.connection
+  expect(applied.config.queryReactions).toEqual({ waiting: null, delivered: 'THUMBSUP' })
+  f.inner.connected = false; f.inner.kernel.isConnected = () => false
+  const query = await f.send()
+  expect(f.operations()).toMatchObject([{ state: 'superseded', queryFeedback: { stage: 'received', ingressId: query.ingressId } }])
+  expect(f.remote.created).toEqual([])
+  await f.services.connections.configure({ operationId: 'change-next-query-only', expectedRevision: applied.revision,
+    connection: { ...applied.config, queryReactions: { waiting: 'OnIt', delivered: 'OK', clearAfterReply: false } } })
+  f.restore(); acknowledge()
+  await expect.poll(() => f.reactions.map(item => item.reaction_type.emoji_type), { timeout: 10000 }).toEqual(['THUMBSUP'])
+  const unrelated = f.remote.seed('/open-apis/im/v1/messages/original-query/reactions', 'OK', { operator_type: 'user', operator_id: 'someone-else' })
+  await f.native('valid')
+  const append = async (id: string, phase: string, nativeTurn: string) => {
+    await appendFile(f.transcript, jsonl([{ type: 'response_item', payload: { type: 'message', role: 'assistant', id: id.replace(/[^a-zA-Z0-9]+/g, '-'), phase, turn_id: nativeTurn,
+      content: [{ type: 'output_text', text: id }] } }]))
+    f.services.publication!.refresh()
+    if (phase === 'final_answer') await f.complete(nativeTurn)
+    await expect.poll(() => f.services.publication!.store.list(f.binding, 100).some(effect => effect.payload.kind === 'speech' &&
+      effect.payload.text === id && effect.state === 'confirmed'), { timeout: 10000 }).toBe(true)
+  }
+  await append('Progress on the original turn.', 'commentary', turn)
+  await append('Final response to a different turn.', 'final_answer', 'different-turn')
+  expect(f.remote.calls.filter(call => call.method === 'DELETE')).toEqual([])
+  await append('Final response to the original input.', 'final_answer', turn)
+  await expect.poll(() => f.reactions, { timeout: 10000 }).toEqual([unrelated])
+  await f.reopen()
+  expect(f.remote.created).toHaveLength(1)
+  expect(f.remote.calls.filter(call => call.method === 'DELETE')).toHaveLength(1)
+}, 30000)
+
 it('managed receipt readers consume original upsert and withdrawal through SDK and compiled CLI without bot administration', async () => {
   let confirmNative!: () => void
   const nativeAck = new Promise<void>(resolve => { confirmNative = resolve })

@@ -11,10 +11,11 @@ import { createBuiltinConnectionAdapters } from '../src/platform-adapters.js'
 import { context } from './fixtures/room-binding.js'
 import { discordTransport, discordConfig, discordRoomId } from './fixtures/discord.js'
 import { savedQuestionEvent, savedQuestionJsonl, savedQuestionId } from '../../core/test/helpers/codex-saved-question.js'
-import { codexQuestionAnswers } from '../../core/src/providers/codex-question.js'
+import { codexQuestionAnswers } from '../../core/src/providers/app-server.js'
 import { request as httpRequest } from 'node:http'
 import { DiscordAdapter } from '../src/adapters/discord/index.js'
 import { publicationEffectContext, publicationInteractionText } from '../src/publication-resource.js'
+import type { ConnectionQueryReactions } from '@agentmux/core/connections'
 import { parseAgentMuxMessagePrefix } from '../../core/src/agent-message-render.js'
 import { imagePng } from '../../../apps/desktop/test/fixtures/mote-identity-image.js'
 
@@ -27,7 +28,7 @@ async function nativeProof(name: string, value: unknown) {
   await mkdir(directory, { recursive: true }); await writeFile(join(directory, name + '.json'), JSON.stringify(value, null, 2))
 }
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
-async function fixture(providerId = 'claude', currentSource = false) {
+async function fixture(providerId = 'claude', currentSource = false, queryReactions?: ConnectionQueryReactions) {
   const wire = await discordTransport(); cleanup.push(wire.close)
   vi.spyOn(DefaultRestOptions, 'makeRequest').mockImplementation(wire.http.makeRequest)
   let services: Awaited<ReturnType<typeof createConnectionServices>>
@@ -60,7 +61,7 @@ async function fixture(providerId = 'claude', currentSource = false) {
   services = await createConnectionServices(serviceOptions); cleanup.push(() => services.close())
   expect(createBuiltinConnectionAdapters().map(adapter => adapter.adapterId)).toContain('discord')
   const credential = await services.secrets.store({ operationId: 'discord-secret', secret: 'fixture-bot-token' })
-  await services.connections.configure({ operationId: 'discord-config', expectedRevision: null, connection: { ...discordConfig, credentialRef: credential.credentialRef } })
+  await services.connections.configure({ operationId: 'discord-config', expectedRevision: null, connection: { ...discordConfig, credentialRef: credential.credentialRef, ...(queryReactions ? { queryReactions } : {}) } })
   await until(async () => expect((await services.connections.test({ connectionId: discordConfig.connectionId })).observation.authentication.state).toBe('ready'))
   const result = await services.connections.bindings!.bind({ operationId: 'discord-bind', bindingId: 'discord-binding', connectionId: discordConfig.connectionId, expectedConnectionRevision: 1,
     executionHostId: 'local', agentSessionId: 'original-agent', regionAnchor: { regionId: 'region' }, externalConversationId: discordRoomId,
@@ -108,6 +109,33 @@ it('default Discord processing feedback keeps native own-reactions on the origin
   expect(f.inner.kernel.input).toHaveBeenCalledOnce()
   expect(f.wire.calls.filter(call => call.method === 'PUT')).toHaveLength(before)
   expect(f.wire.calls.some(call => call.method === 'DELETE' && call.path === `/channels/${discordRoomId}/messages/${message.id}`)).toBe(false)
+})
+
+it('custom Discord waiting marker is retired when the exact input is delivered with no delivered marker', async () => {
+  const f = await fixture('claude', true, { waiting: '👍', delivered: null })
+  const session = (await f.store.readMetadata('original-agent'))!
+  const actor = { protocolId: 'fixture-native-protocol', actorId: 'original-actor', lifecycleOperationId: 'original-lifecycle', token: 'a'.repeat(64), launch: { command: 'claude', args: [] } }
+  await f.store.compareAndSwapMetadata(session, { ...session, nativeActor: actor, nativeBinding: { source: 'native-hook', run: session.run, observedAt: session.updatedAt } })
+  await f.inner.registry.load('local')
+  const held = Promise.withResolvers<void>()
+  f.client.providers.get('claude').prepareNativeInput = async (_context, source) => ({
+    plan: { kind: 'native-rpc', protocolId: actor.protocolId, actorId: actor.actorId, sourceId: JSON.stringify([source.providerId, source.nativeSessionId]), threadId: source.nativeSessionId, operation: 'start-or-steer' },
+    assertCurrent: async () => {}, send: async () => { await held.promise; return { outcome: 'admitted', turnId: 'original-turn' } }, dispose() {}
+  })
+  const message = f.wire.message()
+  try { await until(() => expect([...f.wire.ownReactions]).toEqual([message.id + ':👍'])) }
+  finally { held.resolve() }
+  const ingress = (await f.services.ingress!.list({ connectionId: f.binding.connectionId })).ingresses.find(row => row.externalMessageId === message.id)!
+  await until(async () => {
+    const observed = await f.services.ingress!.inspect({ ingressId: ingress.ingressId })
+    expect(observed.inputReceipt?.status, JSON.stringify(observed.inputReceipt?.control.waiting)).toBe('admitted')
+  })
+  await until(() => expect([...f.wire.ownReactions]).toEqual([]))
+  const reactions = f.wire.calls.filter(call => call.path.includes('/reactions/'))
+  expect(reactions.map(call => [call.method, decodeURIComponent(call.path)])).toEqual([
+    ['PUT', `/channels/${discordRoomId}/messages/${message.id}/reactions/👍/@me`],
+    ['DELETE', `/channels/${discordRoomId}/messages/${message.id}/reactions/👍/@me`],
+  ])
 })
 
 it.each(['PUT', 'DELETE'] as const)('default Discord processing feedback retains a lost native %s ACK and never replays it after Host reopen', async method => {
