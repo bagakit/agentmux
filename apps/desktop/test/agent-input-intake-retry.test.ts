@@ -97,6 +97,41 @@ it('reaches its first save without a separate receipt read and continues the sam
   expect(submit).toHaveBeenCalledTimes(3)
 })
 
+it('shares the earliest storage deadline across a burst of exact Session sends', async () => {
+  vi.useFakeTimers()
+  const timers = vi.spyOn(globalThis, 'setTimeout')
+  const sessions = Array.from({ length: 32 }, (_, index) => {
+    const target = agent(originalRun), id = sessionId + '-' + index
+    return { ...target, id, control: { ...target.control, agentSessionId: id } }
+  })
+  useAppStore.setState({ sessions, agentSteerQueues: {}, runtimeEndpointWarnings: [] })
+  const submit = vi.mocked(api.sessions.submitPrompt), attempts = new Map<string, number>()
+  submit.mockImplementation(async (control, _text, operationId) => {
+    if (control.kind !== 'agent') throw new Error('Unexpected original target')
+    const id = control.agentSessionId, count = (attempts.get(id) ?? 0) + 1
+    attempts.set(id, count)
+    if (count < 3) throw unsavedIntake()
+    const key = { ...inputWaiting(operationId).key, agentSessionId: id }, ref = { key, waitGeneration: 1 }
+    return { ...inputWaiting(operationId), key, ref, control: { ref, state: 'enabled', at: 1234 } }
+  })
+  try {
+    for (const target of sessions) expect(useAppStore.getState().enqueueAgentSteer(target.id, originalBody, undefined, 'selected',
+      'manual', undefined, { execution: 'immediate' })).toBe(true)
+    await Promise.all(sessions.map(target => useAppStore.getState().sendQueuedAgentSteer(target.id, 'selected')))
+    expect(timers.mock.calls.filter(([, delay]) => delay === 1000)).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(999)
+    expect(submit).toHaveBeenCalledTimes(sessions.length)
+    await useAppStore.getState().cancelAgentSteerPreparation(sessions[0]!.id, 'selected')
+    await vi.advanceTimersByTimeAsync(1)
+    expect([...attempts.values()]).toEqual([1, ...Array<number>(31).fill(2)])
+    expect(timers.mock.calls.filter(([, delay]) => delay === 2000)).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(2_001)
+    expect([...attempts.values()]).toEqual([1, ...Array<number>(31).fill(3)])
+  } finally {
+    await Promise.all(sessions.map(target => useAppStore.getState().cancelAgentSteerPreparation(target.id, 'selected').catch(() => {})))
+  }
+})
+
 it('keeps original custody across Host observation loss and never sends to a replacement Run', async () => {
   vi.useFakeTimers()
   seedOriginalIntake()
