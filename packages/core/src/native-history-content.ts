@@ -57,6 +57,10 @@ function escapeBytes(input: Buffer, depth: number): Buffer {
   return bytes
 }
 
+function encodeSemanticString(value: string, escapeDepth: number): Buffer {
+  return escapeBytes(Buffer.from(JSON.stringify(value).slice(1, -1)), escapeDepth - 1)
+}
+
 async function verifiedBlockBytes(block: SourceBlock, signal: AbortSignal): Promise<Buffer> {
   const raw = await nativeRangeBytes(block, 0, block.end - block.start, signal)
   if (digest(raw) !== block.rawSha256) return failure('The original native content block changed.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
@@ -69,14 +73,19 @@ async function segmentBytes(segment: Exclude<Segment, { literal: string }>, sign
     return Buffer.from(Buffer.from(text, 'utf8').subarray(segment.base64.skip, segment.base64.skip + segment.base64.length).toString('base64'))
   }
   const decoded = JSON.parse('"' + raw.toString('utf8') + '"') as string
-  return escapeBytes(Buffer.from(JSON.stringify(decoded).slice(1, -1)), segment.escapeDepth - 1)
+  return encodeSemanticString(decoded, segment.escapeDepth)
 }
 
 /** Compile only Provider-selected semantics, with bounded source blocks for transformed values. */
-async function contentSegments(value: NativeText, signal: AbortSignal): Promise<Segment[]> {
+async function compileContent(value: NativeText, signal: AbortSignal) {
   const segments: Segment[] = []
+  const hash = createHash('sha256')
+  const addLiteral = (part: Extract<Segment, { literal: string }>) => {
+    segments.push(part)
+    hash.update(part.literal)
+  }
   for (const valueSegment of value.segments) {
-    if ('literal' in valueSegment) { segments.push(valueSegment); continue }
+    if ('literal' in valueSegment) { addLiteral(valueSegment); continue }
     const segment = valueSegment as Exclude<NativeTextSegment, { literal: string }>
     const range = await nativeStringRange(segment.source, segment.start, segment.end, segment.metadata.length, signal)
     if (range.start === range.end) continue
@@ -84,8 +93,11 @@ async function contentSegments(value: NativeText, signal: AbortSignal): Promise<
       if (!segment.escapeDepth) return failure('A semantic string was not JSON encoded.')
       // Canonical JSON formatting follows decoded values, including alternate native
       // escapes. Each signed physical block is independently verified at later offsets.
-      for await (const chunk of nativeStringChunks(range, signal))
-        segments.push({ ...chunk.range, escapeDepth: segment.escapeDepth, byteLength: 0, rawSha256: digest(Buffer.from(chunk.raw)) })
+      for await (const chunk of nativeStringChunks(range, signal)) {
+        const bytes = encodeSemanticString(chunk.text, segment.escapeDepth)
+        hash.update(bytes)
+        segments.push({ ...chunk.range, escapeDepth: segment.escapeDepth, byteLength: bytes.length, rawSha256: digest(Buffer.from(chunk.raw)) })
+      }
       continue
     }
     let carry = Buffer.alloc(0), carryBlocks: SourceBlock[] = []
@@ -95,17 +107,20 @@ async function contentSegments(value: NativeText, signal: AbortSignal): Promise<
       if (carry.length) {
         const take = Math.min(3 - carry.length, bytes.length), combined = Buffer.concat([carry, bytes.subarray(0, take)])
         if (combined.length < 3) { carry = combined; carryBlocks.push(block); continue }
-        segments.push({ literal: combined.toString('base64'), sourceBlocks: [...carryBlocks, block] })
+        addLiteral({ literal: combined.toString('base64'), sourceBlocks: [...carryBlocks, block] })
         carry = Buffer.alloc(0); consumed = take
       }
       const available = bytes.length - consumed, length = available - available % 3
-      if (length) segments.push({ ...chunk.range, escapeDepth: 0, byteLength: length / 3 * 4,
-        rawSha256: digest(Buffer.from(chunk.raw)), base64: { skip: consumed, length } })
+      if (length) {
+        const encoded = bytes.subarray(consumed, consumed + length).toString('base64')
+        hash.update(encoded)
+        segments.push({ ...block, escapeDepth: 0, byteLength: encoded.length, base64: { skip: consumed, length } })
+      }
       carry = bytes.subarray(consumed + length); carryBlocks = carry.length ? [block] : []
     }
-    if (carry.length) segments.push({ literal: carry.toString('base64'), sourceBlocks: carryBlocks })
+    if (carry.length) addLiteral({ literal: carry.toString('base64'), sourceBlocks: carryBlocks })
   }
-  return segments
+  return { segments, sha256: hash.digest('hex') }
 }
 
 export async function materializeNativeContent(
@@ -115,21 +130,12 @@ export async function materializeNativeContent(
   for (const part of item.contentParts) {
     const json = nativeJsonStringify(part)
     if (typeof json === 'string') { contentParts.push(part as AgentSessionHistoryContentPart); continue }
-    const segments = await contentSegments(json, context.signal)
+    const { segments, sha256 } = await compileContent(json, context.signal)
     if (segments.every(segment => 'literal' in segment)) {
       contentParts.push(JSON.parse(segments.map(segment => 'literal' in segment ? segment.literal : '').join('')) as AgentSessionHistoryContentPart)
       continue
     }
-    const hash = createHash('sha256')
-    for (const segment of segments) {
-      if ('literal' in segment) {
-        for (const block of segment.sourceBlocks ?? []) await verifiedBlockBytes(block, context.signal)
-        hash.update(segment.literal); continue
-      }
-      const bytes = await segmentBytes(segment, context.signal)
-      hash.update(bytes); segment.byteLength = bytes.length
-    }
-    const byteLength = segments.reduce((total, segment) => total + lengthOf(segment), 0), sha256 = hash.digest('hex')
+    const byteLength = segments.reduce((total, segment) => total + lengthOf(segment), 0)
     const snapshotBacked = segments.some(segment => 'literal' in segment ? segment.sourceBlocks?.some(block => block.snapshot) : segment.snapshot)
     const secret = snapshotBacked ? context.nativeSnapshotSecret : context.contentSigningSecret
     const reference = encode({ version: 1, ...(snapshotBacked ? { custody: 'snapshot' as const } : {}), authority: digest(signingKey(secret)), ...(context.agentSessionId === undefined ? {} : { agentSessionId: context.agentSessionId }),
