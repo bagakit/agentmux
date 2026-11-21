@@ -315,9 +315,9 @@ Scratch 的工具栏按[知识库导航层级](#topics-知识库的导航与内�
 
 ### Topic topology Tab 缩略图的空间密度
 
-Topic 行的 topology 收起态是一排紧凑的 Tab 图标位，列出全部 Tab，每枚只表达一个 Tab：单 Region 直接放该 Region 的图标，不套空心方框；多 Region 按真实 bounds 形成紧凑方形宫格。槽位不被整块带内边距的胶囊或宽大 chip 包住，不在槽位中写 `Tn`、`nR` 或其他实现计数，不重复放总计数，也不在右侧重复已在 Tab 中出现的 Agent 头像簇。相邻槽位采用与 Agent presence 相同的轻微叠压，约重叠一个小间距，整体宽度按簇收敛；当前、hover 和 focus 项通过层级浮到最上面，不改变其他图标的位置，叠压不遮住图标的主要识别形状。当前 Tab 用清楚的边界表达，不只靠颜色。窄宽度下这一排水平滚动，不隐藏 Tab 事实。
+Topic 行的 topology 收起态是一排紧凑的 Tab 图标位，列出全部 Tab。每枚只表达一个 Tab。单 Region 直接放该 Region 的图标，多 Region 按真实 bounds 形成紧凑方形宫格。所有缩略图共用同一视觉尺度，保留各自完整的识别形状、边界和点击范围。当前 Tab 用清楚的边界表达，悬停和焦点也有各自反馈。窄宽度下槽位横向滚动；粗指针下停稳时保留完整槽位，并用独立的继续浏览入口可达剩余 Tab。槽位内省去技术计数和已有的 Agent 头像簇。
 
-点击目标 Tab 直接切换工作面；hover 只负责预览，不是导航的唯一入口。
+鼠标点击直接切换目标 Tab，悬停和键盘焦点可查看原 Region。触摸浏览通过同一预览呈现实际 Region，真实打开动作易发现。[原命中与导航](../behavior/spaces-and-layout.md#topic-工作面拓扑与在场状态)
 
 Inspector 是单一连续的顶层 viewport 浮层，展示当前 hover／focus Tab 的完整 Region 几何：Tab 标题在上，按实际分栏比例绘制的 Region 地图在中，Agent 头像、Executor 与最近活动在 Region 内或紧邻其下；地图下方不再重复列 Region，地图内只保留必要的身份图标和截断标签。Inspector 采用较窄的内容宽度，以 Agent 头像为身份锚点，名称、surface 类型和最近活动紧邻其后，超长文字省略但保留完整 tooltip 与无障碍名称。它可以在锚点上方或下方翻转，不能被列表滚动区域裁切，也不能因靠近面板顶部只露出一条残片。状态色只做辅助，文字负责解释含义。
 
