@@ -179,6 +179,8 @@ function verifyLayout(g) {
       'Expanded modes place Messages at the top right')
     assert.ok(g.editorSlot.right <= g.trigger.x,
       'The upper Messages slot leaves the entire editor and its scrollbar clear')
+    assert.equal(g.trigger.x + g.trigger.width / 2, g.send.x + g.send.width / 2,
+      'Expanded Messages and Send share a center axis')
   }
 }
 async function verify(count, notices, automation) {
@@ -194,9 +196,10 @@ async function verify(count, notices, automation) {
   assert.equal(g.mark.height, 24)
   verifyLayout(g)
   assert.equal(g.envelopeIcon, 'object.session-messages')
-  assert.equal(g.envelope.width, 21, 'Compact envelope stays within the toolbar icon scale')
-  assert.equal(g.envelope.height, 21)
-  assert.ok(g.face.width > 0 && g.face.height > 0, 'The referenced filled envelope draws a face')
+  assert.equal(g.envelope.width, 20, 'Compact envelope stays within the toolbar icon scale')
+  assert.equal(g.envelope.height, 20)
+  assert.ok(g.face.width > 0 && g.face.height > 0 && g.face.height <= 13,
+    'The filled envelope keeps a low profile')
   assert.ok(contains(g.trigger, g.mark))
   assert.ok(contains(g.mark, g.envelope))
   assert.equal(Boolean(g.badge), count > 0, 'Only actual journal unread creates a number')
@@ -212,6 +215,7 @@ async function verify(count, notices, automation) {
   }
   for (const status of [g.attention, g.progress].filter(Boolean)) {
     assert.ok(status.y >= g.mark.y + 1, 'A status mark leaves room below the button edge')
+    assert.ok(status.bottom < g.face.y, 'Status marks leave the full envelope face clear')
   }
   if (g.badge) {
     assert.equal(g.text.content, count > 99 ? '99+' : String(count))
@@ -223,7 +227,7 @@ async function verify(count, notices, automation) {
       'Complete unread horizontal glyphs remain inside the count'
     )
     assert.ok(contains(g.face, g.text.rect), 'Unread glyphs stay on the filled envelope face')
-    assert.ok(g.badge.y >= g.face.y + g.face.height / 3, 'Unread stays below the fold of the envelope')
+    assert.ok(g.badge.bottom > g.face.y + g.face.height / 2, 'Unread sits on the lower envelope face')
     const textLightness = luminance(g.text.color), faceLightness = luminance(g.envelopeColor)
     assert.ok(
       (Math.max(textLightness, faceLightness) + 0.05) / (Math.min(textLightness, faceLightness) + 0.05) >= 4.5,
@@ -382,6 +386,26 @@ async function keyboardToggle(fromEditor = false) {
     inputs
   })
 }
+async function previewNotices(s) {
+  await evaluate('mailboxBadge.unread(0); mailboxBadge.notices(true)')
+  await waitFor(`${trigger}.title.includes('Notices 1') && ${trigger}.dataset.progressState === 'unconfirmed'`)
+  const { trigger: button, editor: draft } = await verify(0, true, true)
+  const point = { x: button.x + button.width / 2, y: button.y + button.height / 2 }
+  await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
+  await waitFor(`${popover}?.querySelector('[aria-label="Current service notices"]')`)
+  await painted()
+  const bottom = await evaluate(`${popover}.getBoundingClientRect().bottom`)
+  assert.ok(bottom <= button.y, 'Open Notices leave the entire Messages button visible')
+  assert.ok(await evaluate(`${trigger}.contains(document.elementFromPoint(${point.x}, ${point.y}))`),
+    'Messages stays reachable with Notices open')
+  await frame(s, 'notices-preview-open')
+  result.openNotices = { panelBottom: bottom, trigger: button, reachable: true }
+  await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
+    type: 'mouseMoved', x: draft.x + draft.width / 2, y: draft.y + draft.height / 2
+  })
+  await waitFor(`!${popover}`)
+  await evaluate('mailboxBadge.unread(100); mailboxBadge.notices(false)')
+}
 async function scene(s) {
   result.stage = s
   await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
@@ -409,6 +433,7 @@ async function scene(s) {
   }
   await setMode(s.mode)
   await waitFor(`${trigger}&&${trigger}.title.includes('Agent messages 25 unread')`)
+  if (s.mode === 'expanded') await previewNotices(s)
   if (s.width === 640 || (!s.touch && s.appearance === 'light')) {
     await evaluate('mailboxBadge.unread(1)')
     await waitFor(`${trigger}.dataset.progressState === 'unconfirmed' && ${trigger}.title.includes('Agent messages 1 unread')`)
@@ -489,11 +514,18 @@ async function scene(s) {
     selector: '.composer-mailbox__attention', value: 'auto 8px', count: 100, notices: true,
     failure: /Notices stays in the upper-right corner/
   })
-  if (s.mode === 'expanded') await cssMutation({
-    name: 'expanded-mailbox-slips-down', selector: '.composer__mailbox-slot',
-    property: 'transform', value: 'translateY(48px)', count: 100, notices: true,
-    failure: /Expanded modes place Messages at the top right/
-  })
+  if (s.mode === 'expanded') {
+    await cssMutation({
+      name: 'expanded-mailbox-slips-down', selector: '.composer__mailbox-slot',
+      property: 'transform', value: 'translateY(48px)', count: 100, notices: true,
+      failure: /Expanded modes place Messages at the top right/
+    })
+    await cssMutation({
+      name: 'status-covers-filled-envelope', selector: '.composer-mailbox__attention',
+      property: 'inset-block-start', value: '5px', count: 100, notices: true,
+      failure: /Status marks leave the full envelope face clear/
+    })
+  }
   result.scenes.push({ scene: s, baseline, observations, noticesOnly, mixed })
 }
 app.whenReady().then(async () => {
@@ -535,7 +567,8 @@ app.whenReady().then(async () => {
     ])
       await scene(s)
     assert.equal(result.scenes.length, 4)
-    assert.equal(result.mutations.length, 4)
+    assert.equal(result.mutations.length, 5)
+    assert.equal(result.openNotices?.reachable, true)
     assert.equal(result.keyboard.length, 2)
     result.passed = true
   } catch (error) {
