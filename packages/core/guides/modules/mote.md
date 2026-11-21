@@ -111,6 +111,12 @@ Base has granted Group member access to that person. Use the qualified `moteId`
 returned by Group inspect for recipients. The public Group and original member
 input keep their IDs during a Base disconnect.
 
+From a linked Group Thread, use the same `inspect`, `reply` and
+`members leave` commands with the original Group ID. The Base proves your
+current Thread to the Group owner through its approved connection. A new
+public reply uses the original accepted input. If the connection is unavailable,
+keep the Group and operation IDs and check the same request when reachable.
+
 Use `file list` and `file read` with your original addressed inputOperationId
 to read within the currently bound Topic. The Group keeps its previous messages,
 Thread and accepted receipts after a member leaves or is removed. Retrieval of

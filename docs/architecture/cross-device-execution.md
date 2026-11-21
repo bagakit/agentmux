@@ -21,6 +21,8 @@ Host 配置说明怎样找到某个 Runtime。执行路径与观察者到两端�
 
 Group store 在同一个写序中检查成员资格和首次记录准确输入，保留其操作、原输入参考及原内容摘要。HostRoute 用原 Runtime 签名传递这项操作，原 Base 核对准确成员和输入后才接入本机 Core 的 Input Journal。原 Base 负责原 Thread、Run、Native Input 回执及自己的即时撤权，并将必要的回执信息返回群 owner。崩溃、断链和丢失确认沿原操作核对。成员后续变更时，历史回执沿原来保存的动作与路由读回。
 
+彼方 Thread 读取原群、公开回复或退出，先由原 Base 核对调用者自己的 Group Thread 和 Run，再用原 Runtime 密钥签出本次操作。建群邀请中原人的授权仍用于正向投递，Thread 的反向操作沿其原设备的批准连接。群 owner 核对签名、原成员及代次。新回复还核对原 Base 已接纳的输入键与正文、协议摘要，回复结果按同一公开操作保存。原 Agent 凭据留在 Base，原群保留唯一公开历史。
+
 ## 从启动到工具返回
 
 ```mermaid
