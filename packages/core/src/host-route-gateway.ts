@@ -334,14 +334,14 @@ export class HostRouteGateway {
     })
   }
   async callMoteGroupMember(input: MoteGroupMemberOriginParams, authorization: HostRouteExecutionAuthorization,
-    assertCurrent: () => Promise<void>): Promise<MoteGroupMemberOriginResult> {
+    assertCurrent: () => Promise<void>, signal?: AbortSignal): Promise<MoteGroupMemberOriginResult> {
     const { scope } = authorization
     if (scope.kind !== 'mote-group-member') denied('The request has no original Group member scope.', 'HOST_ROUTE_AUTHORITY_INVALID')
     const requestId = input.action === 'submit-input' || input.action === 'inspect-input' ? input.key.submissionId
       : input.action === 'rejoin-input' && input.ref.key.kind === 'prompt' ? input.ref.key.submissionId : mintObjectId()
     const result = await this.call({
       routeId: '', adoptedRoute: scope.adoptedRoute, requestId, call: { method: MOTE_GROUP_MEMBER_ORIGIN, params: input }
-    }, { assertCurrent }, false, { authorization })
+    }, { assertCurrent, ...(signal ? { signal } : {}) }, false, { authorization })
     return result.value as MoteGroupMemberOriginResult
   }
   /** Called by the original binding owner, before its immutable admission is saved. */

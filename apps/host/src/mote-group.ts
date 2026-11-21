@@ -119,35 +119,38 @@ export function createHostMoteGroups(options: {
   const lanes = new Map<string, Promise<unknown>>()
   const recoveryDelay = 5000
   let running = false
-  let recoveryTimer: ReturnType<typeof setTimeout> | undefined
-  let wakeAt = Infinity
-  let wakeAgain = false
-  let recovering: Promise<void> | undefined
-
-  function wakeRecoveries(at = Date.now()) {
-    if (!running) return
-    if (recovering) { wakeAgain = true; return }
-    if (wakeAt <= at) return
-    clearTimeout(recoveryTimer)
-    wakeAt = at
-    recoveryTimer = setTimeout(() => {
-      wakeAt = Infinity
-      const sweep = async () => {
-        const { due, nextAt } = await store.nextDeliveryRecoveries(Date.now())
-        if (!due.length) return nextAt
-        const results = await Promise.allSettled(due.map(async ({ groupId, messageId, moteId }) =>
-          freshDelivery(await store.messageById(groupId, messageId), moteId, 'recovery')))
-        return results.some(result => result.status === 'rejected') ? Date.now() + recoveryDelay : Date.now()
-      }
-      const scheduleNext = (next: number | null) => {
-        recovering = undefined
-        if (wakeAgain) { wakeAgain = false; wakeRecoveries() }
-        else if (next !== null) wakeRecoveries(next)
-      }
-      recovering = sweep().then(scheduleNext, () => scheduleNext(Date.now() + recoveryDelay))
-    }, Math.max(0, at - Date.now()))
-    recoveryTimer.unref()
+  function recoveryLane(lane?: 'local' | 'linked') {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let wakeAt = Infinity, wakeAgain = false
+    let recovering: Promise<void> | undefined
+    function wake(at = Date.now()) {
+      if (!running) return
+      if (recovering) { wakeAgain = true; return }
+      if (wakeAt <= at) return
+      clearTimeout(timer)
+      wakeAt = at
+      timer = setTimeout(() => {
+        wakeAt = Infinity
+        const sweep = async () => {
+          const { due, nextAt } = await store.nextDeliveryRecoveries(Date.now(), lane)
+          if (!due.length) return nextAt
+          const results = await Promise.allSettled(due.map(async ({ groupId, messageId, moteId }) =>
+            freshDelivery(await store.messageById(groupId, messageId), moteId, 'recovery')))
+          return results.some(result => result.status === 'rejected') ? Date.now() + recoveryDelay : Date.now()
+        }
+        const scheduleNext = (next: number | null) => {
+          recovering = undefined
+          if (wakeAgain) { wakeAgain = false; wake() }
+          else if (next !== null) wake(next)
+        }
+        recovering = sweep().then(scheduleNext, () => scheduleNext(Date.now() + recoveryDelay))
+      }, Math.max(0, at - Date.now()))
+      timer.unref()
+    }
+    return { wake, async close() { clearTimeout(timer); wakeAt = Infinity; await recovering } }
   }
+  const recoveryLanes = options.remote ? [recoveryLane('local'), recoveryLane('linked')] : [recoveryLane()]
+  const wakeRecoveries = () => { for (const lane of recoveryLanes) lane.wake() }
   async function memberLane<T>(groupId: string, moteId: string, action: () => Promise<T>): Promise<T> {
     const key = JSON.stringify([groupId, moteId])
     const previous = lanes.get(key) ?? Promise.resolve()
@@ -158,7 +161,7 @@ export function createHostMoteGroups(options: {
 
   async function routeMember(groupId: string, record: GroupMemberRecord, action: MoteGroupMemberOriginAction,
     assertCurrent?: () => Promise<void>, originalClaim?: import('./mote-group-store.js').RoutedGroupInputClaim,
-    generation = groupMemberGeneration(record)): Promise<MoteGroupMemberOriginResult> {
+    generation = groupMemberGeneration(record), signal?: AbortSignal): Promise<MoteGroupMemberOriginResult> {
     const authorization = originalClaim?.authorization ?? record.remoteAuthority
     const reference = record.member.reference
     if (!options.remote || !reference || authorization?.scope.kind !== 'mote-group-member')
@@ -167,10 +170,10 @@ export function createHostMoteGroups(options: {
     if (pin.group.groupId !== groupId || pin.group.runtimeId !== options.remote.runtimeId() || pin.mote.runtimeId !== reference.runtimeId ||
         pin.mote.spaceId !== reference.spaceId || pin.generation !== generation)
       return groupFailure('The retained Group member route refers to a different admission.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
-    return options.remote.call({ member: pin, ...action }, authorization, assertCurrent ?? (async () => {}))
+    return options.remote.call({ member: pin, ...action }, authorization, assertCurrent ?? (async () => {}), signal)
   }
 
-  function memberClient(groupId: string, record: GroupMemberRecord, generation = groupMemberGeneration(record)) {
+  function memberClient(groupId: string, record: GroupMemberRecord, generation = groupMemberGeneration(record), signal?: AbortSignal) {
     const { member } = record
     if (!member.reference) return options.client(member.target.expectedResource.hostId)
     type Claimable<T> = T extends { claim: MoteGroupInputClaim } ? Omit<T, 'claim'> : never
@@ -179,7 +182,7 @@ export function createHostMoteGroups(options: {
       if (key.kind !== 'prompt') return groupFailure('Use the original Group prompt identity.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
       const claim = await store.routedInputClaim(groupId, member.moteId, generation, key, action.action !== 'inspect-input')
       if (!claim) return null
-      const result = await routeMember(groupId, record, { ...action, claim: claim.proof }, undefined, claim, generation)
+      const result = await routeMember(groupId, record, { ...action, claim: claim.proof }, undefined, claim, generation, signal)
       if (result.kind !== 'input') return groupFailure('The original linked Base returned a different result.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
       return result.receipt
     }
@@ -264,14 +267,25 @@ export function createHostMoteGroups(options: {
     return { ...identity, status: 'unknown', issue: 'The original input receipt is unconfirmed. Continue checking this member only.' }
   }
 
-  async function readReceipt(groupId: string, record: GroupDeliveryRecord): Promise<AgentInputSubmissionReceipt | null> {
+  async function readReceipt(groupId: string, record: GroupDeliveryRecord, observe = false): Promise<AgentInputSubmissionReceipt | null> {
     const { key } = record
     if (!key) return null
     const membership = await store.member(groupId, record.delivery.moteId)
     const { member } = membership
     if (!member.thread || member.thread.agentSessionId !== key.agentSessionId || key.submissionId !== record.delivery.operationId)
       return groupFailure('The original Group delivery no longer matches its member.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
-    const receipt = await memberClient(groupId, membership, record.memberGeneration).inspectAgentInput({ key })
+    const read = (signal?: AbortSignal) => memberClient(groupId, membership, record.memberGeneration, signal).inspectAgentInput({ key })
+    let receipt: AgentInputSubmissionReceipt | null
+    if (observe && member.reference) {
+      const controller = new AbortController()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        receipt = await Promise.race([read(controller.signal), new Promise<null>(resolve => {
+          timer = setTimeout(() => { resolve(null); controller.abort() }, 1500)
+          timer.unref()
+        })])
+      } finally { clearTimeout(timer) }
+    } else receipt = await read()
     if (receipt && !receiptMatches(receipt, key)) return groupFailure('The Group received a foreign Core receipt.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
     return receipt
   }
@@ -436,7 +450,7 @@ export function createHostMoteGroups(options: {
       try {
         const record = await store.delivery(message.groupId, message.id, delivery.moteId)
         if (!record?.key) return delivery
-        const receipt = await readReceipt(message.groupId, record)
+        const receipt = await readReceipt(message.groupId, record, true)
         if (!receipt) return delivery
         const observed = delivery.status === 'accepted' ? delivery : project(delivery, receipt)
         const turn = observeTurn && store.kind === 'group' && accepted(receipt) ? await observeDeliveredTurn(message.groupId, delivery.moteId, receipt) : undefined
@@ -452,7 +466,7 @@ export function createHostMoteGroups(options: {
     try {
       const record = (await store.member(groupId, member.moteId)).invitation?.input
       if (record?.delivery.operationId !== invitation.operationId || !record.key) return member
-      const receipt = await readReceipt(groupId, record)
+      const receipt = await readReceipt(groupId, record, true)
       return receipt ? { ...member, invitation: project(invitation, receipt) } : member
     } catch { return { ...member, invitation: project(invitation, null) } }
   }
@@ -609,9 +623,7 @@ export function createHostMoteGroups(options: {
     start() { running = true; wakeRecoveries() },
     async dispose() {
       running = false
-      clearTimeout(recoveryTimer)
-      wakeAt = Infinity
-      await recovering
+      await Promise.all(recoveryLanes.map(lane => lane.close()))
     },
     async dispatchWork(work, body, occurrence, assertCurrent) {
       const main = options.main

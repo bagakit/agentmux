@@ -220,7 +220,7 @@ export async function startAgentMuxHost(options: AgentMuxHostOptions) {
     store: moteGroupStore,
     agents: conversationAgents,
     remote: { runtimeId: () => originalRuntime().ownerIdentity().runtimeId,
-      call: (input, authority, assertCurrent) => originalRuntime().hostRoutes.callMoteGroupMember(input, authority, assertCurrent) },
+      call: (input, authority, assertCurrent, signal) => originalRuntime().hostRoutes.callMoteGroupMember(input, authority, assertCurrent, signal) },
     ...(moteMain ? { main: moteMain } : {}),
     ...(content ? { files: content.moteGroupFiles } : {}),
     client: hostId => {

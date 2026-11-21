@@ -52,10 +52,11 @@ type StoredMessage = { message: MoteGroupMessage; digest: string }
 type Row = Record<string, SQLInputValue>
 const decode = <T>(value: SQLInputValue | undefined): T => JSON.parse(String(value)) as T
 // Preserve the checkpoints written before recovery was scheduled explicitly.
-const recoverAt = `CASE WHEN json_type(data,'$.recoverAt') IS NULL AND
-  (json_extract(data,'$.delivery.status')='pending' OR
-    (json_extract(data,'$.delivery.status')='failed' AND json_type(data,'$.key') IS NULL))
-  THEN 0 ELSE json_extract(data,'$.recoverAt') END`
+const recoveryAt = (data: string) => `CASE WHEN json_type(${data},'$.recoverAt') IS NULL AND
+  (json_extract(${data},'$.delivery.status')='pending' OR
+    (json_extract(${data},'$.delivery.status')='failed' AND json_type(${data},'$.key') IS NULL))
+  THEN 0 ELSE json_extract(${data},'$.recoverAt') END`
+const recoverAt = recoveryAt('data')
 function mergeMemberThread(current: MoteGroupMember, bound: MoteGroupMember | undefined): MoteGroupMember {
   if (current.reference) {
     if (bound && !isDeepStrictEqual(bound.reference, current.reference))
@@ -620,15 +621,17 @@ export class MoteGroupStore {
     })
   }
 
-  async nextDeliveryRecoveries(now: number): Promise<{ due: { groupId: string; messageId: string; moteId: string }[]; nextAt: number | null }> {
+  async nextDeliveryRecoveries(now: number, lane?: 'local' | 'linked'): Promise<{ due: { groupId: string; messageId: string; moteId: string }[]; nextAt: number | null }> {
     return this.read({ due: [] as { groupId: string; messageId: string; moteId: string }[], nextAt: null as number | null }, db => {
-      const first = db.prepare(`SELECT (${recoverAt}) AS due_at FROM deliveries
-        WHERE (${recoverAt}) IS NOT NULL ORDER BY due_at LIMIT 1`).get()
-      const nextAt = typeof first?.due_at === 'number' ? first.due_at : null
-      const rows = nextAt !== null && nextAt <= now ? db.prepare(`SELECT messages.group_id, d.message_id, d.mote_id
-        FROM (SELECT message_id,mote_id,(${recoverAt}) AS due_at FROM deliveries WHERE (${recoverAt}) IS NOT NULL AND (${recoverAt})<=?
-          ORDER BY due_at,message_id,mote_id LIMIT 16) d JOIN messages ON messages.id=d.message_id`).all(now) : []
-      return { due: rows.map(row => ({ groupId: String(row.group_id), messageId: String(row.message_id), moteId: String(row.mote_id) })), nextAt }
+      const dueAt = recoveryAt('d.data')
+      const members = lane ? 'JOIN members ON members.group_id=messages.group_id AND members.mote_id=d.mote_id' : ''
+      const scope = lane ? `AND (json_type(members.data,'$.member.reference') IS NOT NULL)=?` : ''
+      const rows = db.prepare(`SELECT messages.group_id, d.message_id, d.mote_id, (${dueAt}) AS due_at
+        FROM deliveries d JOIN messages ON messages.id=d.message_id ${members}
+        WHERE (${dueAt}) IS NOT NULL ${scope} ORDER BY due_at,d.message_id,d.mote_id LIMIT 16`).all(...(lane ? [Number(lane === 'linked')] : []))
+      const due = rows.filter(row => typeof row.due_at === 'number' && row.due_at <= now)
+        .map(row => ({ groupId: String(row.group_id), messageId: String(row.message_id), moteId: String(row.mote_id) }))
+      return { due, nextAt: typeof rows[0]?.due_at === 'number' ? rows[0].due_at : null }
     })
   }
 
