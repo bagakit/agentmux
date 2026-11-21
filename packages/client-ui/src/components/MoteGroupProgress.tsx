@@ -5,12 +5,14 @@ import { MoteGroupMemberAvatar, type RenderMoteGroupAvatar } from './MoteGroupSe
 import { AnchoredChoice } from './AnchoredChoice.js'
 import { Button } from './Button.js'
 import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
+import { SemanticIcon } from '../theme/semantic-icon.js'
 import type { Placement } from '@floating-ui/dom'
 
 const milestones = {
   pending: ['等待接收', '原会话尚未确认接收'],
   continuation: ['待接续', '原消息已保存，可继续投递'],
   accepted: ['已送达', '读取待确认'],
+  read: ['已读', ''],
   failed: ['投递失败', '可重试这次投递'],
   unknown: ['投递待核对', '可查看原投递回执'],
   working: ['处理中', '该成员正在处理这条消息'],
@@ -20,12 +22,20 @@ const milestones = {
   reported: ['已回报', ''],
 } as const
 
-function milestone(delivery: MoteGroupMessage['deliveries'][number], replied: boolean): keyof typeof milestones {
+type Delivery = MoteGroupMessage['deliveries'][number]
+type Milestone = keyof typeof milestones
+const phases: readonly Milestone[] = ['read', 'reported', 'working', 'accepted', 'ended', 'pending', 'continuation', 'unknown', 'failed', 'turnFailed', 'interrupted']
+const receiptActions: Partial<Record<Milestone, string>> = {
+  pending: '核对投递', unknown: '核对投递', continuation: '继续投递', failed: '重试',
+}
+
+function milestone(delivery: Delivery, replied: boolean): Milestone {
   if (replied) return 'reported'
   if (delivery.turn === 'working' || delivery.turn === 'interrupted') return delivery.turn
   if (delivery.turn === 'failed') return 'turnFailed'
+  if (delivery.read) return 'read'
   if (delivery.turn === 'completed' || delivery.turn === 'idle') return 'ended'
-  if (delivery.status === 'pending' && delivery.continuation) return 'continuation'
+  if (delivery.continuation) return 'continuation'
   return delivery.status
 }
 
@@ -49,7 +59,7 @@ function receiptGap(trigger: HTMLButtonElement, placement: Placement): number {
   if (!bubble || !viewport) return gap
   // Give the original message room below a flipped popup. A long message can
   // share the viewport with the receipt instead of using up all of its height.
-  return gap + Math.min(trigger.getBoundingClientRect().top - bubble.getBoundingClientRect().top, viewport.clientHeight / 3)
+  return gap + Math.max(0, Math.min(trigger.getBoundingClientRect().top - bubble.getBoundingClientRect().top, viewport.clientHeight / 3))
 }
 
 export function MoteGroupProgress({ deliveries, discussions = [], members, replies, renderAvatar, retrying, onRetry, onOpenReply, onObserve, active, own }: {
@@ -64,18 +74,28 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
   const heading = useRef<HTMLHeadingElement>(null)
   const restoreFocus = useRef(true)
   useEffect(() => { if (!active) setOpen(false) }, [active])
-  const states = deliveries.map(delivery => ({ delivery, phase: milestone(delivery, Boolean(replies?.get(delivery.moteId))) }))
-  const counts = new Map<keyof typeof milestones, number>()
+  const byStatus = new Map<Milestone, Delivery[]>()
   let delivered = 0, read = 0
-  for (const { phase, delivery } of states) {
-    counts.set(phase, (counts.get(phase) ?? 0) + 1)
+  for (const delivery of deliveries) {
+    const phase = milestone(delivery, Boolean(replies?.get(delivery.moteId)))
+    const list = byStatus.get(phase)
+    if (list) list.push(delivery)
+    else byStatus.set(phase, [delivery])
     if (delivery.status === 'accepted') delivered++
     if (delivery.read) read++
   }
-  const phases = ['failed', 'continuation', 'unknown', 'turnFailed', 'interrupted', 'working', 'reported', 'ended', 'accepted', 'pending'] as const
-  const exchanges = [...new Map(discussions.map(entry => [JSON.stringify([entry.senderMoteId, entry.recipientMoteId]), entry])).values()]
+  const columns = phases.flatMap(phase => {
+    const list = byStatus.get(phase)
+    return list ? [{ phase, list }] : []
+  })
+  const exchanges = open ? [...new Map(discussions.map(entry => [JSON.stringify([entry.senderMoteId, entry.recipientMoteId]), entry])).values()] : []
   const latest = discussions.at(-1)
   const peer = (id: string) => members.get(id) ?? { moteId: id, name: id }
+  const label = [
+    ...(read ? [`${read} 位成员已读`] : []),
+    ...columns.filter(({ phase }) => phase !== 'read').map(({ phase, list }) => `${list.length} 位成员${milestones[phase][0]}`),
+    ...(latest ? [`${peer(latest.senderMoteId).name} → ${peer(latest.recipientMoteId).name} ${discussionState[latest.state]}`] : []),
+  ].join(' · ')
   return <AnchoredChoice open={active && open} onOpenChange={next => {
     setOpen(next)
     if (next) { restoreFocus.current = true; onObserve() }
@@ -84,6 +104,7 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
     onPlaced={() => heading.current?.focus({ preventScroll: true })}
     surface={{
       className: 'mote-group__receipt-popover',
+      'data-columns': Math.min(columns.length, 3),
       onOpenAutoFocus: event => event.preventDefault(),
       onCloseAutoFocus: event => {
         event.preventDefault()
@@ -92,52 +113,39 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
       onInteractOutside: () => { restoreFocus.current = false },
       onKeyDown: event => { if (event.key === 'Escape' && !isImeOwnedKeyboardEvent(event)) event.stopPropagation() }
     }}
-    trigger={<button ref={trigger} type="button" className="mote-group__progress">
-      {deliveries.length ? <span className="mote-group__receipt-ring" aria-hidden="true" style={{
+    trigger={<button ref={trigger} type="button" className="mote-group__progress" aria-label={`投递进展：${label}`} title={label}>
+      {deliveries.length ? <span className="mote-group__receipt-pie" aria-hidden="true" style={{
         '--receipt-read': `${read / deliveries.length * 100}%`,
         '--receipt-delivered': `${delivered / deliveries.length * 100}%`,
-      } as CSSProperties} /> : null}
-      <span className="mote-group__progress-summary">
-      {read ? <span data-status="read"><span>{read} 位成员</span>已读</span> : null}
-      {phases.flatMap(phase => counts.has(phase)
-      ? [<span key={phase} data-status={phase}><span>{counts.get(phase)} 位成员</span>{milestones[phase][0]}</span>] : [])}
-      {latest ? <span className="mote-group__exchange-summary">
-        {deliveries.length ? <span>讨论</span> : <span className="mote-group__exchange-preview">
-          <MoteGroupMemberAvatar member={peer(latest.senderMoteId)} render={renderAvatar} size="small" />
-          <span>{peer(latest.senderMoteId).name} → {peer(latest.recipientMoteId).name}</span>
-        </span>}
-        <small>{discussionState[latest.state]}</small>
-        {exchanges.length > 1 ? <small>+{exchanges.length - 1}</small> : null}
-      </span> : null}
-    </span></button>}>
+      } as CSSProperties} /> : <SemanticIcon name="object.team" size={13} aria-hidden="true" />}
+    </button>}>
     <h3 className="mote-group__receipt-heading" ref={heading} tabIndex={-1}>投递进展</h3>
-    {states.length ? <ul className="mote-group__receipts" aria-label="投递进展">{states.map(({ delivery, phase }) => {
-    const member = members.get(delivery.moteId)
-    const name = member?.name ?? delivery.moteId
-    const reply = replies?.get(delivery.moteId)
-    const [title, fallback] = milestones[phase]
-    return <li key={delivery.moteId} data-status={phase} title={delivery.issue}>
-      <MoteGroupMemberAvatar member={member ?? { moteId: delivery.moteId, name }} render={renderAvatar} size="small" />
-      <div className="mote-group__progress-copy">
-        <span><strong>{name}</strong><span className="mote-group__milestone" key={phase}><i aria-hidden="true" />{title}</span>
-          {delivery.status === 'accepted' && (delivery.read || phase !== 'accepted') ?
-            <span className="mote-group__member-read" data-confirmed={delivery.read}>{phase === 'accepted' ? '已读'
-              : delivery.read ? '已送达 · 已读' : '已送达 · 读取待确认'}</span> : null}
-        </span>
-        {reply ? <GroupReplyPreview reply={reply} onOpenReply={messageId => {
-          restoreFocus.current = false
-          setOpen(false)
-          onOpenReply(messageId)
-        }} />
-          : phase === 'accepted' && delivery.read ? null : <small className={delivery.issue ? 'mote-group__delivery-issue' : undefined}>
-            {delivery.issue ?? fallback}
-          </small>}
-      </div>
-      {phase === 'failed' || phase === 'unknown' || phase === 'continuation' ? <Button className="mote-group__receipt-action" disabled={retrying} onClick={() => onRetry(delivery.moteId)}>
-        {phase === 'failed' ? '重试' : phase === 'continuation' ? '继续投递' : '核对'}
-      </Button> : null}
-    </li>
-    })}</ul> : null}
+    {open && columns.length ? <div className="mote-group__receipt-columns" aria-label="投递进展">{columns.map(({ phase, list }) => {
+      const [title, fallback] = milestones[phase]
+      const action = receiptActions[phase]
+      return <section key={phase} className="mote-group__receipt-column" data-status={phase} aria-label={title}>
+        <h4><strong>{list.length}</strong> {title}{phase === 'pending' || phase === 'working' ? <i aria-hidden="true" /> : null}</h4>
+        <ul className="mote-group__receipts">{list.map(delivery => {
+          const member = peer(delivery.moteId)
+          const reply = replies?.get(delivery.moteId)
+          const detail = delivery.issue || fallback
+          return <li key={delivery.operationId}>
+            <MoteGroupMemberAvatar member={member} render={renderAvatar} size="small" />
+            <div className="mote-group__progress-copy">
+              <strong>{member.name}</strong>
+              {delivery.status === 'accepted' && phase !== 'read' && phase !== 'accepted' ?
+                <small>{delivery.read ? '已送达 · 已读' : '已送达 · 读取待确认'}</small> : null}
+              {reply ? <GroupReplyPreview reply={reply} onOpenReply={messageId => {
+                restoreFocus.current = false
+                setOpen(false)
+                onOpenReply(messageId)
+              }} /> : detail ? <small>{detail}</small> : null}
+              {action ? <Button className="mote-group__receipt-action" disabled={retrying} onClick={phase === 'pending' || phase === 'unknown' ? onObserve : () => onRetry(delivery.moteId)}>{action}</Button> : null}
+            </div>
+          </li>
+        })}</ul>
+      </section>
+    })}</div> : null}
     {exchanges.length ? <ul className="mote-group__receipts mote-group__exchanges" aria-label="群内讨论进展">{exchanges.map(entry => {
       const sender = peer(entry.senderMoteId), recipient = peer(entry.recipientMoteId)
       return <li key={entry.messageId} data-status={entry.state === 'queued' ? 'pending' : entry.state}>

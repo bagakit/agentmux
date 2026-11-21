@@ -658,13 +658,15 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
               edit({ ...value, replyToMessageId: message.id })
               composer.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus({ preventScroll: true })
             }}>回复</button> : null}</div>
-            <div className="mote-group__bubble">
-              {message.replyToMessageId ? <p className="mote-group__quote">{reply ? `${author(reply)} · ${reply.body}` : '回复一条较早的消息'}</p> : null}
-              <GroupMessageBody message={message} members={group?.members ?? noMembers} />
+            <div className="mote-group__bubble-row">
+              <div className="mote-group__bubble">
+                {message.replyToMessageId ? <p className="mote-group__quote">{reply ? `${author(reply)} · ${reply.body}` : '回复一条较早的消息'}</p> : null}
+                <GroupMessageBody message={message} members={group?.members ?? noMembers} />
+              </div>
+              {deliveries.length || discussions.has(message.id) ? <MoteGroupProgress deliveries={deliveries} discussions={discussions.get(message.id)} members={roster} replies={byReply.get(message.id)}
+                renderAvatar={renderMoteAvatar} retrying={retrying !== null} onRetry={id => void retry(message.id, id)} onOpenReply={revealReply}
+                active={active} own={own} onObserve={() => void readProgress(message.id)} /> : null}
             </div>
-            {deliveries.length || discussions.has(message.id) ? <MoteGroupProgress deliveries={deliveries} discussions={discussions.get(message.id)} members={roster} replies={byReply.get(message.id)}
-              renderAvatar={renderMoteAvatar} retrying={retrying !== null} onRetry={id => void retry(message.id, id)} onOpenReply={revealReply}
-              active={active} own={own} onObserve={() => void readProgress(message.id)} /> : null}
             {message.author.kind === 'mote' && message.deliveries.length > 0
               ? <MoteAssignmentButton target={{ kind: 'group', conversationId: groupId, messageId: message.id, read: call }} /> : null}
           </div>
