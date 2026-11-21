@@ -4,7 +4,7 @@ import { parseMoteConnectionValues, parseMotePreferencesTarget, sameMotePreferen
 import { parseConnectionDelivery } from '../connection-delivery-codec.js'
 import { parseConnectionActor, parseRoomBinding } from '../room-binding-codec.js'
 import { parseMoteChatDiagnosis } from './chat-diagnosis.js'
-import { MOTE_GROUP_REPLY_MODES, type MoteChatConfiguration, type MoteChatEvent, type MoteChatGeneration, type MoteChatMethod, type MoteChatOperation, type MoteChatParamsMap, type MoteChatPerson, type MoteChatResultMap, type MoteChatReviewMark, type MoteChatValues, type MoteGroupReplyMode, type MoteGroupPolicyScope } from './chat-contract.js'
+import { MOTE_GROUP_REPLY_MODES, moteChatGroupLaneKey, type MoteChatConfiguration, type MoteChatEvent, type MoteChatGeneration, type MoteChatMethod, type MoteChatOperation, type MoteChatParamsMap, type MoteChatPerson, type MoteChatResultMap, type MoteChatReviewMark, type MoteChatValues, type MoteGroupReplyMode, type MoteGroupPolicyScope } from './chat-contract.js'
 
 export const MOTE_CHAT_RPC_METHODS = {
   'space.mote.chat.group-policy': 'short',
@@ -180,12 +180,14 @@ export function parseMoteChatParams<M extends MoteChatMethod>(method: M, value: 
     return { target: target(p.target, code), through: count(p.through, code, 1) } as MoteChatParamsMap[M]
   }
   const events = method === 'space.mote.chat.events'
-  const p = fields(value, ['target', ...(method === 'space.mote.chat.history' ? ['actor', 'conversationKind'] : []), ...(events ? ['order'] : []), 'cursor', 'limit'], ['target'], code)
+  const p = fields(value, ['target', ...(method === 'space.mote.chat.history' ? ['actor', 'conversationKind', 'group'] : []), ...(events ? ['order'] : []), 'cursor', 'limit'], ['target'], code)
   const limit = p.limit === undefined ? 20 : count(p.limit, code, 1)
   if (limit > 100) fail(code) // One RPC page, not a limit on durable history or audience size.
   if (events && p.order !== undefined && p.order !== 'unreviewed' && p.order !== 'recent') fail(code)
   if (p.conversationKind !== undefined && (p.conversationKind !== 'group' || p.actor !== undefined)) fail(code)
-  return { target: target(p.target, code), ...(events ? { order: p.order ?? 'unreviewed' } : {}), limit, ...(p.cursor === undefined ? {} : { cursor: text(p.cursor, code) }), ...(p.actor === undefined ? {} : { actor: actor(p.actor, code) }), ...(p.conversationKind === 'group' ? { conversationKind: 'group' } : {}) } as MoteChatParamsMap[M]
+  const group = p.group === undefined ? undefined : fields(p.group, ['application', 'externalConversationId'], ['application', 'externalConversationId'], code)
+  if (group && p.conversationKind !== 'group') fail(code)
+  return { target: target(p.target, code), ...(events ? { order: p.order ?? 'unreviewed' } : {}), limit, ...(p.cursor === undefined ? {} : { cursor: text(p.cursor, code) }), ...(p.actor === undefined ? {} : { actor: actor(p.actor, code) }), ...(p.conversationKind === 'group' ? { conversationKind: 'group' } : {}), ...(group ? { group: { application: application(group.application, code), externalConversationId: text(group.externalConversationId, code) } } : {}) } as MoteChatParamsMap[M]
 }
 export function parseMoteChatResult<M extends MoteChatMethod>(method: M, value: unknown, input?: MoteChatParamsMap[M]): MoteChatResultMap[M] {
   const code: Code = 'CONTROL_PROTOCOL_ERROR'
@@ -247,6 +249,13 @@ export function parseMoteChatResult<M extends MoteChatMethod>(method: M, value: 
   if (new Set(rows.map(row => history ? (row as MoteChatGeneration).generationId : JSON.stringify(row.actor))).size !== rows.length) fail(code)
   const i = input as MoteChatParamsMap['space.mote.chat.history'] | undefined
   if (i && rows.length > (i.limit ?? 20)) fail(code)
-  if (history && i && rows.some(row => !sameMotePreferencesTarget((row as MoteChatGeneration).target, i.target) || (row as MoteChatGeneration).conversationKind !== i.conversationKind || i.actor && JSON.stringify(row.actor) !== JSON.stringify(i.actor))) fail(code)
+  if (history && i) {
+    const lane = i.group ? moteChatGroupLaneKey(i.target.spaceId, i.group) : undefined
+    for (const row of rows as MoteChatGeneration[]) {
+      if (!sameMotePreferencesTarget(row.target, i.target) || row.conversationKind !== i.conversationKind ||
+          i.actor && JSON.stringify(row.actor) !== JSON.stringify(i.actor) ||
+          lane !== undefined && moteChatGroupLaneKey(row.target.spaceId, row) !== lane) fail(code)
+    }
+  }
   return { [name]: rows, next: p.next } as MoteChatResultMap[M]
 }

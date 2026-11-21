@@ -1,5 +1,5 @@
 import type { MoteConnectionRef, MotePreferencesTarget } from './preferences.js'
-import type { ConnectionActor, ConnectionApplication } from '../connections-contract.js'
+import { connectionApplicationScope, type ConnectionActor, type ConnectionApplication } from '../connections-contract.js'
 import type { ConnectionEnrollmentCallContext } from '../connection-enrollment-contract.js'
 import type { ConnectionDelivery } from '../connection-delivery-contract.js'
 import type { MoteChatDiagnosis, MoteChatDiagnosisInput } from './chat-diagnosis.js'
@@ -9,6 +9,10 @@ export type MoteChatTarget = MotePreferencesTarget
 export const MOTE_GROUP_REPLY_MODES = ['all', 'relevant', 'mention', 'adaptive'] as const
 export type MoteGroupReplyMode = typeof MOTE_GROUP_REPLY_MODES[number]
 export type MoteGroupPolicyScope = { target: MoteChatTarget; application: ConnectionApplication; externalConversationId: string }
+/** The connector's persisted relation key. Session generations are not part of it. */
+export function moteChatGroupLaneKey(spaceId: string, source: Pick<MoteGroupPolicyScope, 'application' | 'externalConversationId'>): string {
+  return JSON.stringify([spaceId, 'group', connectionApplicationScope(source.application), source.application.appId, source.externalConversationId])
+}
 export type MoteGroupPolicyInput = MoteGroupPolicyScope & { save?: { operationId: string; expectedRevision: number | null; mode: MoteGroupReplyMode } }
 export type MoteGroupPolicy = MoteGroupPolicyScope & { mode: MoteGroupReplyMode; revision: number | null; operationId: string | null }
 export type MoteGroupInputGuidance = { ingressId: string; reply: 'required' | 'if-relevant'; readGroupContext: boolean }
@@ -85,7 +89,7 @@ export type MoteChatGeneration = {
   createdAt: number
   lastActivityAt: number
 }
-export type MoteChatHistoryInput = { target: MoteChatTarget; actor?: ConnectionActor; conversationKind?: 'group'; cursor?: string; limit?: number }
+export type MoteChatHistoryInput = { target: MoteChatTarget; actor?: ConnectionActor; conversationKind?: 'group'; group?: Pick<MoteGroupPolicyScope, 'application' | 'externalConversationId'>; cursor?: string; limit?: number }
 export type MoteChatHistoryPage = { generations: MoteChatGeneration[]; next: string | null }
 export type MoteChatAudienceInput = { target: MoteChatTarget; cursor?: string; limit?: number }
 export type MoteChatAudiencePage = { people: MoteChatPerson[]; next: string | null }

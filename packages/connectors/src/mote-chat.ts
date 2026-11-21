@@ -10,7 +10,7 @@ import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import type { MoteMainReader } from '@agentmux/core/mote-dialogue'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import { sameMotePreferencesTarget } from '@agentmux/core/mote-preferences'
-import { MOTE_CHAT_UNREVIEWED_BOUND, moteChatGroupsEnabled, parseMoteChatConfiguration, parseMoteChatParams, parseMoteChatPerson, parseMoteChatResult,
+import { MOTE_CHAT_UNREVIEWED_BOUND, moteChatGroupLaneKey, moteChatGroupsEnabled, parseMoteChatConfiguration, parseMoteChatParams, parseMoteChatPerson, parseMoteChatResult,
   type MoteChatReplyInput, type MoteChatReplyOperation, type MoteChatAllocate, type MoteChatAudienceInput, type MoteChatCallContext, type MoteChatConfiguration, type MoteChatConfigure, type MoteChatEvent, type MoteChatEventsInput,
   type MoteChatDiagnosisInput, type MoteChatGeneration, type MoteChatHistoryInput, type MoteChatInspect, type MoteChatOperation, type MoteChatPort, type MoteChatReviewInput, type MoteChatTarget } from '@agentmux/core/mote-chat'
 import { parseConnectionActor, parseConnectionGrant, parseRoomBinding, type ConnectionActor, type ConnectionEffectiveGrant, type ConnectionIngressMessage,
@@ -67,7 +67,6 @@ function dedicatedCreation(prepared: MoteChatPreparedLaunch): void {
 }
 const personKey = (spaceId: string, actor: ConnectionActor) => encode([spaceId, connectionApplicationScope(actor.application), actor.application.appId, actor.idType, actor.userId])
 const laneKey = (spaceId: string, incoming: Pick<MoteChatIncoming, 'application' | 'externalConversationId' | 'actor'>) => encode([spaceId, connectionApplicationScope(incoming.application), incoming.application.appId, incoming.externalConversationId, incoming.actor.idType, incoming.actor.userId])
-const groupLaneKey = (spaceId: string, incoming: Pick<ConnectionIngressMessage, 'application' | 'externalConversationId'>) => encode([spaceId, 'group', connectionApplicationScope(incoming.application), incoming.application.appId, incoming.externalConversationId])
 const management = (context?: MoteChatCallContext) => {
   if (context?.actor.kind === 'agent') fail('CONTROL_PERMISSION_DENIED', 'Mote chat configuration and audience management require the original human or device. Chat history remains available to its own Agent.')
 }
@@ -269,10 +268,10 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
   }
   async history(value: MoteChatHistoryInput, context?: MoteChatCallContext) {
     const input = parseMoteChatParams('space.mote.chat.history', value); await context?.assertCurrent?.(); this.exact(input.target)
-    let lane: string | undefined
+    let lane = input.group ? moteChatGroupLaneKey(input.target.spaceId, input.group) : undefined
     if (context?.actor.kind === 'agent') {
       const source = this.store.generationBySession(context.actor.id)
-      if (!source || !sameMotePreferencesTarget(source.generation.target, input.target) || source.generation.conversationKind !== input.conversationKind || input.actor && !same(input.actor, source.generation.actor)) fail('CONTROL_PERMISSION_DENIED', 'An Agent may read only its exact original Mote chat lane.')
+      if (!source || source.generation.executionHostId !== context.agentHostId || !sameMotePreferencesTarget(source.generation.target, input.target) || source.generation.conversationKind !== input.conversationKind || input.actor && !same(input.actor, source.generation.actor) || lane !== undefined && source.laneKey !== lane) fail('CONTROL_PERMISSION_DENIED', 'An Agent may read only its exact original Mote chat lane.')
       lane = source.laneKey
     }
     const scope = ['history', input.target, input.actor ?? null, lane ?? null, ...(input.conversationKind ? [input.conversationKind] : [])], before = position(scope, input.cursor, Number.MAX_SAFE_INTEGER) as number
@@ -368,12 +367,12 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
     if (!this.options.ordinaryAudience || this.options.ordinaryAudience(input)) return undefined
     const config = this.store.route(input.application, 'group')
     return config ? { spaceId: config.target.spaceId, configurationRevision: config.revision,
-      mode: this.store.groupPolicy(groupLaneKey(config.target.spaceId, input))?.mode ?? 'mention' } : undefined
+      mode: this.store.groupPolicy(moteChatGroupLaneKey(config.target.spaceId, input))?.mode ?? 'mention' } : undefined
   }
   async groupPolicy(value: MoteGroupPolicyInput, context: MoteChatCallContext): Promise<MoteGroupPolicy> {
     management(context)
     const input = parseMoteChatParams('space.mote.chat.group-policy', value), { save, ...scope } = input
-    const lane = groupLaneKey(scope.target.spaceId, scope), intent = encode({ input, actor: context.actor })
+    const lane = moteChatGroupLaneKey(scope.target.spaceId, scope), intent = encode({ input, actor: context.actor })
     await this.options.assertTarget(scope.target); await context.assertCurrent?.()
     return this.store.transaction(() => {
       const retained = save ? this.store.groupPolicyOperation(save.operationId) : null
@@ -436,7 +435,7 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       return await this.ready(saved.generationId)
     }
     await this.options.assertTarget(original.target)
-    const key = groupLaneKey(original.target.spaceId, incoming), previous = this.store.latest(key)
+    const key = moteChatGroupLaneKey(original.target.spaceId, incoming), previous = this.store.latest(key)
     let retired: string | undefined, prepared: RoomBinding | undefined
     if (previous?.generation.phase === 'ready') {
       try { prepared = await this.ready(previous.generation.generationId) }
