@@ -365,7 +365,9 @@ function convertMessageRow(row: MessageRow): NativeHistoryItem<string> {
 /**
  * Reads bounded chronological history pages directly from Hermes canonical SQLite state.db.
  */
-export function createHermesNativeHistory({ AgentMuxError, SESSION_HISTORY_MAX_PAGE_BYTES, resolveHermesHome }: NativeSqliteHistoryServices & { resolveHermesHome(env: Readonly<NodeJS.ProcessEnv>): string }) {
+export function createHermesNativeHistory({ AgentMuxError, SESSION_HISTORY_MAX_PAGE_BYTES, resolveHermesHome }: NativeSqliteHistoryServices & {
+  resolveHermesHome(env: Readonly<NodeJS.ProcessEnv>, workspacePath: string): string
+}) {
   return async function readHermesSessionHistoryPage(
     context: NativeSqliteHistoryContext
   ): Promise<NativeSqliteHistoryPage> {
@@ -374,7 +376,7 @@ export function createHermesNativeHistory({ AgentMuxError, SESSION_HISTORY_MAX_P
     // 1. Resolve canonical database path
     const dbPath = context.transcriptPath && isAbsolute(context.transcriptPath)
       ? resolve(context.transcriptPath)
-      : join(resolveHermesHome(context.env), 'state.db')
+      : join(resolveHermesHome(context.env, context.workspacePath), 'state.db')
 
     // 2. Stat database file to verify physical existence and inode identity
     let fileStat
