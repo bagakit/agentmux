@@ -2,8 +2,20 @@
 // Copyright (c) 2025-present Mohamed Boudra). Modified for native v3 JSONL and exact ordered resources.
 // Branch semantics follow Pi 0.84.3 SessionManager._buildIndex/getBranch (ccfe79ed, MIT):
 // last durable entry, parent traversal, including history before compaction; no mutating loader.
+import { realpath } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import type { NativeJsonlHistoryReader, NativeJsonlHistoryServices, NativeHistoryItem, NativeHistoryPart,
   NativeHistoryTarget } from '../jsonl-history-services.js'
+
+/** Pi reports its physical cwd. A symlink spelling must identify the same execution directory. */
+export async function matchesPiWorkspace(recorded: unknown, workspace: string): Promise<boolean> {
+  if (typeof recorded !== 'string' || !isAbsolute(recorded) || !isAbsolute(workspace)) return false
+  if (recorded === workspace) return true
+  try {
+    const [reportedDirectory, executionDirectory] = await Promise.all([realpath(recorded), realpath(workspace)])
+    return reportedDirectory === executionDirectory
+  } catch { return false }
+}
 
 type HistoryContext = NativeHistoryTarget & { workspacePath: string; limit: number }
 type PiHistoryReader<Text, Item> = NativeJsonlHistoryReader<Text, Item> & {
@@ -112,7 +124,7 @@ export function createPiNativeHistory<Text extends { length: number }, Context e
     context: Pick<Context, 'source' | 'workspacePath'>): Promise<void> {
     const header = await reader.readFirst()
     if (header?.type !== 'session' || header.version !== 3 || header.id !== context.source.nativeSessionId ||
-        header.cwd !== context.workspacePath) {
+        !await matchesPiWorkspace(header.cwd, context.workspacePath)) {
       throw new AgentMuxError('Pi requires this native Session\'s v3 transcript and workspace.', 'AGENT_SESSION_HISTORY_SOURCE_CHANGED')
     }
   }
