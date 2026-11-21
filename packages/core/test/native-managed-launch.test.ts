@@ -52,12 +52,14 @@ it.runIf(process.platform === 'darwin')('keeps unsupported argv/version and unqu
   for (const args of [['--add-dir', _historyFixturePath("original/workspace")], ['agents'], ['exec', 'original prompt'], ['--unknown-flag']]) {
     const unsupported = { ...plan, args }; expect(await prepareCodexManagedLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({ plan: unsupported })
   }
-  const old = await command('codex-cli 0.162.0'), unsupported = { ...plan, command: old.path }
-  expect(await prepareCodexManagedLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({ plan: unsupported })
+  for (const version of ['0.162.0', '0.172.1']) {
+    const executable = await command('codex-cli ' + version), unsupported = { ...plan, command: executable.path }
+    expect(await prepareCodexManagedLaunch(unsupported, 'original-lifecycle', { kind: 'create' })).toEqual({ plan: unsupported })
+  }
 })
 
-it.runIf(process.platform === 'darwin')('qualifies Codex 0.171 prompted creation without stranding empty terminal launches', async () => {
-  const f = await command('codex-cli 0.171.0')
+it.runIf(process.platform === 'darwin').each(['0.171.0', '0.172.0'])('qualifies Codex %s prompted creation without stranding empty terminal launches', async version => {
+  const f = await command('codex-cli ' + version)
   const plan = { command: f.path, args: ['--sandbox', 'read-only'], env: {} }
   expect(await prepareCodexManagedLaunch(plan, 'empty', { kind: 'create' })).toEqual({ plan })
   const prompt = 'Original prompt'
