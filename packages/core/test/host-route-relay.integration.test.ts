@@ -1,11 +1,11 @@
 import { afterEach, expect, it } from 'vitest'
 import { join } from 'node:path'
-import { exportPublicKey } from '@agentmux/relay/e2ee'
-import { createRelayMeshIdentity, startRelayGateway } from '@agentmux/relay/gateway'
 import { connectAgentMuxRpc } from '../src/public-rpc-client.js'
 import { loadOrCreateRelayKeyPair } from '../src/rpc-relay-keypair.js'
 import { headlessFixture, until } from './helpers/headless-runtime-fixture.js'
 import type { HostRouteGrant } from '../src/host-route.js'
+import { runCompiledObjectCli } from './helpers/object-cli-rpc.js'
+import { originalGateway } from './helpers/host-route-relay-fixture.js'
 
 const cleanup: Array<() => Promise<void> | void> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose() })
@@ -21,35 +21,9 @@ async function originalCore() {
   return { scope, rpc }
 }
 
-type CoreFixture = Awaited<ReturnType<typeof originalCore>>
-const relayClientKey = async ({ scope }: CoreFixture) => exportPublicKey((await loadOrCreateRelayKeyPair(join(scope.env.HOME!, '.agentmux', 'relay-client-keypair.json'))).publicKey)
-
-async function originalGateway(receivers: CoreFixture[]) {
-  const identity = { ...createRelayMeshIdentity(), epoch: 1 }
-  const settings = await Promise.all(receivers.map(({ rpc }) => until(() => rpc.call('settings.mesh.inspect', {}), value => value.identity !== null, 'receiver Mesh identity')))
-  const peers = settings.map(value => ({ peerId: value.identity!.peerId, endpoints: [] }))
-  const members = [identity, ...settings.map(value => value.identity!)].map(({ peerId, publicKey }) => ({ peerId, publicKey }))
-  const networkId = 'original-route-relay-network'
-  const gateway = await startRelayGateway({ host: '127.0.0.1', port: 0, publishers: [], mesh: { networkId, identity, members, peers } })
-  cleanup.push(() => gateway.stop())
-  const relay = { endpoint: `127.0.0.1:${gateway.port}`, useTls: false }
-  return async (receiver: CoreFixture, client: CoreFixture) => {
-    const original = settings[receivers.indexOf(receiver)]!
-    await receiver.rpc.call('settings.mesh.configure', { expectedRevision: original.revision, operationId: 'adopt-receiver-mesh', configuration: {
-      ...original.configuration, role: 'participant', networkId, members, peers: [{ peerId: identity.peerId, endpoints: [relay] }],
-      endpointAccess: { allowedClientKeys: [await relayClientKey(client)] },
-    } })
-    const published = await until(() => receiver.rpc.call('mesh.inspect', {}), value => value.endpoint.state === 'available', 'receiver business endpoint')
-    if (published.endpoint.state !== 'available') throw Error('Original receiver did not publish')
-    const offer = { ...published.endpoint.offer, relay }
-    await until(() => gateway.resolvePublisher(offer.serverId), Boolean, 'original gateway publisher')
-    return offer
-  }
-}
-
 it('persists an authenticated Relay edge and uses it for signed calls and readers on the original Core', async () => {
   const source = await originalCore(), receiver = await originalCore()
-  const publish = await originalGateway([receiver]), offer = await publish(receiver, source)
+  const publish = await originalGateway([receiver], cleanup), offer = await publish(receiver, source)
 
   const { identity: sourceIdentity, actor } = await source.rpc.call('route.choices', {})
   expect((await source.rpc.call('route.edges', {})).edges).toEqual([])
@@ -109,9 +83,48 @@ it('persists an authenticated Relay edge and uses it for signed calls and reader
   expect((await receiver.rpc.call('runtime.owner.identity', {})).owner).toEqual(owner)
 })
 
+it('reads published Node resources over a saved Relay edge without a delegated route or an SSH Host', async () => {
+  const source = await originalCore(), receiver = await originalCore()
+  const publish = await originalGateway([source, receiver], cleanup)
+  const offer = await publish(receiver, source)
+  const reverse = await publish(source, receiver)
+  const target = await receiver.rpc.call('route.identity', {})
+  const edge = { edgeId: 'machine-reader', label: 'Original machine', target, offer }
+  const read = { relayEdgeId: edge.edgeId, expectedRuntimeId: target.runtimeId }
+  const configure = async (next: typeof edge) => source.rpc.call('route.configure', {
+    expectedRevision: (await source.rpc.call('route.inspect', {})).revision,
+    operationId: 'save-reader-' + next.target.publicKey,
+    configuration: { routes: [], grants: [], relayEdges: [next] },
+  })
+  await configure(edge)
+  const withheld = await source.rpc.call('node.resources', read)
+  expect(withheld).toMatchObject({ status: 'withheld', node: { runtimeId: target.runtimeId } })
+  expect(withheld).not.toHaveProperty('sample')
+  const policy = await receiver.rpc.call('settings.node.inspect', {})
+  await receiver.rpc.call('settings.node.configure', { expectedRevision: policy.policyRevision, operationId: 'share-fixture-machine',
+    policy: { ...policy.policy, shareResources: true } })
+  const cli = await runCompiledObjectCli(['--endpoint', 'unix:' + source.scope.socketPath, 'node', 'resources',
+    '--relay-edge', edge.edgeId, '--expected-runtime', target.runtimeId], source.scope.env)
+  expect(cli.code, cli.stderr || cli.stdout).toBe(0)
+  expect(JSON.parse(cli.stdout)).toMatchObject({ result: { status: 'available', node: { runtimeId: target.runtimeId },
+    sample: { processId: receiver.scope.owner.processId } } })
+
+  const device = await connectAgentMuxRpc({ endpoint: { transport: 'relay', offer: reverse },
+    relayKeyPair: await loadOrCreateRelayKeyPair(join(receiver.scope.env.HOME!, '.agentmux', 'relay-client-keypair.json')) })
+  cleanup.push(() => device.dispose())
+  expect((await device.call('runtime.owner.identity', {})).owner.runtimeId).toBe(source.scope.owner.runtimeId)
+  await expect(device.call('node.resources', read)).rejects.toMatchObject({ code: 'HOST_ROUTE_ACTOR_REQUIRED' })
+  const sourceIdentity = await source.rpc.call('route.identity', {})
+  const wrongPin = await configure({ ...edge, target: { ...sourceIdentity, runtimeId: target.runtimeId } })
+  await expect(source.rpc.call('node.resources', read)).rejects.toMatchObject({ code: 'HOST_ROUTE_TARGET_MISMATCH' })
+  await source.rpc.call('route.configure', { expectedRevision: wrongPin.settings.revision, operationId: 'remove-machine-reader',
+    configuration: { routes: [], grants: [], relayEdges: [] } })
+  await expect(source.rpc.call('node.resources', read)).rejects.toMatchObject({ code: 'HOST_ROUTE_EDGE_UNAVAILABLE' })
+}, 60_000)
+
 it('a transit Core uses its own Relay edge while preserving the exact original actor on both receiving Cores', async () => {
   const source = await originalCore(), transit = await originalCore(), receiver = await originalCore()
-  const publish = await originalGateway([transit, receiver])
+  const publish = await originalGateway([transit, receiver], cleanup)
   const transitOffer = await publish(transit, source), receiverOffer = await publish(receiver, transit)
   const { identity, actor } = await source.rpc.call('route.choices', {})
   const transitIdentity = await transit.rpc.call('route.identity', {}), target = await receiver.rpc.call('route.identity', {})

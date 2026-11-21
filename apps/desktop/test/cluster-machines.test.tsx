@@ -105,6 +105,55 @@ it('the production SettingsPanel reveals and focuses the actual Machines discove
  expect(dom.container.querySelector('[data-settings-field="mesh-machines"]')?.closest('[hidden]')).toBeNull()
 })
 
+it('the Settings overview reads saved Relay edges and keeps the original Host row after a direct read fails', async () => {
+  useAppStore.setState({ config: { ...composerConfig, hosts } })
+  const f = instrument()
+  f.owner.mockImplementation(async target => {
+    if (target.hostId === 'farm') throw Error('Saved Host unavailable')
+    return reply(target.hostId, 1) as never
+  })
+  const relayResources = { node: node('farm'), policyRevision: 'policy-original', status: 'withheld' } as const
+  f.call.mockImplementation(async (method, input) => {
+    if (method === 'node.resources' && 'relayEdgeId' in input) return relayResources as never
+    if ('hostId' in input && input.hostId === 'farm') throw Error('Saved Host unavailable')
+    return relayResources as never
+  })
+  const identity = { runtimeId: 'local-runtime', publicKey: 'local-key', fingerprint: 'local-fingerprint' }
+  const edges = vi.spyOn(api.hostRoutes, 'call').mockResolvedValue({
+    identity, actor: { source: identity, kind: 'user', id: 'owner' }, observedAt: 1,
+    edges: [{ edgeId: 'farm-relay', kind: 'relay', label: 'Same farm over Relay', runtimeId: 'farm-runtime' }]
+  })
+  await dom.render(<SettingsPanel onClose={vi.fn()} initialSection="hosts" />)
+  await settle(() => dom.container.querySelector('[data-cluster-host="farm"]')?.textContent?.includes('Relay connected') ?? false)
+  expect(edges).toHaveBeenCalledWith({ hostId: 'local' }, 'route.edges', {}, expect.any(AbortSignal))
+  expect(f.call).toHaveBeenCalledWith('node.resources', { relayEdgeId: 'farm-relay', expectedRuntimeId: 'farm-runtime' }, expect.any(AbortSignal))
+  expect(dom.container.querySelector('[data-cluster-host="farm"]')?.textContent).toContain('Not shared')
+  expect(dom.container.querySelectorAll('article.cluster-machine')).toHaveLength(2)
+})
+
+it('an unbound same-name Host stays separate from a saved Relay route', async () => {
+  const f = instrument()
+  f.call.mockImplementation(async (method, input) => {
+    if (method === 'node.inspect') throw Error('No original Host Runtime')
+    if (method === 'node.resources' && 'relayEdgeId' in input) return { node: node('farm'), policyRevision: 'policy-original', status: 'withheld' } as never
+    throw Error('Unexpected Machine resource read')
+  })
+  await dom.render(<ClusterMachinesPane active reachableRelay hosts={[{ id: 'farm', kind: 'ssh', label: 'Same name', hostname: 'farm.internal' }]}
+    relayEdges={[{ kind: 'relay', edgeId: 'saved-relay', runtimeId: 'farm-runtime', label: 'Same name' }]} />)
+  await settle(() => dom.container.textContent?.includes('Not shared') ?? false)
+  expect(dom.container.querySelectorAll('article.cluster-machine')).toHaveLength(2)
+  expect(dom.container.querySelector('[data-cluster-host="farm"]')?.textContent).toContain('Read unavailable')
+  expect(f.call).toHaveBeenCalledWith('node.resources', { relayEdgeId: 'saved-relay', expectedRuntimeId: 'farm-runtime' }, expect.any(AbortSignal))
+})
+
+it('a discovered endpoint with no saved connection explains the missing access without starting reads', async () => {
+  const f = instrument()
+  await dom.render(<ClusterMachinesPane hosts={[]} active reachableRelay />)
+  expect(dom.container.textContent).toContain('Resource sampling needs a saved, approved Relay connection.')
+  expect(f.call).not.toHaveBeenCalled()
+  expect(f.owner).not.toHaveBeenCalled()
+})
+
 it('opens the Mesh home without sampling machines below the viewport', async () => {
   const reads = instrument()
   let visible: (() => void) | undefined

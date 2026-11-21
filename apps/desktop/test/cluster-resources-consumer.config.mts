@@ -8,6 +8,7 @@ mkdirSync(directory, { recursive: true })
 const mutant = process.env.AGENTMUX_CLUSTER_RESOURCE_MUTANT
 const edits: Record<string, [string, string, string]> = {
   'wrong-private-runtime': ['apps/desktop/src/renderer/src/lib/node-publishing-client.ts', 'preload.owner(target, method, params,', "preload.owner({ ...target, expectedRuntimeId: 'not-the-original-runtime' }, method, params,"],
+  'drop-relay-carrier': ['apps/desktop/src/renderer/src/components/settings/cluster-resource-observation.ts', 'if (!relay) throw cause', 'throw cause'],
   'drop-source-binding': ['apps/desktop/src/renderer/src/components/settings/cluster-resource-observation.ts', "if (reply.node.runtimeId !== runtimeId || reply.status === 'available' && (reply.sample.node.runtimeId !== reply.node.runtimeId || reply.sample.node.ownerInstanceId !== reply.node.ownerInstanceId || reply.sample.policyRevision !== reply.policyRevision))", 'if (false)']
 }
 if (mutant && !edits[mutant]) throw Error('Unknown actual Cluster resource mutant')

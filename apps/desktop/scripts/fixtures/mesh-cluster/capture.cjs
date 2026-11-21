@@ -24,6 +24,26 @@ app.whenReady().then(async()=>{try{
  const pathVisibility=async name=>{const value=await evaluate("(()=>{const c=document.querySelector('.mesh-explorer__canvas').getBoundingClientRect();return Array.from(document.querySelectorAll('.react-flow__node')).filter(e=>e.querySelector('[data-on-path]')).map(e=>{const r=e.getBoundingClientRect();return {id:e.dataset.id,inside:r.left>=c.left-1&&r.right<=c.right+1&&r.top>=c.top-1&&r.bottom<=c.bottom+1}})})()");assert.ok(value.length>=3&&value.every(e=>e.inside),'the selected '+name+' must be fully visible beside the inspector');receipt.pathVisibility??={};receipt.pathVisibility[name]=value}
  const top=()=>evaluate("document.querySelector('[data-settings-pane]:not([hidden])').scrollTop=0")
  await fs.mkdir(output,{recursive:true})
+ if (scope === 'relay-machines') {
+  await window.loadURL(url+'?scenario=relay-machines')
+  await nav('mesh-machines')
+  const status = id => '[data-cluster-host="' + id + '"] .cluster-machine-state[data-state="observed"]'
+  await wait(status('studio')); await wait(status('private'))
+  await wait('.cluster-machines-actions button:first-of-type:not(:disabled)')
+  for (const [id, state] of [['studio', 'Sampled'], ['private', 'Not shared']]) {
+   assert.equal(await evaluate('document.querySelector('+JSON.stringify(status(id))+').textContent'), state)
+   const identity = '[data-cluster-host="' + id + '"] .cluster-machine-identity'
+   assert.ok(await evaluate('document.querySelector('+JSON.stringify(identity)+').textContent.includes("Relay connected")'))
+  }
+  await frame('relay-machines-wide-dark')
+  await evaluate('meshFixture.theme("light")')
+  window.setContentSize(560,950)
+  await evaluate("document.querySelector('[data-cluster-host=studio]').scrollIntoView({block:'start'})")
+  await frame('relay-machines-narrow-light')
+  assert.equal(Object.values(receipt.frameOverflow).some(Boolean),false)
+  receipt.passed=true
+  return
+ }
  if (scope === 'ip-location') {
   await window.loadURL(url+'?scenario=ip-location')
   await wait('[data-geographic-point="saved:client"][data-approximate]')

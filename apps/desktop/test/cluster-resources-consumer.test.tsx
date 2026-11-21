@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { access, mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { NodeResources } from '@agentmux/core/node-publishing'
+import type { HostRouteEdge } from '@agentmux/core/host-route'
 import { api } from '../src/renderer/src/lib/api.js'
 import { ClusterMachinesPane } from '../src/renderer/src/components/settings/ClusterMachinesPane.js'
 import { nodeTrendPoints } from '../src/renderer/src/components/settings/node-resource-view.js'
@@ -27,7 +28,8 @@ afterEach(async ({ task }) => {
   const processes = pids.splice(0).map(pid => ({ pid, exited: !alive(pid) }))
   if (rootFacts.some(root => !root.absent) || processes.some(process => !process.exited)) errors.push(Error('Private Cluster resource processes remain'))
   await mkdir(directory, { recursive: true })
-  await writeFile(join(directory, task.name.startsWith('rejects') ? 'foreign-consumer.json' : 'resources-consumer.json'), JSON.stringify({ test: task.name, facts: facts.splice(0), cleanup: { roots: rootFacts, processes, errors: errors.map(String) } }, null, 2) + '\n')
+  const receipt = task.name.startsWith('rejects') ? 'foreign-consumer.json' : task.name.startsWith('Relay') ? 'relay-consumer.json' : 'resources-consumer.json'
+  await writeFile(join(directory, receipt), JSON.stringify({ test: task.name, facts: facts.splice(0), cleanup: { roots: rootFacts, processes, errors: errors.map(String) } }, null, 2) + '\n')
   if (errors.length) throw new AggregateError(errors, 'Private Cluster resource cleanup')
 })
 async function fixture() {
@@ -41,7 +43,9 @@ async function fixture() {
 }
 const card = (id: string) => container.querySelector<HTMLElement>(`[data-cluster-host="${id}"]`)!
 const state = (id: string) => card(id)?.querySelector('.cluster-machine-state')?.textContent
-const render = async (f: Awaited<ReturnType<typeof fixture>>, active = true) => { await act(async () => root.render(createElement(ClusterMachinesPane, { hosts: f.hosts, active }))) }
+const render = async (f: Awaited<ReturnType<typeof fixture>>, active = true, relayEdges?: HostRouteEdge[]) => {
+  await act(async () => root.render(createElement(ClusterMachinesPane, { hosts: f.hosts, active, ...(relayEdges ? { relayEdges } : {}) })))
+}
 const settled = async () => { await vi.waitFor(() => expect(container.querySelector<HTMLButtonElement>('.cluster-machines-heading button')?.disabled).toBe(false), { timeout: 20000, interval: 40 }) }
 const refresh = async (id: string) => { await act(async () => card(id).querySelector<HTMLButtonElement>('.cluster-machine-footer button')!.click()); await settled() }
 function measurements(f: Awaited<ReturnType<typeof fixture>>, hostId: string, method: string): Array<Extract<NodeResources, { status: 'available' }>> {
@@ -53,6 +57,33 @@ function measurements(f: Awaited<ReturnType<typeof fixture>>, hostId: string, me
 function cliResult(value: { code: number | null; stdout: string; stderr: string }): NodeResources {
   expect(value.code, value.stderr || value.stdout).toBe(0); return JSON.parse(value.stdout).result as NodeResources
 }
+
+it('Relay keeps the same Machines row readable when SSH fails and respects the original resource policy', async () => {
+  const f = await fixture()
+  const edges = await f.saveRelayEdge()
+  const target = f.originals[1]!.owner
+  await f.setupPublication(true)
+  f.disconnectSavedHost()
+  await render(f, true, edges)
+  await settled()
+  expect(container.querySelectorAll('article.cluster-machine')).toHaveLength(2)
+  expect(state('local')).toBe('Sampled')
+  expect(state('published-device')).toBe('Sampled')
+  expect(card('published-device').textContent).toContain('Relay connected')
+  expect(card('published-device').textContent).toContain(String(target.processId))
+  const reads = measurements(f, 'local', 'node.resources')
+  expect(reads).toHaveLength(2)
+  for (const reply of reads) expect(reply).toMatchObject({ node: { runtimeId: target.runtimeId }, sample: { processId: target.processId } })
+  expect(f.calls.filter(call => call.hostId === 'published-device' && call.method === 'node.resources')).toMatchObject([{ code: 'CONTROL_UNAVAILABLE' }])
+  const localSamples = measurements(f, 'local', 'settings.node.resources').length
+  await f.setupPublication(false)
+  await refresh('published-device')
+  expect(state('published-device')).toBe('Not shared')
+  expect(card('published-device').textContent).toContain('Relay connected')
+  expect(card('published-device').textContent).not.toContain(String(target.processId))
+  expect(measurements(f, 'local', 'settings.node.resources')).toHaveLength(localSamples)
+  facts.push({ target, reads, desktopSocket: f.desktop.path, sharingWithdrawn: true })
+}, 90000)
 
 it('Machines consume real private and published Core OS samples through Renderer Main and the saved original carriers; CLI and withdrawal agree', async () => {
   const f = await fixture(); await f.setupPublication(true)

@@ -5,6 +5,7 @@ import { AgentMuxControlServer, AgentMuxFileAgentSessionStore, connectAgentMuxRp
   type AgentMuxRpcCallContext, type AgentMuxRpcMethod, type AgentMuxRpcParams, type AgentMuxRpcResult, type AgentMuxRuntimeFence } from '@agentmux/core'
 import type { NodePublishingMethod, NodePublishingParams, NodePublishingResults } from '@agentmux/core/node-publishing'
 import { headlessFixture } from '../../../../packages/core/test/helpers/headless-runtime-fixture.js'
+import { originalGateway } from '../../../../packages/core/test/helpers/host-route-relay-fixture.js'
 import { objectCliEnvironment, runCompiledObjectCli } from '../../../../packages/core/test/helpers/object-cli-rpc.js'
 import { RuntimeController } from '../../src/main/runtime-controller.js'
 import { registerNodePublishingIpc } from '../../src/main/node-publishing-ipc.js'
@@ -33,6 +34,7 @@ export async function clusterResourceFixture() {
     releases.push(() => device.dispose())
     const transports = [users[0]!, device]
     const hostIds = ['local', 'published-device']
+    let savedHostAvailable = true
     const carriers = await Promise.all(transports.map(async (rpc, index) => {
       const hostId = hostIds[index]!
       const carrier = await connectHostedAgentMux({ rpc, expectedRuntimeId: originals[index]!.owner.runtimeId,
@@ -40,6 +42,7 @@ export async function clusterResourceFixture() {
           const fence = expectedOwner ?? context.runtimeFence
           const call: ClusterResourceCall = { hostId, method, params, ...(fence ? { runtimeFence: fence } : {}) }; calls.push(call)
           try {
+            if (index === 1 && !savedHostAvailable) throw Object.assign(new Error('The original SSH route is unavailable.'), { code: 'CONTROL_UNAVAILABLE' })
             const result = await rpc.call(method, params, { ...(context.signal ? { signal: context.signal } : {}), ...(context.caller ? { credentials: context.caller } : {}), ...(fence ? { runtimeFence: fence } : {}) })
             call.result = result
             return result
@@ -100,6 +103,16 @@ export async function clusterResourceFixture() {
       const current = await users[1]!.call('settings.node.inspect', {})
       return await users[1]!.call('settings.node.configure', { expectedRevision: current.policyRevision, operationId: 'cluster-publication-' + (shareResources ? 'enabled' : 'withheld'), policy: { ...current.policy, alias: 'published-original-node', shareResources } })
     }
+    async function saveRelayEdge() {
+      const source = { scope: privateA, rpc: users[0]! }, receiver = { scope: publishedB, rpc: users[1]! }
+      const publish = await originalGateway([receiver], releases)
+      const offer = await publish(receiver, source)
+      const target = await receiver.rpc.call('route.identity', {})
+      const original = await source.rpc.call('route.inspect', {})
+      await source.rpc.call('route.configure', { expectedRevision: original.revision, operationId: 'save-machine-relay',
+        configuration: { routes: [], grants: [], relayEdges: [{ edgeId: 'published-relay', label: 'Original over Relay', target, offer }] } })
+      return (await source.rpc.call('route.edges', {})).edges
+    }
     const env = objectCliEnvironment(privateA.root, { HOME: privateA.env.HOME! })
     const cli = (index: 0 | 1, args: string[]) => runCompiledObjectCli(['--endpoint', 'unix:' + originals[index]!.socketPath, ...args], env, '', 30000)
     const close = async () => {
@@ -107,7 +120,8 @@ export async function clusterResourceFixture() {
       for (const release of releases.splice(0).reverse()) try { await release() } catch (error) { errors.push(error) }
       if (errors.length) throw new AggregateError(errors, 'Cluster resource private cleanup')
     }
-    return { originals, users, carriers, runtime, desktop, renderer, calls, hosts, cli, setupPublication, close,
+    return { originals, users, carriers, runtime, desktop, renderer, calls, hosts, cli, setupPublication, saveRelayEdge,
+      disconnectSavedHost() { savedHostAvailable = false }, close,
       async loadedOriginalOwners(): Promise<Array<Array<{ path: string; processId: number; originalSHA256: string; loadedSHA256: string }>>> {
         return await Promise.all(originals.map(async original => (await readFile(join(original.env.AGENTMUX_STATE_DIRECTORY!, 'cluster-resources-owner-loaded.jsonl'), 'utf8')).trim().split('\n').filter(Boolean).map(line => JSON.parse(line))))
       },
