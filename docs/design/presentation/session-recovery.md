@@ -160,7 +160,7 @@ Browser restoring、Agent Terminal attach 和 Terminal restoring 共享 Region �
 
 目的地首层呈现资源选择，默认准确目标直接展示其可用 Agent；展示 Workspace／Group 放在按需展开的 `Show in` 中，切换展示位置保留已选资源。两组菜单各自可搜索、浏览与退出，不把全部资源与展示位置组合成一张长菜单。默认与明确选择的资格沿[接手行为合同](../behavior/session-recovery.md#接手原会话的工作)。
 
-已有 Mote 选择用共享单选控件的身份样式。搜索留在列表上方，行首是原 Mote 头像，名称为主要信息，次行按需显示已确认的简介、归档观察或同名目标的原归属。选择标记放在行尾，同一显示 Workspace／Group 仍归 `Show in`。长名称支持读取全文，正文较短时搜索保持可用、列表在浮层内部滚动。现有 Mote 的选择资格沿[普通 Agent 进入 Mote](../behavior/companions-from-work.md#普通-agent-进入-mote)。
+已有 Mote 选择由 Mote 选择器消费原目录的可选目标，使用共享单选控件的身份样式。搜索留在列表上方，行首是原 Mote 头像，名称为主要信息，次行按需显示已确认的简介、归档观察或同名目标的原归属。选择标记放在行尾，同一显示 Workspace／Group 仍归 `Show in`。长名称支持读取全文，正文较短时搜索保持可用、列表在浮层内部滚动。现有 Mote 的选择资格沿[普通 Agent 进入 Mote](../behavior/companions-from-work.md#普通-agent-进入-mote)。
 
 Agent 详情在原 Source 阅读面呈现接手来源、性质和去向：先读得懂谁从哪里承接到哪里，再按需展开准确身份和原操作；多去向有界分页，未记录、未读取、未知与已创建后关闭分别表达。链接沿原准确对象导航，不暗示点击会创建或恢复 Agent，也不把来源、去向和真实认证创建者混成同一关系。
 
