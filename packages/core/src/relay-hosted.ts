@@ -14,6 +14,7 @@ import { parseAgentMuxRpcDeviceResult } from './public-rpc-device.js'
 import { parseConnectionOffer } from '@agentmux/relay/offer'
 import type { KeyPair } from '@agentmux/relay/e2ee'
 import { createHostedRelayRoutes, type HostedRelayReader, type HostedRelayRouteOptions } from './relay-hosted-routes.js'
+import type { ConnectionFailure } from './remote-transport-observation.js'
 
 type RuntimeSubscription = Parameters<AgentMuxHostedRpcPort['subscribe']>
 type OutputSubscription = Parameters<AgentMuxHostedOutputRpcPort['subscribe']>
@@ -213,10 +214,12 @@ export async function connectRelayHostedClient<P extends AgentMuxHostedSessionPr
 
 /** Open one new Hosted workface using an already paired key and saved offers. */
 export async function openRelayHostedWorkface<P extends AgentMuxHostedSessionProjection = 'full'>(
-  options: Omit<RelayHostedConnection<P>, 'readSameOriginDescription'> & { keyPair: KeyPair }
+  options: Omit<RelayHostedConnection<P>, 'readSameOriginDescription'> & {
+    keyPair: KeyPair; observeOpeningFailures?: (failures: ConnectionFailure<number>[]) => void
+  }
 ) {
   const offer = parseConnectionOffer(options.offer)
-  const routes = createHostedRelayRoutes({ ...options, offer })
+  const routes = createHostedRelayRoutes({ ...options, offer }, options.observeOpeningFailures)
   const opened = await openRelayHostedClient({ ...options, offer }, routes)
   return { ...opened, failures: routes.takeOpeningFailures(), readCurrentWorkface: routes.readCurrentWorkface }
 }

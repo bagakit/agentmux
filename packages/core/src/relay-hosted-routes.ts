@@ -84,7 +84,8 @@ export type HostedRelayRouteOptions = AgentMuxRpcRelayOptions & {
 
 /** Selects only a carrier. The Hosted client retains the consumer, leases and reconnect policy. */
 export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...offer }, readSameOriginDescription,
-  keyPair = generateKeyPair(), createWebSocket }: HostedRelayRouteOptions): Omit<AgentMuxRpcRelayClient, 'open'> & {
+  keyPair = generateKeyPair(), createWebSocket }: HostedRelayRouteOptions,
+  observeOpeningFailures?: (failures: ConnectionFailure<number>[]) => void): Omit<AgentMuxRpcRelayClient, 'open'> & {
     open(request: JSONRPCRequest, onFrame: (frame: unknown) => Error | void,
       onEnd: (error?: Error) => void, signal: AbortSignal, stream: boolean): Promise<HostedRelayReader>
     pinRuntime(runtimeId: string): void
@@ -120,7 +121,13 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
     if (!openingFailures) return
     const candidate = approved.findIndex(value => sameAddress(value, address))
     if (candidate < 0) return
-    openingFailures.set(candidate + ':' + phase, { candidate, phase, outcome })
+    const key = candidate + ':' + phase
+    if (openingFailures.get(key)?.outcome === outcome) return
+    openingFailures.set(key, { candidate, phase, outcome })
+    if (observeOpeningFailures) {
+      try { observeOpeningFailures([...openingFailures.values()].map(failure => ({ ...failure }))) }
+      catch (error) { console.warn('Opening phases could not be reported.', error) }
+    }
   }
   const recordReadFailure = (address: RelayAddress, phase: 'identity' | 'workface-access', error: unknown) => {
     const code = error instanceof AgentMuxError ? error.code : undefined
