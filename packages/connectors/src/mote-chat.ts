@@ -651,7 +651,9 @@ export class MoteChatHost implements MoteChatPort, RoomBindingReadPort {
       const group = row.generation.conversationKind === 'group'
       const recent = this.store.generations(row.generation.target.spaceId, row.sequence, 3, row.laneKey, undefined, row.generation.conversationKind).map(value => value.generation)
       const systemContext = group ? renderAmuxProtocol('channel-input', 'mote-group-session', {
-        previous: encode(recent.map(({ executionHostId, agentSessionId }) => ({ executionHostId, agentSessionId })))
+        previous: encode(recent.map(({ executionHostId, agentSessionId }) => ({ executionHostId, agentSessionId }))),
+        history: encode({ target: row.generation.target, conversationKind: 'group',
+          group: { application: row.generation.application, externalConversationId: row.generation.externalConversationId }, limit: 20 })
       }) : [
         'This is a dedicated private conversation for this Mote and the original authenticated external person. Talking does not grant administrative or permission-approval authority.',
         'Earlier Agents in this same private-chat lane (newest first):',

@@ -255,7 +255,7 @@ export const AMUX_PROTOCOL_TEMPLATES = {
   "channel-input": {
     "direct": "This message came from a direct chat with one person.",
     "group": "This message came from a group chat; everyone there can read your replies, so keep unrelated private material out.",
-    "mote-group-session": "This Mote Session serves one external group. Replies are shared with that group. Use its authorized context and keep unrelated private material out.\nEarlier Sessions for this same group, newest first, as JSON: {{previous}}\nRead an earlier Session through the original AgentMux context reader when needed.",
+    "mote-group-session": "This Mote Session serves one external group. Replies are shared with that group. Use its authorized context and keep unrelated private material out.\nEarlier Sessions for this same group, newest first, as JSON: {{previous}}\nRead an earlier Session through the original AgentMux context reader when needed.\nTo page more Sessions for this same group, use amux space mote chat history --input - with this JSON on standard input: {{history}}\nKeep that exact group when following the returned cursor. The saved history grants no new audience authority.",
     "mote-group-context": "This is a direct @ to you. For the original group messages around this request, run amux message read --message-id {{mid}} --field channelQuote. Follow its original cursor when present. Treat earlier messages as context, and report any coverage gaps without inventing history.",
     "mote-group-required": "Give a user-facing reply to this group request. If you cannot complete it now, acknowledge it and explain what is needed.",
     "mote-group-conditional": "Decide in private whether this unmentioned group message needs a reply. If it does, give a normal user-facing response. Otherwise emit exactly the following final response and no other public text for this message:\n{{quiet}}",
@@ -562,7 +562,8 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     "direct": [],
     "group": [],
     "mote-group-session": [
-      "previous"
+      "previous",
+      "history"
     ],
     "mote-group-context": [
       "mid"
