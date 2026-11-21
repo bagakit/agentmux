@@ -97,6 +97,11 @@ if (resultTask) subscriptionMutations.push(
     filter: 'publishes a result only for the confirmed original reporting Run', name: 'subscription-result-replay-needs-history' }
 )
 if (moteThreadTask) subscriptionMutations.push({
+  file: 'packages/core/src/continuous-progress-scheduler.ts',
+  from: '...(input.createdByAgent ? { createdByAgent: { ...input.createdByAgent } } : {}),',
+  to: '...{},', filter: 'persists the exact authenticated calendar author', name: 'schedule-loses-personal-calendar'
+})
+if (moteThreadTask) subscriptionMutations.push({
   file: 'apps/host/src/mote-schedule-threads.ts', from: "work.thread === 'reuse' ? null : occurrenceAt", to: 'occurrenceAt',
   filter: 'recovers their original Thread', name: 'mote-dedicated-thread-identity'
 })
@@ -294,6 +299,7 @@ try {
   }
   const created = await cli(baseEnv, createAction, originalRequest)
   const schedule = created.result.schedule; assert(schedule.loopId && schedule.revision === 1)
+  assert.equal(schedule.createdByAgent, undefined)
   if (timerTask) {
     assert.equal(schedule.afterMs, 90000); assert.equal(schedule.nextCheckAt, Number(baseEnv.SCHEDULE_PROBE_NOW) + 90000)
     const civil = await cli(baseEnv, 'create', { target: a.target, calendar, prompt: 'saved calendar remains separate', operationId: 'private-calendar-create' })
@@ -301,6 +307,8 @@ try {
   }
   const agentCreated = await managedCli('create',{ target:a.target,...(timerTask ? {afterMs:300000} : {calendar:{...calendar,kind:'once',date:_hygiene_fixtureCivil(12, 1)}}),prompt:'original authenticated agent future message',operationId:'private-agent-schedule-create' })
   const agentSchedule=agentCreated.result.schedule
+  const creator = { hostId: a.target.hostId, agentSessionId: a.target.agentSessionId }
+  assert.deepEqual(agentSchedule.createdByAgent, creator)
   await managedCli('cancel',{scheduleId:agentSchedule.loopId,expectedRevision:1,operationId:'private-agent-schedule-cancel'})
   const { AgentMuxFileAgentSessionStore } = await import(new URL('../../../packages/core/dist/index.js', import.meta.url).href)
   const privateStore = new AgentMuxFileAgentSessionStore(join(state, 'sessions.json'))
@@ -312,6 +320,7 @@ try {
   await stop(owner)
   const overdue = { ...baseEnv, SCHEDULE_PROBE_NOW: String(schedule.nextCheckAt), SCHEDULE_PROBE_DROP_RECEIPT: '1' }
   const b = await boot({ ...overdue, SCHEDULE_PROBE_NOW: String(schedule.nextCheckAt - 1) }); assert.notEqual(a.pid, b.pid); assert.deepEqual(a.target, b.target)
+  assert.deepEqual((await cli(overdue, 'inspect', { scheduleId: agentSchedule.loopId })).result.schedule.createdByAgent, creator)
   assert.equal(b.borrowed, true); assert.equal(a.hostedOwner.runtimeId, b.hostedOwner.runtimeId); assert.notEqual(a.hostedOwner.ownerInstanceId, b.hostedOwner.ownerInstanceId)
   const before = await cli(overdue, 'inspect', { scheduleId: schedule.loopId }); assert.equal(before.result.schedule.nextCheckAt, schedule.nextCheckAt)
   const duplicate = await cli(overdue, createAction, originalRequest); assert.equal(duplicate.result.schedule.nextCheckAt, schedule.nextCheckAt); assert.equal(duplicate.result.schedule.loopId, schedule.loopId)
@@ -473,9 +482,10 @@ try {
       hostId: a.target.hostId, workspaceId: 'private-mote-workspace', workspacePath: workspace } }
     const definition = (await cli(overdue, 'catalog')).result.definitions.find(entry => entry.title === 'DreamingRSI')
     const source = { mote: { target: mote }, definition: definition.reference, timing: { everyMs: 60_000 }, operationId: 'private-mote-subscription' }
-    const { schedule: saved } = (await cli(overdue, 'subscribe', source)).result
+    const { schedule: saved } = (await managedCli('subscribe', source)).result
     assert.equal(saved.moteWork.thread, 'reuse')
     assert.equal(saved.agentSessionId, '')
+    assert.deepEqual(saved.createdByAgent, creator)
     assert.equal(saved.lastMotePublication, undefined)
     assert.deepEqual((await cli(overdue, 'list', { mote })).result.schedules, [saved])
     const inspect = async id => (await cli(overdue, 'inspect', { scheduleId: id })).result.schedule
@@ -512,6 +522,7 @@ try {
     const after = await reach(second)
     assert.equal(after.lastMotePublication.conversationId, first.lastMotePublication.conversationId)
     assert.notEqual(after.lastMotePublication.agentSessionId, first.lastMotePublication.agentSessionId)
+    assert.deepEqual(after.createdByAgent, creator)
     assert.deepEqual((await cli(overdue, 'result read', reference)).result.record, record)
     const { entries } = (await cli(overdue, 'history', { scheduleId: saved.loopId, from: saved.nextCheckAt, to: after.nextCheckAt })).result
     assert.deepEqual(entries.map(entry => entry.agentSessionId), [after.lastMotePublication.agentSessionId, first.lastMotePublication.agentSessionId, first.lastMotePublication.agentSessionId])

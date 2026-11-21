@@ -68,6 +68,20 @@ describe('civil calendar', () => {
 })
 
 describe('original schedule owner', () => {
+  it('persists the exact authenticated calendar author separately from execution', async () => {
+    const h = await owner()
+    const author = { hostId: 'author-host', agentSessionId: 'original-author' }
+    const request = { target, everyMs: 60_000, prompt: 'Review the original work.', operationId: 'author-proof' }
+    expect(() => parseScheduleRpcParams('schedule.create', { ...request, createdByAgent: author })).toThrow()
+    const result = await h.manager.call('schedule.create', request, { scheduleCreator: author })
+    expect(result.schedule).toMatchObject({ ...target, createdByAgent: author })
+    await h.manager.stop()
+    const restored = h.reopen()
+    expect((await restored.call('schedule.inspect', { scheduleId: result.schedule.loopId })).schedule?.createdByAgent).toEqual(author)
+    const again = await restored.call('schedule.create', request)
+    expect(again.schedule.createdByAgent).toEqual(author)
+  })
+
   it('runs Mote schedules without an Agent target and recovers their original Thread', async () => {
     const h = await owner()
     const mote = { spaceId: 'original-mote', zoneId: 'mote-home', expectedResource: {

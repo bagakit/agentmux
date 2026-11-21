@@ -65,6 +65,12 @@ const loops = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(
   } } : {})
 }, undefined, () => readSchedulePlugins(state))
 if (process.env.SCHEDULE_PROBE_MOTE_THREADS === '1') {
+  loops.setMoteWorkOwner({
+    owns: async (work, caller) => work.kind === 'internal' && work.mote.spaceId === 'private-mote' &&
+      work.mote.expectedResource.workspacePath === workspace && caller.agentSessionId === target.agentSessionId,
+    dispatch: async () => { throw new Error('This private fixture only routes internal Mote work.') },
+    readHistory: async () => { throw new Error('This private fixture only reads internal Mote work.') }
+  })
   loops.setMoteScheduleThreads(createMoteScheduleThreads({
     path: join(state, 'mote-schedule-threads.sqlite'),
     client: () => host.client,
