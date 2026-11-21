@@ -2,7 +2,7 @@ import type { NodeResources } from '@agentmux/core/node-publishing'
 import type { HostRouteEdge } from '@agentmux/core/host-route'
 import type { HostConfig } from '../../../../shared/contracts'
 import type { DesktopNodePublishingPort } from '../../../../shared/node-publishing'
-import type { SavedDevice } from './MeshSavedDevices'
+import type { SavedDevice } from './saved-mesh-devices'
 
 type RelaySource = Pick<HostRouteEdge, 'edgeId' | 'label'> & { runtimeId: string }
 export type ClusterMachine = { id: string; label: string; runtimeId?: string; host?: HostConfig; relay?: RelaySource; hosts: HostConfig[]; relays: RelaySource[]; devices: SavedDevice[] }

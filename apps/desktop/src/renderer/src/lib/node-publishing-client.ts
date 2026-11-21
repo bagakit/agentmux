@@ -8,7 +8,8 @@ export function createRendererNodePublishing(preload: AgentMuxPreloadApi['nodePu
     return invoke(context => preload.call(method, params, context), signal)
   }, owner: async (target, method, params, signal) => {
     return invoke(context => preload.owner(target, method, params, context), signal)
-  }, deviceLocation: (link, signal, intent) => invoke(context => preload.deviceLocation(link, context, intent), signal) }
+  }, deviceLocation: (link, signal) => invoke(context => preload.deviceLocation(link, context), signal),
+  readDevice: (request, signal) => invoke(context => preload.readDevice(request, context), signal) }
 }
 type Cancellation = { onAbort: (cancel: () => void) => () => void }
 async function invoke<T>(call: (context?: Cancellation) => Promise<import('../../../shared/contracts').SessionInputOperationResult<T>>, signal?: AbortSignal): Promise<T> {

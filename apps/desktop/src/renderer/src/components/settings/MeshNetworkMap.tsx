@@ -13,7 +13,8 @@ import { MeshGeography, placeGeographicNodes, projectMeshLocation } from './Mesh
 import { MeshPorts, MeshSavedClient, MeshSavedHost, SAVED_CLIENT_ID, SavedConnectionDetails, savedConnectionNodes, savedHostId,
   type SavedClientNode, type SavedHostNode } from './MeshSavedConnections'
 
-import { SavedDeviceNode, SavedDeviceDetails, type DeviceNode, type SavedDevice } from './MeshSavedDevices'
+import { SavedDeviceNode, SavedDeviceDetails, type DeviceNode } from './MeshSavedDevices'
+import type { SavedDevice } from './saved-mesh-devices'
 
 type PeerNode = Node<{ locationHint?: string; peer: MeshTopologyPeer; sharedLocal: boolean; selected: boolean; onPath: boolean; dimmed: boolean; onSelect(id: string): void }, 'meshPeer'>
 type MapNode = PeerNode | SavedHostNode | SavedClientNode | DeviceNode

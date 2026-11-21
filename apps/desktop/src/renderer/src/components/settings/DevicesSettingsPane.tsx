@@ -3,11 +3,10 @@ import { useEffect, useMemo, useState } from 'react'
 import type { HostRouteEdge } from '@agentmux/core/host-route'
 import { api } from '../../lib/api'
 import { MeshDeviceAccess } from './MeshDeviceAccess'
-import { savedMeshDevices } from './MeshSavedDevices'
+import { recordSavedDeviceIdentity, savedMeshDevices, visitSavedDeviceRoutes } from './saved-mesh-devices'
 import { ClusterMachinesPane } from './ClusterMachinesPane'
 import type { SettingsPaneProps } from './settings-catalog'
 import { useAppStore } from '../../store'
-import { observeSavedMeshDevices } from './use-mesh-device-locations'
 import './cluster-settings.css'
 
 export function DevicesSettingsPane({ config, active, onNavigate }: SettingsPaneProps) {
@@ -33,9 +32,16 @@ export function DevicesSettingsPane({ config, active, onNavigate }: SettingsPane
     if (!active || links.saved.length === 0) return
     const controller = new AbortController()
     setPairedChecks(undefined)
-    void observeSavedMeshDevices(links.saved, controller.signal, id => {
-      setPairedChecks(current => new Set(current).add(id))
-    }, 'verify-pairing')
+    void visitSavedDeviceRoutes(links.saved, controller.signal, async (_device, link) => {
+      try {
+        const reply = await api.nodePublishing.readDevice({ link, method: 'node.inspect' }, controller.signal)
+        if (!reply || controller.signal.aborted) return false
+        const id = recordSavedDeviceIdentity(link, reply.node)
+        if (!id) return false
+        setPairedChecks(current => new Set(current).add(id))
+        return true
+      } catch { return false }
+    })
     return () => controller.abort()
   }, [active, links.saved, routeRefresh])
   return <div className="cluster-workspace cluster-devices" data-cluster-page="devices">

@@ -211,8 +211,12 @@ const api: AgentMuxPreloadApi = {
     const release = context?.onAbort?.(() => { void ipcRenderer.invoke('mesh:cancel', token).catch(() => {}) })
     try { return await pending } finally { release?.() }
   } },
-  nodePublishing: { deviceLocation: async (link, context, intent) => {
-    const token = mintObjectId(), pending = ipcRenderer.invoke('nodePublishing:deviceLocation', token, link, intent)
+  nodePublishing: { deviceLocation: async (link, context) => {
+    const token = mintObjectId(), pending = ipcRenderer.invoke('nodePublishing:deviceLocation', token, link)
+    const release = context?.onAbort?.(() => { void ipcRenderer.invoke('nodePublishing:cancel', token).catch(() => {}) })
+    try { return await pending } finally { release?.() }
+  }, readDevice: async (request, context) => {
+    const token = mintObjectId(), pending = ipcRenderer.invoke('nodePublishing:readDevice', token, request)
     const release = context?.onAbort?.(() => { void ipcRenderer.invoke('nodePublishing:cancel', token).catch(() => {}) })
     try { return await pending } finally { release?.() }
   }, call: async (method, params, context) => {

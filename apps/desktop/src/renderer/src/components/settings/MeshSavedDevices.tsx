@@ -1,25 +1,12 @@
 import { useState } from 'react'
 import type { Node, NodeProps } from '@xyflow/react'
 import { Button } from '@agentmux/client-ui/components/Button'
-import { meshDeviceMapId, readMeshDeviceLink, savedDeviceLinkTarget } from '../../../../shared/mesh-device-link'
+import { savedDeviceLinkTarget } from '../../../../shared/mesh-device-link'
 import { api } from '../../lib/api'
 import { MeshPorts } from './MeshSavedConnections'
+import type { SavedDevice } from './saved-mesh-devices'
 
-export type SavedDevice = { id: string; serverId: string; runtimeId?: string; alias?: string; routes: { url: string; gateway: string }[] }
 export type DeviceNode = Node<{ locationHint?: string; device: SavedDevice; selected: boolean; dimmed: boolean; choose(id: string): void }, 'device'>
-
-export function savedMeshDevices(urls: readonly string[], bindings?: Record<string, { runtimeId: string; alias: string }>) {
-  const devices = new Map<string, SavedDevice>()
-  for (const source of urls) {
-    let link: ReturnType<typeof readMeshDeviceLink>
-    try { link = readMeshDeviceLink(source) } catch { continue }
-    const id = meshDeviceMapId(link.offer)
-    const device: SavedDevice = devices.get(id) ?? { id, serverId: link.offer.serverId, ...bindings?.[id], routes: [] }
-    device.routes.push({ url: link.url, gateway: link.offer.relay.endpoint })
-    devices.set(id, device)
-  }
-  return [...devices.values()]
-}
 
 export function SavedDeviceNode({ data }: NodeProps<DeviceNode>) {
   return <><MeshPorts type="target" /><button type="button" className="mesh-explorer-node nopan" data-mesh-device={data.device.serverId}

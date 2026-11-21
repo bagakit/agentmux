@@ -149,6 +149,7 @@ import { observeClientRpcSnapshot } from '@agentmux/host/snapshot-observation'
 import { SessionHistoryObservationOwners } from './session-history-observation.js'
 import { registerNodePublishingIpc } from './node-publishing-ipc.js'
 import { readMeshDeviceLocation } from './mesh-device-location.js'
+import { readMeshDeviceNode } from './mesh-device-node.js'
 import { registerHostRoutesIpc } from './host-routes-ipc.js'
 import { registerHostRuntimeObservationIpc } from './host-runtime-observation-ipc.js'
 import { registerSearchIpc } from './search-ipc.js'
@@ -1136,7 +1137,7 @@ export async function registerIpc(args: {
   const meshReads = registerMeshNetworkIpc({ handle: handleWithEvent, call: callUserRpc, ...(args.meshIdentity ? { separate: args.meshIdentity.call } : {}) })
   handleWithEvent('mesh:openDevice', (_event, target: unknown) => openRemoteViewForDevices(args.runtime, target))
   handleWithEvent('mesh:resolveDeviceLink', (_event, url: string) => resolvePinnedMeshDeviceLink(url))
-  const nodePublishingReads = registerNodePublishingIpc({ handle: handleWithEvent, deviceLocation: readMeshDeviceLocation, call: callUserRpc, owner: (target, method, params, context) => args.runtime.callNodeOwner(target, method, params, context) })
+  const nodePublishingReads = registerNodePublishingIpc({ handle: handleWithEvent, deviceLocation: readMeshDeviceLocation, readDevice: readMeshDeviceNode, call: callUserRpc, owner: (target, method, params, context) => args.runtime.callNodeOwner(target, method, params, context) })
   const hostRouteReads = registerHostRoutesIpc({ handle: handleWithEvent, call: (target, method, params, signal) => args.runtime.callHostRoute(target, method, params, signal) })
   const hostRuntimeReads = registerHostRuntimeObservationIpc({ handle: handleWithEvent,
     call: callUserRpc })

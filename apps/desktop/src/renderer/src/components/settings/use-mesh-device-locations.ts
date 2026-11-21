@@ -1,44 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { HostConfig } from '../../../../shared/contracts'
 import type { MeshDeviceLocation } from '../../../../shared/mesh-map-locations'
-import type { DeviceLocationIntent } from '../../../../shared/node-publishing'
 import type { NodePublishingResults } from '@agentmux/core/node-publishing'
-import { setAuthoredWorkbench, useAppStore } from '../../store'
+import { useAppStore } from '../../store'
 import { api } from '../../lib/api'
 import { clusterHostKey } from './cluster-resource-observation'
 import { SAVED_CLIENT_ID, savedHostId } from './MeshSavedConnections'
-import { savedMeshDevices, type SavedDevice } from './MeshSavedDevices'
+import { visitSavedDeviceRoutes } from './saved-mesh-devices'
 
 type NodeRead = NodePublishingResults['node.location']
-
-/** Each device is independent. Try its saved carriers in order until its original identity is confirmed. */
-export async function observeSavedMeshDevices(links: readonly string[], signal: AbortSignal, onRead?: (id: string, reply: NodeRead) => void,
-  intent?: DeviceLocationIntent) {
-  const devices = savedMeshDevices(links)
-  let next = 0
-  async function read({ id, routes }: SavedDevice) {
-    for (const { url } of routes) {
-      if (signal.aborted) return
-      try {
-        const reply = intent ? await api.nodePublishing.deviceLocation(url, signal, intent) : await api.nodePublishing.deviceLocation(url, signal)
-        if (signal.aborted) return
-        if (!reply) continue
-        const saved = useAppStore.getState().meshDeviceLinks
-        const previous = saved.bindings?.[id], { runtimeId } = reply.node
-        if (!saved.saved.includes(url) || previous && previous.runtimeId !== runtimeId) continue
-        const alias = reply.node.alias || previous?.alias || ''
-        if (!previous || previous.alias !== alias) {
-          setAuthoredWorkbench({ meshDeviceLinks: { ...saved, bindings: { ...saved.bindings, [id]: { runtimeId, alias } } } })
-        }
-        onRead?.(id, reply)
-        return
-      } catch { if (signal.aborted) return }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(devices.length, 3) }, async () => {
-    while (!signal.aborted && next < devices.length) await read(devices[next++]!)
-  }))
-}
 
 function mapPoints(replies: ReadonlyMap<string, NodeRead>, networkId?: string | null) {
   const points = new Map<string, MeshDeviceLocation>()
@@ -97,9 +67,16 @@ export function useMeshDeviceLocations(hosts: readonly HostConfig[], active: boo
       }
     }
     for (let index = 0; index < Math.min(hosts.length, 3); index++) void read()
-    void observeSavedMeshDevices(links, cancel.signal, (id, reply) => {
-      replies.set(id, reply)
-      update()
+    void visitSavedDeviceRoutes(links, cancel.signal, async ({ id }, link) => {
+      try {
+        const reply = await api.nodePublishing.deviceLocation(link, cancel.signal)
+        if (!reply || cancel.signal.aborted) return false
+        const saved = useAppStore.getState().meshDeviceLinks, expected = saved.bindings?.[id]?.runtimeId
+        if (!saved.saved.includes(link) || expected && reply.node.runtimeId !== expected) return false
+        replies.set(id, reply)
+        update()
+        return true
+      } catch { return false }
     })
     return () => cancel.abort()
   }, [active, key, refresh])

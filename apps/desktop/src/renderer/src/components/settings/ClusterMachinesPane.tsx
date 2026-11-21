@@ -9,12 +9,11 @@ import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedContro
 import type { HostConfig } from '../../../../shared/contracts'
 import { savedDeviceLinkTarget, type RemoteViewCandidate, type RemoteViewOpeningResult, type RemoteViewTarget } from '../../../../shared/mesh-device-link'
 import { api } from '../../lib/api'
-import { setAuthoredWorkbench } from '../../store'
 import { connectionFailureLabel, hostConnectionSummary, hostTransportLabel } from '../../lib/host-transport'
 import { HostIcon } from '../HostBadge'
 import { appendNodeSample, nodeTrendPoints, type NodeSampleFrame } from './node-resource-view'
 import { clusterMachineKey, clusterMachines, observeClusterResources, type ClusterMachine, type ClusterResourceRead } from './cluster-resource-observation'
-import type { SavedDevice } from './MeshSavedDevices'
+import { recordSavedDeviceIdentity, type SavedDevice } from './saved-mesh-devices'
 import './cluster-machines.css'
 
 type Row = { key: string; phase: 'queued' | 'reading' | 'observed' | 'unavailable' | 'idle'; read?: ClusterResourceRead; lastSample?: NodeResourceSample | undefined; frames: NodeSampleFrame[]; issue?: string | undefined; completedAt?: number }
@@ -266,15 +265,7 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
     try {
       const receipt = await api.ui.openMeshDevice(original)
       finish(receipt)
-      if (!receipt || 'unavailable' in receipt || !receipt.link) return
-      const usedLink = receipt.link
-      const linkedDevice = machine.devices.find(saved => saved.routes.some(route => route.url === usedLink))
-      if (!linkedDevice) return
-      setAuthoredWorkbench(state => {
-        const links = state.meshDeviceLinks
-        if (!links.saved.includes(usedLink) || links.bindings?.[linkedDevice.id]) return state
-        return { meshDeviceLinks: { ...links, bindings: { ...links.bindings, [linkedDevice.id]: { runtimeId: receipt.runtimeId, alias: linkedDevice.alias ?? '' } } } }
-      })
+      if (receipt && 'runtimeId' in receipt && receipt.link) recordSavedDeviceIdentity(receipt.link, receipt)
     }
     catch (cause) { finish(undefined, cause instanceof Error ? cause.message : String(cause)) }
   }
