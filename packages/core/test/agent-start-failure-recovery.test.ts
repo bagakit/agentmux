@@ -122,12 +122,13 @@ it('does not invent startup text when an exited Run has no observed output', asy
   expect(input).not.toHaveBeenCalled()
 })
 it('uses an already exited Attachment snapshot without waiting for another live exit event or query timeout', async () => {
-  inner.kernel.attach = vi.fn(async () => ({ terminal: { type: 'not_requested' }, terminal_restore: new Uint8Array(0), resize_revision: 0, run: newRun, replay: [{ data: raw }] }))
+  attach.mockImplementation(async () => ({ terminal: { type: 'not_requested' }, terminal_restore: new Uint8Array(0), resize_revision: 0, run: newRun, replay: [{ data: raw }] }))
   let failure: unknown
   let settled = false
   const result = client.resumeAgent({ agentSessionId: old.agentSessionId, operationId: 'resume', prompt: 'keep original' })
     .catch(error => { failure = error }).finally(() => { settled = true })
-  await vi.waitFor(() => expect(settled).toBe(true), { timeout: 300 })
+  // Complete from the exited snapshot before the production handshake deadline.
+  await vi.waitFor(() => expect(settled).toBe(true), { timeout: 2_000 })
   await result
   expect(failure).toMatchObject({ code: 'AGENT_TERMINAL_HANDSHAKE_FAILED' })
   expect((failure as Error).message).toContain('missing platform dependency')

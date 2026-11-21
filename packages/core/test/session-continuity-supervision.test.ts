@@ -463,9 +463,9 @@ it('cancellation before the atomic prepare claim prevents Start even after contr
   const f = await fixture(), prepare = f.store.prepareResume.bind(f.store)
   let enter!: () => void, release!: () => void
   const entered = new Promise<void>(resolve => { enter = resolve }), held = new Promise<void>(resolve => { release = resolve })
-  vi.spyOn(f.store, 'prepareResume').mockImplementation(async (reservation: any, session: any) => {
+  vi.spyOn(f.store, 'prepareResume').mockImplementation(async (reservation: any, session: any, dispatch: unknown) => {
     if (session.continuity?.intentOperationId) { enter(); await held }
-    return await prepare(reservation, session)
+    return await prepare(reservation, session, dispatch)
   })
   await f.recover(); await entered
   await rootUpdate(f, root => ({ ...root, supervision: { ...root.supervision, phase: 'cancelled', reason: 'explicit-control', observedAt: Date.now() } }))
@@ -477,8 +477,8 @@ it('cancellation after the atomic claim preserves the admitted Start and forbids
   const f = await fixture(), prepare = f.store.prepareResume.bind(f.store)
   let enter!: () => void, release!: () => void
   const entered = new Promise<void>(resolve => { enter = resolve }), held = new Promise<void>(resolve => { release = resolve })
-  vi.spyOn(f.store, 'prepareResume').mockImplementation(async (reservation: any, session: any) => {
-    const result = await prepare(reservation, session)
+  vi.spyOn(f.store, 'prepareResume').mockImplementation(async (reservation: any, session: any, dispatch: unknown) => {
+    const result = await prepare(reservation, session, dispatch)
     if (session.continuity?.intentOperationId) { enter(); await held }
     return result
   })

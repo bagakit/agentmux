@@ -39,6 +39,7 @@ for (const name of await readdir(join(root, 'packages'))) {
     try { await stat(path); alias[key === '.' ? pkg.name : pkg.name + key.slice(1)] = path } catch {}
   }
 }
+alias['@agentmux/identity/runtime-source'] = join(root, 'packages/identity/dist/runtime-source.js')
 const variants = [
   { name: 'candidate' },
   { name: 'trust-stale-registry', path: "packages/core/src/agent-session-recovery/service.ts",
