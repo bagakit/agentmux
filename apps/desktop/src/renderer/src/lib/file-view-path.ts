@@ -1,6 +1,6 @@
 import { scratchWorkspaceFilePath } from '@agentmux/host/mote-model'
 import type { FileDocument } from '../../../shared/contracts'
-import { sourceFileNativeHost, type FileActionLocation } from '../../../shared/source-files'
+import { fileActionLocation, sourceFileNativeHost, type FileActionLocation } from '../../../shared/source-files'
 import type { AppState } from '../store'
 import { api } from './api'
 import { sourceFilePhysicalPath } from './source-file-native-path'
@@ -17,7 +17,13 @@ export function fileViewReadSource(state: ViewState, tabId: string, view: FileWo
   return fileViewSourcePointer(state.sourceFilesInputs, tabId, view)?.source
 }
 
-export function fileViewHost(location: FileActionLocation, workspaceHost: string | undefined) {
+export function fileViewActionLocation(view: FileWorkbenchSurface, source: ReadSource): FileActionLocation | undefined {
+  if (view.documentScope && !source) return undefined
+  return fileActionLocation(view.workspaceId, view.path, source)
+}
+
+export function fileViewHost(location: FileActionLocation | undefined, workspaceHost: string | undefined) {
+  if (!location) return undefined
   return location.kind === 'source' ? sourceFileNativeHost(location.source) : workspaceHost
 }
 

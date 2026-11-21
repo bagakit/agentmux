@@ -8,8 +8,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import { NoteViewToolbarContext } from '../lib/note-view-toolbar'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { createWorkspaceResourceSelector } from '../hooks/useWorkspaceResource'
-import { fileActionLocation } from '../../../shared/source-files'
-import { fileViewHost, fileViewReadSource, revealFileInFileManager } from '../lib/file-view-path'
+import { fileViewActionLocation, fileViewHost, fileViewReadSource, revealFileInFileManager } from '../lib/file-view-path'
 import { effectiveFileRegionMode } from '../lib/file-region-presentation'
 import { FullPageLoadingSurface } from './FullPageLoadingSurface'
 import { revealInFileManagerLabel } from '../lib/host-platform'
@@ -145,7 +144,7 @@ export function EditorPane({
   const source = useAppStore(state => fileViewReadSource(state, tabId, surface))
   const workspaceSelector = useMemo(() => createWorkspaceResourceSelector(surface.workspaceId), [surface.workspaceId])
   const workspace = useAppStore(workspaceSelector)
-  const location = fileActionLocation(surface.workspaceId, surface.path, source)
+  const location = fileViewActionLocation(surface, source)
   const canReveal = !sshProblem && fileViewHost(location, workspace?.hostId) === 'local'
   const reportError = useAppStore((state) => state.reportError)
   const attachPersistedDocument = useAppStore((state) => state.attachPersistedFileDocument)
@@ -219,7 +218,7 @@ export function EditorPane({
         {...(sshProblem ? { title: 'SSH connection unconfirmed' } : {})}
         retryLabel={sshProblem?.code === 'WORKSPACE_FILE_HOST_UNCONFIRMED' ? 'Read current connection' : 'Retry'}
         canReveal={canReveal}
-        onReveal={() => void revealFileInFileManager(location, reportError)}
+        onReveal={() => { if (location) void revealFileInFileManager(location, reportError) }}
       />
     )
     return surface.documentScope ? <section className="editor-pane"><header className="editor-header"><FilePathLabel path={surface.path} /></header>

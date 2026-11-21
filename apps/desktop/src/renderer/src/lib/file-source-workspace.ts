@@ -71,6 +71,12 @@ export function fileViewSourcePointer(inputs: SourceFilesInputs, tabId: string, 
   return pointer
 }
 
+export function moveFileViewSourcePointer(inputs: SourceFilesInputs, oldTabId: string, newTabId: string, regionId: string, pointer: SourceFileReadPointer): SourceFilesInputs {
+  const readSources = { ...inputs.readSources, [fileViewPointerKey(newTabId, regionId)]: pointer }
+  delete readSources[fileViewPointerKey(oldTabId, regionId)]
+  return { ...inputs, readSources }
+}
+
 /** Normalize stored collisions at the Workbench projection boundary, never from a render selector. */
 export function projectFileSourceWorkspaces(tabs: Record<string, WorkbenchTab>, inputs: SourceFilesInputs, documents: Record<string, FileDocument>) {
   const views = new Map<string, { tabId: string; view: FileWorkbenchSurface; scope: string; alreadyScoped: boolean }[]>()

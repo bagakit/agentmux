@@ -132,8 +132,7 @@ import { canStopSessionRun, sessionTabTooltip, surfaceTabTooltip } from '../lib/
 import { addressableAgentSessionId, copyableAgentSessionIdForTab } from '../lib/tab-control-handoff'
 import { handleTopicRenameKeyDown } from '../lib/topic-rename'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
-import { fileActionLocation } from '../../../shared/source-files'
-import { fileViewAbsolutePath, fileViewHost, fileViewReadSource, revealFileInFileManager } from '../lib/file-view-path'
+import { fileViewAbsolutePath, fileViewActionLocation, fileViewHost, fileViewReadSource, revealFileInFileManager } from '../lib/file-view-path'
 import { unplacedWorkbenchCloseTarget, useAppStore } from '../store'
 import type { SessionStopOutcome } from '../lib/session-stop-intent'
 import { useSessionStopElapsed } from '../lib/use-session-stop-elapsed'
@@ -250,7 +249,7 @@ function SortableWorkbenchTab({
   const displayName = workbenchTabDisplayName(tab, sessions, agentNames, timelines, sessionNameMetadata, noteName)
   const copyableAgentSessionId = copyableAgentSessionIdForTab(tab)
   const source = useAppStore(state => surface.kind === 'file' ? fileViewReadSource(state, tab.id, surface) : undefined)
-  const location = surface.kind === 'file' ? fileActionLocation(surface.workspaceId, surface.path, source) : undefined
+  const location = surface.kind === 'file' ? fileViewActionLocation(surface, source) : undefined
   const fileHost = location && surface.kind === 'file' ? fileViewHost(location, config?.workspaces.find(item => item.id === surface.workspaceId)?.hostId) : undefined
   const fileActions = location && (location.kind === 'source' || fileHost === 'local') ? {
     path: location.kind === 'source' ? location.source.query.path : location.path,

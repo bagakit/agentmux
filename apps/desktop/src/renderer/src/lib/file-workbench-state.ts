@@ -19,6 +19,7 @@ import {
   workbenchSurfaces,
   type FileWorkbenchSurface,
   type WorkbenchTab,
+  type WorkbenchSurface,
   fileDocumentKey, fileDocumentWorkspace
 } from './workbench-tabs'
 import { isPathWithinSubtree, remapPathWithinSubtree } from './workspace-paths'
@@ -131,6 +132,10 @@ export type FileOpenPlacement = {
 /** Current original-owner fact for this commit; never written back to the retained Tab. */
 export type ConfirmedExistingFileSpace = { tabId: string; space: FileOpenPlacement['space'] }
 
+export function matchesFileDocument(surface: WorkbenchSurface | undefined, workspaceId: string, path: string, documentScope?: string): surface is FileWorkbenchSurface {
+  return surface?.kind === 'file' && surface.workspaceId === workspaceId && surface.path === path && surface.documentScope === documentScope
+}
+
 /** File creation consumes its original Launcher without touching siblings or making a substitute Tab. */
 export function fileOpenLauncherMatches(
   state: Pick<FileWorkbenchState, 'tabs' | 'layouts'>, workspaceId: string, path: string,
@@ -141,7 +146,7 @@ export function fileOpenLauncherMatches(
   const layout = state.layouts[placement.displayWorkspaceId]
   return Boolean(tab && tab.workspaceId === workspaceId && (!tab.space || tab.space.zoneId === placement.space.zoneId) &&
     layout && groupId && groupIds(layout.root).includes(groupId) && layout.groups.some(group => group.id === groupId && group.tabOrder.includes(tab.id)) &&
-    (surface?.kind === 'launcher' && surface.workspaceId === workspaceId || surface?.kind === 'file' && surface.workspaceId === workspaceId && surface.path === path))
+    (surface?.kind === 'launcher' && surface.workspaceId === workspaceId || matchesFileDocument(surface, workspaceId, path, placement.documentScope)))
 }
 
 /** A split is bound to the original resource, Zone and display occurrence. */
@@ -194,7 +199,7 @@ export function findFileWorkbenchSurface(state: Pick<FileWorkbenchState, 'tabs' 
     // A retained file in another Topic keeps its original entity and shared Document.
     // A requested display context must not borrow that unrelated occurrence.
     if (!tab.space && context?.selection?.topicId && tab.topicId !== context.selection.topicId) continue
-    const surface = workbenchSurfaces(tab).find(surface => surface.kind === 'file' && surface.documentScope === context?.documentScope && surface.workspaceId === workspaceId && surface.path === path)
+    const surface = workbenchSurfaces(tab).find(surface => matchesFileDocument(surface, workspaceId, path, context?.documentScope))
     if (surface) return { tab, surface }
   }
   return undefined
@@ -221,12 +226,13 @@ export function reduceFileSurfaceOpened(
   const displayId = placement?.displayWorkspaceId ?? workspaceId
   const layout = state.layouts[displayId]
   if (!layout) return state
+  const file = { kind: 'file' as const, workspaceId, path, ...(placement?.documentScope ? { documentScope: placement.documentScope } : {}) }
   if (placement?.split) {
     if (!fileOpenSplitMatches(state, workspaceId, preferredTabGroupId, placement, confirmedExistingSpace)) throw new Error('The original resource or Region is unavailable. No substitute Tab was created.')
     const tab = state.tabs[placement.split.tabId]!
-    const existing = workbenchSurfaces(tab).find(surface => surface.kind === 'file' && surface.workspaceId === workspaceId && surface.path === path)
+    const existing = workbenchSurfaces(tab).find(surface => matchesFileDocument(surface, workspaceId, path, placement.documentScope))
     const opened = existing ? focusWorkbenchTabRegion(tab, existing.regionId) : addWorkbenchRegion(tab, placement.split.regionId, placement.split.direction,
-      { kind: 'file', workspaceId, path, regionId: mintObjectId() })
+      { ...file, regionId: mintObjectId() })
     const retained = placement.projection || placement.focus === false
       ? { ...opened, layout: { ...opened.layout, activeRegionId: tab.layout.activeRegionId } } : opened
     return { ...state, tabs: { ...state.tabs, [tab.id]: retained },
@@ -235,7 +241,7 @@ export function reduceFileSurfaceOpened(
   if (placement?.launcher) {
     if (!fileOpenLauncherMatches(state, workspaceId, path, preferredTabGroupId, placement)) throw new Error('The original Note pane is unavailable; its file is kept and no substitute was created.')
     const { tabId, regionId } = placement.launcher, tab = state.tabs[tabId]!
-    const placed = tab.regions[regionId]?.kind === 'file' ? tab : replaceWorkbenchRegion(tab, regionId, { kind: 'file', regionId, workspaceId, path })
+    const placed = tab.regions[regionId]?.kind === 'file' ? tab : replaceWorkbenchRegion(tab, regionId, { ...file, regionId })
     return { ...state, tabs: { ...state.tabs, [tabId]: placed },
       layouts: placement.projection || placement.focus === false ? state.layouts : { ...state.layouts, [displayId]: activateTab(layout, preferredTabGroupId!, tabId) } }
   }
@@ -254,20 +260,17 @@ export function reduceFileSurfaceOpened(
   const targetTabGroupId = placement ? preferredTabGroupId : existingTabGroupId ?? preferredTabGroupId ?? layout.activeGroupId
   if (!targetTabGroupId) return state
   const existingTab = state.tabs[tabId]
-  const existingFile = existingTab && workbenchSurfaces(existingTab).some(surface => surface.kind === 'file' && surface.documentScope === placement?.documentScope && surface.workspaceId === workspaceId && surface.path === path)
+  const existingFile = existingTab && workbenchSurfaces(existingTab).some(surface => matchesFileDocument(surface, workspaceId, path, placement?.documentScope))
   const existingSpace = existingTab?.space ?? (confirmedExistingSpace?.tabId === existingTab?.id ? confirmedExistingSpace?.space : undefined)
   if (placement && existingTab && (existingSpace?.zoneId !== placement.space.zoneId || existingSpace.spaceId !== placement.space.spaceId)) throw new Error('The existing file Tab has another Zone context; its original placement is retained.')
   const placedTab = original ? focusWorkbenchTabRegion(original.tab, original.surface.regionId)
     : existingFile ? existingTab! : existingTab ? addWorkbenchRegion(existingTab, existingTab.layout.activeRegionId, 'right', {
-      kind: 'file', workspaceId, path, ...(placement?.documentScope ? { documentScope: placement.documentScope } : {}),
+      ...file,
       regionId: existingTab.regions[initialWorkbenchRegionId(tabId)] ? mintObjectId() : initialWorkbenchRegionId(tabId)
     }) : (() => {
     const surface: FileWorkbenchSurface = {
       regionId: initialWorkbenchRegionId(tabId),
-      kind: 'file',
-      workspaceId,
-      path,
-      ...(placement?.documentScope ? { documentScope: placement.documentScope } : {})
+      ...file
     }
     const createdTab = createWorkbenchTab(tabId, surface)
     return { ...createdTab, ...(topicId ? { topicId } : {}), ...(placement ? { space: placement.space } : {}) }

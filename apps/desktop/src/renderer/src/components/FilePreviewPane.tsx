@@ -1,8 +1,7 @@
 import { mainFileReaderMatches } from '../lib/file-source-workspace'
 import { lazy, Suspense, useState } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { fileActionLocation } from '../../../shared/source-files'
-import { fileViewHost, fileViewReadSource } from '../lib/file-view-path'
+import { fileViewActionLocation, fileViewHost, fileViewReadSource } from '../lib/file-view-path'
 import { api } from '../lib/api'
 import { revealInFileManagerLabel } from '../lib/host-platform'
 import { documentKey, type FileWorkbenchSurface, fileDocumentKey } from '../lib/workbench-tabs'
@@ -34,7 +33,7 @@ export function FilePreviewPane({ tabId, surface, visible = true, onRetryBinary,
   const key = fileDocumentKey(surface)
   const binary = useAppStore(state => state.documentIssues[key]?.kind === 'binary' ? state.documentIssues[key] : null)
   const source = useAppStore(state => fileViewReadSource(state, tabId, surface))
-  const location = fileActionLocation(surface.workspaceId, surface.path, source)
+  const location = fileViewActionLocation(surface, source)
   const workspace = useWorkspaceResource(surface.workspaceId)
   const nativeHost = fileViewHost(location, workspace?.hostId)
   const nativeRead = !surface.documentScope || Boolean(source && mainFileReaderMatches(surface.workspaceId, workspace, surface.path, source))
@@ -62,6 +61,7 @@ export function FilePreviewPane({ tabId, surface, visible = true, onRetryBinary,
   const reload = isMedia ? stream.reload : isPdf ? pdf.reload : isBook ? () => setBookAttempt(value => value + 1) : snapshot.reload
   const url = usePreviewObjectUrl(preview)
   const external = async (action: 'openSystem' | 'reveal') => {
+    if (!location) return
     try { await api.files[action](location) } catch (error) { reportError(error) }
   }
   return <section className="file-preview-pane" data-preview-state={!nativeRead ? 'unavailable' : binary ? 'binary' : failure?.status ?? (preview ? 'loaded' : visible ? 'loading' : 'inactive')}>

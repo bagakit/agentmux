@@ -9,8 +9,7 @@ import { effectiveFileRegionMode } from '../lib/file-region-presentation'
 import { fileNavigationSelection, originalSshFileProblem, useAppStore, currentCoreSpatialGraph } from '../store'
 import { originalSpaceWorkspace, originalSourceFileSurface } from '../lib/original-space-navigation'
 import { mainFileReaderMatches, relatedFileSource } from '../lib/file-source-workspace'
-import { fileViewHost, fileViewReadSource } from '../lib/file-view-path'
-import { fileActionLocation } from '../../../shared/source-files'
+import { fileViewActionLocation, fileViewHost, fileViewReadSource } from '../lib/file-view-path'
 import { resolveWorkbenchOccurrenceSelection, workbenchSelectionCatalog } from '../lib/desktop-focus-navigation'
 import { useWorkbenchBrowserPresentation } from '../lib/workbench-presentation'
 import * as DropdownMenu from './HoverDropdownMenu'
@@ -42,7 +41,7 @@ export function FileSurfaceView({ tabId, surface, released = false, visible = tr
   const source = useAppStore(state => fileViewReadSource(state, tabId, surface))
   const workspaceRoot = workspace?.path ?? ''
   const nativeRead = !surface.documentScope || Boolean(source && mainFileReaderMatches(surface.workspaceId, workspace, surface.path, source))
-  const isLocal = !sshProblem && nativeRead && fileViewHost(fileActionLocation(surface.workspaceId, surface.path, source), workspace?.hostId) === 'local'
+  const isLocal = !sshProblem && nativeRead && fileViewHost(fileViewActionLocation(surface, source), workspace?.hostId) === 'local'
   const reportError = useAppStore(state => state.reportError)
   const openFile = useAppStore(state => state.openFile)
   const noteReveal = useAppStore(state => state.documentRevealTargets[key]?.noteBlock)

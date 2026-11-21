@@ -18,7 +18,7 @@ import { noteHistoryCoreTarget, readNoteFileHistory } from './lib/note-history-s
 import { createSourceFilesWorkbench, emptySourceFilesInputs, mutationQuery, sameFilesRuntime, selectedMutationLocation, type FileMutationLocation, sourceFilesWorkspaceMatches, type SourceFilesInputs } from './lib/source-files-workbench'
 import { captureFileEffect, applyFileEffect } from './lib/file-mutation-projection'
 import type { FileWorkbenchState } from './lib/file-workbench-state'
-import { fileSourceDisplayWorkspaceId, fileSourceWorkspace, fileSourceWorkspaceId, fileViewSourcePointer, mainFileReaderMatches, projectFileSourceWorkspaces, restoreFileSourceDocuments } from './lib/file-source-workspace'
+import { fileSourceDisplayWorkspaceId, fileSourceWorkspace, fileSourceWorkspaceId, fileViewSourcePointer, mainFileReaderMatches, moveFileViewSourcePointer, projectFileSourceWorkspaces, restoreFileSourceDocuments } from './lib/file-source-workspace'
 import type { SourceFilesLocator, SourceFilesResolution } from '../../shared/source-files'
 import type { FolderDirectoryRegistration } from '@agentmux/core/space-folder'
 import { folderDirectoryFacts } from '@agentmux/core/space-folder-resources'
@@ -403,6 +403,7 @@ import {
   reduceFileSurfaceOpened,
   fileOpenReferenceMatches,
   fileOpenSplitMatches,
+  matchesFileDocument,
   fileOpenLauncherMatches,
   findFileWorkbenchSurface,
   reconcileWorkbenchFileProjection,
@@ -10176,6 +10177,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       mint: { tabId: mintObjectId() }
     })
     if (result.kind !== 'promoted') return
+    const surface = current.tabs[tabId]?.regions[regionId]
+    const pointer = surface?.kind === 'file' ? fileViewSourcePointer(current.sourceFilesInputs, tabId, surface) : undefined
     // One atomic state replacement. The reducer's layout already made the new Tab the active Tab of its
     // group and focused that group, and the new Tab's sole Region is its active Region by construction —
     // so there is no second focus/navigation route to run (that would be a place for the two to drift).
@@ -10190,7 +10193,8 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       surveyZoneSelection: isSurveyPage(state.surveyZoneSelection) ? state.surveyZoneSelection : surveySelectionAfterPromote(state.surveyZoneSelection, { workspaceId, tabId, regionId }, result.target),
       recallZoneSelection: surveySelectionAfterPromote(state.recallZoneSelection, { workspaceId, tabId, regionId }, result.target),
       tabs: result.tabs,
-      layouts: result.layouts
+      layouts: result.layouts,
+      ...(pointer ? { sourceFilesInputs: moveFileViewSourcePointer(state.sourceFilesInputs, tabId, result.target.tabId, regionId, pointer) } : {})
     }))
   },
   async closeRegion(workspaceId, tabId, regionId, options) {
@@ -10997,7 +11001,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       data: { kind: 'unconfirmed', reason: null }, navigation: background ? 'background' : 'unconfirmed' }
     const rememberPlacement = () => {
       if (placement?.split) {
-        const target = workbenchSurfaces(get().tabs[placement.split.tabId]!).find(surface => surface.kind === 'file' && surface.workspaceId === workspaceId && surface.path === path)
+        const target = workbenchSurfaces(get().tabs[placement.split.tabId]!).find(surface => matchesFileDocument(surface, workspaceId!, path, placement?.documentScope))
         if (target) exactRegionId = target.regionId
       } else if (!placement?.reference && !placement?.launcher && workspaceId) {
         const placed = findFileWorkbenchSurface(get(), workspaceId, path, placement)
@@ -11006,7 +11010,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       if (!canonicalTabId || !exactRegionId) return
       const tab = get().tabs[destinationTabId!]
       const surface = tab?.regions[exactRegionId]
-      if (!expectedSurface && surface?.kind === 'file' && surface.workspaceId === workspaceId && surface.path === path) expectedSurface = surface
+      if (!expectedSurface && matchesFileDocument(surface, workspaceId!, path, placement?.documentScope)) expectedSurface = surface
     }
     let releaseResource = () => {}
     try {

@@ -1,5 +1,4 @@
-import { fileActionLocation } from '../../../shared/source-files'
-import { fileViewAbsolutePath, fileViewHost, fileViewReadSource } from '../lib/file-view-path'
+import { fileViewAbsolutePath, fileViewActionLocation, fileViewHost, fileViewReadSource } from '../lib/file-view-path'
 import '../monaco'
 import { setNoteComposition } from '../lib/note-live-merge'
 import { mintObjectId } from '@agentmux/core/object-id'
@@ -216,14 +215,14 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
           const doc = state.documents[currentKey]
           if (!doc) return
           const workspace = state.config?.workspaces.find((item) => item.id === surface.workspaceId)
-          const location = fileActionLocation(surface.workspaceId, surface.path, fileViewReadSource(state, tabId, surface))
+          const location = fileViewActionLocation(surface, fileViewReadSource(state, tabId, surface))
           const selection = ed.getSelection()
           const model = ed.getModel()
           const startLine = selection?.startLineNumber ?? ed.getPosition()?.lineNumber ?? 1
           const endLine = selection?.endLineNumber ?? startLine
           const input: CopyActionInput = {
-            relativePath: location.kind === 'source' ? location.source.query.path : location.path,
-            absolutePath: () => fileViewAbsolutePath(state, location),
+            relativePath: location?.kind === 'source' ? location.source.query.path : surface.path,
+            absolutePath: () => location ? fileViewAbsolutePath(state, location) : null,
             startLine,
             endLine,
             selectedText: selection && model ? model.getValueInRange(selection) : '',
