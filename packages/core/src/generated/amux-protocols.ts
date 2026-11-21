@@ -144,6 +144,12 @@ export const AMUX_PROTOCOL_DEFINITIONS = {
     "title": "Mote Group",
     "description": "Original Group input and scoped peer coordination."
   },
+  "mote-promotion": {
+    "tag": "mote-promotion",
+    "form": "prompt",
+    "title": "Initialize a promoted Mote",
+    "description": "The first task for the Agent taking over work in a newly established Mote."
+  },
   "mote-task": {
     "tag": "mote-task",
     "form": "prompt",
@@ -354,6 +360,9 @@ export const AMUX_PROTOCOL_TEMPLATES = {
     "contextual": "<amux:mote-group>\n{{original}}\n</amux:mote-group>\nRead the Group section of amux mote --skill. This request went to the Group without individual mentions. If the person asks you to discuss or compare together, actively consult a relevant Group Thread with amux space mote group discuss. Read relevant prior messages, ask a specific question or offer a point worth testing, and use the same Group and message for later exchanges. If you have no useful contribution to an ordinary message, finish quietly. Publish substantive conclusions with amux space mote group reply using the original inputOperationId and operationId.\n{{quote}}",
     "peer": "<amux:mote-group>\n{{original}}\n</amux:mote-group>\nThis A2A message is private to the two original Group Threads. Continue with amux space mote group discuss, using the same groupId and messageId and the original sender's moteId as recipientMoteId. Read the Group section of amux mote --skill. Keep interim discussion in these Threads. Publish a conclusion only under your own original Group reply reference.",
     "reference": "For a Group discussion reference, read its original application data and the Group section of amux mote --skill. Use amux space mote group discuss to continue privately from this Group Thread."
+  },
+  "mote-promotion": {
+    "initialize": "Initialize this Mote's File Base as part of the takeover. Use amux whoami, the original takeover source and amux mote --skill to identify the exact destination Mote and original conversation.\nDestination Mote Space: {{space}}\nDestination home Zone: {{zone}}\nRead the destination's existing AGENTS.md, SOUL.md, MEMORY.md and related files. Organize the confirmed purpose, decisions, open commitments and next steps as durable context for later sessions. Keep a short index in MEMORY.md linked to the original evidence and relevant notes. Distinguish confirmed facts from proposals and gaps.\nUse the authorized original Files operations and verify saved changes by reading them back. Preserve existing user-authored content, role settings and permissions. Keep the source conversation and files intact. Report what was carried forward, which files were verified and any remaining gaps, then continue the original work."
   },
   "mote-task": {
     "ordinary": "Use amux mote --skill for this workface and its current role. Answer the original request. When you are the confirmed Main, coordinate the work entrusted to you and report verified progress.",
@@ -778,6 +787,12 @@ export const AMUX_PROTOCOL_PARAMETERS = {
     ],
     "reference": []
   },
+  "mote-promotion": {
+    "initialize": [
+      "space",
+      "zone"
+    ]
+  },
   "mote-task": {
     "ordinary": [],
     "supervision": [],
@@ -1158,6 +1173,16 @@ export const AMUX_PROTOCOL_EXAMPLES = {
       "parameters": {
         "original": "{\"groupId\":\"GROUP\",\"messageId\":\"MESSAGE\",\"memberMoteId\":\"YOU\"}",
         "quote": ""
+      }
+    }
+  ],
+  "mote-promotion": [
+    {
+      "label": "Initialize the Mote File Base",
+      "template": "initialize",
+      "parameters": {
+        "space": "MOTE_SPACE_ID",
+        "zone": "MOTE_HOME_ZONE_ID"
       }
     }
   ],

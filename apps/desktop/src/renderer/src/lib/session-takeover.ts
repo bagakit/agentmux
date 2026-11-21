@@ -1,4 +1,6 @@
 import { agentTakeoverInput } from '@agentmux/core/mote-dialogue'
+import { moteQuickBaseline } from '@agentmux/core/mote-preferences'
+import { moteMainBaseline } from '@agentmux/core/spatial-graph'
 import { composeAgentDerivedAction, type AgentDerivedAction } from '@agentmux/core/agent-derived-actions'
 import { mintObjectId } from '@agentmux/core/object-id'
 import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
@@ -12,7 +14,7 @@ import { requireAgentNewTabDestination, type AgentNewTabDestination } from './ag
 import { beginAgentOperation, retainTakeoverRequest, updateAgentOperation, settleAgentCreation, type AgentOperationFeedback } from './agent-operation-feedback'
 import { agentOperationKey, agentOperationsForSubject } from './agent-operation'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
-import { originalTopicAddress, topicSpatialAddress } from '../../../shared/space-addresses'
+import { homeZoneId, originalTopicAddress, topicSpatialAddress } from '../../../shared/space-addresses'
 import { desktopAgentPresentationFromSpatial } from './desktop-agent-presentation'
 
 type TakeoverSourceDetails = {
@@ -30,7 +32,8 @@ type TakeoverSourceDetails = {
   /** The original spatial admission owner, independently pinned from the source Agent. */
   coreRuntimeId?: string
   /** The existing Club preparation owner retains these exact identities before content writes. */
-  clubPreparation?: { operationId: string; expectedResource: import('@agentmux/core/mote-preferences').MotePreferencesTarget['expectedResource']; topicId: string; tabId: string }
+  clubPreparation?: { operationId: string; expectedResource: import('@agentmux/core/mote-preferences').MotePreferencesTarget['expectedResource']; topicId: string; tabId: string;
+    launch?: Pick<AgentNewTabDestination, 'displayWorkspaceId' | 'groupId'> & { executorId: string } }
   /** The full original Core request is retained only for this client intent and its recovery. */
   coreRequest?: AgentMuxRpcParams<'agent.open'> & { operationId: string }
   /** A user's custom derived action retains its own instruction and creation contract. */
@@ -395,7 +398,14 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
   if (!request) {
     if (!source.destination) throw new Error('Choose the exact new Takeover destination. The original location and Agent are kept.')
     const state = useAppStore.getState(), topics = Object.values(state.scratchTopicSnapshots).flatMap(snapshot => snapshot.topics ?? [])
-    const destination = requireAgentNewTabDestination(source.destination, spatialCatalog(state, topics), state.layouts)
+    const catalog = spatialCatalog(state, topics)
+    const destination = requireAgentNewTabDestination(source.destination, catalog, state.layouts)
+    const prepared = source.clubPreparation
+    const space = catalog.spaces.find(space => space.spaceId === destination.spaceId)
+    const originalClub = prepared && space?.kind === 'mote' && space.topicId === prepared.topicId && destination.zoneId === homeZoneId(space.spaceId) ? prepared : undefined
+    if (prepared?.launch && !previousRequestId && (!originalClub || prepared.launch.executorId !== executorId ||
+      prepared.launch.displayWorkspaceId !== destination.displayWorkspaceId || prepared.launch.groupId !== destination.groupId))
+      throw new Error('The original Club or Executor choice changed. The created Club is retained.')
     const original = await originalTakeoverSource(source)
     if (!current()) throw new Error('The original Takeover choice was closed before submission.')
     const originals = new Map(agentOperationsForSubject(useAppStore.getState().agentOperations, { hostId: source.hostId!,
@@ -405,15 +415,26 @@ async function takeOverAtDestination(source: TakeoverSource, executorId: string,
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([
         await takeoverRequestId(source, predecessor), destination, executorId
       ])))
-      operationId = source.clubPreparation && !predecessor ? source.clubPreparation.operationId :
+      operationId = originalClub && !predecessor ? originalClub.operationId :
         'takeover:' + Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('')
       held = originals.get(operationId)
       if (held?.kind !== 'takeover' || held.cancellation?.result?.outcome !== 'cancelled') break
       // Only this new explicit selection can succeed the confirmed cancelled intent.
       predecessor = operationId
     } while (held)
-    request = held?.kind === 'takeover' && held.takeoverSource.coreRequest ? held.takeoverSource.coreRequest : {
-      operationId, focus: false, destination, content: { kind: 'takeover-agent', executorId, source: original }
+    if (held?.kind === 'takeover' && held.takeoverSource.coreRequest) request = held.takeoverSource.coreRequest
+    else {
+      request = { operationId, focus: false, destination, content: { kind: 'takeover-agent', executorId, source: original } }
+      if (originalClub && destination.spaceId && !predecessor) {
+        const target = { spaceId: destination.spaceId, zoneId: destination.zoneId, expectedResource: originalClub.expectedResource }
+        const reading = await api.motePreferences.read({ kind: 'quick', target })
+        const baseline = reading.kind === 'quick' ? moteQuickBaseline(reading) : null
+        if (!baseline) throw new Error('The original Club’s Main settings could not be confirmed. The Club and original Agent are retained.')
+        if (!baseline.defaults.conversation) request.moteMain = { target, baseline: moteMainBaseline(baseline),
+          expectedRoleRevision: baseline.defaults.conversationRevision ?? null,
+          sourceOperationId: operationId + ':source', bindOperationId: operationId + ':main' }
+      }
+      if (!current()) throw new Error('The original Takeover choice was closed before submission.')
     }
   }
   const frozen: TakeoverSource = { ...source, coreRequest: structuredClone(request) }
@@ -479,13 +500,14 @@ export async function inspectTakeoverClub(source: TakeoverSource) {
 }
 
 /** Explicit two-level preparation retains one client intent and uses the original Club factory. */
-export async function prepareTakeoverClub(source: TakeoverSource, onRetained?: (operation: Extract<AgentOperationFeedback, { kind: 'takeover' }>) => void) {
+export async function prepareTakeoverClub(source: TakeoverSource, onRetained?: (operation: Extract<AgentOperationFeedback, { kind: 'takeover' }>) => void,
+  launch?: NonNullable<TakeoverSource['clubPreparation']>['launch']) {
   if (!source.hostId) throw new Error('The original Takeover source Host is unconfirmed. Its work is kept.')
   const workspace = useAppStore.getState().config?.workspaces.find(item => item.id === SCRATCH_WORKSPACE_ID)
   if (!workspace) throw new Error('The original Club resource is unavailable. Existing work is kept.')
   const prepared = source.clubPreparation ?? { operationId: 'takeover:' + mintObjectId(),
     expectedResource: { hostId: workspace.hostId, workspaceId: workspace.id, workspacePath: workspace.path },
-    topicId: mintObjectId(), tabId: mintObjectId() }
+    topicId: mintObjectId(), tabId: mintObjectId(), ...(launch ? { launch } : {}) }
   if (workspace.hostId !== prepared.expectedResource.hostId || workspace.id !== prepared.expectedResource.workspaceId || workspace.path !== prepared.expectedResource.workspacePath)
     throw new Error('The original Club resource changed. Keep this same preparation; no replacement directory was selected.')
   const frozen = { ...source, clubPreparation: prepared }
@@ -502,7 +524,7 @@ export async function prepareTakeoverClub(source: TakeoverSource, onRetained?: (
     await checkpointSpatialWorkbench()
     const state = useAppStore.getState(), address = topicSpatialAddress(state.config, topic, state.spaceZoneBindings, state.topicCategories)
     if (!address) throw new Error('The original Club destination is unconfirmed. Keep this same preparation.')
-    updateAgentOperation(operation, { phase: 'partial', message: 'Club 已建立；尚未选择接手 Agent。原工作保留。' })
+    updateAgentOperation(operation, { phase: 'partial', message: prepared.launch ? 'Club 已建立，接手与 Main 绑定待确认。' : 'Club 已建立；尚未选择接手 Agent。原工作保留。' })
     return { source: operation.takeoverSource, topic, address }
   } catch (cause) {
     updateAgentOperation(operation, { phase: 'unconfirmed', message: cause instanceof Error ? cause.message : String(cause) })

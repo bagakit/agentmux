@@ -1,6 +1,6 @@
 import { Notice } from '@agentmux/client-ui/components/Notice'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { MoteIcon } from '@agentmux/client-ui/components/MoteIcon'
 import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
@@ -17,7 +17,8 @@ import { SelectionField } from './SelectionField'
 import { agentNewTabDestinations } from '../lib/agent-new-tab-destination'
 import { spatialCatalog } from '../lib/space-agent-control'
 import { scratchTopicsForConfig } from '../lib/scratch-topic-snapshots'
-import { topicSpatialAddress } from '../../../shared/space-addresses'
+import { originalTopicAddress } from '../../../shared/space-addresses'
+import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { AgentPromotionRecovery } from './AgentPromotionRecovery'
 import { SpaceObjectIcon } from './SpaceObjectIcon'
 import { homeZoneId } from '../../../shared/space-addresses'
@@ -106,6 +107,13 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   // A derived action's default Agent comes first and takes the initial focus; choosing still submits once.
   const preferred = source.derived ? (useAppStore.getState().config?.agentDerivedActions?.actions ?? []).find(action => action.id === source.derived!.id)?.executorId : undefined
   const executors = useMemo(() => targetHostId ? executorsForHost(config, targetHostId, detections, inventory) : [], [config?.executors, detections, inventory, host, targetHostId])
+  const scratch = source.destinationKind === 'club' ? config?.workspaces.find(workspace => workspace.id === SCRATCH_WORKSPACE_ID) : undefined
+  const clubInventory = useAppStore(state => scratch ? state.hostExecutorInventories[scratch.hostId] : undefined)
+  const clubExecutors = useMemo(() => scratch ? executorsForHost(config, scratch.hostId, detections, clubInventory)
+    .filter(executor => executor.detection?.state !== 'missing') : [], [config, scratch, detections, clubInventory])
+  const [clubExecutorChoice, setClubExecutorChoice] = useState<string | null>(null)
+  const clubExecutorFieldId = useId()
+  const clubExecutor = clubExecutorChoice ?? clubExecutors.find(executor => executor.id === source.executorId)?.id ?? ''
   const surface = useRef<HTMLElement>(null)
   const admitted = useRef(false)
   const submitted = useRef(false)
@@ -209,14 +217,14 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     setUnconfirmed(true)
     setIssue(report.issues.map(item => item.message).join('\n') || 'The creation result is unconfirmed. Your original work is kept.')
   }
-  async function choose(id: string) {
+  async function choose(id: string, intent = workingSource, target = destination) {
     if (admitted.current || !activeRef.current) return
     admitted.current = true
     // A focused choice becomes disabled while submitting. Keep keyboard cancel
     // inside the workface rather than letting Chromium drop focus to BODY.
     surface.current?.querySelector<HTMLButtonElement>('[aria-label="Cancel takeover"]')?.focus({ preventScroll: true })
     setSelected(id); setBusy(true); setIssue(null)
-    try { await accept(await takeOverSession(destination ? { ...workingSource, destination } : workingSource, id,
+    try { await accept(await takeOverSession(target ? { ...intent, destination: target } : intent, id,
       () => submitted.current || mounted.current && activeRef.current, previousRequest, operation => {
         // A public Takeover keeps its local progress and exact continuation visible until its receipt.
         // Custom derived actions retain their established background presentation.
@@ -232,19 +240,25 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
       }
     } finally { if (mounted.current) setBusy(false) }
   }
-  async function createClub() {
+  async function createClub(continuing = false) {
     if (creatingClub || busy || admitted.current || !activeRef.current) return
+    const launch = workingSource.clubPreparation?.launch ?? (!continuing && placement && clubExecutor
+      ? { executorId: clubExecutor, displayWorkspaceId: placement.displayWorkspaceId, groupId: placement.groupId } : undefined)
+    if (!continuing && !launch) return
     setCreatingClub(true); setIssue(null)
     try {
-      const result = await prepareTakeoverClub(workingSource, operation => { if (mounted.current) setWorkingSource(operation.takeoverSource) })
+      const result = await prepareTakeoverClub(workingSource, operation => { if (mounted.current) setWorkingSource(operation.takeoverSource) }, launch)
       if (!mounted.current || !activeRef.current) return
-      const { topic } = result, state = useAppStore.getState(), address = result.address
-      const existing = address && placement ? agentNewTabDestinations(spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? []), state.layouts, undefined, placement)
-        .filter(item => item.destination.spaceId === address.spaceId && item.destination.zoneId === address.zoneId) : []
+      const state = useAppStore.getState(), address = result.address, display = launch ?? placement
+      const existing = display ? agentNewTabDestinations(spatialCatalog(state, scratchTopicsForConfig(state.config, state.scratchTopicSnapshots) ?? []), state.layouts, undefined, display)
+        .find(item => item.destination.spaceId === address.spaceId && item.destination.zoneId === address.zoneId) : undefined
       // Only the chosen confirmed Group can receive the newly prepared Club.
-      setDestinationKey(existing.length === 1 ? existing[0]!.value : '')
+      setDestinationKey(existing?.value ?? '')
       setUnconfirmed(false)
-      setNotice('Club created. Choose its destination and an Agent to complete the second step. No Agent has been started.')
+      if (launch) {
+        if (!existing) throw new Error('The Club was created. Its original Takeover display location could not be confirmed.')
+        await choose(launch.executorId, result.source, existing.destination)
+      } else setNotice('Club created. Choose the Club and an Agent to continue the original preparation.')
     } catch (cause) { if (mounted.current) { setUnconfirmed(true); setIssue(presentError(cause)) } }
     finally { if (mounted.current) setCreatingClub(false) }
   }
@@ -255,9 +269,17 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
     try {
       if (workingSource.clubPreparation && !workingSource.coreRequest) {
         const topic = await inspectTakeoverClub(workingSource)
-        setUnconfirmed(!topic)
-        setIssue(topic ? null : 'The original Club is not yet confirmed. Continue this same preparation to establish it.')
-        setNotice(topic ? 'The original Club is confirmed. Choose its destination and an Agent to take over.' : null)
+        const prepared = workingSource.clubPreparation
+        if (topic && !prepared.launch) admitted.current = false
+        if (topic && prepared.launch) {
+          const { expectedResource: resource, launch } = prepared
+          const address = originalTopicAddress({ id: resource.workspaceId, hostId: resource.hostId, path: resource.workspacePath }, topic, {})
+          if (address) setDestinationKey(JSON.stringify({ ...address, displayWorkspaceId: launch.displayWorkspaceId, groupId: launch.groupId, newTab: true }))
+        }
+        setUnconfirmed(!topic || Boolean(prepared.launch))
+        setIssue(topic ? prepared.launch ? 'The Club is confirmed. Continue the original Takeover to set up its Main.' : null
+          : 'The original Club is not yet confirmed. Continue this same preparation to establish it.')
+        setNotice(topic && !prepared.launch ? 'The original Club is confirmed. Choose its destination and an Agent to take over.' : null)
         return
       }
       const report = await inspectTakeover(workingSource)
@@ -320,7 +342,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         <span className="session-takeover__destination">{source.derived ? <ThemeDerivedActionIcon size={13} aria-hidden="true" /> : null}<span>{destination ? destinations.find(item => item.value === destinationKey)?.label : actionLabel}</span></span>
       </div>
       <header className="session-takeover__heading">
-        <div><h2>{source.derived ? source.derived.label : source.destinationKind === 'club' ? 'Continue in a Club.' : 'Keep the work moving.'}</h2><p>{source.derived ? 'Choose an Agent to start this from the original work.' : previousRequest ? 'The earlier takeover Agent was closed. Choose an Agent to take over again.' : source.destinationKind === 'club' ? 'Choose an existing team, then an Agent to take over there.' : 'Choose where the next Agent takes over.'}</p></div>
+        <div><h2>{source.derived ? source.derived.label : source.destinationKind === 'club' ? 'Continue in a Club.' : 'Keep the work moving.'}</h2><p>{source.derived ? 'Choose an Agent to start this from the original work.' : previousRequest ? 'The earlier takeover Agent was closed. Choose an Agent to take over again.' : source.destinationKind === 'club' ? 'Choose a Club or start a new Club with this work.' : 'Choose where the next Agent takes over.'}</p></div>
         <IconButton type="button" className="session-takeover__cancel" aria-label="Cancel takeover" title="Cancel · Esc" onClick={() => close()}><ThemeActionCancelIcon size={16} /></IconButton>
       </header>
       {source.derived ? <details className="session-takeover__instruction" open={source.derived.instruction.trim().length <= 220}>
@@ -342,11 +364,20 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
             options={chooseDisplayFirst ? [{ value: '', label: 'Choose a display location' }, ...placements] : placements} />
         </details>
         {placement && !destinations.length ? <p>No destination is confirmed for this Group. Choose another display location.</p> : null}
-        {source.destinationKind === 'club' ? <div className="session-takeover__club-create"><Button type="button" disabled={busy || creatingClub || unconfirmed || Boolean(workingSource.clubPreparation) || operations.some(operation => operation.takeoverSource.clubPreparation && !operation.takeoverSource.coreRequest) || closedRequest !== null || config?.promotion?.enabled === false} onClick={() => { void createClub() }}><MoteIcon size={14} />{creatingClub ? 'Creating Club…' : 'Create a Club first'}</Button><small>Two steps: create the team, then choose its Agent.</small></div> : null}
+        {source.destinationKind === 'club' && !destination && !workingSource.clubPreparation ? <div className="session-takeover__club-create">
+          <div>
+            <label htmlFor={clubExecutorFieldId}>New Club Executor</label>
+            <SelectionField id={clubExecutorFieldId} label="New Club Executor" value={clubExecutor} onValueChange={setClubExecutorChoice} disabled={busy || creatingClub || unconfirmed}
+              options={[{ value: '', label: 'Choose an Executor' }, ...clubExecutors.map(executor => ({ value: executor.id, label: executor.label }))]} />
+          </div>
+          <Button type="button" disabled={!placement || !clubExecutors.some(executor => executor.id === clubExecutor) || busy || creatingClub || unconfirmed ||
+            operations.some(operation => operation.takeoverSource.clubPreparation && !operation.takeoverSource.coreRequest) ||
+            closedRequest !== null || config?.promotion?.enabled === false} onClick={() => { void createClub() }}><MoteIcon size={14} />Create Club and take over</Button>
+        </div> : null}
       </> : null}
       {notice ? <p className="session-takeover__notice" role="status">{notice}</p> : null}
       {source.derived || destination || workingSource.coreRequest ? <AgentExecutorPicker executors={executors} selected={selected} preferred={preferred} active={active && !closing} disabled={busy || creatingClub || unconfirmed || closedRequest !== null || !source.derived && !destination}
-        onSelect={id => { void choose(id) }} /> : <p className="session-takeover__notice">{!placement ? 'Choose where to show the new Agent.' : source.destinationKind === 'club' ? 'Choose a Club to see available Agents.' : 'Choose a destination to see available Agents.'}</p>}
+        onSelect={id => { void choose(id) }} /> : !placement || source.destinationKind !== 'club' ? <p className="session-takeover__notice">{!placement ? 'Choose where to show the new Agent.' : 'Choose a destination to see available Agents.'}</p> : null}
       <div className="session-takeover__footer" aria-live="polite">
         {busy ? <span><ThemeStatusLoadingIcon size={13} animation="spin" />{unconfirmed || closedRequest ? 'Checking the original request…' : 'Passing the work to your Agent…'}</span>
           : <span>{source.derived ? 'The original work is read automatically. Your original session stays here.' : 'Context follows automatically. Your original session stays here.'}</span>}
@@ -358,7 +389,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
         <div className="session-takeover__issue-actions">
           {closedRequest ? <Button type="button" disabled={busy} onClick={chooseAnother}>Choose another Agent</Button> : null}
           {currentReport?.agent && currentReport.to && currentReport.outcome === 'partial' ? <Button type="button" onClick={() => { focusTakeoverResult(workingSource, currentReport); close(false) }}>Open created Agent</Button> : null}
-          {workingSource.clubPreparation && !workingSource.coreRequest ? <Button type="button" disabled={busy || creatingClub} onClick={() => { void createClub() }}>Continue original Club preparation</Button> : null}
+          {workingSource.clubPreparation && !workingSource.coreRequest ? <Button type="button" disabled={busy || creatingClub} onClick={() => { admitted.current = false; void createClub(true) }}>{workingSource.clubPreparation.launch ? 'Continue original Club Takeover' : 'Continue original Club preparation'}</Button> : null}
           {workingSource.coreRequest && !closedRequest ? <Button type="button" disabled={busy} onClick={() => { const request = workingSource.coreRequest!; if (request.content.kind === 'takeover-agent') { admitted.current = false; void choose(request.content.executorId) } }}>Continue original Takeover</Button> : null}
           <Button type="button" disabled={busy} onClick={() => { void check() }}><ThemeActionRefreshIcon size={12} /> Check again</Button>
         </div>

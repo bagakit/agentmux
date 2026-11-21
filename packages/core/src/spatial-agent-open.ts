@@ -62,10 +62,12 @@ export function admitSpatialAgentOpen(graph: AgentMuxSpatialGraph, input: { requ
   }
   if (spatialAgentAssociationRecord(graph, input.request.requestId)) throw new AgentMuxError('This operation already belongs to an external association, not an Agent creation.', 'SPACE_REQUEST_CONFLICT')
   if (input.request.moteMain) {
-    const intent = parseMoteMainCreationIntent(input.request.moteMain)
+    const intent = parseMoteMainCreationIntent(input.request.moteMain, undefined, input.takeover ? 'takeover' : undefined)
     if (intent.target.expectedResource.hostId !== input.execution.hostId || intent.target.expectedResource.workspaceId !== input.execution.workspaceId ||
       intent.target.spaceId !== input.request.destination.spaceId || intent.target.zoneId !== input.request.destination.zoneId ||
-      input.request.content.kind !== 'new-agent' || !moteExecutorPriority(intent.baseline.defaults).includes(input.request.content.executorId))
+        input.request.content.kind !== 'new-agent' || (input.takeover
+          ? input.takeover.preparation.destination.organization?.kind !== 'mote'
+          : !moteExecutorPriority(intent.baseline.defaults).includes(input.request.content.executorId)))
       throw new AgentMuxError('The Main intent belongs to another original execution resource.', 'SPACE_RESOURCE_CHANGED')
   }
   const digest = spatialAgentOpenDigest(input.request), previous = spatialAgentOpenRecord(graph, input.request.requestId)

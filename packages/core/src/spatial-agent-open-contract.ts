@@ -36,15 +36,19 @@ export type MoteMainFollowUpInput = { requestId: string; step: 'source' | 'bindi
 export type MoteMainDeferredInput = Pick<import('./agent-input-submit.js').AgentInputSubmit,'operationId'|'prompt'|'sourceChannel'|'inputImages'|'focusTask'>
 export type MoteMainCreationIntent = { target: MotePreferencesTarget; baseline: MoteMainBaseline;
   expectedRoleRevision: string | null; sourceOperationId: string; bindOperationId: string; deferredInput?: MoteMainDeferredInput; handover?: true; rollover?:MoteMainRolloverDecision }
-export function parseMoteMainCreationIntent(value: unknown, code: 'INVALID_CONTROL_REQUEST' | 'CONTROL_PROTOCOL_ERROR' | 'INVALID_CLI_ARGUMENT' = 'INVALID_CONTROL_REQUEST'): MoteMainCreationIntent {
+export function parseMoteMainCreationIntent(value: unknown, code: 'INVALID_CONTROL_REQUEST' | 'CONTROL_PROTOCOL_ERROR' | 'INVALID_CLI_ARGUMENT' = 'INVALID_CONTROL_REQUEST',
+  mode?: 'takeover'): MoteMainCreationIntent {
   const p = rpcRecord(value, ['target','baseline','expectedRoleRevision','sourceOperationId','bindOperationId','deferredInput','handover','rollover'], code)
   const target = parseMotePreferencesTarget(p.target, code), baseline = parseMoteMainBaseline(p.baseline, target, code)
   for (const key of ['sourceOperationId','bindOperationId','expectedRoleRevision']) {
     if (key === 'expectedRoleRevision' && p[key] === null) continue
     if (typeof p[key] !== 'string' || !(p[key] as string).trim() || /[\0\r\n]/u.test(p[key] as string)) throw new AgentMuxError('The original Main creation references are invalid.', code)
   }
-  if (baseline.defaults.conversation && !p.expectedRoleRevision || !baseline.defaults.executorId || p.sourceOperationId === p.bindOperationId)
-    throw new AgentMuxError('Main creation requires the original configured default and role generation.', code)
+  if (baseline.defaults.conversation && !p.expectedRoleRevision || !mode && !baseline.defaults.executorId || p.sourceOperationId === p.bindOperationId)
+    throw new AgentMuxError('Main creation requires the original role generation and distinct operations.', code)
+  if (mode === 'takeover' && (target.expectedResource.hostId !== 'local' || baseline.defaults.conversation ||
+    p.deferredInput !== undefined || p.handover !== undefined || p.rollover !== undefined))
+    throw new AgentMuxError('Takeover can initialize only an unbound Main at its original local Mote home.', code)
   let deferredInput: MoteMainDeferredInput | undefined
   if (p.deferredInput !== undefined) {
     const d=rpcRecord(p.deferredInput,['operationId','prompt','sourceChannel','inputImages','focusTask'],code)
@@ -125,7 +129,9 @@ export function moteMainCreatedReference(record: AgentMuxSpatialAgentOpenRecord)
 }
 export function moteMainBindingDefaults(record: AgentMuxSpatialAgentOpenRecord) {
   const intent = record.moteMain!
-  return { ...intent.baseline.defaults, conversation: moteMainCreatedReference(record), conversationRevision: moteChangedMainRoleRevision(intent.target.spaceId, intent.bindOperationId, intent.baseline.documentRevision) }
+  return { ...intent.baseline.defaults,
+    ...(record.takeover && !intent.baseline.defaults.executorId ? { executorId: record.executorId } : {}),
+    conversation: moteMainCreatedReference(record), conversationRevision: moteChangedMainRoleRevision(intent.target.spaceId, intent.bindOperationId, intent.baseline.documentRevision) }
 }
 /** Original CAS, using full bytes only from a fresh read of that same original revision. */
 export function moteMainBindingInput(record: AgentMuxSpatialAgentOpenRecord, baseline: MoteQuickBaseline): MoteQuickPreferencesSaveParams {
@@ -133,7 +139,7 @@ export function moteMainBindingInput(record: AgentMuxSpatialAgentOpenRecord, bas
   if (!intent || !sameMoteMainBaseline(intent.baseline, moteMainBaseline(baseline))) throw new AgentMuxError('The original MOTE baseline changed before binding. The created Agent is retained.', 'MOTE_MAIN_BASELINE_CHANGED')
   const { displayWorkspaceId, groupId, tabId, regionId } = record.address
   return { kind: 'quick', target: intent.target, operationId: intent.bindOperationId, baseline,
-    values: { ...intent.baseline.defaults, conversation: moteMainCreatedReference(record) }, destination: { kind: 'occurrence', displayWorkspaceId, groupId, tabId, regionId } }
+    values: moteMainBindingDefaults(record), destination: { kind: 'occurrence', displayWorkspaceId, groupId, tabId, regionId } }
 }
 export function retainedMoteMainBindingReceipt(record: AgentMuxSpatialAgentOpenRecord, raw: MoteQuickPreferencesSaveResult): MoteMainBindingReceipt {
   const result = parseMotePreferencesSaveResult(raw)
@@ -229,7 +235,7 @@ export function spatialAgentOpenRecord(graph: AgentMuxSpatialGraph, requestId: s
       if (typeof context.text !== 'string' || typeof context.omittedText !== 'string') throw new AgentMuxError('The original frozen Takeover context is unconfirmed.', 'SPATIAL_CREATION_UNCONFIRMED')
     }
   }
-  if (original.moteMain) parseMoteMainCreationIntent(original.moteMain, 'CONTROL_PROTOCOL_ERROR')
+  if (original.moteMain) parseMoteMainCreationIntent(original.moteMain, 'CONTROL_PROTOCOL_ERROR', original.takeover ? 'takeover' : undefined)
   if (original.moteMainFollowUps && Object.entries(original.moteMainFollowUps).some(([key,value]) => !['sourceStarted','bindStarted','bindingReceipt','refusedBeforeBinding','bindingObserved','deferredInputKey','handoverInputKey','deferredInputObserved'].includes(key) || !['bindingReceipt','refusedBeforeBinding','bindingObserved','deferredInputKey','handoverInputKey','deferredInputObserved'].includes(key) && value !== true))
     throw new AgentMuxError('The original Main follow-up admission is unreadable.', 'SPATIAL_CREATION_UNCONFIRMED')
   if(original.moteMainFollowUps?.deferredInputObserved&&!original.moteMainFollowUps.deferredInputKey)throw new AgentMuxError('An input observation needs its exact original input key.','SPATIAL_CREATION_UNCONFIRMED')

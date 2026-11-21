@@ -13,8 +13,8 @@
 .session-takeover__heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
 .session-takeover__heading h2 { margin: 0; color: var(--text); font-size: clamp(20px, 2.5vw, 25px); font-weight: 600; line-height: 1.25; letter-spacing: -.035em; }
 .session-takeover__heading p { margin: 8px 0 0; color: var(--text-2); font-size: var(--fs-body); line-height: 1.5; }
-.session-takeover__club-create { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 10px 0 18px; }
-.session-takeover__club-create small { color: var(--text-3); font-size: var(--fs-meta); line-height: 1.5; }
+.session-takeover__club-create { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; margin: 10px 0 18px; }
+.session-takeover__club-create label { display: block; margin-bottom: 4px; color: var(--text-2); font-size: var(--fs-meta); }
 .session-takeover__notice { color: var(--text-2); font-size: var(--fs-meta); line-height: 1.6; }
 .session-takeover__placement { margin-block: 8px 16px; color: var(--text-3); font-size: var(--fs-meta); }
 .session-takeover__placement > summary { padding-block: 8px; cursor: pointer; overflow-wrap: anywhere; }

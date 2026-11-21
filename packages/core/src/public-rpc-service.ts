@@ -755,9 +755,38 @@ export class AgentMuxRpcService {
       : await this.call('agent.native.history', { hostId: origin.hostId, executorId: origin.executorId!, source: origin.nativeSource!, limit: 100 }, context) }
     catch (cause) { diagnostic = 'Original context observation is unavailable: ' + String(cause) }
     const input = agentTakeoverInput({ hostId: origin.hostId, agentSessionId: origin.agentSessionId, nativeSource: origin.nativeSource,
-      executorId: metadata.executorId, diagnostic }, sameCore ? 'local' : null, contextPage)
+      executorId: metadata.executorId, diagnostic }, sameCore ? 'local' : null, contextPage, request.moteMain?.target)
     context.agentTakeover = { requestId: request.requestId, requestDigest, ...input, preparation: { source: { hostId: origin.hostId, runtimeId: identity.runtimeId, agentSessionId: origin.agentSessionId ?? null, ...(origin.nativeSource ? { nativeSource: origin.nativeSource } : {}), ...(origin.executorId ? { executorId: origin.executorId } : {}), run: session?.run ?? null, organization, ...(organizationIssue ? { organizationIssue } : {}) },
       destination: { owner: { runtimeId: current.runtimeId }, organization: destination }, nature: agentTakeoverNature(organization, destination) } }
+  }
+
+  private async settleTakeoverMain(report: import('./space-control.js').AgentMuxSpaceMutationReport, advance: boolean, context: AgentMuxRpcCallContext,
+    intent?: import('./spatial-agent-open-contract.js').MoteMainCreationIntent): Promise<import('./space-control.js').AgentMuxSpaceMutationReport> {
+    if (!report.agent?.takeover || !report.agent.runId || !report.to || report.outcome === 'retired') return report
+    let issue: string | null = null
+    try {
+      if (!advance) {
+        const state = await this.spatial.read()
+        const record = state && spatialAgentOpenRecord(state.graph, report.requestId)
+        if (!record?.moteMain) return report
+        const followUps = record.moteMainFollowUps
+        const receipt = followUps?.bindingReceipt
+        if (followUps?.bindingObserved || receipt?.status === 'saved' || receipt?.status === 'unchanged') return report
+        issue = receipt?.message ?? null
+      } else if (intent) {
+        const setup = await this.moteMainSetup('space.mote.dialogue.setup.advance',
+          { target: intent.target, creation: { hostId: 'local', operationId: report.requestId } }, context)
+        if (setup.creation === 'confirmed' && setup.binding === 'confirmed') return report
+        issue = setup.issue
+      }
+    } catch (error) {
+      context.signal?.throwIfAborted()
+      issue = error instanceof Error ? error.message : String(error)
+    }
+    return { ...report, outcome: 'partial', issues: [...report.issues, { step: 'mote-main',
+      code: 'MOTE_PROMOTION_MAIN_UNCONFIRMED',
+      message: issue ?? 'The original Takeover Agent is available. Its Mote Main binding is unconfirmed.',
+      recovery: 'Inspect the original Main setup. Continue the same Takeover or advance its original Main setup operation.' }] }
   }
 
   private async expandDerivedAction(params: AgentMuxRpcParams<'agent.open'>, context: AgentMuxRpcCallContext): Promise<AgentMuxRpcParams<'agent.open'>> {
@@ -3562,7 +3591,14 @@ export class AgentMuxRpcService {
         : request.operation === 'metrics.app-memory.inspect' ? { operation: 'metrics.app-memory.inspect', evidence: await this.inspectAppMemory() }
         : await this.execute(request, nameContext, operationContext)
       if (requestedMoteAddress && resolvedMoteLink) { const focus=result as AgentMuxControlResult; if(focus.operation !== 'focus' || focus.navigation.requested.kind !== 'mote' || focus.navigation.requested.address || focus.navigation.requested.spaceId !== resolvedMoteLink.target.spaceId || focus.navigation.requested.eventId !== resolvedMoteLink.target.eventId) throw new AgentMuxError('Mote navigation returned another original target.','CONTROL_PROTOCOL_ERROR'); result={...focus,navigation:{...focus.navigation,requested:requestedMoteAddress,moteLink:resolvedMoteLink}} }
-      if (independentSpatial && method === 'space.inspect') { context.signal?.throwIfAborted(); await context.assertCurrent?.() }
+      const produced = result as AgentMuxControlResult
+      if (produced.operation === 'agent.open' && request.operation === 'agent.open' && request.content.kind === 'takeover-agent' && request.moteMain)
+        result = { operation: 'agent.open', ...await this.settleTakeoverMain(produced, true, operationContext, request.moteMain) }
+      if (independentSpatial && method === 'space.inspect') {
+        context.signal?.throwIfAborted(); await context.assertCurrent?.()
+        if (produced.operation === 'space.inspect' && produced.request?.report)
+          result = { ...produced, request: { ...produced.request, report: await this.settleTakeoverMain(produced.request.report, false, operationContext) } }
+      }
       return rpcControlResult(method, result as AgentMuxControlResult) as AgentMuxRpcResult<M>
     }
     const fields = NATIVE_FIELDS[method as keyof typeof NATIVE_FIELDS]

@@ -332,11 +332,20 @@ export function parseSpaceControlRequest(value: unknown, code: Code = 'INVALID_C
       return { agentSessionId: spaceControlId(owner.agentSessionId, 'Caller Session', code),
         ...(Object.hasOwn(owner, 'capability') ? { capability: spaceControlId(owner.capability, 'Caller capability', code) } : {}) }
     })() : undefined
-    const moteMain = Object.hasOwn(source, 'moteMain') ? parseMoteMainCreationIntent(source.moteMain, code) : undefined
-    if (moteMain && (content.kind !== 'new-agent' || !moteExecutorPriority(moteMain.baseline.defaults).includes(content.executorId) ||
-      source.focus !== false || !target.newTab || target.spaceId !== moteMain.target.spaceId || target.zoneId !== moteMain.target.zoneId ||
-      content.prompt !== undefined || content.agentTarget !== undefined || content.executionWorkspaceId !== undefined || content.toolWorkspaceId !== undefined || content.nativeResumeSource !== undefined ||
-      target.displayWorkspaceId !== undefined || target.groupId !== undefined)) fail('Main creation retains its configured default, original home and no-input background admission.', code)
+    const moteMain = Object.hasOwn(source, 'moteMain') ? parseMoteMainCreationIntent(source.moteMain, code, content.kind === 'takeover-agent' ? 'takeover' : undefined) : undefined
+    if (moteMain) {
+      if (source.focus !== false || !target.newTab || target.newZone || target.split ||
+        target.spaceId !== moteMain.target.spaceId || target.zoneId !== moteMain.target.zoneId)
+        fail('Main creation requires the exact original Mote home and a background new Tab.', code)
+      if (content.kind === 'takeover-agent') {
+        if (content.agentTarget)
+          fail('Takeover can initialize only an unbound Main at its original local Mote home.', code)
+      } else if (content.kind !== 'new-agent' || !moteExecutorPriority(moteMain.baseline.defaults).includes(content.executorId) ||
+        content.prompt !== undefined || content.agentTarget !== undefined || content.executionWorkspaceId !== undefined ||
+        content.toolWorkspaceId !== undefined || content.nativeResumeSource !== undefined ||
+        target.displayWorkspaceId !== undefined || target.groupId !== undefined)
+        fail('Main creation retains its configured default and no-input background admission.', code)
+    }
     request = { ...base, operation, content, destination: target, focus: bool(source.focus, 'focus', code), ...(caller ? { caller } : {}), ...(moteMain ? { moteMain } : {}) }
   } else {
     fields(source, ['schemaVersion', 'requestId', 'operation', 'fromRegionId', 'expectedAgentSessionId', 'destination', 'focus', 'fromLocation'], code)
