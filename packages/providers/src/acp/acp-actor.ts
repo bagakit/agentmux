@@ -5,6 +5,7 @@ import { JSONRPCErrorException, type JSONRPCResponse } from 'json-rpc-2.0'
 import { acpRecord, initializeAcp, launchAcp, type AcpWireServices } from './acp-process.js'
 import { readAcpHandshake, type AcpV1VersionTwo } from './acp-probe.js'
 import { parseAcpConfiguration, readAcpContextWindow, readAcpInteraction, readAcpUpdate } from './acp-events.js'
+import { readAcpQuestionDecision, type AcpNativeQuestion, type AcpQuestionDecision } from './acp-questions.js'
 
 export const ACP_ACTOR_TOKEN = 'AGENTMUX_ACP_ACTOR_TOKEN'
 export const ACP_ACTOR_ID = 'AGENTMUX_ACP_ACTOR_ID'
@@ -23,7 +24,9 @@ type ActorRequest = { method: 'session.inspect' } |
   ({ method: 'configuration.set'; sessionId: string } & ConfigurationCommand) |
   { method: 'session.watch'; sessionId: string } |
   { method: 'permission.respond'; sessionId: string; requestId: string; decision: PermissionOutcome } |
+  { method: 'question.respond'; sessionId: string; requestId: string; decision: AcpQuestionDecision } |
   { method: 'prompt.start'; sessionId: string; requestId: string; prompt: string; images?: readonly PromptImage[] } |
+  { method: 'prompt.steer'; sessionId: string; requestId: string; expectedTurnId: string; prompt: string; images?: readonly PromptImage[] } |
   { method: 'prompt.cancel'; sessionId: string; requestId: string }
 
 type PermissionOutcome = { outcome: 'selected'; optionId: string } | { outcome: 'cancelled' }
@@ -31,16 +34,18 @@ type ActorActivity = {
   type: 'activity'; operation: 'append'; activityId: string; kind: 'assistant_message' | 'tool_call'
   status: 'streaming' | 'complete' | 'failed'; title: string; content?: string
 }
-type ActorEvent = ActorActivity | NonNullable<ReturnType<typeof readAcpInteraction>> |
+type NativeQuestionEvent = { type: 'question'; requestId: string; nativeToolCallId?: string; canDecline?: true; questions: AcpNativeQuestion['questions'] }
+type ActorEvent = ActorActivity | NonNullable<ReturnType<typeof readAcpInteraction>> | NativeQuestionEvent |
   { type: 'configuration'; snapshot: AgentConfigurationSnapshot } |
   { type: 'context-window'; context: NonNullable<ReturnType<typeof readAcpContextWindow>> } |
-  { type: 'permission-settled'; requestId: string } | { type: 'observation-gap' } |
+  { type: 'permission-settled' | 'question-settled'; requestId: string } | { type: 'observation-gap' } |
   { type: 'status'; state: 'working' | 'done' | 'waiting' | 'error'; detail?: string }
 type EventEnvelope = { event: ActorEvent; observedAt: number }
-type Permission = {
+type PendingInteraction = {
   nativeId: string | number
   turnId?: string
   dispatch?: Promise<void>
+  question?: AcpNativeQuestion
   record: EventEnvelope & { event: Extract<ActorEvent, { type: 'permission' | 'question' }> }
 }
 
@@ -49,6 +54,12 @@ type AcpActorOptions = {
   locateTranscript?: (sessionId: string) => string | undefined
   acceptsV1VersionTwo?: AcpV1VersionTwo
   isQuestionToolCall?: (id: string) => boolean
+  readQuestion?: (method: string, params: unknown, originalSessionId: string) => AcpNativeQuestion | undefined
+  clientCapabilities?: Record<string, unknown>
+  steer?: (sessionId: string, text: string, images: readonly { type: 'image'; data: string; mimeType: string }[]) => {
+    method: string; params: Record<string, unknown>
+    receive(result: unknown): 'admitted' | 'not-applied' | 'unconfirmed'
+  }
   observePostTurnActivity?: true
 }
 type AcpActorSnapshot = { state: 'initializing' } |
@@ -94,6 +105,13 @@ export function createAcpActor(services: AcpWireServices & {
       'The original ACP permission and its offered decision could not be confirmed.', 'UNKNOWN_AGENT_INTERACTION')
   }
 
+  async function respondAcpQuestion(identity: ActorIdentity, token: string, sessionId: string,
+    requestId: string, decision: AcpQuestionDecision, signal: AbortSignal): Promise<void> {
+    const result = await wire.call(identity, token, { method: 'question.respond', sessionId, requestId, decision }, signal)
+    if (result.state !== 'question-settled' || result.requestId !== requestId) throw new AgentMuxError(
+      'The original ACP question and its offered response could not be confirmed.', 'UNKNOWN_AGENT_INTERACTION')
+  }
+
   async function readAcpConfiguration(identity: ActorIdentity, token: string, sessionId: string, signal: AbortSignal) {
     const result = await wire.call(identity, token, { method: 'configuration.inspect', sessionId }, signal)
     if (result.state !== 'configuration') throw unavailable()
@@ -131,6 +149,14 @@ export function createAcpActor(services: AcpWireServices & {
     throw unavailable()
   }
 
+  async function steerAcpPrompt(identity: ActorIdentity, token: string, command: Omit<Extract<ActorRequest, { method: 'prompt.steer' }>, 'method'>, signal: AbortSignal) {
+    const result = await wire.call(identity, token, { method: 'prompt.steer', ...command }, signal)
+    if (result.state === 'admitted' && result.requestId === command.requestId && result.turnId === command.expectedTurnId)
+      return { outcome: 'admitted' as const, turnId: command.expectedTurnId }
+    if (result.state === 'not-applied') return { outcome: 'not-applied' as const, errorCode: -32602 }
+    throw unavailable()
+  }
+
   async function cancelAcpPrompt(identity: ActorIdentity, token: string, command: Omit<Extract<ActorRequest, { method: 'prompt.cancel' }>, 'method'>, signal: AbortSignal) {
     const result = await wire.call(identity, token, { method: 'prompt.cancel', ...command }, signal)
     if (result.state !== 'stopped' || result.stopReason !== 'cancelled' || result.requestId !== command.requestId) {
@@ -148,8 +174,9 @@ export function createAcpActor(services: AcpWireServices & {
     const watches = new Set<(record: EventEnvelope) => void>()
     const observations = new Map<string, EventEnvelope & { bytes: number }>()
     const toolActivityIds = options.observePostTurnActivity ? new Map<string, string>() : undefined
-    const pending = new Map<string, Permission>()
-    const settledPermissions = new Map<string, EventEnvelope>()
+    const pending = new Map<string, PendingInteraction>()
+    const nativeRequests = new Set<string | number>()
+    const settledInteractions = new Map<string, EventEnvelope>()
     let observationBytes = 0
     let observationGap: EventEnvelope | undefined
     const recordGap = (): void => {
@@ -177,19 +204,28 @@ export function createAcpActor(services: AcpWireServices & {
       status = { event: { type: 'status', state, ...(detail === undefined ? {} : { detail }) }, observedAt: Date.now() }
       for (const watch of watches) watch(status)
     }
-    const answer = async (item: Permission, decision: PermissionOutcome): Promise<void> => {
+    const answer = async (item: PendingInteraction, result: unknown): Promise<void> => {
       if (!item.dispatch) {
-        item.dispatch = native!.respond(item.nativeId, { outcome: decision.outcome === 'selected'
-          ? { outcome: 'selected', optionId: decision.optionId } : { outcome: 'cancelled' } }).then(() => {
+        item.dispatch = native!.respond(item.nativeId, result).then(() => {
           const requestId = item.record.event.requestId
           pending.delete(requestId)
-          const record: EventEnvelope = { event: { type: 'permission-settled', requestId }, observedAt: Date.now() }
-          settledPermissions.set(requestId, record)
-          if (settledPermissions.size > 200) settledPermissions.delete(settledPermissions.keys().next().value!)
+          nativeRequests.delete(item.nativeId)
+          const type = item.question ? 'question-settled' : 'permission-settled'
+          const record: EventEnvelope = { event: { type, requestId }, observedAt: Date.now() }
+          settledInteractions.set(requestId, record)
+          if (settledInteractions.size > 200) settledInteractions.delete(settledInteractions.keys().next().value!)
           for (const watch of watches) watch(record)
         })
       }
       return await item.dispatch
+    }
+    const cancelInteraction = (item: PendingInteraction) => answer(item,
+      item.question ? item.question.encode({ outcome: 'cancelled' }) : { outcome: 'cancelled' })
+    const publishInteraction = (item: PendingInteraction) => {
+      pending.set(item.record.event.requestId, item)
+      nativeRequests.add(item.nativeId)
+      if (item.turnId !== undefined && turn?.cancel) void cancelInteraction(item).catch(() => {})
+      else for (const watch of watches) watch(item.record)
     }
     let configuration: AgentConfigurationSnapshot | null = null
     let configurationEvent: EventEnvelope | undefined
@@ -219,17 +255,27 @@ export function createAcpActor(services: AcpWireServices & {
           return true
         }
       }
+      if (id !== undefined && id !== null && options.readQuestion) {
+        if (nativeRequests.has(id)) return true
+        const question = options.readQuestion(method, params, snapshot.sessionId)
+        if (question) {
+          const { questions, nativeToolCallId, canDecline } = question
+          const event: NativeQuestionEvent = { type: 'question', requestId: randomUUID(), questions,
+            ...(nativeToolCallId === undefined ? {} : { nativeToolCallId }), ...(canDecline ? { canDecline } : {}) }
+          if (Buffer.byteLength(JSON.stringify(event)) > 120 * 1024) return false
+          publishInteraction({ nativeId: id, question, ...(turn && !turn.result ? { turnId: turn.requestId } : {}),
+            record: { event, observedAt: Date.now() } })
+          return true
+        }
+      }
       if (!turn || turn.result && !options.observePostTurnActivity) return false
       const postTurn = turn.result !== undefined
       if (method === 'session/request_permission' && id !== undefined && id !== null) {
-        if ([...pending.values()].some(item => item.nativeId === id)) return true
+        if (nativeRequests.has(id)) return true
         const event = readAcpInteraction(params, snapshot.sessionId, randomUUID(), options.isQuestionToolCall)
         if (!event) return false
         if (Buffer.byteLength(JSON.stringify(event)) > 120 * 1024) return false
-        const item: Permission = { nativeId: id, ...(postTurn ? {} : { turnId: turn.requestId }), record: { event, observedAt: Date.now() } }
-        pending.set(event.requestId, item)
-        if (!postTurn && turn.cancel) void answer(item, { outcome: 'cancelled' }).catch(() => {})
-        else for (const watch of watches) watch(item.record)
+        publishInteraction({ nativeId: id, ...(postTurn ? {} : { turnId: turn.requestId }), record: { event, observedAt: Date.now() } })
         return true
       }
       if (method !== 'session/update' || id !== undefined) return false
@@ -293,13 +339,23 @@ export function createAcpActor(services: AcpWireServices & {
           return { state: 'configuration', snapshot: confirmed, requestId }
         } finally { settingConfiguration = false }
       }
-      if (command.method === 'permission.respond') {
-        const permission = pending.get(requestId)
+      if (command.method === 'permission.respond' || command.method === 'question.respond') {
+        const item = pending.get(requestId)
+        if (!item || item.dispatch || (item.turnId !== undefined && turn?.requestId !== item.turnId)) return { state: 'not-applied' }
+        if (command.method === 'question.respond') {
+          if (!item.question) return { state: 'not-applied' }
+          const decision = readAcpQuestionDecision(command.decision, item.question)
+          const result = decision && item.question.encode(decision)
+          if (result === undefined) return { state: 'not-applied' }
+          await answer(item, result)
+          return { state: 'question-settled', requestId }
+        }
+        const event = item.record.event
+        if ('questions' in event) return { state: 'not-applied' }
         const decision = acpRecord(command.decision)
-        if (!permission || permission.dispatch || (permission.turnId !== undefined && turn?.requestId !== permission.turnId) ||
-            !(decision?.outcome === 'cancelled' || decision?.outcome === 'selected' && typeof decision.optionId === 'string' &&
-              permission.record.event.options.some(option => option.id === decision.optionId))) return { state: 'not-applied' }
-        await answer(permission, decision as PermissionOutcome)
+        if (!(decision?.outcome === 'cancelled' || decision?.outcome === 'selected' && typeof decision.optionId === 'string' &&
+              event.options.some(option => option.id === decision.optionId))) return { state: 'not-applied' }
+        await answer(item, decision.outcome === 'selected' ? { outcome: 'selected', optionId: decision.optionId } : { outcome: 'cancelled' })
         return { state: 'permission-settled', requestId }
       }
       if (!/^acp-prompt-[a-f0-9]{64}$/u.test(requestId)) return { state: 'not-applied' }
@@ -310,24 +366,35 @@ export function createAcpActor(services: AcpWireServices & {
           // The notification alone is no completion. Wait only for the matching prompt response.
           original.cancel ??= (async () => {
             await native!.cancel(sessionId)
-            for (const permission of pending.values()) if (permission.turnId === original.requestId) await answer(permission, { outcome: 'cancelled' })
+            for (const item of pending.values()) if (item.turnId === original.requestId) await cancelInteraction(item)
           })()
           await original.cancel
         }
         return { ...await original.completion, requestId }
       }
-      if (command.method !== 'prompt.start' || typeof command.prompt !== 'string' || !command.prompt.trim()) return { state: 'not-applied' }
+      if (command.method !== 'prompt.start' && command.method !== 'prompt.steer' ||
+          typeof command.prompt !== 'string' || !command.prompt.trim()) return { state: 'not-applied' }
+      const images = command.images ?? []
+      if (!Array.isArray(images) || images.length && !snapshot.promptImages || images.some(image =>
+        typeof image?.dataBase64 !== 'string' || image.dataBase64.length === 0 || typeof image.mimeType !== 'string' || !image.mimeType.startsWith('image/'))) return { state: 'not-applied' }
+      const imageBlocks = images.map(image => ({ type: 'image' as const, data: image.dataBase64, mimeType: image.mimeType }))
+      if (command.method === 'prompt.steer') {
+        if (!options.steer || !turn || turn.result || turn.cancel || pending.size || turn.requestId !== command.expectedTurnId ||
+            requestId === turn.requestId) return { state: 'not-applied' }
+        const target = turn.requestId
+        const invoke = options.steer(sessionId, command.prompt, imageBlocks)
+        const response = await native.requestWithId(requestId, invoke.method, invoke.params)
+        const state = response.error
+          ? [-32601, -32602].includes(response.error.code) ? 'not-applied' : 'unconfirmed'
+          : invoke.receive(response.result)
+        return { state, requestId, turnId: target }
+      }
       if (turn?.requestId === requestId) {
         await turn.written
         return { state: 'accepted', requestId }
       }
       if (turn && (!turn.result || turn.result.state === 'unconfirmed') || pending.size) return { state: 'busy' }
-      const images = command.images ?? []
-      if (!Array.isArray(images) || images.length && !snapshot.promptImages || images.some(image =>
-        typeof image?.dataBase64 !== 'string' || image.dataBase64.length === 0 || typeof image.mimeType !== 'string' || !image.mimeType.startsWith('image/'))) return { state: 'not-applied' }
-      const prompt = [{ type: 'text', text: command.prompt }, ...images.map(image => ({
-        type: 'image', data: image.dataBase64, mimeType: image.mimeType
-      }))]
+      const prompt = [{ type: 'text', text: command.prompt }, ...imageBlocks]
       const settle = (response?: JSONRPCResponse): TurnResult => {
         if (next.result) return next.result
         const reason = acpRecord(response?.result)?.stopReason
@@ -359,7 +426,7 @@ export function createAcpActor(services: AcpWireServices & {
         const send = (record: EventEnvelope) => publish({ state: 'observation', record })
         watches.add(send)
         for (const record of observations.values()) send(record)
-        for (const record of settledPermissions.values()) send(record)
+        for (const record of settledInteractions.values()) send(record)
         for (const item of pending.values()) send(item.record)
         if (observationGap) send(observationGap)
         if (status) send(status)
@@ -380,7 +447,8 @@ export function createAcpActor(services: AcpWireServices & {
         try {
           await child.ready
           stage = 'initialize'
-          const handshake = readAcpHandshake(await initializeAcp(child, undefined, { session: { configOptions: { boolean: {} } } }),
+          const handshake = readAcpHandshake(await initializeAcp(child, undefined,
+            { session: { configOptions: { boolean: {} } }, ...options.clientCapabilities }),
             options.acceptsV1VersionTwo)
           const params = { cwd: plan.cwd, mcpServers: [] }
           const ready = (sessionId: string): AcpActorSnapshot => {
@@ -419,5 +487,7 @@ export function createAcpActor(services: AcpWireServices & {
       await closeWire()
     }
   }
-  return { inspect: inspectAcpActor, submitPrompt: submitAcpPrompt, cancelPrompt: cancelAcpPrompt, observe: observeAcpActor, respondPermission: respondAcpPermission, readConfiguration: readAcpConfiguration, setConfiguration: setAcpConfiguration, run: runAcpActor }
+  return { inspect: inspectAcpActor, submitPrompt: submitAcpPrompt, steerPrompt: steerAcpPrompt, cancelPrompt: cancelAcpPrompt, observe: observeAcpActor,
+    respondPermission: respondAcpPermission, respondQuestion: respondAcpQuestion, readConfiguration: readAcpConfiguration,
+    setConfiguration: setAcpConfiguration, run: runAcpActor }
 }

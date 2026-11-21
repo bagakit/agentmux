@@ -1,4 +1,5 @@
 import { ACP_INTERACTION_OPTION } from '../acp/launch-options.js'
+export { readOmpAcpQuestion } from './acp-questions.js'
 
 export const ompAcp = {
   protocolId: 'omp-acp.v1',

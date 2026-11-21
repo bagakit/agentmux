@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { GROK_LAUNCH_OPTIONS } from './launch-options.js'
 import type { ProviderHookEnvironment, ProviderHookServices, ProviderHookTarget } from '../hook-services.js'
+export { grokInterjection, readGrokAcpQuestion } from './acp-interaction.js'
 
 type GrokServices = ProviderHookServices<'grok'> & ProviderHookEnvironment & {
   normalizeNativeSessionId(value: unknown): string | undefined
