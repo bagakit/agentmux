@@ -88,9 +88,14 @@ it.each([false, true])('keeps the original Mote discussion while closing the exa
    tabId: main.tabId, regionId: main.regionId, sessionId: defaultAgent.id }, 'https://example.invalid/original', 'right', { surface: 'mote' }))
   const tab = useAppStore.getState().tabs[main.tabId]!
   const browser = Object.values(tab.regions).find(region => region.kind === 'browser')!
-  const split = body.querySelector<HTMLElement>(`[data-workbench-region-id="${browser.regionId}"]`)!
-  const closeSplit = button(split, 'Close split')
-  expect(closeSplit).toBeDefined()
+  // The controls load into the exact Mote occurrence after its opening frame mounts.
+  const splitSelector = `[data-workbench-region-id="${browser.regionId}"]`
+  const closeSplit = await vi.waitFor(() => {
+   const close = body.querySelector<HTMLButtonElement>(`${splitSelector} button[aria-label="Close split"]`)
+   expect(close).not.toBeNull()
+   return close!
+  }, { timeout: 3000 })
+  const split = closeSplit.closest<HTMLElement>(splitSelector)!
   await motePointer(split, 'down')
   await vi.waitFor(() => expect(readPmoTeamsTopicFloatingState()?.reference?.regionId).toBe(browser.regionId))
   expect(visibleBody()).toBe(body)
