@@ -82,7 +82,7 @@
 .provider-comparison__col-permissions { width: 10%; }
 .provider-comparison__col-recovery { width: 11%; }
 .provider-comparison__col-hooks { width: 11.5%; }
-.provider-comparison__col-acp { width: 8%; }
+.provider-comparison__col-structured-mode { width: 8%; }
 .provider-comparison__col-launch { width: 11.5%; }
 .provider-comparison__viewport :is(th, td) {
   min-width: 0;
