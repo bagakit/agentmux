@@ -46,3 +46,6 @@
 .mote-private-source__pane:not([hidden]), .mote-direct-directory { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .mote-direct-directory > header { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); }
 .mote-direct-directory h3 { margin: 0; font-size: var(--fs-body); }
+.mote-group-reply-settings { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line-soft); }
+.mote-group-reply-settings > label { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-meta); }
+.mote-group-reply-settings > small { color: var(--text-3); }

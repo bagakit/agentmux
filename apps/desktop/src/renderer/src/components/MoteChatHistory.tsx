@@ -10,6 +10,7 @@ import { useAppStore } from '../store'
 import { MoteConversationBrowser } from './MoteConversationBrowser'
 import { FocusListLine } from './FocusListLine'
 import { MoteSessionConversation } from './MoteSessionConversation'
+import { MoteGroupReplySettings } from './MoteGroupReplySettings'
 import type { MoteThreadCount } from './MoteThreadNavigation'
 
 const LoadingIcon = semanticIconComponent('status.loading')
@@ -20,9 +21,9 @@ const historyKey = (generation: MoteChatGeneration) => generation.conversationKi
   ? JSON.stringify([generation.application, generation.externalConversationId]) : generation.generationId
 
 /** Original generations. Selection reads the exact source without creating or resuming it. */
-export function MoteChatHistory({ target, actor, people = [], hostingTarget, active, observe = active, onCount, conversationKind }: {
+export function MoteChatHistory({ target, actor, people = [], hostingTarget, active, observe = active, onCount, conversationKind, configureGroup }: {
   target: MoteChatTarget; actor?: ConnectionActor; people?: readonly MoteChatPerson[]; hostingTarget: ConnectionHostingTarget; active: boolean
-  observe?: boolean; onCount?: ((count: MoteThreadCount) => void) | undefined; conversationKind?: 'group' | undefined
+  observe?: boolean; onCount?: ((count: MoteThreadCount) => void) | undefined; conversationKind?: 'group' | undefined; configureGroup?: boolean
 }) {
   const group = conversationKind === 'group', subject = group ? '群聊' : '私聊'
   const [generations, setGenerations] = useState<MoteChatGeneration[]>([]), [next, setNext] = useState<string | null>(null)
@@ -61,8 +62,11 @@ export function MoteChatHistory({ target, actor, people = [], hostingTarget, act
         supporting={<span className="focus-task-list__summary">{group ? `${externalPlatformName(generation.application.domain)} · 群聊` : generation.application.domain}{generation.phase === 'preparing' ? ' · 正在准备' : ''}</span>}
         trailing={<time dateTime={at.toISOString()}>{time}</time>} /></span>,
       actions: !group || generation.phase === 'ready' ? <Button type="button" onClick={() => useAppStore.getState().revealFocusAgent({ hostId: generation.executionHostId, agentSessionId: generation.agentSessionId })}>在 Focus 打开</Button> : undefined,
-      conversation: (visible: boolean) => generation.phase === 'preparing' && group ? <p className="mote-details__hint" role="status">已接收请求，正在准备群会话。</p>
-        : <MoteSessionConversation hostId={generation.executionHostId} agentSessionId={generation.agentSessionId} identity={(group ? 'mote-external-group:' : 'mote-private:') + generation.generationId} active={visible} /> }
+      conversation: (visible: boolean) => <>
+        {group && configureGroup ? <MoteGroupReplySettings scope={{ target, application: generation.application, externalConversationId: generation.externalConversationId }} hostingTarget={hostingTarget} active={visible} /> : null}
+        {generation.phase === 'preparing' && group ? <p className="mote-details__hint" role="status">已接收请求，正在准备群会话。</p>
+          : <MoteSessionConversation hostId={generation.executionHostId} agentSessionId={generation.agentSessionId} identity={(group ? 'mote-external-group:' : 'mote-private:') + generation.generationId} active={visible} />}
+      </> }
   })
   return <section className="mote-chat-history" aria-label={group ? 'External group conversations' : 'Private conversations'} aria-busy={reading}>
     <MoteConversationBrowser choices={choices} active={active}

@@ -36,6 +36,8 @@ function intakeLabel(row: MoteChatDiagnosisIntake): { title: string; detail: str
   }
   if (row.state === 'refused') return { title: 'Message not submitted', detail: row.code === 'MOTE_CHAT_QUOTA_EXHAUSTED' ? 'This person has no remaining message allowance.'
     : row.code === 'MOTE_CHAT_EXECUTOR_REQUIRED' ? 'Choose an Executor for new chat below.'
+      : row.code === 'MOTE_CHAT_GROUP_PARTICIPANTS_UNCONFIRMED' ? 'The platform has not confirmed the group members. Direct mentions still reach this Mote.'
+      : row.code === 'INGRESS_INPUT_OUTSIDE_SCOPE' ? 'The current group policy only submits messages that mention this bot.'
       : row.code === 'INGRESS_ACTOR_NOT_AUTHORIZED' ? 'The sender does not have input access for this request.'
       : row.code === 'MOTE_CHAT_ROUTE_DISABLED' ? 'Private chat was off when this message arrived.'
         : 'The original intake was refused. Its recorded reason is available in details.' }
