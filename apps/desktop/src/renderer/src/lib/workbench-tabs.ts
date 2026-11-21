@@ -146,8 +146,12 @@ export type WorkbenchSurface =
   | (LauncherWorkbenchSurface & SourceProjectedSurface)
   | BrowserWorkbenchSurface
 
-export function sourceRegionProjectionReference(surface: WorkbenchSurface | null | undefined): SourceRegionProjectionReference | undefined {
-  const source = surface?.source
+/** Structural readers need placement identity for a Browser Region. */
+export type WorkbenchNavigationSurface = Exclude<WorkbenchSurface, BrowserWorkbenchSurface> |
+  Pick<BrowserWorkbenchSurface, 'kind' | 'regionId' | 'workspaceId' | 'browserId'>
+
+export function sourceRegionProjectionReference(surface: WorkbenchNavigationSurface | null | undefined): SourceRegionProjectionReference | undefined {
+  const source = surface && 'source' in surface ? surface.source : undefined
   return source && 'reference' in source ? source : undefined
 }
 
@@ -174,6 +178,11 @@ export type WorkbenchTab = {
    */
   name?: string
 }
+
+export type WorkbenchNavigationTab = Readonly<Omit<WorkbenchTab, 'regions'>> & {
+  readonly regions: Readonly<Record<string, WorkbenchNavigationSurface>>
+}
+export type WorkbenchNavigationTabs = Readonly<Record<string, WorkbenchNavigationTab>>
 
 export function initialWorkbenchRegionId(tabId: string): string {
   return deriveObjectId('workbench.initial-region', tabId)
@@ -237,10 +246,9 @@ export function workbenchSurfaces<S>(tab: { regions: Record<string, S> }): S[] {
   return Object.values(tab.regions)
 }
 
-export function findWorkbenchRegion(
-  tabs: Readonly<Record<string, WorkbenchTab>>,
-  regionId: string
-): { tab: WorkbenchTab; surface: WorkbenchSurface } | null {
+export function findWorkbenchRegion<Tab extends WorkbenchNavigationTab>(tabs: Readonly<Record<string, Tab>>,
+  regionId: string): { tab: Tab; surface: Tab['regions'][string] } | null
+export function findWorkbenchRegion(tabs: WorkbenchNavigationTabs, regionId: string) {
   for (const tab of Object.values(tabs)) {
     const surface = tab.regions[regionId]
     if (surface) return { tab, surface }
@@ -541,7 +549,7 @@ export function agentDisplayName(facts: AgentNameFacts): string {
  * 表面，故换 title region 不改变 Tab 名（这正是合同要求的"不随 title region 变化而跳变"）。
  */
 export function tabDisplayName(input: {
-  tab: WorkbenchTab
+  tab: WorkbenchNavigationTab
   fallback: string
   /** 把一个 agent 表面的 sessionId 解析成它的显示名事实。取不到（如 session 尚未 attach）返回 null 跳过。 */
   agentFactsFor(sessionId: string): AgentNameFacts | null

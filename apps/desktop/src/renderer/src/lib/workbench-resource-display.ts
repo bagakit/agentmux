@@ -1,11 +1,10 @@
 import { groupIds, type TabGroupLayoutNode, type WorkspaceLayout } from '@agentmux/layout'
 import { workbenchProjectionSlotId, type WorkbenchProjectionSelection } from './workbench-projection'
 import type { WorkbenchViewTarget, WorkbenchViewTargets } from './workbench-presentation'
-import type { WorkbenchTab } from './workbench-tabs'
+import type { WorkbenchNavigationTab, WorkbenchNavigationTabs } from './workbench-tabs'
 
-type Tabs = Readonly<Record<string, WorkbenchTab>>
-const resources = new WeakMap<Tabs, ReadonlyMap<string, Record<string, WorkbenchTab>>>()
-const memberships = new WeakMap<WorkspaceLayout, WeakMap<Tabs, ReadonlyMap<string, Record<string, WorkbenchTab>>>>()
+const resources = new WeakMap<WorkbenchNavigationTabs, ReadonlyMap<string, Record<string, WorkbenchNavigationTab>>>()
+const memberships = new WeakMap<WorkspaceLayout, WeakMap<WorkbenchNavigationTabs, ReadonlyMap<string, Record<string, WorkbenchNavigationTab>>>>()
 const layoutMembers = new WeakMap<WorkspaceLayout, {
   visible: ReadonlySet<string>; groups: ReadonlyMap<string, ReadonlySet<string>>
   active: ReadonlyMap<string, string | null>; occurrences: ReadonlyMap<string, number>
@@ -72,10 +71,11 @@ export function workbenchDisplayOccurrenceAmbiguous(layout: WorkspaceLayout, gro
 }
 
 /** Immutable source indexes; no Session output or second placement owner. */
-export function workbenchResourceTabs(tabs: Tabs): ReadonlyMap<string, Record<string, WorkbenchTab>> {
+export function workbenchResourceTabs<Tab extends WorkbenchNavigationTab>(tabs: Readonly<Record<string, Tab>>): ReadonlyMap<string, Record<string, Tab>>
+export function workbenchResourceTabs(tabs: WorkbenchNavigationTabs): ReadonlyMap<string, Record<string, WorkbenchNavigationTab>> {
   let index = resources.get(tabs)
   if (!index) {
-    const next = new Map<string, Record<string, WorkbenchTab>>()
+    const next = new Map<string, Record<string, WorkbenchNavigationTab>>()
     for (const tab of Object.values(tabs)) {
       if (!next.has(tab.workspaceId)) next.set(tab.workspaceId, {})
       next.get(tab.workspaceId)![tab.id] = tab
@@ -86,7 +86,8 @@ export function workbenchResourceTabs(tabs: Tabs): ReadonlyMap<string, Record<st
 }
 
 /** Keep parked resources, while display chrome reads its actual retained memberships. */
-export function workbenchDisplayTabs(tabs: Tabs, workspaceId: string, layout?: WorkspaceLayout): Record<string, WorkbenchTab> {
+export function workbenchDisplayTabs<Tab extends WorkbenchNavigationTab>(tabs: Readonly<Record<string, Tab>>, workspaceId: string, layout?: WorkspaceLayout): Record<string, Tab>
+export function workbenchDisplayTabs(tabs: WorkbenchNavigationTabs, workspaceId: string, layout?: WorkspaceLayout): Record<string, WorkbenchNavigationTab> {
   const owned = workbenchResourceTabs(tabs).get(workspaceId) ?? {}
   if (!layout) return owned
   let byTabs = memberships.get(layout)
@@ -103,7 +104,7 @@ export function workbenchDisplayTabs(tabs: Tabs, workspaceId: string, layout?: W
 }
 
 /** All ordinary occurrences; only a confirmed Browser can actually mirror its content. */
-export function ordinaryWorkbenchViewTargets(layout: WorkspaceLayout | undefined, tabs: Tabs, displayWorkspaceId: string, prefix = 'workbench-tab-slot', selected?: WorkbenchProjectionSelection | null): WorkbenchViewTargets {
+export function ordinaryWorkbenchViewTargets(layout: WorkspaceLayout | undefined, tabs: WorkbenchNavigationTabs, displayWorkspaceId: string, prefix = 'workbench-tab-slot', selected?: WorkbenchProjectionSelection | null): WorkbenchViewTargets {
   const targets: Record<string, WorkbenchViewTarget[]> = {}
   if (!layout) return targets
   const visibleGroups = displayMembership(layout).visible

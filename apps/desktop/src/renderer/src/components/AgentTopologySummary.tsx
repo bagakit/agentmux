@@ -1,7 +1,7 @@
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { SessionSnapshot, AppConfig } from '../../../shared/contracts'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
-import { workbenchSurfaces, type WorkbenchTab } from '../lib/workbench-tabs'
+import { workbenchSurfaces, type WorkbenchNavigationTabs } from '../lib/workbench-tabs'
 
 const ThemeObjectTopologyIcon = semanticIconComponent('object.topology')
 const ThemeObjectTopicIcon = semanticIconComponent('object.topic')
@@ -37,7 +37,7 @@ export type AgentTopologyProjection = {
 export function projectAgentTopology(input: {
   sessionIds: readonly string[]
   sessions: readonly SessionSnapshot[]
-  tabs: Readonly<Record<string, WorkbenchTab>>
+  tabs: WorkbenchNavigationTabs
   config: AppConfig | null
 }): AgentTopologyProjection[] {
   const requested = new Set(input.sessionIds)
@@ -75,7 +75,7 @@ export function projectAgentTopology(input: {
 export function AgentTopologySummary({ sessionIds, sessions, tabs, config, className = '' }: {
   sessionIds: readonly string[]
   sessions: readonly SessionSnapshot[]
-  tabs: Readonly<Record<string, WorkbenchTab>>
+  tabs: WorkbenchNavigationTabs
   config: AppConfig | null
   className?: string
 }) {

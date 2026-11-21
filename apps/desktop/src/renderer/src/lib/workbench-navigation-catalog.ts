@@ -2,16 +2,17 @@ import type { AgentMuxSpaceCatalog } from '@agentmux/core'
 import type { ScratchTopicSnapshot } from '@agentmux/host/mote-model'
 import { spatialCatalog } from './space-agent-control'
 import { spatialCategorySeeds } from '../../../shared/space-addresses'
-import type { WorkbenchTab } from './workbench-tabs'
+import type { WorkbenchNavigationSurface, WorkbenchNavigationTab, WorkbenchNavigationTabs } from './workbench-tabs'
 
-type Tabs = Readonly<Record<string, WorkbenchTab>>
-const projections = new WeakMap<Tabs, Tabs>()
-let previous: Tabs = {}
+type Projection = { ids: readonly string[]; tabs: WorkbenchNavigationTabs }
+const projections = new WeakMap<WorkbenchNavigationTabs, Projection>()
+const tabProjections = new WeakMap<WorkbenchNavigationTab, WorkbenchNavigationTab>()
+let previous: Projection = { ids: [], tabs: {} }
 
-function sameNavigationTab(left: WorkbenchTab, right: WorkbenchTab): boolean {
+function sameNavigationTab(left: WorkbenchNavigationTab, right: WorkbenchNavigationTab): boolean {
   // Conservatively preserve every Tab-level fact, including future fields.
-  const keys = Object.keys(left) as (keyof WorkbenchTab)[]
-  if (keys.length !== Object.keys(right).length || keys.some(key => key !== 'regions' && left[key] !== right[key])) return false
+  const keys = Object.keys(left) as (keyof WorkbenchNavigationTab)[]
+  if (keys.length !== Object.keys(right).length || keys.some(key => !Object.hasOwn(right, key) || key !== 'regions' && left[key] !== right[key])) return false
   const ids = Object.keys(left.regions)
   const rightIds = Object.keys(right.regions)
   if (ids.length !== rightIds.length) return false
@@ -26,25 +27,46 @@ function sameNavigationTab(left: WorkbenchTab, right: WorkbenchTab): boolean {
   })
 }
 
-/** Navigation only. UI, persistence and public Browser facts must keep reading the original Tabs. */
-export function workbenchNavigationTabs(tabs: Tabs): Tabs {
-  const known = projections.get(tabs)
+function projectNavigationTab(tab: WorkbenchNavigationTab, prior: WorkbenchNavigationTab | undefined): WorkbenchNavigationTab {
+  if (tab === prior) return tab
+  const known = tabProjections.get(tab)
   if (known) return known
-  const ids = Object.keys(tabs), oldIds = Object.keys(previous)
-  let changed = ids.length !== oldIds.length || ids.some((id, index) => id !== oldIds[index])
-  const next: Record<string, WorkbenchTab> = {}
-  for (const [id, tab] of Object.entries(tabs)) {
-    const old = previous[id]
-    next[id] = old && (old === tab || sameNavigationTab(old, tab)) ? old : tab
-    if (next[id] !== old) changed = true
+  if (prior && sameNavigationTab(prior, tab)) {
+    tabProjections.set(tab, prior)
+    return prior
   }
-  const value = changed ? next : previous
-  projections.set(tabs, value)
-  previous = value
+  let regions: Record<string, WorkbenchNavigationSurface> | undefined
+  for (const [id, surface] of Object.entries(tab.regions)) {
+    if (surface.kind !== 'browser') continue
+    regions ??= { ...tab.regions }
+    const { kind, regionId, workspaceId, browserId } = surface
+    regions[id] = { kind, regionId, workspaceId, browserId }
+  }
+  const value = regions ? { ...tab, regions } : tab
+  tabProjections.set(tab, value)
   return value
 }
 
-type Facts = Omit<Parameters<typeof spatialCatalog>[0], 'sessions' | 'tabs'> & { tabs: Tabs }
+/** The structural projection keeps Browser identity; page readers use the live Tabs. */
+export function workbenchNavigationTabs(tabs: WorkbenchNavigationTabs): WorkbenchNavigationTabs {
+  const known = projections.get(tabs)
+  if (known) return known.tabs
+  const ids = Object.keys(tabs)
+  if (ids.length === previous.ids.length && ids.every((id, index) => {
+    const prior = previous.tabs[id]
+    return id === previous.ids[index] && projectNavigationTab(tabs[id]!, prior) === prior
+  })) {
+    projections.set(tabs, previous)
+    return previous.tabs
+  }
+  const value = { ids, tabs: Object.fromEntries(ids.map(id => [id, projectNavigationTab(tabs[id]!, previous.tabs[id])])) }
+  projections.set(tabs, value)
+  projections.set(value.tabs, value)
+  previous = value
+  return value.tabs
+}
+
+type Facts = Omit<Parameters<typeof spatialCatalog>[0], 'sessions' | 'tabs'> & { tabs: WorkbenchNavigationTabs }
 
 function sameNavigationLayouts(left: Facts['layouts'], right: Facts['layouts']): boolean {
   if (left === right) return true

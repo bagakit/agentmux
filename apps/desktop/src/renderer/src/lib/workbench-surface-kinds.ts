@@ -2,7 +2,7 @@ import type {
   AgentWorkbenchSurface,
   LauncherWorkbenchSurface,
   TerminalWorkbenchSurface,
-  WorkbenchSurface
+  WorkbenchSurface, WorkbenchNavigationSurface
 } from './workbench-tabs'
 
 // The single source of truth for "what kinds of surface can live in a Workbench Region".
@@ -73,7 +73,7 @@ export function assertUnreachableSurface(surface: never): never {
  * compile.
  */
 export function isSessionSurface(
-  surface: WorkbenchSurface
+  surface: WorkbenchNavigationSurface
 ): surface is AgentWorkbenchSurface | TerminalWorkbenchSurface {
   switch (surface.kind) {
     case 'agent':

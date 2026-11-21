@@ -15,7 +15,7 @@ import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { projectResourceWorkspace, spatialSources, topicSpatialAddress, workspaceZoneId, homeZoneId, directoryIdentity, type SpaceZoneBindings, type SpatialRequestBinding,
   type SpaceZoneResourceInput, type SpaceZoneResourceResult } from '../../../shared/space-addresses'
 import { addWorkbenchRegion, assertRegionInvariant, createWorkbenchTab, removeWorkbenchRegion,
-  type AgentWorkbenchSurface, type WorkbenchTab } from './workbench-tabs'
+  type AgentWorkbenchSurface, type WorkbenchNavigationTabs, type WorkbenchTab } from './workbench-tabs'
 import { resolveSpatialCommit } from './control-spatial-commit'
 import { isSessionSurface } from './workbench-surface-kinds'
 import { topicContentZoneId } from '@agentmux/host/topic-categories'
@@ -36,8 +36,8 @@ export type SpatialWorkbench = {
   spaceZoneBindings: SpaceZoneBindings
   spatialRequests: Record<string, SpatialRequestBinding>
 }
-type SpatialReadFacts = Pick<SpatialWorkbench, 'config' | 'sessions' | 'tabs' | 'layouts' | 'spaceZoneBindings' |
-  'topicCategories' | 'projectGroups' | 'originalSpatialGraph'>
+type SpatialReadFacts = Pick<SpatialWorkbench, 'config' | 'sessions' | 'layouts' | 'spaceZoneBindings' |
+  'topicCategories' | 'projectGroups' | 'originalSpatialGraph'> & { tabs: WorkbenchNavigationTabs }
 type SpatialPatch = Partial<Pick<SpatialWorkbench, 'config' | 'tabs' | 'layouts' | 'spaceZoneBindings' | 'spatialRequests'>>
 export type SpatialControlPorts = {
   get(): SpatialWorkbench

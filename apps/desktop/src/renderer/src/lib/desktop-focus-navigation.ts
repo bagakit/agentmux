@@ -3,7 +3,7 @@ import { selectSpatialCatalog } from '@agentmux/core/spatial-graph'
 import type { AgentMuxDesktopMainSurface, AgentMuxDesktopSelection, AgentMuxDesktopSpaceSelection,
   AgentMuxDesktopSurface, AgentMuxSpaceCatalog, AgentMuxSpaceSelector, AgentMuxSpatialIssue } from '@agentmux/core'
 import type { WorkspaceLayout } from '@agentmux/layout'
-import type { WorkbenchTab } from './workbench-tabs'
+import type { WorkbenchNavigationTabs } from './workbench-tabs'
 import { isSessionSurface } from './workbench-surface-kinds'
 import { spatialCatalog, type SpatialWorkbench } from './space-agent-control'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
@@ -33,7 +33,7 @@ export type DesktopSelectionState = {
   selectedDemandId: string | null
   workbenchSpaceSelection: AgentMuxDesktopSpaceSelection | null
   surveyZoneSelection?: SurveySelection | null
-  tabs: Readonly<Record<string, WorkbenchTab>>
+  tabs: WorkbenchNavigationTabs
   layouts: Readonly<Record<string, WorkspaceLayout>>
 }
 /** An exact Region address is a view of the existing choice, never a second owner. */
@@ -106,7 +106,7 @@ export function workbenchSelectionCatalog(state: WorkbenchCatalogFacts): AgentMu
 }
 
 /** The original Session binding and physical display address own each choice. */
-export function sessionWorkbenchReferences(tabs: Readonly<Record<string, WorkbenchTab>>, catalog: AgentMuxSpaceCatalog,
+export function sessionWorkbenchReferences(tabs: WorkbenchNavigationTabs, catalog: AgentMuxSpaceCatalog,
   sessionId: string, groupId?: string): WorkbenchProjectionSelection[] {
   const references = new Map<string, WorkbenchProjectionSelection>()
   for (const location of catalog.locations) {
@@ -121,7 +121,7 @@ export function sessionWorkbenchReferences(tabs: Readonly<Record<string, Workben
 
 /** A physical occurrence can have several original Space contexts. */
 export type SessionLocationReference = WorkbenchProjectionSelection & { spaceId?: string; zoneId?: string }
-export function sessionWorkbenchLocationChoices(tabs: Readonly<Record<string, WorkbenchTab>>, catalog: AgentMuxSpaceCatalog,
+export function sessionWorkbenchLocationChoices(tabs: WorkbenchNavigationTabs, catalog: AgentMuxSpaceCatalog,
   sessionId: string, groupId?: string): SessionLocationReference[] {
   const choices = new Map<string, SessionLocationReference>()
   for (const location of catalog.locations) {
@@ -136,7 +136,7 @@ export function sessionWorkbenchLocationChoices(tabs: Readonly<Record<string, Wo
 }
 /** Read original bindings only for the subject whose location disclosure is open. */
 export function sessionWorkbenchLocationSummary(
-  tabs: Readonly<Record<string, WorkbenchTab>>,
+  tabs: WorkbenchNavigationTabs,
   catalog: AgentMuxSpaceCatalog,
   sessionId: string,
   subject: { hostId: string; agentSessionId: string; runtimeId?: string },
@@ -249,7 +249,7 @@ export function workbenchZoneProjection(state: NavigationState, choice: AgentMux
 
 /** Project original Zone membership, including legal foreign bindings, without changing entities. */
 export function projectWorkbenchSpaceSelection(layout: WorkspaceLayout | undefined,
-  tabs: Readonly<Record<string, WorkbenchTab>>, catalog: AgentMuxSpaceCatalog,
+  tabs: WorkbenchNavigationTabs, catalog: AgentMuxSpaceCatalog,
   choice: AgentMuxDesktopSpaceSelection): { layout: WorkspaceLayout | null; issues: string[]; confirmed: boolean } {
   if (choice.zoneId === null && choice.spaceId !== null && catalog.spaces.some(space => space.spaceId === choice.spaceId)) {
     return layout ? { layout: createWorkspaceLayout(layout.activeGroupId), issues: [], confirmed: true }

@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react'
 import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import { PMO_TEAMS_TOPIC_ID, SCRATCH_WORKSPACE_ID, scratchTopicLogicalPath } from '@agentmux/host/mote-model'
 import { useAppStore } from '../store'
-import type { WorkbenchTab } from './workbench-tabs'
+import type { WorkbenchNavigationTab, WorkbenchNavigationTabs, WorkbenchTab } from './workbench-tabs'
 import { projectWorkbenchProjection, sameWorkbenchProjectionSelection, type WorkbenchProjection, type WorkbenchProjectionSelection, workbenchProjectionSlotId } from './workbench-projection'
 import { workbenchDisplayReferenceMatches } from './workbench-resource-display'
 import { type WorkbenchViewTarget, type WorkbenchViewTargets } from './workbench-presentation'
@@ -182,13 +182,13 @@ function captureFocus(onReturnFocus?: () => void): void {
 }
 
 /** Select from durable Tabs first; never borrow another Mote while one restores. */
-export function pmoTeamsTopicFloatingTargetTopicId(floating: PmoTeamsTopicFloatingState, tabs: Readonly<Record<string, WorkbenchTab>>): string {
+export function pmoTeamsTopicFloatingTargetTopicId(floating: PmoTeamsTopicFloatingState, tabs: WorkbenchNavigationTabs): string {
   if (floating.agentTarget) return floating.targetTabId ? tabs[floating.targetTabId]?.topicId ?? '' : ''
   return floating.targetTopicId ?? (floating.targetTabId ? tabs[floating.targetTabId]?.topicId : undefined) ?? PMO_TEAMS_TOPIC_ID
 }
 export function pmoTeamsTopicFloatingTargetTabId(
   floating: PmoTeamsTopicFloatingState,
-  tabs: Readonly<Record<string, WorkbenchTab>>,
+  tabs: WorkbenchNavigationTabs,
   layout: WorkspaceLayout | undefined,
   _pmoSessionId: string | null
 ): string | undefined {
@@ -196,7 +196,7 @@ export function pmoTeamsTopicFloatingTargetTabId(
   if (floating.targetTabId === null) return undefined
   if (floating.targetTabId) return floating.targetTabId
   const topicId = pmoTeamsTopicFloatingTargetTopicId(floating, tabs)
-  const belongs = (tab: WorkbenchTab | undefined): tab is WorkbenchTab =>
+  const belongs = (tab: WorkbenchNavigationTab | undefined): tab is WorkbenchNavigationTab =>
     tab?.workspaceId === SCRATCH_WORKSPACE_ID && tab.topicId === topicId
   const group = layout?.groups.find(item => item.id === layout.activeGroupId && groupIds(layout.root).includes(item.id))
   if (group?.activeTabId && belongs(tabs[group.activeTabId])) return group.activeTabId
@@ -262,7 +262,7 @@ function initialFloatingSelection(floating: PmoTeamsTopicFloatingState): PmoTeam
 
 /** A bookmark never authorizes a different Agent that later occupies its Region. */
 export function pmoTeamsTopicFloatingAgentIssue(floating: PmoTeamsTopicFloatingState,
-  tab: WorkbenchTab | undefined, session?: SessionSnapshot): string | null {
+  tab: WorkbenchNavigationTab | undefined, session?: SessionSnapshot): string | null {
   if (floating.agentTarget) {
     if (!floating.agentTarget.agentSessionId) return '原 Goal 尚未确认 Supervisor。巡查请求保留；请明确选择 Supervisor。'
     if (!floating.reference) return '原 Agent 的准确对话位置尚未确认。原身份、请求和输入保留；请选择原位置或读取原 Session。'
@@ -295,7 +295,7 @@ export function createPmoTeamsTopicTargetSelector(floating: PmoTeamsTopicFloatin
 
 /** App and projection use these same destinations; only visible target Views move. */
 export function pmoTeamsTopicFloatingViewTargets(
-  floating: PmoTeamsTopicFloatingState, tabs: Readonly<Record<string, WorkbenchTab>>,
+  floating: PmoTeamsTopicFloatingState, tabs: WorkbenchNavigationTabs,
   layout: WorkspaceLayout | undefined, pmoSessionId: string | null, projection: WorkbenchProjection | null
 ): WorkbenchViewTargets | undefined {
   if (!(floating.open || floating.preview)) return undefined

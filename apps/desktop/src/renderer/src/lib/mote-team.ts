@@ -1,7 +1,7 @@
 import type { AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import type { WorkbenchProjectionSelection } from './workbench-projection'
 import type { SessionSnapshot } from '../../../shared/contracts'
-import type { WorkbenchTab } from './workbench-tabs'
+import type { WorkbenchNavigationTabs } from './workbench-tabs'
 import { agentSessionPresentationIndex, sessionPresentationById } from './session-presentation'
 
 export type MoteMember = {
@@ -14,7 +14,7 @@ export type MoteMember = {
 
 /** An original display reference can join its exact snapshot while Core topology is being observed.
  * A known execution Host always wins; it must never fall through to another Host's equal ID. */
-export function moteMemberSnapshot(member: MoteMember, tabs: Readonly<Record<string, WorkbenchTab>>, sessions: readonly SessionSnapshot[]) {
+export function moteMemberSnapshot(member: MoteMember, tabs: WorkbenchNavigationTabs, sessions: readonly SessionSnapshot[]) {
   if (member.hostId !== null) {
     const candidates = (agentSessionPresentationIndex(sessions).get(member.agentSessionId) ?? []).filter(session =>
       session.control.hostId === member.hostId && session.control.agentSessionId === member.agentSessionId)

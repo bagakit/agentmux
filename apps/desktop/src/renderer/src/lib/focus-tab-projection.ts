@@ -1,5 +1,5 @@
 import { selectSpatialCatalog } from '@agentmux/core/spatial-graph'
-import { workbenchSurfaces, type WorkbenchTab } from './workbench-tabs'
+import { workbenchSurfaces, type WorkbenchNavigationTabs, type WorkbenchTab } from './workbench-tabs'
 import { isSessionSurface } from './workbench-surface-kinds'
 import type { AgentMuxDesktopSpaceSelection, AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import type { AgentFocusContext } from './agent-focus'
@@ -17,7 +17,7 @@ export type ExecutionFocusPresentation = {
 /** Main presentation consumes the durable Desktop choice, independently of Agent MRU. */
 export function mainFocusPresentation(
   choice: AgentMuxDesktopSpaceSelection | null,
-  tabs: Readonly<Record<string, WorkbenchTab>>,
+  tabs: WorkbenchNavigationTabs,
   catalog: AgentMuxSpaceCatalog | null,
   onSelect: WorkbenchProjection['onSelect'],
   level: 'tab' | 'region' = 'tab'
@@ -63,7 +63,7 @@ export function mainFocusPresentation(
 /** Resolve an occurrence from authoritative membership, never from the first Session Tab. */
 export function executionFocusPresentation(
   execution: AgentFocusContext['execution'],
-  tabs: Readonly<Record<string, WorkbenchTab>>,
+  tabs: WorkbenchNavigationTabs,
   catalog: AgentMuxSpaceCatalog | null,
   onSelect: WorkbenchProjection['onSelect'],
   level: 'tab' | 'region' = 'tab',

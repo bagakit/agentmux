@@ -5,7 +5,7 @@ import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
 import type { WorkbenchTabDetail } from '../components/WorkbenchTopology'
 import type { FocusContext } from './focus-context'
 import { topicTabRegionCells } from './scratch-topic-layout'
-import { tabDisplayName, type WorkbenchTab } from './workbench-tabs'
+import { tabDisplayName, type WorkbenchNavigationTabs } from './workbench-tabs'
 
 export const focusContextIdentityKey = (hostId: string, sessionId: string) => JSON.stringify([hostId, sessionId])
 type RegionReference = { tabId: string; regionId: string; agentSessionId: string; expectedRunId?: string }
@@ -88,7 +88,7 @@ export function createFocusContextIdentitySelector() {
   let locationCache: { inputs: readonly unknown[]; positions: Map<string, Map<string, Position>>;
     occurrences: Map<string, Set<string>>; relations: Map<string, FocusContextOccurrence[]>;
     subjectsByRegion: Map<string, string>; unconfirmed: Set<string>; resources: ReturnType<typeof boundFolderResources> } | undefined
-  return (catalog: AgentMuxSpaceCatalog, tabs: Readonly<Record<string, WorkbenchTab>>,
+  return (catalog: AgentMuxSpaceCatalog, tabs: WorkbenchNavigationTabs,
     contexts: readonly FocusContext[], config: AppConfig | null, layouts: Readonly<Record<string, WorkspaceLayout>>,
     executionFor: ExecutionFor, locationsKnown = false, originalGraph?: AgentMuxSpatialGraph | null): ReadonlyMap<string, FocusContextIdentity> => {
     const executors = config?.executors, retainedAvatars = config?.appearance.agentAvatars

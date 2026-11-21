@@ -1,15 +1,13 @@
 import { isScratchWorkspaceId } from '../../../shared/contracts'
 import { activeTopicIdFromLayout, layoutForActiveTopic } from './scratch-topic-layout'
 import type { WorkspaceLayout } from '@agentmux/layout'
-import type { WorkbenchTab } from './workbench-tabs'
-
-type Tabs = Readonly<Record<string, WorkbenchTab>>
+import type { WorkbenchNavigationTab, WorkbenchNavigationTabs } from './workbench-tabs'
 
 /** Shared visibility for resource and attention consumers. A covered Tab can belong to the active context. */
 export function surfaceNavigationVisibility(
-  tab: WorkbenchTab,
+  tab: WorkbenchNavigationTab,
   layout: WorkspaceLayout,
-  tabs: Tabs,
+  tabs: WorkbenchNavigationTabs,
   input: { activeWorkspaceId: string | null; workbenchVisible: boolean; projectedVisibleTabIds?: ReadonlySet<string> | undefined; projectedVisibleRegionIds?: ReadonlySet<string> | undefined },
   regionId?: string
 ): { navigationContextActive: boolean; tabVisible: boolean } {

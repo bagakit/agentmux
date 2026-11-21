@@ -1,7 +1,7 @@
 import type { AgentMuxSpaceCatalog, AgentMuxSpaceLocation } from '@agentmux/core/control'
 import { createWorkspaceLayout, groupIds, removeLeaf, groupLeafId, type WorkspaceLayout } from '@agentmux/layout'
 import { createContext } from 'react'
-import type { WorkbenchTab } from './workbench-tabs'
+import type { WorkbenchNavigationTabs, WorkbenchTab } from './workbench-tabs'
 
 /** A surface's selection of an original occurrence, never a copied layout or entity. */
 export type WorkbenchProjectionSelection = Pick<AgentMuxSpaceLocation,
@@ -115,7 +115,7 @@ export function workbenchRegionProjectionSlotId(prefix: string, reference: Workb
 }
 
 /** Read-only projection of the original layout algebra and authoritative typed membership. */
-export function projectWorkbenchProjection(layout: WorkspaceLayout | undefined, tabs: Readonly<Record<string, WorkbenchTab>>, scope: WorkbenchProjection, activeGroupId: string | null = null, contentOwnership: 'owner' | 'projection' = 'projection'): {
+export function projectWorkbenchProjection(layout: WorkspaceLayout | undefined, tabs: WorkbenchNavigationTabs, scope: WorkbenchProjection, activeGroupId: string | null = null, contentOwnership: 'owner' | 'projection' = 'projection'): {
   layout: WorkspaceLayout | null
   issues: string[]
   unsupportedTabIds: ReadonlySet<string>
@@ -216,7 +216,7 @@ export function workbenchZoneUnplacedGroupId(zoneId: string): string { return `z
 
 /** Load a Zone from its resource composition; display aliases never select its content. */
 export function resolveWorkbenchZone(zoneId: string, catalog: AgentMuxSpaceCatalog, layouts: Readonly<Record<string, WorkspaceLayout>>,
-  tabs: Readonly<Record<string, WorkbenchTab>>, presentationId: string, preferences: readonly Pick<WorkbenchProjectionSelection, 'tabId' | 'regionId'>[], onSelect: WorkbenchProjection['onSelect']): WorkbenchProjection | null {
+  tabs: WorkbenchNavigationTabs, presentationId: string, preferences: readonly Pick<WorkbenchProjectionSelection, 'tabId' | 'regionId'>[], onSelect: WorkbenchProjection['onSelect']): WorkbenchProjection | null {
   const { zonesById, tabsByZone } = workbenchCatalogMembership(catalog)
   const zone = zonesById.get(zoneId)
   if (!zone) return null

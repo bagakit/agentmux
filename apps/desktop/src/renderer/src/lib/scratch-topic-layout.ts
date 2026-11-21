@@ -9,7 +9,7 @@ import {
   type WorkspaceLayout,
   type RegionGeometry
 } from '@agentmux/layout'
-import type { WorkbenchTab } from './workbench-tabs'
+import type { WorkbenchNavigationTab, WorkbenchNavigationTabs, WorkbenchTab } from './workbench-tabs'
 
 /**
  * 当前在看哪个 Topic —— 由活动 Tab 的绑定回答。
@@ -53,7 +53,7 @@ import type { WorkbenchTab } from './workbench-tabs'
  */
 export function activeTopicIdFromLayout(
   layout: WorkspaceLayout,
-  tabs: Readonly<Record<string, WorkbenchTab>>
+  tabs: WorkbenchNavigationTabs
 ): string | null {
   const activeGroup = findGroup(layout, layout.activeGroupId)
   const focusedTabId = activeGroup?.activeTabId ?? null
@@ -106,7 +106,7 @@ export function tabEligibilityForActiveTopic(
  * 见 :43-46 的原话——今天两条规则一致是因为规则本身一致，不是因为它们是同一个决定。
  */
 function visibleTabPredicate(
-  tabs: Readonly<Record<string, WorkbenchTab>>,
+  tabs: WorkbenchNavigationTabs,
   activeTopicId: string,
   includeUnbound = true
 ): (tabId: string) => boolean {
@@ -205,7 +205,7 @@ export function moveTabWithinActiveTopic(
  */
 export function layoutForActiveTopic(
   layout: WorkspaceLayout,
-  tabs: Readonly<Record<string, WorkbenchTab>>,
+  tabs: WorkbenchNavigationTabs,
   activeTopicId: string | null,
   includeUnbound = true,
   targetTabId?: string
@@ -287,10 +287,10 @@ export function openTopicWorkSurfaces(
   return byTopic
 }
 
-const tabCells = new WeakMap<WorkbenchTab, readonly TopicRegionCell[]>()
+const tabCells = new WeakMap<WorkbenchNavigationTab, readonly TopicRegionCell[]>()
 
 /** Region geometry changes with the original Tab, never with selection or Runtime output. */
-export function topicTabRegionCells(tab: WorkbenchTab): readonly TopicRegionCell[] {
+export function topicTabRegionCells(tab: WorkbenchNavigationTab): readonly TopicRegionCell[] {
   const cached = tabCells.get(tab)
   if (cached) return cached
   const cells = workbenchRegionBounds(tab.layout.root).map(cell => {

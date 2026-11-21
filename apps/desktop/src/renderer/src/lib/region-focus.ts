@@ -1,5 +1,5 @@
 import type { WorkspaceLayout } from '@agentmux/layout'
-import type { WorkbenchTab } from './workbench-tabs'
+import type { WorkbenchNavigationTabs, WorkbenchTab } from './workbench-tabs'
 /**
  * 「这一格是不是当前聚焦的那一格」——**一个决定，两个消费者。**
  *
@@ -142,7 +142,7 @@ export function regionCaretFocusTargets(
 }
 
 /** Keep surviving source leaves readable without selecting a replacement Agent. */
-export function layoutForLogicalRegionFocus(layout: WorkspaceLayout, tabs: Record<string, WorkbenchTab>, retained?: { regionId: string; tabId: string; groupId?: string } | null): WorkspaceLayout {
+export function layoutForLogicalRegionFocus(layout: WorkspaceLayout, tabs: WorkbenchNavigationTabs, retained?: { regionId: string; tabId: string; groupId?: string } | null): WorkspaceLayout {
   if (!retained) return layout
   const source = tabs[retained.tabId]
   const sourceGroup = source && layout.groups.find(group => (!retained.groupId || group.id === retained.groupId) && group.tabOrder.includes(source.id))

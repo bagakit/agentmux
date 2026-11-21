@@ -1,6 +1,6 @@
 import type { AgentMuxSpaceCatalog, AgentMuxSpaceLocation } from '@agentmux/core/control'
 import type { SessionSnapshot } from '../../../shared/contracts'
-import { tabDisplayName, type WorkbenchTab } from './workbench-tabs'
+import { tabDisplayName, type WorkbenchNavigationTabs } from './workbench-tabs'
 
 export type AgentSession = Extract<SessionSnapshot, { kind: 'agent' }>
 export type ActivityTab = {
@@ -25,7 +25,7 @@ const regionKey = (tabId: string, regionId: string) => JSON.stringify([tabId, re
 
 /** Project actual workfaces without changing activity membership or execution identity. */
 export function buildActivitySpaces(sessions: readonly SessionSnapshot[], catalog: AgentMuxSpaceCatalog,
-  tabs: Readonly<Record<string, WorkbenchTab>>, executionFor: ExecutionFor): { zones: ActivityZone[]; unplaced: AgentSession[] } {
+  tabs: WorkbenchNavigationTabs, executionFor: ExecutionFor): { zones: ActivityZone[]; unplaced: AgentSession[] } {
   const subjects = new Map(sessions.filter((session): session is AgentSession => session.kind === 'agent')
     .map(session => [subjectKey(session.hostId, session.id), session]))
   const regions = new Map(catalog.regions.map(region => [regionKey(region.tabId, region.regionId), region]))

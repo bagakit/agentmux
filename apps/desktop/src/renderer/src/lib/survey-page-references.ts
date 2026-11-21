@@ -1,7 +1,8 @@
 import { parseSurveyPageReferences, parseSurveyPageSelection, type AgentMuxSurveyPageReference as Page, type AgentMuxSurveyPageSelection, type AgentMuxSpaceCatalog } from '@agentmux/core/control'
 import { selectSpatialCatalog } from '@agentmux/core/spatial-graph'
 import { sameWorkbenchProjectionSelection, workbenchCatalogMembership, type WorkbenchProjection, type WorkbenchProjectionSelection } from './workbench-projection'
-import { findWorkbenchRegion, type WorkbenchTab } from './workbench-tabs'
+import { findWorkbenchRegion, type BrowserWorkbenchSurface, type WorkbenchNavigationSurface,
+  type WorkbenchNavigationTab, type WorkbenchNavigationTabs, type WorkbenchTab } from './workbench-tabs'
 import { persistedSurveyZoneSelection, restoredSurveyZoneSelection, type SurveyZoneSelection } from './survey-workface'
 
 export type SurveyPageSelection = AgentMuxSurveyPageSelection & { zoneId?: never; selection?: never; active?: never;
@@ -93,7 +94,11 @@ export function surveyCatalogScope(catalog: AgentMuxSpaceCatalog): SurveyCatalog
 }
 
 /** The original Region must still contain that exact Browser; placement cannot select a replacement. */
-export function surveyPageOwner(tabs: Readonly<Record<string, WorkbenchTab>>, page: Page, catalog?: AgentMuxSpaceCatalog | null) {
+export function surveyPageOwner(tabs: Readonly<Record<string, WorkbenchTab>>, page: Page,
+  catalog?: AgentMuxSpaceCatalog | null): { tab: WorkbenchTab; surface: BrowserWorkbenchSurface } | null
+export function surveyPageOwner(tabs: WorkbenchNavigationTabs, page: Page, catalog?: AgentMuxSpaceCatalog | null):
+  { tab: WorkbenchNavigationTab; surface: Extract<WorkbenchNavigationSurface, { kind: 'browser' }> } | null
+export function surveyPageOwner(tabs: WorkbenchNavigationTabs, page: Page, catalog?: AgentMuxSpaceCatalog | null) {
   if (catalog) {
     const facts = surveyCatalogScope(catalog).regionsById.get(page.regionId)
     const tab = facts?.length === 1 ? tabs[facts[0]!.tabId] : undefined
@@ -117,7 +122,7 @@ function surveyOccurrenceCatalog(catalog: AgentMuxSpaceCatalog, scope: SurveyCat
   return selected
 }
 
-export function surveyPageProjection(page: Page & Pick<SurveyPageSelection, 'presentation'>, catalog: AgentMuxSpaceCatalog | null, tabs: Readonly<Record<string, WorkbenchTab>>,
+export function surveyPageProjection(page: Page & Pick<SurveyPageSelection, 'presentation'>, catalog: AgentMuxSpaceCatalog | null, tabs: WorkbenchNavigationTabs,
   onSelect: WorkbenchProjection['onSelect'], preferred: WorkbenchProjectionSelection | null = null): WorkbenchProjection | null {
   if (!catalog) return null
   const owner = surveyPageOwner(tabs, page, catalog)

@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 import { groupIds, type WorkspaceLayout } from '@agentmux/layout'
-import type { WorkbenchTab } from './workbench-tabs'
+import type { WorkbenchNavigationTabs, WorkbenchTab } from './workbench-tabs'
 import { sameWorkbenchProjectionSelection, workbenchRegionProjectionSlotId, type WorkbenchProjection, type WorkbenchProjectionSelection } from './workbench-projection'
 import { workbenchSurfaceDocument } from './workbench-window-registry'
 import { desktopElementVisible } from './desktop-presentation'
@@ -120,7 +120,7 @@ export function committedSecondaryWorkbenchTarget(tab: WorkbenchTab, target: Wor
 }
 
 /** A shared entity in multiple Groups has no uniquely proven ordinary home occurrence. */
-export function workbenchHomePresentationReferences(layout: WorkspaceLayout | undefined, displayWorkspaceId: string, tabs: Readonly<Record<string, WorkbenchTab>>): ReadonlyMap<string, WorkbenchProjectionSelection | null> {
+export function workbenchHomePresentationReferences(layout: WorkspaceLayout | undefined, displayWorkspaceId: string, tabs: WorkbenchNavigationTabs): ReadonlyMap<string, WorkbenchProjectionSelection | null> {
   const references = new Map<string, WorkbenchProjectionSelection | null>()
   if (!layout) return references
   const visibleGroups = new Set(groupIds(layout.root))

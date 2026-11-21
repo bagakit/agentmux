@@ -3,7 +3,7 @@ import type { WorkspaceLayout } from '@agentmux/layout'
 import { workbenchDisplayReferenceMatches } from './workbench-resource-display'
 import { pmoTeamsTopicFloatingTargetTabId, pmoTeamsTopicFloatingTargetTopicId, pmoTeamsTopicFloatingAgentIssue, PMO_FLOATING_TAB_SLOT_PREFIX, type PmoTeamsTopicFloatingState } from './pmo-teams-topic-floating'
 import { resolveWorkbenchZone, sameWorkbenchProjectionSelection, workbenchProjectionLocationsMatchOwner, type WorkbenchProjection, type WorkbenchProjectionSelection } from './workbench-projection'
-import type { WorkbenchTab } from './workbench-tabs'
+import type { WorkbenchNavigationTab, WorkbenchNavigationTabs } from './workbench-tabs'
 import { homeZoneId } from '../../../shared/space-addresses'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 
@@ -18,7 +18,7 @@ export type MoteWorkbenchProjectionResult = {
 }
 
 /** Address resolution only. The shared projector still owns composition, visibility and content. */
-export function moteWorkbenchProjection(catalog: AgentMuxSpaceCatalog | null, tabs: Readonly<Record<string, WorkbenchTab>>,
+export function moteWorkbenchProjection(catalog: AgentMuxSpaceCatalog | null, tabs: WorkbenchNavigationTabs,
   floating: PmoTeamsTopicFloatingState, onSelect: WorkbenchProjection['onSelect'], layouts: Readonly<Record<string, WorkspaceLayout>>): MoteWorkbenchProjectionResult {
   const tabId = pmoTeamsTopicFloatingTargetTabId(floating, tabs, layouts[SCRATCH_WORKSPACE_ID], null)
   const tab = tabId ? tabs[tabId] : undefined
@@ -56,7 +56,7 @@ export function moteWorkbenchProjection(catalog: AgentMuxSpaceCatalog | null, ta
 }
 
 /** Exact saved occurrences and Agent bookmarks keep their original recovery boundary. */
-function moteOccurrenceProjection(catalog: AgentMuxSpaceCatalog | null, tab: WorkbenchTab | undefined,
+function moteOccurrenceProjection(catalog: AgentMuxSpaceCatalog | null, tab: WorkbenchNavigationTab | undefined,
   floating: PmoTeamsTopicFloatingState, onSelect: WorkbenchProjection['onSelect'], layouts: Readonly<Record<string, WorkspaceLayout>>): MoteWorkbenchProjectionResult {
   const retained: MoteWorkbenchProjectionResult = { catalog, projection: null, choices: [], retainedTabId: floating.targetTabId ?? tab?.id, issue: null, issueKind: null }
   const identityIssue = pmoTeamsTopicFloatingAgentIssue(floating, tab)

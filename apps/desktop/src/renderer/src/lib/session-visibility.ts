@@ -1,4 +1,4 @@
-import type { WorkbenchTab } from './workbench-tabs'
+import type { WorkbenchNavigationTabs } from './workbench-tabs'
 import { workbenchSurfaces } from './workbench-tabs'
 import { isSessionSurface } from './workbench-surface-kinds'
 import type { WorkspaceLayout } from '@agentmux/layout'
@@ -42,7 +42,7 @@ import { workbenchNavigationTabs } from './workbench-navigation-catalog'
  * rather than throwing — the same startup robustness the quick switcher needs.
  */
 export function visibleSessionIds(input: {
-  tabs: Readonly<Record<string, WorkbenchTab>> | undefined
+  tabs: WorkbenchNavigationTabs | undefined
   layouts: Readonly<Record<string, WorkspaceLayout>> | undefined
   activeWorkspaceId: string | null
   workbenchVisible: boolean
@@ -78,7 +78,7 @@ export function visibleSessionIds(input: {
 export function visibleSessionIdsForState(state: {
   mainSurface: string
   activeWorkspaceId?: string | null
-  tabs?: Readonly<Record<string, WorkbenchTab>> | undefined
+  tabs?: WorkbenchNavigationTabs | undefined
   layouts?: Readonly<Record<string, WorkspaceLayout>>
 }): Set<string> {
   return visibleSessionIds({
