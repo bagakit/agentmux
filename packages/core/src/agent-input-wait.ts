@@ -140,6 +140,8 @@ export type AgentInputSubmissionReceipt = {
   persistence: 'confirmed' | 'observed'
   control: AgentInputWaitControl
   admission: AgentPromptSubmissionRecord | null
+  /** The saved input is readable but original Admission could not be observed. */
+  admissionFailure?: import('./delivery-attempt.js').DeliveryFailure
   status: 'waiting' | 'stopped' | 'terminal-confirmed' | 'admitted' | 'launch-carried' | 'not-applied' | 'unknown'
   observation: 'owned' | 'rejoin-needed' | 'closed'
   /** Explicitly continue this original reference through Core. It grants no new authority. */
@@ -147,7 +149,8 @@ export type AgentInputSubmissionReceipt = {
 }
 /** Interpret the original owner receipt once for SDK and strict wire decoding.
  * A linked terminal ACK confirms ordered input bytes, never Native acceptance. */
-export function agentInputSubmissionStatus(control: AgentInputWaitControl, admission: AgentPromptSubmissionRecord | null): AgentInputSubmissionReceipt['status'] {
+export function agentInputSubmissionStatus(control: AgentInputWaitControl, admission: AgentPromptSubmissionRecord | null,
+  admissionUnconfirmed = false): AgentInputSubmissionReceipt['status'] {
   const claim = admission?.admission
   const deliveryKey = agentInputDeliveryKey(control)
   const linkedKey = claim?.inputDispatch && agentInputDeliveryKey(claim.inputDispatch)
@@ -164,7 +167,7 @@ export function agentInputSubmissionStatus(control: AgentInputWaitControl, admis
     agentPromptInputId(claim.inputKey) === agentPromptInputId(deliveryKey)
   if (linked && claim) return agentPromptSubmissionOutcome(admission)
   return admission || control.state === 'dispatch-authorized' ? 'unknown'
-    : control.state === 'stopped-before-dispatch' ? 'stopped' : 'waiting'
+    : control.state === 'stopped-before-dispatch' ? 'stopped' : admissionUnconfirmed ? 'unknown' : 'waiting'
 }
 /** One original Core receipt outcome; no waiting generation or delivery authority is synthesized. */
 export type AgentPromptSubmissionOutcome = 'admitted' | 'terminal-confirmed' | 'not-applied' | 'launch-carried' | 'unknown'

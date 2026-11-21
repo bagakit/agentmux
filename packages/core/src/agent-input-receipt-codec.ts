@@ -13,7 +13,7 @@ function wireString(value: unknown): void { if (typeof value !== 'string' || !va
 function wireTimestamp(value: unknown): void { if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) wireFail() }
 function wireMember(value: unknown, fields: readonly unknown[]): void { if (!fields.includes(value)) wireFail() }
 export function parseAgentInputSubmissionReceipt(value: unknown): AgentInputSubmissionReceipt {
-  const p = wireRecord(value, ['key', 'ref', 'originalControlOperationId', 'persistence', 'control', 'admission', 'status', 'observation', 'moteObservationId', 'continuation'])
+  const p = wireRecord(value, ['key', 'ref', 'originalControlOperationId', 'persistence', 'control', 'admission', 'admissionFailure', 'status', 'observation', 'moteObservationId', 'continuation'])
   if (p.moteObservationId !== undefined) wireString(p.moteObservationId)
   const key = validateAgentPromptInputKey(p.key), ref = validateAgentInputWaitRef(p.ref)
   if (!dequal(key, ref.key)) wireFail()
@@ -64,10 +64,12 @@ export function parseAgentInputSubmissionReceipt(value: unknown): AgentInputSubm
   if (admission && (admission.agentSessionId !== key.agentSessionId || admission.run.runId !== deliveryKey.expectedRun.runId ||
       admission.admission?.inputKey && !dequal(admission.admission.inputKey, deliveryKey) ||
       (admission.admission?.submissionId ?? admission.terminalPromptSubmission?.submissionId ?? admission.admission?.operationId) !== agentPromptInputId(deliveryKey))) wireFail()
-  const status = agentInputSubmissionStatus(control as AgentInputSubmissionReceipt['control'], admission)
+  const admissionUnconfirmed = p.admissionFailure !== undefined
+  if (admissionUnconfirmed) { if (admission !== null) wireFail(); parseDeliveryFailure(p.admissionFailure) }
+  const status = agentInputSubmissionStatus(control as AgentInputSubmissionReceipt['control'], admission, admissionUnconfirmed)
   if (p.status !== status) wireFail()
   if (p.continuation !== undefined) {
-    if (p.persistence !== 'confirmed' || admission !== null) wireFail()
+    if (p.persistence !== 'confirmed' || admission !== null || admissionUnconfirmed) wireFail()
     if (p.continuation === 'rejoin-wait') {
       if (status !== 'waiting' || p.observation !== 'rejoin-needed') wireFail()
     } else if (p.continuation !== 'continue-handoff' || status !== 'unknown' || p.observation !== 'closed' ||

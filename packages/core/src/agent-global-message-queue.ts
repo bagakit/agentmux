@@ -1003,8 +1003,10 @@ export class DurableAgentMuxMessageQueue {
   }
 
   /** The original journal preserves SDK content and its platform note separately. */
-  async savePromptInput(intent: AgentInputJournalIntent, originalClaimAbsent?: () => Promise<boolean>, requestSignal?: AbortSignal): Promise<AgentInputJournalEntry | null> {
+  async savePromptInput(intent: AgentInputJournalIntent, originalClaimAbsent?: () => Promise<boolean>, requestSignal?: AbortSignal,
+    onUnconfirmedCommit?: (entry: AgentInputJournalEntry) => void): Promise<AgentInputJournalEntry | null> {
     let firstAppendFailed = false
+    let selected: AgentInputJournalEntry | undefined
     try {
       return await this.withLock(async () => {
         const key = validateAgentPromptInputKey(intent.key), existing = this.input(key)
@@ -1014,7 +1016,7 @@ export class DurableAgentMuxMessageQueue {
           'This input identity belongs to an original Inbox notification.', 'AGENT_PROMPT_OPERATION_CONFLICT')
         if (existing) {
           if (!isDeepStrictEqual(existing.intent.source, intent.source) || !isDeepStrictEqual(existing.intent.admissionIntent, intent.admissionIntent) || existing.intent.execution !== intent.execution) throw new AgentMuxError('Input identity already names another original content, author or target intent.', 'AGENT_PROMPT_OPERATION_CONFLICT')
-          return existing
+          return selected = existing
         }
         if (this.db.prepare('SELECT 1 FROM input_intents WHERE input_id=?').get(agentInputJournalKey(key))) return null
         if (intent.source.kind !== 'prompt') throw new AgentMuxError('Prompt journal requires its original prompt producer.', 'INVALID_AGENT_INPUT_CONTROL')
@@ -1023,9 +1025,13 @@ export class DurableAgentMuxMessageQueue {
         requestSignal?.throwIfAborted()
         try { await this.appendRecord({ kind: 'input-intent', sequence: this.nextSequence, intent: structuredClone(intent), at: Date.now() }) }
         catch (error) { firstAppendFailed = Boolean(originalClaimAbsent); throw error }
-        return this.input(key)!
+        return selected = this.input(key)!
       }, true, { ...(requestSignal ? { signal: requestSignal } : {}) })
     } catch (error) {
+      // SQLite completed the original transaction. The publication fence still
+      // needs confirmation before any observer can use this row to dispatch.
+      if (selected && error instanceof MessageJournalStorageError && error.storageFailure?.transactionOutcome === 'committed')
+        onUnconfirmedCommit?.(selected)
       if (firstAppendFailed && error instanceof AgentMuxError && error.storageFailure?.stage === 'append' &&
           error.storageFailure.transactionOutcome === 'not_committed' &&
           (storageCapacityFailure(error) || error.storageFailure.sqlitePrimaryCode === 14)) {
@@ -1223,7 +1229,7 @@ export class DurableAgentMuxMessageQueue {
 
   /** An exact absence needs no durability confirmation. A visible record can be
    * returned even if its original durability fence is currently unavailable. */
-  async observeInput(selector: AgentInputSelector): Promise<{ entry: AgentInputJournalEntry; persistence: 'confirmed' | 'observed'; restorationHeld: boolean } | null> {
+  async observeInput(selector: AgentInputSelector, requireDurability = false): Promise<{ entry: AgentInputJournalEntry; persistence: 'confirmed' | 'observed'; restorationHeld: boolean } | null> {
     return this.readInputSnapshot(async () => {
       const entry = this.selectedInput(selector, true)
       if (!entry) return null
@@ -1231,7 +1237,8 @@ export class DurableAgentMuxMessageQueue {
       try {
         await syncMessageJournal(this.path)
         return { entry, restorationHeld, persistence: 'confirmed' as const }
-      } catch {
+      } catch (error) {
+        if (requireDurability) throw storageFailure('journal-confirm', error)
         return { entry, restorationHeld, persistence: 'observed' as const }
       }
     })

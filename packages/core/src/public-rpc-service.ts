@@ -4826,7 +4826,7 @@ export class AgentMuxRpcService {
       ...((moteGuidance || focusTask) ? {agentMuxNote:agentInputGuidance(input,original),...(moteGuidance ? {authorHuman:true} : {})} : {}), sourceChannel: input.sourceChannel ?? (context.transport === 'unix' ? 'cli' : 'api'),
       ...(device ? {sourceDevice:normalizeOperationDevice(device)} : {}) },{...this.inputCallContext(context),
         ...(selection === undefined ? {} : {focusTask:selection}), ...(this.ports.inputContextCaptures ? {captureReader:this.ports.inputContextCaptures} : {})})
-    const observed = await scope.client.inspectAgentInput({key}) ?? (receipt && 'key' in receipt ? receipt : undefined)
+    const observed = receipt && 'key' in receipt ? receipt : await scope.client.inspectAgentInput({key})
     const record = observed ? observed.admission : await scope.client.inspectAgentPromptSubmission(key)
     return {key,record,...(observed ? {input:observed} : {}),...(receipt?.moteObservationId ? {moteObservationId:receipt.moteObservationId} : {})}
   }
