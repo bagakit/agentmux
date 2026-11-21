@@ -71,7 +71,15 @@ app.whenReady().then(async () => { try {
     if(input)input.dispatched=true
     await settle()
   }
-  const key = async value => { for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: value, code: value, windowsVirtualKeyCode: value === 'Escape' ? 27 : 9 }); await settle() }
+  const key = async value => {
+    const windowsVirtualKeyCode = { Escape: 27, Tab: 9, Enter: 13 }[value]
+    assert.ok(windowsVirtualKeyCode, 'Known native input key ' + value)
+    for (const type of ['keyDown', 'keyUp']) await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent', {
+      type, key: value, code: value, windowsVirtualKeyCode,
+      ...(value === 'Enter' && type === 'keyDown' ? { text: '\r', unmodifiedText: '\r' } : {})
+    })
+    await settle()
+  }
   await win.loadFile(html, takeoverRecipients || savedInputs ? { query: { fixtureMode: mode } } : undefined); win.webContents.debugger.attach('1.3')
   await until('actual App ready', () => read('Boolean(window.appearanceProof)'))
   await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true})
