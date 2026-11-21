@@ -20,6 +20,7 @@ type ObservedConversation = { view: ConversationWindowSnapshot['window']['view']
 type PendingFrame = { snapshot: ConversationWindowSnapshot; historical: boolean; operation: Operation; selection: Selection;
   admission?: { accept(): void; cancel(): void } }
 type PreparedObservation = { install(): void; dispose(): void }
+type CurrentSourceObservation = { detachFromRead(): void; dispose(): void }
 type ReadAttempt = { id: string; operation: Operation; background: boolean; superseded: boolean; error: Error | null }
 type RetainedFrame = { client: ConversationViewClient; key: string; snapshot: ConversationWindowSnapshot; historical: boolean; pending: PendingFrame | null; releaseView(): void }
 type ViewState = { snapshot: ConversationWindowSnapshot | null; loading: boolean; operation: Operation | null; sourceRead: ConversationSourceRead | null; error: Error | null; errorOperation: Operation | null; sourceError: Error | null; observationError: Error | null; held: boolean; historical: boolean; newerAvailable: boolean }
@@ -114,6 +115,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     retryTimer: ReturnType<typeof setTimeout> | null; retryDelay: number; historical: boolean; dirty: boolean; held: boolean;
     binding: ConversationWindowSnapshot | null; failures: Map<string, Error>; pending: PendingFrame | null; invalidations: number; unavailable: number;
     note(event: ConversationDiagnosticEvent): void; flush(trigger: 'progress' | 'held' | 'failure' | 'recovered' | 'release'): void;
+    retireFirstViewWatch(replacementViewId: string): void;
     attempt: ReadAttempt | null; diagnosticWatchId: string | null } | null>(null)
   const retained = useRef<RetainedFrame | null>(null)
   const replaceRetained = useCallback((next: Omit<RetainedFrame, 'releaseView'> | null) => {
@@ -140,6 +142,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
     const note = (event: ConversationDiagnosticEvent) => recorder?.record(event)
     const flush = (trigger: 'progress' | 'held' | 'failure' | 'recovered' | 'release') => recorder?.flush(trigger)
     let attempts = 0, watches = 0
+    let firstViewWatch: { viewId: string; controller: AbortController } | null = null
+    const retireFirstViewWatch = (replacementViewId: string) => {
+      if (firstViewWatch && firstViewWatch.viewId !== replacementViewId) firstViewWatch.controller.abort()
+    }
     const parked = retained.current?.key === key && retained.current.client === client ? retained.current : null
     if (retryOperation.current.client !== client || retryOperation.current.key !== key) retryOperation.current = { client, key, kind: 'latest', selection: {} }
     const current = { key, controller: new AbortController(), snapshot: parked?.snapshot ?? null as ConversationWindowSnapshot | null,
@@ -147,7 +153,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       timer: null as ReturnType<typeof setTimeout> | null, retryTimer: null as ReturnType<typeof setTimeout> | null, retryDelay: 100,
       historical: parked?.historical ?? false, dirty: false, held: Boolean(parked?.pending), pending: parked?.pending ?? null,
       binding: null as ConversationWindowSnapshot | null, failures: new Map<string, Error>(), invalidations: 0, unavailable: 0,
-      note, flush, attempt: null as ReadAttempt | null, diagnosticWatchId: null as string | null }
+      note, flush, retireFirstViewWatch, attempt: null as ReadAttempt | null, diagnosticWatchId: null as string | null }
     owner.current = current
     note({ phase: 'consumer-started' })
     setState(value => value.snapshot?.hostId === reference.hostId && value.snapshot.agentSessionId === reference.agentSessionId
@@ -190,7 +196,6 @@ export function useConversationView(client: ConversationViewClient | null, refer
     const bind = async (snapshot: ConversationWindowSnapshot, isCurrent: () => boolean, recover: boolean, attemptId: string,
       requestSignal: AbortSignal, deferInstallation: boolean): Promise<PreparedObservation | undefined> => {
       if (current.handle && !current.handle.closed.aborted && current.observed?.frame.windowId === snapshot.window.id && !(recover && current.failures.size)) return
-      const oldHandle = current.handle, oldObserved = current.observed, oldWatchId = current.diagnosticWatchId
       const failures = new Map<string, Error>()
       let handle: ConversationObservationHandle | null = null, opening = true, disposed = false
       const openingController = new AbortController()
@@ -261,7 +266,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       }
       // Startup notifications qualify the observer; checkpoint/read coverage is
       // a separate fact and cannot revoke an observer that opened successfully.
-      if (failures.size && oldHandle && !oldHandle.closed.aborted && oldObserved?.frame.windowId === snapshot.window.id) {
+      if (failures.size && current.handle && !current.handle.closed.aborted && current.observed?.frame.windowId === snapshot.window.id) {
         note({ phase: 'watch-closed', watchId, attemptId, reason: 'source-unavailable', ...conversationDiagnosticFrame(snapshot) })
         dispose()
         for (const [source, error] of failures) current.failures.set(source, error)
@@ -279,6 +284,8 @@ export function useConversationView(client: ConversationViewClient | null, refer
           reconnect()
           return
         }
+        const oldHandle = current.handle, oldObserved = current.observed, oldWatchId = current.diagnosticWatchId
+        retireFirstViewWatch(snapshot.window.id)
         current.handle = installed; current.observed = { view: snapshot.window.view, frame }; current.failures = failures
         current.diagnosticWatchId = watchId
         note({ phase: 'watch-opened', watchId, attemptId, ...conversationDiagnosticFrame(snapshot) })
@@ -300,6 +307,24 @@ export function useConversationView(client: ConversationViewClient | null, refer
       } }
       if (deferInstallation) return prepared
       prepared.install()
+    }
+    const openFirstViewWatch = async (snapshot: ConversationWindowSnapshot, attemptId: string, source: CurrentSourceObservation | undefined) => {
+      const opening = { viewId: snapshot.window.id, controller: new AbortController() }
+      firstViewWatch = opening
+      const isCurrentView = () => alive() && firstViewWatch === opening && !opening.controller.signal.aborted
+      try {
+        await bind(snapshot, isCurrentView, false, attemptId, opening.controller.signal, false)
+      } catch (error) {
+        if (isCurrentView()) {
+          note({ phase: 'watch-unavailable', reason: diagnosticErrorReason(error), ...conversationDiagnosticFrame(snapshot) }); flush('failure')
+          setState(value => ({ ...value, observationError: errorOf(error) })); reconnect()
+        }
+      } finally {
+        const settle = isCurrentView()
+        if (firstViewWatch === opening) firstViewWatch = null
+        source?.dispose()
+        if (settle && current.dirty) schedule()
+      }
     }
     const read = (kind: Operation, selection: Selection = {}, recoverObservation = false, readOptions: ViewReadOptions = {}): Promise<void> => {
       if (!alive() || readOptions.signal?.aborted) return Promise.resolve()
@@ -362,7 +387,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
         let complete: ConversationWindowSnapshot | null = null
         let reopenExpired = false
         let prepared: PreparedObservation | undefined
-        let currentSource: ConversationObservationHandle | undefined
+        let currentSource: CurrentSourceObservation | undefined
         let admission: PendingFrame['admission']
         let releaseResponse: (() => void) | undefined
         const releaseComplete = () => {
@@ -373,13 +398,23 @@ export function useConversationView(client: ConversationViewClient | null, refer
             // The original current observation owns discovery, including a
             // confirmed locator that could not yet be saved. Keep it alive
             // through this same consumer's current read→view-watch handoff.
+            const sourceController = new AbortController()
+            const abortSource = () => sourceController.abort(requestSignal.reason)
+            const detachFromRead = () => requestSignal.removeEventListener('abort', abortSource)
+            let sourceHandle: ConversationObservationHandle | undefined
+            requestSignal.addEventListener('abort', abortSource, { once: true })
+            currentSource = { detachFromRead, dispose: () => {
+              detachFromRead()
+              if (sourceHandle) sourceHandle.dispose()
+              else sourceController.abort()
+            } }
             try {
-              currentSource = await awaitObservation(client.observeConversation(ref, observation => {
+              sourceHandle = await awaitObservation(client.observeConversation(ref, observation => {
                 if (!isCurrent()) return
                 if (observation.kind === 'unavailable') {
                   setState(value => ({ ...value, observationError: Object.assign(new Error(observation.message), { code: observation.code }) }))
                 } else current.dirty = true
-              }, { signal: requestSignal }), requestSignal)
+              }, { signal: sourceController.signal }), sourceController.signal)
             } catch (error) {
               if (!isCurrent()) return
               // Observation uncertainty cannot take away retained saved reads.
@@ -422,7 +457,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           if (sourceError && prior && (kind === 'reopen' || kind === 'latest') && wouldLoseReadRecords(prior, complete)) throw sourceError
           const cancellableRecord = Boolean(selection.record && readOptions.signal)
           const publishBeforeWatch = kind === 'latest' && !prior && !selection.record && !request.anchor && !continuation
-          try { if (!continuation && !publishBeforeWatch) prepared = await bind(complete, isCurrent, recoverObservation || kind === 'resume', attempt.id, requestSignal, cancellableRecord) }
+          try { if (!continuation && !publishBeforeWatch && firstViewWatch?.viewId !== complete.window.id) prepared = await bind(complete, isCurrent, recoverObservation || kind === 'resume', attempt.id, requestSignal, cancellableRecord) }
           catch (error) { if (isCurrent()) {
             note({ phase: 'watch-unavailable', reason: diagnosticErrorReason(error), ...conversationDiagnosticFrame(complete) }); flush('failure')
             setState(value => ({ ...value, observationError: errorOf(error) })); reconnect()
@@ -482,7 +517,10 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // A protected frame is independently useful before any later action.
           if (current.held) flush('held')
           current.pending = current.held ? frame : null
-          if (!current.held) frame.admission?.accept()
+          if (!current.held) {
+            frame.admission?.accept()
+            retireFirstViewWatch(complete.window.id)
+          }
           replaceRetained({ client, key, snapshot: complete, historical: current.historical, pending: current.pending })
           attempt.error = sourceError
           if (sourceError) { note({ phase: 'read-failed', attemptId: attempt.id, operation: kind, reason: 'source-unavailable', ...conversationDiagnosticFrame(complete) }); flush('failure') }
@@ -497,13 +535,13 @@ export function useConversationView(client: ConversationViewClient | null, refer
               : sourceError || kind === 'latest' || kind === 'reopen' || value.errorOperation === kind ? { error: null, errorOperation: null } : {}),
             newerAvailable: kind === 'latest' || kind === 'changes' && !more && !current.held && !current.historical ? false : value.newerAvailable }))
           if (more) current.dirty = true
-          // Original read admission owns the first body; opening its observer cannot delay that body.
+          // The first watch follows the accepted view while reading may advance its pages.
+          // Keep the original source witness through the handoff, independent of later reads.
           if (publishBeforeWatch) {
-            try { await bind(complete, isCurrent, false, attempt.id, requestSignal, false) }
-            catch (error) { if (isCurrent()) {
-              note({ phase: 'watch-unavailable', reason: diagnosticErrorReason(error), ...conversationDiagnosticFrame(complete) }); flush('failure')
-              setState(value => ({ ...value, observationError: errorOf(error) })); reconnect()
-            } }
+            const originalSource = currentSource
+            currentSource = undefined
+            originalSource?.detachFromRead()
+            void openFirstViewWatch(complete, attempt.id, originalSource)
           }
         } catch (error) { if (isCurrent()) {
           attempt.error = errorOf(error)
@@ -609,6 +647,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     const frame = current?.pending
     if (!current?.held || !frame || beforeCommit.current?.(frame.snapshot, frame.operation, committed.current.snapshot, true) === false) return
     frame.admission?.accept()
+    current.retireFirstViewWatch(frame.snapshot.window.id)
     current.held = false; current.pending = null
     current.note({ phase: 'held-released', operation: frame.operation, ...conversationDiagnosticFrame(frame.snapshot) })
     current.note({ phase: 'admission-accepted', operation: frame.operation, ...conversationDiagnosticFrame(frame.snapshot) })
