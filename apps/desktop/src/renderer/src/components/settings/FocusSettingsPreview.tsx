@@ -33,7 +33,7 @@ const inputs = ['Keep the original task and its sources.', 'Make the important i
 const usage: AgentTurnUsage = { scope: 'response', inputTokens: 1600, outputTokens: 400, totalTokens: 2000, cumulative: { scope: 'native-session', inputTokens: 28000, outputTokens: 4000, totalTokens: 32000 }, context: { usedTokens: 8000, capacityTokens: 32000 }, observedAt: 1 }
 function exampleContexts(now: number): FocusContext[] {
   return ['Atlas', 'Studio', 'Review', 'Research'].map((name, index) => {
-    const workspace: WorkspaceRecord = { id: 'example-' + index, name, path: 'example:' + index, hostId: 'example', kind: 'folder' }
+    const workspace: WorkspaceRecord = { id: 'example-' + index, name, path: '/example/workspaces/' + index, hostId: 'example', kind: 'folder' }
     const base: FocusContext = { id: 'example-agent-' + index, name: ['Refine the workspace', 'Review the reading flow', 'Review a request', 'Inspect the original task'][index]!,
       detail: exampleReply, state: 'done', stateLabel: 'Completed', processState: 'running', bucket: 'results', kind: 'agent', providerId: 'codex', hostId: 'example', topicId: null,
       workspaceId: workspace.id, workspaceName: name, workspacePath: workspace.path, workspace, liveAgent: true, actionable: false,
@@ -154,7 +154,7 @@ export function FocusSettingsPreview({ values, active, scene, onScene, previewRe
               renderCards={(rows, columns, topics, sections) => <div className="focus-context-group__cards" style={{ '--focus-card-columns': columns } as CSSProperties}>
                 {rows.map(context => { const key = focusTopicContextKey(context.hostId, context.id), topic = topics?.get(key), section = sections?.get(key)
                   return <Fragment key={key}>{section ? <div className="focus-topic-section" data-focus-topic-section={section.id} aria-label={`Topic · ${section.name}`}>{section.content ?? <FocusTopicLabel topic={section} />}</div> : null}
-                    <FocusPlacementCard className="focus-context-card" cardKey={key} data-focus-agent-selected={selectedExampleId === context.id ? 'true' : undefined} data-example-card={context.id} style={{ display: 'flex', flexDirection: 'column', minHeight: focusCardTrackHeight(values.replyLines) + (topic ? 22 : 0) }}>{card(context)}{topic?.notice ? <div className="focus-zone-notices" data-focus-zone-notices="" role="status">{topic.notice}</div> : null}<FocusZoneFooter zone={topic} /></FocusPlacementCard></Fragment>
+                    <FocusPlacementCard className="focus-context-card" cardKey={key} data-focus-agent-selected={selectedExampleId === context.id ? 'true' : undefined} data-example-card={context.id} style={{ display: 'flex', flexDirection: 'column', minHeight: focusCardTrackHeight(values.replyLines) }}>{card(context)}{topic?.notice ? <div className="focus-zone-notices" data-focus-zone-notices="" role="status">{topic.notice}</div> : null}<FocusZoneFooter zone={topic} card /></FocusPlacementCard></Fragment>
                 })}
               </div>} />
           </div>} />
