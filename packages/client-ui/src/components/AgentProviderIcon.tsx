@@ -14,6 +14,10 @@ const grokIcon = agentIcon('grok.png', new URL('../../src/assets/agent-icons/gro
 const geminiIcon = agentIcon('gemini.png', new URL('../../src/assets/agent-icons/gemini.png', import.meta.url).href)
 const antigravityIcon = agentIcon('antigravity.png', new URL('../../src/assets/agent-icons/antigravity.png', import.meta.url).href)
 const cursorIcon = agentIcon('cursor.png', new URL('../../src/assets/agent-icons/cursor.png', import.meta.url).href)
+// Product artwork from the DeepSeek Harness desktop app, kiro.dev, and omp.sh.
+const dshIcon = agentIcon('dsh.png', new URL('../../src/assets/agent-icons/dsh.png', import.meta.url).href)
+const kiroIcon = agentIcon('kiro.png', new URL('../../src/assets/agent-icons/kiro.png', import.meta.url).href)
+const ompIcon = agentIcon('omp.png', new URL('../../src/assets/agent-icons/omp.png', import.meta.url).href)
 
 /**
  * 展示名。取值层在 Core 的 node-free `agent-provider-id.ts`（那张表由
@@ -132,6 +136,9 @@ export function AgentProviderArtwork({ providerId, size = 14, renderRaster, rend
     case 'droid': icon = <DroidIcon size={size} />; break
     case 'copilot': icon = <CopilotIcon size={size} />; break
     case 'opencode': icon = <OpenCodeIcon size={size} />; break
+    case 'dsh': icon = raster(dshIcon); break
+    case 'kiro': icon = raster(kiroIcon); break
+    case 'omp': icon = raster(ompIcon); break
     default: icon = renderSemantic ? renderSemantic('object.agent', size) : <SemanticIcon name="object.agent" size={size} strokeWidth={1.8} />
   }
   return icon
