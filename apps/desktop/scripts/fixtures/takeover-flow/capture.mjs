@@ -61,8 +61,8 @@ try {
     receipt.frames.push(...await Promise.all(actual.frames.map(async frame => ({ ...frame, sha256: hash(await readFile(join(evidence, frame.file))) }))))
   }
   assert.notEqual(receipt.processes[0].actual.processId, receipt.processes[1].actual.processId)
-  assert.equal(receipt.processes[0].actual.frames.length, 22, 'The original flow and both retained recovery scenes are captured')
-  assert.equal(receipt.frames.length, 23, 'A fresh Renderer also shows the restored original intent')
+  assert.equal(receipt.processes[0].actual.frames.length, 26, 'The original flow, Promotion presentation and both retained recovery scenes are captured')
+  assert.equal(receipt.frames.length, 27, 'A fresh Renderer also shows the restored original intent')
   assert.equal(receipt.processes[1].actual.restart.noWorkfaceReseed, true)
   assert.equal(receipt.processes[1].actual.restart.noReplay, true)
   receipt.sourceDrift = []
@@ -71,7 +71,7 @@ try {
   // to the exercised UI/selection and spatial-file owner invalidate this proof;
   // retain other source drift rather than rerunning for unrelated services.
   const critical = ['SessionTakeoverSurface.tsx', 'MoteTaskAction.tsx', 'mote-task-handoff.ts', 'launcher.css', 'AgentExecutorPicker.tsx', 'SelectionField.tsx', 'WindowOverlayHost.tsx',
-    'agent-new-tab-destination.ts', 'session-takeover.ts', 'session-takeover.css', 'spatial-state.ts', 'spatial-graph.ts', 'spatial-store-codec.ts']
+    'agent-new-tab-destination.ts', 'session-takeover.ts', 'session-takeover.css', 'agent-promotion-jade.jpg', 'spatial-state.ts', 'spatial-graph.ts', 'spatial-store-codec.ts']
   receipt.stableSourceScope = critical
   receipt.drift = receipt.sourceDrift.filter(path => critical.some(name => path.endsWith('/' + name)))
   assert.deepEqual(receipt.drift, [], 'Exercised selection/UI and spatial file owners remain current; other compiled input versions are retained in sourceDrift')

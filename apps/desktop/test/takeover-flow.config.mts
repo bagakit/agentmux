@@ -17,6 +17,7 @@ const mutations = {
   'prepared-topic-reminted': ['store.ts', 'const topicId = preparation?.topicId ?? mintObjectId()', 'const topicId = mintObjectId()'],
   'closed-preparation-reopened': ['store.ts', "(!preparation || preparation.createPresentation === true)", 'true'],
   'promotion-default-dropped': ['components/SessionTakeoverSurface.tsx', 'clubExecutors.find(executor => executor.id === source.executorId)?.id ??', ''],
+  'promotion-art-dropped': ['components/SessionTakeoverSurface.tsx', '{promotion ? <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : null}', '{null}'],
   'promotion-card-stays-visible': ['lib/agent-operation.ts', 'operation.takeoverSource.clubPreparation?.operationId === operation.operationId', 'false'],
   'promotion-eager-main-dispatch': ['mote/main-setup.ts', 'if (!record.takeover) await beforeWrite()', 'await beforeWrite()'],
   'promotion-repeat-unknown-main': ['components/SessionTakeoverSurface.tsx', "(!mainIssue || mainIssue.code === 'MOTE_PROMOTION_MAIN_CAN_ADVANCE')", 'true'],

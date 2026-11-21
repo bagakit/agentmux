@@ -337,6 +337,8 @@ it('Promotion uses the same stage, never picks the first Club, and the original 
   await makeClub()
   useAppStore.setState({ spaceObjectIcons: { [f.b.spaceId]: { ...DEFAULT_MOTE_FACE, palette: 'rose' } } })
   await dom.render(<SessionTakeoverSurface source={{ ...source, destinationKind: 'club' }} active onClose={() => {}} />)
+  const promotion = document.querySelector('section[aria-label="Agent Promotion"]')!
+  expect(promotion.querySelector('img[alt=""]')?.getAttribute('src') ?? '').toContain('agent-promotion-jade.jpg')
   expect(document.querySelector('[aria-label="Takeover destination"]')?.textContent).toContain('Choose an existing Club')
   expect(document.querySelector('button.agent-pick[data-executor-id]')).toBeNull()
   expect(f.started).toHaveLength(0)
@@ -427,6 +429,7 @@ async function retainedClub() {
     expect(graph.spaces.some(space => space.spaceId === f.b.spaceId)).toBe(true)
   })
   await dom.render(<SessionTakeoverSurface source={{ ...source, destinationKind: 'club' }} active onClose={() => {}} />)
+  expect(document.querySelector('.session-takeover__club-blocked')?.textContent).toContain('unfinished Club preparation')
   const resume = [...document.querySelectorAll<HTMLButtonElement>('.session-takeover__retained button')].find(button => button.textContent?.startsWith('Review Club preparation'))!
   await act(async () => resume.click())
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!.disabled).toBe(true)
