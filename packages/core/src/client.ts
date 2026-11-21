@@ -12556,9 +12556,11 @@ export class AgentMuxClient {
     const preparation = call.author ? this.assertRawInputCurrent(call).then(preempt) : (preempt(), undefined)
     if (preparation) void preparation.catch(() => {}) // The queued owner below consumes its original failure.
     return await this.serializeAgentInput(requestedSession, async (session, run, diagnostic, dispatch) => {
-      // If the semantic observer has not read its first Run yet, this exact
-      // channel snapshot establishes the pre-write cursor, never the ACK's end.
-      for (const protocol of protocolInputs) protocol.origin ??= { inputByte: run.acceptedInputBytes, processId: run.pid }
+      // The channel retains its opening snapshot. Only a frozen preparation
+      // tracks an origin; ordinary input rechecks the live Run after yielding.
+      for (const protocol of protocolInputs) {
+        if (protocol.requiresFrozenCursor) protocol.origin ??= { inputByte: run.acceptedInputBytes, processId: run.pid }
+      }
       // The native terminal remains usable while a typed request is pending. These bytes
       // are not a semantic answer and must not settle or approve that request.
       // Raw input uses the original connection's immutable Run qualification.
@@ -12928,14 +12930,14 @@ export class AgentMuxClient {
       if (protocolInput?.preclaim && !protocolInput.preclaim.claimStarted) {
         const { acknowledged, origin, invalid, pending, requiresFrozenCursor } = protocolInput
         const cursor = run.acceptedInputBytes
-        const sameProcess = acknowledged !== undefined && origin?.processId === run.pid && acknowledged.processId === run.pid
-        // Only a prepared terminal action needs the terminal reply ledger. Other
-        // inputs wait for the lane to yield but only check their own mouse reports.
+        const sameProcess = acknowledged !== undefined && acknowledged.processId === run.pid &&
+          (!requiresFrozenCursor || origin?.processId === run.pid)
         const rangeMismatch = acknowledged !== undefined &&
-          (!sameProcess || origin?.inputByte == null ||
-            acknowledged.endByte > origin.inputByte && acknowledged.startByte > origin.inputByte ||
-            cursor === null || (requiresFrozenCursor
-              ? Math.max(origin.inputByte, acknowledged.endByte) !== cursor : acknowledged.endByte > cursor))
+          (!sameProcess || cursor === null || (requiresFrozenCursor
+            ? origin?.inputByte == null ||
+              acknowledged.startByte > origin.inputByte ||
+              Math.max(origin.inputByte, acknowledged.endByte) !== cursor
+            : acknowledged.endByte > cursor))
         if (invalid || pending || rangeMismatch) throw new AgentMuxError(
           'The original preparation protocol input receipt is unconfirmed; the original input and terminal are kept.',
           'AGENT_PROMPT_INPUT_UNCONFIRMED',
