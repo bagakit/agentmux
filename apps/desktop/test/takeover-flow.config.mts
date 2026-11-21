@@ -10,12 +10,15 @@ const mutations = {
   'source-run-dropped': ['lib/session-takeover.ts', 'const expectedRun = source.kind === \'session\' ? source.expectedRun : snapshot?.kind === \'agent\' ? snapshot.control.run : undefined', 'const expectedRun = undefined'],
   'request-not-checkpointed': ['lib/session-takeover.ts', 'await checkpointAgentOperations()\n    const result = await api.spatial.openAgent(request)', 'const result = await api.spatial.openAgent(request)'],
   'check-creates-agent': ['lib/session-takeover.ts', 'const result = await api.spatial.inspectOperation({ target: { operationId: requestId } })', 'await api.spatial.openAgent(source.coreRequest); const result = await api.spatial.inspectOperation({ target: { operationId: requestId } })'],
-  'prepared-stage-stays-locked': ['components/SessionTakeoverSurface.tsx', "setUnconfirmed(false)\n      setNotice('Club created.", "setUnconfirmed(true)\n      setNotice('Club created."],
+  'prepared-stage-stays-locked': ['components/SessionTakeoverSurface.tsx', 'setUnconfirmed(false)\n      if (launch)', 'setUnconfirmed(true)\n      if (launch)'],
   'prepared-core-reference-stale': ['lib/agent-operation-feedback.ts', 'return retained\n}', 'return operation\n}'],
   'club-binding-ignored': ['lib/session-takeover.ts', "if (!confirmed) throw new Error('The Club content is retained;", "if (false) throw new Error('The Club content is retained;"],
   'saved-club-avatar-ignored': ['components/SessionTakeoverSurface.tsx', 'manualIcon={icons[space.spaceId] ?? null}', 'manualIcon={null}'],
   'prepared-topic-reminted': ['store.ts', 'const topicId = preparation?.topicId ?? mintObjectId()', 'const topicId = mintObjectId()'],
-  'closed-preparation-reopened': ['store.ts', "(!preparation || preparation.createPresentation === true)", 'true']
+  'closed-preparation-reopened': ['store.ts', "(!preparation || preparation.createPresentation === true)", 'true'],
+  'promotion-default-dropped': ['components/SessionTakeoverSurface.tsx', 'clubExecutors.find(executor => executor.id === source.executorId)?.id ??', ''],
+  'promotion-main-dropped': ['public-rpc-service.ts', 'await this.settleTakeoverMain(produced, true, operationContext, request.moteMain)', 'produced'],
+  'promotion-file-task-dropped': ['agent-takeover-context.ts', "mote ? takeover + '\\n\\n' + renderAmuxProtocol('mote-promotion', 'initialize', { space: mote.spaceId, zone: mote.zoneId }) : takeover", 'takeover']
 } as const
 const mutation = process.env.TAKEOVER_FLOW_MUTANT as keyof typeof mutations | undefined
 if (mutation && !mutations[mutation]) throw Error('Choose an exact Takeover flow mutation')

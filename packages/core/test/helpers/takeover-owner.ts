@@ -8,9 +8,15 @@ import { AgentMuxHostedRuntimeService } from '../../src/hosted-runtime-service.j
 import { AgentMuxHostExecutorOwner } from '../../src/executor-owner.js'
 import { AgentMuxCreationAuthority } from '../../src/agent-creation-authority.js'
 import { creationInputOwner } from './creation-input-owner.js'
+import type { AgentMuxRpcServiceOptions } from '../../src/public-rpc-service.js'
+import type { AgentMuxClient } from '../../src/client.js'
 
 /** Real original Core/Host admission and first input with an isolated deterministic Native port. */
-export async function createTakeoverOwnerFixture(cleanup: Array<() => unknown | Promise<unknown>>, options: { authoritySocketPath?: string; postLaunch?: boolean; runtimeId?: string } = {}) {
+export async function createTakeoverOwnerFixture(cleanup: Array<() => unknown | Promise<unknown>>, options: {
+  authoritySocketPath?: string; postLaunch?: boolean; runtimeId?: string
+  motePorts?(owner: { root: string; client: AgentMuxClient; spatial: AgentMuxSpatialStateStore; configurationPath: string }):
+    Pick<AgentMuxRpcServiceOptions, 'moteDialogue' | 'moteQuickPreferences'>
+} = {}) {
   const h = await creationInputOwner(options.postLaunch); cleanup.push(() => h.close())
   const runtimeId = options.runtimeId ?? 'original-takeover-core', owner = { runtimeId, ownerInstanceId: 'original-takeover-instance', protocolVersion: 2 as const, processId: process.pid, ctxmux: null, availability: 'connected' as const }
   h.inner.creationAuthority = new AgentMuxCreationAuthority({ stateDirectory: join(h.root, 'creation-authority'), runtimeId })
@@ -32,6 +38,7 @@ export async function createTakeoverOwnerFixture(cleanup: Array<() => unknown | 
   const runtime = { client: h.client, ownerIdentity: () => owner, get server() { return server } }
   const hosted = new AgentMuxHostedRuntimeService(h.client, null, () => owner); cleanup.push(() => hosted.dispose())
   server = new AgentMuxControlServer({ socketPath: join(h.root, 'takeover.sock'), ...(options.authoritySocketPath ? { forwardingPeer: { authoritySocketPath: options.authoritySocketPath } } : {}), spatialState: spatial, coreClients: () => [{ hostId: 'local', client: h.client }, ...extraClients], hostedRuntime: () => hosted,
+    ...options.motePorts?.({ root: h.root, client: h.client, spatial, configurationPath }),
     executionBindings: { inspect: (...args: Parameters<import('../../src/agent-execution-coordinator.js').AgentExecutionBindingService['inspect']>) => (runtime as unknown as import('../../src/headless-runtime.js').AgentMuxHeadlessRuntime).executionBindings.inspect(...args) } as never,
     forwardControl: async () => { throw Error('Takeover must stay on the original Core/Host owner, without a focused Renderer creator.') },
     spatialAgentControl: createHostSpatialAgentControl({ configurationPath, spatial, runtime: () => runtime as never }) })

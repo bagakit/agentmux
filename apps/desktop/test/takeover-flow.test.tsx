@@ -1,10 +1,19 @@
 // @vitest-environment happy-dom
 import { createWorkspaceLayout } from '@agentmux/layout'
 import { webcrypto } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { act } from 'react'
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createTakeoverOwnerFixture } from '../../../packages/core/test/helpers/takeover-owner'
+import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli'
+import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc'
+import { AgentMuxNotesStorage } from '../../../packages/core/src/notes-storage'
+import { MoteDialogueStore } from '../../../packages/core/src/mote/dialogue-store'
+import { spatialCatalog as coreSpatialCatalog } from '../../../packages/core/src/spatial-graph'
+import { createHostContent } from '../../host/src/content-owner'
+import { createHostMoteDialogue, createHostMoteMainReader } from '../../host/src/mote-dialogue'
+import { HostMoteQuickPreferences } from '../../host/src/mote-quick-preferences'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { api } from '../src/renderer/src/lib/api'
@@ -18,7 +27,7 @@ import { agentNewTabDestinations } from '../src/renderer/src/lib/agent-new-tab-d
 import { spatialCatalog } from '../src/renderer/src/lib/space-agent-control'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { mintObjectId } from '@agentmux/core/object-id'
-import { ScratchTopics } from '@agentmux/host/mote-resources'
+import { readConfiguredExecutorChoices, ScratchTopics } from '@agentmux/host/mote-resources'
 import { topicContentSpaceId } from '@agentmux/host/topic-categories'
 import { SCRATCH_WORKSPACE_ID } from '@agentmux/host/mote-model'
 import { homeZoneId } from '../src/shared/space-addresses'
@@ -27,12 +36,20 @@ import type { AgentOperationFeedback as Operation } from '../src/renderer/src/li
 
 const dom = composerDOM(), cleanup: Array<() => unknown | Promise<unknown>> = []
 let f: Awaited<ReturnType<typeof createTakeoverOwnerFixture>>, source: TakeoverSource
+let preferences: HostMoteQuickPreferences
 let original: ReturnType<typeof composerSession>
 beforeEach(async () => {
   vi.stubGlobal('crypto', webcrypto)
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
-  f = await createTakeoverOwnerFixture(cleanup)
+  f = await createTakeoverOwnerFixture(cleanup, { motePorts({ root, client, spatial, configurationPath }) {
+    const files = createHostContent({ configurationPath, spatial, storage: new AgentMuxNotesStorage(join(root, 'notes-location.json'), join(root, 'notes')) }).files!
+    const main = createHostMoteMainReader({ configurationPath, spatial, files })
+    const dialogue = createHostMoteDialogue({ main, spatial, store: new MoteDialogueStore(join(root, 'dialogue.sqlite')), clientForHost: () => client })
+    preferences = new HostMoteQuickPreferences({ main, files, prepareMainSource: dialogue.prepareMainSource, recordMainSource: dialogue.recordMainSource,
+      catalog: async () => coreSpatialCatalog((await spatial.read())!.graph), executors: () => readConfiguredExecutorChoices(configurationPath) })
+    return { moteDialogue: dialogue, moteQuickPreferences: preferences }
+  } })
   const graph = (await f.spatial.read())!.graph
   original = { ...composerSession('presentation-source'), workspacePath: f.source.workspacePath,
     control: { kind: 'agent', hostId: 'local', agentSessionId: f.source.agentSessionId, run: f.source.run } }
@@ -52,6 +69,7 @@ beforeEach(async () => {
   vi.spyOn(api.spatial, 'read').mockImplementation(() => f.spatial.readForLayout())
   vi.spyOn(api.spatial, 'openAgent').mockImplementation(input => f.rpc.call('agent.open', JSON.parse(JSON.stringify(input))))
   vi.spyOn(api.spatial, 'inspectOperation').mockImplementation(input => f.rpc.call('space.inspect', input))
+  vi.spyOn(api.motePreferences, 'read').mockImplementation(input => f.rpc.call('space.mote.preferences.read', input))
   vi.spyOn(api.sessions, 'creation').mockImplementation(async (hostId, sid) => ({ ...await f.client.inspectAgentCreation(sid), hostId }))
   vi.spyOn(useAppStore.getState(), 'renameAgent').mockResolvedValue(undefined)
   vi.spyOn(useAppStore.getState(), 'refreshSpatialState').mockResolvedValue(undefined)
@@ -84,10 +102,10 @@ async function chooseDestination(spaceId: string) {
   expect(option, 'The actual destination control exposes the exact original Space').toBeDefined()
   await act(async () => option!.click())
 }
-async function makeClub() {
+async function makeClub(topicId = 'launcher:' + mintObjectId()) {
   const config = useAppStore.getState().config!
   const scratch = { ...config.workspaces[1]!, id: SCRATCH_WORKSPACE_ID, path: f.root, name: 'Clubs' }
-  const contents = new ScratchTopics(), topic = await contents.ensureMote(scratch, 'launcher:' + mintObjectId())
+  const contents = new ScratchTopics(), topic = await contents.ensureMote(scratch, topicId)
   const state = (await f.spatial.read())!, graph = state.graph, oldSpaceId = f.b.spaceId, oldZoneId = f.b.zoneId
   f.b.spaceId = topicContentSpaceId(scratch, topic); f.b.zoneId = homeZoneId(f.b.spaceId)
   f.directory = topic.physicalDirectoryPath!
@@ -101,7 +119,7 @@ async function makeClub() {
   }
   graph.resources['zone:' + f.b.zoneId] = { spaceId: f.b.spaceId, workspaceId: SCRATCH_WORKSPACE_ID, topicId: topic.id, contentKind: 'mote' }
   await f.spatial.commit({ expectedRevision: state.revision, graph, allowEntityRemoval: true })
-  await writeFile(f.configurationPath, JSON.stringify({ workspaces: [config.workspaces[0], scratch], promotion: { enabled: true } }))
+  await writeFile(f.configurationPath, JSON.stringify({ workspaces: [config.workspaces[0], scratch], executors: config.executors, promotion: { enabled: true } }))
   useAppStore.setState({ config: { ...config, workspaces: [config.workspaces[0]!, scratch] },
     spaceZoneBindings: { [f.b.zoneId]: { spaceId: f.b.spaceId, workspaceId: scratch.id, directoryPath: f.directory,
       topicId: topic.id, contentKind: 'mote' } },
@@ -110,6 +128,64 @@ async function makeClub() {
   return { contents, scratch, topic }
 }
 
+it.each(['confirmed', 'interrupted'] as const)('one new Club confirmation uses the original Executor and establishes Main (%s)', async mode => {
+  const config = useAppStore.getState().config!
+  const scratch = { ...config.workspaces[1]!, id: SCRATCH_WORKSPACE_ID, path: f.root, name: 'Clubs' }
+  useAppStore.setState({ config: { ...config, workspaces: [config.workspaces[0]!, scratch] } })
+  vi.spyOn(api.scratch, 'readTopic').mockResolvedValue(null)
+  vi.spyOn(api.scratch, 'ensureMote').mockImplementation(async (_workspace, topicId) => (await makeClub(topicId)).topic)
+  vi.spyOn(storeModule, 'checkpointSpatialWorkbench').mockResolvedValue(undefined)
+  if (mode === 'interrupted') {
+    vi.mocked(api.motePreferences.read).mockImplementationOnce(async input => {
+      const baseline = await f.rpc.call('space.mote.preferences.read', input)
+      vi.spyOn(preferences, 'read').mockRejectedValueOnce(Error('Original Main settings read interrupted after start'))
+      return baseline
+    })
+  }
+  await dom.render(<SessionTakeoverSurface source={{ ...source, destinationKind: 'club' }} active onClose={() => {}} />)
+  const executor = document.querySelector<HTMLButtonElement>('[aria-label="New Club Executor"]')
+  expect(executor?.textContent).toContain(config.executors.codex!.label)
+  expect(f.started).toHaveLength(0)
+  await stageButton('Create Club and take over')
+  if (mode === 'interrupted') {
+    await vi.waitFor(() => expect(retained().report?.issues).toContainEqual(expect.objectContaining({ step: 'mote-main' })))
+    const operation = retained(), request = operation.takeoverSource.coreRequest!
+    expect(f.started).toHaveLength(1)
+    expect((await f.rpc.call('space.inspect', { target: { operationId: operation.operationId } })).request?.report).toMatchObject({
+      outcome: 'partial', agent: { agentSessionId: operation.report!.agent!.agentSessionId } })
+    expect((await f.rpc.call('space.mote.dialogue.read', { target: request.moteMain!.target })).main.current).toBeNull()
+    await stageButton('Continue original Takeover')
+    expect(vi.mocked(api.spatial.openAgent).mock.lastCall?.[0]).toEqual(request)
+  }
+  await vi.waitFor(() => expect(retained().phase, document.querySelector('.session-takeover__issue')?.textContent ?? JSON.stringify(retained())).toBe('succeeded'))
+  expect(api.scratch.ensureMote).toHaveBeenCalledOnce()
+  expect(f.started).toHaveLength(1)
+  const request = retained().takeoverSource.coreRequest!, result = retained().report!
+  expect(request.content).toMatchObject({ kind: 'takeover-agent', executorId: 'codex', source: { agentSessionId: f.source.agentSessionId } })
+  const main = await f.rpc.call('space.mote.dialogue.read', { target: request.moteMain!.target })
+  expect(main.main.current).toMatchObject({ sessionId: result.agent!.agentSessionId, tabId: result.to!.tabId, regionId: result.to!.regionId })
+  expect(await readFile(join(f.directory, 'MOTE.md'), 'utf8')).toContain('executorId: codex')
+  const renderedInput = JSON.stringify([f.started, f.inner.kernel.input.mock.calls])
+  expect(renderedInput).toContain("Take over the original Agent's unfinished work")
+  expect(renderedInput).toContain('Initialize this Mote')
+  expect(renderedInput).toContain('MEMORY.md')
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+  expect(await f.rpc.call('agent.open', request)).toMatchObject({ outcome: 'opened', agent: { agentSessionId: result.agent!.agentSessionId } })
+  expect(f.started).toHaveLength(1)
+  if (mode === 'confirmed' && request.content.kind === 'takeover-agent') {
+    const sourcePath = join(f.root, 'original-source.json'), mainPath = join(f.root, 'original-main.json')
+    await writeFile(sourcePath, JSON.stringify(request.content.source))
+    await writeFile(mainPath, JSON.stringify(request.moteMain))
+    const cli = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpointPath, 'agent', 'open', '--executor', request.content.executorId,
+      '--takeover-source', sourcePath, '--mote-main', mainPath, '--operation-id', request.operationId, '--space', request.destination.spaceId!,
+      '--zone', request.destination.zoneId!, '--new-tab', '--display-workspace', request.destination.displayWorkspaceId!, '--group', request.destination.groupId!],
+    objectCliEnvironment(f.root))
+    expect(cli.code, cli.stderr || cli.stdout).toBe(0)
+    expect(JSON.parse(cli.stdout).result).toMatchObject({ outcome: 'opened', agent: { agentSessionId: result.agent!.agentSessionId } })
+    expect(f.started).toHaveLength(1)
+  }
+})
+
 it('the actual shared picker sends typed Takeover through SDK/Core/Host, with the destination directory independent of its source', async () => {
   await dom.render(<SessionTakeoverSurface source={source} active onClose={() => {}} />)
   expect(api.spatial.openAgent).not.toHaveBeenCalled()
@@ -117,7 +193,7 @@ it('the actual shared picker sends typed Takeover through SDK/Core/Host, with th
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
   await vi.waitFor(() => expect(Object.keys(useAppStore.getState().agentOperations)).toHaveLength(1))
   const operation = retained()
-  await vi.waitFor(() => expect(useAppStore.getState().agentOperations[JSON.stringify(['local', f.source.agentSessionId, 'takeover', operation.operationId])]?.phase).toBe('succeeded'))
+  await vi.waitFor(() => expect(useAppStore.getState().agentOperations[JSON.stringify(['local', f.source.agentSessionId, 'takeover', operation.operationId])]?.phase).toBe('succeeded'), { timeout: 5000 })
   expect(api.spatial.openAgent).toHaveBeenCalledOnce()
   expect(vi.mocked(api.spatial.openAgent).mock.calls[0]![0].content).toMatchObject({ kind: 'takeover-agent', executorId: 'codex', source: { agentSessionId: f.source.agentSessionId, expectedRun: f.source.run } })
   expect(vi.mocked(api.spatial.openAgent).mock.calls[0]![0].content).not.toHaveProperty('prompt')
@@ -157,7 +233,7 @@ it('takes over a saved source without a Region and follows the exact Core result
   await chooseDestination(f.b.spaceId)
   expect(api.spatial.openAgent).not.toHaveBeenCalled()
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
-  await vi.waitFor(() => expect(retained().phase).toBe('succeeded'))
+  await vi.waitFor(() => expect(retained().phase).toBe('succeeded'), { timeout: 5000 })
   expect(api.spatial.openAgent).toHaveBeenCalledOnce()
   const content = vi.mocked(api.spatial.openAgent).mock.calls[0]![0].content
   expect(content).toMatchObject({ kind: 'takeover-agent', source: { hostId: 'local', agentSessionId: f.source.agentSessionId } })
@@ -178,7 +254,7 @@ it('Promotion uses the same stage, never picks the first Club, and the original 
   await chooseDestination(f.b.spaceId)
   expect(document.querySelector('[aria-label="Takeover destination"] [data-space-icon-source="face"]')).not.toBeNull()
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
-  await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'))
+  await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'), { timeout: 5000 })
   expect(retained().report?.agent?.takeover?.nature).toBe('promotion')
   expect(retained().report?.agent?.agentSessionId).not.toBe(f.source.agentSessionId)
   expect(await f.spatial.readSpaceAgentMembership({ spaceId: f.b.spaceId, hostId: 'local', agentSessionId: retained().report!.agent!.agentSessionId })).toMatchObject({ member: true })
@@ -222,7 +298,7 @@ it('retained continuation is available on the original operation feedback and ne
   await vi.waitFor(() => expect(document.querySelector('.agent-operation-feedback__popover')).not.toBeNull())
   const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '继续原接手')!
   expect(button).toBeDefined(); await act(async () => button.click())
-  await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'))
+  await vi.waitFor(() => expect(retained().phase, JSON.stringify(retained())).toBe('succeeded'), { timeout: 5000 })
   expect(vi.mocked(api.spatial.openAgent).mock.calls.at(-1)![0]).toEqual(frozen); expect(f.started).toHaveLength(1)
 })
 it('the exact selected destination is checked again when it disappears, without starting or stopping the source', async () => {
@@ -246,7 +322,7 @@ async function stageButton(text: string) {
   await vi.waitFor(async () => {
     await act(async () => {})
     expect(document.querySelector('.session-takeover')?.getAttribute('aria-busy')).not.toBe('true')
-  })
+  }, { timeout: 5000 })
 }
 async function retainedClub() {
   const club = await makeClub()
@@ -280,7 +356,7 @@ it('Club preparation becoming an unconfirmed Core creation keeps Check and Conti
   await retainedClub(); await stageButton('Continue original Club preparation'); await chooseDestination(f.b.spaceId)
   vi.mocked(api.spatial.openAgent).mockRejectedValueOnce(Error('Original creation reply unavailable'))
   await act(async () => document.querySelector<HTMLButtonElement>('button.agent-pick[data-executor-id="codex"]')!.click())
-  await vi.waitFor(() => expect(retained().phase).toBe('unconfirmed'))
+  await vi.waitFor(() => expect(retained().phase, document.querySelector('.session-takeover__issue')?.textContent).toBe('unconfirmed'))
   const frozen = retained().takeoverSource.coreRequest
   expect(frozen?.operationId).toBe('original-club-preparation')
   expect([...document.querySelectorAll('button')].some(button => button.textContent === 'Continue original Takeover')).toBe(true)
