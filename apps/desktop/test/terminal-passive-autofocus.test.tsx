@@ -41,6 +41,7 @@ vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { activate() {} dispose() {
 vi.mock('@xterm/addon-search', () => ({ SearchAddon: class {
   private listener?: (event: { resultIndex: number; resultCount: number }) => void
   activate(terminal: BrowserTerminal) { fixture.searchActivations(terminal) }
+  setAutoRefresh() {}
   dispose() { fixture.searchDisposals() }
   onDidChangeResults(listener: NonNullable<typeof this.listener>) {
     fixture.searchSubscriptions()
