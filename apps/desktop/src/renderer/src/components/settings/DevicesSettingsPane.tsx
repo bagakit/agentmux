@@ -12,6 +12,7 @@ import './cluster-settings.css'
 export function DevicesSettingsPane({ config, active, onNavigate, navigationRequest }: SettingsPaneProps) {
   const links = useAppStore(state => state.meshDeviceLinks)
   const devices = useMemo(() => savedMeshDevices(links.saved, links.bindings), [links.saved, links.bindings])
+  const unreadableLinks = links.saved.length - devices.reduce((total, device) => total + device.routes.length, 0)
   const [adding, setAdding] = useState(false)
   const [relayLink, setRelayLink] = useState(false)
   const [relayEdges, setRelayEdges] = useState<HostRouteEdge[]>([])
@@ -57,5 +58,8 @@ export function DevicesSettingsPane({ config, active, onNavigate, navigationRequ
         {relayLink ? <MeshDeviceAccess /> : null}
       </div> : null}
       onConnections={hostId => onNavigate('network-node', 'connection', hostId)} />
+    {unreadableLinks > 0 ? <p role="status" className="field-hint">{unreadableLinks === 1
+      ? 'A saved device link needs its original complete address.'
+      : `${unreadableLinks} saved device links need their original complete addresses.`}</p> : null}
   </div>
 }
