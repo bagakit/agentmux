@@ -5,7 +5,7 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 import type { AppConfig, SessionSnapshot } from '../src/shared/contracts'
 import { api } from '../src/renderer/src/lib/api'
 import { createWorkbenchTab, replaceWorkbenchRegion, workbenchSurfaces } from '../src/renderer/src/lib/workbench-tabs'
-import { useAppStore } from '../src/renderer/src/store'
+import { checkpointSpatialWorkbench, useAppStore } from '../src/renderer/src/store'
 
 vi.hoisted(() => vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true))
 
@@ -59,7 +59,14 @@ afterEach(() => { vi.restoreAllMocks(); useAppStore.setState(original, true) })
 
 describe('public Terminal creation observation', () => {
   it('does not dispatch or change layout for an already cancelled reader', async () => {
-    const f = fixture(), before = useAppStore.getState()
+    const f = fixture()
+    // The original spatial owner projects the fixture's saved Tab placement after its write.
+    await checkpointSpatialWorkbench()
+    const saved = await api.spatial.read()
+    const originalTab = saved?.graph.tabs.find(tab => tab.tabId === f.tab.id)
+    expect(originalTab).toMatchObject({ regionIds: ['original-region'], zoneId: expect.any(String) })
+    const before = useAppStore.getState()
+    expect(before.tabs[f.tab.id]?.space?.zoneId).toBe(originalTab!.zoneId)
     f.cancel()
     const opening = useAppStore.getState().executeControl(f.request, f.controller.signal)
     f.launch.resolve(terminal())
