@@ -38,7 +38,7 @@ export type MoteGroupMemberOriginAction =
   | { action: 'inspect-discussion'; discussion: MoteGroupDiscussionOriginRef }
   | { action: 'inspect-input'; key: InputKey; claim: MoteGroupInputClaim }
   | ({ action: 'submit-input'; claim: MoteGroupInputClaim } & MoteGroupRoutedInput)
-  | { action: 'rejoin-input'; ref: AgentInputWaitRef; claim: MoteGroupInputClaim }
+  | { action: 'rejoin-input'; ref: AgentInputWaitRef; claim: MoteGroupInputClaim; scope?: 'wake-only' }
 export type MoteGroupMemberOriginParams = { member: MoteGroupMemberPin } & MoteGroupMemberOriginAction
 export type MoteGroupMemberOriginResult =
   | { kind: 'mote'; name: string; reference: SpaceAuthorityRef }
@@ -109,10 +109,11 @@ export function parseMoteGroupMemberOrigin(value: unknown): MoteGroupMemberOrigi
     return { member: parseMoteGroupMemberPin(entry.member), action, key: promptKey(entry.key), claim: inputClaim(entry.claim) }
   }
   if (action === 'rejoin-input') {
-    const entry = rpcRecord(value, ['member', 'action', 'ref', 'claim'])
+    const entry = rpcRecord(value, ['member', 'action', 'ref', 'claim', 'scope'])
     const ref = validateAgentInputWaitRef(entry.ref)
     promptKey(ref.key)
-    return { member: parseMoteGroupMemberPin(entry.member), action, ref, claim: inputClaim(entry.claim) }
+    if (entry.scope !== undefined && entry.scope !== 'wake-only') throw new AgentMuxError('Invalid Group input continuation scope.', 'INVALID_CONTROL_REQUEST')
+    return { member: parseMoteGroupMemberPin(entry.member), action, ref, claim: inputClaim(entry.claim), ...(entry.scope ? { scope: entry.scope } : {}) }
   }
   if (action === 'submit-input') {
     const entry = rpcRecord(value, ['member', 'action', 'key', 'claim', 'body', 'note', 'inputEpoch', 'authorHuman'])

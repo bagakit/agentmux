@@ -124,6 +124,7 @@ export function createHostMoteGroups(options: {
   function recoveryLane(lane?: 'local' | 'linked') {
     let timer: ReturnType<typeof setTimeout> | undefined
     let wakeAt = Infinity, wakeAgain = false
+    let restoreParked = false
     let recovering: Promise<void> | undefined
     function wake(at = Date.now()) {
       if (!running) return
@@ -134,6 +135,11 @@ export function createHostMoteGroups(options: {
       timer = setTimeout(() => {
         wakeAt = Infinity
         const sweep = async () => {
+          if (restoreParked) {
+            await store.rearmParkedDeliveries()
+            restoreParked = false
+            if (lane === 'local') recoveryLanes[1]?.wake()
+          }
           const { due, nextAt } = await store.nextDeliveryRecoveries(Date.now(), lane)
           if (!due.length) return nextAt
           const results = await Promise.allSettled(due.map(async ({ groupId, messageId, moteId }) =>
@@ -149,7 +155,8 @@ export function createHostMoteGroups(options: {
       }, Math.max(0, at - Date.now()))
       timer.unref()
     }
-    return { wake, async close() { clearTimeout(timer); wakeAt = Infinity; await recovering } }
+    return { wake, start() { restoreParked = lane !== 'linked'; wake() },
+      async close() { clearTimeout(timer); wakeAt = Infinity; await recovering } }
   }
   const recoveryLanes = options.remote ? [recoveryLane('local'), recoveryLane('linked')] : [recoveryLane()]
   const wakeRecoveries = () => { for (const lane of recoveryLanes) lane.wake() }
@@ -190,8 +197,8 @@ export function createHostMoteGroups(options: {
     }
     return {
       inspectAgentInput: ({ key }: { key: GroupInputKey }) => input({ action: 'inspect-input', key }),
-      async rejoinAgentInputWaiting({ ref }: Parameters<Core['rejoinAgentInputWaiting']>[0], _context?: Parameters<Core['rejoinAgentInputWaiting']>[1]) {
-        return await input({ action: 'rejoin-input', ref }) ??
+      async rejoinAgentInputWaiting({ ref, scope }: Parameters<Core['rejoinAgentInputWaiting']>[0], _context?: Parameters<Core['rejoinAgentInputWaiting']>[1]) {
+        return await input({ action: 'rejoin-input', ref, ...(scope ? { scope } : {}) }) ??
           groupFailure('The original linked Base did not return its input receipt.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
       },
       submitAgentPrompt: (params: Parameters<Core['submitAgentPrompt']>[0], _context?: Parameters<Core['submitAgentPrompt']>[1]) =>
@@ -406,10 +413,11 @@ export function createHostMoteGroups(options: {
           if (receipt) {
             const retryManual = mode === 'manual' && (receipt.status === 'not-applied' || receipt.status === 'stopped' || receipt.continuation !== undefined)
             const rejoinRecovery = mode === 'recovery' && receipt.status === 'waiting' &&
-              receipt.control.state === 'enabled' && receipt.continuation !== undefined
+              receipt.control.state === 'enabled' && receipt.continuation === 'rejoin-wait'
             if (receipt.persistence === 'confirmed' && (retryManual || rejoinRecovery)) {
               requireActive(await store.member(message.groupId, moteId), generation)
-              const joined = await memberClient(message.groupId, membership).rejoinAgentInputWaiting({ ref: receipt.ref }, inputAuthority(message.groupId, moteId, generation))
+              const joined = await memberClient(message.groupId, membership).rejoinAgentInputWaiting({ ref: receipt.ref,
+                ...(rejoinRecovery ? { scope: 'wake-only' as const } : {}) }, inputAuthority(message.groupId, moteId, generation))
               if (!receiptMatches(joined, record.key)) return groupFailure('The original Group input continuation returned another receipt.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
               record = { ...record, delivery: project(record.delivery, joined) }
             } else record = { ...record, delivery: project(record.delivery, receipt) }
@@ -658,7 +666,7 @@ export function createHostMoteGroups(options: {
   }
 
   return {
-    start() { running = true; wakeRecoveries() },
+    start() { if (!running) { running = true; for (const lane of recoveryLanes) lane.start() } },
     async dispose() {
       running = false
       await Promise.all(recoveryLanes.map(lane => lane.close()))

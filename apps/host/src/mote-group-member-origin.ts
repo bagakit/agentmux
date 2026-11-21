@@ -146,7 +146,7 @@ export function createMoteGroupMemberOrigin(options: {
       throw new AgentMuxError('The original routed input authority is unavailable.', 'HOST_ROUTE_AUTHORITY_INVALID')
     const authority = { assertCurrent, retainAcceptedInputAuthority }
     if (input.action === 'rejoin-input')
-      return { kind: 'input', receipt: publicReceipt(await runtime.client.rejoinAgentInputWaiting({ ref: input.ref }, authority)) }
+      return { kind: 'input', receipt: publicReceipt(await runtime.client.rejoinAgentInputWaiting({ ref: input.ref, ...(input.scope ? { scope: input.scope } : {}) }, authority)) }
     const result = await runtime.client.submitAgentPrompt({
       agentSessionId, expectedRun: key.expectedRun, operationId: key.submissionId,
       prompt: input.body, agentMuxNote: input.note, admissionIntent: { kind: 'session-conversation' }, execution: 'immediate',
