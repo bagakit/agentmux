@@ -3,7 +3,6 @@ import { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createSpaceSessionsFixture } from '../../../packages/core/test/helpers/space-session-fixture'
-import { AgentProviderRegistry } from '../../../packages/core/src/agent-provider'
 import { spaceMountTransport } from './helpers/space-mount-fixture'
 import { api } from '../src/renderer/src/lib/api'
 import * as rendererStore from '../src/renderer/src/store'
@@ -37,7 +36,6 @@ function FocusReaders({ visible }: { visible: boolean }) { return useFocusSource
 it('the original Region stays mounted without refreshing for another member of its Space', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const f = await createSpaceSessionsFixture(cleanup)
-  f.d.core.providers.register(new AgentProviderRegistry().get('codex'))
   const member = async (sid: string) => {
     const session = await f.d.put(sid)
     const admission = await f.admit('D-in-B', f.d.owner.runtimeId, sid, sid + '-creation')

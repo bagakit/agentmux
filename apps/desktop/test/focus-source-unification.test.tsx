@@ -293,7 +293,7 @@ it.each(['mote', 'topic', 'folder'] as const)('reads a saved %s affiliation and 
 it('labels the exact execution device and distinguishes transport loss from the original Focus task', async () => {
   const f = await fixture({ unmountedKind: 'mote' })
   const selector = '[data-focus-device]'
-  const label = () => cardWith('Existing remote result').querySelector(selector)!
+  const label = () => cardWith('Existing remote result').closest('.focus-context-card')!.querySelector(selector)!
   const connection = async (state: 'connected' | 'disconnected' | 'connecting') => {
     const established = state !== 'connecting'
     await act(async () => useAppStore.setState({ hostTransports: {
@@ -306,7 +306,7 @@ it('labels the exact execution device and distinguishes transport loss from the 
   const control = useAppStore.getState().sessions.find(item => item.id === f.remote.id)!.control
   expect(label().getAttribute('data-focus-device')).toBe(f.target.hostId)
   expect(label().getAttribute('data-connection')).toBe('unconfirmed')
-  expect(cardWith(localName).querySelector(selector)).toBeNull()
+  expect(cardWith(localName).closest('.focus-context-card')!.querySelector(selector)).toBeNull()
   await connection('connected')
   expect(label().getAttribute('data-connection')).toBe('connected')
   await connection('disconnected')
@@ -331,14 +331,14 @@ it('labels the exact execution device and distinguishes transport loss from the 
 it('does not attach a replacement Runtime connection to a retained Source card', async () => {
   const f = await fixture({ sourceOnly: true, separateLocalRuntime: true })
   await f.settle(1)
-  const device = '[data-focus-device]'
-  await vi.waitFor(() => expect(cardWith(localName).querySelector(device)?.getAttribute('data-focus-device')).toBe(f.target.hostId))
+  const device = () => cardWith(localName).closest('.focus-context-card')!.querySelector('[data-focus-device]')
+  await vi.waitFor(() => expect(device()?.getAttribute('data-focus-device')).toBe(f.target.hostId))
   await act(async () => useAppStore.setState(state => ({
     config: { ...state.config!, hosts: state.config!.hosts.map(host => host.id === f.target.hostId && host.kind === 'ssh'
       ? { ...host, runtimeId: f.d.owner.runtimeId } : host) },
     hostTransports: { [f.target.hostId]: { state: 'connected', transport: 'ssh', establishedAt: 1, observedAt: 2, fallback: false } }
   })))
-  expect(cardWith(localName).querySelector(device)).toBeNull()
+  expect(device()).toBeNull()
 })
 
 it('keeps confirmed Mote membership with no layout and exposes the same read in the actual CLI', async () => {
@@ -572,8 +572,10 @@ it.each([1, 3])('source candidate scope keeps %i independent Spaces out of an or
     const key = spaceMountKey(source.reference)
     expect(useAppStore.getState().mountedSpaceSessions[key]).toBe(before[key])
   }
-  expect(cardWith('真正远端的独立任务').textContent).toContain('Exact original member metadata is unconfirmed.')
-  expect(cardWith('真正远端的独立任务').textContent).toContain(foreignRecap)
+  const card = cardWith('真正远端的独立任务')
+  expect(card.textContent).toContain('Source unconfirmed')
+  expect(card.querySelector('.focus-context__state')?.getAttribute('title')).toContain('Exact original member metadata is unconfirmed.')
+  expect(card.textContent).toContain(foreignRecap)
   const candidateScopes = candidateReads.mock.calls.map(([snapshot]) => snapshot?.reference.spaceId)
   const workspaceScopes = workspaceReads.mock.calls.map(([target]) => target.reference.spaceId)
   expect({ candidateScopes, workspaceScopes }).toEqual({ candidateScopes: [f.reference.spaceId], workspaceScopes: [f.reference.spaceId] })
@@ -730,9 +732,9 @@ it('legacy unknown original member remains identifiable without borrowing the sa
   expect(unknown.textContent).toContain(`Agent · ${SID}`)
   expect(unknown.textContent).not.toContain(localName)
   expect(unknown.textContent).not.toContain(localRecap)
-  expect(unknown.textContent).toContain('Position unknown-original-position')
+  expect(unknown.getAttribute('aria-label')).toContain('Position unknown-original-position')
   const otherId = JSON.stringify(['unconfirmed-region', f.reference, 'another-unknown-position'])
-  expect(cards().find(node => node.dataset.sessionId === otherId)?.textContent).toContain('Position another-unknown-position')
+  expect(cards().find(node => node.dataset.sessionId === otherId)?.getAttribute('aria-label')).toContain('Position another-unknown-position')
   expect(unknown.getAttribute('aria-label')).toMatch(/unknown|unconfirmed|unavailable|not arrived/i)
   expect(useAppStore.getState().agentComposerDrafts[SID]).toBe('Keep this original local draft')
   expect((await f.b.spatial.read())!.graph.regions.find(region => region.regionId === 'unknown-original-position')).toMatchObject({ agentSessionId: SID, execution: null, runId: null })
@@ -804,9 +806,12 @@ it('the ordinary source projection preserves the complete mixed Tab, narrows onl
   expect(useAppStore.getState().mountedSpaceInputs).toBe(originalInput)
   await dom.render(<MainFocusFixture navigate={f.navigate} />)
   expect(dom.container.querySelectorAll('.global-session-workspace [data-source-region]')).toHaveLength(2)
-  await act(async () => cardWith('真正远端的独立任务').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })))
-  const view = [...document.querySelectorAll<HTMLElement>('button[data-choice]')].find(node => node.textContent?.includes('View in Space'))
-  expect(view).toBeDefined()
+  await act(async () => cardWith('真正远端的独立任务').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 })))
+  const view = await vi.waitFor(() => {
+    const item = [...document.querySelectorAll<HTMLElement>('.focus-context-menu [role="menuitem"]')].find(node => node.textContent === 'View in Space')
+    expect(item).toBeDefined()
+    return item!
+  })
   await act(async () => view!.click())
   expect(useAppStore.getState().mainSurface).toBe('workbench')
   expect(useAppStore.getState().workbenchSpaceSelection).toMatchObject({ spaceId: f.target.reference.spaceId, zoneId: f.target.zoneId, workspaceId: originalSourceWorkspaceId(f.target) })
@@ -888,6 +893,16 @@ it('an original missing Session opens the common parked stage and rechecks the s
   })
   const originalSpatial = await f.b.spatial.read(), originalRun = f.session.run
   const sideEffects = [f.b, f.d].flatMap(owner => (['createAgent', 'resumeAgent', 'restartAgent', 'reopenAgent', 'writeAgent', 'pasteAgent', 'submitAgentPrompt'] as const).map(method => vi.spyOn(owner.core, method)))
+  // Supply Native connectivity and attachment data; Core still resolves the original Session.
+  Reflect.set(f.d.core, 'connected', true)
+  vi.spyOn(Reflect.get(f.d.core, 'kernel'), 'isConnected').mockReturnValue(true)
+  const attach = vi.spyOn(f.d.core, 'refreshRunAttachment').mockImplementation(async () => {
+    const subject = await f.d.core.runtimeSubject({ kind: 'agent-session', agentSessionId: SID })
+    if (subject.kind !== 'agent') throw Error('Expected the original Agent for the terminal attachment')
+    return { run: subject.run, replay: [], gap: null, resizeRevision: 0, terminal: { type: 'unknown', reason: 'origin_unknown' } }
+  })
+  vi.spyOn(f.d.core, 'releaseRunAttachment').mockResolvedValue()
+  useAppStore.getState().setViewMode(originalSourceInputOwnerKey(f.d.owner.runtimeId, SID), 'terminal', { focus: false })
   await act(async () => remote.click())
   expect(useAppStore.getState().mainSurface).toBe('agents')
   const region = () => dom.container.querySelector<HTMLElement>(`.global-session-workspace [data-source-region]`)!
@@ -924,10 +939,14 @@ it('an original missing Session opens the common parked stage and rechecks the s
   await act(async () => retry.click())
   await vi.waitFor(async () => { await act(async () => {}); expect(f.sessionsRead.mock.calls.length).toBeGreaterThan(failedCheckCount); expect(stage().dataset.loadingPhase).toBe('loading') })
   await act(async () => f.finishOriginalCheck())
-  await vi.waitFor(async () => { await act(async () => {}); expect(region().querySelector('[data-fixture-original-terminal]')).not.toBeNull() }, { timeout: 10000 })
+  await vi.waitFor(async () => {
+    await act(async () => {})
+    expect(region().querySelector('[data-fixture-original-terminal]'), region().textContent ?? '').not.toBeNull()
+  }, { timeout: 10000 })
   expect(region().querySelector('.full-page-loading')).toBeNull()
   expect(f.member).toHaveBeenCalledWith(expect.objectContaining({ target: expect.objectContaining({ runtimeId: f.d.owner.runtimeId, agentSessionId: SID, expectedRun: originalRun }) }), expect.any(Function), expect.anything())
   const terminal = region().querySelector<HTMLElement>('[data-fixture-original-terminal]')!
+  expect(attach).toHaveBeenCalledWith(originalRun, 0, 'terminal')
   expect(terminal.dataset.nativeRun).toBe(originalRun.runId)
   // Metadata transport is an independent IO leaf. Its failure cannot revoke the
   // already-confirmed member read, terminal or original input workface.
@@ -984,7 +1003,10 @@ it('a restored exact Source visit keeps its original name while the original rea
   unavailableOriginalSourceReaders()
   await act(async () => useAppStore.setState({ agentFocus: restored }))
   await dom.render(<MainFocusFixture navigate={f.navigate} />); await f.settle(2)
-  await vi.waitFor(() => expect(cards().find(card => card.dataset.sessionId === contextId)?.textContent).toContain('The original name reader is unavailable.'))
+  await vi.waitFor(() => {
+    expect(api.spaceMounts.call).toHaveBeenCalledWith('memberNameInspect', expect.anything(), expect.anything())
+    expect(cards().find(card => card.dataset.sessionId === contextId)?.textContent).toContain('Source unconfirmed')
+  })
   const retained = cards().find(card => card.dataset.sessionId === contextId)!
   expect(retained.querySelector('strong')?.textContent, 'The existing persisted exact Runtime/SID visit is a display source even before the original name can be read again.').toBe('真正远端的独立任务')
   expect(retained.textContent).not.toContain(localName)
@@ -1003,7 +1025,10 @@ it.each(['another-runtime', null] as const)('a saved same-SID visit with Runtime
   unavailableOriginalSourceReaders()
   await act(async () => useAppStore.setState({ agentFocus: restored }))
   await dom.render(<MainFocusFixture navigate={f.navigate} />); await f.settle(2)
-  await vi.waitFor(() => expect(cards().find(card => card.dataset.sessionId === contextId)?.textContent).toContain('The original name reader is unavailable.'))
+  await vi.waitFor(() => {
+    expect(api.spaceMounts.call).toHaveBeenCalledWith('memberNameInspect', expect.anything(), expect.anything())
+    expect(cards().find(card => card.dataset.sessionId === contextId)?.textContent).toContain('Source unconfirmed')
+  })
   const remote = cards().find(card => card.dataset.sessionId === contextId)!
   expect(remote.querySelector('strong')?.textContent).toBe(`Agent · ${SID}`)
   expect(remote.textContent).not.toContain('真正远端的独立任务')
@@ -1359,7 +1384,7 @@ it.each([true, false])('the original Source Skills menu inserts an exact origina
   await act(async () => workface().querySelector<HTMLButtonElement>('[aria-label="Show the message tool row"]')?.click())
   await vi.waitFor(() => expect(workface()?.querySelector('[aria-label="Choose a skill"]')).not.toBeNull())
   const button = workface().querySelector<HTMLButtonElement>('[aria-label="Choose a skill"]')!
-  await act(async () => button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })))
+  await act(async () => button.click())
   const skill = () => [...document.querySelectorAll<HTMLElement>('button[data-choice]')].find(node => node.textContent?.includes('Original workspace skill'))
   await vi.waitFor(() => expect(skill(), document.body.textContent?.slice(-3000)).toBeDefined(), { timeout: 10000 })
   await act(async () => skill()!.click())
@@ -1372,20 +1397,20 @@ it.each([true, false])('the original Source Skills menu inserts an exact origina
 it('the original Source input history is consumable by the actual public member CLI and refuses another Runtime', async () => {
   const f = await fixture({ foreign: true, nativeUnavailable: true, metadataUnknown: true, unobservedRun: true })
   await f.settle(2)
-  const cli = process.env.AGENTMUX_SOURCE_INPUT_TOOLS_CLI ?? process.env.AGENTMUX_ORIGINAL_VIEW_CLI
-  expect(cli, 'Use the current-source locked public CLI.').toBeTruthy()
   const directory = await mkdtemp(join(tmpdir(), 'amx-original-input-tools-cli-'))
   cleanup.push(() => rm(directory, { recursive: true, force: true }))
+  const cli = await sourceMoteDiagnosticsCli(directory)
   const input = { target: { kind: 'conversation', reference: f.reference, regionId: f.admitted.address.regionId,
     runtimeId: f.d.owner.runtimeId, agentSessionId: SID, expectedAdmission: { kind: 'creation', operationId: 'original-source-creation' } },
     call: { method: 'runtime.invoke', params: { consumerId: 'original-input-history-cli',
       fence: { runtimeId: f.d.owner.runtimeId, ownerInstanceId: f.d.owner.ownerInstanceId }, invocation: { method: 'readAgentSessionHistory',
         args: [{ hostId: 'local', agentSessionId: SID, source: 'native', kind: 'user-message', query: '原远端自己的输入', limit: 20, maxBytes: 128 * 1024, scanLimit: 200 }] } } } }
-  const file = join(directory, 'original-call.json'), run = promisify(execFile)
-  const env = privateEnvironment({ AGENTMUX_RUNTIME_DIRECTORY: directory, AGENTMUX_STATE_DIRECTORY: join(directory, 'state') })
-  const invoke = () => run(process.execPath, [cli!, '--endpoint', 'unix:' + f.b.server.path, 'space', 'member', 'call', '--input', file], { env, timeout: 15000 })
+  const file = join(directory, 'original-call.json')
+  const invoke = () => cli.run(['--endpoint', 'unix:' + f.b.server.path, 'space', 'member', 'call', '--input', file])
   await writeFile(file, JSON.stringify(input))
-  const response = JSON.parse(String((await invoke()).stdout))
+  const reply = await invoke()
+  expect(reply.code, reply.stderr).toBe(0)
+  const response = JSON.parse(reply.stdout)
   expect(response.ok).toBe(true)
   expect(response.operation).toBe('space.member.call')
   const page = decodeHostedValue(response.result.value) as { agentSessionId: string; userMessages: Array<{ content: string }> }
@@ -1395,9 +1420,9 @@ it('the original Source input history is consumable by the actual public member 
   const wrong = { ...input, target: { ...input.target, runtimeId: f.b.owner.runtimeId },
     call: { ...input.call, params: { ...input.call.params, fence: { runtimeId: f.b.owner.runtimeId, ownerInstanceId: f.b.owner.ownerInstanceId } } } }
   await writeFile(file, JSON.stringify(wrong))
-  const failure = await invoke().then(() => undefined, cause => cause as { code: number; stdout: string; stderr: string })
-  expect(failure).toBeDefined()
-  expect(failure!.stderr).toContain('SPACE_MEMBER_TARGET_MISMATCH')
+  const failure = await invoke()
+  expect(failure.code).toBe(1)
+  expect(failure.stderr).toContain('SPACE_MEMBER_TARGET_MISMATCH')
   expect((await f.d.core.readAgentSession(SID))!.run).toEqual(f.session.run)
 })
 
