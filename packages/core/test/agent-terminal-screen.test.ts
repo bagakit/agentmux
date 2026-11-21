@@ -299,6 +299,50 @@ describe('AgentTerminalScreenEvidence 帧游标', () => {
       evidence.dispose()
     }
   })
+
+  it('only joins the marker seam even when drawing a large terminal frame', async () => {
+    const evidence = new AgentTerminalScreenEvidence(80, 24, { start: FRAME_START, end: FRAME_END })
+    const head = encoder.encode(`启动${FRAME_START.slice(0, 1)}`)
+    const output = encoder.encode(`${FRAME_START.slice(1)}${'x'.repeat(256 * 1024)}${FRAME_END.slice(0, -1)}`)
+    const concat = vi.spyOn(Buffer, 'concat')
+    const observed = { requireOutputAfterBoundary: false, predicate: () => true,
+      timeoutMs: 3000, timeoutMessage: 'output did not reach the original cursor', terminalMessage: 'original Run ended' }
+    try {
+      evidence.accept({ type: 'data', startByte: 0, endByte: head.length, dataBytes: head })
+      const beforeEnd = head.length + output.length
+      evidence.accept({ type: 'data', startByte: head.length, endByte: beforeEnd, dataBytes: output })
+      await evidence.wait({ ...observed, boundaryByte: beforeEnd })
+      expect(evidence.lastCompleteFrame).toBeNull()
+      const largestJoin = Math.max(0, ...concat.mock.calls
+        .filter(([parts]) => parts.some(part => part.buffer === output.buffer))
+        .map(([parts]) => parts.reduce((total, part) => total + part.byteLength, 0)))
+      expect(largestJoin).toBeLessThanOrEqual(2 * (FRAME_START.length - 1))
+
+      evidenceChunk(evidence, FRAME_END.slice(-1))
+      await evidence.wait({ ...observed, boundaryByte: beforeEnd + 1, requireCompleteFrame: true })
+      expect(evidence.lastCompleteFrame).toEqual({ startByte: head.length - 1, endByte: beforeEnd + 1 })
+    } finally {
+      concat.mockRestore()
+      evidence.dispose()
+    }
+  })
+
+  it.each([1, 64])('keeps the final original frame when multiple frames arrive in %i-byte chunks', async chunkSize => {
+    const evidence = new AgentTerminalScreenEvidence(80, 24, { start: FRAME_START, end: FRAME_END })
+    const head = encoder.encode(`${FRAME_START}α${FRAME_END}中`)
+    const bytes = encoder.encode(`${FRAME_START}α${FRAME_END}中${FRAME_START}β${FRAME_END}`)
+    try {
+      for (let startByte = 0; startByte < bytes.length; startByte += chunkSize) {
+        const dataBytes = bytes.subarray(startByte, startByte + chunkSize)
+        evidence.accept({ type: 'data', startByte, endByte: startByte + dataBytes.length, dataBytes })
+      }
+      await evidence.wait({ boundaryByte: bytes.length, requireOutputAfterBoundary: false, requireCompleteFrame: true,
+        predicate: () => true, timeoutMs: 1000, timeoutMessage: 'frame did not close', terminalMessage: 'original Run ended' })
+      expect(evidence.lastCompleteFrame).toEqual({ startByte: head.length, endByte: bytes.length })
+    } finally {
+      evidence.dispose()
+    }
+  })
 })
 
 function screenStoredSession(): AgentMuxStoredAgentSession {
