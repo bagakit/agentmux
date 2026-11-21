@@ -18,6 +18,9 @@ import { desktopUserFragments } from './desktop-user-state'
 import { emptyMoteInboxGroups, parseMoteInboxGroups, type MoteInboxGroups } from './mote-inbox-organization'
 import { parseLinkedMotes, type LinkedMote } from './linked-mote-contract'
 
+export type MoteThreadDestination = 'main-settings' | 'group' | 'private' | 'handson'
+export type MoteFloatingThreadsEntry = { revision: number; destination?: MoteThreadDestination }
+
 export const PMO_FLOATING_TAB_SLOT_PREFIX = 'mote-floating-tab-slot'
 
 export type PmoTeamsTopicFloatingSize = { width: number; height: number }
@@ -66,7 +69,7 @@ export type PmoTeamsTopicFloatingState = {
   preferenceIssue?: string | undefined
   /** Ephemeral explicit-entry intent. Hover and natural pinning do not create one. */
   conversationIntent?: 'main' | 'member' | undefined
-  threadsEntry?: number | undefined
+  threadsEntry?: MoteFloatingThreadsEntry | undefined
   conversationEntry?: number | undefined
 }
 
@@ -346,7 +349,7 @@ export function keepPmoTeamsTopicFloatingPreview(): void { cancelClose() }
 export function requestPmoTeamsTopicFloatingThreads(topicId: string): boolean {
   const current = snapshot()
   if (!current.open || current.agentTarget || pmoTeamsTopicFloatingTargetTopicId(current, useAppStore.getState().tabs) !== topicId) return false
-  update({ threadsEntry: nextConversationEntry(), groupSelection: undefined })
+  update({ threadsEntry: { revision: nextConversationEntry() }, groupSelection: undefined })
   return true
 }
 
@@ -363,7 +366,7 @@ export function pinPmoTeamsTopicFloating(): void {
   captureFocus()
   update({ ...snapshot(), open: true, preview: false })
 }
-export function requestPmoTeamsTopicFloatingOpen(options?: { targetTopicId?: string; targetTabId?: string; reference?: WorkbenchProjectionSelection; onReturnFocus?: () => void }): void {
+export function requestPmoTeamsTopicFloatingOpen(options?: { targetTopicId?: string; targetTabId?: string; reference?: WorkbenchProjectionSelection; onReturnFocus?: () => void; threadDestination?: MoteThreadDestination }): void {
   cancelClose()
   captureFocus(options?.onReturnFocus)
   const retained = snapshot(), previous = retained.agentTarget ? { ...retained, targetTopicId: undefined, targetTabId: undefined, reference: undefined, targetAgent: undefined } : retained
@@ -394,9 +397,11 @@ export function requestPmoTeamsTopicFloatingOpen(options?: { targetTopicId?: str
     const heldTab = next.reference ? current.tabs[next.reference.tabId] : undefined
     const heldRegion = next.reference ? heldTab?.regions[next.reference.regionId] : undefined
     const heldSession = heldRegion?.kind === 'agent' ? sessionPresentationById(current.sessions).get(heldRegion.sessionId) : undefined
-    if (!pmoTeamsTopicFloatingAgentIssue(next, heldTab, heldSession) && workspace && topic && !topic.readError && rootPath !== null && scratchTopicKind(topic.id, topics) === 'mote')
+    if (!options?.threadDestination && !pmoTeamsTopicFloatingAgentIssue(next, heldTab, heldSession) && workspace && topic && !topic.readError && rootPath !== null && scratchTopicKind(topic.id, topics) === 'mote')
       showMoteConversation({ workspace, topic, rootPath }, { floating: true, reference: next.reference })
   }
+  if (options?.threadDestination) next = { ...next, groupSelection: undefined, conversationEntry: undefined,
+    threadsEntry: { revision: nextConversationEntry(), destination: options.threadDestination } }
   if ((tabId || suppliedReference) && next.reference) current.rememberMoteAgent(next.reference)
   update(next)
   requestAnimationFrame(() => {

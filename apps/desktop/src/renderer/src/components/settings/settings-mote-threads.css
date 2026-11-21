@@ -6,7 +6,7 @@
 }
 .mote-thread-settings__kind {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr) auto;
   gap: var(--sp-5);
   align-items: start;
   padding: var(--sp-6);
@@ -32,7 +32,8 @@
 .mote-thread-settings__destination { display: flex; gap: var(--sp-6); align-items: start; justify-content: space-between; }
 .mote-thread-settings__destination h3 { margin-bottom: var(--sp-2); }
 .mote-thread-settings__destination button { flex: none; }
-@container mote-thread-settings (max-width: 440px) {
+@container mote-thread-settings (max-width: 620px) {
   .mote-thread-settings__kind { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); padding: var(--sp-5); }
+  .mote-thread-settings__kind > button { justify-self: start; }
   .mote-thread-settings__destination { align-items: start; flex-direction: column; gap: var(--sp-4); }
 }

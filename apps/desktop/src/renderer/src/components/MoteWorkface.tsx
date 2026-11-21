@@ -64,7 +64,7 @@ type Props = {
   navigationActions?: ReactNode
   onTabSelect?: ((tabId: string, groupId?: string) => void) | undefined; children: ReactNode
   onReferenceSelect?: ((reference: WorkbenchProjectionSelection, intent?: 'main' | 'member') => boolean) | undefined
-  reference?: WorkbenchProjectionSelection | null | undefined; conversationEntry?: number | undefined; memberEntry?: boolean | undefined; threadsEntry?: number | undefined
+  reference?: WorkbenchProjectionSelection | null | undefined; conversationEntry?: number | undefined; memberEntry?: boolean | undefined; threadsEntry?: import('../lib/pmo-teams-topic-floating').MoteFloatingThreadsEntry | undefined
 }
 /** This wrapper supplies original object context. The original workbench never unmounts. */
 export function MoteWorkface(props: Props) {
@@ -175,7 +175,12 @@ function MoteWorkfaceBody({ scope, workspaceId, topicId, floating = false, visib
     } else if (sharedFrame?.section === 'discussion') setLocal({ owner, section: 'discussion', member: false, original: false })
   }, [owner, floating, conversationEntry, memberEntry, sharedFrame?.navigationRevision])
   useEffect(() => {
-    if (floating && threadsEntry !== undefined) setLocal({ owner, section: 'threads', member: false, original: false })
+    if (!floating || !threadsEntry) return
+    if (threadsEntry.destination === 'main-settings') {
+      showThreads('members')
+      openSettings()
+    } else if (threadsEntry.destination) showThreads(threadsEntry.destination)
+    else setLocal({ owner, section: 'threads', member: false, original: false })
   }, [owner, floating, threadsEntry])
   const entryToken = visible && currentLocal.calendarVisit === undefined && recoverOnOpen && section === 'discussion' && !currentLocal.start && !currentLocal.period ? sharedFrame?.entryToken ?? currentLocal.token ??
     (floating && conversationEntry !== undefined && !memberEntry ? `${owner}:${conversationEntry}:${memberEntry}` : undefined) : undefined
