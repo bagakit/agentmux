@@ -56,9 +56,16 @@
 .composer-tool:hover:not(:disabled) { color: var(--text); background: var(--surface-3); }
 .composer-tool--danger:hover:not(:disabled) { color: var(--red); }
 .composer-session-controls { display: inline-flex; align-items: center; min-width: 0; border-radius: var(--radius-sm); background: var(--wash-1); }
-.composer__delivery-actions { display: flex; align-items: center; flex: none; border-radius: var(--radius-sm); background: var(--wash-1); }
+.composer__delivery-actions {
+  --composer-delivery-button-width: 28px;
+  display: flex;
+  align-items: center;
+  flex: none;
+  border-radius: var(--radius-sm);
+  background: var(--wash-1);
+}
 .composer__delivery-actions > .composer-send {
-  inline-size: 28px;
+  inline-size: var(--composer-delivery-button-width);
   position: relative;
   border-start-start-radius: 0;
   border-end-start-radius: 0;
@@ -292,9 +299,10 @@
   }
 }
 .composer__mailbox {
-  position: relative;
-  inline-size: 42px;
-  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: var(--composer-delivery-button-width);
+  padding: 0 3px;
   border: 0;
   border-radius: var(--radius-sm);
   border-start-end-radius: 0;
@@ -314,8 +322,7 @@
 
 .composer { anchor-name: --composer-mailbox; anchor-scope: --composer-mailbox; }
 
-.composer-mailbox__mark { display: grid; grid-template-columns: 21px minmax(0, 1fr); align-items: center; pointer-events: none; }
-.composer-mailbox__envelope { justify-self: center; }
+.composer-mailbox__mark { display: inline-flex; align-items: center; gap: 2px; pointer-events: none; }
 .composer__mailbox[data-unread='true'] .composer-mailbox__envelope { color: var(--text-2); }
 .composer-mailbox__unread {
   color: var(--text-2);
