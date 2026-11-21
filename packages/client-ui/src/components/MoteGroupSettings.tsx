@@ -35,7 +35,7 @@ export function MoteGroupAvatar({ memberIds, members, renderMoteAvatar }: {
   }).slice(0, 4)
   return <span className="mote-group-avatar" data-faces={faces.length} aria-hidden="true">
     {faces.length ? faces.map(member => <MoteGroupMemberAvatar key={member.moteId} member={member} render={renderMoteAvatar} />)
-      : <SemanticIcon name="object.team" size={20} />}
+      : <SemanticIcon name="object.team" size={18} />}
   </span>
 }
 

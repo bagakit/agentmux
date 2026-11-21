@@ -160,7 +160,7 @@ function CopyMoteGroupLink({ groupId }: { groupId: string }) {
   return <button type="button" className="mote-group__quiet-action" aria-label={label} title={label}
     aria-busy={copy.state === 'copying' || undefined}
     onClick={() => { void copy.copy(formatAmuxObjectLink({ kind: 'mote-group', groupId })) }}>
-    <SemanticIcon name={copy.state === 'copied' ? 'status.copied' : copy.state === 'failed' ? 'status.failed' : 'object.link'} size={15} />
+    <SemanticIcon name={copy.state === 'copied' ? 'status.copied' : copy.state === 'failed' ? 'status.failed' : 'object.link'} size={13} />
   </button>
 }
 
@@ -577,14 +577,14 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       <div className="mote-group__header-actions">
         {group ? <CopyMoteGroupLink key={group.id} groupId={group.id} /> : null}
         {boundTopic && onOpenTopicFiles ? <button type="button" className="mote-group__quiet-action" aria-label="群文件" title={topicName || '群文件'}
-          onClick={event => onOpenTopicFiles(boundTopic, event.currentTarget)}><SemanticIcon name="object.folder" size={15} /><span className="mote-group__topic-title">{topicName || '群文件'}</span></button> : null}
+          onClick={event => onOpenTopicFiles(boundTopic, event.currentTarget)}><SemanticIcon name="object.folder" size={13} /><span className="mote-group__topic-title">{topicName || '群文件'}</span></button> : null}
         {group ? <button ref={groupDetailsButton} type="button" className="mote-group__quiet-action" aria-expanded={membersOpen} onClick={() => setMembersOpen(open => !open)}>群资料</button> : null}
-        <button type="button" className="mote-group__quiet-action" onClick={membersOpen ? closeDetails : onClose}><SemanticIcon name="navigation.back" size={15} />返回</button>
+        <button type="button" className="mote-group__quiet-action" onClick={membersOpen ? closeDetails : onClose}><SemanticIcon name="navigation.back" size={13} />返回</button>
       </div>
     </header>
     {group && !membersOpen ? <nav ref={viewTabs} className="mote-group__views mote-group__conversation-views" role="tablist" aria-label="群聊与成员会话" onKeyDown={navigateViews}>
-      <button type="button" role="tab" aria-selected={!moteId} tabIndex={moteId ? -1 : 0} aria-controls={timelineId} onClick={() => selectView(undefined)}><SemanticIcon name="object.team" size={15} />群聊</button>
-      {group.members.map(item => <button type="button" key={item.moteId} role="tab" aria-selected={item.moteId === moteId} title={item.name}
+      <button type="button" role="tab" aria-selected={!moteId} title="公开群聊" tabIndex={moteId ? -1 : 0} aria-controls={timelineId} onClick={() => selectView(undefined)}><SemanticIcon name="object.team" size={13} />群聊</button>
+      {group.members.map(item => <button type="button" key={item.moteId} role="tab" aria-selected={item.moteId === moteId} title={`${item.name}的群内会话`}
         tabIndex={item.moteId === moteId ? 0 : -1} aria-controls={timelineId} onClick={() => selectView(item.moteId)}>
         <MoteGroupMemberAvatar member={item} render={renderMoteAvatar} size="small" />
         <span>{item.name}</span>
@@ -623,13 +623,14 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
           {message.body}
         </Notice>
         const own = message.author.kind === 'human' && message.author.id === viewerId
+        const longForm = message.author.kind === 'mote' && (message.body.includes('\n\n') || message.body.length > 480)
         const reply = message.replyToMessageId ? byMessage.get(message.replyToMessageId) : undefined
         const observations = observedProgress.get(message.id)
         const deliveries = message.deliveries.map(delivery => {
           const observed = observations?.find(value => value.moteId === delivery.moteId && value.operationId === delivery.operationId)
           return observed && (delivery.status === observed.status || delivery.status === 'pending' || delivery.status === 'unknown') ? observed : delivery
         })
-        return <article className="mote-group__message" data-own={own || undefined} data-group-message-id={message.id} tabIndex={-1} key={message.id}>
+        return <article className="mote-group__message" data-own={own || undefined} data-long-form={longForm || undefined} data-group-message-id={message.id} tabIndex={-1} key={message.id}>
           {message.author.kind === 'mote' ? <MoteGroupMemberAvatar member={roster.get(message.author.moteId) ?? message.author} render={renderMoteAvatar} />
             : <MoteChatAvatar name={author(message)}>{own ? renderMessageAvatar({
               speaker: { role: 'human', id: message.author.id }, name: author(message), size: 34
@@ -668,7 +669,7 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
       <div className="mote-group__composer-footer">
         <details className="mote-group__audience">
           <summary aria-label="选择参与成员" title={recipients.length ? '这条消息只邀请已选成员' : '当前成员可根据内容选择回应'}>
-            <SemanticIcon name="object.team" size={15} />
+            <SemanticIcon name="object.team" size={13} />
             <span>{recipients.length ? `已点名 ${activeMembers.filter(item => recipients.includes(item.moteId)).map(item => item.name).join('、')}` : '按需回应'}</span>
           </summary>
           <div className="mote-group__recipients" role="group" aria-label="本次受众">

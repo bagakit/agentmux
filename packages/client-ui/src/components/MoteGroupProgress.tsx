@@ -1,8 +1,10 @@
 import type { MoteGroupDiscussion, MoteGroupMember, MoteGroupMessage } from '@agentmux/core/mote/group'
+import { useMemo } from 'react'
+import { conversationReplyPreview } from '../lib/conversation-reply-preview.js'
 import { MoteGroupMemberAvatar, type RenderMoteGroupAvatar } from './MoteGroupSettings.js'
 
 const milestones = {
-  pending: ['等待接收', '正在送往群内会话'],
+  pending: ['等待接收', '原会话尚未确认接收'],
   accepted: ['已接收', '等待成员回报'],
   failed: ['投递失败', '可重试这次投递'],
   unknown: ['投递待核对', '可查看原投递回执'],
@@ -26,6 +28,11 @@ const discussionState: Record<MoteGroupDiscussion['state'], string> = {
   replied: '已接话', failed: '投递失败', 'timed-out': '已超时', cancelled: '已取消', unconfirmed: '待核对'
 }
 
+function GroupReplyPreview({ reply, onOpenReply }: { reply: MoteGroupMessage; onOpenReply(messageId: string): void }) {
+  const preview = useMemo(() => conversationReplyPreview(reply.body), [reply.body])
+  return <button className="mote-group__progress-preview" type="button" title="打开原回复" onClick={() => onOpenReply(reply.id)}>{preview || '打开原回复'}</button>
+}
+
 export function MoteGroupProgress({ deliveries, discussions = [], members, replies, contextual, renderAvatar, retrying, onRetry, onOpenReply, onObserve }: {
   deliveries: MoteGroupMessage['deliveries']; members: ReadonlyMap<string, MoteGroupMember>;
   discussions?: readonly MoteGroupDiscussion[] | undefined;
@@ -39,17 +46,16 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
   const exchanges = [...new Map(discussions.map(entry => [JSON.stringify([entry.senderMoteId, entry.recipientMoteId]), entry])).values()]
   const latest = discussions.at(-1)
   const peer = (id: string) => members.get(id) ?? { moteId: id, name: id }
-  return <details className="mote-group__progress" onToggle={event => { if (event.currentTarget.open) onObserve() }}>
+  return <details className="mote-group__progress" data-deliveries={states.length ? true : undefined} onToggle={event => { if (event.currentTarget.open) onObserve() }}>
     <summary><span className="mote-group__progress-summary">{phases.flatMap(phase => counts.has(phase)
-      ? [<span key={phase} data-status={phase}>{counts.get(phase)} {milestones[phase][0]}</span>] : [])}
-      {latest ? <span className="mote-group__exchange-summary" data-status={latest.state === 'queued' ? 'pending' : undefined}>
+      ? [<span key={phase} data-status={phase}><span>{counts.get(phase)} 位成员</span>{milestones[phase][0]}</span>] : [])}
+      {latest ? <span className="mote-group__exchange-summary">
         <span className="mote-group__exchange-preview">
           <MoteGroupMemberAvatar member={peer(latest.senderMoteId)} render={renderAvatar} size="small" />
           <span>{peer(latest.senderMoteId).name} → {peer(latest.recipientMoteId).name}</span>
-          {latest.state === 'unconfirmed' ? <small>待核对</small> : null}
-          {exchanges.length > 1 ? <small>+{exchanges.length - 1}</small> : null}
         </span>
-        <span className="mote-group__exchange-label">群内讨论</span>
+        <small>{discussionState[latest.state]}</small>
+        {exchanges.length > 1 ? <small>+{exchanges.length - 1}</small> : null}
       </span> : null}
     </span></summary>
     {states.length ? <ul className="mote-group__receipts" aria-label="投递进展">{states.map(({ delivery, phase }) => {
@@ -61,7 +67,7 @@ export function MoteGroupProgress({ deliveries, discussions = [], members, repli
       <MoteGroupMemberAvatar member={member ?? { moteId: delivery.moteId, name }} render={renderAvatar} size="small" />
       <div className="mote-group__progress-copy">
         <span><strong>{name}</strong><span className="mote-group__milestone" key={phase}><i aria-hidden="true" />{title}</span></span>
-        {reply ? <button className="mote-group__progress-preview" type="button" onClick={() => onOpenReply(reply.id)}>{reply.body}</button>
+        {reply ? <GroupReplyPreview reply={reply} onOpenReply={onOpenReply} />
           : <small>{contextual && phase === 'accepted' ? '可以按需回应' : fallback}</small>}
       </div>
       {phase === 'failed' || phase === 'unknown' ? <button type="button" disabled={retrying} onClick={() => onRetry(delivery.moteId)}>

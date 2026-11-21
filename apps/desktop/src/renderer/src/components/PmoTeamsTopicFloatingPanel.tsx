@@ -162,7 +162,7 @@ function MoteConversationPreview({ id, name, primary, emptyLabel, needsInput, on
   const unknown = !!(view.error || view.observationError)
   const complete = !view.hasMore && view.snapshot?.coverage.length && view.snapshot.coverage.every(source =>
     source.current === 'complete-through-cut' && source.earlier === 'complete')
-  const label = !primary ? emptyLabel : unknown ? 'Unconfirmed' : complete ? 'No messages' : view.snapshot ? 'No recent text' : 'Reading…'
+  const label = !primary ? emptyLabel : unknown ? '状态待确认' : complete ? '暂无消息' : view.snapshot ? '近期无文字消息' : '读取中…'
   const date = message?.recordedAt === undefined ? null : new Date(message.recordedAt)
   const time = date && Number.isFinite(date.getTime()) ? date : null
   const recordedAt = time?.getTime()
@@ -178,7 +178,7 @@ function MoteConversationPreview({ id, name, primary, emptyLabel, needsInput, on
     </span>
     <span className="mote-chooser__summary">
       <span id={id} ref={node} className="mote-chooser__preview" data-mote-message-preview={message ? 'message' : undefined}
-        title={message && unknown ? 'Last confirmed message · ' + message.text : message?.text ?? label}>{message?.text ?? label}</span>
+        title={message && unknown ? '最近确认消息 · ' + message.text : message?.text ?? label}>{message?.text ?? label}</span>
       <span className="mote-chooser__profile-hint" aria-hidden="true"><ThemeProfileIcon size={12} />Profile</span>
     </span>
   </>
@@ -266,7 +266,7 @@ const MoteChoice = memo(function MoteChoice({ topic, selected, savedTabId, onSel
       {railMode === 'avatars' ? needsInput ? <ThemeNeedsInputIcon className="mote-chooser__attention" size={15} aria-hidden />
         : <ThemeConversationIcon size={13} aria-hidden />
         : <MoteConversationPreview key={primary ? JSON.stringify([primary.hostId, primary.sessionId]) : undefined} id={previewId} name={topic.title}
-          primary={primary} onLatest={onLatest} emptyLabel={!pendingPrimary && (target?.kind === 'no-target' || region?.kind === 'launcher') ? 'No messages' : 'Unconfirmed'} needsInput={needsInput} />}
+          primary={primary} onLatest={onLatest} emptyLabel={!pendingPrimary && (target?.kind === 'no-target' || region?.kind === 'launcher') ? '暂无消息' : '状态待确认'} needsInput={needsInput} />}
     </button>
   </div>
   const organizationKey = moteInboxKey({ kind: 'mote', topicId: topic.id })
