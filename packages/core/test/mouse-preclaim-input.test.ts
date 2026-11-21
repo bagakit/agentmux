@@ -96,6 +96,41 @@ it.each([
   } finally { await h.close() }
 })
 
+it.each(['\x1b[1;1R', '\x1b[?1;2c'])('continues the same conversation input after an independent terminal reply %j', async query => {
+  const h = await fixture()
+  const runId = h.key.expectedRun.runId
+  const runtimeWrite = h.rawInput.getMockImplementation()!
+  const request = { ...h.request, admissionIntent: { kind: 'session-conversation' as const } }
+  try {
+    await runtimeWrite(runId, 'X'.repeat(759))
+    await h.rpc.call('agent.input.submit', request, user)
+    await h.reading
+    // A separate Runtime producer has advanced the cursor outside this observer.
+    await runtimeWrite(runId, 'P'.repeat(11934 - 759 - Buffer.byteLength(query)))
+    const reply = await h.client.writeAgent({ agentSessionId: h.key.agentSessionId, expectedRun: h.key.expectedRun,
+      data: query, source: 'terminal-protocol' })
+    expect(reply.appliedByteRange).toEqual({ startByte: 11934 - Buffer.byteLength(query), endByte: 11934 })
+    h.release()
+    await expect.poll(async () => {
+      const receipt = await h.receipt()
+      return { key: receipt?.key, status: receipt?.status, failure: receipt?.control.waiting?.failure }
+    }).toEqual({ key: h.key, status: 'terminal-confirmed', failure: undefined })
+    const frames = h.frames()
+    expect(frames.filter(frame => frame.includes('ORIGINAL_BODY'))).toHaveLength(1)
+    await h.rpc.call('agent.input.submit', request, user)
+    expect(h.frames()).toEqual(frames)
+    const server = new AgentMuxControlServer({ socketPath: join(h.root, 'control.sock'), coreClients: h.coreClients })
+    try {
+      await server.start()
+      const read = await runSourceObjectCli(['--endpoint', 'unix://' + server.path, 'agent', 'input', 'inspect', '--input', '-'],
+        objectCliEnvironment(h.root, { AGENTMUX_AGENT_SESSION_ID: 'recipient', AGENTMUX_AGENT_CAPABILITY: h.capability }), JSON.stringify({ key: h.key }))
+      expect(read.code, read.stderr + read.stdout).toBe(0)
+      expect(JSON.parse(read.stdout).result.input).toMatchObject({ key: h.key, status: 'terminal-confirmed' })
+      expect(h.frames()).toEqual(frames)
+    } finally { await server.stop() }
+  } finally { await h.close() }
+})
+
 it.each(['keyboard', 'mixed', 'truncated', 'invalid-coordinate', 'invalid-button', 'partial-ack', 'lost-ack', 'wrong-pid', 'foreign-gap'])(
   'keeps the original unclaimed input waiting after %s instead of treating it as a mouse ACK', async fault => {
     const h = await fixture()
@@ -119,7 +154,7 @@ it.each(['keyboard', 'mixed', 'truncated', 'invalid-coordinate', 'invalid-button
       expect(waiting).toMatchObject({ key: h.key, status: 'waiting' })
       if (fault === 'lost-ack') {
         const failure = waiting?.control.waiting?.failure
-        expect(JSON.parse(failure!.detail!)).toMatchObject({ stage: 'preparation-receipt', invalid: true, trackTerminalReplies: false })
+        expect(JSON.parse(failure!.detail!)).toMatchObject({ stage: 'preparation-receipt', invalid: true, requiresFrozenCursor: false })
       }
       expect(h.frames(), 'Unsafe or unconfirmed raw input must not authorize the original body').toEqual([])
       expect(await h.client.inspectAgentPromptSubmission(h.key)).toBeNull()

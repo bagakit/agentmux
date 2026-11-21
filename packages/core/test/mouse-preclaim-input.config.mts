@@ -6,7 +6,9 @@ import base from './vitest.a2a-idle-input.config.mts'
 const root = resolve(import.meta.dirname, '../../..')
 const mutations: Record<string, [string, string, string]> = {
   'qualification-only': ['client.ts', '{ renderObservation, protocolInput,\n            onQueued:', '{ renderObservation, protocolInput: transportQualification ? protocolInput : undefined,\n            onQueued:'],
-  'borrow-independent-query': ['client.ts', ': observation.protocolInput.trackTerminalReplies))', ': true))'],
+  'borrow-independent-query': ['client.ts', ': observation.protocolInput.requiresFrozenCursor))', ': true))'],
+  'freeze-ordinary-conversation': ['client.ts', 'requiresFrozenCursor: qualifyTransport, invalid: false',
+    "requiresFrozenCursor: admissionIntent.kind !== 'manual-actor' || qualifyTransport, invalid: false"],
   'early-failure-ignored': ['client.ts', 'if (preempted) for (const protocol of protocolInputs) protocol.invalid = true', '/* Original raw failure is incorrectly ignored. */'],
   'origin-gap-ignored': ['client.ts', 'acknowledged.endByte > origin.inputByte && acknowledged.startByte > origin.inputByte ||', 'false ||'],
   'dispatch-gate-reopened': ['prompt-submission.ts', '      beginClaim()\n      if (control?.authorizeDispatch && !inputDispatch)', '      if (control?.authorizeDispatch && !inputDispatch)'],

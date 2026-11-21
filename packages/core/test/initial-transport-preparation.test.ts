@@ -481,7 +481,10 @@ describe('original immediate transport preparation', () => {
       if (position !== 'before') f.change('cursor')
       if (position === 'between') await f.client.writeAgent({ agentSessionId: 'prepare', expectedRun: { runId: 'prepare-run' }, data: '\x1b[1;1R', source: 'terminal-protocol' })
       f.release()
-      expect(await submitted).toMatchObject({ code: 'AGENT_PROMPT_PREPARATION_FAILED', controlFailure: { disposition: 'not_applied', confirmedInputBytes: 0 } })
+      const refusal = await submitted
+      expect(refusal).toMatchObject({ code: 'AGENT_PROMPT_INPUT_UNCONFIRMED' })
+      expect(JSON.parse(refusal.detail)).toMatchObject({ stage: 'preparation-receipt', requiresFrozenCursor: true,
+        invalid: position === 'between', rangeMismatch: true, sameProcess: true })
       expect(f.writes.some(write => write.data === 'ORIGINAL_BODY' || write.data === '\x1b[I')).toBe(false)
       expect(f.client.agentSession('prepare').promptCompletionAdmission).toBeUndefined()
     } finally { await f.close() }
