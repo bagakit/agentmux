@@ -6,6 +6,7 @@ import { parseHostedBootstrap, parseHostedRuntimeOwnerIdentity } from './hosted-
 import { observeRead } from './observation-read.js'
 import { parseRpcResponse, rpcRecord, rpcResponseError } from './public-rpc-http.js'
 import { createAgentMuxRpcRelayClient, type AgentMuxRpcRelayClient, type AgentMuxRpcRelayOptions, type AgentMuxRpcRelayReader } from './public-rpc-relay.js'
+import type { AgentMuxRuntimeFence } from './hosted-client-contract.js'
 
 async function readRelay(relay: AgentMuxRpcRelayClient, method: string, params: object, signal: AbortSignal): Promise<unknown> {
   const id = randomClientRequestId()
@@ -37,10 +38,14 @@ async function readRuntime(relay: AgentMuxRpcRelayClient, expectedRuntimeId: str
 
 async function admitWorkface(relay: AgentMuxRpcRelayClient, expectedRuntimeId: string | undefined, signal: AbortSignal) {
   const { runtimeId, ownerInstanceId } = await readRuntime(relay, expectedRuntimeId, signal)
+  return await readWorkface(relay, { runtimeId, ownerInstanceId }, signal)
+}
+
+async function readWorkface(relay: AgentMuxRpcRelayClient, fence: AgentMuxRuntimeFence, signal: AbortSignal) {
   const result = await readRelay(relay, 'runtime.bootstrap', { consumerId: randomClientRequestId(),
-    fence: { runtimeId, ownerInstanceId }, agentSessionIds: [] }, signal)
+    fence, agentSessionIds: [] }, signal)
   const { owner } = parseHostedBootstrap(result, 'full', [])
-  if (owner.runtimeId !== runtimeId || owner.ownerInstanceId !== ownerInstanceId) {
+  if (owner.runtimeId !== fence.runtimeId || owner.ownerInstanceId !== fence.ownerInstanceId) {
     throw new AgentMuxError('The workface read belongs to another Runtime owner.', 'RUNTIME_OWNER_MISMATCH')
   }
   return owner
@@ -59,6 +64,7 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   keyPair = generateKeyPair(), createWebSocket }: HostedRelayRouteOptions): AgentMuxRpcRelayClient & {
     pinRuntime(runtimeId: string): void
     admitInitialWorkface(expectedRuntimeId: string | undefined, signal: AbortSignal): Promise<{ address: RelayAddress; runtimeId: string }>
+    readCurrentWorkface(fence: AgentMuxRuntimeFence, signal: AbortSignal): Promise<{ relay: RelayAddress; runtimeId: string } | null>
   } {
   const relays = new Map<string, AgentMuxRpcRelayClient>()
   const relayFor = (relay: RelayAddress) => {
@@ -116,6 +122,11 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
   }
 
   return {
+    async readCurrentWorkface(fence, signal) {
+      const route = current
+      const owner = await readWorkface(relayFor(route.address), fence, AbortSignal.any([signal, closing.signal]))
+      return current === route && owner.availability === 'connected' ? { relay: route.address, runtimeId: owner.runtimeId } : null
+    },
     async admitInitialWorkface(expectedRuntimeId, signal) {
       const lifetime = AbortSignal.any([signal, closing.signal])
       lifetime.throwIfAborted()

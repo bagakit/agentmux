@@ -18,7 +18,7 @@ export async function openDesktopDeviceWorkface(opening: DesktopDeviceOpening, k
     if ([primary.offer.relay, ...alternateRelays].some(saved => saved.endpoint === relay.endpoint && saved.useTls === relay.useTls)) continue
     alternateRelays.push(relay)
   }
-  const { client, relay } = await openRelayHostedWorkface({
+  const { client, relay, readCurrentWorkface } = await openRelayHostedWorkface({
     offer: { ...primary.offer, alternateRelays },
     keyPair, signal, sessions: 'summary', ...(opening.expectedRuntimeId ? { expectedRuntimeId: opening.expectedRuntimeId } : {}),
   })
@@ -29,8 +29,10 @@ export async function openDesktopDeviceWorkface(opening: DesktopDeviceOpening, k
     await client.dispose()
     throw new Error('The workface opened on an unrecognized device connection.')
   }
-  return { ...path, client }
+  return { ...path, client, readCurrentWorkface }
 }
+
+export type ReadCurrentDesktopWorkface = Awaited<ReturnType<typeof openDesktopDeviceWorkface>>['readCurrentWorkface']
 
 type OpeningBridge = Pick<DesktopDeviceOpening, 'admitted' | 'unavailable'>
 export function desktopDeviceOpening(value: string): DesktopDeviceOpening {

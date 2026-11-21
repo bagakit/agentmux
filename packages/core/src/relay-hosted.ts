@@ -198,11 +198,13 @@ export async function connectRelayHostedClient<P extends AgentMuxHostedSessionPr
 }
 
 /** Open one new Hosted workface using an already paired key and saved offers. */
-export function openRelayHostedWorkface<P extends AgentMuxHostedSessionProjection = 'full'>(
+export async function openRelayHostedWorkface<P extends AgentMuxHostedSessionProjection = 'full'>(
   options: Omit<RelayHostedConnection<P>, 'readSameOriginDescription'> & { keyPair: KeyPair }
 ) {
   const offer = parseConnectionOffer(options.offer)
-  return openRelayHostedClient({ ...options, offer, waitForReady: true }, createHostedRelayRoutes({ ...options, offer }))
+  const routes = createHostedRelayRoutes({ ...options, offer })
+  const opened = await openRelayHostedClient({ ...options, offer, waitForReady: true }, routes)
+  return { ...opened, readCurrentWorkface: routes.readCurrentWorkface }
 }
 
 async function openRelayHostedClient<P extends AgentMuxHostedSessionProjection>(

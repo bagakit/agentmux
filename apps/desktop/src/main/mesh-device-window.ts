@@ -11,7 +11,7 @@ import { meshDeviceMapId, readMeshDeviceLink, readPinnedMeshDeviceLink, type Rem
 type DeviceOpening = { expectedRuntimeId?: string; links: string[] }
 type DeviceWindow = {
   window: BrowserWindow; loaded: Promise<RemoteViewOpeningReceipt | undefined>; documentUrl: string
-  explicitLink?: string; admitted?: RemoteViewOpeningReceipt
+  origins: string[]; explicitLink?: string; admitted?: RemoteViewOpeningReceipt
 }
 const windows = new Map<string, DeviceWindow>()
 const deviceWindows = new Map<string, Set<DeviceWindow>>()
@@ -34,8 +34,12 @@ export function existingMeshDeviceWindow(url: string): BrowserWindow | undefined
 /** Each endpoint retains its original device credential and workface in this Desktop profile. */
 export async function openMeshDeviceWindow(input: string, directory = join(import.meta.dirname, '../mobile')): Promise<void> {
   const { url, offer } = readMeshDeviceLink(input)
-  await openDeviceWindow(url, offer.serverId, meshDevicePartition(offer), { link: url }, directory,
-    { device: meshDeviceMapId(offer) })
+  const device = meshDeviceMapId(offer)
+  if (!windows.get(url)?.explicitLink && deviceWindows.has(device)) {
+    const original = await findDeviceWorkface(device, { links: [url] })
+    if (original && focusDeviceWorkface(original)) return
+  }
+  await openDeviceWindow(url, offer.serverId, meshDevicePartition(offer), { link: url }, directory, { device })
 }
 
 async function readDeviceAdmission(record: DeviceWindow, signal: AbortSignal) {
@@ -46,8 +50,11 @@ async function readDeviceAdmission(record: DeviceWindow, signal: AbortSignal) {
   const token = JSON.stringify(randomUUID())
   try {
     if (!isOriginal()) return null
-    const runtimeId: unknown = await observeRead(contents.executeJavaScript('window.readOriginalDeviceWorkface?.(' + token + ')'), signal)
-    return isOriginal() && typeof runtimeId === 'string' && runtimeId ? runtimeId : null
+    const reply: { runtimeId?: unknown; relay?: { endpoint?: unknown; useTls?: unknown } } | null | undefined =
+      await observeRead(contents.executeJavaScript('window.readOriginalDeviceWorkface?.(' + token + ')'), signal)
+    if (!isOriginal() || typeof reply?.runtimeId !== 'string' || !reply.runtimeId ||
+        typeof reply.relay?.endpoint !== 'string' || typeof reply.relay.useTls !== 'boolean') return null
+    return { runtimeId: reply.runtimeId, origin: (reply.relay.useTls ? 'https://' : 'http://') + reply.relay.endpoint }
   } catch { return null }
   finally {
     if (signal.aborted && isOriginal()) void contents.executeJavaScript('window.cancelDeviceWorkfaceRead?.(' + token + ')').catch(() => {})
@@ -55,28 +62,43 @@ async function readDeviceAdmission(record: DeviceWindow, signal: AbortSignal) {
 }
 
 async function findDeviceWorkface(device: string, opening: DeviceOpening) {
-  const links = new Set(opening.links)
+  const links = new Map(opening.links.map(link => [new URL(link).origin, link]))
   const lifetime = new AbortController()
   const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(6000)])
-  const candidates = [...deviceWindows.get(device) ?? []].flatMap(record => {
-    const link = record.admitted?.link ?? record.explicitLink
-    if (!link || !links.has(link) || opening.expectedRuntimeId && record.admitted && record.admitted.runtimeId !== opening.expectedRuntimeId) return []
-    return [{ record, link }]
-  })
+  const candidates = [...deviceWindows.get(device) ?? []].filter(record =>
+    (!opening.expectedRuntimeId || !record.admitted || record.admitted.runtimeId === opening.expectedRuntimeId) &&
+    record.origins.some(origin => links.has(origin)))
   try {
-    const checks = candidates.map(async ({ record, link }) => {
-      const runtimeId = await readDeviceAdmission(record, signal)
-      if (!runtimeId || opening.expectedRuntimeId && runtimeId !== opening.expectedRuntimeId ||
+    const checks = candidates.map(async record => {
+      const confirmed = await readDeviceAdmission(record, signal)
+      if (!confirmed) return null
+      const { runtimeId, origin } = confirmed, link = links.get(origin)
+      if (!link || opening.expectedRuntimeId && runtimeId !== opening.expectedRuntimeId ||
           record.admitted && runtimeId !== record.admitted.runtimeId || record.window.isDestroyed()) return null
       return { record, receipt: { runtimeId, link } }
     })
     // Keep the previously used default workface when there are also open explicit windows.
-    for (const [index, candidate] of candidates.entries()) if (candidate.record.admitted) {
+    for (const [index, candidate] of candidates.entries()) if (candidate.admitted) {
       const match = await checks[index]
       if (match) return match
     }
     return (await Promise.all(checks)).find(match => match !== null) ?? null
   } finally { lifetime.abort() }
+}
+
+function focusDeviceWorkface({ record, receipt }: { record: DeviceWindow; receipt: RemoteViewOpeningReceipt }) {
+  if (record.window.isDestroyed()) return false
+  retainDeviceAdmission(record, receipt)
+  record.window.show(); record.window.focus()
+  return true
+}
+
+function retainDeviceAdmission(record: DeviceWindow, receipt: RemoteViewOpeningReceipt) {
+  const previous = record.admitted?.link
+  record.admitted = receipt
+  if (record.explicitLink) return
+  if (previous && previous !== receipt.link && windows.get(previous) === record) windows.delete(previous)
+  if (!existingMeshDeviceWindow(receipt.link)) windows.set(receipt.link, record)
 }
 
 function openDefaultDevice(device: string, opening: DeviceOpening, title: string, partition: string, directory: string) {
@@ -85,11 +107,7 @@ function openDefaultDevice(device: string, opening: DeviceOpening, title: string
   if (pending) return pending
   const operation = (async () => {
     const original = await findDeviceWorkface(device, opening)
-    if (original && !original.record.window.isDestroyed()) {
-      original.record.admitted = original.receipt
-      original.record.window.show(); original.record.window.focus()
-      return original.receipt
-    }
+    if (original && focusDeviceWorkface(original)) return original.receipt
     return await openDeviceWindow(undefined, title, partition, { opening: JSON.stringify(opening) }, directory, { device, opening })
   })().finally(() => deviceOpenings.delete(key))
   deviceOpenings.set(key, operation)
@@ -135,17 +153,17 @@ export async function openRemoteView(runtime: Pick<RuntimeController, 'openRemot
 async function openDeviceWindow(url: string | undefined, title: string, partition: string, input: Record<string, string>, directory: string,
   { host, device, opening }: { host?: Awaited<ReturnType<RuntimeController['openRemoteHostView']>>; device?: string; opening?: DeviceOpening }): Promise<RemoteViewOpeningReceipt | undefined> {
   const existing = url ? windows.get(url) : undefined
-  if (existing && !existing.window.isDestroyed()) {
+  if (existing && (!device || existing.explicitLink) && !existing.window.isDestroyed()) {
     const receipt = await existing.loaded
     existing.window.show(); existing.window.focus()
     return receipt
   }
   const window = new BrowserWindow({ title: 'Remote View · ' + title, width: 1060, height: 760, show: false,
     webPreferences: { partition, ...(host || opening ? { preload: join(import.meta.dirname, '../preload/remote-view.cjs') } : {}), sandbox: true, contextIsolation: true, nodeIntegration: false } })
-  let adoptedLink: string | undefined
   let record: DeviceWindow | undefined
   window.once('closed', () => {
     if (url && windows.get(url)?.window === window) windows.delete(url)
+    const adoptedLink = record?.admitted?.link
     if (adoptedLink && windows.get(adoptedLink)?.window === window) windows.delete(adoptedLink)
     if (device && record) {
       const entries = deviceWindows.get(device)
@@ -162,7 +180,9 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
     const admitted = opening ? readDeviceOpening(window, entry, opening) : Promise.resolve(undefined)
     const document = window.loadFile(entry, { hash: new URLSearchParams(input).toString() })
     const loaded = Promise.all([document, admitted]).then(([, receipt]) => receipt)
-    record = { window, loaded, documentUrl: pathToFileURL(entry).href, ...(device && url ? { explicitLink: url } : {}) }
+    const links = opening?.links ?? (device && url ? [url] : [])
+    record = { window, loaded, documentUrl: pathToFileURL(entry).href, origins: links.map(link => new URL(link).origin),
+      ...(device && url ? { explicitLink: url } : {}) }
     if (url) windows.set(url, record)
     if (device) {
       const entries = deviceWindows.get(device) ?? new Set<DeviceWindow>()
@@ -170,9 +190,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
       deviceWindows.set(device, entries)
     }
     const receipt = await loaded
-    if (receipt) record.admitted = receipt
-    adoptedLink = receipt?.link
-    if (adoptedLink && !existingMeshDeviceWindow(adoptedLink)) windows.set(adoptedLink, record)
+    if (receipt) retainDeviceAdmission(record, receipt)
     window.show()
     return receipt
   } catch (cause) {

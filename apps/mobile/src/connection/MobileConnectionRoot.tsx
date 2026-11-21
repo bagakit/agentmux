@@ -14,7 +14,7 @@ import type { KeyPair } from '@agentmux/relay/e2ee'
 import { MobileWebCatalogObservation, useMobileWebObservation } from '../mobile-web/use-mobile-web-observation'
 import { MobileWebUpdateSafetyProvider } from '../mobile-web/update-safety'
 import { finishReloadIdentity, matchesReloadIdentity, mobileUpdateFragment, prepareReloadIdentity, reloadOfferIdentity } from './reload-identity'
-import { openDesktopDeviceWorkface, type DesktopDeviceOpening } from './desktop-device-connection'
+import { openDesktopDeviceWorkface, type DesktopDeviceOpening, type ReadCurrentDesktopWorkface } from './desktop-device-connection'
 import './startup.css'
 
 const OFFER_KEY = 'agentmux.connection-offer.v2'
@@ -25,7 +25,7 @@ function reloadRecordIdentity(hostId: string): string | null {
 }
 export function MobileConnectionRoot({ platform, native, focusComposer, offer, pin, linkIssue, deviceAccess, onDeviceClient, desktopOpening }: {
   platform: ClientUiPlatform; native: boolean; focusComposer?: () => boolean; offer?: ConnectionOffer; pin?: ConnectionPin; linkIssue?: string
-  onDeviceClient?: (client: AgentMuxHostedClient | null) => void
+  onDeviceClient?: (client: AgentMuxHostedClient | null, relay?: ConnectionOffer['relay'], readCurrentWorkface?: ReadCurrentDesktopWorkface) => void
   deviceAccess?: (retry: () => void, connected: boolean) => ReactNode
   desktopOpening?: DesktopDeviceOpening
 }) {
@@ -33,7 +33,9 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
   const [connection, setConnection] = useState<MobileConnection>({ state: 'connecting', message: '正在连接 Mac' })
   useEffect(() => {
     if (client && connection.state === 'connected' && onDeviceClient) {
-      onDeviceClient(client)
+      const original = binding.current
+      if (original?.client !== client) return
+      onDeviceClient(client, original.relay, original.readCurrentWorkface)
       return () => onDeviceClient(null)
     }
   }, [client, connection.state, onDeviceClient])
@@ -46,7 +48,8 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
   const [moduleIssue, setModuleIssue] = useState<string | null>(null)
   const [metadataPending, setMetadataPending] = useState(false)
   const cancelMetadata = useRef<(() => void) | null>(null)
-  const binding = useRef<{ client: AgentMuxHostedClient; offer: string; hostId: string; key: KeyPair; state: MobileConnection['state'] } | null>(null)
+  const binding = useRef<{ client: AgentMuxHostedClient; offer: string; hostId: string; key: KeyPair; state: MobileConnection['state']
+    relay: ConnectionOffer['relay']; readCurrentWorkface?: ReadCurrentDesktopWorkface } | null>(null)
   const verifyConnection = useCallback(async () => {
     const original = binding.current
     if (!original) throw new Error('Original connection unavailable')
@@ -165,9 +168,11 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
         const savedSameOrigin = !native && !deviceAccess && !updating && !pin && !offer &&
           selectedOffer.relay.endpoint === location.host && selectedOffer.relay.useTls === (location.protocol === 'https:')
         let value: AgentMuxHostedClient
+        let readCurrentWorkface: ReadCurrentDesktopWorkface | undefined
         if (desktopOpening && !admittedDesktop.current) {
           const admitted = await openDesktopDeviceWorkface(desktopOpening, keyPair, controller.signal)
           value = admitted.client
+          readCurrentWorkface = admitted.readCurrentWorkface
           try {
             controller.signal.throwIfAborted()
             const runtimeId = value.runtimeOwnerIdentity()?.runtimeId
@@ -202,7 +207,8 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
           }
           catch { /* Keep the handoff for the next original connection attempt. */ }
         }
-        binding.current = { client: value, offer: reloadOfferIdentity(selected!), hostId: selected!.serverId, key: keyPair, state: 'connected' }
+        binding.current = { client: value, offer: reloadOfferIdentity(selected!), hostId: selected!.serverId, key: keyPair, state: 'connected',
+          relay: selected!.relay, ...(readCurrentWorkface ? { readCurrentWorkface } : {}) }
         owned = value; setClient(value); attempt = 0
         let observation: MobileConnection = { state: 'connected', message: '已连接 Mac' }
         const publish = () => {
