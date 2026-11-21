@@ -19,6 +19,28 @@ are not saved inputs, delivery receipts or authority to send. Create within the
 user's authorization and original target. A finite own-task check may support already-authorized
 work; it does not authorize recurring greetings, external actions or a background reflection loop.
 
+Use `schedule catalog` to read official and registered third-party definitions on the connected Host.
+Use `schedule subscribe --data FILE|-` with an exact Agent `target`, the complete returned
+`reference` as `definition`, and a new `operationId` for the authorized subscription. Freeze
+the original target input epoch where available. Optional `timing` overrides the definition's
+default with a repeating `{calendar}` or `{everyMs}`. Save holds the definition version and
+digest. The schedule already contains its input and original identity. Inspect by the original
+operation after an unknown save. Use the saved schedule's original pause, resume and cancel.
+
+A Host operator can register third-party definitions by listing trusted contributions in
+`schedule-plugins.json` beside the original Host configuration file and refreshing the catalog.
+Each entry has `{id,version,schedules}`. A schedule has
+`{id,title,description,defaultTiming,prompt}`. Example:
+
+```json
+[{"id":"example.review","version":"1.0.0","schedules":[{"id":"weekly-review","title":"Review open work","description":"Review confirmed open work in this conversation.","defaultTiming":{"everyMs":604800000},"prompt":"Identify confirmed open work and its original references."}]}]
+```
+
+Registration exposes a definition for authorized subscription. Disabling a definition or changing
+its content leaves the original saved version and history available for inspection. A due
+subscription needs its original definition. Restore that version and resume the original schedule
+when a confirmed source change has paused it. Its exact pending input receipt remains inspectable.
+
 Use schedule create --data <FILE|-> with the exact target {hostId,agentSessionId,providerId,
 workspacePath}, original prompt and operationId. Choose exactly one timing form:
 - calendar: an explicit civil-time once/daily/weekly/monthly/yearly rule with its timezone and policies.
