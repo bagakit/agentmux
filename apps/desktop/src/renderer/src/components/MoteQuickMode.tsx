@@ -46,9 +46,13 @@ const ThemeFileTextIcon = semanticIconComponent('file.text')
 
 type ResumeRequest = { ownerHostId: string; scheduleId: string; expectedRevision: number; operationId: string }
 
-function useMoteHostExecutors(hostId: string) {
-  const facts = useAppStore(useShallow(state => ({ config: state.config, detections: state.executorDetections, inventory: state.hostExecutorInventories[hostId] })))
-  return useMemo(() => executorsForHost(facts.config, hostId, facts.detections, facts.inventory), [facts, hostId])
+function useMoteHostExecutors(hostId: string, observeAvailability = false) {
+  const { config, inventory } = useAppStore(useShallow(state => ({
+    config: state.config, inventory: state.hostExecutorInventories[hostId]
+  })))
+  const usesLocalDetection = observeAvailability && config?.hosts.find(host => host.id === hostId)?.kind === 'local'
+  const detections = useAppStore(state => usesLocalDetection ? state.executorDetections : undefined)
+  return useMemo(() => executorsForHost(config, hostId, detections ?? {}, inventory), [config, hostId, detections, inventory])
 }
 
 export function MoteQuickMode({ scope, reference, onOpenPath, active }: {
@@ -95,14 +99,17 @@ export function MoteQuickModeDialog({ scope, reference, onOpenPath, onClose, ret
   const restored = useRef(restoredMoteQuickDraft(retained))
   const draftRestoreIssue = useRef(Boolean(retained && !restored.current)).current
   const [saved, setSaved] = useState<SavedMoteQuickMode | null>(null), [draft, setDraft] = useState<MoteQuickDefaults>(() => restored.current?.draft ?? (scope.topic.quickMode?.status === 'saved' ? scope.topic.quickMode.defaults : {}))
-  const hostExecutors = useMoteHostExecutors(scope.workspace.hostId)
+  const hostExecutors = useMoteHostExecutors(scope.workspace.hostId, !originalHeartbeat)
   const executorChoices = saved?.choices?.executors
   const priorityChoices = useMemo(() => {
     const inventory = new Map(hostExecutors.map(executor => [executor.id, executor]))
     return (executorChoices ?? []).map(choice => {
       const observed = inventory.get(choice.id)
-      const detection = observed?.providerId === choice.providerId ? observed.detection : undefined
-      return { ...choice, description: `${agentProviderLabel(choice.providerId)} · ${executorDetectionLabel(detection)}` }
+      const detection = observed?.providerId === choice.providerId && observed.label === choice.name ? observed.detection : undefined
+      const status = executorDetectionLabel(detection)
+      // Preferences and executable checks are independent observations of the Host.
+      const availability = detection?.state === 'ready' || detection?.state === 'missing' ? `Last check: ${status}` : status
+      return { ...choice, description: `${agentProviderLabel(choice.providerId)} · ${availability}` }
     })
   }, [executorChoices, hostExecutors])
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [issue, setIssue] = useState<string | null>(null), [attempt, setAttempt] = useState(0)
