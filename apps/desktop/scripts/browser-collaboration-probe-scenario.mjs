@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 const q = JSON.stringify, sha = value => createHash('sha256').update(value).digest('hex')
 const saved = probe => probe.cdp.evaluate(`window.agentmux.ui.readWorkbenchState().then(raw=>raw===null?{}:JSON.parse(raw).state)`)
@@ -180,8 +182,10 @@ export async function reviewCollaboration(ctx) {
     assert.equal(originalBodies.length, 2, 'The original native conversation is nonempty before recovery')
     await observer.stopTerminal({ runId: retained.runId })
     await waitFor('authoritative original Run ended', async () => (await observer.listRuns()).find(value => value.runId === retained.runId)?.state !== 'running')
-    const sdkPath = fileURLToPath(import.meta.resolve('@ctxmux/sdk'))
-    const { CtxmuxClient, CtxmuxProtocolError } = await import(pathToFileURL(sdkPath))
+    const { stdout: sdkUrl } = await promisify(execFile)(process.execPath,
+      ['--input-type=module', '-e', "process.stdout.write(import.meta.resolve('@ctxmux/sdk'))"], { cwd: join(ctx.repositoryRoot, 'packages/core') })
+    const sdkPath = fileURLToPath(sdkUrl)
+    const { CtxmuxClient, CtxmuxProtocolError } = await import(sdkUrl)
     const socketPath = join(ctx.runtimeDirectory, 'ctxmux.sock'), unfenced = new CtxmuxClient({ socketPath })
     const identity = await unfenced.runtimeInfo()
     for (const [nativeKey, coreKey] of [['daemonInstanceId', 'instanceId'], ['buildId', 'buildIdentity'], ['protocolGeneration', 'protocolVersion']]) {
