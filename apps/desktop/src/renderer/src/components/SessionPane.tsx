@@ -76,7 +76,7 @@ import { SessionLearningSurface } from './SessionLearningSurface'
 import { takeoverExecution } from '../lib/session-takeover'
 import { executionHostProjection, regionExecutionHost } from '../lib/region-execution-host'
 import { SessionActivityPresentation } from './SessionActivityPresentation'
-import { observeAgentSession } from '../lib/agent-observation'
+import { activityCapability, observeAgentSession } from '../lib/agent-observation'
 import { useWorkbenchBrowserPresentation, workbenchSessionStageHostId, type WorkbenchViewTarget, type WorkbenchPresentation } from '../lib/workbench-presentation'
 import { agentDisplayName } from '../lib/workbench-tabs'
 import { agentProviderLabel } from '@agentmux/client-ui/components/AgentProviderIcon'
@@ -1279,7 +1279,7 @@ export function SessionPane({
     ...(restorePresentation ? { readingNotice: <div className="activity-feed__read-notice" role="status"><strong>{restorePresentation.title}</strong><span>{restorePresentation.detail}</span></div> } : {}),
     ...(!restorePresentation && recoverableFrontendNotice ? { readingNotice: <div className="activity-feed__read-notice" role="status"><strong>{recoverableFrontendNotice.title}</strong><span>{recoverableFrontendNotice.detail}</span></div> } : {}),
     ...(pendingAgentRestore || recoverableFrontendNotice ? { readingAction: agentRecoveryAction } : {}),
-    capability: session.kind === 'agent' ? session.capabilities.timeline : 'unavailable',
+    capability: session.kind === 'agent' ? activityCapability(session) : 'unavailable',
     displayState: session.status.state, activitySemantic: session.kind === 'agent' ? observeAgentSession(session, Date.now()).semantic : 'unsupported',
     workspaceRoot: fileContext.workspaceRoot, homeDir: fileContext.homeDir,
     fileReferenceNotice,

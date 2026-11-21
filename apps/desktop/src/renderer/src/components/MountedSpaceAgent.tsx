@@ -12,6 +12,7 @@ import { TerminalView } from './TerminalView'
 import { ActivityView } from './ActivityView'
 import { sourceComposerInputReading, sourceConversationPort } from '../lib/focus-source-conversation'
 import { createSessionViewModeSelector, sessionStatusLabel } from '../lib/session-presentation'
+import { activityCapability } from '../lib/agent-observation'
 import { originalSourceInputOwnerKey } from '../lib/original-space-navigation'
 import { usePendingDeliveryLayout } from '../lib/pending-delivery-layout'
 import { SourceComposerRecovery } from './SourceComposerRecovery'
@@ -201,7 +202,7 @@ export function SpaceMemberWorkface({ target, visible, active, interactiveResize
           actions={<Button type="button" onClick={() => void refresh()}>Refresh member observation</Button>} /> : null}
       {activityOpened.current ? <div className="mounted-space-agent__terminal" hidden={mode !== 'activity'} inert={mode !== 'activity'}>
         {conversation ? <ActivityView sessionId={target.target.agentSessionId} executionHostId={originalReading?.surface.initial.hostId ?? original?.surface.initial.hostId ?? ownerKey}
-          capability={session?.kind === 'agent' ? session.capabilities.timeline : undefined}
+          capability={session?.kind === 'agent' ? activityCapability(session) : undefined}
           conversationReading={{ reference: { hostId: 'local', agentSessionId: target.target.agentSessionId }, identity: conversationIdentity, port: conversation,
             enabled: visible && mode === 'activity', readCaptured: true,
             consumer: { regionId: target.target.regionId, visible, activityShown: mode === 'activity', viewMode: mode } }} />

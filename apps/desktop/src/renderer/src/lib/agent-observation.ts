@@ -3,6 +3,11 @@ import type { SessionSnapshot } from '../../../shared/contracts'
 
 type AgentSnapshot = Extract<SessionSnapshot, { kind: 'agent' }>
 
+/** The original structured Run can publish Activity. Freshness still comes from its observations. */
+export function activityCapability(session: Pick<AgentSnapshot, 'capabilities' | 'structuredPromptInput'>): AgentSnapshot['capabilities']['timeline'] {
+  return session.structuredPromptInput ? 'streaming' : session.capabilities.timeline
+}
+
 /** Child evidence belongs only to the original provider session in this exact Run. */
 export function observedNativeSubagents(session: AgentSnapshot): AgentSnapshot['nativeSubagents'] {
   const roster = session.nativeSubagents, handle = session.nativeHandle
@@ -49,7 +54,7 @@ export function observeAgentSession(
       currentActivity: session.currentActivity,
       mainSessionActivity: session.mainSessionActivity,
       ...(subagents ? { subagentSessions: subagents } : {}),
-      timelineCapability: session.capabilities.timeline,
+      timelineCapability: activityCapability(session),
       // 卡在一个待答的 typed 请求上：普通输入此刻送不进去（会被拒或被当成对请求的回答）。
       awaitingRequest: session.pendingInteraction !== undefined,
       // 终端能力尚未确认（握手降级）：Core 仍收输入，但就绪性诚实报 pending。
