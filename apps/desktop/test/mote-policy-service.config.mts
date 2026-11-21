@@ -10,7 +10,7 @@ const variants:Record<string,{file:string;edits:Array<[string,string]>}>={
   'enabled-is-executing':{file:'lib/mote-main-service.ts',edits:[["已开启自动接续。新问题由保存的策略决定是否切换。", "正在切换到新的主 Agent。"]]},
   'duplicate-original-faults':{file:'components/SessionPane.tsx',edits:[["moteMainService: Boolean(moteWorkface?.mainService", "moteMainService: Boolean(false && moteWorkface?.mainService"]]},
   'hide-original-actions':{file:'components/ActivityView.tsx',edits:[["!moteConversation || moteMainService ? readingAction", "!moteConversation ? readingAction"]]},
-  'forget-creation-progress':{file:'components/MoteMainActions.tsx',edits:[["onPending?.(pending)","onPending?.([])"]]},
+  'forget-creation-progress':{file:'components/MoteMainActions.tsx',edits:[["onPendingCreation?.(pendingCreations)","onPendingCreation?.([])"]]},
   'unknown-is-unavailable':{file:'lib/mote-main-service.ts',edits:[["if (status === 'unconfirmed')", "if (false && status === 'unconfirmed')"]]},
   'drop-send-recovery-fact':{file:'store.ts',edits:[["session.id === sessionId && sessionOwnsControl(session, recoveryControl)", "session.id === sessionId && sessionOwnsControl(session, recoveryControl) && !('inputFailure' in recovery)"]]},
   'lose-unsent-queue-state':{file:'components/AgentSessionComposer.tsx',edits:[["const recoveryNotSent = originalMoteRecoveryNotSent(control, continuityOperations, entry)", "const recoveryNotSent = false"]]},
