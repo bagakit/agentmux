@@ -21,6 +21,7 @@ import { FocusSettingsPane } from '../src/renderer/src/components/settings/Focus
 import { api } from '../src/renderer/src/lib/api'
 import { openSessionFileLink, sessionFileRegionAvailable, useSessionLinkOpening } from '../src/renderer/src/lib/session-link-opening'
 import { createSessionProjectFileContextSelector } from '../src/renderer/src/lib/session-project-file-context'
+import * as fileContextModule from '../src/renderer/src/lib/session-project-file-context'
 import { executionFocusPresentation } from '../src/renderer/src/lib/focus-tab-projection'
 import { directoryIdentity } from '../src/shared/space-addresses'
 import { documentKey, workbenchSurfaces } from '../src/renderer/src/lib/workbench-tabs'
@@ -59,6 +60,35 @@ function Links() {
 async function flush() { await act(async () => { for (let n = 0; n < 12; n++) await Promise.resolve() }) }
 
 describe('Focus original File and link destinations', () => {
+  it('resolves file ownership only while opening a real file destination', async () => {
+    const resolves = vi.fn()
+    const createSelector = createSessionProjectFileContextSelector
+    vi.spyOn(fileContextModule, 'createSessionProjectFileContextSelector').mockImplementation((...args) => {
+      const original = createSelector(...args)
+      return Object.assign((state: Parameters<typeof original>[0]) => {
+        resolves()
+        return original(state)
+      }, { observeAssociation: original.observeAssociation })
+    })
+    await act(async () => root.render(<Links />))
+    await act(async () => {
+      useAppStore.setState(state => ({ sessions: state.sessions.map(session => ({
+        ...session, updatedAt: session.updatedAt + 1
+      })) }))
+    })
+    expect(resolves).not.toHaveBeenCalled()
+    const link = container.querySelector<HTMLButtonElement>('.md-link--file')!
+    expect(link).not.toBeNull()
+    await act(async () => link.dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true })))
+    expect(resolves).toHaveBeenCalled()
+    expect(container.textContent).toContain('Choose Tab')
+    await act(async () => {
+      useAppStore.setState(state => ({ config: { ...state.config!, workspaces: [] } }))
+    })
+    expect(container.textContent).not.toContain('Choose Tab')
+    expect(api.files.read).not.toHaveBeenCalled()
+  })
+
   it('adds only a File Region to the exact original Tab and shows its original content in region-only Focus', async () => {
     const before = useAppStore.getState(), agent = before.tabs[tabId]!.regions[regionIdA], history = before.agentFocus.execution.history
     await openSessionFileLink(origin, context(), 'review.md', { line: 8, column: 2 }, 'right')
