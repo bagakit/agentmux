@@ -18,7 +18,7 @@ assert.ok(!cardRecency || !recencyMutation || ['source-order', 'timeline-update-
 const taskLayout=process.argv[4]==='--task-layout'||creationRelations||cardRecency,inlineRename=process.argv[4]==='--inline-rename'
 const agentPins=process.argv[4]==='--agent-pins', pinMutation=process.env.AGENTMUX_FOCUS_PIN_MUTATION
 assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu'].includes(pinMutation),'Known Focus Agent pin mutation')
-assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph', 'sideways-arrow-tangent', 'detach-creation-scroll', 'omit-related-paint'].includes(creationMutation), 'Known Focus creation mutation')
+assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph', 'sideways-arrow-tangent', 'detach-creation-scroll', 'omit-related-paint', 'offset-ring-endpoint'].includes(creationMutation), 'Known Focus creation mutation')
 const layoutMutation=process.env.AGENTMUX_FOCUS_LAYOUT_MUTATION
 assert.ok(!taskLayout || !layoutMutation || ['omit-layout','hide-mandatory','repeat-result-idle','unqualified-subagents','omit-row-summary','expand-known-recovery','omit-detail-motion','ignore-interaction-range'].includes(layoutMutation),'Known Focus task layout mutation')
 const sourceConnection=process.argv[4]==='--source-connection'
@@ -133,6 +133,13 @@ try{
       const target='control: reach => inView(outward(port, reach))'
       assert.equal(source.split(target).length,2,'One product arrow tangent')
       const code=source.replace(target,'control: reach => inView({ x: port.tip.x + port.normal.y * reach, y: port.tip.y + port.normal.x * reach })')
+      transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
+      return {contents:code,loader:'ts'}
+    }
+    if(creationRelations && creationMutation==='offset-ring-endpoint' && component==='focus-card-link-path.ts'){
+      const target=' + FOCUS_CREATION_RING_RADIUS'
+      assert.equal(source.split(target).length,3,'The two actual ring ports share their painted radius')
+      const code=source.replaceAll(target,' + 11')
       transformations.push({path:relative(root,path),mutation:creationMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
       return {contents:code,loader:'ts'}
     }

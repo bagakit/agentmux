@@ -49,13 +49,13 @@ it('takes the clearer side of an overlapping card when text occupies the other s
   expect(Math.max(...throughCard.map(point => point.y))).toBeLessThan(text.top)
 })
 
-it('adds the arrow to the incoming badge from below when its right edge is clipped', () => {
-  const pane = box(0, 0, 660, 230)
+it('joins the icon rings from below when the incoming ring has little room on its right', () => {
+  const pane = box(0, 0, 655, 230)
   const source = box(8, 14, 202, 86), target = box(474, 80, 658, 152)
-  const anchors = { outgoing: box(182, 65, 194, 77), incoming: box(638, 131, 650, 143), outgoingAtRight: false }
+  const anchors = { outgoing: { x: 188, y: 71 }, incoming: { x: 644, y: 137 }, outgoingAtRight: false }
   const path = focusCardLinkPath(source, target, pane, pane, [], [], anchors)
   const tokens = path?.split(' ')
-  expect(tokens?.slice(0, 3)).toEqual(['M', '188', '86'])
-  expect(tokens?.slice(-2)).toEqual(['644', '152'])
+  expect(tokens?.slice(0, 3)).toEqual(['M', '188', '78.5'])
+  expect(tokens?.slice(-2)).toEqual(['644', '144.5'])
   expect(path?.match(/[MCL]/g)?.at(-1)).toBe('C')
 })
