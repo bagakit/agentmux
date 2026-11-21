@@ -226,6 +226,12 @@ describe('original schedule owner', () => {
     })
   })
 
+  it('uses complete Goal coverage in the official progress check', () => {
+    const registry = createDefaultAgentMuxPluginRegistry()
+    const entry = registry.scheduleCatalog().find(item => item.reference.scheduleId === 'goal-progress-review')!
+    expect(registry.scheduleDefinition(entry.reference)?.prompt).toContain('amux goal ls --all --latest-activity')
+  })
+
   it('retains a confirmed HTTPS Schedule catalog when its replacement fails validation', async () => {
     const directory = await mkdtemp(_hygiene_fixturePath("tmp/am-schedule-resource-"))
     dirs.push(directory)

@@ -104,6 +104,11 @@ if (officialTask) subscriptionMutations.push({
   filter: 'exact offered definition snapshot', name: 'official-weekly-definition-identity'
 })
 if (resourcesTask) subscriptionMutations.push({
+  file: 'packages/core/src/agent-plugin.ts', from: "getAmuxProtocolTemplate('schedule-input', 'goal-progress-review')",
+  to: "getAmuxProtocolTemplate('schedule-input', 'daily-work-plan')",
+  filter: 'uses complete Goal coverage', name: 'official-goal-progress-coverage'
+})
+if (resourcesTask) subscriptionMutations.push({
   file: 'apps/host/src/schedule-plugins.ts', from: "registerCatalog(registry, await readFile(path, 'utf8'))",
   to: "registerCatalog(registry, '[]')", filter: 'retains a confirmed HTTPS Schedule catalog', name: 'schedule-resource-last-confirmed-copy'
 })
@@ -421,7 +426,7 @@ try {
       ['daily-work-plan', 86_400_000, 'Review the confirmed commitments'],
       ['weekly-work-review', 604_800_000, "Review this Agent's authorized work records"],
       ['commitment-review', 86_400_000, 'Review confirmed commitments in the authorized work records'],
-      ['goal-progress-review', 86_400_000, 'Review the active AgentMux Goals']
+      ['goal-progress-review', 86_400_000, 'amux goal ls --all --latest-activity']
     ]) {
       const definition = catalog.find(entry => entry.source === 'official' && entry.reference.scheduleId === id)
       assert(definition, 'The exact official definition is available: ' + id)
