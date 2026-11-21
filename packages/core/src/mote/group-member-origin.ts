@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import { MOTE_GROUP_MAX_BODY_LENGTH } from './group.js'
 import { AgentMuxError } from '../errors.js'
 import { rpcRecord, rpcString } from '../rpc-data.js'
@@ -8,6 +9,7 @@ import { validateAgentInputWaitRef, type AgentInputSubmissionReceipt, type Agent
 import type { AgentMuxRunRef } from '../types.js'
 
 export const MOTE_GROUP_MEMBER_ORIGIN = 'space.mote.group.member.origin'
+const digestTuple = (value: unknown[]): string => bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(value))))
 
 /** The original Group owner supplies the membership generation. The target Base owns its Thread and Run. */
 export type MoteGroupMemberPin = {
@@ -16,14 +18,14 @@ export type MoteGroupMemberPin = {
   generation: string
 }
 export function moteGroupLinkedThreadIdentity({ group, mote }: MoteGroupMemberPin): { agentSessionId: string; createOperationId: string } {
-  const digest = createHash('sha256').update(JSON.stringify([group.runtimeId, group.groupId, mote.spaceId])).digest('hex')
+  const digest = digestTuple([group.runtimeId, group.groupId, mote.spaceId])
   return { agentSessionId: `mote-group-agent-${digest}`, createOperationId: `mote-group-create-${digest}` }
 }
 export type MoteGroupInputClaim = { source: { kind: 'message'; id: string } | { kind: 'invitation' }; digest: string }
 export type MoteGroupRoutedInput = { key: InputKey; body: string; note: string; inputEpoch?: string; authorHuman?: boolean }
 export function groupRoutedInputDigest(input: MoteGroupRoutedInput): string {
-  return createHash('sha256').update(JSON.stringify([input.key.agentSessionId, input.key.expectedRun.runId, input.key.submissionId,
-    input.body, input.note, input.inputEpoch ?? null, input.authorHuman ?? null])).digest('hex')
+  return digestTuple([input.key.agentSessionId, input.key.expectedRun.runId, input.key.submissionId,
+    input.body, input.note, input.inputEpoch ?? null, input.authorHuman ?? null])
 }
 type InputKey = Extract<AgentPromptInputKey, { kind: 'prompt' }>
 export type MoteGroupMemberOriginAction =
