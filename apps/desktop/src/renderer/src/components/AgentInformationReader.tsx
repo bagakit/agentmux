@@ -10,7 +10,7 @@ import { WorkbenchDocumentContext } from '../lib/workbench-document'
 import { moveReadingHost } from '../lib/move-reading-host'
 import { observeWorkbenchDocumentReturn, workbenchDocumentIdentity, useWorkbenchDocumentVisibility } from '../lib/workbench-window-registry'
 import { DesktopClientUiProvider } from './DesktopClientUiProvider'
-import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { createPortal } from 'react-dom'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
@@ -205,26 +205,45 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
   const [readingRequest, setReadingRequest] = useState(request)
   const currentReading = request.bookmark ? readingRequest : request
   const displayedReading = useMemo(() => request.bookmark ? { ...currentReading, pinned: true, bookmark: request.bookmark } : currentReading, [currentReading, request.bookmark])
-  const changedReading = Boolean(request.bookmark && (request.session || context.access) && (readingRequest.context.runId !== request.context.runId || readingRequest.sourceKey !== request.sourceKey ||
-    (readingRequest.context.recap?.reading?.text ?? readingRequest.context.recap?.text) !== (request.context.recap?.reading?.text ?? request.context.recap?.text) ||
-    readingRequest.context.recap?.source !== request.context.recap?.source || !request.context.detailIsRecap && readingRequest.context.detail !== request.context.detail))
+  const recapText = context.recap?.reading?.text ?? context.recap?.text
+  const detail = !context.detailIsRecap ? context.detail : undefined
+  const changedReading = Boolean(request.bookmark && (request.session || context.access) && (readingRequest.context.runId !== context.runId || readingRequest.sourceKey !== request.sourceKey ||
+    (readingRequest.context.recap?.reading?.text ?? readingRequest.context.recap?.text) !== recapText ||
+    readingRequest.context.recap?.source !== context.recap?.source || detail !== undefined && readingRequest.context.detail !== detail))
   const [readingProtected, setReadingProtected] = useState(false)
-  function protectedReading() {
+  const tracksReadingProtection = visible && Boolean(request.bookmark)
+  const readingAwayFromTop = useRef(false)
+  function sampleReadingOffset() {
+    const away = (reading.current?.scrollTop ?? 0) > 1
+    readingAwayFromTop.current = away
+    return away
+  }
+  function hasReadingContentProtection() {
+    if (tab || reading.current?.querySelector('[data-agent-input-reading]')) return true
     const selection = document.getSelection()
-    return Boolean(tab || reading.current?.querySelector('[data-agent-input-reading]') || (reading.current?.scrollTop ?? 0) > 1 ||
-      selection && !selection.isCollapsed && reading.current?.contains(selection.anchorNode))
+    return Boolean(selection && !selection.isCollapsed && reading.current?.contains(selection.anchorNode))
   }
   useLayoutEffect(() => {
-    const protectedNow = protectedReading()
+    if (!tracksReadingProtection) return
+    const away = sampleReadingOffset()
+    setReadingProtected(away || hasReadingContentProtection())
+  }, [document, tracksReadingProtection, request.bookmark?.key, tab])
+  const considerReplacement = useEffectEvent(() => {
+    // A replacement may arrive before a scroll event from the same reader.
+    const protectedNow = hasReadingContentProtection() || sampleReadingOffset()
     if (protectedNow !== readingProtected) setReadingProtected(protectedNow)
-    if (request.bookmark && !protectedNow && changedReading && visible && session) setReadingRequest(request)
-  }, [request, changedReading, tab, visible, session, readingProtected])
+    if (!protectedNow) setReadingRequest(request)
+  })
+  const replacementReady = tracksReadingProtection && changedReading && Boolean(session)
+  useLayoutEffect(() => {
+    if (replacementReady) considerReplacement()
+  }, [replacementReady, context.runId, request.sourceKey, recapText, context.recap?.source, detail, document, tab, readingProtected])
   useEffect(() => {
-    if (!request.bookmark) return
-    const changed = () => setReadingProtected(protectedReading())
+    if (!tracksReadingProtection) return
+    const changed = () => setReadingProtected(readingAwayFromTop.current || hasReadingContentProtection())
     document.addEventListener('selectionchange', changed)
     return () => document.removeEventListener('selectionchange', changed)
-  }, [document, request.bookmark?.key, tab])
+  }, [document, tracksReadingProtection, tab])
   const readingSameSource = Boolean(context.access ? context.access.isCurrent?.() && session?.control.run.runId === currentReading.context.runId && currentReading.context.access?.identity.runtimeId === context.access.identity.runtimeId && currentReading.context.access?.identity.agentSessionId === context.access.identity.agentSessionId : session && session.control.run.runId === currentReading.context.runId && (session.kind !== 'agent' || nativeBindingKey(session) === currentReading.sourceKey))
   const sameSource = context.access ? context.access.isCurrent?.() === true : Boolean(session)
   const replacedLocalSource = useAppStore(state => {
@@ -466,7 +485,8 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
     </div> : null}
     {changedReading ? <div className="agent-information-reader__update" role="status">New Agent content <button type="button" onClick={() => { setReadingRequest(request); setReadingProtected(false) }}>Show latest</button></div> : null}
     <div className="agent-information-reader__body">
-      <div ref={reading} className="agent-information-reader__reading" tabIndex={0} aria-label="Original Agent content" onScroll={() => setReadingProtected(protectedReading())}
+      <div ref={reading} className="agent-information-reader__reading" tabIndex={0} aria-label="Original Agent content"
+        onScroll={tracksReadingProtection ? () => setReadingProtected(sampleReadingOffset() || hasReadingContentProtection()) : undefined}
         style={tab ? { visibility: 'hidden' } : undefined} inert={tab !== null}>
         {sameSource && currentContext.nativeSubagents ? <AgentSubagentDetails key={currentContext.runId} subagents={currentContext.nativeSubagents} /> : null}
         <HeldReading key={JSON.stringify([currentReading.context.runId, currentReading.sourceKey])} request={displayedReading} enabled={visible && readingSameSource && tab === null} available={visible && (Boolean(request.bookmark) || readingSameSource)} follow={Boolean(request.bookmark) && !readingProtected && !changedReading} />
