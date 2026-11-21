@@ -7,7 +7,7 @@ import type { HostRouteEdge } from '@agentmux/core/host-route'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { SegmentedControl } from '@agentmux/client-ui/components/SegmentedControl'
 import type { HostConfig } from '../../../../shared/contracts'
-import type { RemoteViewOpeningReceipt, RemoteViewTarget } from '../../../../shared/mesh-device-link'
+import type { RemoteViewOpeningResult, RemoteViewTarget } from '../../../../shared/mesh-device-link'
 import { api } from '../../lib/api'
 import { setAuthoredWorkbench } from '../../store'
 import { connectionFailureLabel, hostConnectionSummary, hostTransportLabel } from '../../lib/host-transport'
@@ -215,7 +215,7 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
   const { host, relay, label } = machine
   const detailsId = useId()
   const [opening, setOpening] = useState(false), [openIssue, setOpenIssue] = useState('')
-  const [openingReceipt, setOpeningReceipt] = useState<{ links: string; receipt: RemoteViewOpeningReceipt }>()
+  const [openingResult, setOpeningResult] = useState<{ links: string; expectedRuntimeId?: string; result: RemoteViewOpeningResult }>()
   const device = machine.devices[0]
   const deviceRoutes = device ? uniqueDeviceRoutes(device) : []
   const primaryLink = deviceRoutes[0]?.url
@@ -228,15 +228,21 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
     : host?.kind === 'ssh'
     ? hostTarget(host)
     : relay ? { relayEdgeId: relay.edgeId, expectedRuntimeId: relay.runtimeId } : undefined
-  const observedOpening = openingReceipt && device && openingReceipt.links === JSON.stringify(deviceLinks) &&
-    (!device.runtimeId || device.runtimeId === openingReceipt.receipt.runtimeId) ? openingReceipt.receipt : undefined
+  const observation = openingResult && device && openingResult.links === JSON.stringify(deviceLinks) ? openingResult : undefined
+  const failedOpening = observation && 'unavailable' in observation.result && device?.runtimeId === observation.expectedRuntimeId
+    ? observation.result : undefined
+  const observedOpening = observation && 'link' in observation.result && (!device?.runtimeId || device.runtimeId === observation.result.runtimeId)
+    ? observation.result : undefined
   async function openRemoteView(original: RemoteViewTarget) {
-    setOpening(true); setOpenIssue(''); setOpeningReceipt(undefined)
+    setOpening(true); setOpenIssue(''); setOpeningResult(undefined)
     try {
       const receipt = await api.ui.openMeshDevice(original)
-      if (!device || !receipt || !device.routes.some(route => route.url === receipt.link)) return
-      if (typeof original === 'object' && 'deviceLinks' in original)
-        setOpeningReceipt({ links: JSON.stringify(original.deviceLinks), receipt })
+      if (!device || !receipt || 'link' in receipt && !device.routes.some(route => route.url === receipt.link)) return
+      if (typeof original === 'object' && 'deviceLinks' in original) {
+        setOpeningResult({ links: JSON.stringify(original.deviceLinks), result: receipt,
+          ...(original.expectedRuntimeId ? { expectedRuntimeId: original.expectedRuntimeId } : {}) })
+      }
+      if ('unavailable' in receipt) return
       setAuthoredWorkbench(state => {
         const links = state.meshDeviceLinks
         if (!links.saved.includes(receipt.link) || links.bindings?.[device.id]) return state
@@ -286,7 +292,18 @@ function MachineCard({ machine, row, expanded, onToggle, onRefresh, onConnection
           : host && onConnections ? <Button className="cluster-machine-manage" aria-label={`Manage ${label}`} onClick={() => onConnections(host.id)}>Manage</Button> : null}
       </div>
     </div>
-    {openIssue && <p className="settings-inline-error cluster-machine-error" role="status"><strong>{label}</strong> · {openIssue}</p>}
+    {(openIssue || failedOpening) && <div className="settings-inline-error cluster-machine-error" role="status">
+      <strong>{label}</strong> · {failedOpening?.unavailable ?? openIssue}
+      {failedOpening && <dl aria-label="Remote View connection stages" className="cluster-machine-facts">
+        {deviceRoutes.map((route, index) => {
+          const phases = failedOpening.failures.filter(failure => failure.candidate === index)
+          return <Fragment key={route.url}>
+            <dt>{route.gateway}</dt>
+            {phases.length ? phases.map(failure => <dd key={failure.phase}>{connectionFailureLabel(failure)}</dd>) : <dd>Stage unconfirmed</dd>}
+          </Fragment>
+        })}
+      </dl>}
+    </div>}
     <div id={detailsId} className="cluster-machine-details" hidden={!expanded}>
       {expanded && <>
         <div className="cluster-machine-detail-grid">

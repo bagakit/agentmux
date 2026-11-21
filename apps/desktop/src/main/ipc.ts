@@ -3,7 +3,7 @@ import { parseAgentProgressParams, parseMoteDirectParams, parseSpaceLinkParams, 
 import { registerAgentTakeoverIpc } from './agent-takeover-ipc.js'
 import { registerMeshNetworkIpc } from './mesh-network-ipc.js'
 import type { localMeshIdentity } from './local-identity-setup.js'
-import { openRemoteView, resolvePinnedMeshDeviceLink } from './mesh-device-window.js'
+import { openRemoteViewForDevices, resolvePinnedMeshDeviceLink } from './mesh-device-window.js'
 import { registerSourceFilesIpc } from './source-files-ipc.js'
 import { SpaceObjectAvatarOwner } from './space-object-avatar.js'
 import { createSpaceObjectAvatarResolver } from './space-object-avatar-target.js'
@@ -1131,7 +1131,7 @@ export async function registerIpc(args: {
   const sourceFileReads = registerSourceFilesIpc({ handle: handleWithEvent, runtime: args.runtime })
   const spaceMountReads = registerSpaceMountIpc({ handle: handleWithEvent, runtime: args.runtime, config: () => configOwner.current })
   const meshReads = registerMeshNetworkIpc({ handle: handleWithEvent, call: callUserRpc, ...(args.meshIdentity ? { separate: args.meshIdentity.call } : {}) })
-  handleWithEvent('mesh:openDevice', (_event, target: unknown) => openRemoteView(args.runtime, target))
+  handleWithEvent('mesh:openDevice', (_event, target: unknown) => openRemoteViewForDevices(args.runtime, target))
   handleWithEvent('mesh:resolveDeviceLink', (_event, url: string) => resolvePinnedMeshDeviceLink(url))
   const nodePublishingReads = registerNodePublishingIpc({ handle: handleWithEvent, deviceLocation: readMeshDeviceLocation, call: callUserRpc, owner: (target, method, params, context) => args.runtime.callNodeOwner(target, method, params, context) })
   const hostRouteReads = registerHostRoutesIpc({ handle: handleWithEvent, call: (target, method, params, signal) => args.runtime.callHostRoute(target, method, params, signal) })

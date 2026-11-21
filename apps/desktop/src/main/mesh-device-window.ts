@@ -6,9 +6,10 @@ import { pathToFileURL } from 'node:url'
 import { setTimeout as wait } from 'node:timers/promises'
 import { connectionOfferUrl, MAX_ALTERNATE_RELAYS, readPinnedConnectionOffer } from '@agentmux/relay/offer'
 import { observeRead } from '@agentmux/core/observation-read'
-import { readConnectionFailures } from '@agentmux/core/remote-transport-observation'
+import { readConnectionFailures, type ConnectionFailure } from '@agentmux/core/remote-transport-observation'
 import type { RuntimeController } from './runtime-controller.js'
-import { meshDeviceMapId, readMeshDeviceLink, readPinnedMeshDeviceLink, type RemoteViewOpeningReceipt } from '../shared/mesh-device-link.js'
+import { meshDeviceMapId, readMeshDeviceLink, readPinnedMeshDeviceLink,
+  type RemoteViewOpeningReceipt, type RemoteViewOpeningResult } from '../shared/mesh-device-link.js'
 
 type DeviceOpening = { expectedRuntimeId?: string; links: string[] }
 type DeviceWindow = {
@@ -18,7 +19,11 @@ type DeviceWindow = {
 type QualifiedWorkface = { record: DeviceWindow; receipt: RemoteViewOpeningReceipt }
 type DefaultOpening = {
   intent: DeviceOpening; signal: AbortSignal; superseded: AbortSignal
+  observeFailures(failures: ConnectionFailure<number>[]): void
   joinConfirmed(receipt: RemoteViewOpeningReceipt): Promise<QualifiedWorkface | null> | undefined
+}
+class RemoteViewOpeningUnavailable extends Error {
+  constructor(message: string, readonly failures: ConnectionFailure<number>[]) { super(message) }
 }
 const windows = new Map<string, DeviceWindow>()
 const deviceWindows = new Map<string, Set<DeviceWindow>>()
@@ -118,7 +123,8 @@ function openDefaultDevice(device: string, opening: DeviceOpening, title: string
   if (pending) return pending
   const operation = (async () => {
     const deadline = new AbortController(), superseded = new AbortController()
-    const timer = setTimeout(() => deadline.abort(new Error(openingTimeout)), WORKFACE_OPEN_WAIT_MS)
+    let failures: ConnectionFailure<number>[] = []
+    const timer = setTimeout(() => deadline.abort(new RemoteViewOpeningUnavailable(openingTimeout, failures)), WORKFACE_OPEN_WAIT_MS)
     const signal = AbortSignal.any([deadline.signal, superseded.signal])
     const observed = [...deviceWindows.get(device) ?? []].filter(record => record.admitted || record.explicitLink)
     const reused = findDeviceWorkface(observed, opening, signal).catch(() => null).then(original =>
@@ -128,7 +134,7 @@ function openDefaultDevice(device: string, opening: DeviceOpening, title: string
       if (original) return original
       signal.throwIfAborted()
       const fresh = openDeviceWindow(undefined, title, partition, { opening: JSON.stringify(opening) }, directory, { device,
-        opening: { intent: opening, signal, superseded: superseded.signal, joinConfirmed(receipt) {
+        opening: { intent: opening, signal, superseded: superseded.signal, observeFailures(value) { failures = value }, joinConfirmed(receipt) {
           // A different intent could have completed while this provisional window was dialing.
           const published = [...deviceWindows.get(device) ?? []].filter(record => record.admitted && !observed.includes(record))
           if (published.length) return findDeviceWorkface(published, { expectedRuntimeId: receipt.runtimeId, links: [receipt.link] }, signal).catch(() => null)
@@ -181,6 +187,15 @@ export async function openRemoteView(runtime: Pick<RuntimeController, 'openRemot
   throw new Error('Choose a verified device connection in Mesh.')
 }
 
+export async function openRemoteViewForDevices(...args: Parameters<typeof openRemoteView>): Promise<RemoteViewOpeningResult | undefined> {
+  try { return await openRemoteView(...args) }
+  catch (error) {
+    // Electron transmits only an exception message. Project the typed failure for the existing Devices caller.
+    if (error instanceof RemoteViewOpeningUnavailable) return { unavailable: error.message, failures: error.failures }
+    throw error
+  }
+}
+
 async function openDeviceWindow(url: string | undefined, title: string, partition: string, input: Record<string, string>, directory: string,
   { host, device, opening }: { host?: Awaited<ReturnType<RuntimeController['openRemoteHostView']>>; device?: string; opening?: DefaultOpening }): Promise<RemoteViewOpeningReceipt | undefined> {
   const existing = url ? windows.get(url) : undefined
@@ -208,7 +223,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
   try {
     const entry = join(directory, 'device.html')
     host?.attach(window, entry)
-    const admitted = opening ? readDeviceOpening(window, entry, opening.intent, opening.signal) : Promise.resolve(undefined)
+    const admitted = opening ? readDeviceOpening(window, entry, opening) : Promise.resolve(undefined)
     const document = window.loadFile(entry, { hash: new URLSearchParams(input).toString() })
     const loaded = Promise.all([document, admitted]).then(([, receipt]) => receipt)
     const links = opening?.intent.links ?? (device && url ? [url] : [])
@@ -240,17 +255,21 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
   }
 }
 
-function readDeviceOpening(window: BrowserWindow, entry: string, opening: DeviceOpening, signal: AbortSignal): Promise<RemoteViewOpeningReceipt> {
+function readDeviceOpening(window: BrowserWindow, entry: string, { intent: opening, signal, observeFailures }: DefaultOpening): Promise<RemoteViewOpeningReceipt> {
   const contents = window.webContents
   const entryUrl = pathToFileURL(entry).href
   const verifies = (event: IpcMainInvokeEvent) => event.sender === contents && event.senderFrame === contents.mainFrame &&
     event.senderFrame?.url.split('#', 1)[0] === entryUrl
+  const readFailures = (observation: unknown) => readConnectionFailures(observation, (index): index is number =>
+    typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 && index < opening.links.length, MAX_ALTERNATE_RELAYS + 1)
   return new Promise<RemoteViewOpeningReceipt>((resolve, reject) => {
+    let observedFailures: ConnectionFailure<number>[] = []
     function dispose() {
       signal.removeEventListener('abort', aborted)
       window.removeListener('closed', closed)
       if (!contents.isDestroyed()) {
         contents.ipc.removeHandler('remote-view:admitted')
+        contents.ipc.removeHandler('remote-view:opening-phases')
         contents.ipc.removeHandler('remote-view:opening-unavailable')
       }
     }
@@ -266,14 +285,22 @@ function readDeviceOpening(window: BrowserWindow, entry: string, opening: Device
         fail('The workface reply belongs to a different device or saved connection.')
         return false
       }
-      const failures = readConnectionFailures(observation, (index): index is number =>
-        typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 && index < opening.links.length, MAX_ALTERNATE_RELAYS + 1)
+      const failures = readFailures(observation)
       dispose()
       resolve({ runtimeId, link, ...(failures?.length ? { failures } : {}) })
       return true
     })
-    contents.ipc.handle('remote-view:opening-unavailable', (event, message: unknown) => {
-      if (verifies(event)) fail(typeof message === 'string' ? message : 'The saved connections could not open the original workface.')
+    contents.ipc.handle('remote-view:opening-phases', (event, observation: unknown) => {
+      if (!verifies(event)) return
+      const failures = readFailures(observation)
+      if (failures) observeFailures(observedFailures = failures)
+    })
+    contents.ipc.handle('remote-view:opening-unavailable', (event, message: unknown, observation: unknown) => {
+      if (!verifies(event)) return
+      dispose()
+      reject(new RemoteViewOpeningUnavailable(
+        typeof message === 'string' ? message : 'The saved connections could not open the original workface.',
+        readFailures(observation) ?? observedFailures))
     })
   })
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { connectRelayHostedClient } from '@agentmux/core/relay-hosted'
+import type { ConnectionFailure } from '@agentmux/core/remote-transport-observation'
 import { parseConnectionOffer, readPinnedConnectionOffer, type ConnectionOffer, type ConnectionPin } from '@agentmux/relay/offer'
 import type { ClientUiPlatform } from '@agentmux/client-ui/platform'
 import { prepareMobileApp } from './prepare-mobile-app'
@@ -130,6 +131,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
       if (controller.signal.aborted || working || pinAwaitingRetry) return
       if (owned) { if (binding.current?.state !== 'unavailable') void owned.connect().catch(() => {}); return }
       working = true
+      let openingFailures: ConnectionFailure<number>[] | undefined
       try {
         if (pin && !selected) {
           cancelMetadata.current = cancelObservation; setMetadataPending(true)
@@ -170,7 +172,10 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
         let value: AgentMuxHostedClient
         let readCurrentWorkface: ReadCurrentDesktopWorkface | undefined
         if (desktopOpening && !admittedDesktop.current) {
-          const admitted = await openDesktopDeviceWorkface(desktopOpening, keyPair, controller.signal)
+          const admitted = await openDesktopDeviceWorkface(desktopOpening, keyPair, controller.signal, failures => {
+            openingFailures = failures
+            void desktopOpening.observeFailures(failures).catch(() => {})
+          })
           value = admitted.client
           readCurrentWorkface = admitted.readCurrentWorkface
           try {
@@ -232,7 +237,7 @@ export function MobileConnectionRoot({ platform, native, focusComposer, offer, p
         if (controller.signal.aborted || metadata.signal.aborted) return
         if (desktopOpening && !admittedDesktop.current) {
           const message = error instanceof Error ? error.message : String(error)
-          void desktopOpening.unavailable(message).catch(() => {})
+          void desktopOpening.unavailable(message, openingFailures).catch(() => {})
           setConnection({ state: 'unavailable', message, paired: true })
           return
         }

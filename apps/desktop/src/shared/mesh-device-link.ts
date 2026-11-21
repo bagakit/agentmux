@@ -4,6 +4,8 @@ import type { ConnectionFailure } from '@agentmux/core/remote-transport-observat
 export type RemoteViewTarget = string | { hostId: string; expectedRuntimeId?: string } | { relayEdgeId: string; expectedRuntimeId: string }
   | { deviceLinks: string[]; expectedRuntimeId?: string }
 export type RemoteViewOpeningReceipt = { runtimeId: string; link: string; failures?: ConnectionFailure<number>[] }
+export type RemoteViewOpeningFailure = { unavailable: string; failures: ConnectionFailure<number>[] }
+export type RemoteViewOpeningResult = RemoteViewOpeningReceipt | RemoteViewOpeningFailure
 
 export function readPinnedMeshDeviceLink(input: string) {
   const url = new URL(input.trim())

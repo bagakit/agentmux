@@ -3,7 +3,8 @@ import type { ConnectionFailure } from '@agentmux/core/remote-transport-observat
 
 contextBridge.exposeInMainWorld('amuxRemoteViewOpening', {
   admitted: (runtimeId: string, link: string, failures: ConnectionFailure<number>[]) => ipcRenderer.invoke('remote-view:admitted', runtimeId, link, failures),
-  unavailable: (message: string) => ipcRenderer.invoke('remote-view:opening-unavailable', message),
+  observeFailures: (failures: ConnectionFailure<number>[]) => ipcRenderer.invoke('remote-view:opening-phases', failures),
+  unavailable: (message: string, failures?: ConnectionFailure<number>[]) => ipcRenderer.invoke('remote-view:opening-unavailable', message, failures),
 })
 
 contextBridge.exposeInMainWorld('amuxRemoteHostView', {
