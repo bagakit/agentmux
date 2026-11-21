@@ -7,6 +7,7 @@ import { useWorkbenchNameTooltip } from './WorkbenchNameTooltip'
 
 const CreationIcon = semanticIconComponent('object.agent-creation')
 const linkObstacles = '[data-focus-card-key], .focus-context-group__bucket, .focus-context-group__count, .focus-context-group__pending, .focus-project-lanes__axis, .focus-project-frame__title > :is(button, span), .focus-topic-section'
+const linkContent = '[data-focus-scan-card] .focus-context__copy, .focus-context-group__bucket, .focus-project-lanes__axis, .focus-topic-section'
 
 type Connection = { from: string; to: string; creator: string; child: string; path: string }
 type ConnectionPreview = { index: number; x: number; y: number; placement: 'right-start' | 'top' }
@@ -24,7 +25,7 @@ function CreationConnectionHint({ edge, x, y, placement }: Omit<ConnectionPrevie
   return <><rect ref={anchor} x={x} y={y} width="1" height="1" fill="none" aria-hidden="true" />{tooltip.content}</>
 }
 
-/** Read visible card gutters only while a selected relationship can be drawn. */
+/** Read visible cards and their text bounds while a selected relationship can be drawn. */
 export function FocusCreationConnections({ selected, creation, scrollRef }: {
   selected: string
   creation: FocusAgentCreations
@@ -71,6 +72,7 @@ export function FocusCreationConnections({ selected, creation, scrollRef }: {
         return from.length === 1 && to.length === 1 ? [{ pair, from: from[0]!, to: to[0]! }] : []
       })
       const obstacles: DOMRect[] = []
+      const content: DOMRect[] = []
       if (visible.length) for (const lane of port.children) {
         if (!intersecting(box(lane), view)) continue
         if (lane.matches(linkObstacles)) obstacles.push(box(lane))
@@ -78,9 +80,13 @@ export function FocusCreationConnections({ selected, creation, scrollRef }: {
           const bounds = box(element)
           if (intersecting(bounds, view)) obstacles.push(bounds)
         }
+        for (const element of lane.querySelectorAll(linkContent)) {
+          const bounds = box(element)
+          if (intersecting(bounds, view)) content.push(bounds)
+        }
       }
       const next = visible.flatMap(({ pair, from, to }) => {
-        const path = focusCardLinkPath(from, to, origin, view, obstacles)
+        const path = focusCardLinkPath(from, to, origin, view, obstacles, content)
         return path ? [{ ...pair, path }] : []
       })
       setPaths(previous => previous.length === next.length &&
