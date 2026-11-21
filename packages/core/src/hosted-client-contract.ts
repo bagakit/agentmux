@@ -281,7 +281,11 @@ export type AgentMuxHostedStreamEvent =
   | { type: 'snapshot'; data: AgentMuxHostedTransferChunk }
   | { type: 'end'; data: unknown }
   | { type: 'error'; error: { code: string; message: string } }
-export type AgentMuxHostedSubscription = { dispose(): Promise<void> }
+export type AgentMuxHostedSubscription = {
+  dispose(): Promise<void>
+  /** Report that the runtime.events reader supplied its complete, validated initial observation. */
+  confirmInitialObservation?(): Promise<void>
+}
 export type AgentMuxHostedAttachmentTarget = { kind: 'agent-session'; agentSessionId: string; runId?: string } |
   { kind: 'terminal-run'; runId: string }
 export type AgentMuxHostedRuntimeParameterMap = {

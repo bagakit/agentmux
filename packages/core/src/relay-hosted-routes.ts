@@ -56,7 +56,7 @@ type RelayAddress = ConnectionOffer['relay']
 const sameAddress = (left: RelayAddress, right: RelayAddress) => left.endpoint === right.endpoint && left.useTls === right.useTls
 const addressKey = (relay: RelayAddress) => JSON.stringify([relay.useTls, relay.endpoint])
 type Route = { address: RelayAddress; workfaceReader?: AbortSignal }
-type ReaderOpening = { admitted: true } | { admitted: false; error: Error }
+export type HostedRelayReader = AgentMuxRpcRelayReader & { confirmWorkface?(): void }
 
 export type HostedRelayRouteOptions = AgentMuxRpcRelayOptions & {
   readSameOriginDescription?: (signal: AbortSignal) => Promise<ConnectionOffer>
@@ -65,8 +65,8 @@ export type HostedRelayRouteOptions = AgentMuxRpcRelayOptions & {
 /** Selects only a carrier. The Hosted client retains the consumer, leases and reconnect policy. */
 export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...offer }, readSameOriginDescription,
   keyPair = generateKeyPair(), createWebSocket }: HostedRelayRouteOptions): Omit<AgentMuxRpcRelayClient, 'open'> & {
-    open(request: JSONRPCRequest, onFrame: (frame: unknown) => ReaderOpening | void,
-      onEnd: (error?: Error) => void, signal: AbortSignal, stream: boolean): Promise<AgentMuxRpcRelayReader>
+    open(request: JSONRPCRequest, onFrame: (frame: unknown) => Error | void,
+      onEnd: (error?: Error) => void, signal: AbortSignal, stream: boolean): Promise<HostedRelayReader>
     pinRuntime(runtimeId: string): void
     preflightWorkface(expectedRuntimeId: string | undefined, signal: AbortSignal): Promise<string>
     advanceWorkfaceOpening(signal: AbortSignal): Promise<boolean>
@@ -215,16 +215,11 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       closing.signal.throwIfAborted()
       const workface = qualifyCarrier === admitWorkface
       const workfaceReader = workface && request.method === 'runtime.events'
-      return relayFor(route.address).open(request, frame => {
-        const opening = onFrame(frame)
+      const reader = await relayFor(route.address).open(request, frame => {
+        const failure = onFrame(frame)
         if (current !== route) return
         if (!workface) interrupted = false
-        if (!workfaceReader || !opening) return
-        if (opening.admitted) {
-          route.workfaceReader = signal
-          refusedWorkfaceReaders.clear()
-          interrupted = false
-        } else if (opening.error instanceof AgentMuxError && opening.error.code === 'CONTROL_PERMISSION_DENIED') {
+        if (workfaceReader && route.workfaceReader !== signal && failure instanceof AgentMuxError && failure.code === 'CONTROL_PERMISSION_DENIED') {
           refusedWorkfaceReaders.add(addressKey(route.address))
           interrupted = true
         }
@@ -234,6 +229,13 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
             && error instanceof AgentMuxError && error.code === 'CONTROL_UNAVAILABLE') interrupted = true
         onEnd(error)
       }, signal, stream)
+      if (!workfaceReader) return reader
+      return { ...reader, confirmWorkface() {
+        if (current !== route || signal.aborted) return
+        route.workfaceReader = signal
+        refusedWorkfaceReaders.clear()
+        interrupted = false
+      } }
     },
     dispose() {
       if (closing.signal.aborted) return

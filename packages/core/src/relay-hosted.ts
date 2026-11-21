@@ -5,7 +5,7 @@ import type { AgentMuxHostedSessionProjection } from './hosted-session-summary.j
 import type { AgentMuxHostedClient } from './hosted-client-contract.js'
 import { AgentMuxError, AgentMuxRpcError, parseRpcRequest, parseRpcResponse, rpcRecord,
   rpcResponseError } from './public-rpc-http.js'
-import { createAgentMuxRpcRelayClient, type AgentMuxRpcRelayClient, type AgentMuxRpcRelayReader } from './public-rpc-relay.js'
+import { createAgentMuxRpcRelayClient, type AgentMuxRpcRelayClient } from './public-rpc-relay.js'
 import type { AgentMuxRpcMethod, AgentMuxRpcParams, AgentMuxRpcResult, AgentMuxRpcStreamMethod, AgentMuxRpcStreamParams, AgentMuxRpcStreamInitial, AgentMuxRpcStreamEvent } from './public-rpc.js'
 import type { AgentMuxRpcSubscriptionOptions, AgentMuxRpcSubscription } from './public-rpc-client.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
@@ -13,7 +13,7 @@ import { randomClientRequestId } from './client-request-id.js'
 import { parseAgentMuxRpcDeviceResult } from './public-rpc-device.js'
 import { parseConnectionOffer } from '@agentmux/relay/offer'
 import type { KeyPair } from '@agentmux/relay/e2ee'
-import { createHostedRelayRoutes, type HostedRelayRouteOptions } from './relay-hosted-routes.js'
+import { createHostedRelayRoutes, type HostedRelayReader, type HostedRelayRouteOptions } from './relay-hosted-routes.js'
 
 type RuntimeSubscription = Parameters<AgentMuxHostedRpcPort['subscribe']>
 type OutputSubscription = Parameters<AgentMuxHostedOutputRpcPort['subscribe']>
@@ -56,7 +56,8 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
     if (Object.hasOwn(body, 'caller') || Object.hasOwn(body, 'runtimeFence')) return Promise.reject(new AgentMuxError('RPC caller and owner fence are transport metadata, not business input.', 'INVALID_CONTROL_REQUEST'))
     const id = randomClientRequestId(), controller = new AbortController()
     const reportOpening = method === 'runtime.events' && this.routes !== undefined
-    let reader: AgentMuxRpcRelayReader | undefined, ended = false, admitted = false
+    let openingReader: Promise<HostedRelayReader>, reader: HostedRelayReader | undefined
+    let ended = false, admitted = false
     let subscriptionId: string | undefined, sequence = 0
     return new Promise((resolve, reject) => {
       const finish = (error?: Error) => {
@@ -85,9 +86,12 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
               if (ended) return
             }
             admitted = true; clearTimeout(deadline)
-            resolve({ value: response.result, subscription: { dispose: async () => { finish(); await reader?.dispose() } } })
+            resolve({ value: response.result, subscription: {
+              dispose: async () => { finish(); await reader?.dispose() },
+              ...(reportOpening ? { confirmInitialObservation: async () => { (await openingReader).confirmWorkface?.() } } : {}),
+            } })
             if (!handlers) finish()
-            return reportOpening ? { admitted: true } as const : undefined
+            return
           }
           if (!handlers) throw protocol()
           const notification = parseRpcRequest(frame)
@@ -102,21 +106,21 @@ export class HostedRelayRpcPort implements AgentMuxHostedRpcPort {
           if (state.type === 'end') finish()
           if (state.type === 'error') {
             const failure = rpcRecord(state.error, undefined, 'CONTROL_PROTOCOL_ERROR')
-            finish(new AgentMuxRpcError(typeof failure.message === 'string' ? failure.message : 'Host observation failed.',
+            throw new AgentMuxRpcError(typeof failure.message === 'string' ? failure.message : 'Host observation failed.',
               typeof failure.code === 'string' ? failure.code : 'CONTROL_PROTOCOL_ERROR', -32000,
-              failure.details, failure.candidates, typeof failure.detail === 'string' ? failure.detail : undefined))
+              failure.details, failure.candidates, typeof failure.detail === 'string' ? failure.detail : undefined)
           }
         } catch (error) {
           const failure = error instanceof Error ? error : protocol()
           finish(failure)
-          if (reportOpening && !admitted) return { admitted: false, error: failure } as const
+          if (reportOpening) return failure
         }
       }
       this.pending.add(abort); signal?.addEventListener('abort', abort, { once: true })
       if (signal?.aborted) { abort(); return }
-      void this.relay.open(
+      openingReader = this.relay.open(
       { jsonrpc: '2.0', id, method, params: { ...body, ...(runtimeFence ? { runtimeFence } : {}) } }, receive, finish, controller.signal, Boolean(handlers))
-        .then(value => { reader = value; if (ended) return value.dispose() })
+      void openingReader.then(value => { reader = value; if (ended) return value.dispose() })
         .catch(error => finish(error instanceof Error ? error : protocol()))
     })
   }

@@ -593,6 +593,10 @@ export async function connectHostedAgentMux<P extends AgentMuxHostedSessionProje
         })
         await initialReady
         requireObservation()
+        if (acquired.confirmInitialObservation) {
+          await acquired.confirmInitialObservation()
+          requireObservation()
+        }
       } catch (error) {
         ended = true
         if (!disposed && epoch === eventEpoch) { rejectControlOwner(error, owner); observeSessions('unavailable', error) }
