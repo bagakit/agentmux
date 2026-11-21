@@ -7,6 +7,7 @@ const root = resolve(import.meta.dirname, '../../..')
 const mutations = {
   'no-task': ['renderer/src/lib/focus-group-task.ts', "if (kind !== 'learn') return instructions[kind]", "if (kind !== 'learn') return 'Read the original Focus selection.'"],
   'wrong-project': ['renderer/src/components/FocusGroupDiscussion.tsx', 'openFocusGroupAgentLauncher(project, prompt, current, focusTask)', 'openFocusGroupAgentLauncher(useAppStore.getState().config!.workspaces.find(p => p.id === useAppStore.getState().activeWorkspaceId)!, prompt, current, focusTask)'],
+  'fixed-project-select': ['renderer/src/components/FocusGroupDiscussion.tsx', 'className="focus-group-discussion__project">{exactProject ?', 'className="focus-group-discussion__project">{false ?'],
   'stale-launcher-reference': ['renderer/src/store.ts', 'if (clearFocusReference) delete notes[owner]', 'if (false) delete notes[owner]']
 } as const
 const selected = process.env.AGENTMUX_FOCUS_GROUP_MUTANT as keyof typeof mutations | undefined

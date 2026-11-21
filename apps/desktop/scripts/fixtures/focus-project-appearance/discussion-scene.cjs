@@ -34,6 +34,21 @@ module.exports = async function captureDiscussion({ win, read, click, frame, unt
   await read("window.appearanceProof.theme('light')");await until('light theme after ConfigOwner layout save',()=>read("document.documentElement.dataset.appearance==='light'"));await settle()
   await frame('light-header-tags-420.png', 'Narrow header Tags with original workface')
   win.setContentSize(1440, 900); await read("window.appearanceProof.theme('dark')"); await settle(); await open()
+  if (process.env.AGENTMUX_FOCUS_FIXED_TARGET_ONLY === '1') {
+    await click('[aria-label^="Choose recipient:"]')
+    await choice('.composer-menu [role="menuitem"]', '新 Agent')
+    const fixed = '[aria-label="Launcher destination"]'
+    await until('fixed project destination in the original menu', () => read(`Boolean(document.querySelector(${JSON.stringify(fixed)}))`))
+    assert.equal(await read(`Boolean(document.querySelector('[aria-label="Project for new Agent"]'))`), false)
+    assert.match(await read(`document.querySelector(${JSON.stringify(fixed)}).textContent`), /AgentMux/)
+    await frame('dark-fixed-launcher-target-1440.png', 'Fixed destination with original Host and path', 'menu')
+    win.setContentSize(420, 900); await read("window.appearanceProof.theme('light')"); await settle()
+    assert.equal(await read(`(()=>{const e=document.querySelector(${JSON.stringify(fixed)});return e.scrollWidth>e.clientWidth})()`), false)
+    await frame('light-fixed-launcher-target-420.png', 'Fixed destination remains readable in the narrow menu', 'menu')
+    await check('Reading the fixed destination preserves the original work')
+    await close()
+    return
+  }
   await click('[aria-label^="Choose recipient:"]')
   result.scenarios.push({label:'After native recipient click',...(await read(`({preferences:document.querySelectorAll('${menu}').length,menus:[...document.querySelectorAll('[role=menu]')].map(e=>({text:e.textContent,className:e.className})),active:document.activeElement?.outerHTML?.slice(0,700)})`))})
   await choice('.composer-menu [role="menuitem"]', 'Research Mote')

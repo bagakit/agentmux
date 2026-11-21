@@ -127,6 +127,10 @@ it.each(FOCUS_GROUP_TASKS)('actual Focus $id delivers the selected task and exac
 it('New Agent prepares the exact non-active project Launcher with its own prompt and starts no Run', async () => {
   const before = useAppStore.getState(), launch = vi.spyOn(before, 'launchAgent')
   await showGroup(); await chooseNewAgent()
+  const destination = document.querySelector('[aria-label="Launcher destination"]')
+  expect(destination?.textContent).toContain(project.name)
+  expect(destination?.textContent).toContain(project.path)
+  expect(document.querySelector('button[aria-label="Project for new Agent"]')).toBeNull()
   await click('[data-mote-task-action-id="organize"]')
   const state = useAppStore.getState(), added = Object.values(state.tabs).filter(tab => !before.tabs[tab.id])
   expect(added).toHaveLength(1); const tab = added[0]!, surface = tab.regions[tab.layout.activeRegionId]!
@@ -194,6 +198,12 @@ it('equal task bodies from different group scopes reopen their own original prep
 })
 
 it('a Collection requires an explicit project and keeps New Agent selected after its exact target changes', async () => {
+  const remote = { ...other, hostId: 'audit-remote', name: project.name }
+  const original = useAppStore.getState().config!
+  useAppStore.setState({ config: { ...original,
+    hosts: [...original.hosts, { id: remote.hostId, label: 'Audit Remote', kind: 'ssh', hostname: 'audit.invalid' }],
+    workspaces: original.workspaces.map(workspace => workspace.id === other.id ? remote : workspace)
+  } })
   const state = useAppStore.getState(), contexts = createFocusProjectionSelector()(state).laneContexts
   const lane = deriveFocusProjectLanes(contexts, state.config)[0]!
   const collection = { ...lane, id: 'original-collection', projectId: '', name: 'Original Collection', collection: { categories: [], topics: [lane], confirmed: false } }
@@ -201,7 +211,8 @@ it('a Collection requires an explicit project and keeps New Agent selected after
   await dom.render(<FocusGroupDiscussion lane={collection} contexts={contexts} active container={host} />)
   await chooseNewAgent()
   expect(document.querySelector('[aria-label="Project for new Agent"]')?.textContent).toContain('Choose a project')
-  await chooseField(document.querySelector<HTMLButtonElement>('[aria-label="Project for new Agent"]')!, focusGroupProjectKey(other))
+  await chooseField(document.querySelector<HTMLButtonElement>('[aria-label="Project for new Agent"]')!, focusGroupProjectKey(remote))
+  expect(document.querySelector('[aria-label="Project for new Agent"]')?.textContent).toContain('Audit Remote')
   expect(document.querySelector('[aria-label="Choose recipient: 新 Agent"]')).not.toBeNull()
   await click('[data-mote-task-action-id="analyze"]')
   const added = Object.values(useAppStore.getState().tabs).filter(tab => !state.tabs[tab.id])
