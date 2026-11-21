@@ -183,7 +183,14 @@ const groupRow = rail('协作体验研究').slice(3)
  const progressDetails = panel + '.querySelector("[data-group-message-id=initial] .mote-group__progress")'
  await until(progressDetails + '?.getAttribute("aria-expanded")==="false"', 'Delivery detail stays collapsed by default')
  await until(progressDetails + '?.querySelector("[data-status=read]")?.textContent==="1 位成员已读"', 'The ring has a text equivalent for the confirmed read')
- assert.equal(await read(progressDetails + '.querySelector(".mote-group__receipt-ring")?.style.getPropertyValue("--receipt-read")'), '50%')
+ const ring = progressDetails + '.querySelector(".mote-group__receipt-ring")'
+ assert.equal(await read(ring + '?.style.getPropertyValue("--receipt-read")'), '50%')
+ assert.ok(await read('getComputedStyle(' + ring + ').backgroundImage.startsWith("conic-gradient")'), 'The native renderer paints the receipt ring')
+ assert.ok(await read(`(() => {
+   const summary = ${progressDetails}.querySelector('.mote-group__progress-summary')
+   const state = summary.querySelector('.mote-group__exchange-summary small')
+   return state.getBoundingClientRect().right <= summary.getBoundingClientRect().right + 1
+ })()`), 'The summary keeps the private exchange state visible when participant names are abbreviated')
  await until(progressDetails + '?.textContent.includes("1 位成员已回报")', 'Summary identifies the member unit for a reported Mote')
  await until(progressDetails + '?.textContent.includes("1 位成员等待接收")', 'Summary identifies the member unit for a pending Mote')
  assert.equal(await read(panel + '.querySelector("[data-group-message-id=public-reply]")?.getAttribute("data-long-form")'), 'true')
