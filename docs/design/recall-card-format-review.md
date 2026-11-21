@@ -2,9 +2,9 @@
 
 这份 Markdown 可以在 Survey 的研究工作面打开，用 **Source** 看边界，用 **Preview** 切换 **Recall** 和 **Markdown**，用 **Split** 比较源码与渲染。两种预览读取正在编辑的同一份草稿。保存仍走原文件的保存入口。
 
-## 手写卡片候选
+## 手写卡片
 
-以[知识库的第一性原则](behavior/knowledge-workflows.md#知识库的第一性原则)评估候选。用同一份样本检查普通 Markdown 的编辑和阅读体验，以及 Recall 能否沿稳定地址定位卡片、从原文件重建引用和索引。
+以[知识库的第一性原则](behavior/knowledge-workflows.md#知识库的第一性原则)评估格式。用同一份样本检查普通 Markdown 的编辑和阅读体验，以及 Recall 能否沿稳定地址定位卡片、从原文件重建引用和索引。
 
 `:::card{#编号}` 同时标明卡片开始与稳定编号。`:::` 结束卡片。两条边界各自成段，里面可以直接用标题、列表、代码等常见 Markdown。编号在文件内唯一。标题和正文可以一起编辑，原消息链接可以写在内容里。普通笔记可以写在卡片前后。
 
@@ -23,4 +23,4 @@
 
 ## 预览与索引
 
-Recall 预览用卡片的视觉样式突出候选边界。Markdown 预览按普通 Markdown 渲染，可以看见原始边界语法。预览仅用于比较作者体验，卡片候选的呈现不发布 Notebook 索引。现行 Note 格式与已保存索引仍归 [Note Markdown 与元数据](../specs/note-markdown.md#仅从原-markdown-重建索引)。
+Recall 预览用卡片的视觉样式突出卡片边界。Markdown 预览按普通 Markdown 渲染，可以看见原始边界语法。这份对照样本随草稿更新。写入带 Note 身份头的原文件后，Notebook 从已保存修订重建索引。格式和索引归 [Note Markdown 与元数据](../specs/note-markdown.md#仅从原-markdown-重建索引)。
