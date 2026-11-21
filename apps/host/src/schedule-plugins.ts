@@ -1,16 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { AgentMuxPluginRegistry, createDefaultAgentMuxPluginRegistry, type AgentMuxScheduleDefinition } from '@agentmux/core'
-
-function parsePlugin(entry: unknown) {
-  if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
-      Object.keys(entry).some(key => !['id', 'version', 'schedules'].includes(key)) ||
-      !('id' in entry) || typeof entry.id !== 'string' || !('version' in entry) || typeof entry.version !== 'string' ||
-      !('schedules' in entry) || !Array.isArray(entry.schedules))
-    throw new Error('Invalid Schedule plugin')
-  return { id: entry.id, version: entry.version, schedules: entry.schedules as AgentMuxScheduleDefinition[] }
-}
+import { AgentMuxPluginRegistry, createDefaultAgentMuxPluginRegistry, parseSchedulePluginContribution } from '@agentmux/core'
 
 function httpsUrl(value: unknown, base?: URL): URL {
   if (typeof value !== 'string') throw new Error('Expected a Schedule resource URL')
@@ -55,7 +46,7 @@ async function fetchCatalog(url: URL): Promise<string> {
 function registerCatalog(registry: AgentMuxPluginRegistry, text: string): void {
   const catalog: unknown = JSON.parse(text)
   if (!Array.isArray(catalog)) throw new Error('Expected a Schedule plugin array')
-  const plugins = catalog.map(parsePlugin)
+  const plugins = catalog.map(parseSchedulePluginContribution)
   // Validate the whole source before adding any of its definitions to the shared catalog.
   new AgentMuxPluginRegistry(plugins)
   const registered = new Set(registry.list().map(plugin => plugin.id))
@@ -99,7 +90,7 @@ export async function readSchedulePlugins(directory: string) {
         const url = httpsUrl(entry.url)
         if (!remotes.has(url.href)) remotes.set(url.href, { label, reading: fetchCatalog(url).catch(() => undefined) })
       } else {
-        registry.register(parsePlugin(entry))
+        registry.register(parseSchedulePluginContribution(entry))
       }
     } catch {
       issues.push(`${label} could not be registered. Check schedule-plugins.json and refresh the catalog.`)

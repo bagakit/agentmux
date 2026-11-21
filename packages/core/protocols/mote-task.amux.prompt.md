@@ -22,12 +22,6 @@ Use amux mote --skill for this workface and its current role. Answer the origina
 Check the original reports. Record a verified result or a specific blocker; stay quiet without a useful change. Read amux mote --skill for the supervision procedure.
 ~~~
 
-## heartbeat
-
-~~~text
-Review outstanding commitments. If there is a useful next step, take one useful authorized action and verify it. Otherwise use the quiet outcome.
-~~~
-
 ## heartbeat-source
 
 ~~~text

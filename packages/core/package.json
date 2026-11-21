@@ -602,6 +602,7 @@
     "@agentmux/diagnostic-evidence": "workspace:*",
     "@agentmux/git": "workspace:*",
     "@agentmux/identity": "workspace:*",
+    "@agentmux/official-schedules": "workspace:*",
     "@agentmux/providers": "workspace:*",
     "@agentmux/relay": "workspace:*",
     "@noble/hashes": "2.4.0",

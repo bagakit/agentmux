@@ -5,9 +5,10 @@ import {
   type AgentProvider
 } from './agent-provider.js'
 import type { AgentCatalogEntry } from './types.js'
-import { getAmuxProtocolTemplate } from './amux-protocol.js'
-import { parseScheduleDefinition, type AgentMuxScheduleDefinition, type ScheduleCatalogEntry, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
+import officialScheduleCatalog from '@agentmux/official-schedules/catalog.json' with { type: 'json' }
+import { parseScheduleDefinition, parseSchedulePluginContribution, type AgentMuxScheduleDefinition, type ScheduleCatalogEntry, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
 import { continuousProgressRequestDigest } from './continuous-progress-scheduler.js'
+export { parseSchedulePluginContribution } from './agent-schedule-plugin.js'
 export type { AgentMuxScheduleDefinition, RecurringScheduleTiming, SavedScheduleSubscription, ScheduleCatalogEntry, ScheduleCategory, ScheduleDefinitionReference } from './agent-schedule-plugin.js'
 
 const PLUGIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
@@ -153,6 +154,8 @@ export class AgentMuxPluginRegistry {
       throw new AgentMuxError(`AgentMux plugin already registered: ${plugin.id}`, 'DUPLICATE_PLUGIN')
     }
     const schedules = (plugin.schedules ?? []).map(schedule => parseScheduleDefinition(schedule))
+    if (plugin.id !== BUILT_IN_PLUGIN_ID && schedules.some(schedule => schedule.management))
+      throw new AgentMuxError('Managed schedules require the official catalog source.', 'INVALID_PLUGIN_MANIFEST')
     if (schedules.length && plugin.version.length > 128) throw new AgentMuxError('Schedule plugin version is too long.', 'INVALID_PLUGIN_MANIFEST')
     for (const skill of plugin.skills ?? []) {
       if (this.skills.has(skill.id)) throw new AgentMuxError(`AgentMux Skill already registered: ${skill.id}`, 'DUPLICATE_PLUGIN_CONTRIBUTION')
@@ -168,12 +171,13 @@ export class AgentMuxPluginRegistry {
     for (const command of plugin.commands ?? []) this.commands.set(command.id, { ...command })
     for (const capability of plugin.pmoCapabilities ?? []) this.pmoCapabilities.set(capability.id, { ...capability, inputSchema: { ...capability.inputSchema }, outputSchema: { ...capability.outputSchema } })
     if (schedules.length) this.schedules.set(plugin.id, new Map(schedules.map(schedule => {
-      const { category, ...definition } = schedule
+      const { category, management, version, ...definition } = schedule
       const { id, title, description, defaultTiming, prompt } = definition
       const entry: ScheduleCatalogEntry = { title, description, defaultTiming,
-        reference: { pluginId: plugin.id, version: plugin.version, scheduleId: id, digest: continuousProgressRequestDigest(definition) },
+        reference: { pluginId: plugin.id, version: version ?? plugin.version, scheduleId: id, digest: continuousProgressRequestDigest(definition) },
         source: plugin.id === BUILT_IN_PLUGIN_ID ? 'official' : 'third-party',
-        category: category ?? (plugin.id === BUILT_IN_PLUGIN_ID ? 'general' : 'scenario') }
+        category: category ?? (plugin.id === BUILT_IN_PLUGIN_ID ? 'general' : 'scenario'),
+        ...(management ? { management } : {}) }
       return [id, { entry, prompt }]
     })))
     this.plugins.set(plugin.id, summarize(plugin))
@@ -230,23 +234,10 @@ export class AgentMuxPluginRegistry {
 
 /** Built-ins are a plugin contribution too, so the default host exercises the same public boundary. */
 export function createBuiltInAgentMuxPlugin(): AgentMuxPlugin {
-  return {
-    id: BUILT_IN_PLUGIN_ID,
-    version: '1.0.0',
-    providers: BUILT_IN_AGENT_PROVIDERS,
-    schedules: [
-      { id: 'dreaming-rsi', title: 'DreamingRSI', description: 'Review work evidence and save a method candidate for evaluation.',
-        defaultTiming: { everyMs: 7 * 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'dreaming-rsi') },
-      { id: 'daily-work-plan', title: 'Daily work plan', description: 'Review active work and identify the next steps and decisions.',
-        defaultTiming: { everyMs: 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'daily-work-plan') },
-      { id: 'weekly-work-review', title: 'Weekly work review', description: 'Summarize confirmed outcomes and open commitments.',
-        defaultTiming: { everyMs: 7 * 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'weekly-work-review') },
-      { id: 'commitment-review', title: 'Commitment follow-up', description: 'Find confirmed promises that are due, blocked, or awaiting a decision.',
-        defaultTiming: { everyMs: 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'commitment-review') },
-      { id: 'goal-progress-review', title: 'Goal progress check', description: 'Review active AgentMux Goals for stalled work and decisions that need attention.',
-        category: 'agentmux', defaultTiming: { everyMs: 86_400_000 }, prompt: getAmuxProtocolTemplate('schedule-input', 'goal-progress-review') }
-    ]
-  }
+  const [official] = officialScheduleCatalog.map(parseSchedulePluginContribution)
+  if (officialScheduleCatalog.length !== 1 || official?.id !== BUILT_IN_PLUGIN_ID)
+    throw new AgentMuxError('The bundled Schedule catalog has an invalid identity.', 'INVALID_PLUGIN_MANIFEST')
+  return { ...official, providers: BUILT_IN_AGENT_PROVIDERS }
 }
 
 export function createDefaultAgentMuxPluginRegistry(

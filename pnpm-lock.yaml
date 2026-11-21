@@ -724,6 +724,9 @@ importers:
       '@agentmux/identity':
         specifier: workspace:*
         version: link:../identity
+      '@agentmux/official-schedules':
+        specifier: workspace:*
+        version: link:../official-schedules
       '@agentmux/providers':
         specifier: workspace:*
         version: link:../providers
@@ -975,6 +978,8 @@ importers:
       typescript:
         specifier: ^5.9.0
         version: 5.9.3
+
+  packages/official-schedules: {}
 
   packages/providers:
     dependencies:

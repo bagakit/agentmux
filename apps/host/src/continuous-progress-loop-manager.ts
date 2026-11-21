@@ -713,6 +713,11 @@ export class ContinuousProgressLoopManager {
       method === 'schedule.subscribe' ? `create:${(params as ScheduleParamsMap['schedule.subscribe']).operationId}` : (params as ScheduleParamsMap['schedule.pause']).scheduleId
     return await this.scheduleMutation(key, () => this.callOwned(method, params, context, pauseReason))
   }
+  private assertSubscribableDefinition(entry: NonNullable<ContinuousProgressLoop['subscription']>['definition']): void {
+    if (entry.management === 'mote-heartbeat')
+      throw new AgentMuxError('Manage automatic care through the original Mote quick preferences. The current Heartbeat and its history are retained.', 'SCHEDULE_MANAGED_SOURCE')
+  }
+
   private async getSchedulePlugins(refresh = false): Promise<SchedulePlugins> {
     if (!refresh && this.schedulePlugins) return this.schedulePlugins
     return this.schedulePluginRefresh ??= this.readPlugins().then(plugins => {
@@ -800,6 +805,7 @@ export class ContinuousProgressLoopManager {
         const { registry } = await this.getSchedulePlugins()
         const definition = registry.scheduleDefinition(request.definition)
         if (!definition) throw new AgentMuxError('The chosen Schedule definition version is unavailable. Read the Host catalog again. Existing arrangements and Agents are retained.', 'SCHEDULE_DEFINITION_UNAVAILABLE')
+        this.assertSubscribableDefinition(definition.entry)
         subscription = { definition: definition.entry, requestDigest: continuousProgressRequestDigest(request) }
         p = { target: request.target!, operationId: request.operationId, ...optionalInputEpoch(request.inputEpoch),
           prompt: definition.prompt, ...(request.timing ?? definition.entry.defaultTiming) }
@@ -900,6 +906,7 @@ export class ContinuousProgressLoopManager {
       const { registry } = await this.getSchedulePlugins()
       const definition = registry.scheduleDefinition(request.definition)
       if (!definition) throw new AgentMuxError('The chosen Schedule definition version is unavailable.', 'SCHEDULE_DEFINITION_UNAVAILABLE')
+      this.assertSubscribableDefinition(definition.entry)
       prompt = definition.prompt
       timing = request.timing ?? definition.entry.defaultTiming
       subscription = { definition: definition.entry, requestDigest: scheduleRequestDigest(request) }

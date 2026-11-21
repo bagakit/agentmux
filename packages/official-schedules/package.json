@@ -1,0 +1,12 @@
+{
+  "name": "@agentmux/official-schedules",
+  "version": "1.0.0",
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    "./catalog.json": "./catalog.json"
+  },
+  "files": [
+    "catalog.json"
+  ]
+}

@@ -22,7 +22,7 @@ import { SCRATCH_WORKSPACE_ID } from './mote-topic-model.js'
 import { homeZoneId } from './mote-model.js'
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-const heartbeat = getAmuxProtocolTemplate('mote-task', 'heartbeat')
+const heartbeat = getAmuxProtocolTemplate('official-schedules', 'mote-heartbeat')
 const heartbeatGuidance = getAmuxProtocolTemplate('mote-task', 'heartbeat-source')
 const heartbeatNote = (target: MotePreferencesTarget) => {
   const { hostId, workspaceId, workspacePath } = target.expectedResource

@@ -1,0 +1,87 @@
+[
+  {
+    "id": "agentmux.builtins",
+    "version": "1.0.0",
+    "schedules": [
+      {
+        "id": "dreaming-rsi",
+        "title": "DreamingRSI",
+        "description": "Review work evidence and save a method candidate for evaluation.",
+        "defaultTiming": {
+          "everyMs": 604800000
+        },
+        "category": "general",
+        "promptTemplate": [
+          "official-schedules",
+          "dreaming-rsi"
+        ]
+      },
+      {
+        "id": "daily-work-plan",
+        "title": "Daily work plan",
+        "description": "Review active work and identify the next steps and decisions.",
+        "defaultTiming": {
+          "everyMs": 86400000
+        },
+        "category": "general",
+        "promptTemplate": [
+          "official-schedules",
+          "daily-work-plan"
+        ]
+      },
+      {
+        "id": "weekly-work-review",
+        "title": "Weekly work review",
+        "description": "Summarize confirmed outcomes and open commitments.",
+        "defaultTiming": {
+          "everyMs": 604800000
+        },
+        "category": "general",
+        "promptTemplate": [
+          "official-schedules",
+          "weekly-work-review"
+        ]
+      },
+      {
+        "id": "commitment-review",
+        "title": "Commitment follow-up",
+        "description": "Find confirmed promises that are due, blocked, or awaiting a decision.",
+        "defaultTiming": {
+          "everyMs": 86400000
+        },
+        "category": "general",
+        "promptTemplate": [
+          "official-schedules",
+          "commitment-review"
+        ]
+      },
+      {
+        "id": "goal-progress-review",
+        "title": "Goal progress check",
+        "description": "Review active AgentMux Goals for stalled work and decisions that need attention.",
+        "defaultTiming": {
+          "everyMs": 86400000
+        },
+        "category": "agentmux",
+        "promptTemplate": [
+          "official-schedules",
+          "goal-progress-review"
+        ]
+      },
+      {
+        "id": "mote-heartbeat",
+        "title": "Automatic care (Heartbeat)",
+        "description": "Check new events and carry forward work in this Mote’s main conversation.",
+        "defaultTiming": {
+          "everyMs": 1800000
+        },
+        "category": "agentmux",
+        "promptTemplate": [
+          "official-schedules",
+          "mote-heartbeat"
+        ],
+        "management": "mote-heartbeat"
+      }
+    ]
+  }
+]
