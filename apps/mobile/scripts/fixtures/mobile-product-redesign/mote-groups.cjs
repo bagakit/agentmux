@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict')
 module.exports = async ({ win, read, until, resize, tap, button, capture, result, phase }) => {
   const sheet = '.mobile-sheet--mote-groups'
+  const views = sheet + ' [aria-label="群聊与成员会话"]'
+  const openViews = async () => {
+    if (!await read(`Boolean(document.querySelector('${views}')?.getClientRects().length)`)) await button('Club 成员', sheet)
+  }
   const originalDraft = '主对话仍保留这份原草稿。'
   const groupDraft = '确认这周的工期后再回到群里。'
   const groupDraftPresent = `(() => {
@@ -25,7 +29,8 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
     await checkWorkface()
     await button('群聊', '.mobile-mote-threads-panel')
     await button('下周实验方向', sheet)
-    await button('群聊', sheet + ' [aria-label="群聊与成员会话"]')
+    await openViews()
+    await button('群聊', views)
     await until(groupDraftPresent)
     await capture('mobile-mote-group-restored-332-light')
     return
@@ -56,6 +61,24 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await capture('mobile-mote-group-public-390-dark')
   await resize(332, 670)
   await read('mobileProductScene.setAppearance("light")')
+  const receiptButton = sheet + ' [data-group-message-id="scope-message"] .mote-group__progress'
+  await read(`document.querySelector('${receiptButton}').scrollIntoView({block:'center'})`)
+  await tap(receiptButton, '查看这条群消息的彩色回执')
+  await until(`document.querySelector('.mote-group__receipt-popover')?.checkVisibility({visibilityProperty:true})`)
+  assert.deepEqual(await read(`(() => {
+    const button = document.querySelector('${receiptButton}')
+    const pie = button.querySelector('.mote-group__receipt-pie')
+    const bubble = button.parentElement.querySelector('.mote-group__bubble')
+    const gradient = getComputedStyle(pie).backgroundImage
+    const columns = [...document.querySelectorAll('.mote-group__receipt-column')]
+    const colors = columns.map(column => getComputedStyle(column.querySelector('h4 i')).backgroundColor)
+    return { leftOfBubble: pie.getBoundingClientRect().right < bubble.getBoundingClientRect().left,
+      phases: columns.map(column => column.dataset.status),
+      distinct: new Set(colors).size, legendMatches: colors.every(color => gradient.includes(color)) }
+  })()`), { leftOfBubble: true, phases: ['reported', 'pending', 'failed'], distinct: 3, legendMatches: true })
+  await capture('mobile-mote-group-receipt-332-light')
+  await tap(sheet + ' [data-group-message-id="scope-message"] .mote-group__bubble', '关闭回执明细')
+  await until(`!document.querySelector('.mote-group__receipt-popover')`)
   await tap(sheet + ' [aria-label="群消息"]', '在本群点名资料协作')
   win.webContents.insertText('@资料')
   await until(`document.querySelector('[aria-label="点名成员"]')?.textContent === '资料协作'`)
@@ -100,13 +123,14 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await until(`!document.querySelector('${sheet} .mobile-mote-groups__content').hidden`)
   await button('返回', sheet + ' .mote-group__header-actions')
   await until(groupDraftPresent)
-  await button('我的 Mote', sheet + ' [aria-label="群聊与成员会话"]')
+  await openViews()
+  await button('我的 Mote', views)
   await until(`document.querySelector('${sheet} .mote-group__original-thread')?.getAttribute("aria-label") === "我的 Mote 的群内会话"`)
   await until(`document.querySelector('${sheet} .mobile-mote-groups__thread')?.innerText.includes('请保留原来的依据')`)
   assert.equal(await read(`!!document.querySelector('${sheet} [aria-label="群消息"]')`), false)
   assert.equal(await read(`!!document.querySelector('${sheet} .mote-group__timeline')`), false)
   await capture('mobile-mote-group-perspective-332-light')
-  await button('群聊', sheet + ' [aria-label="群聊与成员会话"]')
+  await button('群聊', views)
   await until(groupDraftPresent)
   await button('关闭面板', sheet)
   await button('我的 Mote', '.mobile-space-navigation')

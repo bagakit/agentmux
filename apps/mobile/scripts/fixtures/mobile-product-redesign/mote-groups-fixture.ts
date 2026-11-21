@@ -27,7 +27,12 @@ export function createMoteGroupCapture(catalog: AgentMuxSpaceCatalog) {
       role: value.spaceId === 'mote-original' ? 'admin' : 'member', state: 'active',
       thread: value.spaceId === 'mote-original' ? { hostId: content.hostId, agentSessionId: 'session-waiting' } : null }
   })
-  const original: MoteGroupSummary = { id: 'mobile-product-group', name: '下周实验方向', members, lastMessage: null,
+  const former: MoteGroupMember = {
+    moteId: 'former-reviewer', name: '实验搭档',
+    target: { spaceId: 'former-reviewer', zoneId: secondContent.zoneId, expectedResource: secondContent },
+    role: 'member', state: 'left', thread: null
+  }
+  const original: MoteGroupSummary = { id: 'mobile-product-group', name: '下周实验方向', members: [...members, former], lastMessage: null,
     revision: 3, avatarMoteIds: members.map(member => member.moteId), topic: topicTarget,
     announcement: { body: '本周先核对来源与成本，每个方向保留一份可以重做的验证计划。', updatedAt: fixtureEpoch(2), operationId: 'announcement-initial' } }
   const messages: MoteGroupMessage[] = [
@@ -35,7 +40,8 @@ export function createMoteGroupCapture(catalog: AgentMuxSpaceCatalog) {
       author: { kind: 'system' }, event: { kind: 'announcement-updated' }, deliveries: [] },
     { id: 'scope-message', groupId: original.id, sequence: 2, body: '我的 Mote，先核对原始材料，再比较两个实验方向。', createdAt: fixtureEpoch(2, 1_000), author: { kind: 'human', id: 'phone-viewer' },
       deliveries: [{ moteId: 'mote-original', operationId: 'scope-delivery', status: 'accepted' },
-        { moteId: second.spaceId, operationId: 'waiting-delivery', status: 'pending' }] },
+        { moteId: second.spaceId, operationId: 'waiting-delivery', status: 'pending' },
+        { moteId: former.moteId, operationId: 'failed-delivery', status: 'failed', issue: '原投递未应用。' }] },
     { id: 'public-reply', groupId: original.id, sequence: 3, body: '原始材料已核对。我整理了成本和验证范围，两份计划都能继续比较。', createdAt: fixtureEpoch(2, 1_200),
       author: { kind: 'mote', moteId: 'mote-original', name: members[0]!.name }, deliveries: [], replyToMessageId: 'scope-message' },
   ]
