@@ -152,7 +152,9 @@ it('a rejected or timed-out stop preserves state, reports its exact subject and 
   expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(card().closest('.focus-context-card')?.textContent).toContain('停止未确认')
   const operationId = vi.mocked(api.sessions.stop).mock.calls[0]![1]
-  const feedbackAction = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('.agent-operation-feedback__actions button')].find(item => item.textContent === label)!
+  const details = card().closest('.focus-context-card')!.querySelector<HTMLButtonElement>('[data-operation-action="details"]')!
+  await act(async () => details.click()); await settle()
+  const feedbackAction = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.agent-operation-feedback__popover .agent-operation-feedback__actions button')].find(item => item.textContent === label)!
   await act(async () => feedbackAction('核对原操作').click()); await settle()
   expect(api.sessions.inspectStop).toHaveBeenCalledExactlyOnceWith(target.control, operationId)
   expect(api.sessions.stop).toHaveBeenCalledTimes(1)
