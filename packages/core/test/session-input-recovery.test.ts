@@ -14,7 +14,7 @@ import type { AgentInputJournalEntry, AgentInputSubmissionReceipt } from '../src
 import type { AgentMuxAgentSession, AgentMuxStoredAgentSession } from '../src/types.js'
 import type { AgentMuxMessageEnvelope, AgentMuxMessageIdentity } from '../src/agent-message-envelope.js'
 import type { AgentExternalMessageAuthor } from '../src/external-author.js'
-import type { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
+import { DurableAgentMuxMessageQueue } from '../src/agent-global-message-queue.js'
 import type { AgentMuxClientEventPublisher } from '../src/client-event-publisher.js'
 import type { CtxmuxAdapterInputChannel } from '../src/ctxmux-run-adapter.js'
 import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
@@ -381,6 +381,23 @@ it('freezes the original SDK native target before a storage retry', async () => 
   })
 })
 
+it.each(['Unix routing', 'SDK epoch'] as const)('rechecks the original first Session metadata read at %s under storage pressure', async (origin) => {
+  const h = await fixture(), id = 'first-exact-session-read'
+  const capacity = Object.assign(new Error('Original Session metadata storage is busy'), { code: 'ENOSPC' })
+  const input = h.input(id)
+  if (origin === 'Unix routing') {
+    const { authorHuman: _authorHuman, ...request } = input
+    vi.spyOn(h.client, 'readAgentSession').mockRejectedValueOnce(capacity)
+    await expect(h.rpc.call('agent.input.submit', request)).resolves.toMatchObject({ input: { key: h.key(id) } })
+  } else {
+    const owner = h.client as unknown as { currentStoredAgentSession(id: string): Promise<AgentMuxStoredAgentSession> }
+    vi.spyOn(owner, 'currentStoredAgentSession').mockRejectedValueOnce(capacity)
+    await expect(h.client.submitAgentPrompt(input)).resolves.toMatchObject({ key: h.key(id) })
+  }
+  expect((await h.queue.inspectInput({ key: h.key(id) }))?.control.ref).toMatchObject({ waitGeneration: 1 })
+  expect(h.writes).not.toHaveBeenCalled()
+})
+
 it('reads the original legacy queue without changing it and lets real input intake adopt its original format', async () => {
   const h = await fixture(), id = 'legacy-original'
   const { authorHuman: _authorHuman, ...input } = h.input(id)
@@ -471,6 +488,112 @@ it.each([
     expect(send).toHaveBeenCalledExactlyOnceWith(input.prompt, expect.objectContaining({ clientCorrelation: expect.any(String) }), undefined)
   }
   expect(h.rawInput).toHaveBeenCalledTimes(1)
+  expect(h.writes).not.toHaveBeenCalled()
+})
+
+it.each(['journal-open', 'full'] as const)('keeps one append receipt through a real immediate agent send CLI after %s', async fault => {
+  const h = await fixture(), operationId = 'send-cli-' + fault, messageId = 'message-cli-' + fault
+  const body = 'Original CLI envelope under pressure 😀'
+  await h.queue.readJournal()
+  h.connect()
+  const probe = await messageJournalIo()
+  cleanup.push(() => probe.close())
+  probe.target(join(await realpath(dirname(h.queue.path)), basename(h.queue.path)))
+  const originalAppend = DurableAgentMuxMessageQueue.prototype.append
+  const append = vi.spyOn(DurableAgentMuxMessageQueue.prototype, 'append').mockImplementationOnce(function (this: DurableAgentMuxMessageQueue, ...args) {
+    probe.fault(fault)
+    return originalAppend.apply(this, args)
+  })
+  const response = await runSourceObjectCli(['--endpoint', 'unix:' + h.endpoint, 'agent', 'send', '--to-session', 'recipient',
+    '--expect-run', h.original.run.runId, '--operation-id', operationId, '--message-id', messageId, '--execution', 'immediate', '--text', body], objectCliEnvironment(h.root), '')
+  expect(response.code, response.stderr).toBe(0)
+  const result = JSON.parse(response.stdout).result
+  expect(result).toMatchObject({ queueId: h.queue.queueId, receiptId: `${h.queue.queueId}:1:${messageId}`, messageId, sequence: 1,
+    envelope: { operationId, body, recipientRunId: h.original.run.runId }, inputReceipt: { persistence: 'confirmed', ref: { waitGeneration: 1 } } })
+  expect(append).toHaveBeenCalledTimes(2) // SQLite fault + same original append; RPC does not append to obtain its receipt.
+  expect(probe.stats().failures).toBe(1)
+  await h.settled()
+  const records = await h.queue.readJournal()
+  expect(records.filter(record => record.kind === 'message')).toHaveLength(1)
+  expect(records.filter(record => record.kind === 'input-intent')).toHaveLength(1)
+  expect(h.writes).toHaveBeenCalledTimes(2)
+})
+
+it('continues a committed controlled envelope after the Unix agent send reader disconnects', async () => {
+  const h = await fixture(), operationId = 'message-owner-disconnect', messageId = 'original-message-after-ack-gap'
+  await h.queue.readJournal()
+  h.connect()
+  const committed = Promise.withResolvers<void>(), fail = Promise.withResolvers<void>()
+  const append = h.queue.append.bind(h.queue)
+  vi.spyOn(h.queue, 'append').mockImplementationOnce(async (...args) => {
+    journalPublication.path = h.queue.path
+    let first = true
+    journalPublication.fault = async () => {
+      if (first) { first = false; committed.resolve(); await fail.promise }
+      throw Object.assign(new Error('Original controlled envelope sync is blocked'), { code: 'ENOSPC' })
+    }
+    return await append(...args)
+  })
+  const reply = h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' }, expectedRun: h.original.run,
+    execution: 'immediate', text: 'Original controlled envelope body', operationId, messageId })
+  const dropped = expect(reply).rejects.toBeDefined()
+  await committed.promise
+  const closing = h.rpc.dispose()
+  fail.resolve()
+  await closing
+  await dropped
+  await h.settled()
+  const reader = await connectAgentMuxRpc({ endpoint: { transport: 'unix', path: h.endpoint } })
+  cleanup.push(() => reader.dispose())
+  const selector = { kind: 'message-control' as const, originalControlOperationId: operationId }
+  const observed = (await reader.call('agent.input.inspect', selector)).input
+  expect(observed).toMatchObject({ key: { kind: 'message', messageId }, persistence: 'observed', observation: 'owned', ref: { waitGeneration: 1 } })
+  expect(h.writes).not.toHaveBeenCalled()
+  journalPublication.fault = undefined
+  await vi.waitFor(() => expect(h.writes).toHaveBeenCalledTimes(2), { interval: 20, timeout: 3_000 })
+  const receipt = (await reader.call('agent.input.inspect', selector)).input
+  expect(receipt).toMatchObject({ ref: observed!.ref, persistence: 'confirmed', status: 'terminal-confirmed' })
+  expect((await h.queue.readJournal()).filter(record => record.kind === 'message')).toHaveLength(1)
+})
+
+it('returns the direct Unix message receipt without a second journal append', async () => {
+  const h = await fixture(), operationId = 'single-direct-append', messageId = 'single-direct-message'
+  const append = vi.spyOn(DurableAgentMuxMessageQueue.prototype, 'append')
+  const response = await h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' }, expectedRun: h.original.run,
+    execution: 'immediate', text: 'Original direct message', operationId, messageId })
+  await h.settled()
+  expect(response).toMatchObject({ receiptId: `${h.queue.queueId}:1:${messageId}`, envelope: { operationId, messageId } })
+  expect(append).toHaveBeenCalledOnce()
+})
+
+it('keeps the confirmed original direct message receipt when its supplementary inspection fails', async () => {
+  const h = await fixture(), payload = { target: { kind: 'agent-session' as const, agentSessionId: 'recipient', hostId: 'local' },
+    expectedRun: h.original.run, execution: 'immediate' as const, text: 'Exact retained message body',
+    operationId: 'retained-direct-message', messageId: 'retained-direct-message-id' }
+  const original = await h.rpc.call('agent.send', payload)
+  vi.spyOn(h.client, 'inspectAgentInput').mockRejectedValue(new AgentMuxError('Supplementary inspection unavailable', 'MESSAGE_QUEUE_UNAVAILABLE'))
+  await expect(h.rpc.call('agent.send', payload)).resolves.toMatchObject({
+    receiptId: original.receiptId, sequence: original.sequence, envelope: original.envelope,
+    inputReceipt: { persistence: 'confirmed', ref: original.inputReceipt?.ref }
+  })
+  expect((await h.queue.readJournal()).filter(record => record.kind === 'message')).toHaveLength(1)
+})
+
+it('returns the exact original selector when direct message receipt durability is unconfirmed', async () => {
+  const h = await fixture(), operationId = 'direct-message-unconfirmed', messageId = 'message-unconfirmed-id'
+  await h.queue.readJournal()
+  const append = h.queue.append.bind(h.queue)
+  vi.spyOn(h.queue, 'append').mockImplementationOnce(async (...args) => {
+    journalPublication.path = h.queue.path
+    journalPublication.fault = async () => { throw Object.assign(new Error('Original message sync is unavailable'), { code: 'ENOSPC' }) }
+    return await append(...args)
+  })
+  const request = h.rpc.call('agent.send', { target: { kind: 'agent-session', agentSessionId: 'recipient' }, expectedRun: h.original.run,
+    execution: 'immediate', text: 'Exact message body waiting for its durability fence', operationId, messageId })
+  const error = await request.catch(error => error)
+  expect(error).toMatchObject({ code: 'AGENT_INPUT_PERSISTENCE_UNCONFIRMED', controlFailure: { disposition: 'unknown', confirmedInputBytes: null } })
+  const key = { kind: 'message', agentSessionId: 'recipient', expectedRun: h.original.run, messageId }
+  expect(JSON.parse(error.detail)).toMatchObject({ operationId, messageId, key, ref: { key, waitGeneration: 1 }, persistence: 'observed' })
   expect(h.writes).not.toHaveBeenCalled()
 })
 

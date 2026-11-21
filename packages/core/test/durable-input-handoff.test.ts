@@ -14,7 +14,7 @@ import { rpcOwnerFixture } from './helpers/public-rpc-owner.js'
 import { objectCliEnvironment, runCompiledObjectCli } from './helpers/object-cli-rpc.js'
 import { messageJournalIo } from './helpers/message-journal-io.js'
 
-const noSpace = vi.hoisted(() => ({ file: '', failures: 0 }))
+const noSpace = vi.hoisted(() => ({ file: '', failures: 0, blocked: false }))
 vi.mock('node:fs/promises', async original => {
   const fs = await original<typeof import('node:fs/promises')>()
   return { ...fs, async open(...args: Parameters<typeof fs.open>) {
@@ -23,7 +23,7 @@ vi.mock('node:fs/promises', async original => {
     return new Proxy(handle, { get(target, key) {
       if (key === 'sync') return async () => {
         if (noSpace.file === args[0]) {
-          noSpace.file = ''
+          if (!noSpace.blocked) noSpace.file = ''
           noSpace.failures++
           throw Object.assign(new Error('Private journal sync has no space'), { code: 'ENOSPC' })
         }
@@ -37,7 +37,7 @@ vi.mock('node:fs/promises', async original => {
 
 const cleanup: Array<() => Promise<unknown>> = []
 afterEach(async () => { const errors: unknown[] = []; for (const close of cleanup.splice(0).reverse()) try { await close() } catch (error) { errors.push(error) }; vi.restoreAllMocks(); vi.unstubAllEnvs(); if (errors.length) throw new AggregateError(errors) })
-afterEach(() => { noSpace.file = ''; noSpace.failures = 0 })
+afterEach(() => { noSpace.file = ''; noSpace.failures = 0; noSpace.blocked = false })
 async function settled(client: unknown) {
   const core = client as { inputWaitingRecipients: Map<string, { pending: Promise<void> }> }
   for (;;) { const entries = [...core.inputWaitingRecipients.values()]; if (!entries.length) return; await Promise.all(entries.map(value => value.pending)) }
@@ -76,6 +76,32 @@ it('recovers first input storage through the hosted SDK used by Desktop and Mobi
     key: f.key, ref: { waitGeneration: 1 }, status: 'terminal-confirmed'
   })
   expect(f.inner.kernel.input).toHaveBeenCalledTimes(1)
+})
+
+it('keeps a controlled message on its hosted owner after the first durable acknowledgement is unavailable', async () => {
+  const f = await fixture()
+  await f.queue.readJournal()
+  const operationId = 'hosted-original-message', messageId = 'hosted-message'
+  const envelope = { schema: 'agentmux.a2a.v1' as const, operationId, messageId, createdAt: Date.now(),
+    sender: { kind: 'human' as const, principal: 'local-cli' as const }, recipient: { kind: 'agent-session' as const, agentSessionId: 'recipient' },
+    senderSessionId: null, senderRunId: null, recipientSessionId: 'recipient', recipientRunId: f.input.expectedRun.runId,
+    threadId: messageId, correlationId: messageId, replyTo: null, workspaceId: null, body: 'Original hosted message' }
+  const append = f.queue.append.bind(f.queue)
+  vi.spyOn(f.queue, 'append').mockImplementationOnce(async (...args) => {
+    noSpace.file = f.queue.path; noSpace.blocked = true
+    return await append(...args)
+  })
+  const result = await f.hosted.submitAgentMessage({ agentSessionId: 'recipient', envelope, execution: 'immediate',
+    admissionIntent: { kind: 'manual-actor', expectedRun: f.input.expectedRun } })
+  expect(result).toMatchObject({ key: { kind: 'message', messageId }, originalControlOperationId: operationId,
+    persistence: 'observed', observation: 'owned', ref: { waitGeneration: 1 } })
+  expect(f.inner.kernel.input).not.toHaveBeenCalled()
+  await f.hosted.dispose()
+  noSpace.file = ''; noSpace.blocked = false
+  await vi.waitFor(() => expect(f.inner.kernel.input).toHaveBeenCalledTimes(1), { interval: 20, timeout: 3_000 })
+  expect((await f.rpc.call('agent.input.inspect', { kind: 'message-control', originalControlOperationId: operationId })).input)
+    .toMatchObject({ key: { kind: 'message', messageId }, persistence: 'confirmed', status: 'terminal-confirmed' })
+  expect((await f.queue.readJournal()).filter(record => record.kind === 'message')).toHaveLength(1)
 })
 
 it.each(['sdk', 'hosted', 'cli'] as const)('continues an original frozen PTY gate once through %s without selecting another Provider carrier', async route => {
