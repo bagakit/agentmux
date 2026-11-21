@@ -50,6 +50,10 @@ export const supportedExamples = {
     },
     styles: [fieldStyles, actionStyles, semanticIcons, './styles/inline-rename-field.css', './styles/notice.css']
   },
+  chooser: {
+    entries: { './widgets/search-choice': 'widgets/search-choice/index.tsx' },
+    styles: [fieldStyles, semanticIcons, './widgets/search-choice/styles.css']
+  },
   locations: {
     entries: { './patterns/agent-work-location': 'patterns/agent-work-location.tsx' },
     styles: [semanticIcons, './patterns/agent-work-location.css']

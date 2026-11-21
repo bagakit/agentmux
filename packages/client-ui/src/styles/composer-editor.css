@@ -1,5 +1,5 @@
 @import './composer-choice-reading.css';
-@import './search-choice.css';
+@import '../widgets/search-choice/styles.css';
 /**
  * Composer——Agent 那格底部的输入条。
  *

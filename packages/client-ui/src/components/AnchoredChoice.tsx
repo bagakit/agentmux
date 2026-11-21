@@ -44,7 +44,7 @@ export function AnchoredChoice({ open, onOpenChange, trigger, label, placement =
       if (current && generation === revision) {
         if (ready && position.middlewareData.hide?.referenceHidden) { change.current(false); return }
         Object.assign(panel.style, { left: position.x + 'px', top: position.y + 'px', visibility: 'visible' })
-        if (!ready) { ready = true; placed.current?.() }
+        if (!ready) { ready = true; panel.dataset.choicePlaced = ''; placed.current?.() }
       }
     }
     const stop = autoUpdate(original, panel, () => { void update() })

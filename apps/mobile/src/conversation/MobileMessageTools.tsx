@@ -4,7 +4,7 @@ import type { AgentPostureControl } from '@agentmux/core'
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { ComposerLayoutToggle, type ComposerToolPhase } from '@agentmux/client-ui/components/ComposerLayoutToggle'
-import { SearchChoiceDialog } from '@agentmux/client-ui/components/SearchChoiceDialog'
+import { SearchChoiceDialog, SearchChoiceOption } from '@agentmux/client-ui/widgets/search-choice'
 import * as DropdownMenu from '@agentmux/client-ui/components/HoverDropdownMenu'
 
 export function MobilePosturePicker({ control, disabled, onSet }: {
@@ -50,7 +50,7 @@ export function MobileCommandPicker({ commands, disabled, onSelect, onOpenChange
   useEffect(() => { onOpenChange?.(open); return () => onOpenChange?.(false) }, [open, onOpenChange])
   return <span className="mobile-command-picker">
     <SearchChoiceDialog open={open && !disabled} onOpenChange={setOpen} label="Commands" searchLabel="查找命令" clearLabel="清除命令查询"
-      className="mobile-posture-menu mobile-command-menu" trigger={<button type="button" className="composer-tool" disabled={disabled}
+      className="mobile-command-menu" trigger={<button type="button" className="composer-tool" disabled={disabled}
         aria-label="Choose a command" title="Choose a command">
         <SemanticIcon name="object.subcommand" size={14} /><span className="composer-tool__label">Commands</span>
       </button>}>
@@ -70,11 +70,11 @@ export function MobileCommandPicker({ commands, disabled, onSelect, onOpenChange
           <div className="mobile-command-menu__list">
             {[...groups].map(([group, items]) => <div className="composer__suggestion-group" role="group" aria-label={group || 'Commands'} key={group}>
               {groups.size > 1 && <h4>{group || 'Commands'}</h4>}
-              {items.map(item => <button key={item.id ?? item.text} type="button" data-choice className="mobile-posture-menu__item"
+              {items.map(item => <SearchChoiceOption key={item.id ?? item.text}  className="mobile-posture-menu__item"
                 title={item.description} onClick={() => choose(() => onSelect(item))}>
                 <strong>{item.label ?? item.text}</strong>
                 {item.description && <small>{item.description}</small>}
-              </button>)}
+              </SearchChoiceOption>)}
             </div>)}
             {!loading && !issue && !matching.length && <p className="mobile-command-menu__empty" role="status">
               {commands.length ? '无匹配命令' : '当前对话没有可用命令，可以继续输入。'}

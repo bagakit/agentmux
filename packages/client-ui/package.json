@@ -84,6 +84,12 @@
     "./styles/semantic-icons.css": "./src/styles/semantic-icons.css",
     "./styles/inline-rename-field.css": "./src/styles/inline-rename-field.css",
     "./styles/notice.css": "./src/styles/notice.css",
+    "./widgets/search-choice": {
+      "types": "./src/widgets/search-choice/index.tsx",
+      "browser": "./src/widgets/search-choice/index.tsx",
+      "import": "./dist/widgets/search-choice/index.js"
+    },
+    "./widgets/search-choice/styles.css": "./src/widgets/search-choice/styles.css",
     "./patterns/agent-work-location": {
       "types": "./src/patterns/agent-work-location.tsx",
       "browser": "./src/patterns/agent-work-location.tsx",
@@ -457,11 +463,6 @@
       "types": "./src/components/RovingToolbar.tsx",
       "browser": "./src/components/RovingToolbar.tsx",
       "import": "./dist/components/RovingToolbar.js"
-    },
-    "./components/SearchChoiceDialog": {
-      "types": "./src/components/SearchChoiceDialog.tsx",
-      "browser": "./src/components/SearchChoiceDialog.tsx",
-      "import": "./dist/components/SearchChoiceDialog.js"
     },
     "./components/SelectionField": {
       "types": "./src/components/SelectionField.tsx",
@@ -1033,7 +1034,6 @@
     "./styles/note-rich-content.css": "./src/styles/note-rich-content.css",
     "./styles/note-static-markup.css": "./src/styles/note-static-markup.css",
     "./styles/reading-find.css": "./src/styles/reading-find.css",
-    "./styles/search-choice.css": "./src/styles/search-choice.css",
     "./styles/selection-field.css": "./src/styles/selection-field.css",
     "./styles/theme-transition.css": "./src/styles/theme-transition.css",
     "./styles/workflow-observation.css": "./src/styles/workflow-observation.css",

@@ -5,7 +5,7 @@ import type { MobileConversationClient } from './mobile-conversation-client'
 import type { ComposerSuggestion } from '@agentmux/client-ui/components/AgentComposer'
 import { encodeSemanticReference, semanticReferenceKind, semanticReferenceLabel } from '@agentmux/client-ui/composer-semantic-reference'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
-import { SearchChoiceDialog } from '@agentmux/client-ui/components/SearchChoiceDialog'
+import { SearchChoiceDialog, SearchChoiceOption } from '@agentmux/client-ui/widgets/search-choice'
 
 /** A demand-driven reader of the original Session's public skill discovery. */
 export function MobileSkillsPicker({ client, session, agentSessionId, scope, connected, visible, onSelect }: {
@@ -41,7 +41,7 @@ export function MobileSkillsPicker({ client, session, agentSessionId, scope, con
   }, [client, session?.agentSessionId, session?.hostId, session?.providerId, session?.workspacePath, agentSessionId, scope, connected, visible, open, retry])
   const own = reading.client === client && reading.scope === scope ? reading : null
   return <SearchChoiceDialog open={open && visible} onOpenChange={setOpen} label="Skills" searchLabel="查找 Skills" clearLabel="清除 Skills 查询"
-    className="mobile-posture-menu mobile-command-menu" trigger={<button type="button" className="composer-tool" aria-label="选择 Skill">
+    className="mobile-command-menu" trigger={<button type="button" className="composer-tool" aria-label="选择 Skill">
       <SemanticIcon name="object.skill" size={14} /><span className="composer-tool__label">Skills</span>
     </button>}>
       {(query, choose) => {
@@ -50,13 +50,12 @@ export function MobileSkillsPicker({ client, session, agentSessionId, scope, con
           {own?.issue && <MobileNotice identity={[own.issue]} className="mobile-command-menu__empty" role="status">{own.issue}
             <button type="button" onClick={() => setRetry(value => value + 1)}>重试读取 Skills</button>
           </MobileNotice>}
-          <div className="mobile-command-menu__list">{matching.map(skill => <button key={skill.source + ':' + skill.path}
-            type="button" data-choice className="mobile-posture-menu__item" onClick={() => choose(() => {
+          <div className="mobile-command-menu__list">{matching.map(skill => <SearchChoiceOption key={skill.source + ':' + skill.path}  className="mobile-posture-menu__item" onClick={() => choose(() => {
               const kind = semanticReferenceKind(skill.path), token = '$' + skill.name
               onSelect({ id: 'skill:' + skill.source + ':' + skill.path, text: token, label: skill.name, description: skill.description,
                 insertText: encodeSemanticReference({ token, label: semanticReferenceLabel(skill.name), kind,
                   reference: kind === 'subcommand' ? skill.path : '@' + skill.path }) })
-            })}><strong>{skill.name}</strong><small>{skill.description || skill.path}</small></button>)}</div>
+            })}><strong>{skill.name}</strong><small>{skill.description || skill.path}</small></SearchChoiceOption>)}</div>
           {!own || own.loading ? <p className="mobile-command-menu__empty" role="status">正在读取工作区 Skills…</p>
             : !own.issue && !matching.length && <p className="mobile-command-menu__empty" role="status">
               {query ? '无匹配 Skill' : '这个 Agent 没有可用的 Skill'}

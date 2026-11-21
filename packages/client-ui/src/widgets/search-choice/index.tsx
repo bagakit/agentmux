@@ -1,9 +1,9 @@
 import { cloneElement, useEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from 'react'
-import { AnchoredChoice } from './AnchoredChoice.js'
-import { TextInput } from '../input/TextInput.js'
-import { SemanticIcon } from '../theme/semantic-icon.js'
-import { focusChoice } from '../lib/choice-focus.js'
-import { isImeOwnedKeyboardEvent } from '../lib/ime-keyboard-event.js'
+import { AnchoredChoice } from '../../components/AnchoredChoice.js'
+import { TextInput } from '../../input/TextInput.js'
+import { SemanticIcon } from '../../theme/semantic-icon.js'
+import { focusChoice } from '../../lib/choice-focus.js'
+import { isImeOwnedKeyboardEvent } from '../../lib/ime-keyboard-event.js'
 
 /** A query and explicit actions in a named panel. The caller owns candidates and results. */
 export function SearchChoiceDialog({ open: controlled, onOpenChange, label, searchLabel, clearLabel, trigger,
@@ -82,7 +82,7 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
       }
     }
   })} surface={{
-    className: ('composer-menu--search ' + className).trim(),
+    className: ('search-choice ' + className).trim(),
     onOpenAutoFocus: event => { event.preventDefault(); if (!preview.current) enterSearch() },
     onCloseAutoFocus: event => { if (preview.current || selected.current) event.preventDefault() },
     onEscapeKeyDown: event => { if (isImeOwnedKeyboardEvent(event)) event.preventDefault() },
@@ -100,12 +100,17 @@ export function SearchChoiceDialog({ open: controlled, onOpenChange, label, sear
       } else if (focusChoice(event.nativeEvent, choices)) event.preventDefault()
     }
   }}>
-    <div className="composer-menu__search">
+    <div className="search-choice__search">
       <TextInput ref={input} value={query} placeholder={searchLabel + '…'} aria-label={searchLabel}
         onChange={event => setQuery(event.currentTarget.value)} />
-      {query ? <button type="button" className="composer-menu__clear" aria-label={clearLabel}
+      {query ? <button type="button" className="search-choice__clear" aria-label={clearLabel}
         onClick={() => { setQuery(''); enterSearch() }}><SemanticIcon name="action.close" size={12} /></button> : null}
     </div>
-    {open && <div className="composer-menu__results">{children(query.trim().toLocaleLowerCase(), choose)}</div>}
+    {open && <div className="search-choice__results">{children(query.trim().toLocaleLowerCase(), choose)}</div>}
   </AnchoredChoice>
+}
+
+/** Choosing invokes the caller's explicit action through a native button. */
+export function SearchChoiceOption({ className, ...props }: Omit<ComponentPropsWithoutRef<'button'>, 'type'>) {
+  return <button {...props} type="button" data-choice className={className ? 'search-choice__item ' + className : 'search-choice__item'} />
 }
