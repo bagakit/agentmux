@@ -35,6 +35,11 @@ fields. Quota windows and context usage are independent; missing information is 
 or explicitly unsupported, never an inferred subscription or balance.
 Information inspection refreshes account information independently of configuration;
 its configuration field is the retained projection, not another model-directory query.
+When an original managed thread supports native Goals, the same information inspection
+reports `snapshot.nativeGoal` with its own observation time, objective, native status and
+token budget and usage. A confirmed empty thread Goal reports `goal: null`. A field issue
+marks the latest Goal read unavailable and any retained Goal as a previous sample.
+AgentMux Goal actions and evidence continue to use the separate `goal` module.
 
 For session configuration, agent configuration inspect returns the original Provider's
 native options and revision. The unique select option with category=model defines runtime
