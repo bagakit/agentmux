@@ -153,7 +153,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
     } catch { /* Diagnostic setup cannot prevent the original reader from starting. */ }
     const note = (event: ConversationDiagnosticEvent) => recorder?.record(event)
     const flush = (trigger: 'progress' | 'held' | 'failure' | 'recovered' | 'release') => recorder?.flush(trigger)
-    let attempts = 0, watches = 0
+    let attempts = 0, watches = 0, sampledInvalidations = 0
     let currentIntent = 0, sourceNotice: Error | null = null
     let firstViewWatch: { viewId: string; controller: AbortController } | null = null
     const retireFirstViewWatch = (replacementViewId: string) => {
@@ -186,7 +186,9 @@ export function useConversationView(client: ConversationViewClient | null, refer
         publishedDeferral = next; flush('progress')
       }
     }
-    const canYieldBackfill = () => Boolean(current.inFlight && current.attempt?.background &&
+    // The initial read/watch handoff needs a catch-up read even when no source
+    // moved. Only an actual invalidation can preempt an in-flight older page.
+    const canYieldBackfill = () => Boolean(current.inFlight && current.attempt?.background && current.invalidations > sampledInvalidations &&
       !current.historical && !current.held && !current.snapshot?.window.anchor &&
       current.snapshot?.scope.sources.some(source => source.kind === 'native'))
     const schedule = () => {
@@ -433,6 +435,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
       flush('progress')
       setState(value => ({ ...value, loading: true, operation: kind, sourceRead }))
       if (kind === 'changes' || kind === 'latest') current.dirty = false
+      if (kind === 'changes' || kind === 'latest' || kind === 'reopen') sampledInvalidations = current.invalidations
       const pending = (async () => {
         let complete: ConversationWindowSnapshot | null = null
         let reopenExpired = false
@@ -443,39 +446,42 @@ export function useConversationView(client: ConversationViewClient | null, refer
         const releaseComplete = () => {
           releaseResponse?.(); releaseResponse = undefined
         }
+        const discoverCurrent = kind === 'latest' && !request.nativeSource && !request.record && !request.anchor
+        const openCurrentSource = (): CurrentSourceObservation => {
+          // The original current observation owns discovery, including a
+          // confirmed locator that could not yet be saved. Keep it alive
+          // through this same consumer's current read→view-watch handoff.
+          const sourceController = new AbortController()
+          const sourceSignal = AbortSignal.any([sourceController.signal, signal])
+          const abortSource = () => sourceController.abort(requestSignal.reason)
+          const detachFromRead = () => requestSignal.removeEventListener('abort', abortSource)
+          let sourceHandle: ConversationObservationHandle | undefined
+          requestSignal.addEventListener('abort', abortSource, { once: true })
+          const ready = awaitObservation(client.observeConversation({ ...ref, ...(inputProjection ? { inputProjection } : {}) }, observation => {
+            if (!isCurrent()) return
+            if (observation.kind === 'unavailable') reportObservationError(Object.assign(new Error(observation.message), { code: observation.code }))
+            else current.dirty = true
+          }, { signal: sourceSignal }), sourceSignal).then(handle => {
+            if (sourceSignal.aborted) { handle.dispose(); return undefined }
+            sourceHandle = handle
+            return handle
+          }, error => {
+            // Observation uncertainty cannot take away retained saved reads.
+            if (isCurrent()) reportObservationError(errorOf(error))
+            return undefined
+          })
+          return { ready, intent: currentIntent, detachFromRead, dispose: () => {
+            detachFromRead()
+            if (sourceHandle) sourceHandle.dispose()
+            else sourceController.abort()
+          } }
+        }
         try {
-          if (kind === 'latest' && !request.nativeSource && !request.record && !request.anchor) {
-            // The original current observation owns discovery, including a
-            // confirmed locator that could not yet be saved. Keep it alive
-            // through this same consumer's current read→view-watch handoff.
-            const sourceController = new AbortController()
-            const sourceSignal = AbortSignal.any([sourceController.signal, signal])
-            const abortSource = () => sourceController.abort(requestSignal.reason)
-            const detachFromRead = () => requestSignal.removeEventListener('abort', abortSource)
-            let sourceHandle: ConversationObservationHandle | undefined
-            requestSignal.addEventListener('abort', abortSource, { once: true })
-            const ready = awaitObservation(client.observeConversation({ ...ref, ...(inputProjection ? { inputProjection } : {}) }, observation => {
-              if (!isCurrent()) return
-              if (observation.kind === 'unavailable') reportObservationError(Object.assign(new Error(observation.message), { code: observation.code }))
-              else current.dirty = true
-            }, { signal: sourceSignal }), sourceSignal).then(handle => {
-              if (sourceSignal.aborted) { handle.dispose(); return undefined }
-              sourceHandle = handle
-              return handle
-            }, error => {
-              // Observation uncertainty cannot take away retained saved reads.
-              if (isCurrent()) reportObservationError(errorOf(error))
-              return undefined
-            })
-            currentSource = { ready, intent: currentIntent, detachFromRead, dispose: () => {
-              detachFromRead()
-              if (sourceHandle) sourceHandle.dispose()
-              else sourceController.abort()
-            } }
-            // Explicit Current can choose a newly discovered source. The
-            // first legal saved page is independent of that discovery.
-            const observedCurrent = prior ? await ready : undefined
-            const source = prior ? observedNativeSource(observedCurrent, prior) : undefined
+          if (discoverCurrent && prior) {
+            // Explicit Current may select another verified source. Fresh reads
+            // start with the saved page and discover after accepting it.
+            currentSource = openCurrentSource()
+            const source = observedNativeSource(await currentSource.ready, prior)
             if (source) request.nativeSource = { providerId: source.providerId, nativeSessionId: source.nativeSessionId }
             if (!isCurrent()) return
           }
@@ -609,7 +615,7 @@ export function useConversationView(client: ConversationViewClient | null, refer
           // The first watch follows the accepted view while reading may advance its pages.
           // Keep the original source witness through the handoff, independent of later reads.
           if (publishBeforeWatch) {
-            const originalSource = currentSource ?? supplement?.source
+            const originalSource = currentSource ?? supplement?.source ?? (discoverCurrent ? openCurrentSource() : undefined)
             currentSource = undefined
             supplement?.transfer()
             originalSource?.detachFromRead()
