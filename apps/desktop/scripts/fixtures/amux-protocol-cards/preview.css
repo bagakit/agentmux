@@ -1,3 +1,2 @@
 .protocol-capture .message-wrapper-preview__reading { position: relative; }
-.protocol-capture[data-scene='settings'] > .message-wrapper-preview__reading { overflow: hidden; }
-.protocol-capture .settings-page { position: absolute; inset: 0; }
+.protocol-capture[data-scene='reference'] > .message-wrapper-preview__reading { display: flex; overflow: hidden; }

@@ -4,7 +4,7 @@ import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
 import { ActivityView } from '../../../src/renderer/src/components/ActivityView'
 import { DesktopClientUiProvider } from '../../../src/renderer/src/components/DesktopClientUiProvider'
-import { SettingsPanel } from '../../../src/renderer/src/components/SettingsPanel'
+import { AmuxProtocolReference } from '../../../src/renderer/src/components/documentation/AmuxProtocolReference'
 import { api } from '../../../src/renderer/src/lib/api'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { MobileConversationSurface } from '../../../../mobile/src/conversation/MobileConversationSurface'
@@ -40,7 +40,7 @@ const client = { ...reader, agentSession: () => current().session, agentSessions
 const platform = { ...createBrowserPlatform(), copyText: async (text: string) => { copies.push(text); return true } }
 
 function Scene() {
-  const [mode, setMode] = useState('settings'), [group, setGroup] = useState('markers'), [revision, setRevision] = useState(0)
+  const [mode, setMode] = useState('reference'), [group, setGroup] = useState('markers'), [revision, setRevision] = useState(0)
   const [draft, setDraft] = useState('Keep the original reply draft.')
   Object.assign(window, { protocolCapture: { data, copies, controls, reads, ready: true,
     mode: setMode, group: (next: string) => { selected = next; setGroup(next) }, update: () => setRevision(value => value + 1),
@@ -48,7 +48,7 @@ function Scene() {
   return <main className="message-wrapper-preview protocol-capture" data-scene={mode} data-revision={revision}>
     <header><strong>amux protocols</strong><span>Current source · read-only examples</span></header>
     <div className="message-wrapper-preview__reading">
-      {mode === 'settings' ? <DesktopClientUiProvider><SettingsPanel initialSection="amux-protocols" onClose={() => {}} /></DesktopClientUiProvider>
+      {mode === 'reference' ? <DesktopClientUiProvider><AmuxProtocolReference active /></DesktopClientUiProvider>
         : mode === 'mobile' ? <MobileConversationSurface key={group} client={client} agentSessionId="reader"
           connection={{ state: 'connected', message: 'Private source reading sample' }} platform={platform} />
           : <DesktopClientUiProvider><ActivityView key={group} sessionId="reader" executionHostId="local" items={[]} capability="complete-events"

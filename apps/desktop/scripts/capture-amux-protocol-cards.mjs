@@ -8,6 +8,7 @@ import { join, relative, resolve } from 'node:path'
 import { runProbeProcess, stopProbeProcesses } from './probe-process.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
+const conversationOnly = process.argv.includes('--conversation')
 const fixture = join(root, 'apps/desktop/scripts/fixtures/amux-protocol-cards')
 const require = createRequire(join(root, 'apps/desktop/package.json'))
 const { createServer, loadConfigFromFile } = require('vite')
@@ -18,7 +19,7 @@ const evidence = await mkdtemp(join(root, '.tmp/amux-protocol-cards/visual-'))
 const temporary = await mkdtemp(join(tmpdir(), 'amux-protocol-source-'))
 const receipt = { schema: 'agentmux.amux-protocol-capture.v1', passed: false, captureOnly: true,
   aestheticReview: 'not-performed', buildPerformed: false, distWritten: false, sources: {}, images: [],
-  boundary: 'Vite development transforms of current source, private Electron, actual SettingsPanel, ActivityView and MobileConversationSurface. Source Core/Claude/FileStore originals; controlled read transport and outer reply draft. No Native process, model, user App/Run, physical phone, installation or recovery qualification.' }
+  boundary: 'Vite development transforms of current source and private Electron. ActivityView, MobileConversationSurface and the optional Documentation reference use original Core/Claude/FileStore records with controlled read transport and reply draft. No Native process, model, user App/Run, physical phone, installation or recovery qualification.' }
 let server
 function bind(file) {
   const key = relative(root, file), digest = hash(readFileSync(file))
@@ -67,7 +68,7 @@ try {
   const address = server.httpServer.address()
   assert.ok(address && typeof address === 'object')
   const log = [], env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
-  receipt.process = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), `http://127.0.0.1:${address.port}/`, temporary, evidence],
+  receipt.process = await runProbeProcess(require('electron'), [join(fixture, 'main.cjs'), `http://127.0.0.1:${address.port}/`, temporary, evidence, ...(conversationOnly ? ['--conversation'] : [])],
     { cwd: root, temporaryRoot: temporary, env, timeoutMs: 150000, onLine: line => log.push(line) })
   await writeFile(join(evidence, 'electron.log'), log.join('\n'))
   const actual = JSON.parse(await readFile(join(evidence, 'actual.json'), 'utf8'))
@@ -80,7 +81,7 @@ try {
   for (const image of actual.frames) receipt.images.push({ ...image, sha256: hash(await readFile(join(evidence, image.file))) })
   assert.ok(receipt.images.length > 0)
   for (const file of ['packages/client-ui/src/styles/conversation-protocol.css', 'packages/client-ui/src/styles/conversation-message.css',
-    'apps/desktop/src/renderer/src/styles/surfaces.css', 'apps/desktop/src/renderer/src/styles/settings-amux-protocols.css']) assert.ok(receipt.sources[file], 'Actual CSS was not observed: ' + file)
+    'apps/desktop/src/renderer/src/styles/surfaces.css', 'apps/desktop/src/renderer/src/components/documentation/amux-protocol-reference.css']) assert.ok(receipt.sources[file], 'Actual CSS was not observed: ' + file)
   for (const [file, digest] of Object.entries(receipt.sources)) assert.equal(hash(await readFile(join(root, file))), digest, 'Capture candidate changed: ' + file)
   receipt.passed = true
 } catch (error) {

@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises'), path = require('node:path')
 const { app, BrowserWindow } = require('electron')
 const [url, temporary, evidence] = process.argv.slice(2)
+const conversationOnly = process.argv.includes('--conversation')
 app.setPath('userData', path.join(temporary, 'user-data'))
 app.setPath('sessionData', path.join(temporary, 'session-data'))
 const result = { passed: false, captureOnly: true, aestheticReview: 'not-performed', frames: [], operations: [], errors: [], console: [] }
@@ -28,6 +29,12 @@ app.whenReady().then(async () => {
     window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...position })
     await settle()
   }
+  const key = async (selector, keyCode = 'Enter') => {
+    await read(selector => document.querySelector(selector).focus(), selector)
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode })
+    if (keyCode === 'Enter') window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' })
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode })
+  }
   const appearance = async (theme, width) => {
     window.setContentSize(width, 1000)
     await read(theme => window.protocolCapture.appearance(theme), theme)
@@ -43,15 +50,59 @@ app.whenReady().then(async () => {
       background: getComputedStyle(document.querySelector('[data-scene]')).backgroundColor })) })
   }
   const search = async text => {
-    await click('[aria-label="Search settings"]')
-    await read(() => document.querySelector('[aria-label="Search settings"]').select())
+    await click('[data-documentation-search]')
+    await read(() => document.querySelector('[data-documentation-search]').select())
     window.webContents.insertText(text)
-    await until(() => document.querySelector('.settings-content__header h2')?.textContent === 'Search results')
+    await until(() => document.querySelector('.amux-protocols__count')?.textContent.includes(' of '))
   }
   const mode = async (value, group) => {
     await read((value, group) => { if (group) window.protocolCapture.group(group); window.protocolCapture.mode(value) }, value, group)
     await until(value => document.querySelector('[data-scene]')?.dataset.scene === value, value)
-    if (value !== 'settings') await until(group => document.querySelectorAll('.conversation-protocol').length === (group === 'markers' ? 3 : group === 'answers' ? 1 : 2), group)
+    if (value !== 'reference') await until(group => document.querySelectorAll('.conversation-protocol').length === group.count,
+      { count: { markers: 3, answers: 1, collaboration: 2, events: 5 }[group] })
+  }
+  const context = '.log-turn__declared-context'
+  const contextSummary = `${context} > summary`
+  const disclosureSize = selector => read(selector => Number.parseFloat(getComputedStyle(document.querySelector(selector), '::details-content').blockSize), selector)
+  const settledDisclosure = (selector, tail) => until(({ selector, tail }) => {
+    const disclosure = document.querySelector(selector), last = disclosure?.querySelector(tail)
+    return disclosure?.open && last && getComputedStyle(disclosure, '::details-content').opacity === '1' &&
+      last.getBoundingClientRect().bottom <= disclosure.getBoundingClientRect().bottom + 1
+  }, { selector, tail })
+  const sampleMotion = async selector => {
+    await read(selector => {
+      const details = document.querySelector(selector), started = performance.now()
+      window.protocolSizes = []
+      const sample = time => {
+        const elapsed = time - started
+        window.protocolSizes.push({ elapsed, size: Number.parseFloat(getComputedStyle(details, '::details-content').blockSize) })
+        if (elapsed < 260) requestAnimationFrame(sample)
+      }
+      requestAnimationFrame(sample)
+    }, selector)
+    await key(`${selector} > summary`)
+    await until(() => window.protocolSizes.at(-1)?.elapsed >= 260)
+    return read(() => window.protocolSizes)
+  }
+  const captureMotion = async (selector, full, name) => {
+    const devtools = window.webContents.debugger
+    // The native pseudo-element does not emit DOM transition events. Slow the actual CSS
+    // timeline only for the screenshot. The separate frame sample uses normal playback.
+    await devtools.sendCommand('Animation.setPlaybackRate', { playbackRate: .1 })
+    try {
+      await key(`${selector} > summary`)
+      await until(({ selector, full }) => {
+        const size = Number.parseFloat(getComputedStyle(document.querySelector(selector), '::details-content').blockSize)
+        return size > full * .24 && size < full * .7
+      }, { selector, full })
+      await devtools.sendCommand('Animation.setPlaybackRate', { playbackRate: 0 })
+      const intermediate = await disclosureSize(selector)
+      assert.ok(intermediate > 0 && intermediate < full, `${name}: ${intermediate} of ${full}`)
+      await frame(name)
+      return intermediate
+    } finally {
+      await devtools.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 })
+    }
   }
   window.webContents.on('console-message', event => {
     result.console.push({ level: event.level, message: event.message })
@@ -63,46 +114,25 @@ app.whenReady().then(async () => {
     await until(() => window.protocolCapture?.ready && document.querySelectorAll('.amux-protocols__row').length === window.protocolCapture.data.catalogCount)
     await read(() => document.fonts.ready)
     assert.equal(await read(() => document.querySelectorAll('[data-protocol-example]').length), 0)
-    await appearance('dark', 1080); await frame('settings-wide-dark.png')
-    await appearance('light', 332); await search('A2A')
-    await frame('settings-narrow-light-search.png')
-    await click('[data-settings-search-result="amux-protocols:a2a"]')
-    await until(() => document.activeElement?.getAttribute('data-settings-field') === 'a2a')
-    await click('[data-settings-field="a2a"] > summary')
-    await shown('[data-protocol-example="a2a"]')
-    await frame('settings-narrow-light-expanded.png')
-    await appearance('light', 1080); await search('generic')
-    await click('[data-settings-search-result="amux-protocols:generic"]')
-    await click('[data-settings-field="generic"] > summary')
-    await shown('[data-protocol-example="generic"]')
-    await frame('settings-wide-light-generic.png')
-    await click('[data-settings-field="generic"] .amux-protocols__wire > summary')
-    await until(() => document.querySelector('[data-settings-field="generic"] .amux-protocols__wire').open)
-    assert.equal(await read(() => document.querySelector('[data-settings-field="generic"] .amux-protocols__wire pre').textContent ===
-      window.protocolCapture.data.catalog.find(entry => entry.id === 'generic').examples[0].wire), true)
-    await shown('[data-settings-field="generic"] .amux-protocols__wire')
-    await frame('settings-wide-light-original-wire.png')
-    await appearance('dark', 332)
-    assert.equal(await read(() => document.querySelector('[data-settings-field="generic"] .amux-protocols__wire').open), true)
-    await shown('[data-settings-field="generic"] .amux-protocols__wire')
-    await frame('settings-narrow-dark-original-wire.png')
-    result.operations.push({ scene: 'settings-wire', originalWireExpanded: true, originalWireExact: true,
-      originalWire: await read(() => document.querySelector('[data-settings-field="generic"] .amux-protocols__wire pre').textContent) })
-    await appearance('dark', 332); await search('Browser context')
-    await click('[data-settings-search-result="amux-protocols:browser"]')
-    await click('[data-settings-field="browser"] > summary')
-    await shown('[data-protocol-example="browser"]')
-    await frame('settings-narrow-dark-browser.png')
-    result.operations.push({ scene: 'settings', realDirectory: true, initiallyLazy: true, trustedSearchAndExpand: true, preciseTarget: true })
+    if (!conversationOnly) {
+      await appearance('dark', 1080); await frame('reference-wide-dark.png')
+      await appearance('light', 332); await search('generic')
+      await click('[data-protocol-entry="generic"] > summary')
+      await shown('[data-protocol-example="generic"]')
+      assert.equal(await read(() => document.querySelector('[data-protocol-entry="generic"] .amux-protocols__wire pre').textContent ===
+        window.protocolCapture.data.catalog.find(entry => entry.id === 'generic').examples[0].wire), true)
+      await frame('reference-narrow-light-generic.png')
+      result.operations.push({ scene: 'reference', initiallyLazy: true, searchAndExpand: true, originalWireExact: true })
+    }
 
     await mode('desktop', 'markers'); await appearance('dark', 1080)
     await shown('[data-protocol-kind="generic"]')
     await frame('desktop-wide-dark-markers.png')
-    await read(() => document.querySelector('[data-protocol-kind="generic"] .conversation-protocol__original > summary').focus())
-    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' })
-    window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' })
-    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' })
-    await until(() => document.querySelector('[data-protocol-kind="generic"] .conversation-protocol__original').open)
+    const original = '[data-protocol-kind="generic"] .conversation-protocol__original'
+    assert.equal(await read(selector => document.querySelector(selector).querySelector('dd').checkVisibility({ contentVisibilityAuto: true }), original), false)
+    await key(`${original} > summary`)
+    await until(selector => document.querySelector(selector).open, original)
+    await until(selector => document.querySelector(selector).querySelector('dd').checkVisibility({ contentVisibilityAuto: true }), original)
     await read(() => document.querySelector('[data-protocol-kind="generic"]').closest('.log-turn').querySelector('[aria-label="Copy message"]').click())
     await until(() => window.protocolCapture.copies.at(-1) === window.protocolCapture.data.groups.markers.wires[0])
     await read(() => { document.querySelector('[data-protocol-kind="generic"] .conversation-protocol__original').open = false })
@@ -122,9 +152,49 @@ app.whenReady().then(async () => {
     await frame('desktop-narrow-light-markers.png')
     result.operations.push({ scene: 'desktop-markers', originalCopy: true, keyboardDisclosure: true, originalNodeAndRange: true, controlledReplyDraftPreserved: true })
 
-    await mode('desktop', 'collaboration'); await appearance('light', 1080)
-    await shown('.log-turn__declared-context')
-    await frame('desktop-wide-light-collaboration.png')
+    await mode('desktop', 'collaboration'); await appearance('dark', 1080)
+    await shown('.log-turn__text:has(.log-turn__declared-context)')
+    assert.equal(await read(selector => {
+      const details = document.querySelector(selector), paragraph = details.parentElement.querySelector('.md-paragraph')
+      const summary = details.querySelector('summary')
+      return paragraph.compareDocumentPosition(details) === Node.DOCUMENT_POSITION_FOLLOWING &&
+        summary.getBoundingClientRect().width < details.parentElement.getBoundingClientRect().width
+    }, context), true)
+    await frame('desktop-wide-dark-collaboration.png')
+    window.webContents.debugger.attach('1.3')
+    await window.webContents.debugger.sendCommand('Performance.enable')
+    await window.webContents.debugger.sendCommand('Animation.enable')
+    const before = await window.webContents.debugger.sendCommand('Performance.getMetrics')
+    const opening = await sampleMotion(context), full = opening.at(-1).size
+    const closing = await sampleMotion(context)
+    const after = await window.webContents.debugger.sendCommand('Performance.getMetrics')
+    assert.ok(full > 0 && closing.at(-1).size === 0)
+    for (const samples of [opening, closing]) assert.ok(samples.filter(sample => sample.size > 0 && sample.size < full).length >= 2, JSON.stringify(samples))
+    const openingFrame = await captureMotion(context, full, 'desktop-wide-dark-opening.png')
+    await until(({ selector, full }) => Number.parseFloat(getComputedStyle(document.querySelector(selector), '::details-content').blockSize) === full,
+      { selector: context, full })
+    await frame('desktop-wide-dark-open.png')
+    const closingFrame = await captureMotion(context, full, 'desktop-wide-dark-closing.png')
+    await until(selector => Number.parseFloat(getComputedStyle(document.querySelector(selector), '::details-content').blockSize) === 0, context)
+    const metrics = Object.fromEntries(after.metrics.filter(metric => ['LayoutCount', 'RecalcStyleCount', 'LayoutDuration', 'RecalcStyleDuration'].includes(metric.name))
+      .map(metric => [metric.name, metric.value - before.metrics.find(previous => previous.name === metric.name).value]))
+    result.operations.push({ scene: 'native-details-motion', full, opening, closing, metrics, openingFrame, closingFrame, browser: process.versions.chrome })
+    await appearance('light', 332)
+    await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+    await until(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
+    await key(contextSummary)
+    await until(selector => document.querySelector(selector).open, context)
+    assert.ok(await disclosureSize(context) > 0)
+    assert.equal(await read(selector => getComputedStyle(document.querySelector(`${selector} > summary svg`)).transitionDuration, context), '0s')
+    assert.equal(await read(selector => document.querySelector(selector).getAnimations({ subtree: true }).length, context), 0)
+    await frame('desktop-narrow-light-reduced-open.png')
+    await key(contextSummary)
+    await until(selector => !document.querySelector(selector).open, context)
+    assert.equal(await disclosureSize(context), 0)
+    await frame('desktop-narrow-light-reduced-closed.png')
+    result.operations.push({ scene: 'reduced-motion', keyboard: true, transitions: 0, sameEndStates: true })
+    await window.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', { features: [] })
+    await window.webContents.debugger.detach()
     await appearance('dark', 332); await shown('[data-protocol-kind="a2a"]')
     await frame('desktop-narrow-dark-a2a.png')
     await click('.conversation-browser-context > summary')
@@ -133,16 +203,38 @@ app.whenReady().then(async () => {
     await frame('desktop-narrow-dark-browser.png')
     result.operations.push({ scene: 'desktop-collaboration', originalCoreRecords: true, context: true, browser: true, a2a: true, references: true })
 
+    await mode('desktop', 'events'); await appearance('light', 1080)
+    await shown('[data-protocol-kind="heartbeat"]')
+    await frame('desktop-wide-light-events.png')
+    await click('[data-channel-quote] > summary')
+    await settledDisclosure('[data-channel-quote]', '.conversation-protocol__original > summary')
+    await frame('desktop-wide-light-channel-history.png')
+
     await mode('mobile', 'markers'); await appearance('dark', 390)
     await shown('[data-protocol-kind="generic"]')
     await frame('mobile-narrow-dark-markers.png')
     await mode('mobile', 'collaboration'); await appearance('light', 760)
     await shown('.log-turn__declared-context')
     await frame('mobile-wide-light-collaboration.png')
-    await appearance('light', 390); await click('.conversation-browser-context > summary')
-    await shown('.conversation-browser-context')
+    await appearance('light', 390)
+    const browserSummary = '.conversation-browser-context > summary'
+    await shown(browserSummary)
+    const mobileTools = window.webContents.debugger
+    mobileTools.attach('1.3')
+    await mobileTools.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+    await until(() => matchMedia('(pointer: coarse)').matches)
+    const touch = await read(selector => {
+      const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect()
+      return { x: Math.round(x + width / 2), y: Math.round(y + height / 2), height }
+    }, browserSummary)
+    assert.ok(touch.height >= 44, `Expected 44px touch target, got ${touch.height}`)
+    await mobileTools.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: touch.x, y: touch.y }] })
+    await mobileTools.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    await settledDisclosure('.conversation-browser-context', '.conversation-browser-context__data > summary')
     await frame('mobile-narrow-light-browser.png')
-    result.operations.push({ scene: 'mobile', actualMobileConsumer: true, originalCoreRecords: true, physicalDevice: false })
+    await mobileTools.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false })
+    mobileTools.detach()
+    result.operations.push({ scene: 'mobile', actualMobileConsumer: true, originalCoreRecords: true, touchOpened: true, targetHeight: touch.height, physicalDevice: false })
 
     await mode('desktop', 'answers'); await appearance('dark', 1080)
     await shown('[data-protocol-kind="capsule-answer"]')
@@ -163,7 +255,8 @@ app.whenReady().then(async () => {
     result.passed = true
   } catch (error) {
     result.failure = { name: error.name, message: error.message, stack: error.stack }
-    result.page = await read(() => ({ state: document.readyState, text: document.body.innerText.slice(0, 1000), errors: window.protocolCaptureErrors }))
+    result.page = await read(() => ({ state: document.readyState, text: document.body.innerText.slice(0, 1000), errors: window.protocolCaptureErrors,
+      motionSamples: window.protocolSizes, motionSupport: CSS.supports('interpolate-size: allow-keywords') && CSS.supports('selector(details::details-content)') }))
     await fs.writeFile(path.join(evidence, 'failure.png'), (await window.webContents.capturePage()).toPNG())
   } finally {
     await fs.writeFile(path.join(evidence, 'actual.json'), JSON.stringify(result, null, 2) + '\n')
