@@ -92,11 +92,6 @@ async function fixture(providerId: 'codex' | 'claude' = 'codex', mode: 'main' | 
     expect(predicate(screen)).toBe(true)
     return screen.throughByte
   })
-  vi.spyOn(screenEvidence, 'currentCompleteFrame').mockImplementation(session => {
-    expect(session.run).toEqual({ runId: RUN })
-    return { snapshot: screen.snapshot(), outputThroughByte: screen.throughByte,
-      geometryRevision: screen.geometryRevision, evidenceGeneration: screenEvidence.generation(SID) }
-  })
   const status = vi.spyOn(kernel, 'status').mockResolvedValue(run as Awaited<ReturnType<CtxmuxRunAdapter['status']>>)
   const input = vi.spyOn(kernel, 'input').mockImplementation(async (_run, data) => {
     const payload = typeof data === 'string' ? data : data.data

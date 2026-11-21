@@ -33,9 +33,9 @@ it('reuses the live resized current pane without new output but requires new dra
     await f.store.wait(session, raw.length, false, predicate, options)
     const original = (f.store as any).evidence.get(session.agentSessionId).evidence
     f.emit({ type: 'resized', cols: 81, rows: 24, throughByte: raw.length, resizeRevision: 1 })
-    expect(await result(f.store.wait(session, raw.length, false, screen => predicate(screen) && screen.snapshot().cols === 81, options))).toEqual({ value: raw.length })
+    expect(await result(f.store.wait(session, raw.length, false,
+      screen => predicate(screen) && screen.geometryRevision === 1 && screen.snapshot().cols === 81, options))).toEqual({ value: raw.length })
     expect((f.store as any).evidence.get(session.agentSessionId).evidence).toBe(original)
-    expect(original.completeSnapshot).toMatchObject({ geometryRevision: 1, outputThroughByte: raw.length })
     expect(f.observeOutput).toHaveBeenCalledOnce(); expect(f.replay).not.toHaveBeenCalled()
     // The old frame starts after boundary 0, but predates the later resize.
     expect(await result(f.store.wait(session, 0, false, predicate, { ...options, requireFrameAfterBoundary: true }))).toEqual({ code: 'AGENT_PROMPT_RENDER_TIMEOUT' })
@@ -47,9 +47,10 @@ it('reuses the live resized current pane without new output but requires new dra
 it('recovers checkpoint current closure from bounded same-fence raw without claiming a new geometry drawing', async () => {
   const f = fixture(true)
   try {
-    expect(await result(f.store.wait(session, raw.length, false, predicate, options))).toEqual({ value: raw.length })
-    const current = f.store.currentCompleteFrame(session)!
-    expect(current).toMatchObject({ outputThroughByte: raw.length, geometryRevision: 1, snapshot: { cols: 81, rows: 24 } })
+    expect(await result(f.store.wait(session, raw.length, false, screen => {
+      const { cols, rows } = screen.snapshot()
+      return predicate(screen) && screen.geometryRevision === 1 && cols === 81 && rows === 24
+    }, options))).toEqual({ value: raw.length })
     expect(f.replay.mock.calls).toHaveLength(1)
     expect(await result(f.store.wait(session, 0, false, predicate, { ...options, requireFrameAfterBoundary: true }))).toEqual({ code: 'AGENT_PROMPT_RENDER_TIMEOUT' })
   } finally { f.store.discardAll() }
@@ -62,11 +63,11 @@ it.each(['open', 'partial'] as const)('retains %s frame state across a live resi
   try {
     evidence.accept({ type: 'data', ...chunk(bytes) }); await flush(evidence)
     evidence.accept({ type: 'resized', cols: 81, rows: 24, throughByte: bytes.length, resizeRevision: 1 }); await flush(evidence)
-    expect(evidence.completeSnapshot).toBeNull()
     expect(await result(evidence.wait({ ...options, boundaryByte: bytes.length, requireOutputAfterBoundary: false, predicate }))).toEqual({ code: 'AGENT_PROMPT_RENDER_TIMEOUT' })
     const remainder = Buffer.from((variant === 'partial' ? markers.start.slice(4) : '') + markers.end)
     evidence.accept({ type: 'data', ...chunk(remainder, bytes.length) }); await flush(evidence)
-    expect(evidence.completeSnapshot).not.toBeNull()
+    expect(await result(evidence.wait({ ...options, boundaryByte: bytes.length + remainder.length,
+      requireOutputAfterBoundary: false, predicate }))).toEqual({ value: bytes.length + remainder.length })
     expect(await result(evidence.wait({ ...options, boundaryByte: 0, requireOutputAfterBoundary: false, requireFrameAfterBoundary: true, predicate }))).toEqual({ code: 'AGENT_PROMPT_RENDER_TIMEOUT' })
   } finally { evidence.dispose() }
 })
@@ -76,6 +77,5 @@ it.each(['open', 'partial', 'missing', 'synthetic', 'gap', 'fence', 'geometry'] 
   const f = fixture(true, bytes, variant)
   try {
     expect(await result(f.store.wait(session, bytes.length, false, predicate, options))).toEqual({ code: variant === 'fence' ? 'OUTPUT_GAP' : variant === 'geometry' ? 'CTXMUX_EVENT_INVALID' : 'AGENT_PROMPT_RENDER_TIMEOUT' })
-    expect(f.store.currentCompleteFrame(session)).toBeNull()
   } finally { f.store.discardAll() }
 })

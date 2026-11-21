@@ -36,7 +36,8 @@ async function fixture(storePath?: string) {
   await store.compareAndSwap(null, stored('prepare'))
   await store.compareAndSwap(null, stored('healthy'))
   const template = new AgentProviderRegistry().get('codex')
-  const { providerFork: _fork, nativeConversationInput: _nativeInput, asyncQuestionReply: _questionReply, ...capabilities } = template.catalog.capabilities
+  const { providerFork: _fork, nativeConversationInput: _nativeInput, asyncQuestionReply: _questionReply,
+    followUpPrompts: _followUpPrompts, ...capabilities } = template.catalog.capabilities
   let source = 'source-1', pid = 123, cursor = 0, recheck = true, lostAck = false
   let verifyCount = 0, statusesAfterVerify = 0, finalStatusFault: string | undefined
   let finalVerify: ((count: number, context: AgentProviderPromptExecutionContext) => Promise<void>) | undefined
@@ -84,7 +85,7 @@ async function fixture(storePath?: string) {
     }
     return run(id)
   }
-  owner.kernel.input = async (id: string, op: { operationId: string; expectedByte: number; data: string }) => {
+  const acceptInput = async (id: string, op: { operationId: string; expectedByte: number; data: string }) => {
     const old = receipts.get(op.operationId)
     if (old) return { run: run(id), appliedByteRange: old }
     if (id === 'prepare-run' && cursor !== op.expectedByte) throw new AgentMuxError('cursor changed', 'CTXMUX_input_cursor_mismatch', 'not_applied')
@@ -96,6 +97,16 @@ async function fixture(storePath?: string) {
       { disposition: 'unknown', confirmedInputBytes: null }) }
     return { run: run(id), appliedByteRange: range }
   }
+  owner.kernel.input = acceptInput
+  let rawOperation = 0
+  owner.kernel.openInput = async (id: string) => ({
+    run: run(id),
+    waitWritable: async (_bytes: number, signal?: AbortSignal) => { signal?.throwIfAborted() },
+    input(data: string | Uint8Array) {
+      return (owner.kernel.input as typeof acceptInput)(id, { operationId: `raw-${++rawOperation}`, expectedByte: run(id).acceptedInputBytes,
+        data: typeof data === 'string' ? data : Buffer.from(data).toString('utf8') })
+    }
+  })
   owner.screenEvidence.wait = async (...args: unknown[]) => {
     const inspect = args[3] as (screen: AgentTerminalScreen) => boolean
     if (!inspect(screen)) throw new AgentMuxError('screen unavailable', 'AGENT_PROMPT_RENDER_TIMEOUT')
