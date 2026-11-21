@@ -8,7 +8,9 @@ results. Inspect those originals before another write. Preserve healthy Agents a
 
 The authenticated Supervisor can confirm the exact proposal with `goal confirm`.
 Confirmation records its author and does not grant execution permission. A person
-accepts the exact current report. `goal accept` accepts without closing the Goal.
+accepts the exact current report. A person can explicitly hand off verification and
+finish to the exact original Mote Agent, which uses `goal accept --finish --handoff OP`
+for a fully verified result. `goal accept` without `--finish` accepts without closing the Goal.
 `goal accept --finish --work-round N --operation-id OP` uses the `workRound`
 returned by `goal inspect`. It also ends this Goal's scheduled follow-up and preserves gaps,
 execution history and the original Agents. Read the original closure in `goal inspect`

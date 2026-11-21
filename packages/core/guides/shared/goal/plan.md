@@ -59,7 +59,7 @@ it. Read the owner before editing and use `settings set --help` for the write
 form. After an uncertain write, keep the original operation and read back
 the settings. Selecting `off` disables workflow use in settings. Start and
 delegation use the original Goal and role authorization independently of
-these settings. Goal acceptance remains a person's decision.
+these settings. Goal acceptance follows the authorization described by `goal --skill`.
 
 For a new plan delegation in a budgeted workflow, read the original Goal's
 active continuation and put its ID in `intent.workflowLoopId` in the existing

@@ -90,6 +90,12 @@ reader. Start, resume and relation saves still need their Source access.
 Read these states from the serving owner. A recognized command does not establish that a
 remote owner supports it or that an input acknowledgement proves Run health.
 
+## Hand off a pending closeout
+
+In Desktop select **Hand off to Mote** from the original Goal. A person or authenticated device can also use `goal discuss --goal ID --mode closeout --basis BASIS --operation-id OP` with the current `closureBasis` from `goal inspect`. Read `closeoutHandoff` for the original operation, recipient and confirmed or unconfirmed input. Reuse the same operation and basis after a missing receipt. An explicit check can continue at the original Session's current binding when Core proves the earlier binding cannot submit and has no input record.
+
+As the named Mote Agent, inspect the original Goal and plan. Reproduce checks for existing work and write back evidence. For useful unfinished work, resume the original Goal, coordinate with its Supervisor, and use the ordinary Ticket and independent review flow. If a material decision remains after verification, save the checks and the required decision on the original Goal and surface the current report for review. When the result passes, run `goal accept --goal ID --revision REV --submission RESULT --finish --work-round ROUND --operation-id FINISH --handoff OP`. Read the exact saved closure and its author. The scope applies to one original Goal and a verified, gap-free result. It ends when the work is concluded, superseded or moved outside that scope. The original handoff remains history.
+
 ## Close a Goal without accepting its result
 
 A person or authenticated device can use `goal close --goal ID --basis TOKEN --reason TEXT --operation-id OP`.
