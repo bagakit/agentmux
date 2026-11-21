@@ -11,7 +11,7 @@ import { connectHostedAgentMux, type AgentMuxHostedRpcPort, type AgentMuxHostedC
 import type { HostConfig } from '../shared/contracts.js'
 
 export type DesktopRuntimeClient = AgentMuxClient | AgentMuxHostedClient
-export type DesktopRuntimeConnector = (config: HostConfig, store: AgentMuxAgentSessionStore) => Promise<DesktopRuntimeClient>
+export type DesktopRuntimeConnector = (config: HostConfig, store: AgentMuxAgentSessionStore, options?: { connectOnDemand: true }) => Promise<DesktopRuntimeClient>
 const launches = new Map<string, Promise<MacosHostServiceOwner>>()
 type HostConfiguration = {
   path: string; connectorDirectory: string
@@ -114,8 +114,9 @@ export async function ensureDesktopHost(storePath: string, socketPath: string, c
 }
 
 /** Product connector: the Desktop never constructs a local semantic Core owner. */
-async function connectOriginalDesktopHost(config: HostConfig, store: AgentMuxAgentSessionStore, configuration?: HostConfiguration): Promise<DesktopRuntimeClient> {
-  if (config.kind === 'ssh') return await connectSshAgentMux({ waitForReady: false,
+async function connectOriginalDesktopHost(config: HostConfig, store: AgentMuxAgentSessionStore, configuration?: HostConfiguration,
+  connectOnDemand = false): Promise<DesktopRuntimeClient> {
+  if (config.kind === 'ssh') return await connectSshAgentMux({ waitForReady: false, connectOnDemand,
     ...(config.runtimeId ? { expectedRuntimeId: config.runtimeId } : {}), target: { hostId: config.id,
     ...(config.transport === undefined ? {} : { transport: config.transport }), ...(config.tailcat === undefined ? {} : { tailcat: config.tailcat }),
     hostname: config.hostname, ...(config.user ? { user: config.user } : {}),
@@ -135,7 +136,7 @@ async function connectOriginalDesktopHost(config: HostConfig, store: AgentMuxAge
   }
   // Return the connection projection while handshake/retry proceeds. The durable UI can hydrate
   // when the Host is unavailable; each actual operation still requires a confirmed identity.
-  const client = await connectHostedAgentMux({ rpc: port, waitForReady: false, expectedStorePath: store.path,
+  const client = await connectHostedAgentMux({ rpc: port, waitForReady: false, connectOnDemand, expectedStorePath: store.path,
     subscribeRpc: rpc.subscribe.bind(rpc) })
   const originalOwner = async (signal?: AbortSignal) => {
     signal?.throwIfAborted()
@@ -175,13 +176,13 @@ async function connectOriginalDesktopHost(config: HostConfig, store: AgentMuxAge
   return client
 }
 
-export const connectDesktopAgentMuxHost: DesktopRuntimeConnector = (config, store) => connectOriginalDesktopHost(config, store)
+export const connectDesktopAgentMuxHost: DesktopRuntimeConnector = (config, store, options) => connectOriginalDesktopHost(config, store, undefined, options?.connectOnDemand)
 export function configuredDesktopAgentMuxHost(configurationPath: string, connectorDirectory: string, installed = false) {
   const executable = process.execPath
   const expected = [join('/Applications', 'AgentMux.app/Contents/MacOS/AgentMux'), join(homedir(), 'Applications', 'AgentMux.app/Contents/MacOS/AgentMux')]
   const configuration: HostConfiguration = { path: configurationPath, connectorDirectory,
     ...(installed && expected.includes(executable) ? { installedHost: { executable } } : {}) }
-  const connect: DesktopRuntimeConnector = (config, store) => connectOriginalDesktopHost(config, store, configuration)
+  const connect: DesktopRuntimeConnector = (config, store, options) => connectOriginalDesktopHost(config, store, configuration, options?.connectOnDemand)
   return Object.assign(connect, {
     async confirmInstalledForRecovery(storePath: string, socketPath: string): Promise<void> {
       await checkInstalledDesktopHost(storePath, socketPath, configuration)

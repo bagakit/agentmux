@@ -809,16 +809,18 @@ export class RuntimeController {
   }
 
   async checkHost(config: HostConfig): Promise<{ detail: string }> {
-    let prepared: PreparedRuntimeHost | null = null
+    const client = await this.connectRuntimeClient(config, this.agentSessionStore, { connectOnDemand: true })
     try {
-      prepared = await this.prepareHost(config)
-      await prepared.client.connect()
-      const identity = prepared.client.runtimeIdentity()
-      return {
-        detail: `Runtime ${identity.buildIdentity} · protocol ${identity.protocolVersion}`
-      }
+      const expectedRuntimeId = config.kind === 'ssh' ? config.runtimeId : undefined
+      const { owner } = await callOriginalDesktopHost(client, 'runtime.owner.identity',
+        expectedRuntimeId ? { expectedRuntimeId } : {}, {})
+      if (expectedRuntimeId && owner.runtimeId !== expectedRuntimeId)
+        throw new AgentMuxError('The saved connection returned a different Runtime.', 'RUNTIME_OWNER_MISMATCH')
+      if (owner.availability !== 'connected')
+        throw new AgentMuxError('The saved Core identity is not confirmed yet.', 'CONTROL_UNAVAILABLE')
+      return { detail: `Core ${owner.runtimeId} · protocol ${owner.protocolVersion}` }
     } finally {
-      if (prepared) await disposePrepared([prepared])
+      await client.dispose()
     }
   }
 

@@ -28,6 +28,7 @@ export type AgentMuxLocalRuntimeClientOptions = AgentMuxRuntimeClientCommonOptio
 export type AgentMuxSshRuntimeClientOptions = {
   expectedRuntimeId?: string
   waitForReady?: boolean
+  connectOnDemand?: boolean
   consumerId?: string
   target: AgentMuxSshRuntimeTarget
 }
@@ -74,6 +75,7 @@ export async function connectSshAgentMux(
     const client = await connectHostedAgentMux({ rpc,
       ...(options.expectedRuntimeId === undefined ? {} : { expectedRuntimeId: options.expectedRuntimeId }),
       ...(options.waitForReady === undefined ? {} : { waitForReady: options.waitForReady }),
+      ...(options.connectOnDemand === undefined ? {} : { connectOnDemand: options.connectOnDemand }),
       ...(options.consumerId === undefined ? {} : { consumerId: options.consumerId }),
       subscribeRpc: (method, params, handlers) => rpc.subscribe(method, params, handlers),
       forwardRpc: (method, params, context = {}) => {
