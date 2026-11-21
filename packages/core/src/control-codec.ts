@@ -1440,8 +1440,9 @@ function parseSuccessReceipt(source: Record<string, unknown>): AgentMuxControlSu
     if (operation !== 'message.pending.send') {
       if (typeof result.changed !== 'boolean') throw new AgentMuxError('Pending message edit result is invalid.', code)
       const message = parsePendingMessage(result.message)
-      if (operation === 'message.pending.stop' && message.preparationWait?.state !== 'stopped' &&
-          (!message.inputWait?.stop || message.inputWait.stop.outcome === 'stale-generation')) {
+      if (operation === 'message.pending.stop' && (message.archived || message.storageWait !== 'stopped' &&
+          message.preparationWait?.state !== 'stopped' &&
+          (!message.inputWait?.stop || message.inputWait.stop.outcome === 'stale-generation'))) {
         throw new AgentMuxError('Pending wait stop result does not describe the retained stopped intent.', code)
       }
       if (operation === 'message.pending.archive' && !message.archived || operation === 'message.pending.restore' && message.archived) {

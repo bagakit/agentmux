@@ -2213,7 +2213,7 @@ export async function registerIpc(args: {
     prompt: string,
     operationId: string,
     condition: import('@agentmux/core').AgentPromptInputBinding,
-    choice?: Parameters<RuntimeController['submitPrompt']>[5],
+    inputChoice?: Parameters<import('../shared/contracts.js').AgentMuxDesktopApi['sessions']['submitPrompt']>[4],
     authorHuman?: boolean,
     agentMuxNote?: string,
     sourceChannel?: Parameters<RuntimeController['submitPrompt']>[8],
@@ -2223,11 +2223,15 @@ export async function registerIpc(args: {
     inputContextCapture?: import('@agentmux/core/agent-input-context-capture').AgentInputContextCaptureReference,
     inputImages?: readonly import('@agentmux/core').AgentInputImageReference[]
   ): Promise<SessionInputWriteResult> => sessionInputWriteResult(async () => {
+    const { resumeOriginalSave, ...submitChoice } = inputChoice ?? {}
+    const choice = inputChoice && submitChoice
     let effectiveAuthorHuman = false
     let submission: Awaited<ReturnType<RuntimeController['submitPrompt']>> = undefined
     if ('admissionIntent' in condition) {
       if (goalContinuation || goalPmo || goalDispatch) throw new AgentMuxError('The original Goal input cannot become a new manual message.', 'CONTROL_REQUEST_CONFLICT')
-      pauseUserProgress(session)
+      // The live producer already requested manual input priority for this click.
+      // Resume only the original save; this option never grants input.
+      if (resumeOriginalSave !== true) pauseUserProgress(session)
       return await args.runtime.submitPrompt(session, prompt, operationId, condition, undefined, choice, authorHuman, agentMuxNote, sourceChannel, inputContextCapture, inputImages, authorHuman === true ? preparePublicUserProfile(config.profile) : undefined)
     }
     if (goalPmo) {

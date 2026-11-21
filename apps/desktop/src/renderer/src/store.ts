@@ -917,7 +917,7 @@ function resolvedSessionNotices(state: Pick<AppState, 'sessions' | 'notification
 // a semantic resume from silently consuming messages addressed to its predecessor.
 export const MAX_AGENT_STEER_QUEUE_ENTRIES = 100
 // Only asynchronous control lives here; queue contents and delivery reasons stay in Store.
-const agentSteerDrains = new Map<string, { promise: Promise<void>; wake: boolean; explicitSteers: Set<string>; submitted: Set<string>; failures: Map<string, unknown>; waitingForInteraction: Set<string> }>()
+const agentSteerDrains = new Map<string, { promise: Promise<void>; active: boolean; wake: boolean; explicitSteers: Set<string>; submitted: Set<string>; failures: Map<string, unknown>; waitingForInteraction: Set<string> }>()
 // This index schedules the existing drain while this producer lives. Original input,
 // authority, and receipts remain in the queue. Reopen never recreates this index.
 const agentInputIntakeRetries = new Map<string, { operationId: string; delay: number; readyAt: number }>()
@@ -928,14 +928,14 @@ function armAgentInputIntakeWake(): void {
   agentInputIntakeWake = undefined
   let next = Infinity
   for (const [sessionId, retry] of agentInputIntakeRetries) {
-    if (!agentSteerDrains.has(sessionId)) next = Math.min(next, retry.readyAt)
+    if (!agentSteerDrains.get(sessionId)?.active) next = Math.min(next, retry.readyAt)
   }
   if (!Number.isFinite(next)) return
   agentInputIntakeWake = setTimeout(() => {
     agentInputIntakeWake = undefined
     const now = Date.now()
     for (const [sessionId, retry] of agentInputIntakeRetries) {
-      if (retry.readyAt <= now && !agentSteerDrains.has(sessionId)) void useAppStore.getState().flushAgentSteerQueue(sessionId)
+      if (retry.readyAt <= now && !agentSteerDrains.get(sessionId)?.active) void useAppStore.getState().flushAgentSteerQueue(sessionId)
     }
     armAgentInputIntakeWake()
   }, Math.max(0, next - Date.now()))
@@ -1048,6 +1048,8 @@ export type AgentSteerQueueEntry = {
   inputStopIntent?: { ref: import('@agentmux/core').AgentInputWaitRef; cancelOperationId: string }
   /** First intake may already be durable even if the IPC response was lost. */
   inputIntakeStarted?: true
+  /** The local producer accepted Stop before the original Core save began again. */
+  inputIntakeStopped?: true
   /** New local composer draft only; this marker never authorizes Native input. */
   freshComposerIntent?: true
   /** Original recovery+input request, frozen before the first RPC; unknown replies never become PTY permission. */
@@ -1061,9 +1063,10 @@ export type AgentSteerQueueEntry = {
 }
 
 /** A missing or frozen condition is not evidence that this message was never submitted. */
-export function agentSteerCanEdit(entry: AgentSteerQueueEntry, inFlightId?: string): boolean {
+export function agentSteerCanEdit(entry: AgentSteerQueueEntry, inFlightId?: string, ownerKey = entry.directInputControl?.agentSessionId): boolean {
   return !entry.browserInput && !entry.archived && !entry.inputIntakeStarted && !entry.inputReceipt && entry.promptCondition === null &&
-    entry.operationId !== inFlightId && (!entry.directInputControl || !isAgentInputIntakeWaiting(entry.directInputControl.agentSessionId, entry))
+    entry.operationId !== inFlightId && (!ownerKey || !isAgentInputIntakeWaiting(ownerKey, entry) &&
+      !agentSteerDrains.get(ownerKey)?.explicitSteers.has(entry.operationId))
 }
 
 function manualComposerBinding(sessionId: string, text: string, origin?: 'manual', options?: AgentSteerOptions): AgentSteerQueueEntry['directInputBinding'] {
@@ -1171,7 +1174,7 @@ function projectInputReceipt(state: AppState, sessionId: string, receipt: AgentI
     const projected = retainInputReceipt(entry.inputReceipt, receipt)
     // IPC and direct reads can return the same accepted facts as fresh objects.
     if (dequal(projected, entry.inputReceipt)) continue
-    const { preparationWait: _wait, awaitingExplicitSend: _paused, error: _error, errorCode: _code, ...original } = entry
+    const { preparationWait: _wait, awaitingExplicitSend: _paused, inputIntakeStopped: _stopped, error: _error, errorCode: _code, ...original } = entry
     next ??= queue.slice()
     next[index] = { ...original, inputReceipt: projected, status: 'deferred',
       ...(originalInputDeliveryConfirmed(projected) ? { archived: true as const } : {}) }
@@ -1210,15 +1213,23 @@ export function isAgentInputIntakeWaiting(sessionId: string, entry: AgentSteerQu
     agentInputIntakeRetries.get(sessionId)?.operationId === entry.operationId
 }
 
-function pendingSteerRecord(entry: AgentSteerQueueEntry, inFlightId?: string, phase?: 'preparing' | 'submitting', confirmed = false): AgentMuxPendingMessage {
+export function agentInputIntakeWait(sessionId: string, entry: AgentSteerQueueEntry): AgentMuxPendingMessage['storageWait'] {
+  if (entry.archived || entry.inputReceipt) return undefined
+  if (entry.inputIntakeStopped) return 'stopped'
+  if (isAgentInputIntakeWaiting(sessionId, entry)) return 'waiting'
+}
+
+function pendingSteerRecord(entry: AgentSteerQueueEntry, inFlightId?: string, phase?: 'preparing' | 'submitting', confirmed = false, ownerKey = entry.directInputControl?.agentSessionId): AgentMuxPendingMessage {
+  const storageWait = entry.operationId !== inFlightId && ownerKey ? agentInputIntakeWait(ownerKey, entry) : undefined
   return { pendingId: entry.operationId, text: entry.text, runId: entry.runId ?? null,
     enqueuedAt: entry.enqueuedAt ?? null, status: entry.status,
     // A known admission may arrive before its observer IPC reply. Archiving
     // its confirmed input is not an in-flight Pending dispatch.
     phase: !entry.archived && entry.operationId === inFlightId ? phase ?? 'preparing' : null,
-    editable: !confirmed && agentSteerCanEdit(entry, inFlightId),
+    editable: !confirmed && agentSteerCanEdit(entry, inFlightId, ownerKey),
     delivery: entry.resumeInputReceipt?.state === 'not-applied' ? 'not-submitted' : entry.resumeInputReceipt && ['launch-carried', 'terminal-confirmed'].includes(entry.resumeInputReceipt.state) ? 'confirmed' : entry.inputReceipt ? originalInputDeliveryConfirmed(entry.inputReceipt) ? 'confirmed' : entry.inputReceipt.persistence === 'confirmed' && (entry.inputReceipt.status === 'waiting' || entry.inputReceipt.status === 'stopped') ? 'not-submitted' : 'unconfirmed'
       : entry.inputIntakeStarted ? 'unconfirmed' : confirmed ? 'confirmed' : entry.promptCondition === null || entry.preparationInputNotApplied ? 'not-submitted' : 'unconfirmed',
+    ...(storageWait ? { storageWait } : {}),
     ...(entry.inputReceipt ? { inputWait: { ref: entry.inputReceipt.ref, status: entry.inputReceipt.status, observation: entry.inputReceipt.observation,
       controlState: entry.inputReceipt.control.state, ...(entry.inputStopReceipt ? { stop: entry.inputStopReceipt } : {}) } } : {}),
     errorCode: entry.errorCode ?? null, error: entry.error ?? null, ...(entry.logId ? { logId: entry.logId } : {}), ...(entry.preparationWait ? { preparationWait: entry.preparationWait } : {}), archived: entry.archived === true }
@@ -8303,7 +8314,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         const current = reconcileDeliveredSteers(state, owner)
         return (current.agentSteerQueues[owner] ?? []).map(entry =>
           pendingSteerRecord(entry, state.agentSteerInFlight[owner], state.agentSteerInFlightPhase[owner],
-            !entry.directInputBinding && Boolean(confirmedSteerDelivery(state.timelines[session.id], session.control, entry.operationId))))
+            !entry.directInputBinding && Boolean(confirmedSteerDelivery(state.timelines[session.id], session.control, entry.operationId)), owner))
       }
       if (request.operation === 'message.pending.ls') {
         if (request.closeoutRunId !== undefined) {
@@ -8374,9 +8385,10 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         }
       }
       if (request.operation === 'message.pending.stop') {
+        if (before.archived) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This archived message has no active wait to stop. Its message and Run are kept.')
         const changed = await get().cancelAgentSteerPreparation(session.id, request.pendingId)
         const message = records().find(item => item.pendingId === request.pendingId)
-        if (!message || message.preparationWait?.state !== 'stopped' && !message.inputWait?.stop) {
+        if (!message || message.storageWait !== 'stopped' && message.preparationWait?.state !== 'stopped' && !message.inputWait?.stop) {
           throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This original message has no active preparation backoff to stop. Its message and Run are kept.')
         }
         return { operation: request.operation, agentSessionId: session.id, message, changed }
@@ -13662,7 +13674,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       const queue = state.agentSteerQueues[sessionId]
       const entry = queue?.find(item => item.operationId === operationId)
       if (!entry) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'This pending message is no longer available. No replacement was created.')
-      if (!agentSteerCanEdit(entry, state.agentSteerInFlight[sessionId])) {
+      if (!agentSteerCanEdit(entry, state.agentSteerInFlight[sessionId], sessionId)) {
         throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', 'This message is preparing, submitted or its original delivery is unknown. Its original text and input are kept; you can still read and copy it.')
       }
       if (entry.text !== expectedText) {
@@ -13766,11 +13778,12 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       ...(entry ? { prompt: composeAgentPrompt(entry.text, entry.agentMuxNote).text } : {}) })
     const attempt: SteerDeliveryAttempt = admission?.stage === 'queue-admission' ? admission : { seed, stage: 'queue-validation' }
     attempt.stage = 'queue-validation'
+    if (entry && get().agentSteerInFlight[sessionId] === operationId) throw controlFailure(
+      'AGENT_PROMPT_SUBMISSION_BUSY', 'This original message already has an active send attempt. Its original input is kept.')
     try {
       if (!entry) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message is no longer in the pending queue.')
       if (entry.archived) throw controlFailure('CONTROL_REQUEST_CONFLICT', 'The selected original message is archived. Restore it before choosing Send.')
 
-      if (get().agentSteerInFlight[sessionId] === operationId) throw controlFailure('AGENT_PROMPT_SUBMISSION_BUSY', 'This original message already has an active send attempt. Its original input is kept.')
       if (!entry.directInputBinding && session?.kind !== 'agent') throw controlFailure('UNKNOWN_AGENT_SESSION', 'The original Agent Session is unavailable. No replacement or input was created.')
       const currentRunId = session?.kind === 'agent' ? session.control.run.runId : undefined
       if (entry.browserRecipient && !entry.directInputBinding && !entry.resumeInputIntent && session?.kind === 'agent' &&
@@ -13791,7 +13804,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       set(state => ({ agentSteerQueues: { ...state.agentSteerQueues,
         [sessionId]: state.agentSteerQueues[sessionId]!.map(item => {
           if (item.operationId !== operationId) return item
-          const { awaitingExplicitSend: _pause, preparationWait: _wait, preparationInputNotApplied: _safe, ...pending } = item
+          const { awaitingExplicitSend: _pause, inputIntakeStopped: _stopped, preparationWait: _wait, preparationInputNotApplied: _safe, ...pending } = item
           // A new explicit selection binds a never-dispatched intent, just like admission.
           // The ordered consumer still freezes fresh Core conditions before real input.
           return { ...pending, ...(rebindRun ? { runId: currentRunId } : {}),
@@ -13817,7 +13830,9 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
       // submission, and another caller must not dispatch it through a second route.
       const receipt = get().agentSteerQueues[sessionId]?.find(item => item.operationId === operationId)?.inputReceipt
       if (receipt) return originalInputDeliveryConfirmed(receipt) ? 'submitted' : 'unconfirmed'
-      if (originalDrain?.waitingForInteraction.has(operationId) || agentInputIntakeRetries.has(sessionId)) return 'unconfirmed'
+      if (originalDrain?.waitingForInteraction.has(operationId) ||
+          agentInputIntakeRetries.get(sessionId)?.operationId === operationId ||
+          originalDrain?.explicitSteers.has(operationId) && agentInputIntakeRetries.has(sessionId)) return 'unconfirmed'
       throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original selection left the ordered consumer without a confirmed submission. No new operation was created; inspect the original queue and retry this message.')
     } catch (error) {
       const failure = describeError(error)
@@ -13849,7 +13864,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         clearAgentInputIntakeRetry(sessionId, operationId)) {
       setAuthoredWorkbench(current => ({ agentSteerQueues: { ...current.agentSteerQueues,
         [sessionId]: current.agentSteerQueues[sessionId]!.map(item =>
-          item === entry ? { ...item, awaitingExplicitSend: true as const } : item) } }))
+          item === entry ? { ...item, awaitingExplicitSend: true as const, inputIntakeStopped: true as const } : item) } }))
       void get().flushAgentSteerQueue(sessionId)
       return true
     }
@@ -13902,17 +13917,20 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
           entry.operationId === requested && entry.promptCondition === null && entry.execution === undefined
             ? { ...entry, execution } : entry) } }))
     }
-    const active = agentSteerDrains.get(sessionId)
-    if (active) {
-      if (requested !== undefined) active.explicitSteers.add(requested)
-      active.wake = true
-      return active.promise
+    const previousDrain = agentSteerDrains.get(sessionId)
+    if (previousDrain?.active) {
+      if (requested !== undefined) previousDrain.explicitSteers.add(requested)
+      previousDrain.wake = true
+      return previousDrain.promise
     }
     const selectedIds = (get().agentSteerQueues[sessionId] ?? []).filter(entry =>
       (!entry.directInputBinding || entry.freshComposerIntent && !entry.inputIntakeStarted && !entry.inputReceipt) &&
       !entry.archived && !entry.awaitingExplicitSend && entry.promptCondition === null && entry.execution !== undefined)
       .map(entry => entry.operationId)
-    const drain = { promise: Promise.resolve(), wake: false, explicitSteers: new Set<string>([...selectedIds, ...(requested ? [requested] : [])]), submitted: new Set<string>(), failures: new Map<string, unknown>(), waitingForInteraction: new Set<string>() }
+    const explicitSteers = new Set(previousDrain?.explicitSteers)
+    for (const selected of selectedIds) explicitSteers.add(selected)
+    if (requested) explicitSteers.add(requested)
+    const drain = { promise: Promise.resolve(), active: true, wake: false, explicitSteers, submitted: new Set<string>(), failures: new Map<string, unknown>(), waitingForInteraction: new Set<string>() }
     const retainWaitingSelections = (runId: string): void => {
       for (const item of get().agentSteerQueues[sessionId] ?? []) {
         if (!item.archived && !item.awaitingExplicitSend && item.runId === runId &&
@@ -14078,7 +14096,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
                 ? originalInputCanRejoin(observed) || observed.status === 'stopped' && observed.persistence === 'confirmed'
                   ? await api.sessions.rejoinInputWaiting(route, observed.ref) : observed
                 : await api.sessions.submitPrompt(route, entry.text, entry.operationId, entry.directInputBinding,
-                    { execution: 'immediate', ...(entry.focusTask ? { focusTask: entry.focusTask } : {}), ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.moteSource ? { moteSource: entry.moteSource } : {}) }, entry.origin === 'manual', entry.agentMuxNote, entry.sourceChannel, undefined, undefined, undefined, entry.browserInput?.capture.reference, entry.inputImages)
+                    { execution: 'immediate', ...(retryEntry === entry ? { resumeOriginalSave: true as const } : {}), ...(entry.focusTask ? { focusTask: entry.focusTask } : {}), ...(entry.moteMain ? { moteMain: entry.moteMain } : {}), ...(entry.moteSource ? { moteSource: entry.moteSource } : {}) }, entry.origin === 'manual', entry.agentMuxNote, entry.sourceChannel, undefined, undefined, undefined, entry.browserInput?.capture.reference, entry.inputImages)
               if (!receipt || 'inputKey' in receipt) throw controlFailure('AGENT_PROMPT_INPUT_UNCONFIRMED', 'The original manual input has no typed receipt. Its text and identity are retained.')
               clearAgentInputIntakeRetry(sessionId, entry.operationId)
               consumeInputReceipt(sessionId, receipt)
@@ -14337,8 +14355,11 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         // Release this owner before notifying subscribers that its attempt has ended. A new
         // explicit send during that synchronous notification must get its own live drain.
         if (agentSteerDrains.get(sessionId) === drain) {
-          agentSteerDrains.delete(sessionId)
-          if (agentInputIntakeRetries.has(sessionId)) armAgentInputIntakeWake()
+          if (agentInputIntakeRetries.has(sessionId)) {
+            // A parked save holds the already-selected exact sends until this drain wakes.
+            drain.active = false
+            armAgentInputIntakeWake()
+          } else agentSteerDrains.delete(sessionId)
           set((current) => {
             const agentSteerInFlight = { ...current.agentSteerInFlight }
             const agentSteerInFlightPhase = { ...current.agentSteerInFlightPhase }

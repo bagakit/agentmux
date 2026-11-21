@@ -22,6 +22,8 @@ export type AgentMuxPendingMessage = {
   error: string | null
   logId?: string
   preparationWait?: AgentPromptPreparationRetryProgress
+  /** First-save backoff and Stop are facts of the original client producer. */
+  storageWait?: 'waiting' | 'stopped'
   /** Projection of the original Core waiting control, never a client dispatch grant. */
   inputWait?: { ref: AgentInputWaitRef; status: AgentInputSubmissionReceipt['status'];
     observation: 'owned' | 'rejoin-needed' | 'closed'; controlState: 'enabled' | 'stopped-before-dispatch' | 'dispatch-authorized'; stop?: AgentInputWaitStopReceipt }
@@ -54,7 +56,7 @@ export function isPendingMessageOperation(value: unknown): value is PendingMessa
 
 /** Validate the business result before a transport carries it to any client. */
 export function parsePendingMessage(value: unknown): AgentMuxPendingMessage {
-  const source = rpcRecord(value, ['pendingId', 'text', 'runId', 'enqueuedAt', 'status', 'phase', 'editable', 'delivery', 'errorCode', 'error', 'logId', 'preparationWait', 'inputWait', 'archived', 'inputContext', 'inputContextSource', 'inputContextCaptureProof'])
+  const source = rpcRecord(value, ['pendingId', 'text', 'runId', 'enqueuedAt', 'status', 'phase', 'editable', 'delivery', 'errorCode', 'error', 'logId', 'preparationWait', 'storageWait', 'inputWait', 'archived', 'inputContext', 'inputContextSource', 'inputContextCaptureProof'])
   browserInputContextFields(source)
   agentInputContextCaptureProofFields(source)
   const identifier = (input: unknown): input is string => typeof input === 'string' && Boolean(input.trim()) && !/[\0\r\n]/u.test(input)
@@ -80,6 +82,13 @@ export function parsePendingMessage(value: unknown): AgentMuxPendingMessage {
     }
   }
   if (source.logId !== undefined) validateDeliveryLogId(source.logId)
+  if (source.storageWait !== undefined &&
+      (!['waiting', 'stopped'].includes(source.storageWait as string) || !identifier(source.runId) ||
+        source.archived || source.phase !== null || source.delivery !== 'not-submitted' ||
+        source.preparationWait !== undefined || source.inputWait !== undefined ||
+        source.storageWait === 'waiting' && source.editable)) {
+    throw new AgentMuxError('Pending first-save waiting facts are invalid.', 'CONTROL_PROTOCOL_ERROR')
+  }
   if (source.inputWait !== undefined) {
     const wait = rpcRecord(source.inputWait, ['ref', 'status', 'observation', 'controlState', 'stop']), ref = validateAgentInputWaitRef(wait.ref)
     if (ref.key.kind !== 'prompt' || ref.key.submissionId !== source.pendingId || ref.key.expectedRun.runId !== source.runId || source.editable ||

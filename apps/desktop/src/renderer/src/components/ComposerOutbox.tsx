@@ -34,7 +34,7 @@ export type ComposerQueuedMessage = {
   text: string
   enqueuedAt?: number
   status: 'queued' | 'restoring' | 'deferred' | 'failed'
-  storageWaiting?: boolean
+  storageWait?: 'waiting' | 'stopped'
   deliverable: boolean
   editable?: boolean
   immediateSend?: boolean
@@ -113,7 +113,8 @@ export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteract
   }
   if (entry.preparing) return { label: entry.status === 'restoring' ? '恢复中' : '准备发送', detail: '正在准备本次发送；原消息和已有投递记录会保留。', busy: true }
   if (entry.sending) return { label: '发送中', detail: '正在提交原消息，等待投递确认。', busy: true }
-  if (entry.storageWaiting) return { label: '存储恢复后继续发送', detail: '尚未保存到 Core。原消息保留，存储恢复后继续保存。', busy: false }
+  if (entry.storageWait === 'waiting') return { label: '等待保存原消息', detail: 'Core 尚未确认保存。存储恢复并核对原目标后继续，可停止等待。', busy: false }
+  if (entry.storageWait === 'stopped') return { label: '已停止等待', detail: '这次等待已停止。原消息仍在待发列表，可明确重新发送。', busy: false }
   if (entry.recoveryNotSent) return { label: '待接续', detail: '消息未送出，原文已保留。请查看主对话的接续选项。', busy: false }
   if (!entry.unconfirmed && entry.errorCode === 'AGENT_PROMPT_PREPARATION_FAILED') return { label: '本次准备未完成', detail: `${entry.error ?? '本次发送的准备步骤未完成。'}${entry.unconfirmed ? '\n这条消息此前是否已提交仍待核实；会保留原操作，不会自动重发。' : ''}${entry.awaitingExplicitSend ? '\n重启后等待你明确发送这条原消息。' : ''}`, busy: false }
   if (entry.unconfirmed) return { label: '发送结果待核实', detail: `${entry.error ?? '可能已经输入，但尚未拿到完整确认；请检查原对话和操作，不会自动重发。'}${entry.awaitingExplicitSend ? '\n重启后等待你明确发送这条原消息。' : ''}`, busy: false }
@@ -232,7 +233,7 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
               setFailure(null)
               try { await onMoveToDraft(entry.id, entry.text) } catch (error) { setFailure({ id: entry.id, text: entry.text, message: presentError(error) }) }
             }}><DraftIcon size={14} aria-hidden="true" /></button> : null}
-            {(entry.storageWaiting && !state.busy || entry.preparationWait?.state === 'waiting' || entry.inputReceipt?.status === 'waiting') && onCancelPreparation ? <button type="button" className="composer-tool" aria-label="停止等待" title="停止这一代等待，保留原消息与投递记录" onClick={() => onCancelPreparation(entry.id)}><StopIcon size={14} aria-hidden="true" /></button> : null}
+            {(entry.storageWait === 'waiting' && !state.busy || entry.preparationWait?.state === 'waiting' || entry.inputReceipt?.status === 'waiting') && onCancelPreparation ? <button type="button" className="composer-tool" aria-label="停止等待" title="停止这一代等待，保留原消息与投递记录" onClick={() => onCancelPreparation(entry.id)}><StopIcon size={14} aria-hidden="true" /></button> : null}
             {onCopy && !selected ? <CopyQueuedMessage key="copy" entry={entry} onCopy={onCopy} /> : null}
             {!entry.archived && onEdit ? <button key="edit" type="button" className="composer-tool" aria-label="编辑这条待发消息" title="编辑原消息，保存不会发送"
               disabled={!entry.editable || Boolean(editingId)} onClick={event => { onSelect(entry.id,event); setEditingId(entry.id) }}><ThemeActionEditIcon size={14} /></button> : null}
@@ -253,7 +254,7 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
           {selected ? <MailboxLocationContext sessionId={sessionId} pending>{(_summary,executionDetails) => <article className="composer-outbox__inline composer-mailbox__detail" data-record-key={`queue:${entry.id}`}>
             {editingId === entry.id && onEdit ? <ComposerQueuedMessageEditor key={entry.id} entry={entry} onSave={onEdit} onCancel={() => setEditingId(null)} /> : null}
             {queuedInputFailure(entry) || entry.error || entry.logId || entry.unconfirmed ? <QueuedDeliveryFailure entry={entry} copy={onCopy} /> : !entry.preparationWait && !entry.inputReceipt && (state.busy || !entry.deliverable || entry.archived) ? <p className={entry.archived && (entry.confirmed || !entry.unconfirmed) ? 'composer-mailbox__record-note' : 'composer-mailbox__risk'} data-kind={state.busy ? 'working' : 'attention'}>{state.detail}</p> : null}
-            {entry.preparationWait || entry.inputReceipt ? <p className="composer-pending__retry" role="status">{state.detail}</p> : null}
+            {entry.storageWait === 'waiting' || entry.preparationWait || entry.inputReceipt ? <p className="composer-pending__retry" role="status">{state.detail}</p> : null}
             <ConversationMessage {...reading} compact recordedIdentity detailsOnlyMetadata messageId={`queue:${entry.id}`} speaker={{role:'unknown',id:UNKNOWN_SPEAKER_ID}} content={entry.text} recordTitle={state.label} messageActions={actions}
               {...(entry.enqueuedAt === undefined ? {} : {createdAt:entry.enqueuedAt})} {...(onCopy ? {onCopy} : {})}
               messageDetails={<><dl className="composer-mailbox__record-facts"><dt>Record</dt><dd>{entry.archived ? 'Archived original message' : 'Pending original message'}</dd><dt>Enqueued</dt><dd><MailboxTime value={entry.enqueuedAt} complete /></dd><dt>Delivery</dt><dd>{state.detail}</dd>{entry.errorCode ? <><dt>Code</dt><dd>{entry.errorCode}</dd></> : null}</dl>{executionDetails}</>} />

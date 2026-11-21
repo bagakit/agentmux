@@ -33,7 +33,7 @@ import {
   caretAtLastLine
 } from '../lib/composer-history'
 import { ComposerResubmitGuard } from '../lib/composer-resubmit-guard'
-import { useAppStore, agentSteerCanEdit, isAgentInputIntakeWaiting, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
+import { useAppStore, agentSteerCanEdit, agentInputIntakeWait, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
 import { originalInputDeliveryConfirmed } from '@agentmux/client-ui/input-receipt-projection'
 import { steerEntryTargetsRun, steerEntryWakesItself, steerQueueCanEverDrain } from '../lib/agent-steer-queue-drain'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
@@ -539,7 +539,7 @@ export function AgentSessionComposer({
   const canDrain = session?.kind === 'agent' && steerQueueCanEverDrain(session.processState)
   const continuityOperations = session?.kind === 'agent' ? session.continuityOperations : undefined
   const presentQueueEntry = useCallback((entry: AgentSteerQueueEntry) => {
-    const storageWaiting = isAgentInputIntakeWaiting(ownerKey, entry) && runId === entry.runId
+    const storageWait = agentInputIntakeWait(ownerKey, entry)
     const recoveryNotSent = originalMoteRecoveryNotSent(control, continuityOperations, entry)
     return {
       id: entry.operationId,
@@ -558,19 +558,19 @@ export function AgentSessionComposer({
       ...(entry.inputStopReceipt ? { inputStopReceipt: entry.inputStopReceipt } : {}),
       ...(entry.enqueuedAt !== undefined ? { enqueuedAt: entry.enqueuedAt } : {}),
       status: entry.status,
-      editable: agentSteerCanEdit(entry, sendingId),
+      editable: agentSteerCanEdit(entry, sendingId, ownerKey),
       immediateSend: capabilities !== undefined && agentSteerExecution(entry, capabilities) === 'immediate',
       preparing: !entry.archived && entry.operationId === sendingId && sendingPhase !== 'submitting',
       sending: !entry.archived && entry.operationId === sendingId && sendingPhase === 'submitting',
       recoveryNotSent,
       unconfirmed: entry.resumeInputReceipt ? !['launch-carried', 'terminal-confirmed', 'not-applied'].includes(entry.resumeInputReceipt.state) : entry.inputReceipt ? entry.inputReceipt.persistence === 'observed' || entry.inputReceipt.status === 'unknown'
         : !recoveryNotSent && (Boolean(entry.inputIntakeStarted) || entry.promptCondition !== null && !entry.preparationInputNotApplied && (entry.status === 'deferred' || entry.status === 'failed')),
-      ...(storageWaiting ? { storageWaiting: true } : {}),
+      ...(storageWait ? { storageWait } : {}),
       ...(entry.awaitingExplicitSend ? { awaitingExplicitSend: true as const } : {}),
       wakesItself: runId !== undefined && steerEntryWakesItself(entry, runId),
       deliverable: runId !== undefined && (entry.runId === undefined ||
         canDrain && (steerEntryTargetsRun(entry, runId) ||
-          agentSteerCanEdit(entry, sendingId) && entry.goalContinuation === undefined)),
+          agentSteerCanEdit(entry, sendingId, ownerKey) && entry.goalContinuation === undefined)),
       ...(entry.errorCode ? { errorCode: entry.errorCode } : {}),
       ...(entry.logId ? { logId: entry.logId } : {}),
       ...(entry.error ? { error: entry.error } : {}),
@@ -601,7 +601,7 @@ export function AgentSessionComposer({
         sendImmediately={sendImmediately}
         pendingInteraction={session?.kind === 'agent' && Boolean(session.pendingInteraction)}
         {...(!readOnly ? { onSendQueued: (operationId: string) => { void feedback.run(async () => { await sendQueuedAgentSteer(ownerKey, operationId) }) } } : {})}
-        {...(!readOnly ? { onCancelQueuedPreparation: (operationId: string) => { void feedback.run(async () => { await useAppStore.getState().cancelAgentSteerPreparation(ownerKey, operationId) }) } } : {})}
+        {...(!readOnly ? { onCancelQueuedPreparation: (operationId: string) => { void feedback.run(async () => { if (!await useAppStore.getState().cancelAgentSteerPreparation(ownerKey, operationId)) throw new Error('当前未确认停止等待。请查看这条原消息的最新投递状态。') }) } } : {})}
         {...(!disabled && !readOnly ? { onEditQueued: async (id: string, expectedText: string, nextText: string) => {
           feedback.dismiss()
           return useAppStore.getState().editQueuedAgentSteer(ownerKey, id, expectedText, nextText)
