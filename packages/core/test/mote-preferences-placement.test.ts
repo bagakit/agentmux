@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { readFile, writeFile } from 'node:fs/promises'
 import { createMotePreferencesPlacementFixture } from './helpers/mote-preferences-placement.js'
-import { parseMotePreferencesSaveParams } from '../src/mote-preferences.js'
+import { parseMotePreferencesSaveParams } from '../src/mote/preferences.js'
 const closes:Array<()=>Promise<unknown>>=[]
 afterEach(async()=>{for(const close of closes.splice(0).reverse())await close();vi.restoreAllMocks()})
 async function fixture(){const f=await createMotePreferencesPlacementFixture();closes.push(f.close);return f}
