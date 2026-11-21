@@ -5,7 +5,9 @@ import { defineConfig } from 'vitest/config'
 
 const root = resolve(import.meta.dirname, '../../..')
 const mutation = process.env.AGENTMUX_CURRENT_CODEX_MUTATION
-if (mutation && !['restore-old-version'].includes(mutation)) throw new Error('Unknown prompt carrier mutation')
+if (mutation && !['restore-old-version', 'corrupt-raw-busy-draft', 'abort-original-instead-of-queue'].includes(mutation)) {
+  throw new Error('Unknown prompt carrier mutation')
+}
 export default defineConfig({ root,
   resolve: { alias: { '@agentmux/providers/codex/native-queue': resolve(root, 'packages/providers/src/codex/native-queue.ts') } },
   cacheDir: resolve(root, '.local/channel-current-session-regression/codex-current-carrier/cache', mutation ?? 'candidate'),
@@ -17,6 +19,14 @@ export default defineConfig({ root,
       const anchor = "    await assertFile(executable)\n"
       if (code.split(anchor).length !== 2) throw new Error('Version qualification mutation needs one actual owner anchor')
       code = code.replace(anchor, anchor + "    if ((await import('node:child_process')).execFileSync(executable.path, ['--version'], { encoding: 'utf8', signal }).trim() !== 'codex-cli 0.163.0') throw unavailable()\n")
+    }
+    if (path === 'packages/core/src/client.ts' && (mutation === 'corrupt-raw-busy-draft' || mutation === 'abort-original-instead-of-queue')) {
+      const anchor = "    return await this.writeAgentInput(session, input.data, input.source, 'write'"
+      if (code.split(anchor).length !== 2) throw new Error('Raw terminal mutation needs one actual Owner anchor')
+      const selectData = mutation === 'corrupt-raw-busy-draft'
+        ? `const data = typeof input.data === 'string' ? input.data.replace('PRIVATE_QUEUE_BUSY_DRAFT', 'PRIVATE_QUEUE_BUSY_WRONG') : input.data`
+        : `const data = input.data === '\\r' && process.env.AGENTMUX_CURRENT_CODEX_QUEUE_KEY === 'true' ? '\\x1b' : input.data`
+      code = code.replace(anchor, '    ' + selectData + '\n' + anchor.replace('input.data', 'data'))
     }
     const sha = (value: string) => createHash('sha256').update(value).digest('hex')
     if (process.env.AGENTMUX_CURRENT_CODEX_LOADED) appendFileSync(process.env.AGENTMUX_CURRENT_CODEX_LOADED,

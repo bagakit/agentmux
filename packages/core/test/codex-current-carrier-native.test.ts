@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat } from 'node:fs/promises'
 import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -14,12 +14,14 @@ import { parseAgentMuxCliInvocation } from '../src/agentmux-cli-commands.js'
 import { matchesProviderNativeSessionTarget } from '../src/agent-native-locator.js'
 import { spawn } from 'node:child_process'
 import { AgentMuxClient } from '../src/client.js'
+import { AgentTerminalScreen } from '../src/agent-terminal-screen.js'
 import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentProviderRegistry } from '../src/agent-provider.js'
 import { AgentMuxError } from '../src/errors.js'
 import { parseAgentMuxMessagePrefix, renderAgentMuxMessageEnvelope } from '../src/agent-message-render.js'
 import { quotedEnvelope } from './helpers/channel-quote-fixture.js'
 import { offlineEndpoint } from './helpers/codex-offline-endpoint.js'
+import { privateCodexConfigArgs } from './helpers/private-codex-config.js'
 import * as runner from '../src/process-runner.js'
 
 // Source tests launch the actual endpoint worker, not a compiled stale copy.
@@ -49,7 +51,8 @@ function fullQuote(repetitions = 2500): string {
   return wire
 }
 
-async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = mode === 'managed-create' ? '0.171.0' : '0.165.0') {
+async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = mode === 'managed-create' ? '0.171.0' : '0.165.0',
+  terminal?: { cols: number; rows: number }) {
   const native = true, queue = mode === 'queue', managedCreate = mode === 'managed-create'
   const root = await realpath(await mkdtemp(join(tmpdir(), 'amx-current-codex-')))
   cleanups.push(() => rm(root, { recursive: true }))
@@ -86,7 +89,10 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
   }
   // Override only how the test opens its native process. Discovery, identity,
   // readiness, durable queue protocol and receipts remain the original Provider.
-  const providers = [{ ...provider, ...(managedCreate ? {} : { planManagedHooks: () => null }),
+  const { planManagedHooks: _managedHookPlan, ...unmanagedProvider } = provider
+  const launchProvider = managedCreate ? provider : { ...unmanagedProvider,
+    catalog: { ...provider.catalog, hookStrategy: { kind: 'native', installation: 'unmanaged' } as const } }
+  const providers = [{ ...launchProvider,
     ...(queue ? { buildLaunch: (context: Parameters<typeof provider.buildLaunch>[0]) => ({ command: process.execPath, args: [fileURLToPath(new URL('./fixtures/codex-current-queue-worker.mjs', import.meta.url)), root, 'original', join(root, 'native-home')], env: { ...context.env } }) } : {}),
     prepareManagedLaunch: async (...args: Parameters<NonNullable<typeof provider.prepareManagedLaunch>>) => {
       const prepared = await provider.prepareManagedLaunch!(...args)
@@ -104,8 +110,9 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
     childDisposition: { mode: 'detached', stdout: 'ignore', stderr: 'pipe' } })
   cleanups.push(async () => {
     for (const run of await activation.client.list()) { if (run.state.type === 'running') await activation.client.stop(await activation.client.prepareStop(run.id)); await activation.client.remove(run.id) }
-    fact('cleanup', { remainingRuns: (await activation.client.list()).length })
+    const remainingRuns = (await activation.client.list()).length
     await activation.shutdown(); await activation.dispose()
+    fact('cleanup', { remainingRuns })
   })
   const storePath = join(root, 'sessions.json'), store = () => new AgentMuxFileAgentSessionStore(storePath)
   let client = new AgentMuxClient({ store: store(), ...(providers ? { providers } : {}) }); await client.connect()
@@ -114,12 +121,18 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
   const session = await client.createAgent({ agentSessionId: 'original', createOperationId: 'original-create', providerId: provider.id, executorId: provider.id,
     workspacePath: root, injectAgentMuxGuide: false, commandOverride: native ? nativeCommand : process.execPath,
     ...(!queue ? { prompt: 'PRIVATE_QUEUE_INITIAL_ORIGINAL' } : {}),
-    args: queue ? [] : ['--sandbox', 'read-only', '--ask-for-approval', 'never', '--model', 'private-queue'],
+    args: queue ? [] : ['--sandbox', 'read-only', '--ask-for-approval', 'never', '--model', 'private-queue',
+      ...(terminal ? [...privateCodexConfigArgs, '--config', 'check_for_update_on_startup=false'] : [])],
+    ...terminal,
     env: { AGENTMUX_TEST_INPUT_WITNESS: output, ...(native ? { CODEX_HOME: join(root, 'native-home'), HOME: root } : {}) } })
   const initial = await vi.waitFor(async () => {
     await client.refreshAgentSession('original', session.run)
     const status = await client.statusAgent('original')
-    if (native) {
+    if (terminal) {
+      expect(status.run).toMatchObject({ state: 'running', pid: expect.any(Number) })
+      expect(inputs.some(text => text.includes('PRIVATE_QUEUE_INITIAL_ORIGINAL'))).toBe(true)
+      expect((await store().readMetadata('original'))?.nativeActor).toBeUndefined()
+    } else if (native) {
       expect(status.session.nativeHandle?.sessionId, JSON.stringify(status.session.terminalFrontend)).toEqual(expect.any(String))
       const stored = await store().readMetadata('original')
       if (managedCreate) {
@@ -135,7 +148,13 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
     }
     else expect(status.run.pid).toBe(JSON.parse(await readFile(output + '.ready', 'utf8')).pid)
     return status
-  }, { timeout: 20_000, interval: 100 })
+  }, { timeout: 20_000, interval: 100 }).catch(async error => {
+    if (terminal) {
+      const replay = await client.readRunReplay(session.run)
+      fact('ordinary-startup-failure', { run: replay.run, output: replay.replay.map(chunk => chunk.data).join('').slice(-5000) })
+    }
+    throw error
+  })
   let currentRun = session.run, currentStatus = initial
   const key = (id: string) => ({ kind: 'prompt' as const, agentSessionId: 'original', expectedRun: currentRun, submissionId: id })
   const input = (id: string, prompt: string) => ({ agentSessionId: 'original', expectedRun: currentRun, operationId: id, prompt,
@@ -174,7 +193,11 @@ async function fixture(mode: 'ordinary' | 'queue' | 'managed-create', release = 
     get currentStatus() { return currentStatus },
     finishOriginalRun: async () => { await activation.client.stop(await activation.client.prepareStop(session.run.runId)) },
     waitForHeldTurn: async () => { await vi.waitFor(() => expect(responseHeld).toBe(true)) },
-    hold: () => { responseGate = new Promise<void>(resolve => { releaseResponse = resolve }); return () => { releaseResponse?.(); responseGate = undefined } }, get client() { return client },
+    hold: () => {
+      responseHeld = false
+      responseGate = new Promise<void>(resolve => { releaseResponse = resolve })
+      return () => { responseGate = undefined; releaseResponse?.() }
+    }, get client() { return client },
     receipt: async (id: string, status: string, explicit = false) => vi.waitFor(async () => {
       const value = await client.inspectAgentInput({ key: key(id) })
       const detail = JSON.stringify({ status: value?.status, control: value?.control })
@@ -345,6 +368,135 @@ it.runIf(process.platform === 'darwin')('current ordinary TUI creation keeps its
     fact('resume', { frontend: resumed.session.terminalFrontend, originalRun: h.initial.run, resumedRun: resumed.run, target: saved!.nativeHandle,
       native: saved!.promptCompletionAdmission!.native, wireSHA256: createHash('sha256').update(frozen.prompt).digest('hex'), modelOccurrences: h.inputs.filter(text => text === frozen.prompt).length })
   } finally { await h.close() }
+})
+
+it.runIf(process.platform === 'darwin')('ordinary Codex busy PTY preserves a draft and adopts a queued input', async () => {
+  const cols = 120, rows = 40
+  const h = await fixture('ordinary', '0.172.0', { cols, rows })
+  const screen = new AgentTerminalScreen(cols, rows)
+  try {
+    const { agentSessionId, run } = h.session
+    const { pid } = h.initial.run
+    expect(pid).toEqual(expect.any(Number))
+    // The private home belongs to one Run. This read-only witness remains
+    // independent of the frontend's optional persisted native-handle projection.
+    const nativeHome = join(h.root, 'native-home', 'sessions')
+    const transcriptPath = await vi.waitFor(async () => {
+      const logs = (await readdir(nativeHome, { recursive: true })).filter(file => /(?:^|\/)rollout-[^/]+\.jsonl$/u.test(file))
+      expect(logs).toHaveLength(1)
+      return await realpath(join(nativeHome, logs[0]!))
+    }, { timeout: 5000 })
+    expect(transcriptPath.startsWith(nativeHome + '/')).toBe(true)
+    const roll = () => readFile(transcriptPath, 'utf8').then(text => text.split('\n').slice(0, -1).map(line => JSON.parse(line)))
+    const [metadata] = await roll()
+    expect(metadata).toMatchObject({ type: 'session_meta', payload: { id: expect.any(String), cwd: h.root } })
+    const nativeHandle = { kind: 'provider' as const, providerId: 'codex', sessionId: metadata.payload.id as string, transcriptPath }
+    const originalFile = await stat(transcriptPath)
+    type NativeEvent = { type: string; thread_id?: string; turn_id?: string; error?: unknown;
+      item?: { type?: string; content?: { text?: string }[] } }
+    const records = async (): Promise<NativeEvent[]> => (await roll()).filter(record => record.type === 'event_msg').map(record => record.payload)
+    const originalUserInput = (event: NativeEvent, body: string) => event.type === 'item_completed' &&
+      event.thread_id === nativeHandle.sessionId && event.item?.type === 'UserMessage' &&
+      event.item.content?.map(part => part.text ?? '').join('') === body
+    const readEvidence = new AgentProviderRegistry().get('codex').readPromptExecutionEvidence!
+    const turnEvidence = () => readEvidence({ args: [], processId: pid!, workspacePath: h.root, nativeHandle })
+    const screenAtCursor = async () => {
+      const replay = await h.client.readRunReplay(run, screen.throughByte)
+      expect(replay.gap).toBeNull()
+      for (const chunk of replay.replay) await screen.write(chunk)
+      return screen
+    }
+    const write = async (data: string) => {
+      const before = (await h.client.statusAgent(agentSessionId)).run.acceptedInputBytes!
+      const ack = await h.client.writeAgent({ agentSessionId, expectedRun: run, source: 'user', data })
+      expect(ack).toMatchObject({ runId: run.runId, appliedByteRange: { startByte: before, endByte: before + Buffer.byteLength(data) } })
+      return ack.appliedByteRange
+    }
+    const paste = (body: string) => write('\x1b[200~' + body + '\x1b[201~')
+    const waitEnded = (turnId: string) => vi.waitFor(async () => {
+      expect((await records()).find(event => event.type === 'task_complete' && event.turn_id === turnId && event.error == null)).toBeDefined()
+    }, { timeout: 8000 })
+    const holdTurn = async (body: string) => {
+      const release = h.hold()
+      await paste(body)
+      await vi.waitFor(async () => expect((await screenAtCursor()).composerText('›')).toBe(body), { timeout: 5000 })
+      await write('\r')
+      await h.waitForHeldTurn()
+      const turn = await vi.waitFor(async () => {
+        const evidence = await turnEvidence()
+        expect(evidence?.state).toBe('working')
+        expect(evidence?.nativeTurnId).toEqual(expect.any(String))
+        return evidence!.nativeTurnId!
+      }, { timeout: 5000 })
+      return { turn, release }
+    }
+    await vi.waitFor(async () => {
+      expect(await turnEvidence()).toMatchObject({ state: 'ended', endReason: 'completed' })
+    }, { timeout: 5000 })
+    const bodyDraft = 'PRIVATE_QUEUE_BUSY_DRAFT'
+    const first = await holdTurn('PRIVATE_QUEUE_BUSY_FIRST')
+    const draftBytes = await paste(bodyDraft)
+    await vi.waitFor(async () => {
+      expect((await screenAtCursor()).composerText('›'), 'busy native composer preserves original draft').toBe(bodyDraft)
+    }, { timeout: 5000 })
+    expect(h.inputs).not.toContain(bodyDraft)
+    expect((await records()).filter(event => event.type === 'turn_aborted')).toEqual([])
+    const draftOutputBoundary = screen.throughByte
+    first.release()
+    await waitEnded(first.turn)
+    await vi.waitFor(async () => {
+      const after = await h.client.readRunReplay(run, draftOutputBoundary)
+      expect(after.replay.map(chunk => chunk.data).join('')).toContain('PRIVATE_QUEUE_COMPLETE')
+      expect((await screenAtCursor()).composerText('›')).toBe(bodyDraft)
+    }, { timeout: 5000 })
+    expect(h.inputs).not.toContain(bodyDraft)
+    expect((await records()).filter(event => originalUserInput(event, bodyDraft))).toEqual([])
+    await write('\x15') // Clear only this private single-line draft before the next controlled turn.
+    await vi.waitFor(async () => expect((await screenAtCursor()).composerText('›')).not.toBe(bodyDraft), { timeout: 5000 })
+
+    const bodyQueued = 'PRIVATE_QUEUE_BUSY_QUEUED'
+    const bodySecondTurn = 'PRIVATE_QUEUE_BUSY_SECOND'
+    const second = await holdTurn(bodySecondTurn)
+    expect(second.turn).not.toBe(first.turn)
+    const queuedBytes = await paste(bodyQueued)
+    await vi.waitFor(async () => expect((await screenAtCursor()).composerText('›')).toBe(bodyQueued), { timeout: 5000 })
+    let submitBytes
+    vi.stubEnv('AGENTMUX_CURRENT_CODEX_QUEUE_KEY', 'true')
+    try { submitBytes = await write('\r') } finally { vi.stubEnv('AGENTMUX_CURRENT_CODEX_QUEUE_KEY', undefined) }
+    await vi.waitFor(async () => {
+      expect((await records()).filter(event => event.type === 'turn_aborted'), 'original queued input preserves the active turn').toEqual([])
+      const lines = (await screenAtCursor()).snapshot().lines.map(line => line.text)
+      expect(lines.some(line => line.includes('Messages to be submitted after next tool call')), 'original queued input preserves the active turn').toBe(true)
+      expect(lines.some(line => line.includes(bodyQueued))).toBe(true)
+    }, { timeout: 5000 })
+    expect(h.inputs).not.toContain(bodyQueued)
+    expect(await turnEvidence()).toMatchObject({ nativeTurnId: second.turn, state: 'working' })
+    const requestBoundary = h.inputs.length
+    second.release()
+    const adopted = await vi.waitFor(async () => {
+      expect(h.inputs.filter(text => text === bodyQueued)).toHaveLength(1)
+      expect(h.inputs.indexOf(bodySecondTurn)).toBeGreaterThanOrEqual(requestBoundary)
+      expect(h.inputs.indexOf(bodyQueued)).toBeGreaterThan(h.inputs.indexOf(bodySecondTurn))
+      const events = await records()
+      const adopted = events.filter(event => originalUserInput(event, bodyQueued))
+      expect(adopted).toHaveLength(1)
+      const adoptionTurn = adopted[0]!.turn_id
+      expect(adoptionTurn).toEqual(expect.any(String))
+      expect(events.some(event => event.type === 'task_started' && event.turn_id === adoptionTurn)).toBe(true)
+      return adoptionTurn!
+    }, { timeout: 8000 })
+    await waitEnded(second.turn)
+    if (adopted !== second.turn) await waitEnded(adopted)
+    const status = await h.client.statusAgent(agentSessionId)
+    expect(status.run).toMatchObject({ runId: run.runId, pid, state: 'running' })
+    expect(await stat(transcriptPath)).toMatchObject({ dev: originalFile.dev, ino: originalFile.ino })
+    expect((await records()).filter(event => event.type === 'turn_aborted')).toEqual([])
+    expect(h.inputs.filter(text => text === bodyDraft)).toEqual([])
+    fact('busy-tui-proof', { release: '0.172.0', agentSessionId, run, pid, nativeSessionId: nativeHandle.sessionId,
+      originalDraftTurn: first.turn, originalQueuedTurn: second.turn, adoptedTurn: adopted, draftBytes, queuedBytes, submitBytes,
+      bareEnter: 'native-pending', requestBoundary, queuedRequestIndex: h.inputs.indexOf(bodyQueued),
+      draftModelOccurrences: 0, queuedModelOccurrences: 1 })
+  } finally { screen.dispose(); await h.close() }
 })
 
 it.runIf(process.platform === 'darwin')('current existing native queue admits the original public message once without another writer or immediate fallback', async () => {
