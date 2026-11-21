@@ -1,12 +1,13 @@
-import type { NotebookPage, NoteResource } from '@agentmux/core/notebook-catalog'
+import { NOTEBOOK_JOURNAL_SLOT_OCCUPIED, type NotebookPage, type NoteResource } from '@agentmux/core/notebook-catalog'
 import { recallCardBlocks, recallCardHref, type RecallCard } from '@agentmux/core/notebook-observation'
 import { readNoteMarkdownHeader } from '@agentmux/core/note-format'
+import { noteJournalDay } from '@agentmux/core/note-format-metadata'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { newNoteDocument, noteBlocksFromMessageMarkdown, readNoteDocument, recallCardNoteBlock, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { api } from './api'
 import { refreshNotebookLibrary, sameNoteResource } from './notebook-library'
 import { noteResourceReadParams } from './note-history-target'
-import { newRecallDailyResource, recallDailyAddress, registerRecallDaily } from './recall-daily'
+import { findRecallDaily, newRecallDailyNote, newRecallDailyResource, recallDailyAddress, registerRecallDaily } from './recall-daily'
 import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 import { persistRecallCardIntent, useAppStore } from '../store'
 import { recallIntentKey, type RecallCardIntent } from './recall-card-intent'
@@ -21,7 +22,7 @@ export function saveRecallCard(card: RecallCard, destination: NotebookPage | nul
   const key = recallIntentKey(card)
   const selection = destination ? JSON.stringify([destination.noteId, destination.workface?.zoneId,
     destination.resource.hostId, destination.resource.workspaceId, destination.resource.workspacePath, destination.resource.path])
-    : recallDailyAddress(now).noteId
+    : recallDailyAddress(now).day
   const inFlight = pending.get(key)
   if (inFlight?.selection === selection) return inFlight.saving
   if (inFlight) return Promise.reject(new Error('A save to another Note is already in progress. Once it finishes, try this destination again.'))
@@ -61,28 +62,27 @@ async function selectTarget(destination: NotebookPage | null, now: Date): Promis
 
   const address = recallDailyAddress(now)
   const catalog = await refreshNotebookLibrary()
-  const daily = catalog.pages[address.noteId]
+  const daily = findRecallDaily(catalog, address.day)
   if (daily) return {
-    resource: daily.resource, noteId: daily.noteId,
+    resource: daily.resource, noteId: daily.noteId, journalDay: address.day,
     zoneId: originalFileRead(daily.resource, daily.workface).zoneId
   }
 
   const resource = newRecallDailyResource(address.path)
-  return { resource, noteId: null, zoneId: originalFileRead(resource).zoneId, dailyTitle: address.title }
+  return { resource, noteId: null, zoneId: originalFileRead(resource).zoneId, journalDay: address.day }
 }
 
-async function capture(intent: RecallCardIntent): Promise<SavedCard> {
-  const { resource, zoneId, noteId, dailyTitle } = intent.location
+async function capture(intent: RecallCardIntent, allowCreate = true): Promise<SavedCard> {
+  const { resource, zoneId, noteId, journalDay } = intent.location
   const scope = originalFileRead(resource, { zoneId, exact: true })
   const { resource: mapping, result } = await api.files.readPublic(scope)
   if (!mapping || !sameNoteResource(resource, mapping)) throw new Error('The original Note file could not be confirmed.')
   const original = result.status === 'read' ? readNoteDocument(result.document.content) : null
   if (original?.status === 'invalid' || original?.status === 'valid' && noteId && original.note.noteId !== noteId) throw new Error('The original Note identity or contents could not be confirmed.')
-  if (result.status !== 'read' && (result.status !== 'deleted' || noteId || !dailyTitle)) {
+  if (result.status !== 'read' && (result.status !== 'deleted' || noteId || !journalDay || !allowCreate)) {
     throw new Error(result.status === 'error' || result.status === 'unknown' ? result.message : 'The original Note cannot be read for this save.')
   }
-  const dailyId = dailyTitle ? resource.path.slice(0, -'.note.md'.length).toLowerCase() : null
-  if (original?.status === 'valid' && !noteId && original.note.noteId !== dailyId) throw new Error('The Daily address is occupied by another document. Choose its exact Note separately.')
+  if (original?.status === 'valid' && journalDay && noteJournalDay(original.note) !== journalDay) throw new Error('This file does not confirm the original journal day. Choose its exact Note separately.')
   const key = recallIntentKey(intent.card)
   const origins = original?.status === 'valid' ? recallCardBlocks(original.note.content) : []
   const matches = origins.filter(item => recallIntentKey(item.card) === key &&
@@ -102,13 +102,15 @@ async function capture(intent: RecallCardIntent): Promise<SavedCard> {
     if (receipt?.status !== 'committed') throw new Error('The original Note write is still unconfirmed. Its exact destination and operation are kept.')
   }
   if (!existing && intent.phase === 'checking') throw new Error('The original card could not be confirmed in this Note. This save and its exact destination are kept for checking.')
-  const targetId = original?.status === 'valid' ? original.note.noteId : dailyId!
+  const targetId = original?.status === 'valid' ? original.note.noteId : mintObjectId()
+  let savedHeader = original?.status === 'valid' ? original.note : undefined
   const blockId = existing?.blockId ?? intent.operationId
   let text: SavedCard['text'] = existing?.body ? intent.partialText ? 'partial' : 'saved' : 'link-only'
   if (!existing) {
     const card = intent.card, href = recallCardHref(card)
     const source = await readRecallSource(card)
-    const note = newNoteDocument('', targetId, blockId, dailyTitle)
+    const note = journalDay && result.status === 'deleted'
+      ? newRecallDailyNote(journalDay, targetId, blockId) : newNoteDocument('', targetId, blockId)
     const originalText = result.status === 'read' ? result.document.content : undefined
     const candidateWith = (blocks: CaptureBlocks) => {
       note.content.content = [recallCardNoteBlock(card, blockId, blocks)]
@@ -138,6 +140,7 @@ async function capture(intent: RecallCardIntent): Promise<SavedCard> {
       if (!content) throw new Error('The card could not be added to the original Markdown. Check its ending syntax or choose another Note.')
     }
     intent = { ...intent, phase: 'checking',
+      location: { ...intent.location, noteId: targetId },
       ...(result.status === 'read' ? { writeAttempt: mintObjectId() } : {}),
       ...(text === 'partial' ? { partialText: true } : {}) }
     try { await persistRecallCardIntent(intent) }
@@ -146,6 +149,17 @@ async function capture(intent: RecallCardIntent): Promise<SavedCard> {
     const saved = result.status === 'read'
       ? await api.files.writePublic({ ...query, content, baseContent: result.document.content, expectedRevision: result.document.revision, operationId: intent.writeAttempt! })
       : await api.files.createPublic({ ...query, content, expectedRevision: null })
+    if (result.status === 'deleted' && journalDay && (saved.result.status === 'conflict' ||
+        saved.result.status === 'error' && saved.result.code === NOTEBOOK_JOURNAL_SLOT_OCCUPIED)) {
+      const { writeAttempt: _attempt, partialText: _partialText, ...originalIntent } = intent
+      await persistRecallCardIntent(intent, true)
+      // A confirmed conflict left the draft available. Read the winning slot
+      // once, including a Daily that has already been moved.
+      const winner = findRecallDaily(await refreshNotebookLibrary(), journalDay)
+      const location = winner ? { resource: winner.resource, noteId: winner.noteId, journalDay,
+        zoneId: originalFileRead(winner.resource, winner.workface).zoneId } : { ...intent.location, noteId: null }
+      return capture({ ...originalIntent, location, phase: 'ready' }, false)
+    }
     if (saved.result.status === 'conflict' || saved.result.status === 'error') {
       await persistRecallCardIntent(intent, true)
       throw new Error(saved.result.status === 'error' ? saved.result.message : 'The destination changed while saving. Choose the destination and save again.')
@@ -153,10 +167,16 @@ async function capture(intent: RecallCardIntent): Promise<SavedCard> {
     if (saved.result.status !== 'written' || !saved.resource || !sameNoteResource(saved.resource, resource)) {
       throw new Error('The original file write is unconfirmed. Check the same capture to see whether the card is present.')
     }
+    if (!savedHeader) {
+      const confirmed = readNoteDocument(saved.result.content ?? content)
+      if (confirmed.status !== 'valid' || confirmed.note.noteId !== targetId || confirmed.note.journalDay !== journalDay)
+        throw new Error('The saved Daily address is unconfirmed. Check the original file before repeating this capture.')
+      savedHeader = confirmed.note
+    }
   }
   let catalog = await refreshNotebookLibrary()
-  if (!catalog.pages[targetId] && dailyTitle) {
-    catalog = await registerRecallDaily(catalog, targetId, dailyTitle, resource, zoneId)
+  if (!catalog.pages[targetId] && journalDay && savedHeader) {
+    catalog = await registerRecallDaily(catalog, journalDay, savedHeader, resource, zoneId)
   }
   const page = catalog.pages[targetId]
   if (!page || !sameNoteResource(page.resource, resource)) throw new Error('The card is in its original file. The Notebook entry still needs to be confirmed.')

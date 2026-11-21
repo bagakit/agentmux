@@ -21,7 +21,10 @@ export function DailyRecallStream({ today, pages, todayAction, active, onOpenPag
 }) {
   const scroller = useRef<HTMLDivElement>(null)
   const days = useMemo(() => pages[0]?.date === today ? pages : [{ date: today, page: null }, ...pages], [today, pages])
-  const getItemKey = useCallback((index: number) => days[index]!.date, [days])
+  const getItemKey = useCallback((index: number) => {
+    const { page, date } = days[index]!
+    return page ? 'note:' + page.noteId : 'today:' + date
+  }, [days])
   const virtualizer = useVirtualizer({
     count: days.length, getScrollElement: () => scroller.current,
     estimateSize: () => estimatedDayHeight, getItemKey, overscan: 1, useFlushSync: false

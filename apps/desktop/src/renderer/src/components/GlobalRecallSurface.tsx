@@ -1,6 +1,7 @@
 import { useWorkbenchDocument } from '../lib/workbench-document'
 import { KnowledgeSurfaceTitlebar, useKnowledgeWindowChrome } from './KnowledgeSurfaceWindow'
-import { DEFAULT_NOTEBOOK_ID, notebookPageArchiveRoot, type Notebook, type NotebookPage } from '@agentmux/core/notebook-catalog'
+import { DEFAULT_NOTEBOOK_ID, notebookJournalCandidates, notebookPageArchiveRoot, type Notebook, type NotebookPage } from '@agentmux/core/notebook-catalog'
+import { mintObjectId } from '@agentmux/core/object-id'
 import { NoteFileLinkContext, type NoteFileLinkOpener } from '@agentmux/client-ui/components/NoteFileContext'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { parseHttpLinkUrl } from '@agentmux/client-ui/link-url'
@@ -16,7 +17,7 @@ import { ConfirmationDialog } from './ConfirmationDialog'
 import { useNotebookOperation } from './NotebookOperation'
 import { changeNotebook, refreshNotebookLibrary, recordNotebookChanges, retryNotebookRecoveries, useNotebookLibrary, type NoteNotebookContext } from '../lib/notebook-library'
 import { openNotebookAttachment, openNotebookFile, openNotebookPage, prepareNotebookWorkface, resolveNotebookPageWorkface } from '../lib/recall-notebooks'
-import { createRecallDaily, recallDailyPages, useRecallDailyAddress } from '../lib/recall-daily'
+import { createRecallDaily, DAILY_JOURNAL_CONFLICT, recallDailyPages, useRecallDailyAddress } from '../lib/recall-daily'
 import { DailyRecallStream } from './DailyRecallStream'
 import type { CanvasFileTarget } from './NoteCanvas'
 import { spatialCatalog } from '../lib/space-agent-control'
@@ -97,8 +98,10 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   }, [onSelectReference])
   const [query, setQuery] = useState(''), [archived, setArchived] = useState(false)
   const today = useRecallDailyAddress(visible, ownerDocument)
-  const daily = library?.pages[today.noteId]
-  const dailyPages = useMemo(() => recallDailyPages(library, today.noteId), [library, today.noteId])
+  const todayCandidates = useMemo(() => library ? notebookJournalCandidates(library, today.day) : [], [library, today.day])
+  const daily = todayCandidates.length === 1 ? todayCandidates[0] : undefined
+  const dailyConflict = todayCandidates.length > 1
+  const dailyPages = useMemo(() => recallDailyPages(library, today.day), [library, today.day])
   const dailyOpen = view === 'daily' && dailyPages.length > 0
   const browsing = directoryOpen || dailyOpen
   const defaultEntry = useRef(false)
@@ -106,7 +109,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   useEffect(() => { setQuery(''); setArchived(false) }, [notebookId])
   useEffect(() => { if (noteId && library) setArchived(Boolean(archiveRoot)) }, [notebookId, noteId, archiveRoot])
   const [opening, setOpening] = useState(false), [error, setError] = useState<string | null>(null), [creationNotice, setCreationNotice] = useState<string | null>(null)
-  const [dailyAttempt, setDailyAttempt] = useState<{ date: Date; phase: 'creating' | 'checking' | 'unconfirmed' | 'absent'; issue?: string } | null>(null)
+  const [dailyAttempt, setDailyAttempt] = useState<{ date: Date; noteId: string; phase: 'creating' | 'checking' | 'unconfirmed' | 'absent'; issue?: string } | null>(null)
   const [createOpen, setCreateOpen] = useState(false), [deleteOpen, setDeleteOpen] = useState(false)
   const notebookTrigger = useRef<HTMLButtonElement>(null)
   const [deleteTarget, setDeleteTarget] = useState<(Notebook & { pageCount: number }) | null>(null)
@@ -189,14 +192,14 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   async function createToday() {
     const request = ++intent.current
     const checking = dailyAttempt?.phase === 'unconfirmed'
-    const date = checking ? dailyAttempt.date : new Date()
-    setDailyAttempt({ date, phase: checking ? 'checking' : 'creating', ...(checking && dailyAttempt.issue ? { issue: dailyAttempt.issue } : {}) })
+    const target = checking ? { date: dailyAttempt.date, noteId: dailyAttempt.noteId } : { date: new Date(), noteId: mintObjectId() }
+    setDailyAttempt({ ...target, phase: checking ? 'checking' : 'creating', ...(checking && dailyAttempt.issue ? { issue: dailyAttempt.issue } : {}) })
     try {
-      const page = await createRecallDaily(date, checking ? 'check' : 'create')
-      setDailyAttempt(page ? null : { date, phase: 'absent' })
+      const page = await createRecallDaily(target.date, checking ? 'check' : 'create', target.noteId)
+      setDailyAttempt(page ? null : { ...target, phase: 'absent' })
       if (page && !dailyOpen && active.current && request === intent.current) await showPage(page)
     } catch (cause) {
-      setDailyAttempt({ date, phase: 'unconfirmed', issue: presentError(cause) })
+      setDailyAttempt({ ...target, phase: 'unconfirmed', issue: presentError(cause) })
     }
   }
   async function showFile(file: CanvasFileTarget, blockId: string | undefined, signal: AbortSignal) {
@@ -274,7 +277,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   const dailyBusy = dailyPhase === 'creating' || dailyPhase === 'checking'
   const dailyButton = dailyPhase === 'creating' ? 'Creating today’s Daily…' : dailyPhase === 'checking'
     ? 'Checking this Daily…' : dailyPhase === 'unconfirmed' ? 'Check this Daily' : 'Create today’s Daily'
-  const createDailyAction = (!daily && !libraryIssue) || dailyAttempt && dailyPhase !== 'absent' ? (
+  const createDailyAction = !dailyConflict && ((!daily && !libraryIssue) || dailyAttempt && dailyPhase !== 'absent') ? (
     <div className={dailyAttempt?.issue ? 'survey-error' : 'recall-daily-action'}>
       {dailyAttempt?.issue ? <span role="status">{dailyAttempt.issue}</span> : null}
       {dailyPhase === 'absent' ? <p role="status">The original Daily is absent. You can create today’s Daily.</p> : null}
@@ -306,6 +309,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
       {recoveries.length ? <p className="survey-history-recovery" role="status"><span>History update pending. Your notes are saved.</span><button disabled={recovering} onClick={() => { setRecovering(true); void retryNotebookRecoveries().catch(cause => setError(presentError(cause))).finally(() => setRecovering(false)) }}>Retry history</button></p> : null}
       {libraryIssue ? <p className="survey-relation-notice" role="status">Notebook directory is unconfirmed. Original pages are kept. <button onClick={() => void refreshNotebookLibrary().catch(() => {})}>Refresh</button><details><summary>Details</summary>{libraryIssue}</details></p> : null}
       {talkOpening !== null && talkOpening === noteId ? <p className="survey-relation-notice" role="status">Opening this Note’s discussion Launcher…</p> : null}
+      {dailyConflict && (dailyOpen || notebookId === DEFAULT_NOTEBOOK_ID && !noteId) ? <p className="survey-relation-notice" role="status">{DAILY_JOURNAL_CONFLICT}</p> : null}
       {dailyOpen ? (dailyPages[0]?.date === today.day && dailyAttempt ? createDailyAction : null)
         : (notebookId === DEFAULT_NOTEBOOK_ID && !noteId && !selection && !archived ? createDailyAction : null)}
       {browsing && selection && noteId ? <button type="button" className="recall-return-note" onClick={() => setView('note')}><ThemeObjectNoteIcon size={14} /><span>Return to note</span><small title={library?.pages[noteId]?.title}>{library?.pages[noteId]?.title}</small></button> : null}

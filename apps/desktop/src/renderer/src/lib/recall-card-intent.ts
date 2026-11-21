@@ -1,10 +1,11 @@
 import { recallCardHref, readRecallCard, type RecallCard } from '@agentmux/core/notebook-observation'
 import type { NoteResource } from '@agentmux/core/notebook-catalog'
+import { isNoteJournalDay } from '@agentmux/core/note-format-metadata'
 
 export type RecallCardIntent = {
   card: RecallCard
   operationId: string
-  location: { resource: NoteResource; noteId: string | null; zoneId: string; dailyTitle?: string }
+  location: { resource: NoteResource; noteId: string | null; zoneId: string; journalDay?: string }
   phase: 'ready' | 'checking'
   writeAttempt?: string
   partialText?: true
@@ -18,18 +19,22 @@ export function restoreRecallCardIntents(value: unknown): RecallCardIntents {
   const validId = (candidate: unknown): candidate is string => typeof candidate === 'string' && candidate.length > 0 && !candidate.includes('\0')
   const result: RecallCardIntents = {}
   for (const [key, input] of Object.entries(value)) {
-    const intent = input as RecallCardIntent | null
+    const intent = input as (RecallCardIntent & { location: RecallCardIntent['location'] & { dailyTitle?: string } }) | null
     if (!intent || !intent.location || !intent.location.resource || !validId(intent.operationId) || !validId(intent.location.zoneId) ||
       intent.location.noteId !== null && !validId(intent.location.noteId) ||
-      intent.location.dailyTitle !== undefined && !validId(intent.location.dailyTitle) ||
+      intent.location.journalDay !== undefined && !isNoteJournalDay(intent.location.journalDay) ||
       intent.writeAttempt !== undefined && !validId(intent.writeAttempt) || !['ready', 'checking'].includes(intent.phase)) continue
     const { resource } = intent.location
     if (![resource.hostId, resource.workspaceId, resource.workspacePath, resource.path].every(validId) ||
       resource.path.startsWith('/') || resource.path.split(/[\\/]/u).includes('..')) continue
     try {
       const card = readRecallCard(recallCardHref(intent.card), intent.card.title)
-      const { partialText, ...original } = intent
-      if (card && recallIntentKey(card) === key) result[key] = { ...original, card, ...(partialText === true ? { partialText } : {}) }
+      const { partialText, location, ...original } = intent
+      const { dailyTitle, ...target } = location
+      const priorDay = typeof dailyTitle === 'string' && dailyTitle.startsWith('Daily · ') ? dailyTitle.slice('Daily · '.length) : undefined
+      const journalDay = target.journalDay ?? (isNoteJournalDay(priorDay) ? priorDay : undefined)
+      if (card && recallIntentKey(card) === key) result[key] = { ...original, card, location: { ...target, ...(journalDay === undefined ? {} : { journalDay }) },
+        ...(partialText === true ? { partialText } : {}) }
     } catch { continue }
   }
   return result
