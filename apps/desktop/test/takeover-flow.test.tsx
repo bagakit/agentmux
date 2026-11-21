@@ -378,6 +378,52 @@ it('Promotion uses the same stage, never picks the first Mote, and the original 
   expect(await f.spatial.readSpaceAgentMembership({ spaceId: f.b.spaceId, hostId: 'local', agentSessionId: retained().report!.agent!.agentSessionId })).toMatchObject({ member: true })
   expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
 })
+
+it('archived Motes leave the Promotion chooser and a new exact destination becomes available after restore', async () => {
+  const { contents, scratch, topic } = await makeClub()
+  const object = f.b.spaceId, originalArchive = topic.moteArchive
+  if (!originalArchive || originalArchive.state !== 'active') throw Error('Expected the original Host to confirm an active Mote')
+  const archived = await contents.setMoteArchived(scratch, topic.id, true, object, originalArchive.version)
+  async function observe(moteArchive: NonNullable<typeof topic.moteArchive>) {
+    await act(async () => useAppStore.setState(state => ({
+      scratchTopicSnapshots: { ...state.scratchTopicSnapshots, [scratch.id]: { ...state.scratchTopicSnapshots[scratch.id]!,
+        topics: [{ ...topic, moteArchive }], revision: state.scratchTopicSnapshots[scratch.id]!.revision + 1 } },
+    })))
+  }
+  const intent: TakeoverSource = { ...source, destinationKind: 'club' }
+  await observe(archived)
+  await dom.render(<SessionTakeoverSurface source={intent} active onClose={() => {}} />)
+  const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!
+  const visibleOptions = () => [...document.querySelectorAll<HTMLElement>('[role="option"][data-value]')]
+  await act(async () => trigger.click())
+  expect(document.querySelector('.selection-field__menu[data-appearance="identity"]')).not.toBeNull()
+  expect(visibleOptions()).toHaveLength(0)
+  const state = useAppStore.getState()
+  const exact = agentNewTabDestinations(spatialCatalog(state, [topic]), state.layouts, undefined,
+    { displayWorkspaceId: 'project-a', groupId: 'original-group' }).find(item => item.destination.spaceId === object)!
+  await expect(takeOverSession({ ...intent, destination: exact.destination }, 'codex', () => true)).rejects.toThrow('The selected Mote was archived')
+  expect(api.spatial.openAgent).not.toHaveBeenCalled()
+  expect(f.started).toHaveLength(0)
+
+  const restored = await contents.setMoteArchived(scratch, topic.id, false, object, archived.version)
+  await observe(restored)
+  const only = visibleOptions()
+  expect(only).toHaveLength(1)
+  expect(only[0]!.dataset.value).toBe(exact.value)
+  expect(only[0]!.textContent).not.toContain('Group 1')
+  expect(only[0]!.textContent).not.toContain(f.directory)
+  await observe({ state: 'unknown', issue: 'Owner observation is temporarily unavailable.' })
+  expect(visibleOptions()[0]!.textContent).toContain('Archive status unconfirmed')
+  await act(async () => visibleOptions()[0]!.click())
+  expect(document.querySelector('button.agent-pick[data-executor-id="codex"]')).not.toBeNull()
+  const archivedAgain = await contents.setMoteArchived(scratch, topic.id, true, object, restored.version)
+  await observe(archivedAgain)
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('The selected Mote was archived')
+  expect(document.querySelector('button.agent-pick[data-executor-id="codex"]')).toBeNull()
+  expect(document.querySelector('[aria-label="New Mote Executor"]')).not.toBeNull()
+  expect(useAppStore.getState().agentComposerDrafts[original.id]).toBe('Keep the unsent original.')
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+})
 it('a lost reply keeps the exact source, destination and executor for explicit continuation and reads without launching', async () => {
   const request = { ...source, destination: destination() }
   let frozen: Parameters<typeof api.spatial.openAgent>[0] | undefined

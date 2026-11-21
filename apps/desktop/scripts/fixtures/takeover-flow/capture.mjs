@@ -72,8 +72,8 @@ try {
     receipt.frames.push(...await Promise.all(actual.frames.map(async frame => ({ ...frame, sha256: hash(await readFile(join(evidence, frame.file))) }))))
   }
   assert.notEqual(receipt.processes[0].actual.processId, receipt.processes[1].actual.processId)
-  assert.equal(receipt.processes[0].actual.frames.length, 29, 'Capture the original flow, the Main and Thread celebrations and retained recovery')
-  assert.equal(receipt.frames.length, 30, 'A fresh Renderer also shows the restored original intent')
+  assert.equal(receipt.processes[0].actual.frames.length, 31, 'Capture the original flow, the Mote chooser, the Main and Thread celebrations and retained recovery')
+  assert.equal(receipt.frames.length, 32, 'A fresh Renderer also shows the restored original intent')
   assert.equal(receipt.processes[1].actual.restart.noWorkfaceReseed, true)
   assert.equal(receipt.processes[1].actual.restart.noReplay, true)
   receipt.sourceDrift = []
@@ -81,7 +81,7 @@ try {
   // The compiled private candidate remains fixed while peers work. Only changes
   // to the exercised UI/selection and spatial-file owner invalidate this proof;
   // retain other source drift rather than rerunning for unrelated services.
-  const critical = ['SessionTakeoverSurface.tsx', 'SessionPane.tsx', 'AgentRegionHeader.tsx', 'FocusContextMenu.tsx', 'AgentSessionComposer.tsx', 'SessionMailbox.tsx', 'AgentOperationFeedback.tsx', 'MoteTaskAction.tsx', 'mote-task-handoff.ts', 'launcher.css', 'AgentExecutorPicker.tsx', 'SelectionField.tsx', 'WindowOverlayHost.tsx',
+  const critical = ['SessionTakeoverSurface.tsx', 'SessionPane.tsx', 'AgentRegionHeader.tsx', 'FocusContextMenu.tsx', 'AgentSessionComposer.tsx', 'SessionMailbox.tsx', 'AgentOperationFeedback.tsx', 'MoteTaskAction.tsx', 'mote-task-handoff.ts', 'launcher.css', 'AgentExecutorPicker.tsx', 'SelectionField.tsx', 'selection-field.css', 'WindowOverlayHost.tsx',
     'agent-new-tab-destination.ts', 'session-takeover.ts', 'session-takeover.css', 'agent-promotion-jade.jpg', 'use-agent-promotion.tsx',
     'overlays.css', 'native-overlay-regions.ts', 'browser-stage-geometry.ts', 'spatial-state.ts', 'spatial-graph.ts', 'spatial-store-codec.ts']
   receipt.stableSourceScope = critical

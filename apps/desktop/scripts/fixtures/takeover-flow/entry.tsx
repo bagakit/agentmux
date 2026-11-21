@@ -57,13 +57,23 @@ const original: Extract<SessionSnapshot, { kind: 'agent' }> = { id: 'original-ag
   processState: 'running', promptSubmissionPredecessor: null, status: { state: 'running', source: 'run-process', observedAt: 1 },
   capabilities: { terminal: true, timeline: 'complete-events', permission: 'observe', providerResume: true, replyCorrelation: 'none' } }
 // This file contains only controlled content inputs, never a second spatial or admission store.
-function moteContent(id: string, title: string): ScratchTopicSnapshot {
+function moteContent(id: string, title: string, summary = ''): ScratchTopicSnapshot {
   const name = scratchTopicDirectoryName(id), path = scratchPath + '/' + name
-  return { id, title, summary: '', kind: 'mote', directoryPath: name, physicalDirectoryPath: path,
+  return { id, title, summary, kind: 'mote', directoryPath: name, physicalDirectoryPath: path,
     identityDirectoryPath: path, topicPath: name + '/topic.md', collaborators: [],
+    moteArchive: { state: 'active', version: 'unwritten' },
     soul: { path: name + '/SOUL.md', content: '# ' + title + '\n\nControlled private Mote content.\n', version: 'controlled-soul-v1' } }
 }
-const topics = boot.topics ?? ['Design Mote', 'Build Mote · tools and infrastructure'].map(title => moteContent('launcher:' + mintObjectId(), title))
+const topics = boot.topics ?? [
+  ...[
+    ['Design Mote', 'Design systems and interaction review'],
+    ['Build Mote', 'Tools and infrastructure'],
+    ['研究所', '产品调研、行业资料与长期观察'],
+    ['Documentation and Product Research Studio', 'Field notes and documentation'],
+    ['Release Mote', 'Release coordination'],
+  ].map(([title, summary]) => moteContent('launcher:' + mintObjectId(), title!, summary)),
+  { ...moteContent('launcher:' + mintObjectId(), 'Archived Research Mote'), moteArchive: { state: 'archived' as const, version: mintObjectId() } },
+]
 const tab = createWorkbenchTab(reference.tabId, { kind: 'agent', phase: 'attached', workspaceId: 'project', sessionId: original.id, regionId: reference.regionId })
 const forbidden: string[] = [], calls: Array<{ method: string; input: unknown }> = [], nativeReads: Array<{ operation: string; runId: string }> = []
 const sourceSpace = directoryIdentity('local', sourcePath)
@@ -71,7 +81,10 @@ const initial = { config, loading: false, sessions: [original], tabs: { [tab.id]
   activeWorkspaceId: 'project', mainSurface: 'workbench' as const, agentComposerDrafts: { [original.id]: 'Keep the unsent original design notes.' },
   spaceZoneBindings: Object.fromEntries(topics.map(topic => { const spaceId = directoryIdentity('local', topic.identityDirectoryPath!); return [homeZoneId(spaceId), { spaceId, workspaceId: scratch.id, directoryPath: topic.physicalDirectoryPath!, topicId: topic.id, contentKind: 'mote' as const }] })),
   scratchTopicSnapshots: { [scratch.id]: { scope: scratchTopicsScope(scratch), topics, revision: 1, reading: false, error: null } },
-  spaceObjectIcons: { [directoryIdentity('local', topics[0]!.identityDirectoryPath!)]: { ...DEFAULT_MOTE_FACE, palette: 'rose' as const } },
+  spaceObjectIcons: Object.fromEntries(topics.slice(0, 5).map((topic, index) => [
+    directoryIdentity('local', topic.identityDirectoryPath!),
+    { ...DEFAULT_MOTE_FACE, palette: (['rose', 'mint', 'lavender', 'sand', 'sky'] as const)[index]! },
+  ])),
   topicCategories: [], spatialRequests: {}, agentOperations: {}, error: null }
 if (boot.mode === 'first') {
   if (await bridge.spatialRead()) throw Error('The private first process must arrange an empty original Core spatial owner.')

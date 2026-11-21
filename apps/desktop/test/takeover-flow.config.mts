@@ -17,6 +17,8 @@ const mutations = {
   'prepared-topic-reminted': ['store.ts', 'const topicId = preparation?.topicId ?? mintObjectId()', 'const topicId = mintObjectId()'],
   'closed-preparation-reopened': ['store.ts', "(!preparation || preparation.createPresentation === true)", 'true'],
   'promotion-default-dropped': ['components/SessionTakeoverSurface.tsx', 'clubExecutors.find(executor => executor.id === source.executorId)?.id ??', ''],
+  'promotion-archive-leaks': ['components/SessionTakeoverSurface.tsx', "space?.kind !== 'mote' || topic?.moteArchive?.state === 'archived'", "space?.kind !== 'mote'"],
+  'promotion-archive-admitted': ['lib/session-takeover.ts', "if (target?.moteArchive?.state === 'archived')", 'if (false)'],
   'promotion-art-dropped': ['components/SessionTakeoverSurface.tsx', '{promotion ? <img className="session-takeover__promotion-art" src={promotionArt} alt="" /> : null}', '{null}'],
   'promotion-target-called-club': ['components/SessionTakeoverSurface.tsx', "'Continue in a Mote.'", "'Continue in a Club.'"],
   'promotion-celebration-without-receipt': ['components/SessionTakeoverSurface.tsx', "report.agent.initialPrompt === 'confirmed'", "report.agent.initialPrompt !== 'confirmed'"],
