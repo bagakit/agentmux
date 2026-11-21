@@ -115,6 +115,8 @@ Focus Map 的用途、实体、层级地形、通信邻域、阅读稳定、事�
 
 A2A 收／发浏览与原信读取复用此 journal。公共 SDK／RPC／CLI 须支持按准确 Host、参与 Session 与稳定消息 ID 有界分页或取信，先读 metadata 的浏览不强取全部正文；原 operation 查询继续可用。受管 Agent 只能消费自己的收件游标，不能借查询参数冒充别人的身份；有权查看的用户按原权限只读浏览双方记录。查询不要求健康收件 Agent 先启动或完成输入探测，不唤醒、投递、确认或接受任务。尚未投递、首条 Run 未确定、失败和 unknown 均按原事实可读；用户页面职责归[Message Tools 邮箱](conversation-input.md#message-tools-邮箱)。
 
+从发件记录读取直接回复时，复用 incoming 查询并选择准确原信 MID。原信发件 Session 是这次读取的收件参与者；回复须指向原 MID 和线程，并反向匹配原双方 Runtime／Session，原身份沿既有 journal 的本机旧记录归属规则解析。结果仅覆盖原 journal 已收到的直接回复，沿原顺序有界分页，正文仍按回复自己的 MID 取得，不同步其他 Host、遍历回复树或推进消费。
+
 ### 跨 Runtime 原消息与回报
 
 受管 Agent 跨语义 Runtime owner 发消息时，原 Core 认证自己的当前 Session/Run。目标 Core 核验发送者原签名，并按该方向的 `agent-message` 来源信任或本封原信的明确授权接纳。首次来源信任由真实用户核对双方 Runtime、公钥指纹与方向后批准。创建来源信任限于其原目的。作者身份沿原 Core 签名，carrier 和真实批准者各自有独立身份，原 capability 留在原 Core。
