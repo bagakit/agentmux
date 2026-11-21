@@ -84,9 +84,9 @@
 .goals-detail__overview > .goals-detail__overview-heading { align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin-block: 0 var(--sp-3); }
 .goals-detail__overview > .goals-detail__overview-heading > h2 { margin: 0; }
 .goals-detail__overview-heading button { max-width: 100%; text-align: start; white-space: normal; }
-.goals-detail__overview-heading .goals-detail__discussion { gap: var(--sp-3); min-height: 36px; padding: var(--sp-1) var(--sp-5) var(--sp-1) var(--sp-2);
-  border-radius: var(--radius); }
-.goals-detail__discussion img { flex: none; object-fit: contain; }
+.goals-detail__overview-heading .goals-detail__discussion { gap: var(--sp-2); min-height: 28px; color: var(--text-2); background: transparent; box-shadow: none; }
+.goals-detail__overview-heading .goals-detail__discussion:hover { color: var(--text); background: var(--surface-2); }
+.goals-detail__discussion svg { flex: none; }
 .goals-detail__brief .goals-intent__reading { line-height: 1.65; }
 .goal-work-area__records { min-width: 0; }
 .goals-document .goal-work-area__records > summary { box-sizing: border-box; width: min(100%, 58ch); min-height: 44px;

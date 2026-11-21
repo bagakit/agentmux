@@ -4,9 +4,9 @@ import { GoalClosure } from './GoalClosure'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { deriveObjectId } from '@agentmux/identity'
+import { goalConclusion } from '@agentmux/demand/goals'
 import { demandPatrolByRequest } from '@agentmux/demand/goal-patrol'
 import { demandExecutionReferences } from '@agentmux/demand/responsibility'
-import dialogueArtworkUrl from '@agentmux/client-ui/brand/illustrations/goals/demand-dialogue.png'
 import { GoalReadingOutline, type GoalReadingSection } from './GoalReadingOutline'
 import * as Menu from './DropdownMenu'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -30,7 +30,7 @@ import { useGoalDiscussionRecipient } from '../lib/goal-discussion-recipient'
 import { editGoalDraft, saveGoalDrafts } from '../lib/goal-edit-drafts'
 import { GoalActivity } from './GoalActivity'
 import { GoalAcknowledgementRecovery, GoalAlignment, type GoalAcknowledgementFeedback } from './GoalAlignment'
-import { goalNextStepFact, goalReadyTickets } from '../lib/goal-presentation'
+import { goalHasOriginalWork, goalNextStepFact, goalReadyTickets } from '../lib/goal-presentation'
 import { GOAL_GROUP_LABELS, GoalStageMark } from '../lib/goal-groups'
 import type { GoalQueuePosition } from '../lib/goal-navigation'
 import type { GoalStage } from '../lib/goal-presentation'
@@ -44,6 +44,7 @@ const ThemeNavigationBackIcon = semanticIconComponent('navigation.back')
 const ThemeActionMoreIcon = semanticIconComponent('action.more')
 const ThemeActionRemoveIcon = semanticIconComponent('action.remove')
 const ThemeNavigationForwardIcon = semanticIconComponent('navigation.forward')
+const DiscussionIcon = semanticIconComponent('object.agent-messaging')
 const ThemeDoneIcon = semanticIconComponent('status.completed')
 const QUEUE_NAMES: Record<GoalStage, string> = { you: 'needs you', attention: 'needs attention', define: 'needs defining', agents: 'is with agents', unknown: 'is unknown', finished: 'is finished' }
 const SupervisorPaneIcon = semanticIconComponent('layout.open-right')
@@ -91,7 +92,9 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     return () => { current = false }
   }, [activityRetry, demand.id, partialActivity, refreshDemand])
   const hasActivity = Boolean(demand.activities?.length || demand.decisions?.length)
-  const visibleSection = readingSection === 'activity' && !hasActivity ? 'plan' : readingSection
+  const hasExecution = !goalConclusion(demand).closed || retainedStart !== undefined || goalHasOriginalWork(demand)
+    || Boolean(demand.delegationObservationIssue || demand.delegationReadCut && demand.delegationReadCut.goalUpdatedAt < demand.updatedAt)
+  const visibleSection = (readingSection === 'activity' && !hasActivity || readingSection === 'execution' && !hasExecution) ? 'plan' : readingSection
   const toolbarRef = useRef<HTMLElement>(null)
   const supervisorToggle = useRef<HTMLButtonElement>(null)
   const previousReadingTop = useRef<number | null>(null)
@@ -248,7 +251,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
     observer.observe(detail)
     for (const section of roots) if (section) observer.observe(section)
     return () => { detail.removeEventListener('scroll', scheduleReadingSection); observer.disconnect(); if (frame !== null) cancelAnimationFrame(frame) }
-  }, [demand.id, showSupervisor, hasActivity])
+  }, [demand.id, showSupervisor, hasActivity, hasExecution])
   useLayoutEffect(() => {
     if (!readingEntry || readingEntry.phase !== 'ready' || !readingEntry.section || readingEntry.goalId !== demand.id || revealedEntry.current === readingEntry.token) return
     const state = useAppStore.getState()
@@ -351,7 +354,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
         <button type="button" className="goal-outline__back" onClick={onClose} aria-label="Back to goals"><ThemeNavigationBackIcon size={13} aria-hidden="true" />Goals</button>
         {demand.projectName ? <span className="goal-outline__project" title={demand.projectName}><i aria-hidden="true">/</i><span>{demand.projectName}</span></span> : null}
         <i aria-hidden="true">/</i>
-        <GoalReadingOutline current={visibleSection} supervisor={showSupervisor} hasActivity={hasActivity}
+        <GoalReadingOutline current={visibleSection} supervisor={showSupervisor} hasActivity={hasActivity} hasExecution={hasExecution}
           onNavigate={id => revealWork(readingTargets[id].current)} />
       </nav>
       <div className="goal-outline__tools">
@@ -411,11 +414,10 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
           <section ref={overviewRef} tabIndex={-1} className="goals-detail__overview" aria-label="Goal overview" data-goal-reading-section="overview"
             data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>
             <div className="goals-section-heading goals-detail__overview-heading">
-              <h2>Goal overview</h2>
+              <h2 className="goals-visually-hidden">Goal overview</h2>
               <Button type="button" className="goals-detail__discussion" disabled={Boolean(motePending)} onClick={onOpenMote}
                 aria-label={`Open discussion for ${demand.title}`} title={recipient.openLabel}>
-                <img src={dialogueArtworkUrl} width={40} height={29} alt="" decoding="async" loading="lazy"
-                  onError={event => { event.currentTarget.hidden = true }} />
+                <DiscussionIcon size={14} aria-hidden="true" />
                 {motePending === 'open' ? 'Opening discussion…' : recipient.openLabel}
               </Button>
             </div>
@@ -431,7 +433,7 @@ export function GoalDetail({ demand, closeoutAction, freshness, onClose, onOpenM
               <GoalClosure key={demand.id} goal={demand} />
             </div>
           </section>
-          <GoalWorkArea key={demand.id} demand={demand} sectionRef={executionRef} primary={!acknowledgementFeedback.failure && !currentDelivery && !closeoutAction} onRevealResults={() => revealGoalReview(false)} />
+          {hasExecution ? <GoalWorkArea key={demand.id} demand={demand} sectionRef={executionRef} primary={!acknowledgementFeedback.failure && !currentDelivery && !closeoutAction} onRevealResults={() => revealGoalReview(false)} /> : null}
           {hasActivity ? <div ref={activityRef} tabIndex={-1} className="goals-detail__activity" data-goal-reading-section="activity" data-goal-reading-id={demand.id} data-goal-reading-runtime={demand.address?.runtimeId} data-goal-reading-namespace={demand.address?.namespace}>{partialActivity ? <div role="status">{activityIssue ?? 'Reading original activity…'}
             {activityIssue && <Button type="button" onClick={() => retryActivity(value => value + 1)}>Read again</Button>}
           </div> : <GoalActivity demand={demand} />}</div> : null}

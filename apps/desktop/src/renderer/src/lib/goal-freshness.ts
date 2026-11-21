@@ -15,6 +15,8 @@ export type GoalFreshness = {
   stage: GoalFreshnessStage
   basis: { kind: 'created' | 'last-saved' | 'closed' | 'ended'; at: number }
   threshold: GoalFreshnessThreshold & { reached: boolean }
+  /** Display the Goal's lifetime. The retention basis may be an older referenced closure. */
+  lifetime?: { createdAt: number; endedAt?: number }
 }
 
 export function goalFreshness(goal: Pick<DemandRecord, 'createdAt' | 'updatedAt' | 'status' | 'alignment' | 'grounding' | 'closures' | 'cancelledAt' | 'plan' | 'planState'>, policy: GoalFreshnessPreferences, now: number): GoalFreshness {
@@ -23,11 +25,12 @@ export function goalFreshness(goal: Pick<DemandRecord, 'createdAt' | 'updatedAt'
   const tickets = goal.planState?.total ?? goal.plan?.nodes.filter(node => !node.cancelled).length ?? 1
   const extraDays = Math.ceil(policy.daysPerDoubling * Math.log2(Math.max(1, tickets)))
   if (conclusion.closed) {
-    const basis = closure ? { kind: 'closed' as const, at: closure.originalAt ?? closure.recordedAt }
-      : 'endedAt' in conclusion && conclusion.endedAt !== undefined ? { kind: 'ended' as const, at: conclusion.endedAt }
-        : { kind: 'last-saved' as const, at: goal.updatedAt }
+    const endedAt = closure?.recordedAt ?? ('endedAt' in conclusion ? conclusion.endedAt : undefined)
+    const basis: GoalFreshness['basis'] = closure ? { kind: 'closed', at: closure.originalAt ?? closure.recordedAt }
+      : endedAt !== undefined ? { kind: 'ended', at: endedAt } : { kind: 'last-saved', at: goal.updatedAt }
     const at = basis.at + (policy.historyDays + extraDays) * day, reached = now >= at
-    return { stage: reached ? 'history' : 'fresh', basis, threshold: { stage: 'history', at, reached } }
+    return { stage: reached ? 'history' : 'fresh', basis, threshold: { stage: 'history', at, reached },
+      lifetime: { createdAt: goal.createdAt, ...(endedAt !== undefined && endedAt >= goal.createdAt ? { endedAt } : {}) } }
   }
   const agingAt = goal.createdAt + (policy.agingDays + extraDays) * day
   const staleAt = goal.createdAt + (policy.staleDays + extraDays) * day

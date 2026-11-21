@@ -88,7 +88,7 @@ export function GoalResponsibilitySummary({ demand, compact = false, active = tr
         : rows.length ? `${rows.length} ${rows.length === 1 ? 'execution' : 'executions'}` : 'Inspection and recovery'
   return <details className="goal-responsibility-preview" data-goal-responsibility-preview={current.id} onClick={event => event.stopPropagation()}
     onKeyDown={event => { if (event.key === 'Escape' && event.currentTarget.open) { event.preventDefault(); event.stopPropagation(); event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus() } }}>
-    <summary><span className="goal-responsibility-preview__state" data-attention={attention.length > 0 || Boolean(current.delegationObservationIssue) || observed?.supervisor.state === 'unknown' || undefined}>{summary}</span><span className="goal-responsibility-preview__more">Details & recovery<DisclosureIcon size={12} aria-hidden="true" /></span></summary>
+    <summary><span className="goal-responsibility-preview__state" data-attention={attention.length > 0 || Boolean(current.delegationObservationIssue) || observed?.supervisor.state === 'unknown' || undefined}>{summary}</span><span className="goal-responsibility-preview__more"><span className="goals-visually-hidden">Details & recovery</span><DisclosureIcon size={12} aria-hidden="true" /></span></summary>
     {body}
   </details>
 }
