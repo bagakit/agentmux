@@ -273,19 +273,21 @@ it('keeps documentation dismissal and original opener independent of body loadin
   expect(surfaceLoad.evaluated).not.toContain('Documentation')
   const opener = dom.container.querySelector<HTMLButtonElement>('[data-documentation-open]')!
   expect(opener).not.toBeNull()
+  const close = () => document.querySelector<HTMLButtonElement>('button[aria-label="Close documentation"]')
+  const dialog = () => close()?.closest('[role="dialog"]')
   await act(async () => { opener.focus(); opener.click() })
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Opening documentation')
+  expect(dialog()?.textContent).toContain('Opening documentation')
   const firstRelease = surfaceLoad.release!
-  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Close documentation"]')!.click())
+  await act(async () => close()!.click())
   await act(async () => { firstRelease(); await vi.dynamicImportSettled() })
-  expect(document.querySelector('button[aria-label="Close documentation"]')).toBeNull()
+  expect(close()).toBeNull()
   await vi.waitFor(() => expect(document.activeElement).toBe(opener))
   expect(useAppStore.getState().agentComposerDrafts).toBe(original.drafts)
 
   surfaceLoad.failed = 'Documentation'
   await act(async () => { opener.focus(); opener.click() })
-  expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain('Could not open documentation')
-  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Close documentation"]')!.click())
+  expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain('Could not open documentation')
+  await act(async () => close()!.click())
   surfaceLoad.held = surfaceLoad.failed = ''
   await act(async () => { opener.focus(); opener.click(); await vi.dynamicImportSettled() })
   expect(document.querySelector('[data-documentation-search]')).not.toBeNull()
