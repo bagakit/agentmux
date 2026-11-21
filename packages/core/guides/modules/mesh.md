@@ -73,6 +73,14 @@ its own upstream while keeping its dedicated listener and published addresses.
 The CLI reads the same public code with `amux mesh code`; `amux mesh code read CODE`
 previews it offline. Reading and sharing a code leaves both configurations untouched.
 
+On the exact Core that is dialing, use `amux mesh inspect --peer GATEWAY_PEER_ID`
+to read its latest failed outbound attempt. A separate Mesh identity has its own Core
+endpoint. `peerDial.lastFailure` reports the exact
+address, time, and transport, HTTP upgrade, or Mesh authentication stage when observed.
+HTTP 403 confirms the address refused the upgrade. Confirm this Mac’s approval with
+the original gateway operator. A null failure means the dialer has no retained
+failure for this peer. Inspection reads the existing dialer and does not start an attempt.
+
 For an actual paired neighbor, explicitly include its pinned `{peerId,publicKey}`
 in `members` and add `{peerId, endpoints:[{endpoint:"gateway.example",useTls:true}]}`
 to `peers`. A peer accepting only your outbound connection may list you with
