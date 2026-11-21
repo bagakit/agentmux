@@ -12,7 +12,7 @@ export type NoteBlockReference = { referenceId: string; target: NoteBlockTarget;
 export type NoteInclude = { referenceId: string; noteId: string; path: string; workspaceId?: string; forwardedBlockIds?: string[] }
 export type NoteDocument = { schema: typeof NOTE_SCHEMA; noteId: string; title?: string; journalDay?: string; content: JSONContent } & NoteSharedMetadata
 export type NoteDocumentRead = { status: 'valid'; note: NoteDocument; unanchoredBlockCount: number } | { status: 'invalid'; raw: string; message: string }
-export { noteBlocksFromMessageMarkdown, serializeNoteDocument } from './note-markdown.js'
+export { inspectNoteCardSource, noteBlocksFromMessageMarkdown, serializeNoteDocument } from './note-markdown.js'
 import { parseNoteMarkdown } from './note-markdown.js'
 import { validateNoteDocument } from './note-document-validation.js'
 
@@ -20,6 +20,27 @@ import { validateNoteDocument } from './note-document-validation.js'
 export function readNoteDocument(raw: string): NoteDocumentRead {
   try { const note = parseNoteMarkdown(raw); const unanchoredBlockCount = validateNoteDocument(note, true); return { status: 'valid', note, unanchoredBlockCount } }
   catch (error) { return { status: 'invalid', raw, message: error instanceof Error ? error.message : String(error) } }
+}
+
+/** Collect confirmed saved addresses, including any existing shared-block forwarding. */
+export function noteCardAddresses(raw: string) {
+  const read = readNoteDocument(raw)
+  if (read.status !== 'valid') return null
+  const addresses = new Set<string>(), cards = new Map<string, readonly string[]>()
+  function collect(node: JSONContent, children?: string[]) {
+    const id = node.attrs?.blockId
+    if (typeof id === 'string') { addresses.add(id); children?.push(id) }
+    if (node.type === 'noteInclude') for (const forwarded of node.attrs?.forwardedBlockIds ?? []) addresses.add(forwarded)
+    for (const child of node.content ?? []) collect(child, children)
+  }
+  for (const node of read.note.content.content ?? []) {
+    if (node.type === 'noteCard' && typeof node.attrs?.blockId === 'string') {
+      const children: string[] = []
+      collect(node, children)
+      cards.set(node.attrs.blockId, children.slice(1))
+    } else collect(node)
+  }
+  return { noteId: read.note.noteId, addresses, cards }
 }
 
 /** IDs are supplied once by the creating owner; candidate names never determine content identity. */

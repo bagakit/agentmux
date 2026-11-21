@@ -22,6 +22,8 @@ import { useAppStore } from '../store'
 import { cancelFileRegionFormat, formatFileRegion, registerFileRegionFormatter } from '../lib/file-formats/format-file-region'
 import { monacoFormatAdapter } from '../lib/file-formats/monaco-format-adapter'
 import { canFormatFile } from '@agentmux/editor-extensions/engines/format-support'
+import { NOTE_FILE_EXTENSION } from '@agentmux/client-ui/note/note-format'
+import { attachRecallSourceMarkers } from '../lib/recall-source-markers'
 
 type MonacoStandaloneEditor = Parameters<OnMount>[0]
 type MonacoApi = Parameters<OnMount>[1]
@@ -53,6 +55,7 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
   const editorRef = useRef<MonacoStandaloneEditor | null>(null)
   const clearComposition = useRef<(() => void) | null>(null)
   const unregisterFormatter = useRef<(() => void) | null>(null)
+  const recallMarkers = useRef<ReturnType<typeof attachRecallSourceMarkers>>(null)
   const editorDocument = useRef(hostDocument)
   useLayoutEffect(() => {
     if (editorDocument.current === hostDocument) return
@@ -68,12 +71,15 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
     clearComposition.current = null
     unregisterFormatter.current?.()
     unregisterFormatter.current = null
+    recallMarkers.current?.dispose()
+    recallMarkers.current = null
     const editor = editorRef.current
     if (!editor?.getModel()) return
     viewState.current = { modelPath, state: editor.saveViewState() }
     editorRef.current = null
   }, [modelPath, viewState])
   useEffect(() => { if (!visible) cancelFileRegionFormat(surface.regionId) }, [visible, surface.regionId])
+  useEffect(() => { recallMarkers.current?.refresh() }, [visible, document?.noteEditing?.baseline?.content])
 
   // Consume a one-shot reveal target (set when the file was opened with a :line location, e.g. a
   // terminal path link). Both entry points call this: `onMount` handles the first open (Monaco
@@ -260,6 +266,15 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
       editor.onDidCompositionStart(() => { if (live) setNoteComposition(key, compositionOwner, true) })
       editor.onDidCompositionEnd(() => { if (live) setNoteComposition(key, compositionOwner, false) })
       editorRef.current = editor
+      recallMarkers.current?.dispose()
+      const initial = useAppStore.getState()
+      const admittedBaseline = initial.dirtyDocuments[key] ? undefined : initial.documents[key]?.content
+      const markers = surface.path.endsWith(NOTE_FILE_EXTENSION) ? attachRecallSourceMarkers(editor, monaco, () => {
+        const state = useAppStore.getState()
+        const original = state.documents[key]
+        return original?.noteEditing?.baseline?.content ?? (state.dirtyDocuments[key] ? admittedBaseline : original?.content)
+      }, () => visibleRef.current) : null
+      recallMarkers.current = markers
       unregisterFormatter.current?.()
       const unregister = registerFileRegionFormatter(surface.regionId, monacoFormatAdapter(editor, {
         path: surface.path,
@@ -290,6 +305,10 @@ export function FileSourceEditor({ tabId, surface, visible = true, viewState }: 
       editor.onDidDispose(() => {
         clear()
         if (clearComposition.current === clear) clearComposition.current = null
+        if (recallMarkers.current === markers) {
+          markers?.dispose()
+          recallMarkers.current = null
+        }
         unregister()
         if (editorRef.current === editor) editorRef.current = null
       })

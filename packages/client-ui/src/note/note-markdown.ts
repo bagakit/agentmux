@@ -324,6 +324,23 @@ function noteBodyBlocks(source: string): JSONContent[] {
   return result
 }
 
+/** The original parser supplies both accepted pairs and source offsets for editor feedback. */
+export function inspectNoteCardSource(raw: string) {
+  const header = readNoteMarkdownHeader(raw)
+  const bodyOffset = header.status === 'valid' ? header.bodyOffset : Number(raw.startsWith('\uFEFF'))
+  const cards: { id: string; opening: { start: number; end: number }; closing: { start: number; end: number } }[] = []
+  if (!raw.includes(':::')) return { bodyOffset, cards, issues: [] }
+  const body = raw.slice(bodyOffset)
+  const tree = markdownReadingGrammar.parse(body)
+  const { groups, issues } = markdownCardGroups(body, tree.children, true)
+  const range = (index: number) => {
+    const position = tree.children[index]!.position!
+    return { start: bodyOffset + position.start.offset!, end: bodyOffset + position.end.offset! }
+  }
+  for (const { id, start, end } of groups) cards.push({ id, opening: range(start), closing: range(end) })
+  return { bodyOffset, cards, issues: issues.map(issue => ({ ...issue, start: bodyOffset + issue.start, end: bodyOffset + issue.end })) }
+}
+
 export function parseNoteMarkdown(raw: string): NoteDocument {
   const header = readNoteMarkdownHeader(raw)
   if (header.status !== 'valid') throw new Error(header.message)
