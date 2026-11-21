@@ -68,16 +68,19 @@ it('compares the selected Host and hands off the exact Provider even when anothe
   expect(open).toHaveBeenCalledExactlyOnceWith('remote', 'grok')
 })
 
-it('shows declared structured choices and fixed ACP independently of base permissions and Executor inventory', async () => {
+it('shows scoped permission declarations independently of launch choices and Executor inventory', async () => {
   const terminal = { id: 'terminal', label: 'Terminal interface' }
   const adapter = { kind: 'adapter' as const }
   const interaction = (choices: AgentCatalogEntry['launchOptions'][number]['choices']) => ({
     id: 'interaction', label: 'Choose interface', choices
   })
   const local = catalog('local',
-    { ...entry('native-example', 'Native Example', 'streaming', 'respond'),
+    { ...entry('native-example', 'Native Example', 'streaming', 'none'),
+      structuredSession: { transport: 'native-rpc', permission: 'none' },
       launchOptions: [interaction([terminal, { id: 'rpc', label: 'Native RPC' }, { id: 'alternate', label: 'Alternate' }])] },
-    { ...entry('adapter-example', 'Adapter Example', 'streaming', 'observe'), acpStrategy: adapter },
+    { ...entry('adapter-example', 'Adapter Example', 'streaming', 'observe'), acpStrategy: adapter,
+      structuredSession: { transport: 'acp', permission: 'respond' } },
+    { ...entry('probe-only', 'Probe Only', 'complete-events', 'observe'), acpStrategy: adapter },
     { ...entry('terminal-example', 'Terminal Example', 'unavailable', 'none'),
       acpStrategy: adapter, launchOptions: [interaction([terminal])] },
     { ...entry('no-declaration', 'No Declaration', 'unavailable', 'none'), launchOptions: [{
@@ -88,7 +91,7 @@ it('shows declared structured choices and fixed ACP independently of base permis
   const detect = vi.spyOn(api.executors, 'detect')
   await dom.render(<ProviderComparisonPane active hosts={hosts} onExecutors={vi.fn()} onHooks={vi.fn()} />)
   const headers = [...dom.container.querySelectorAll('th[scope="col"]')].map(header => header.textContent)
-  const mode = headers.indexOf('Structured mode'), permission = headers.indexOf('Base permissions')
+  const mode = headers.indexOf('Structured mode'), permission = headers.indexOf('Permissions')
   expect(mode).toBeGreaterThan(0)
   expect(permission).toBeGreaterThan(0)
   const cell = (id: string, index: number) =>
@@ -96,10 +99,15 @@ it('shows declared structured choices and fixed ACP independently of base permis
   const fact = (id: string, index: number) => cell(id, index).querySelector('.provider-comparison__fact')?.textContent
   expect(fact('native-example', mode)).toBe('Native RPC, Alternate')
   expect(fact('adapter-example', mode)).toBe('ACP')
+  expect(fact('probe-only', mode)).toBe('ACP')
   expect(fact('terminal-example', mode)).toBe('None declared')
   expect(fact('no-declaration', mode)).toBe('None declared')
   expect(cell('native-example', mode).querySelector('.provider-comparison__cell-title')?.textContent).toBe('Structured mode')
-  expect(fact('native-example', permission)).toBe('Respond')
+  const permissionLabels = (id: string) => [...cell(id, permission).querySelectorAll('.provider-comparison__fact')].map(fact => fact.textContent)
+  expect(permissionLabels('native-example')).toEqual(['Base · CLI only', 'RPC · No controls'])
+  expect(permissionLabels('adapter-example')).toEqual(['Base · Observe', 'ACP · Respond'])
+  expect(permissionLabels('probe-only')).toEqual(['Observe'])
+  expect(permissionLabels('terminal-example')).toEqual(['CLI only'])
   expect(fact('native-example', headers.indexOf('Executors'))).toBe('Unconfirmed')
   expect(read).toHaveBeenCalledExactlyOnceWith('local')
   expect(inventory).toHaveBeenCalledExactlyOnceWith('local', { refresh: false })

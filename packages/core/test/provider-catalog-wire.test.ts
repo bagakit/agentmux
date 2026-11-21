@@ -16,8 +16,15 @@ it('keeps every registered Provider readable through the public CLI catalog', as
     await server.start()
     const result = await runCompiledObjectCli(['agent', 'provider', 'ls', '--host', 'local'], objectCliEnvironment(fixture.root))
     expect(result.code, result.stderr).toBe(0)
-    expect(JSON.parse(result.stdout).result).toMatchObject({ routeHostId: 'local', catalog: fixture.client.catalog() })
-    expect(new Set(fixture.client.catalog().map(entry => entry.id))).toEqual(new Set(BUILT_IN_AGENT_PROVIDER_IDS))
+    const declarations = JSON.parse(result.stdout).result
+    expect(declarations).toMatchObject({ routeHostId: 'local', catalog: fixture.client.catalog() })
+    const catalog = declarations.catalog as AgentCatalogEntry[]
+    expect(new Set(catalog.map(entry => entry.id))).toEqual(new Set(BUILT_IN_AGENT_PROVIDER_IDS))
+    const providers = new Map(catalog.map(entry => [entry.id, entry]))
+    expect(providers.get('grok')).toMatchObject({ capabilities: { permission: 'observe' }, structuredSession: { transport: 'acp', permission: 'respond' } })
+    expect(providers.get('dsh')).toMatchObject({ capabilities: { permission: 'none' }, structuredSession: { transport: 'acp', permission: 'respond' } })
+    expect(providers.get('pi')).toMatchObject({ capabilities: { permission: 'none' }, structuredSession: { transport: 'native-rpc', permission: 'none' } })
+    expect(providers.get('claude')?.structuredSession).toBeUndefined()
 
     const extension = defineAgentProvider({
       catalog: {
@@ -29,6 +36,8 @@ it('keeps every registered Provider readable through the public CLI catalog', as
       buildArgs: (_prompt, args) => [...args],
       hook: { rules: [] }
     })
+    expect(() => fixture.client.providers.register({ ...extension, catalog: { ...extension.catalog,
+      structuredSession: { transport: 'native-rpc', permission: 'none' } } })).toThrow('must match its registered adapter')
     fixture.client.providers.register(extension)
     const external = await runCompiledObjectCli(['agent', 'provider', 'ls', '--host', 'local', '--provider', extension.id], objectCliEnvironment(fixture.root))
     expect(external.code, external.stderr).toBe(0)
@@ -57,7 +66,10 @@ it('rejects malformed declarations through the original RPC client', async () =>
         { ...valid, hookStrategy: { kind: 'native' } },
         { ...valid, readySignal: { ...valid.readySignal, expectedProcess: null } },
         { ...valid, resumeStrategy: { kind: 'provider-native', locator: 'latest' } },
-        { ...valid, acpStrategy: { kind: 'automatic' } }
+        { ...valid, acpStrategy: { kind: 'automatic' } },
+        { ...valid, structuredSession: { transport: 'acp', permission: 'respond' } },
+        { ...valid, structuredSession: { transport: 'native-rpc', permission: 'none' } },
+        { ...valid, structuredSession: { transport: 'native-rpc', permission: 'respond', runtime: 'ready' } }
       ]) {
         read.mockReturnValueOnce([declaration as AgentCatalogEntry])
         await expect(client.call('agent.provider.ls', params)).rejects.toMatchObject({ code: 'CONTROL_PROTOCOL_ERROR' })

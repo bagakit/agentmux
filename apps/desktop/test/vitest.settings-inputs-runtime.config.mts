@@ -17,6 +17,11 @@ const runtimeEdits = {
     before: "entry.acpStrategy.kind === 'adapter' ? 'ACP' : ''",
     after: "''"
   },
+  'provider-mode-permissions': {
+    file: 'ProviderComparisonPane.tsx',
+    before: "column.id === 'permissions' && entry.structuredSession",
+    after: "column.id === 'permissions' && false && entry.structuredSession"
+  },
   'host-search': {
     file: 'HostProjectsPane.tsx',
     before: 'clearLabel="Clear project filter"',
