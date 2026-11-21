@@ -189,6 +189,101 @@ it.each(['mobile', 'workface'] as const)('the %s client skips the wrong Runtime 
     consumerId: restoredWatch.frame.params?.consumerId, originalRun: 'run-caller', unknownReplayCount: 0 })
 })
 
+it('the workface opens on an approved carrier if the first refuses its original event reader after preflight', async () => {
+  const f = await actualRelayOwner()
+  await f.rpc.call('device.hello', { name: 'paired workface observation' })
+  const { owner } = await f.local.call('runtime.owner.identity', {})
+  const { offer } = f.options
+  const alternate = { endpoint: offer.relay.endpoint.replace('127.0.0.1:', '127.0.0.2:'), useTls: false }
+  let denied = 0
+  f.reply(async (frame, connection, send) => {
+    const request = f.requests.find(value => value.connection === connection && value.frame.id === frame.id)
+    if (request?.frame.method === 'runtime.events' && frame.result && !denied) {
+      denied++
+      await send({ jsonrpc: '2.0', id: frame.id, error: {
+        code: -32000, message: 'Workface event access was refused', data: { code: 'CONTROL_PERMISSION_DENIED' },
+      } })
+    } else await send(frame)
+  })
+  const controller = new AbortController()
+  const opened = await openRelayHostedWorkface({
+    ...f.options, offer: { ...offer, alternateRelays: [alternate] }, expectedRuntimeId: owner.runtimeId,
+    signal: controller.signal, createWebSocket: address => {
+      const url = new URL(address)
+      url.host = offer.relay.endpoint
+      return new WebSocket(url)
+    },
+  })
+  f.cleanup(async () => { await opened.client.dispose(); controller.abort() })
+  expect(denied).toBe(1)
+  expect(opened.relay).toEqual(alternate)
+  const watches = f.requests.filter(request => request.frame.method === 'runtime.events')
+  expect(watches).toHaveLength(2)
+  expect(watches[1]!.frame.params?.consumerId).toBe(watches[0]!.frame.params?.consumerId)
+  expect((await opened.client.readAgentSessions()).map(session => session.agentSessionId)).toContain('caller')
+  expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
+  expect(f.requests.filter(request => request.frame.method === 'device.hello')).toHaveLength(1)
+})
+
+it('the workface reconnect skips a carrier that refuses its original event reader after preflight', async () => {
+  const f = await actualRelayOwner()
+  await f.rpc.call('device.hello', { name: 'paired workface observation' })
+  const { owner } = await f.local.call('runtime.owner.identity', {})
+  const { offer } = f.options
+  const alternateRelays = ['127.0.0.2:', '127.0.0.3:'].map(address => ({
+    endpoint: offer.relay.endpoint.replace('127.0.0.1:', address), useTls: false,
+  }))
+  const [refusing, eligible] = alternateRelays
+  const primary = new Set<WebSocket>(), dialled: string[] = []
+  const controller = new AbortController()
+  let lost = false, denied = 0
+  const { client, readCurrentWorkface } = await openRelayHostedWorkface({ ...f.options, offer: { ...offer, alternateRelays },
+    expectedRuntimeId: owner.runtimeId, signal: controller.signal, createWebSocket: address => {
+      const url = new URL(address), route = url.host
+      const isPrimary = route === offer.relay.endpoint
+      dialled.push(route)
+      url.host = offer.relay.endpoint
+      if (lost && isPrimary) url.pathname = '/disabled-interface'
+      const socket = new WebSocket(url)
+      if (isPrimary) primary.add(socket)
+      return socket
+    } })
+  f.cleanup(async () => { await client.dispose(); controller.abort() })
+  const originalEvents = f.requests.find(request => request.frame.method === 'runtime.events')!
+  const originalDevices = f.authority.devices().map(device => device.deviceId)
+  const fence = { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId }
+  await expect(readCurrentWorkface(fence, controller.signal)).resolves.toEqual({ relay: offer.relay, runtimeId: owner.runtimeId })
+
+  const allowRefusal = held()
+  f.reply(async (frame, connection, send) => {
+    const request = f.requests.find(value => value.connection === connection && value.frame.id === frame.id)
+    if (request?.frame.method === 'runtime.events' && frame.result && dialled.includes(refusing!.endpoint) && !dialled.includes(eligible!.endpoint)) {
+      denied++
+      await allowRefusal.promise
+      await send({ jsonrpc: '2.0', id: frame.id, error: {
+        code: -32000, message: 'Workface event access was refused', data: { code: 'CONTROL_PERMISSION_DENIED' },
+      } } as typeof frame)
+    } else await send(frame)
+  })
+  lost = true
+  for (const socket of primary) socket.close(4001, 'Private original carrier disconnected')
+
+  try {
+    await expect.poll(() => denied).toBeGreaterThan(0)
+    await expect(readCurrentWorkface(fence, controller.signal)).resolves.toBeNull()
+  } finally { allowRefusal.resolve() }
+  await expect.poll(() => dialled.includes(eligible!.endpoint), {
+    timeout: 7000, message: 'A preflight success cannot keep a carrier whose actual workface reader was refused',
+  }).toBe(true)
+  await expect.poll(() => readCurrentWorkface(fence, controller.signal), { timeout: 7000 })
+    .toEqual({ relay: eligible, runtimeId: owner.runtimeId })
+  expect(f.requests.filter(request => request.frame.method === 'runtime.events').at(-1)!.frame.params?.consumerId).toBe(originalEvents.frame.params?.consumerId)
+  expect((await client.readRuntimeOwnerIdentity()).runtimeId).toBe(owner.runtimeId)
+  expect((await client.readAgentSessions()).map(session => session.agentSessionId)).toContain('caller')
+  expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
+  expect(f.authority.devices().map(device => device.deviceId)).toEqual(originalDevices)
+})
+
 it.each(['pin', 'saved single route', 'saved route with a foreign description', 'saved route with a legacy description'] as const)('the same mobile client reconnects from the direct listener to the configured gateway (%s)', async mode => {
   const reservation = createServer()
   await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))

@@ -16,6 +16,9 @@ const variants = {
   'identity-only-recovery': { path: 'packages/core/src/relay-hosted-routes.ts',
     from: 'const confirmed = await qualifyCarrier(relayFor(address), expectedRuntimeId, signal)',
     to: 'const confirmed = await readRuntime(relayFor(address), expectedRuntimeId, signal)', pattern: 'workface client skips the wrong Runtime' },
+  'ignore-reader-refusal': { path: 'packages/core/src/relay-hosted-routes.ts',
+    from: 'refusedWorkfaceReaders.add(addressKey(route.address))',
+    to: 'refusedWorkfaceReaders.delete(addressKey(route.address))', pattern: 'refuses its original event reader' },
   'skip-description-host': { path: 'packages/core/src/relay-hosted-routes.ts', from: 'description.serverId !== offer.serverId || ', to: '', pattern: 'saved route with a foreign description' }
 } as const
 if (mutation && !(mutation in variants)) throw Error('Unknown hello subject mutant')
