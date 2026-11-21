@@ -3,6 +3,7 @@ import original from './a2a-resumed-inbox.config.mts'
 import { createHash } from 'node:crypto'
 import { relative } from 'node:path'
 const variants = {
+  'handson-backlink-detached': ['packages/core/src/mote/dialogue-store.ts', "args.push(query.agent.hostId, query.agent.agentSessionId)", "args.push(query.agent.hostId, '')"],
   'initial-raw-run-required': ['apps/host/src/mote-dialogue.ts', 'dispatch.ownerAgentSessionId !== main.current.sessionId', 'dispatch.ownerAgentSessionId !== main.current.sessionId || !envelope.recipientRunId'],
   'dispatch-owner-ignored': ['apps/host/src/mote-dialogue.ts', 'dispatch.ownerAgentSessionId !== main.current.sessionId', 'false'],
   'work-thread-detached': ['apps/host/src/mote-dialogue.ts', 'threadId: envelope.threadId,', 'threadId: input.operationId,'],

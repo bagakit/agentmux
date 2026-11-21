@@ -1,7 +1,8 @@
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { promisify } from 'node:util'
 import { afterEach, expect, it, vi } from 'vitest'
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fixtureEpoch } from './helpers/fixture-values.js'
 import { AgentMuxControlServer } from '../src/public-rpc-server.js'
@@ -30,9 +31,144 @@ import { createMoteWorkThreadFixture, openMoteWorkThread } from './helpers/mote-
 import { agentMuxModuleSkill } from '../src/agentmux-cli-module-skills.js'
 import { agentMuxCommandHelp } from '../src/agentmux-cli-help.js'
 import { MOTE_COORDINATION_ROLE } from '../../../apps/host/src/mote-topic-model.js'
+import { createTakeoverOwnerFixture } from './helpers/takeover-owner.js'
+import { ScratchTopics } from '../../../apps/host/src/mote-resources.js'
+import { topicContentSpaceId } from '../../../apps/host/src/topic-categories.js'
+import { homeZoneId } from '../../../apps/host/src/mote-model.js'
+import type { MoteHandsonCreate } from '../src/mote/dialogue.js'
 
 const closes: Array<() => Promise<unknown>> = []
 afterEach(async () => { for (const close of closes.splice(0).reverse()) await close(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
+
+async function handsonFixture(useDefaultGroup = false) {
+  let store!: MoteDialogueStore
+  const cleanup: Array<() => unknown | Promise<unknown>> = []
+  closes.push(async () => { for (const close of cleanup.reverse()) await close() })
+  const f = await createTakeoverOwnerFixture(cleanup, { motePorts({ root, client, spatial, configurationPath }) {
+    const files = createHostContent({ configurationPath, spatial }).files!
+    const main = createHostMoteMainReader({ configurationPath, spatial, files })
+    store = new MoteDialogueStore(join(root, 'handson-dialogue.sqlite'))
+    return { moteDialogue: createHostMoteDialogue({ main, spatial, store, clientForHost: () => client }) }
+  } })
+  const scratch = { id: '__scratch__', hostId: 'local', name: 'Motes', path: join(f.root, 'scratch'), kind: 'folder' as const }
+  await mkdir(scratch.path)
+  const topic = await new ScratchTopics().ensureMote(scratch, 'launcher:handson-mote')
+  const spaceId = topicContentSpaceId(scratch, topic), zoneId = homeZoneId(spaceId)
+  const state = (await f.spatial.read())!, graph = state.graph
+  graph.spaces.push({ spaceId, kind: 'mote', name: 'Design Mote', topicId: topic.id, directoryPath: topic.physicalDirectoryPath!, projectId: null, hostId: scratch.hostId })
+  graph.zones.push({ zoneId, workspaceId: scratch.id, directoryPath: topic.physicalDirectoryPath!, kind: 'home', hostId: scratch.hostId, branch: null })
+  graph.bindings.push({ zoneId, spaceId })
+  graph.resources['zone:' + zoneId] = { spaceId, workspaceId: scratch.id, topicId: topic.id, contentKind: 'mote' }
+  if (!useDefaultGroup) graph.layouts['project-b'] = { root: { type: 'leaf', groupId: 'project-b-group' }, activeGroupId: 'project-b-group',
+    groups: [{ id: 'project-b-group', activeTabId: null, tabOrder: [], recentTabIds: [] }] }
+  await f.spatial.commit({ expectedRevision: state.revision, graph })
+  await writeFile(f.configurationPath, JSON.stringify({ workspaces: [{ id: 'project-a', hostId: 'local', path: f.source.workspacePath },
+    { id: 'project-b', hostId: 'local', path: f.directory }, scratch], promotion: { enabled: false } }))
+  const input: MoteHandsonCreate = { kind: 'create', target: { spaceId, zoneId,
+    expectedResource: { hostId: scratch.hostId, workspaceId: scratch.id, workspacePath: scratch.path } }, operationId: 'original-handson',
+  title: 'Verify the project plan', prompt: 'Review the exact project plan and report the findings.', executorId: 'codex',
+  project: { spaceId: f.b.spaceId, zoneId: f.b.zoneId, displayWorkspaceId: 'project-b', groupId: useDefaultGroup ? null : 'project-b-group' } }
+  return { ...f, store, input }
+}
+
+it('Handson opens one original project Session through public Core, lists it from CLI and returns the same Mote backlink', async () => {
+  const f = await handsonFixture()
+  const created = await f.rpc.call('space.mote.dialogue.handson.open', f.input)
+  expect(created.state, JSON.stringify(created)).toBe('ready')
+  expect(created.agent?.agentSessionId).toBeTruthy()
+  expect(await f.client.readAgentSession(created.agent!.agentSessionId)).toMatchObject({ workspacePath: f.directory })
+  const graph = (await f.spatial.read())!.graph
+  expect(graph.regions.find(region => region.regionId === created.address?.regionId)).toMatchObject({ agentSessionId: created.agent!.agentSessionId,
+    execution: { cwd: f.directory } })
+  expect(graph.tabs.find(tab => tab.tabId === created.address?.tabId)?.zoneId).toBe(f.b.zoneId)
+  expect(await f.rpc.call('space.mote.dialogue.handson.origins', { agent: created.agent! })).toEqual({ threads: [created], next: null })
+  expect(await f.rpc.call('space.mote.dialogue.handson.origins', { agent: { ...created.agent!, agentSessionId: 'another-original' } })).toEqual({ threads: [], next: null })
+  const cli = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpointPath, 'space', 'mote', 'dialogue', 'handson', 'list', '--input', '-'],
+    objectCliEnvironment(f.root), JSON.stringify({ target: f.input.target, operationId: f.input.operationId }))
+  expect(cli.code, cli.stdout + cli.stderr).toBe(0)
+  expect(JSON.parse(cli.stdout).result).toEqual({ threads: [created], next: null })
+  expect(await f.rpc.call('space.mote.dialogue.handson.open', f.input)).toEqual(created)
+  expect(f.started).toHaveLength(1)
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+  const loader = new URL('./fixtures/a2a-resumed-inbox/source-loader.mjs', import.meta.url).href
+  const registration = `import {register} from 'node:module'; register(${JSON.stringify(loader)});`
+  const from = (relative: string) => JSON.stringify(new URL(relative, import.meta.url).href)
+  const inspect = `import {AgentMuxControlServer} from ${from('../src/public-rpc-server.ts')};
+    import {connectAgentMuxRpc} from ${from('../src/public-rpc-client.ts')};
+    import {AgentMuxSpatialStateStore} from ${from('../src/spatial-state.ts')};
+    import {MoteDialogueStore} from ${from('../src/mote/dialogue-store.ts')};
+    import {createHostMoteMainReader, createHostMoteDialogue} from ${from('../../../apps/host/src/mote-dialogue.ts')};
+    import {createHostContent} from ${from('../../../apps/host/src/content-owner.ts')};
+    const [socketPath, spatialPath, configurationPath, journal, agent] = process.argv.slice(1);
+    const spatial = new AgentMuxSpatialStateStore(spatialPath);
+    const files = createHostContent({configurationPath, spatial}).files;
+    const main = createHostMoteMainReader({configurationPath, spatial, files});
+    const moteDialogue = createHostMoteDialogue({main, spatial, store: new MoteDialogueStore(journal),
+      clientForHost() { throw new Error('Reading retained references must not start or require a Provider'); }});
+    const server = new AgentMuxControlServer({socketPath, spatialState: spatial, coreClients: () => [], moteDialogue});
+    await server.start();
+    const rpc = await connectAgentMuxRpc({endpoint: {transport: 'unix', path: server.path}});
+    try {
+      const origin = await rpc.call('space.mote.dialogue.handson.origins', {agent: JSON.parse(agent)});
+      const {catalog} = await rpc.call('space.ls', {target: {}});
+      console.log(JSON.stringify({pid: process.pid, origin, regions: catalog.regions}));
+    } finally { await rpc.dispose(); await server.stop(); }`
+  const read = await promisify(execFile)(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(registration),
+    '--input-type=module', '--eval', inspect, join(f.root, 'recovery.sock'), f.spatial.path, f.configurationPath,
+    f.store.path, JSON.stringify(created.agent)], { env: objectCliEnvironment(f.root), timeout: 20_000 })
+  const result = JSON.parse(read.stdout)
+  expect(result.pid).not.toBe(process.pid)
+  expect(result.origin).toEqual({ threads: [created], next: null })
+  expect(result.regions.find((region: { regionId: string }) => region.regionId === created.address?.regionId)).toMatchObject({
+    tabId: created.address?.tabId, agentSessionId: created.agent!.agentSessionId,
+    runId: graph.regions.find(region => region.regionId === created.address?.regionId)?.runId })
+})
+
+it('Handson can start through the actual CLI in an original project without a previously opened Group', async () => {
+  const f = await handsonFixture(true)
+  const cli = await runSourceObjectCli(['--endpoint', 'unix:' + f.endpointPath, 'space', 'mote', 'dialogue', 'handson', 'open', '--input', '-'],
+    objectCliEnvironment(f.root), JSON.stringify(f.input))
+  expect(cli.code, cli.stdout + cli.stderr).toBe(0)
+  const created = JSON.parse(cli.stdout).result
+  expect(created).toMatchObject({ state: 'ready', project: f.input.project,
+    address: { displayWorkspaceId: 'project-b', groupId: expect.any(String) } })
+  expect((await f.spatial.read())!.graph.layouts['project-b']?.groups[0]?.id).toBe(created.address.groupId)
+  expect(await f.rpc.call('space.mote.dialogue.handson.open', f.input)).toEqual(created)
+  expect(f.started).toHaveLength(1)
+})
+
+it('Handson rejects a rebound Display Group or foreign Host and recovers the same project Agent after a lost Thread receipt', async () => {
+  const f = await handsonFixture()
+  await expect(f.rpc.call('space.mote.dialogue.handson.open', f.input, { credentials: f.credentials }))
+    .rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  await expect(f.rpc.call('space.mote.dialogue.handson.open', { ...f.input,
+    project: { ...f.input.project, displayWorkspaceId: 'project-a', groupId: 'original-group' } })).rejects.toMatchObject({ code: 'MOTE_HANDSON_PROJECT_UNCONFIRMED' })
+  const spatial = (await f.spatial.read())!
+  const foreign = structuredClone(spatial.graph)
+  foreign.zones.find(zone => zone.zoneId === f.b.zoneId)!.hostId = 'other-project-host'
+  await f.spatial.commit({ expectedRevision: spatial.revision, graph: foreign })
+  await expect(f.rpc.call('space.mote.dialogue.handson.open', f.input)).rejects.toMatchObject({ code: 'MOTE_HANDSON_PROJECT_RUNTIME_UNAVAILABLE' })
+  expect((await f.rpc.call('space.mote.dialogue.handson.list', { target: f.input.target })).threads).toEqual([])
+  await f.spatial.commit({ expectedRevision: (await f.spatial.read())!.revision, graph: spatial.graph })
+  expect(f.started).toHaveLength(0)
+  vi.spyOn(f.store, 'observeHandson').mockRejectedValueOnce(new Error('The Thread owner lost its original write receipt.'))
+  await expect(f.rpc.call('space.mote.dialogue.handson.open', f.input)).rejects.toThrow('original write receipt')
+  expect(f.started).toHaveLength(1)
+  expect((await f.rpc.call('space.mote.dialogue.handson.list', { target: f.input.target })).threads).toMatchObject([{ state: 'pending', agent: null }])
+  const bytes = await readFile(f.store.path)
+  const observed = await f.rpc.call('space.mote.dialogue.handson.list', { target: f.input.target, operationId: f.input.operationId })
+  expect(observed.threads[0]).toMatchObject({ state: 'unconfirmed', agent: { hostId: 'local', agentSessionId: expect.any(String) } })
+  expect(await readFile(f.store.path)).toEqual(bytes)
+  await expect(f.rpc.call('space.mote.dialogue.handson.open', { ...f.input, prompt: 'A different task' })).rejects.toMatchObject({ code: 'MOTE_DIALOGUE_OPERATION_CONFLICT' })
+  const original = await f.rpc.call('space.mote.dialogue.handson.open', { kind: 'continue', target: f.input.target, operationId: f.input.operationId })
+  expect(original.state, JSON.stringify(original)).toBe('ready')
+  expect(original.agent).toEqual(observed.threads[0]?.agent)
+  await expect(f.rpc.call('space.mote.dialogue.handson.origins', { agent: original.agent! }, { credentials: f.credentials }))
+    .rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
+  expect((await f.rpc.call('space.mote.dialogue.handson.list', { target: f.input.target })).threads).toEqual([original])
+  expect(f.started).toHaveLength(1)
+  expect((await f.rpc.call('space.mote.dialogue.read', { target: f.input.target })).main.current).toBeNull()
+})
 async function fixture(captures?: AgentInputContextCaptureReader) {
   const f = await createMoteInputFixture(); closes.push(f.close)
   return await fixtureFrom(f, captures)

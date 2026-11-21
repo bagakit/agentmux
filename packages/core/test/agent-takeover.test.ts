@@ -257,14 +257,15 @@ it('native-only saved sources retain their exact original locator without invent
   expect(inspected.request!.report!.agent!.takeover).toEqual(result.agent!.takeover)
   expect((await f.rpc.call('agent.takeover.ls', { expectedRuntimeId: f.owner.runtimeId, direction: 'incoming', subject: { runtimeId: f.owner.runtimeId, agentSessionId: result.agent!.agentSessionId } })).records[0]!.takeover.source.agentSessionId).toBeNull()
 })
-it.each(['takeover', 'handson', 'transfer'] as const)('original Mote identity computes %s without granting a Main role or requiring Project promotion', async nature => {
+it.each(['takeover', 'project-takeover', 'transfer'] as const)('original Mote identity computes %s without granting a Main role or requiring Project promotion', async nature => {
   const f = await fixture(), state = (await f.spatial.read())!, graph = state.graph
   Object.assign(graph.spaces.find(space => space.spaceId === f.a.spaceId)!, { kind: 'mote', topicId: 'source-club', projectId: null })
   if (nature === 'transfer') Object.assign(graph.spaces.find(space => space.spaceId === f.b.spaceId)!, { kind: 'mote', topicId: 'destination-club', projectId: null })
   await f.spatial.commit({ expectedRevision: state.revision, graph }); await writeFile(f.configurationPath, JSON.stringify({ promotion: { enabled: false } }))
   const target = nature === 'takeover' ? f.a : f.b
   const result = await f.rpc.call('agent.open', { operationId: 'mote-' + nature, content: { kind: 'takeover-agent', executorId: 'codex', source: { hostId: 'local', agentSessionId: f.source.agentSessionId, organization: { runtimeId: f.owner.runtimeId, spaceId: f.a.spaceId } } }, destination: { spaceId: target.spaceId, zoneId: target.zoneId, newTab: true }, focus: false })
-  expect(result.outcome, JSON.stringify(result)).toBe('opened'); expect(result.agent!.takeover!.nature).toBe(nature)
+  expect(result.outcome, JSON.stringify(result)).toBe('opened'); expect(result.agent!.takeover!.nature).toBe(nature === 'project-takeover' ? 'takeover' : nature)
+  if (nature === 'project-takeover') expect(parseAgentTakeoverProvenance({ ...result.agent!.takeover!, nature: 'handson' }).nature).toBe('handson')
   expect((await f.client.readAgentSession(result.agent!.agentSessionId))!.creation!.createdBy).toBeUndefined()
   expect(await f.client.readAgentSession('source')).toEqual(f.source)
 })
