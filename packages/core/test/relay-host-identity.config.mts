@@ -11,8 +11,11 @@ const variants = {
   'skip-rpc-hello-host': { path: 'packages/core/src/public-rpc-client.ts', from: "if (method === 'device.hello' && this.endpoint.transport === 'relay' &&", to: "if (false && method === 'device.hello' && this.endpoint.transport === 'relay' &&", pattern: 'raw RPC hello refuses a foreign Host' },
   'skip-route-runtime': { path: 'packages/core/src/relay-hosted-routes.ts', from: 'expectedRuntimeId && owner.runtimeId !== expectedRuntimeId', to: 'expectedRuntimeId && !owner.runtimeId', pattern: 'skips the wrong Runtime' },
   'identity-only-opening': { path: 'packages/core/src/relay-hosted-routes.ts',
-    from: 'const runtimeId = await admitWorkface(relayFor(address), expectedRuntimeId, readSignal)',
+    from: 'const { runtimeId } = await admitWorkface(relayFor(address), expectedRuntimeId, readSignal)',
     to: 'const { runtimeId } = await readRuntime(relayFor(address), expectedRuntimeId, readSignal)', pattern: 'reachable carrier' },
+  'identity-only-recovery': { path: 'packages/core/src/relay-hosted-routes.ts',
+    from: 'const confirmed = await qualifyCarrier(relayFor(address), expectedRuntimeId, signal)',
+    to: 'const confirmed = await readRuntime(relayFor(address), expectedRuntimeId, signal)', pattern: 'workface client skips the wrong Runtime' },
   'skip-description-host': { path: 'packages/core/src/relay-hosted-routes.ts', from: 'description.serverId !== offer.serverId || ', to: '', pattern: 'saved route with a foreign description' }
 } as const
 if (mutation && !(mutation in variants)) throw Error('Unknown hello subject mutant')

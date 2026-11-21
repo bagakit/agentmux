@@ -102,9 +102,9 @@ it('initial workface admission passes a reachable carrier that refuses the workf
   expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
 })
 
-it('the mobile client skips the wrong Runtime and reconnects the original consumer without replaying input', async () => {
+it.each(['mobile', 'workface'] as const)('the %s client skips the wrong Runtime and reconnects the original consumer without replaying input', async mode => {
   const interfaces = networkInterfaces(), local = mobileLinkCandidates(interfaces, null)[0]!
-  const addresses = ['127.0.0.2', '127.0.0.3']
+  const addresses = ['127.0.0.2', '127.0.0.3', '127.0.0.4']
   vi.mocked(networkInterfaces).mockReturnValue({
     [local.interface]: interfaces[local.interface]!.filter(value => value.address === local.address),
     testAlternates: addresses.map(address => ({
@@ -120,8 +120,8 @@ it('the mobile client skips the wrong Runtime and reconnects the original consum
   const primary = new Set<WebSocket>(), dialled: string[] = []
   let lost = false
   const controller = new AbortController()
-  const client = await connectRelayHostedClient({ ...f.options, name: 'private mobile route', signal: controller.signal,
-    sessions: 'summary', waitForReady: false, createWebSocket: address => {
+  if (mode === 'workface') await f.rpc.call('device.hello', { name: 'private paired workface' })
+  const options = { ...f.options, signal: controller.signal, sessions: 'summary' as const, createWebSocket: (address: string) => {
       const url = new URL(address), endpoint = url.host
       const isPrimary = endpoint === offer.relay.endpoint
       dialled.push(endpoint)
@@ -131,7 +131,10 @@ it('the mobile client skips the wrong Runtime and reconnects the original consum
       const socket = new WebSocket(url)
       if (isPrimary) primary.add(socket)
       return socket
-    } })
+    } }
+  const client = mode === 'workface'
+    ? (await openRelayHostedWorkface(options)).client
+    : await connectRelayHostedClient({ ...options, name: 'private mobile route', waitForReady: false })
   f.cleanup(async () => { await client.dispose(); controller.abort() })
   const originalOwner = await client.readRuntimeOwnerIdentity()
   expect((await client.readAgentSessions()).map(session => session.agentSessionId)).toContain('caller')
@@ -147,7 +150,7 @@ it('the mobile client skips the wrong Runtime and reconnects the original consum
     .then(() => 'acknowledged', () => 'unconfirmed')
   await expect.poll(() => f.rawInput.mock.calls.length).toBe(1)
 
-  let foreignConnection: number | undefined
+  let foreignConnection: number | undefined, deniedConnection: number | undefined
   f.reply(async (frame, connection, send) => {
     const request = f.requests.find(value => value.connection === connection && value.frame.id === frame.id)
     if (foreignConnection === undefined && request?.frame.method === 'runtime.owner.identity' &&
@@ -155,6 +158,10 @@ it('the mobile client skips the wrong Runtime and reconnects the original consum
       foreignConnection = connection
       const { owner } = frame.result as { owner: typeof originalOwner }
       await send({ ...frame, result: { owner: { ...owner, runtimeId: 'foreign-runtime' } } })
+    } else if (mode === 'workface' && deniedConnection === undefined && request?.frame.method === 'runtime.bootstrap' && frame.result) {
+      deniedConnection = connection
+      await send({ jsonrpc: '2.0', id: frame.id,
+        error: { code: -32000, message: 'Workface access was denied', data: { code: 'CONTROL_PERMISSION_DENIED' } } } as typeof frame)
     } else await send(frame)
   })
   lost = true
@@ -162,18 +169,23 @@ it('the mobile client skips the wrong Runtime and reconnects the original consum
   expect(await write).toBe('unconfirmed')
   release.resolve()
   await expect.poll(() => f.requests.filter(request => request.frame.method === 'runtime.events').length, { timeout: 6000 }).toBeGreaterThan(1)
-  expect(dialled, 'the restored consumer must use the candidate that confirmed the original Runtime').toContain(candidates[1])
+  const approved = mode === 'workface' ? candidates[2] : candidates[1]
+  expect(dialled, 'the restored consumer must use the qualified candidate').toContain(approved)
   const restoredWatch = f.requests.filter(request => request.frame.method === 'runtime.events').at(-1)!
   expect(restoredWatch.frame.params?.consumerId).toBe(originalWatch.frame.params?.consumerId)
   expect(foreignConnection).toBeDefined()
   expect(f.requests.filter(request => request.connection === foreignConnection).map(request => request.frame.method)).toEqual(['runtime.owner.identity'])
+  if (mode === 'workface') {
+    expect(deniedConnection).toBeDefined()
+    expect(f.requests.filter(request => request.connection === deniedConnection).map(request => request.frame.method)).toEqual(['runtime.owner.identity', 'runtime.bootstrap'])
+  }
   expect(await client.readRuntimeOwnerIdentity()).toMatchObject({ runtimeId: originalOwner.runtimeId })
   expect((await client.readAgentSessions()).map(session => session.agentSessionId)).toContain('caller')
   expect(f.host.client.agentSession('caller').run).toEqual({ runId: 'run-caller' })
   expect(f.authority.devices().map(device => device.deviceId)).toEqual(originalDevices)
   expect(f.rawInput.mock.calls.map(call => call[1])).toEqual(['original'])
   expect(f.requests.filter(request => request.frame.method === 'device.hello')).toHaveLength(1)
-  carrierFact({ kind: 'original-mobile-route-restored', runtimeId: originalOwner.runtimeId,
+  carrierFact({ kind: `original-${mode}-route-restored`, runtimeId: originalOwner.runtimeId,
     consumerId: restoredWatch.frame.params?.consumerId, originalRun: 'run-caller', unknownReplayCount: 0 })
 })
 
