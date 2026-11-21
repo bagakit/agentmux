@@ -19,8 +19,26 @@ export function projectConversationReading(input: ConversationProjectionInput) {
   return describeReading(reading)
 }
 
+type WindowProjection = { reading: ReturnType<typeof projectCoreWindow>; presentation?: ReturnType<typeof describeConversationWindow> }
+// Admission and rendering borrow the same projection for this exact assembled frame.
+const windowProjections = new WeakMap<ConversationWindowSnapshot, WindowProjection>()
+
+function windowProjection(snapshot: ConversationWindowSnapshot): WindowProjection {
+  let original = windowProjections.get(snapshot)
+  if (!original) {
+    original = { reading: projectCoreWindow(snapshot) }
+    windowProjections.set(snapshot, original)
+  }
+  return original
+}
+
+export function projectConversationWindowReading(snapshot: ConversationWindowSnapshot) {
+  return windowProjection(snapshot).reading
+}
+
 export function projectConversationWindow(snapshot: ConversationWindowSnapshot) {
-  return describeConversationWindow(projectCoreWindow(snapshot))
+  const original = windowProjection(snapshot)
+  return original.presentation ??= describeConversationWindow(original.reading)
 }
 
 /** Add client presentation to the exact Core reading already accepted by its owner. */

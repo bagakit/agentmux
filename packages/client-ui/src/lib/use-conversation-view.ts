@@ -1,7 +1,8 @@
 import { readConversationProcessDetail } from './read-conversation-process-detail.js'
+import { projectConversationWindowReading } from './conversation-records.js'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { consumeConversationWindowPage, projectConversationWindow, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, type ConversationWindowAssembly,
+import { consumeConversationWindowPage, conversationSourceKey, conversationRecordId, requestRelativeConversationView, CONVERSATION_MAX_READ_BYTES, type ConversationWindowAssembly,
   type ConversationVersionedAnchor, type ConversationWindowSnapshot, type ConversationTimelineReadInput, type ConversationChangesInput,
   type ConversationObservationHandle, type ConversationReadOptions, type ConversationRef } from '@agentmux/core/conversation'
 import type { AgentMuxClient } from '@agentmux/core'
@@ -677,6 +678,6 @@ export function useConversationView(client: ConversationViewClient | null, refer
     if (!current || current.key !== committed.current.key) return
     current.note(event); current.flush('progress')
   }, [])
-  const reading = useMemo(() => snapshot ? projectConversationWindow(snapshot) : null, [snapshot])
+  const reading = useMemo(() => snapshot ? projectConversationWindowReading(snapshot) : null, [snapshot])
   return { ...state, error: state.error ?? state.sourceError, errorOperation: state.error ? state.errorOperation : null, snapshot, reading, loading: active && state.loading, hasMore: Boolean(snapshot?.window.navigation.older), hasNewer: Boolean(snapshot?.window.navigation.newer), readProcessDetail, earlier, newer, readDirection, refresh, resume, settle, changes, retry, inspect, acceptHeld, selectSource, selectRecord, reveal, noteDiagnostic }
 }

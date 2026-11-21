@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useConversationView } from '@agentmux/client-ui/use-conversation-view'
-import { describeConversationWindow, projectConversationWindow } from '@agentmux/client-ui/conversation-records'
+import { projectConversationWindow } from '@agentmux/client-ui/conversation-records'
 import { mobileCapability, type MobileConversationClient } from './mobile-conversation-client'
 import type { AgentMuxAgentSession, AgentSessionHistoryPage } from '@agentmux/core'
 import { agentEvidenceStale, msUntilSemanticStatusStale, type AgentObservation } from '@agentmux/core/agent-status'
@@ -29,7 +29,7 @@ export function useHostedConversation(client: MobileConversationClient | null, i
   const view = useConversationView(client, id ? { hostId: 'local', agentSessionId: id } : undefined, active, {
     beforeCommit: snapshot => beforeCommit?.(projectConversationWindow(snapshot)) !== false
   })
-  const reading = useMemo(() => view.reading ? describeConversationWindow(view.reading) : null, [view.reading])
+  const reading = view.snapshot ? projectConversationWindow(view.snapshot) : null
   const pageOwner = useRef<{ snapshot: typeof view.snapshot; owner: PageOwner } | null>(null)
   // A retained frame keeps its original client until that client supplies a newly accepted frame.
   if (view.snapshot && view.snapshot !== pageOwner.current?.snapshot && client && id) {
