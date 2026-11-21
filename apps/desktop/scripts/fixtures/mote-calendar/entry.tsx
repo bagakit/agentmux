@@ -151,7 +151,7 @@ const assertTarget = (target: ContinuousProgressTarget) => {
   if (!targets.some(value => (['hostId', 'agentSessionId', 'providerId', 'workspacePath'] as const).every(key => value[key] === target[key]))) throw new Error('PRIVATE_FIXTURE_TARGET_MISMATCH')
 }
 if (subscriptionProof) {
-  api.schedule.catalog = async () => validateScheduleRpcResult('schedule.catalog', { executionScope: 'connected-host', issues: [],
+  const catalog = validateScheduleRpcResult('schedule.catalog', { executionScope: 'connected-host', issues: [],
     definitions: [
       { title: 'DreamingRSI', description: 'Review work evidence and save a method candidate for evaluation.', source: 'official',
         defaultTiming: { everyMs: day * 7 }, reference: { pluginId: 'agentmux.builtins', version: '1.0.0', scheduleId: 'dreaming-rsi', digest: '4'.repeat(64) } },
@@ -163,6 +163,33 @@ if (subscriptionProof) {
         defaultTiming: { everyMs: day * 7 }, reference: { pluginId: 'example.research', version: '2.0.1', scheduleId: 'checkpoint', digest: '7'.repeat(64) } }
     ]
   })
+  api.schedule.catalog = async () => catalog
+  const definition = catalog.definitions[0]!
+  const resultTarget = targets[1]!
+  const resultAt = now - 25 * minute
+  const resultReference = { scheduleId: 'retained-dreaming-result', occurrenceAt: resultAt, inputOperationId: 'retained-dreaming-input' }
+  const resultRunId = sessions[1]!.control.run.runId
+  records.push({ ...resultTarget, loopId: resultReference.scheduleId, everyMs: day * 7,
+    intervalMs: 1000, nextCheckAt: now + 5 * day, prompt: 'Review work evidence and propose a method.',
+    status: 'active', creationOperationId: 'retained-dreaming-create', revision: 1, futureIntentId: 'retained-dreaming-intent',
+    lastOccurrenceAt: resultAt, lastOutcome: 'sent', subscription: { definition, requestDigest: '1'.repeat(64) },
+    lastInputRef: { inputKey: { kind: 'prompt', agentSessionId: resultTarget.agentSessionId, expectedRun: { runId: resultRunId },
+      submissionId: resultReference.inputOperationId }, futureIntent: { intentId: 'retained-dreaming-intent', occurrenceAt: resultAt },
+      definitionOperationId: 'retained-dreaming-create', preparedAt: resultAt } })
+  api.schedule.readResult = async reference => {
+    calls.push({ method: 'schedule.result.read', params: clone(reference) })
+    const match = continuousProgressRequestDigest(reference) === continuousProgressRequestDigest(resultReference)
+    return validateScheduleRpcResult('schedule.result.read', { record: match ? {
+      reference: resultReference, definition: definition.reference,
+      author: { hostId: resultTarget.hostId, agentSessionId: resultTarget.agentSessionId, runId: resultRunId },
+      publishedAt: resultAt + minute, result: { kind: 'method-candidate',
+        method: 'Read the latest confirmed decision from the current workface before acting.',
+        problem: 'An older index pointed the Agent to a superseded launch plan.',
+        scope: 'Changes to this workface with multiple decision revisions.',
+        falsifier: 'A decision with similar wording in another workface must leave this work unchanged.',
+        sources: ['work-evidence.md#launch-decision', 'method-review.md#scope-counterexample'] }
+    } : null }, reference)
+  }
   api.schedule.subscribe = async params => {
     assertTarget(params.target)
     calls.push({ method: 'schedule.subscribe', params: clone(params) })

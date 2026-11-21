@@ -3,7 +3,7 @@ import { fixtureEpoch as _batchFixtureEpoch } from "../../../test/fixture-values
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
-import type { ContinuousProgressLoop } from '@agentmux/core'
+import { createDefaultAgentMuxPluginRegistry, type ContinuousProgressLoop, type ScheduleResultRecord } from '@agentmux/core'
 import type { FileListParams, FileListResult } from '@agentmux/core/files'
 import type { ScheduleHistoryEntry } from '@agentmux/core/schedule-rpc'
 import type { FutureProgressInputOwner } from '@agentmux/host/continuous-progress-loop-manager'
@@ -75,6 +75,46 @@ async function openForm() {
 }
 
 describe('Mote calendar original schedule consumer', () => {
+  it('reads a cancelled subscription result only when its original Calendar occurrence is opened', async () => {
+    const acceptedAt = now - 60_000
+    const { afterMs: _, ...base } = saved('dreaming-result')
+    const definition = createDefaultAgentMuxPluginRegistry().scheduleCatalog().find(entry => entry.reference.scheduleId === 'dreaming-rsi')!
+    const record = { ...base, everyMs: 604_800_000, status: 'stopped' as const, lastOccurrenceAt: acceptedAt, lastOutcome: 'sent' as const,
+      subscription: { definition, requestDigest: '0'.repeat(64) } }
+    const source = { scheduleId: record.loopId, occurrenceAt: acceptedAt, inputOperationId: 'dreaming-original-input' }
+    const result: ScheduleResultRecord = { reference: source, definition: definition.reference, publishedAt: acceptedAt + 1000,
+      author: { hostId: target.hostId, agentSessionId: target.agentSessionId, runId: 'original-dreaming-run' },
+      result: { kind: 'method-candidate', problem: 'The active work used an old decision.',
+        method: 'Look up the latest confirmed decision for this workface.', scope: 'Decisions recorded in this workface.',
+        falsifier: 'A similar decision in another workface leaves this work unchanged.', sources: ['work-evidence.md#decision-3'] } }
+    await owner([record], async (_loop, query) => ({ coverage: 'recorded-inputs', nextCursor: null,
+      entries: !query.bucketStarts && acceptedAt >= query.from && acceptedAt < query.to ? [
+        { occurrenceAt: acceptedAt, operationId: source.inputOperationId, runId: result.author.runId, delivery: 'native-admitted',
+          nativeResult: { state: 'completed', observedAt: acceptedAt + 1000 }, recap: { text: 'Review the original evidence.', truncated: false } }
+      ] : [], ...(query.bucketStarts ? { buckets: [] } : {}) }))
+    await fixture!.store.publishResult(result, async () => {})
+    const read = vi.spyOn(api.schedule, 'readResult').mockImplementation(input => fixture!.rpc.call('schedule.result.read', input))
+    read.mockRejectedValueOnce(new Error('The original report cannot be read right now.'))
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    const date = DateTime.fromMillis(acceptedAt, { zone: 'UTC' }).toISODate()
+    const day = () => dom.container.querySelector<HTMLButtonElement>(`[data-mote-date="${date}"]`)
+    await vi.waitFor(() => expect(day()).not.toBeNull())
+    await act(async () => { day()!.click() })
+    const event = () => dom.container.querySelector<HTMLButtonElement>(
+      `[data-event-kind="recorded"] [data-event-schedule="${record.loopId}"][data-event-occurrence="${acceptedAt}"]`)
+    await vi.waitFor(() => expect(event()).not.toBeNull())
+    expect(read).not.toHaveBeenCalled()
+    await act(async () => { event()!.click() })
+    await vi.waitFor(() => expect(dom.container.textContent).toContain('The original report cannot be read'))
+    await button('Retry result')
+    await vi.waitFor(() => expect(dom.container.querySelector('.schedule-result-panel')?.textContent).toContain('Look up the latest confirmed decision'))
+    expect(read.mock.calls).toEqual([[source], [source]])
+    expect(dom.container.querySelector('.schedule-result-panel')?.textContent).toContain('Proposed')
+    expect(dom.container.querySelector('.schedule-result-panel header time')?.getAttribute('datetime')).toBe(new Date(acceptedAt).toISOString())
+    expect(dom.container.querySelector('.schedule-result-panel')?.textContent).toContain('work-evidence.md#decision-3')
+    expect(dom.container.textContent).toContain('Original input')
+  })
+
   it('subscribes from the real Calendar and changes visibility without pausing the original schedule', async () => {
     const calls = await owner([])
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)

@@ -11,7 +11,8 @@ const run = promisify(execFile), sha = bytes => createHash('sha256').update(byte
 
 /** Source-bound owning proof; actual Electron image review remains independent. */
 export async function verifyMoteCalendar(subject = 'all') {
-  const subscriptions = subject === 'subscriptions'
+  const results = subject === 'results'
+  const subscriptions = subject === 'subscriptions' || results
   const parent = join(root, '.local/state/mote-calendar'); await mkdir(parent, { recursive: true })
   const directory = await mkdtemp(join(parent, 'renderer-proof-'))
   const config = join(root, 'apps/desktop/scripts/fixtures/mote-calendar/vitest.config.mts')
@@ -25,6 +26,7 @@ export async function verifyMoteCalendar(subject = 'all') {
     'apps/desktop/scripts/verify-mote-calendar.mjs', 'apps/desktop/scripts/verify-agent-schedules-ui.mjs',
     'packages/core/src/schedule-calendar.ts', 'packages/core/src/public-rpc-schedules.ts', 'packages/core/package.json']
   if (subscriptions) paths.push(component('ScheduleSubscriptionDialog'), 'apps/desktop/src/renderer/src/styles/mote-calendar-subscriptions.css', 'apps/desktop/src/main/ipc.ts')
+  if (results) paths.push(component('ScheduleResultPanel'), 'apps/desktop/src/renderer/src/styles/schedule-result-panel.css')
   const sourceBindings = await Promise.all(paths.map(async path => ({ path, sha256: sha(await readFile(join(root, path))) })))
   async function test(label, mutation) {
     const privateRoot = await mkdtemp(join(tmpdir(), 'mote-calendar-proof-'))
@@ -34,7 +36,8 @@ export async function verifyMoteCalendar(subject = 'all') {
       AGENTMUX_AGENT_SESSION_STORE: join(privateRoot, 'sessions.json'), AGENTMUX_MESSAGE_QUEUE_PATH: join(privateRoot, 'queue.ndjson'), MOTE_CALENDAR_SOURCE_RECEIPT: loaded,
       ...(mutation ? { AGENT_SCHEDULE_MUTANT_OWNER: join(root, mutation.file), AGENT_SCHEDULE_MUTANT_COPY: mutation.copy } : {}) }
     let code = 0, output = ''
-    const filter = mutation?.filter ?? (subscriptions ? 'subscribes from the real Calendar|date and hour keep confirmed ended input' : null)
+    const filter = mutation?.filter ?? (subscriptions ?
+      'subscribes from the real Calendar|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') : null)
     try { const result = await run(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config, '--reporter=json', '--outputFile', reportPath,
       'test/mote-calendar.test.tsx', ...(subscriptions ? [] : ['test/mote-calendar-related-cost.test.tsx', 'test/calendar-schedule-control.test.tsx', 'test/continuous-progress-panel.test.tsx']),
       ...(filter ? ['-t', filter] : [])], { cwd: root, env, timeout: 180000, maxBuffer: 8 * 1024 * 1024 }); output = result.stdout + result.stderr }
@@ -74,6 +77,9 @@ export async function verifyMoteCalendar(subject = 'all') {
     { file: component('ScheduleCreateForm'), name: 'chosen-target', from: ' && targetFields.every(key => value.target?.[key] === baseline.target?.[key])', to: '', filter: 'a date shortcut preserves an explicitly chosen discussion' },
     { file: component('ScheduleCreateForm'), name: 'confirmed-save-feedback', from: "if (request.action === 'create') setSavedArrangement({ key: draftKey, record })", to: '', filter: 'Week projects only seven civil days' }
   ]
+  if (results) changes.push({ file: component('MoteCalendarEvents'), name: 'replace-original-result-operation',
+    from: 'inputOperationId: receipt.operationId', to: 'inputOperationId: "another-original-input"',
+    filter: 'reads a cancelled subscription result' })
   for (const change of changes) {
     const original = await readFile(join(root, change.file), 'utf8'); assert.equal(original.split(change.from).length, 2)
     const mutated = original.replace(change.from, change.to), copy = join(directory, change.name + '.tsx'); await writeFile(copy, mutated)
