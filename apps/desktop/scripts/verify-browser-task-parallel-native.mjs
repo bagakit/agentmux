@@ -20,7 +20,7 @@ const out = await mkdtemp(join(outputRoot, 'attempt-'))
 const home = await mkdtemp('/tmp/amux-task-parallel-'), sources = new Map()
 const receipt = { schema: orchestration ? 'agentmux.browser-task-orchestration.native.v1' : 'agentmux.browser-task-parallel.native.v1', passed: false, mode: process.argv.includes('--compile-only') ? 'compile-only' : 'native',
   candidate: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: repo, encoding: 'utf8' }).trim(),
-  boundary: orchestration ? 'Actual production component pointer input/API/full preload/shared Main parallel IPC, compiled public stop/continue/inspect CLI and original Manager/TaskAssets/native WCV. Original public follow Gap/sequence and reader cancellation; real different PID retains original Run/cursor/operation IDs/cost, stopped result, continuation receipt, queue and persistent Profile cookie/storage. Synthetic Agent association is not an authenticated Agent Session; full Desktop layout and healthy Agent Run restoration are outside this fixture.' : 'Compiled public parallel CLI, original control socket, production Main Manager/TaskAssets and four native WCVs across three explicit Profiles. Second process reads the original target/run records and partitions without replay. Full Desktop Tab/Region/focus and healthy Agent Run restoration are outside this fixture.',
+  boundary: orchestration ? 'Actual production component pointer input/API/full preload/shared Main parallel IPC, compiled public stop/continue/inspect CLI and original Manager/TaskAssets/native WCV. Real elapsed 120-second pause with paced native acknowledgements, then the existing Continue sends only the saved unsent action in a different PID. Original public follow Gap/sequence and reader cancellation; original Run/cursor/operation IDs/cost, stopped result, continuation receipt, queue and persistent Profile cookie/storage. Synthetic Agent association is not an authenticated Agent Session; full Desktop layout and healthy Agent Run restoration are outside this fixture.' : 'Compiled public parallel CLI, original control socket, production Main Manager/TaskAssets and four native WCVs across three explicit Profiles. Second process reads the original target/run records and partitions without replay. Full Desktop Tab/Region/focus and healthy Agent Run restoration are outside this fixture.',
   electron: { version: require('electron/package.json').version, executableSha256: hash(await readFile(electron)) },
   sources: {}, processes: [], out, cleanup: {} }
 let server
@@ -58,6 +58,7 @@ try {
     await build({ ...options, alias, format: 'cjs', banner: {}, entryPoints: [join(repo, 'apps/desktop/src/preload/index.ts')], outfile: join(out, 'preload.cjs') })
     const { build: buildRenderer } = await import('vite')
     await buildRenderer({ configFile: false, root: join(repo, 'apps/desktop/scripts/fixtures/browser-task-orchestration-native'), base: './', logLevel: 'error',
+      worker: { format: 'es' }, esbuild: { jsx: 'automatic' },
       resolve: { alias: [{ find: /^@agentmux\/host\/(.+)$/, replacement: join(repo, 'apps/host/src/$1.ts') }] }, define: { __AGENTMUX_WEB_PREVIEW__: 'false' },
       plugins: [{ name: 'orchestration-original-renderer', enforce: 'pre', async transform(code, id) { const path = id.split('?')[0]; if (path.startsWith(repo + '/') && !path.includes('/node_modules/') && /\.(?:[cm]?[jt]sx?|css)$/.test(path)) sources.set(path, hash(await readFile(path))) } }],
       build: { outDir: join(out, 'renderer'), emptyOutDir: true, minify: false, sourcemap: false, target: 'esnext', chunkSizeWarningLimit: 20000 } })
@@ -94,6 +95,8 @@ try {
     assert.equal(processReport.timedOut, false); assert.deepEqual(remaining, []); assert.equal(actual.passed, true)
     assert.ok(Number.isSafeInteger(actual.pid) && actual.pid > 0)
     assert.ok(actual.cases.length >= (phase === 'first' ? 3 : 2), 'Every private process consumes nonempty business cases')
+    if (orchestration) assert.ok(actual.cases.some(row => row.kind === (phase === 'first' ? 'real-120-second-budget-keeps-original-unsent-native-action'
+      : 'actual-trusted-continue-after-120-seconds-and-new-pid')), 'Both processes consume the actual time-budget pause and Continue')
     assert.ok(actual.cli.some(call => call.command === 'parallel') && actual.cli.some(call => call.command === 'parallel-inspect'), 'Both processes consume actual compiled parallel CLI and paged inspections')
     if (!orchestration && phase === 'first') assert.ok(new Set(actual.dialogs.filter(event => event.method === 'Page.javascriptDialogOpening' && event.type === 'confirm').map(event => event.browserId)).size >= 3, 'Real native confirm protocols execute on three exact target pages')
     else if (!orchestration) assert.deepEqual(actual.dialogs, [], 'Second process never replays native confirmations')

@@ -25,8 +25,8 @@ const journal = new BrowserOperationJournal(new BrowserOperationFileStore(join(h
 let window: BrowserWindow, profiles: BrowserProfileManager, manager: BrowserViewManager, control: AgentMuxControlServer
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms)), authorize = async () => {}
 const wc = (id: string) => manager.nativeOwner(id)!.view.webContents
-async function until<T>(read: () => Promise<T | false | null | undefined>, label: string): Promise<T> {
-  const end = Date.now() + 25_000
+async function until<T>(read: () => Promise<T | false | null | undefined>, label: string, timeout = 25_000): Promise<T> {
+  const end = Date.now() + timeout
   while (Date.now() < end) { const value = await read(); if (value) return value; await pause(30) }
   throw new Error('Original native fact did not settle: ' + label)
 }
@@ -65,7 +65,78 @@ async function click(selector: string) {
   const point = await until(async () => window.webContents.executeJavaScript(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.disabled)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return r.width&&r.height?{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}:null})()`), 'real native input target ' + selector)
   window.webContents.sendInputEvent({ type: 'mouseMove', ...point }); window.webContents.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...point }); window.webContents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...point }); await pause(50)
 }
+const timeGroup = 'original-time-budget-group'
+async function pauseAtTimeAllowance({ browserId, profileId }: { browserId: string; profileId: string }) {
+  const last = { id: 'time-final', kind: 'click', url: base, target: semantic('Changed version'), reviewed: true } as const
+  const task = await make('native execution time allowance', [...Array.from({ length: 5 }, (_, index) => submit(`time-submit-${index}`)), last])
+  const actual = manager.runScript.bind(manager)
+  const acknowledgements: { stepId: string; operationId: string; deadlineMillis?: number }[] = []
+  const before = await facts(browserId)
+  manager.runScript = async (...args) => {
+    const started = performance.now()
+    const report = await actual(...args), cursor = args[7]?.cursor
+    if (cursor?.assetId === task.id) {
+      assert.match(cursor.stepId, /^time-submit-/u, 'the final native action was never sent before Continue')
+      assert.equal(report.outcome.kind, 'completed'); assert.equal(report.runOperation.phase, 'completed')
+      acknowledgements.push({ stepId: cursor.stepId, operationId: report.runOperation.id, deadlineMillis: cursor.deadlineMillis })
+      // Deliver the real Main/Chromium acknowledgement on a controlled cadence. The
+      // production deadline and accounting both use the actual monotonic clock.
+      await pause(Math.max(0, started + 24_050 - performance.now()))
+    }
+    return report
+  }
+  try {
+    await run(task.id, timeGroup, [target(browserId, profileId)])
+    const held = await until(async () => {
+      const value = await read(timeGroup)
+      return value?.targets[0]?.run?.status === 'ready' && value.targets[0]?.run?.nextStep === 5 ? value : null
+    }, 'five original native actions and a proven unsent cursor at the 120-second cutoff', 145_000)
+    const original = (await assets.inspect(browserId, held.targets[0]!.run!.id))!.runs[0]!
+    assert.equal(original.nextStep, 5); assert.ok(original.executedMillis! >= 120_000)
+    assert.equal(acknowledgements.length, 5)
+    assert.deepEqual(original.operationIds, acknowledgements.map(row => row.operationId))
+    assert.ok(Math.max(...acknowledgements.map(row => row.deadlineMillis!)) - Math.min(...acknowledgements.map(row => row.deadlineMillis!)) < 2000)
+    const page = await facts(browserId)
+    assert.deepEqual(page.state.items, [...before.state.items, ...Array(5).fill('')]); assert.equal(page.state.changed, before.state.changed)
+    assert.equal(page.draft, before.draft); assert.equal(page.url, before.url)
+    const publicRead = await inspect(timeGroup)
+    assert.deepEqual(publicRead.targets[0]!.run, held.targets[0]!.run)
+    const publicTask = (await cli(['inspect', '--browser', browserId, '--run', original.id])).inspection
+    assert.equal(publicTask.executedMillis, original.executedMillis)
+    assert.deepEqual(publicTask.runs[0]!.operationIds, original.operationIds)
+    receipt.cases.push({ kind: 'real-120-second-budget-keeps-original-unsent-native-action', original, acknowledgements, publicRead, publicTask, page })
+    return { taskId: task.id, browserId, profileId, original, page, publicRead }
+  } finally { delete (manager as Partial<BrowserViewManager>).runScript }
+}
+async function continueAfterTimeAllowance(prior: Awaited<ReturnType<typeof pauseAtTimeAllowance>>) {
+  const { browserId, profileId, original, taskId, page } = prior
+  assert.deepEqual(await inspect(timeGroup), prior.publicRead)
+  assert.deepEqual((await assets.inspect(browserId, original.id))!.runs[0], original)
+  assert.deepEqual(await facts(browserId), page)
+  await mount(taskId, timeGroup)
+  await click(`[data-parallel-target="${browserId}"] .browser-rsi-button--primary`)
+  // The saved final click consumes no parameters, so its original review is immediately actionable.
+  await click(`[data-continue-target="${browserId}"] footer .browser-rsi-button--primary`)
+  const done = await until(async () => {
+    const value = await read(timeGroup)
+    return value?.targets[0]?.run?.status === 'completed' ? value : null
+  }, 'the existing native Continue sends just the original final action')
+  assert.equal(done.run.operationId, timeGroup); assert.equal(done.targets[0]!.profileId, profileId)
+  assert.equal(done.targets[0]!.run!.id, original.id)
+  const continued = (await assets.inspect(browserId, original.id))!.runs[0]!
+  assert.equal(continued.version, original.version); assert.equal(continued.nextStep, 6)
+  assert.equal(continued.operationIds.length, 6); assert.deepEqual(continued.operationIds.slice(0, 5), original.operationIds)
+  assert.equal((await manager.getOperation(continued.operationIds[5]!))?.phase, 'completed')
+  assert.deepEqual(await facts(browserId), { ...page, state: { ...page.state, changed: page.state.changed + 1 } })
+  const publicRead = await inspect(timeGroup)
+  assert.deepEqual(publicRead.targets[0]!.run, done.targets[0]!.run)
+  const publicTask = (await cli(['inspect', '--browser', browserId, '--run', original.id])).inspection
+  assert.deepEqual(publicTask.runs[0]!.operationIds, continued.operationIds)
+  assert.equal(publicTask.executedMillis, continued.executedMillis)
+  receipt.cases.push({ kind: 'actual-trusted-continue-after-120-seconds-and-new-pid', original, continued, publicRead, publicTask })
+}
 async function first(targets: any[]) {
+  const timeAllowance = await pauseAtTimeAllowance(targets[3]!)
   const original = await make('original human review', [fill('completed-fill'), submit('completed-submit'), { id: 'person-review', kind: 'checkpoint', url: base, reviewed: true }, fill('remaining-fill'), submit('remaining-submit'), wait])
   // Stop reaches the original preparing lease before a Run exists. A late real native
   // preparation response must neither dispatch a page action nor steal human input.
@@ -124,7 +195,7 @@ async function first(targets: any[]) {
   const retainedRun = (await assets.inspect(targets[2].browserId, inflight.targets[0]!.run!.id))!.runs[0]!
   await wc(targets[2].browserId).session.cookies.set({ url: base, name: 'original-login', value: 'synthetic-retained-login', expirationDate: Date.now() / 1000 + 3600 })
   await wc(targets[2].browserId).session.cookies.flushStore(); wc(targets[2].browserId).session.flushStorageData()
-  receipt.retained = { targets, stopped: await inspect('human-group', continuation.id), inflight: await inspect('restart-group'), originalRun: retainedRun,
+  receipt.retained = { targets, timeAllowance, stopped: await inspect('human-group', continuation.id), inflight: await inspect('restart-group'), originalRun: retainedRun,
     pages: Object.fromEntries(await Promise.all(targets.map(async target => [target.browserId, await facts(target.browserId)]))), continuation }
   await writeFile(join(home, 'retained.json'), JSON.stringify(receipt.retained))
   receipt.cases.push({ kind: 'original-inflight-queue-and-login-at-first-process-exit', inflight })
@@ -145,6 +216,7 @@ async function second(prior: any) {
   assert.ok((await wc(prior.targets[2]!.browserId).session.cookies.get({ url: base, name: 'original-login' })).length === 1)
   receipt.cases.push({ kind: 'actual-new-pid-original-run-cursor-cost-and-queued-results', cold, original, stopped })
   receipt.cases.push({ kind: 'original-group-and-continuation-ids-never-replay-after-restart', repeat, oldId })
+  await continueAfterTimeAllowance(prior.timeAllowance)
   receipt.original = prior
 }
 async function main() {
@@ -154,7 +226,9 @@ async function main() {
     profiles = new BrowserProfileManager(new BrowserProfileStore(join(home, 'profiles.json'))); await profiles.initialize()
     manager = new BrowserViewManager(window, profiles, new BrowserRefLedgerStore(join(home, 'refs.json')), { rememberedSchemes: async () => ({}), rememberScheme: async () => {}, openExternal: async () => {} }, journal, undefined, undefined, undefined, assets)
     const prior = phase === 'second' ? JSON.parse(await readFile(join(home, 'retained.json'), 'utf8')) : null
-    const a = prior ? null : await profiles.createProfile('Original human Profile'), b = prior ? null : await profiles.createProfile('Independent retained Profile')
+    const actor = { kind: 'device', id: 'private-orchestration-workface', verified: true } as const
+    const a = prior ? null : await profiles.createProfile('Original human Profile', 'create-private-profile-a', actor)
+    const b = prior ? null : await profiles.createProfile('Independent retained Profile', 'create-private-profile-b', actor)
     const targets = prior?.targets ?? [{ browserId: 'original-a', profileId: a!.id }, { browserId: 'original-queued-a', profileId: a!.id }, { browserId: 'original-b', profileId: b!.id }, { browserId: 'original-queued-b', profileId: b!.id }]
     for (const target of [{ browserId: source, profileId: profiles.defaultProfileId() }, ...targets]) {
       await manager.create(target.browserId, base, undefined, target.profileId, undefined, 'responsive', { agent: { hostId: 'private-fixture', agentSessionId: 'private-unobserved-association' } })
