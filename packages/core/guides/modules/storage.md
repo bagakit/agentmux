@@ -25,8 +25,10 @@ retain the original endpoint and any returned generation reference.
 Storage source capture and source release form the private local owner bridge.
 Storage source inspect observes its revision without creating an export. A source
 consumer may use revision changes to request a new capture from that same owner.
-Use one exact captureId to read or join that owner's export, then release only
-that private export after it has been consumed. Exported file and target paths
+Use one exact captureId to read or join that owner's export. Capture and
+preparation return private paths leased for up to five minutes. After consuming
+them, use storage source release --capture ID --lease ID with the returned IDs.
+Exported file and target paths
 are visible on this trusted local route; they are not accepted as input paths or
 included in backup list/inspect metadata. Release never deletes original sources.
 
