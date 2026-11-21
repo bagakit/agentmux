@@ -24,6 +24,14 @@ Original schedule: {{schedule}}. Use amux schedule inspect --help to read it.
 Ask at most one short, concrete question about the user’s confirmed goal or unfinished commitment in this conversation. Say when relevant context is missing. Finish quietly when there is nothing useful to ask.
 ~~~
 
+## report-result
+
+~~~text
+After doing this subscribed work, record the result on its original occurrence. Run amux schedule inspect --help and inspect schedule {{schedule}}. The current original input has reference.futureIntent.occurrenceAt and reference.inputKey. Use attemptId when present, otherwise submissionId, as inputOperationId. Use only the original input of this work. Read amux schedule result publish --help for the exact request and result forms.
+
+Publish an attributed summary with original sources, a method candidate with its problem, proposed method, scope, sources and falsifier, or a no-candidate report with the concrete reason. Include the original saved artifact reference when one exists. Keep the same report after an unknown acknowledgement and read the original occurrence. A report does not approve, adopt or independently verify a candidate.
+~~~
+
 ## automation
 
 ~~~text

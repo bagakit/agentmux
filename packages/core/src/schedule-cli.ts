@@ -32,3 +32,26 @@ export const AGENTMUX_SCHEDULE_CLI_COMMANDS: Readonly<Record<string, AgentMuxCli
       } } satisfies AgentMuxCliCommand]
   })
 )
+
+export const AGENTMUX_SCHEDULE_RESULT_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
+  {
+    method: 'schedule.result.read', usage: '--data <FILE|->', summary: 'Read a reported result for one original subscription occurrence.',
+    details: 'Input: {scheduleId,occurrenceAt,inputOperationId}. A null record means no saved report at that exact address.',
+    flags: { '--data': 'data' },
+    parse: scheduleResultInput('schedule.result.read')
+  },
+  {
+    method: 'schedule.result.publish', usage: '--data <FILE|->', summary: 'Save the original reporting Agent’s result for one exact subscription occurrence.',
+    details: 'Input: {reference:{scheduleId,occurrenceAt,inputOperationId},result}. The original reporting Agent uses {kind:"summary",summary,sources}, {kind:"no-candidate",reason}, or {kind:"method-candidate",problem,method,scope,falsifier,sources,replaces?}. Sources are original evidence references. The same immutable report can be retried by its original Run. Read the original result when acknowledgement is unknown.',
+    flags: { '--data': 'data' },
+    parse: scheduleResultInput('schedule.result.publish')
+  }
+]
+
+function scheduleResultInput(method: 'schedule.result.read' | 'schedule.result.publish') {
+  return async (args: readonly string[]) => {
+    const input = expandCliOptionAssignments(args)
+    if (input.length !== 2 || input[0] !== '--data') throw new AgentMuxError('Schedule result commands accept exactly --data <FILE|->.', 'INVALID_CLI_ARGUMENT')
+    return parseScheduleRpcParams(method, await readControlJsonInput(input[1]!, 'Schedule result'))
+  }
+}

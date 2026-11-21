@@ -100,7 +100,7 @@ import { parseAgentInputSubmit } from './agent-input-submit.js'
 import { parseBrowserProfileQuery, parseBrowserProfileBulkAction, parseBrowserProfileSelection } from './browser-profile-library.js'
 import { parseBrowserProfileProxySignIn } from './browser-profile-control.js'
 
-import { AGENTMUX_SCHEDULE_CLI_COMMANDS } from './schedule-cli.js'
+import { AGENTMUX_SCHEDULE_CLI_COMMANDS, AGENTMUX_SCHEDULE_RESULT_CLI_COMMANDS } from './schedule-cli.js'
 import { AGENTMUX_NATIVE_DESKTOP_CLI_COMMANDS } from './native-desktop-cli.js'
 import { AGENTMUX_CAPSULE_CLI_COMMANDS } from './capsule-cli.js'
 import { parseFileHistoryParams, parseFileRestoreParams, parseFileUndoParams, parseFileListParams, parseFileUploadIdentity, parseFileUploadParams } from './public-rpc-files.js'
@@ -309,6 +309,7 @@ export const AGENTMUX_CLI_COMMANDS: readonly AgentMuxCliCommand[] = [
       return parseAgentProgressParams(`agent.progress.${action}`, await readControlJsonInput(args[1]!, 'Continuous progress')) as unknown as Record<string, unknown>
     } })),
   ...Object.values(AGENTMUX_SCHEDULE_CLI_COMMANDS),
+  ...AGENTMUX_SCHEDULE_RESULT_CLI_COMMANDS,
   ...AGENTMUX_NATIVE_DESKTOP_CLI_COMMANDS,
   ...AGENTMUX_IMAGE_CLI_COMMANDS,
   ...APP_CAPTURE_CLI_COMMANDS,

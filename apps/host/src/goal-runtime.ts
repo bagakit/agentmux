@@ -68,7 +68,7 @@ export interface GoalRuntimePort {
   inspectGoalAttention(input: Attention): Promise<AgentPromptSubmissionRecord | null>
   inspectGoalStart(input: DemandDispatch): Promise<AgentPromptSubmissionRecord | null>
   authorizeFutureIntent(target: ContinuousProgressTarget, context?: AgentMuxRpcCallContext): Promise<void>
-  saveFutureIntent(loop: ContinuousProgressTarget & Pick<ContinuousProgressLoop, 'loopId' | 'futureIntentId' | 'creationOperationId' | 'managedSource' | 'managedScheduleNote' | 'prompt' | 'checkIn' | 'currentDefinition' | 'guidanceAdoptions' | 'inputEpoch'>, active: boolean, context?: AgentMuxRpcCallContext): Promise<void>
+  saveFutureIntent(loop: ContinuousProgressTarget & Pick<ContinuousProgressLoop, 'loopId' | 'futureIntentId' | 'creationOperationId' | 'managedSource' | 'managedScheduleNote' | 'prompt' | 'checkIn' | 'currentDefinition' | 'guidanceAdoptions' | 'inputEpoch' | 'subscription'>, active: boolean, context?: AgentMuxRpcCallContext): Promise<void>
   inspectFutureIntent(loop: ContinuousProgressLoop): Promise<{ active: boolean }>
   inspectInput(loop: ContinuousProgressLoop): Promise<import('@agentmux/core').ContinuousProgressInputReading | undefined>
   supersededInputWasUnclaimed(loop: ContinuousProgressLoop, signal: AbortSignal): Promise<boolean>
@@ -282,7 +282,8 @@ export function createGoalRuntime(options: {
       const operationId = loop.currentDefinition?.operationId ?? loop.creationOperationId
       if (loop.currentDefinition && loop.currentDefinition.intentId !== loop.futureIntentId || original && (original.operationId !== operationId || original.message.userContent !== loop.prompt)) throw new AgentMuxError('The original future-message content changed. Inspect that saved arrangement.', 'AGENT_FUTURE_INTENT_CHANGED')
       await context?.assertCurrent?.()
-      let agentMuxNote = original ? original.message.systemContext : loop.managedScheduleNote ?? formatAmuxTriggerNote('calendar', renderAmuxProtocol('schedule-input', 'note', { schedule: loop.loopId }) + (loop.checkIn ? '\n\n' + AGENT_SCHEDULE_CHECK_IN_GUIDANCE : ''))
+      const reporting = loop.subscription ? '\n\n' + renderAmuxProtocol('schedule-input', 'report-result', { schedule: loop.loopId }) : ''
+      let agentMuxNote = original ? original.message.systemContext : loop.managedScheduleNote ?? formatAmuxTriggerNote('calendar', renderAmuxProtocol('schedule-input', 'note', { schedule: loop.loopId }) + reporting + (loop.checkIn ? '\n\n' + AGENT_SCHEDULE_CHECK_IN_GUIDANCE : ''))
       if (loop.currentDefinition) {
         const definition = loop.currentDefinition, adoption = loop.guidanceAdoptions?.find(value => value.newDefinition.intentId === definition.intentId && value.newDefinition.operationId === definition.operationId)
         const base = await client.readAgentFuturePromptIntent(loop.agentSessionId, definition.baseIntentId)

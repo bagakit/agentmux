@@ -10,6 +10,9 @@ import { continuousProgressRequestDigest, isAgentSchedule, validateContinuousPro
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { parseMoteScheduledWork, type MoteScheduledWork, type MoteWorkPublication } from './mote/scheduled-work.js'
 import { parseScheduleCatalogEntry, parseScheduleDefinitionReference, parseSchedulePluginTiming, parseSavedScheduleSubscription, type RecurringScheduleTiming, type ScheduleCatalogEntry, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
+import { parseScheduleOccurrenceReference, parseScheduleResultPublish, parseScheduleResultRecord, type ScheduleOccurrenceReference, type ScheduleResultActor, type ScheduleResultPublish, type ScheduleResultRecord } from './schedule-result.js'
+export type { ScheduleOccurrenceReference, ScheduleBusinessResult, ScheduleResultRecord } from './schedule-result.js'
+export { parseScheduleResultRecord } from './schedule-result.js'
 export type { MoteWorkOccurrence, MoteWorkPublication } from './mote/scheduled-work.js'
 
 export type ScheduleMutation = { scheduleId: string; expectedRevision: number; operationId: string }
@@ -76,6 +79,8 @@ export function unconfirmedScheduleHistory(query: ScheduleHistoryQuery): Schedul
   return { coverage: 'unconfirmed', entries: [], nextCursor: null, ...(query.bucketStarts ? { buckets: [] } : {}) }
 }
 export type ScheduleParamsMap = {
+  'schedule.result.read': ScheduleOccurrenceReference
+  'schedule.result.publish': ScheduleResultPublish
   'schedule.catalog': Record<string, never>
   'schedule.subscribe': ScheduleSubscribe
   'schedule.list': { target?: ContinuousProgressTarget; scope?: never } | { scope: ScheduleScope; target?: never }
@@ -89,6 +94,8 @@ export type ScheduleParamsMap = {
 }
 export type ScheduleReceipt = { schedule: ContinuousProgressLoop; diskDurability: 'confirmed'; executionScope: 'connected-host' }
 export type ScheduleResultMap = {
+  'schedule.result.read': { record: ScheduleResultRecord | null }
+  'schedule.result.publish': { record: ScheduleResultRecord; diskDurability: 'confirmed' }
   'schedule.catalog': { definitions: ScheduleCatalogEntry[]; issues: string[]; executionScope: 'connected-host' }
   'schedule.subscribe': ScheduleReceipt
   'schedule.list': { schedules: ContinuousProgressLoop[]; executionScope: 'connected-host' }
@@ -101,10 +108,13 @@ export type ScheduleResultMap = {
   'schedule.cancel': ScheduleReceipt
 }
 export type ScheduleMethod = keyof ScheduleParamsMap
+/** Trusted local dispatch evidence. Wire arguments can never supply the reporter. */
+export type ScheduleCallContext = AgentMuxRpcCallContext & { moteWork?: MoteScheduledWork; scheduleReporter?: ScheduleResultActor }
 export interface AgentMuxRpcSchedulesOwner {
-  call<M extends ScheduleMethod>(method: M, params: ScheduleParamsMap[M], context?: AgentMuxRpcCallContext & { moteWork?: MoteScheduledWork }): Promise<ScheduleResultMap[M]>
+  call<M extends ScheduleMethod>(method: M, params: ScheduleParamsMap[M], context?: ScheduleCallContext): Promise<ScheduleResultMap[M]>
 }
 export const AGENTMUX_RPC_SCHEDULE_METHODS = {
+  'schedule.result.read': 'short', 'schedule.result.publish': 'long',
   'schedule.catalog': 'short', 'schedule.subscribe': 'long',
   'schedule.list': 'short', 'schedule.inspect': 'short', 'schedule.history': 'short', 'schedule.create': 'long',
   'schedule.update': 'long', 'schedule.pause': 'long', 'schedule.resume': 'long', 'schedule.cancel': 'long'
@@ -163,6 +173,8 @@ export function parseScheduleTarget(value: unknown, code = 'INVALID_CONTROL_REQU
 export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, value: unknown): ScheduleParamsMap[M] {
   if (method === 'schedule.history') return parseScheduleHistoryQuery(value) as ScheduleParamsMap[M]
   const code = 'INVALID_CONTROL_REQUEST'
+  if (method === 'schedule.result.read') return parseScheduleOccurrenceReference(value, code) as ScheduleParamsMap[M]
+  if (method === 'schedule.result.publish') return parseScheduleResultPublish(value, code) as ScheduleParamsMap[M]
   if (method === 'schedule.catalog') return rpcRecord(value, [], code) as ScheduleParamsMap[M]
   if (method === 'schedule.subscribe') {
     const p = rpcRecord(value, ['definition', 'target', 'timing', 'operationId', 'inputEpoch'], code)
@@ -289,6 +301,20 @@ export function parseProgressTaskSource(value: unknown, code: 'INVALID_CONTROL_R
 export function validateScheduleRpcResult<M extends ScheduleMethod>(method: M, value: unknown, params?: ScheduleParamsMap[M]): ScheduleResultMap[M] {
   if (method === 'schedule.history') return parseScheduleHistoryPage(value, params as ScheduleHistoryQuery | undefined) as ScheduleResultMap[M]
   const code = 'CONTROL_PROTOCOL_ERROR'
+  if (method === 'schedule.result.read' || method === 'schedule.result.publish') {
+    const publish = method === 'schedule.result.publish'
+    const p = rpcRecord(value, publish ? ['record', 'diskDurability'] : ['record'], code)
+    if (publish && p.diskDurability !== 'confirmed') invalid('Schedule result persistence is unconfirmed.', code)
+    if (!publish && p.record === null) return p as ScheduleResultMap[M]
+    const record = parseScheduleResultRecord(p.record, code)
+    if (params) {
+      const request = publish ? params as ScheduleResultPublish : { reference: params as ScheduleOccurrenceReference }
+      if (continuousProgressRequestDigest(record.reference) !== continuousProgressRequestDigest(request.reference) ||
+          ('result' in request && continuousProgressRequestDigest(record.result) !== continuousProgressRequestDigest(request.result)))
+        invalid('Schedule result belongs to another input or occurrence.', code)
+    }
+    return p as ScheduleResultMap[M]
+  }
   if (method === 'schedule.catalog') {
     const catalog = rpcRecord(value, ['definitions', 'issues', 'executionScope'], code)
     if (catalog.executionScope !== 'connected-host' || !Array.isArray(catalog.definitions) || !Array.isArray(catalog.issues))

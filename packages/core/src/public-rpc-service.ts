@@ -3071,7 +3071,19 @@ export class AgentMuxRpcService {
       context.signal?.throwIfAborted()
       if (!this.ports.schedules && this.ports.callOriginalCore) return await this.ports.callOriginalCore<ScheduleMethod>('local', scheduleMethod, input, context) as AgentMuxRpcResult<M>
       if (!this.ports.schedules && !this.ports.forwardControl) throw new AgentMuxError('The original Host arrangement owner is unavailable. Saved arrangements and Agents are retained.', 'CONTROL_UNAVAILABLE')
-      const result = this.ports.schedules ? await this.ports.schedules.call<ScheduleMethod>(scheduleMethod, input, context) : await this.ports.forwardControl!<ScheduleMethod>(scheduleMethod, input, context)
+      const scheduleContext = caller && (scheduleMethod === 'schedule.result.publish' || scheduleMethod === 'schedule.result.read') ? {
+        ...context,
+        scheduleReporter: { hostId: caller.hostId, agentSessionId: caller.agentSessionId, runId: caller.session.run.runId },
+        assertCurrent: async () => {
+          await context.assertCurrent?.()
+          if (scheduleMethod === 'schedule.result.publish') {
+            const active = await caller.client.authorizeRetainedAgentCaller(caller.capability, caller.agentSessionId)
+            if (active.run.runId !== caller.session.run.runId)
+              throw new AgentMuxError('The original reporting Run changed. Inspect the saved occurrence before retrying.', 'SCHEDULE_REPORTER_CHANGED')
+          }
+        }
+      } : context
+      const result = this.ports.schedules ? await this.ports.schedules.call<ScheduleMethod>(scheduleMethod, input, scheduleContext) : await this.ports.forwardControl!<ScheduleMethod>(scheduleMethod, input, context)
       return validateScheduleRpcResult<ScheduleMethod>(scheduleMethod, result, input) as AgentMuxRpcResult<M>
     }
     if (isObjectAvatarMethod(method)) {

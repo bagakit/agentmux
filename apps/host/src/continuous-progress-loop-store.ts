@@ -1,8 +1,9 @@
 import { optionalInputEpoch } from '@agentmux/core/prompt-condition'
 import { join } from 'node:path'
-import { readFile } from 'node:fs/promises'
-import { durableWriteFile } from '@agentmux/core'
-import type { ContinuousProgressLoop } from '@agentmux/core'
+import { open, readFile, stat } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
+import { AgentMuxError, continuousProgressRequestDigest, durableWriteFile, parseScheduleResultRecord } from '@agentmux/core'
+import type { ContinuousProgressLoop, ScheduleOccurrenceReference, ScheduleResultRecord } from '@agentmux/core'
 
 import { validateContinuousProgressTaskSource } from './continuous-progress-task-source.js'
 import { isAgentSchedule, parseGoalContinuationLoop, parseScheduleRecord, validateContinuousProgressPause } from '@agentmux/core'
@@ -44,5 +45,45 @@ export class ContinuousProgressLoopStore {
     const write = this.writes.then(() => durableWriteFile(this.path, content, { requireDirectorySync: true }))
     this.writes = write.catch(() => {})
     await write
+  }
+
+  async readResult(reference: ScheduleOccurrenceReference): Promise<ScheduleResultRecord | null> {
+    const path = this.path + '.results.sqlite'
+    try { await stat(path) }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error }
+    const db = new DatabaseSync(path, { readOnly: true })
+    try {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='occurrence_results'").get()) return null
+      return this.getResult(db, reference)
+    } finally { db.close() }
+  }
+
+  async publishResult(record: ScheduleResultRecord, assertCurrent: () => Promise<void>): Promise<ScheduleResultRecord> {
+    const path = this.path + '.results.sqlite'
+    await assertCurrent()
+    try { await (await open(path, 'wx', 0o600)).close() }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error }
+    await assertCurrent()
+    const db = new DatabaseSync(path)
+    try {
+      db.exec('PRAGMA synchronous=EXTRA; CREATE TABLE IF NOT EXISTS occurrence_results (key TEXT PRIMARY KEY, body TEXT NOT NULL)')
+      db.prepare('INSERT INTO occurrence_results (key, body) VALUES (?, ?) ON CONFLICT(key) DO NOTHING')
+        .run(continuousProgressRequestDigest(record.reference), JSON.stringify(record))
+      const saved = this.getResult(db, record.reference)
+      if (!saved || continuousProgressRequestDigest([saved.author, saved.definition, saved.result]) !==
+          continuousProgressRequestDigest([record.author, record.definition, record.result]))
+        throw new AgentMuxError('This occurrence already has a different result. Its original record is retained.', 'SCHEDULE_RESULT_CONFLICT')
+      return saved
+    } finally { db.close() }
+  }
+
+  private getResult(db: DatabaseSync, reference: ScheduleOccurrenceReference): ScheduleResultRecord | null {
+    const key = continuousProgressRequestDigest(reference)
+    const row = db.prepare('SELECT body FROM occurrence_results WHERE key = ?').get(key)
+    if (!row) return null
+    const record = parseScheduleResultRecord(JSON.parse(String(row.body)), 'SCHEDULE_RESULT_STORAGE_INVALID')
+    if (continuousProgressRequestDigest(record.reference) !== key)
+      throw new AgentMuxError('The original occurrence result is unconfirmed. Its stored bytes are retained.', 'SCHEDULE_RESULT_STORAGE_INVALID')
+    return record
   }
 }

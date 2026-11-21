@@ -15,7 +15,7 @@ import { decideCheckIn, type CheckInObservation } from './agent-schedule-check-i
 import type { ContinuousProgressDefinitionReference, ContinuousProgressGuidanceAdoption } from '@agentmux/core'
 import { agentPromptInputId, projectContinuousProgressInput, type ContinuousProgressInputReading } from '@agentmux/core'
 import { scheduledDefinitionOperation } from './scheduled-input-source.js'
-import type { MoteWorkOccurrence, MoteWorkPublication } from '@agentmux/core/schedule-rpc'
+import type { MoteWorkOccurrence, MoteWorkPublication, ScheduleCallContext } from '@agentmux/core/schedule-rpc'
 import { createDefaultAgentMuxPluginRegistry, scheduleMatchesSubscription, type AgentMuxPluginRegistry } from '@agentmux/core'
 
 export type LoopTickOutcome = 'sent' | 'skipped' | 'unknown' | 'not-applied'
@@ -29,7 +29,7 @@ export type GoalProgressOwner = {
   continueInitial?(loop: ContinuousProgressLoop, context: AgentMuxRpcCallContext): Promise<void>
 }
 /** In-process producer context for the original managed schedule. Public schedule.create cannot set it. */
-type ScheduleOwnerContext = AgentMuxRpcCallContext & { managedScheduleNote?: string; moteWork?: NonNullable<ContinuousProgressLoop['moteWork']> }
+type ScheduleOwnerContext = ScheduleCallContext & { managedScheduleNote?: string }
 type MoteWorkOwner = {
   dispatch(work: NonNullable<ContinuousProgressLoop['moteWork']>, body: string, occurrence: MoteWorkOccurrence & { previous?: MoteWorkPublication }, assertCurrent: () => Promise<void>): Promise<{ conversationId: string; messageId: string }>
   readHistory(work: NonNullable<ContinuousProgressLoop['moteWork']>, query: ScheduleHistoryQuery, latest?: MoteWorkPublication): Promise<ScheduleHistoryReading>
@@ -615,6 +615,47 @@ export class ContinuousProgressLoopManager {
   // The reason is a Host-owner argument, never a public caller assertion about its actor.
   async call<M extends ScheduleMethod>(method: M, input: ScheduleParamsMap[M], context?: ScheduleOwnerContext, pauseReason: ContinuousProgressPauseReason = 'manual'): Promise<ScheduleResultMap[M]> {
     const params = parseScheduleRpcParams(method, input)
+    if (method === 'schedule.result.read' || method === 'schedule.result.publish') {
+      const publish = method === 'schedule.result.publish'
+      const request = publish ? params as ScheduleParamsMap['schedule.result.publish'] : undefined
+      const reference = request?.reference ?? params as ScheduleParamsMap['schedule.result.read']
+      const reporter = context?.scheduleReporter
+      const isPerson = !context?.caller && (context?.principal?.kind === 'user' || context?.principal?.kind === 'device')
+      if (!reporter && (publish || !isPerson))
+        throw new AgentMuxError('The original report requires its authenticated Agent or an authorized reader.', 'CONTROL_PERMISSION_DENIED')
+      const starting = this.started
+      if (!starting) throw new AgentMuxError('The original Schedule owner is unavailable. Its results remain retained.', 'CONTROL_UNAVAILABLE')
+      const signal = context?.signal ?? new AbortController().signal
+      await awaitUntilCancelled(() => starting, signal)
+      await context?.assertCurrent?.()
+      signal.throwIfAborted()
+      const loop = this.scheduler.get(reference.scheduleId)
+      if (!loop?.subscription) throw new AgentMuxError('The original subscription is unknown at this Host.', 'UNKNOWN_SCHEDULE')
+      if (reporter && (reporter.hostId !== loop.hostId || reporter.agentSessionId !== loop.agentSessionId))
+        throw new AgentMuxError('Only the original Agent can report this input. The original Schedule remains available.', 'CONTROL_PERMISSION_DENIED')
+      if (!request || !reporter) {
+        const record = await this.store.readResult(reference)
+        await context?.assertCurrent?.()
+        signal.throwIfAborted()
+        return { record } as ScheduleResultMap[M]
+      }
+      const owner = this.futureInputs
+      if (!owner?.readHistory)
+        throw new AgentMuxError('The original scheduled input cannot be checked. Keep the same occurrence and result.', 'SCHEDULE_INPUT_SOURCE_UNCONFIRMED')
+      const from = reference.occurrenceAt
+      const page = await awaitUntilCancelled(() => owner.readHistory!(loop,
+        { scheduleId: loop.loopId, from, to: from + 1 }, context), signal)
+      const input = page.entries.find(entry => entry.operationId === reference.inputOperationId && entry.occurrenceAt === from)
+      if (page.coverage !== 'recorded-inputs' || !input ||
+          (input.delivery !== 'native-admitted' && input.delivery !== 'terminal-confirmed') || input.runId !== reporter.runId)
+        throw new AgentMuxError('This result does not match a confirmed input of the original reporting Run. Inspect the original occurrence and retry the same report.', 'SCHEDULE_INPUT_SOURCE_UNCONFIRMED')
+      const record = await this.store.publishResult({ ...request, definition: loop.subscription.definition.reference,
+        author: reporter, publishedAt: this.now() }, async () => {
+        await context?.assertCurrent?.()
+        signal.throwIfAborted()
+      })
+      return { record, diskDurability: 'confirmed' } as ScheduleResultMap[M]
+    }
     if (method === 'schedule.catalog') {
       const { registry, issues } = await (this.schedulePlugins = this.readPlugins())
       return { definitions: registry.scheduleCatalog(), issues, executionScope: 'connected-host' } as ScheduleResultMap[M]
