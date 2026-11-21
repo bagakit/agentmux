@@ -78,13 +78,14 @@ it('native size notifications and real membership/order changes still update the
   expect(card('middle')).toBe(middle); expect(editor()).toBe(originalEditor); expect(dom.draft()).toBe('Keep my draft')
 })
 
-it('selection and original card editing keep immediate layout and native resize observation', async () => {
+it('changes hovered selection without remeasuring cards and still observes the original editor size', async () => {
   await render()
   const last = card('last'), originalEditor = editor()
   offsetReads = 0
+  cardObserverRegistrations = 0
   await act(async () => last.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })))
-  expect(last.dataset.selected).toBe('true'); expect(offsetReads).toBeGreaterThan(0)
-  offsetReads = 0
+  expect(last.dataset.selected).toBe('true')
+  expect({ offsetReads, cardObserverRegistrations }).toEqual({ offsetReads: 0, cardObserverRegistrations: 0 })
   await act(async () => last.querySelector<HTMLButtonElement>('.composer-pending__preview')!.click())
   expect(last.dataset.editing).toBe('true'); expect(last.querySelector('textarea')).not.toBeNull(); expect(offsetReads).toBeGreaterThan(0)
   sizes.set('last', 130); await resize(last)
