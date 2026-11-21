@@ -182,12 +182,19 @@ describe('OSC 52 的接线', () => {
       sendInput: () => {},
       writeClipboard
     })
-    expect(fake.handlers.get(52)!(body('from history'))).toBe(true)
-    expect(writeClipboard, '重放期间不许写剪贴板').not.toHaveBeenCalled()
-    // 对照：闸门抬起后同一帧会写。证明上面那次没写是 isReplaying 挣来的，不是 handler 压根不工作。
-    replaying = false
-    fake.handlers.get(52)!(body('live'))
-    expect(writeClipboard).toHaveBeenCalledWith('live')
+    const payload = body('clipboard text')
+    const decode = vi.spyOn(globalThis, 'atob')
+    try {
+      expect(fake.handlers.get(52)!(payload)).toBe(true)
+      expect(decode).not.toHaveBeenCalled()
+      expect(writeClipboard).not.toHaveBeenCalled()
+      replaying = false
+      expect(fake.handlers.get(52)!(payload)).toBe(true)
+      expect(decode).toHaveBeenCalledOnce()
+      expect(writeClipboard).toHaveBeenCalledExactlyOnceWith('clipboard text')
+    } finally {
+      decode.mockRestore()
+    }
   })
 
   it('即使不写剪贴板也要返回 true，否则载荷会被画到屏幕上', () => {
