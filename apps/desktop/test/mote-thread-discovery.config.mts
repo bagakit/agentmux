@@ -13,7 +13,8 @@ const variants: Record<string, [string, string, string]> = {
   'search-ignores-foreground': ['packages/client-ui/src/components/MoteConversationThreads.tsx', 'discovering={discovering && viewport.visible}', 'discovering={discovering}'],
   'hidden-work-reading': ['packages/client-ui/src/components/MoteConversationThreads.tsx', "visible={visible && view === 'work'}", 'visible={visible}'],
   'handson-wrong-agent': ['apps/desktop/src/renderer/src/components/MoteHandsonThreads.tsx', 'agentSessionId={agent.agentSessionId} identity={handsonEvent', 'agentSessionId="unrelated-agent" identity={handsonEvent'],
-  'handson-wrong-zone': ['apps/desktop/src/renderer/src/lib/mote-handson.ts', ' || location.zoneId !== project.zoneId', '']
+  'handson-wrong-zone': ['apps/desktop/src/renderer/src/lib/mote-handson.ts', ' || location.zoneId !== project.zoneId', ''],
+  'handson-link-to-work': ['apps/desktop/src/renderer/src/components/MoteSpaceFrame.tsx', "handsonOperation(explicitEntry.eventId) === undefined ? 'work' : 'handson'", "'work' as const"]
 }
 const mutation = process.env.AGENTMUX_THREAD_DISCOVERY_MUTATION
 if (mutation && !variants[mutation]) throw Error('Unknown thread discovery mutation')

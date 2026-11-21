@@ -2,7 +2,7 @@
 
 ## Handson 工作 Thread
 
-运行 `AMUX_DESKTOP_CAPTURE_ROOT="$PWD/.bagakit/mote-handson/desktop-ui" node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --handson`。在原 Mote 的委派工作页用原输入创立 Handson，选择准确 Project 及默认 Executor。采集宽面深色与窄面亮色的创建表单、窄面关联未确认且可继续原会话的服务状态、原会话正文与原稿、以及完整列表。从 Thread 打开 Project 的准确 Region，再由项目 Agent Activity 的 Source 点开原 Mote Thread。保留隔离 Electron 的完整截图、原布局、Session／Run 与草稿回执。首次创建与关联回执使用受控 Handson 端口，其余真实界面与导航由 Desktop App 构建。参见 [Handson 的行为](../../../../../docs/design/behavior/motes-and-coordination.md#handson-的项目关系与接续)与[呈现](../../../../../docs/design/presentation/motes-and-coordination.md#threads-设置与-handson)。
+运行 `AMUX_DESKTOP_CAPTURE_ROOT="$PWD/.bagakit/mote-handson/desktop-ui" node apps/desktop/scripts/fixtures/mote-discussion-threads/capture.mjs --handson`。从原 Mote 的一级 Handson 标签用原输入创立 Handson，选择准确 Project 及默认 Executor。采集宽面深色与窄面亮色的创建表单、窄面关联未确认且可继续原会话的服务状态、原会话正文与原稿、以及窄窗标签和完整列表。从 Thread 打开 Project 的准确 Region，再由项目 Agent Activity 的 Source 点开原 Mote Thread，采集完整 Mote 选中 Handson 的画面。保留隔离 Electron 的完整截图、原布局、Session／Run 与草稿回执。首次创建与关联回执使用受控 Handson 端口，其余真实界面与导航由 Desktop App 构建。参见 [Handson 的行为](../../../../../docs/design/behavior/motes-and-coordination.md#handson-的项目关系与接续)与[呈现](../../../../../docs/design/presentation/motes-and-coordination.md#threads-设置与-handson)。
 
 ## 协作顶部导航与外部交互
 

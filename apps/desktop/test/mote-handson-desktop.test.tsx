@@ -82,7 +82,7 @@ afterEach(async () => { await app.dispose(); vi.unstubAllGlobals() })
 async function floatingThreads() {
   await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id }))
   await settleMoteApp()
-  await moteClick(button(app.panel(), '委派工作'))
+  await moteClick(button(app.panel(), 'Handson'))
 }
 async function fill(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(async () => {
@@ -94,6 +94,22 @@ async function fill(field: HTMLInputElement | HTMLTextAreaElement, value: string
 async function forceClick(element: HTMLElement) {
   await act(async () => element.click()); await settleMoteApp()
 }
+
+it('shows Handson as a separate floating Mote tab and reads its list only when selected', async () => {
+  await app.mount()
+  await act(async () => requestPmoTeamsTopicFloatingOpen({ targetTopicId: moteTopics[0]!.id }))
+  await settleMoteApp()
+  const tab = button(app.panel(), 'Handson')
+  expect(tab.getAttribute('role')).toBe('tab')
+  expect(tab.getAttribute('aria-selected')).toBe('false')
+  await moteClick(button(app.panel(), '委派工作'))
+  expect(api.moteDialogue.handson.list).not.toHaveBeenCalled()
+  expect(app.panel().querySelector('.mote-handson-threads')).toBeNull()
+  await moteClick(tab)
+  expect(tab.getAttribute('aria-selected')).toBe('true')
+  expect(button(app.panel(), '新建 Handson Thread')).toBeTruthy()
+  expect(api.moteDialogue.handson.list).toHaveBeenCalledWith(expect.objectContaining({ limit: 12 }))
+})
 
 it('opens the same project conversation and original Region from the Mote thread without changing Session, Run or draft', async () => {
   await app.mount(); await floatingThreads()
@@ -204,8 +220,13 @@ it('queries the backlink only in the real Project Agent Source and opens the exa
   await vi.waitFor(() => expect(reader().textContent).toContain('Open Mote Thread'))
   expect(api.moteDialogue.handson.origins).toHaveBeenCalledWith({ agent, limit: 12 })
   await forceClick(button(reader(), 'Open Mote Thread'))
+  await vi.waitFor(() => expect(document.querySelector('[data-mote-page="threads"] [data-surface-mode="handson"]')?.getAttribute('aria-selected')).toBe('true'))
   await vi.waitFor(() => expect(detail()).toBeTruthy())
+  const fullMote = detail().closest('[data-mote-page="threads"]')!
   expect(api.moteDialogue.handson.list).toHaveBeenCalledWith(expect.objectContaining({ operationId, limit: 1 }))
+  await moteClick(button(detail().parentElement!, '返回 Handson 列表'))
+  expect(button(fullMote, 'Handson').getAttribute('aria-selected')).toBe('true')
+  expect(button(fullMote, '新建 Handson Thread')).toBeTruthy()
   expect(useAppStore.getState().workbenchSpaceSelection?.spaceId).toBe(record.target.spaceId)
   expect(app.launch).not.toHaveBeenCalled(); expect(app.send).not.toHaveBeenCalled()
 })
