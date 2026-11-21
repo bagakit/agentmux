@@ -219,6 +219,61 @@ it('does not begin a supervised request body read after its qualification return
   expect(api.sessions.dispatch).not.toHaveBeenCalled(); expect(graph()).toBeNull()
 })
 
+it('keeps the original supervised read and Retry focus through refresh failure and recovery', async () => {
+  records = [records[0]!, { ...records[0]!, sequence: 8, kind: 'dispatch-open' }]
+  const reply = message('reply-a', 'agent-b', 'agent-a', 'Original supervised reply.')
+  reply.envelope.replyTo = 'message-a'
+  const first: AgentMuxRpcResult<'message.dispatch.read'> = {
+    hostId: 'local', dispatch: { sourceMessageId: 'message-a', ownerAgentSessionId: 'agent-a', workerAgentSessionId: 'agent-b',
+      threadId: 'thread-message-a', openedAt: fixtureEpoch(1), originAwaits: true, events: [] },
+    source: message('message-a', 'agent-a', 'agent-b', 'Original supervised request.'),
+    replies: [reply], identityDiagnostics: []
+  }
+  const latest = deferred<AgentMuxRpcResult<'message.dispatch.read'>>()
+  const dispatch = vi.mocked(api.sessions.dispatch).mockResolvedValueOnce(first)
+    .mockRejectedValueOnce(Error('The original request could not be refreshed.'))
+    .mockImplementationOnce(() => latest.promise)
+  await render(); await selectRelation('Task A', 'Task B', 'supervision'); await clickText('Read supervised request')
+  const evidence = graph().querySelector<HTMLElement>('[aria-label="Original supervised request"]')!
+  await act(async () => {
+    for (const detail of evidence.querySelectorAll<HTMLDetailsElement>('details.mailbox-collaboration__message')) {
+      detail.open = true
+      detail.dispatchEvent(new Event('toggle', { bubbles: true }))
+    }
+  })
+  expect(evidence.textContent).toContain('Origin awaits report')
+  await emit({ ...changed(9), messageId: 'message-a' } as RuntimeEvent['event'])
+  expect(evidence.textContent).toContain('Last successful read')
+  expect(evidence.textContent).toContain('The original request could not be refreshed.')
+  expect(evidence.textContent).toContain('Original supervised request.')
+  expect(evidence.textContent).toContain('Original supervised reply.')
+  const retry = [...evidence.querySelectorAll('button')].find(button => button.textContent === 'Retry')!
+  retry.focus()
+  await act(async () => retry.click())
+  expect(evidence.contains(retry)).toBe(true)
+  expect(document.activeElement).toBe(retry)
+  expect(retry.getAttribute('aria-disabled')).toBe('true')
+  await act(async () => retry.click())
+  expect(dispatch.mock.calls).toEqual(Array.from({ length: 3 }, () => [subject('agent-a'), 'message-a']))
+  await act(async () => latest.resolve({ ...first, dispatch: { ...first.dispatch, originAwaits: false } }))
+  expect(evidence.textContent).toContain('Worker report recorded')
+  expect(evidence.textContent).not.toContain('Last successful read')
+  expect(evidence.contains(retry)).toBe(false)
+  expect(document.activeElement).toBe(evidence.querySelector('[role="status"]'))
+
+  const readEvents = vi.mocked(api.sessions.messageEvents).getMockImplementation()!
+  vi.mocked(api.sessions.messageEvents).mockImplementation(async (target, options) => {
+    const page = await readEvents(target, options)
+    return options.messageId === 'message-a' ? { ...page, incarnation: 'replaced-journal' } : page
+  })
+  await emit({ ...changed(10), messageId: 'message-a' } as RuntimeEvent['event'])
+  expect(evidence.textContent).toContain('The source journal changed.')
+  expect(evidence.textContent).toContain('Last successful read')
+  expect(evidence.textContent).toContain('Original supervised reply.')
+  expect(dispatch).toHaveBeenCalledTimes(3)
+  expect(useAppStore.getState().agentComposerDrafts['agent-a']).toBe('Original A draft')
+})
+
 it('expires each real live pulse independently while later traffic continues on another relation', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] }); vi.setSystemTime(fixtureEpoch(1))
   let reading!: ReturnType<typeof useCollaborationReading>
