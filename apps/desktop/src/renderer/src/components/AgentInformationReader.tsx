@@ -283,7 +283,11 @@ export function AgentInformationReader({ request: opening }: { request: PreviewR
     </dl>
     {context.kind === 'agent' && handsonSubject ? <AgentHandsonOrigins key={JSON.stringify([handsonSubject.hostId, handsonSubject.agentSessionId])}
       hostId={handsonSubject.hostId} agentSessionId={handsonSubject.agentSessionId} active={visible}
-      beforeOpen={() => { if (!request.pinned) agentInformationPreview.dismiss(request.token) }} /> : null}
+      beforeOpen={() => {
+        if (request.pinned) return
+        request.readingBranch?.closeForNavigation()
+        agentInformationPreview.dismiss(request.token)
+      }} /> : null}
     {context.kind === 'agent' ? <AgentTakeoverRelations subject={request.control ?? request.bookmark} access={context.access} sourceRuntimeId={request.sourceRuntimeId ?? request.bookmark?.sourceRuntimeId}
       snapshot={session ?? request.session} active={visible} beforeOpen={() => {
         if (!request.pinned) { request.restoreFocus(); agentInformationPreview.dismiss(request.token) }

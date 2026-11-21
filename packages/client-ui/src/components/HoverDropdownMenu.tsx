@@ -13,12 +13,13 @@ const OPEN_EVENT = 'agentmux:hover-menu-open'
 const Context = createContext<{
   open: boolean
   hover: { current: boolean }
+  preserveCloseFocus: { current: boolean }
   trigger: { current: HTMLButtonElement | null }
   content: { current: HTMLDivElement | null }
   change(open: boolean): void
   enter(event: PointerEvent): void
   leave(event: PointerEvent): void
-  branch: { attach(element: HTMLElement): () => void; retainedEscape(event: KeyboardEvent): boolean; enterKeyboard(): void }
+  branch: { attach(element: HTMLElement): () => void; retainedEscape(event: KeyboardEvent): boolean; enterKeyboard(): void; closeForNavigation(): void }
   containsBranch(target: EventTarget | null): boolean
   retainBranchEscape(event: KeyboardEvent): void
 } | null>(null)
@@ -161,6 +162,7 @@ export function Root({ open: controlled, onOpenChange, children, ownerDocument }
   const notify = useRef(onOpenChange)
   notify.current = onOpenChange
   const hover = useRef(false)
+  const preserveCloseFocus = useRef(false)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const content = useRef<HTMLDivElement | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -186,6 +188,7 @@ export function Root({ open: controlled, onOpenChange, children, ownerDocument }
     cancelClose()
     if (openRef.current === next) return
     if (next) {
+      preserveCloseFocus.current = false
       ownerWindow?.dispatchEvent(new ownerWindow.CustomEvent(OPEN_EVENT, { detail: identity.current }))
       // Subscribe before the next React commit: another trigger can open in the
       // same event batch. Closed menus do not listen to every other opening.
@@ -216,7 +219,10 @@ export function Root({ open: controlled, onOpenChange, children, ownerDocument }
       if (![...branches.current].some(element => element.contains(document?.activeElement ?? null))) changeRef.current(false)
     }, 180)
   }
-  const branch = useRef({ retainedEscape: (event: KeyboardEvent) => retainedEscapes.current.has(event), enterKeyboard: () => { hover.current = false }, attach(element: HTMLElement) {
+  const branch = useRef({ retainedEscape: (event: KeyboardEvent) => retainedEscapes.current.has(event), enterKeyboard: () => { hover.current = false }, closeForNavigation() {
+    preserveCloseFocus.current = true
+    changeRef.current(false)
+  }, attach(element: HTMLElement) {
     branches.current.add(element)
     const enterBranch = () => cancelClose()
     const leaveBranch = () => {
@@ -242,7 +248,7 @@ export function Root({ open: controlled, onOpenChange, children, ownerDocument }
   const containsBranch = (target: EventTarget | null) => Boolean(target && (target as Node).nodeType &&
     [...branches.current].some(element => element.contains(target as Node)))
   const retainBranchEscape = (event: KeyboardEvent) => retainedEscapes.current.add(event)
-  return <Context.Provider value={{ open, hover, trigger, content, change, enter, leave, branch, containsBranch, retainBranchEscape }}>
+  return <Context.Provider value={{ open, hover, preserveCloseFocus, trigger, content, change, enter, leave, branch, containsBranch, retainBranchEscape }}>
     <Menu.Root open={open} onOpenChange={change} modal={false}>{children}</Menu.Root>
   </Context.Provider>
 }
@@ -329,7 +335,7 @@ export const Content = forwardRef<HTMLDivElement, ComponentPropsWithoutRef<typeo
         if (!event.defaultPrevented) menu.hover.current = false
       }}
       onCloseAutoFocus={(event) => {
-        if (menu.hover.current) event.preventDefault()
+        if (menu.hover.current || menu.preserveCloseFocus.current) event.preventDefault()
         onCloseAutoFocus?.(event)
       }}
       onKeyDown={(event) => {

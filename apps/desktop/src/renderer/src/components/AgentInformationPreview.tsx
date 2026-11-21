@@ -4,7 +4,7 @@ import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, use
 import type { FocusContext } from '../lib/focus-context'
 import type { FocusGoalLinks } from '../lib/focus-goal-links'
 import type { FocusContextIdentity } from '../lib/focus-context-identity'
-import { agentInformationPreview } from '../lib/agent-information-preview'
+import { agentInformationPreview, type AgentInformationPreview } from '../lib/agent-information-preview'
 import { useWorkbenchPresentationActive } from '../lib/workbench-presentation'
 import { WorkbenchTopology } from './WorkbenchTopology'
 import { agentBookmarks } from '../lib/agent-bookmarks'
@@ -47,7 +47,7 @@ export function AgentInformationPreviewHost() {
 
 /** Each surface retains its own primary action; only a bounded reading intent is shared. */
 export function useAgentInformationPreview(context: FocusContext | undefined, requested: boolean, identity: FocusContextIdentity | undefined, goalLinks: FocusGoalLinks | undefined,
-  openWorkface: () => void, options?: { readingKey?: 'ArrowRight'; readingBranch?: { attach(element: HTMLElement): () => void; retainedEscape(event: KeyboardEvent): boolean }; resolveContext?: () => FocusContext | undefined }) {
+  openWorkface: () => void, options?: { readingKey?: 'ArrowRight'; readingBranch?: AgentInformationPreview['readingBranch']; resolveContext?: () => FocusContext | undefined }) {
   const document = useWorkbenchDocument()
   const active = useWorkbenchPresentationActive(), enabled = requested && active && Boolean(context || options?.resolveContext)
   const previewTrigger = useAppStore(state => resolveFocusPreviewTrigger(state.config?.focus?.previewTrigger))

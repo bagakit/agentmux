@@ -12,7 +12,7 @@ export type AgentInformationPreview = {
   token: object; id: string; context: FocusContext
   identity?: FocusContextIdentity | undefined; goalLinks?: FocusGoalLinks | undefined
   anchor: HTMLButtonElement; keepOpen(): void; restoreFocus(): void; openWorkface(): void
-  readingBranch?: { attach(element: HTMLElement): () => void; retainedEscape(event: KeyboardEvent): boolean } | undefined
+  readingBranch?: { attach(element: HTMLElement): () => void; retainedEscape(event: KeyboardEvent): boolean; closeForNavigation(): void } | undefined
   session: SessionSnapshot | undefined; control: AgentSessionControl | undefined; sourceKey: string | undefined
   sourceRuntimeId?: string | undefined
   enterReading: boolean; pinned: boolean; contentChanged: boolean
