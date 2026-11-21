@@ -110,7 +110,7 @@
 .focus-task-list__subagent-states { max-inline-size: clamp(21ch, 30cqi, 52ch); overflow: hidden; text-overflow: ellipsis; }
 .focus-task-list__subagent-count { display: none; }
 .focus-task-list__clock { inline-size: var(--focus-time-width); text-align: end; }
-.focus-task-list__time {
+.focus-task-list__clock .focus-card-age {
   color: var(--text-3);
   font-size: var(--fs-micro);
   font-variant-numeric: tabular-nums;
@@ -136,8 +136,8 @@
   outline-offset: -2px;
 }
 @container focus-task-rows (max-width: 399px) {
-  .focus-task-list__clock:not(:has(.focus-interaction-age)), .focus-task-list__time { display: none; }
-  .focus-task-list__clock:has(.focus-interaction-age) { inline-size: auto; }
+  .focus-task-list__clock { flex: none; inline-size: auto; }
+  .focus-task-list__summary--recovery { display: none; }
 }
 @container focus-task-rows (max-width: 559px) {
   .focus-task-list__copy:has(.focus-execution-device) {

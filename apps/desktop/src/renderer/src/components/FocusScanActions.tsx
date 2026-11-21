@@ -8,14 +8,16 @@ import * as Menu from './HoverDropdownMenu'
 import { LocalRetainedInputsPanel } from './LocalRetainedInputs'
 
 const MoreIcon = semanticIconComponent('action.more')
+const RefreshIcon = semanticIconComponent('action.refresh')
 const DraftIcon = semanticIconComponent('action.edit')
 const SelectedIcon = semanticIconComponent('status.selected')
 const orders: Record<FocusProjectOrder, string> = { priority: 'Task priority', activity: 'Recent activity', name: 'Project name' }
 
-export function FocusScanActions({ order, onOrderChange, onOpenLocation, active = true }: {
+export function FocusScanActions({ order, onOrderChange, onRefreshCards, onOpenLocation, active = true }: {
   active?: boolean
   order: FocusProjectOrder
   onOrderChange(order: FocusProjectOrder): void
+  onRefreshCards?: () => void
   onOpenLocation?: ((reference: WorkbenchProjectionSelection) => boolean | void) | undefined
 }) {
   const hasDraft = useAppStore(state => Object.values(state.agentComposerDrafts).some(Boolean))
@@ -50,6 +52,7 @@ export function FocusScanActions({ order, onOrderChange, onOpenLocation, active 
           </Menu.RadioItem>)}
         </Menu.RadioGroup>
         <Menu.Separator className="tab-context-menu__separator" />
+        {onRefreshCards ? <Menu.Item className="tab-context-menu__item" onSelect={onRefreshCards}><RefreshIcon size={13} />Refresh card order</Menu.Item> : null}
         <Menu.Item className="tab-context-menu__item" onSelect={() => openInputs(menuRef.current)}><DraftIcon size={13} />Saved inputs</Menu.Item>
       </Menu.Content></Menu.Portal>
     </Menu.Root>

@@ -1,6 +1,7 @@
 import type { AgentFocusHistoryEntry, AgentFocusHistoryIdentity } from './agent-focus'
 import type { AppConfig, ScratchTopicSnapshot, WorkspaceBranchesSnapshot } from '../../../shared/contracts'
-import { focusLastTaskActivityAt, type FocusContext } from './focus-context'
+import type { FocusContext } from './focus-context'
+import { projectAgentTimelineTimes } from '@agentmux/core/agent-time'
 import type { AgentSessionHistoryDescriptor, AgentTimelineSnapshot } from '@agentmux/core'
 import { scratchTopicKind, scratchTopicsForWorkspace, type ScratchTopicsSnapshot } from './scratch-topic-snapshots'
 import { topicSpaceIconTarget } from './space-object-appearance'
@@ -213,7 +214,7 @@ export function deriveRetainedFocusProjects(entries: readonly AgentFocusHistoryE
     const recorded = members.get(key) ?? new Map<string, AgentSessionHistoryDescriptor | undefined>()
     recorded.set(entry.sessionId, source); members.set(key, recorded)
     const timeline = options.timelines?.[entry.sessionId]
-    const lastActivityAt = timeline?.agentSessionId === entry.sessionId ? focusLastTaskActivityAt(timeline.items, undefined, now) : null
+    const lastActivityAt = projectAgentTimelineTimes({ hostId: identity.hostId, agentSessionId: entry.sessionId }, timeline, undefined, now).lastActivityAt
     const previous = projects.get(key)
     if (previous) {
       previous.lastActivityAt = Math.max(previous.lastActivityAt ?? 0, lastActivityAt ?? 0) || null

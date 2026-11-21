@@ -1,3 +1,4 @@
+import { projectAgentTimelineTimes } from '@agentmux/core/agent-time'
 import { agentInteractionActiveRequest, type AgentMuxClient, type AgentMuxAgentSession, type AgentMuxRpcServiceOptions } from '@agentmux/core'
 import type { AgentMuxHostedClient } from '@agentmux/core/hosted'
 import type { AgentMuxAgentPresentation } from '@agentmux/core/control'
@@ -9,7 +10,7 @@ import { resolveAgentName, firstPromptFromTimeline } from '@agentmux/client-ui/d
 import { launcherTimelineRecap } from '@agentmux/client-ui/conversation-recap'
 import { agentPresentationState } from '@agentmux/client-ui/agent-presentation'
 import { focusStateMarkKind } from '@agentmux/client-ui/focus-state-mark'
-import { focusActivityEntryAt, focusLastTaskActivityAt, orderFocusPresentation, resolveFocusRecentActivityHours } from '@agentmux/client-ui/focus-order'
+import { orderFocusPresentation, resolveFocusRecentActivityHours } from '@agentmux/client-ui/focus-order'
 import { configuredAgentFallbackLabel, readPresentationConfiguration, type PresentationConfiguration } from './presentation-configuration.js'
 import { ScratchTopics } from './mote-resources.js'
 import { SCRATCH_WORKSPACE_ID, workspaceOwnsSessionPath } from './mote-topic-model.js'
@@ -142,8 +143,7 @@ export function createHostSpatialPresentation(options: { configurationPath?: str
       const projectGroup = objects.length > 1 ? undefined : originalObject?.group ?? (boundOwner ? { key: boundOwner.spaceId, projectId: boundOwner.projectId ?? boundOwner.spaceId,
         hostId: boundOwner.hostId, name: boundOwner.name, spaceId: boundOwner.spaceId }
         : projectRoot ? { key: JSON.stringify([projectRoot.hostId, projectRoot.id]), projectId: projectRoot.id, hostId: projectRoot.hostId, name: projectRoot.name, spaceId: directoryIdentity(projectRoot.hostId, projectRoot.repoPath ?? projectRoot.path) } : undefined)
-      const entered = focusActivityEntryAt(original?.semanticStatus)
-      const lastActivityAt = focusLastTaskActivityAt(timeline?.items ?? [], entered)
+      const lastActivityAt = hostId ? projectAgentTimelineTimes({ hostId, agentSessionId }, timeline, original?.semanticStatus).lastActivityAt : null
       const executor = original ? configuration.executors[original.executorId] : undefined
       const avatar = executor?.avatar ?? (original ? configuration.appearance.agentAvatars?.[original.executorId] : undefined)
       const label = names[nameTargetKey({ kind: 'agent-session', id: agentSessionId })]?.value

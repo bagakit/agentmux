@@ -151,7 +151,7 @@ export function focusCollectionTopics(lane: FocusScanLane): ReadonlyMap<string, 
   return result
 }
 
-/** Explicit section presentation groups a state without modifying its state-entry facts. */
+/** Explicit section presentation groups a state while retaining the incoming card order within each section. */
 export function focusTopicSections(contexts: readonly FocusContext[], topics: ReadonlyMap<string, FocusTopicHeading>) {
   const grouped = new Map<string, FocusContext[]>()
   for (const context of contexts) {

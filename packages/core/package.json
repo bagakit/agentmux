@@ -226,6 +226,10 @@
       "types": "./dist/agent-launch-option.d.ts",
       "import": "./dist/agent-launch-option.js"
     },
+    "./agent-time": {
+      "types": "./dist/agent-time.d.ts",
+      "import": "./dist/agent-time.js"
+    },
     "./agent-status": {
       "types": "./dist/agent-status-freshness.d.ts",
       "import": "./dist/agent-status-freshness.js"

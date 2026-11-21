@@ -1,3 +1,4 @@
+import { isKnownAgentTime } from '@agentmux/core/agent-time'
 import { useMemo } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import { createFocusTimeFormatters } from '../lib/focus-timeline-ruler'
@@ -21,6 +22,6 @@ export function FocusInteractionAge({ at }: { at: number }) {
 
 export function FocusCardAge({ activityAt, interactionAt }: { activityAt: number | null; interactionAt?: number | undefined }) {
   const at = interactionAt ?? activityAt
-  return at !== null && Number.isSafeInteger(at) && at > 0 && at <= Date.now()
+  return isKnownAgentTime(at, Date.now())
     ? <FocusAge at={at} interaction={interactionAt !== undefined} /> : null
 }

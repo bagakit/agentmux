@@ -30,6 +30,7 @@ import { FocusSavedHistory } from './FocusSavedTaskRow'
 import { FocusScanLaneContent } from './FocusScanLaneContent'
 import { filterFocusScanLanes, focusScanPreferenceKey, focusScanProjectKey, focusTopicContextKey } from '../lib/focus-collection-lanes'
 import { useFocusCollectionLanes } from '../lib/use-focus-collection-lanes'
+import { useFocusCardOrder } from '../lib/use-focus-card-order'
 import { useFocusProjectOrder, type FocusProjectOrder } from '../lib/use-focus-project-order'
 import { FocusGroupDiscussion } from './FocusGroupDiscussion'
 import { focusVisitTimes, focusQuietProject } from '../lib/focus-attention'
@@ -121,6 +122,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const trimmedQuery = query.trim()
   const [filters, setFilters] = useState<FocusFilterSelection>(EMPTY_FOCUS_FILTERS)
   const [, invalidateInteractionClock] = useState(0)
+  const [cardOrderRevision, setCardOrderRevision] = useState(0)
   const [inspectingFilters, setInspectingFilters] = useState(false)
   const [allTimelineProjects, setAllTimelineProjects] = useState(false)
   const toggleTimelineProjects = useCallback(() => setAllTimelineProjects(value => !value), [])
@@ -469,19 +471,22 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
   const interactionTimes = interactionDuration === undefined ? undefined : new Map<string, number>()
   let nextInteractionExpiry = Infinity
   const searched = !searchResult && interactionDuration === undefined ? filterContexts : filterContexts.filter(row => {
-    if (searchResult && !searchResult.contextKeys.has(focusSearchContextKey(row.hostId, row.id, row.kind))) return false
-    if (interactionDuration === undefined) return true
-    const interactionAt = focusInteractionTime(row, focusVisits, localHosts, now)
-    if (!interactionAt || interactionAt + interactionDuration < now) return false
-    interactionTimes?.set(focusTopicContextKey(row.hostId, row.id), interactionAt)
-    nextInteractionExpiry = Math.min(nextInteractionExpiry, interactionAt + interactionDuration + 1)
-    return true
+    const matchesQuery = !searchResult || searchResult.contextKeys.has(focusSearchContextKey(row.hostId, row.id, row.kind))
+    if (interactionDuration !== undefined) {
+      const interactionAt = focusInteractionTime(row, focusVisits, localHosts, now)
+      // Record the time before applying independent search and range restrictions.
+      if (interactionAt) interactionTimes!.set(focusTopicContextKey(row.hostId, row.id), interactionAt)
+      if (!interactionAt || interactionAt + interactionDuration < now) return false
+      if (matchesQuery) nextInteractionExpiry = Math.min(nextInteractionExpiry, interactionAt + interactionDuration + 1)
+    }
+    return matchesQuery
   })
   useEffect(() => {
     if (!visible || !Number.isFinite(nextInteractionExpiry)) return
     const timer = setTimeout(() => invalidateInteractionClock(clock => clock + 1), Math.max(0, nextInteractionExpiry - Date.now()))
     return () => clearTimeout(timer)
   }, [nextInteractionExpiry, visible])
+  const compareCards = useFocusCardOrder(filterContexts, surfaceVisible, interactionTimes, cardOrderRevision, now)
   const matching = filters.projects.length || filters.types.length ? searched.filter(row =>
     (!filters.projects.length || projectsForRow(row).some(key => focusMatchesProject(key, filters.projects))) &&
     (!filters.types.length || focusMatchesTypes(typesForRow(row), filters.types))) : searched
@@ -665,7 +670,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
     const saved = scope ? groupPinPreferences[scope] ?? EMPTY_FOCUS_AGENT_PINS : EMPTY_FOCUS_AGENT_PINS
     const pins = pinGroup?.originalPins.length ? [...new Set([...pinGroup.originalPins, ...saved])] : saved
     return <FocusScanLaneContent list={list} lane={lane} compact={compact}
-    contexts={contexts} heading={heading} metrics={laneMetrics} replyLines={replyLines} topicPresentation={topicPresentation}
+    contexts={[...contexts].sort(compareCards)} heading={heading} metrics={laneMetrics} replyLines={replyLines} topicPresentation={topicPresentation}
     pins={pinGroup && pins.length ? <FocusPinnedAgents group={pinGroup} name={lane.collection ? lane.name : lane.labels[0] ?? lane.name} pins={pins} contexts={contexts} filtering={filtering} onOpen={openPinnedAgent} searchRef={searchRef} /> : null}
     creation={creation} visibleKeys={filteredIds} revealKey={agentReveal?.pending ? selectedCreationKey : undefined}
     renderCards={(grouped, _columns, topics, sections, creationRows, toggleCreation) => <FocusContextCards list={list} pinGroup={pinGroup} contexts={grouped} viewport={cardViewport} layoutReady={list || laneMetrics.measured}
@@ -677,7 +682,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
       {coordinationResults.length ? <section className="focus-coordination-results" aria-label="Matching Mote coordination contexts">
         <header><strong>Mote coordination</strong><span>{coordinationResults.length}</span><small>Independent coordination focus</small></header>
         <WorkbenchPresentationContext.Provider value={cardPresentation}><div>
-          <FocusContextCards list={list} contexts={coordinationResults} interactionTimes={interactionTimes} viewport={cardViewport} scrollRef={boardRowsRef} visible={visible && documentActive}
+          <FocusContextCards list={list} contexts={[...coordinationResults].sort(compareCards)} interactionTimes={interactionTimes} viewport={cardViewport} scrollRef={boardRowsRef} visible={visible && documentActive}
             selectedId={selectedMoteId} goalLinks={goalLinks} identities={contextIdentities} activity={listActivity} onSelect={openMoteContext} />
         </div></WorkbenchPresentationContext.Provider>
       </section> : null}
@@ -707,7 +712,7 @@ export function GlobalFocusSurface({ presentation, currentReference = null, dire
               {trimmedQuery ? <button type="button" className="focus-search-history-trigger" aria-label="Search retained conversation text" title="Search conversations · Enter" onClick={event => startHistorySearch(event.currentTarget)}><ConversationSearchIcon size={13} /></button> : null}
             </>}
             options={filterOptions} />
-          <FocusScanActions active={visible} order={projectOrder.by} onOrderChange={by => setProjectOrder(current => ({ by, revision: current.revision + 1 }))} onOpenLocation={onSelectLocation} />
+          <FocusScanActions active={visible} order={projectOrder.by} onOrderChange={by => setProjectOrder(current => ({ by, revision: current.revision + 1 }))} onRefreshCards={() => setCardOrderRevision(value => value + 1)} onOpenLocation={onSelectLocation} />
         </div>
       </div>
     </FocusToolbar>

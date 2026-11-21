@@ -1,3 +1,4 @@
+import { isKnownAgentTime } from '@agentmux/core/agent-time'
 import type { FocusBucket, FocusContext } from './focus-context'
 import type { FocusSourceType } from './focus-lane-origin'
 import { focusContextVisit } from './focus-attention'
@@ -27,7 +28,7 @@ export const FOCUS_INTERACTION_RANGES: readonly { minutes?: number; label: strin
 export function focusInteractionTime(row: FocusContext, visits: ReadonlyMap<string, number>, localHosts: ReadonlySet<string>, now: number): number {
   const visit = row.access && !row.access.identity.runtimeId ? undefined : focusContextVisit(row, visits)
   const input = !row.access && row.control && localHosts.has(row.control.hostId) ? row.lastHumanInputAt : undefined
-  return Math.max(visit && visit <= now ? visit : 0, input && input <= now ? input : 0)
+  return Math.max(isKnownAgentTime(visit, now) ? visit : 0, isKnownAgentTime(input, now) ? input : 0)
 }
 
 /** A refinement of the original neutral group, never an inferred Run or task state. */

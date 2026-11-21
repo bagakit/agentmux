@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { createFocusProjectionSelector, focusNeutralGroupSummary, FOCUS_BUCKETS, groupFocusContexts } from '../lib/focus-context'
+import { useFocusCardOrder } from '../lib/use-focus-card-order'
 import { useAppStore } from '../store'
 import { AgentContextContent } from './AgentContextContent'
 import { ResolvedAgentAvatar } from './AgentAvatar'
@@ -11,7 +12,8 @@ export function FocusNavigationPreview() {
   const selectContexts = useMemo(createFocusProjectionSelector, [])
   const contexts = useAppStore(useShallow(state => selectContexts(state).contexts))
   const config = useAppStore(state => state.config)
-  const groups = groupFocusContexts(contexts)
+  const compareCards = useFocusCardOrder(contexts, true)
+  const groups = groupFocusContexts([...contexts].sort(compareCards))
   const visible = FOCUS_BUCKETS.flatMap(bucket => groups[bucket]).slice(0, 3)
   const remaining = contexts.length - visible.length
   return <div className="focus-navigation-preview">

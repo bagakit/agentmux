@@ -16,8 +16,7 @@ import { agentStateEnteredAt } from './agent-state-time'
 import { launcherTimelineRecap, type LauncherRecap } from '@agentmux/client-ui/conversation-recap'
 import { observedNativeSubagents, observeAgentSession } from './agent-observation'
 import { focusNativeSubagents, type FocusNativeSubagents } from './focus-native-subagents'
-import { focusActivityEntryAt, focusLastTaskActivityAt } from '@agentmux/client-ui/focus-order'
-export { focusLastTaskActivityAt } from '@agentmux/client-ui/focus-order'
+import { agentTaskStateTime, projectAgentTimelineTimes } from '@agentmux/core/agent-time'
 import { agentPresentationBucket, agentPresentationState, activityObservationPresentation } from '@agentmux/client-ui/agent-presentation'
 import type { AgentObservation } from '@agentmux/core/agent-status'
 
@@ -107,7 +106,7 @@ export function createFocusNavigationSummarySelector() {
   }
 }
 export function focusActivityEntryTime(session: SessionSnapshot): number | undefined {
-  return focusActivityEntryAt(session.kind === 'agent' ? session.semanticStatus : undefined)
+  return agentTaskStateTime(session.kind === 'agent' ? session.semanticStatus : undefined)
 }
 /** Held task timestamps only; visits, output bytes and repeated observations are absent. */
 function workingEntryTime(session: SessionSnapshot): number | null {
@@ -153,19 +152,6 @@ type FocusConversationFacts = FocusTimelineStamp & {
 }
 function sameConversationFacts(facts: FocusTimelineStamp, timeline: AgentTimelineSnapshot | undefined): boolean {
   return facts.revision === timeline?.revision && facts.sourceHostId === timeline?.sourceHostId && facts.agentSessionId === timeline?.agentSessionId && facts.streamEpoch === timeline?.stream?.epoch
-}
-const humanInputTimes = new WeakMap<AgentTimelineSnapshot['items'], { revision: number; at: number }>()
-function focusLatestHumanInput(items: AgentTimelineSnapshot['items'], revision: number): number | undefined {
-  if (!items.length) return undefined
-  const held = humanInputTimes.get(items)
-  if (held && held.revision === revision) return held.at || undefined
-  let latest = 0
-  for (const item of items) {
-    if (item.kind === 'user_message' && item.status === 'complete' && item.authorHuman === true &&
-      !item.authorAgentSessionId && !item.authorExternal && Number.isSafeInteger(item.createdAt)) latest = Math.max(latest, item.createdAt)
-  }
-  humanInputTimes.set(items, { revision, at: latest })
-  return latest || undefined
 }
 // Focus, its transient navigation preview and the Space directory read the same
 // accepted Timeline. Share only its small derived text facts, never row order or
@@ -223,10 +209,9 @@ function agentContextWithConversation(session: SessionSnapshot, timeline: AgentT
   const { bucket, stateLabel } = presentation
   const nativeSubagents = session.kind === 'agent' ? focusNativeSubagents(session, now) : undefined
   const name = session.kind === 'agent' ? agentDisplayName({ userName, firstPrompt: conversation?.firstPrompt ?? firstPromptFromTimeline(timeline), fallbackLabel: session.label, providerLabel: session.providerId }) : userName ?? session.label
-  const lastActivityAt = focusLastTaskActivityAt(items, focusActivityEntryTime(session), now)
-  const lastHumanInputAt = session.kind === 'agent' && timeline?.agentSessionId === session.control.agentSessionId &&
-    (timeline.sourceHostId === undefined || timeline.sourceHostId === session.control.hostId)
-    ? focusLatestHumanInput(items, timeline.revision) : undefined
+  const { lastActivityAt, lastHumanInputAt } = session.kind === 'agent'
+    ? projectAgentTimelineTimes(session.control, timeline, session.semanticStatus, now)
+    : { lastActivityAt: null, lastHumanInputAt: undefined }
   const stateEnteredAt = session.kind === 'agent' && session.currentActivity ? undefined : agentStateEnteredAt(session, now)
   let detail = 'No activity details observed', detailIsMessage = false
   let detailKind: FocusContext['detailKind'] = pending || bucket === 'attention' || state === 'disconnected' || state === 'exited' ? 'service' : undefined
@@ -336,8 +321,7 @@ function sameLaneFacts(a: FocusContext, b: FocusContext): boolean {
 /** One per-surface cache owns execution, the compact PMO reminder and explicitly
  * requested coordination metadata. Coordination never enters execution history. */
 function createFocusProjectionCache() {
-  let groupSequence = 0
-  const cache = new Map<string, { group: { key: string; enteredAt: number | null; sequence: number } | null; session: SessionSnapshot | undefined; activitySemantic: AgentObservation['semantic']; timeline: AgentTimelineSnapshot | undefined; stamp: FocusTimelineStamp | undefined; deferred: boolean; conversation: FocusConversationFacts | undefined; name: string | undefined; config: AppConfig | null; workspace: WorkspaceRecord | undefined; topicId: string | null; lane: AgentFocusLane | null; archived: boolean; model: FocusContext | null; laneModel: FocusContext | null; coordinationModel: FocusContext | null }>()
+  const cache = new Map<string, { session: SessionSnapshot | undefined; activitySemantic: AgentObservation['semantic']; timeline: AgentTimelineSnapshot | undefined; stamp: FocusTimelineStamp | undefined; deferred: boolean; conversation: FocusConversationFacts | undefined; name: string | undefined; config: AppConfig | null; workspace: WorkspaceRecord | undefined; topicId: string | null; lane: AgentFocusLane | null; archived: boolean; model: FocusContext | null; laneModel: FocusContext | null; coordinationModel: FocusContext | null }>()
   let previous: Inputs | undefined
   let previousMode: 'full' | 'metadata' | undefined
   let previousCoordination = false
@@ -346,7 +330,7 @@ function createFocusProjectionCache() {
     if (!active) {
       if (previous) {
         previous = undefined
-        // Keep the rendered models/order. Raw Sessions are comparison inputs,
+        // Keep the rendered models. Raw Sessions are comparison inputs,
         // not the retained reading surface, and may contain retired input bodies.
         for (const entry of cache.values()) entry.session = undefined
       }
@@ -378,8 +362,6 @@ function createFocusProjectionCache() {
     const pmoAttention: string[] = []
     const coordinationRows: FocusContext[] = []
     const retained = new Set<string>()
-    let orderChanged = false
-    let modelsChanged = false
     const now = Date.now()
     for (const session of input.sessions) {
       // Focus scans Agent work; plain Terminals keep their original workbench and history.
@@ -402,7 +384,6 @@ function createFocusProjectionCache() {
       }
       const sameOwner = old?.session && previous?.scratchTopicSnapshots === input.scratchTopicSnapshots && old.config === input.config && old.session.hostId === session.hostId && old.session.workspacePath === session.workspacePath
       const { workspace, topicId } = sameOwner ? old : focusScopeForSession(input, session)
-      let group: { key: string; enteredAt: number | null; sequence: number } | null = null
       let model: FocusContext | null = null
       let laneModel: FocusContext | null = null
       let coordinationModel: FocusContext | null = null
@@ -430,35 +411,15 @@ function createFocusProjectionCache() {
           delete next.interruptionOnly
         }
         if (next.retainedRunIds && old?.model?.retainedRunIds && sameItems(next.retainedRunIds, old.model.retainedRunIds)) next.retainedRunIds = old.model.retainedRunIds
-        const groupKey = JSON.stringify([next.runId, next.hostId, next.workspaceId, next.workspacePath, next.topicId, next.bucket])
-        // State entry is an honest initial seed only when it explains this displayed group.
-        // A pending request can enter Attention while the semantic state is still Working.
-        const initialEntry = !session.pendingInteraction && next.state === session.status.state ? next.stateEnteredAt ?? null : null
-        group = old?.group?.key === groupKey ? old.group : {
-          key: groupKey, enteredAt: old ? now : initialEntry, sequence: groupSequence++
-        }
         model = old?.model && Object.keys(next).length === Object.keys(old.model).length && Object.keys(next).every(key => next[key as keyof FocusContext] === old.model![key as keyof FocusContext]) ? old.model : next
-        orderChanged ||= group !== old?.group
-        modelsChanged ||= model !== old?.model
         rows.push(model)
         laneModel = old?.laneModel && sameLaneFacts(old.laneModel, model) ? old.laneModel : model
         laneRows.push(laneModel)
       }
-      cache.set(session.id, { group, session, activitySemantic, timeline, stamp: conversation ?? (mode !== undefined ? focusTimelineStamp(timeline) : undefined), deferred, conversation, name, config: input.config, workspace, topicId, lane, archived, model, laneModel, coordinationModel })
+      cache.set(session.id, { session, activitySemantic, timeline, stamp: conversation ?? (mode !== undefined ? focusTimelineStamp(timeline) : undefined), deferred, conversation, name, config: input.config, workspace, topicId, lane, archived, model, laneModel, coordinationModel })
     }
     for (const id of cache.keys()) if (!retained.has(id)) cache.delete(id)
-    // Card detail updates keep the established group-entry order. Lane facts
-    // continue to follow the original input order and priorities.
-    let contexts = result.contexts
-    if (orderChanged || rows.length !== contexts.length) {
-      rows.sort((a, b) => {
-        const first = cache.get(a.id)!.group!, second = cache.get(b.id)!.group!
-        return (second.enteredAt ?? -Infinity) - (first.enteredAt ?? -Infinity) || first.sequence - second.sequence
-      })
-      if (!sameItems(contexts, rows)) contexts = rows
-    } else if (modelsChanged) {
-      contexts = contexts.map(row => cache.get(row.id)!.model!)
-    }
+    const contexts = sameItems(result.contexts, rows) ? result.contexts : rows
     const laneContexts = sameItems(result.laneContexts, laneRows) ? result.laneContexts : laneRows
     const attention = sameItems(result.pmoAttention, pmoAttention) ? result.pmoAttention : pmoAttention
     const coordinationContexts = sameItems(result.coordinationContexts, coordinationRows) ? result.coordinationContexts : coordinationRows
