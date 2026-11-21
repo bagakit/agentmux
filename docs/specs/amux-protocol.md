@@ -250,7 +250,7 @@ Recall 笔记使用 `amux://recall/NOTE_ID?library=LIBRARY_ID`，其中的块使
 
 Desktop 与 `amux app focus --recall URI` 共用原导航入口。先确认当前接入的 Notes owner 提供准确的库，再读原 Note 和可选块。`notebook ls --with-library` 输出当前 `libraryId`，`notebook inspect --library ID --note NOTE_ID --content` 可限定原库读取。普通目录和本库正文查询沿原回执，支持集群中使用旧客户端。地址不选择 Host、连接设备、同步数据或授予访问权限。原库不在当前访问范围时，到已经接入该库的设备或已授权的原 Host 打开。
 
-此前未带 `library` 的链接保留其拼写和可解读的 Note／块字段，包括 `recall/note/NOTE_ID`、`recall/card/NOTE_ID/BLOCK_ID` 与未限定库的两种短地址。它们没有原库观察，打开时提示从确认的原库重新复制。Note 内部引用和 Reading Point 原消息出处沿 [Note Markdown 格式](note-markdown.md#recall-知识卡)。
+此前未带 `library` 的链接保留其拼写和可解读的 Note／块字段，包括 `recall/note/NOTE_ID`、`recall/card/NOTE_ID/BLOCK_ID` 与未限定库的两种短地址。它们缺少原库身份。当前 Desktop、CLI 和公共 RPC 在派发前提示从原库重新复制，保留在途的有效导航。这也覆盖向旧端点转发的请求。成功回执须确认所请求的库、Note 与可选块。Note 内部引用和 Reading Point 原消息出处沿 [Note Markdown 格式](note-markdown.md#recall-知识卡)。
 
 
 群聊使用 `amux://mote-group/GROUP_ID`，其中 GROUP_ID 是按 `encodeURIComponent` 编码的原群 ID。链接在当前 Desktop 连接的本机 Host 读取该群。认证后的本机 Agent 可用 `space.mote.group.directory` 分页读取名称、ID 和 URL；群正文与成员沿各自的原授权读取。Desktop 和 `amux app focus --mote-group URI` 共用原群导航与可见回执。
