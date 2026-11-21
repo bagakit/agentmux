@@ -26,7 +26,7 @@ const mailboxHoverMutation=process.argv.includes('--mailbox-hover-mutation')
 const composerToolbarOwning=process.argv.includes('--composer-toolbar-owning')
 const composerDeliveryOwning=process.argv.includes('--composer-delivery-owning')
 const mailboxLayoutOwning=process.argv.includes('--mailbox-layout-owning')
-const mailboxSourceAliases=mailboxLayoutOwning ? (await Promise.all([['@agentmux/core','packages/core'], ['@agentmux/host','apps/host']].map(async ([name, directory])=>{
+const previewSourceAliases=(mailboxLayoutOwning||composerToolbarOwning) ? (await Promise.all([['@agentmux/core','packages/core'], ['@agentmux/host','apps/host']].map(async ([name, directory])=>{
   const manifest=JSON.parse(await readFile(join(repository,directory,'package.json'),'utf8'))
   return Object.entries(manifest.exports).map(([key,target])=>({
     find:name+(key==='.'?'':key.slice(1)), replacement:join(repository,directory,target.import.replace('./dist/','./src/').replace(/\.js$/,'.ts'))
@@ -125,7 +125,7 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
   `)
   const cssPath=nativeGoalVisual?join(desktop,'src/renderer/src/styles/status-prompts.css'):agentMenuOwning?join(desktop,'src/renderer/src/styles/agent-region-header.css'):(composerToolbarOwning||composerDeliveryOwning)?join(repository,'packages/client-ui/src/styles/composer-editor.css'):mailboxLayoutOwning?join(repository,'packages/client-ui/src/styles/composer.css'):join(desktop,'src/renderer/src/styles',terminalLoadingOwning?'terminal.css':'agent.css'),cssBefore=await readFile(cssPath)
   const loadedSourceInputs={},importedStyleInputs={},progressCssMutations=[],sourceMutations=[],isolatedSourceInputs=[],positioningImports={}
-  await build({configFile:false,root:fixture,base:'./',logLevel:'error',worker:{format:'es'},resolve:{alias:[{find:/^@xterm\/xterm$/,replacement:wrapper}, ...mailboxSourceAliases]},
+  await build({configFile:false,root:fixture,base:'./',logLevel:'error',worker:{format:'es'},resolve:{alias:[{find:/^@xterm\/xterm$/,replacement:wrapper}, ...previewSourceAliases]},
     plugins:[{name:'record-private-renderer-inputs',enforce:'pre',async transform(source,id){
       if((id.startsWith(join(desktop,'src')+'/')||id.startsWith(join(repository,'packages/client-ui/src')+'/')||id.startsWith(fixture+'/')||
           mailboxLayoutOwning&&['packages/core/src','apps/host/src'].some(directory=>id.startsWith(join(repository,directory)+'/')))&&!id.includes('?'))loadedSourceInputs[id.slice(repository.length+1)]=hash(source)
@@ -213,13 +213,13 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
       }
       if(!unreadableProgressActions)return
       if(composerToolbarOwning){
-        const queries=[]
-        sheet.walkAtRules('container',rule=>{if(rule.source?.input.file===cssPath&&rule.params==='composer (max-width: 400px)')queries.push(rule)})
-        if(!queries.length)return
-        assert.equal(queries.length,1,'The actual imported narrow Composer query is unique')
-        const originalRules=".composer:not(:has(.composer-tools[data-mode='collapsed'])) .composer__toolbar { flex-wrap: wrap; gap: var(--sp-1); }\n.composer:not(:has(.composer-tools[data-mode='collapsed'])) .composer__toolbar > div:first-child { flex-basis: 100%; }\n.composer:not(:has(.composer-tools[data-mode='collapsed'])) .composer__toolbar > div:last-child { margin-inline-start: auto; }"
-        queries[0].append(originalRules)
-        progressCssMutations.push({path:cssPath.slice(repository.length+1),restoredOriginalRules:originalRules,productionWritten:false})
+        const rows=[]
+        sheet.walkDecls('grid-row',decl=>{if(decl.source?.input.file===cssPath&&decl.parent.selector==='& .composer-session-controls'&&decl.parent.parent.params==='composer (max-width: 420px)')rows.push(decl)})
+        if(!rows.length)return
+        assert.equal(rows.length,1,'The imported narrow Session controls have one row declaration')
+        assert.equal(rows[0].value,'2')
+        rows[0].value='3'
+        progressCssMutations.push({path:cssPath.slice(repository.length+1),selector:rows[0].parent.selector,property:'grid-row',to:'3',productionWritten:false})
         return
       }
       const declarations=[]

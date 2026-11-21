@@ -7,13 +7,16 @@ import { useAppStore } from '../../../src/renderer/src/store'
 import { formatRegionAddress } from '../../../src/renderer/src/lib/agent-address'
 import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
 import { mountThemeRuntime, updateThemeSelection } from '@agentmux/client-ui/theme'
-import type { AgentSessionHistoryPage, AgentTimelineItem, ContinuousProgressLoop, DurableAgentMuxMessage, AgentMuxMessageMetadata } from '@agentmux/core'
+import type { AgentConfigurationSnapshot, AgentSessionHistoryPage, AgentTimelineItem, ContinuousProgressLoop, DurableAgentMuxMessage, AgentMuxMessageMetadata } from '@agentmux/core'
 import type { AgentInputMailboxItem } from '@agentmux/core/agent-input-mailbox'
 import type { RuntimeEvent } from '../../../src/shared/contracts'
 
 const workspaceId = useAppStore.getState().activeWorkspaceId!
 const tabId = 'region-actions-tab', leftId = 'region-actions-target', rightId = 'region-actions-survivor'
 const names = ['Layout coordinator · investigate recovery without losing this original Agent', 'Notes researcher', 'Build reviewer']
+const toolbarConfiguration: AgentConfigurationSnapshot = { revision: 'toolbar-preview-model', options: [
+  { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'atlas', choices: [{ value: 'atlas', name: 'Atlas Model Pro' }] }
+] }
 const original = (window as any).regionActions
 const first = useAppStore.getState().sessions[0]!
 const deliveryInterrupts: Parameters<typeof api.sessions.interrupt>[0][] = []
@@ -236,9 +239,18 @@ const probe = {
       contextWindowUsage: { usedTokens: 32000, capacityTokens: 192000, observedAt }
     } : item) })))
   },
+  toolbarModel() {
+    api.sessions.inspectConfiguration = async control => ({
+      kind: 'configuration',
+      target: { hostId: control.hostId, runtimeId: 'toolbar-preview-runtime', agentSessionId: control.agentSessionId,
+        expectedRun: control.run, providerId: first.providerId },
+      snapshot: toolbarConfiguration
+    })
+  },
   toolbarFacts() {
     flushSync(() => useAppStore.setState(state => ({ sessions: state.sessions.map(session => session.id === first.id ? {
-      ...session, turnUsage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, observedAt: Date.now(), context: { usedTokens: 58_000, capacityTokens: 100_000 } }
+      ...session, nativeConfiguration: toolbarConfiguration,
+      turnUsage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, observedAt: Date.now(), context: { usedTokens: 58_000, capacityTokens: 100_000 } }
     } : session), providerCatalog: state.providerCatalog.map(provider => provider.id === first.providerId ? {
       ...provider, composer: { ...provider.composer, commands: [{ text: '/review', description: 'Review the preview workspace' }] }
     } : provider) })))
