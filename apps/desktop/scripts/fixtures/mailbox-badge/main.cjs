@@ -17,6 +17,7 @@ const result = {
   scenes: [],
   mutations: [],
   keyboard: [],
+  openNotices: [],
   console: []
 }
 const surface = `document.querySelector('[data-workbench-region-id="result-input-owner"] .agent-surface')`,
@@ -257,14 +258,14 @@ async function verify(count, notices, automation) {
     if (a && b) assert.ok(separated(a, b), 'Independent Messages hints remain separate')
   return g
 }
-async function frame(scene, name) {
-  await painted()
+async function frame(scene, name, settle = true) {
+  if (settle) await painted()
   const file = `${scene.width}-${scene.appearance}-${scene.touch ? 'coarse' : 'fine'}-${name}.png`,
     bytes = (await win.webContents.capturePage()).toPNG()
   await fs.writeFile(path.join(evidence, file), bytes, { flag: 'wx' })
   result.frames.push({ scene, file, sha256: createHash('sha256').update(bytes).digest('hex') })
 }
-async function cssMutation({ name, selector, property = 'inset-inline', value, failure, count, notices }) {
+async function cssMutation({ name, selector, property = 'inset-inline', value, failure, count, notices, check = () => verify(count, notices, true) }) {
   const declaration = await evaluate(
     `
       ;(() => {
@@ -300,7 +301,7 @@ async function cssMutation({ name, selector, property = 'inset-inline', value, f
   await painted()
   let failed
   try {
-    await verify(count, notices, true)
+    await check()
   } catch (error) {
     failed = { name: error.name, message: error.message }
   }
@@ -321,7 +322,7 @@ async function cssMutation({ name, selector, property = 'inset-inline', value, f
     `
   )
   await painted()
-  await verify(count, notices, true)
+  await check()
   result.mutations.push({
     name,
     actualImportedCSS: true,
@@ -331,10 +332,15 @@ async function cssMutation({ name, selector, property = 'inset-inline', value, f
     sharedSourceWritten: false
   })
 }
-async function readAutomation(expected) {
+async function readAutomation(expected, s) {
   if (!(await evaluate(`Boolean(${popover})`))) await click(trigger)
   await click(`${popover}.querySelector('[aria-label="Automation"]')`)
   await waitFor(`${trigger}.dataset.progressState===${JSON.stringify(expected)}`)
+  if (s?.width === 640) {
+    await frame(s, 'automation-open')
+    await click(`${popover}.querySelector('[aria-label="Back to messages"]')`)
+    await waitFor(`${popover}.dataset.view === 'messages'`)
+  }
   await click(`${popover}.querySelector('[aria-label="Close mailbox"]')`)
   await waitFor(`!${popover}`)
 }
@@ -386,6 +392,38 @@ async function keyboardToggle(fromEditor = false) {
     inputs
   })
 }
+async function verifyNoticeReading() {
+  const layout = await evaluate(`
+    ;(() => {
+      const panel = ${popover}
+      const row = panel.querySelector('.composer-notice .composer-mailbox__row')
+      const head = row.querySelector('.composer-mailbox__row-head')
+      const title = head.querySelector('strong')
+      const state = head.querySelector('.composer-notice__state')
+      const time = head.querySelector('time')
+      const preview = row.querySelector('.composer-mailbox__preview')
+      const box = (node) => node.getBoundingClientRect().toJSON()
+      return {
+        head: box(head), title: box(title), state: box(state), time: box(time), preview: box(preview),
+        tabs: [...panel.querySelectorAll('[role="tab"]')].map(tab => {
+          const label = tab.querySelector('.composer-mailbox__folder-label')
+          const range = document.createRange()
+          range.selectNodeContents(label)
+          return { button: box(tab), label: range.getBoundingClientRect().toJSON() }
+        })
+      }
+    })()
+  `)
+  assert.ok(layout.title.width >= layout.head.width - 1 && layout.state.top >= layout.title.bottom,
+    'Notice metadata stays below a full-width title')
+  assert.ok(Math.abs(layout.state.top - layout.time.top) <= 1 && layout.preview.top >= layout.state.bottom,
+    'Notice state and time form one quiet row before the impact preview')
+  assert.equal(layout.tabs.length, 3)
+  for (const {button, label} of layout.tabs) {
+    assert.ok(label.left >= button.left && label.right <= button.right && label.top >= button.top && label.bottom <= button.bottom,
+      'Primary tab text stays fully within its target')
+  }
+}
 async function previewNotices(s) {
   await evaluate('mailboxBadge.unread(0); mailboxBadge.notices(true)')
   await waitFor(`${trigger}.title.includes('Notices 1') && ${trigger}.dataset.progressState === 'unconfirmed'`)
@@ -393,13 +431,29 @@ async function previewNotices(s) {
   const point = { x: button.x + button.width / 2, y: button.y + button.height / 2 }
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...point })
   await waitFor(`${popover}?.querySelector('[aria-label="Current service notices"]')`)
+  if (s.width === 640) {
+    assert.ok(await evaluate(`${popover}.querySelector('[id$="-system"]').getAnimations()
+      .some(animation => animation.animationName === 'composer-mailbox-page-arrive' && animation.playState === 'running')`),
+      'The native preview enters through a painted motion frame')
+    await frame(s, 'notices-opening', false)
+  }
+  await evaluate(`Promise.all(${popover}.getAnimations({ subtree: true })
+    .map(animation => animation.finished.catch(() => {})))`)
   await painted()
+  await verifyNoticeReading()
   const bottom = await evaluate(`${popover}.getBoundingClientRect().bottom`)
   assert.ok(bottom <= button.y, 'Open Notices leave the entire Messages button visible')
   assert.ok(await evaluate(`${trigger}.contains(document.elementFromPoint(${point.x}, ${point.y}))`),
     'Messages stays reachable with Notices open')
   await frame(s, 'notices-preview-open')
-  result.openNotices = { panelBottom: bottom, trigger: button, reachable: true }
+  result.openNotices.push({ scene: s, panelBottom: bottom, trigger: button, reachable: true })
+  if (s.width === 640) {
+    await cssMutation({
+      name: 'notice-title-shares-line-with-state-and-time',
+      selector: '.composer-notice .composer-mailbox__row-head', property: 'display', value: 'flex',
+      check: verifyNoticeReading, failure: /Notice metadata stays below a full-width title/
+    })
+  }
   await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', {
     type: 'mouseMoved', x: draft.x + draft.width / 2, y: draft.y + draft.height / 2
   })
@@ -408,6 +462,9 @@ async function previewNotices(s) {
 }
 async function scene(s) {
   result.stage = s
+  await win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: s.reducedMotion ? 'reduce' : 'no-preference' }]
+  })
   await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
     width: s.width * 2 + 1,
     height: 620,
@@ -433,7 +490,7 @@ async function scene(s) {
   }
   await setMode(s.mode)
   await waitFor(`${trigger}&&${trigger}.title.includes('Agent messages 25 unread')`)
-  if (s.mode === 'expanded') await previewNotices(s)
+  if (!s.touch) await previewNotices(s)
   if (s.width === 640 || (!s.touch && s.appearance === 'light')) {
     await evaluate('mailboxBadge.unread(1)')
     await waitFor(`${trigger}.dataset.progressState === 'unconfirmed' && ${trigger}.title.includes('Agent messages 1 unread')`)
@@ -474,7 +531,7 @@ async function scene(s) {
     100,
     'Actual received-message pagination records the original human-read receipts'
   )
-  await readAutomation('active')
+  await readAutomation('active', s)
   if (s.width === 640 || s.mode === 'expanded') await keyboardToggle(s.mode === 'expanded')
   await evaluate('mailboxBadge.unread(0)')
   await click(`${surface}.querySelector('.terminal-view__xterm')`)
@@ -526,6 +583,17 @@ async function scene(s) {
       failure: /Status marks leave the full envelope face clear/
     })
   }
+  if (s.width === 640) {
+    await click(trigger)
+    await waitFor(popover)
+    await click(`${popover}.querySelector('[data-mailbox-folder="system"]')`)
+    await click(`${popover}.querySelector('[aria-label="Current service notices"] .composer-mailbox__row')`)
+    await waitFor(`Boolean(${popover}.querySelector('.composer-mailbox__detail.composer-notice'))`)
+    await click(`${popover}.querySelector('[aria-label="Back to Notices"]')`)
+    await waitFor(`Boolean(${popover}.querySelector('[aria-label="Current service notices"]'))`)
+    await click(`${popover}.querySelector('[aria-label="Close mailbox"]')`)
+    await waitFor(`!${popover}`)
+  }
   result.scenes.push({ scene: s, baseline, observations, noticesOnly, mixed })
 }
 app.whenReady().then(async () => {
@@ -554,6 +622,7 @@ app.whenReady().then(async () => {
       {
         width: 320,
         appearance: 'light',
+        reducedMotion: true,
         mode: 'current',
         draft: 'Original long draft remains in the same editor, close to its natural wrap boundary.'
       },
@@ -567,8 +636,8 @@ app.whenReady().then(async () => {
     ])
       await scene(s)
     assert.equal(result.scenes.length, 4)
-    assert.equal(result.mutations.length, 5)
-    assert.equal(result.openNotices?.reachable, true)
+    assert.equal(result.mutations.length, 6)
+    assert.equal(result.openNotices.filter(scene => scene.reachable).length, 3)
     assert.equal(result.keyboard.length, 2)
     result.passed = true
   } catch (error) {

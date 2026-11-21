@@ -143,12 +143,18 @@ try {
   assert.equal(result.process.exitCode, 0, result.render.failure?.message)
   assert.equal(result.render.passed, true)
   assert.deepEqual(result.render.keyboard.map(check => check.fromEditor), [false, true])
-  assert.equal(result.render.mutations.length, 5)
+  assert.equal(result.render.mutations.length, 6)
   for (const mutation of result.render.mutations) {
     assert.equal(mutation.failed.name, 'AssertionError')
     assert.equal(mutation.restored, 'same-page geometry green')
   }
-  for (const file of ['apps/desktop/src/renderer/src/components/SessionMailbox.tsx', 'packages/client-ui/src/components/AgentComposer.tsx', css])
+  for (const file of [
+    'apps/desktop/src/renderer/src/components/SessionMailbox.tsx',
+    'apps/desktop/src/renderer/src/components/ServiceNoticeRow.tsx',
+    'packages/client-ui/src/components/AgentComposer.tsx',
+    'packages/client-ui/src/styles/composer.css',
+    css
+  ])
     assert.equal(
       hash(await readFile(join(root, file))),
       result.sourceInputs[file] ?? result.styleInputs[file],
@@ -167,7 +173,7 @@ try {
   await writeFile(join(evidence, 'receipt.json'), JSON.stringify(result, null, 2))
   await writeFile(
     join(evidence, 'review.md'),
-    `# Messages fixed button: capture only\n\nActual Workbench/Composer/Mailbox/xterm and production CSS; controlled journal and human-read receipts. No user App/Run/native delivery evidence. Independent aesthetic review has not been performed by this script.\n\n[Source, geometry and actual loaded CSS assertion-red/restored proof](receipt.json).\n\n${(result.render?.frames ?? []).map((frame) => `- [${frame.file}](${frame.file})`).join('\n')}\n`
+    `# Messages button and reading panel: capture only\n\nActual Workbench/Composer/Mailbox/xterm and production CSS; controlled journal and human-read receipts. No user App/Run/native delivery evidence. Independent aesthetic review has not been performed by this script.\n\n[Source, geometry and actual loaded CSS assertion-red/restored proof](receipt.json).\n\n${(result.render?.frames ?? []).map((frame) => `- [${frame.file}](${frame.file})`).join('\n')}\n`
   )
   console.log(
     JSON.stringify({
