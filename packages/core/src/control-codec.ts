@@ -146,6 +146,14 @@ function finiteNumber(value: unknown, message: string): number {
   return value
 }
 
+function goalLoopDefinition(value: Record<string, unknown>): { intervalMs?: number; instruction?: string } {
+  const { intervalMs, instruction } = value
+  if (intervalMs !== undefined && (typeof intervalMs !== 'number' || !Number.isFinite(intervalMs) || intervalMs <= 0))
+    throw new AgentMuxError('Use a positive Goal Loop interval.', 'INVALID_CONTROL_REQUEST')
+  return { ...(typeof intervalMs === 'number' ? { intervalMs } : {}),
+    ...(instruction === undefined ? {} : { instruction: text(instruction, 'Goal Loop instruction') }) }
+}
+
 function caller(value: unknown): { agentSessionId: string; capability?: string } {
   const source = object(value, 'Control caller is invalid.', 'INVALID_CONTROL_REQUEST')
   const agentSessionId = identity(source.agentSessionId, 'Control caller is invalid.', 'INVALID_CONTROL_REQUEST')
@@ -754,20 +762,28 @@ export function parseAgentMuxControlRequest(value: unknown): AgentMuxControlRequ
         agentReference, access: parseGoalQualifiedAccess(source.access), ...(source.resumeOriginal === true ? { resumeOriginal: true } : {}),
         ...(source.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: Number(source.expectedUpdatedAt) }), ...(caller ? { caller } : {}) }
     }
-    let continuation: { intervalMs: number; alignmentRevision: number } | undefined
+    let continuation: NonNullable<Extract<AgentMuxControlRequest, { operation: 'demand.start' }>['continuation']> | undefined
     if (source.continuation !== undefined) {
       const c = object(source.continuation, 'Goal continuation is invalid.', 'INVALID_CONTROL_REQUEST')
-      if (Object.keys(c).some(key => !['intervalMs', 'alignmentRevision'].includes(key)) || typeof c.intervalMs !== 'number' || !Number.isFinite(c.intervalMs) || c.intervalMs <= 0 || !Number.isSafeInteger(c.alignmentRevision) || (c.alignmentRevision as number) < 1 || source.sessionId === undefined) throw new AgentMuxError('Goal continuation needs an explicit Session, positive interval and confirmed alignment revision.', 'INVALID_CONTROL_REQUEST')
-      continuation = { intervalMs: c.intervalMs, alignmentRevision: c.alignmentRevision as number }
+      if (Object.keys(c).some(key => !['intervalMs', 'instruction', 'alignmentRevision'].includes(key)) || !Number.isSafeInteger(c.alignmentRevision) || (c.alignmentRevision as number) < 1 || source.sessionId === undefined) throw new AgentMuxError('Goal Loop needs the exact Supervisor and confirmed alignment revision.', 'INVALID_CONTROL_REQUEST')
+      continuation = { alignmentRevision: c.alignmentRevision as number, ...goalLoopDefinition(c) }
     }
     const owner = optionalCaller(source.caller)
     if (source.expectedUpdatedAt !== undefined && (!Number.isSafeInteger(source.expectedUpdatedAt) || (source.expectedUpdatedAt as number) < 0)) throw new AgentMuxError('Expected Goal version is invalid.', 'INVALID_CONTROL_REQUEST')
     return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, ...optionalInputEpoch(source.inputEpoch), requestId, operation: source.operation, ...(source.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: source.expectedUpdatedAt as number }), demandId: id(source.demandId, 'Demand id is invalid.', 'INVALID_CONTROL_REQUEST'), ...(source.sessionId === undefined ? {} : { sessionId: id(source.sessionId, 'Agent Session id is invalid.', 'INVALID_CONTROL_REQUEST') }), ...(continuation ? { continuation } : {}), ...(owner ? { caller: owner } : {}) }
   }
   if (source.operation === 'demand.continuation-action') {
-    if (!['pause', 'resume', 'stop', 'check'].includes(source.action as string) || !Number.isSafeInteger(source.expectedRevision) || (source.expectedRevision as number) < 1) throw new AgentMuxError('Goal continuation action or revision is invalid.', 'INVALID_CONTROL_REQUEST')
+    if (!['pause', 'resume', 'stop', 'check', 'update'].includes(source.action as string) || !Number.isSafeInteger(source.expectedRevision) || (source.expectedRevision as number) < 1) throw new AgentMuxError('Goal continuation action or revision is invalid.', 'INVALID_CONTROL_REQUEST')
     const owner = optionalCaller(source.caller)
-    return { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation, demandId: id(source.demandId, 'Goal id is invalid.', 'INVALID_CONTROL_REQUEST'), loopId: id(source.loopId, 'Loop id is invalid.', 'INVALID_CONTROL_REQUEST'), action: source.action as 'pause' | 'resume' | 'stop' | 'check', expectedRevision: source.expectedRevision as number, ...(owner ? { caller: owner } : {}) }
+    const base = { schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation, demandId: id(source.demandId, 'Goal id is invalid.', 'INVALID_CONTROL_REQUEST'), loopId: id(source.loopId, 'Loop id is invalid.', 'INVALID_CONTROL_REQUEST'), expectedRevision: source.expectedRevision as number, ...(owner ? { caller: owner } : {}) } as const
+    if (source.action === 'update') {
+      const fields = object(source.definition, 'Goal Loop update requires its definition.', 'INVALID_CONTROL_REQUEST')
+      const definition = goalLoopDefinition(fields)
+      if (!Object.keys(definition).length || Object.keys(definition).length !== Object.keys(fields).length) throw new AgentMuxError('Change the Goal Loop interval or instruction.', 'INVALID_CONTROL_REQUEST')
+      return { ...base, action: 'update', definition }
+    }
+    if (source.definition !== undefined) throw new AgentMuxError('Only update takes a Goal Loop definition.', 'INVALID_CONTROL_REQUEST')
+    return { ...base, action: source.action as 'pause' | 'resume' | 'stop' | 'check' }
   }
   if (source.operation === 'demand.handoff') {
     return { ...(source.relationAccess === undefined ? {} : { relationAccess: parseGoalRelationAccesses(source.relationAccess) }), schemaVersion: AGENTMUX_CONTROL_SCHEMA_VERSION, requestId, operation: source.operation, demandId: id(source.demandId, 'Demand id is invalid.', 'INVALID_CONTROL_REQUEST'), ...(source.assigneeSessionIds === undefined ? {} : { assigneeSessionIds: parseGoalAgentReferences(source.assigneeSessionIds) }), ...(source.supervisorSessionId === undefined ? {} : { supervisorSessionId: source.supervisorSessionId === null ? null : parseGoalAgentReference(source.supervisorSessionId) }), ...(source.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: finiteNumber(source.expectedUpdatedAt, 'Expected Goal version is invalid.') }), ...(source.sessionId === undefined ? {} : { sessionId: id(source.sessionId, 'Agent Session id is invalid.', 'INVALID_CONTROL_REQUEST') }) }
@@ -1178,6 +1194,9 @@ function parseDemand(value: unknown): AgentMuxDemand {
     throw new AgentMuxError(error instanceof Error ? error.message : 'Control Goal facts are invalid.', 'CONTROL_PROTOCOL_ERROR')
   }
   const planStateRead = parseOwnerGoalPlanState(source.planState, goalFacts.plan, goalFacts.delegations ?? [], source.planStateIssue)
+  const loop = source.goalLoop as AgentMuxDemand['goalLoop']
+  const goalLoop = loop && typeof loop.loopId === 'string' && loop.loopId.length > 0 && Number.isSafeInteger(loop.revision) && loop.revision >= 1 &&
+    ['running', 'paused', 'waiting'].includes(loop.state) ? { loopId: loop.loopId, revision: loop.revision, state: loop.state } : undefined
   let addressRead: Pick<AgentMuxDemand, 'address' | 'addressIssue'> = {}
   try {
     if (source.address !== undefined) {
@@ -1210,6 +1229,7 @@ function parseDemand(value: unknown): AgentMuxDemand {
     ...goalFacts, ...planStateRead,
     ...addressRead,
     ...approvalRead,
+    ...(goalLoop === undefined ? {} : { goalLoop }),
     id: id(source.id, 'Control demand id is invalid.', 'CONTROL_PROTOCOL_ERROR'),
     title: text(source.title, 'Control demand title', 'CONTROL_PROTOCOL_ERROR'),
     description: text(source.description, 'Control demand description', 'CONTROL_PROTOCOL_ERROR'),

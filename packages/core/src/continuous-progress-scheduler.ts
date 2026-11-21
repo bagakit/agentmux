@@ -57,6 +57,8 @@ export type ContinuousProgressLoop = ContinuousProgressTarget & {
   moteWork?: import('./mote/scheduled-work.js').MoteScheduledWork
   lastMotePublication?: import('./mote/scheduled-work.js').MoteWorkPublication
   taskSource?: ContinuousProgressTaskSource
+  /** Additional user instruction for future Goal occurrences. */
+  goalInstruction?: string
   loopId: string
   calendar?: AgentScheduleCalendar
   afterMs?: number
@@ -101,6 +103,14 @@ export type ContinuousProgressLoop = ContinuousProgressTarget & {
   lastTickAt?: number
   lastDecision?: string
 }
+
+/** Compact Goal projection. The exact Loop record remains on its original scheduler. */
+export function goalLoopSummary(loop: ContinuousProgressLoop) {
+  if (loop.taskSource?.kind !== 'goal' || loop.status === 'stopped' || loop.revision === undefined) return
+  const state = loop.status === 'active' ? 'running' : loop.pause?.reason === 'manual' ? 'paused' : 'waiting'
+  return { loopId: loop.loopId, revision: loop.revision, state } as const
+}
+export type GoalLoopSummary = NonNullable<ReturnType<typeof goalLoopSummary>>
 
 /** Distinguish saved future messages from completion-driven Goal/interval loops. */
 export function isAgentSchedule(loop: Pick<ContinuousProgressLoop, 'calendar' | 'afterMs' | 'everyMs'>): boolean {
@@ -193,14 +203,18 @@ export class ContinuousProgressScheduler {
     this.indexLoop(loop, ordinal)
   }
 
-  create(input: ContinuousProgressTarget & { intervalMs: number; prompt: string; taskSource?: ContinuousProgressTaskSource; operationId?: string; inputEpoch?:string; initialDelivery?: ContinuousProgressLoop['initialDelivery'] }): ContinuousProgressLoop {
+  create(input: ContinuousProgressTarget & { intervalMs: number; prompt: string; taskSource?: ContinuousProgressTaskSource; operationId?: string; inputEpoch?:string; initialDelivery?: ContinuousProgressLoop['initialDelivery']; creationRequestDigest?: string; goalInstruction?: string }): ContinuousProgressLoop {
     if (!input.hostId || !input.agentSessionId || !input.providerId || !input.workspacePath || !input.prompt.trim()) throw new Error('Continuous progress needs an exact target and a nonempty prompt.')
     if (!Number.isFinite(input.intervalMs) || input.intervalMs <= 0) throw new Error('Loop interval must be positive.')
-    if (this.list({ hostId: input.hostId, agentSessionId: input.agentSessionId }).some(loop => !isAgentSchedule(loop) && loop.status !== 'stopped')) {
+    const goalId = input.taskSource?.kind === 'goal' ? input.taskSource.goalId : undefined
+    if (this.list({ hostId: input.hostId, agentSessionId: input.agentSessionId }).some(loop => !isAgentSchedule(loop) && loop.status !== 'stopped'
+      && (loop.taskSource?.kind === 'goal' ? loop.taskSource.goalId : undefined) === goalId)) {
       throw new Error(`A loop already exists for Agent ${input.agentSessionId}.`)
     }
     const now = this.now()
     const loop: ContinuousProgressLoop = { ...optionalInputEpoch(input.inputEpoch),loopId: this.id(), hostId: input.hostId, agentSessionId: input.agentSessionId, providerId: input.providerId, workspacePath: input.workspacePath, intervalMs: input.intervalMs, prompt: input.prompt, nextCheckAt: now + input.intervalMs, status: input.initialDelivery ? 'paused' : 'active', ...(input.taskSource ? { taskSource: { ...input.taskSource } } : {}), ...(input.operationId ? { creationOperationId: input.operationId, revision: 1 } : {}), ...(input.initialDelivery ? { initialDelivery: structuredClone(input.initialDelivery) } : {}) }
+    if (input.goalInstruction !== undefined) loop.goalInstruction = input.goalInstruction
+    if (input.creationRequestDigest !== undefined) loop.creationRequestDigest = input.creationRequestDigest
     this.setLoop(loop)
     return { ...loop }
   }
@@ -288,7 +302,8 @@ export function parseGoalContinuationLoop(value: unknown): ContinuousProgressLoo
   if (loop.pendingCompletion && (!validId(loop.pendingCompletion.id) || !validId(loop.pendingCompletion.operationId) ||
       typeof loop.pendingCompletion.prompt !== 'string' || !validId(loop.pendingCompletion.condition?.expectedRun?.runId) ||
       !Object.hasOwn(loop.pendingCompletion.condition, 'afterSubmissionId') || !(loop.pendingCompletion.condition.afterSubmissionId === null || validId(loop.pendingCompletion.condition.afterSubmissionId)))) throw new Error('Original continuation transaction is unconfirmed.')
-  if (loop.lastMutation && (!validId(loop.lastMutation.operationId) || !['pause', 'resume', 'stop', 'check'].includes(loop.lastMutation.action) || !Number.isSafeInteger(loop.lastMutation.expectedRevision))) throw new Error('Original continuation mutation is unconfirmed.')
+  if (loop.goalInstruction !== undefined && typeof loop.goalInstruction !== 'string') throw new Error('Original Goal Loop instruction is invalid.')
+  if (loop.lastMutation && (!validId(loop.lastMutation.operationId) || !['pause', 'resume', 'stop', 'check', 'update'].includes(loop.lastMutation.action) || !Number.isSafeInteger(loop.lastMutation.expectedRevision))) throw new Error('Original continuation mutation is unconfirmed.')
   optionalInputEpoch(loop.inputEpoch)
   if (loop.pause !== undefined) validateContinuousProgressPause(loop.pause)
   return structuredClone(loop)

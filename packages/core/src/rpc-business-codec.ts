@@ -1,5 +1,6 @@
 import { isBrowserProfileStorageOperation } from './browser-profile-storage.js'
 import { demandAgentReferenceKey } from '@agentmux/demand/relations'
+import { continuousProgressRequestDigest } from './continuous-progress-scheduler.js'
 import { currentGoalConfirmationNotice } from '@agentmux/demand/goal-patrol'
 import { isBrowserProfileCookieFileOperation } from './browser-profile-cookie-files.js'
 import { isBrowserProfileBookmarkOperation } from './browser-profile-bookmarks.js'
@@ -471,7 +472,15 @@ export function assertControlResultTarget(request: AgentMuxControlRequest, resul
         const loop = actual.continuation as import('./continuous-progress-scheduler.js').ContinuousProgressLoop
         if (loop.taskSource?.kind !== 'goal' || loop.taskSource.goalId !== request.demandId) fail()
         if (request.operation === 'demand.continuation-action' && (loop.loopId !== request.loopId || loop.lastMutation?.operationId !== request.requestId || loop.lastMutation?.action !== request.action || loop.lastMutation?.expectedRevision !== request.expectedRevision || loop.revision !== request.expectedRevision + 1)) fail()
-        if (request.operation === 'demand.start' && request.continuation && (loop.agentSessionId !== request.sessionId || loop.creationOperationId !== request.requestId || loop.taskSource?.kind !== 'goal' || loop.taskSource.alignmentRevision !== request.continuation.alignmentRevision || loop.intervalMs !== request.continuation.intervalMs)) fail()
+        if (request.operation === 'demand.continuation-action' && request.action === 'update' &&
+            (loop.lastMutation?.requestDigest !== continuousProgressRequestDigest(request.definition) ||
+             request.definition.intervalMs !== undefined && loop.intervalMs !== request.definition.intervalMs ||
+             request.definition.instruction !== undefined && loop.goalInstruction !== request.definition.instruction)) fail()
+        if (request.operation === 'demand.start' && request.continuation &&
+            (loop.agentSessionId !== request.sessionId || loop.creationOperationId !== request.requestId || loop.taskSource?.kind !== 'goal' ||
+             loop.taskSource.alignmentRevision !== request.continuation.alignmentRevision ||
+             (loop.creationRequestDigest ? loop.creationRequestDigest !== continuousProgressRequestDigest(request.continuation)
+               : loop.intervalMs !== request.continuation.intervalMs))) fail()
       }
       break
     case 'metrics.allocations.capture':

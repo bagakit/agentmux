@@ -8,13 +8,13 @@ import { isDeepStrictEqual } from 'node:util'
 import { deriveBoundGoalId, formatAmuxObjectLink, formatGoalTicketLink } from '@agentmux/core/sharing'
 import { assertNewGoalSourceRelations, goalSourceRpc } from './goal-source-relations.js'
 import { createHostGoalDiscussions } from './goal-discussions.js'
-import { resolveGoalsPreferences, type GoalsPreferences } from './goals-preferences.js'
+import { DEFAULT_GOAL_LOOP, isGoalLoopDefaults, resolveGoalsPreferences, type GoalsPreferences } from './goals-preferences.js'
 import { readGoalWorkflowPlan, readGoalWorkflowPreferences } from './goal-workflow-settings.js'
 import { goalPmoOperation } from './goal-pmo-origin.js'
 import { dirname, join } from 'node:path'
-import { AgentMuxError, agentPromptCondition, type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext,
+import { AgentMuxError, agentPromptCondition, continuousProgressRequestDigest, goalLoopSummary, type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext,
   type AgentMuxSpatialStateStore, type AgentMuxRpcMethod, type AgentMuxRpcParams, type AgentMuxRpcResult, type ContinuousProgressLoop } from '@agentmux/core'
-import type { AgentMuxControlRequest, AgentMuxControlResult } from '@agentmux/core/control'
+import type { AgentMuxControlDemandStartRequest, AgentMuxControlRequest, AgentMuxControlResult } from '@agentmux/core/control'
 import type { AgentMuxNameContext } from '@agentmux/core/spatial-graph'
 import { isDemandStoreError, openDemandStore, runBoundDemandDispatch, type Demand, type DemandParticipationSource, type DemandStore, type DemandReceipt } from '@agentmux/demand'
 import type { GoalDelegationCorePort, GoalDelegationCoreMethod } from './goal-delegation-owner.js'
@@ -84,11 +84,16 @@ export function createHostGoals(options: {
   }
   const projectGoals = async (goals: Demand[], includeResultHistory = false, activity?: 'latest') => {
     if (!goals.length) return []
+    const ready = await progress.start().then(() => true, () => false)
+    const withProgress = (goal: Demand, data: ReturnType<typeof projectHostGoal>) => {
+      const goalLoop = ready && goal.status !== 'done' && goal.status !== 'cancelled' ? progress.summarizeGoal(goal.id, goal.workRound ?? 0) : undefined
+      return goalLoop ? { ...data, goalLoop } : data
+    }
     try {
       const owner = await planOwner()
-      return goals.map(goal => projectHostGoal(goal, hostGoalAddress(goal, owner), includeResultHistory, activity))
+      return goals.map(goal => withProgress(goal, projectHostGoal(goal, hostGoalAddress(goal, owner), includeResultHistory, activity)))
     } catch (error) {
-      return goals.map(goal => ({ ...projectHostGoal(goal, undefined, includeResultHistory, activity), addressIssue: `Goal link source is unconfirmed: ${error instanceof Error ? error.message : String(error)} The original Goal and work are retained.` }))
+      return goals.map(goal => withProgress(goal, { ...projectHostGoal(goal, undefined, includeResultHistory, activity), addressIssue: `Goal link source is unconfirmed: ${error instanceof Error ? error.message : String(error)} The original Goal and work are retained.` }))
     }
   }
   const projectGoal = async (goal: Demand) => (await projectGoals([goal], true))[0]!
@@ -157,6 +162,19 @@ export function createHostGoals(options: {
   const changeReaders = new Set<(change: import('@agentmux/core').GoalChanges) => void | Promise<void>>()
   const changed = (ids: string[]) => { options.changed?.(ids); for (const listener of changeReaders) void Promise.resolve(listener({ goalIds: ids })).catch(error => console.warn('Original Goal invalidation delivery is unconfirmed.', error)) }
   const releaseStoreChanges = demands.subscribe((_snapshot, ids) => changed([...ids]))
+  const loopSummaries = new Map<string, string>()
+  const releaseLoopChanges = progress.subscribe(loop => {
+    const source = loop.taskSource
+    if (source?.kind !== 'goal') return
+    const summary = goalLoopSummary(loop)
+    const previous = loopSummaries.get(loop.loopId)
+    if (summary) {
+      const current = JSON.stringify(summary)
+      if (current === previous) return
+      loopSummaries.set(loop.loopId, current)
+    } else if (!loopSummaries.delete(loop.loopId)) return
+    changed([source.goalId])
+  })
   const core: GoalDelegationCorePort = { call: options.coreCall, observeRun: (hostId, runId) => runtime.observeOriginalRun(hostId, runId),
     retainRetiredLocalReply: (input, context) => options.runtime().client.retainRetiredLocalReply(input, context),
     // coreCall selects the original Core. Its own message journal is local to that Core.
@@ -407,7 +425,7 @@ export function createHostGoals(options: {
       return { operation: req.operation, demand: await projectGoal(saved.demand), activity, receipt: { demandId: goal.id, requestId: req.requestId, activityId: activity.id, diskDurability: 'confirmed', replayed: saved.replayed === true } }
     }
     if (req.operation === 'demand.continuation-action') return { operation: req.operation, demandId: goal.id,
-      continuation: await progress.goalAction(goal.id, req.loopId, req.action, req.expectedRevision, req.requestId, context), diskDurability: 'confirmed' }
+      continuation: await progress.goalAction(goal.id, req.loopId, req.action, req.expectedRevision, req.requestId, context, req.definition), diskDurability: 'confirmed' }
     if (req.operation === 'demand.link-session') {
       await runtime.resolveGoalAgent(req.sessionId); await current(context)
       const saved = await update(goal, { sessionIds: [...new Set([...goal.sessionIds, req.sessionId])] }, req.requestId, name, context)
@@ -432,7 +450,7 @@ export function createHostGoals(options: {
     return undefined
   }
   const startGoal = async (goal: Demand, sessionId: string | undefined, operationId: string, context: AgentMuxRpcCallContext,
-    continuation?: { intervalMs: number; alignmentRevision: number }, expectedUpdatedAt?: number, inputEpoch?: string,
+    continuation?: AgentMuxControlDemandStartRequest['continuation'], expectedUpdatedAt?: number, inputEpoch?: string,
     scheduledWait?: ContinuousProgressLoop): Promise<Extract<AgentMuxControlResult, { operation: 'demand.start' }>> => progress.withGoalStart(operationId, async () => {
     const original = await demands.inspectDispatch(goal.id, operationId)
     if (original && 'target' in original) throw new AgentMuxError('The original qualified Start needs its frozen Source reference and current access, not a legacy Session alias.', 'CONTROL_REQUEST_CONFLICT')
@@ -440,11 +458,14 @@ export function createHostGoals(options: {
     const selected = original?.agentSessionId ?? sessionId ?? (goal.assigneeSessionIds.length === 1 ? goal.assigneeSessionIds[0] : undefined)
     if (selected !== undefined && typeof selected !== 'string') throw new AgentMuxError('This Source-qualified Start requires its current finite Goal execution access. The original relation and Agent remain retained.', 'CONTROL_UNAVAILABLE')
     if (!selected || !original && !goal.assigneeSessionIds.includes(selected)) throw new AgentMuxError('Choose the exact responsible Agent before starting this Goal. Creation or assignment alone does not start it.', 'INVALID_CONTROL_REQUEST')
+    const creationRequestDigest = continuation && continuousProgressRequestDigest(continuation)
     if (continuation) {
       let saved = (await progress.listGoals(goal.id)).find(loop => loop.creationOperationId === operationId)
       const initial = saved?.initialDelivery
       if ((saved || original && original.stage !== 'confirmed') && (!saved || !initial || initial.operationId !== operationId || saved.agentSessionId !== selected ||
-          saved.intervalMs !== continuation.intervalMs || saved.taskSource?.kind !== 'goal' || saved.taskSource.alignmentRevision !== continuation.alignmentRevision ||
+          !scheduledWait && (saved.creationRequestDigest ? saved.creationRequestDigest !== creationRequestDigest
+            : saved.intervalMs !== continuation.intervalMs || continuation.instruction !== undefined) ||
+          saved.taskSource?.kind !== 'goal' || saved.taskSource.alignmentRevision !== continuation.alignmentRevision ||
           original && (original.loopId !== saved.loopId || original.hostId !== saved.hostId || original.runId !== initial.condition.expectedRun.runId ||
             original.alignmentRevision !== continuation.alignmentRevision || original.inputEpoch !== saved.inputEpoch || original.prompt !== initial.prompt)))
         throw new AgentMuxError('The original Goal Start target, evidence or continuation changed. Its input is retained for inspection.', 'CONTROL_REQUEST_CONFLICT')
@@ -476,8 +497,20 @@ export function createHostGoals(options: {
     const session = resolved.status.session
     await runtime.authorizeFutureIntent({ hostId: resolved.hostId, agentSessionId: selected, providerId: session.providerId, workspacePath: session.workspacePath }, context)
     if (original && original.runId !== session.run.runId) throw new AgentMuxError('The original Goal Start belongs to another Run. Its unknown input is retained without resending.', 'CONTROL_REQUEST_CONFLICT')
-    const loop = continuation ? await progress.prepareGoal({ goalId: goal.id, agentSessionId: selected, hostId: resolved.hostId, providerId: session.providerId, workspacePath: session.workspacePath,
-      intervalMs: continuation.intervalMs, alignmentRevision: continuation.alignmentRevision, ...optionalInputEpoch(original ? original.inputEpoch : inputEpoch), operationId, prompt: original?.prompt ?? (goal.description.trim() || goal.title) }, context) : undefined
+    let loop = scheduledWait
+    if (continuation && !loop) {
+      const raw = await readOriginalMoteConfiguration(options.configurationPath).catch(error => {
+        if (error?.code === 'ENOENT') return null
+        throw error
+      })
+      const configured = record(raw) && record(raw.goals) ? raw.goals.loop : undefined
+      if (configured !== undefined && !isGoalLoopDefaults(configured)) throw new AgentMuxError('The saved Goal Loop defaults are invalid. Correct the Host settings before starting this Loop.', 'INVALID_CONTROL_REQUEST')
+      const defaults = configured ?? DEFAULT_GOAL_LOOP
+      loop = await progress.prepareGoal({ goalId: goal.id, agentSessionId: selected, hostId: resolved.hostId, providerId: session.providerId, workspacePath: session.workspacePath,
+        intervalMs: continuation.intervalMs ?? defaults.intervalMs, goalInstruction: continuation.instruction ?? defaults.instruction,
+        creationRequestDigest: creationRequestDigest!, alignmentRevision: continuation.alignmentRevision, ...optionalInputEpoch(inputEpoch), operationId,
+        prompt: goal.description.trim() || goal.title }, context)
+    }
     if (loop?.status === 'stopped') throw new AgentMuxError('The original Goal start was stopped. Inspect its retained operation and current Goal before a new start.', 'CONTROL_REQUEST_CONFLICT')
     const prompt = original?.prompt ?? loop?.initialDelivery?.prompt ?? (goal.description.trim() || goal.title)
     await current(context)
@@ -572,5 +605,5 @@ export function createHostGoals(options: {
       return hostNameHistory(options.spatial, demands, query)
     }, demands, runtime, start,
     list: async () => projectGoals(await demands.list()),
-    async dispose() { releaseStoreChanges(); changeReaders.clear(); attention.dispose(); starts.dispose(); responsibility.dispose(); patrol.dispose(); workflowReview.dispose(); await progress.stop() } }
+    async dispose() { releaseStoreChanges(); releaseLoopChanges(); loopSummaries.clear(); changeReaders.clear(); attention.dispose(); starts.dispose(); responsibility.dispose(); patrol.dispose(); workflowReview.dispose(); await progress.stop() } }
 }

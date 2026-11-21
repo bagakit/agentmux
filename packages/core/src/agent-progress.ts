@@ -2,7 +2,7 @@ import { optionalInputEpoch } from './agent-prompt-condition.js'
 import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseScheduleTarget, parseScheduleRecord, parseProgressTaskSource } from './public-rpc-schedules.js'
-import { continuousProgressRequestDigest, isAgentSchedule, type ContinuousProgressLoop, type ContinuousProgressTarget, type ContinuousProgressTaskSource } from './continuous-progress-scheduler.js'
+import { continuousProgressRequestDigest, isAgentSchedule, parseGoalContinuationLoop, type ContinuousProgressLoop, type ContinuousProgressTarget, type ContinuousProgressTaskSource } from './continuous-progress-scheduler.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 export type AgentProgressParams = {
   'agent.progress.list': { target: ContinuousProgressTarget; operationId?: string }
@@ -38,8 +38,9 @@ export function parseAgentProgressResult<M extends AgentProgressMethod>(method: 
   if (method === 'agent.progress.list' && !Array.isArray(p.loops) || method !== 'agent.progress.list' && p.diskDurability !== 'confirmed') throw new AgentMuxError('Continuous progress observation is unconfirmed.', 'CONTROL_PROTOCOL_ERROR')
   const loops = method === 'agent.progress.list' ? p.loops as unknown[] : [p.loop]
   for (const value of loops) {
-    const loop = parseScheduleRecord(value)
-    if (isAgentSchedule(loop) || loop.taskSource?.kind === 'goal' || ['hostId','agentSessionId','providerId','workspacePath'].some(key => loop[key as keyof ContinuousProgressTarget] !== input.target[key as keyof ContinuousProgressTarget])) throw new AgentMuxError('Continuous progress returned another exact target.', 'CONTROL_PROTOCOL_ERROR')
+    const goal = method === 'agent.progress.list' && (value as ContinuousProgressLoop | null)?.taskSource?.kind === 'goal'
+    const loop = goal ? parseGoalContinuationLoop(value) : parseScheduleRecord(value)
+    if (isAgentSchedule(loop) || !goal && loop.taskSource?.kind === 'goal' || ['hostId','agentSessionId','providerId','workspacePath'].some(key => loop[key as keyof ContinuousProgressTarget] !== input.target[key as keyof ContinuousProgressTarget])) throw new AgentMuxError('Continuous progress returned another exact target.', 'CONTROL_PROTOCOL_ERROR')
     if (method === 'agent.progress.list' && input.operationId !== undefined && loop.creationOperationId !== input.operationId && loop.lastMutation?.operationId !== input.operationId) throw new AgentMuxError('Continuous progress returned another original operation.', 'CONTROL_PROTOCOL_ERROR')
     if (method === 'agent.progress.create' && (loop.inputEpoch !== (input as AgentProgressParams['agent.progress.create']).inputEpoch || loop.creationOperationId !== (input as AgentProgressParams['agent.progress.create']).operationId || loop.prompt !== (input as AgentProgressParams['agent.progress.create']).prompt || loop.intervalMs !== (input as AgentProgressParams['agent.progress.create']).intervalMs)) throw new AgentMuxError('Continuous progress returned another original creation.', 'CONTROL_PROTOCOL_ERROR')
     if (method === 'agent.progress.action') {

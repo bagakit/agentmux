@@ -491,6 +491,7 @@ export type AgentMuxDemand = {
   planState?: import('@agentmux/demand/goal-plan').GoalPlanState
   /** Transient read diagnostic for this Goal's unavailable derivation; it does not change saved facts. */
   planStateIssue?: string
+  goalLoop?: import('./continuous-progress-scheduler.js').GoalLoopSummary
   activities?: AgentMuxDemandActivity[]
   decisions?: import('@agentmux/demand').DemandDecision[]
   participations: import('@agentmux/demand').DemandParticipation[]
@@ -583,14 +584,15 @@ type GoalStartRequestBase = RequestBase & {
   caller?: AgentMuxControlCaller
 }
 export type AgentMuxControlDemandStartRequest = GoalStartRequestBase & (
-  { sessionId?: string; continuation?: { intervalMs: number; alignmentRevision: number }; agentReference?: never; access?: never; resumeOriginal?: never }
+  { sessionId?: string; continuation?: { intervalMs?: number; instruction?: string; alignmentRevision: number }; agentReference?: never; access?: never; resumeOriginal?: never }
   | { agentReference: DemandSpaceMemberReference; access: GoalQualifiedAccess; resumeOriginal?: true; sessionId?: never; continuation?: never })
 export type GoalStartReceipt = { demandId: string; startedAt: number } & (
   { sessionId: string | null } | { agentReference: DemandSpaceMemberReference; run: { runId: string } })
 export type AgentMuxControlDemandContinuationActionRequest = RequestBase & {
   operation: 'demand.continuation-action'; demandId: string; loopId: string
-  action: 'pause' | 'resume' | 'stop' | 'check'; expectedRevision: number; caller?: AgentMuxControlCaller
-}
+  expectedRevision: number; caller?: AgentMuxControlCaller
+} & ({ action: 'pause' | 'resume' | 'stop' | 'check'; definition?: never } |
+  { action: 'update'; definition: { intervalMs?: number; instruction?: string } })
 export type AgentMuxControlDemandHandoffRequest = RequestBase & {
   operation: 'demand.handoff'
   relationAccess?: GoalRelationAccess[]

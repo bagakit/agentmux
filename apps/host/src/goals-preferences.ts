@@ -23,8 +23,16 @@ export type ResolvedGoalWorkflowPreferences = Required<GoalWorkflowPreferences>
 export type GoalWorkflowReviewer = { hostId: string; runtimeId: string; sessionId: string }
 export type ResolvedGoalsPreferences = { defaultView: GoalsView; showFinished: boolean; requesterAsSupervisor: boolean }
 export type GoalFreshnessPreferences = { agingDays: number; staleDays: number; historyDays: number; daysPerDoubling: number }
+export type GoalLoopDefaults = { intervalMs: number; instruction: string }
+export const DEFAULT_GOAL_LOOP: GoalLoopDefaults = { intervalMs: 30 * 60_000, instruction: '' }
 export const DEFAULT_GOAL_FRESHNESS: GoalFreshnessPreferences = { agingDays: 7, staleDays: 30, historyDays: 30, daysPerDoubling: 0 }
-export type GoalsPreferences = Partial<ResolvedGoalsPreferences> & { workflow?: GoalWorkflowPreferences; freshness?: GoalFreshnessPreferences }
+export type GoalsPreferences = Partial<ResolvedGoalsPreferences> & { workflow?: GoalWorkflowPreferences; freshness?: GoalFreshnessPreferences; loop?: GoalLoopDefaults }
+
+export function isGoalLoopDefaults(value: unknown): value is GoalLoopDefaults {
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 2) return false
+  const { intervalMs, instruction } = value as GoalLoopDefaults
+  return typeof intervalMs === 'number' && Number.isFinite(intervalMs) && intervalMs > 0 && typeof instruction === 'string'
+}
 
 export function isGoalFreshnessPreferences(value: unknown): value is GoalFreshnessPreferences {
   if (!value || typeof value !== 'object' || Object.keys(value).length !== 4) return false

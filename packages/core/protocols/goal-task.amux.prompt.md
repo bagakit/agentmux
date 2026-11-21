@@ -167,6 +167,16 @@ As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read
 {{original}}
 ~~~
 
+## loop
+
+~~~text
+<amux:goal version="1" action="continue-loop">
+Goal: amux://goal/{{goal}}
+Confirmed proposal: {{revision}}
+Use amux goal --skill and read the original Goal and current Ticket plan. Check the project, original attempts, evidence and review receipts. Advance actionable Tickets and write progress, waiting or new work back to this Goal. If an original attempt is uncertain, reconcile it before sending again. When only another party’s decision remains, record who needs to act and what they need to decide. Report the verified result for acceptance according to the original Goal’s authority.
+</amux:goal>
+~~~
+
 ## advance
 
 ~~~text

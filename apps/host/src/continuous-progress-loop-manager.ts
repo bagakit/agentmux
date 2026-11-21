@@ -5,10 +5,10 @@ import { awaitUntilCancelled } from './await-until-cancelled.js'
 import { AutomaticInputNotDispatchedError } from './automatic-input-not-dispatched.js'
 import { isDeepStrictEqual } from 'node:util'
 import { goalRoleGuidance } from '@agentmux/core/goal-role-guidance'
-import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, agentPromptCondition, decideContinuousProgress, decideFutureProgress, mintObjectId, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
+import { AgentMuxError, continuousProgressRequestDigest, ContinuousProgressScheduler, isAgentSchedule, goalLoopSummary, agentPromptCondition, decideContinuousProgress, decideFutureProgress, mintObjectId, type ContinuousProgressLoop, type ContinuousProgressPause, type ContinuousProgressPauseReason, type ContinuousProgressTarget, type ContinuousProgressObservation, type ContinuousProgressTaskSource, type AgentPromptCondition } from '@agentmux/core'
 import { parseScheduleRpcParams, scheduleMatchesCreation, unconfirmedScheduleHistory, type ScheduleHistoryReading, type ScheduleHistoryPage, type ScheduleHistoryQuery, type ScheduleMethod, type ScheduleParamsMap, type ScheduleResultMap, type AgentMuxRpcCallContext } from '@agentmux/core'
 import { nextCalendarOccurrence, latestCalendarOccurrence, nextIntervalOccurrence, latestIntervalOccurrence } from '@agentmux/core/schedule-calendar'
-import { readContinuousProgressTaskSource, validateContinuousProgressTaskSource, decideGoalProgressSource, type GoalProgressReader, type GoalProgressRecord, type GoalProgressDecision } from './continuous-progress-task-source.js'
+import { readContinuousProgressTaskSource, validateContinuousProgressTaskSource, decideGoalProgressSource, goalLoopPrompt, type GoalProgressReader, type GoalProgressRecord, type GoalProgressDecision } from './continuous-progress-task-source.js'
 import { reconcileScheduleResult, type ContinuousProgressLoopStore } from './continuous-progress-loop-store.js'
 import { AGENT_SCHEDULE_CHECK_IN_GUIDANCE } from '@agentmux/core/schedule'
 import { decideCheckIn, type CheckInObservation } from './agent-schedule-check-in.js'
@@ -35,7 +35,8 @@ type MoteWorkOwner = {
   readHistory(work: NonNullable<ContinuousProgressLoop['moteWork']>, query: ScheduleHistoryQuery, latest?: MoteWorkPublication): Promise<ScheduleHistoryReading>
   owns(work: NonNullable<ContinuousProgressLoop['moteWork']>, caller: NonNullable<AgentMuxRpcCallContext['caller']>): Promise<boolean>
 }
-export type GoalProgressStart = ContinuousProgressTarget & { goalId: string; alignmentRevision: number; intervalMs: number; operationId: string; prompt: string; inputEpoch?:string }
+export type GoalProgressStart = ContinuousProgressTarget & { goalId: string; alignmentRevision: number; intervalMs: number; operationId: string; prompt: string; inputEpoch?: string; creationRequestDigest?: string; goalInstruction?: string }
+export type GoalLoopDefinition = { intervalMs?: number; instruction?: string }
 
 export type FutureProgressInputOwner = {
   saveFutureIntent(loop: ContinuousProgressLoop, active: boolean, context?: AgentMuxRpcCallContext): Promise<void>
@@ -345,7 +346,8 @@ export class ContinuousProgressLoopManager {
       const existing = matches[0]
       if (existing) {
         if (existing.taskSource?.kind !== 'goal' || existing.taskSource.goalId !== input.goalId || existing.taskSource.alignmentRevision !== input.alignmentRevision ||
-            existing.intervalMs !== input.intervalMs || existing.initialDelivery?.prompt !== input.prompt ||
+            (input.creationRequestDigest === undefined ? existing.intervalMs !== input.intervalMs || existing.prompt !== input.prompt && existing.initialDelivery?.prompt !== input.prompt
+              : existing.creationRequestDigest !== input.creationRequestDigest) ||
             existing.inputEpoch!==input.inputEpoch || ['hostId', 'agentSessionId', 'providerId', 'workspacePath'].some(key => existing[key as keyof ContinuousProgressTarget] !== input[key as keyof ContinuousProgressTarget])) throw new AgentMuxError('The original start operation belongs to different Goal content or target.', 'CONTROL_REQUEST_CONFLICT')
         return existing
       }
@@ -369,10 +371,9 @@ export class ContinuousProgressLoopManager {
       if (observation.session.agentSessionId !== input.agentSessionId || observation.session.hostId !== input.hostId || observation.session.providerId !== input.providerId || observation.session.workspacePath !== input.workspacePath) throw new AgentMuxError('The exact original Agent target is unconfirmed.', 'STALE_AGENT_SESSION')
       if (observation.inputOccupied) throw new AgentMuxError('Keep your draft and queued messages. Clear them before enabling automatic progress.', 'CONTROL_REQUEST_CONFLICT')
       const {inputEpoch:_currentEpoch,...originalCondition}=agentPromptCondition(observation.session)
-      const initialDelivery = { operationId: input.operationId, prompt: input.prompt, condition: {...originalCondition,...optionalInputEpoch(input.inputEpoch)}, state: 'prepared' as const, startedAt: this.now() }
-      const prompt = `Continue the original Goal ${goal.id} within its confirmed scope r${input.alignmentRevision}. Inspect it with amux goal inspect --goal ${JSON.stringify(goal.id)} before working. Report real progress, decisions and file evidence through the original Goal. Stop when done or cancelled; do not claim human acceptance.\n\n${goal.description.trim() || goal.title}\n\nConfirmed criteria:\n${goal.alignment!.criteria.map(c => '- ' + c.text).join('\n')}`
+      const initialDelivery = { operationId: input.operationId, prompt: goalLoopPrompt(source, input.prompt, input.goalInstruction), condition: {...originalCondition,...optionalInputEpoch(input.inputEpoch)}, state: 'prepared' as const, startedAt: this.now() }
       assertCurrent()
-      const loop = this.scheduler.create({ ...input, prompt, taskSource: source, operationId: input.operationId, initialDelivery })
+      const loop = this.scheduler.create({ ...input, taskSource: source, initialDelivery })
       this.indexGoalLoop(loop)
       await this.persist(loop.loopId)
       return this.require(loop.loopId)
@@ -381,6 +382,14 @@ export class ContinuousProgressLoopManager {
   async listGoals(goalId: string): Promise<ContinuousProgressLoop[]> {
     await this.start()
     return [...this.goalLoops.get(goalId) ?? []].map(id => this.require(id))
+  }
+  summarizeGoal(goalId: string, workRound: number) {
+    for (const id of this.goalLoops.get(goalId) ?? []) {
+      const loop = this.require(id)
+      if (loop.taskSource?.kind !== 'goal' || (loop.taskSource.workRound ?? 0) !== workRound) continue
+      const summary = goalLoopSummary(loop)
+      if (summary) return summary
+    }
   }
   withGoalStart<T>(operationId: string, action: () => Promise<T>): Promise<T> {
     return this.serialize(`goal-start-dispatch:${operationId}`, action)
@@ -482,7 +491,7 @@ export class ContinuousProgressLoopManager {
       } finally { if (this.initialDeliveries.get(loopId) === controller) this.initialDeliveries.delete(loopId) }
     })
   }
-  async goalAction(goalId: string, loopId: string, action: 'pause' | 'resume' | 'stop' | 'check', expectedRevision: number, operationId: string, context?: AgentMuxRpcCallContext): Promise<ContinuousProgressLoop> {
+  async goalAction(goalId: string, loopId: string, action: 'pause' | 'resume' | 'stop' | 'check' | 'update', expectedRevision: number, operationId: string, context?: AgentMuxRpcCallContext, definition?: GoalLoopDefinition): Promise<ContinuousProgressLoop> {
     return this.serialize(loopId, () => this.activation(loopId, async assertActivation => {
       await this.start()
       const loop = this.require(loopId)
@@ -490,6 +499,27 @@ export class ContinuousProgressLoopManager {
       await this.authorizeCaller(loop, context)
       if (this.require(loopId).status === 'stopped' && action !== 'stop') throw new AgentMuxError('This original Goal loop was stopped. Its operation and Agent are retained; inspect it before explicitly starting new work.', 'CONTROL_REQUEST_CONFLICT')
       const retry = loop.lastMutation?.operationId === operationId
+      if (action === 'update' && definition) {
+        const digest = continuousProgressRequestDigest(definition)
+        if (retry && (loop.lastMutation?.action !== 'update' || loop.lastMutation.requestDigest !== digest || loop.lastMutation.expectedRevision !== expectedRevision))
+          throw new AgentMuxError('This original Loop edit has different content.', 'CONTROL_REQUEST_CONFLICT')
+        if (!retry) {
+          if (loop.revision !== expectedRevision || operationId === loop.creationOperationId)
+            throw new AgentMuxError('The original Loop or operation changed. Read its current revision before saving.', 'CONTROL_REQUEST_CONFLICT')
+          context?.signal?.throwIfAborted(); await context?.assertCurrent?.()
+          assertActivation()
+          if (this.require(loopId).revision !== expectedRevision || this.require(loopId).status === 'stopped')
+            throw new AgentMuxError('The original Loop changed during editing.', 'CONTROL_REQUEST_CONFLICT')
+          this.patch(loopId, { revision: expectedRevision + 1, lastMutation: { operationId, action, expectedRevision, requestDigest: digest },
+            creationRequestDigest: loop.creationRequestDigest ?? continuousProgressRequestDigest({ alignmentRevision: loop.taskSource.alignmentRevision, intervalMs: loop.intervalMs }),
+            ...(definition.instruction === undefined ? {} : { goalInstruction: definition.instruction }),
+            ...(definition.intervalMs === undefined ? {} : { intervalMs: definition.intervalMs,
+              ...(loop.status === 'active' && !loop.pendingCompletion ? { nextCheckAt: this.now() + definition.intervalMs } : {}) }) })
+        }
+        await this.persist(loopId)
+        return this.require(loopId)
+      }
+      if (action === 'update') throw new AgentMuxError('Read the original Loop and supply the new interval or instruction.', 'INVALID_CONTROL_REQUEST')
       if (retry) {
         if (loop.lastMutation?.action !== action || loop.lastMutation?.expectedRevision !== expectedRevision) throw new AgentMuxError('This original loop operation has different content.', 'CONTROL_REQUEST_CONFLICT')
         if (action === 'check') { await this.persist(loopId); return this.require(loopId) }
@@ -907,7 +937,10 @@ export class ContinuousProgressLoopManager {
         // Only an explicit original-operation query reads durable evidence.
         // Ordinary polling keeps the live scheduler's current state.
         const records = query.operationId === undefined ? this.list(target) : await this.store.load()
-        return { loops: records.filter(loop => matches(loop) && (query.operationId === undefined ||
+        return { loops: records.filter(loop => !isAgentSchedule(loop) &&
+          (matches(loop) || loop.taskSource?.kind === 'goal' && loop.status !== 'stopped' &&
+           ['hostId','agentSessionId','providerId','workspacePath'].every(key => loop[key as keyof ContinuousProgressTarget] === target[key as keyof ContinuousProgressTarget])) &&
+          (query.operationId === undefined ||
           loop.creationOperationId === query.operationId || loop.lastMutation?.operationId === query.operationId)) }
       }
       context.signal?.throwIfAborted(); await context.assertCurrent?.()
@@ -1385,7 +1418,9 @@ export class ContinuousProgressLoopManager {
           // A pending operation is retried only by explicit resume and keeps its identity.
           // If the observed completion changed, the old claim has no authority to send.
           if (!pending) {
-            let prompt = goalContinuation ?? claim.loop.prompt
+            let prompt = claim.loop.taskSource?.kind === 'goal'
+              ? goalLoopPrompt(claim.loop.taskSource, goalContinuation ?? claim.loop.prompt, claim.loop.goalInstruction)
+              : claim.loop.prompt
             if (goalContinuation && this.goals?.workflowGuidance) {
               const guidance = await this.goals.workflowGuidance(claim.loop.loopId).catch(() =>
                 getAmuxProtocolTemplate('goal-task', 'workflow-budget-unknown'))

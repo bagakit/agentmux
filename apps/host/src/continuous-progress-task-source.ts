@@ -59,6 +59,11 @@ export type GoalProgressRecord = Pick<Demand, 'id' | 'title' | 'description' | '
 export type GoalProgressReader = (goalId: string) => Promise<GoalProgressRecord | null>
 export type GoalProgressDecision = { action: 'continue' | 'pause' | 'stop'; reason: string; continuation?: string; pauseReason?: 'goal-wait' }
 
+export function goalLoopPrompt(source: Extract<ContinuousProgressTaskSource, { kind: 'goal' }>, work: string, instruction?: string): string {
+  return [renderAmuxProtocol('goal-task', 'loop', { goal: source.goalId, revision: String(source.alignmentRevision) }), work,
+    instruction?.length ? 'Additional user instruction:\n' + instruction : ''].filter(Boolean).join('\n\n')
+}
+
 /** Main interprets the original Goal snapshot; this does not live in Core's scheduler. */
 export function decideGoalProgressSource(source: Extract<ContinuousProgressTaskSource, { kind: 'goal' }>, goal: GoalProgressRecord | null | undefined): GoalProgressDecision {
   if (!goal || goal.id !== source.goalId) return { action: 'pause', reason: 'The original Goal is unavailable; its loop and Agent are retained.' }
