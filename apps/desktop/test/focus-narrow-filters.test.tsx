@@ -22,6 +22,7 @@ import { installNativePopover, moteAgent, moteTopics, scratchWorkspace, customMo
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { directoryIdentity, homeZoneId } from '../src/shared/space-addresses'
 import { readPmoTeamsTopicFloatingState, requestPmoTeamsTopicFloatingClose } from '../src/renderer/src/lib/pmo-teams-topic-floating'
+import * as filterMatching from '../src/renderer/src/lib/focus-filters'
 const initial = useAppStore.getState()
 async function fixture() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); window.localStorage.clear(); leaves.mounts = []; leaves.unmounts = []
@@ -46,6 +47,7 @@ async function fixture() {
   const container = document.createElement('div'); document.body.append(container); const root = createRoot(container)
   await act(async () => root.render(createElement(App)))
   await act(async () => { useAppStore.getState().focusRegion(alpha.id, tab.id, 'original-region', 'pointer', 'original-group'); useAppStore.getState().setMainSurface('agents') })
+  await act(async () => { await vi.dynamicImportSettled() })
   expect(container.querySelector('.global-focus-surface')).not.toBeNull()
   const trigger = () => container.querySelector<HTMLButtonElement>('[aria-label="Focus filters"]')!
   const search = () => container.querySelector<HTMLInputElement>('[aria-label="Search contexts"]')!
@@ -71,15 +73,24 @@ async function fixture() {
   } }
 }
 it('actual App uses one shared filter entry, all real projects and four task group counts, without a hidden native select', async () => {
+  const matchState = vi.spyOn(filterMatching, 'focusMatchesState')
+  const alternativeChecks = () => matchState.mock.calls.filter(([, conditions]) => conditions.length === 1).length
   const f=await fixture();try {
     expect(f.trigger()).not.toBeNull(); expect(f.container.querySelectorAll('.focus-filters select')).toHaveLength(0)
+    expect(alternativeChecks()).toBe(0)
     expect(f.container.querySelectorAll('[aria-label="Search contexts"]')).toHaveLength(1); await f.open()
+    expect(alternativeChecks()).toBeGreaterThan(0)
     expect([...f.menu().querySelectorAll('[data-focus-project]')].map(node=>[node.getAttribute('data-focus-project'),node.querySelector('.focus-filter-menu__name')?.textContent])).toEqual([['all','All projects'],[JSON.stringify([f.alpha.hostId,'alpha']),f.alpha.name],[JSON.stringify([f.alpha.hostId,'beta']),'Beta']])
     const counts=[...f.menu().querySelectorAll('[data-focus-state]')].map(node=>[node.querySelector('.focus-filter-menu__name')?.textContent,node.querySelector('.focus-filter-menu__count')?.textContent??null])
     expect(counts).toEqual([['All states',null],['Attention','1'],['Working','2'],['Results','1'],['Idle / Recovery','3'],['Activity unknown','2'],['Needs recovery','1']])
     expect([...f.menu().querySelectorAll('[role="menuitem"]')].map(node => node.textContent)).toEqual(['Clear filters', 'Done'])
     expect(f.menu().querySelectorAll('[aria-checked="true"]')).toHaveLength(3)
     await f.escape(); expect(f.ids()).toEqual(['attention','beta-agent','healthy-lost','idle','offline','results','working'])
+    matchState.mockClear()
+    await f.query('parser')
+    await f.query('')
+    expect(alternativeChecks()).toBe(0)
+    expect(f.ids()).toEqual(['attention','beta-agent','healthy-lost','idle','offline','results','working'])
   } finally {await f.close()}
 })
 it('project and Recovery filters cross original search without hiding interrupted tasks in another directory', async()=>{
