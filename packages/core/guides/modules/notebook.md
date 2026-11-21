@@ -24,11 +24,13 @@ follow relationship. Authorship comes from the trusted caller, never body declar
 
 ## Recall object links
 
-Copy a Note as `amux://recall/NOTE_ID` or a saved block as
-`amux://recall/NOTE_ID/block/BLOCK_ID`. The block may be a card, heading or paragraph.
-Previously copied Note and card links still resolve to the original address.
-Open either link with `amux app focus --recall URI`, or read its original Markdown
-with `notebook inspect --note NOTE_ID --content`. A link grants no access and
-does not change the original file or send input.
+Copy a Note as `amux://recall/NOTE_ID?library=LIBRARY_ID` or a saved block as
+`amux://recall/NOTE_ID/block/BLOCK_ID?library=LIBRARY_ID`. Read the original `libraryId`
+with `notebook ls --with-library`. Open a scoped link with `amux app focus --recall URI` or read the
+same library through `notebook inspect --library LIBRARY_ID --note NOTE_ID --content`.
+For a local read in the explicitly selected library, use `notebook inspect --note NOTE_ID --content`.
+An older link without a library needs a new copy from the confirmed original library.
+If the original library is unavailable, select it or access its authorized Host first.
+A link grants no access and does not change the original file or send input.
 
 [note editing](../shared/note-editing.md "amux:include")

@@ -10,7 +10,7 @@ Note codec 和 Survey Recall 预览共用顶层卡片边界判定。Note 编辑�
 
 
 
-复制地址使用 Core 的对象链接编码。打开链接经 Desktop 的公共导航和 Notebook 的原文件读取确认身份。Note 块在原编辑面完成定位后，才确认块可见。复制块链接时回读原 Note 核对已保存的地址；原文修改及写入仍沿 Files owner。
+分享使用 [Core 对象链接编码](../specs/amux-protocol.md#对象链接)。Notebook 从同一持久根读取库身份和目录快照。CLI 与 Desktop 在读取正文前核对请求的库，再用该快照匹配原文件。复制时观察原文件及已保存的地址。打开时在选定工作面的准确原文件内确认块已经可见，回执携带对应的库、Note 和可选块身份。原文修改及写入沿 Files owner。
 
 ## 文件会话
 

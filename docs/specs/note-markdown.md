@@ -9,7 +9,7 @@
 ## 正文和身份
 
 `.note.md` 是唯一持久正文，编辑树只在内存中存在。普通无身份头的 `.md` 沿普通 Markdown 文件处理。
-身份头保存稳定 Note ID 和可读页名 `title`；路径和显示名称不代替身份。`title` 是持久页名事实，Notebook 目录中的标题是投影。
+身份头保存稳定 Note ID 和可读页名 `title`；路径和显示名称不代替身份。`title` 是持久页名事实，Notebook 目录中的标题是投影。Note ID 在原 Notes 库内唯一，块 ID 在原 Note 内唯一。库身份由 Notebook 持久根持有，随原库迁移和完整副本保留。新配置可以从初始 Notes 目录采用完整副本，已有配置的目录搬迁继续由原库处理。单独复制 Markdown 时可按普通文件阅读和编辑。对外分享及原库校验归 [AMUX 对象链接](amux-protocol.md#对象链接)。
 
 ```md
 ---

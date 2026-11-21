@@ -96,6 +96,8 @@
 
 Note 使用同一组 `file.read/write/create`，经共享的 [NoteFileWriter](../../apps/host/src/note-file-writer.ts) 读写 `.note.md`。正文、稳定块／引用和可信作者的边界见 [Note Markdown](note-markdown.md)。`notebook.inspect --content` 与 GUI 的 `notebook:content` 经 [NotebookObservationOwner](../../apps/host/src/notebook-observation-owner.ts) 观察同一已保存正文与修订绑定的元数据，`notebook.graph/resolve` 从正文派生关系。[NotebookStore](../../packages/core/src/notebook-store.ts) 以笔记库本地文件持有目录、关注、操作历史和块归因，存储机制见 [Note Markdown](note-markdown.md#元数据与公共消费)。`notebook.inspect` 同时公开 NotesStorage 的 `resourceChanges` 与 `conversionIssues`，供消费者确认同一 Note 的位置与部分转换问题。
 
+Recall 对象链接的库身份来自同一 [NotebookStore](../../packages/core/src/notebook-store.ts)，CLI 和 Desktop 共用[原库校验及对象链接合同](amux-protocol.md#对象链接)。
+
 Zone 文件的已保存正文与修订保存由[文件类型与严格 codec](../../packages/core/src/public-rpc-files.ts)公开。`file read`／`file write` CLI → 公共服务 → Host 注入的 [FileReadOwner](../../apps/host/src/file-read-owner.ts) 解析 Zone 与资源，再委托[普通文件 IO](../../apps/host/src/ordinary-files.ts)；Desktop 的 [WorkspaceFiles](../../apps/desktop/src/main/workspace-files.ts) 消费同一受限本地实现并提供宿主适配。结果保留完整的 revision、Host／Workspace／Zone 与读取状态；观察未知不冒充文件不存在，也不另建内存存储。
 
 - `file.write` 只保存已有的文本文件，要求完整 revision。结果为 `written`、`conflict`、`error` 或 `unknown`；未知时先读同一文件核对，不自动再写。
