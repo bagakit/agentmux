@@ -222,6 +222,17 @@ function storageFailure(stage: string, cause: unknown,
   return error
 }
 
+function firstControlledAppendFailure(error: unknown): unknown {
+  if (error instanceof MessageJournalStorageError && error.storageFailure?.stage === 'append' &&
+      error.storageFailure.transactionOutcome === 'not_committed' &&
+      (storageCapacityFailure(error) || error.storageFailure.sqlitePrimaryCode === 14)) {
+    return new AgentMuxError('Storage blocked the first save of this original input. Its dispatch was not attempted.',
+      'AGENT_INPUT_INTAKE_RETRYABLE', error.detail, { disposition: 'not_applied', confirmedInputBytes: 0 },
+      error.logId, undefined, error.storageFailure)
+  }
+  return error
+}
+
 function sameEnvelope(left: AgentMuxMessageEnvelope, right: AgentMuxMessageEnvelope): boolean {
   const comparable = (value: AgentMuxMessageEnvelope): Omit<AgentMuxMessageEnvelope, 'operationId' | 'createdAt'> => {
     const { operationId: _operationId, createdAt: _createdAt, ...rest } = value
@@ -1032,13 +1043,7 @@ export class DurableAgentMuxMessageQueue {
       // needs confirmation before any observer can use this row to dispatch.
       if (selected && error instanceof MessageJournalStorageError && error.storageFailure?.transactionOutcome === 'committed')
         onUnconfirmedCommit?.(selected)
-      if (firstAppendFailed && error instanceof AgentMuxError && error.storageFailure?.stage === 'append' &&
-          error.storageFailure.transactionOutcome === 'not_committed' &&
-          (storageCapacityFailure(error) || error.storageFailure.sqlitePrimaryCode === 14)) {
-        throw new AgentMuxError('Storage blocked the first save of this original input. Its dispatch was not attempted.',
-          'AGENT_INPUT_INTAKE_RETRYABLE', error.detail, { disposition: 'not_applied', confirmedInputBytes: 0 },
-          error.logId, undefined, error.storageFailure)
-      }
+      if (firstAppendFailed) throw firstControlledAppendFailure(error)
       throw error
     }
   }
@@ -1616,7 +1621,10 @@ export class DurableAgentMuxMessageQueue {
   }
 
   async append(input: AgentMuxMessageAppendInput, newMessage?: { deliveryMode?: 'reference' | 'outbox'; inboxOnly?: true; provenance?: AgentMuxMessageProvenance; reauthorize?: () => Promise<void>; admissionIntent?: AgentPromptAdmissionIntent; inputEnvironment?: AgentInputJournalIntent['environment']; originalClaimAbsent?: () => Promise<boolean>;
-    conversationKind?: import('./ingress-contract.js').ConnectionIngressMessage['conversationKind']; moteReply?: import('./mote/chat-contract.js').MoteChatReplyReference }): Promise<AgentMuxMessageReceipt> {
+    conversationKind?: import('./ingress-contract.js').ConnectionIngressMessage['conversationKind']; moteReply?: import('./mote/chat-contract.js').MoteChatReplyReference;
+    requestSignal?: AbortSignal; onUnconfirmedControlledCommit?: (receipt: AgentMuxMessageReceipt) => void }): Promise<AgentMuxMessageReceipt> {
+    let selected: AgentMuxMessageReceipt | undefined
+    let firstAppendFailed = false
     return this.withLock(async () => {
       const messageId = input.messageId ?? mintObjectId()
       if (input.execution !== undefined && input.execution !== 'default' && input.execution !== 'immediate') throw new AgentMuxError('Message execution is invalid.', 'INVALID_CONTROL_REQUEST')
@@ -1638,13 +1646,13 @@ export class DurableAgentMuxMessageQueue {
         await newMessage?.reauthorize?.()
         const existing = this.message(existingId)!
         if (!sameEnvelope(existing.envelope, envelope) || (existing.execution ?? 'default') !== execution || !sameOrigin(existing)) throw new AgentMuxError('Message operation already names another envelope, execution or source.', 'MESSAGE_ID_CONFLICT')
-        return this.receipt(existing)
+        return selected = this.receipt(existing)
       }
       const existing = this.message(messageId)
       if (existing) {
         await newMessage?.reauthorize?.()
         if (!sameEnvelope(existing.envelope, envelope) || (existing.execution ?? 'default') !== execution || !sameOrigin(existing)) throw new AgentMuxError('Message id already names another envelope, execution or source.', 'MESSAGE_ID_CONFLICT')
-        return this.receipt(existing)
+        return selected = this.receipt(existing)
       }
       if (envelope.recipientSessionId && envelope.recipientRunId && !newMessage?.inboxOnly && newMessage?.deliveryMode !== 'outbox')
         await this.assertNewInputRun?.(envelope.recipientSessionId, envelope.recipientRunId)
@@ -1657,22 +1665,32 @@ export class DurableAgentMuxMessageQueue {
         ...(newMessage?.provenance === undefined ? {} : { provenance: parseMessageProvenance(newMessage.provenance) }),
         ...(frozenIntent === undefined ? {} : { admissionIntent: frozenIntent }),
         ...(sourceChannel === undefined ? {} : { sourceChannel }), ...(sourceDevice === undefined ? {} : { sourceDevice }) }
+      const environment = newMessage?.inputEnvironment
+      const claimsAbsent = environment !== undefined && (!newMessage?.originalClaimAbsent || await newMessage.originalClaimAbsent())
       await newMessage?.reauthorize?.()
-      await this.appendRecord(record)
-      if (newMessage?.inputEnvironment !== undefined && (!newMessage.originalClaimAbsent || await newMessage.originalClaimAbsent())) {
-        if (!frozenIntent || frozenIntent.kind === 'exact-condition' || execution !== 'immediate' || !envelope.recipientSessionId || !envelope.recipientRunId) {
-          throw new AgentMuxError('Controlled message requires its explicit original direct intent.', 'INVALID_AGENT_INPUT_CONTROL')
+      newMessage?.requestSignal?.throwIfAborted()
+      try {
+        await this.appendRecord(record)
+        if (claimsAbsent) {
+          if (!frozenIntent || frozenIntent.kind === 'exact-condition' || execution !== 'immediate' || !envelope.recipientSessionId || !envelope.recipientRunId) {
+            throw new AgentMuxError('Controlled message requires its explicit original direct intent.', 'INVALID_AGENT_INPUT_CONTROL')
+          }
+          const key = { kind: 'message' as const, agentSessionId: envelope.recipientSessionId, expectedRun: { runId: envelope.recipientRunId }, messageId }
+          this.input(key) // Also verifies producer ownership for a read-only original submission.
+          if (!this.db.prepare('SELECT 1 FROM input_intents WHERE input_id=?').get(agentInputJournalKey(key))) await this.appendRecord({ kind: 'input-intent', sequence: this.nextSequence, at: envelope.createdAt,
+            intent: { key, admissionIntent: frozenIntent, execution: 'immediate', environment: structuredClone(environment!),
+              source: { kind: 'message', messageId, originalControlOperationId: envelope.operationId,
+                ...(envelope.sender.kind === 'external' ? prepareMessageInputRepresentation(envelope, newMessage?.conversationKind, newMessage?.moteReply)
+                  : envelope.channelQuote ? { promptWire: renderAgentMuxMessageEnvelope(envelope) } : {}) } } })
         }
-        const key = { kind: 'message' as const, agentSessionId: envelope.recipientSessionId, expectedRun: { runId: envelope.recipientRunId }, messageId }
-        this.input(key) // Also verifies producer ownership for a read-only original submission.
-        if (!this.db.prepare('SELECT 1 FROM input_intents WHERE input_id=?').get(agentInputJournalKey(key))) await this.appendRecord({ kind: 'input-intent', sequence: this.nextSequence, at: envelope.createdAt,
-          intent: { key, admissionIntent: frozenIntent, execution: 'immediate', environment: structuredClone(newMessage.inputEnvironment),
-            source: { kind: 'message', messageId, originalControlOperationId: envelope.operationId,
-              ...(envelope.sender.kind === 'external' ? prepareMessageInputRepresentation(envelope, newMessage.conversationKind, newMessage.moteReply)
-                : envelope.channelQuote ? { promptWire: renderAgentMuxMessageEnvelope(envelope) } : {}) } } })
-      }
-      return this.receipt(this.message(messageId)!)
-    }, true)
+      } catch (error) { firstAppendFailed = claimsAbsent && Boolean(newMessage?.originalClaimAbsent); throw error }
+      return selected = this.receipt(this.message(messageId)!)
+    }, true, { ...(newMessage?.requestSignal ? { signal: newMessage.requestSignal } : {}) }).catch(error => {
+      if (selected?.input && error instanceof MessageJournalStorageError && error.storageFailure?.transactionOutcome === 'committed')
+        newMessage?.onUnconfirmedControlledCommit?.(selected)
+      if (firstAppendFailed) throw firstControlledAppendFailure(error)
+      throw error
+    })
   }
 
   async recordDelivery(messageId: string, state: Exclude<AgentDeliveryState, 'queued'>, at = Date.now(), reason?: string): Promise<AgentMuxMessageReceipt> {

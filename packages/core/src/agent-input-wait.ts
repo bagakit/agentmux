@@ -22,6 +22,8 @@ export type AgentInputCallContext = Readonly<{
   /** Accepted-input owner only: retain the exact live invocation's restrict-only author checks.
    * This function and its release handle never cross the wire or enter the journal. */
   retainAcceptedInputAuthority?(key: AgentPromptInputKey): Promise<{ assertCurrent(): Promise<void>; release(): void }>
+  /** Host adapter only. Receives the original confirmed append without a second journal transaction. */
+  onMessageReceipt?(receipt: import('./agent-global-message-queue.js').AgentMuxMessageReceipt): void
   /** Automatic producers may forbid steering; this restriction grants no input authority. */
   nativeIdleOnly?: true
   /** An explicitly prioritized background message, ordered before unclaimed background inputs only. */

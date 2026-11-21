@@ -182,10 +182,11 @@ import { classifySelfViewFailure } from './agent-self-context.js'
 import { resolveAgentSessionId } from './agent-session-id.js'
 import { readAgentRoleBindings, registerAgentRole, resolveAgentRole } from './agent-role-directory.js'
 import { DurableAgentMuxMessageQueue, readRoutedInputMailbox, appendGlobalMessage, prepareGlobalMessagePrompt, recordGlobalMessageDelivery,
-  recordGlobalMessageDeliveryIssue } from './agent-global-message-queue.js'
+  recordGlobalMessageDeliveryIssue, type AgentMuxMessageReceipt } from './agent-global-message-queue.js'
 import { assertAgentMessageRouteIntent, type AgentMessageRoute } from './agent-message-route.js'
 import { optionalInputEpoch, agentPromptCondition, agentPromptNotApplied, validateAgentPromptCondition, validateAgentPromptInputKey, validateAgentPromptAdmissionIntent } from './agent-prompt-condition.js'
 import { AGENT_INPUT_SUBMIT_FIELDS, agentInputGuidance, parseAgentInputSubmit } from './agent-input-submit.js'
+import { createInputIntakeRetry, type InputIntakeRead } from './agent-input-storage.js'
 import { parseAgentInputChangesRead, parseAgentInputChangesPage } from './agent-input-changes.js'
 import { parseAgentInputMailboxRead } from './agent-input-mailbox.js'
 import { agentInputDeliveryKey, validateAgentInputControlId, validateAgentInputWaitRef, type AgentInputSubmissionReceipt, type AgentInputCallContext } from './agent-input-wait.js'
@@ -855,7 +856,7 @@ export class AgentMuxRpcService {
     // A remote Store keeps its local Host facts. The configured Host ID is only our route.
     return (await client.readAgentSessions()).filter(session => session.hostId === (client.forwardRpc ? 'local' : hostId))
   }
-  private async owner(id: string, exactOnly = false, hostId?: string) {
+  private async owner(id: string, exactOnly = false, hostId?: string, read: InputIntakeRead = operation => operation()) {
     const clients = (await this.clients()).filter(scope => hostId === undefined || scope.hostId === hostId)
     const known = clients.filter(({ client }) => {
       if (this.endpointUnverified(client)) return false
@@ -869,7 +870,7 @@ export class AgentMuxRpcService {
     const scopes = known.length === 1 ? known : clients
     const exact = await Promise.allSettled(scopes.map(async scope => {
       if (this.endpointUnverified(scope.client)) throw new AgentMuxError('The exact Session owner is unverified.', 'RUNTIME_UNAVAILABLE')
-      const session = await scope.client.readAgentSession(id)
+      const session = await read(() => scope.client.readAgentSession(id))
       if (!session) return null
       if (session.agentSessionId !== id || session.hostId !== (scope.client.forwardRpc ? 'local' : scope.hostId)) throw new AgentMuxError(
         'Exact Session metadata belongs to another identity or semantic Host.', 'AGENT_SESSION_STORE_READ_UNCONFIRMED')
@@ -4416,7 +4417,8 @@ export class AgentMuxRpcService {
       case 'agent.input.submit': {
         if (context.caller !== undefined) throw new AgentMuxError('Managed Agents must use agent.send for cross-Session input; agent.input.submit cannot impersonate a local prompt author.', 'MANAGED_AGENT_PROMPT_FORBIDDEN')
         if (!context.principal || !['user', 'device'].includes(context.principal.kind)) throw new AgentMuxError('Prompt intake requires its transport-approved local user or device. No input was submitted.', 'CONTROL_PERMISSION_DENIED')
-        const input = parseAgentInputSubmit(p), scope = await this.owner(input.agentSessionId)
+        const input = parseAgentInputSubmit(p)
+        const scope = await this.owner(input.agentSessionId, true, undefined, input.admissionIntent ? createInputIntakeRetry(context.signal) : undefined)
         if (scope.agentSessionId !== input.agentSessionId) throw new AgentMuxError('Prompt intake requires the exact original Session ID.', 'INVALID_AGENT_PROMPT')
         result = await this.submitInputAt(scope,input,context)
         break
@@ -5399,6 +5401,8 @@ export class AgentMuxRpcService {
     const messageId = p.messageId === undefined ? 'message-' + createHash('sha256').update(operationId).digest('hex') : rpcString(p.messageId, 'Message ID')
     if (p.execution !== undefined && p.execution !== 'default' && p.execution !== 'immediate') throw new AgentMuxError('Prompt execution is invalid.', 'INVALID_CONTROL_REQUEST')
     const execution = p.execution ?? 'default'
+    const read: InputIntakeRead = execution === 'immediate' && (target.hostId === undefined || target.hostId === 'local')
+      ? createInputIntakeRetry(context.signal) : operation => operation()
     const threadId = p.threadId === undefined ? messageId : rpcString(p.threadId, 'Thread ID')
     const correlationId = p.correlationId === undefined ? messageId : rpcString(p.correlationId, 'Correlation ID')
     const replyTo = p.replyTo === undefined ? null : rpcString(p.replyTo, 'Reply message ID')
@@ -5408,7 +5412,7 @@ export class AgentMuxRpcService {
       threadId, correlationId, replyTo, ...(p.recipientInputEpoch===undefined?{}:{recipientInputEpoch:p.recipientInputEpoch}),
       admissionIntent: addressed ?? null, application: p.application === undefined ? null : parseMessageApplication(p.application) })).digest('hex')
     const routes = await this.messageRouteJournal()
-    const routed = await routes.readMessageRoute(operationId, messageId)
+    const routed = await read(() => routes.readMessageRoute(operationId, messageId))
     if (routed) {
       assertRuntime(routed.runtimeId)
       assertAgentMessageRouteIntent(routed, { messageId, intentDigest, target: target as AgentMuxRpcParams<'agent.send'>['target'] })
@@ -5421,8 +5425,8 @@ export class AgentMuxRpcService {
     const local = (await this.clients()).filter(scope => scope.hostId === 'local')
     const journal = local.length === 1 && (!caller || caller.client === local[0]!.client)
       ? new DurableAgentMuxMessageQueue(local[0]!.client.agentMessageQueuePath()) : null
-    const original = journal ? await journal.readByOperationId(operationId) ??
-      (p.messageId === undefined ? null : await journal.readByMessageId(messageId)) : null
+    const original = journal ? await read(async () => await journal.readByOperationId(operationId) ??
+      (p.messageId === undefined ? null : await journal.readByMessageId(messageId))) : null
     if (expectedRun && original) {
       const originalRunId = original.envelope.recipientRunId ?? original.promptCondition?.expectedRun.runId ??
         (original.admissionIntent && original.admissionIntent.kind !== 'exact-condition' ? original.admissionIntent.expectedRun.runId : undefined)
@@ -5430,16 +5434,22 @@ export class AgentMuxRpcService {
       if (originalRunId !== expectedRun.runId) throw new AgentMuxError('Expected Run does not match this original message. Its identity and body are retained.', 'MESSAGE_RECIPIENT_MISMATCH')
     }
     let recipientId: string
+    let exactOwner: Awaited<ReturnType<AgentMuxRpcService['owner']>> | undefined
     if (original) {
       if (!['self', 'agent-session', 'region', 'tab'].includes(String(target.kind)) || !original.envelope.recipientSessionId) throw new AgentMuxError('The original message target is unconfirmed.', 'MESSAGE_RECIPIENT_MISMATCH')
-      rpcRecord(target, target.kind === 'self' ? ['kind'] : ['kind', target.kind === 'agent-session' ? 'agentSessionId' : target.kind === 'region' ? 'regionId' : 'tabId'])
-      if (target.kind === 'agent-session' && (await this.owner(rpcString(target.agentSessionId, 'Recipient Session ID'))).agentSessionId !== original.envelope.recipientSessionId ||
+      const localHost = execution === 'immediate' && target.kind === 'agent-session' && target.hostId === 'local' ? 'local' : undefined
+      rpcRecord(target, target.kind === 'self' ? ['kind'] : ['kind', target.kind === 'agent-session' ? 'agentSessionId' : target.kind === 'region' ? 'regionId' : 'tabId', ...(localHost ? ['hostId'] : [])])
+      const selected = target.kind === 'agent-session' ? await this.owner(rpcString(target.agentSessionId, 'Recipient Session ID'), false, localHost, read) : undefined
+      if (selected && selected.agentSessionId !== original.envelope.recipientSessionId ||
           target.kind === 'self' && this.requireCaller(caller).agentSessionId !== original.envelope.recipientSessionId) throw new AgentMuxError('This operation already names another original recipient.', 'MESSAGE_RECIPIENT_MISMATCH')
+      if (execution === 'immediate') exactOwner = selected
       recipientId = original.envelope.recipientSessionId
     } else if (target.kind === 'self') { rpcRecord(target, ['kind']); recipientId = this.requireCaller(caller).agentSessionId }
     else if (target.kind === 'agent-session') {
       rpcRecord(target, ['kind', 'agentSessionId', 'hostId'])
-      recipientId = (await this.owner(rpcString(target.agentSessionId, 'Recipient Session ID'), false, target.hostId === undefined ? undefined : rpcString(target.hostId, 'Recipient Host'))).agentSessionId
+      const selected = await this.owner(rpcString(target.agentSessionId, 'Recipient Session ID'), false, target.hostId === undefined ? undefined : rpcString(target.hostId, 'Recipient Host'), read)
+      if (execution === 'immediate' && (target.hostId === undefined || target.hostId === 'local')) exactOwner = selected
+      recipientId = selected.agentSessionId
     } else if (target.kind === 'region' || target.kind === 'tab') {
       rpcRecord(target, ['kind', target.kind === 'region' ? 'regionId' : 'tabId'])
       const regions = await (async () => {
@@ -5460,7 +5470,7 @@ export class AgentMuxRpcService {
         candidates.length ? 'MESSAGE_TARGET_NOT_UNIQUE' : 'MESSAGE_TARGET_NOT_AGENT'), { candidates })
       recipientId = candidates[0]!.agentSessionId
     } else throw new AgentMuxError('Message target is invalid.', 'INVALID_CONTROL_REQUEST')
-    const recipientOwner = await this.owner(recipientId, false, target.kind === 'agent-session' && target.hostId !== undefined ? rpcString(target.hostId, 'Recipient Host') : undefined)
+    const recipientOwner = exactOwner ?? await this.owner(recipientId, false, target.kind === 'agent-session' && target.hostId !== undefined ? rpcString(target.hostId, 'Recipient Host') : undefined, read)
     if (expectedRuntimeId !== undefined)
       assertRuntime(original?.envelope.recipientRuntimeId ?? await this.agentOwnerRuntimeId(recipientOwner.client))
     if (recipientOwner.client.forwardRpc || recipientOwner.hostId === 'local' && this.ports.callOriginalCore) {
@@ -5493,7 +5503,7 @@ export class AgentMuxRpcService {
       if (expectedRun && expectedRun.runId !== route.expectedRun.runId) throw new AgentMuxError('Expected Run conflicts with the first concurrent message route.', 'MESSAGE_RECIPIENT_MISMATCH')
       return await this.forwardMessageRoute(route, p, caller, context, recipientAuthority)
     }
-    const durable = await recipientOwner.client.readAgentSession(recipientId)
+    const durable = execution === 'immediate' ? recipientOwner.session : await recipientOwner.client.readAgentSession(recipientId)
     if (!durable) throw new AgentMuxError('Recipient Session is no longer retained.', 'UNKNOWN_AGENT_SESSION')
     if (expectedRun && !original && durable.run.runId !== expectedRun.runId) throw new AgentMuxError(
       'Expected Run does not match the current retained recipient Run. No new message was saved or submitted.', 'MESSAGE_RECIPIENT_MISMATCH')
@@ -5502,7 +5512,8 @@ export class AgentMuxRpcService {
     if (referenceIntake && terminalManual) throw new AgentMuxError(
       'The original Inbox intake cannot be changed into direct input. Use message.notify for its retained references.',
       'AGENT_PROMPT_OPERATION_CONFLICT', undefined, { disposition: 'not_applied', confirmedInputBytes: 0 })
-    const directIntent = addressed ?? { kind: 'manual-actor' as const, expectedRun: { ...durable.run },...optionalInputEpoch(p.recipientInputEpoch) }
+    const originalControlled = original?.admissionIntent?.kind !== 'exact-condition' ? original?.admissionIntent : undefined
+    const directIntent = originalControlled ?? addressed ?? { kind: 'manual-actor' as const, expectedRun: { ...durable.run },...optionalInputEpoch(p.recipientInputEpoch) }
     if (original?.admissionIntent && addressed && !isDeepStrictEqual(original.admissionIntent, addressed)) throw new AgentMuxError('The original native target cannot be changed by a retry.', 'AGENT_PROMPT_OPERATION_CONFLICT')
     // A new direct producer saves its exact durable target before requiring a
     // Runtime connection. Catalog selects a contract, never Native readiness.
@@ -5534,20 +5545,23 @@ export class AgentMuxRpcService {
         caller: { agentSessionId: caller!.agentSessionId, capability: caller!.capability } })
       return current?.notification ? { ...saved, notification: current.notification } : saved
     }
-    const historical = terminalManual ? await recipientOwner.client.inspectAgentPromptSubmission({ kind: 'message', agentSessionId: recipientId,
-      expectedRun: recipient.run, messageId }) : null
-    if (terminalManual && !original && !historical) {
-      // New manual intake is a Core capability, independent of presentation. The
-      // same SDK owner serializes firstsave with Session input admission; a
-      // Renderer roundtrip must not append a second producer before that owner.
+    const historical = terminalManual && !original ? await read(() => recipientOwner.client.inspectAgentPromptSubmission({ kind: 'message', agentSessionId: recipientId,
+      expectedRun: recipient.run, messageId })) : null
+    if (terminalManual && (originalControlled || !original && !historical)) {
+      // The original Core supplies the append acknowledgement it already owns.
+      let saved: Omit<AgentMuxMessageReceipt, 'input'> | undefined
       const inputReceipt = await recipientOwner.client.submitAgentMessage({ agentSessionId: recipientId,
         envelope: { ...envelope, messageId, schema: 'agentmux.a2a.v1' }, admissionIntent: directIntent, execution: 'immediate',
-        sourceChannel, ...(sourceDevice ? { sourceDevice } : {}), ...(caller ? { caller: { agentSessionId: caller.agentSessionId, capability: caller.capability } } : {}) }, this.inputCallContext(context))
-      const { input: _internal, ...saved } = await appendGlobalMessage({ ...envelope, messageId, execution, sourceChannel,
-        ...(sourceDevice ? { sourceDevice } : {}) }, queuePath, { admissionIntent: directIntent })
-      const currentReceipt = inputReceipt ? await recipientOwner.client.inspectAgentInput({ key: inputReceipt.key },
-        caller ? { agentSessionId: caller.agentSessionId, capability: caller.capability } : undefined) : undefined
-      return { ...saved, ...(currentReceipt ? { inputReceipt: currentReceipt } : {}) }
+        sourceChannel, ...(sourceDevice ? { sourceDevice } : {}), ...(caller ? { caller: { agentSessionId: caller.agentSessionId, capability: caller.capability } } : {}) }, {
+        ...this.inputCallContext(context),
+        onMessageReceipt: ({ input: _internal, ...receipt }) => { saved = receipt }
+      })
+      if (!saved && inputReceipt?.persistence === 'observed') throw new AgentMuxError(
+        'The original message is readable and Core is confirming its durability. Inspect this operation for its outcome.', 'AGENT_INPUT_PERSISTENCE_UNCONFIRMED',
+        JSON.stringify({ operationId: inputReceipt.originalControlOperationId ?? operationId, messageId, key: inputReceipt.key, ref: inputReceipt.ref, persistence: inputReceipt.persistence, status: inputReceipt.status }),
+        { disposition: 'unknown', confirmedInputBytes: null })
+      if (!saved || !inputReceipt) throw new AgentMuxError('The original controlled message acknowledgement is unconfirmed. Inspect the original input.', 'AGENT_PROMPT_INPUT_UNCONFIRMED')
+      return { ...saved, inputReceipt }
     }
     if (!recipientOwner.client.appendAgentMessage) throw new AgentMuxError(
       'The original Core message admission is unavailable. No new input was saved.', 'CONTROL_UNAVAILABLE')
