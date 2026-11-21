@@ -46,7 +46,10 @@ For the original initial Main of a newly prepared local Mote, combine
 The selected Executor starts the Agent and becomes the saved default when unset.
 Core advances the original Main setup and includes File Base initialization in the
 first Takeover task. Inspect the original space operation and Main setup after an
-uncertain result. Continue with the original inputs and the same operation ID.
+uncertain result. `bindingNext: advance` allows continuing the same operation
+with its original inputs. `inspect` means the Files effect still needs checking.
+`settings` leaves the created Agent available and directs a separate decision
+to the current Mote settings. Inspection does not submit a File write.
 The Main setup receipt marks the initial Takeover and keeps its frozen task and
 context at the original owner. Cancel using the complete original request with
 its Main intent. A confirmed cancellation prevents any Main binding not yet
