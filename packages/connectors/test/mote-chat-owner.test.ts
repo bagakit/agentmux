@@ -360,6 +360,11 @@ it('reads the original scoped group Sessions independently of directory metadata
   const history = await f.host.history({ target, conversationKind: 'group', group }, context)
   expect(history.generations.map(item => item.generationId)).toEqual(['current', 'earlier'])
   expect(metadata).not.toHaveBeenCalled()
+
+  const agentContext = { actor: { kind: 'agent' as const, id: 'earlier' }, agentHostId: 'local' }
+  const agentHistory = await f.host.history({ target, conversationKind: 'group' }, agentContext)
+  expect(agentHistory).toEqual(history)
+  expect(metadata).not.toHaveBeenCalled()
   expect(f.agents.prepare).not.toHaveBeenCalled()
 })
 
