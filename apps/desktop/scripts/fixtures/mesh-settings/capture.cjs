@@ -17,6 +17,23 @@ app.whenReady().then(async()=>{try{
  }
  const paint=async()=>{await evaluate('document.fonts.ready');await delay(400)}
  const frame=async name=>{await paint();const file=name+'.png';await fs.writeFile(path.join(output,file),(await window.webContents.capturePage()).toPNG());receipt.frames.push(file)}
+ if (scenario === '--mesh-device-pairing') {
+   await window.loadURL(url + '?scenario=mesh-device-pairing')
+   for (let i = 0; i < 120 && !await evaluate("document.querySelector('.mesh-devices-action')?.checkVisibility()"); i++) await delay(50)
+   await evaluate("document.querySelector('.mesh-devices-action').click()")
+   const paired = "document.querySelector('[data-cluster-host=studio]')?.textContent"
+   const ready = `${paired}?.includes('Relay verified') && ${paired}?.includes('Resources unavailable')`
+   for (let i = 0; i < 120 && !await evaluate(ready); i++) await delay(50)
+   assert.equal(await evaluate(ready), true)
+   assert.equal(await evaluate("document.querySelectorAll('.cluster-machine').length"), 3)
+   assert.equal(await evaluate("document.querySelector('[data-cluster-page=devices]').textContent.includes('Identity unconfirmed')"), true)
+   await frame('device-pairing-wide-dark')
+   window.setContentSize(530, 900)
+   await evaluate("meshFixture.theme('light')")
+   await frame('device-pairing-narrow-light')
+   receipt.passed = true
+   return
+ }
  if (scenario === '--mesh-device-directory') {
    await window.loadURL(url + '?scenario=mesh-device-directory')
    for (let i = 0; i < 120 && !await evaluate("document.querySelector('.mesh-devices-action')?.checkVisibility()"); i++) await delay(50)

@@ -5,9 +5,12 @@ import { access, mkdir, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { NodeResources } from '@agentmux/core/node-publishing'
 import type { HostRouteEdge } from '@agentmux/core/host-route'
+import { connectionOfferUrl } from '@agentmux/relay/offer'
 import { api } from '../src/renderer/src/lib/api.js'
 import { ClusterMachinesPane } from '../src/renderer/src/components/settings/ClusterMachinesPane.js'
+import { DevicesSettingsPane } from '../src/renderer/src/components/settings/DevicesSettingsPane.js'
 import { nodeTrendPoints } from '../src/renderer/src/components/settings/node-resource-view.js'
+import type { AppConfig } from '../src/shared/contracts.js'
 import { useAppStore } from '../src/renderer/src/store.js'
 import { clusterResourceFixture } from './helpers/cluster-resource-fixture.js'
 
@@ -29,7 +32,8 @@ afterEach(async ({ task }) => {
   const processes = pids.splice(0).map(pid => ({ pid, exited: !alive(pid) }))
   if (rootFacts.some(root => !root.absent) || processes.some(process => !process.exited)) errors.push(Error('Private Cluster resource processes remain'))
   await mkdir(directory, { recursive: true })
-  const receipt = task.name.startsWith('shows') ? 'opening-diagnostics-consumer.json' : task.name.startsWith('rejects')
+  const receipt = task.name.startsWith('Devices verifies') ? 'device-identity-consumer.json'
+    : task.name.startsWith('shows') ? 'opening-diagnostics-consumer.json' : task.name.startsWith('rejects')
     ? 'foreign-consumer.json' : task.name.startsWith('Relay') ? 'relay-consumer.json' : 'resources-consumer.json'
   await writeFile(join(directory, receipt), JSON.stringify({ test: task.name, facts: facts.splice(0), cleanup: { roots: rootFacts, processes, errors: errors.map(String) } }, null, 2) + '\n')
   if (errors.length) throw new AggregateError(errors, 'Private Cluster resource cleanup')
@@ -186,6 +190,59 @@ it('confirms the original Runtime from a single saved device link without probin
   expect(read).not.toHaveBeenCalled()
 })
 
+it('Devices verifies saved pairing before grouping with its unreachable SSH Host and preserves the binding offline', async () => {
+  const offer = { v: 2 as const, serverId: 'unlabeled-endpoint', daemonPublicKeyB64: 'Hx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8=',
+    relay: { endpoint: 'gateway.example', useTls: true } }
+  const link = connectionOfferUrl('https://gateway.example', offer)
+  const node = { runtimeId: 'original-runtime', ownerInstanceId: 'original-instance', alias: 'paired-device' }
+  const saved = useAppStore.getState().meshDeviceLinks
+  cleanup.push(() => useAppStore.setState({ meshDeviceLinks: saved }))
+  useAppStore.setState({ meshDeviceLinks: { draft: '', saved: [link] } })
+  const config = { hosts: [{ id: 'ssh-device', kind: 'ssh', label: 'Saved Mac mini', hostname: 'mini.local', runtimeId: node.runtimeId }] } as AppConfig
+  vi.spyOn(api.hostRoutes, 'call').mockResolvedValue({ edges: [] } as never)
+  vi.spyOn(api.nodePublishing, 'owner').mockRejectedValue(Error('SSH unavailable'))
+  vi.spyOn(api.nodePublishing, 'call').mockRejectedValue(Error('SSH unavailable'))
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  const location = vi.spyOn(api.nodePublishing, 'deviceLocation').mockImplementation(async (_link, _signal, intent) => {
+    if (intent !== 'verify-pairing') return null
+    await pending
+    return { node, location: null }
+  })
+  const open = vi.spyOn(api.ui, 'openMeshDevice').mockResolvedValue({ runtimeId: node.runtimeId, link, candidate: 1 })
+  const show = (active: boolean) => act(async () => root.render(createElement(DevicesSettingsPane, {
+    config, active, onClose: vi.fn(), onNavigate: vi.fn(),
+  })))
+  await show(false)
+  expect(location).not.toHaveBeenCalled()
+  await show(true)
+  expect(location).toHaveBeenCalledExactlyOnceWith(link, expect.any(AbortSignal), 'verify-pairing')
+  expect(container.querySelectorAll('article.cluster-machine')).toHaveLength(2)
+  expect(container.textContent).toContain('Identity unconfirmed')
+  expect(container.textContent).not.toContain(offer.serverId)
+  await act(async () => release())
+  expect(container.querySelectorAll('article.cluster-machine')).toHaveLength(1)
+  expect(card('ssh-device').textContent).toContain('Relay verified')
+  expect(card('ssh-device').textContent).toContain('Resources unavailable')
+  await act(async () => card('ssh-device').querySelector<HTMLButtonElement>('[aria-label="Remote View for Saved Mac mini"]')!.click())
+  expect(open).toHaveBeenCalledExactlyOnceWith({ expectedRuntimeId: node.runtimeId, candidates: [{ hostId: 'ssh-device' }, { deviceLinks: [link] }] })
+  const binding = useAppStore.getState().meshDeviceLinks.bindings
+  expect(Object.values(binding ?? {})).toEqual([{ runtimeId: node.runtimeId, alias: node.alias }])
+  const refreshAll = () => act(async () => [...container.querySelectorAll<HTMLButtonElement>('.cluster-machines-actions button')]
+    .find(button => button.textContent === 'Refresh resources')!.click())
+  location.mockResolvedValue({ node: { ...node, runtimeId: 'different-runtime' }, location: null })
+  await refreshAll()
+  expect(card('ssh-device').textContent).not.toContain('Relay verified')
+  expect(useAppStore.getState().meshDeviceLinks.bindings).toEqual(binding)
+  location.mockResolvedValue(null)
+  await refreshAll()
+  expect(location).toHaveBeenCalledTimes(3)
+  expect(container.querySelectorAll('article.cluster-machine')).toHaveLength(1)
+  expect(card('ssh-device').textContent).not.toContain('Relay verified')
+  expect(useAppStore.getState().meshDeviceLinks.bindings).toEqual(binding)
+  facts.push({ openedOriginal: node.runtimeId, foreignIdentityIgnored: true, savedBindingRetainedOffline: true })
+})
+
 it('shows observed unavailable stages on the Devices failure and keeps unobserved stages unknown', async () => {
   const primary = 'http://direct.example/', standby = 'https://gateway.example/'
   const device = { id: 'saved-device', serverId: 'original-device', alias: 'Paired device',
@@ -229,7 +286,7 @@ it('rejects a foreign resource revision after real Main sampling and keeps the o
     return changed
   })
   await refresh('published-device')
-  expect(state('published-device')).toBe('Read unavailable')
+  expect(state('published-device')).toBe('Resources unavailable')
   expect(injected).toBe(1)
   expect(card('published-device').textContent).toContain('Measurements belong to another original Runtime or resource revision')
   expect(card('published-device').textContent).toContain('Last confirmed')

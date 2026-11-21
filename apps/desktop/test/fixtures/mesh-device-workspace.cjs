@@ -12,6 +12,15 @@ app.on('window-all-closed', () => {})
 async function exercise() {
   await app.whenReady()
   const { openMeshDeviceWindow, existingMeshDeviceWindow, openRemoteView, openRemoteViewForDevices, resolvePinnedMeshDeviceLink } = await import(pathToFileURL(join(work, 'main/mesh-device-window.mjs')).href)
+  const pairedObservation = scope === 'paired-device-observation'
+  const readPaired = pairedObservation ? async () => {
+    const { readMeshDeviceLocation } = await import(pathToFileURL(join(work, 'main/mesh-device-location.mjs')).href)
+    return readMeshDeviceLocation(url, AbortSignal.timeout(6000), 'verify-pairing', join(work, 'mobile'))
+  } : undefined
+  if (readPaired) {
+    assert.equal(await readPaired(), null, 'Reading an unpaired profile does not create a key')
+    assert.equal(BrowserWindow.getAllWindows().length, 0)
+  }
   const open = () => openMeshDeviceWindow(url, join(work, 'mobile'))
   await Promise.all([open(), open()])
   assert.equal(BrowserWindow.getAllWindows().length, 1)
@@ -52,6 +61,7 @@ async function exercise() {
   await clickText('复制访问公钥')
   const publicKey = await waitFor("document.querySelector('.mobile-startup-observation code')?.innerText", 'public key')
   await assert.rejects(openRemoteView({}, { deviceLinks: [url] }, join(work, 'mobile')))
+  if (readPaired) assert.equal(await readPaired().catch(() => null), null, 'An existing but unapproved key cannot read the Node')
   assert.equal(window.isDestroyed(), false, 'An unapproved automatic opening retains the pairing window')
   assert.equal(await ev("document.body.innerText.includes('Original device agent')"), false)
   const approval = once(process, 'message')
@@ -60,6 +70,17 @@ async function exercise() {
   assert.equal(qualifications.approved, true)
   await clickText('重新连接')
   await waitFor(liveWorkface(new URL(url).host), 'authorized original Gateway workface')
+  if (readPaired) {
+    const original = await ev('window.readOriginalDeviceWorkface(crypto.randomUUID())')
+    window.destroy()
+    assert.equal(BrowserWindow.getAllWindows().length, 0)
+    const observation = await readPaired()
+    assert.equal(observation?.node.runtimeId, original.runtimeId, 'A closed workface does not hide an approved original Runtime')
+    assert.equal(observation.node.alias, 'paired-device')
+    assert.equal(BrowserWindow.getAllWindows().length, 0)
+    console.log('Devices confirmed the paired Runtime without leaving a workface open')
+    return
+  }
   if (scope === 'signed-route') {
     const deviceWindow = window
     const { socketPath: carrierSocket, edgeId, actor, identity, target } = qualifications.signedRoute

@@ -115,7 +115,17 @@ async function mountInputReview() {
     tailcat: { state: 'listening', address: 'private-review-credential' }
   }) as never
   useAppStore.setState({ config: { ...config, hosts }, providerCatalog: await api.providers.list() })
-  if (state === 'mesh-device-directory') {
+  if (state === 'mesh-device-pairing') {
+    const paired = { ...originalOffer, serverId: 'paired-publisher', relay: { endpoint: 'gateway.example', useTls: true } }
+    const unconfirmed = { ...originalOffer, serverId: 'unconfirmed-publisher', relay: { endpoint: 'another-gateway.example', useTls: true } }
+    const link = connectionLinkUrl('https://gateway.example', paired)
+    useAppStore.setState({ meshDeviceLinks: { draft: '', saved: [link, connectionLinkUrl('https://another-gateway.example', unconfirmed)] } })
+    api.hostRoutes.call = async () => ({ edges: [] }) as never
+    api.nodePublishing.owner = async () => { throw Error('Resource connection unavailable') }
+    api.nodePublishing.call = async () => { throw Error('Resource connection unavailable') }
+    api.nodePublishing.deviceLocation = async (url, _signal, intent) => url === link && intent === 'verify-pairing'
+      ? { node: { runtimeId: 'managed-gateway', ownerInstanceId: 'paired-original', alias: 'studio-mac' }, location: null } : null
+  } else if (state === 'mesh-device-directory') {
     const identity = { runtimeId: settings.owner.runtimeId, publicKey: 'fixture-route-key', fingerprint: 'fixture-route-fingerprint' }
     api.hostRoutes.call = async () => ({ identity, actor: { source: identity, kind: 'user', id: 'visual-review' }, observedAt: Date.now(),
       edges: [
@@ -176,7 +186,7 @@ async function mountInputReview() {
 }
 const workflowCode = meshPeerCode({ identity: { peerId: ids[1]!, publicKey: 'fixture-public-peer', epoch: 1 }, configuration: { ...settings.configuration, networkId: 'work-machines', advertisedIngress: [{ endpoint: 'gateway.example', useTls: true }] } })
 const workflowDeviceCode = meshPeerCode({ identity: { peerId: ids[2]!, publicKey: 'fixture-device-public-peer', epoch: 1 }, configuration: settings.configuration }, false)
-if (state === 'settings-inputs' || state === 'cluster-settings' || state === 'mesh-device-directory') void mountInputReview()
+if (state === 'settings-inputs' || state === 'cluster-settings' || state === 'mesh-device-directory' || state === 'mesh-device-pairing') void mountInputReview()
 else if (state === 'remote-landing') render({ section: 'remote-execution', field: 'prepare' })
 else if (state === 'gateway-join') void useAppStore.getState().initialize().then(() => {
   const scratch = { id: SCRATCH_WORKSPACE_ID, hostId: 'local', name: 'Motes', path: '/review/motes' } as AppConfig['workspaces'][number]

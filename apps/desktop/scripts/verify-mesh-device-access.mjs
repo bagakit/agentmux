@@ -24,7 +24,7 @@ const build = createRequire(vite)('esbuild').build
 const work = await mkdtemp(join(tmpdir(), 'mesh-device-'))
 const cleanups = []
 const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
-assert(!scope || ['window-reuse', 'opening-budget', 'opening-unavailable', 'first-state-stall', 'live-continuity', 'authority', 'signed-route'].includes(scope), 'Unknown Remote View proof scope')
+assert(!scope || ['window-reuse', 'opening-budget', 'opening-unavailable', 'first-state-stall', 'live-continuity', 'authority', 'signed-route', 'paired-device-observation'].includes(scope), 'Unknown Remote View proof scope')
 const needsNativeRoundTrip = !scope || scope === 'authority'
 const mutant = process.env.AGENTMUX_REMOTE_VIEW_MUTANT
 const ignoreExplicitFirstState = mutant === 'ignore-explicit-first-state'
@@ -82,13 +82,14 @@ try {
     'merge-signed-input-scopes': ['return { promptInput, terminalInput }', 'return { promptInput, terminalInput: promptInput || terminalInput }'],
     'drop-unavailable-stages': ['failures: error.failures', 'failures: []'],
     'drop-deadline-stages': ['new RemoteViewOpeningUnavailable(openingTimeout, failures)', 'new RemoteViewOpeningUnavailable(openingTimeout, [])'],
+    'open-window-only-pairing-read': ["if (intent === 'verify-pairing')", 'if (false)'],
   }
   assert(!mutant || ignoreExplicitFirstState || Object.hasOwn(mutations, mutant), 'Unknown Remote View mutant')
-  await build({ entryPoints: [join(root, 'apps/desktop/src/main/mesh-device-window.ts'), join(root, 'apps/desktop/src/main/remote-host-view.ts'), join(root, 'packages/core/src/public-rpc-client.ts')], bundle: true, platform: 'node', format: 'esm',
+  await build({ entryPoints: [join(root, 'apps/desktop/src/main/mesh-device-window.ts'), join(root, 'apps/desktop/src/main/mesh-device-location.ts'), join(root, 'apps/desktop/src/main/remote-host-view.ts'), join(root, 'packages/core/src/public-rpc-client.ts')], bundle: true, platform: 'node', format: 'esm',
     external: ['electron'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module'; const require = fixtureRequire(import.meta.url);" }, entryNames: '[name]', outExtension: { '.js': '.mjs' }, outdir: join(work, 'main'),
     plugins: mutant && !ignoreExplicitFirstState ? [{ name: 'remote-view-main-mutation', setup(builder) {
       const filter = mutant === 'ignore-signed-reader-scope' || mutant === 'merge-signed-input-scopes'
-        ? /\/remote-host-view\.ts$/ : /\/mesh-device-window\.ts$/
+        ? /\/remote-host-view\.ts$/ : mutant === 'open-window-only-pairing-read' ? /\/mesh-device-location\.ts$/ : /\/mesh-device-window\.ts$/
       builder.onLoad({ filter }, async ({ path }) => {
         const source = await readFile(path, 'utf8')
         const [anchor, replacement] = mutations[mutant]
@@ -148,6 +149,7 @@ try {
   const policy = await source.call('settings.node.inspect', {})
   await source.call('settings.node.configure', { operationId: 'publish-location', expectedRevision: policy.policyRevision, policy: { ...policy.policy,
     ...(scope === 'signed-route' ? { shareResources: true } : {}),
+    ...(scope === 'paired-device-observation' ? { alias: 'paired-device' } : {}),
     mapLocation: { label: 'Private office', coordinates: '0, 0', estimatePublicEgress: false } } })
   let signedRoute
   if (scope === 'signed-route') {

@@ -156,7 +156,7 @@ it('an unbound same-name Host stays separate from a saved Relay route', async ()
     relayEdges={[{ kind: 'relay', edgeId: 'saved-relay', runtimeId: 'farm-runtime', label: 'Same name' }]} />)
   await settle(() => dom.container.textContent?.includes('Not shared') ?? false)
   expect(dom.container.querySelectorAll('article.cluster-machine')).toHaveLength(2)
-  expect(dom.container.querySelector('[data-cluster-host="farm"]')?.textContent).toContain('Read unavailable')
+  expect(dom.container.querySelector('[data-cluster-host="farm"]')?.textContent).toContain('Resources unavailable')
   expect(f.call).toHaveBeenCalledWith('node.resources', { relayEdgeId: 'saved-relay', expectedRuntimeId: 'farm-runtime' }, expect.any(AbortSignal))
 })
 

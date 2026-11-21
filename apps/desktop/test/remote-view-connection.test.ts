@@ -23,6 +23,11 @@ it('reuses an already authorized explicit Relay window', async () => {
   expect(stdout).toContain('Remote View focused the existing authorized Gateway window')
 }, 220_000)
 
+it('reads a paired device without opening a workface', async () => {
+  const { stdout } = await verifyRemoteView('paired-device-observation')
+  expect(stdout).toContain('Devices confirmed the paired Runtime without leaving a workface open')
+}, 220_000)
+
 it('shares one opening budget and preserves each ordered intent', async () => {
   const { stdout } = await verifyRemoteView('opening-budget')
   expect(stdout).toContain('Remote View sharing one opening budget completed')
