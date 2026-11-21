@@ -44,7 +44,6 @@ function MoteReferenceDetails({ reference, identity }: { reference: Reference; i
 
 function MoteHandsonReferenceDetails({ reference, identity, operationId }: { reference: Reference; identity: Identity; operationId: string }) {
   const [record, setRecord] = useState<MoteHandsonThread>(), [issue, setIssue] = useState(''), [attempt, retry] = useState(0)
-  const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!identity) return
     const original: MotePreferencesTarget = { ...identity.address, expectedResource: {
@@ -68,17 +67,12 @@ function MoteHandsonReferenceDetails({ reference, identity, operationId }: { ref
     {!identity ? <p role="status">原 Mote 资料尚未确认。保留准确链接，可打开原对象核对。</p>
       : issue ? <p role="status">{issue} <Button type="button" onClick={() => retry(value => value + 1)}>重读来源</Button></p>
         : !record ? <p role="status">读取原 Thread…</p> : null}
-    <code>{reference.uri}</code>
-    <div className="mote-reference__actions">
-      <Button type="button" onClick={() => void api.ui.openObjectLink(reference.uri).catch(useAppStore.getState().reportError)}>打开原 thread</Button>
-      <Button type="button" onClick={() => void copyTextToClipboard(reference.uri, useAppStore.getState().reportError).then(ok => setCopied(ok))}>{copied ? '链接已复制' : '复制链接'}</Button>
-    </div>
+    <MoteReferenceActions uri={reference.uri} openLabel="打开原 thread" />
   </div>
 }
 
 function MoteDialogueReferenceDetails({ reference, identity }: { reference: Reference; identity: Identity }) {
   const { uri, target } = reference
-  const [copied, setCopied] = useState(false)
   const original = useMemo(() => identity ? { ...identity.address, expectedResource: {
     hostId: identity.workspace.hostId, workspaceId: identity.workspace.id, workspacePath: identity.workspace.path
   } } : undefined, [identity])
@@ -104,12 +98,19 @@ function MoteDialogueReferenceDetails({ reference, identity }: { reference: Refe
         : source.loading ? <p role="status">读取原来源…</p>
           : target.eventId !== undefined && !hasSource ? <p role="status">原工作事件尚未确认。链接与原工作面保留。</p>
             : !hasSource ? <p>尚未绑定主 Agent。</p> : null}
+    <MoteReferenceActions uri={uri} openLabel={target.eventId === undefined ? '打开主对话' : '打开原 thread'} />
+  </div>
+}
+
+function MoteReferenceActions({ uri, openLabel }: { uri: string; openLabel: string }) {
+  const [copied, setCopied] = useState(false)
+  return <>
     <code>{uri}</code>
     <div className="mote-reference__actions">
-      <Button type="button" onClick={() => void api.ui.openObjectLink(uri).catch(useAppStore.getState().reportError)}>{target.eventId === undefined ? '打开主对话' : '打开原 thread'}</Button>
+      <Button type="button" onClick={() => void api.ui.openObjectLink(uri).catch(useAppStore.getState().reportError)}>{openLabel}</Button>
       <Button type="button" onClick={() => void copyTextToClipboard(uri, useAppStore.getState().reportError).then(ok => setCopied(ok))}>{copied ? '链接已复制' : '复制链接'}</Button>
     </div>
-  </div>
+  </>
 }
 
 function MoteReferenceActor({ hostId, sessionId }: { hostId: string; sessionId: string }) {
