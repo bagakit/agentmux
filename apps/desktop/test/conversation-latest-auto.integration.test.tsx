@@ -227,9 +227,12 @@ it('renders the confirmed original page before a slow current-source watch compl
   await vi.waitFor(() => expect(firstPageReady, 'The physical Provider page is independently obtained').toBe(true), { timeout: 8000 })
   expect(vi.mocked(api.conversation.observeConversation).mock.calls, 'Discovery must not compete with the held first legal page').toEqual([])
   expect(opening).toBe(false)
+  expect(container.querySelector('.activity-feed[data-initial-reading] > .activity-feed__reading-header[data-initial-reading] > .activity-feed__empty-reading')
+   ?.getAttribute('data-loading-phase')).toBe('loading')
   await act(async () => releaseFirst())
   await waitReading(() => expect(opening).toBe(true))
   await waitReading(() => expect(ids().at(-1), 'The original readable DOM must precede auxiliary source discovery').toBe('original-59'))
+  expect(container.querySelector('.activity-feed[data-initial-reading], .activity-feed__reading-header[data-initial-reading]')).toBeNull()
   const accepted = sample()!.accepted!
   expect(accepted.scope.sources).toContainEqual({ kind: 'native', providerId: 'claude', nativeSessionId: native })
   expect(sample()?.loading).toBe(false)
