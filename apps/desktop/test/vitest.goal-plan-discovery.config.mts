@@ -9,6 +9,7 @@ const owners = new Set([
   'apps/desktop/src/renderer/src/components/GlobalBoardSurface.tsx',
   'apps/desktop/src/renderer/src/components/GoalDetail.tsx',
   'apps/desktop/src/renderer/src/components/GoalPlanGraph.tsx', 'apps/desktop/src/renderer/src/lib/goal-delegation-work.ts',
+  'apps/desktop/src/renderer/src/lib/global-demand-board.ts',
   'apps/desktop/src/renderer/src/store.ts', 'apps/desktop/src/renderer/src/lib/desktop-user-state.ts', 'apps/desktop/src/renderer/src/lib/launcher-state.ts',
   'apps/host/src/goals.ts', 'apps/host/src/goal-discussions.ts',
   'apps/host/src/goal-delegation-owner.ts', 'apps/host/src/goal-projection.ts',

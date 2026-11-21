@@ -624,8 +624,10 @@ it('Mote closeout uses the original human handoff through the mounted board, Cor
   useAppStore.setState(state => ({ selectedDemandId: null, config: { ...state.config!, goals: { ...state.config!.goals, defaultView: 'board' } } }))
   await mount()
   const action = () => container.querySelector<HTMLButtonElement>('[data-goal-closeout-handoff] button')!
+  const lane = () => container.querySelector('[data-demand-id="discovery"]')?.closest('[data-status]')?.getAttribute('data-status')
   const lost = fixture.host.once('demand.discuss', { kind: 'lose-receipt' }, request => request.mode === 'closeout')
   expect(action()?.textContent).toBe('Hand off to Mote')
+  expect(lane()).toBe('needs-closeout')
   await act(async () => { action().click(); await fixture.host.settle() })
   await lost.committed
   const saved = (await fixture.host.rpc.call('goal.inspect', { goalId })).goal!
@@ -642,6 +644,7 @@ it('Mote closeout uses the original human handoff through the mounted board, Cor
   expect(readBack.goal.closeoutHandoff).toEqual(handoff)
   await act(async () => { await useAppStore.getState().refreshDemand(goalId) })
   expect(action().textContent).toMatch(/^Open .*discussion$/)
+  expect(lane(), 'A confirmed handoff stays in Needs closeout while the original work round is in progress').toBe('needs-closeout')
   expect(fixture.core.writes).toHaveLength(writes)
 
   const capability = fixture.core.start.mock.calls.map(([spec]) => (spec as { env?: Record<string, string | undefined> }).env)
@@ -687,7 +690,7 @@ it('Mote closeout uses the original human handoff through the mounted board, Cor
     result: { submissionId: verified.submissionId, acceptedWithGaps: false } }])
   await act(async () => { await useAppStore.getState().refreshDemand(goalId) })
   expect(container.querySelector('[data-goal-closeout-handoff]')).toBeNull()
-  expect(container.querySelector('[data-demand-id="discovery"]')?.closest('[data-status]')?.getAttribute('data-status')).toBe('done')
+  expect(lane()).toBe('done')
   await expect(acceptAs(actor, verified.submissionId, 'verified-finish', round)).resolves.toMatchObject({ receipt: { closure: closed.closures?.[0] } })
   expect((await fixture.host.demands.get(goalId))?.closures).toHaveLength(1)
   await act(async () => { await fixture.host.rpc.call('goal.update', { goalId, patch: { status: 'in_progress', grounding: { ...report('met'), summary: 'Verified in a later round.' } } }) })

@@ -34,8 +34,8 @@ function sample() {
     { ...base, id: 'navigation', title: 'Keep the navigation history', status: 'in_progress', dispatches: [start] },
     { ...base, id: 'draft', title: 'Preserve unsent changes', status: 'backlog' },
     review, unverifiedReview, retained, archived,
-    { ...review, id: 'marked-with-report', title: 'Confirm the saved work', status: 'in_progress', closureBasis: 'active-closeout',
-      closeoutHandoff: { operationId: 'frozen-handoff', basis: 'report-closeout', hostId: 'local', agentSessionId: 'review-mote', delivery: 'confirmed' } },
+    { ...base, id: 'handed-off-closeout', title: 'Verify the saved work', status: 'in_progress', closureBasis: 'active-closeout',
+      closeoutHandoff: { operationId: 'frozen-handoff', basis: 'original-closeout', hostId: 'local', agentSessionId: 'review-mote', delivery: 'confirmed' } },
     { ...base, id: 'workspace-check', title: 'Verify the original workspace', status: 'done', alignment: {
       summary: 'Keep working in the same workspace.', revision: 1, confirmedAt: null, openQuestions: [], criteria: [{ id: 'workspace', text: 'Restore the same workspace.' }] } }
   ]
@@ -187,15 +187,31 @@ module.exports = async ({ evaluate, size, click, capture, waitFor, paint, result
             'The compact action keeps its visible keyboard focus clear of the card body')
           await take(width + '-' + theme + '-closeout-handoff-focus', width)
         }
-        const handedOff = q(goalRow('marked-with-report'))
+        const handedOffGoal = 'handed-off-closeout'
+        const handedOff = q(goalRow(handedOffGoal))
         const receipt = `${handedOff}.parentElement.querySelector('[data-goal-closeout-handoff]')`
         assert.equal(await evaluate(`${receipt}?.dataset.goalCloseoutHandoff`), 'confirmed')
+        assert.equal(await evaluate(`${handedOff}.closest('.goals-board-column').getAttribute('aria-label')`), 'Needs closeout goals')
+        assert.equal(await evaluate(`${handedOff}.dataset.demandStatus`), 'in_progress')
+        assert.match(await evaluate(`${handedOff}.querySelector('.goals-row__next').textContent`), /Awaiting Mote verification/)
+        assert.equal(await evaluate(`${handedOff}.dataset.goalFreshness`), 'stale')
+        assert.equal(await evaluate(`getComputedStyle(${handedOff}).backgroundColor`), await evaluate(`getComputedStyle(${pending}).backgroundColor`),
+          'A handed-off old Goal keeps the original neutral closeout surface')
         await evaluate(`${receipt}.scrollIntoView({block:'end', inline:'start'})`)
         await paint()
         assert.ok(await evaluate(`(() => { const action = ${receipt}.getBoundingClientRect(), view = ${q('.goals-collection')};
           const bounds = view.getBoundingClientRect(); return action.top >= bounds.top && action.bottom <= bounds.top + view.clientHeight })()`),
           'The entire original handoff receipt is readable after scrolling')
         await take(width + '-' + theme + '-closeout-handoff-delivered', width)
+        await open(handedOffGoal)
+        const banner = q(detail + ' .goal-freshness-banner')
+        assert.ok(await evaluate(`(() => { const style = getComputedStyle(${banner});
+          return ${banner}.dataset.goalFreshness === 'stale' && style.getPropertyValue('--goal-age-ink') === style.getPropertyValue('--text-2') })()`),
+          'The original age stays readable in detail without a closeout warning tint')
+        assert.ok(await evaluate(`[...${q(detail)}.querySelectorAll('button.small-button')].some(button => button.textContent.trim() === 'Choose execution Agent')`),
+          'Starting separate execution remains a secondary action while Mote verifies the Goal')
+        await take(width + '-' + theme + '-closeout-handoff-delivered-detail', width)
+        await back()
         await evaluate(`${pending}.scrollIntoView({block:'nearest', inline:'start'})`)
         await paint()
         await open(unverifiedGoal)
