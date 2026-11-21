@@ -1,7 +1,22 @@
-.settings-content__scroll:is([data-settings-pane="hosts"], [data-settings-pane="network-node"], [data-settings-pane="remote-execution"]),
+.settings-content:is([data-settings-active="hosts"], [data-settings-active="network-node"], [data-settings-active="remote-execution"]) {
+  --cluster-reading-width: 1080px;
+  --cluster-gutter: var(--sp-7);
+  grid-template-columns: minmax(0, 1fr);
+}
 .settings-content:is([data-settings-active="hosts"], [data-settings-active="network-node"], [data-settings-active="remote-execution"]) > .settings-content__header {
+  width: min(100%, calc(var(--cluster-reading-width) + 2 * var(--cluster-gutter)));
+  padding-inline: var(--cluster-gutter);
+}
+.settings-content__scroll:is([data-settings-pane="hosts"], [data-settings-pane="network-node"], [data-settings-pane="remote-execution"]) {
+  min-width: 0;
   width: 100%;
-  padding-inline: max(var(--sp-5), calc((100% - 1080px) / 2));
+  padding-inline: max(var(--cluster-gutter), calc((100% - var(--cluster-reading-width)) / 2));
+}
+@media (max-width: 760px) {
+  .settings-content:is([data-settings-active="hosts"], [data-settings-active="network-node"], [data-settings-active="remote-execution"]) { --cluster-gutter: var(--sp-5); }
+}
+@media (max-width: 560px) {
+  .settings-content:is([data-settings-active="hosts"], [data-settings-active="network-node"], [data-settings-active="remote-execution"]) { --cluster-gutter: var(--sp-4); }
 }
 .cluster-workspace {
   --cluster-ease: cubic-bezier(.22, 1, .36, 1);

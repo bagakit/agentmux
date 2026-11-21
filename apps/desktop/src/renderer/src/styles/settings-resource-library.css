@@ -1,7 +1,4 @@
 /* Resource identity belongs to the library; only the selected draft owns a form. */
-.settings-page:is([data-settings-page='agents'], [data-settings-page='hosts']) .settings-content__header {
-  width: min(100%, calc(1200px + var(--sp-7) * 2));
-}
 .settings-content__scroll[data-settings-pane='agents'] {
   container: settings-resource / inline-size;
   padding-inline: max(var(--sp-7), calc((100% - 1200px) / 2));

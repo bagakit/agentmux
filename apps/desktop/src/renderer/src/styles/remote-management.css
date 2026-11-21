@@ -1,6 +1,4 @@
 /* One Host workbench: graph/list are alternative projections, details keep the original owners. */
-.settings-page[data-settings-page='hosts'] .settings-content__header { width: 100%; }
-.settings-content__scroll[data-settings-pane='hosts'] { padding-inline: var(--sp-7); }
 .remote-management [hidden] { display: none !important; }
 .remote-management__map, .remote-management__list { min-width: 0; }
 .remote-management { gap: var(--sp-4); }
