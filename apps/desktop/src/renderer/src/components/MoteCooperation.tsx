@@ -261,9 +261,11 @@ export function MoteCooperation({ scope, active, reference, onSelect, actions, p
       const hostId = member.hostId ?? observed?.control.hostId
       const detail = request ? request.kind === 'permission' ? request.title || '请求权限' : '等你回答' : observed ? sessionStatusLabel(observed) : '状态未确认'
       const takeover = observed?.creation?.takeover
-      const origin = takeover?.nature === 'promotion' && takeover.destination.organization?.reference.spaceId === spaceId
-        ? takeover.source.organization : null
-      const provenance = origin?.kind === 'project' ? `晋升接手 · 原项目 ${origin.title}` : null
+      const promotedHere = takeover?.nature === 'promotion' && takeover.destination.organization?.reference.spaceId === spaceId
+      const origin = promotedHere ? takeover.source.organization : null
+      const provenance = promotedHere
+        ? origin?.kind === 'project' ? `晋升接手 · 原项目 ${origin.title}` : '晋升接手'
+        : null
       return { id: member.key, title: name,
         row: <span data-mote-member={member.agentSessionId} data-member-host={hostId ?? ''}><FocusListLine title={name}
           identity={observed ? <ResolvedAgentAvatar label={observed.label} providerId={observed.providerId} state={observed.status.state} size={22} /> : <Team size={18} />}
