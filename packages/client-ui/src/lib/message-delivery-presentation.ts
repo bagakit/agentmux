@@ -62,6 +62,12 @@ export function presentMessageDeliveryFailure(input: MessageDeliveryDiagnostic) 
     typeof control?.confirmedInputBytes === 'number' && control.confirmedInputBytes > 0 ||
     status === 'unknown' || receipt && (receipt.admission !== null || receipt.control.state === 'dispatch-authorized')
   const noInput = !unknown && control?.disposition === 'not_applied' && control.confirmedInputBytes === 0
+  if (code === 'AGENT_INPUT_INTAKE_RETRYABLE' && noInput) return {
+    kind: 'not-applied', title: '存储受阻',
+    state: failure?.storageCapacity === 'disk-full' ? '目标 Host 存储空间不足。本次尝试未写入输入。'
+      : failure?.storageCapacity === 'quota' ? '目标 Host 存储配额耗尽。本次尝试未写入输入。' : '本次尝试未写入输入，存储原因见诊断详情。',
+    action: '原消息已保留。可在待发详情查看接续状态。'
+  }
   const reason = input.preparationReason ?? readAgentPromptPreparationWait(failure)?.reason
   if (code === 'AGENT_PROMPT_CONDITION_CHANGED') return { kind: 'condition-changed', title: '发送条件已变化',
     state: '本次尝试未写入输入；原消息此前的投递结果仍需核对。',

@@ -275,8 +275,8 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
                 if (surfaceRef.current?.contains(document.activeElement)) listRef.current?.querySelector<HTMLElement>('[data-selected="true"]')?.focus()
               }} /> : <button type="button" className="composer-pending__preview" aria-label="编辑这条待发消息" disabled={!entry.editable || !onEdit || Boolean(editingId)}
                 onClick={() => { setSelectedId(entry.id); setEditingId(entry.id); setCopyResult(null) }}>{entry.text.replace(/\s+/g, ' ').trim()}</button>}
-              {entry.preparationWait || entry.inputReceipt ? <p className="composer-pending__retry" role="status"><span className="composer-pending__sr-only">{state.label}</span>
-                {(entry.preparationWait?.state === 'waiting' || entry.inputReceipt?.status === 'waiting') && onCancelPreparation ? <button type="button" className="composer-tool" onClick={() => onCancelPreparation(entry.id)}>停止等待</button> : null}
+              {entry.storageWaiting || entry.preparationWait || entry.inputReceipt ? <p className="composer-pending__retry" role="status"><span className="composer-pending__sr-only">{state.label}</span>
+                {(entry.storageWaiting && !state.busy || entry.preparationWait?.state === 'waiting' || entry.inputReceipt?.status === 'waiting') && onCancelPreparation ? <button type="button" className="composer-tool" onClick={() => onCancelPreparation(entry.id)}>停止等待</button> : null}
               </p> : null}
               {entry.id === selected?.id && queuedInputFailure(entry) ? <QueuedDeliveryFailure entry={entry} copy={onCopy} /> : null}
               {editing ? null : actions}

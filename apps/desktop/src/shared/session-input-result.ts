@@ -1,6 +1,6 @@
 import type { SessionInputWriteResult, SessionInputOperationResult } from './contracts'
 import { deliveryFailure } from '@agentmux/core/delivery-attempt'
-import type { AgentMuxControlFailure, AgentInputSubmissionReceipt, MoteInputSubmissionReference } from '@agentmux/core'
+import type { AgentMuxControlFailure, AgentMuxStorageFailure, AgentInputSubmissionReceipt, MoteInputSubmissionReference } from '@agentmux/core'
 import type { MoteDialogueInputReference } from '@agentmux/core/mote-dialogue'
 
 /** One write attempt; uncertain input is reported, never replayed at the IPC boundary. */
@@ -9,9 +9,12 @@ export async function sessionInputWriteResult(write: () => Promise<void | AgentI
     const inputReceipt = await write()
     return { ok: true, ...(inputReceipt ? { inputReceipt } : {}) }
   } catch (error) {
-    const source = error instanceof Error ? error as Error & { code?: string; detail?: string; controlFailure?: AgentMuxControlFailure; logId?: string; moteMainRollover?: import('@agentmux/core/mote-dialogue').MoteMainRolloverDecision } : null
+    const source = error instanceof Error ? error as Error & { code?: string; detail?: string; controlFailure?: AgentMuxControlFailure; logId?: string; storageFailure?: AgentMuxStorageFailure; moteMainRollover?: import('@agentmux/core/mote-dialogue').MoteMainRolloverDecision } : null
+    const { storageCapacity } = deliveryFailure(error)
     return { ok: false, error: {
       code: typeof source?.code === 'string' ? source.code : 'SESSION_INPUT_FAILED',
+      ...(source?.storageFailure === undefined ? {} : { storageFailure: source.storageFailure }),
+      ...(storageCapacity === undefined ? {} : { storageCapacity }),
       message: source?.message ?? String(error),
       ...(source?.logId === undefined ? {} : { logId: source.logId }),
       ...(source?.moteMainRollover ? { moteMainRollover: source.moteMainRollover } : {}),

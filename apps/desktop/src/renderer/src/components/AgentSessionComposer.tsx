@@ -33,7 +33,7 @@ import {
   caretAtLastLine
 } from '../lib/composer-history'
 import { ComposerResubmitGuard } from '../lib/composer-resubmit-guard'
-import { useAppStore, agentSteerCanEdit, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
+import { useAppStore, agentSteerCanEdit, isAgentInputIntakeWaiting, agentSteerExecution, originalMoteRecoveryNotSent, type AgentSteerQueueEntry } from '../store'
 import { originalInputDeliveryConfirmed } from '@agentmux/client-ui/input-receipt-projection'
 import { steerEntryTargetsRun, steerEntryWakesItself, steerQueueCanEverDrain } from '../lib/agent-steer-queue-drain'
 import { copyTextToClipboard } from '../lib/clipboard-copy'
@@ -539,6 +539,7 @@ export function AgentSessionComposer({
   const canDrain = session?.kind === 'agent' && steerQueueCanEverDrain(session.processState)
   const continuityOperations = session?.kind === 'agent' ? session.continuityOperations : undefined
   const presentQueueEntry = useCallback((entry: AgentSteerQueueEntry) => {
+    const storageWaiting = isAgentInputIntakeWaiting(ownerKey, entry) && runId === entry.runId
     const recoveryNotSent = originalMoteRecoveryNotSent(control, continuityOperations, entry)
     return {
       id: entry.operationId,
@@ -564,6 +565,7 @@ export function AgentSessionComposer({
       recoveryNotSent,
       unconfirmed: entry.resumeInputReceipt ? !['launch-carried', 'terminal-confirmed', 'not-applied'].includes(entry.resumeInputReceipt.state) : entry.inputReceipt ? entry.inputReceipt.persistence === 'observed' || entry.inputReceipt.status === 'unknown'
         : !recoveryNotSent && (Boolean(entry.inputIntakeStarted) || entry.promptCondition !== null && !entry.preparationInputNotApplied && (entry.status === 'deferred' || entry.status === 'failed')),
+      ...(storageWaiting ? { storageWaiting: true } : {}),
       ...(entry.awaitingExplicitSend ? { awaitingExplicitSend: true as const } : {}),
       wakesItself: runId !== undefined && steerEntryWakesItself(entry, runId),
       deliverable: runId !== undefined && (entry.runId === undefined ||
@@ -574,7 +576,7 @@ export function AgentSessionComposer({
       ...(entry.error ? { error: entry.error } : {}),
       ...(entry.preparationWait ? { preparationWait: entry.preparationWait } : {}),
     }
-  }, [control, continuityOperations, capabilities, runId, canDrain, sendingId, sendingPhase, timeline, timelineRevision])
+  }, [ownerKey, control, continuityOperations, capabilities, runId, canDrain, sendingId, sendingPhase, timeline, timelineRevision])
   const queued = useMemo(() => queuedEntries.map(presentQueueEntry), [queuedEntries, presentQueueEntry])
   const sendImmediately = useMemo(() => queued.some(entry => entry.immediateSend), [queued])
 

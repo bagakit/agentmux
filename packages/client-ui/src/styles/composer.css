@@ -229,6 +229,7 @@
 .composer-pending__card:has(.composer-pending__retry) > .composer-pending__preview { grid-column: 1; }
 .composer-pending__card > .composer-pending__retry { grid-column: 2; grid-row: 2; display: flex; align-items: center; margin: 0; }
 .composer-pending__retry > .composer-tool { flex: 0 0 auto; width: auto; min-height: 24px; height: auto; padding: 0 6px; font: inherit; }
+.composer-pending__retry > .composer-tool:enabled { color: var(--text); }
 
 .composer-file { position: relative; display: inline-flex; align-items: center; flex-wrap: wrap; max-width: 100%; padding: 0 16px 0 4px; margin-inline-end: 8px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-2); vertical-align: middle; line-height: inherit; }
 .composer-file__name { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; padding: 0; border: 0; background: transparent; color: var(--text-2); font: inherit; line-height: inherit; cursor: pointer; }

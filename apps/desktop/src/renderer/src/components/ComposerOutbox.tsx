@@ -34,6 +34,7 @@ export type ComposerQueuedMessage = {
   text: string
   enqueuedAt?: number
   status: 'queued' | 'restoring' | 'deferred' | 'failed'
+  storageWaiting?: boolean
   deliverable: boolean
   editable?: boolean
   immediateSend?: boolean
@@ -112,11 +113,12 @@ export function queuedMessageState(entry: ComposerQueuedMessage, pendingInteract
   }
   if (entry.preparing) return { label: entry.status === 'restoring' ? '恢复中' : '准备发送', detail: '正在准备本次发送；原消息和已有投递记录会保留。', busy: true }
   if (entry.sending) return { label: '发送中', detail: '正在提交原消息，等待投递确认。', busy: true }
+  if (entry.storageWaiting) return { label: '存储恢复后继续发送', detail: '尚未保存到 Core。原消息保留，存储恢复后继续保存。', busy: false }
   if (entry.recoveryNotSent) return { label: '待接续', detail: '消息未送出，原文已保留。请查看主对话的接续选项。', busy: false }
   if (!entry.unconfirmed && entry.errorCode === 'AGENT_PROMPT_PREPARATION_FAILED') return { label: '本次准备未完成', detail: `${entry.error ?? '本次发送的准备步骤未完成。'}${entry.unconfirmed ? '\n这条消息此前是否已提交仍待核实；会保留原操作，不会自动重发。' : ''}${entry.awaitingExplicitSend ? '\n重启后等待你明确发送这条原消息。' : ''}`, busy: false }
   if (entry.unconfirmed) return { label: '发送结果待核实', detail: `${entry.error ?? '可能已经输入，但尚未拿到完整确认；请检查原对话和操作，不会自动重发。'}${entry.awaitingExplicitSend ? '\n重启后等待你明确发送这条原消息。' : ''}`, busy: false }
   if (!entry.deliverable) return { label: '原 Run 不可投递', detail: entry.error ?? '绑定的 Run 不可用或已改变，不会投递到其他 Run。', busy: false }
-  if (entry.awaitingExplicitSend) return { label: '待手动发送', detail: `重启后等待你明确发送这条原消息。${entry.error ? `\n此前记录：${entry.error}` : ''}`, busy: false }
+  if (entry.awaitingExplicitSend) return { label: '待手动发送', detail: `这条原消息已保留，需你明确发送。${entry.error ? `\n此前记录：${entry.error}` : ''}`, busy: false }
   // Only an entry the queue will wake by itself may promise delivery after the request ends. The copy holds
   // whether the request is still unanswered or already answered awaiting native confirmation, so it never
   // asks the user to answer again. An earlier delivery fact (below) keeps its own label instead.
@@ -230,7 +232,7 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
               setFailure(null)
               try { await onMoveToDraft(entry.id, entry.text) } catch (error) { setFailure({ id: entry.id, text: entry.text, message: presentError(error) }) }
             }}><DraftIcon size={14} aria-hidden="true" /></button> : null}
-            {(entry.preparationWait?.state === 'waiting' || entry.inputReceipt?.status === 'waiting') && onCancelPreparation ? <button type="button" className="composer-tool" aria-label="停止等待" title="停止这一代等待，保留原消息与投递记录" onClick={() => onCancelPreparation(entry.id)}><StopIcon size={14} aria-hidden="true" /></button> : null}
+            {(entry.storageWaiting && !state.busy || entry.preparationWait?.state === 'waiting' || entry.inputReceipt?.status === 'waiting') && onCancelPreparation ? <button type="button" className="composer-tool" aria-label="停止等待" title="停止这一代等待，保留原消息与投递记录" onClick={() => onCancelPreparation(entry.id)}><StopIcon size={14} aria-hidden="true" /></button> : null}
             {onCopy && !selected ? <CopyQueuedMessage key="copy" entry={entry} onCopy={onCopy} /> : null}
             {!entry.archived && onEdit ? <button key="edit" type="button" className="composer-tool" aria-label="编辑这条待发消息" title="编辑原消息，保存不会发送"
               disabled={!entry.editable || Boolean(editingId)} onClick={event => { onSelect(entry.id,event); setEditingId(entry.id) }}><ThemeActionEditIcon size={14} /></button> : null}
