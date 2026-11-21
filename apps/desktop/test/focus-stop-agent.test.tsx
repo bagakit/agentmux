@@ -17,7 +17,7 @@ import { FocusContextMenu } from '../src/renderer/src/components/FocusContextMen
 import { FocusToolbar } from '../src/renderer/src/components/FocusToolbar'
 
 const initial = useAppStore.getState(), first = composerSession('stop-first'), target = composerSession('stop-target')
-const tab = createWorkbenchTab('stop-tab', { kind: 'agent', regionId: 'stop-region', phase: 'attached', workspaceId: 'workspace', sessionId: target.id })
+const tab = createWorkbenchTab('stop-tab', { kind: 'agent', regionId: 'stop-region', phase: 'attached', workspaceId: 'workspace', sessionId: target.id }, 'Original Focus Tab')
 let root: Root, container: HTMLDivElement, later: HTMLInputElement
 const select = vi.fn(), collapse = vi.fn()
 function Scene() {
@@ -25,7 +25,7 @@ function Scene() {
   const { contexts } = useAppStore(project)
   const selected = contexts.find(item => item.id === target.id)
   return <>{contexts.map(context => <FocusContextRow key={context.id} context={context} selected={false} onSelect={select} />)}
-    <FocusToolbar selectedId={target.id} selected={selected} tab={tab} reference={{ displayWorkspaceId: 'workspace', groupId: 'stop-group', tabId: tab.id, regionId: 'stop-region' }} onReview={() => {}} onCloseWorkspace={collapse}>Filters</FocusToolbar></>
+    <FocusToolbar selectedId={target.id} selected={selected} tabId={tab.id} reference={{ displayWorkspaceId: 'workspace', groupId: 'stop-group', tabId: tab.id, regionId: 'stop-region' }} onReview={() => {}} onCloseWorkspace={collapse}>Filters</FocusToolbar></>
 }
 const card = () => container.querySelector<HTMLButtonElement>(`button[data-session-id="${target.id}"]`)!
 const confirm = () => document.querySelector<HTMLButtonElement>('[role="dialog"] [data-confirm-label="Stop Agent"]')!
@@ -42,7 +42,7 @@ async function open(action: 'Stop Agent' | 'Restart Session…' = 'Stop Agent') 
   expect(stop).toBeTruthy()
   await act(async () => stop!.click()); await settle()
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain(action === 'Stop Agent' ? 'Stop Agent?' : 'Restart Session?')
-  expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Same Agent')
+  if (action === 'Stop Agent') expect(document.querySelector('.confirmation-dialog__subject')?.textContent).toBe('Same Agent')
   expect(api.sessions.stop).not.toHaveBeenCalled()
   return origin
 }
@@ -95,7 +95,7 @@ it.each(['toolbar', 'title'] as const)('the %s Tab menu excludes Agent lifecycle
   expect(labels).not.toContain('Stop Agent')
   expect(labels).not.toContain('Restart Session…')
   expect(labels).not.toContain('Review request')
-  expect(document.querySelector('[data-focus-tab-menu-context]')?.textContent).toContain('Tab actions')
+  expect(document.querySelector('[data-focus-tab-menu-context]')?.textContent).toBe('Tab actions · Original Focus Tab')
   expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(api.sessions.stop).not.toHaveBeenCalled()
 })
@@ -190,6 +190,8 @@ it('offers explicit Restart from the original Agent card without executing befor
   const before = useAppStore.getState()
   await open('Restart Session…')
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Running work will be interrupted')
+  expect(document.querySelector('[data-confirmation-object="executor"]')?.getAttribute('aria-label')).toBe('Executor: Codex')
+  expect(document.querySelector('[data-confirmation-object="project"]')?.getAttribute('aria-label')).toBe('Project: Project')
   expect(restart).not.toHaveBeenCalled(); expect(api.sessions.stop).not.toHaveBeenCalled()
   await act(async () => document.querySelector<HTMLButtonElement>('.confirmation-dialog__cancel')!.click()); await settle()
   retained(before)
@@ -199,7 +201,7 @@ function ExactTargetScene({ session, withControl = true }: { session: typeof tar
   const { control, ...presentation } = agentContextForSession(session, undefined, 'Same Agent', composerConfig.workspaces[0], null)
   const context = { ...presentation, ...(withControl && control ? { control } : {}) }
   return <><FocusContextRow context={context} selected={false} onSelect={select} />
-    <FocusToolbar selectedId={session.id} selected={context} tab={tab} reference={{ displayWorkspaceId: 'workspace', groupId: 'stop-group', tabId: tab.id, regionId: 'stop-region' }} onReview={() => {}} onCloseWorkspace={collapse}>Filters</FocusToolbar></>
+    <FocusToolbar selectedId={session.id} selected={context} tabId={tab.id} reference={{ displayWorkspaceId: 'workspace', groupId: 'stop-group', tabId: tab.id, regionId: 'stop-region' }} onReview={() => {}} onCloseWorkspace={collapse}>Filters</FocusToolbar></>
 }
 async function exactTarget(session: typeof target, neighbors: typeof target[] = [first], withControl = true) {
   await act(async () => {
@@ -233,16 +235,30 @@ it('copies the canonical Agent link from the original alias card', async () => {
   await act(async () => item!.click()); await settle()
   expect(copy).toHaveBeenCalledExactlyOnceWith('amux://agent/canonical-original-agent')
 })
-it.each(['missing-control', 'stale-run'] as const)('refuses only the card operation with %s and keeps the healthy original workface', async reason => {
-  await exactTarget(target, [first], reason !== 'missing-control')
-  if (reason === 'stale-run') await act(async () => useAppStore.setState({ sessions: [first,
-    { ...target, control: { ...target.control, run: { runId: 'changed-before-menu' } } }] }))
+it('reports missing card control and keeps the healthy original workface', async () => {
+  await exactTarget(target, [first], false)
   const before = useAppStore.getState()
   await act(async () => card().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))); await settle()
   const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === 'Stop Agent')
   expect(item).toBeDefined(); await act(async () => item!.click()); await settle()
   expect(document.querySelector('[role="dialog"]')).toBeNull(); expect(api.sessions.stop).not.toHaveBeenCalled()
   expect(useAppStore.getState().errorNoticeContext?.summary).toContain('original work surface is kept')
+  expect(useAppStore.getState().sessions).toBe(before.sessions); retained(before)
+})
+it('sends the card’s frozen Run when Core reports that it was replaced before the menu opened', async () => {
+  await exactTarget(target)
+  const replacement = { ...target, control: { ...target.control, run: { runId: 'changed-before-menu' } } }
+  await act(async () => useAppStore.setState({ sessions: [first, replacement] }))
+  const before = useAppStore.getState()
+  const refresh = vi.spyOn(api.sessions, 'refresh')
+  vi.mocked(api.sessions.stop).mockRejectedValueOnce(Object.assign(new Error('The original Run changed.'), { code: 'STALE_AGENT_SESSION' }))
+  await open()
+  expect(document.querySelector('[data-session-stop-status]')?.textContent).toBe('The original Run’s current state is unknown.')
+  await act(async () => confirm().click()); await settle()
+  expect(api.sessions.stop).toHaveBeenCalledExactlyOnceWith(target.control, expect.any(String))
+  expect(refresh).not.toHaveBeenCalled()
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(Object.values(useAppStore.getState().agentOperations)).toEqual([expect.objectContaining({ phase: 'failed', control: target.control })])
   expect(useAppStore.getState().sessions).toBe(before.sessions); retained(before)
 })
 it('passes an exact original control to Core when the Run becomes unobserved during confirmation', async () => {
