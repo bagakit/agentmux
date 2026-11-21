@@ -10,6 +10,7 @@ import {
 } from './renderer-v8-profile.js'
 
 export const RENDERER_ALLOCATIONS_MAX_BYTES = 8 * 1024 * 1024
+export const RENDERER_ALLOCATION_ATTRIBUTION_GAP = 'METRICS_ALLOCATION_ATTRIBUTION_GAP'
 export const RENDERER_ALLOCATION_POLICY = {
   samplingIntervalBytes: 32768,
   stackDepth: 128,
@@ -53,7 +54,7 @@ type ProfilePredicate =
   | 'record.json-fields' | 'record.required-fields' | 'array.shape' | 'array.data-element'
   | 'node.id' | 'node.unique-id' | 'node.selfSize' | 'frame.string'
   | 'frame.position-integer' | 'frame.position-minimum'
-  | 'sample.size' | 'sample.nodeId' | 'sample.node-reference' | 'sample.ordinal' | 'sample.unique-ordinal'
+  | 'sample.size' | 'sample.nodeId' | 'sample.ordinal' | 'sample.unique-ordinal'
 
 // Only fixed schema tokens and traversal/array indices enter the existing error message.
 // A node visit is zero-based in the original LIFO traversal, not a wire array or native node ID.
@@ -95,7 +96,7 @@ const array = (v: unknown, at?: ProfileLocation, field?: ProfileField): unknown[
   return v as unknown[]
 }
 /** Original protocol tree and sample order; no object bodies, reconstructed stacks or truncation. */
-export function parseRendererAllocationsProfile(value: unknown): RendererAllocationsProfile {
+function readRendererAllocationsProfile(value: unknown) {
   const at: ProfileLocation = { kind: 'profile', index: 0 }
   const r = fields(value, ['head', 'samples'], at),
     pending = [r.head],
@@ -122,28 +123,46 @@ export function parseRendererAllocationsProfile(value: unknown): RendererAllocat
   at.kind = 'profile'
   at.index = 0
   const samples = array(r.samples, at, 'samples')
+  let unmapped = 0
   for (let index = 0; index < samples.length; index++) {
     at.kind = 'sample'
     at.index = index
     const s = fields(samples[index], ['size', 'nodeId', 'ordinal'], at)
     if (!number(s.size)) profileBad('sample.size', at, 'size')
     if (!count(s.nodeId)) profileBad('sample.nodeId', at, 'nodeId')
-    if (!ids.has(s.nodeId as number)) profileBad('sample.node-reference', at, 'nodeId')
+    if (!ids.has(s.nodeId as number)) unmapped++
     if (!number(s.ordinal)) profileBad('sample.ordinal', at, 'ordinal')
     if (ordinals.has(s.ordinal as number)) profileBad('sample.unique-ordinal', at, 'ordinal')
     ordinals.add(s.ordinal as number)
   }
-  return r as unknown as RendererAllocationsProfile
+  return { profile: r as unknown as RendererAllocationsProfile, unmapped }
 }
-export function rendererAllocationsJSON(profile: RendererAllocationsProfile): string {
+
+export function parseRendererAllocationsProfile(value: unknown): RendererAllocationsProfile {
+  return readRendererAllocationsProfile(value).profile
+}
+
+export function rendererAllocationsArtifact(value: unknown) {
+  const { profile, unmapped } = readRendererAllocationsProfile(value)
   const text = JSON.stringify(profile)
-  if (new TextEncoder().encode(text).byteLength > RENDERER_ALLOCATIONS_MAX_BYTES)
+  const bytes = new TextEncoder().encode(text).byteLength
+  if (bytes > RENDERER_ALLOCATIONS_MAX_BYTES)
     throw new AgentMuxError(
       'Original allocation profile exceeds the 8 MiB result budget; it was not truncated.',
       'CONTROL_PROTOCOL_ERROR'
     )
-  parseRendererAllocationsProfile(profile)
-  return text
+  // V8 can sample its own allocations while walking the tree, before returning the sample vector.
+  const attributionIssue: RendererV8ProfileIssue | null = unmapped > 0 ? {
+    stage: 'attribution',
+    code: RENDERER_ALLOCATION_ATTRIBUTION_GAP,
+    message: `${unmapped} of ${profile.samples.length} original allocation samples have no matching call stack. Their attribution is unknown.`,
+    messageTruncated: false
+  } : null
+  return { profile, text, bytes, attributionIssue }
+}
+
+export function rendererAllocationsJSON(profile: RendererAllocationsProfile): string {
+  return rendererAllocationsArtifact(profile).text
 }
 export function parseRendererAllocationsResult(
   value: unknown,
@@ -227,17 +246,21 @@ export function parseRendererAllocationsResult(
       bad()
   }
   if (r.profileBytes !== null && !count(r.profileBytes)) bad()
+  let expectedAttribution: RendererV8ProfileIssue | null = null
   if (r.profile === null) {
     if (r.sha256 !== null) bad()
   } else {
-    const text = rendererAllocationsJSON(r.profile as RendererAllocationsProfile)
+    const artifact = rendererAllocationsArtifact(r.profile)
     if (
-      r.profileBytes !== new TextEncoder().encode(text).byteLength ||
+      r.profileBytes !== artifact.bytes ||
       typeof r.sha256 !== 'string' ||
       !/^[0-9a-f]{64}$/.test(r.sha256)
     )
       bad()
+    expectedAttribution = artifact.attributionIssue
   }
+  const issuesMatch = expectedAttribution === null ? issues.length === 0 :
+    issues.length === 1 && Object.entries(expectedAttribution).every(([key, value]) => (issues[0] as Record<string, unknown>)[key] === value)
   if (
     r.status === 'completed' &&
     (r.profile === null ||
@@ -247,7 +270,7 @@ export function parseRendererAllocationsResult(
       !cleanup.stopAcknowledged ||
       !cleanup.disableAcknowledged ||
       cleanup.detached !== 'confirmed' ||
-      issues.length ||
+      !issuesMatch ||
       ['startedAt', 'stoppedAt', 'startMonotonicMs', 'stopMonotonicMs'].some((k) => timing[k] === null))
   )
     bad()

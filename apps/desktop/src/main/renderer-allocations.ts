@@ -5,7 +5,7 @@ import {
   agentMuxControlTimeoutMs,
   parseRendererAllocationsInput,
   parseRendererAllocationsResult,
-  rendererAllocationsJSON,
+  rendererAllocationsArtifact,
   RENDERER_ALLOCATION_POLICY,
   sameRendererV8ProfileTarget,
   type RendererAllocationsInput,
@@ -182,10 +182,11 @@ export class RendererAllocationSampler {
       result.timing.stoppedAt = Date.now()
       result.timing.stopMonotonicMs = performance.now()
       stage = 'profile'
-      result.profileBytes = Buffer.byteLength(JSON.stringify(stopped.profile))
-      const text = rendererAllocationsJSON(stopped.profile)
-      result.profile = stopped.profile
-      result.sha256 = createHash('sha256').update(text).digest('hex')
+      const artifact = rendererAllocationsArtifact(stopped.profile)
+      result.profileBytes = artifact.bytes
+      result.profile = artifact.profile
+      result.sha256 = createHash('sha256').update(artifact.text).digest('hex')
+      if (artifact.attributionIssue) result.issues.push(artifact.attributionIssue)
       stage = 'disable'
       disableSent = true
       await command('HeapProfiler.disable')
