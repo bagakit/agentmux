@@ -27,7 +27,9 @@ export function retainTakeoverRequest(operation: Extract<AgentOperationFeedback,
     if (!held || held.kind !== 'takeover') throw new Error('The original Takeover reference is unavailable. Its request was not replaced.')
     if (held.takeoverSource.coreRequest && JSON.stringify(held.takeoverSource.coreRequest) !== JSON.stringify(source.coreRequest))
       throw new Error('The original Takeover request is already frozen. Keep its exact source, destination and Agent.')
-    retained = { ...held, takeoverSource: source }
+    const { cardFeedbackDismissed, ...original } = held
+    retained = { ...original, takeoverSource: source,
+      ...(cardFeedbackDismissed && held.takeoverSource.coreRequest ? { cardFeedbackDismissed } : {}) }
     return { agentOperations: { ...state.agentOperations, [key]: retained } }
   })
   return retained
@@ -132,7 +134,7 @@ export async function inspectAgentOperation(operation: AgentOperationFeedback) {
         const { inspectTakeoverClub } = await import('./session-takeover')
         const topic = await inspectTakeoverClub(operation.takeoverSource)
         if (stillCurrent()) updateAgentOperation(operation, { phase: topic ? 'partial' : 'unconfirmed',
-          message: topic ? 'Club 已建立，尚未选择接手 Agent。回到 Promotion 继续同次准备。' : '原 Club 准备尚未确认；保留这次身份，继续原准备。' })
+          message: topic ? '已确认原 Club 及其工作面。可在原 Agent 的 Promotion 继续同次晋升。' : '原 Club 准备尚未确认。可在原 Agent 的 Promotion 继续同次晋升。' })
         return
       }
       const { inspectTakeoverOperation } = await import('./session-takeover')

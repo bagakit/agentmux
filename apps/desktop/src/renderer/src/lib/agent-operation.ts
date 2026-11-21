@@ -37,7 +37,9 @@ export const agentOperationKey = (operation: Pick<AgentOperationFeedback, 'kind'
 
 export function canDismissTakeoverCardFeedback(operation: Extract<AgentOperationFeedback, { kind: 'takeover' }>): boolean {
   const result = operation.cancellation?.result
-  return result?.outcome === 'created' && result.diskDurability === 'confirmed'
+  return result?.outcome === 'created' && result.diskDurability === 'confirmed' ||
+    (!operation.cancellation && operation.takeoverSource.clubPreparation?.operationId === operation.operationId &&
+      ['partial', 'unconfirmed', 'failed'].includes(operation.phase))
 }
 
 export function isDurableTakeoverCancellation(result: AgentTakeoverCancellationResult | undefined): boolean {

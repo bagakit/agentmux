@@ -43,6 +43,10 @@ function feedbackPhase(operation: Operation) {
   if (cancellation.pending) return 'pending'
   return cancellation.result?.outcome === 'cancelled' ? 'cancelled' : cancellation.result?.outcome === 'created' ? 'partial' : 'unconfirmed'
 }
+function onlyClubPreparation(operation: Operation): boolean {
+  return operation.kind === 'takeover' && !operation.takeoverSource.coreRequest &&
+    operation.takeoverSource.clubPreparation?.operationId === operation.operationId
+}
 function label(operation: Operation) {
   if (operation.kind === 'takeover' && operation.cancellation) {
     const cancellation = operation.cancellation
@@ -51,6 +55,10 @@ function label(operation: Operation) {
     if (cancellation.result?.outcome === 'created') return '接手 Agent 已创建'
     if (cancellation.dispatch === 'not-submitted') return '取消尚未提交'
     return '取消未确认'
+  }
+  if (onlyClubPreparation(operation)) {
+    if (operation.phase === 'pending') return '正在准备 Club'
+    return operation.phase === 'partial' ? 'Club 已建立' : 'Club 准备待核对'
   }
   if (operation.phase === 'cancelled') return '已取消接手'
   if (operation.phase === 'pending') return `${titles[operation.kind]}中`
@@ -106,6 +114,8 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
     ? report.agent : null
   const recordedRetirement = report?.requestId === operation.operationId && report.outcome === 'retired'
   const hasRequest = request?.operationId === operation.operationId && request?.content.kind === 'takeover-agent'
+  const clubPreparation = onlyClubPreparation(operation)
+  const dismissLabel = clubPreparation ? '关闭晋升提示' : '关闭接手提示'
   const canCancel = hasRequest && !['succeeded', 'retired', 'cancelled'].includes(operation.phase) &&
     (!cancellation || cancellation.dispatch === 'not-submitted')
   const retainedOnly = Boolean(takeover && !hasRequest && !cancellation && ['unconfirmed', 'failed', 'partial'].includes(phase))
@@ -168,6 +178,8 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
       : phase === 'retired' || recordedRetirement ? '接手 Agent 已创建，后来关闭了。'
       : recordedCreation ? recordedCreation.initialPrompt === 'confirmed' ? '接手 Agent 已创建，首条交接已确认。'
         : recordedCreation.initialPrompt === 'not-requested' ? '接手 Agent 已创建，尚无首条交接记录。' : '接手 Agent 已创建，首条交接待确认。'
+      : clubPreparation ? phase === 'partial' ? '接手尚未提交。可从原 Agent 的 Promotion 继续这次晋升。'
+        : '可检查原 Club，或从原 Agent 的 Promotion 继续这次晋升。'
       : hasRequest ? '取消会撤销尚未执行的接手步骤，原会话和草稿会保留。' : '旧记录缺少完整请求，只能检查结果。'}</p>
       : operation.message ? <p>{operation.message}</p> : null}
     {cancelPreparationIssue ? <p className="agent-operation-feedback__action-note" role="status">{cancelPreparationIssue.message}</p> : null}
@@ -213,8 +225,8 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
         <div className="agent-operation-feedback__quick-actions">
           {showTakeoverRail ? quickActions : null}
           <CompactOperationDetail operation={operation} active={active} open={open} onOpenChange={changeOpen} status={status}
-            align={compact ? 'end' : 'start'} iconOnly={showTakeoverRail} retainedOnly={retainedOnly} onAnimationEnd={onAnimationEnd}>{detail}</CompactOperationDetail>
-          {!compact && takeover && canDismissTakeoverCardFeedback(takeover) ? <button type="button" className="icon-button" aria-label="关闭接手提示" title="关闭接手提示"
+            align={compact ? 'end' : 'start'} iconOnly={showTakeoverRail} retainedOnly={retainedOnly} clubPreparation={clubPreparation} onAnimationEnd={onAnimationEnd}>{detail}</CompactOperationDetail>
+          {!compact && takeover && canDismissTakeoverCardFeedback(takeover) ? <button type="button" className="icon-button" aria-label={dismissLabel} title={dismissLabel}
             onClick={() => { dismissTakeoverCardFeedback(takeover); onCardDismiss?.() }}><CloseIcon size={14} /></button> : null}
         </div>
       </div>
@@ -226,9 +238,9 @@ function OperationFeedbackItem({ operation, compact, active, visible, onCardDism
   </>
 }
 
-function CompactOperationDetail({ operation, active, open, onOpenChange, status, align, iconOnly, retainedOnly, onAnimationEnd, children }: {
+function CompactOperationDetail({ operation, active, open, onOpenChange, status, align, iconOnly, retainedOnly, clubPreparation, onAnimationEnd, children }: {
   operation: Operation; active: boolean; open: boolean; onOpenChange(open: boolean): void; status: ReactNode;
-  align: 'start' | 'end'; iconOnly: boolean; retainedOnly: boolean; onAnimationEnd(event: { animationName: string }): void; children: ReactNode
+  align: 'start' | 'end'; iconOnly: boolean; retainedOnly: boolean; clubPreparation: boolean; onAnimationEnd(event: { animationName: string }): void; children: ReactNode
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [content, setContent] = useState<HTMLDivElement | null>(null)
@@ -256,11 +268,12 @@ function CompactOperationDetail({ operation, active, open, onOpenChange, status,
     const release = autoUpdate(anchor, content, () => { void position() })
     return () => { current = false; release() }
   }, [open, active, anchor, content, align])
+  const retainedLabel = clubPreparation ? '查看晋升进度' : '查看原接手记录'
   return <Dialog.Root modal={false} open={open && active} onOpenChange={next => { focusOnPlace.current = next; onOpenChange(next) }}>
       <Dialog.Trigger asChild><button ref={setAnchor} type="button" data-operation-action="details"
         className={retainedOnly ? 'agent-button' : iconOnly ? 'icon-button agent-operation-feedback__more' : 'agent-operation-feedback__label'} onAnimationEnd={onAnimationEnd}
-        aria-label={retainedOnly ? '查看原接手记录' : `${label(operation)}，查看操作详情`} title={iconOnly && !retainedOnly ? '操作详情' : undefined}>
-        {retainedOnly ? '查看原接手记录' : iconOnly ? <MoreIcon size={14} /> : status}
+        aria-label={retainedOnly ? retainedLabel : `${label(operation)}，查看操作详情`} title={iconOnly && !retainedOnly ? '操作详情' : undefined}>
+        {retainedOnly ? retainedLabel : iconOnly ? <MoreIcon size={14} /> : status}
       </button></Dialog.Trigger>
       <DocumentOverlayPortal component={Dialog.Portal}>
         <Dialog.Content ref={attach} className="agent-operation-feedback__popover" data-kind={operation.kind} data-phase={feedbackPhase(operation)}
@@ -271,7 +284,7 @@ function CompactOperationDetail({ operation, active, open, onOpenChange, status,
             if (focused && focused !== owner?.body && focused !== anchor && !surface.current?.contains(focused)) event.preventDefault()
           }}>
           <div className="agent-operation-feedback__popover-header">
-            <Dialog.Title className="agent-operation-feedback__popover-title">{retainedOnly ? '原接手记录' : `${titles[operation.kind]}操作详情`}</Dialog.Title>
+            <Dialog.Title className="agent-operation-feedback__popover-title">{retainedOnly ? clubPreparation ? '晋升进度' : '原接手记录' : `${titles[operation.kind]}操作详情`}</Dialog.Title>
             <Dialog.Close className="icon-button" aria-label="关闭操作详情"><CloseIcon size={14} /></Dialog.Close>
           </div>
           {retainedOnly && <p className="agent-operation-feedback__summary">{status}</p>}
