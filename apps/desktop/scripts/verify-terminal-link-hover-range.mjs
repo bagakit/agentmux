@@ -6,22 +6,31 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
 import { listProbeProcesses, stopProbeProcesses } from './probe-process.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const desktop = path.join(root, 'apps/desktop'), fixture = path.join(desktop, 'scripts/fixtures/terminal-link-hover')
 const require = createRequire(path.join(desktop, 'package.json'))
-const registeredFiles = process.argv.includes('--registered-files')
-const argument = (name, fallback) => process.argv.find(item => item.startsWith(name + '='))?.slice(name.length + 1) ?? fallback
-const receiptFile = path.resolve(root, argument('--receipt', "docs/reviews/evidence/terminal-link-hover/integrated-receipt.json"))
+const { values: options } = parseArgs({ options: {
+  'registered-files': { type: 'boolean' },
+  'verify-existing': { type: 'boolean' },
+  receipt: { type: 'string' },
+  review: { type: 'string' }
+} })
+const registeredFiles = options['registered-files'] === true
+const receiptFile = path.resolve(root, options.receipt ?? 'docs/reviews/evidence/terminal-link-hover/integrated-receipt.json')
 const evidence = path.dirname(receiptFile), sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const hashes = async files => Object.fromEntries(await Promise.all(files.map(async file => [file, sha(await fs.readFile(file))])))
-if (process.argv.includes('--verify-existing')) {
+if (options['verify-existing']) {
   const receipt = JSON.parse(await fs.readFile(receiptFile, 'utf8'))
   assert.equal(receipt.passed, true); assert.equal(receipt.native.passed, true)
-  assert.deepEqual(await hashes(Object.keys(receipt.sourceInputs)), receipt.sourceInputs, 'Integrated compiled inputs changed after native capture')
+  const sourceFiles = Object.keys(receipt.sourceInputs)
+  assert.ok(sourceFiles.length > 0, 'Native capture must bind source inputs')
+  assert.ok(receipt.native.frames.length > 0, 'Native capture must include frames for independent review')
+  assert.deepEqual(await hashes(sourceFiles), receipt.sourceInputs, 'Integrated compiled inputs changed after native capture')
   for (const frame of receipt.native.frames) assert.equal(sha(await fs.readFile(path.join(evidence, frame.file))), frame.sha256)
-  const reviewFile = path.resolve(root, argument('--review', "docs/reviews/evidence/terminal-link-hover/independent-review.json"))
+  const reviewFile = path.resolve(root, options.review ?? 'docs/reviews/evidence/terminal-link-hover/independent-review.json')
   const review = JSON.parse(await fs.readFile(reviewFile, 'utf8'))
   assert.equal(review.status, 'pass'); assert.equal(review.mustFix.length, 0)
   assert.deepEqual(review.frames.map(frame => ({ file: frame.file, sha256: frame.sha256 })), receipt.native.frames.map(frame => ({ file: frame.file, sha256: frame.sha256 })))
