@@ -62,8 +62,14 @@ Access is for this call. Saving an unchanged relation does not recheck it remote
 Saving a new relation verifies the original Source admission, independent of Run liveness
 or Coordinator availability.
 
-For ongoing work use `goal start --goal ID --session SID --continue-ms MS --alignment-revision REV --operation-id OP`
-with the confirmed Goal and its current Supervisor. Read `goal inspect --goal ID` for the loop.
+To enable a Goal Loop use `goal start --goal ID --session SID --alignment-revision REV --operation-id OP`
+with the confirmed Goal and its current Supervisor. Use `--continue-ms MS` and
+`--instruction TEXT` to override the Host defaults. Read `goal inspect --goal ID` for
+the Loop ID, revision, timing and current reason. For future checks change the same
+Loop with `goal continuation-action --goal ID --loop LOOP --revision REV --action update`
+and `--interval-ms MS` or `--instruction TEXT`. An empty instruction clears the extra
+text. Use the same action command to pause, resume, inspect now with `check`,
+or stop the original Loop. Edits keep any already prepared input.
 The original scheduler resumes a known unsubmitted input when the previous turn ends and
 the original authorization is still current. Repeating the same continuation Start only reads
 the saved state or receipt and preserves pauses. Keep the original operation when delivery is unknown.
