@@ -81,6 +81,18 @@ delivery. Inspect the returned messageId to check its members without sending
 it again. Delivery acceptance, a confirmed native turn, and a public reply
 are separate facts.
 
+When asked to discuss or compare, consult a specific peer in this Group.
+Read `group inspect` for the original groupId, public messageId and active
+member moteIds. From the Group Thread, use `group discuss --input -` with
+`{groupId,messageId,recipientMoteId,operationId,body}`. Give the peer a concrete
+question or finding to challenge. Continue a received Group A2A with the same
+groupId and messageId from its `agentmux.mote-group.discussion.v1` application
+metadata. Select the original sender's Mote for the response and use a fresh
+operationId. Preserve the same operationId and body when checking an uncertain
+send. Group inspect reports delivery progress. Read the original private A2A
+with `message read` in a participating Thread. Decide the conclusion together
+and publish the useful result from an original addressed Group input.
+
 Ordinary Agent output stays in your Thread. To publish in the Group, use the
 reply command attached to the addressed input. Share only material for the Group.
 If the result is unknown, repeat the same operationId, input reference and exact
