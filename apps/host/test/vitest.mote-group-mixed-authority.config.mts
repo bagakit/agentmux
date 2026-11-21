@@ -2,6 +2,12 @@ import { defineConfig } from 'vitest/config'
 import original from './vitest.mote-group.config.mts'
 
 const variants = {
+  'project-outbox-as-inbox': ['apps/host/src/mote-group-discussion.ts',
+    'receipt?.runtimeId === ref.recipient.runtimeId && receipt.keyFingerprint === ref.peerAuthority.fingerprint &&\n        receipt.messageId === ref.messageId && receipt.operationId === ref.operationId',
+    'true'],
+  'forward-to-replaced-group-core': ['packages/core/src/public-rpc-service.ts',
+    'if (!isDeepStrictEqual(await route.client.agentMessageAuthority(), binding.groupAuthority))',
+    'if (false && !isDeepStrictEqual(await route.client.agentMessageAuthority(), binding.groupAuthority))'],
   'accept-unrelated-prompt': ['apps/host/src/mote-group-member-origin.ts',
     "if (operationId !== key.submissionId || input.action === 'submit-input'", "if (input.action === 'submit-input'"],
   'forget-original-receipt': ['apps/host/src/mote-group.ts',

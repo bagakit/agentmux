@@ -9,7 +9,7 @@ import { AgentMuxHostedRuntimeService } from '../../../packages/core/src/hosted-
 import { MOTE_GROUP_THREAD_CALL, type MoteGroupThreadCall } from '../../../packages/core/src/mote/group-thread-call.js'
 import { runSourceObjectCli } from '../../../packages/core/test/helpers/source-object-cli.js'
 import { objectCliEnvironment } from '../../../packages/core/test/helpers/object-cli-rpc.js'
-import { MoteGroupStore } from '../src/mote-group-store.js'
+import { groupStableId, MoteGroupStore } from '../src/mote-group-store.js'
 import { createMoteChatAgents } from '../src/mote-chat-agents.js'
 import { createHostMoteGroups } from '../src/mote-group.js'
 import { createMoteGroupMemberOrigin } from '../src/mote-group-member-origin.js'
@@ -365,7 +365,8 @@ it('uses the original thread author to read and publish in its remote Group', as
   expect(unavailable.stdout + unavailable.stderr).toContain('CONTROL_UNAVAILABLE')
 
   const packets: MoteGroupThreadCall[] = []
-  base.links([{ hostId: 'approved-original-group', client: await peerConnection(source, packet => packets.push(packet)) }])
+  const approved = { hostId: 'approved-original-group', client: await peerConnection(source, packet => packets.push(packet)) }
+  base.links([approved])
 
   const wrong = await base.cli(['inspect'], query, 'same-agent')
   expect(wrong.code).toBe(1)
@@ -375,6 +376,14 @@ it('uses the original thread author to read and publish in its remote Group', as
   expect(JSON.parse(inspection.stdout).result).toMatchObject({ viewerId: memberId,
     group: { id: group.id }, messages: [expect.objectContaining({ id: message.id, body: message.body })] })
   const reply = { groupId: group.id, operationId: 'original-author-result', inputOperationId: submissionId, body: 'The original peer result.' }
+  const replaced = await owner(source.identity.runtimeId, () => { throw Error('There is no alternate original Group.') })
+  const exposed: MoteGroupThreadCall[] = []
+  base.links([{ hostId: approved.hostId, client: await peerConnection(replaced, packet => exposed.push(packet)) }])
+  const blocked = await base.cli(['reply'], reply, thread.agentSessionId)
+  expect(blocked.code).toBe(1)
+  expect(blocked.stdout + blocked.stderr).toContain('HOST_ROUTE_KEY_MISMATCH')
+  expect(exposed).toHaveLength(0)
+  base.links([approved])
   const published = await base.cli(['reply'], reply, thread.agentSessionId)
   expect(published.code, published.stdout + published.stderr).toBe(0)
   const replyReceipt = JSON.parse(published.stdout).result.message
@@ -412,4 +421,99 @@ it('uses the original thread author to read and publish in its remote Group', as
   expect(newEffect.stdout + newEffect.stderr).toContain('CONTROL_PERMISSION_DENIED')
   const publicHistory = await source.rpc.call('space.mote.group.inspect', query)
   expect(publicHistory.messages.map(item => item.id)).toEqual([message.id, replyReceipt.id])
+})
+
+it('sends the original local Group discussion to the linked inbox without publishing its body', async () => {
+  let base!: Owner
+  const source = await owner('discussion-group-owner', () => core.hostRouteTransport(base.rpc))
+  base = await owner('discussion-peer-base', () => { throw Error('No substitute peer edge') })
+  const route: core.AdoptedHostRoute = { source: source.identity, hops: [{ edgeId: 'peer', target: base.identity }] }
+  const actor = { source: source.identity, kind: 'user' as const, id: 'local-user:' + (process.getuid?.() ?? 'current') }
+  await source.policy('adopt-discussion-base', { routes: [{ id: 'peer', route }], grants: [] })
+  await base.policy('approve-discussion-base', { routes: [], grants: [{ id: 'group-origin', delegator: source.identity,
+    actor, destination: base.identity, scopes: [core.MOTE_GROUP_MEMBER_ORIGIN] }] })
+  const { group } = await source.rpc.call('space.mote.group.create', { operationId: 'create-discussion-group', name: 'Original Group', members: [source.target] })
+  const reference = { runtimeId: base.identity.runtimeId, spaceId: base.target.spaceId }
+  const linkedId = core.linkedMoteGroupMemberId(reference)
+  const joined = await source.rpc.call('space.mote.group.members.add', { groupId: group.id, operationId: 'add-discussion-peer', expectedRevision: group.revision,
+    members: [{ reference, routeId: 'peer' }] })
+  const { message } = await source.rpc.call('space.mote.group.send', { groupId: group.id, operationId: 'original-public-question', body: 'Compare the original evidence.',
+    recipientIds: [source.target.spaceId, linkedId], receiptProjection: 'stored' })
+  await expect.poll(async () => {
+    const record = await source.store.delivery(group.id, message.id, source.target.spaceId)
+    return record?.key ? (await source.client.inspectAgentInput({ key: record.key }))?.status : undefined
+  }, { timeout: 12_000 }).toBe('admitted')
+  await expect.poll(() => delivered(source, group.id, message.id, linkedId), { timeout: 12_000 }).toBe('accepted')
+  const sender = (await source.store.member(group.id, source.target.spaceId)).member.thread!
+  const recipient = (await source.store.member(group.id, linkedId)).member.thread!
+  const request = { groupId: group.id, messageId: message.id, recipientMoteId: linkedId, operationId: 'private-peer-operation', body: 'Private evidence for the two threads only.' }
+  const messageId = groupStableId('peer', group.id, request.operationId)
+  const readPublic = () => source.rpc.call('space.mote.group.inspect', { groupId: group.id, messageId: message.id, receiptProjection: 'stored' })
+  const link = await peerConnection(base)
+  source.links([{ hostId: 'approved-peer-carrier', client: link }])
+
+  // The carrier still exposes the exact same Session, first with another Runtime and then with a different key.
+  const baseOwner = link.runtimeOwnerIdentity()!
+  const wrongRuntime = vi.spyOn(link, 'runtimeOwnerIdentity').mockReturnValue({ ...baseOwner, runtimeId: 'other-runtime-with-same-sid' })
+  const unavailable = await source.cli(['discuss'], request, sender.agentSessionId)
+  expect(unavailable.code).toBe(1)
+  expect(unavailable.stdout + unavailable.stderr).toContain('CONTROL_UNAVAILABLE')
+  expect(await source.client.readMessage({ messageId })).toBeNull()
+  wrongRuntime.mockRestore()
+  const substitute = new core.AgentMuxCreationAuthority({ stateDirectory: join(base.root, 'other-peer-key'), runtimeId: base.identity.runtimeId })
+  const wrongKey = vi.spyOn(link, 'agentMessageAuthority').mockResolvedValue(await substitute.identity())
+  const blocked = await source.cli(['discuss'], request, sender.agentSessionId)
+  expect(blocked.code).toBe(1)
+  expect(blocked.stdout + blocked.stderr).toMatch(/HOST_ROUTE_KEY_MISMATCH|AGENT_MESSAGE_TARGET_MISMATCH/u)
+  expect(await source.client.readMessage({ messageId })).toBeNull()
+  wrongKey.mockRestore()
+
+  const untrusted = await source.cli(['discuss'], request, sender.agentSessionId)
+  expect(untrusted.code).toBe(1)
+  expect(untrusted.stdout + untrusted.stderr).toContain('AGENT_MESSAGE_SOURCE_UNTRUSTED')
+  const originalOutbox = await source.client.readMessage({ messageId })
+  expect(originalOutbox).toMatchObject({ deliveryMode: 'outbox', envelope: { body: request.body } })
+  expect(originalOutbox?.peerInbox).toBeUndefined()
+  expect((await readPublic()).discussions ?? []).toEqual([])
+  expect(await base.client.readMessage({ messageId })).toBeNull()
+
+  await base.rpc.call('settings.hosts.trust-message-source', { hostId: 'local', input: {
+    sourceRuntimeId: source.identity.runtimeId, publicKey: source.identity.publicKey,
+    targetRuntimeId: base.identity.runtimeId, targetKeyFingerprint: base.identity.fingerprint } })
+  const forward = link.forwardRpc!
+  let loseAck = true
+  vi.spyOn(link, 'forwardRpc').mockImplementation(async (method, input, context, fence) => {
+    const result = await forward(method, input, context, fence)
+    if (method === 'message.federation.intake' && loseAck) {
+      loseAck = false
+      throw new core.AgentMuxError('Lost the original target Inbox receipt.', 'CONTROL_UNAVAILABLE')
+    }
+    return result
+  })
+  const lost = await source.cli(['discuss'], request, sender.agentSessionId)
+  expect(lost.code).toBe(1)
+  const received = await base.rpc.call('message.read', { messageId }, { credentials: { agentSessionId: recipient.agentSessionId, capability: base.capability } })
+  expect(received.message).toMatchObject({ deliveryMode: 'reference', envelope: { senderSessionId: sender.agentSessionId,
+    senderRuntimeId: source.identity.runtimeId, recipientSessionId: recipient.agentSessionId, recipientRuntimeId: base.identity.runtimeId,
+    correlationId: message.id, body: request.body } })
+  expect((await readPublic()).discussions ?? []).toEqual([])
+
+  const confirmed = await source.cli(['discuss'], request, sender.agentSessionId)
+  expect(confirmed.code, confirmed.stdout + confirmed.stderr).toBe(0)
+  const expected = { state: 'queued', messageId, sourceMessageId: message.id, senderMoteId: source.target.spaceId, recipientMoteId: linkedId }
+  expect(JSON.parse(confirmed.stdout).result.discussion).toEqual(expected)
+  expect((await source.client.readMessage({ messageId }))?.peerInbox).toMatchObject({ messageId, runtimeId: base.identity.runtimeId })
+  expect(await base.client.readMessage({ messageId })).toMatchObject({ sequence: received.message?.sequence })
+  const projection = await readPublic()
+  expect(projection.discussions).toEqual([expected])
+  expect(JSON.stringify(projection)).not.toContain(request.body)
+  expect((await base.rpc.call('space.mote.group.list', { receiptProjection: 'stored' })).groups).toEqual([])
+
+  await source.rpc.call('space.mote.group.members.remove', { groupId: group.id, operationId: 'leave-closed-discussion', expectedRevision: joined.group.revision, memberIds: [linkedId] })
+  const replay = await source.cli(['discuss'], request, sender.agentSessionId)
+  expect(replay.code, replay.stdout + replay.stderr).toBe(0)
+  expect(JSON.parse(replay.stdout).result.discussion).toEqual(expected)
+  const newEffect = await source.cli(['discuss'], { ...request, operationId: 'new-discussion-after-removal' }, sender.agentSessionId)
+  expect(newEffect.code).toBe(1)
+  expect(newEffect.stdout + newEffect.stderr).toContain('CONTROL_PERMISSION_DENIED')
 })

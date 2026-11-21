@@ -49,7 +49,7 @@ const variants = {
     "AND json_extract(data,'$.replyToMessageId') IS NOT NULL AND ? IS NOT NULL"],
   'drop-quote': ['apps/host/src/mote-group.ts', 'key.submissionId, quoted, message, moteId)', 'key.submissionId, undefined, message, moteId)'],
   'peer-without-final-membership': ['apps/host/src/mote-group-discussion.ts',
-    '}, () => assertMembership(target))', '}, async () => {})'],
+    '}, () => assertMembership(target), routed ? target.peerAuthority : undefined)', '}, async () => {}, routed ? target.peerAuthority : undefined)'],
   'reply-admission': ['apps/host/src/mote-group.ts',
     'if (!accepted(receipt) || fact?.userContent', 'if (fact?.userContent'],
   'reply-readback': ['apps/host/src/mote-group.ts',
