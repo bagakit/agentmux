@@ -297,6 +297,15 @@ it('keeps the original management request on unknown outcomes', async () => {
   expect(reload).not.toHaveBeenCalled()
 })
 
+it('keeps the admin role and member participation in separate readable layers', async () => {
+  const { root, container } = mount()
+  const admin = { ...group.members[0]!, role: 'admin' as const }
+  await act(async () => root.render(<MoteGroupDetails group={{ ...group, members: [admin] }} candidates={[]} topicCandidates={[]}
+    call={vi.fn() as MoteGroupCall} onReload={() => {}} onUpdated={() => {}} onPerspective={() => {}} />))
+  expect(container.querySelector('.mote-group-settings__member-role')?.textContent).toBe('管理员')
+  expect(container.querySelector('.mote-group-settings__member-status')?.textContent).toBe('尚未参与发言')
+})
+
 it('invites only selected Motes still available in the current group', async () => {
   const { root, container, button } = mount()
   const original = group.members[0]!
@@ -305,9 +314,13 @@ it('invites only selected Motes still available in the current group', async () 
   const candidates = [{ name: newMember.name, target: newMember.target }, { name: 'Other member', target: other }]
   const rpc = vi.fn(async () => ({ group }))
   const render = (summary: MoteGroupSummary) => root.render(<MoteGroupDetails group={summary} candidates={candidates} topicCandidates={[]}
-    call={rpc as MoteGroupCall} onReload={() => {}} onUpdated={() => {}} onPerspective={() => {}} />)
+    call={rpc as MoteGroupCall} onReload={() => {}} onUpdated={() => {}} onPerspective={() => {}}
+    renderMoteAvatar={id => <span data-invite-avatar={id} />} />)
   await act(async () => render(group))
+  expect(container.querySelector('[data-invite-avatar="new-member"]')).not.toBeNull()
   await act(async () => { container.querySelector('input')!.click() })
+  expect(container.querySelector('.mote-group-settings__invite-footer')?.textContent).toContain('已选 1 位')
+  expect(container.querySelector('label[data-selected="true"]')?.textContent).toBe('New member')
   expect(button('邀请成员')!.disabled).toBe(false)
   await act(async () => render({ ...group, revision: 2, members: [...group.members, newMember] }))
   expect(button('邀请成员')!.disabled).toBe(true)
