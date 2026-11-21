@@ -36,15 +36,18 @@ type GroupChange = { kind: 'settings'; settings: GroupSettingsChange } | { kind:
   | { kind: 'remove'; moteIds: string[] } | { kind: 'leave' }
 type GroupMemberAuthority = { moteId: string; generation: string }
 export type MotePrivateReportOrigin = { threadId: string; replyMessageId: string; senderSessionId: string; senderRunId: string }
-export type GroupDiscussionRef = {
+type GroupDiscussionIdentity = {
   groupId: string; messageId: string; sourceMessageId: string; senderMoteId: string; recipientMoteId: string
   threadId: string
   senderGeneration: string; recipientGeneration: string
   recipientInputEpoch?: string
-} & ({ senderThreadId: string; recipientThreadId: string; hostId: string } | {
+}
+export type RoutedGroupDiscussionRef = GroupDiscussionIdentity & {
   sender: MoteGroupRemoteThread; recipient: MoteGroupRemoteThread
-  operationId: string; recipientRunId: string; peerAuthority: HostRouteIdentity
-})
+  operationId: string; recipientRunId: string; peerAuthority: HostRouteIdentity; bodyDigest: string
+  senderAuthority?: HostRouteExecutionAuthorization
+}
+export type GroupDiscussionRef = (GroupDiscussionIdentity & { senderThreadId: string; recipientThreadId: string; hostId: string }) | RoutedGroupDiscussionRef
 
 export const groupStableId = (kind: string, ...parts: string[]): string =>
   `mote-group-${kind}-${createHash('sha256').update(JSON.stringify(parts)).digest('hex')}`
@@ -293,11 +296,11 @@ export class MoteGroupStore {
     })
   }
 
-  private assertDiscussionMembers(db: DatabaseSync, reference: GroupDiscussionRef, localRuntimeId?: string): void {
+  private discussionMembersCurrent(db: DatabaseSync, reference: GroupDiscussionRef, localRuntimeId?: string): boolean {
     const from = this.originalMember(db, reference.groupId, reference.senderMoteId)
     const to = this.originalMember(db, reference.groupId, reference.recipientMoteId)
-    this.assertActive(from, reference.senderGeneration)
-    this.assertActive(to, reference.recipientGeneration)
+    if (from.member.state !== 'active' || to.member.state !== 'active' || groupMemberGeneration(from) !== reference.senderGeneration ||
+        groupMemberGeneration(to) !== reference.recipientGeneration) return false
     const matches = (actual: MoteGroupMember['thread'], expected: MoteGroupLocalThread | MoteGroupRemoteThread) => {
       if ('runtimeId' in expected && expected.runtimeId === localRuntimeId)
         return isDeepStrictEqual(actual, { hostId: 'local', agentSessionId: expected.agentSessionId })
@@ -305,31 +308,34 @@ export class MoteGroupStore {
     }
     const sender = 'sender' in reference ? reference.sender : { hostId: reference.hostId, agentSessionId: reference.senderThreadId }
     const recipient = 'recipient' in reference ? reference.recipient : { hostId: reference.hostId, agentSessionId: reference.recipientThreadId }
-    if (!matches(from.member.thread, sender) || !matches(to.member.thread, recipient))
-      groupFailure('The original Group Threads are no longer authorized to continue this discussion.', 'CONTROL_PERMISSION_DENIED')
+    if (!matches(from.member.thread, sender) || !matches(to.member.thread, recipient)) return false
+    if ('sender' in reference && reference.senderAuthority && !isDeepStrictEqual(from.remoteAuthority, reference.senderAuthority)) return false
     if ('peerAuthority' in reference && reference.recipient.runtimeId !== localRuntimeId) {
       const scope = to.remoteAuthority?.scope
       if (scope?.kind !== 'mote-group-member' || !isDeepStrictEqual(scope.adoptedRoute.hops.at(-1)?.target, reference.peerAuthority))
-        groupFailure('The original Group peer Base no longer matches this discussion.', 'CONTROL_PERMISSION_DENIED')
+        return false
     }
+    return true
   }
 
   async assertDiscussionMembership(reference: GroupDiscussionRef, localRuntimeId?: string): Promise<void> {
-    const confirmed = await this.read(false, db => { this.assertDiscussionMembers(db, reference, localRuntimeId); return true })
-    if (!confirmed) groupFailure('The original Group discussion membership is unconfirmed.', 'CONTROL_PERMISSION_DENIED')
+    const confirmed = await this.read(false, db => this.discussionMembersCurrent(db, reference, localRuntimeId))
+    if (!confirmed) groupFailure('The original Group Threads are no longer authorized to continue this discussion.', 'CONTROL_PERMISSION_DENIED')
   }
 
-  async claimDiscussion(reference: GroupDiscussionRef, digest: string, localRuntimeId?: string): Promise<GroupDiscussionRef> {
+  async claimDiscussion(reference: GroupDiscussionRef, digest: string, localRuntimeId?: string): Promise<{ reference: GroupDiscussionRef; admitNew: boolean }> {
     return this.write(db => {
       const prior = db.prepare('SELECT digest,data FROM group_discussion_refs WHERE message_id=?').get(reference.messageId)
       if (prior) {
         if (prior.digest !== digest) return groupFailure('This discussion operation already has a different original request.', 'MOTE_GROUP_OPERATION_CONFLICT')
-        return decode<GroupDiscussionRef>(prior.data)
+        const retained = decode<GroupDiscussionRef>(prior.data)
+        return { reference: retained, admitNew: this.discussionMembersCurrent(db, retained, localRuntimeId) }
       }
-      this.assertDiscussionMembers(db, reference, localRuntimeId)
+      if (!this.discussionMembersCurrent(db, reference, localRuntimeId))
+        return groupFailure('The original Group Threads are no longer authorized to continue this discussion.', 'CONTROL_PERMISSION_DENIED')
       db.prepare('INSERT INTO group_discussion_refs(message_id,source_id,digest,data) VALUES (?,?,?,?)')
         .run(reference.messageId, reference.sourceMessageId, digest, JSON.stringify(reference))
-      return reference
+      return { reference, admitNew: true }
     })
   }
 

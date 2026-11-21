@@ -1,6 +1,7 @@
 import { renderAmuxProtocol } from '@agentmux/core/amux-protocol'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import {
   AgentMuxError, durableWriteFile, groupRoutedInputDigest, linkedMoteGroupMemberId, moteGroupLinkedThreadIdentity,
   type AgentMuxHeadlessRuntime, type AgentMuxRpcCallContext, type AgentInputSubmissionReceipt, type HostRouteIdentity,
@@ -10,6 +11,7 @@ import type { MoteChatPreparedLaunch } from '@agentmux/connectors'
 import { sameMotePreferencesTarget, type MotePreferencesTarget } from '@agentmux/core/mote-preferences'
 import type { HostMoteChatAgents } from './mote-chat-agents.js'
 import { groupStableId } from './mote-group-store.js'
+import { routedGroupDiscussionState } from './mote-group-discussion-receipt.js'
 import { homeZoneId } from './mote-model.js'
 import { readMoteResourceConfiguration } from './mote-resources.js'
 import { SCRATCH_WORKSPACE_ID } from './mote-topic-model.js'
@@ -67,6 +69,20 @@ export function createMoteGroupMemberOrigin(options: {
     }
 
     const { agentSessionId, createOperationId } = moteGroupLinkedThreadIdentity(input.member)
+    if (input.action === 'inspect-discussion') {
+      const { discussion } = input
+      const launch = await readLaunch(agentSessionId)
+      if (!launch?.source || discussion.senderMoteId !== linkedMoteGroupMemberId(mote) ||
+          launch.prepared.input.agentSessionId !== agentSessionId || launch.prepared.input.createOperationId !== createOperationId ||
+          !isDeepStrictEqual(launch.source.groupAuthority, groupAuthority) || !isDeepStrictEqual(launch.source.member.group, group) ||
+          !isDeepStrictEqual(launch.source.member.mote, mote)) return { kind: 'discussion', state: 'unconfirmed' }
+      const original = await runtime.client.readMessage({ messageId: discussion.messageId })
+      const localFingerprint = discussion.recipient.runtimeId === runtimeId ? (await runtime.client.agentMessageAuthority()).fingerprint : undefined
+      await assertCurrent()
+      return { kind: 'discussion', state: routedGroupDiscussionState(original, {
+        ...discussion, groupId: group.groupId, sender: { runtimeId, agentSessionId }
+      }, localFingerprint) }
+    }
     async function session(): Promise<Extract<MoteGroupMemberOriginResult, { kind: 'thread' }>> {
       const original = await runtime.client.readAgentSession(agentSessionId)
       if (!original || original.hostId !== 'local' || original.agentSessionId !== agentSessionId || original.creation?.createOperationId !== createOperationId)

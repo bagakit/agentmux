@@ -1,6 +1,9 @@
-import { MOTE_GROUP_DISCUSSION_SCHEMA, type AgentMuxClient, type MoteGroupCallContext, type MoteGroupDiscussion,
-  type MoteGroupMember, type MoteGroupParamsMap, type MoteGroupRemoteThread } from '@agentmux/core'
-import { groupFailure, groupMemberGeneration, groupStableId, type GroupDiscussionRef, type MoteGroupStore } from './mote-group-store.js'
+import { MOTE_GROUP_DISCUSSION_SCHEMA, moteGroupDiscussionBodyDigest, type AgentMuxClient, type MoteGroupCallContext,
+  type MoteGroupDiscussion, type MoteGroupDiscussionOriginRef, type MoteGroupMember, type MoteGroupParamsMap,
+  type MoteGroupRemoteThread, type MoteGroupThreadDiscussionClaim, type MoteGroupThreadDiscussionPlan } from '@agentmux/core'
+import { routedGroupDiscussionState } from './mote-group-discussion-receipt.js'
+import { groupFailure, groupMemberGeneration, groupStableId, type GroupDiscussionRef, type GroupMemberRecord, type MoteGroupStore,
+  type RoutedGroupDiscussionRef } from './mote-group-store.js'
 
 type PreparedPeer = { thread: NonNullable<MoteGroupMember['thread']>; runId: string; inputEpoch?: string }
 type Input = MoteGroupParamsMap['space.mote.group.discuss']
@@ -12,9 +15,15 @@ export function routedGroupDiscussionThreadId(groupId: string, sourceMessageId: 
   return groupStableId('discussion', groupId, sourceMessageId, ...pair)
 }
 
+export function groupDiscussionOriginRef(ref: RoutedGroupDiscussionRef): MoteGroupDiscussionOriginRef {
+  const { messageId, operationId, threadId, sourceMessageId, senderMoteId, recipientMoteId, recipient, recipientRunId, bodyDigest } = ref
+  return { messageId, operationId, threadId, sourceMessageId, senderMoteId, recipientMoteId, recipient, recipientRunId,
+    recipientKeyFingerprint: ref.peerAuthority.fingerprint, bodyDigest }
+}
+
 export function createMoteGroupDiscussion(store: MoteGroupStore, client: (hostId: string) => ReadMessage,
   prepare: (groupId: string, moteId: string, generation: string) => Promise<PreparedPeer>, digest: (input: unknown) => string,
-  runtimeId?: () => string) {
+  runtimeId?: () => string, readLinked?: (ref: RoutedGroupDiscussionRef) => Promise<'queued' | 'unconfirmed'>) {
   function summary(ref: GroupDiscussionRef, state: MoteGroupDiscussion['state'] = 'unconfirmed'): MoteGroupDiscussion {
     const { messageId, sourceMessageId, senderMoteId, recipientMoteId } = ref
     return { messageId, sourceMessageId, senderMoteId, recipientMoteId, state }
@@ -22,28 +31,21 @@ export function createMoteGroupDiscussion(store: MoteGroupStore, client: (hostId
 
   async function read(ref: GroupDiscussionRef): Promise<MoteGroupDiscussion> {
     const { groupId, messageId, sourceMessageId, senderMoteId, recipientMoteId } = ref
-    const routed = 'sender' in ref
-    if (routed && ref.sender.runtimeId !== runtimeId?.()) return summary(ref)
-    const original = await client(routed ? 'local' : ref.hostId).readMessage({ messageId })
+    if ('sender' in ref) {
+      if (ref.sender.runtimeId !== runtimeId?.()) return summary(ref, await readLinked?.(ref))
+      const original = await client('local').readMessage({ messageId })
+      return summary(ref, routedGroupDiscussionState(original, { ...groupDiscussionOriginRef(ref), groupId, sender: ref.sender }))
+    }
+    const original = await client(ref.hostId).readMessage({ messageId })
     if (!original) return summary(ref)
     const envelope = original.envelope, application = envelope.application
     const data = application?.data
     const match = envelope.messageId === messageId && envelope.threadId === ref.threadId &&
-      envelope.senderSessionId === (routed ? ref.sender.agentSessionId : ref.senderThreadId) &&
-      envelope.recipientSessionId === (routed ? ref.recipient.agentSessionId : ref.recipientThreadId) &&
+      envelope.senderSessionId === ref.senderThreadId && envelope.recipientSessionId === ref.recipientThreadId &&
       envelope.correlationId === sourceMessageId && application?.schema === MOTE_GROUP_DISCUSSION_SCHEMA &&
       data !== null && typeof data === 'object' && !Array.isArray(data) && data.groupId === groupId &&
       data.messageId === sourceMessageId && data.senderMoteId === senderMoteId && data.recipientMoteId === recipientMoteId
     if (!match) return summary(ref)
-    if (routed) {
-      // The sender's journal verifies the receiver's signature against this original outbox packet.
-      const receipt = original.peerInbox
-      return envelope.senderRuntimeId === ref.sender.runtimeId && envelope.recipientRuntimeId === ref.recipient.runtimeId &&
-        envelope.recipientRunId === ref.recipientRunId && envelope.operationId === ref.operationId && original.deliveryMode === 'outbox' &&
-        receipt?.runtimeId === ref.recipient.runtimeId && receipt.keyFingerprint === ref.peerAuthority.fingerprint &&
-        receipt.messageId === ref.messageId && receipt.operationId === ref.operationId
-        ? summary(ref, 'queued') : summary(ref)
-    }
     const state = original.delivery.state === 'queued' && original.notification?.state === 'submitted'
       ? 'notified' : original.delivery.state
     return summary(ref, state)
@@ -89,6 +91,7 @@ export function createMoteGroupDiscussion(store: MoteGroupStore, client: (hostId
           return groupFailure('The original Group peer Base or sending Thread is unconfirmed.', 'CONTROL_PERMISSION_DENIED')
         const source = { runtimeId: groupRuntimeId, agentSessionId: actor.agentSessionId }
         proposed = { ...common, sender: source, recipient: thread, operationId: messageOperationId, recipientRunId: runId, peerAuthority,
+          bodyDigest: moteGroupDiscussionBodyDigest(body),
           threadId: routedGroupDiscussionThreadId(groupId, sourceMessageId, source, thread) }
       } else {
         if (thread.hostId !== hostId) return groupFailure('The original Group peer host is unconfirmed.', 'CONTROL_PERMISSION_DENIED')
@@ -96,7 +99,7 @@ export function createMoteGroupDiscussion(store: MoteGroupStore, client: (hostId
           threadId: groupStableId('discussion', groupId, sourceMessageId, hostId, ...[actor.agentSessionId, thread.agentSessionId].sort()) }
       }
       await context.assertCurrent()
-      ref = await store.claimDiscussion(proposed, hash, groupRuntimeId)
+      ref = (await store.claimDiscussion(proposed, hash, groupRuntimeId)).reference
     }
     const target = ref
     const routed = 'recipient' in target
@@ -112,14 +115,57 @@ export function createMoteGroupDiscussion(store: MoteGroupStore, client: (hostId
     return read(target)
   }
 
+  async function claimLinked(input: MoteGroupThreadDiscussionClaim, actor: Actor, context: MoteGroupCallContext,
+    author: GroupMemberRecord): Promise<MoteGroupThreadDiscussionPlan> {
+    const groupRuntimeId = runtimeId?.(), senderAuthority = author.remoteAuthority
+    if (!groupRuntimeId || !actor.remote || senderAuthority?.scope.kind !== 'mote-group-member')
+      return groupFailure('A linked discussion requires the original sending Thread and Group.', 'CONTROL_PERMISSION_DENIED')
+    const { groupId, messageId: sourceMessageId, recipientMoteId, operationId: requestId, bodyDigest } = input
+    const senderMoteId = author.member.moteId, messageId = groupStableId('peer', groupId, requestId)
+    const sender = { runtimeId: actor.remote.source.runtimeId, agentSessionId: actor.agentSessionId }
+    const senderGeneration = actor.remote.member.generation
+    const hash = digest({ input, sender })
+    let ref = await store.discussionRef(messageId, hash)
+    if (!ref) {
+      if (senderMoteId === recipientMoteId || author.member.state !== 'active' || groupMemberGeneration(author) !== senderGeneration)
+        return groupFailure('Select another current member of the original Group.', 'CONTROL_PERMISSION_DENIED')
+      await store.messageById(groupId, sourceMessageId)
+      const peer = await store.member(groupId, recipientMoteId)
+      if (peer.member.state !== 'active') return groupFailure('Select another current member of the original Group.', 'CONTROL_PERMISSION_DENIED')
+      const recipientGeneration = groupMemberGeneration(peer)
+      const { thread, runId, inputEpoch } = await prepare(groupId, recipientMoteId, recipientGeneration)
+      const peerScope = peer.remoteAuthority?.scope
+      const peerAuthority = 'runtimeId' in thread ? (peerScope?.kind === 'mote-group-member' ? peerScope.adoptedRoute.hops.at(-1)?.target : undefined)
+        : thread.hostId === 'local' ? senderAuthority.coordinator : undefined
+      const recipient = { runtimeId: 'runtimeId' in thread ? thread.runtimeId : groupRuntimeId, agentSessionId: thread.agentSessionId }
+      if (peerAuthority?.runtimeId !== recipient.runtimeId)
+        return groupFailure('The exact original peer Base is unconfirmed.', 'MOTE_GROUP_MEMBER_UNCONFIRMED')
+      ref = { groupId, messageId, sourceMessageId, senderMoteId, recipientMoteId, senderGeneration, recipientGeneration, sender, recipient,
+        operationId: groupStableId('peer-operation', groupId, requestId), recipientRunId: runId, peerAuthority, senderAuthority, bodyDigest,
+        threadId: routedGroupDiscussionThreadId(groupId, sourceMessageId, sender, recipient),
+        ...(inputEpoch === undefined ? {} : { recipientInputEpoch: inputEpoch }) }
+    }
+    await context.assertCurrent()
+    const admitted = await store.claimDiscussion(ref, hash, groupRuntimeId)
+    const retained = admitted.reference
+    if (!('sender' in retained)) return groupFailure('The retained discussion does not belong to this linked Thread.', 'CONTROL_PERMISSION_DENIED')
+    return { admitNew: admitted.admitNew && retained.senderGeneration === senderGeneration, messageId: retained.messageId,
+      operationId: retained.operationId, threadId: retained.threadId, sourceMessageId: retained.sourceMessageId, senderMoteId: retained.senderMoteId,
+      recipientMoteId: retained.recipientMoteId, recipient: { agentSessionId: retained.recipient.agentSessionId, authority: retained.peerAuthority,
+        expectedRun: { runId: retained.recipientRunId }, ...(retained.recipientInputEpoch === undefined ? {} : { inputEpoch: retained.recipientInputEpoch }) } }
+  }
+
   async function project(messageIds: readonly string[], stored: boolean): Promise<MoteGroupDiscussion[]> {
     const refs = await store.discussionRefs(messageIds)
     const results = await Promise.all(refs.map(async ref => {
-      if (stored && !('sender' in ref)) return summary(ref)
+      if (stored && (!('sender' in ref) || ref.senderAuthority)) return summary(ref)
       try { return await read(ref) }
       catch { return summary(ref) }
     }))
-    return results.filter((result, index) => result.state !== 'unconfirmed' || !('sender' in refs[index]!))
+    return results.filter((result, index) => {
+      const original = refs[index]!
+      return result.state !== 'unconfirmed' || !('sender' in original) || original.senderAuthority !== undefined
+    })
   }
-  return { discuss, project }
+  return { discuss, claimLinked, project }
 }
