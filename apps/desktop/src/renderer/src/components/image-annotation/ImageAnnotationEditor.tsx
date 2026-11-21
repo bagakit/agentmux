@@ -145,12 +145,13 @@ type WindowPresentation = {
   /** Opens with this tool instead of the remembered one. */
   initialTool?: AnnotationTool
   onCopyContext?: AnnotationOutput
-  onSaveOriginal?: AnnotationOutput
+  onSaveOriginal?: (input: ImageAnnotationInput, returnFocus: HTMLElement | null) => ReturnType<AnnotationOutput>
   onOpenOriginal?(returnFocus: HTMLElement | null): void
   originalBusy?: boolean
   originalSaved?: boolean
   originalHandoff?: { path: string; returnFocus: HTMLElement | null
-    keep(): void; discard(): void; save: AnnotationOutput }
+    keep(): void; discard(): void; save: NonNullable<WindowPresentation['onSaveOriginal']>
+    checkSave?(returnFocus: HTMLElement): void }
   onSavePng?: AnnotationOutput
   onPin?: AnnotationOutput
   onCheckPin?(): void
@@ -988,15 +989,16 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
     }
     return shapes
   }
-  function complete(action: 'png' | 'context' | 'save' | 'save-png' | 'pin' | 'save-and-open' = 'png') {
+  function complete(action: 'png' | 'context' | 'save' | 'save-png' | 'pin' | 'save-and-open' = 'png', returnFocus: HTMLElement | null = null) {
     const base = imageRef.current
     if (!base || !loaded) return
     // A capture delivers only its selection; the whole frozen display is never an output.
     if (capture && !documentState.crop) return
     const input = { image: base, shapes: currentShapes(), crop: documentState.crop, displayWidth: image.width, displayHeight: image.height }
-    const output = { context: onCopyContext, save: onSaveOriginal, 'save-png': onSavePng, pin: onPin,
-      png: onComplete, 'save-and-open': originalHandoff?.save }[action]
-    const kept = documentState, result = output?.(input)
+    const kept = documentState
+    const result = action === 'save' ? onSaveOriginal?.(input, returnFocus)
+      : action === 'save-and-open' ? originalHandoff?.save(input, returnFocus)
+      : { context: onCopyContext, 'save-png': onSavePng, pin: onPin, png: onComplete }[action]?.(input)
     if (result instanceof Promise) void result.then(confirmed => { if (confirmed === true) { setExported(kept); setDiscarding(false) } })
   }
   function expand() { if (documentState.crop) onExpand?.({ shapes: currentShapes(), crop: documentState.crop, tool }) }
@@ -1125,18 +1127,21 @@ export function ImageAnnotationEditor({ image, textTools, captureControls, busy,
   const discardControl = confirmingDiscard ? <span className="image-annotation-editor__discard" role="group" aria-label="Unsaved screenshot edits">
     <span role="status">{originalHandoff ? <>Open <strong title={originalHandoff.path}>{originalHandoff.path.split('/').at(-1)}</strong>? This image has unsaved edits.</>
       : (documentState.shapes.length ? 'Discard ' + documentState.shapes.length + ' annotation' + (documentState.shapes.length === 1 ? '' : 's')
-        : 'Discard changes') + (confirmingDiscard === 'retake' ? ' and retake?' : '?')}</span>
+        : 'Discard changes') + (confirmingDiscard === 'retake' ? ' and retake?' : ' and close?')}</span>
     <span className="image-annotation-editor__discard-actions">
       <button ref={confirmationFocus} type="button" onClick={keepEditing}>Keep editing</button>
-      {originalHandoff ? <button type="button" disabled={originalBusy || !loaded} onClick={() => complete('save-and-open')}>Save original &amp; open</button> : null}
+      {originalHandoff ? <button type="button" disabled={originalBusy || !loaded}
+        onClick={event => originalHandoff.checkSave ? originalHandoff.checkSave(event.currentTarget) : complete('save-and-open', event.currentTarget)}>
+        {originalHandoff.checkSave ? 'Check original save' : 'Save original & open'}
+      </button> : null}
       <Button type="button" variant="danger" disabled={originalHandoff ? originalBusy : undefined} onClick={discard}>
-        {originalHandoff ? 'Discard & open' : confirmingDiscard === 'retake' ? 'Discard & retake' : 'Discard'}
+        {originalHandoff ? 'Discard & open' : confirmingDiscard === 'retake' ? 'Discard & retake' : 'Discard & close'}
       </Button>
     </span>
   </span> : null
   const outputControls = <>
         <span className="image-annotation-toolbar__output" role="group" aria-label="Screenshot output">
-          <AnnotationOriginalMenu active={active} busy={busy || originalBusy} loaded={loaded} onOpen={onOpenOriginal} onSave={onSaveOriginal ? () => complete('save') : undefined} />
+          <AnnotationOriginalMenu active={active} busy={busy || originalBusy} loaded={loaded} onOpen={onOpenOriginal} onSave={onSaveOriginal ? focus => complete('save', focus) : undefined} />
           {onSavePng ? <button type="button" aria-label="Save PNG" title="Save the processed image as PNG" disabled={busy || !loaded} onClick={() => complete('save-png')}><SaveIcon size={13} /><span>Save PNG</span></button> : null}
           {onPin ? <button type="button" className={onCheckPin ? 'image-annotation-editor__pin--uncertain' : undefined} aria-label="Pin image" title={onCheckPin ? 'Create a separate reference. Check pin cycles through unconfirmed original operations.' : 'Keep the processed image in a floating window'} disabled={busy || !loaded} onClick={() => complete('pin')}><PinIcon size={13} /><span>{onCheckPin ? 'Pin another' : 'Pin'}</span></button> : null}
           {onCheckPin ? <button type="button" title="Cycle through unconfirmed original operations without creating another pin" disabled={busy} onClick={onCheckPin}>Check pin</button> : null}

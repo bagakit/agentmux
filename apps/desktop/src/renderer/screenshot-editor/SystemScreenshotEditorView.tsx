@@ -95,6 +95,9 @@ export function SystemScreenshotEditorView({ input, api }: { input: SystemScreen
     } catch (cause) { if (active.current) setError(presentError(cause)) }
     finally { pending.current = false; if (active.current) setBusy(false) }
   }
+  const replacement = original.replacement
+  const inlineCheck = replacement && original.saveNeedsCheck
+  function checkOriginal(focus: HTMLElement) { setError(null); void original.checkOriginal(focus) }
   return <main className="system-screenshot-editor">
     <ImageAnnotationEditor key={original.generation} image={original.image} busy={busy}
       {...(original.initialState ? { initialState: original.initialState } : input.initialState ? { initialState: input.initialState, initialStateKept: input.initialState.shapes.length === 0, initialTool: input.initialTool } : {})} title="Screenshot"
@@ -105,12 +108,13 @@ export function SystemScreenshotEditorView({ input, api }: { input: SystemScreen
       onSavePng={edit => output(edit, 'save')} onPin={edit => output(edit, 'pin')} onCopyContext={edit => output(edit, 'context')}
       originalBusy={original.busy} originalSaved={original.isSaved}
       onOpenOriginal={focus => { setError(null); void original.openOriginal(focus) }}
-      onSaveOriginal={edit => { setError(null); void original.saveOriginal(edit) }} onEdited={original.edited}
-      {...(original.replacement ? { originalHandoff: { path: original.replacement.path, returnFocus: original.replacement.returnFocus,
-        keep: original.dismiss, discard: () => original.replace(original.replacement!),
-        save: edit => { setError(null); void original.saveOriginal(edit, original.replacement!) } } } : {})}
+      onSaveOriginal={(edit, focus) => { setError(null); void original.saveOriginal(edit, undefined, focus) }} onEdited={original.edited}
+      {...(replacement ? { originalHandoff: { path: replacement.path, returnFocus: replacement.returnFocus,
+        keep: original.dismiss, discard: () => original.replace(replacement),
+        save: (edit, focus) => { setError(null); void original.saveOriginal(edit, replacement, focus) },
+        ...(inlineCheck ? { checkSave: checkOriginal } : {}) } } : {})}
       onComplete={complete} onCancel={() => void cancel()} onError={cause => setError(presentError(cause))} />
     {error ? <div className="system-screenshot-editor__error" role="alert">{error} <span>Your image is kept. You can continue editing or cancel.</span></div> : null}
-    {original.uncertain ? <div className="system-screenshot-editor__recovery"><span>Original save unconfirmed · current edits kept</span><button disabled={original.busy} onClick={() => void original.checkOriginal()}>Check original</button></div> : null}
+    {original.uncertain && !inlineCheck ? <div className="system-screenshot-editor__recovery"><span>Original save unconfirmed · current edits kept</span><button disabled={original.busy} onClick={event => checkOriginal(event.currentTarget)}>Check original</button></div> : null}
   </main>
 }

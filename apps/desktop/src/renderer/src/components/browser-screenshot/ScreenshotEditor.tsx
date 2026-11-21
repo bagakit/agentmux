@@ -190,7 +190,7 @@ export const ScreenshotEditor = forwardRef<ScreenshotEditorHandle, {
       {...(props.onSavePng ? { onSavePng: (input: ImageAnnotationInput) => props.onSavePng!(output(input)) } : {})}
       {...(props.onPin ? { onPin: (input: ImageAnnotationInput) => props.onPin!(output(input)) } : {})}
       {...(props.onCheckPin ? { onCheckPin: props.onCheckPin } : {})}
-      onSaveOriginal={saveOriginal} onOpenOriginal={chooseOriginal} onEdited={edited}
+      onSaveOriginal={input => saveOriginal(input)} onOpenOriginal={chooseOriginal} onEdited={edited}
       {...(!dialog && replacement ? { originalHandoff: { path: replacement.path, returnFocus: replacement.returnFocus,
         keep: dismiss, discard: () => replace(replacement), save: (input: ImageAnnotationInput) => saveOriginal(input, replacement) } } : {})}
       {...(props.onError ? { onError: props.onError } : {})} /> : null}

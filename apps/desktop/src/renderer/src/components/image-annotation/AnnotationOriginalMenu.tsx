@@ -9,7 +9,7 @@ const DownIcon = semanticIconComponent('navigation.down')
 export function AnnotationOriginalMenu({ active, busy, loaded, onOpen, onSave }: {
   active: boolean; busy: boolean; loaded: boolean
   onOpen?: ((returnFocus: HTMLElement | null) => void) | undefined
-  onSave?: (() => void) | undefined
+  onSave?: ((returnFocus: HTMLElement | null) => void) | undefined
 }) {
   const [open, setOpen] = useState(false), selectedAction = useRef(false), trigger = useRef<HTMLButtonElement>(null)
   useEffect(() => { if (!active) setOpen(false) }, [active])
@@ -21,7 +21,7 @@ export function AnnotationOriginalMenu({ active, busy, loaded, onOpen, onSave }:
       onEscapeKeyDown={event => { if (isImeOwnedKeyboardEvent(event)) event.preventDefault(); else event.stopPropagation() }}
       onCloseAutoFocus={event => { if (selectedAction.current) event.preventDefault() }}>
       {onOpen ? <DropdownMenu.Item className="tab-context-menu__item" disabled={busy} onSelect={() => { selectedAction.current = true; onOpen(trigger.current) }}>Open original…</DropdownMenu.Item> : null}
-      {onSave ? <DropdownMenu.Item className="tab-context-menu__item" disabled={busy || !loaded} onSelect={() => { selectedAction.current = true; onSave() }}>Save original…</DropdownMenu.Item> : null}
+      {onSave ? <DropdownMenu.Item className="tab-context-menu__item" disabled={busy || !loaded} onSelect={() => { selectedAction.current = true; onSave(trigger.current) }}>Save original…</DropdownMenu.Item> : null}
     </DropdownMenu.Content></DropdownMenu.Portal>
   </DropdownMenu.Root>
 }
