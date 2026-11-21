@@ -16,16 +16,26 @@ export type MessageDeliveryFailureProps = MessageDeliveryDiagnostic & {
 }
 
 /** A recorded input owns the short status; the open detail owns its explanation. */
-export function MessageDeliveryDisclosure({ label, children, preserveOnClose = false }: { label: string; children: ReactNode; preserveOnClose?: boolean }) {
+export function MessageDeliveryDisclosure({ summary, children, preserveOnClose = false, kind,
+  className = 'message-delivery-disclosure', contentClassName = 'message-delivery-disclosure__body' }: {
+  summary: ReactNode
+  children: ReactNode
+  preserveOnClose?: boolean
+  kind?: string
+  className?: string
+  contentClassName?: string
+}) {
   const [view, setView] = useState<'initial' | 'open' | 'closed'>('initial')
   const open = view === 'open'
-  return <details className="message-delivery-disclosure" onToggle={event => {
+  return <details className={className} data-kind={kind} onToggle={event => {
     const expanded = event.currentTarget.open
     setView(previous => expanded ? 'open' : previous === 'initial' ? previous : 'closed')
   }}>
-    <summary><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /><span>{label}</span></summary>
+    <summary>{typeof summary === 'string'
+      ? <><SemanticIcon name="navigation.disclosure" size={12} aria-hidden="true" /><span>{summary}</span></>
+      : summary}</summary>
     {open || preserveOnClose && view === 'closed'
-      ? <div className="message-delivery-disclosure__body" hidden={!open}>{children}</div> : null}
+      ? <div className={contentClassName} hidden={!open}>{children}</div> : null}
   </details>
 }
 

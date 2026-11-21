@@ -85,7 +85,7 @@ export function InputMailboxRecord({ item, hostId, failed, reading, onCopy, comp
         <dt>Source</dt><dd>{view.source}{channelContext}</dd>{item.kind === 'submission' ? <><dt>Recorded state</dt><dd>{view.state}</dd></> : null}<dt>Time</dt><dd>{observed.toLocaleString()}</dd>
       </dl>{item.kind === 'submission' ? originalFacts : null}</> } : {})} /> : null}
     {item.kind === 'controlled' ? compact
-      ? <MessageDeliveryDisclosure label={state ?? view.state} preserveOnClose={Boolean(receiptActions)}>
+      ? <MessageDeliveryDisclosure summary={state ?? view.state} preserveOnClose={Boolean(receiptActions)}>
           <MessageDeliveryFailure embedded error={item.failure ?? null} inputReceipt={item.receipt ?? undefined}
             originalReadFailure={originalReadFailure} originalActions={receiptActions} originalRecord={originalFacts}
             copyText={onCopy ?? (text => platform.copyText(text, () => {}))} />

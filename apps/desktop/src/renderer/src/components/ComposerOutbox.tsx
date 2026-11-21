@@ -279,7 +279,7 @@ export function ComposerOutbox({ queued, selectedId, onSelect, onCopy, onArchive
                 <ConversationMessage {...reading} compact recordedIdentity detailsOnlyMetadata messageId={`queue:${entry.id}`} speaker={{role:'unknown',id:UNKNOWN_SPEAKER_ID}} content={entry.text} messageActions={actions}
                   {...(entry.enqueuedAt === undefined ? {} : {createdAt:entry.enqueuedAt})} {...(onCopy ? {onCopy} : {})}
                   messageDetails={<><dl className="composer-mailbox__record-facts"><dt>Record</dt><dd>{entry.archived ? 'Archived original message' : 'Pending original message'}</dd><dt>Enqueued</dt><dd><MailboxTime value={entry.enqueuedAt} complete /></dd></dl>{executionDetails}</>} />
-                <MessageDeliveryDisclosure label={deliveryLabel}>
+                <MessageDeliveryDisclosure summary={deliveryLabel}>
                   {diagnostic ? <QueuedDeliveryFailure entry={entry} copy={onCopy} embedded originalActions={waitingActions} /> : <p>{state.detail}</p>}
                 </MessageDeliveryDisclosure>
               </>}

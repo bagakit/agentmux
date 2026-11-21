@@ -179,7 +179,7 @@ function MessageHistory({ hostId, mailboxOrigin, items, selectedKey, onOpen, onC
     {renderContributions?.(selected)}
     {!selected.message.content && !(isUserMessage(selected.original) && selected.message.contentParts.length) ? <MailboxEmpty title="No text recorded" /> : null}
     {moteObservationId && moteMemberId ? <MoteInputReceipt reference={{ hostId, agentSessionId: moteMemberId }} observationId={moteObservationId} /> : null}
-    {deliveryReceipt || observation || originalReadFailure ? <MessageDeliveryDisclosure label={delivery ?? '原输入观察未确认'}>
+    {deliveryReceipt || observation || originalReadFailure ? <MessageDeliveryDisclosure summary={delivery ?? '原输入观察未确认'}>
       <MessageDeliveryFailure embedded error={selectedInput?.failure ?? null} inputReceipt={deliveryReceipt ?? undefined}
         originalReadFailure={originalReadFailure} inputSubmission={observation ? selected.message.inputSubmission : undefined}
         copyText={onCopy ?? (text => platform.copyText(text, () => {}))} />
