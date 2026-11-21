@@ -192,7 +192,7 @@ export class NoteFileWriter {
       const confirmedBaseline = input.expectedRevision === null || before?.noteId === candidate.note.noteId
       if (before && before.noteId !== candidate.note.noteId) reason = 'The original Note identity changed; block attribution is unconfirmed.'
       // Compare the original schema's canonical nodes so editor-added default attributes are not edits.
-      const normalized = (note: NoteDocument) => ({ ...note, content: noteContentSchema.nodeFromJSON(note.content).toJSON() })
+      const normalized = (note: NoteDocument): NoteDocument => ({ ...note, content: noteContentSchema.nodeFromJSON(note.content).toJSON() })
       const identified = normalized(candidate.note)
       const identify = (node: typeof identified.content, insideCard: boolean) => {
         if (node.type && noteBlockNeedsAddress(node.type, insideCard) && node.attrs?.blockId == null) node.attrs = { ...node.attrs, blockId: mintObjectId() }
