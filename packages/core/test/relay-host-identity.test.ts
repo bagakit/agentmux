@@ -413,6 +413,7 @@ it.each(['cold open', 'warm recovery'] as const)('the Desktop workface continues
     opened = await f.open(AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]))
     f.cleanup(() => opened.client.dispose())
     expect(opened.link).toBe(f.paths[1]!.link)
+    expect(opened.failures).toContainEqual({ candidate: 0, phase: 'initial-state', outcome: 'unconfirmed' })
   } else {
     opened = await f.open(controller.signal)
     f.cleanup(() => opened.client.dispose())
@@ -474,6 +475,7 @@ it.each(['silent', 'disconnected'] as const)('the Desktop workface opens on the 
   f.cleanup(() => opened.client.dispose())
   expect(primary).toBeDefined()
   expect(opened.link).toBe(f.paths[1]!.link)
+  expect(opened.failures).toContainEqual({ candidate: 0, phase: 'subscription', outcome: mode === 'silent' ? 'unconfirmed' : 'failed' })
   expect(await opened.readCurrentWorkface(f.fence, controller.signal)).toEqual({ relay: f.paths[1]!.offer.relay, runtimeId: f.fence.runtimeId })
   expect(f.watches()).toHaveLength(2)
   expect(new Set(f.watches().map(request => request.frame.params?.consumerId)).size).toBe(1)

@@ -11,7 +11,7 @@ const variants = {
   'skip-rpc-hello-host': { path: 'packages/core/src/public-rpc-client.ts', from: "if (method === 'device.hello' && this.endpoint.transport === 'relay' &&", to: "if (false && method === 'device.hello' && this.endpoint.transport === 'relay' &&", pattern: 'raw RPC hello refuses a foreign Host' },
   'skip-route-runtime': { path: 'packages/core/src/relay-hosted-routes.ts', from: 'expectedRuntimeId && owner.runtimeId !== expectedRuntimeId', to: 'expectedRuntimeId && !owner.runtimeId', pattern: 'skips the wrong Runtime' },
   'identity-only-opening': { path: 'packages/core/src/relay-hosted-routes.ts',
-    from: 'const { runtimeId } = await admitWorkface(relayFor(address), expectedRuntimeId, readSignal)',
+    from: 'const { runtimeId } = await admitWorkface(relayFor(address), expectedRuntimeId, readSignal,\n              (phase, error) => { if (!readSignal.aborted) recordReadFailure(address, phase, error) })',
     to: 'const { runtimeId } = await readRuntime(relayFor(address), expectedRuntimeId, readSignal)', pattern: 'reachable carrier' },
   'identity-only-recovery': { path: 'packages/core/src/relay-hosted-routes.ts',
     from: 'const identity = opening && !opening.confirmed\n        ? readWorkface(relay, opening.fence, signal)\n        : qualifyCarrier(relay, expectedRuntimeId, signal)',

@@ -32,7 +32,7 @@ afterEach(async () => {
 })
 const calls = async () => (await readFile(join(directory, 'calls'), 'utf8')).trim().split('\n').filter(Boolean)
 
-async function carrier(name: 'ssh' | 'tailcat', socket: string, mode: 'forward' | 'old-owner' | 'hold' = 'forward') {
+async function carrier(name: 'ssh' | 'tailcat', socket: string, mode: 'forward' | 'old-owner' | 'hold' | 'fail' = 'forward') {
   const forward = pathToFileURL(resolve(import.meta.dirname, '../dist/agentmux-rpc-stdio.js')).href
   await writeFile(join(directory, name), `#!${process.execPath}
 import {appendFileSync,existsSync,watch,writeFileSync} from 'node:fs';
@@ -40,6 +40,7 @@ import {createInterface} from 'node:readline';
 import {forwardAgentMuxRpcStdio} from ${JSON.stringify(forward)};
 appendFileSync(${JSON.stringify(join(directory, 'calls'))},${JSON.stringify(name + '\n')});
 const mode=${JSON.stringify(mode)};
+if(mode==='fail')process.exit(255);
 if(mode==='forward') await forwardAgentMuxRpcStdio({endpoint:{transport:'unix',path:${JSON.stringify(socket)}},input:process.stdin,output:process.stdout});
 else for await(const line of createInterface({input:process.stdin})) {
  const request=JSON.parse(line);
@@ -74,7 +75,9 @@ it('keeps local and unopened/disposed remote getters passive, and rejects secret
   const valid = { state: 'connected', transport: 'ssh', fallback: false, establishedAt: 123, observedAt: 456 }
   expect(core.parseRemoteTransportObservation(valid)).toEqual(valid)
   for (const value of [{ ...valid, address: target.tailcat.address }, { ...valid, state: 'connecting' },
-    { ...valid, fallback: true }, { ...valid, establishedAt: null }, { ...valid, observedAt: NaN }]) {
+    { ...valid, fallback: true }, { ...valid, establishedAt: null }, { ...valid, observedAt: NaN },
+    { ...valid, failures: [{ candidate: 'ssh', phase: 'transport', outcome: 'failed', keyFile: target.tailcat.keyFile }] },
+    { ...valid, failures: [{ candidate: target.tailcat.address, phase: 'transport', outcome: 'failed' }] }]) {
     expect(() => core.parseRemoteTransportObservation(value)).toThrow()
   }
 })
@@ -111,24 +114,29 @@ it('keeps an established candidate private until activation and isolates retired
   expect(await calls()).toEqual(['ssh', 'tailcat'])
 }, 30_000)
 
-it('exposes confirmed SSH despite an old owner contract through Hosted, original inspect RPC and actual compiled CLI', async () => {
-  await carrier('ssh', join(directory, 'old-core.sock'), 'old-owner')
-  const client = await core.connectSshAgentMux({ waitForReady: false, expectedRuntimeId: 'original-runtime', target })
+it.each(['ssh', 'ssh-tailcat'] as const)('exposes the observed %s opening despite an old owner contract through Hosted, inspect RPC and CLI', async transport => {
+  const fallback = transport === 'ssh-tailcat'
+  await carrier('ssh', join(directory, 'old-core.sock'), fallback ? 'fail' : 'old-owner')
+  if (fallback) await carrier('tailcat', join(directory, 'old-core.sock'), 'old-owner')
+  const client = await core.connectSshAgentMux({ waitForReady: false, expectedRuntimeId: 'original-runtime', target: { ...target, transport } })
   cleanup.push(() => client.dispose())
   await expect(client.hostEnvironment()).rejects.toMatchObject({ code: 'REMOTE_CORE_UPGRADE_REQUIRED' })
-  expect(client.remoteTransportObservation()).toMatchObject({ state: 'connected', transport: 'ssh', fallback: false })
+  const expected = { state: 'connected', transport: fallback ? 'tailcat' : 'ssh', fallback,
+    ...(fallback ? { failures: [{ candidate: 'ssh', phase: 'transport', outcome: 'failed' }] } : {}) }
+  expect(client.remoteTransportObservation()).toMatchObject(expected)
   const server = new AgentMuxControlServer({ socketPath: join(directory, 'control.sock'), coreClients: () => [{ hostId: target.hostId, client }] })
   await server.start(); cleanup.push(() => server.stop())
   const local = await core.connectAgentMuxRpc({ endpoint: { transport: 'unix', path: server.path } }); cleanup.push(() => local.dispose())
   const observation = await local.call('settings.hosts.inspect', { hostId: target.hostId })
-  expect(observation.remoteTransport).toMatchObject({ state: 'connected', transport: 'ssh', fallback: false })
+  expect(observation.remoteTransport).toMatchObject(expected)
   expect(observation.diagnostics).toMatchObject({ state: 'unavailable', code: 'REMOTE_CORE_UPGRADE_REQUIRED' })
   expect(() => core.parseHostRuntimeObservation({ ...observation, remoteTransport: { ...observation.remoteTransport, keyFile: 'private' } }, target.hostId)).toThrow()
   const cli = await runCompiledObjectCli(['settings', 'hosts', 'inspect', '--host', target.hostId], objectCliEnvironment(directory))
   expect(cli.code, cli.stderr).toBe(0)
-  expect(JSON.parse(cli.stdout).result.remoteTransport).toMatchObject({ state: 'connected', transport: 'ssh', fallback: false })
+  expect(JSON.parse(cli.stdout).result.remoteTransport).toMatchObject(expected)
   expect(JSON.stringify(observation)).not.toContain(target.tailcat.address)
-  expect(await calls()).toEqual(['ssh'])
+  expect(JSON.stringify(observation)).not.toContain(target.tailcat.keyFile)
+  expect(await calls()).toEqual(fallback ? ['ssh', 'tailcat'] : ['ssh'])
 })
 
 it('diagnoses only recognized valid old owner protocol and never accepts or downgrades it', async () => {
