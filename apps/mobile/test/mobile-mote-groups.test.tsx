@@ -155,21 +155,19 @@ it('opens an independent group from the Mobile Mote directory and the exact part
   await submit(await waitForElement(sheet(), '.mote-group__create'))
   await vi.waitFor(() => expect(createCalls()).toHaveLength(2))
   expect(createCalls()[1]?.[1]).toEqual(createCalls()[0]?.[1])
-  await paste(await waitForElement<HTMLElement>(sheet(), '.mote-group__composer .composer'), '这条消息只请研究参与')
-  await click(await waitForElement<HTMLButtonElement>(sheet(), '.mote-group__audience'))
-  const recipients = await waitForElement(document.body, '[aria-label="本次受众"]')
-  await click(button(recipients, '研究'))
+  await paste(await waitForElement<HTMLElement>(sheet(), '.mote-group__composer .composer'), '这条消息只请研究参与 @研究')
+  await click(button(await waitForElement(document.body, '[aria-label="点名成员"]'), '研究'))
   await submit(await waitForElement(sheet(), '.mote-group__composer'))
   await vi.waitFor(() => expect(sheet().textContent).toContain('原请求的回执暂不可用'))
   const writes = () => rpc.mock.calls.filter(([method]) => method === 'space.mote.group.send')
   expect(writes()).toHaveLength(1)
   const originalRequest = writes()[0]?.[1]
   expect(owner.snapshot().record.conversation.drafts.some(([, draft]) => draft.includes('这条消息只请研究参与'))).toBe(true)
-  expect(originalRequest).toMatchObject({ groupId, body: '这条消息只请研究参与', recipientIds: [spaceId] })
+  expect(originalRequest).toMatchObject({ groupId, body: expect.stringMatching(/^这条消息只请研究参与 @研究\s*$/u), recipientIds: [spaceId] })
 
   await close()
   await click(button(directory, '群聊'))
-  await vi.waitFor(() => expect(queryButton(sheet(), group.name + messages[0]?.body)).toBeDefined())
+  await vi.waitFor(() => expect(queryButton(sheet(), group.name + messages[0]?.body.trimEnd())).toBeDefined())
   await click(button(sheet(), '查看 研究与设计群 的群资料'))
   const detailsPanel = await waitForElement(sheet(), '.mote-group__members[aria-label="群资料"]')
   expect(detailsPanel.textContent).toContain('管理员')
@@ -200,7 +198,8 @@ it('opens an independent group from the Mobile Mote directory and the exact part
   expect(detailsPanel.closest('[hidden]')).toBeNull()
   await click(button(sheet(), '返回'))
   const restored = await waitForElement<HTMLElement>(sheet(), '[aria-label="群消息"]')
-  expect(restored.textContent).toBe('这条消息只请研究参与')
+  expect(restored.textContent).toBe((originalRequest as { body: string }).body)
+  expect(restored.querySelector('[data-tool-reference="mote"]')?.textContent).toBe('@研究')
   await submit(await waitForElement(sheet(), '.mote-group__composer'))
   await vi.waitFor(() => expect(writes()).toHaveLength(2))
   expect(writes()[1]?.[1]).toEqual(originalRequest)
@@ -284,10 +283,8 @@ it('creates, publishes, and manages a Mobile group through the public Core and o
       topicPicker.dispatchEvent(new Event('change', { bubbles: true }))
     })
     await submit(await waitForElement(sheet(), '.mote-group__create'))
-    await vi.waitFor(() => expect(sheet().textContent, sheet().textContent ?? '').toContain('按需回应'), { timeout: 1800 })
-    await paste(await waitForElement<HTMLElement>(sheet(), '.mote-group__composer .composer'), '从手机发给这个群')
-    await click(await waitForElement<HTMLButtonElement>(sheet(), '.mote-group__audience'))
-    await click(button(await waitForElement(document.body, '[aria-label="本次受众"]'), '研究'))
+    await paste(await waitForElement<HTMLElement>(sheet(), '.mote-group__composer .composer'), '从手机发给这个群 @研究')
+    await click(button(await waitForElement(document.body, '[aria-label="点名成员"]'), '研究'))
     await submit(await waitForElement(sheet(), '.mote-group__composer'))
     await vi.waitFor(() => expect(sheet().querySelector('.mote-group__message[data-own] strong')?.textContent).toBe('我'))
     const listing = await rpc.call('space.mote.group.list', { moteId: spaceId })
@@ -300,7 +297,7 @@ it('creates, publishes, and manages a Mobile group through the public Core and o
       return result
     })
     expect(read.messages).toHaveLength(1)
-    expect(read.messages[0]).toMatchObject({ body: '从手机发给这个群', author: { kind: 'human', id: read.viewerId },
+    expect(read.messages[0]).toMatchObject({ body: expect.stringMatching(/^从手机发给这个群 @研究\s*$/u), author: { kind: 'human', id: read.viewerId },
       deliveries: [{ moteId: spaceId, status: 'failed', issue: 'Original member executor temporarily unavailable' }] })
     expect(prepare).toHaveBeenCalledOnce()
     await click(button(sheet(), '群资料'))
@@ -308,11 +305,14 @@ it('creates, publishes, and manages a Mobile group through the public Core and o
     await click(button(details, '设为管理员'))
     await vi.waitFor(() => expect(queryButton(details, '撤下管理员')).toBeDefined())
     await click(button(details, '公告与设置'))
+    const considerOthers = await waitForElement<HTMLInputElement>(details, 'input[role="switch"]')
+    expect(considerOthers.checked).toBe(false)
+    await act(async () => { considerOthers.click() })
     await enter(await waitForElement<HTMLTextAreaElement>(details, 'textarea'), '这周先补完整原始材料')
     await click(button(details, '保存群资料'))
     await vi.waitFor(async () => {
       const observed = await rpc.call('space.mote.group.inspect', { groupId: read.group.id })
-      expect(observed.group).toMatchObject({ topic: filesTarget, announcement: { body: '这周先补完整原始材料' },
+      expect(observed.group).toMatchObject({ topic: filesTarget, considerOtherMentions: true, announcement: { body: '这周先补完整原始材料' },
         members: [{ moteId: spaceId, role: 'admin', state: 'active' }] })
       expect(observed.messages.filter(message => message.event?.kind === 'announcement-updated')).toMatchObject([
         { author: { kind: 'system' }, body: '这周先补完整原始材料', deliveries: [] },

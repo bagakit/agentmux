@@ -912,6 +912,36 @@ it('freezes a contextual Group discussion audience and publishes replies without
   expect(savedOnly.message.deliveries).toEqual([])
 })
 
+it('applies the Club mention policy to new person-authored messages and retains the original inputs on replay', async () => {
+  const f = await fixture(), { rpc } = await f.start()
+  f.unblockSecond()
+  const { group } = await rpc.call('space.mote.group.create', { name: 'Design Club', operationId: 'design-club',
+    members: [f.target('mote-a'), f.target('mote-b')] })
+  const addressed = { groupId: group.id, operationId: 'addressed-first', body: '@mote-a Please open the proposal.',
+    recipientIds: ['mote-a'], receiptProjection: 'stored' as const }
+  const first = await rpc.call('space.mote.group.send', addressed)
+  expect(first.message.deliveries.map(item => item.moteId)).toEqual(['mote-a'])
+  const policy = await f.cli('update', { groupId: group.id, operationId: 'enable-replies', expectedRevision: group.revision, considerOtherMentions: true })
+  expect(policy.code, policy.stderr).toBe(0)
+  const saved = JSON.parse(policy.stdout).result.group
+  expect(saved.considerOtherMentions).toBe(true)
+  const request = { ...addressed, operationId: 'with-relevant-peers', body: '@mote-a Please lead the comparison.' }
+  const { message } = await rpc.call('space.mote.group.send', request)
+  expect(message.deliveries.map(({ moteId, participation }) => [moteId, participation])).toEqual([['mote-a', undefined], ['mote-b', 'contextual']])
+  const publicOnly = await rpc.call('space.mote.group.send', { ...addressed, operationId: 'save-only', body: 'Save as a public note.', recipientIds: [] })
+  expect(publicOnly.message.deliveries).toEqual([])
+  const replay = await rpc.call('space.mote.group.send', addressed)
+  expect(replay.message.deliveries.map(item => item.operationId)).toEqual(first.message.deliveries.map(item => item.operationId))
+  await rpc.call('space.mote.group.update', { groupId: group.id, operationId: 'disable-replies', expectedRevision: saved.revision, considerOtherMentions: false })
+  const preserved = await rpc.call('space.mote.group.send', request)
+  expect(preserved.message.deliveries.map(({ operationId, participation }) => [operationId, participation]))
+    .toEqual(message.deliveries.map(({ operationId, participation }) => [operationId, participation]))
+  await waitForDelivery(() => expect(f.send.mock.calls.filter(([prompt]) => prompt.includes(request.body))).toHaveLength(2))
+  const wires = f.send.mock.calls.filter(([prompt]) => prompt.includes(request.body)).map(([prompt]) => prompt)
+  expect(wires.find(wire => wire.includes('"memberMoteId":"mote-a"'))).not.toContain('finish quietly')
+  expect(wires.find(wire => wire.includes('"memberMoteId":"mote-b"'))).toContain('let them lead')
+})
+
 it('saves one original public message, starts only invited members and reuses exact member input through public RPC', async () => {
   const f = await fixture(), { rpc, server } = await f.start()
   const { group } = await rpc.call('space.mote.group.create', { operationId: 'original-group', name: 'Release room', members: [f.target('mote-a'), f.target('mote-b')] })

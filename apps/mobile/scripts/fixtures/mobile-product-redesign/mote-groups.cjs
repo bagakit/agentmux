@@ -84,7 +84,6 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   await until(`document.querySelector('[aria-label="点名成员"]')?.textContent === '资料协作'`)
   await capture('mobile-mote-group-mention-332-light')
   await tap('[aria-label="点名成员"] [role="option"]', '选择资料协作')
-  await until(`document.querySelector('${sheet} [aria-label="选择参与成员"]')?.textContent.includes('已点名 资料协作')`)
   await until(`document.querySelector('${sheet} [data-tool-reference=mote]')?.textContent === '@资料协作'`)
   await until('document.activeElement?.getAttribute("aria-label") === "群消息"')
   win.webContents.insertText(groupDraft)
@@ -92,24 +91,18 @@ module.exports = async ({ win, read, until, resize, tap, button, capture, result
   const bounds = await read(`(()=>{const n=document.querySelector('${sheet}');const composer=n.querySelector('.mote-group__composer');return {sheet:n.getBoundingClientRect().toJSON(), composer:composer.getBoundingClientRect().toJSON(), width:innerWidth,height:innerHeight}})()`)
   assert.ok(bounds.composer.bottom <= bounds.height && bounds.sheet.right <= bounds.width)
   await capture('mobile-mote-group-compose-332-light')
-  await tap(sheet + ' .mote-group__audience', '查看本次受众')
-  await until('document.querySelector(".mote-group__audience-picker")?.checkVisibility()')
-  const fullRecipientNames = await read(`(() => {
-    const group = document.querySelector('.mote-group__audience-picker .mote-group__recipients')
-    const labels = [...group.querySelectorAll('button > span:last-child')]
-    const rail = group.getBoundingClientRect()
-    return labels.length === 2 && labels.every(label => label.scrollWidth <= label.clientWidth
-      && label.getBoundingClientRect().right <= rail.right + 1)
-  })()`)
-  assert.ok(fullRecipientNames, 'Both visible recipient names fit in the narrow Composer')
+  assert.equal(await read(`!!document.querySelector('${sheet} .mote-group__audience')`), false, 'Mentions use the editor directly')
   const fit = await read(`(()=>{const timeline=document.querySelector('${sheet} .mote-group__timeline');const right=timeline.getBoundingClientRect().right;return [...timeline.querySelectorAll('.mote-group__bubble')].every(bubble=>bubble.getBoundingClientRect().right<=right+1)})()`)
   assert.ok(fit, 'Quoted message bubbles remain inside the original narrow reading pane')
-  await tap(sheet + ' .mote-group__audience', '收起本次受众')
   await button('群资料', sheet + ' .mote-group__header-actions')
   await until(`document.querySelector('${sheet} .mote-group-settings')?.textContent.includes('管理员')`)
   await capture('mobile-mote-group-members-332-light')
   await button('公告与设置', sheet + ' [aria-label="群资料分区"]')
   await until(`document.querySelector('${sheet} .mote-group-settings select')?.selectedOptions[0]?.textContent === '实验资料'`)
+  const replyOption = sheet + ' .mote-group-settings input[role="switch"]'
+  await until(`document.querySelector('${replyOption}')?.checkVisibility() && !document.querySelector('${replyOption}').checked`)
+  await tap(replyOption, '被点名的是别人时也按需回复')
+  await until(`document.querySelector('${replyOption}').checked`)
   await capture('mobile-mote-group-settings-332-light')
   await tap(sheet + ' .mote-group__header-actions [aria-label="群文件"]', '原群文件')
   const files = sheet + ' .mote-group-files'
