@@ -1,6 +1,7 @@
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
-import { AgentMuxFileAgentSessionStore, defineAgentProvider, startHeadlessAgentMux, connectAgentMuxRpc, connectHostedAgentMux, type AgentMuxHostedRpcPort, type AgentMuxHostedRuntimeParameterMap } from '@agentmux/core'
+import { AgentMuxError, AgentMuxFileAgentSessionStore, defineAgentProvider, startHeadlessAgentMux, connectAgentMuxRpc, connectHostedAgentMux, type AgentMuxHostedRpcPort, type AgentMuxHostedRuntimeParameterMap } from '@agentmux/core'
 import { AgentMuxControlServer } from '../../../../../packages/core/src/public-rpc-server.js'
 import { ContinuousProgressLoopManager } from '../../../../host/src/continuous-progress-loop-manager.js'
 import { ContinuousProgressLoopStore } from '../../../../host/src/continuous-progress-loop-store.js'
@@ -48,6 +49,7 @@ catch (error) {
 // Use the same Host-owned runtime adapter as the production scheduler.
 const runtime = createGoalRuntime({ clients: () => [{ hostId: 'local', client }], inputOccupied: async () => false,
   checkIn: async () => ({ known: false, reason: 'Private schedule fixture does not exercise quiet follow-up.' }) })
+const readHistory = runtime.readHistory
 const loops = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(join(state, 'loops.json')), async (...args) => {
   const outcome = await deliverContinuousProgress(runtime, ...args)
   if (process.env.SCHEDULE_PROBE_DROP_RECEIPT === '1') return 'unknown'
@@ -55,7 +57,11 @@ const loops = new ContinuousProgressLoopManager(new ContinuousProgressLoopStore(
 }, () => Number(process.env.SCHEDULE_PROBE_NOW), (loop, tickId, now, signal) => runtime.observeContinuousProgress(loop, tickId, now, signal), {
   saveFutureIntent: (loop, active, context) => runtime.saveFutureIntent(loop, active, context),
   authorizeFutureIntent: (target, context) => runtime.authorizeFutureIntent(target, context),
-  ...(runtime.readHistory ? { readHistory: runtime.readHistory } : {})
+  ...(readHistory ? { readHistory: (...args: Parameters<typeof readHistory>) => {
+    if (existsSync(join(state, 'history-unavailable')))
+      throw new AgentMuxError('The original input history is temporarily unavailable.', 'CONTROL_UNAVAILABLE')
+    return readHistory(...args)
+  } } : {})
 }, undefined, () => readSchedulePlugins(state))
 await loops.start()
 const server = new AgentMuxControlServer({ socketPath: join(process.env.AGENTMUX_RUNTIME_DIRECTORY!, 'schedule.sock'), schedules: loops, coreClients: () => [{ hostId: 'local', client }] })

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { nextCalendarOccurrence, latestCalendarOccurrence } from '@agentmux/core/schedule-calendar'
 import { ContinuousProgressLoopManager, type LoopTickHandler, type LoopObservationProvider, type FutureProgressInputOwner } from '@agentmux/host/continuous-progress-loop-manager'
 import { ContinuousProgressLoopStore } from '@agentmux/host/continuous-progress-loop-store'
-import { createDefaultAgentMuxPluginRegistry, observeAgent, type ContinuousProgressInputReading, type ContinuousProgressLoop, type AgentMuxRpcCallContext, type AgentMuxPendingInteraction } from '@agentmux/core'
+import { AgentMuxError, createDefaultAgentMuxPluginRegistry, observeAgent, type ContinuousProgressInputReading, type ContinuousProgressLoop, type AgentMuxRpcCallContext, type AgentMuxPendingInteraction } from '@agentmux/core'
 import { parseAgentScheduleCalendar, type AgentScheduleCalendar } from '../../../packages/core/src/agent-schedule.js'
 import { parseScheduleRpcParams, parseScheduleRecord, validateScheduleRpcResult } from '../../../packages/core/src/public-rpc-schedules.js'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
@@ -67,11 +67,12 @@ describe('civil calendar', () => {
 describe('original schedule owner', () => {
   it('publishes a result only for the confirmed original reporting Run and preserves it across restart', async () => {
     const knownRun = 'exact-result-run'
-    const h = await owner(undefined, undefined, undefined, undefined, undefined, async (_loop, { from }) => ({
+    const history = vi.fn<NonNullable<FutureProgressInputOwner['readHistory']>>(async (_loop, { from }) => ({
       coverage: 'recorded-inputs', nextCursor: null,
       entries: [{ occurrenceAt: from, operationId: 'original-work-input', runId: knownRun, delivery: 'native-admitted',
         nativeResult: { state: 'unknown' }, recap: null }]
     }))
+    const h = await owner(undefined, undefined, undefined, undefined, undefined, history)
     const catalog = await h.manager.call('schedule.catalog', {})
     const definition = catalog.definitions[0]!.reference
     const { schedule } = await h.manager.call('schedule.subscribe', { target, definition, operationId: 'result-subscription' })
@@ -87,9 +88,19 @@ describe('original schedule owner', () => {
     await expect(h.manager.call('schedule.result.publish', request, reader)).rejects.toMatchObject({ code: 'CONTROL_PERMISSION_DENIED' })
     const savedResult = await h.manager.call('schedule.result.publish', request, reporter(knownRun))
     expect(savedResult).toMatchObject({ diskDurability: 'confirmed', record: { ...request, definition, author: { runId: knownRun } } })
+    history.mockClear()
+    history.mockRejectedValue(new AgentMuxError('The original input history is temporarily unavailable.', 'CONTROL_UNAVAILABLE'))
+    const replay = await h.manager.call('schedule.result.publish', request, reporter(knownRun))
+      .then(receipt => receipt, error => error.code)
+    expect(replay).toEqual(savedResult)
     await expect(h.manager.call('schedule.result.publish', { ...request, result: { kind: 'no-candidate', reason: 'Changed result' } }, reporter(knownRun)))
       .rejects.toMatchObject({ code: 'SCHEDULE_RESULT_CONFLICT' })
-    expect(await h.manager.call('schedule.result.publish', request, reporter(knownRun))).toEqual(savedResult)
+    await expect(h.manager.call('schedule.result.publish', request, reporter('replacement-run')))
+      .rejects.toMatchObject({ code: 'SCHEDULE_INPUT_SOURCE_UNCONFIRMED' })
+    expect(history).not.toHaveBeenCalled()
+    await expect(h.manager.call('schedule.result.publish', { ...request, reference: { ...reference, inputOperationId: 'unproven-input' } }, reporter(knownRun)))
+      .rejects.toMatchObject({ code: 'CONTROL_UNAVAILABLE' })
+    expect(history).toHaveBeenCalledTimes(1)
     await h.manager.call('schedule.cancel', { scheduleId: schedule.loopId, expectedRevision: 1, operationId: 'cancel-result-subscription' })
     await h.manager.stop()
     const reopened = h.reopen()

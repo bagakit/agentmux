@@ -82,10 +82,13 @@ const subscriptionMutations = [
     to: 'const definition = registry.scheduleDefinition(registry.scheduleCatalog().find(entry => entry.reference.scheduleId === request.definition.scheduleId)?.reference ?? request.definition)',
     filter: 'exact offered definition snapshot', name: 'subscription-definition-identity' }
 ]
-if (resultTask) subscriptionMutations.push({
-  file: 'apps/host/src/continuous-progress-loop-manager.ts', from: '|| input.runId !== reporter.runId)', to: ')',
-  filter: 'publishes a result only for the confirmed original reporting Run', name: 'subscription-result-wrong-run'
-})
+if (resultTask) subscriptionMutations.push(
+  { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: '|| input.runId !== reporter.runId)', to: ')',
+    filter: 'publishes a result only for the confirmed original reporting Run', name: 'subscription-result-wrong-run' },
+  { file: 'apps/host/src/continuous-progress-loop-manager.ts', from: 'if (saved) return { record: reconcileScheduleResult',
+    to: 'if (false && saved) return { record: reconcileScheduleResult',
+    filter: 'publishes a result only for the confirmed original reporting Run', name: 'subscription-result-replay-needs-history' }
+)
 for (const mutation of privateOnly ? [] : subscriptionTask ? subscriptionMutations : timerTask ? mutations.filter(mutation => mutation.name.startsWith('relative-') || mutation.name.startsWith('minute-')) : mutations) {
   const path = join(root, mutation.file), source = await readFile(path, 'utf8')
   assert.equal(source.split(mutation.from).length, 2, 'Exact production mutation must be unique: ' + mutation.name)
@@ -249,8 +252,11 @@ try {
     assert.deepEqual(occurrenceResult.reference, reference)
     assert.deepEqual(occurrenceResult.result, report.result)
     assert.equal(occurrenceResult.author.runId, savedSession.run.runId)
+    // The original result remains confirmed during an outage of the actual input-history boundary.
+    await writeFile(join(state, 'history-unavailable'), '')
     assert.deepEqual((await managedCli('result publish', report)).result.record, occurrenceResult)
     assert.equal((await managedCli('result publish', { ...report, result: { kind: 'no-candidate', reason: 'Changed result' } }, true)).error.code, 'SCHEDULE_RESULT_CONFLICT')
+    assert.equal((await managedCli('result publish', { ...report, reference: { ...reference, inputOperationId: 'unproven-input' } }, true)).error.code, 'CONTROL_UNAVAILABLE')
   }
   await stop(owner)
   const c = await boot({ ...overdue, SCHEDULE_PROBE_DROP_RECEIPT: '' }); assert.notEqual(b.pid, c.pid)
