@@ -381,10 +381,12 @@ async function desktopWorkfaceFixture(sessionIds?: string[]) {
   const paths = [offer, { ...offer, relay }].map(offer => ({ link: connectionOfferUrl('http://' + offer.relay.endpoint, offer), offer }))
   const pathSockets = (index: number) => f.sockets.filter(socket => new URL(socket.url).host === paths[index]!.offer.relay.endpoint)
   const watches = () => f.requests.filter(request => request.frame.method === 'runtime.events')
+  const observeOpeningFailures = vi.fn<Parameters<typeof openDesktopDeviceWorkface>[3]>()
   const open = (signal: AbortSignal, selected = paths) => openDesktopDeviceWorkface({
-    paths: selected, expectedRuntimeId: owner.runtimeId, admitted: async () => true, unavailable: async () => {},
-  }, keyPair, signal)
-  return { ...f, fence, paths, pathSockets, watches, open }
+    paths: selected, expectedRuntimeId: owner.runtimeId, admitted: async () => true,
+    observeFailures: async () => {}, unavailable: async () => {},
+  }, keyPair, signal, observeOpeningFailures)
+  return { ...f, fence, paths, pathSockets, watches, open, observeOpeningFailures }
 }
 
 it.each(['cold open', 'warm recovery'] as const)('the Desktop workface continues on the approved gateway after a first-state stall (%s)', async mode => {
@@ -414,6 +416,7 @@ it.each(['cold open', 'warm recovery'] as const)('the Desktop workface continues
     f.cleanup(() => opened.client.dispose())
     expect(opened.link).toBe(f.paths[1]!.link)
     expect(opened.failures).toContainEqual({ candidate: 0, phase: 'initial-state', outcome: 'unconfirmed' })
+    expect(f.observeOpeningFailures).toHaveBeenLastCalledWith(opened.failures)
   } else {
     opened = await f.open(controller.signal)
     f.cleanup(() => opened.client.dispose())
