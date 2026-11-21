@@ -10,7 +10,7 @@ let data, roleById, draft, activeId = 'status.working', category = 'all', mode =
 let storageAvailable = true, corruptRaw = null, toastTimer, lastTrigger = null;
 let manifest, sessionExportTime, projectedTheme;
 let motionGlyph, motionTrigger, motePreview;
-const views = ['brand','gallery','matrix','motion','mote','future'];
+const views = ['brand','gallery','matrix','motion','mote'];
 const initialView = window.location.hash.slice(1);
 if(views.includes(initialView))mode=initialView;
 if (import.meta.hot) import.meta.hot.on('icon-review:source-change', () => {
@@ -140,12 +140,11 @@ function renderInventory() {
   $('#sample-lab').hidden=!directory;$('.inventory-tools').hidden=mode==='mote'||mode==='brand';$('.result-toolbar').hidden=mode==='brand';
   if(!directory){samplePresentation.animation='none';$('#preview-animation').value='none';renderSamples();}
   window.history.replaceState(null,'','#'+mode);
-  $('#search').placeholder=mode==='brand'?'搜索插画、头像或标志':mode==='motion'?'搜索自绘名称、静止设计、动效或用途':mode==='future'?'搜索候选名称、用途或定义来源':'搜索图标、功能、含义或语义 ID';
+  $('#search').placeholder=mode==='brand'?'搜索插画、头像或标志':mode==='motion'?'搜索自绘名称、静止设计、动效或用途':'搜索图标、功能、含义或语义 ID';
   $('#search').setAttribute('aria-label',$('#search').placeholder);
   if(mode==='brand'){renderBrand();return;}
   if(mode==='motion'){renderMotionInventory();return;}
   if(mode==='mote'){renderMote();return;}
-  if(mode==='future'){renderFuture();return;}
   const found=rows(),groups=orderedGroups(found);
   $('#result-count').textContent=`${groups.length} 种图形 · ${found.length} 个用途${query?' · 搜索结果':''}`;
   const host=$('#inventory-content');
@@ -245,12 +244,6 @@ function renderMote() {
     <section class="mote-scale"><div><h3>回到实际尺寸</h3><p>类型、目录与历史标记保持静止。</p></div><div class="motion-rest-sizes">${[12,16,24,40].map(size=>`<span>${semantic('object.mote',size)}<small>${size} px</small></span>`).join('')}</div><button type="button" class="button" data-role="object.mote">编辑 Mote 图标 ↗</button></section>
   </div>`;
   motePreview=ThemeBridge.mountMotePreview($('#mote-preview'),{size:88,interactive:true});
-}
-function renderFuture() {
-  const needle=query.trim().toLowerCase();
-  const found=futureDesigns.filter(item=>[item.id,item.label,item.proposedSemantic,item.description,...item.definitions].join(' ').toLowerCase().includes(needle));
-  $('#result-count').textContent=`${found.length} / ${futureDesigns.length} 个候选 · 尚未采用`;
-  $('#inventory-content').innerHTML=`<p class="motion-inventory-note">为项目概念准备的静态草案。拟议用途与定义来源可供核对；这些候选未进入图标选择器或主题导出。</p><div class="future-grid">${found.map(item=>`<article class="future-card" data-future-glyph="${escape(item.id)}"><div class="future-title"><h2>${escape(item.label)}</h2><span class="design-kind">设计储备</span></div><div class="future-sizes">${[12,16,24,40].map(size=>`<span>${drawingMarkup(item.shapes,size)}<small>${size} px</small></span>`).join('')}</div><p>${escape(item.description)}</p><code>${escape(item.id)}</code><details><summary>拟议用途与定义来源</summary><p>拟议语义：<code>${escape(item.proposedSemantic)}</code></p>${item.definitions.map(path=>`<code class="definition-source">${escape(path)}</code>`).join('')}</details></article>`).join('')}</div>${found.length?'':'<div class="empty"><strong>没有匹配的候选</strong>试试对象名称或拟议用途。</div>'}`;
 }
 function drawingMarkup(shapes,size) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="stroke-width:var(--icon-stroke-width);stroke-linecap:var(--icon-linecap);stroke-linejoin:var(--icon-linejoin)" aria-hidden="true">${shapes.map(([tag,attrs])=>`<${tag} ${Object.entries(attrs).map(([key,value])=>`${key}="${escape(value)}"`).join(' ')}/>`).join('')}</svg>`;

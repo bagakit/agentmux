@@ -29,7 +29,7 @@
     "semantic-matrix",
     "authored-motion-browser",
     "mote-interaction",
-    "future-designs",
+    "mote-family-comparison",
     "role-inspector",
     "glyph-picker",
     "draft-store",
@@ -61,7 +61,7 @@
   "downstream_effect": "Export proposes exact semantic-ID edits; agent acts only on later authorized implementation request.",
   "information_architecture": "Brand view first: realm tabs with the App icon at real sizes and each surface hero through the product resolver, then the shared workshop illustrations, Mote avatar series and vendor marks. Icon views: left categories, center gallery or semantic matrix, right one role’s source evidence and editable proposal.",
   "workflow": "Find icon → choose semantic role → change fields → local saved signal → copy/download canonical packet. Import can resume the same page.",
-  "control_surface_map": "Header: import/copy/export. View switch: brand, gallery, matrix, motion, mote, future. Brand: realm tabs (arrow keys move all columns). Icon views: search, category and modified filters, inspector, glyph picker, draft drawer with confirmed global restore.",
+  "control_surface_map": "Header: import/copy/export. View switch: brand, gallery, matrix, motion, mote. Brand: realm tabs (arrow keys move all columns). Icon views: search, category and modified filters, inspector, glyph picker, draft drawer with confirmed global restore.",
   "reference_intent": "direct_execute; data_context = current SVG geometry and semantic catalog; host_context = existing AgentMux Graphite/Mint system typography and density. No generated image required.",
   "visual_decomposition": "Neutral warm light shell, dark graphite text, muted mint selection with check marker, narrow-radius controls, clear row baselines, generous central real SVG preview. No marketing cards or decorative charts.",
   "frontend_architecture": "原静态HTML/CSS/JS + 项目共享catalog/native projection/theme runtime/schema；Vite构建，无独立图标映射owner。",
@@ -89,10 +89,6 @@
     {
       "id": "mote",
       "label": "Mote 图标"
-    },
-    {
-      "id": "future",
-      "label": "设计储备"
     }
   ]
 }
