@@ -182,6 +182,14 @@ export async function reviewCollaboration(ctx) {
     assert.equal(originalBodies.length, 2, 'The original native conversation is nonempty before recovery')
     await observer.stopTerminal({ runId: retained.runId })
     await waitFor('authoritative original Run ended', async () => (await observer.listRuns()).find(value => value.runId === retained.runId)?.state !== 'running')
+    const ended = await observer.ensureAgentContinuity({ agentSessionId: sid, expectedRun: recovered.current.control.run,
+      operationId: randomUUID(), trigger: 'attachment', policy: { resumeAfterExit: false } })
+    assert.equal(ended.kind, 'pending')
+    assert.equal(ended.reason, 'resume-disabled')
+    assert.equal(ended.evidence.kind, 'run-ended')
+    assert.deepEqual(ended.continuity.previousRun, recovered.current.control.run)
+    assert.deepEqual(ended.continuity.nativeTarget, original.nativeHandle)
+    result.endedObservation = ended
     const { stdout: sdkUrl } = await promisify(execFile)(process.execPath,
       ['--input-type=module', '-e', "process.stdout.write(import.meta.resolve('@ctxmux/sdk'))"], { cwd: join(ctx.repositoryRoot, 'packages/core') })
     const sdkPath = fileURLToPath(sdkUrl)
