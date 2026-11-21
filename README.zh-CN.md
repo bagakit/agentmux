@@ -10,7 +10,7 @@ Agent 还能用 `amux` 命令行直接操作这个工作台。**
 
 <br>
 
-![Providers](https://img.shields.io/badge/built--in_providers-13-8de3ae?style=flat-square&labelColor=30363d)
+![Providers](https://img.shields.io/badge/built--in_providers-16-8de3ae?style=flat-square&labelColor=30363d)
 ![amux](https://img.shields.io/badge/amux-25_modules_·_400%2B_commands-8de3ae?style=flat-square&labelColor=30363d)
 ![JSON-RPC](https://img.shields.io/badge/typed_JSON--RPC-400%2B_methods-8de3ae?style=flat-square&labelColor=30363d)
 ![Tests](https://img.shields.io/badge/test_files-3.5k%2B-8de3ae?style=flat-square&labelColor=30363d)
@@ -69,10 +69,13 @@ Agent 进程跑在 ctxmux daemon 里。退出、重启 App，或者只热更新�
 | Droid (`droid`) | 已记录事件 | 可观察 | ✓ | — | ✓ | 受管配置 | — | — |
 | Copilot (`copilot`) | 已记录事件 | 可观察 | ✓ | — | — | 受管配置 | — | — |
 | OpenCode (`opencode`) | 已记录事件 | 可观察 | ✓ | — | ✓ | 受管配置 | — | — |
+| DeepSeek Harness (`dsh`) | ACP 实时 | ACP 可回答 | ACP | — | — | — | 适配器 | — |
+| Kiro CLI (`kiro-cli`) | ACP 实时 | ACP 可回答 | ACP | — | — | — | 适配器 | 交互方式 |
+| Oh My Pi (`omp`) | ACP 实时 | ACP 可回答 | ACP | — | — | — | 适配器 | 交互方式 |
 
 表中是内置 Provider 的能力声明。「可回答」表示 AgentMux 可结构化回答授权请求，「可观察」表示可以展示请求。「—」表示该项未声明。各 CLI 在实际执行的 Host 上安装和登录。目录来自 [Core Provider 注册表](packages/core/src/providers/index.ts)。Core 通过 [`defineAgentProvider`](packages/core/src/agent-provider.ts) 和[插件 API](packages/core/src/agent-plugin.ts)接入自定义 Provider。
 
-**Settings → Agent CLIs → Providers** 显示所选 Host 的目录、Executor 与 Session 数量，以及 Hook 检查。命令行可用 [`amux agent provider ls --host HOST`](packages/core/guides/modules/agent.md) 读取同一 Host 的目录。Antigravity 的 Terminal 和 ACP 设置见 [ACP 指南](docs/guides/provider-acp.md)。
+**Settings → Agent CLIs → Providers** 显示所选 Host 的目录、Executor 与 Session 数量，以及 Hook 检查。命令行可用 [`amux agent provider ls --host HOST`](packages/core/guides/modules/agent.md) 读取同一 Host 的目录。各 Provider 的 ACP 启动方式和要求见 [ACP 指南](docs/guides/provider-acp.md)。实时观察和原生权限回答在原 Run 接入 ACP 后可用。
 
 对支持原生历史的 Provider，Core 从 CLI 的文件或原生服务读取会话记录，例如 Codex 的 JSONL 文件、Cursor 的 SQLite 数据库，以及 Grok 和 Antigravity 的会话记录。Desktop 的对话视图、手机端和 `amux agent history --source native` 都经同一个 Core 接口读取这些记录，各个 client 不另存消息缓存。Core 自己记下的提交回执和 Hook 观察是另一个来源，单独保留。同一个 Session 可以在终端和对话视图之间切换。
 

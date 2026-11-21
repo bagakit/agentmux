@@ -10,7 +10,7 @@ and they can operate the workbench themselves through the `amux` CLI.**
 
 <br>
 
-![Providers](https://img.shields.io/badge/built--in_providers-13-8de3ae?style=flat-square&labelColor=30363d)
+![Providers](https://img.shields.io/badge/built--in_providers-16-8de3ae?style=flat-square&labelColor=30363d)
 ![amux](https://img.shields.io/badge/amux-25_modules_·_400%2B_commands-8de3ae?style=flat-square&labelColor=30363d)
 ![JSON-RPC](https://img.shields.io/badge/typed_JSON--RPC-400%2B_methods-8de3ae?style=flat-square&labelColor=30363d)
 ![Tests](https://img.shields.io/badge/test_files-3.5k%2B-8de3ae?style=flat-square&labelColor=30363d)
@@ -69,10 +69,13 @@ Each Provider adapts its CLI’s native protocol and declares which capabilities
 | Droid (`droid`) | Recorded events | Observe | ✓ | — | ✓ | Managed config | — | — |
 | Copilot (`copilot`) | Recorded events | Observe | ✓ | — | — | Managed config | — | — |
 | OpenCode (`opencode`) | Recorded events | Observe | ✓ | — | ✓ | Managed config | — | — |
+| DeepSeek Harness (`dsh`) | Live via ACP | Respond via ACP | ACP | — | — | — | Adapter | — |
+| Kiro CLI (`kiro-cli`) | Live via ACP | Respond via ACP | ACP | — | — | — | Adapter | Interaction |
+| Oh My Pi (`omp`) | Live via ACP | Respond via ACP | ACP | — | — | — | Adapter | Interaction |
 
 These are the built-in Provider declarations. In Permissions, Respond means AgentMux can answer a structured permission request. Observe means it can display the request. A dash indicates an undeclared capability or option. Install and sign in to each CLI on its execution Host. The catalog comes from the [Core Provider registry](packages/core/src/providers/index.ts). Core supports custom Providers through [`defineAgentProvider`](packages/core/src/agent-provider.ts) and the [plugin API](packages/core/src/agent-plugin.ts).
 
-**Settings → Agent CLIs → Providers** shows the selected Host’s catalog, Executor and Session counts, and Hook checks. Use [`amux agent provider ls --host HOST`](packages/core/guides/modules/agent.md) to read that Host’s catalog from the CLI. See the [ACP guide](docs/guides/provider-acp.md) for Terminal and ACP setup in Antigravity.
+**Settings → Agent CLIs → Providers** shows the selected Host’s catalog, Executor and Session counts, and Hook checks. Use [`amux agent provider ls --host HOST`](packages/core/guides/modules/agent.md) to read that Host’s catalog from the CLI. See the [ACP guide](docs/guides/provider-acp.md) for each ACP launch channel and its requirements. Live ACP observations and permissions apply after the original Run connects.
 
 For Providers with native history, Core reads records from the CLI’s files or native service. Examples include Codex’s JSONL files, Cursor’s SQLite store, and Grok and Antigravity session records. The desktop conversation view, the mobile client and `amux agent history --source native` read those records through the same Core interface, and no client keeps a message cache of its own. What Core records itself, such as submission receipts and hook observations, stays a separate source. One Session can switch between its terminal and this conversation view.
 
