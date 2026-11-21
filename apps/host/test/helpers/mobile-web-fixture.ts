@@ -30,7 +30,7 @@ async function ready(child: ChildProcess) {
     child.once('exit', code => { clearTimeout(timeout); reject(Error('Private Main exited ' + code + ': ' + errors)) })
   })
 }
-export async function mobileWebFixture(options: { nativeRecord?: boolean; initialBuildId?: string; meshHoldOperationId?: string; outboundRelayTest?: {
+export async function mobileWebFixture(options: { nativeRecord?: boolean; initialBuildId?: string; meshHoldOperationId?: string; firstStateStallTest?: boolean; outboundRelayTest?: {
   relay: { endpoint: string; useTls: boolean }; publisherToken: string; allowedClientKeys: readonly string[]; holdOperationId?: string
 } } = {}) {
   const ownerKey = 'AGENTMUX_TEST_OWNER_ENTRY', previous = process.env[ownerKey]
@@ -41,6 +41,8 @@ export async function mobileWebFixture(options: { nativeRecord?: boolean; initia
   if (options.outboundRelayTest !== undefined) process.env[outboundKey] = JSON.stringify(options.outboundRelayTest)
   const meshHoldKey = 'MESH_HELD_OPERATION_ID', previousMeshHold = process.env[meshHoldKey]
   if (options.meshHoldOperationId !== undefined) process.env[meshHoldKey] = options.meshHoldOperationId
+  const stallKey = 'REMOTE_VIEW_FIRST_STATE_TEST', previousStall = process.env[stallKey]
+  if (options.firstStateStallTest) process.env[stallKey] = '1'
   const loader = resolve(import.meta.dirname, '../mobile-web-node-loader.mjs')
   let native: Awaited<ReturnType<typeof headlessFixture>>
   try { native = await headlessFixture({ ownerNodeArgs: ['--experimental-transform-types', '--import', loader] }) }
@@ -48,6 +50,7 @@ export async function mobileWebFixture(options: { nativeRecord?: boolean; initia
     if (previous === undefined) delete process.env[ownerKey]; else process.env[ownerKey] = previous
     if (previousBuild === undefined) delete process.env[buildKey]; else process.env[buildKey] = previousBuild
     if (previousMeshHold === undefined) delete process.env[meshHoldKey]; else process.env[meshHoldKey] = previousMeshHold
+    if (previousStall === undefined) delete process.env[stallKey]; else process.env[stallKey] = previousStall
     if (previousOutbound === undefined) delete process.env[outboundKey]; else process.env[outboundKey] = previousOutbound
   }
   const info = JSON.parse(await readFile(join(native.env.AGENTMUX_STATE_DIRECTORY!, 'mobile-test-owner.json'), 'utf8'))

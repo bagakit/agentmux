@@ -21,7 +21,7 @@ const build = createRequire(vite)('esbuild').build
 const work = await mkdtemp(join(tmpdir(), 'mesh-device-'))
 const cleanups = []
 const scope = process.env.AGENTMUX_REMOTE_VIEW_SCOPE
-assert(!scope || ['window-reuse', 'opening-budget'].includes(scope), 'Unknown Remote View proof scope')
+assert(!scope || ['window-reuse', 'opening-budget', 'first-state-stall'].includes(scope), 'Unknown Remote View proof scope')
 const scoped = Boolean(scope)
 let failed
 try {
@@ -54,7 +54,7 @@ try {
 
   await build({ entryPoints: [join(root, 'apps/desktop/src/preload/remote-view.ts')], bundle: true, platform: 'node', format: 'cjs',
     external: ['electron'], outfile: join(work, 'preload/remote-view.cjs') })
-  const device = await mobileWebFixture({ nativeRecord: true })
+  const device = await mobileWebFixture({ nativeRecord: true, firstStateStallTest: scope === 'first-state-stall' })
   cleanups.push(device.close)
   const gateway = await headlessFixture({ cli: true })
   cleanups.push(gateway.cleanup)
@@ -104,7 +104,7 @@ try {
   await until(() => readFile(recording, 'utf8'), bytes => bytes.includes('task_complete'), 'Original Provider finished its initial turn')
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
-  const probe = spawn(desktopRequire(join(dirname(desktopRequire.resolve('electron/package.json')), 'index.js')), [join(root, 'apps/desktop/test/fixtures/mesh-device-workspace.cjs'), work, url, device.native.socketPath, JSON.stringify(device.info.offer)],
+  const probe = spawn(desktopRequire(join(dirname(desktopRequire.resolve('electron/package.json')), 'index.js')), [join(root, 'apps/desktop/test/fixtures/mesh-device-workspace.cjs'), work, url, device.native.socketPath, JSON.stringify(device.info.offer), device.native.env.AGENTMUX_STATE_DIRECTORY],
     { env, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] })
   cleanups.push(() => { if (probe.exitCode === null && probe.signalCode === null) probe.kill() })
   const exited = once(probe, 'exit')
@@ -138,7 +138,27 @@ try {
     probe.send({ gatewayRestored: true })
   })
   await Promise.race([approved, exited.then(() => { throw Error('Device window exited before finishing its fixture checkpoints') })])
-  assert.equal((await exited)[0], 0, 'Device window did not finish the original task and recovery')
+  const [exitCode] = await exited
+  if (scope === 'first-state-stall') {
+    const { owner } = await source.call('runtime.owner.identity', {})
+    const serialized = await readFile(join(device.native.env.AGENTMUX_STATE_DIRECTORY, 'workface-stall-events.jsonl'), 'utf8').catch(() => '')
+    const events = serialized.trim().split('\n').filter(Boolean).map(JSON.parse)
+    console.log('Remote View workface observations', JSON.stringify(events.map(({ phase, hold, consumerId }) => ({ phase, hold, consumerId }))))
+    assert.equal(exitCode, 0, 'Device window did not finish the original workface handover')
+    assert.deepEqual(events.map(({ phase, hold }) => [phase, hold]), [['cold', true], ['cold', false], ['warm', true], ['warm', false]])
+    assert.equal(new Set(events.map(event => event.consumerId)).size, 1)
+    for (const { header, fence } of events) {
+      assert.equal(header.owner.runtimeId, owner.runtimeId)
+      assert.equal(header.owner.ownerInstanceId, owner.ownerInstanceId)
+      assert.equal(typeof header.transferId, 'string')
+      assert.deepEqual(fence, { runtimeId: owner.runtimeId, ownerInstanceId: owner.ownerInstanceId })
+    }
+    const inspection = await source.call('agent.inspect', { target: { kind: 'agent-session', agentSessionId: device.session.agentSessionId } })
+    assert.equal(inspection.status.run.runId, device.session.run.runId)
+    assert.equal(inspection.status.run.state, 'running')
+    console.log('Remote View cold and warm first-state handover retained the original consumer and Native Run')
+  }
+  assert.equal(exitCode, 0, 'Device window did not finish the original task and recovery')
   if (!scoped) {
     console.log('Electron verified conversation, terminal and draft continuity')
     const submitted = await until(async () => (await readFile(recording, 'utf8')).trim().split('\n').map(JSON.parse).filter(row =>

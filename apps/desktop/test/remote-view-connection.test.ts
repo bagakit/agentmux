@@ -27,3 +27,8 @@ it('shares one opening budget and preserves each ordered intent', async () => {
   const { stdout } = await verifyRemoteView('opening-budget')
   expect(stdout).toContain('Remote View sharing one opening budget completed')
 }, 220_000)
+
+it('opens and restores the same reader when a successful subscription stalls before its first state', async () => {
+  const { stdout } = await verifyRemoteView('first-state-stall')
+  expect(stdout).toContain('Remote View cold and warm first-state handover retained the original consumer and Native Run')
+}, 220_000)

@@ -4,7 +4,7 @@ const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { once } = require('node:events')
 const { writeFile } = require('node:fs/promises')
-const [work, url, socketPath, direct] = process.argv.slice(2)
+const [work, url, socketPath, direct, stateDirectory] = process.argv.slice(2)
 app.setPath('userData', join(work, 'profile'))
 app.on('window-all-closed', () => {})
 
@@ -66,6 +66,28 @@ async function exercise() {
     const partition = window.webContents.session
     const ids = () => BrowserWindow.getAllWindows().filter(candidate => candidate.webContents.session === partition).map(candidate => candidate.id)
     assert.deepEqual(ids(), [window.id])
+    if (process.env.AGENTMUX_REMOTE_VIEW_SCOPE === 'first-state-stall') {
+      const command = join(stateDirectory, 'workface-stall-command')
+      window.destroy()
+      await writeFile(command, 'cold', { mode: 0o600 })
+      const started = performance.now()
+      const receipt = await openRemoteView({}, { expectedRuntimeId: qualifications.runtimeId, deviceLinks: [directLink, url] }, join(work, 'mobile'))
+      const elapsed = Math.round(performance.now() - started)
+      assert.deepEqual(receipt, { runtimeId: qualifications.runtimeId, link: url })
+      assert.ok(elapsed < 15_000, 'renderer confirms a qualified alternate inside Main opening budget')
+      console.log(`Remote View confirmed the cold alternate after ${elapsed} ms`)
+      window = existingMeshDeviceWindow(url)
+      assert.deepEqual(ids(), [window.id])
+      await waitFor(liveWorkface(new URL(url).host), 'the cold alternate reader')
+      await waitFor("document.body.innerText.includes('Original device agent')", 'original Session after cold handover')
+      await writeFile(command, 'warm', { mode: 0o600 })
+      await waitFor(liveWorkface(directOffer.relay.endpoint), 'the recovered original reader')
+        .catch(async error => { throw Error(error.message + '\nLive workface: ' + JSON.stringify(await ev("window.readOriginalDeviceWorkface(crypto.randomUUID())"))) })
+      assert.deepEqual(ids(), [window.id])
+      await waitFor("document.body.innerText.includes('Original device agent')", 'original Session after warm handover')
+      console.log(`Remote View first-state handover took ${elapsed} ms at cold opening and retained window ${window.id} on warm recovery`)
+      return
+    }
     if (process.env.AGENTMUX_REMOTE_VIEW_SCOPE === 'opening-budget') {
       const portal = join(work, 'mobile'), expectedRuntimeId = qualifications.runtimeId
       const remote = deviceLinks => openRemoteView({}, { expectedRuntimeId, deviceLinks }, portal)

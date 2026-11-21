@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile, access as fileAccess } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { createHash } from 'node:crypto'
-import { appendFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, watchFile, writeFileSync } from 'node:fs'
 import { AgentMuxFileAgentSessionStore, defaultAgentMuxControlSocketPath } from '../../../../packages/core/src/index.ts'
 import { startAgentMuxHost } from '../../src/host.ts'
 const path = defaultAgentMuxControlSocketPath(), root = dirname(process.env.AGENTMUX_AGENT_SESSION_STORE)
@@ -50,6 +50,41 @@ if (heldOperationId) {
         const request = { method: frame.method, operationId: frame.params.operationId }
         requests.set(frame.id, request)
         appendFileSync(join(root, dispatchFile), JSON.stringify(request) + '\n', { mode: 0o600 })
+      }
+      return await frames.receive(frame)
+    } }
+  }
+}
+if (process.env.REMOTE_VIEW_FIRST_STATE_TEST === '1') {
+  const command = join(root, 'workface-stall-command')
+  const readPhase = () => existsSync(command) ? readFileSync(command, 'utf8') : undefined
+  const open = host.server.openAuthenticatedFrames.bind(host.server)
+  let heldPhase, closeObserved
+  watchFile(command, { persistent: false, interval: 50 }, () => {
+    if (readPhase() !== 'warm') return
+    const close = closeObserved
+    closeObserved = undefined
+    close?.()
+  })
+  host.server.openAuthenticatedFrames = options => {
+    let phase, hold, request, header
+    const frames = open({ ...options, send: async frame => {
+      if (request && frame.id === request.id) header = frame.result?.initial
+      const first = frame.params?.method === 'runtime.events' && frame.params.sequence === 1
+      if (phase && first) {
+        appendFileSync(join(root, 'workface-stall-events.jsonl'), JSON.stringify({ phase, hold, header,
+          consumerId: request.params.consumerId, fence: request.params.fence }) + '\n', { mode: 0o600 })
+        if (!hold) closeObserved = options.close
+      }
+      if (hold && frame.params?.method === 'runtime.events') return
+      await options.send(frame)
+    } })
+    return { ...frames, receive: async frame => {
+      if (frame.method === 'runtime.events') {
+        request = frame
+        phase = readPhase()
+        hold = Boolean(phase && phase !== heldPhase)
+        if (hold) heldPhase = phase
       }
       return await frames.receive(frame)
     } }
