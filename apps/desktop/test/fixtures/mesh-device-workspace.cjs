@@ -94,7 +94,7 @@ async function exercise() {
       await openSigned()
       window = BrowserWindow.getAllWindows().find(candidate => candidate !== deviceWindow)
       assert.ok(window?.isVisible())
-      assert.equal(new URLSearchParams(new URL(window.webContents.getURL()).hash.slice(1)).get('signed'), 'read-only')
+      assert.equal(new URLSearchParams(new URL(window.webContents.getURL()).hash.slice(1)).get('signed'), '1')
       assert.notEqual(window.webContents.session, deviceWindow.webContents.session)
       assert.equal(await ev("document.body.innerText.includes('复制访问公钥')"), false)
       await waitFor(`(() => {
@@ -104,6 +104,12 @@ async function exercise() {
         return false
       })()`, 'signed original Session')
       await clickText('Original device agent')
+      const editor = "document.querySelector('[aria-label=\"Message Agent\"]')"
+      const draft = 'Retained original signed route draft'
+      const hasDraft = `Object.values(localStorage).some(value => value.includes(${JSON.stringify(draft)}))`
+      await waitFor(`Boolean(${editor})`, 'original signed composer')
+      await ev(`(${editor}.focus(), document.execCommand('insertText', false, ${JSON.stringify(draft)}))`)
+      await waitFor(hasDraft, 'saved signed draft before grant changes')
       await waitFor("Boolean(document.querySelector('[aria-label=\"查看终端\"]'))", 'terminal selection for the signed reader')
       await ev("document.querySelector('[aria-label=\"查看终端\"]').click()")
       await waitFor(`document.querySelector('.xterm')?.readContinuityBuffer?.().includes(${JSON.stringify(qualifications.marker)})`,
@@ -112,14 +118,63 @@ async function exercise() {
       assert.equal(owner.ok, true)
       const fence = { runtimeId: owner.value.owner.runtimeId, ownerInstanceId: owner.value.owner.ownerInstanceId }
       assert.equal(fence.runtimeId, qualifications.runtimeId)
-      const write = { consumerId: 'private-read-only-write', fence, invocation: { method: 'writeAgent', args: [{
-        agentSessionId: qualifications.agentSessionId, expectedRun: qualifications.run, source: 'user', data: 'private-refused-input',
-      }] } }
-      const refused = await ev(`window.amuxRemoteHostView.request(crypto.randomUUID(), 'runtime.invoke', ${JSON.stringify(write)}, ${JSON.stringify(fence)})`)
-      assert.equal(refused.error?.code, 'HOST_ROUTE_NOT_DELEGATED')
+      const targetRun = { agentSessionId: qualifications.agentSessionId, expectedRun: qualifications.run }
+      const invoke = (method, input) => ev(`window.amuxRemoteHostView.request(crypto.randomUUID(), 'runtime.invoke',
+        ${JSON.stringify({ consumerId: 'private-channel-check', fence, invocation: { method, args: [{ ...targetRun, ...input }] } })},
+        ${JSON.stringify(fence)})`)
+      const write = data => invoke('writeAgent', { source: 'user', data })
+      const submit = operationId => invoke('submitAgentPrompt', { operationId, prompt: 'Signed channel fixture prompt',
+        admissionIntent: { kind: 'manual-actor' }, execution: 'immediate' })
+      const expectRefusal = async call => assert.equal((await call).error?.code, 'HOST_ROUTE_NOT_DELEGATED')
+      await expectRefusal(write('private-refused-input'))
+      await expectRefusal(submit('refused-read-only-prompt'))
       const windows = ids()
       await openSigned()
       assert.deepEqual(ids(), windows, 'the same current signed reader should be reused')
+
+      await ev(`(() => {
+        const settings = document.querySelector('[aria-label="手机设置与连接"]')
+        if (settings) settings.click()
+        else document.querySelector('[aria-label="当前对话操作"]').click()
+        return Boolean(settings)
+      })()`).then(async opened => {
+        if (!opened) {
+          await waitFor("Boolean(document.querySelector('[aria-label=\"手机设置、提醒与诊断\"]'))", 'signed settings via Session actions')
+          await ev("document.querySelector('[aria-label=\"手机设置、提醒与诊断\"]').click()")
+        }
+      })
+      await waitFor("Boolean(document.querySelector('.mobile-drawer-connection'))", 'original connection settings')
+      await ev("document.querySelector('.mobile-drawer-connection').click()")
+      await waitFor("Array.from(document.querySelectorAll('button')).some(button => button.innerText === 'Check input access')", 'input access check')
+      const expectChannels = async (prompt, terminal) => {
+        await clickText('Check input access')
+        const message = `Last checked · Prompt input ${prompt} · Terminal input ${terminal}`
+        await waitFor(`document.querySelector('[role=dialog]')?.innerText.includes(${JSON.stringify(message)})`, message)
+      }
+      await expectChannels('read-only', 'read-only')
+      const promptScope = 'runtime.invoke/submitAgentPrompt', terminalScope = 'runtime.invoke/writeAgent'
+      await grant('grant-both-input-channels', [...readScopes, promptScope, terminalScope])
+      await expectChannels('granted', 'granted')
+      await grant('revoke-terminal-input-only', [...readScopes, promptScope])
+      await expectChannels('granted', 'read-only')
+      await expectRefusal(write('terminal-only-revocation'))
+      const prompt = await submit('original-granted-prompt')
+      assert.equal(prompt.ok, true, `the original receiver still accepts the granted prompt channel (${prompt.error?.code ?? ''} ${prompt.error?.message ?? ''})`)
+      await grant('restore-both-before-prompt-revocation', [...readScopes, promptScope, terminalScope])
+      await expectChannels('granted', 'granted')
+      await grant('revoke-prompt-input-only', [...readScopes, terminalScope])
+      await expectChannels('read-only', 'granted')
+      await expectRefusal(submit('revoked-prompt-with-terminal-grant'))
+      const terminal = await write('original-granted-terminal')
+      assert.equal(terminal.ok, true, `the original receiver still accepts the granted terminal channel (${terminal.error?.code ?? ''} ${terminal.error?.message ?? ''})`)
+      await grant('revoke-both-input-channels', readScopes)
+      await expectChannels('read-only', 'read-only')
+      await ev("document.querySelector('[aria-label=\"关闭面板\"]').click()")
+      await waitFor(`document.querySelector('.xterm')?.readContinuityBuffer?.().includes(${JSON.stringify(qualifications.marker)})`,
+        'original terminal bytes after input permission changes')
+      assert.equal(await ev(hasDraft), true, 'input access checks retain the original draft')
+      assert.deepEqual(ids(), windows, 'input access checks retain the original windows')
+      console.log('Signed Relay input channels reported and enforced each individual grant and revocation')
 
       await grant('revoke-events-only', readScopes.filter(method => method !== 'runtime.events'))
       await assert.rejects(openSigned(), { code: 'HOST_ROUTE_NOT_DELEGATED' })

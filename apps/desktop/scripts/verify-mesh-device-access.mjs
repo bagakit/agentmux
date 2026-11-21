@@ -68,6 +68,7 @@ try {
     'sort-opening-intent': ['JSON.stringify([device, opening.expectedRuntimeId, opening.links])', 'JSON.stringify([device, opening.expectedRuntimeId, [...opening.links].sort()])'],
     'drop-opening-stages': ['resolve({ runtimeId, link, ...(failures?.length ? { failures } : {}) })', 'resolve({ runtimeId, link })'],
     'ignore-signed-reader-scope': ['if (!observed.events) throw new AgentMuxError(', 'if (false) throw new AgentMuxError('],
+    'merge-signed-input-scopes': ['return { promptInput, terminalInput }', 'return { promptInput, terminalInput: promptInput || terminalInput }'],
     'drop-unavailable-stages': ['failures: error.failures', 'failures: []'],
     'drop-deadline-stages': ['new RemoteViewOpeningUnavailable(openingTimeout, failures)', 'new RemoteViewOpeningUnavailable(openingTimeout, [])'],
   }
@@ -76,7 +77,8 @@ try {
   await build({ entryPoints: [join(root, 'apps/desktop/src/main/mesh-device-window.ts'), join(root, 'apps/desktop/src/main/remote-host-view.ts'), join(root, 'packages/core/src/public-rpc-client.ts')], bundle: true, platform: 'node', format: 'esm',
     external: ['electron'], banner: { js: "import { createRequire as fixtureRequire } from 'node:module'; const require = fixtureRequire(import.meta.url);" }, entryNames: '[name]', outExtension: { '.js': '.mjs' }, outdir: join(work, 'main'),
     plugins: mutant ? [{ name: 'remote-view-main-mutation', setup(builder) {
-      const filter = mutant === 'ignore-signed-reader-scope' ? /\/remote-host-view\.ts$/ : /\/mesh-device-window\.ts$/
+      const filter = mutant === 'ignore-signed-reader-scope' || mutant === 'merge-signed-input-scopes'
+        ? /\/remote-host-view\.ts$/ : /\/mesh-device-window\.ts$/
       builder.onLoad({ filter }, async ({ path }) => {
         const source = await readFile(path, 'utf8')
         const [anchor, replacement] = mutations[mutant]
