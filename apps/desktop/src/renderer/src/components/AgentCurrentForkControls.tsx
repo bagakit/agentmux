@@ -1,5 +1,5 @@
 import { mintObjectId } from '@agentmux/core/object-id'
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { semanticIconComponent } from '@agentmux/client-ui/icons'
 import type { AgentMuxSpaceMutationReport } from '@agentmux/core/control'
 import { presentError } from '@agentmux/client-ui/error-presentation'
@@ -20,6 +20,7 @@ const ConversationForkIcon = semanticIconComponent('action.fork-conversation')
 const DerivedActionIcon = semanticIconComponent('action.derived-action')
 const ThemeActionCancelIcon = semanticIconComponent('action.cancel')
 const ThemeActionSearchIcon = semanticIconComponent('action.search')
+const DisclosureIcon = semanticIconComponent('navigation.disclosure')
 
 
 type ForkState = { review: CurrentForkReview | null; operationId: string | null; busy: boolean; dispatching: boolean;
@@ -182,43 +183,81 @@ export function useAgentCurrentForkControls({ session, linkOrigin, readOnly, ses
   }
 }
 
+function ForkInstruction({ instruction }: { instruction: string }) {
+  const id = useId()
+  const [expanded, setExpanded] = useState(false)
+  return <div className="agent-current-fork__instruction-group">
+    <button type="button" className="agent-current-fork__disclosure" data-fork-instruction-toggle=""
+      aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      <DisclosureIcon size={12} aria-hidden="true" />{expanded ? 'Show less' : 'Show full instruction'}
+    </button>
+    <div id={id} className="agent-current-fork__instruction" data-expanded={expanded || undefined}
+      role={expanded ? 'region' : undefined} aria-label={expanded ? 'Full instruction' : undefined}
+      tabIndex={expanded ? 0 : undefined}>{instruction}</div>
+  </div>
+}
+
 /** Menu presentation only. Closing/Escape unmounts this view, not its operation controller. */
 export function AgentCurrentForkControls({ reason, readOnly, unsettled, state, derived, begin, cancel, select, inspect }: Controls) {
   const DropdownMenu = useContext(WorkbenchMenuScope)
   const submitted = useContext(WorkbenchMenuSubmit)
+  const actionRef = useRef<HTMLDivElement>(null)
   const reviewRef = useRef<HTMLDivElement>(null)
   const [destinationKey, setDestinationKey] = useState('')
   const selectedDestination = state.destinations?.find(item => item.value === destinationKey)?.destination
   useEffect(() => {
-    // Radix owns menu focus; enter the existing toolbar when it becomes the reviewed action.
-    if (state.review) reviewRef.current?.querySelector<HTMLButtonElement>('button[data-destination]:not([disabled])')?.focus()
+    if (state.review) reviewRef.current?.querySelector<HTMLButtonElement>(state.review.derived ? '[data-fork-instruction-toggle]'
+      : 'button[data-destination]:not([disabled])')?.focus()
   }, [state.review?.operationId])
   useEffect(() => {
     if (!state.review) return
-    // The menu's document Escape listener dismisses before a React bubble handler can run.
-    // Cancel the reviewed intent first; Radix still owns dismissal and returning focus.
     const cancelOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !state.busy && reviewRef.current?.contains(document.activeElement)) cancel()
+      if (event.key !== 'Escape' || state.busy || !reviewRef.current?.contains(document.activeElement)) return
+      // A custom review sits inside the invoking menu. Close it before Radix can dismiss that menu.
+      if (state.review?.derived) {
+        event.preventDefault()
+        event.stopPropagation()
+        actionRef.current?.focus()
+      }
+      cancel()
     }
     window.addEventListener('keydown', cancelOnEscape, true)
     return () => window.removeEventListener('keydown', cancelOnEscape, true)
   }, [state.review?.operationId, state.busy, cancel])
   function cancelReview() {
-    reviewRef.current?.closest('[role=menu]')?.querySelector<HTMLElement>('[data-current-fork-action]')?.focus()
+    actionRef.current?.focus()
     cancel()
   }
   return <>
-    <DropdownMenu.Item className="tab-context-menu__item" data-current-fork-action={derived ? undefined : ''} data-derived-action={derived?.id}
+    <DropdownMenu.Item ref={actionRef} className="tab-context-menu__item" data-current-fork-action={derived ? undefined : ''} data-derived-action={derived?.id}
+      onPointerLeave={event => {
+        // Inserting the review can move the Menu Item out from under a still pointer.
+        if (reviewRef.current?.contains(event.currentTarget.ownerDocument.activeElement)) event.preventDefault()
+      }}
       disabled={Boolean(reason || state.review && state.busy || unsettled)} onSelect={event => { event.preventDefault(); begin() }}>
       {derived ? <DerivedActionIcon size={14} /> : <ConversationForkIcon size={14} />}<span>{derived ? `${derived.label}…` : 'Fork current conversation…'}</span>
     </DropdownMenu.Item>
     {reason && !derived ? <DropdownMenu.Label className="agent-region-menu__context agent-current-fork"><span>{reason}</span></DropdownMenu.Label> : null}
     {state.review ? <div className="agent-current-fork agent-current-fork__review" data-current-fork-review="" ref={reviewRef}
-      onKeyDown={event => { if (event.key === 'Escape' && !state.busy) { cancelReview(); event.preventDefault(); event.stopPropagation() } }}>
+      onKeyDown={event => {
+        const panel = event.currentTarget
+        if (!panel.contains(event.target as Node)) return
+        if (event.key === 'Escape') {
+          if (!state.busy) { cancelReview(); event.preventDefault(); event.stopPropagation() }
+          return
+        }
+        // Menu typeahead and Tab blocking do not apply to this embedded review.
+        event.stopPropagation()
+        if (event.key !== 'Tab') return
+        event.preventDefault()
+        const controls = [...panel.querySelectorAll<HTMLElement>('button:not([disabled]), summary, [tabindex="0"]')]
+          .filter(control => control.tabIndex >= 0)
+        const current = controls.indexOf(panel.ownerDocument.activeElement as HTMLElement)
+        const next = event.shiftKey ? (current <= 0 ? controls.length - 1 : current - 1) : (current + 1) % controls.length
+        controls[next]?.focus()
+      }}>
       <strong>{state.review.derived ? state.review.derived.label : 'Fork current conversation'}</strong>
-      {state.review.derived ? <span className="agent-current-fork__instruction">{state.review.derived.instruction.trim()}</span> : null}
-      <span>Source: {state.review.source.expectedNativeHandle.sessionId}</span>
-      <span>Run: {state.review.source.expectedRun.runId}</span>
+      {state.review.derived ? <ForkInstruction key={state.review.operationId} instruction={state.review.derived.instruction} /> : null}
       <span>{state.review.placement === 'session' ? 'Choose an existing Space, Zone and Group for a new Tab. The original Agent stays here.' : 'Choose a new Tab or split. The original Agent stays here.'}</span>
       {state.busy || readOnly ? <span>{state.busy ? 'Checking the exact source and location…' : 'This view is read-only.'}</span>
         : state.review.placement === 'session' ? <>
@@ -227,6 +266,11 @@ export function AgentCurrentForkControls({ reason, readOnly, unsettled, state, d
           <Button type="button" disabled={!selectedDestination} onClick={() => select('tab', selectedDestination, submitted)}>Fork in new Tab</Button>
         </> : <OpenDestinationBar canSplit allowedDestinations={CURRENT_FORK_DESTINATIONS}
           accessibleContext="Choose where to fork the current conversation" onSelect={destination => select(destination, undefined, submitted)} />}
+      <details className="agent-current-fork__source" key={`source-${state.review.operationId}`}>
+        <summary className="agent-current-fork__disclosure" tabIndex={0}><DisclosureIcon size={12} aria-hidden="true" />Source and Run</summary>
+        <dl><div><dt>Source</dt><dd>{state.review.source.expectedNativeHandle.sessionId}</dd></div>
+          <div><dt>Run</dt><dd>{state.review.source.expectedRun.runId}</dd></div></dl>
+      </details>
       <button type="button" className="agent-current-fork__cancel" disabled={state.busy} onClick={cancelReview}><ThemeActionCancelIcon size={13} />Cancel fork</button>
     </div> : null}
     {state.operationId && !state.review ? <DropdownMenu.Label className="agent-region-menu__context agent-current-fork" data-current-fork-operation={state.operationId}>

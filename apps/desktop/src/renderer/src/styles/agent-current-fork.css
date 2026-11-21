@@ -32,5 +32,62 @@
 }
 .agent-current-fork__cancel:hover { background: var(--surface-3); color: var(--text); }
 .agent-current-fork__cancel:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
-/* A fork-based derived action shows the exact first message it sends to the forked conversation. */
-.agent-current-fork__instruction { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding-inline: 8px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--surface-1); color: var(--text-2); white-space: pre-wrap; }
+.agent-current-fork__instruction-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+.agent-current-fork__instruction {
+  padding-inline: var(--sp-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--text-2);
+  white-space: break-spaces;
+}
+.agent-current-fork__instruction:not([data-expanded]) {
+  order: -1;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.agent-current-fork__instruction[data-expanded] {
+  max-block-size: min(13rem, 30vh);
+  overflow: auto;
+  padding-block: var(--sp-2);
+  overscroll-behavior: contain;
+  user-select: text;
+}
+.agent-current-fork__disclosure {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--sp-2);
+  width: fit-content;
+  max-width: 100%;
+  min-height: 26px;
+  padding: var(--sp-1) var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.agent-current-fork__disclosure:hover { background: var(--surface-3); color: var(--text); }
+.agent-current-fork__disclosure:focus-visible,
+.agent-current-fork__instruction:focus-visible { outline: 1px solid var(--focus-line); outline-offset: 1px; }
+.agent-current-fork__disclosure > svg { flex: none; }
+.agent-current-fork__disclosure[aria-expanded='true'] > svg,
+.agent-current-fork__source[open] > summary > svg { transform: rotate(90deg); }
+.agent-current-fork__source > summary { color: var(--text-3); list-style: none; }
+.agent-current-fork__source > summary::-webkit-details-marker { display: none; }
+.agent-current-fork__source dl { display: grid; gap: var(--sp-1); margin: 0; padding-inline: var(--sp-2); }
+.agent-current-fork__source dt { font-weight: 500; }
+.agent-current-fork__source dd { margin: 0; color: var(--text-2); user-select: text; }
+@media (pointer: coarse) {
+  .agent-current-fork__disclosure { min-height: 36px; }
+}
