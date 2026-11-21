@@ -47,6 +47,8 @@ Goal 的委派沿 Core 原通信 dispatch 和实际独立 AgentSession，保存�
 
 交接凭原 Goal 下的准确报告回收。改派后，当前 Supervisor 可回收原回复。原 Supervisor 已退休时，执行者仍可将签名回复保存到原 Core 通信记录，以原派工的作者和 Run 作为回复目标，不唤醒或替换原 Run。已有其他回收人时，当前 Supervisor 核对该回执并明确接手，保留原回收人。报告提交、回收和独立评审的回执各自保留原身份。
 
+已授权的 Goal Loop 可以等待可执行 Ticket 或结果验收。同一 Goal 因追加有效工作再次可推进时，仅在原授权、原 Scope 和执行身份仍成立时恢复等待中的原 Loop。人的暂停和确认了的终局须按原控制动作处理。
+
 当前 Supervisor 管理其 Goal 中的执行者。它可给短期执行者安排下一项已就绪的工作，也可显式关闭原委派所绑定 Session 的准确当前 Run。原 Host 核对当前 Supervisor、原委派及执行 owner，Core 核对所指 Run。原委派消息、Ticket、交付与回收的身份，及已知的其他职责、草稿和在途输入随结果返回，供 Supervisor 决定和跟进。关闭使用原 Stop，保留原报告、工作面输入及恢复身份。Supervisor 可沿同一 Goal 和原操作读取 Stop 回执，未知仍按未知返回。
 
 Supervisor 显式关闭时，Goal owner 在实际发起 Stop 前冻结这次操作已经查到的责任及输入观察，并按原操作回读。采样有界，未知或观察保存失败随回执说明，已获授权的 Stop 继续执行。已有 Stop 回执缺少原采样时保留未知；重试和进程重启不得以新的观察补写历史。

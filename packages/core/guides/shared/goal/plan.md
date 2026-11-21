@@ -120,7 +120,7 @@ containing `nodeId`, `delegationOperationId` and `replyMessageId`.
   reports `in_review`. Report any missing evidence or the exact result ready for the
   person's acceptance. Appending work updates the current phase and retains prior results.
   Identify the affected criteria and any remaining way to recover evidence. Only a
-  person can finish with irrecoverable unknowns using `goal accept --finish
+  person can finish with irrecoverable unknowns using `goal accept --finish --work-round N --operation-id OP
   --close-with-unknown JSON`, with one criterion ID and reason per unknown result.
 
 ### Recheck only the affected work

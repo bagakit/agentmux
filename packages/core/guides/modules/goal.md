@@ -92,8 +92,8 @@ remote owner supports it or that an input acknowledgement proves Run health.
 
 ## Close a Goal without accepting its result
 
-A person or authenticated device can use `goal close --goal ID --expected-updated-at MS --reason TEXT --operation-id OP`.
-Read `goal inspect --goal ID` for the exact updatedAt. Close ends the Goal’s follow-up,
+A person or authenticated device can use `goal close --goal ID --basis TOKEN --reason TEXT --operation-id OP`.
+Read `goal inspect --goal ID` for the current `closureBasis` token. Close ends the Goal’s follow-up,
 retaining its report, evidence, acceptance state and Sessions. Choose an original closure
 activity on the same Goal with `--activity ID` if its date should determine history retention.
 Read the original operation in `goal inspect` under `closures` after a missing reply. An
@@ -113,6 +113,9 @@ When adding to existing Grounding, keep its alignment revision and other checks,
 content. Keep the cited revision and other evidence when a read fails.
 
 ## Read activity or run an inspection
+
+Use `goal ls --latest-activity` for a board-style list that carries the latest activity
+and decision per Goal. Read the original record with `goal inspect` for full detail.
 
 [activity](../shared/goal/activity.md "amux:include")
 
