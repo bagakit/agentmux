@@ -404,10 +404,10 @@ async function mockProviderCatalog(options?: { observation: true }): Promise<Age
   }))
   return options?.observation ? { catalog, warnings: [] } : catalog
 }
-async function mockHistorySources(options: { observation: true }): Promise<SessionHistorySourcesObservation>
+async function mockHistorySources(options: { observation: true; hostId?: string }): Promise<SessionHistorySourcesObservation>
 async function mockHistorySources(): Promise<AgentSessionHistoryDescriptor[]>
-async function mockHistorySources(options?: { observation: true }): Promise<AgentSessionHistoryDescriptor[] | SessionHistorySourcesObservation> {
-  const sources = mockSnapshot.sessions.filter(session => session.kind === 'agent').map(session => ({
+async function mockHistorySources(options?: { observation: true; hostId?: string }): Promise<AgentSessionHistoryDescriptor[] | SessionHistorySourcesObservation> {
+  const sources = mockSnapshot.sessions.filter(session => session.kind === 'agent' && (options?.hostId === undefined || options.hostId === session.hostId)).map(session => ({
     agentSessionId: session.id, hostId: session.hostId, state: 'active' as const,
     history: { providerId: session.providerId!, executorId: session.executorId!, workspacePath: session.workspacePath, createdAt: session.createdAt }
   }))

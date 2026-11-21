@@ -691,7 +691,7 @@ const api: AgentMuxPreloadApi = {
     },
     launchTerminal: (input: TerminalLaunchInput) => ipcRenderer.invoke('sessions:launchTerminal', input).then(unwrapSessionLaunchResult),
     historySource: reference => ipcRenderer.invoke('sessions:historySource', reference),
-    historySources: (options?: { observation: true }) => options === undefined
+    historySources: (options?: { observation: true; hostId?: string }) => options === undefined
       ? ipcRenderer.invoke('sessions:historySources') : ipcRenderer.invoke('sessions:historySources', options),
     confirmNativeSession: (session, input) => ipcRenderer.invoke('sessions:confirmNativeSession', session, input),
     timeline: (session: import('../shared/contracts.js').SessionHistoryReference) => ipcRenderer.invoke('sessions:timeline', session),

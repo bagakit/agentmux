@@ -14611,16 +14611,16 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
     let reopened: SessionSnapshot | undefined
     let actionError: unknown
     try {
-      // Only an explicit Check again reconciles the original intent. Core may bind its
-      // already-started Run; reconciliation never starts another native process.
+      // Explicit Check again may bind the original prepared Run without dispatching another start.
       reopened = observeOnly
         ? await api.sessions.reconcileReopen(reference, source.retiredAt, operationId)
         : await api.sessions.reopen(reference, source.retiredAt, operationId)
-      if (!matches(reopened)) {
-        reopened = undefined
-        throw new Error('The continued Session returned another conversation identity.')
-      }
-    } catch (error) { actionError = error }
+    } catch (error) {
+      actionError = error
+      const failure = error && typeof error === 'object' && 'controlFailure' in error ? error.controlFailure as { disposition?: string } | undefined : undefined
+      if (failure?.disposition === 'not_applied') throw error
+    }
+    if (reopened && !matches(reopened)) throw new Error('The continued Session returned another conversation identity.')
     if (!reopened) {
       // A missing reply or display read never authorizes another native launch. Read the original
       // Core identity first, then use its actual Run for the existing projection reader.
@@ -14629,6 +14629,7 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         if (canonical.kind === 'retired-agent') throw new Error('The original Session is still closed. Keep its recovery request and check the same operation; no replacement was started.')
         if (canonical.kind !== 'agent') throw new Error('The original creation has no confirmed Session. Keep its recovery request and check the same operation; no replacement was started.')
         if (canonical.agentSessionId !== reference.agentSessionId || canonical.hostId !== reference.hostId ||
+          canonical.reopenedFrom && canonical.reopenedFrom.observedAt !== source.retiredAt ||
           (source.history && (canonical.providerId !== source.history.providerId ||
             canonical.executorId !== source.history.executorId || canonical.workspacePath !== source.history.workspacePath)) ||
           (source.history?.nativeHandle && canonical.nativeHandle?.sessionId !== source.history.nativeHandle.sessionId)) {
@@ -14677,23 +14678,14 @@ export const useAppStore = create<AppState>()<[['zustand/persist', PersistedAppS
         throw new Error('Native resume returned another conversation identity. Keep the original source and inspect this resume operation.')
       }
     }
-    if (source.managed?.state === 'retired' && source.managed.retiredAt !== undefined) {
-      const reference = { hostId: input.hostId, agentSessionId: source.managed.agentSessionId }
-      try { session = await api.sessions.reopen(reference, source.managed.retiredAt, input.createOperationId!) }
-      catch (error) {
-        // A missing reopen ACK can already own the healthy Run. This check observes the
-        // original operation and never dispatches another start or prompt.
-        session = await api.sessions.reconcileReopen(reference, source.managed.retiredAt, input.createOperationId!).catch(() => undefined)
-        if (!session) {
-          const canonical = await api.sessions.creation(reference.hostId, reference.agentSessionId).catch(() => undefined)
-          if (canonical?.kind === 'agent' && canonical.agentSessionId === reference.agentSessionId && canonical.nativeHandle?.kind === 'provider' &&
-            canonical.nativeHandle.sessionId === source.source.nativeHandle.sessionId) {
-            const observed = await api.sessions.refresh({ kind: 'agent', ...reference, run: canonical.run }).catch(() => undefined)
-            if (observed?.processState === 'running') session = observed
-          }
-        }
-        if (!session) throw error
+    if (source.managed?.state === 'retired') {
+      if (source.managed.retiredAt === undefined || input.createOperationId === undefined) {
+        throw new Error('The original closed Session or its resume operation is unconfirmed. Refresh its saved record before continuing.')
       }
+      return await get().reopenRetiredSession({ hostId: input.hostId, agentSessionId: source.managed.agentSessionId,
+        state: 'retired', retiredAt: source.managed.retiredAt, history: { providerId: source.source.nativeHandle.providerId,
+          executorId: source.managed.executorId, workspacePath: source.source.workspacePath,
+          nativeHandle: source.source.nativeHandle, createdAt: source.createdAt ?? source.updatedAt } }, input.createOperationId, retry, reveal)
     } else if (source.managed?.state === 'active') {
       const managed = source.managed
       session = await api.sessions.refresh({ kind: 'agent', hostId: input.hostId, agentSessionId: managed.agentSessionId, run: managed.run })

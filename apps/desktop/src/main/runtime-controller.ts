@@ -1493,10 +1493,11 @@ export class RuntimeController {
     }
   }
 
-  async sessionHistorySources(options: { observation: true }): Promise<SessionHistorySourcesObservation>
+  async sessionHistorySources(options: { observation: true; hostId?: string }): Promise<SessionHistorySourcesObservation>
   async sessionHistorySources(): Promise<SessionHistoryDescriptor[]>
-  async sessionHistorySources(options?: { observation: true }): Promise<SessionHistoryDescriptor[] | SessionHistorySourcesObservation> {
-    const hosts = [...this.hosts]
+  async sessionHistorySources(options?: { observation: true; hostId?: string }): Promise<SessionHistoryDescriptor[] | SessionHistorySourcesObservation> {
+    const hosts = [...this.hosts].filter(([id]) => options?.hostId === undefined || options.hostId === id)
+    if (options?.hostId !== undefined && !hosts.length) throw new AgentMuxError('The original History Host is unavailable.', 'UNKNOWN_HOST')
     const step = 'Reading retained History sources'
     const warnings = new Map<string, RuntimeEndpointWarning>()
     const results = await Promise.allSettled(hosts.map(async ([hostId, host]) => {
@@ -1572,14 +1573,25 @@ export class RuntimeController {
     return { ...result, hostId: control.hostId }
   }
 
-  /** Remote invocation configuration stays private to its Core; local templates keep their existing meaning. */
+  /** Core owns remote and frozen invocations. Only older local control needs a Desktop template. */
   private sessionExecutorOptions(hostId: string, client: AgentMuxClient, config: AppConfig,
-    session: { executorId: AgentExecutorId; providerId: AgentProviderId; creation?: { executorRevision?: string } }): Pick<AgentMuxAgentResumeInput, 'commandOverride' | 'args' | 'env'> {
+    session: { executorId: AgentExecutorId; providerId: AgentProviderId; creation?: { executorRevision?: string; executorInvocationDigest?: string } }): Pick<AgentMuxAgentResumeInput, 'commandOverride' | 'args' | 'env'> {
     const host = this.hosts.get(hostId)
     if (!host || host.client !== client) throw new AgentMuxError('The original Runtime Host connection changed. Keep its Session and retry through the current connection.', 'CONTROL_UNAVAILABLE')
-    if (host.config.kind === 'ssh' || session.creation?.executorRevision !== undefined) return {}
+    if (host.config.kind === 'ssh' || session.creation?.executorRevision !== undefined || session.creation?.executorInvocationDigest !== undefined) return {}
     const executor = requireSessionExecutor(config, session)
     return { commandOverride: executor.command, args: executor.args, env: executor.env }
+  }
+
+  private sessionHistoryExecutorOptions(hostId: string, client: AgentMuxClient, config: AppConfig,
+    history: NonNullable<SessionHistoryDescriptor['history']>): Pick<AgentMuxAgentResumeInput, 'commandOverride' | 'args' | 'env'> {
+    // A retained transcript can be read by its Provider after a legacy template is removed.
+    const executor = Object.hasOwn(config.executors, history.executorId) ? config.executors[history.executorId] : undefined
+    if (history.nativeHandle?.kind === 'provider' && history.nativeHandle.transcriptPath && executor?.providerId !== history.providerId) {
+      if (this.hosts.get(hostId)?.client !== client) throw new AgentMuxError('The original History Host changed.', 'CONTROL_UNAVAILABLE')
+      return {}
+    }
+    return this.sessionExecutorOptions(hostId, client, config, history)
   }
 
   async sessionHistoryPage(
@@ -1595,10 +1607,10 @@ export class RuntimeController {
     if (!host) throw new Error(`Runtime host is not configured: ${control.hostId}`)
     let executor: Pick<AgentMuxAgentResumeInput, 'commandOverride' | 'args' | 'env'> = {}
     if (host.config.kind !== 'ssh') {
-      const descriptor = (await host.client.sessionHistorySources()).find(entry => entry.agentSessionId === control.agentSessionId)
+      const descriptor = (await host.client.sessionHistorySources({ agentSessionId: control.agentSessionId })).find(entry => entry.agentSessionId === control.agentSessionId)
       if (!descriptor) throw new Error(`History Agent Session is not stored on host: ${control.hostId}`)
       if (!descriptor.history) throw new Error('No native history locator was retained for this Session.')
-      executor = this.sessionExecutorOptions(control.hostId, host.client, config, descriptor.history)
+      executor = this.sessionHistoryExecutorOptions(control.hostId, host.client, config, descriptor.history)
     }
     const page = await host.client.sessionHistoryPage(control.agentSessionId, {
       ...(options?.cursor === undefined ? {} : { cursor: options.cursor }),
@@ -1627,9 +1639,9 @@ export class RuntimeController {
     if (!host) throw new Error(`Runtime host is not configured: ${control.hostId}`)
     let executor: Pick<AgentMuxAgentResumeInput, 'commandOverride' | 'args' | 'env'> = {}
     if (host.config.kind !== 'ssh') {
-      const descriptor = (await host.client.sessionHistorySources()).find(entry => entry.agentSessionId === control.agentSessionId)
+      const descriptor = (await host.client.sessionHistorySources({ agentSessionId: control.agentSessionId })).find(entry => entry.agentSessionId === control.agentSessionId)
       if (!descriptor?.history) throw new Error('No native history locator was retained for this Session.')
-      executor = this.sessionExecutorOptions(control.hostId, host.client, config, descriptor.history)
+      executor = this.sessionHistoryExecutorOptions(control.hostId, host.client, config, descriptor.history)
     }
     // Renderer supplies a recorded locator, never an invocation or an arbitrary file read.
     const result = await host.client.sessionHistoryResource(control.agentSessionId, {
@@ -1684,10 +1696,10 @@ export class RuntimeController {
     try {
       let executor: Pick<AgentMuxAgentResumeInput, 'commandOverride' | 'args' | 'env'> = {}
       if (host.config.kind !== 'ssh') {
-        const descriptor = (await host.client.sessionHistorySources()).find(entry => entry.agentSessionId === control.agentSessionId)
+        const descriptor = (await host.client.sessionHistorySources({ agentSessionId: control.agentSessionId, signal: controller.signal })).find(entry => entry.agentSessionId === control.agentSessionId)
         controller.signal.throwIfAborted()
         if (!descriptor?.history) throw new Error('No native history locator was retained for this Session.')
-        executor = this.sessionExecutorOptions(control.hostId, host.client, config, descriptor.history)
+        executor = this.sessionHistoryExecutorOptions(control.hostId, host.client, config, descriptor.history)
       }
       controller.signal.throwIfAborted()
       const acquired = await host.client.observeSessionHistory(control.agentSessionId, observation => {

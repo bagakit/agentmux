@@ -1,20 +1,25 @@
 import { launcherTimelineRecap, type LauncherRecap } from '@agentmux/client-ui/conversation-recap'
 import type { AgentNativeSessionCandidate, AgentTimelineSnapshot } from '@agentmux/core'
 import { projectConversationRecords } from '@agentmux/core/conversation'
-import type { AgentSessionRecoveryCandidate, AppConfig, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
+import type { AgentSessionRecoveryCandidate, AppConfig, SessionHistoryDescriptor, SessionSnapshot, WorkspaceRecord } from '../../../shared/contracts'
 import { workspaceOwnsSessionPath } from '@agentmux/host/mote-model'
 import { resolveAgentName, firstPromptFromTimeline } from '@agentmux/client-ui/display-name'
 import { workspaceProjectId } from './workspace-projects'
+import { launcherNativeLocatorKey } from './launcher-native-discovery'
 
 export type LauncherNativeCandidate = Pick<AgentSessionRecoveryCandidate,
   'hostId' | 'workspacePath' | 'providerId' | 'executorId' | 'label' | 'createdAt' | 'updatedAt' | 'capabilities'> & {
   native: AgentNativeSessionCandidate
   nativeSessionId: string
 }
-export type LauncherResumeCandidate = AgentSessionRecoveryCandidate | LauncherNativeCandidate
+export type LauncherManagedCandidate = Omit<AgentSessionRecoveryCandidate, 'run' | 'capabilities'> & {
+  run?: AgentSessionRecoveryCandidate['run']
+  retained?: SessionHistoryDescriptor
+}
+export type LauncherResumeCandidate = LauncherManagedCandidate | LauncherNativeCandidate
 export function launcherCandidateKey(candidate: LauncherResumeCandidate): string {
   return 'native' in candidate
-    ? `native:${encodeURIComponent(candidate.hostId)}:${encodeURIComponent(candidate.providerId)}:${encodeURIComponent(candidate.nativeSessionId)}`
+    ? `native:${encodeURIComponent(candidate.hostId)}:${encodeURIComponent(launcherNativeLocatorKey(candidate.native.source))}`
     : candidate.agentSessionId
 }
 export function launcherCandidateIdentity(candidate: LauncherResumeCandidate): string {
@@ -34,17 +39,32 @@ export type LauncherResumeRow = {
 }
 
 /** Running Sessions remain resumable even when they already have a Runtime projection. */
-export function launcherManagedCandidates(candidates: readonly AgentSessionRecoveryCandidate[], sessions: readonly SessionSnapshot[]): AgentSessionRecoveryCandidate[] {
-  const saved = new Map(candidates.map(candidate => [candidate.agentSessionId, candidate]))
+export function launcherManagedCandidates(candidates: readonly AgentSessionRecoveryCandidate[], sessions: readonly SessionSnapshot[],
+  sources: readonly SessionHistoryDescriptor[] = []): LauncherManagedCandidate[] {
+  const key = (hostId: string, id: string) => JSON.stringify([hostId, id])
+  const saved = new Map<string, LauncherManagedCandidate>(candidates.map(candidate => [key(candidate.hostId, candidate.agentSessionId), candidate]))
   for (const session of sessions) {
     if (session.kind !== 'agent') continue
-    saved.set(session.id, { agentSessionId: session.id, hostId: session.hostId, workspacePath: session.workspacePath,
-      providerId: session.providerId, executorId: session.executorId, capabilities: session.capabilities,
+    saved.set(key(session.hostId, session.id), { agentSessionId: session.id, hostId: session.hostId, workspacePath: session.workspacePath,
+      providerId: session.providerId, executorId: session.executorId,
       label: session.label, createdAt: session.createdAt, updatedAt: session.updatedAt, run: session.control.run,
       ...(session.workPlacement ? { workPlacement: session.workPlacement } : {}),
       ...(session.toolExecution ? { toolExecution: session.toolExecution } : {}),
       ...(session.nativeSessionId ? { nativeSessionId: session.nativeSessionId } : {}),
       ...(session.nativeHandle ? { nativeHandle: session.nativeHandle } : {}) })
+  }
+  for (const source of sources) {
+    const id = key(source.hostId, source.agentSessionId)
+    if (source.state === 'deleted') { saved.delete(id); continue }
+    const { history } = source
+    if (!history || source.state === 'active' && saved.has(id)) continue
+    const live = saved.get(id)
+    saved.set(id, { agentSessionId: source.agentSessionId, hostId: source.hostId, executorId: history.executorId,
+      providerId: history.providerId, workspacePath: history.workspacePath, retained: source,
+      label: live?.label ?? source.agentSessionId, createdAt: history.createdAt, updatedAt: source.retiredAt ?? history.createdAt,
+      ...(history.toolExecution ? { toolExecution: history.toolExecution } : {}),
+      ...(source.workPlacement ? { workPlacement: source.workPlacement } : {}),
+      ...(history.nativeHandle ? { nativeHandle: history.nativeHandle, nativeSessionId: history.nativeHandle.sessionId } : {}) })
   }
   return [...saved.values()]
 }
@@ -52,7 +72,8 @@ export function launcherManagedCandidates(candidates: readonly AgentSessionRecov
 /** The Provider owns discovery; native identities never masquerade as Core Session IDs. */
 export function launcherNativeResumeRows(input: {
   catalogs: readonly import('../../../shared/contracts').NativeAgentSessionsResult[]
-  managed: readonly AgentSessionRecoveryCandidate[]
+  managed: readonly LauncherManagedCandidate[]
+  retained?: readonly SessionHistoryDescriptor[]
   agentNames: Readonly<Record<string, string>>
   config: AppConfig | null
   executorId?: string
@@ -61,21 +82,24 @@ export function launcherNativeResumeRows(input: {
 }): LauncherResumeRow[] {
   const projectId = input.workspace ? workspaceProjectId(input.workspace) : null
   const managed = new Set(input.managed.flatMap(candidate => {
-    const id = candidate.nativeSessionId ?? candidate.nativeHandle?.sessionId
-    return id ? [JSON.stringify([candidate.hostId, candidate.providerId, id])] : []
+    const handle = candidate.nativeHandle
+    return handle?.kind === 'provider' && handle.transcriptPath
+      ? [JSON.stringify([candidate.hostId, candidate.workspacePath, handle.providerId, handle.sessionId, handle.transcriptPath])] : []
   }))
   const rows = new Map<string, LauncherResumeRow>()
+  const managedIds = new Set(input.managed.map(candidate => JSON.stringify([candidate.hostId, candidate.agentSessionId])))
+  for (const source of input.retained ?? []) if (source.state === 'deleted') managedIds.add(JSON.stringify([source.hostId, source.agentSessionId]))
   const executorOrder = new Map(Object.keys(input.config?.executors ?? {}).map((id, index) => [id, index]))
   const catalogs = [...input.catalogs].sort((left, right) =>
     (executorOrder.get(left.executorId) ?? executorOrder.size) - (executorOrder.get(right.executorId) ?? executorOrder.size)
     || left.executorId.localeCompare(right.executorId))
   for (const catalog of catalogs) for (const native of catalog.sessions) {
     const handle = native.source.nativeHandle
-    const key = JSON.stringify([catalog.hostId, handle.providerId, handle.sessionId])
+    const key = JSON.stringify([catalog.hostId, native.source.workspacePath, handle.providerId, handle.sessionId, handle.transcriptPath])
     const executorId = native.managed?.executorId ?? catalog.executorId
     // Shared history can be discovered by several Executors. Match the requested route before deduplicating.
     if (input.executorId && input.executorId !== executorId) continue
-    if (managed.has(key) || rows.has(key)) continue
+    if (native.managed && managedIds.has(JSON.stringify([catalog.hostId, native.managed.agentSessionId])) || managed.has(key) || rows.has(key)) continue
     const candidate: LauncherNativeCandidate = { native, hostId: catalog.hostId, providerId: handle.providerId, capabilities: catalog.capabilities,
       executorId, workspacePath: native.source.workspacePath, nativeSessionId: handle.sessionId,
       label: native.title || 'Untitled conversation',
@@ -97,7 +121,7 @@ export function launcherNativeResumeRows(input: {
 
 /** Scope follows the registered Project relationship and Host; directory prefixes prove no ownership. */
 export function launcherResumeRows(input: {
-  candidates: readonly AgentSessionRecoveryCandidate[]
+  candidates: readonly LauncherManagedCandidate[]
   config: AppConfig | null
   topics?: readonly import('@agentmux/host/mote-model').ScratchTopicSnapshot[] | null
   workspace?: WorkspaceRecord | undefined
@@ -114,7 +138,8 @@ export function launcherResumeRows(input: {
     const records = timeline ? projectConversationRecords({ agentSessionId: timeline.agentSessionId, timeline }) : []
     const session = sessions.get(candidate.agentSessionId)
     const continuity = session?.status.continuity
-    const stateLabel = continuity === 'unavailable' ? 'Resume unavailable'
+    const retired = candidate.retained?.state === 'retired'
+    const stateLabel = retired ? 'Saved · Closed' : continuity === 'unavailable' ? 'Resume unavailable'
       : continuity === 'conflict' ? 'Recovery conflict'
       : session?.processState === 'running' ? 'Running'
       : session?.processState === 'exited' ? 'Exited'
@@ -133,7 +158,10 @@ export function launcherResumeRows(input: {
       recap: launcherTimelineRecap(records) ?? input.nativeRecaps[candidate.agentSessionId] ?? null,
       inProject: Boolean(projectId && workspace && workspaceProjectId(workspace) === projectId),
       stateLabel,
-      stateDetail: continuity === 'unavailable' || continuity === 'conflict' ? session!.status.detail ?? 'The saved Session is kept. Check its recovery status before retrying.'
+      stateDetail: retired ? candidate.retained?.pendingReopen
+        ? 'The original resume is unconfirmed. Check that operation to continue.'
+        : 'This Session is closed. Resume to continue its original conversation.'
+        : continuity === 'unavailable' || continuity === 'conflict' ? session!.status.detail ?? 'The saved Session is kept. Check its recovery status before retrying.'
         : session?.processState === 'running' ? 'This Agent process is running. Continue to reconnect to the same Session.'
         : session?.processState === 'exited' ? 'This Agent process has ended. Continue to resume the saved Session.'
         : 'This Session is saved. Continue to check its connection and resume where you left off.'

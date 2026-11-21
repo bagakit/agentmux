@@ -2039,9 +2039,10 @@ export async function registerIpc(args: {
   })
   handle('sessions:resolveCreationSessionId', async (hostId: string, createOperationId: string) => args.runtime.resolveCreationSessionId(hostId, createOperationId))
   handle('sessions:historySource', async (reference: import('../shared/contracts.js').SessionHistorySourceReference) => args.runtime.sessionHistorySource(reference))
-  handle('sessions:historySources', async (options?: { observation: true }) => {
+  handle('sessions:historySources', async (options?: { observation: true; hostId?: string }) => {
     if (options === undefined) return await args.runtime.sessionHistorySources()
-    if (!options || options.observation !== true || Object.keys(options).some(key => key !== 'observation')) {
+    if (!options || options.observation !== true || Object.keys(options).some(key => key !== 'observation' && key !== 'hostId') ||
+      (options.hostId !== undefined && (typeof options.hostId !== 'string' || !options.hostId.trim() || /[\0\r\n]/u.test(options.hostId)))) {
       throw new TypeError('History sources require an exact observation mode or a complete catalogue read.')
     }
     return await args.runtime.sessionHistorySources(options)

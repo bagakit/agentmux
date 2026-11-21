@@ -2176,7 +2176,7 @@ export type AgentMuxDesktopApi = {
     launchTerminal(input: TerminalLaunchInput): Promise<SessionSnapshot>
     historySource(reference: SessionHistorySourceReference): Promise<SessionHistorySourceObservation>
     historySources(): Promise<SessionHistoryDescriptor[]>
-    historySources(options: { observation: true }): Promise<SessionHistorySourcesObservation>
+    historySources(options: { observation: true; hostId?: string }): Promise<SessionHistorySourcesObservation>
     timeline(session: SessionHistoryReference): Promise<AgentTimelineSnapshot>
     dispatches(session: SessionHistoryReference, options?: SessionDispatchPageOptions): Promise<AgentMuxRpcResult<'message.dispatch.ls'>>
     dispatch(session: SessionHistoryReference, sourceMessageId: string): Promise<AgentMuxRpcResult<'message.dispatch.read'>>
