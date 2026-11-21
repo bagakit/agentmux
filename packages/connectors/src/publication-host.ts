@@ -650,6 +650,7 @@ export class PublicationHost implements ConnectionDeliveryPort {
         const input = { ...reference, anchor: gap.anchor!, maxBytes: 128 * 1024, ...(cursor ? { cursor } : {}) }
         const page = await this.until(this.retainPage(lane, reading, this.options.conversation.inspect(input, signal).then(page => parseConversationReadPageForWindow(page, input))), signal)
         for (const entry of page.items) {
+          if (entry.kind === 'base') throw new AgentMuxError('Publication requires the original anchored body. Its delivery gap is retained.', 'CONTROL_PROTOCOL_ERROR')
           const value = consumeJsonReadEntry({ entry, scopeKey: JSON.stringify(gap.anchor), ...(pending ? { pending } : {}), maxTotalBytes: CONVERSATION_MAX_UNIT_BYTES })
           if (value.kind === 'pending') { pending = value.pending; continue }
           pending = undefined; units.push(parseConversationUnit(value.value, { hostId: page.sourceHostId, agentSessionId: binding.agentSessionId }, page.scope))
