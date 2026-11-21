@@ -8,7 +8,8 @@ import { composerConfig, composerSession } from './helpers/composer-dom-fixture'
 import { useAppStore } from '../src/renderer/src/store'
 import { api } from '../src/renderer/src/lib/api'
 import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
-import { agentOperationKey, beginAgentOperation, inspectAgentOperation, settleAgentCreation, type AgentOperationFeedback as Operation } from '../src/renderer/src/lib/agent-operation-feedback'
+import { agentOperationKey, beginAgentOperation, inspectAgentOperation, settleAgentCreation, updateAgentOperation, type AgentOperationFeedback as Operation } from '../src/renderer/src/lib/agent-operation-feedback'
+import * as operationReferences from '../src/renderer/src/lib/agent-operation'
 import { agentOperationsForSubject, persistedAgentOperations, restoredAgentOperations } from '../src/renderer/src/lib/agent-operation'
 import { stopSessionInBackground } from '../src/renderer/src/lib/session-stop-background'
 
@@ -145,6 +146,39 @@ it('operation indexing retains exact Host subjects and is stable during unrelate
   useAppStore.setState({ sessions: [...useAppStore.getState().sessions, composerSession('unrelated')] })
   expect(agentOperationsForSubject(useAppStore.getState().agentOperations, subject)).toBe(selected)
   expect(agentOperationsForSubject(refs, other.subject)).toEqual([other])
+})
+
+it('retained operation feedback skips lookups on unrelated Runtime publications', async () => {
+  const local = operation('hot-path-stop'), unrelated = composerSession('unrelated-session')
+  beginAgentOperation(local)
+  useAppStore.setState({ sessions: [session, unrelated] })
+  const lookup = vi.spyOn(operationReferences, 'agentOperationsForSubject')
+  const subjects = [subject, { ...subject, hostId: 'other-host' }, ...Array.from({ length: 37 }, (_, index) => ({
+    hostId: subject.hostId, regionId: `unrelated-${index}`
+  }))]
+  await act(async () => root.render(subjects.map((original, index) => <section key={index}>
+    <AgentOperationFeedback subject={original} compact="region" />
+  </section>)))
+  const readers = container.querySelectorAll('section')
+  expect(readers).toHaveLength(39)
+  expect(readers[0]?.textContent).toContain('停止中')
+  expect(readers[1]?.textContent).toBe('')
+  expect(lookup).toHaveBeenCalled()
+
+  lookup.mockClear()
+  const start = Math.max(Date.now(), unrelated.status.observedAt + 1)
+  for (let index = 0; index < 8; index++) {
+    await act(async () => useAppStore.getState().applyEvent({ type: 'core', hostId: unrelated.control.hostId, event: {
+      type: 'agent-status', agentSessionId: unrelated.control.agentSessionId,
+      state: index % 2 ? 'waiting' : 'working', evidence: { source: 'native-hook', observedAt: start + index }
+    } }))
+  }
+  expect(useAppStore.getState().sessions.find(item => item.id === unrelated.id)?.status.observedAt).toBe(start + 7)
+  expect(lookup).toHaveBeenCalledTimes(0)
+
+  await act(async () => updateAgentOperation(local, { phase: 'unconfirmed' }))
+  expect(readers[0]?.textContent).toContain('停止未确认')
+  expect(readers[1]?.textContent).toBe('')
 })
 
 it('only unresolved original references survive restart; confirmed success does not become a new warning', () => {

@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 
 const mutations: Record<string, { file: string; before: string; after: string }> = {
+  'unscoped-operation-read': { file: 'lib/use-observed-app-store.ts', before: "agentOperation: ['agentOperations']", after: "agentOperation: ['agentOperations', 'sessions']" },
   'stop-details-trap-escape': { file: 'components/AgentOperationFeedback.tsx', before: '<Dialog.Content ref={attach}',
     after: '<Dialog.Content onEscapeKeyDown={event => event.preventDefault()} ref={attach}' },
   'wrong-stop-receipt': { file: 'lib/agent-operation-feedback.ts', before: 'receipt.expectedRun.runId !== control.run.runId', after: 'false' },
