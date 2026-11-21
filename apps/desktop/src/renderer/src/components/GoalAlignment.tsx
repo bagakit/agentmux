@@ -107,6 +107,9 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
   const goalRequestButton = conclusion.closed ? null : <button type="button" className={!closeoutFirst && !failure && needsDefinition && (!alignment || confirmIssue) ? 'primary-button' : 'small-button'} data-goal-grill disabled={Boolean(motePending)} onClick={onGrill}>{motePending === 'grill' ? 'Sending request…' : useBrief ? 'Draft criteria from brief' : recipient.requestLabel('grill')}</button>
   const goalRequestNote = conclusion.closed ? null : <span className="goals-request-action goals-caption">{recipient.description}</span>
   const prioritizeEvidence = canCloseWithUnknown && !failure
+  const evidenceOwner = recipient.name
+    ? 'The Agent checks the missing evidence and updates this report.'
+    : recipient.kind === 'new' ? 'Your primary Mote checks the missing evidence and updates this report.' : recipient.description
   const resultRequest = !conclusion.closed && alignment?.confirmedAt ? <Button type="button"
     variant={prioritizeEvidence || !closeoutFirst && !failure && focus === 'results' && demand.status === 'done' && !grounding ? 'primary' : 'secondary'}
     data-goal-grounding disabled={Boolean(motePending)} onClick={onGrounding}>
@@ -127,7 +130,7 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
   const reportActions = !grounding ? null : canCloseWithUnknown ? <div className="goal-review__next" data-goal-evidence-next>
     <div className="goal-review__next-copy">
       <strong>Verify the remaining evidence</strong>
-      <p>{recipient.name ? 'Ask the Agent to check the missing evidence and update this report.' : recipient.description}</p>
+      <p>{evidenceOwner}</p>
     </div>
     <div className="goals-inline-actions">
       {resultRequest}
@@ -211,7 +214,7 @@ export function GoalAlignment({ demand, emphasis, onGrill, onGrounding, motePend
         {closeout.checks.map(check => <div key={check.criterionId}>
           <strong>{check.text}</strong>
           {check.note ? <details className="goal-closeout__evidence"><summary>Recorded verification notes</summary><p>{check.note}</p></details> : null}
-          <label>Why can’t this be verified?<textarea aria-label={`Why this criterion cannot be verified: ${check.text}`} rows={2} disabled={pending || !currentCloseout}
+          <label>Why can’t this be verified? (required)<textarea required aria-label={`Why this criterion cannot be verified: ${check.text}`} rows={2} disabled={pending || !currentCloseout}
             value={check.reason} onChange={event => {
               const reason = event.target.value
               setCloseout(draft => draft && { ...draft, checks: draft.checks.map(item => item.criterionId === check.criterionId ? { ...item, reason } : item) })
