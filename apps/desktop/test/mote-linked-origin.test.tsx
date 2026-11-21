@@ -306,7 +306,10 @@ it('reads linked Group Threads at their original Runtime', async () => {
   await b.appendCaptured(appended)
   expect(thread.textContent).not.toContain(appended)
   await moteClick(button('重读原对话', thread))
-  await vi.waitFor(() => expect(thread.textContent).toContain('原对话与已读内容保留'))
+  await vi.waitFor(() => {
+    expect(thread.querySelector('.mote-conversation__issue')?.textContent).toContain('The original Space Host is not configured')
+    expect(button('重读原对话', thread).disabled).toBe(false)
+  })
   expect(thread.textContent).toContain('Original Group Thread on peer-b')
   expect(a.readConversation).not.toHaveBeenCalled()
   transport.routes.set(b.id, originalCarrier)
@@ -317,13 +320,19 @@ it('reads linked Group Threads at their original Runtime', async () => {
   const reconnectedPage = await b.readConversation.mock.results[readsBeforeReconnect]!.value
   expect(JSON.stringify(reconnectedPage)).toContain(appended)
   expect(reconnectedPage.coverage).toEqual(expect.arrayContaining([
-    expect.objectContaining({ source: expect.objectContaining({ kind: 'native-unavailable' }), current: 'unavailable' }),
+    expect.objectContaining({ source: { kind: 'native-unavailable', providerId: 'codex' }, current: 'unavailable' }),
     expect.objectContaining({ source: expect.objectContaining({ kind: 'captured' }), current: 'partial' })
   ]))
   expect(a.readConversation).not.toHaveBeenCalled()
   await vi.waitFor(() => expect(thread.textContent).toContain(appended))
   expect(thread.querySelector('.mote-conversation__issue')?.textContent).toBe(initialReadingIssue)
   expect(thread.textContent).toContain('Original Group Thread on peer-b')
+  const coverageRows = [...thread.querySelectorAll<HTMLElement>('[data-coverage-source]')]
+  const nativeLabel = coverageRows.find(row => row.dataset.coverageSource === JSON.stringify({ kind: 'native-unavailable', providerId: 'codex' }))
+    ?.querySelector('p')?.textContent
+  expect(nativeLabel).toContain('codex · Native source unconfirmed')
+  expect(nativeLabel).toContain('Current: unavailable')
+  expect(coverageRows.map(row => row.querySelector('p')?.textContent).filter(label => label?.startsWith('Captured history'))).toHaveLength(1)
   expect(a.readConversation).not.toHaveBeenCalled()
   await moteClick(button('群聊', views))
   await vi.waitFor(() => expect(b.releaseView).toHaveBeenCalledWith(expect.objectContaining({ hostId: 'local', agentSessionId: sharedThread })))
