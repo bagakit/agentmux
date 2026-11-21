@@ -76,7 +76,7 @@ import { surveyInitialZoneSelection, type SurveyZoneSelection } from '../src/ren
 import { projectWorkbenchProjection, resolveWorkbenchZone, workbenchRegionProjectionSlotId, type WorkbenchProjection } from '../src/renderer/src/lib/workbench-projection'
 import { scratchTopicsScope } from '../src/renderer/src/lib/scratch-topic-snapshots'
 import { directoryIdentity } from '../src/shared/space-addresses'
-import { useAppStore, restorePersistedUiState } from '../src/renderer/src/store'
+import { unplacedWorkbenchCloseTarget, useAppStore, restorePersistedUiState } from '../src/renderer/src/store'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { fixtureEpoch as _historyFixtureEpoch } from '../../../test/fixture-values.mjs'
 
@@ -2454,6 +2454,34 @@ it('[survey-item-chrome] closes background member Tabs without selecting their i
   expect(useAppStore.getState().tabs[ids[0]!]).toBeUndefined()
   expect(useAppStore.getState().surveyCollectedZones[zoneId]).toBeUndefined()
   expect(useAppStore.getState().surveyZoneSelection).toEqual(before.surveyZoneSelection)
+  healthy()
+})
+
+it('closes a visible unplaced Agent Tab without confirming or stopping its missing Run', async () => {
+  const agent = createWorkbenchTab('unplaced-agent-tab', { regionId: 'unplaced-agent-region', workspaceId: workspace.id,
+    kind: 'agent', phase: 'attached', sessionId: 'unobserved-agent' }, 'Unplaced original Agent')
+  useAppStore.setState(state => ({ tabs: { ...state.tabs, [agent.id]: agent }, agentComposerDrafts: { ...state.agentComposerDrafts, 'unplaced-agent-region': 'Original unplaced draft' } }))
+  await realNameOwner(); await renderApp(); await enterSurvey(); await choose()
+  expect(catalog().locations.some(location => location.tabId === agent.id)).toBe(false)
+  expect(unplacedWorkbenchCloseTarget(useAppStore.getState(), agent.id)).toMatchObject({ tabId: agent.id, workspaceId: workspace.id })
+  const column = surveyRow(originalZoneId()).querySelector<HTMLElement>(`[data-survey-tab-id="${agent.id}"]`)!
+  expect(column).not.toBeNull()
+  const requests = vi.spyOn(api.workbenchClose, 'call')
+  // This UI scenario uses the maintained preview transport; the Native CLI suite verifies Main durability.
+  vi.stubGlobal('__AGENTMUX_WEB_PREVIEW__', true)
+  await act(async () => column.parentElement!.querySelector<HTMLButtonElement>('.survey-tab-close')!.click())
+  expect(requests).toHaveBeenCalledWith('space.close.prepare', expect.objectContaining({ target: { kind: 'unplaced-tab', workspaceId: workspace.id, tabId: agent.id } }))
+  const prepared = await requests.mock.results[0]!.value
+  expect(prepared).toMatchObject({ operation: { plan: { projection: { surfaces: [{ bindingAvailability: 'unconfirmed' }] } } } })
+  const confirmation = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find(node => node.textContent?.includes('Close without confirming the Agent?'))
+  await vi.waitFor(() => expect(confirmation(), useAppStore.getState().error ?? undefined).toBeDefined())
+  const visual = process.env.AGENTMUX_UNPLACED_CLOSE_VISUAL_DOM
+  if (visual) writeFileSync(visual, document.body.innerHTML)
+  await dialogButton(confirmation()!, 'Close')
+  await vi.waitFor(() => expect(useAppStore.getState().tabs[agent.id]).toBeUndefined())
+  await vi.waitFor(async () => expect((await api.spatial.read())?.graph.tabs.some(tab => tab.tabId === agent.id)).toBe(false))
+  expect(useAppStore.getState().agentComposerDrafts['unplaced-agent-region']).toBe('Original unplaced draft')
+  expect(api.sessions.stop).not.toHaveBeenCalled()
   healthy()
 })
 

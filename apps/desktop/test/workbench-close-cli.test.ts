@@ -44,7 +44,7 @@ it.runIf(!nativeBranch)('executes the shipping persistence branch in an isolated
   expect(result.text).toMatch(/[1-9]\d* passed/)
 }, 190_000)
 
-async function fixture(options: { originalSource?: boolean } = {}) {
+async function fixture(options: { originalSource?: boolean; unplacedAgent?: boolean } = {}) {
   vi.resetModules(); window.localStorage.clear(); vi.stubGlobal('crypto', webcrypto)
   const root = process.env.AGENTMUX_WORKBENCH_CLOSE_ROOT ?? await mkdtemp('/tmp/wc-')
   if (!restartMode) cleanup.push(() => rm(root, { recursive: true, force: true }))
@@ -95,7 +95,7 @@ async function fixture(options: { originalSource?: boolean } = {}) {
     'raw-region', 'right', { regionId: 'file-region', kind: 'file', workspaceId: 'W', path: 'draft.txt' })!
   const healthy = createWorkbenchTab('healthy-tab', { regionId: 'healthy-region', kind: 'agent', phase: 'attached', workspaceId: 'W', sessionId: original.id })
   const key = documentKey('W', 'draft.txt')
-  if (!saved) store.setState({ config, tabs: { [tab.id]: tab, [healthy.id]: healthy }, layouts: { W: createWorkspaceLayout('G', [tab.id, healthy.id]) }, sessions,
+  if (!saved) store.setState({ config, tabs: { [tab.id]: tab, [healthy.id]: healthy }, layouts: { W: createWorkspaceLayout('G', options.unplacedAgent ? [tab.id] : [tab.id, healthy.id]) }, sessions,
     activeWorkspaceId: 'W', loading: false, documents: { [key]: { path: 'draft.txt', content: 'Original unsaved content', revision: 'original-file-revision' } },
     dirtyDocuments: { [key]: true }, documentGenerations: { [key]: 1 }, agentComposerDrafts: { 'healthy-region': 'Original unsent Agent draft' } })
   else store.setState({ config, sessions, loading: false })
@@ -145,6 +145,32 @@ async function fixture(options: { originalSource?: boolean } = {}) {
     prepared: (value: { code: number | null; stdout: string; stderr: string }) => { expect(value.code, value.stderr || value.stdout).toBe(0); return JSON.parse(value.stdout).result.operation as Core.SpaceCloseReceipt },
     apply: (record: Core.SpaceCloseReceipt) => cli('apply', { operationId: record.operationId, expectedPlanDigest: record.planDigest, decisions: core.spaceCloseDecisions(record.plan) }) }
 }
+
+it.runIf(business)('CLI closes the saved unplaced Tab and rejects its earlier plan once another real occurrence appears', async () => {
+  const f = await fixture({ unplacedAgent: true })
+  const target = { kind: 'unplaced-tab' as const, workspaceId: 'W', tabId: 'healthy-tab' }
+  const checked = await f.spatial.read()
+  expect(checked?.graph.tabs.some(tab => tab.tabId === target.tabId)).toBe(true)
+  expect(checked?.graph.layouts.W?.groups[0]?.tabOrder).toEqual(['target-tab'])
+  const beforePlacement = f.prepared(await f.cli('prepare', { operationId: 'unplaced-before-placement', target, keepAgentSessions: true }))
+  expect(beforePlacement.plan).toMatchObject({ target, projection: { closesView: true, tabGroupId: null, otherOccurrences: [], resources: [] } })
+  const originalLayouts = f.store.getState().layouts
+  f.store.setState({ layouts: { ...originalLayouts, W: createWorkspaceLayout('G', ['target-tab', 'healthy-tab']) } })
+  expect((await f.apply(beforePlacement)).code).toBe(1)
+  expect((await f.rpc.call('space.close.inspect', { operationId: beforePlacement.operationId })).operation?.clientProjection.applied).toBe(false)
+  expect(f.store.getState().layouts.W?.groups[0]?.tabOrder).toContain('healthy-tab')
+  expect(f.store.getState().tabs['healthy-tab']).toBeDefined()
+  f.store.setState({ layouts: originalLayouts })
+  await f.store.getState().retryWorkbenchSave()
+  const record = f.prepared(await f.cli('prepare', { operationId: 'close-unplaced', target, keepAgentSessions: true }))
+  const applied = f.prepared(await f.apply(record))
+  expect(applied).toMatchObject({ outcome: 'applied', diskDurability: 'confirmed', clientProjection: { removedRegions: ['healthy-region'], retainedRegions: [] } })
+  expect((await f.spatial.read())?.graph.tabs.map(tab => tab.tabId)).toEqual(['target-tab'])
+  expect(f.store.getState().agentComposerDrafts['healthy-region']).toBe('Original unsent Agent draft')
+  expect((await f.native.client.status(f.other.runId)).state.type).toBe('running')
+  expect(f.stops).not.toHaveBeenCalled()
+  expect((await f.rpc.call('space.close.ls', {})).items.some(item => item.operationId === record.operationId && item.target.kind === 'unplaced-tab')).toBe(true)
+})
 
 async function originalCloseBridge(f: Awaited<ReturnType<typeof fixture>>) {
   const { spaceMountTransport } = await import('./helpers/space-mount-fixture.js')
@@ -1151,6 +1177,26 @@ it.runIf(!nativeBranch)('an applied Source close survives two actual original ow
 }, 280_000)
 
 it.runIf(Boolean(restartMode) && process.env.AGENTMUX_SOURCE_CLOSE_RESTART !== '1')('private restart worker restores the original workface and discovers retained close operations without replay', async () => {
+  if (process.env.AGENTMUX_WORKBENCH_CLOSE_UNPLACED === '1') {
+    const f = await fixture({ unplacedAgent: true })
+    if (restartMode === 'writer') {
+      const record = f.prepared(await f.cli('prepare', { operationId: 'restart-unplaced', target: { kind: 'unplaced-tab', workspaceId: 'W', tabId: 'healthy-tab' }, keepAgentSessions: true }))
+      expect(f.prepared(await f.apply(record))).toMatchObject({ outcome: 'applied', diskDurability: 'confirmed' })
+      const { prepareRendererUpdate } = await import('../src/renderer/src/store.js')
+      await prepareRendererUpdate('quit')
+    } else {
+      const original = JSON.parse(await readFile(join(f.root, 'original-process-facts.json'), 'utf8'))
+      expect(process.pid).not.toBe(original.pid)
+      expect(f.store.getState().tabs['healthy-tab']).toBeUndefined()
+      expect(f.store.getState().tabs['target-tab']?.regions['file-region']).toBeDefined()
+      expect(f.store.getState().agentComposerDrafts['healthy-region']).toBe('Original unsent Agent draft')
+      expect((await f.rpc.call('space.close.inspect', { operationId: 'restart-unplaced' })).operation).toMatchObject({ outcome: 'applied', clientProjection: { removedRegions: ['healthy-region'] } })
+      expect((await f.native.client.status(original.other.runId)).state.type).toBe('running')
+      expect(f.stops).not.toHaveBeenCalled()
+      await writeFile(join(f.root, 'reader-proof.json'), JSON.stringify({ restored: true, stopCalls: 0, originalIds: ['restart-unplaced'] }))
+    }
+    return
+  }
   const f = await fixture()
   if (restartMode === 'writer') {
     f.prepared(await f.prepare('restart-prepared'))
@@ -1222,7 +1268,7 @@ it.runIf(Boolean(restartMode) && process.env.AGENTMUX_SOURCE_CLOSE_RESTART !== '
   }
 })
 
-it.runIf(!nativeBranch)('reopens Main, Host and Renderer in two real OS processes while retaining the private healthy Native Runtime', async () => {
+it.runIf(!nativeBranch).each([false, true])('reopens Main, Host and Renderer in two real OS processes while retaining the private healthy Native Runtime (unplaced close: %s)', async unplaced => {
   const root = await mkdtemp('/tmp/wcr-')
   await mkdir(join(root, 'state/ctxmux'), { recursive: true, mode: 0o700 })
   // The outer fixture owns activation and shutdown; workers only borrow it.
@@ -1233,7 +1279,8 @@ it.runIf(!nativeBranch)('reopens Main, Host and Renderer in two real OS processe
     for (const mode of ['writer', 'reader']) {
       const result = await new Promise<{ code: number | null; text: string }>((yes, no) => {
         const child = spawn(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--config', 'apps/desktop/test/vitest.workbench-close.config.mts'], {
-          cwd: resolve(import.meta.dirname, '../../..'), env: { ...process.env, AGENTMUX_WORKBENCH_CLOSE_NATIVE: '1', AGENTMUX_WORKBENCH_CLOSE_RESTART: mode, AGENTMUX_WORKBENCH_CLOSE_ROOT: root }, stdio: ['ignore', 'pipe', 'pipe'] })
+          cwd: resolve(import.meta.dirname, '../../..'), env: { ...process.env, AGENTMUX_WORKBENCH_CLOSE_NATIVE: '1', AGENTMUX_WORKBENCH_CLOSE_RESTART: mode, AGENTMUX_WORKBENCH_CLOSE_ROOT: root,
+            AGENTMUX_WORKBENCH_CLOSE_UNPLACED: unplaced ? '1' : '0' }, stdio: ['ignore', 'pipe', 'pipe'] })
         let text = ''; const timer = setTimeout(() => { child.kill('SIGKILL'); no(Error('Private restart worker deadline.')) }, 90_000)
         child.stdout.on('data', b => { text += b }); child.stderr.on('data', b => { text += b })
         child.once('error', no); child.once('close', code => { clearTimeout(timer); yes({ code, text }) })
@@ -1241,7 +1288,8 @@ it.runIf(!nativeBranch)('reopens Main, Host and Renderer in two real OS processe
       expect(result.code, mode + '\n' + result.text).toBe(0)
       expect(result.text).toMatch(/1 passed/)
     }
-    expect(JSON.parse(await readFile(join(root, 'reader-proof.json'), 'utf8'))).toMatchObject({ restored: true, stopCalls: 0, originalIds: expect.arrayContaining(['restart-prepared', 'restart-unknown']) })
+    expect(JSON.parse(await readFile(join(root, 'reader-proof.json'), 'utf8'))).toMatchObject({ restored: true, stopCalls: 0,
+      originalIds: expect.arrayContaining(unplaced ? ['restart-unplaced'] : ['restart-prepared', 'restart-unknown']) })
   } finally {
     await native.dispose({ shutdown: true }); await rm(root, { recursive: true, force: true })
   }
