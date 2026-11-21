@@ -144,7 +144,7 @@ The saved Workflows budget is unconfirmed. Read the original Goal settings befor
 ## continuation
 
 ~~~text
-As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, use amux goal plan active --help for the current Tickets. For dispatch, verify the assigned executor and original predecessor receipts. For review, independently verify the frozen delivery and record the actual result. Reconcile unknown receipts at the original owner. When execution is complete, use the result handoff in amux goal --skill.
+As Supervisor of original Goal {{goal}} at confirmed revision {{revision}}, read its current Tickets and follow Reconcile existing work in amux goal --skill. Match existing delivery to its original Ticket before dispatch and at handoff. For dispatch, verify the assigned executor and original predecessor receipts. For review, independently verify the frozen delivery and record the actual result. Reconcile unknown receipts at the original owner. Advance independent ready Tickets while a blocker is being resolved. When execution is complete, use the result handoff in amux goal --skill.
 
 {{original}}
 ~~~
