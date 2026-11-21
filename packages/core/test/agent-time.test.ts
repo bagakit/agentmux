@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest'
+import { projectAgentTimelineTimes } from '../src/agent-time.js'
+import type { AgentTimelineItem } from '../src/types.js'
+
+const target = { hostId: 'test-host', agentSessionId: 'original' }
+const now = 10_000
+const item = (id: string, fields: Partial<AgentTimelineItem> = {}): AgentTimelineItem => ({
+  id, agentSessionId: target.agentSessionId, source: 'native-hook', kind: 'assistant_message',
+  status: 'complete', title: id, createdAt: 100, updatedAt: 9_000, ...fields
+})
+const read = (items: AgentTimelineItem[], sourceHostId = target.hostId) =>
+  projectAgentTimelineTimes(target, { agentSessionId: target.agentSessionId, sourceHostId, items }, undefined, now)
+
+describe('Agent time evidence', () => {
+  it('keeps the original native times across journal updates, original timestamps out of order and duplicates', () => {
+    const reply = item('reply', { source: 'native-transcript', createdAt: 400 })
+    const tool = item('tool', { kind: 'tool_call', source: 'acp', createdAt: 700 })
+    const prompt = item('prompt', { kind: 'user_message', authorHuman: true, source: 'native-hook', createdAt: 500 })
+    const records = [tool, reply, prompt, { ...reply, updatedAt: now }, tool]
+    expect(read(records)).toEqual({ lastActivityAt: 700, lastHumanInputAt: 500 })
+  })
+
+  it('keeps a confirmed manual submission as interaction and ignores receipt age and unattended inputs', () => {
+    const manual = item('manual', { kind: 'user_message', source: 'user', authorHuman: true, status: 'recorded',
+      inputSubmission: { status: 'terminal-confirmed', observation: 'closed' }, createdAt: 300 })
+    expect(read([
+      manual, { ...manual, id: 'queued', createdAt: 950, inputSubmission: { status: 'waiting', observation: 'owned' } },
+      item('agent-input', { kind: 'user_message', source: 'user', authorAgentSessionId: 'another-agent', createdAt: 950 }),
+      item('automatic-context', { source: 'agentmux', kind: 'system_message', createdAt: 950 })
+    ])).toEqual({ lastActivityAt: null, lastHumanInputAt: 300 })
+  })
+
+  it('uses accepted task state entry and ignores recovery and repeated observations', () => {
+    const run = { runId: 'restored-run' }
+    const result = projectAgentTimelineTimes(target, { ...target, items: [
+      item('restored', { kind: 'lifecycle', source: 'native-hook', activityState: { run, boundary: 'restored' }, createdAt: 900 }),
+      item('heartbeat', { kind: 'lifecycle', source: 'native-hook', activityState: { run, state: 'working' }, createdAt: 900 }),
+      item('work', { kind: 'lifecycle', source: 'native-hook', activityState: { run, state: 'working', stateEnteredAt: 250 }, createdAt: 900 }),
+      item('terminal', { source: 'terminal-output', createdAt: 900 }),
+      item('system', { kind: 'system_message', createdAt: 900 })
+    ] }, { state: 'running', source: 'native-rpc', stateEnteredAt: 900 }, now)
+    expect(result.lastActivityAt).toBe(250)
+  })
+
+  it('rejects other subjects and invalid times while retaining confirmed state evidence', () => {
+    const foreign = item('foreign', { agentSessionId: 'other', createdAt: 950 })
+    expect(read([foreign, item('future', { createdAt: now + 1 }), item('unknown', { createdAt: 0 })]).lastActivityAt).toBeNull()
+    expect(read([item('wrong-host', { createdAt: 950 })], 'other-host').lastActivityAt).toBeNull()
+    expect(projectAgentTimelineTimes(target, undefined, { state: 'working', source: 'native-rpc', stateEnteredAt: 250, aggregateActivityAt: 400 }, now).lastActivityAt).toBe(400)
+  })
+})

@@ -42,9 +42,10 @@ if (window.__taskLayoutScene) {
 if(localTaskScene){
  for (const [index, {workspace: checkout, taskId}] of branches.entries()) {
   const observedAt = now + index - 1000
+  const stateEnteredAt = window.__focusCreationScene ? observedAt - 20 * 60_000 : observedAt
   sessions.push({...sessions[0], id: taskId, label: '核对灰度报告与原始数据', workspacePath: checkout.path,
    status: {state:'working',source:'native-hook',observedAt},
-   semanticStatus: {state:'working',source:'native-hook',observedAt,stateEnteredAt:observedAt},
+   semanticStatus: {state:'working',source:'native-hook',observedAt,stateEnteredAt},
    control: {...sessions[0].control,agentSessionId:taskId,run:{runId:'original-run-'+taskId}}})
  }
  const scenario=[
@@ -101,7 +102,44 @@ if (window.__taskLayoutScene) {
  for (const [id, author] of [['branch-api', {authorHuman:true}], ['coverage', {authorAgentSessionId:'automated-peer'}]]) {
   const createdAt = now - 10 * 60_000
   timelines[id].items.unshift({id:'held-input-'+id,agentSessionId:id,kind:'user_message',title:'Observed submitted input',
-   source:'agentmux',status:'complete',content:'保留原任务范围。',createdAt,updatedAt:createdAt,...author})
+   source:id==='branch-api'?'user':'agentmux',status:'complete',content:'保留原任务范围。',createdAt,updatedAt:createdAt,...author})
+ }
+}
+if (window.__focusCreationScene) for (const item of sessions) {
+ const originalReply = timelines[item.id].items.find(record => record.kind === 'assistant_message')
+ if (!originalReply) continue
+ const time = Math.min(originalReply.createdAt, item.semanticStatus.stateEnteredAt)
+ Object.assign(originalReply, { createdAt: time, updatedAt: time })
+}
+if (window.__focusCardRecencyScene) {
+ const spans = { 'branch-web': 14 * 24 * 60, 'branch-api': 9, interrupted: 3 * 60, 'unobserved-run': null }
+ for (const [id, minutes] of Object.entries(spans)) {
+  const item = sessions.find(session => session.id === id)
+  Object.assign(item, { status: { state: 'disconnected', source: 'run-process', observedAt: now },
+   semanticStatus: undefined, processState:'interrupted' })
+  const at = minutes === null ? null : now - minutes * 60_000
+  const items = at === null ? [] : [{ ...timelines[id].items.at(-1), createdAt: at, updatedAt: at }]
+  if (id !== 'unobserved-run') {
+   const submittedAt = now - (id === 'branch-web' ? 1 : id === 'branch-api' ? 3 : 8 * 60) * 60_000
+   items.push({ id:'original-input-'+id, agentSessionId:id, kind:'user_message', title:'Original human action',
+    source:'user', status:'recorded', authorHuman:true, createdAt:submittedAt, updatedAt:now, content:'继续原任务。', publicContent:'confirmed',
+    inputRef:{kind:'prompt',agentSessionId:id,expectedRun:item.control.run,submissionId:'original-input-'+id},
+    inputOrigin:{queueId:'original-focus-queue',incarnation:'original-focus-run',sequence:1},
+    inputSubmission:{status:'terminal-confirmed',observation:'closed'} })
+  }
+  timelines[id] = { agentSessionId:id, sourceHostId:'local', revision:1, items }
+ }
+ window.focusCardRecencyProof = {
+  addReply(id, minutes) {
+   const at=now-minutes*60_000
+   useAppStore.setState(state => {
+    const timeline=state.timelines[id]
+    return { timelines:{...state.timelines,[id]:{...timeline,revision:timeline.revision+1,items:[...timeline.items,
+     {...timeline.items[0],id:'new-confirmed-work',createdAt:at,updatedAt:at,source:'acp'}]}} }
+   })
+  },
+  enter(active) { useAppStore.getState().setMainSurface(active ? 'agents' : 'workbench') },
+  runs:() => Object.fromEntries(useAppStore.getState().sessions.map(session=>[session.id,session.control.run.runId])),
  }
 }
 const tab=createWorkbenchTab('ordinary-tab',{regionId:'ordinary-region',workspaceId:workspace.id,kind:'agent',phase:'attached',sessionId:'working'})

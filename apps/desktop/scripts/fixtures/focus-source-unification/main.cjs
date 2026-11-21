@@ -19,6 +19,9 @@ app.whenReady().then(async()=>{try{
  if(mode==='--creation-relations'||mode==='--creation-relations-restore'){
   await require('./creation-relations.cjs')({win,read,until,settle,click,capture:captureMember,result,restoreOnly:mode==='--creation-relations-restore'});return
  }
+ if(mode==='--card-recency'||mode==='--card-recency-restore'){
+  await require('./card-recency.cjs')({win,read,until,settle,click,capture:captureMember,result,restoreOnly:mode==='--card-recency-restore'});return
+ }
  if(mode==='--task-layout'||mode==='--task-layout-restore'){
   await require('./task-layout-main.cjs')({win,read,until,settle,click,capture:captureMember,result,restoreOnly:mode==='--task-layout-restore'});return
  }

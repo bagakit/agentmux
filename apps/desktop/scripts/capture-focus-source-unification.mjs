@@ -11,9 +11,11 @@ import {pathToFileURL} from 'node:url'
 import {runProbeProcess,listProbeProcesses} from './probe-process.mjs'
 
 const root=resolve(import.meta.dirname,'../../..'),desktop=join(root,'apps/desktop')
-assert.ok(process.argv[2]==='--evidence'&&process.argv[3]&&(process.argv.length===4||process.argv.length===5&&['--primary-only','--member-state','--unconfirmed','--source-recovery','--source-connection','--takeover-feedback','--task-layout','--inline-rename','--agent-pins','--creation-relations'].includes(process.argv[4])),'Use --evidence <private evidence directory> [--primary-only|--member-state|--unconfirmed|--source-recovery|--source-connection|--takeover-feedback|--task-layout|--inline-rename|--agent-pins|--creation-relations]')
+assert.ok(process.argv[2]==='--evidence'&&process.argv[3]&&(process.argv.length===4||process.argv.length===5&&['--primary-only','--member-state','--unconfirmed','--source-recovery','--source-connection','--takeover-feedback','--task-layout','--inline-rename','--agent-pins','--creation-relations','--card-recency'].includes(process.argv[4])),'Use --evidence <private evidence directory> [--primary-only|--member-state|--unconfirmed|--source-recovery|--source-connection|--takeover-feedback|--task-layout|--inline-rename|--agent-pins|--creation-relations|--card-recency]')
 const creationRelations=process.argv[4]==='--creation-relations', creationMutation=process.env.AGENTMUX_FOCUS_CREATION_MUTATION
-const taskLayout=process.argv[4]==='--task-layout'||creationRelations,inlineRename=process.argv[4]==='--inline-rename'
+const cardRecency=process.argv[4]==='--card-recency', recencyMutation=process.env.AGENTMUX_FOCUS_RECENCY_MUTATION
+assert.ok(!cardRecency || !recencyMutation || ['source-order', 'timeline-update-is-activity'].includes(recencyMutation), 'Known Focus recency mutation')
+const taskLayout=process.argv[4]==='--task-layout'||creationRelations||cardRecency,inlineRename=process.argv[4]==='--inline-rename'
 const agentPins=process.argv[4]==='--agent-pins', pinMutation=process.env.AGENTMUX_FOCUS_PIN_MUTATION
 assert.ok(!agentPins || !pinMutation || ['unqualified-sid','unscoped-groups','omit-shortcut-menu'].includes(pinMutation),'Known Focus Agent pin mutation')
 assert.ok(!creationRelations || !creationMutation || ['omit-creation', 'ignore-route-obstacles', 'omit-creation-hover', 'same-direction-glyph', 'sideways-arrow-tangent', 'detach-creation-scroll'].includes(creationMutation), 'Known Focus creation mutation')
@@ -28,12 +30,13 @@ const evidence=resolve(process.argv[3]);await mkdir(evidence,{recursive:true})
 const privateRoot=await mkdtemp(join(tmpdir(),'amux-focus-source-unification-')),fixture=join(desktop,'scripts/fixtures/focus-source-unification'),mainFixture=join(fixture,'main.cjs')
 const require=createRequire(join(desktop,'package.json')), {build}=browserSourceBuild(createRequire(require.resolve('vite/package.json'))('esbuild'))
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex'),inputs=new Map(),transformations=[],logs=[]
-const receipt={schema:'agentmux.focus-source-unification-scene.v1',framePolicy:creationRelations?'creation-relations':agentPins?'agent-pins':taskLayout?'task-layout':inlineRename?'inline-rename':sourceConnection?'source-connection':takeoverFeedback?'takeover-feedback':sourceRecovery?'source-recovery':unconfirmed?'unconfirmed-source':memberState?'source-member-state':primaryOnly?'source-primary-only':'all-scenes',capturedPass:false,captureOnly:true,aestheticReview:'not-performed',userAppRunRuntimeControlled:false,
+const receipt={schema:'agentmux.focus-source-unification-scene.v1',framePolicy:cardRecency?'card-recency':creationRelations?'creation-relations':agentPins?'agent-pins':taskLayout?'task-layout':inlineRename?'inline-rename':sourceConnection?'source-connection':takeoverFeedback?'takeover-feedback':sourceRecovery?'source-recovery':unconfirmed?'unconfirmed-source':memberState?'source-member-state':primaryOnly?'source-primary-only':'all-scenes',capturedPass:false,captureOnly:true,aestheticReview:'not-performed',userAppRunRuntimeControlled:false,
   boundary:'Light Renderer-only actual App/Focus/Workbench/Stable/Store and installed Panel browser primary. Maintained typed preview API; only SessionPane PTY/Agent paint and unused Monaco painting leaves isolated. No Runtime/native simultaneous presentation, Writer, ordinary restart or user installation.'}
 try{
   if(inlineRename)receipt.boundary='Actual App, Focus task card and list, ContextMenu, inline rename, original Store naming and revision projection. Only the name/storage transport and unrelated PTY paint are isolated. No user App, Session or storage is changed.'
   if(agentPins)receipt.boundary='Actual Focus Agent menus, pinned projection, filtering, original local and Source navigation plus the original UI preference writer and two private Electron processes. Native Session observations and PTY painting are controlled. No user App, Session or storage is changed.'
   if(taskLayout)receipt.boundary='Production Focus rows, layout preference and source reader in an isolated Electron app. Typed session observations and adjacent PTY paint are fixture inputs. Original UI preference projection, private workbench storage and hydration across two Electron processes.'
+  if(cardRecency)receipt.boundary='Actual Focus card order, filters and original tabs across two private Electron processes. The original timeline and transport observations are controlled input.'
   if(creationRelations)receipt.boundary='Production Focus Cards, Compact list, history source projection and search in two private Electron processes. The fixture supplies typed creation records and Native I/O. Actual workbench storage, preference and original workface hydration are exercised.'
   if(takeoverFeedback)receipt.boundary='Actual App, ordinary Focus card, Region header, operation feedback, cancellation parser, existing Stop confirmation and Store persist/checkpoint/rehydration. Typed preview original-owner IO and Core graph observation, recorded writer admission after hydration, and PTY painting only. No user App/Run, Native writer durability, Core fencing or Provider recovery claim.'
   const sourceExports = new Map(sourceOnly ? await Promise.all(['core', 'demand'].map(async name => [
@@ -85,6 +88,19 @@ try{
     builder.onLoad({filter:/\.[cm]?[jt]sx?$/},async({path})=>{
     if(!path.startsWith(root+'/')||path.includes('/node_modules/'))return
     const source=await readFile(path,'utf8');inputs.set(path,hash(source));const component=path.slice(path.lastIndexOf('/')+1)
+    if(cardRecency && (recencyMutation==='source-order' && component==='use-focus-card-order.ts' ||
+      recencyMutation==='timeline-update-is-activity' && component==='agent-time.ts')){
+      const target=recencyMutation==='source-order'
+        ? 'return (second?.at ?? 0) - (first?.at ?? 0)'
+        : 'const taskAt = nativeTaskTime(item, now)'
+      const replacement=recencyMutation==='source-order'
+        ? 'return 0'
+        : "const taskAt = item.kind !== 'lifecycle' ? item.updatedAt : nativeTaskTime(item, now)"
+      assert.equal(source.split(target).length,2,'Unique original recency owner')
+      const code=source.replace(target,replacement)
+      transformations.push({path:relative(root,path),mutation:recencyMutation,sourceSHA256:hash(source),loadedSHA256:hash(code)})
+      return {contents:code,loader:'ts'}
+    }
     if(creationRelations && creationMutation==='omit-creation' && component==='focus-agent-creations.ts'){
       const target='const creator = source.history?.creation?.createdBy'
       assert.equal(source.split(target).length,2,'One original creation observation')
@@ -237,7 +253,7 @@ try{
     }
     return{contents:source,loader:'css'}
   })}}
-  for(const file of ['main.cjs','entry.mjs',...(taskLayout||inlineRename||agentPins?['task-layout-controls.cjs']:[]),...(agentPins?['agent-pins.cjs']:[]),...(creationRelations?['creation-relations.cjs']:taskLayout?['task-layout-main.cjs']:[]),...(inlineRename?['inline-rename.mjs','inline-rename-main.cjs']:[]),...(takeoverFeedback?['feedback.mjs','feedback-main.cjs']:[]),...(sourceConnection?['connection.mjs','connection-main.cjs']:[])])inputs.set(join(fixture,file),hash(await readFile(join(fixture,file))))
+  for(const file of ['main.cjs','entry.mjs',...(taskLayout||inlineRename||agentPins?['task-layout-controls.cjs']:[]),...(agentPins?['agent-pins.cjs']:[]),...(creationRelations?['creation-relations.cjs']:cardRecency?['card-recency.cjs']:taskLayout?['task-layout-main.cjs']:[]),...(inlineRename?['inline-rename.mjs','inline-rename-main.cjs']:[]),...(takeoverFeedback?['feedback.mjs','feedback-main.cjs']:[]),...(sourceConnection?['connection.mjs','connection-main.cjs']:[])])inputs.set(join(fixture,file),hash(await readFile(join(fixture,file))))
   inputs.set(mainFixture,hash(await readFile(mainFixture)))
   inputs.set(new URL(import.meta.url).pathname,hash(await readFile(new URL(import.meta.url))))
   const out=join(privateRoot,'out');await mkdir(out)
@@ -246,18 +262,19 @@ try{
     define:{__AGENTMUX_WEB_PREVIEW__:'true','process.env.NODE_ENV':'"production"'},loader:{'.avif':'file','.gif':'file','.jpg':'file','.png':'file','.svg':'file','.woff2':'file','.woff':'file','.ttf':'file'}})
   receipt.metafile={inputCount:Object.keys(buildResult.metafile.inputs).length,outputs:Object.fromEntries(Object.entries(buildResult.metafile.outputs).map(([name,value])=>[relative(privateRoot,resolve(root,name)),{bytes:value.bytes}])),sha256:hash(JSON.stringify(buildResult.metafile))};receipt.inputs=Object.fromEntries([...inputs].map(([path,sha])=>[relative(root,path),sha]));receipt.transformations=transformations
   for(const suffix of ['App.tsx','GlobalFocusSurface.tsx','WorkspaceWorkbench.tsx','StableWorkbenchView.tsx','store.ts','focus-tab-projection.ts','agent-focus.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual loaded '+suffix)
+  if(cardRecency)for(const suffix of ['agent-time.ts','use-focus-card-order.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual recency consumer loaded '+suffix)
   if(agentPins)for(const suffix of ['FocusContextMenu.tsx','FocusPinnedAgents.tsx','focus-agent-pins.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual pin consumer loaded '+suffix)
   if(takeoverFeedback)for(const suffix of ['AgentOperationFeedback.tsx','AgentRegionHeader.tsx','session-takeover-cancellation.ts','agent-operation.ts'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual cancellation consumer loaded '+suffix)
   if(sourceRecovery)for(const suffix of ['FocusContextMenu.tsx','AgentMenuContent.tsx','AgentInformationReader.tsx','use-focus-sources.tsx'])assert.ok([...inputs.keys()].some(path=>path.endsWith('/'+suffix)),'Actual recovery consumer loaded '+suffix)
-  const html=join(out,'index.html');await writeFile(html,'<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="./app.css"><div id="root"></div><script>window.__taskLayoutScene='+JSON.stringify(taskLayout)+';window.__focusCreationScene='+JSON.stringify(creationRelations)+';window.__inlineRenameScene='+JSON.stringify(inlineRename)+';window.__agentPinsScene='+JSON.stringify(agentPins)+';window.__sourceConnectionScene='+JSON.stringify(sourceConnection)+';window.__takeoverFeedbackScene='+JSON.stringify(takeoverFeedback)+';window.__unconfirmedScene='+JSON.stringify(unconfirmed)+';window.__memberStateScene='+JSON.stringify(memberState)+';window.__originalForeignConversation='+JSON.stringify(originalConversationPage)+';window.__originalForeignBody='+JSON.stringify(foreignBody)+';window.__originalForeignInput='+JSON.stringify(foreignInput)+'</script><script type="module" src="./app.js"></script></html>')
+  const html=join(out,'index.html');await writeFile(html,'<!doctype html><html><meta charset="utf-8"><link rel="stylesheet" href="./app.css"><div id="root"></div><script>window.__taskLayoutScene='+JSON.stringify(taskLayout)+';window.__focusCardRecencyScene='+JSON.stringify(cardRecency)+';window.__focusCreationScene='+JSON.stringify(creationRelations)+';window.__inlineRenameScene='+JSON.stringify(inlineRename)+';window.__agentPinsScene='+JSON.stringify(agentPins)+';window.__sourceConnectionScene='+JSON.stringify(sourceConnection)+';window.__takeoverFeedbackScene='+JSON.stringify(takeoverFeedback)+';window.__unconfirmedScene='+JSON.stringify(unconfirmed)+';window.__memberStateScene='+JSON.stringify(memberState)+';window.__originalForeignConversation='+JSON.stringify(originalConversationPage)+';window.__originalForeignBody='+JSON.stringify(foreignBody)+';window.__originalForeignInput='+JSON.stringify(foreignInput)+'</script><script type="module" src="./app.js"></script></html>')
   receipt.compiled={renderer:hash(await readFile(renderer)),css:hash(await readFile(join(out,'app.css')))}
   const env={...process.env,AGENTMUX_DESKTOP_USER_DATA:join(privateRoot,'user-data'),AGENTMUX_RUNTIME_DIRECTORY:join(privateRoot,'runtime'),AGENTMUX_STATE_DIRECTORY:join(privateRoot,'state')};delete env.ELECTRON_RUN_AS_NODE
-  receipt.process=await runProbeProcess(require('electron'),[mainFixture,html,privateRoot,evidence,...(agentPins?['--agent-pins']:creationRelations?['--creation-relations']:taskLayout?['--task-layout']:inlineRename?['--inline-rename']:sourceConnection?['--source-connection']:takeoverFeedback?['--takeover-feedback']:sourceRecovery?['--source-recovery']:unconfirmed?['--unconfirmed']:memberState?['--member-state']:primaryOnly?['--primary-only']:[])],{temporaryRoot:privateRoot,cwd:root,env,timeoutMs:60000,onLine:line=>logs.push(line)})
+  receipt.process=await runProbeProcess(require('electron'),[mainFixture,html,privateRoot,evidence,...(agentPins?['--agent-pins']:creationRelations?['--creation-relations']:cardRecency?['--card-recency']:taskLayout?['--task-layout']:inlineRename?['--inline-rename']:sourceConnection?['--source-connection']:takeoverFeedback?['--takeover-feedback']:sourceRecovery?['--source-recovery']:unconfirmed?['--unconfirmed']:memberState?['--member-state']:primaryOnly?['--primary-only']:[])],{temporaryRoot:privateRoot,cwd:root,env,timeoutMs:60000,onLine:line=>logs.push(line)})
   receipt.actual=JSON.parse(await readFile(join(evidence,'actual.json'),'utf8'))
   assert.equal(receipt.process.exitCode,0,receipt.actual.failure?.message);assert.equal(receipt.actual.passed,true)
   if(taskLayout||agentPins){
     const restoredEvidence=join(evidence,'restored');await mkdir(restoredEvidence,{recursive:true})
-    receipt.restoreProcess=await runProbeProcess(require('electron'),[mainFixture,html,privateRoot,restoredEvidence,agentPins?'--agent-pins-restore':creationRelations?'--creation-relations-restore':'--task-layout-restore'],{temporaryRoot:privateRoot,cwd:root,env,timeoutMs:60000,onLine:line=>logs.push(line)})
+    receipt.restoreProcess=await runProbeProcess(require('electron'),[mainFixture,html,privateRoot,restoredEvidence,agentPins?'--agent-pins-restore':creationRelations?'--creation-relations-restore':cardRecency?'--card-recency-restore':'--task-layout-restore'],{temporaryRoot:privateRoot,cwd:root,env,timeoutMs:60000,onLine:line=>logs.push(line)})
     const restored=JSON.parse(await readFile(join(restoredEvidence,'actual.json'),'utf8'))
     assert.equal(receipt.restoreProcess.exitCode,0,restored.failure?.message);assert.ok(restored.passed);assert.notEqual(restored.pid,receipt.actual.pid)
     assert.ok(restored.topology.tabs['ordinary-tab'] && restored.topology.drafts.working)

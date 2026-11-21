@@ -80,6 +80,12 @@ it('public RPC, compiled CLI and the mounted phone put current work ahead of old
   }
   await f.store.applyTimelineMutation({ type: 'append', agentSessionId: 'heartbeat', item: { id: 'byte-observation', agentSessionId: 'heartbeat',
     kind: 'lifecycle', status: 'complete', source: 'run-process', createdAt: now, updatedAt: now, title: 'Observed output bytes' } })
+  await f.store.applyTimelineMutation({ type: 'append', agentSessionId: 'heartbeat', item: { id: 'original-input-receipt', agentSessionId: 'heartbeat',
+    kind: 'user_message', source: 'user', status: 'recorded', createdAt: times.heartbeat - 1000, updatedAt: now,
+    title: 'Original submitted input', content: 'Original manual task', authorHuman: true, publicContent: 'confirmed',
+    inputRef: { kind: 'prompt', agentSessionId: 'heartbeat', expectedRun: { runId: 'run-heartbeat' }, submissionId: 'original-input-receipt' },
+    inputOrigin: { queueId: 'original-input-queue', incarnation: 'original-incarnation', sequence: 1 },
+    inputSubmission: { status: 'terminal-confirmed', observation: 'closed' } } })
   const status = f.inner.kernel.status as any
   status.mockImplementation(async (id: string) => ({ ...f.run(id), workspacePath: join(f.root, id.slice(4)) }))
   const h = await endpoint(f, g, workspaces), read = await h.rpc.call('space.ls', { target: {}, presentation: true })

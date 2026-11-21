@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 export const focusDirectoryMutations = {
   'focus-order': ['packages/client-ui/src/lib/focus-order.ts', '  return [...rows].sort((a, b) => {', '  return [...rows]; return [...rows].sort((a, b) => {'],
   'focus-owner': ['apps/host/src/spatial-presentation.ts', 'const originalObject = objects.length === 1 ? objects[0] : undefined', 'const originalObject = undefined'],
-  'focus-activity': ['apps/host/src/spatial-presentation.ts', 'const lastActivityAt = focusLastTaskActivityAt(timeline?.items ?? [], entered)', 'const lastActivityAt = original?.updatedAt ?? null']
+  'focus-activity': ['apps/host/src/spatial-presentation.ts', 'const lastActivityAt = hostId ? projectAgentTimelineTimes({ hostId, agentSessionId }, timeline, original?.semanticStatus).lastActivityAt : null', 'const lastActivityAt = original?.updatedAt ?? null']
 }
 const observed = new Set(['packages/client-ui/src/lib/focus-order.ts', 'apps/host/src/spatial-presentation.ts',
   'apps/host/src/mote-resources.ts', 'packages/core/src/public-rpc-service.ts', 'packages/core/src/space-control-parser.ts',
