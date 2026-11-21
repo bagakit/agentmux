@@ -6,9 +6,10 @@ import { antigravityNativeSession } from '@agentmux/providers/antigravity/native
 import { AgentMuxError } from '../errors.js'
 import { nativeProcessBirth, nativeProcessFiles } from '../agent-native-process.js'
 import { observeNativeJsonlHistory } from '../native-history-source-observer.js'
-import { NativeJsonlHistoryReader, readNativeHistoryBytes } from '../native-jsonl-history-reader.js'
+import { NativeJsonlHistoryReader, readNativeConversationChanges, readNativeHistoryBytes } from '../native-jsonl-history-reader.js'
 import { isNativeText, nativeJsonStringify, nativeTextConcat, nativeTextHasSpeech, nativeTextJoin, nativeTextBase64, nativeTextTrim, type NativeText } from '../native-history-value.js'
 import { nativeTextBetween } from '../native-history-source.js'
+import type { ProviderConversationChangesContext, ProviderConversationChangesPage } from '../session-history-changes.js'
 import type { AgentProviderSessionHistoryContext, AgentProviderSessionHistoryObservation, AgentProviderSessionHistoryObservationContext, AgentSessionHistoryItem } from '../types.js'
 import { executionEnvironmentValue, executionHomeDirectory, executionPath, executionTemporaryDirectory } from './execution-environment.js'
 import { catalog, hookCommandTimeout, hookToolFields, inspectHookDisableSetting, runScopedHookCommand } from './shared.js'
@@ -46,9 +47,10 @@ function createAntigravityProvider(defineAgentProvider: ProviderFactory): AgentP
   const { catalog: seed, planLocalHooks, ...provider } = antigravityProvider({
     formatHookToolOutput, hookToolFields, hookCommandTimeout, runScopedHookCommand
   })
-  const { assertAntigravityHistorySource, readAntigravitySessionHistoryPage } =
-    antigravityNativeHistory<NativeText, AgentProviderSessionHistoryContext, AgentSessionHistoryItem>({
-      ...historyServices, nativeTextHasSpeech, nativeTextTrim, nativeTextBetween
+  const { assertAntigravityHistorySource, readAntigravitySessionHistoryPage, readAntigravityConversationChanges } =
+    antigravityNativeHistory<NativeText, AgentProviderSessionHistoryContext, AgentSessionHistoryItem,
+      ProviderConversationChangesContext, ProviderConversationChangesPage, NativeJsonlHistoryReader>({
+      ...historyServices, nativeTextHasSpeech, nativeTextTrim, nativeTextBetween, readNativeConversationChanges
     })
   const { discoverAntigravityNativeSession, observeAntigravitySessionHistory } =
     antigravityNativeSession<AgentProviderSessionHistoryObservation, AgentProviderSessionHistoryObservationContext>({
@@ -60,6 +62,7 @@ function createAntigravityProvider(defineAgentProvider: ProviderFactory): AgentP
     planManagedHooks: ({ env, workspacePath }) => planLocalHooks(executionPath(executionHomeDirectory(env), workspacePath)),
     discoverNativeSession: discoverAntigravityNativeSession,
     readSessionHistoryPage: readAntigravitySessionHistoryPage,
+    readConversationChanges: readAntigravityConversationChanges,
     observeSessionHistory: observeAntigravitySessionHistory
   }, { ...antigravityAcp, selectsAcp: choices => choices?.interaction === 'acp', acceptsV1VersionTwo: acceptsAntigravityV1VersionTwo,
     ownerEntry: new URL('./antigravity-acp-owner.js', import.meta.url) }))

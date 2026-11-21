@@ -1,6 +1,7 @@
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
+import { antigravityFullTranscriptCompanion } from './native-history.js'
 type DiscoveryContext = { processId: number; signal: AbortSignal }
 type NativeProcessFile = {
   processId: number
@@ -110,11 +111,14 @@ export function antigravityNativeSession<Event extends { kind: string }, Context
       } }
   }
 
-  /** Both exact native files contribute to one history page. There is no directory search or polling. */
+  /** Observe the bound file and any companion that can enrich its truncated records. */
   async function observeAntigravitySessionHistory(context: Context) {
     context.signal.throwIfAborted()
     assertAntigravityHistorySource(context)
     if (!context.transcriptPath) throw new AgentMuxError('Native transcript path has not been established.', 'AGENT_SESSION_HISTORY_LOCATOR_UNAVAILABLE')
+    const paths = [context.transcriptPath]
+    const fullPath = antigravityFullTranscriptCompanion(context.transcriptPath)
+    if (fullPath) paths.push(fullPath)
     const handles: ObserverHandle[] = []
     let disposed = false
     const dispose = (): void => {
@@ -130,7 +134,7 @@ export function antigravityNativeSession<Event extends { kind: string }, Context
     }
     context.signal.addEventListener('abort', dispose, { once: true })
     try {
-      for (const path of [context.transcriptPath, join(dirname(context.transcriptPath), 'transcript_full.jsonl')]) {
+      for (const path of paths) {
         const handle = await observeNativeJsonlHistory({ ...context, transcriptPath: path, onChange })
         if (disposed) handle.dispose()
         else handles.push(handle)
