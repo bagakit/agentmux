@@ -14,6 +14,11 @@ result is ready for the person's acceptance or a concrete blocker needs action.
 Name the blocker and the next responsible party. A notification, dispatch receipt
 or temporary wait for a worker does not require another Continue from the person.
 
+When an AMUX reminder names an idle Goal and Ticket, read the current original plan
+and find its exact attempt before acting. Record the actual change or external wait
+against that Ticket. Use `goal delegations --goal ID` to inspect the original reminder
+and its Core input receipt. An acknowledged reminder does not change the Ticket's state.
+
 When execution is already authorized, confirm a clear current proposal yourself
 with `goal confirm --goal ID --revision N` and continue in the same Goal. Record
 assumptions and how to check them. Ask the person only for a material decision that
