@@ -19,6 +19,7 @@
 .mesh-explorer__canvas { position: relative; height: 410px; min-height: 280px; background: var(--surface-0); }
 .mesh-explorer__canvas .react-flow { background: transparent; }
 .mesh-explorer__canvas .react-flow__pane { cursor: grab; }
+.mesh-explorer__canvas button.mesh-explorer-node { pointer-events: auto; }
 .mesh-explorer__canvas-tools { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); background: var(--surface-0); }
 .mesh-explorer__canvas-tools > span { color: var(--text-3); font-size: var(--fs-meta); flex: 1 1 140px; }
 .mesh-explorer__canvas-tools .small-button { min-height: 25px; padding: 3px 7px; }
