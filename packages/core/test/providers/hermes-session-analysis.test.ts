@@ -84,6 +84,38 @@ describe('Hermes session analysis and native history', () => {
   }
 
   describe('Public AgentMuxClient history reading from Hermes state.db', () => {
+    it('reads a relative Hermes home from the original execution workspace', async () => {
+      const workspacePath = join(tempDir, 'workspace')
+      const profileDirectory = 'hermes-profile'
+      const profilePath = join(workspacePath, profileDirectory)
+      await mkdir(profilePath)
+      dbPath = join(profilePath, 'state.db')
+      const db = createTestDatabase()
+      const nativeId = 'original-hermes-native'
+      try {
+        db.prepare('INSERT INTO sessions(id, source, cwd, started_at) VALUES(?, ?, ?, ?)')
+          .run(nativeId, 'cli', workspacePath, 10)
+        db.prepare('INSERT INTO messages(session_id, role, content, timestamp) VALUES(?, ?, ?, ?)')
+          .run(nativeId, 'user', 'Original workspace history', 11)
+      } finally {
+        db.close()
+      }
+
+      const store = new AgentMuxMemoryAgentSessionStore()
+      await store.compareAndSwap(null, {
+        kind: 'agent', agentSessionId: 'original-hermes', providerId: 'hermes', executorId: 'hermes', hostId: 'local',
+        workspacePath, run: { runId: 'original-run' }, retiredRuns: [], hookBindingId: 'original-binding',
+        hookToken: 'original-hook', createdAt: 10, updatedAt: 10,
+        nativeHandle: { kind: 'provider', providerId: 'hermes', sessionId: nativeId }
+      })
+      const client = new AgentMuxClient({ store })
+      clients.push(client)
+
+      const page = await client.sessionHistoryPage('original-hermes', { env: { HERMES_HOME: profileDirectory } })
+      expect(page.source).toEqual({ providerId: 'hermes', nativeSessionId: nativeId })
+      expect(page.items).toMatchObject([{ kind: 'user-message', contentParts: [{ kind: 'text', text: 'Original workspace history' }] }])
+    })
+
     it('reads authentic multi-turn conversation with reasoning, tool calls, and multimodal content', async () => {
       const db = createTestDatabase()
       const workspacePath = join(tempDir, 'workspace')
