@@ -4,15 +4,14 @@
 
 [返回交互合同](../agentmux-desktop-interaction.md) · [呈现合同](../presentation/knowledge-workflows.md)
 
+- [知识库的第一性原则](#知识库的第一性原则)
 - [Survey、临时 Zone 工作面与知识入口](#survey临时-zone-工作面与知识入口)
 - [Agent 工作经验的转正](#agent-工作经验的转正)
-- [知识库的第一性原则](#知识库的第一性原则)
 - [Recall、Notebook 与块知识](#recallnotebook-与块知识)
 - [Note 中 Agent 与人的协同编辑](#note-中-agent-与人的协同编辑)
 - [笔记目录、设置与搬迁](#笔记目录设置与搬迁)
 
 
-## Survey、临时 Zone 工作面与知识入口
 ## 知识库的第一性原则
 
 **知识库是人和 Agent 共同维护、共同使用的一套知识。** 原 Markdown 是双方共用的工作文档。脱离 AgentMux，这套文件仍应完整可用。人可以用通用 Markdown 工具直接编辑、阅读和渲染。Agent 凭原文件与公开的格式说明即可检索、编辑、整理内容，维护卡片和显式引用。
@@ -21,6 +20,8 @@
 
 接入 AgentMux 后，Agent 能在同一套知识里查找内容，引用准确的 Note 或卡片，把新认识连接到已有知识。人能在阅读时看见引用所指的内容和来源，跳回原文，沿关系查看上下文。搜索、反链和关系图从已保存的原文件派生，结果应能回到准确的原文位置。
 
+
+## Survey、临时 Zone 工作面与知识入口
 
 Survey 是 Know 下明确创建或保存的浏览／研究入口，须让普通用户直接当日常浏览器使用，初步结果可收进 Recall 或整理到知识库 Topic；具体层级与整理关系遵守[《Topics 知识库的层级与沉淀》](spaces-and-layout.md#topics-知识库的层级与沉淀)。Browser 不因被发现而入列，也不以勾选多个 Topic 作为主流程。单向是成果整理流程，不是实体单一归属；Zone／Tab／Region 的身份、多处展示与生命周期仍只见[《Zone→Tabs→Regions 的实体与展示绑定》](spaces-and-layout.md#zonetabsregions-的实体与展示绑定)。搜索和知识管理可继续扩展，不以未实现的知识库界面阻碍正常浏览。标题沿用户原话「Survey item 是尚未找到 Topic 的临时 Zone」，其中「临时」只指尚未归入 Topic；完整研究入口是在 Survey 明确创建或保存的 Zone，持久保存并跨重启恢复；按 Profile 保存的准确网页入口沿下文同一偏好 owner 引用原 Browser／Region，不扩大成整个 Zone。
 
