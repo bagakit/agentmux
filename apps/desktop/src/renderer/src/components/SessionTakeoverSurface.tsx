@@ -446,7 +446,7 @@ export function SessionTakeoverSurface({ source, active, onClose, onOpened, onSu
   const destinationDisabled = busy || creatingClub || unconfirmed || closedRequest !== null
   const chooseDestination = (value: string) => { setDestinationKey(value); setSelected(null) }
   const destinationField = chooseDisplayFirst ? null : promotion ? <MotePicker label="Takeover destination"
-    choices={destinations.flatMap(item => item.moteChoice ? [item.moteChoice] : [])}
+    choices={destinations.flatMap(item => 'moteChoice' in item ? [item.moteChoice] : [])}
     value={selectedMoteArchived ? null : destinationKey || null} menuBoundary={takeoverBoundary}
     onValueChange={chooseDestination} disabled={destinationDisabled} /> : <SelectionField label="Takeover destination"
     value={destinationKey}
