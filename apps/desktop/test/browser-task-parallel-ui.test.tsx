@@ -345,7 +345,16 @@ describe('original parallel group stop and target continuation', () => {
       await showOriginalContinue(m); await fill(m.host, 'Continue target-a parameter Root value', 'fresh-original')
       await act(async () => button(m.host, 'Return control and continue target').click()); expect(m.host.textContent).toContain('Original continuation is unconfirmed')
       expect(button(m.host, 'Review continue target target-b · v1').disabled).toBe(false)
-      await act(async () => button(m.host, 'Review continue target target-b · v1').click()); expect(m.host.querySelector('[data-continue-target]')!.getAttribute('data-continue-target')).toBe('target-b')
+      const inspection = originalTargetInspection('browser-b', 'other-root-run')
+      const [root, ...children] = inspection.runs
+      const warning = 'This execution reached its time allowance before sending the next step.'
+      ports.controlTask.mockResolvedValueOnce({ operation: 'browser.task.inspect', inspection: {
+        ...inspection, runs: [{ ...root!, status: 'ready', warning }, ...children]
+      } })
+      await act(async () => button(m.host, 'Review continue target target-b · v1').click())
+      const review = m.host.querySelector('[data-continue-target]')!
+      expect(review.getAttribute('data-continue-target')).toBe('target-b')
+      expect(review.querySelector('[role="status"]')?.textContent).toBe(`Next step 1. ${warning}`)
       expect(m.host.querySelector('[data-retained-continuation-id]')!.textContent).toContain('target-a'); expect(onContinue).toHaveBeenCalledTimes(1)
     } finally { await m.close() }
   })
