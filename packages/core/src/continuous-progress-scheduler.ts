@@ -48,6 +48,8 @@ export function validateContinuousProgressPause(value: unknown): asserts value i
   }
 }
 
+export type ScheduleCreator = Pick<ContinuousProgressTarget, 'hostId' | 'agentSessionId'>
+
 export type ContinuousProgressLoop = ContinuousProgressTarget & {
   /** Frozen by the original arrangement request; automatic ticks never refresh it. */
   inputEpoch?: string
@@ -70,6 +72,8 @@ export type ContinuousProgressLoop = ContinuousProgressTarget & {
   creationOperationId?: string
   /** Immutable original schedule request, independent of later interval or guidance changes. */
   creationRequestDigest?: string
+  /** Original authenticated author of a saved schedule, independent of its executor. */
+  createdByAgent?: ScheduleCreator
   /** Original action processing is separate from any Native input receipt. */
   lastMutation?: { operationId: string; action: 'pause' | 'resume' | 'cancel' | 'stop' | 'check'; expectedRevision: number; requestDigest?: string; phase?: 'prepared' | 'settled' } | { operationId: string; action: 'update'; expectedRevision: number; requestDigest: string }
   /** Initial input is saved in this same loop before the original input queue may send. */
@@ -249,7 +253,7 @@ export class ContinuousProgressScheduler {
 
   requestCheck(loopId: string): ContinuousProgressLoop { return this.update(loopId, { nextCheckAt: this.now() }) }
 
-  createSchedule(input: ContinuousProgressTarget & AgentScheduleTiming & { prompt: string; nextDue: number; operationId: string; creationRequestDigest?: string; inputEpoch?:string; managedScheduleNote?: string; managedSource?: import('./automatic-input-source.js').AutomaticInputSource; moteWork?: ContinuousProgressLoop['moteWork']; subscription?: ContinuousProgressLoop['subscription'] }): ContinuousProgressLoop {
+  createSchedule(input: ContinuousProgressTarget & AgentScheduleTiming & { prompt: string; nextDue: number; operationId: string; creationRequestDigest?: string; createdByAgent?: ScheduleCreator; inputEpoch?:string; managedScheduleNote?: string; managedSource?: import('./automatic-input-source.js').AutomaticInputSource; moteWork?: ContinuousProgressLoop['moteWork']; subscription?: ContinuousProgressLoop['subscription'] }): ContinuousProgressLoop {
     const internal = input.moteWork?.kind === 'internal'
     if (!input.hostId || (internal ? input.agentSessionId !== '' || input.providerId !== '' : !input.agentSessionId || !input.providerId) ||
         !input.workspacePath || !input.prompt.trim() || (!Number.isSafeInteger(input.nextDue) || input.nextDue < 0))
@@ -258,6 +262,7 @@ export class ContinuousProgressScheduler {
     const loopId = this.id()
     const loop: ContinuousProgressLoop = { ...optionalInputEpoch(input.inputEpoch),loopId, hostId: input.hostId, agentSessionId: input.agentSessionId, providerId: input.providerId, workspacePath: input.workspacePath,
       ...timing, ...(input.managedScheduleNote ? { managedScheduleNote: input.managedScheduleNote } : {}), ...(input.managedSource ? { managedSource: { ...input.managedSource } } : {}), revision: 1, creationOperationId: input.operationId, ...(input.creationRequestDigest ? { creationRequestDigest: input.creationRequestDigest } : {}),
+      ...(input.createdByAgent ? { createdByAgent: { ...input.createdByAgent } } : {}),
       ...(input.subscription ? { subscription: structuredClone(input.subscription) } : {}),
       ...(input.moteWork ? { moteWork: structuredClone(input.moteWork) } : { futureIntentId: `${loopId}-1` }), intervalMs: 1000, prompt: input.prompt, nextCheckAt: input.nextDue, status: 'active' }
     this.setLoop(loop)

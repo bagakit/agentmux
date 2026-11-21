@@ -165,7 +165,7 @@ import { isFileMethod, parseFileHistoryParams, parseFileHistoryResult, parseFile
 import { isGitMethod, parseGitParams, parseGitResult, type AgentMuxRpcGitOwner, type GitMethod } from './public-rpc-git.js'
 import { isAppCaptureMethod, parseAppCaptureParams, parseAppCaptureResult, type AppCapturePort, type AppCaptureMethod } from './app-capture.js'
 import { isAppWindowMethod, parseAppWindowPage, parseAppWindowParams, type AgentMuxRpcWindowsOwner, type AppWindowActor, type AppWindowMethod } from './public-rpc-windows.js'
-import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult, type AgentMuxRpcSchedulesOwner, type ScheduleMethod } from './public-rpc-schedules.js'
+import { isScheduleMethod, parseScheduleRpcParams, validateScheduleRpcResult, type AgentMuxRpcSchedulesOwner, type ScheduleCallContext, type ScheduleMethod } from './public-rpc-schedules.js'
 import { isNativeDesktopMethod, parseNativeDesktopParams, parseNativeDesktopResult, type AgentMuxRpcNativeDesktopOwner, type NativeDesktopMethod } from './public-rpc-native-desktop.js'
 import { AgentMuxSpatialStateStore, spatialCatalog, spatialAgentLocationCatalog, resolveSpatialRegion } from './spatial-state.js'
 import { displayLabel, type AgentMuxNameContext } from './display-label.js'
@@ -1743,7 +1743,8 @@ export class AgentMuxRpcService {
         schedule: (request, moteWork) => {
           if (!moteWork) return this.call('schedule.create', request, context)
           if (!this.ports.schedules) throw new AgentMuxError('The original Mote arrangement owner is unavailable.', 'CONTROL_UNAVAILABLE')
-          return this.ports.schedules.call('schedule.create', request, { ...context, moteWork })
+          return this.ports.schedules.call('schedule.create', request, { ...context, moteWork,
+            ...(caller ? { scheduleCreator: { hostId: caller.hostId, agentSessionId: caller.agentSessionId } } : {}) })
         },
         readSchedule: request => this.call('schedule.inspect', request, context)
       }
@@ -3071,7 +3072,7 @@ export class AgentMuxRpcService {
       context.signal?.throwIfAborted()
       if (!this.ports.schedules && this.ports.callOriginalCore) return await this.ports.callOriginalCore<ScheduleMethod>('local', scheduleMethod, input, context) as AgentMuxRpcResult<M>
       if (!this.ports.schedules && !this.ports.forwardControl) throw new AgentMuxError('The original Host arrangement owner is unavailable. Saved arrangements and Agents are retained.', 'CONTROL_UNAVAILABLE')
-      const scheduleContext = caller && (scheduleMethod === 'schedule.result.publish' || scheduleMethod === 'schedule.result.read') ? {
+      const scheduleContext: ScheduleCallContext = caller && (scheduleMethod === 'schedule.result.publish' || scheduleMethod === 'schedule.result.read') ? {
         ...context,
         scheduleReporter: { hostId: caller.hostId, agentSessionId: caller.agentSessionId, runId: caller.session.run.runId },
         assertCurrent: async () => {
@@ -3082,6 +3083,9 @@ export class AgentMuxRpcService {
               throw new AgentMuxError('The original reporting Run changed. Inspect the saved occurrence before retrying.', 'SCHEDULE_REPORTER_CHANGED')
           }
         }
+      } : caller && (scheduleMethod === 'schedule.create' || scheduleMethod === 'schedule.subscribe') ? {
+        ...context,
+        scheduleCreator: { hostId: caller.hostId, agentSessionId: caller.agentSessionId }
       } : context
       const result = this.ports.schedules ? await this.ports.schedules.call<ScheduleMethod>(scheduleMethod, input, scheduleContext) : await this.ports.forwardControl!<ScheduleMethod>(scheduleMethod, input, context)
       return validateScheduleRpcResult<ScheduleMethod>(scheduleMethod, result, input) as AgentMuxRpcResult<M>

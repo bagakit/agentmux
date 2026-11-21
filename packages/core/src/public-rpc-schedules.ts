@@ -6,7 +6,7 @@ import { AgentMuxError } from './errors.js'
 import { rpcRecord } from './rpc-data.js'
 import { parseAgentScheduleCheckIn, parseAgentScheduleTiming, type AgentScheduleTiming } from './agent-schedule.js'
 import { optionalInputEpoch, agentPromptInputId, validateAgentPromptCondition } from './agent-prompt-condition.js'
-import { continuousProgressRequestDigest, isAgentSchedule, validateContinuousProgressPause, type ContinuousProgressLoop, type ContinuousProgressTarget } from './continuous-progress-scheduler.js'
+import { continuousProgressRequestDigest, isAgentSchedule, validateContinuousProgressPause, type ContinuousProgressLoop, type ContinuousProgressTarget, type ScheduleCreator } from './continuous-progress-scheduler.js'
 import type { AgentMuxRpcCallContext } from './public-rpc-service.js'
 import { moteScheduleInputOperationId, parseMoteScheduledWork, type MoteScheduledWork, type MoteWorkPublication } from './mote/scheduled-work.js'
 import { parseScheduleCatalogEntry, parseScheduleDefinitionReference, parseSchedulePluginTiming, parseSavedScheduleSubscription, type RecurringScheduleTiming, type ScheduleCatalogEntry, type ScheduleDefinitionReference } from './agent-schedule-plugin.js'
@@ -131,8 +131,8 @@ export type ScheduleResultMap = {
   'schedule.cancel': ScheduleReceipt
 }
 export type ScheduleMethod = keyof ScheduleParamsMap
-/** Trusted local dispatch evidence. Wire arguments can never supply the reporter. */
-export type ScheduleCallContext = AgentMuxRpcCallContext & { moteWork?: MoteScheduledWork; scheduleReporter?: ScheduleResultActor }
+/** Trusted local dispatch evidence. Wire arguments can never supply the creator or reporter. */
+export type ScheduleCallContext = AgentMuxRpcCallContext & { moteWork?: MoteScheduledWork; scheduleCreator?: ScheduleCreator; scheduleReporter?: ScheduleResultActor }
 export interface AgentMuxRpcSchedulesOwner {
   call<M extends ScheduleMethod>(method: M, params: ScheduleParamsMap[M], context?: ScheduleCallContext): Promise<ScheduleResultMap[M]>
 }
@@ -242,7 +242,7 @@ export function parseScheduleRpcParams<M extends ScheduleMethod>(method: M, valu
 }
 export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
   const code = 'CONTROL_PROTOCOL_ERROR'
-  const p = rpcRecord(value, ['inputEpoch','loopId','hostId','agentSessionId','providerId','workspacePath','calendar','afterMs','everyMs','checkIn','checkInState','revision','creationOperationId','creationRequestDigest','lastMutation','futureIntentId','lastOccurrenceAt','intervalMs','prompt','nextCheckAt','status','pause','pendingCompletion','lastCompletionId','lastTickId','lastOutcome','lastTickAt','lastDecision','taskSource','managedSource','managedScheduleNote','currentDefinition','guidanceAdoptions','lastInputRef','moteWork','lastMotePublication','subscription'], code)
+  const p = rpcRecord(value, ['inputEpoch','loopId','hostId','agentSessionId','providerId','workspacePath','calendar','afterMs','everyMs','checkIn','checkInState','revision','creationOperationId','creationRequestDigest','createdByAgent','lastMutation','futureIntentId','lastOccurrenceAt','intervalMs','prompt','nextCheckAt','status','pause','pendingCompletion','lastCompletionId','lastTickId','lastOutcome','lastTickAt','lastDecision','taskSource','managedSource','managedScheduleNote','currentDefinition','guidanceAdoptions','lastInputRef','moteWork','lastMotePublication','subscription'], code)
   optionalInputEpoch(p.inputEpoch)
   const work = p.moteWork === undefined ? undefined : parseMoteScheduledWork(p.moteWork)
   if (p.subscription !== undefined) {
@@ -302,6 +302,11 @@ export function parseScheduleRecord(value: unknown): ContinuousProgressLoop {
       const unanswered = rpcRecord(state.unanswered, ['humanId','humanCreatedAt','claimAt'], code)
       string(unanswered.humanId, code); integer(unanswered.humanCreatedAt, code); integer(unanswered.claimAt, code)
     }
+  }
+  if (p.createdByAgent !== undefined) {
+    const creator = rpcRecord(p.createdByAgent, ['hostId', 'agentSessionId'], code)
+    string(creator.hostId, code)
+    string(creator.agentSessionId, code)
   }
   if (p.revision !== undefined) integer(p.revision, code, 1)
   if (p.creationRequestDigest !== undefined && (typeof p.creationRequestDigest !== 'string' || !/^[a-f0-9]{64}$/u.test(p.creationRequestDigest))) invalid('Schedule creation receipt is invalid.', code)
