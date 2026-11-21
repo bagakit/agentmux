@@ -55,7 +55,8 @@ const unavailable = () => new AgentMuxError('No known Relay address currently co
 type RelayAddress = ConnectionOffer['relay']
 const sameAddress = (left: RelayAddress, right: RelayAddress) => left.endpoint === right.endpoint && left.useTls === right.useTls
 const addressKey = (relay: RelayAddress) => JSON.stringify([relay.useTls, relay.endpoint])
-type Route = { address: RelayAddress; workfaceReader?: AbortSignal }
+type WorkfaceReader = { signal: AbortSignal; confirmed: boolean }
+type Route = { address: RelayAddress; workfaceReader?: WorkfaceReader }
 export type HostedRelayReader = AgentMuxRpcRelayReader & { confirmWorkface?(): void }
 
 export type HostedRelayRouteOptions = AgentMuxRpcRelayOptions & {
@@ -146,14 +147,15 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       }
     },
     workfaceRelay() {
-      return current.workfaceReader && !current.workfaceReader.aborted ? current.address : undefined
+      const reader = current.workfaceReader
+      return reader?.confirmed && !reader.signal.aborted ? current.address : undefined
     },
     async readCurrentWorkface(fence, signal) {
       const route = current
       const reader = route.workfaceReader
-      if (!reader || reader.aborted) return null
+      if (!reader?.confirmed || reader.signal.aborted) return null
       const owner = await readWorkface(relayFor(route.address), fence, AbortSignal.any([signal, closing.signal]))
-      return current === route && route.workfaceReader === reader && !reader.aborted && owner.availability === 'connected'
+      return current === route && route.workfaceReader === reader && !reader.signal.aborted && owner.availability === 'connected'
         ? { relay: route.address, runtimeId: owner.runtimeId } : null
     },
     async preflightWorkface(expectedRuntimeId, signal) {
@@ -214,25 +216,30 @@ export function createHostedRelayRoutes({ offer: { alternateRelays: offered, ...
       signal.throwIfAborted()
       closing.signal.throwIfAborted()
       const workface = qualifyCarrier === admitWorkface
-      const workfaceReader = workface && request.method === 'runtime.events'
+      const workfaceReader: WorkfaceReader | undefined = workface && request.method === 'runtime.events'
+        ? { signal, confirmed: false } : undefined
+      if (workfaceReader) route.workfaceReader = workfaceReader
       const reader = await relayFor(route.address).open(request, frame => {
         const failure = onFrame(frame)
         if (current !== route) return
         if (!workface) interrupted = false
-        if (workfaceReader && route.workfaceReader !== signal && failure instanceof AgentMuxError && failure.code === 'CONTROL_PERMISSION_DENIED') {
+        if (workfaceReader && route.workfaceReader === workfaceReader && !workfaceReader.confirmed &&
+            failure instanceof AgentMuxError && failure.code === 'CONTROL_PERMISSION_DENIED') {
           refusedWorkfaceReaders.add(addressKey(route.address))
           interrupted = true
         }
       }, error => {
-        // A late close from the old route cannot invalidate a newly confirmed one.
-        if (current === route && (workfaceReader || !route.workfaceReader || route.workfaceReader.aborted)
-            && error instanceof AgentMuxError && error.code === 'CONTROL_UNAVAILABLE') interrupted = true
+        // The workface reader owns its route while waiting for the first state as well.
+        const hasWorkface = route.workfaceReader && !route.workfaceReader.signal.aborted
+        const ownsWorkface = workfaceReader && route.workfaceReader === workfaceReader
+        if (current === route && (ownsWorkface || !hasWorkface) &&
+            error instanceof AgentMuxError && error.code === 'CONTROL_UNAVAILABLE') interrupted = true
         onEnd(error)
       }, signal, stream)
       if (!workfaceReader) return reader
       return { ...reader, confirmWorkface() {
-        if (current !== route || signal.aborted) return
-        route.workfaceReader = signal
+        if (current !== route || route.workfaceReader !== workfaceReader || signal.aborted) return
+        workfaceReader.confirmed = true
         refusedWorkfaceReaders.clear()
         interrupted = false
       } }
