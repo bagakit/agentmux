@@ -12,6 +12,8 @@ Note codec 和 Survey Recall 预览共用顶层卡片边界判定。Note 编辑�
 
 分享使用 [Core 对象链接编码](../specs/amux-protocol.md#对象链接)。Notebook 从同一持久根读取库身份和目录快照。CLI 与 Desktop 在读取正文前核对请求的库，再用该快照匹配原文件。复制时观察原文件及已保存的地址。打开时在选定工作面的准确原文件内确认块已经可见，回执携带对应的库、Note 和可选块身份。原文修改及写入沿 Files owner。
 
+Daily 的手动创建和 Reading Point 默认收纳共用按日查找和文件登记。缺少原日记时，两条入口用同一默认文件位置独占创建，各自的文件提交候选携带独立 Note ID。原 Files owner 在 Notes 写入租约内检查已登记日记日，已搬走的原文件继续占同一天。收到确定冲突后，读取同一天的已确认赢家。写入结果未知时，检查原候选 Note ID 和原文件，收纳还核对原卡片块。写入与目录登记分别确认，文件头的事实经原文件观察后投影到 Notebook。语法归 [Note Markdown](../specs/note-markdown.md#正文和身份)。
+
 ## 文件会话
 
 Desktop 的 Note 与 Source 视图共用同一个 `FileDocument`、文件监听、保存队列与持久草稿；Mobile 的 Note 编辑使用自己的编辑状态。一个文件会话分别保留三类事实：已保存的基线、之后的本地输入、已经发出的保存意图。

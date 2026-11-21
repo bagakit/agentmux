@@ -11,6 +11,8 @@
 `.note.md` 是唯一持久正文，编辑树只在内存中存在。普通无身份头的 `.md` 沿普通 Markdown 文件处理。
 身份头保存稳定 Note ID 和可读页名 `title`；路径和显示名称不代替身份。`title` 是持久页名事实，Notebook 目录中的标题是投影。Note ID 在原 Notes 库内唯一，块 ID 在原 Note 内唯一。库身份由 Notebook 持久根持有，随原库迁移和完整副本保留。新配置可以从初始 Notes 目录采用完整副本，已有配置的目录搬迁继续由原库处理。单独复制 Markdown 时可按普通文件阅读和编辑。对外分享及原库校验归 [AMUX 对象链接](amux-protocol.md#对象链接)。
 
+Daily 是带 `journal-day` 的普通 Note，值为 `YYYY-MM-DD` 日历日期。新 Daily 分配独立的 `note-id`。默认文件名含日期，改标题和移动文件沿原 Note ID 更新目录。Notebook 从保存的原文件确认日记日，`notebook.scan` 输出原文明示的 `journalDay`，Source 视图保存通过原 Files 更新已登记文件的目录投影。早期 Daily 把日期写进已保存的 Note ID。读取这类文件沿原身份取得日期，保留原 Note／Block 链接及历史。
+
 ```md
 ---
 schema: agentmux.note.md.v1

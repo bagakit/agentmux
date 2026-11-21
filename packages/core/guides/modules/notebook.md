@@ -33,4 +33,8 @@ An older link without a library needs a new copy from the confirmed original lib
 If the original library is unavailable, select it or access its authorized Host first.
 A link grants no access and does not change the original file or send input.
 
+The Daily date is a separate `journal-day` field in original Markdown. Read it
+as `journalDay` via `notebook scan`. To register that day, pass `journalDay`
+in the register change. The owner verifies the saved Note and day.
+
 [note editing](../shared/note-editing.md "amux:include")
