@@ -217,8 +217,9 @@
 }
 .composer-pending__recover.composer-tool { width: auto; padding: 0 6px; color: var(--text); font: inherit; font-size: var(--fs-micro); }
 .composer-pending__stop.composer-tool { width: auto; padding: 0 6px; color: var(--text); font: inherit; white-space: nowrap; }
-.composer-pending__more.composer-tool { width: auto; min-width: 24px; padding: 0 3px; font: inherit; font-size: var(--fs-micro); font-variant-numeric: tabular-nums; }
+.composer-pending__more.composer-tool { display: inline-flex; justify-content: center; gap: var(--sp-2); width: auto; min-width: 24px; padding: 0 var(--sp-2); font: inherit; font-size: var(--fs-micro); }
 .composer-pending__more > span { position: relative; white-space: nowrap; }
+.composer-pending__more > span:first-child { color: var(--text-3); font-variant-numeric: tabular-nums; }
 .composer-pending[data-editing='true'] { width: min(360px, calc(100vw - 16px)); }
 /* The positioned surface bounds the combined edit card and existing notice. */
 .composer-pending[data-editing='true'] > .composer-pending__cards { max-height: none; }
@@ -248,8 +249,9 @@
 .composer-pending__details :is(.composer-pending__detail-action, .composer-pending__copy, .composer-pending__archive).composer-tool { width: auto; min-width: 24px; min-height: 24px; padding: 0 6px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-2); font: inherit; }
 .composer-pending__details .composer-tool:is(:hover, :focus-visible):enabled { color: var(--text); background: var(--surface-3); }
 @media (pointer: coarse) {
-  .composer-pending__card:has(.composer-pending__disclosure) { height: auto; min-height: 44px; }
+  .composer-pending__card { height: auto; min-height: 44px; }
   .composer-pending__disclosure { min-height: 44px; }
+  .composer-pending__more.composer-tool { min-width: 44px; min-height: 44px; touch-action: manipulation; }
 }
 @media (prefers-reduced-motion: reduce) { .composer-pending__caret { transition: none; } }
 

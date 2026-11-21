@@ -228,14 +228,16 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
   if (!selected && !notice) return null
   const select = (id: string) => {
     if (editingId) return
+    setHoveredId(null)
     setSelectedId(id)
     if (detailsId && detailsId !== id) setDetailsId(null)
   }
   const move = (index: number) => {
-    const entry = queued[Math.max(0, Math.min(queued.length - 1, index))]
+    const nextIndex = Math.max(0, Math.min(queued.length - 1, index))
+    const entry = queued[nextIndex]
     if (!entry) return
     select(entry.id)
-    const node = listRef.current?.querySelector<HTMLElement>('[data-queue-index="' + queued.indexOf(entry) + '"]')
+    const node = listRef.current?.querySelector<HTMLElement>('[data-queue-index="' + nextIndex + '"]')
     node?.focus(); node?.scrollIntoView({ block: 'nearest' })
   }
   return <WindowOverlayPortal>
@@ -255,9 +257,11 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
           } else anchorRef.current?.focus()
           return
         }
-        if (event.target instanceof HTMLElement && event.target.closest('.composer-pending__details')) return
-        if (event.key === 'ArrowDown') { event.preventDefault(); move(currentIndex + 1) }
-        else if (event.key === 'ArrowUp') { event.preventDefault(); move(currentIndex - 1) }
+        const target = event.target instanceof HTMLElement ? event.target : null
+        if (target?.closest('.composer-pending__details')) return
+        const focusedIndex = Number(target?.closest<HTMLElement>('[data-queue-index]')?.dataset.queueIndex ?? currentIndex)
+        if (event.key === 'ArrowDown') { event.preventDefault(); move(focusedIndex + 1) }
+        else if (event.key === 'ArrowUp') { event.preventDefault(); move(focusedIndex - 1) }
         else if (event.key === 'Home') { event.preventDefault(); move(0) }
         else if (event.key === 'End') { event.preventDefault(); move(queued.length - 1) }
       }}>
@@ -317,7 +321,9 @@ export function ComposerPendingDelivery({ queued, pendingInteraction, composerRe
                   disabled={!canSend} onClick={() => onSend?.(entry.id)}>{continuation ? <ThemeActionRefreshIcon size={14} aria-hidden="true" /> : <ThemeActionSubmitIcon size={14} aria-hidden="true" />}</button> : null}
                 {!hasDetails || editing ? copyOriginal : null}
               </>}
-              <button type="button" className="composer-tool composer-pending__more" aria-label="在 Outbox 查看待发消息和操作" title="在 Mail 查看全文、状态和原操作" disabled={Boolean(editingId)} onClick={() => onMore(entry.id)}><span>{index + 1}/{queued.length}</span></button>
+              <button type="button" className="composer-tool composer-pending__more" aria-label="全文 · 在 Outbox 查看这条待发消息" title="在 Mail 查看全文、状态和原操作" disabled={Boolean(editingId)} onClick={() => onMore(entry.id)}>
+                <span aria-hidden="true">{index + 1}/{queued.length}</span><span>全文</span>
+              </button>
             </div>
             return <li key={entry.id} className="composer-pending__card" data-operation-id={entry.id}
               data-queue-index={index} style={{ '--queue-depth': Math.min(4, Math.abs(index - currentIndex)) } as CSSProperties} data-selected={entry.id === selected?.id} data-busy={state.busy} data-editing={editing} data-details-open={detailsOpen || undefined}
