@@ -146,6 +146,56 @@ async function fixture(options: { originalSource?: boolean; unplacedAgent?: bool
     apply: (record: Core.SpaceCloseReceipt) => cli('apply', { operationId: record.operationId, expectedPlanDigest: record.planDigest, decisions: core.spaceCloseDecisions(record.plan) }) }
 }
 
+it.runIf(business).each(['placement', 'draft'] as const)('retains a newer %s saved after Renderer close reconciliation', async change => {
+  const f = await fixture({ unplacedAgent: true })
+  const { addWorkbenchRegion, documentKey } = await import('../src/renderer/src/lib/workbench-tabs.js')
+  const path = 'unplaced-draft.txt', key = documentKey('W', path)
+  const target = { kind: 'unplaced-tab' as const, workspaceId: 'W', tabId: 'healthy-tab' }
+  f.store.setState(state => ({
+    tabs: { ...state.tabs, [target.tabId]: addWorkbenchRegion(state.tabs[target.tabId]!, 'healthy-region', 'right',
+      { regionId: 'unplaced-draft', kind: 'file', workspaceId: 'W', path })! },
+    documents: { ...state.documents, [key]: { path, content: 'Original unsaved draft', revision: 'draft-file' } },
+    dirtyDocuments: { ...state.dirtyDocuments, [key]: true }
+  }))
+  await f.store.getState().retryWorkbenchSave()
+  const prepared = f.prepared(await f.cli('prepare', { operationId: 'race-placement-close', target, keepAgentSessions: true }))
+  expect(prepared.plan.projection.drafts).toMatchObject([{ document: { path }, regionIds: ['unplaced-draft'] }])
+  const commits = vi.mocked(f.api.spatial.commit), write = commits.getMockImplementation()!
+  let bindingSaved = false
+  commits.mockImplementationOnce(async input => {
+    expect(input.graph.tabs.some(tab => tab.tabId === target.tabId)).toBe(false)
+    if (change === 'placement') {
+      const bound = await f.spatial.bind({ kind: 'tab-group', displayWorkspaceId: 'W', groupId: 'G', tabId: target.tabId }, false)
+      bindingSaved = bound.graph.layouts.W!.groups[0]!.tabOrder.includes(target.tabId)
+    } else f.store.setState(state => ({ documents: { ...state.documents, [key]: { ...state.documents[key]!, content: 'Later draft' } } }))
+    return await write(input)
+  })
+  const reply = await f.apply(prepared)
+  if (change === 'draft') {
+    expect(f.prepared(reply)).toMatchObject({ outcome: 'applied', clientProjection: { applied: true, removedRegions: ['healthy-region', 'unplaced-draft'] } })
+    expect(f.store.getState().documents[key]?.content).toBe('Later draft')
+    expect(f.store.getState().dirtyDocuments[key]).toBe(true)
+    expect(JSON.parse((await f.user.read())!).state.documents[key]?.content).toBe('Later draft')
+    expect(f.stops).not.toHaveBeenCalled()
+    return
+  }
+  expect(reply.code).toBe(1)
+  expect(bindingSaved).toBe(true)
+  const durable = await f.spatial.read()
+  expect(durable?.graph.layouts.W?.groups[0]?.tabOrder).toEqual(['target-tab', target.tabId])
+  expect(durable?.graph.tabs.find(tab => tab.tabId === target.tabId)?.regionIds).toEqual(['healthy-region', 'unplaced-draft'])
+  expect(f.store.getState().tabs[target.tabId]?.regions['unplaced-draft']?.kind).toBe('file')
+  expect(f.store.getState().documents[key]?.content).toBe('Original unsaved draft')
+  expect(f.store.getState().dirtyDocuments[key]).toBe(true)
+  expect(JSON.parse((await f.user.read())!).state.documents[key]?.content).toBe('Original unsaved draft')
+  expect((await f.rpc.call('space.close.inspect', { operationId: prepared.operationId })).operation).toMatchObject({
+    outcome: 'partial', clientProjection: { applied: false, removedRegions: [], retainedRegions: ['healthy-region', 'unplaced-draft'] },
+    spatialContribution: { save: { layoutApplied: false, reason: expect.stringContaining('A new position was saved') } }
+  })
+  expect((await f.native.client.status(f.other.runId)).state.type).toBe('running')
+  expect(f.stops).not.toHaveBeenCalled()
+})
+
 it.runIf(business)('CLI closes the saved unplaced Tab and rejects its earlier plan once another real occurrence appears', async () => {
   const f = await fixture({ unplacedAgent: true })
   const target = { kind: 'unplaced-tab' as const, workspaceId: 'W', tabId: 'healthy-tab' }
