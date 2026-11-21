@@ -47,6 +47,10 @@
       "types": "./dist/src/dispatch.d.ts",
       "import": "./dist/src/dispatch.js"
     },
+    "./discussion": {
+      "types": "./dist/src/discussion.d.ts",
+      "import": "./dist/src/discussion.js"
+    },
     "./content-references": {
       "types": "./dist/src/content-references.d.ts",
       "import": "./dist/src/content-references.js"

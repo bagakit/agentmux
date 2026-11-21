@@ -4,7 +4,7 @@ import { currentGoalWorkStatus } from '@agentmux/demand/responsibility'
 import { goalPlanState, projectGoalPlan, type GoalPlanOwner } from '@agentmux/demand/goal-plan'
 import type { Demand } from '@agentmux/demand/types'
 import type { AgentMuxDemand } from '@agentmux/core/control'
-import { goalCloseoutHandoff } from '@agentmux/demand'
+import { goalCloseoutHandoff } from '@agentmux/demand/discussion'
 
 /** Every plan this owner returns carries its derivation of the node states. */
 export function hostGoalPlan(goal: Pick<Demand, 'id' | 'plan' | 'delegations' | 'alignment'>, owner?: Pick<AmuxGoalAddress, 'runtimeId' | 'namespace'>): Pick<AgentMuxDemand, 'plan' | 'planState'> {
