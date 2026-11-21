@@ -1,8 +1,11 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fixturePath } from './helpers/fixture-values.js'
 import { agentPromptCondition } from '../src/agent-prompt-condition.js'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AgentMuxClient } from '../src/client.js'
-import { AgentMuxMemoryAgentSessionStore } from '../src/agent-session-store.js'
+import { AgentMuxFileAgentSessionStore } from '../src/agent-session-store.js'
 import { AgentMuxError } from '../src/errors.js'
 import type { AgentScreenEvidenceStore } from '../src/screen-evidence.js'
 import type { CtxmuxAdapterOutputObservation } from '../src/ctxmux-run-adapter.js'
@@ -14,6 +17,10 @@ import type {
 const RUN_ID = 'submit-run'
 const AGENT_SESSION_ID = 'submit-agent'
 const WORKSPACE = fixturePath("tmp/submit-agent")
+const bracketed = (text: string): string => `\x1b[200~${text}\x1b[201~`
+
+beforeEach(() => vi.stubEnv('AGENTMUX_MESSAGE_QUEUE_PATH', undefined))
+afterEach(() => vi.unstubAllEnvs())
 
 // initial-composer readiness normalization requires readyThroughByte to be strictly greater than the
 // epoch's outputCursorBytes, so it cannot be 0.
@@ -78,7 +85,8 @@ type Internals = {
 }
 
 async function submitClient(
-  readiness: NonNullable<AgentMuxStoredAgentSession['terminalPromptReadiness']>
+  readiness: NonNullable<AgentMuxStoredAgentSession['terminalPromptReadiness']>,
+  output = ''
 ): Promise<{
   client: AgentMuxClient
   state: Internals
@@ -86,9 +94,14 @@ async function submitClient(
   discardEvidence: () => void
   writes: string[]
 }> {
-  const store = new AgentMuxMemoryAgentSessionStore()
-  await store.compareAndSwap(null, storedSession(readiness))
+  const directory = await mkdtemp(join(tmpdir(), 'agent-prompt-interrupted-'))
+  const store = new AgentMuxFileAgentSessionStore(join(directory, 'sessions'))
   const client = new AgentMuxClient({ store })
+  onTestFinished(async () => {
+    try { await client.dispose() }
+    finally { await rm(directory, { recursive: true, force: true }) }
+  })
+  await store.compareAndSwap(null, storedSession(readiness))
   const state = client as unknown as Internals
   await state.registry.load('local')
 
@@ -108,14 +121,16 @@ async function submitClient(
       appliedByteRange: { startByte: operation.expectedByte, endByte: cursor }
     }
   }
-  // Empty replay ⇒ the screen has no composer text ⇒ the render predicate never matches ⇒ the wait parks.
-  // That parked wait is exactly what a discard cancels.
-  state.kernel.observeOutput = async (): Promise<CtxmuxAdapterOutputObservation> => {
+  // An empty stream leaves the real render wait pending until the test discards its observation.
+  state.kernel.observeOutput = async (runId: string): Promise<CtxmuxAdapterOutputObservation> => {
+    expect(runId).toBe(RUN_ID)
     observeCalls += 1
-    return { run: runProjection(0), replay: [], gap: null, resizeRevision: 0, close: async () => {},
-      terminal: { type: 'basic-vt', checkpoint: { restoreSize: { cols: 80, rows: 24 }, historyPolicy: { status: 'observed' as const, scrollbackRows: 10_000 }, restoreScrollbackRows: null, resizeAfterRestoreBytes: 0, runId: RUN_ID, throughByte: 0,
-        resizeRevision: 0, size: { cols: 80, rows: 24 } },
-        restoreBytes: new TextEncoder().encode('\u001bc'), resizes: [] } }
+    const dataBytes = Buffer.from(output)
+    return {
+      run: { ...runProjection(cursor), latestOutputBytes: dataBytes.length },
+      replay: output ? [{ type: 'data', runId, startByte: 0, endByte: dataBytes.length, data: output, dataBytes }] : [],
+      gap: null, resizeRevision: 0, terminal: { type: 'not-requested' }, close: async () => {}
+    }
   }
   ;(client as unknown as { connected: boolean }).connected = true
 
@@ -177,7 +192,7 @@ describe('submitAgentPrompt during screen replacement', () => {
     expect(persisted.terminalPromptSubmission?.submit.acknowledged).toBe(true)
     expect(persisted.terminalPromptSubmission?.readinessEvidence).toBeUndefined()
     await fixture.client.submitAgentPrompt({ ...first, ...agentPromptCondition(fixture.client.agentSession(AGENT_SESSION_ID)), operationId: 'op-3', prompt: 'second steer', allowUncertainTurn: true })
-    expect(fixture.writes).toEqual(['first steer', '\r', 'second steer', '\r'])
+    expect(fixture.writes).toEqual([bracketed('first steer'), '\r', bracketed('second steer'), '\r'])
     const last = fixture.client.agentSessions()[0]!
     const restored = await submitClient(UNOBSERVED_READINESS)
     const registry = (restored.state.registry as unknown as { put(value: AgentMuxStoredAgentSession): Promise<void> })
@@ -185,10 +200,21 @@ describe('submitAgentPrompt during screen replacement', () => {
     restored.state.kernel.status = async () => runProjection(Buffer.byteLength(fixture.writes.join('')))
     vi.spyOn(restored.state.screenEvidence, 'wait').mockResolvedValue(30)
     await restored.client.submitAgentPrompt({ ...first, ...agentPromptCondition(restored.client.agentSession(AGENT_SESSION_ID)), operationId: 'op-4', prompt: 'after restart', allowUncertainTurn: true })
-    expect(restored.writes).toEqual(['after restart', '\r'])
-    await fixture.client.dispose()
-    await restored.client.dispose()
+    expect(restored.writes).toEqual([bracketed('after restart'), '\r'])
   })
+})
+
+it('confirms the exact multiline composer on its original Run before sending Enter', async () => {
+  const prompt = 'first\nsecond\nthird'
+  const fixture = await submitClient(READY_READINESS, `\x1b[?2026h› older output\r\n› ${prompt.replaceAll('\n', '\r\n')}\x1b[?2026l`)
+  await fixture.client.submitAgentPrompt({ ...agentPromptCondition(fixture.client.agentSession(AGENT_SESSION_ID)),
+    agentSessionId: AGENT_SESSION_ID, operationId: 'multiline-composer', prompt })
+  expect(fixture.writes).toEqual([bracketed(prompt), '\r'])
+  const session = fixture.client.agentSessions()[0]!
+  expect(session.terminalPromptSubmission).toMatchObject({
+    submissionId: 'multiline-composer', payload: { acknowledged: true }, submit: { acknowledged: true }
+  })
+  expect(session.terminalPromptDelivery).toBeUndefined()
 })
 
 it('cancels a prompt queued behind another submission before Core claims new bytes', async () => {
@@ -200,8 +226,7 @@ it('cancels a prompt queued behind another submission before Core claims new byt
     .then(() => null, (error: unknown) => error)
   controller.abort()
   fixture.discardEvidence(); await first
-  expect(await queued).toMatchObject({ code: 'AGENT_PROMPT_CANCELLED' })
-  expect(fixture.writes).toEqual(['first', '\r'])
+  expect(await queued).toBe(controller.signal.reason)
+  expect(fixture.writes).toEqual([bracketed('first'), '\r'])
   expect(fixture.client.agentSessions()[0]?.terminalPromptSubmission?.submissionId).toBe('first')
-  await fixture.client.dispose()
 })

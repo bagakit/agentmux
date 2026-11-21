@@ -1,6 +1,7 @@
 import { fixturePath } from './helpers/fixture-values.js'
 import { gapFacts } from './helpers/output-gap.js'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { Terminal } from '@xterm/headless'
 import {
   AgentTerminalScreen,
   AgentTerminalScreenEvidence
@@ -57,7 +58,7 @@ describe('AgentTerminalScreen', () => {
     try {
       await write(screen, '\u001b[22;1H› line1\r\nline2')
       expect(screen.composerText('›')).toBeNull()
-      expect(screen.composerText('›', true)).toBe('line1\nline2')
+      expect(screen.composerText('›', 1)).toBe('line1\nline2')
     } finally {
       screen.dispose()
     }
@@ -78,8 +79,31 @@ describe('AgentTerminalScreen', () => {
     const screen = new AgentTerminalScreen(80, 24)
     try {
       await write(screen, '› line1  \r\n  line2')
-      expect(screen.composerText('›', true)).toBe('line1  \n  line2')
+      expect(screen.composerText('›', 1)).toBe('line1  \n  line2')
     } finally {
+      screen.dispose()
+    }
+  })
+
+  it('reads only rows connected to the cursor by the original number of line breaks', async () => {
+    const screen = new AgentTerminalScreen(80, 24)
+    const terminal = (screen as unknown as { terminal: Terminal }).terminal
+    const getLine = vi.spyOn(Object.getPrototypeOf(terminal.buffer.active) as typeof terminal.buffer.active, 'getLine')
+    try {
+      for (const history of ['› older output\r\n'.repeat(8_000), '']) {
+        await write(screen, `\x1bc${history}› one\r\ntwo\r\nthree`)
+        getLine.mockClear()
+        expect(screen.composerText('›')).toBeNull()
+        expect(getLine).toHaveBeenCalledTimes(1)
+        getLine.mockClear()
+        expect(screen.composerText('›', 1)).toBeNull()
+        expect(getLine).toHaveBeenCalledTimes(2)
+        getLine.mockClear()
+        expect(screen.composerText('›', 2)).toBe('one\ntwo\nthree')
+        expect(getLine).toHaveBeenCalledTimes(5)
+      }
+    } finally {
+      getLine.mockRestore()
       screen.dispose()
     }
   })
