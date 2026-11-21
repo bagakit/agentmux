@@ -229,7 +229,11 @@ Tab 切换不卸载工作面。[WorkspaceWorkbench](../../apps/desktop/src/rende
 
 终端字节、尺寸变化、续接快照和 Attachment 状态只发给正在观察原 Host 和 Run 的窗口。窗口内第一个视图在请求初始回放前登记观察，最后一个视图离开时撤销。Main 每个窗口只发送一次，Renderer 再交给相关视图。重载清除旧窗口文档的观察。读取登记随视图存活，Attachment 控制 lease 的撤销不会提前关闭健康 Run 的输出。
 
+### 工作面资源预算
+
 [Surface memory budget](../../apps/desktop/src/renderer/src/lib/surface-memory-budget.ts) 只管理 Monaco 与 Browser 各自可重建的资源。两者各自计额，释放时保留 Region 及其内容身份。
+
+[导航可见性](../../apps/desktop/src/renderer/src/lib/surface-navigation-visibility.ts) 在一次读取中只投影一次活动 Workspace 的布局，包括 Scratch 的当前 Topic 和分屏活动项。系统通知直接读取其中的可见 Tab。资源预算先找自己管理的 Region，再读取同一可见性，并合入实际独立呈现的 Tab 或 Region。没有预算候选就不读取布局。
 
 | 策略 | 释放延迟 | 热保留 | 资格条件 |
 | --- | --- | --- | --- |
