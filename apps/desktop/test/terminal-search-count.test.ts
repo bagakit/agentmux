@@ -120,11 +120,10 @@ describe('terminal search count wiring', () => {
   })
 
   it('lets nothing but the projection put a number on screen', () => {
-    // 计数只有两个写入点：订阅（把投影后的文案送进来，以引用形式传入）与关面板时的显式清空。
-    // 多一处 setSearchCount(...) 就意味着有人绕过投影自己拼了一句话，而那两条诚实性
-    //（截断下界、位置未知）只活在投影里。
-    const writes = [...code.matchAll(/setSearchCount\(/g)]
-    expect(writes.length, 'setSearchCount 的调用点只该有 closeSearch 里那一次清空').toBe(1)
+    // The subscription supplies results. Direct writes only clear the display.
+    const writes = code.match(/setSearchCount\([^)]*\)/g) ?? []
+    expect(writes.length).toBeGreaterThan(0)
+    expect(writes.every(write => write === 'setSearchCount(undefined)')).toBe(true)
   })
 
   it('clears the count when the panel closes', () => {

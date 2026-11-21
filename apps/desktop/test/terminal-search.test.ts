@@ -23,16 +23,21 @@ import {
 // ---------------------------------------------------------------------------
 
 type FakeAddon = {
+  acquire: ReturnType<typeof vi.fn>
   findNext: ReturnType<typeof vi.fn>
   findPrevious: ReturnType<typeof vi.fn>
-  clearDecorations: ReturnType<typeof vi.fn>
+  release: ReturnType<typeof vi.fn>
 }
 
 function fakeAddon(): FakeAddon {
-  return {
+  const matcher = {
     findNext: vi.fn().mockReturnValue(true),
-    findPrevious: vi.fn().mockReturnValue(true),
-    clearDecorations: vi.fn()
+    findPrevious: vi.fn().mockReturnValue(true)
+  }
+  return {
+    ...matcher,
+    acquire: vi.fn(() => matcher),
+    release: vi.fn()
   }
 }
 
@@ -188,13 +193,15 @@ describe('打到一半的正则不能掀掉终端', () => {
   it('模式不合法时不清高亮——那是上一次的有效结果', () => {
     const addon = fakeAddon()
     runTerminalSearch(addon, '[', { ...DEFAULT_TERMINAL_SEARCH_TOGGLES, regex: true }, 'next')
-    expect(addon.clearDecorations).not.toHaveBeenCalled()
+    expect(addon.acquire).not.toHaveBeenCalled()
+    expect(addon.release).not.toHaveBeenCalled()
   })
 
   it('查询清空才清高亮，且不给提示', () => {
     const addon = fakeAddon()
     const outcome = runTerminalSearch(addon, '', ALL_ON, 'next')
-    expect(addon.clearDecorations).toHaveBeenCalled()
+    expect(addon.release).toHaveBeenCalledOnce()
+    expect(addon.acquire).not.toHaveBeenCalled()
     expect(addon.findNext).not.toHaveBeenCalled()
     // 面板刚打开、还没输字就挂一句提示是噪音。
     expect(outcome.notice).toBeUndefined()
@@ -333,22 +340,24 @@ describe('搜索面板把三个开关露出来', () => {
 
     // 正则打到一半：不发起搜索，但要如实说明这次没搜。
     searchTerminalFromSurface({
-      addon,
+      owner: addon,
       query: '[warn',
       toggles: { ...ALL_ON, regex: true },
       direction: 'next',
-      showNotice: (notice) => notices.push(notice)
+      showNotice: (notice) => notices.push(notice),
+      clearCount: () => {}
     })
     expect(addon.findNext).not.toHaveBeenCalled()
     expect(notices).toEqual(['Incomplete regular expression'])
 
     // 打完了：真发起，且把上一轮的提示清掉——留着它用户会以为这次也没搜。
     searchTerminalFromSurface({
-      addon,
+      owner: addon,
       query: '[warn]',
       toggles: { ...ALL_ON, regex: true },
       direction: 'next',
-      showNotice: (notice) => notices.push(notice)
+      showNotice: (notice) => notices.push(notice),
+      clearCount: () => {}
     })
     expect(addon.findNext).toHaveBeenCalledTimes(1)
     expect(notices).toEqual(['Incomplete regular expression', undefined])
@@ -359,11 +368,12 @@ describe('搜索面板把三个开关露出来', () => {
     // 或把开关换成默认值（用户点了却什么也不变）。两者都在这里定死。
     const addon = fakeAddon()
     searchTerminalFromSurface({
-      addon,
+      owner: addon,
       query: 'needle',
       toggles: ALL_ON,
       direction: 'previous',
-      showNotice: () => {}
+      showNotice: () => {},
+      clearCount: () => {}
     })
 
     expect(addon.findNext).not.toHaveBeenCalled()
@@ -381,11 +391,12 @@ describe('搜索面板把三个开关露出来', () => {
     // （或写成别的），而实际上什么都没发生。
     const showNotice = vi.fn()
     searchTerminalFromSurface({
-      addon: null,
+      owner: null,
       query: 'needle',
       toggles: ALL_ON,
       direction: 'next',
-      showNotice
+      showNotice,
+      clearCount: () => {}
     })
     expect(showNotice).not.toHaveBeenCalled()
   })

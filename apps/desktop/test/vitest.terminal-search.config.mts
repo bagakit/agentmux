@@ -1,0 +1,12 @@
+import base from './vitest.mote-context.config.mts'
+
+export default {
+  ...base,
+  test: {
+    ...base.test,
+    include: [
+      'apps/desktop/test/terminal-passive-autofocus.test.tsx',
+      'apps/desktop/test/terminal-search*.test.ts'
+    ]
+  }
+}

@@ -276,10 +276,17 @@ it('only allocates search for an actual query and releases it without remounting
   }
   const input = await open()
   expect(fixture.searchActivations).not.toHaveBeenCalled()
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'private')
+  const typeQuery = (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Use regular expression"]')!.click())
+  await typeQuery('[')
+  expect(document.querySelector('.terminal-search__notice')?.textContent).toBe('Incomplete regular expression')
+  expect(fixture.searchActivations).not.toHaveBeenCalled()
+  expect(terminalResourceOwnerCounts()).toEqual(before)
+
+  await typeQuery('private')
   expect(fixture.searchActivations).toHaveBeenCalledExactlyOnceWith(terminal)
   expect(fixture.searchSubscriptions).toHaveBeenCalledOnce()
   expect(fixture.findNext).toHaveBeenCalledExactlyOnceWith('private')
@@ -287,6 +294,10 @@ it('only allocates search for an actual query and releases it without remounting
   expect(terminalResourceOwnerCounts()).toEqual({
     ...before, terminalAddons: before.terminalAddons + 1, terminalListeners: before.terminalListeners + 1
   })
+  await typeQuery('[private')
+  expect(fixture.findNext).toHaveBeenCalledOnce()
+  expect(fixture.searchDisposals).not.toHaveBeenCalled()
+  expect(document.querySelector('.terminal-search__count')?.textContent?.trim()).toBe('1 of 8')
   terminal.scrollToLine(21)
   await retainedTerminal(false)
   const data = 'private-output-while-hidden'
@@ -305,17 +316,27 @@ it('only allocates search for an actual query and releases it without remounting
   expect(document.querySelector('[aria-label="Find in terminal"]')).toBe(input)
   expect(terminal.buffer.active.viewportY).toBe(21)
 
-  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  await typeQuery('')
   expect(fixture.searchUnsubscriptions).toHaveBeenCalledOnce()
   expect(fixture.searchDisposals).toHaveBeenCalledOnce()
+  expect(terminalResourceOwnerCounts()).toEqual(before)
+  expect(document.querySelector('[aria-label="Find in terminal"]')).toBe(input)
+  expect(document.querySelector('.terminal-search__count')?.textContent).toBe('')
+  expect(document.querySelector('.terminal-search__notice')?.textContent).toBe('')
+  expect(terminal.buffer.active.viewportY).toBe(21)
+
+  await typeQuery('private')
+  expect(fixture.searchActivations).toHaveBeenCalledTimes(2)
+  await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  expect(fixture.searchDisposals).toHaveBeenCalledTimes(2)
   expect(terminalResourceOwnerCounts()).toEqual(before)
   expect(terminal.buffer.active.viewportY).toBe(21)
   const reopened = await open()
   expect(reopened.value).toBe('private')
-  expect(fixture.searchActivations).toHaveBeenCalledOnce()
-  await act(async () => reopened.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
   expect(fixture.searchActivations).toHaveBeenCalledTimes(2)
-  expect(fixture.findNext).toHaveBeenCalledTimes(2)
+  await act(async () => reopened.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  expect(fixture.searchActivations).toHaveBeenCalledTimes(3)
+  expect(fixture.findNext).toHaveBeenCalledTimes(3)
   expect(attach).toHaveBeenCalledTimes(1)
   expect(api.sessions.detach).not.toHaveBeenCalled()
   expect(write).not.toHaveBeenCalled()
