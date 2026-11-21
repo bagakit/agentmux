@@ -215,6 +215,8 @@ export async function reviewCollaboration(ctx) {
     }
     const resumeId = randomUUID()
     const recovery = await probe.cdp.evaluate(`window.agentmux.sessions.recover(${q(recovered.current.control)},${q(ctx.workspacePath)},${q(resumeId)},{trigger:'manual',timingOverride:'on-open'})`)
+    result.recoveryReply = recovery
+    assert.equal(recovery.ok, true, q(recovery))
     const resumed = await waitFor('same persistent Session on its actual resumed native Run', async () => {
       const value = await session(probe, sid)
       return value?.control?.run?.runId && value.control.run.runId !== retained.runId ? value : null
