@@ -1,8 +1,9 @@
-import { DEFAULT_NOTEBOOK_ID, type NotebookPage, type NotebookState, type NoteResource } from '@agentmux/core/notebook-catalog'
+import { DEFAULT_NOTEBOOK_ID, notebookPageArchiveRoot, type NotebookPage, type NotebookState, type NoteResource } from '@agentmux/core/notebook-catalog'
 import { recallDailyDate } from '@agentmux/core/notebook-observation'
 import { mintObjectId } from '@agentmux/core/object-id'
 import { newNoteDocument, readNoteDocument, serializeNoteDocument } from '@agentmux/client-ui/note/note-document'
 import { NOTES_WORKSPACE_ID } from '@agentmux/host/notes-library'
+import { useEffect, useReducer } from 'react'
 import { useAppStore } from '../store'
 import { api } from './api'
 import { noteResourceReadParams } from './note-history-target'
@@ -11,7 +12,41 @@ import { scratchTopicsForConfig } from './scratch-topic-snapshots'
 
 export function recallDailyAddress(now = new Date()) {
   const day = recallDailyDate(now)
-  return { noteId: 'daily-' + day, path: 'Daily-' + day + '.note.md', title: 'Daily · ' + day }
+  return { day, noteId: 'daily-' + day, path: 'Daily-' + day + '.note.md', title: 'Daily · ' + day }
+}
+
+export function useRecallDailyAddress(active: boolean, ownerDocument: Document) {
+  const [, refresh] = useReducer((count: number) => count + 1, 0)
+  useEffect(() => {
+    if (!active) return
+    let timeout: ReturnType<typeof setTimeout>
+    const update = () => {
+      clearTimeout(timeout)
+      refresh()
+      const now = new Date(), nextDay = new Date(now)
+      nextDay.setHours(24, 0, 0, 0)
+      timeout = setTimeout(update, nextDay.getTime() - now.getTime())
+    }
+    update()
+    ownerDocument.addEventListener('visibilitychange', update)
+    return () => {
+      clearTimeout(timeout)
+      ownerDocument.removeEventListener('visibilitychange', update)
+    }
+  }, [active, ownerDocument])
+  return recallDailyAddress()
+}
+
+export function recallDailyPages(catalog: NotebookState | null, todayId: string) {
+  if (!catalog) return []
+  return Object.values(catalog.pages).flatMap(page => {
+    if (page.notebookId !== DEFAULT_NOTEBOOK_ID || page.noteId > todayId) return []
+    const date = /^daily-(\d{4}-\d{2}-\d{2})$/u.exec(page.noteId)?.[1]
+    if (!date) return []
+    const day = new Date(date + 'T00:00:00')
+    return !Number.isNaN(day.getTime()) && recallDailyDate(day) === date && !notebookPageArchiveRoot(catalog.pages, page.noteId)
+      ? [{ date, page }] : []
+  }).sort((a, b) => b.date.localeCompare(a.date))
 }
 
 export function newRecallDailyResource(path: string): NoteResource {

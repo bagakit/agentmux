@@ -46,7 +46,7 @@ const ThemeActionOutdentIcon = semanticIconComponent('action.outdent')
 const ThemeNavigationDownIcon = semanticIconComponent('navigation.down')
 
 
-type ReferenceContextValue = { knowledge: NoteKnowledge; trail: readonly string[]; sourceName: (source: NoteSource) => string | undefined; onOpen: (source: NoteSource, blockId: string) => void; onOpenLink?: ((link: NoteLinkOpenRequest) => void) | undefined; onOpenRecall?: ((card: RecallCard) => void) | undefined }
+type ReferenceContextValue = { knowledge: NoteKnowledge; trail: readonly string[]; sourceName: (source: NoteSource) => string | undefined; onOpen: (source: NoteSource, blockId: string) => void; onOpenLink?: ((link: NoteLinkOpenRequest) => void) | undefined; onOpenRecall?: ((card: RecallCard) => void) | undefined; onOpenTarget?: (target: NoteBlockTarget) => void }
 const ReferenceContext = createContext<ReferenceContextValue | null>(null)
 export function NoteReferenceScope({ children, ...scope }: Omit<ReferenceContextValue, 'trail'> & { children: ReactNode }) {
   const parent = useContext(ReferenceContext)
@@ -98,14 +98,16 @@ function NoteReferenceView({ node }: NodeViewProps) {
   if (!reference.target) return <NodeViewWrapper className="note-reference" contentEditable={false}><p className="note-knowledge-notice" role="status">
     The pasted reference target is unconfirmed. The canonical Note is preserved. Undo or remove this block to continue saving valid content.
   </p></NodeViewWrapper>
-  const resolution = resolveNoteBlock(context.knowledge, reference.target), key = targetKey(reference.target)
+  const target = reference.target
+  const resolution = resolveNoteBlock(context.knowledge, target), key = targetKey(target)
   const cycle = context.trail.includes(key)
-  const writtenSources = context.knowledge.sources.filter(source => source.note.noteId === reference.target.noteId)
+  const writtenSources = context.knowledge.sources.filter(source => source.note.noteId === target.noteId)
   const navigationSource = writtenSources.length === 1 ? writtenSources[0]! : resolution.status === 'resolved' ? resolution.source : undefined
   return <NodeViewWrapper className={`note-reference note-reference--${reference.mode}`} contentEditable={false}>
     <div className="note-reference__source"><ThemeObjectLinkIcon size={13} /><span>{reference.mode === 'embed' ? 'Embedded block' : 'Block reference'}</span>
-      {resolution.status === 'resolved' ? <button type="button" className="note-text-button" title={`${(navigationSource ?? resolution.source).location.workspaceId} · ${(navigationSource ?? resolution.source).location.path} · ${reference.target.blockId}`} aria-label={`Open original block in ${(navigationSource ?? resolution.source).location.workspaceId} · ${(navigationSource ?? resolution.source).location.path} · ${reference.target.blockId}`}
-        onClick={() => context.onOpen(navigationSource ?? resolution.source, reference.target.blockId)}>{context.sourceName(navigationSource ?? resolution.source) ?? (navigationSource ?? resolution.source).location.path}<ThemeObjectLinkIcon size={12} /></button> : null}
+      {resolution.status === 'resolved' ? <button type="button" className="note-text-button" title={`${(navigationSource ?? resolution.source).location.workspaceId} · ${(navigationSource ?? resolution.source).location.path} · ${target.blockId}`} aria-label={`Open original block in ${(navigationSource ?? resolution.source).location.workspaceId} · ${(navigationSource ?? resolution.source).location.path} · ${target.blockId}`}
+        onClick={() => context.onOpen(navigationSource ?? resolution.source, target.blockId)}>{context.sourceName(navigationSource ?? resolution.source) ?? (navigationSource ?? resolution.source).location.path}<ThemeObjectLinkIcon size={12} /></button>
+        : resolution.status === 'unknown' && context.onOpenTarget ? <button type="button" className="note-text-button" onClick={() => context.onOpenTarget?.(target)}>Open original block <ThemeObjectLinkIcon size={12} /></button> : null}
     </div>
     {cycle ? <p className="note-knowledge-notice" role="status">This reference is circular. The original reference is preserved.</p>
       : resolution.status !== 'resolved' ? <p className="note-knowledge-notice" role="status">{resolution.message}</p>
@@ -115,7 +117,7 @@ function NoteReferenceView({ node }: NodeViewProps) {
   </NodeViewWrapper>
 }
 
-export function ReadOnlyBlock({ content }: { content: JSONContent }) {
+export function ReadOnlyBlock({ content, label = 'Original block, read only' }: { content: JSONContent; label?: string }) {
   const ownerDocument = useWorkbenchDocument()
   const agentNames = useAppStore(state => state.agentNames)
   // A list item requires its schema container even when its subtree is the requested projection.
@@ -123,7 +125,7 @@ export function ReadOnlyBlock({ content }: { content: JSONContent }) {
   const context = useContext(ReferenceContext), openLink = useRef(context?.onOpenLink); openLink.current = context?.onOpenLink
   const openRecall = useRef(context?.onOpenRecall); openRecall.current = context?.onOpenRecall
   const editor = useEditor({ extensions: [...noteRichContentExtensions().map(extension => extension.name === NoteIncludeNode.name ? includeExtension(true) : extension.name === NoteBlockReferenceNode.name ? referenceExtension() : extension.name === NoteInlineLinkNode.name ? inlineLinkExtension() : extension), noteWikiLiteralExtension(link => openLink.current?.(link)), ...(context?.onOpenRecall ? [noteRecallCardView(card => openRecall.current?.(card))] : [])], content: doc, editable: false,
-    editorProps: { attributes: { class: 'note-embedded-content', 'aria-label': 'Original block, read only' } } }, [])
+    editorProps: { attributes: { class: 'note-embedded-content', 'aria-label': label } } }, [label])
   useLayoutEffect(() => { if (editor && !editor.isDestroyed) editor.view.updateRoot() }, [editor, ownerDocument])
   const [issue, setIssue] = useState<string | null>(null), snapshot = useRef<NoteSnapshotSync | null>(null)
   useEffect(() => {

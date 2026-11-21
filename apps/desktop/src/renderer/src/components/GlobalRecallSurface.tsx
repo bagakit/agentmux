@@ -16,7 +16,8 @@ import { ConfirmationDialog } from './ConfirmationDialog'
 import { useNotebookOperation } from './NotebookOperation'
 import { changeNotebook, refreshNotebookLibrary, recordNotebookChanges, retryNotebookRecoveries, useNotebookLibrary, type NoteNotebookContext } from '../lib/notebook-library'
 import { openNotebookAttachment, openNotebookFile, openNotebookPage, prepareNotebookWorkface, resolveNotebookPageWorkface } from '../lib/recall-notebooks'
-import { createRecallDaily, recallDailyAddress } from '../lib/recall-daily'
+import { createRecallDaily, recallDailyPages, useRecallDailyAddress } from '../lib/recall-daily'
+import { DailyRecallStream } from './DailyRecallStream'
 import type { CanvasFileTarget } from './NoteCanvas'
 import { spatialCatalog } from '../lib/space-agent-control'
 import { useLauncherState } from '../lib/launcher-state'
@@ -45,6 +46,7 @@ const ThemeStatusUnknownIcon = semanticIconComponent('status.unknown')
 const ThemeActionCreateIcon = semanticIconComponent('action.create')
 const ThemeObjectNoteIcon = semanticIconComponent('object.note')
 const NotebookIcon = semanticIconComponent('object.notebook')
+const DailyIcon = semanticIconComponent('control.date-open')
 const RelationshipsIcon = semanticIconComponent('object.relationships')
 
 
@@ -68,7 +70,13 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   const activeNotebook = notebookId ? library?.notebooks[notebookId] : undefined
   const notebooks = useMemo(() => Object.values(library?.notebooks ?? {}), [library]), pages = useMemo(() => Object.values(library?.pages ?? {}), [library])
   const notebookPages = useMemo(() => pages.filter(page => page.notebookId === notebookId), [pages, notebookId])
-  const [directoryOpen, setDirectoryOpen] = useState(false), [directoryView, setDirectoryView] = useState<NotebookDirectoryView>('tree')
+  const [view, setView] = useState<'note' | 'directory' | 'daily'>('note')
+  const [directoryView, setDirectoryView] = useState<NotebookDirectoryView>('tree')
+  const directoryOpen = view === 'directory'
+  const recallZoneSelection = useAppStore(state => state.recallZoneSelection)
+  useEffect(() => {
+    if (noteId) setView(current => current === 'daily' ? 'note' : current)
+  }, [noteId, recallZoneSelection])
   const talkPending = useRef<{ noteId: string; notebookId: string; request: number } | null>(null), talkIntent = useRef(0)
   const [talkOpening, setTalkOpening] = useState<string | null>(null)
   const beginTalk = useCallback((page: NotebookPage) => {
@@ -78,7 +86,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
     const selectedReference = useAppStore.getState().recallZoneSelection?.active
     const request = ++talkIntent.current
     talkPending.current = { noteId: page.noteId, notebookId: page.notebookId, request }; setTalkOpening(page.noteId)
-    setDirectoryOpen(false); intent.current += 1
+    setView('note'); intent.current += 1
     useAppStore.getState().setRecallNotebook(page.notebookId, page.noteId); setError(null)
     const authorize = () => active.current && request === talkIntent.current &&
       useAppStore.getState().recallNoteId === page.noteId &&
@@ -88,7 +96,11 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
       .finally(() => { if (talkPending.current?.request === request) { talkPending.current = null; setTalkOpening(null) } })
   }, [onSelectReference])
   const [query, setQuery] = useState(''), [archived, setArchived] = useState(false)
-  const daily = library?.pages[recallDailyAddress().noteId]
+  const today = useRecallDailyAddress(visible, ownerDocument)
+  const daily = library?.pages[today.noteId]
+  const dailyPages = useMemo(() => recallDailyPages(library, today.noteId), [library, today.noteId])
+  const dailyOpen = view === 'daily' && dailyPages.length > 0
+  const browsing = directoryOpen || dailyOpen
   const defaultEntry = useRef(false)
   const archiveRoot = noteId && library ? notebookPageArchiveRoot(library.pages, noteId)?.noteId : undefined
   useEffect(() => { setQuery(''); setArchived(false) }, [notebookId])
@@ -128,24 +140,29 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   }, [minWidth, maxWidth, sidebarCollapsed])
   const { containerRef, isResizing, onResizeStart, onResizeReset } = useSidebarResize<HTMLElement>({ isOpen: !sidebarCollapsed, resizable: visible && !sidebarCollapsed, defaultWidth: SURVEY_SIDEBAR_DEFAULT_WIDTH, width: sidebarWidth, setWidth: setSidebarWidth, deltaSign: 1, minWidth, maxWidth, onDraftWidthChange: draftWidth })
   function chooseNotebook(id: string | null) {
-    intent.current += 1; const state = useAppStore.getState(); state.setRecallNotebook(id); state.setRecallZoneSelection(null); setDirectoryOpen(true); setError(null)
+    intent.current += 1; const state = useAppStore.getState(); state.setRecallNotebook(id); state.setRecallZoneSelection(null); setView('directory'); setError(null)
   }
-  function openGraph() { setDirectoryView('graph'); setDirectoryOpen(true) }
-  const openAttachment = useCallback<NoteFileLinkOpener>(async (resource, href) => {
+  function openGraph() { setDirectoryView('graph'); setView('directory') }
+  function openDaily() { intent.current += 1; setView('daily'); setError(null) }
+  const openAttachmentFromNotebook = useCallback(async (notebook: Notebook | undefined, resource: Parameters<NoteFileLinkOpener>[0], href: string) => {
     const url = parseHttpLinkUrl(href)
     if (url) { await api.ui.openExternal(url); return true }
     const target = resolveDesktopNoteFileLink(resource, href)
-    if (!activeNotebook) throw new Error('The original Notebook work surface is unconfirmed. Its attachment address is retained.')
-    const request = ++intent.current, notebook = activeNotebook
+    if (!notebook) throw new Error('The original Notebook work surface is unconfirmed. Its attachment address is retained.')
+    const request = ++intent.current, heldBook = useAppStore.getState().recallNotebookId
     const workface = await prepareNotebookWorkface(notebook, target.resource.workspaceId)
-    if (!active.current || request !== intent.current || useAppStore.getState().recallNotebookId !== notebook.notebookId) return false
+    const current = () => active.current && intent.current === request && useAppStore.getState().recallNotebookId === heldBook
+    if (!current()) return false
     return openNotebookAttachment(target.resource, workface, reference => {
-      if (!active.current || useAppStore.getState().recallNotebookId !== notebook.notebookId) return
-      setDirectoryOpen(false); onSelectReference?.(reference)
+      if (!current()) return
+      setView('note'); onSelectReference?.(reference)
     }, selection?.active, target.location)
-  }, [activeNotebook, onSelectReference, selection?.active])
-  async function showPage(page: NotebookPage, blockId?: string) {
-    setDirectoryOpen(false)
+  }, [onSelectReference, selection?.active])
+  const dailyNotebook = library?.notebooks[DEFAULT_NOTEBOOK_ID]
+  const openAttachment = useCallback<NoteFileLinkOpener>((resource, href) => openAttachmentFromNotebook(activeNotebook, resource, href), [activeNotebook, openAttachmentFromNotebook])
+  const openDailyAttachment = useCallback<NoteFileLinkOpener>((resource, href) => openAttachmentFromNotebook(dailyNotebook, resource, href), [dailyNotebook, openAttachmentFromNotebook])
+  const showPage = useCallback(async (page: NotebookPage, blockId?: string) => {
+    setView('note')
     intent.current += 1; useAppStore.getState().setRecallNotebook(page.notebookId, page.noteId); setError(null)
     try {
       const original = resolveNotebookPageWorkface(page)
@@ -153,16 +170,21 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
     } catch (cause) {
       if (active.current && useAppStore.getState().recallNoteId === page.noteId) setError(presentError(cause))
     }
-  }
+  }, [onSelectReference, selection?.active])
   useEffect(() => {
     if (!visible || restoring || !library || libraryIssue || defaultEntry.current) return
-    defaultEntry.current = true
     const state = useAppStore.getState()
-    if (state.recallNoteId || state.recallZoneSelection || selection || directoryOpen ||
-      (state.recallNotebookId && state.recallNotebookId !== DEFAULT_NOTEBOOK_ID)) return
-    if (daily) void showPage(daily)
-    else if (!state.recallNotebookId && library.notebooks[DEFAULT_NOTEBOOK_ID]) state.setRecallNotebook(DEFAULT_NOTEBOOK_ID)
-  }, [visible, restoring, library, libraryIssue, selection, directoryOpen, daily])
+    if (state.recallNoteId || state.recallZoneSelection || selection || view !== 'note' ||
+      (state.recallNotebookId && state.recallNotebookId !== DEFAULT_NOTEBOOK_ID)) {
+      defaultEntry.current = true
+      return
+    }
+    if (dailyPages.length) {
+      defaultEntry.current = true
+      setView('daily')
+    }
+    if (!state.recallNotebookId && library.notebooks[DEFAULT_NOTEBOOK_ID]) state.setRecallNotebook(DEFAULT_NOTEBOOK_ID)
+  }, [visible, restoring, library, libraryIssue, selection, view, dailyPages])
   async function createToday() {
     const request = ++intent.current
     const checking = dailyAttempt?.phase === 'unconfirmed'
@@ -171,7 +193,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
     try {
       const page = await createRecallDaily(date, checking ? 'check' : 'create')
       setDailyAttempt(page ? null : { date, phase: 'absent' })
-      if (page && active.current && request === intent.current) await showPage(page)
+      if (page && !dailyOpen && active.current && request === intent.current) await showPage(page)
     } catch (cause) {
       setDailyAttempt({ date, phase: 'unconfirmed', issue: presentError(cause) })
     }
@@ -183,7 +205,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
     if (signal.aborted || !active.current || request !== intent.current || useAppStore.getState().recallNotebookId !== notebook.notebookId) return false
     setError(null)
     const opened = await openNotebookFile({ ...file, workface }, onSelectReference, selection?.active, blockId ? { noteId: file.noteId, blockId } : undefined, undefined, signal)
-    if (opened && active.current && useAppStore.getState().recallNotebookId === notebook.notebookId) setDirectoryOpen(false)
+    if (opened && active.current && useAppStore.getState().recallNotebookId === notebook.notebookId) setView('note')
     return opened
   }
   async function removeNotebook() {
@@ -196,7 +218,7 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   }
   async function createPage(parentNoteId: string | null = null, recover = false) {
     if (opening || (!activeNotebook && !recover)) return
-    setDirectoryOpen(false)
+    setView('note')
     const before = useAppStore.getState(); let held = before.recallZoneSelection
     setOpening(true); setError(null)
     try {
@@ -251,6 +273,13 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
   const dailyBusy = dailyPhase === 'creating' || dailyPhase === 'checking'
   const dailyButton = dailyPhase === 'creating' ? 'Creating today’s Daily…' : dailyPhase === 'checking'
     ? 'Checking this Daily…' : dailyPhase === 'unconfirmed' ? 'Check this Daily' : 'Create today’s Daily'
+  const createDailyAction = (!daily && !libraryIssue) || dailyAttempt && dailyPhase !== 'absent' ? (
+    <div className={dailyAttempt?.issue ? 'survey-error' : 'recall-daily-action'}>
+      {dailyAttempt?.issue ? <span role="status">{dailyAttempt.issue}</span> : null}
+      {dailyPhase === 'absent' ? <p role="status">The original Daily is absent. You can create today’s Daily.</p> : null}
+      <Button disabled={dailyBusy} onClick={() => void createToday()}>{dailyButton}</Button>
+    </div>
+  ) : null
   return <section ref={surfaceRef} data-knowledge-surface="recall" className="global-recall-surface" aria-label="Recall" hidden={!visible} inert={!visible} aria-hidden={!visible} data-sidebar-collapsed={sidebarCollapsed} data-navigation-stacked={navigationStacked} data-native-window-controls={nativeWindowControls} data-windowed={windowChrome ? '' : undefined} style={{ '--survey-navigation-width': `${sidebarCollapsed ? 40 : effectiveWidth}px` } as CSSProperties}>
     <NotebookCreateDialog active={visible} open={visible && createOpen} onClose={() => setCreateOpen(false)} restoreFocus={() => notebookTrigger.current?.focus()} onCreateIntent={() => { createIntent.current = intent.current }} onCreated={id => { setCreateOpen(false); if (active.current && intent.current === createIntent.current) chooseNotebook(id) }} />
     <ConfirmationDialog open={visible && deleteOpen} title="Delete notebook?" subject={deleteTarget?.name ?? ''} description={deleteTarget?.pageCount ? `${deleteTarget.pageCount} ${deleteTarget.pageCount === 1 ? 'page will' : 'pages will'} move to 随手记. Contents, page hierarchy and archived status stay intact.` : 'This empty notebook will be removed.'} confirmLabel={deletion.pending ? 'Retry deletion' : 'Delete notebook'} busy={deletion.busy} onCancel={() => setDeleteOpen(false)} onConfirm={() => void removeNotebook()} feedback={deletion.issue ? <p className="notebook-create-issue" role="status">{deletion.issue}</p> : null} />
@@ -260,9 +289,10 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
       {deletion.issue && !deleteOpen ? <div className="notebook-change-issue" role="status">{!sidebarCollapsed ? <span>Deletion of “{deleteTarget?.name}” is unconfirmed. {deletion.issue}</span> : null}<button className="note-text-button" aria-label="Check notebook deletion" onClick={() => setDeleteOpen(true)}>{sidebarCollapsed ? <ThemeStatusUnknownIcon size={15} /> : 'Check deletion'}</button></div> : null}
       <aside className="survey-tabs" aria-label="Recall items" hidden={sidebarCollapsed} inert={sidebarCollapsed}>
         <NotebookSelector active={visible && !sidebarCollapsed} triggerRef={notebookTrigger} notebooks={notebooks} selectedId={notebookId} onSelect={chooseNotebook} pending={opening} onCreate={() => setCreateOpen(true)} />
-        <div className="survey-page-list" data-notebook-view={Boolean(activeNotebook)}><NotebookNavigation notebooks={notebooks} pages={pages} selectedId={notebookId} selectedNoteId={directoryOpen ? null : noteId} onSelect={() => { setDirectoryView('tree'); setDirectoryOpen(true) }} onOpenGraph={openGraph} graphActive={directoryOpen && directoryView === 'graph'} onOpen={page => void showPage(page)} onTalk={beginTalk} query={query} onQuery={setQuery} onCreateChild={page => { setQuery(''); void createPage(page.noteId) }} onCreate={() => void createPage()} pending={opening} actions={actions} archived={archived} onArchivedChange={value => { setArchived(value); setQuery('') }} /></div>
+        {dailyPages.length > 0 ? <button type="button" className="recall-daily-tab recall-directory-home" aria-current={dailyOpen ? 'page' : undefined} onClick={openDaily}><DailyIcon size={15} /> Daily</button> : null}
+        <div className="survey-page-list" data-notebook-view={Boolean(activeNotebook)}><NotebookNavigation notebooks={notebooks} pages={pages} selectedId={notebookId} selectedNoteId={browsing ? null : noteId} onSelect={() => { setDirectoryView('tree'); setView('directory') }} onOpenGraph={openGraph} graphActive={directoryOpen && directoryView === 'graph'} onOpen={page => void showPage(page)} onTalk={beginTalk} query={query} onQuery={setQuery} onCreateChild={page => { setQuery(''); void createPage(page.noteId) }} onCreate={() => void createPage()} pending={opening} actions={actions} archived={archived} onArchivedChange={value => { setArchived(value); setQuery('') }} /></div>
       </aside>
-      {sidebarCollapsed && activeNotebook ? <div className="survey-item-actions"><button className="survey-icon-button" aria-label="Show notebook directory" onClick={() => { setDirectoryView('tree'); setDirectoryOpen(true) }}><NotebookIcon size={14} /></button><button type="button" className="survey-icon-button recall-collapsed-graph" aria-label="Notebook graph" title="Notebook graph" aria-pressed={directoryOpen && directoryView === 'graph'} onClick={openGraph}><RelationshipsIcon size={15} /></button>{actions}<button className="survey-icon-button" aria-label="New page" disabled={opening} onClick={() => void createPage()}><ThemeActionCreateNoteIcon size={14} /></button></div> : null}
+      {sidebarCollapsed && activeNotebook ? <div className="survey-item-actions">{dailyPages.length > 0 ? <button type="button" className="survey-icon-button recall-daily-tab" aria-label="Daily" title="Daily" aria-current={dailyOpen ? 'page' : undefined} onClick={openDaily}><DailyIcon size={15} /></button> : null}<button className="survey-icon-button" aria-label="Show notebook directory" onClick={() => { setDirectoryView('tree'); setView('directory') }}><NotebookIcon size={14} /></button><button type="button" className="survey-icon-button recall-collapsed-graph" aria-label="Notebook graph" title="Notebook graph" aria-pressed={directoryOpen && directoryView === 'graph'} onClick={openGraph}><RelationshipsIcon size={15} /></button>{actions}<button className="survey-icon-button" aria-label="New page" disabled={opening} onClick={() => void createPage()}><ThemeActionCreateNoteIcon size={14} /></button></div> : null}
       <SidebarResizeHandle ref={resizeHandle} className="survey-width-handle" aria-controls={sidebarId}
         aria-label="Resize Recall items" title="Drag to resize Recall items · Double-click or Enter to reset"
         hidden={sidebarCollapsed || navigationStacked} minWidth={minWidth} maxWidth={maxWidth} width={effectiveWidth} resizing={isResizing}
@@ -275,18 +305,16 @@ export const GlobalRecallSurface = memo(function GlobalRecallSurface({ windowAct
       {recoveries.length ? <p className="survey-history-recovery" role="status"><span>History update pending. Your notes are saved.</span><button disabled={recovering} onClick={() => { setRecovering(true); void retryNotebookRecoveries().catch(cause => setError(presentError(cause))).finally(() => setRecovering(false)) }}>Retry history</button></p> : null}
       {libraryIssue ? <p className="survey-relation-notice" role="status">Notebook directory is unconfirmed. Original pages are kept. <button onClick={() => void refreshNotebookLibrary().catch(() => {})}>Refresh</button><details><summary>Details</summary>{libraryIssue}</details></p> : null}
       {talkOpening !== null && talkOpening === noteId ? <p className="survey-relation-notice" role="status">Opening this Note’s discussion Launcher…</p> : null}
-      {notebookId === DEFAULT_NOTEBOOK_ID && !noteId && !selection && !archived &&
-        ((!daily && !libraryIssue) || dailyAttempt && dailyPhase !== 'absent') ?
-        <div className={dailyAttempt?.issue ? 'survey-error' : 'survey-relation-notice'}>
-          {dailyAttempt?.issue ? <span role="status">{dailyAttempt.issue}</span> : null}
-          {dailyPhase === 'absent' ? <p role="status">The original Daily is absent. You can create today’s Daily.</p> : null}
-          <Button disabled={dailyBusy} onClick={() => void createToday()}>{dailyButton}</Button>
-        </div> : null}
-      {directoryOpen && selection && noteId ? <button type="button" className="recall-return-note" onClick={() => setDirectoryOpen(false)}><ThemeObjectNoteIcon size={14} /><span>Return to note</span><small title={library?.pages[noteId]?.title}>{library?.pages[noteId]?.title}</small></button> : null}
-      <div className="recall-preserved-workbench" hidden={directoryOpen || !selection} inert={directoryOpen || !selection}>
-      {selection ? projection ? <WorkspaceWorkbench workspaceId={projection.displayWorkspaceId} projection={projection} viewOwnership="projection" viewTargets={viewTargets} onCreateTab={() => void createPage()} leadingChrome={nativeWindowControls ? <span className="survey-window-controls-inset" aria-hidden="true" /> : undefined} visible={visible && !directoryOpen} /> : <div className="workbench-zone-state" role="status"><h2>The original page is kept</h2><p>Its work surface is still restoring. Reopen this same page from its Notebook.</p><button className="note-text-button" onClick={() => noteId && library?.pages[noteId] ? void showPage(library.pages[noteId]!) : chooseNotebook(notebookId)}>Reopen page</button></div>
+      {dailyOpen ? (dailyPages[0]?.date === today.day && dailyAttempt ? createDailyAction : null)
+        : (notebookId === DEFAULT_NOTEBOOK_ID && !noteId && !selection && !archived ? createDailyAction : null)}
+      {browsing && selection && noteId ? <button type="button" className="recall-return-note" onClick={() => setView('note')}><ThemeObjectNoteIcon size={14} /><span>Return to note</span><small title={library?.pages[noteId]?.title}>{library?.pages[noteId]?.title}</small></button> : null}
+      <div className="recall-preserved-workbench" hidden={browsing || !selection} inert={browsing || !selection}>
+      {selection ? projection ? <WorkspaceWorkbench workspaceId={projection.displayWorkspaceId} projection={projection} viewOwnership="projection" viewTargets={viewTargets} onCreateTab={() => void createPage()} leadingChrome={nativeWindowControls ? <span className="survey-window-controls-inset" aria-hidden="true" /> : undefined} visible={visible && !browsing} /> : <div className="workbench-zone-state" role="status"><h2>The original page is kept</h2><p>Its work surface is still restoring. Reopen this same page from its Notebook.</p><button className="note-text-button" onClick={() => noteId && library?.pages[noteId] ? void showPage(library.pages[noteId]!) : chooseNotebook(notebookId)}>Reopen page</button></div>
         : null}</div>
-      {directoryOpen || !selection ? activeNotebook ? <NoteFileLinkContext.Provider value={openAttachment}><NotebookHome active={visible} view={directoryView} onViewChange={setDirectoryView} query={query} onQuery={sidebarCollapsed ? setQuery : undefined} navigationVisible={!sidebarCollapsed} archived={archived} onArchivedChange={sidebarCollapsed ? value => { setArchived(value); setQuery('') } : undefined} notebook={activeNotebook} pages={notebookPages} pending={opening} onCreate={() => void createPage()} onOpen={(page, blockId) => void showPage(page, blockId)} onOpenFile={showFile} onTalk={beginTalk} /></NoteFileLinkContext.Provider>
+      {dailyOpen ? <NoteFileLinkContext.Provider value={openDailyAttachment}><DailyRecallStream active={visible} today={today.day} pages={dailyPages}
+        todayAction={createDailyAction ?? (daily ? <p className="recall-daily-status">Today’s Daily is outside this journal. It remains in its Notebook.</p> : null)}
+        onOpenPage={showPage} /></NoteFileLinkContext.Provider> : null}
+      {!dailyOpen && (directoryOpen || !selection) ? activeNotebook ? <NoteFileLinkContext.Provider value={openAttachment}><NotebookHome active={visible} view={directoryView} onViewChange={setDirectoryView} query={query} onQuery={sidebarCollapsed ? setQuery : undefined} navigationVisible={!sidebarCollapsed} archived={archived} onArchivedChange={sidebarCollapsed ? value => { setArchived(value); setQuery('') } : undefined} notebook={activeNotebook} pages={notebookPages} pending={opening} onCreate={() => void createPage()} onOpen={(page, blockId) => void showPage(page, blockId)} onOpenFile={showFile} onTalk={beginTalk} /></NoteFileLinkContext.Provider>
           : <div className="recall-directory-state" role="status"><NotebookIcon size={24} strokeWidth={1.4} /><h2>{notebookId ? 'Your Notebook selection is kept' : 'Loading your Notebook'}</h2><p>{notebookId ? 'This Notebook is not confirmed in the current directory. Refresh or choose another Notebook above; original pages and work remain available.' : 'Your pages will appear when the directory is confirmed.'}</p><button className="note-text-button" onClick={() => void refreshNotebookLibrary().catch(() => {})}>Refresh notebooks</button></div> : null}
     </div></div>
     <TopicKnowledgeCapture target={capture} onClose={() => setCapture(null)} onSaved={entry => {
