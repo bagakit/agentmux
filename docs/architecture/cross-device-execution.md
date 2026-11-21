@@ -15,6 +15,12 @@ Host 配置说明怎样找到某个 Runtime。执行路径与观察者到两端�
 
 采用 Relay 的路径在每一跳记录该跳的传输类型和原目标，由出站 Core 持有保存的边。出站 Core 通过现有端到端加密 RPC 连接目标设备，接收 Core 再用既有 Host 路由权限检查原始 actor、当前委托方和业务范围。目标公钥与设备准入、业务授权分别核对。撤销授权或删除边只影响相关路径和读取，保留原对象与已接纳操作。配置命令见 [route](../../packages/core/guides/modules/route.md)。
 
+## 同群成员的原 Base
+
+[彼方 Mote 同群](../design/behavior/motes-and-coordination.md#会话列表组织与彼方-mote)沿原 Group owner 的 Group store 保存公开消息、成员资格和待交付输入。Group 成员身份带原 Runtime 和 Space。用户选择已采纳的 HostRoute 后，原 Base 仍须为原 actor 和目的地授予群成员动作。已批准的邀请绑定原 actor、群、成员代次和路由，授权上下文留在其原 owner。
+
+Group store 在同一个写序中检查成员资格和首次记录准确输入，保留其操作、原输入参考及原内容摘要。HostRoute 用原 Runtime 签名传递这项操作，原 Base 核对准确成员和输入后才接入本机 Core 的 Input Journal。原 Base 负责原 Thread、Run、Native Input 回执及自己的即时撤权，并将必要的回执信息返回群 owner。崩溃、断链和丢失确认沿原操作核对。成员后续变更时，历史回执沿原来保存的动作与路由读回。
+
 ## 从启动到工具返回
 
 ```mermaid

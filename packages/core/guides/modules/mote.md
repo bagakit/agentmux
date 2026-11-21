@@ -105,6 +105,12 @@ leave from their own Thread. Use the revision returned by `inspect` for changes.
 A version conflict means the change was refused. Read the current Group before
 confirming a new change. After an unknown result, keep the same request.
 
+A person can invite a linked Mote using `members add` and an entry
+`{reference:{runtimeId,spaceId},routeId}`. Use an adopted route whose original
+Base has granted Group member access to that person. Use the qualified `moteId`
+returned by Group inspect for recipients. The public Group and original member
+input keep their IDs during a Base disconnect.
+
 Use `file list` and `file read` with your original addressed inputOperationId
 to read within the currently bound Topic. The Group keeps its previous messages,
 Thread and accepted receipts after a member leaves or is removed. Retrieval of
