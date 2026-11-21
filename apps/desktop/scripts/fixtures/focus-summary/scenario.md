@@ -1,0 +1,9 @@
+# Focus card scan and motion
+
+[Focus card behavior](../../../../../docs/design/behavior/focus-context.md#卡片内容预览与-agent-操作) and [Focus presentation](../../../../../docs/design/presentation/focus-context.md#卡片预览与状态) define the expected scan and recovery path.
+
+Bundle `entry.mjs` with the Desktop Renderer and its styles. Launch `main.cjs` in private Electron with the compiled HTML, private user-data root and screenshot output directory. The scene uses the actual Focus surface, store, card, placement, preview and theme with typed preview data. It retains an old excerpt on an interrupted card, differentiates a running Agent with activity unknown, shows a known Working card, and exercises long titles and a remote card with a Goal link.
+
+The capture checks the original card and keyboard preview in both themes and widths. It records the running writing-pen and preview entrance frames, verifies that the hidden surface stops the pen, and emulates reduced motion. Selecting the original card keeps the Session, Run and draft references and records zero control calls. The capture does not prove native execution, semantic resume or installation.
+
+`node apps/desktop/scripts/verify-focus-summary.mjs` separately checks the real card consumers and makes removal of the timestamp, explanation rule, retained excerpt or original selection fail in tests.

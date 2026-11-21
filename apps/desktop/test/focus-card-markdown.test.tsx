@@ -42,7 +42,7 @@ it.each(['Focus', 'Workspace'] as const)('%s renders actual bounded recap throug
   expect(excerpt.textContent).not.toMatch(/\*\*|###|\]\(https/)
   expect(excerpt.querySelectorAll('button,a,input,img,table,pre')).toHaveLength(0)
   expect(card.querySelectorAll('button')).toHaveLength(0)
-  expect(card.querySelector('.focus-context__activity')?.textContent).toBe(h.card.detail)
+  expect(card.querySelector('.focus-context__activity')).toBeNull()
   expect(card.querySelector<HTMLElement>('.focus-context__state')!.title).toContain('No current work signal has been received')
   expect(card.getAttribute('aria-label')).toContain('Activity not confirmed')
   expect(card.getAttribute('aria-label')).toContain('Prompt readiness ready')
@@ -87,7 +87,8 @@ it.each(['waiting', 'error', 'disconnected', 'disconnected-without-detail', 'int
   await dom.render(<FocusContextRow context={c} selected={false} onSelect={select} />)
   expect(c.detailKind).toBe('service')
   const card = dom.container.querySelector('.focus-context')!
-  expect(card.querySelector('.focus-context__detail')!.textContent).toContain(c.detail)
+  if (kind === 'interrupted') expect(card.querySelector('.focus-context__recovery-route')?.textContent).toContain('Open session')
+  else expect(card.querySelector('.focus-context__detail')!.textContent).toContain(c.detail)
   expect(card.querySelector('.focus-state-mark svg')).not.toBeNull()
   expect(card.getAttribute('aria-label')).toContain(c.detail)
 })

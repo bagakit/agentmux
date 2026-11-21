@@ -6,20 +6,22 @@ import { spawnSync } from 'node:child_process'
 import { verifyRendererSourceMutations } from './lib/verify-renderer-source-mutations.mjs'
 
 const root = resolve(import.meta.dirname, '../../..')
-const evidence = join(root, '.bagakit/feature-tracker/plans/ui-process-status-summary/focus-summary')
+const evidence = join(root, '.local/focus-card-scan/mutations')
 await mkdir(evidence, { recursive: true })
 const content = 'apps/desktop/src/renderer/src/components/AgentContextContent.tsx'
 const row = 'apps/desktop/src/renderer/src/components/FocusContextRow.tsx'
-const tests = ['apps/desktop/test/focus-summary.test.tsx', 'apps/desktop/test/focus-card-markdown.test.tsx', 'apps/desktop/test/focus-service-recap.test.tsx']
-const css = 'apps/desktop/src/renderer/src/styles/focus.css'
+const tests = ['apps/desktop/test/focus-summary.test.tsx', 'apps/desktop/test/focus-card-markdown.test.tsx']
+const css = 'apps/desktop/src/renderer/src/styles/focus-context.css'
 const name = 'focus-summary-' + globalThis.crypto.randomUUID()
 const mutations = [
   { label: 'interrupted-loses-held-excerpt', file: content,
-    before: " || presentation === 'card' && context.processState === 'interrupted'", after: '' },
-  { label: 'unknown-reason-hidden-behind-status', file: content,
-    before: " || presentation === 'card' && context.detailKind === 'observation'", after: '' },
+    before: "const recap = context.bucket !== 'attention' ? context.recap : null", after: "const recap = context.bucket !== 'attention' && context.processState !== 'interrupted' ? context.recap : null" },
+  { label: 'unknown-diagnostic-crowds-excerpt', file: content,
+    before: ' && !quietObservation && showsActivity(context, presentation)', after: ' && showsActivity(context, presentation)' },
+  { label: 'activity-clock-lost', file: row,
+    before: 'activityAt={context.lastActivityAt}', after: 'activityAt={null}' },
   { label: 'same-name-selects-another-Agent', file: row,
-    before: 'onSelect(context.id)', after: "onSelect('summary-first')" }
+    before: 'hover.close(); onSelect(context.id)', after: "hover.close(); onSelect('summary-first')" }
 ]
 const fixtureInputs = ['test/fixture-values.mjs', 'apps/desktop/scripts/lib/fixture-values.mjs',
   'apps/desktop/test/helpers/composer-dom-fixture.tsx', 'apps/desktop/test/helpers/client-ui-render.tsx', 'apps/desktop/test/helpers/agent-information-root.tsx']
@@ -43,6 +45,6 @@ const sourceFiles = [content, row, css, ...tests]
 const inputs = Object.fromEntries(await Promise.all(sourceFiles.map(async file => [file, createHash('sha256').update(await readFile(join(root, file))).digest('hex')])))
 const qualification = join(evidence, 'qualification.json')
 await writeFile(qualification, JSON.stringify({ schema: 'agentmux.focus-summary-qualification.v1', passed: true, inputs, callers, mutationReceipt,
-  verified: ['original interrupted excerpt with separate cause', 'visible unconfirmed activity explanation', 'unknown Run stays unknown', 'same-name exact target selection', 'original keyboard reader keeps complete reason', 'related-only Global card bodies and recap cost'],
-  boundary: 'Actual Focus row/content/projection and window reader, plus actual Global card body/cost consumer. Avatar paint and native transport are controlled in tests. Capture and independent visual review are separate; no user Run or installation.' }, null, 2) + '\n')
+  verified: ['original interrupted excerpt with a short recovery route', 'unconfirmed activity explanation available without crowding the excerpt', 'activity and interaction clocks in one slot', 'unknown Run stays unknown', 'same-name exact target selection', 'original keyboard reader keeps complete reason'],
+  boundary: 'Actual Focus row/content/projection and window reader. Avatar paint and native transport are controlled in tests. Capture and independent visual review are separate; no user Run or installation.' }, null, 2) + '\n')
 console.log(JSON.stringify({ passed: true, qualification, mutations: proof.cases.length }))

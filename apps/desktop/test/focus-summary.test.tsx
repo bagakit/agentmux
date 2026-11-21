@@ -25,7 +25,7 @@ function facts(id: string, interrupted = false) {
 const card = (id: string) => dom.container.querySelector<HTMLButtonElement>(`button.focus-context[data-session-id="${id}"]`)!
 beforeEach(() => { select.mockClear() })
 
-it('keeps the original historical excerpt beside a known interrupted Run and its direct service cause', async () => {
+it('keeps the historical excerpt, exact time and a short route back to the interrupted session', async () => {
   const f = facts('interrupted-summary', true), reads = vi.spyOn(api.sessions, 'historyPage')
   useAppStore.setState({ sessions: [f.session], timelines: { [f.session.id]: f.timeline } })
   const before = useAppStore.getState()
@@ -33,23 +33,42 @@ it('keeps the original historical excerpt beside a known interrupted Run and its
   const node = card(f.session.id)
   expect(node.querySelector('.focus-context__recap')?.textContent).toBe(reply + ' ' + f.session.id)
   expect(node.querySelector('.focus-context__recap')?.getAttribute('title')).toContain('Last reply observation')
-  expect(node.querySelector('.focus-context__activity')?.textContent).toContain(reason)
+  expect(node.querySelector('.focus-context__activity')).toBeNull()
+  expect(node.querySelector('.focus-context__recovery-route')?.textContent).toContain('Open session')
+  const time = node.querySelector<HTMLTimeElement>('.focus-context__scan-meta time')
+  expect(time?.dateTime).toBe(new Date(f.timeline.items[0]!.updatedAt).toISOString())
+  expect(time?.title).toContain('Last activity')
+  expect(node.querySelector('.focus-context__identity time')).toBeNull()
   expect(node.querySelector('[data-focus-state-icon]')?.getAttribute('data-focus-state-icon')).toBe('interrupted')
   expect(node.getAttribute('aria-label')).toContain(reason)
   expect(reads).not.toHaveBeenCalled(); expect(select).not.toHaveBeenCalled()
   for (const key of ['sessions', 'timelines', 'agentComposerDrafts', 'agentFocus'] as const) expect(useAppStore.getState()[key]).toBe(before[key])
 })
 
-it('keeps the actual unconfirmed activity explanation readable beside an old excerpt', async () => {
+it('unclutters an old excerpt while keeping the actual unconfirmed activity explanation available', async () => {
   const f = facts('unknown-summary')
   expect(f.context.detailKind).toBe('observation')
   useAppStore.setState({ sessions: [f.session], timelines: { [f.session.id]: f.timeline } })
   await dom.render(<FocusContextRow context={f.context} selected={false} onSelect={select} />)
   expect(card(f.session.id).querySelector('.focus-context__recap')?.textContent).toContain(reply)
-  expect(card(f.session.id).querySelector('.focus-context__activity')?.textContent).toBe(f.context.detail)
+  expect(card(f.session.id).querySelector('.focus-context__activity')).toBeNull()
+  expect(card(f.session.id).querySelector('.focus-context__state')?.getAttribute('title')).toBe(f.context.detail)
+  expect(card(f.session.id).getAttribute('aria-label')).toContain(f.context.detail)
   expect(card(f.session.id).querySelector('.focus-context__state small')?.textContent).toBe(f.context.stateLabel)
   expect(card(f.session.id).querySelector('[data-focus-state-icon="unknown"]')).not.toBeNull()
   expect(card(f.session.id).querySelector('[data-icon-animation="work"]')).toBeNull()
+})
+
+it('keeps one labelled time slot and leaves it empty without known evidence', async () => {
+  const f = facts('clock-summary'), interactionAt = Date.now() - 12 * 60_000
+  await dom.render(<FocusContextRow context={f.context} interactionAt={interactionAt} selected={false} onSelect={select} />)
+  const node = card(f.session.id)
+  const times = node.querySelectorAll<HTMLTimeElement>('time')
+  expect(times).toHaveLength(1)
+  expect(times[0]!.title).toContain('Last interaction')
+  expect(times[0]!.dateTime).toBe(new Date(interactionAt).toISOString())
+  await dom.render(<FocusContextRow context={{ ...f.context, lastActivityAt: null }} selected={false} onSelect={select} />)
+  expect(card(f.session.id).querySelector('time')).toBeNull()
 })
 
 it('keeps an unknown Run honest without replacing the necessary cause by a repeated short status', async () => {
@@ -57,8 +76,9 @@ it('keeps an unknown Run honest without replacing the necessary cause by a repea
   f.session.runUnobserved = true
   const context = agentContextForSession(f.session, f.timeline, '原任务', composerConfig.workspaces[0], null)
   await dom.render(<FocusContextRow context={context} selected={false} onSelect={select} />)
-  expect(card(f.session.id).querySelector('.focus-context__recap')).toBeNull()
-  expect(card(f.session.id).querySelector('.focus-context__detail')?.textContent).toBe(context.detail)
+  expect(card(f.session.id).querySelector('.focus-context__recap')?.textContent).toContain(reply)
+  expect(card(f.session.id).querySelector('.focus-context__activity')?.textContent).toBe(context.detail)
+  expect(card(f.session.id).querySelector('.focus-context__recovery-route')).toBeNull()
   expect(card(f.session.id).querySelector('[data-focus-state-icon="unknown"]')).not.toBeNull()
 })
 
