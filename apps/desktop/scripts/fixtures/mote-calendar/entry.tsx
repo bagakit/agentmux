@@ -170,6 +170,10 @@ if (subscriptionProof) {
         defaultTiming: { everyMs: day }, reference: { pluginId: 'agentmux.builtins', version: '1.0.0', scheduleId: 'daily-work-plan', digest: '5'.repeat(64) } },
       { title: 'Weekly work review', description: 'Review outcomes and open commitments.', source: 'official',
         defaultTiming: { everyMs: day * 7 }, reference: { pluginId: 'agentmux.builtins', version: '1.0.0', scheduleId: 'weekly-work-review', digest: '6'.repeat(64) } },
+      { title: 'Commitment follow-up', description: 'Find confirmed promises that are due, blocked, or awaiting a decision.', source: 'official', category: 'general',
+        defaultTiming: { everyMs: day }, reference: { pluginId: 'agentmux.builtins', version: '1.0.0', scheduleId: 'commitment-review', digest: '8'.repeat(64) } },
+      { title: 'Goal progress check', description: 'Review active AgentMux Goals for stalled work and decisions that need attention.', source: 'official', category: 'agentmux',
+        defaultTiming: { everyMs: day }, reference: { pluginId: 'agentmux.builtins', version: '1.0.0', scheduleId: 'goal-progress-review', digest: '9'.repeat(64) } },
       { title: 'Research checkpoint', description: 'Find research worth revisiting next week.', source: 'third-party',
         defaultTiming: { everyMs: day * 7 }, reference: { pluginId: 'example.research', version: '2.0.1', scheduleId: 'checkpoint', digest: '7'.repeat(64) } }
     ]

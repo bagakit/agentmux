@@ -112,7 +112,7 @@ app.whenReady().then(async () => {
     if (subscriptionProof) {
       const subscribe = control('.mote-calendar__subscribe-tools button', 'Subscribe')
 
-      const sources = '.schedule-subscription-dialog__sources button'
+      const categories = '.schedule-subscription-dialog__categories button'
       const subscriptions = control('.mote-calendar__subscribe-tools button', 'Subscriptions')
       const choose = locator('[aria-label="Subscribe to DreamingRSI"]')
       const picker = locator('.schedule-subscription-dialog')
@@ -132,10 +132,18 @@ app.whenReady().then(async () => {
       await win.webContents.removeInsertedCSS(slowMotion)
       await settleMotion()
       await capture('subscriptions-catalog-wide')
-      await click(control(sources, 'Third-party'))
-      await waitFor(`!${choose} && !!${locator('[aria-label="Subscribe to Research checkpoint"]')}`, 'third-party definitions only')
-      await click(control(sources, 'All'))
-      await waitFor(`!!${choose}`, 'all schedule sources')
+      const audit = locator('[aria-label="Subscribe to Goal progress check"]')
+      const scenario = locator('[aria-label="Subscribe to Research checkpoint"]')
+      await click(control(categories, 'AgentMux'))
+      await waitFor('!' + choose + ' && !!' + audit + ' && !' + scenario, 'AgentMux schedules only')
+      await capture('subscriptions-catalog-agentmux')
+      await click(control(categories, 'Scenarios'))
+      await waitFor('!' + choose + ' && !' + audit + ' && !!' + scenario, 'external scenario definitions only')
+      await capture('subscriptions-catalog-scenarios')
+      await click(control(categories, 'General'))
+      await waitFor('!!' + choose + ' && !' + audit + ' && !' + scenario, 'general schedules only')
+      await click(control(categories, 'All'))
+      await waitFor('!!' + choose + ' && !!' + audit + ' && !!' + scenario, 'all schedule categories')
       const options = locator('[aria-label="Options for DreamingRSI"]')
       await click(options)
       const form = locator('.schedule-subscription-dialog__options')

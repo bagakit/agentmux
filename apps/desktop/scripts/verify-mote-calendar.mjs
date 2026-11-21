@@ -39,7 +39,7 @@ export async function verifyMoteCalendar(subject = 'all') {
       ...(mutation ? { AGENT_SCHEDULE_MUTANT_OWNER: join(root, mutation.file), AGENT_SCHEDULE_MUTANT_COPY: mutation.copy } : {}) }
     let code = 0, output = ''
     const filter = mutation?.filter ?? (subscriptions ?
-      'subscribes from the real Calendar|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|retries the same one-click subscription' : '') : null)
+      'subscribes from the real Calendar|filters the real Host schedule catalog by purpose|date and hour keep confirmed ended input' + (results ? '|reads a cancelled subscription result' : '') + (moteThreads ? '|chosen Thread policy|Ideas keeps an edited|opens the latest exact scheduled Thread|customizes the subscription inline|retries the same one-click subscription' : '') : null)
     try { const result = await run(process.execPath, [join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', config, '--reporter=json', '--outputFile', reportPath,
       'test/mote-calendar.test.tsx', ...(subscriptions ? [] : ['test/mote-calendar-related-cost.test.tsx', 'test/calendar-schedule-control.test.tsx', 'test/continuous-progress-panel.test.tsx']),
       ...(filter ? ['-t', filter] : [])], { cwd: root, env, timeout: 180000, maxBuffer: 8 * 1024 * 1024 }); output = result.stdout + result.stderr }
@@ -83,6 +83,9 @@ export async function verifyMoteCalendar(subject = 'all') {
     from: "thread: form.thread ?? 'reuse'", to: "thread: 'reuse'", filter: 'a date shortcut preserves an explicitly chosen Thread policy' })
   if (moteThreads) changes.push({ file: component('ScheduleSubscriptionDialog'), name: 'disconnect-direct-subscribe',
     from: 'onClick={() => void subscribe(entry)}', to: 'onClick={() => saveDraft({ ...defaults, selected: entry })}', filter: subscriptionFilter })
+  if (subscriptions) changes.push({ file: component('ScheduleSubscriptionDialog'), name: 'ignore-schedule-category',
+    from: 'definitions.filter(entry => categoryOf(entry) === value &&', to: 'definitions.filter(entry =>',
+    filter: 'filters the real Host schedule catalog by purpose' })
   if (results) changes.push({ file: component('MoteCalendarEvents'), name: 'replace-original-result-operation',
     from: 'inputOperationId: receipt.operationId', to: 'inputOperationId: "another-original-input"',
     filter: 'reads a cancelled subscription result' })

@@ -184,6 +184,24 @@ describe('Mote calendar original schedule consumer', () => {
     expect(fixture!.manager.list()[0]?.loopId).toBe(record!.loopId)
   })
 
+  it('filters the real Host schedule catalog by purpose', async () => {
+    await owner([])
+    await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
+    await button('Subscribe')
+    const dialog = () => document.body.querySelector<HTMLElement>('.schedule-subscription-dialog')!
+    const subscribe = (title: string) => dialog()?.querySelector('[aria-label="Subscribe to ' + title + '"]')
+    await vi.waitFor(() => expect(subscribe('Goal progress check')).toBeTruthy())
+    const filter = (label: string) => [...dialog().querySelectorAll<HTMLButtonElement>('[aria-label="Schedule category"] button')]
+      .find(control => control.textContent === label)!
+    await act(async () => { filter('AgentMux').click() })
+    expect(subscribe('Goal progress check')).not.toBeNull()
+    expect(subscribe('DreamingRSI')).toBeNull()
+    await act(async () => { filter('General').click() })
+    expect(subscribe('DreamingRSI')).not.toBeNull()
+    expect(subscribe('Goal progress check')).toBeNull()
+    expect(fixture!.manager.list()).toHaveLength(0)
+  })
+
   it('customizes the subscription inline and saves the exact timing and Thread policy', async () => {
     await owner([])
     await dom.render(<MoteCalendar scope={scope} reference={reference} active />)
