@@ -550,14 +550,16 @@ it('opens the Goal card context menu and copies its original link without select
   expect(card.querySelector('[data-ticket-state="waiting"]')).not.toBeNull()
 })
 
-it('Goal freshness keeps stale work visible and pages old finished records', async () => {
+it('Goal freshness shows the original key times, keeps stale work visible and pages old finished records', async () => {
   const now = Date.now(), day = 86_400_000
   const archived = Array.from({ length: 21 }, (_, index) => `older-${index}`)
   const clock = vi.spyOn(Date, 'now').mockReturnValue(now - 40 * day)
   try {
     await seedStoredDemand(owner, { id: 'stale-active', title: 'Stale active', status: 'in_progress' })
     await seedStoredDemand(owner, { id: 'unverified', title: 'Still needs review', status: 'done' })
+    clock.mockReturnValue(now - 45 * day)
     await seedStoredDemand(owner, { id: 'older-0', title: 'An accepted delivery', status: 'in_progress' })
+    clock.mockReturnValue(now - 40 * day)
     await owner.proposeAlignment('older-0', proposal)
     await owner.confirmAlignment('older-0', 1)
     const saved = await owner.proposeGrounding('older-0', report())
@@ -566,6 +568,7 @@ it('Goal freshness keeps stale work visible and pages old finished records', asy
     clock.mockReturnValue(now - 10 * day)
     await seedStoredDemand(owner, { id: 'aging-active', title: 'Aging active', status: 'backlog' })
   } finally { clock.mockRestore() }
+  await owner.update('stale-active', { title: 'Old goal with a recent edit' })
   await seedStoredDemand(owner, { id: 'recent-done', title: 'Recently finished', status: 'done' })
   const ids = ['stale-active', 'aging-active', 'recent-done', 'unverified', ...archived]
   await Promise.all(ids.map(id => useAppStore.getState().refreshDemand(id)))
@@ -574,6 +577,19 @@ it('Goal freshness keeps stale work visible and pages old finished records', asy
   expect(container.querySelector('[data-demand-id="stale-active"]')?.getAttribute('data-goal-freshness')).toBe('stale')
   expect(container.querySelector('[data-demand-id="aging-active"]')?.getAttribute('data-goal-freshness')).toBe('aging')
   expect(container.querySelector('[data-demand-id="recent-done"]')?.getAttribute('data-goal-freshness')).toBe('fresh')
+  const row = (id: string) => container.querySelector<HTMLElement>(`[data-demand-id="${id}"]`)!
+  const stamp = (id: string) => row(id).querySelector('.goal-freshness-stamp')!
+  const iso = (at: number) => new Date(at).toISOString()
+  expect(stamp('stale-active').textContent).toContain('Stale Created')
+  expect(stamp('stale-active').querySelector('time')?.dateTime).toBe(iso(now - 40 * day))
+  expect(stamp('recent-done').textContent).toContain('Fresh Created')
+  expect(row('aging-active').getAttribute('aria-describedby')).toContain(stamp('aging-active').id)
+  await act(async () => row('aging-active').click())
+  const banner = () => container.querySelector('.goal-freshness-banner')!
+  expect(banner().getAttribute('data-goal-freshness')).toBe('aging')
+  expect([...banner().querySelectorAll('dt')].map(node => node.textContent)).toEqual(['Created', 'Stale on'])
+  expect([...banner().querySelectorAll('time')].map(node => node.dateTime)).toEqual([iso(now - 10 * day), iso(now + 20 * day)])
+  await click('Back to goals', false)
   expect(container.querySelector('.goals-board [data-demand-id="unverified"]')?.textContent).toContain('No verification report')
   expect(container.querySelectorAll('.goals-history [data-demand-id]')).toHaveLength(0)
   const list = container.querySelector('.goals-collection')!
@@ -582,14 +598,22 @@ it('Goal freshness keeps stale work visible and pages old finished records', asy
   expect(container.querySelectorAll('.goals-history [data-demand-id]')).toHaveLength(20)
   await click('Load more history', false)
   expect(container.querySelectorAll('.goals-history [data-demand-id]')).toHaveLength(21)
-  const old = container.querySelector<HTMLElement>('[data-demand-id="older-0"]')!
-  await act(async () => old.click())
-  expect(container.querySelector('.goal-freshness-banner')?.textContent).toContain('In history')
-  expect((await owner.get('older-0'))?.status).toBe('done')
+  const acceptedGoal = (await owner.get('older-0'))!
+  expect(acceptedGoal.updatedAt).toBeGreaterThan(acceptedGoal.createdAt)
+  expect(stamp('older-0').textContent).toContain('Last saved')
+  expect(stamp('older-0').querySelector('time')?.dateTime).toBe(iso(acceptedGoal.updatedAt))
+  await act(async () => row('older-0').click())
+  expect(banner().textContent).toContain('In history')
+  expect([...banner().querySelectorAll('dt')].map(node => node.textContent)).toEqual(['Last saved', 'History since'])
+  expect([...banner().querySelectorAll('time')].map(node => node.dateTime)).toEqual([iso(acceptedGoal.updatedAt), iso(acceptedGoal.updatedAt + 30 * day)])
+  expect(acceptedGoal.status).toBe('done')
   expect((await owner.get('stale-active'))?.status).toBe('in_progress')
   const complex = { status: 'in_progress' as const, createdAt: now - 32 * day, updatedAt: now,
     planState: { revision: 1, done: 0, total: 4, nodes: [], next: [] } }
   const fixed = { agingDays: 7, staleDays: 30, historyDays: 30, daysPerDoubling: 0 }
   expect(goalFreshness(complex, fixed, now).stage).toBe('stale')
-  expect(goalFreshness(complex, { ...fixed, daysPerDoubling: 2 }, now)).toMatchObject({ stage: 'aging', nextAt: now + 2 * day })
+  expect(goalFreshness(complex, { ...fixed, daysPerDoubling: 2 }, now)).toMatchObject({ stage: 'aging', threshold: { stage: 'stale', at: now + 2 * day, reached: false } })
+  expect(goalFreshness({ ...complex, status: 'cancelled' }, { ...fixed, historyDays: 7 }, now)).toMatchObject({
+    stage: 'fresh', threshold: { stage: 'history', at: now + 7 * day, reached: false }
+  })
 })
