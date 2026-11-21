@@ -48,3 +48,14 @@ it('takes the clearer side of an overlapping card when text occupies the other s
   expect(throughCard.length).toBeGreaterThan(20)
   expect(Math.max(...throughCard.map(point => point.y))).toBeLessThan(text.top)
 })
+
+it('adds the arrow to the incoming badge from below when its right edge is clipped', () => {
+  const pane = box(0, 0, 660, 230)
+  const source = box(8, 14, 202, 86), target = box(474, 80, 658, 152)
+  const anchors = { outgoing: box(182, 65, 194, 77), incoming: box(638, 131, 650, 143), outgoingAtRight: false }
+  const path = focusCardLinkPath(source, target, pane, pane, [], [], anchors)
+  const tokens = path?.split(' ')
+  expect(tokens?.slice(0, 3)).toEqual(['M', '188', '86'])
+  expect(tokens?.slice(-2)).toEqual(['644', '152'])
+  expect(path?.match(/[MCL]/g)?.at(-1)).toBe('C')
+})

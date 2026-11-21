@@ -14,9 +14,22 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   const hasLine = (from, to) => lines().then(edges => edges.some(edge => edge.from === from && edge.to === to))
   const routeCollisions = () => read(`(() => {
       const board = document.querySelector(${JSON.stringify(view)})
-      const boxes = [...board.querySelectorAll('[data-focus-scan-card] .focus-context__copy, .focus-context-group__bucket, .focus-topic-section')].map(element => ({
-        bounds: element.getBoundingClientRect(), label: element.closest('[data-focus-card-key]')?.dataset.focusPresentationSession ?? element.textContent.trim(),
-      }))
+      const boxes = [...board.querySelectorAll('[data-focus-scan-card] .focus-context__copy, .focus-context-group__bucket, .focus-topic-section')].flatMap(element => {
+        const label = element.closest('[data-focus-card-key]')?.dataset.focusPresentationSession ?? element.textContent.trim()
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT), range = document.createRange()
+        const rects = []
+        while (walker.nextNode()) {
+          if (!walker.currentNode.textContent.trim()) continue
+          range.selectNodeContents(walker.currentNode)
+          const clip = walker.currentNode.parentElement.getBoundingClientRect()
+          for (const ink of range.getClientRects()) {
+            const left = Math.max(clip.left, ink.left), top = Math.max(clip.top, ink.top)
+            const right = Math.min(clip.right, ink.right), bottom = Math.min(clip.bottom, ink.bottom)
+            if (right > left && bottom > top) rects.push({ bounds: new DOMRect(left, top, right - left, bottom - top), label })
+          }
+        }
+        return rects
+      })
       return [...document.querySelectorAll('.focus-creation-line')].flatMap(line => {
         const origin = line.ownerSVGElement.getBoundingClientRect()
         const length = line.getTotalLength()
@@ -37,15 +50,29 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
       const tip = line.getPointAtLength(length), before = line.getPointAtLength(length - .4)
       const origin = line.ownerSVGElement.getBoundingClientRect()
       const target = [...document.querySelectorAll('[data-focus-card-key]')].find(card => card.dataset.focusCardKey === line.dataset.focusCreationTo)
+      const source = [...document.querySelectorAll('[data-focus-card-key]')].find(card => card.dataset.focusCardKey === line.dataset.focusCreationFrom)
+      const incoming = target?.querySelector('[data-focus-creation-port="incoming"]')?.getBoundingClientRect()
+      const outgoing = source?.querySelector('[data-focus-creation-port="outgoing"]')?.getBoundingClientRect()
       const box = target?.getBoundingClientRect(), x = tip.x + origin.left, y = tip.y + origin.top
       const dx = tip.x - before.x, dy = tip.y - before.y
-      const sides = box && [[Math.abs(x - box.left), dx], [Math.abs(x - box.right), -dx], [Math.abs(y - box.top), dy], [Math.abs(y - box.bottom), -dy]]
-      const landing = sides?.sort((a, b) => a[0] - b[0])[0]
+      const start = line.getPointAtLength(0), sourceBox = source?.getBoundingClientRect()
+      const startX = start.x + origin.left, startY = start.y + origin.top
+      const scroller = line.closest('.focus-project-lanes__rows')
+      const scrollbar = scroller.scrollHeight > scroller.clientHeight && scroller.offsetWidth === scroller.clientWidth ? 7 : 0
+      const rightEdge = scroller.getBoundingClientRect().left + scroller.clientWidth - scrollbar
+      const rightRoom = rightEdge - box?.right
+      const toBadge = incoming && (rightRoom >= 4.5
+        ? Math.abs(x - box.right) < 1 && Math.abs(y - (incoming.top + incoming.height / 2)) < 1 && -dx > .32
+        : Math.abs(y - box.bottom) < 1 && Math.abs(x - (incoming.left + incoming.width / 2)) < 1 && -dy > .32)
+      const fromBadge = outgoing && (Math.abs(startY - sourceBox.bottom) < 1 && Math.abs(startX - (outgoing.left + outgoing.width / 2)) < 1 ||
+        Math.abs(startX - sourceBox.right) < 1 && Math.abs(startY - (outgoing.top + outgoing.height / 2)) < 1)
       const curved = line.getAttribute('d').match(/[MCL]/g).at(-1) === 'C'
-      return { to: line.dataset.focusCreationTo, curved, facesTarget: landing?.[0] < 1 && landing?.[1] > .32 }
+      const clearsScrollbar = Array.from({ length: 81 }, (_, i) => line.getPointAtLength(length * i / 80).x + origin.left)
+        .every(x => x < rightEdge - .5)
+      return { to: line.dataset.focusCreationTo, curved, toBadge, fromBadge, clearsScrollbar }
     })`)
-    assert.ok(approaches.length > 0 && approaches.every(approach => approach.curved && approach.facesTarget),
-      'Each visible arrow ends on a curve with a tangent aimed at the target edge: ' + JSON.stringify(approaches))
+    assert.ok(approaches.length > 0 && approaches.every(approach => approach.curved && approach.toBadge && approach.fromBadge && approach.clearsScrollbar),
+      'Each visible curve joins the outbound and inbound glyphs at the lower card edges: ' + JSON.stringify(approaches))
     assert.deepEqual(await routeCollisions(), [], 'These routes have space to leave card text and headings clear')
   }
   const key = async (value, code) => {
@@ -74,7 +101,7 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
     return { id: icon.dataset.semanticIcon, title: mark.title, ink: art.width > 0 && art.height > 0, top: mark.getBoundingClientRect().top }
   })`)
   const incomingIcon = 'object.agent-created-by', outgoingIcon = 'object.agent-created-others'
-  const scenarios = [['working', [outgoingIcon]], ['coverage', [incomingIcon, outgoingIcon]], ['audit', [incomingIcon]], ['reading', []]]
+  const scenarios = [['working', [outgoingIcon]], ['coverage', [outgoingIcon, incomingIcon]], ['audit', [incomingIcon]], ['reading', []]]
   for (const [id, expected] of scenarios) {
     const actual = await marks(id)
     assert.deepEqual(actual.map(mark => mark.id), expected, 'Cards use different creation direction glyphs for ' + id)
@@ -82,13 +109,30 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   }
   const both = await marks('coverage')
   assert.equal(both[0].top, both[1].top, 'The direction pair fits on one line')
-  assert.deepEqual(both.map(mark => mark.title), ['Created by 核对发布版本与业务数据', 'Created 1 Agent'])
+  assert.deepEqual(both.map(mark => mark.title), ['Created 1 Agent', 'Created by 核对发布版本与业务数据'])
   const description = await read(`document.querySelector(${JSON.stringify(button('coverage'))}).getAttribute('aria-description')`)
-  assert.ok(description.includes(both.map(mark => mark.title).join(' · ')), 'The card description exposes both directions in order')
+  assert.ok(description.includes(both.toReversed().map(mark => mark.title).join(' · ')), 'The card description exposes the creator and the descendants')
   result.creationMarks = scenarios
   await read('window.unifiedFocusProof.theme("dark")')
   await click(button('working'))
   await until('selected card draws both column relationships', async () => await hasLine('working', 'coverage') && await hasLine('working', 'reviews'))
+  const scrollAlignment = await read(`(() => {
+    const board = document.querySelector(${JSON.stringify(view)})
+    const source = document.querySelector(${JSON.stringify(slot('working') + ' [data-focus-creation-port="outgoing"]')})
+    const line = document.querySelector('.focus-creation-line')
+    const layer = line.ownerSVGElement, start = line.getPointAtLength(0)
+    const position = () => ({ link: layer.getBoundingClientRect().top + start.y, badge: source.getBoundingClientRect().top })
+    const before = position()
+    board.scrollTop += 32
+    const after = position()
+    return { link: after.link - before.link, badge: after.badge - before.badge }
+  })()`)
+  assert.ok(scrollAlignment.badge < -16 && Math.abs(scrollAlignment.link - scrollAlignment.badge) < 1,
+    'The curve and card share the same scroll frame before remeasurement: ' + JSON.stringify(scrollAlignment))
+  await expectReadableRoutes()
+  await capture('cards-creation-scroll.png', 'The translated card and its glyph anchors stay attached while scrolled')
+  await scrollTop()
+  await settle()
   assert.ok((await lines()).every(line => line.from === 'working' && line.start && line.end && line.dash === 'none'))
   const attentionEndpointGap = () => read(`(() => {
     const line = [...document.querySelectorAll('.focus-creation-line')].find(line => JSON.parse(line.dataset.focusCreationTo)[1] === 'permission')
@@ -140,7 +184,7 @@ module.exports = async function exerciseCreationRelations({ win, read, until, se
   const selection = await read('window.taskLayoutProof.selection()')
   const hoverPoint = await read(`(() => {
     const line = ${edge}, rect = line.ownerSVGElement.getBoundingClientRect(), length = line.getTotalLength()
-    for (const fraction of [.48, .32, .62, .24, .76]) {
+    for (const fraction of [.5, .35, .65, .2, .8, .1, .9, .04, .96]) {
       const p = line.getPointAtLength(length * fraction), x = p.x + rect.left, y = p.y + rect.top
       const target = document.elementFromPoint(x, y)
       if (target?.closest('.focus-project-lanes__rows') && !target.closest('[data-focus-card-key], button, a, .focus-context-group__bucket, .focus-project-lanes__axis')) return {x,y}
