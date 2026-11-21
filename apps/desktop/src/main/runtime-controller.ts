@@ -1,4 +1,4 @@
-import { remoteHostView } from './remote-host-view.js'
+import { remoteHostView, remoteRelayHostView } from './remote-host-view.js'
 import type { AgentMuxAgentSession } from '@agentmux/core'
 import type { DesktopContinuityControlResult, TerminalSessionSnapshot } from '../shared/contracts'
 import { projectContinuityOperation, projectDesktopRecoverySession, projectDesktopRuntimeEvent, projectSessionContinuity } from './session-continuity-display'
@@ -2866,6 +2866,11 @@ export class RuntimeController {
     }
     const client = this.configuredClient(hostId)
     return remoteHostView(client, () => this.hosts.get(hostId)?.client === client && !this.hostReconfigurationReservations.has(hostId), expectedRuntimeId)
+  }
+
+  openRemoteRelayView(edgeId: string, expectedRuntimeId: string) {
+    const client = this.configuredClient('local')
+    return remoteRelayHostView(client, () => this.hosts.get('local')?.client === client && !this.hostReconfigurationReservations.has('local'), edgeId, expectedRuntimeId)
   }
 
   async callOriginalCore<M extends AgentMuxRpcMethod>(hostId: string, method: M, params: AgentMuxRpcParams<M>,

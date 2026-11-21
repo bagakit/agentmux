@@ -1,4 +1,5 @@
 import { BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { AgentMuxError } from '@agentmux/core'
 import { randomUUID } from 'node:crypto'
 import { meshDevicePartition } from './mesh-device-partition.js'
 import { join } from 'node:path'
@@ -15,6 +16,7 @@ type DeviceOpening = { expectedRuntimeId?: string; links: string[] }
 type DeviceWindow = {
   window: BrowserWindow; loaded: Promise<RemoteViewOpeningReceipt | undefined>; documentUrl: string
   origins: string[]; explicitLink?: string; admitted?: RemoteViewOpeningReceipt
+  currentSignedReader?: () => string | undefined
 }
 type QualifiedWorkface = { record: DeviceWindow; receipt: RemoteViewOpeningReceipt }
 type DefaultOpening = {
@@ -151,7 +153,7 @@ function openDefaultDevice(device: string, opening: DeviceOpening, title: string
   return operation
 }
 
-export async function openRemoteView(runtime: Pick<RuntimeController, 'openRemoteHostView' | 'callHostRoute'>, input: unknown, directory = join(import.meta.dirname, '../mobile')): Promise<RemoteViewOpeningReceipt | undefined> {
+export async function openRemoteView(runtime: Pick<RuntimeController, 'openRemoteHostView' | 'openRemoteRelayView'>, input: unknown, directory = join(import.meta.dirname, '../mobile')): Promise<RemoteViewOpeningReceipt | undefined> {
   if (typeof input === 'string') { await openMeshDeviceWindow(input, directory); return }
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Choose a saved device in Mesh.')
   const target = input as Record<string, unknown>
@@ -176,13 +178,11 @@ export async function openRemoteView(runtime: Pick<RuntimeController, 'openRemot
       { runtime: view.runtimeId }, directory, { host: view })
   }
   if (typeof target.relayEdgeId === 'string' && expected && Object.keys(target).every(key => key === 'relayEdgeId' || key === 'expectedRuntimeId')) {
-    const local = await runtime.callHostRoute({ hostId: 'local' }, 'route.identity', {})
-    const settings = await runtime.callHostRoute({ hostId: 'local', expectedRuntimeId: local.runtimeId }, 'route.inspect', {})
-    const edge = settings.relayEdges?.find(edge => edge.edgeId === target.relayEdgeId && edge.target.runtimeId === expected)
-    if (!edge) throw new Error('This saved Relay route needs verification. Add a device access link from the original device or check the saved route.')
-    const origin = (edge.offer.relay.useTls ? 'https://' : 'http://') + edge.offer.relay.endpoint
-    await openMeshDeviceWindow(connectionOfferUrl(origin, edge.offer), directory)
-    return
+    const view = await runtime.openRemoteRelayView(target.relayEdgeId, expected)
+    const { key, access } = view.signed!
+    const inputScope = access.promptInput || access.terminalInput ? 'granted' : 'read-only'
+    return openDeviceWindow('route:' + key, view.runtimeId, 'persist:amux-remote-route-' + key,
+      { runtime: view.runtimeId, signed: inputScope }, directory, { host: view })
   }
   throw new Error('Choose a verified device connection in Mesh.')
 }
@@ -201,6 +201,8 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
   const existing = url ? windows.get(url) : undefined
   if (existing && (!device || existing.explicitLink) && !existing.window.isDestroyed()) {
     const receipt = await existing.loaded
+    if (host?.signed && existing.currentSignedReader?.() !== host.originalOwnerInstanceId)
+      throw new AgentMuxError('The original signed workface reader is reconnecting. Its window and draft are retained.', 'CONTROL_UNAVAILABLE')
     existing.window.show(); existing.window.focus()
     return receipt
   }
@@ -222,12 +224,13 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   try {
     const entry = join(directory, 'device.html')
-    host?.attach(window, entry)
+    const hostReady = host?.attach(window, entry)
     const admitted = opening ? readDeviceOpening(window, entry, opening) : Promise.resolve(undefined)
     const document = window.loadFile(entry, { hash: new URLSearchParams(input).toString() })
-    const loaded = Promise.all([document, admitted]).then(([, receipt]) => receipt)
+    const loaded = Promise.all([document, admitted, hostReady]).then(([, receipt]) => receipt)
     const links = opening?.intent.links ?? (device && url ? [url] : [])
     record = { window, loaded, documentUrl: pathToFileURL(entry).href, origins: links.map(link => new URL(link).origin),
+      ...(host?.signed ? { currentSignedReader: host.currentReader } : {}),
       ...(device && url ? { explicitLink: url } : {}) }
     if (url) windows.set(url, record)
     if (device) {
@@ -235,7 +238,7 @@ async function openDeviceWindow(url: string | undefined, title: string, partitio
       entries.add(record)
       deviceWindows.set(device, entries)
     }
-    const receipt = await observeRead(loaded, opening?.signal)
+    const receipt = await observeRead(loaded, opening?.signal ?? (hostReady ? AbortSignal.timeout(WORKFACE_OPEN_WAIT_MS) : undefined))
     if (opening && receipt) {
       opening.signal.throwIfAborted()
       const joining = opening.joinConfirmed(receipt)

@@ -38,8 +38,10 @@ try {
   const target = new URLSearchParams(location.hash.slice(1))
   const runtimeId = target.get('runtime')
   const opening = target.get('opening')
+  const signed = target.get('signed')
   const bridge = desktopHostViewBridge()
-  if (runtimeId && bridge) root.render(<DesktopHostView bridge={bridge} runtimeId={runtimeId} platform={platform} />)
+  if (runtimeId && bridge) root.render(<DesktopHostView bridge={bridge} runtimeId={runtimeId} platform={platform}
+    {...(signed === 'read-only' || signed === 'granted' ? { signed } : {})} />)
   else {
     const link = target.get('link')
     const offer = link ? parseConnectionOfferUrl(link) : undefined

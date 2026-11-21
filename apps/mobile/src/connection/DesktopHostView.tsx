@@ -9,6 +9,7 @@ import './startup.css'
 
 type Reply<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } }
 type RemoteHostViewBridge = {
+  ready(owner: AgentMuxRuntimeFence | null, token?: string, issue?: string): Promise<void>
   request(token: string, method: string, params: unknown, fence?: AgentMuxRuntimeFence): Promise<Reply<unknown>>
   subscribe(token: string, method: string, params: unknown, fence?: AgentMuxRuntimeFence): Promise<Reply<void>>
   cancel(token: string): Promise<void>
@@ -21,6 +22,7 @@ function unwrap<T>(value: Reply<T>) {
 
 function remoteHostRpc(bridge: RemoteHostViewBridge) {
   const token = () => crypto.randomUUID()
+  let eventsReader: string | undefined
   const cancel = (id: string) => { void bridge.cancel(id).catch(() => {}) }
   async function request(method: string, params: unknown, signal?: AbortSignal, fence?: AgentMuxRuntimeFence): Promise<never> {
     const id = token()
@@ -35,7 +37,10 @@ function remoteHostRpc(bridge: RemoteHostViewBridge) {
     signal?.throwIfAborted()
     return new Promise((resolve, reject) => {
       let started = false
-      const dispose = async () => { release(); signal?.removeEventListener('abort', abort); cancel(id) }
+      const dispose = async () => {
+        if (eventsReader === id) eventsReader = undefined
+        release(); signal?.removeEventListener('abort', abort); cancel(id)
+      }
       const finish = (cause?: unknown) => {
         void dispose()
         const error = cause ? Object.assign(new Error('Remote View stream closed.'), cause) : undefined
@@ -46,6 +51,7 @@ function remoteHostRpc(bridge: RemoteHostViewBridge) {
       const release = bridge.onFrame((request, kind, value) => {
         if (request !== id) return
         if (kind === 'initial') {
+          if (method === 'runtime.events') eventsReader = id
           try { handlers.onInitial(value as never); started = true; resolve({ subscriptionId: id, dispose }) }
           catch (cause) { finish(cause) }
         } else if (kind === 'event') handlers.onEvent(value as never)
@@ -59,10 +65,12 @@ function remoteHostRpc(bridge: RemoteHostViewBridge) {
   }
   const call: NonNullable<AgentMuxHostedClient['forwardRpc']> = (method, params, context, fence) =>
     request(method, params, context?.signal, fence ?? context?.runtimeFence)
-  return { request, call, subscribe }
+  return { request, call, subscribe, currentEventsReader: () => eventsReader }
 }
 
-export function DesktopHostView({ bridge, runtimeId, platform }: { bridge: RemoteHostViewBridge; runtimeId: string; platform: ClientUiPlatform }) {
+export function DesktopHostView({ bridge, runtimeId, platform, signed }: {
+  bridge: RemoteHostViewBridge; runtimeId: string; platform: ClientUiPlatform; signed?: 'read-only' | 'granted'
+}) {
   const [retry, setRetry] = useState(0)
   const [App, setApp] = useState<(typeof import('../MobileApp'))['MobileApp']>()
   const [client, setClient] = useState<AgentMuxHostedClient | null>(null)
@@ -80,12 +88,16 @@ export function DesktopHostView({ bridge, runtimeId, platform }: { bridge: Remot
       })
       if (controller.signal.aborted) { await owned.dispose(); return }
       let workfaceIssue: string | undefined
+      const connected = { state: 'connected', message: signed === 'read-only' ? 'Connected · Session input is read-only' : 'Connected to the device' } as const
       const show = (value: MobileConnection) => {
         if (!controller.signal.aborted) setConnection({ ...value, paired: true, ...(workfaceIssue && !value.issue ? { issue: workfaceIssue } : {}) })
       }
       release = owned.onEvent(event => {
         if (event.type !== 'connection-state' || event.observationOrigin.boundary !== 'consumer-core') return
-        if (event.state === 'restored') show({ state: 'connected', message: 'Connected to the device' })
+        if (event.state === 'restored') {
+          if (signed && owned) void bridge.ready(owned.runtimeOwnerIdentity(), rpc.currentEventsReader()).catch(() => {})
+          show(connected)
+        }
         else show({ state: event.state === 'unrecoverable' ? 'unavailable' : 'disconnected', message: 'The saved device connection is unavailable.',
           ...(event.diagnostic ? { issue: event.diagnostic.code + ' · ' + event.diagnostic.message } : {}) })
       })
@@ -95,16 +107,20 @@ export function DesktopHostView({ bridge, runtimeId, platform }: { bridge: Remot
       setClient(owned)
       setApp(() => module.MobileApp)
       await owned.connect()
-      show({ state: 'connected', message: 'Connected to the device' })
+      if (signed) await bridge.ready(owned.runtimeOwnerIdentity(), rpc.currentEventsReader())
+      show(connected)
     }
     setClient(null)
     setConnection({ state: 'connecting', message: 'Opening Remote View…' })
     void connect().catch(cause => {
-      if (!controller.signal.aborted) setConnection({ state: 'unavailable', message: 'The saved device connection is unavailable.',
-        issue: cause instanceof Error ? cause.message : String(cause) })
+      if (!controller.signal.aborted) {
+        const issue = cause instanceof Error ? cause.message : String(cause)
+        if (signed) void bridge.ready(null, undefined, issue).catch(() => {})
+        setConnection({ state: 'unavailable', message: 'The saved device connection is unavailable.', issue })
+      }
     })
     return () => { controller.abort(); release?.(); void owned?.dispose() }
-  }, [bridge, platform, retry, runtimeId])
+  }, [bridge, platform, retry, runtimeId, signed])
   const panel = <button type="button" onClick={() => setRetry(value => value + 1)}>Check connection again</button>
   return App ? <App client={client} connection={connection} platform={platform} connectionPanel={panel} />
     : <main className="mobile-startup" role="status"><p>{connection.message}</p>{connection.issue && <p>{connection.issue}</p>}
