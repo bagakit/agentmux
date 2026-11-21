@@ -26,6 +26,12 @@ const mailboxHoverMutation=process.argv.includes('--mailbox-hover-mutation')
 const composerToolbarOwning=process.argv.includes('--composer-toolbar-owning')
 const composerDeliveryOwning=process.argv.includes('--composer-delivery-owning')
 const mailboxLayoutOwning=process.argv.includes('--mailbox-layout-owning')
+const mailboxSourceAliases=mailboxLayoutOwning ? (await Promise.all([['@agentmux/core','packages/core'], ['@agentmux/host','apps/host']].map(async ([name, directory])=>{
+  const manifest=JSON.parse(await readFile(join(repository,directory,'package.json'),'utf8'))
+  return Object.entries(manifest.exports).map(([key,target])=>({
+    find:name+(key==='.'?'':key.slice(1)), replacement:join(repository,directory,target.import.replace('./dist/','./src/').replace(/\.js$/,'.ts'))
+  })).sort((a,b)=>b.find.length-a.find.length)
+}))).flat() : []
 assert.ok(!mailboxLayoutOwning||visualOnly,'Mailbox layout uses only the private visual fixture')
 assert.ok(!composerToolbarOwning||visualOnly,'Composer toolbar uses only the private visual fixture')
 assert.ok(!composerDeliveryOwning||visualOnly,'Composer delivery controls use only the private visual fixture')
@@ -119,9 +125,10 @@ async function renderer(label,probe='complete',unreadableProgressActions=false,f
   `)
   const cssPath=nativeGoalVisual?join(desktop,'src/renderer/src/styles/status-prompts.css'):agentMenuOwning?join(desktop,'src/renderer/src/styles/agent-region-header.css'):(composerToolbarOwning||composerDeliveryOwning)?join(repository,'packages/client-ui/src/styles/composer-editor.css'):mailboxLayoutOwning?join(repository,'packages/client-ui/src/styles/composer.css'):join(desktop,'src/renderer/src/styles',terminalLoadingOwning?'terminal.css':'agent.css'),cssBefore=await readFile(cssPath)
   const loadedSourceInputs={},importedStyleInputs={},progressCssMutations=[],sourceMutations=[],isolatedSourceInputs=[],positioningImports={}
-  await build({configFile:false,root:fixture,base:'./',logLevel:'error',worker:{format:'es'},resolve:{alias:[{find:/^@xterm\/xterm$/,replacement:wrapper}]},
+  await build({configFile:false,root:fixture,base:'./',logLevel:'error',worker:{format:'es'},resolve:{alias:[{find:/^@xterm\/xterm$/,replacement:wrapper}, ...mailboxSourceAliases]},
     plugins:[{name:'record-private-renderer-inputs',enforce:'pre',async transform(source,id){
-      if((id.startsWith(join(desktop,'src')+'/')||id.startsWith(join(repository,'packages/client-ui/src')+'/')||id.startsWith(fixture+'/'))&&!id.includes('?'))loadedSourceInputs[id.slice(repository.length+1)]=hash(source)
+      if((id.startsWith(join(desktop,'src')+'/')||id.startsWith(join(repository,'packages/client-ui/src')+'/')||id.startsWith(fixture+'/')||
+          mailboxLayoutOwning&&['packages/core/src','apps/host/src'].some(directory=>id.startsWith(join(repository,directory)+'/')))&&!id.includes('?'))loadedSourceInputs[id.slice(repository.length+1)]=hash(source)
       if(agentMenuOwning&&['EditorPane','FileSurfaceView','GitBranchDiffPane'].some(name=>id===join(desktop,`src/renderer/src/components/${name}.tsx`))){
         const name=id.slice(id.lastIndexOf('/')+1,-4),code=`export function ${name}(){throw new Error('No File or Git editor belongs to the Agent menu scene.')}`
         isolatedSourceInputs.push({path:id.slice(repository.length+1),originalSHA256:hash(source),loadedSHA256:hash(code),boundary:'No File/Git Region in this scene; attempting to render its editor fails explicitly'})

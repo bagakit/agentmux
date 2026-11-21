@@ -17,6 +17,7 @@ const mutations: Record<string, [string, string, string]> = {
   notifyInspectReplay: ['src/main/runtime-controller.ts', '.inspectMessageNotification({ operationId })', '.notifyMessages({ operationId, messageIds: [messageId] })'],
 
   participant: ['src/main/runtime-controller.ts', '.listMessages({ ...options, participantSessionId: reference.agentSessionId })', ".listMessages({ ...options, participantSessionId: 'other' })"],
+  replySelector: ['src/main/runtime-controller.ts', '.listMessages({ ...options, participantSessionId: reference.agentSessionId })', '.listMessages({ ...options, replyTo: undefined, participantSessionId: reference.agentSessionId })'],
   readParticipant: ['src/main/runtime-controller.ts', 'if (message && message.envelope.senderSessionId !== reference.agentSessionId && message.envelope.recipientSessionId !== reference.agentSessionId)', 'if (false && message && message.envelope.senderSessionId !== reference.agentSessionId && message.envelope.recipientSessionId !== reference.agentSessionId)'],
   preload: ['src/preload/index.ts', "ipcRenderer.invoke('sessions:message', session, messageId)", "ipcRenderer.invoke('sessions:messages', session, messageId)"],
   messageId: ['src/main/runtime-controller.ts', '.readMessage({ messageId })', ".readMessage({ messageId: 'replacement-message' })"],

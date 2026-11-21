@@ -14,7 +14,7 @@ const mutations: Record<string, [string, string, string]> = {
   'drop-original-image': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'retainImage: source.retainImage ?? originalImageRetentionUnavailable', 'retainImage: originalImageRetentionUnavailable'],
   'drop-original-image-scope': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', '...(source ? [source.target] : [])', '...[]'],
   'drop-original-mail': ['apps/desktop/src/renderer/src/components/AgentSessionComposer.tsx', 'originalMail={source?.originalMail}', 'originalMail={undefined}'],
-  'mail-window-identity': ['apps/desktop/src/renderer/src/lib/use-session-messages.ts', '...(reading ? [reading.identity] : [])', '...[]'],
+  'mail-window-identity': ['apps/desktop/src/renderer/src/lib/use-session-messages.ts', ', reading?.identity, replyTo', ', undefined, replyTo'],
   'mail-detail-identity': ['apps/desktop/src/renderer/src/components/MailboxA2A.tsx', '...(props.readingIdentity ? [props.readingIdentity] : [])', '...[]'],
   'mail-receipt-runtime': ['apps/desktop/src/renderer/src/components/SessionMailbox.tsx', "originalMail ? JSON.stringify([originalMail.runtimeId, originalMail.reference.agentSessionId]) : mailboxSessionId ?? ''", "mailboxSessionId ?? ''"],
   'collapse-same-sid-mail': ['apps/desktop/src/renderer/src/components/SessionMailbox.tsx', 'Boolean(item.envelope.senderRuntimeId && item.envelope.recipientRuntimeId && item.envelope.senderRuntimeId !== item.envelope.recipientRuntimeId)', 'false'],

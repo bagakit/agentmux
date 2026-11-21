@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fixtureEpoch } from '../../../test/fixture-values.mjs'
 import './helpers/mailbox-note-execution-fence'
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -19,7 +20,10 @@ const content = () => panel().querySelector<HTMLElement>('.composer-mailbox__con
 const rows = () => [...panel().querySelectorAll<HTMLButtonElement>('[role="tabpanel"]:not([hidden]) button[data-record-key]')]
 const query = () => panel().querySelector<HTMLInputElement>('input[type="search"]')!
 const flush = async () => { await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }) }
-async function click(node: HTMLElement | null | undefined) { expect(node).toBeTruthy(); await act(async () => node!.click()); await flush() }
+async function click(node: Element | null | undefined) {
+  if (!(node instanceof HTMLElement)) throw new Error('Expected the original interactive element to be available')
+  await act(async () => node.click()); await flush()
+}
 async function type(node: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(async () => {
     Object.getOwnPropertyDescriptor(node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(node, value)
@@ -374,7 +378,7 @@ function notificationOriginal() {
 const notificationKey = (operationId: string) => ({ kind: 'prompt' as const, agentSessionId: session.id, expectedRun: session.control.run, submissionId: operationId })
 function notificationReceipt(operationId: string, state: 'submitted' | 'unconfirmed' | 'not-applied' = 'submitted', run = session.control.run) {
   return { hostId: 'local', notification: { notificationId: operationId, key: { ...notificationKey(operationId), expectedRun: run }, messageIds: ['manual-original'],
-    wire: 'Original Core reference notice', condition: { expectedRun: run, afterSubmissionId: null }, mode: 'steer' as const, state }, input: null }
+    wire: 'Original Core reference notice', condition: { expectedRun: run, afterSubmissionId: null }, mode: 'steer' as const, state }, input: null, inputOrigin: null }
 }
 async function received(original = notificationOriginal()) {
   journal.set([original])
@@ -681,6 +685,195 @@ it('names the original Sent recipient rather than the mailbox owner in the notif
   await click(panel().querySelector('[data-record-key="a2a:manual-original"]'))
   expect(notifyAction().getAttribute('aria-label')).toContain('other-recipient')
   expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+})
+
+function sentOriginal(id: string, sequence: number, notification?: NonNullable<ReturnType<typeof journalMessage>['notification']>) {
+  return { ...journalMessage({ id, sequence, sender: session.id, recipient: 'peer-agent' }), deliveryMode: 'reference' as const,
+    ...(notification ? { notification } : {}) }
+}
+function sentReply(source: ReturnType<typeof sentOriginal>, sequence: number) {
+  const reply = journalMessage({ id: `reply-${sequence}`, sequence, sender: 'peer-agent', recipient: session.id,
+    body: `Reply ${sequence}. ${'Some scope evidence. '.repeat(20)} Full original ending ${sequence}.` })
+  return { ...reply, envelope: { ...reply.envelope, replyTo: source.envelope.messageId, threadId: source.envelope.threadId } }
+}
+async function sent(records: Parameters<typeof journal.set>[0]) {
+  journal.set(records)
+  await open(); await click(panel().querySelector('[id$="-agents-tab"]')); await click(panel().querySelector('[id$="-outbox-tab"]'))
+}
+
+it('shows confirmed Sent notification time and moves the repeat action to original details', async () => {
+  const notice = vi.spyOn(api.sessions, 'notifyMessage').mockRejectedValue(new Error('New notification result unavailable'))
+  const resultRecordedAt = fixtureEpoch(2, 234)
+  const original = sentOriginal('sent-confirmed', 6, { state: 'submitted', notificationId: 'prior-auto', resultRecordedAt })
+  const legacy = sentOriginal('sent-legacy', 5, { state: 'submitted', notificationId: 'legacy-auto', resultRecordedAt: null })
+  await sent([original, legacy, sentReply(original, 7)])
+  const status = (id: string) => panel().querySelector(`[data-record-key="a2a:${id}"]`)?.parentElement?.querySelector('.composer-mailbox__record-status')
+  expect(status('sent-confirmed')?.textContent).toContain('Notification submitted')
+  expect(status('sent-confirmed')?.querySelector('time')?.dateTime).toBe(new Date(resultRecordedAt).toISOString())
+  expect(status('sent-legacy')?.textContent).toBe('Notification submitted')
+  expect(status('sent-legacy')?.querySelector('time')).toBeNull()
+  expect(notifyAction()).toBeNull()
+  expect(journal.list.mock.calls.some(([, query]) => query.replyTo !== undefined)).toBe(false)
+  await click(panel().querySelector('[data-record-key="a2a:sent-confirmed"]'))
+  expect(notifyAction().getAttribute('aria-label')).toBe('Notify again: peer-agent')
+  expect(notice).not.toHaveBeenCalled()
+  const inspect = vi.spyOn(api.sessions, 'inspectMessageNotification').mockRejectedValue(new Error('New receipt unavailable'))
+  await click(notifyAction())
+  const [reference, mid, operation] = notice.mock.calls[0]!
+  expect([reference, mid]).toEqual([{ hostId: 'local', agentSessionId: session.id }, 'sent-confirmed'])
+  expect(operation).not.toBe('prior-auto')
+  expect(panel().querySelector('.composer-mailbox__record-status')?.textContent).toContain('Notification submitted')
+  expect(panel().querySelector<HTMLTimeElement>('.composer-mailbox__record-status time')?.dateTime).toBe(new Date(resultRecordedAt).toISOString())
+  expect(panel().textContent).toContain('This notification: unconfirmed')
+  await click(panel().querySelector('[aria-label="Refresh receipt"]'))
+  expect(inspect).toHaveBeenCalledExactlyOnceWith(reference, mid, operation)
+  expect(notice).toHaveBeenCalledTimes(1)
+  expect(panel().textContent).not.toContain('Agent has read')
+  await click(panel().querySelector('[aria-label="Back to Sent"]'))
+  expect(status('sent-confirmed')?.querySelector('[title]')?.getAttribute('title')).toBe('Saved to inbox · Notification submitted')
+})
+
+it('keeps manual notification available when the Provider has no automatic path, but respects an inbox-only original', async () => {
+  const automatic = sentOriginal('sent-no-auto', 5, { state: 'pending', automatic: 'none' })
+  const inboxOnly = sentOriginal('sent-inbox-only', 6, { state: 'inbox-only' })
+  await sent([automatic, inboxOnly])
+  const row = (id: string) => panel().querySelector(`[data-record-key="a2a:${id}"]`)
+  expect(row('sent-no-auto')?.parentElement?.querySelector('[aria-label="Notify now: peer-agent"]')).toBeTruthy()
+  expect(row('sent-inbox-only')?.parentElement?.querySelector('[data-mailbox-notification-action="notify"]')).toBeNull()
+  await click(row('sent-inbox-only'))
+  expect(notifyAction()).toBeNull()
+  expect(panel().querySelector('.composer-mailbox__record-status')?.textContent).toContain('Inbox only')
+})
+
+it('takes a submitted result from the original Sent detail when the list still awaits notification', async () => {
+  const resultRecordedAt = fixtureEpoch(2, 5_234)
+  const listed = sentOriginal('sent-list-stale', 6, { state: 'pending', automatic: 'turn-end' })
+  const original = { ...listed, notification: { state: 'submitted' as const, notificationId: 'just-notified', resultRecordedAt } }
+  await sent([listed])
+  expect(panel().querySelector('.composer-mailbox__record-status')?.textContent).toBe('Awaits turn end')
+  journal.read.mockResolvedValueOnce({ hostId: 'local', message: { ...original, inputOrigin: null } })
+  await click(panel().querySelector('[data-record-key="a2a:sent-list-stale"]'))
+  const status = panel().querySelector('.composer-mailbox__record-status')
+  expect(status?.textContent).toContain('Notification submitted')
+  expect(status?.querySelector('time')?.dateTime).toBe(new Date(resultRecordedAt).toISOString())
+  expect(notifyAction().textContent).toBe('Notify again')
+})
+
+it.each([fixtureEpoch(2, 5_234), undefined])('keeps a new receipt state together with its own result time %s', async resultRecordedAt => {
+  const oldTime = fixtureEpoch(2, 234)
+  const original = sentOriginal('sent-exact-time', 6, { state: 'pending' })
+  const notify = vi.spyOn(api.sessions, 'notifyMessage').mockRejectedValue(new Error('Transport result unavailable'))
+  await sent([original]); await click(notifyAction())
+  const operation = notify.mock.calls[0]![2]
+  expect(notifyAction().textContent).toBe('Send separate notification')
+  const stale = { ...original, notification: { state: 'unconfirmed' as const, notificationId: operation, resultRecordedAt: oldTime } }
+  await journal.publish([stale]); await flush()
+  const inspect = vi.spyOn(api.sessions, 'inspectMessageNotification').mockImplementation(async (_reference, _mid, id) => {
+    const receipt = notificationReceipt(id, 'not-applied')
+    return { ...receipt, notification: { ...receipt.notification, messageIds: [original.envelope.messageId],
+      key: { ...receipt.notification.key, agentSessionId: 'peer-agent' }, ...(resultRecordedAt === undefined ? {} : { resultRecordedAt }) } }
+  })
+  await click(panel().querySelector('[aria-label="Refresh receipt"]'))
+  expect(inspect).toHaveBeenCalledExactlyOnceWith({ hostId: 'local', agentSessionId: session.id }, original.envelope.messageId, operation)
+  expect(panel().querySelector('.composer-mailbox__record-status')?.textContent).toContain('This notification: not applied')
+  expect(panel().querySelector<HTMLTimeElement>('.composer-mailbox__record-status time')?.dateTime).toBe(resultRecordedAt === undefined ? undefined : new Date(resultRecordedAt).toISOString())
+  await click(panel().querySelector('[data-record-key="a2a:sent-exact-time"]'))
+  await click(panel().querySelector('[aria-label="Message details"]'))
+  const facts = panel().querySelector('.composer-mailbox__record-facts')
+  expect(facts?.textContent).toContain('This notification: not applied')
+  expect(facts?.textContent).toContain(`Notification operation${operation}`)
+  expect(facts?.querySelector(`[datetime="${new Date(oldTime).toISOString()}"]`)).toBeNull()
+  expect([...facts!.querySelectorAll('time')].map(time => time.dateTime)).toEqual([new Date(original.envelope.createdAt).toISOString(),
+    ...(resultRecordedAt === undefined ? [] : [new Date(resultRecordedAt).toISOString()])])
+})
+
+it('reports a saved recipient inbox from its own signed receipt without inventing a time', async () => {
+  const queued = journalMessage({ id: 'sent-peer-inbox', sender: session.id, recipient: 'peer-agent', delivery: { state: 'queued', at: 3 } })
+  const received = { ...queued, deliveryMode: 'outbox' as const, peerInbox: { kind: 'recipient-inbox' as const, runtimeId: 'peer-runtime',
+    keyFingerprint: 'target-key', messageId: queued.envelope.messageId, operationId: queued.envelope.operationId, intentDigest: 'original-intent',
+    sequence: 34, deliveryMode: 'reference' as const, diskDurability: 'confirmed' as const, publicKey: 'target-public-key', signature: 'target-signed' } }
+  await sent([queued])
+  expect(panel().querySelector('.composer-mailbox__record-status')?.textContent).toBe('Delivery pending')
+  journal.read.mockResolvedValueOnce({ hostId: 'local', message: { ...received, inputOrigin: null } })
+  await click(panel().querySelector('[data-record-key="a2a:sent-peer-inbox"]'))
+  const status = panel().querySelector('.composer-mailbox__record-status')
+  expect(status?.textContent).toContain('Saved to recipient inbox')
+  expect(status?.textContent).not.toContain('Delivery pending')
+  expect(status?.querySelector('time')).toBeNull()
+})
+
+it('updates an open Sent detail when the original direct delivery receipt changes', async () => {
+  const outgoing = journalMessage({ id: 'sent-live-delivery', sender: session.id, recipient: 'peer-agent', delivery: { state: 'queued', at: 3 } })
+  await sent([outgoing])
+  await click(panel().querySelector('[data-record-key="a2a:sent-live-delivery"]'))
+  const status = () => panel().querySelector('.composer-mailbox__detail .composer-mailbox__record-status')
+  expect(status()?.textContent).toContain('Delivery pending')
+  const delivery = { state: 'delivered' as const, at: fixtureEpoch(2, 5_234) }
+  await journal.publish([{ ...outgoing, delivery }]); await flush()
+  expect(status()?.textContent).toContain('Delivered')
+  expect(status()?.querySelector('time')?.dateTime).toBe(new Date(delivery.at).toISOString())
+  expect(journal.read.mock.calls.map(([, id]) => id)).toEqual([outgoing.envelope.messageId, outgoing.envelope.messageId])
+  expect(journal.list.mock.calls.filter(([, query]) => query.replyTo === outgoing.envelope.messageId)).toHaveLength(1)
+})
+
+it('opens, pages and reads direct Sent replies without loading or affecting unrelated mail', async () => {
+  const source = sentOriginal('sent-replies', 1), other = sentOriginal('other-sent', 2)
+  const replies = Array.from({ length: 26 }, (_, index) => sentReply(source, 5 + index))
+  const notify = vi.spyOn(api.sessions, 'notifyMessage')
+  await sent([source, other, sentReply(other, 4), ...replies])
+  await click(panel().querySelector('[data-record-key="a2a:sent-replies"]'))
+  const section = () => panel().querySelector<HTMLElement>('.composer-mailbox__replies')!
+  const replyQueries = () => journal.list.mock.calls.filter(([, input]) => input.replyTo !== undefined)
+  const row = (id: string) => section().querySelector<HTMLButtonElement>(`[data-record-key="a2a:${id}"]`)
+  expect(replyQueries()).toEqual([[{ hostId: 'local', agentSessionId: session.id }, { direction: 'incoming', limit: 25, replyTo: 'sent-replies' }]])
+  expect(journal.read.mock.calls.map(([, id]) => id)).toEqual(['sent-replies'])
+  expect(section().querySelectorAll('[data-record-key]')).toHaveLength(25)
+  expect(row('reply-30')?.querySelector('time')?.dateTime).toBe(new Date(30).toISOString())
+  expect(row('reply-4')).toBeNull()
+  await journal.changed(replies[0]!); await flush()
+  expect(replyQueries()).toHaveLength(1)
+  await click([...section().querySelectorAll('button')].find(button => button.textContent === 'Read earlier replies'))
+  expect(replyQueries().at(-1)?.[1]).toMatchObject({ beforeSequence: 6, replyTo: 'sent-replies' })
+  expect(section().querySelectorAll('[data-record-key]')).toHaveLength(26)
+  expect(section().textContent).not.toContain('Full original ending 5.')
+  await act(async () => row('reply-5')?.focus()); await click(row('reply-5'))
+  expect(row('reply-5')?.getAttribute('aria-expanded')).toBe('true')
+  expect(document.activeElement).toBe(row('reply-5'))
+  expect(section().querySelector('.log-turn__body')?.textContent).toContain('Full original ending 5.')
+  expect(journal.read.mock.calls.map(([, id]) => id)).toEqual(['sent-replies', 'reply-5'])
+  expect(notify).not.toHaveBeenCalled(); expect(api.sessions.submitPrompt).not.toHaveBeenCalled()
+  expect(dom.draft()).toBe('Keep my draft')
+})
+
+it('keeps checked replies and the original when reading fails and rejects a late page for another original', async () => {
+  const source = sentOriginal('first-sent', 1), other = sentOriginal('second-sent', 2), reply = sentReply(source, 3)
+  await sent([source, other, reply])
+  await click(panel().querySelector('[data-record-key="a2a:first-sent"]'))
+  const section = () => panel().querySelector<HTMLElement>('.composer-mailbox__replies')!
+  const list = journal.list.getMockImplementation()!
+  journal.list.mockImplementation(async (reference, input) => {
+    if (input.replyTo === 'first-sent') throw new Error('Original reply query temporarily unavailable')
+    return list(reference, input)
+  })
+  await click(section().querySelector('[aria-label="Refresh replies"]'))
+  expect(section().textContent).toContain('Reply reading is unconfirmed')
+  expect(section().querySelector('[data-record-key="a2a:reply-3"]')).toBeTruthy()
+  expect(panel().querySelector('.log-turn__body')?.textContent).toContain('Original first-sent')
+
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  journal.list.mockImplementation(async (reference, input) => {
+    if (input.replyTo === 'first-sent') await pending
+    return list(reference, input)
+  })
+  await click(section().querySelector('[aria-label="Read replies again"]'))
+  await click(panel().querySelector('[aria-label="Back to Sent"]'))
+  await click(panel().querySelector('[data-record-key="a2a:second-sent"]'))
+  await act(async () => release()); await flush()
+  expect(section().dataset.replyTo).toBe('second-sent')
+  expect(section().textContent).toContain('No replies in this mailbox')
+  expect(section().querySelector('[data-record-key="a2a:reply-3"]')).toBeNull()
+  expect(panel().querySelector('.log-turn__body')?.textContent).toContain('Original second-sent')
 })
 
 it('captures the A2A Fill caret before reading the original body and maps it through later editing', async () => {

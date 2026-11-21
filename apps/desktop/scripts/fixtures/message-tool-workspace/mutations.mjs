@@ -1,4 +1,9 @@
 export const mutations = [
+  { name: 'sent-replies-disconnected', file: 'apps/desktop/src/renderer/src/components/MailboxReplies.tsx',
+    before: "direction: 'incoming', replyTo: sourceMessageId, enabled: active, reading: source", after: "direction: 'incoming', replyTo: sourceMessageId, enabled: false, reading: source" },
+  { name: 'sent-notice-borrows-old-time', file: 'apps/desktop/src/renderer/src/components/MailboxA2A.tsx',
+    before: 'at: exactAttempt ? exactAttempt.resultRecordedAt : notice?.resultRecordedAt ?? undefined',
+    after: 'at: notice?.resultRecordedAt ?? undefined' },
   { name: 'notification-intent-not-persisted', file: 'apps/desktop/src/renderer/src/store.ts',
     before: 'mailboxNotificationIntents: state.mailboxNotificationIntents,', after: 'mailboxNotificationIntents: {},' },
   { name: 'notification-history-replaced', file: 'apps/desktop/src/renderer/src/lib/use-mailbox-notifications.tsx',
@@ -9,7 +14,7 @@ export const mutations = [
     before: `      for (const event of page.events) {
         if (event.kind !== 'a2a-notification-result' || !event.notificationId || event.state !== 'submitted' && event.state !== 'not-applied' && event.state !== 'unconfirmed') continue
         const intent = originalIntents.get(event.notificationId)
-        if (intent) observe(intent, { state: event.state, reason: event.reason, sending: false })
+        if (intent) observe(intent, { state: event.state, reason: event.reason, sending: false, resultRecordedAt: event.at ?? undefined })
       }
       return page`, after: `      return { ...page, events: [] }` },
   { name: 'a2a-fill-caret-captured-late', file: 'apps/desktop/src/renderer/src/components/MailboxA2A.tsx',

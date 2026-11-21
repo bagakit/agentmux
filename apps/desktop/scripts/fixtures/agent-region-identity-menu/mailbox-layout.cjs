@@ -112,6 +112,14 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     await waitFor(`${tab('outbox')}.getAttribute('aria-selected')==='true'`)
     await waitFor(`${rows('outbox')}.length===3`)
     assert.equal(await evaluate(`${panel}.getBoundingClientRect().top`), nav.panel.top, 'Switching directions keeps the navigation at the same position')
+    const sent = `${folder('outbox')}.querySelector('button[data-record-key=${JSON.stringify('a2a:' + original.sent)}]')`
+    const sentRecord = `${sent}.closest('.composer-mailbox__record')`
+    const notice = await evaluate(`(() => { const row=${sentRecord}, status=row.querySelector('.composer-mailbox__record-status');
+      return { text:status?.textContent, time:status?.querySelector('time')?.dateTime, notify:!!row.querySelector('[data-mailbox-notification-action="notify"]') } })()`)
+    assert.match(notice.text ?? '', /Notification submitted/, 'Sent shows the confirmed notification result')
+    assert.equal(notice.time, new Date(original.notificationAt).toISOString(), 'Sent shows the original notification result time')
+    assert.equal(notice.notify, false, 'A submitted notification is not offered as a new notification in the list')
+    assert.equal((await evaluate('identityMenu.mailboxLayoutFacts().calls')).some(call => call.query?.replyTo), false, 'Browsing Sent does not query replies')
     if ([320, 640].includes(width)) await frame(width, theme, 'outbox')
     const refresh = control('Refresh sent messages')
     await waitFor(`!${refresh}.disabled`)
@@ -119,6 +127,36 @@ module.exports = async function ({ win, evaluate, waitFor, visible, painted, cli
     await click(refresh)
     const refreshCalls = (await evaluate('identityMenu.mailboxLayoutFacts().calls')).slice(beforeRefresh).filter(item => item.action === 'list')
     assert.ok(refreshCalls.length > 0 && refreshCalls.every(item => item.query.direction === 'outgoing'), 'Refresh reads only the current direction')
+    result.stage.phase = 'sent-replies'
+    await reveal(sent); await click(sent)
+    const replies = `${detail('outbox')}.querySelector('.composer-mailbox__replies')`
+    const reply = `${replies}.querySelector('button[data-record-key=${JSON.stringify('a2a:' + original.reply)}]')`
+    await waitFor(visible(reply))
+    assert.match(await evaluate(`${detail('outbox')}.querySelector('[data-mailbox-notification-action="notify"]')?.textContent || ''`), /Notify again/)
+    assert.equal(await evaluate(`${reply}.querySelector('time').dateTime`), new Date(original.replyAt).toISOString(), 'Replies show their own time')
+    const replyReads = (await evaluate('identityMenu.mailboxLayoutFacts().calls')).filter(call => call.query?.replyTo)
+    assert.equal(replyReads.length, 1, 'Opening the exact outgoing detail issues one bounded reply query')
+    assert.deepEqual(replyReads[0].reference, { hostId: original.hostId, agentSessionId: original.agentSessionId })
+    assert.equal(replyReads[0].query.replyTo, original.sent)
+    assert.equal(replyReads[0].query.direction, 'incoming')
+    if (width === 320) await frame(width, theme, 'sent-original')
+    await reveal(reply)
+    if ([320, 640].includes(width)) await frame(width, theme, 'sent-with-reply')
+    await click(reply)
+    const replyBody = `${replies}.querySelector('.log-turn__body')`
+    await waitFor(`${replyBody}?.textContent.includes('直接回复全文尾段')`)
+    await painted()
+    const reading = await evaluate(`(() => { const viewport=${content}.getBoundingClientRect(), body=${replyBody}.getBoundingClientRect();
+      return { top:body.top, bottom:viewport.bottom, height:body.height, focus:document.activeElement===${reply} } })()`)
+    assert.ok(reading.top < reading.bottom - 14 && reading.height > 20, 'The expanded reply starts inside the mailbox reading viewport')
+    assert.equal(reading.focus, true, 'Expanding a reply preserves the original keyboard target')
+    const replyBodies = (await evaluate('identityMenu.mailboxLayoutFacts().calls')).filter(call => call.action === 'read' && call.messageId === original.reply)
+    assert.equal(replyBodies.length, 1, 'Reading the reply fetches its exact original body once')
+    if (width === 320) {
+      await frame(width, theme, 'sent-reply-body')
+      await evaluate(`${content}.scrollTop=${content}.scrollHeight`); await painted()
+      await frame(width, theme, 'sent-reply-tail')
+    }
     await choose('collaboration')
     await evaluate(`${collaborationBack}.focus({preventScroll:true})`); await enter()
     assert.equal(await evaluate(`${tab('outbox')}.getAttribute('aria-selected')`), 'true', 'Collaboration also returns to Sent')

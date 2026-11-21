@@ -27,10 +27,24 @@ vi.mock('electron', () => ({ nativeTheme: { shouldUseDarkColors: true, on: vi.fn
   ipcMain: { handle: (channel: string, handler: Function) => bridge.handlers.set(channel, handler), removeHandler: (channel: string) => bridge.handlers.delete(channel), on: vi.fn(), removeListener: vi.fn() },
   globalShortcut: { register: vi.fn(() => true), unregister: vi.fn() }, clipboard: {}, dialog: {}, nativeImage: {}, shell: {} }))
 vi.mock('@agentmux/core', async original => ({ ...await original<typeof import('@agentmux/core')>(), AgentMuxControlServer: class { async start() {} async stop() {} } }))
-vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class { async initialize() {} async dispose() {} onChange() { return () => {} } } }))
+vi.mock('../src/main/browser-profile-manager', () => ({ BrowserProfileManager: class {
+  storage = { setConfirmationHandler() {} }
+  cookieFiles = { setFileOwner() {}, setConfirmationHandler() {} }
+  extensions = { setConfirmationHandler() {} }
+  async initialize() {}
+  async cleanupApprovedTrash() {}
+  async dispose() {}
+  onChange() { return () => {} }
+  onEnvironmentApplicationChange() { return () => {} }
+} }))
 vi.mock('../../../packages/browser/src/browser-operation-journal.ts', () => ({ BROWSER_OPERATION_JOURNAL_FILE: 'private-retired-journal.json', BrowserOperationFileStore: class {}, BrowserOperationJournal: class { async ready() {} } }))
 vi.mock('../../../packages/browser/src/browser-ref-ledger-store.ts', () => ({ BrowserRefLedgerStore: class {} }))
-vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class { dispose() {} async release() {} setPresentationWindowOwner() {} } }))
+vi.mock('../src/main/browser-view-manager', () => ({ BrowserViewManager: class {
+  dispose() {}
+  async flushProfileActivity() {}
+  async release() {}
+  setPresentationWindowOwner() {}
+} }))
 vi.mock('../src/main/native-overlay-windows', () => ({ NativeOverlayWindows: class { dispose() {} resourceProcessIds() { return [] } } }))
 vi.mock('../src/main/agent-notifier', () => ({ createAgentNotifier: () => ({ dispose() {} }) }))
 import '../src/preload/index'
@@ -76,7 +90,7 @@ it('the visible bounded hook reaches the original SDK through production Rendere
       workbenchWindows: { setNativeOwner: () => () => {}, windowForDocument: () => window, presentationWindow: () => window } as never,
       configStore: { get: async () => config, validate: (next: AppConfig) => next, save: async (next: AppConfig) => next } as never,
       progressLoops: { subscribe: () => () => {} } as never, scratchTopics: { setNameAudit: vi.fn() } as never,
-      workspaceFiles: { read: vi.fn(), listFiles: vi.fn(), dispose: async () => {} } as never })
+      workspaceFiles: { read: vi.fn(), listFiles: vi.fn(), readDirectory: vi.fn(), dispose: async () => {} } as never })
     bridge.invoke.mockImplementation((channel: string, ...args: unknown[]) => bridge.handlers.get(channel)!({ senderFrame: Reflect.get(sender as object, 'mainFrame'), sender } as unknown as IpcMainInvokeEvent, ...args))
     const { api } = await import('../src/renderer/src/lib/api'), { useSessionMessages } = await import('../src/renderer/src/lib/use-session-messages')
     const reference: SessionHistoryReference = { hostId: 'original-host', agentSessionId: 'reader' }
@@ -165,6 +179,24 @@ it('the visible bounded hook reaches the original SDK through production Rendere
     await vi.waitFor(() => expect(container!.querySelector('.conversation-a2a-originals__pending')?.textContent).toContain('Host could not be confirmed'))
     expect(container!.querySelector('[data-a2a-original-message-id]')).toBeNull()
     expect(wrongHost).toHaveBeenCalledExactlyOnceWith(reference, 'incoming', 'same-original-platform-notice'); wrongHost.mockRestore()
+    // A bounded reply query reaches the same original Core, with full text read by its own MID.
+    const reply = { messageId: 'direct-reply', operationId: 'direct-reply-operation', createdAt: 9,
+      sender: { kind: 'agent-session' as const, agentSessionId: 'other' }, recipient: { kind: 'agent-session' as const, agentSessionId: 'reader' },
+      senderSessionId: 'other', senderRunId: 'other-reply-run', recipientSessionId: 'reader', recipientRunId: null,
+      threadId: 'outgoing', correlationId: 'outgoing', replyTo: 'outgoing', workspaceId: null, body: 'Direct reply preserved. '.repeat(20) }
+    await queue.append(reply)
+    await queue.append({ ...reply, messageId: 'different-thread', operationId: 'different-thread-operation', threadId: 'different-thread' })
+    const repliesBefore = await queue.readJournal()
+    const query = { direction: 'incoming' as const, replyTo: 'outgoing', limit: 1 }
+    const page = await api.sessions.listMessages(reference, query)
+    expect(bridge.invoke).toHaveBeenCalledWith('sessions:messages', reference, query)
+    expect(page).toMatchObject({ hostId: reference.hostId, participantSessionId: 'reader', replyTo: 'outgoing', nextBeforeSequence: null })
+    expect(page.messages.map(message => message.envelope.messageId)).toEqual([reply.messageId])
+    expect(page.messages[0]!.bodyPreview).toHaveLength(240)
+    expect((await api.sessions.readMessage(reference, reply.messageId)).message?.envelope.body).toEqual(reply.body)
+    await expect(api.sessions.listMessages({ ...reference, agentSessionId: 'other' }, query)).rejects.toMatchObject({ code: 'MESSAGE_NOT_FOUND' })
+    expect(await queue.readJournal()).toEqual(repliesBefore)
+    expect(connect).not.toHaveBeenCalled(); for (const control of controls) expect(control).not.toHaveBeenCalled()
     // Explicit UI notification crosses the registered trusted bridge into the actual Core journal.
     const notificationOriginal = {  messageId: 'manual-reference', operationId: 'manual-source-operation', createdAt: 3,
       sender: { kind: 'agent-session' as const, agentSessionId: 'sender' }, recipient: { kind: 'agent-session' as const, agentSessionId: 'child-a' },
@@ -204,7 +236,10 @@ it('the visible bounded hook reaches the original SDK through production Rendere
     expect(notify).toHaveBeenCalledTimes(1); expect(await queue.readJournal()).toEqual(beforeInspect)
 
   } finally {
-    await act(async () => unmount?.()); container?.remove(); await dispose?.(); await client.dispose(); await applicationAccess.dispose()
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }); vi.unstubAllEnvs(); vi.restoreAllMocks(); bridge.listeners.clear()
+    try { await act(async () => unmount?.()); container?.remove(); await dispose?.() }
+    finally {
+      await client.dispose(); await applicationAccess.dispose()
+      await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }); vi.unstubAllEnvs(); vi.restoreAllMocks(); bridge.listeners.clear()
+    }
   }
 }, 20_000)

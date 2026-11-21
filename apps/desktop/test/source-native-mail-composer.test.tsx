@@ -65,6 +65,12 @@ async function fixture() {
     const sameSidProof = await peer.attestMessage({ agentSessionId: 'recipient', runId: 'run-recipient' },
       { runtimeId: local.runtimeId, agentSessionId: 'recipient', runId: 'run-recipient' }, messagePacketDigest(sameSidPacket), local.fingerprint)
     await queue.append({ ...sameSid, execution: packet.execution, sourceChannel: packet.sourceChannel }, { deliveryMode: 'reference', provenance: sameSidProof })
+    const reply = { ...envelope, messageId: 'direct-reply', operationId: 'op-direct-reply', threadId: 'same-mail',
+      correlationId: 'same-mail', replyTo: 'same-mail', body: (foreign ? 'Direct D reply' : 'Direct B reply') + ' · preserve the reply tail' }
+    const replyPacket = { ...packet, envelope: reply }
+    const replyProof = await peer.attestMessage({ agentSessionId: 'caller', runId: 'run-caller' },
+      { runtimeId: local.runtimeId, agentSessionId: 'recipient', runId: 'run-recipient' }, messagePacketDigest(replyPacket), local.fingerprint)
+    await queue.append({ ...reply, execution: packet.execution, sourceChannel: packet.sourceChannel }, { deliveryMode: 'reference', provenance: replyProof })
   }
   await seed(true); await seed(false)
   const original = (await f.selected.owner.store.readMetadata('recipient'))!, { kind: _kind, ...identity } = f.selected.target
@@ -101,6 +107,11 @@ it('the actual mounted Source workface reads original mail and collaboration thr
   await dom.click('[data-record-key="a2a:same-mail"]')
   await vi.waitFor(() => expect(dom.container.textContent).toContain('Preserve this original tail'))
   expect(dom.container.textContent).toContain('Original D body')
+  const reply = '.composer-mailbox__replies [data-record-key="a2a:direct-reply"]'
+  await vi.waitFor(() => expect(dom.container.querySelector(reply)?.textContent).toContain('Direct D reply'))
+  expect(dom.container.querySelector('.composer-mailbox__replies [data-mailbox-notification-action]')).toBeNull()
+  await dom.click(reply)
+  await vi.waitFor(() => expect(dom.container.querySelector('.composer-mailbox__replies .log-turn__body')?.textContent).toContain('preserve the reply tail'))
   await dom.click('[id$="-system-tab"]')
   expect(dom.container.textContent).not.toContain('Some message tools are unavailable on this connection')
   expect(dom.container.textContent).not.toContain('Observer caller')

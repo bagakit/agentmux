@@ -28,9 +28,11 @@ export function mailboxJournal() {
   const list = vi.spyOn(api.sessions, 'listMessages').mockImplementation(async (reference, query) => {
     const matching = originals.filter(item => item.hostId === reference.hostId &&
       (query.direction === 'incoming' ? item.record.envelope.recipientSessionId : item.record.envelope.senderSessionId) === reference.agentSessionId &&
+      (query.replyTo === undefined || item.record.envelope.replyTo === query.replyTo) &&
       (query.beforeSequence === undefined || item.record.sequence < query.beforeSequence)).sort((a, b) => b.record.sequence - a.record.sequence)
     const selected = matching.slice(0, query.limit ?? 25)
     return { hostId: reference.hostId, participantSessionId: reference.agentSessionId, direction: query.direction,
+      ...(query.replyTo === undefined ? {} : { replyTo: query.replyTo }),
       messages: selected.map(item => journalMetadata(item.record)), nextBeforeSequence: matching.length > selected.length ? selected.at(-1)!.record.sequence : null }
   })
   const read = vi.spyOn(api.sessions, 'readMessage').mockImplementation(async (reference, messageId) => ({ hostId: reference.hostId,

@@ -60,11 +60,15 @@ api.sessions.onEvent = listener => {
 api.sessions.listMessages = async (reference, query) => {
   if (!layoutJournal) return listMessages(reference, query)
   layoutCalls.push({ action: 'list', reference: { ...reference }, query: { ...query } })
+  const source = query.replyTo === undefined ? undefined : layoutJournal.find(record => record.envelope.messageId === query.replyTo)
   const matching = layoutJournal.filter(item => reference.hostId === first.hostId &&
     (query.direction === 'incoming' ? item.envelope.recipientSessionId : item.envelope.senderSessionId) === reference.agentSessionId &&
+    (query.replyTo === undefined || Boolean(source && item.envelope.replyTo === query.replyTo && item.envelope.threadId === source.envelope.threadId &&
+      item.envelope.senderSessionId === source.envelope.recipientSessionId && item.envelope.recipientSessionId === source.envelope.senderSessionId)) &&
     (query.beforeSequence === undefined || item.sequence < query.beforeSequence)).sort((a, b) => b.sequence - a.sequence)
   const selected = matching.slice(0, query.limit ?? 25)
   return { hostId: reference.hostId, participantSessionId: reference.agentSessionId, direction: query.direction,
+    ...(query.replyTo === undefined ? {} : { replyTo: query.replyTo }),
     messages: selected.map(record => {
       const { body, ...envelope } = record.envelope
       return { sequence: record.sequence, envelope, delivery: record.delivery, deliveryMode: record.deliveryMode,
@@ -296,7 +300,22 @@ const probe = {
       return index % 5 < 3 ? { ...record, deliveryMode: 'reference', notification: { state: (['pending', 'submitted', 'unconfirmed'] as const)[index % 5]!,
         ...(index % 5 === 2 ? { notificationId: `layout-notice-${index}`, reason: '通知输入回执未知；原文和原消息身份仍保留。' } : {}) } } : record
     }
-    layoutJournal = [...Array.from({ length: 27 }, (_, index) => message(index + 1, true)), ...[101, 102, 103].map(index => message(index, false))]
+    const sent = message(101, false), sentAt = base + 2 * 60_000
+    const submitted: DurableAgentMuxMessage = { ...sent, envelope: { ...sent.envelope,
+      createdAt: sentAt, body: '请核对本周的发布回执，并直接回复原信。\n\n需要确认测试是否已跑完、草稿和原工作面是否保留。' },
+      notification: { state: 'submitted', notificationId: `layout-notice-${tag}`, mode: 'idle',
+        preparedAt: sentAt + 60_000, resultRecordedAt: sentAt + 120_000 } }
+    const received = Array.from({ length: 27 }, (_, index) => message(index + 1, true))
+    const reply = received[3]!
+    const replyBody = '已核对发布回执。桌面端测试通过，原草稿和工作面均已保留。\n\n' +
+      '回执逐项核对了发件、收件和同一原工作面的恢复，未重新派发待处理的消息。'.repeat(7) +
+      '\n\n直接回复全文尾段。'
+    received[3] = { ...reply, envelope: { ...reply.envelope, replyTo: sent.envelope.messageId,
+      threadId: sent.envelope.threadId, createdAt: sentAt + 300_000, body: replyBody } }
+    layoutJournal = [...received, submitted, ...[102, 103].map((index, offset) => {
+      const record = message(index, false), at = base + offset * 60_000
+      return { ...record, envelope: { ...record.envelope, createdAt: at }, delivery: { ...record.delivery, at } }
+    })]
     const key = { kind: 'prompt' as const, agentSessionId: session.id, expectedRun: session.control.run, submissionId: `layout-human-${tag}` }
     const body = '<amux>作者自己写下的原始标记，不能再次解包</amux>\n\n' + originalBody(201)
     const wire = `<amux>原平台上下文-${tag}</amux>\n\n<amux:a2a from="recorded-peer" msg-id="recorded-wire">\n${originalBody(202)}\n</amux:a2a>`
@@ -319,7 +338,8 @@ const probe = {
         sequence: 27, senderSessionId: peer.id, recipientSessionId: session.id } })
     }
     return { hostId: session.hostId, agentSessionId: session.id, incoming: layoutJournal[26]!.envelope.messageId,
-      body: layoutJournal[26]!.envelope.body, bodyInput: body, wireInput: wire }
+      body: layoutJournal[26]!.envelope.body, bodyInput: body, wireInput: wire, sent: sent.envelope.messageId,
+      notificationAt: sentAt + 120_000, reply: reply.envelope.messageId, replyAt: sentAt + 300_000 }
   },
   appendMailboxLayoutArrivals() {
     const source = layoutJournal!.find(record => record.envelope.recipientSessionId === first.id)!
