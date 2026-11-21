@@ -13,6 +13,7 @@ function add(target: RendererWorkTiming, duration: number) {
   target.count++; target.totalMs += ms; target.maxMs = Math.max(target.maxMs, ms)
 }
 const timingKinds = RENDERER_TIMING_KINDS
+const SLOW_EVENT_MIN_MS = 50
 type TimingKind = typeof timingKinds[number]
 const kindCounts = (): Record<TimingKind, number> => Object.fromEntries(timingKinds.map(kind => [kind, 0])) as Record<TimingKind, number>
 const epoch = (startMonoMs: number): RendererPerformanceSnapshot['timingEpochs']['current'] => ({
@@ -82,7 +83,7 @@ export function createRendererPerformance(now = () => performance.now(), wall = 
     else if (occurredAtMonoMs >= currentEpoch.startMonoMs) add(currentEpoch.timings[kind], durationMs)
     else if (previousEpoch && occurredAtMonoMs >= previousEpoch.startMonoMs) add(previousEpoch.timings[kind], durationMs)
     else late[kind]++
-    if (durationMs < 50) return
+    if (durationMs < SLOW_EVENT_MIN_MS) return
     const records = slowByKind[kind]
     const event: RendererSlowEvent = { id: ++eventSerial, kind, detail, observedAt: wall(), durationMs, occurredAtMonoMs, deliveredAtMonoMs, retainedAs: [], terminal, cleanup, source: source && { ...source } }
     slowEventCounts[kind]++
@@ -154,11 +155,14 @@ export function createRendererPerformance(now = () => performance.now(), wall = 
     },
     terminalWrite(visible: boolean, data: string | Uint8Array, start: number, context: RendererTerminalWriteContext) {
       const delivered = now(), elapsed = Math.max(0, delivered - start)
+      const text = typeof data === 'string'
+      const length = text ? data.length : data.byteLength
       add(terminalWrites[visible ? 'visible' : 'hidden'], elapsed)
-      if (typeof data === 'string') terminalWrites.stringCodeUnits += data.length
-      else terminalWrites.bytes += data.byteLength
-      record('terminal-write', visible ? 'visible' : 'hidden', elapsed, start, delivered, { ...context,
-        payload: { unit: typeof data === 'string' ? 'string-code-units' : 'bytes', length: typeof data === 'string' ? data.length : data.byteLength } })
+      if (text) terminalWrites.stringCodeUnits += length
+      else terminalWrites.bytes += length
+      const terminal = elapsed < SLOW_EVENT_MIN_MS ? null : { ...context,
+        payload: { unit: text ? 'string-code-units' as const : 'bytes' as const, length } }
+      record('terminal-write', visible ? 'visible' : 'hidden', elapsed, start, delivered, terminal)
     },
     terminalCleanup(start: number, context: RendererTerminalCleanupContext) {
       const delivered = now()
