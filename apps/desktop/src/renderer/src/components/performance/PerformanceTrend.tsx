@@ -7,7 +7,7 @@ const sampleTime = (at: number) => new Date(at).toLocaleTimeString('en-GB', { ho
 
 /** A local reader of the original owner's bounded samples; it never collects history. */
 export function PerformanceTrend({ points, color, label, unit, compact = false, live = false, emptyLabel = 'Collecting history' }: {
-  points: Point[]; color: string; label: string; unit: '%' | 'KiB'; compact?: boolean; live?: boolean; emptyLabel?: string
+  points: Point[]; color: string; label: string; unit: '%' | 'KiB'; compact?: boolean; live?: boolean; emptyLabel?: string | undefined
 }) {
   const detailId = useId()
   const gradientId = useId().replace(/:/g, '')
