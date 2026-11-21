@@ -203,13 +203,11 @@ it.each(['preparation completed', 'Session rotated'] as const)('uses saved group
   await settle(() => expect(reader().querySelector('[data-mote-chat-generation]')?.textContent).toContain('正在准备'))
   const expected = change === 'Session rotated' ? seed('new-current', alice, 'local', 'original-room') : head
   if (expected === head) history.saveGeneration({ ...saved, generation: head })
-  const metadata = vi.spyOn(f.connections.connections.metadata, 'get').mockRejectedValue(new Error('Decorative group metadata unavailable'))
   const row = reader().querySelector<HTMLElement>('[data-mote-chat-generation]')!.closest('button')!
   await act(async () => row.click())
   await settle(() => expect(reader().querySelector<HTMLElement>('[data-mote-session-conversation]')?.dataset.moteSessionConversation)
     .toBe(JSON.stringify({ hostId: expected.executionHostId, agentSessionId: expected.agentSessionId })))
   expect(row.textContent).toContain('正在准备')
-  expect(metadata).not.toHaveBeenCalled()
   expect(f.chatRequests.mock.calls.filter(([method, input]) => method === 'space.mote.chat.history' && input.group)).toHaveLength(1)
   expect(f.chatAgentCalls).toEqual({ prepare: 0, create: 0, inspect: 0, prepareInput: 0, activity: 0 })
 })

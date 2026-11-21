@@ -10,6 +10,7 @@ const owner = 'packages/connectors/src/mote-chat.ts'
 const mutations: Record<string, { path: string; changes: Array<[string, string]> }> = {
   'duplicate-admission': { path: owner, changes: [['if (saved) {', 'if (false && saved) {'], ['if (duplicate) {', 'if (false && duplicate) {']] },
   'unqualified-history-host': { path: owner, changes: [['!source || source.generation.executionHostId !== context.agentHostId ||', '!source ||']] },
+  'history-waits-for-metadata': { path: owner, changes: [["input.conversationKind === 'group' && !input.group ? await Promise.all", "input.conversationKind === 'group' ? await Promise.all"]] },
   'strict-rollover': { path: owner, changes: [['elapsed > current.values.conversationIdleMs', 'elapsed >= current.values.conversationIdleMs']] },
   'required-history': { path: owner, changes: [['recent.length ? recent.map(g =>', 'recent.length ? recent.slice(0, 0).map(g =>']] },
   'original-create-recovery': { path: owner, changes: [['if (row.dispatched) result = await this.options.agents.inspect', 'if (false && row.dispatched) result = await this.options.agents.inspect']] },

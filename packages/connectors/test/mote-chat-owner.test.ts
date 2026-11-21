@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentMuxControlServer, connectAgentMuxRpc } from '@agentmux/core'
 import { ObjectCliProbe, objectCliEnvironment, runCompiledObjectCli } from '../../core/test/helpers/object-cli-rpc.js'
-import { parseMoteChatParams, parseMoteChatResult, type MoteChatConfigure, type MoteChatGeneration } from '@agentmux/core/mote-chat'
+import { moteChatGroupLaneKey, parseMoteChatParams, parseMoteChatResult, type MoteChatConfigure, type MoteChatGeneration } from '@agentmux/core/mote-chat'
 import { ConnectionHost } from '../src/connection-host.js'
 import { MoteChatHost, composeMoteChatBindings, type MoteChatAgentPort, type MoteChatCreatedAgent, type MoteChatIncoming, type MoteChatPreparedLaunch } from '../src/mote-chat.js'
 
@@ -338,6 +338,29 @@ it('does not write an allowance after the original management authorization is r
   authorized = true
   expect((await f.host.allocate(input, { ...context, assertCurrent })).person).toMatchObject({ total: 2, used: 0 })
   expect(f.agents.create).not.toHaveBeenCalled()
+})
+
+it('reads the original scoped group Sessions independently of directory metadata', async () => {
+  const f = await fixture()
+  const group = { application, externalConversationId: 'original-group' }
+  for (const id of ['earlier', 'current']) {
+    const generation: MoteChatGeneration = { ...group, target, actor: lanePerson, conversationKind: 'group',
+      generationId: id, agentSessionId: id, executionHostId: 'local', createOperationId: 'create-' + id,
+      phase: 'ready', createdAt: 10, lastActivityAt: 10 }
+    f.host.store.insertGeneration({ sequence: 0, laneKey: moteChatGroupLaneKey(target.spaceId, group),
+      connectionId: f.connection.connectionId, configurationRevision: 1, authorizedBy: context.actor,
+      generation, prepared: null, dispatched: true, binding: null, grant: null })
+  }
+  const metadata = vi.spyOn(f.connections.metadata, 'get').mockRejectedValue(new Error('Directory metadata unavailable'))
+  const directory = await f.host.history({ target, conversationKind: 'group' }, context)
+  expect(directory.generations.map(item => item.generationId)).toEqual(['current'])
+  expect(metadata).toHaveBeenCalledOnce()
+  metadata.mockClear()
+
+  const history = await f.host.history({ target, conversationKind: 'group', group }, context)
+  expect(history.generations.map(item => item.generationId)).toEqual(['current', 'earlier'])
+  expect(metadata).not.toHaveBeenCalled()
+  expect(f.agents.prepare).not.toHaveBeenCalled()
 })
 
 it('reuses at the exact interval, rolls strictly above it, keeps previous generations and injects only the recent three same-lane Agents', async () => {
