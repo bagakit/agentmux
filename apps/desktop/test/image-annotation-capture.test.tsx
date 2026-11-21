@@ -44,6 +44,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.classList.contains('image-annotation-editor__capture-bar')) { measures++; return box(BAR_WIDTH, 36) }
     if (this.classList.contains('image-annotation-editor__size-chip')) { measures++; return box(CHIP_WIDTH, 20) }
+    if (this.classList.contains('capture-mode-bar')) return new DOMRect(380, 40, 176, 42)
     return box(layout.width, layout.height)
   })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => new RecordingContext() as unknown as CanvasRenderingContext2D)
@@ -247,10 +248,16 @@ describe('capture image annotation', () => {
     await key('Escape')
     expect(button(bar()!, 'Rectangle').getAttribute('aria-pressed'), 'the third Escape returns to the selection tool').toBe('false')
     await key('Escape')
-    expect(editor.querySelector('[role="alert"]')?.textContent, 'unkept marks ask before discarding').toContain('Discard 1 annotation?')
+    const confirmation = () => editor.querySelector<HTMLElement>('[role="group"][aria-label="Unsaved screenshot edits"]')
+    expect(confirmation()?.querySelector('[role="status"]')?.textContent, 'unkept marks ask before discarding').toBe('Discard 1 annotation and close?')
     expect(props.onCancel).not.toHaveBeenCalled()
     await key('Escape')
-    expect(props.onCancel, 'the confirmed Escape cancels').toHaveBeenCalledOnce()
+    expect(confirmation(), 'Escape keeps the original annotations').toBeNull()
+    expect(props.onCancel).not.toHaveBeenCalled()
+    await key('Escape')
+    const discard = [...confirmation()!.querySelectorAll('button')].find(item => item.textContent === 'Discard & close')!
+    await act(async () => discard.click())
+    expect(props.onCancel, 'explicit discard cancels the original capture').toHaveBeenCalledOnce()
   })
 
   it('right-click outside the selection clears it without marks, keeps it with marks, and cancels without a selection', async () => {
@@ -509,6 +516,13 @@ describe('capture image annotation', () => {
     // A selection at the top edge has no room for its size chip above, so the chip goes inside, below the band.
     const chip = editor.querySelector<HTMLElement>('[aria-label="Selection size"]')!
     expect(chip.style.top, 'the mounted size chip stays below the band').toBe('32px')
+  })
+
+  it('keeps the real selection size visible when its usual position touches the screenshot options', () => {
+    const options = { x: 250, y: 28, width: 320, height: 42 }
+    const selection = { x: 290, y: 55, width: 350, height: 120 }
+    expect(captureSizeChipPlacement(selection, CHIP_WIDTH, 'below', FRAME, options)).toEqual({ left: 290, top: 74 })
+    expect(captureSizeChipPlacement({ ...selection, x: 25 }, CHIP_WIDTH, 'below', FRAME, options)).toEqual({ left: 25, top: 31 })
   })
 
   it('the capture overlay hands its frozen windows to the editor, so a click there selects one', async () => {
