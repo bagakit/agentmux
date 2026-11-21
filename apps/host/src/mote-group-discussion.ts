@@ -69,8 +69,8 @@ export function createMoteGroupDiscussion(store: MoteGroupStore, client: (hostId
         return prior
       }
       if ('sender' in ref && !await store.discussionMembershipCurrent(ref, runtimeId?.())) {
-        await context.assertCurrent()
         const original = await read(ref)
+        await context.assertCurrent()
         if (original.state !== 'unconfirmed') return original
         return groupFailure('The original Group Threads are no longer authorized to continue this discussion.', 'CONTROL_PERMISSION_DENIED')
       }
@@ -124,8 +124,8 @@ export function createMoteGroupDiscussion(store: MoteGroupStore, client: (hostId
       }, () => assertMembership(target), routed ? target.peerAuthority : undefined)
     } catch (error) {
       if (routed && error instanceof AgentMuxError && error.code === 'CONTROL_PERMISSION_DENIED') {
-        await context.assertCurrent()
         const prior = await read(target)
+        await context.assertCurrent()
         if (prior.state !== 'unconfirmed') return prior
       }
       throw error
