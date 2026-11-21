@@ -32,6 +32,18 @@ describe('FileObservationRegistry', () => {
     expect(dispose).toHaveBeenCalledTimes(1)
   })
 
+  it('returns only the explicit owner limitation to a read that asks for the receipt', async () => {
+    const registry = new FileObservationRegistry()
+    const message = 'File observation is not available for remote workspaces.'
+    const unsupported = Object.assign(new Error(message), { code: 'REMOTE_WORKSPACE_FILE_OBSERVATION_UNSUPPORTED' })
+    const fail = async () => { throw unsupported }
+    await expect(registry.observe('original', fail)).rejects.toBe(unsupported)
+    await expect(registry.observe('original', fail, true)).resolves.toEqual({ status: 'unsupported' })
+    await expect(registry.observe('original', async () => { throw new Error(message) }, true)).rejects.toThrow(message)
+    await expect(registry.observe('original', async () => async () => {}, true)).resolves.toBeUndefined()
+    await registry.dispose()
+  })
+
   it('rejects observation starts after disposal', async () => {
     const registry = new FileObservationRegistry()
     await registry.dispose()

@@ -19,7 +19,7 @@ const evidence = previewStates ? await mkdtemp(join(evidenceRoot, 'file-surface-
 const temporary = await mkdtemp(_hygiene_fixturePath("tmp/amx-file-quality-")), workspace = join(temporary, 'workspace'), profile = join(temporary, 'profile'), outDir = join(temporary, 'out')
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const report = { passed: false, boundary: previewStates
-  ? 'Real compiled Workbench and the production files preload in private Electron processes. WorkspaceFiles supplies local binary, directory, budget and remote capability states. Remote binary and the first changed receipt are controlled inputs. System actions and SSH are not invoked.'
+  ? 'Real compiled Workbench and the production files preload in private Electron processes. WorkspaceFiles supplies local binary, directory, budget and remote capability states. Remote reads use the original SSH command adapter with a private local process transport. The first changed receipt is controlled. No system actions or external SSH are invoked.'
   : 'Real compiled Workbench/FileExplorer/Editor/Note/Markdown/PDF/media in two private ordinary Electron processes. Real WorkspaceFiles byte authority and production files preload bridge. No installed-user-App or healthy native Run claim.', sourceHashes: {}, frames: [], processes: [] }
 async function manifest() {
   const files = {}
@@ -64,6 +64,10 @@ async function seedReadingFixture() {
 }
 async function seedPreviewStates() {
   await writeFile(join(workspace, 'opaque.unknown'), Buffer.from([0, 255, 128]))
+  await writeFile(join(workspace, 'remote-source.txt'), 'Project notes\n\nThis file belongs to the remote workspace.\nUse the file check to read changes from the same path.\n')
+  await writeFile(join(workspace, 'remote.png'), Buffer.from([0, 255, 128]))
+  await writeFile(join(workspace, 'report.txt'), 'Original report\n\nThis file has no trailing space in its name.\n')
+  await writeFile(join(workspace, 'report.txt '), 'Separate report\n\nThis file name ends in a literal space.\n')
   await mkdir(join(workspace, 'collection.png'))
   const large = join(workspace, 'large.png')
   await writeFile(large, '')

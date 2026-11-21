@@ -511,17 +511,19 @@ describe('WorkspaceFiles root confinement', () => {
     await expect(files.read(workspace, 'docs')).resolves.toEqual({ status: 'directory' })
   })
 
-  it('reports a remote directory as a directory without parsing cat stderr', async () => {
-    const run = vi.fn<ExecutionHost['run']>(async (command, args) => {
+  it('reports a remote directory as a directory without parsing command stderr', async () => {
+    const run = vi.fn<ExecutionHost['run']>(async (command, args, options) => {
       if (command === 'realpath') {
-        return { stdout: `${String(args.at(-1))}\n`, stderr: '', exitCode: 0 }
+        const stdout = `${String(args.at(-1))}\n`
+        return { stdout, stdoutBytes: Buffer.from(stdout), stderr: '', exitCode: 0 }
       }
       if (command === 'sh') {
-        const target = args.at(-1)
+        const target = args.at(-2)
+        expect(options?.captureStdoutBytes).toBe(true)
         // The classify-or-stream probe exits 3 for a directory and streams bytes otherwise.
         return target === _hygiene_fixturePath("srv/project/docs")
           ? { stdout: '', stderr: '', exitCode: 3 }
-          : { stdout: 'body', stderr: '', exitCode: 0 }
+          : { stdout: 'body', stdoutBytes: Buffer.from('body'), stderr: '', exitCode: 0 }
       }
       throw new Error(`Unexpected command: ${command}`)
     })
@@ -1193,13 +1195,17 @@ describe('WorkspaceFiles root confinement', () => {
     )
   })
 
-  it('rejects a remote symlink target resolved outside the workspace before cat or tee', async () => {
-    const run = vi.fn<ExecutionHost['run']>(async (command, args) => {
-      if (command === 'sh') return { stdout: 'linked content', stderr: '', exitCode: 0 }
+  it('preserves remote Explorer link reads and refuses writes and local exits', async () => {
+    const run = vi.fn<ExecutionHost['run']>(async (command, args, options) => {
+      if (command === 'sh') {
+        expect(options?.captureStdoutBytes).toBe(true)
+        return { stdout: 'linked content', stdoutBytes: Buffer.from('linked content'), stderr: '', exitCode: 0 }
+      }
       if (command !== 'realpath') throw new Error(`Unexpected command: ${command}`)
       const path = args.at(-1)
+      const stdout = path === _hygiene_fixturePath("srv/project") ? (_hygiene_fixturePath("srv/project") + "\n") : _hygiene_fixturePath("outside-project/private.txt") + "\n"
       return {
-        stdout: path === _hygiene_fixturePath("srv/project") ? (_hygiene_fixturePath("srv/project") + "\n") : '/etc/passwd\n',
+        stdout, stdoutBytes: Buffer.from(stdout),
         stderr: '',
         exitCode: 0
       }
@@ -1239,7 +1245,8 @@ describe('WorkspaceFiles root confinement', () => {
   it('uses directory-scoped argv operations for remote file management', async () => {
     const run = vi.fn<ExecutionHost['run']>(async (command, args) => {
       if (command === 'realpath') {
-        return { stdout: `${String(args.at(-1))}\n`, stderr: '', exitCode: 0 }
+        const stdout = `${String(args.at(-1))}\n`
+        return { stdout, stdoutBytes: Buffer.from(stdout), stderr: '', exitCode: 0 }
       }
       if (command === 'sh' && args[2] === 'agentmux-directory') {
         return { stdout: _hygiene_fixturePath("srv/project\u0000src\u0000d\u0000\u0000README.md\u0000f\u0000\u0000link\u0000lf\u0000\u0000"), stderr: '', exitCode: 0 }

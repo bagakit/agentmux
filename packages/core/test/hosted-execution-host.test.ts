@@ -1,4 +1,4 @@
-import { mkdir, readFile, realpath, access } from 'node:fs/promises'
+import { mkdir, readFile, realpath, access, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentMuxError } from '../src/errors.js'
@@ -38,6 +38,22 @@ describe('HostedExecutionHost through the real Core and official ctxmux', () => 
     expect(connect).toHaveBeenCalledOnce()
     expect(await client.listRuns()).toEqual([])
   }, 40_000)
+
+  it('retains byte-sensitive output at the original 4 MiB read boundary', async () => {
+    const { scope, client, host } = await fixture()
+    const bytes = Buffer.alloc(4 * 1024 * 1024, 0x61)
+    bytes.set([0, 0xff, 0x0d, 0x0a], bytes.length - 4)
+    const target = join(scope.root, 'original.workspace-file')
+    await writeFile(target, bytes)
+    const result = await host.run('head', ['-c', String(bytes.length + 1), target], {
+      maxOutputBytes: bytes.length + 1, timeoutMs: 30_000, captureStdoutBytes: true
+    })
+    expect(result.exitCode).toBe(0)
+    expect(result.stdoutBytes?.byteLength).toBe(bytes.byteLength)
+    expect(Buffer.from(result.stdoutBytes!).equals(bytes)).toBe(true)
+    expect(result.stdout.endsWith('\0\uFFFD\r\n')).toBe(true)
+    expect(await client.listRuns()).toEqual([])
+  }, 45_000)
 
   it('retains the original creation and Run when the create reply is lost, without replay or teardown', async () => {
     const { client, host } = await fixture()

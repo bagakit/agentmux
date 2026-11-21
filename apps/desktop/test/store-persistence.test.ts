@@ -867,7 +867,7 @@ describe('Renderer persistence boundary', () => {
     const state = useAppStore.getState()
 
     // 走的是与点击同一条 api.files seam：observe 之后 read。
-    expect(observe).toHaveBeenCalledWith('workspace-a', filePath)
+    expect(observe).toHaveBeenCalledWith('workspace-a', filePath, true)
     expect(read).toHaveBeenCalledWith('workspace-a', filePath)
     // 决定 EditorPane 画编辑器还是画 unavailable 的，就是这个 key 上有没有文档。
     expect(state.documents[`workspace-a\0${filePath}`]?.content).toBe('export const restored = true\n')

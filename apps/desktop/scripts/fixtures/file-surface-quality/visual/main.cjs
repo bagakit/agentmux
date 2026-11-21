@@ -4,10 +4,10 @@ const [html, profile, evidence, phase, nativeModule, workspacePath] = process.ar
 app.setPath('userData', path.join(profile, 'user-data')); app.setPath('sessionData', path.join(profile, 'session-data'))
 const remotePreview = phase === 'preview-remote'
 const hostId = remotePreview ? 'private-ssh' : 'local'
-const config = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private native host' }, ...(remotePreview ? [{ id: hostId, kind: 'ssh', label: 'Private remote host', sshTarget: 'private-remote' }] : [])], executors: {}, workspaces: [{ id: 'preview-private', name: 'File preview workspace', hostId, path: workspacePath, kind: 'folder' }], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
-let win, files, spatial, disposeSpatial
-const observed = new Map(), reads = [], writes = []
-const report = { schema: 'agentmux.file-preview-renderer-process.v1', passed: false, phase, pid: process.pid, profile, frames: [], consoleMessages: [], reads, writes, userRunTouched: false }
+const config = { version: 9, hosts: [{ id: 'local', kind: 'local', label: 'Private native host' }, ...(remotePreview ? [{ id: hostId, kind: 'ssh', label: 'Private remote host', hostname: 'private-remote' }] : [])], executors: {}, workspaces: [{ id: 'preview-private', name: 'File preview workspace', hostId, path: workspacePath, kind: 'folder' }], appearance: { terminalTheme: 'graphite' }, browser: { toolbar: { selectElement: true, screenshot: true, devTools: true, viewport: true, saveBookmark: true, more: true } } }
+let win, files, spatial, disposeSpatial, observers
+const reads = [], writes = [], observations = []
+const report = { schema: 'agentmux.file-preview-renderer-process.v1', passed: false, phase, pid: process.pid, profile, frames: [], consoleMessages: [], reads, writes, observations, userRunTouched: false }
 const evaluate = code => win.webContents.executeJavaScript(code, true)
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function wait(code) { const until = Date.now() + 12000; while (Date.now() < until) { if (await evaluate(code)) return; await sleep(50) } assert.fail('Missing actual Renderer fact: ' + code) }
@@ -52,6 +52,31 @@ async function previewStates() {
   })`)
   await frame(remotePreview ? 'binary-remote-light-narrow' : 'binary-local-dark', 'opaque.unknown')
   if (remotePreview) {
+    const originalRegion = await evaluate('filePreviewProbe.activeRegion().getAttribute("data-workbench-region-id")')
+    await click(reload)
+    await waitFor('System opening is unavailable for this workspace.')
+    assert.equal(await evaluate('filePreviewProbe.activeRegion().getAttribute("data-workbench-region-id")'), originalRegion)
+    assert.equal(reads.filter(read => read.path === 'opaque.unknown' && read.status === 'binary').length, 2)
+    await open('remote-source.txt')
+    const notice = active('.editor-file-notice')
+    await wait(`${notice}?.textContent.includes('External file changes are not watched on this Host.')`)
+    await wait(`${active('.monaco-editor .view-line')}?.textContent.includes('Project')`)
+    // The prior Reload leaves the pointer over this file's hover-open options.
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 310, y: 260 })
+    await wait("!document.querySelector('.file-options-menu')")
+    const check = active('.editor-file-notice button')
+    await wait(`(() => { const button = ${check}; if (!button) return false; const r = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) })()`)
+    await frame('remote-source-light-narrow', 'remote-source.txt')
+    await click(check)
+    assert.equal(reads.filter(read => read.path === 'remote-source.txt' && read.status === 'read').length, 2)
+    win.setContentSize(1180, 850)
+    await evaluate("filePreviewProbe.theme('dark')")
+    await frame('remote-source-dark', 'remote-source.txt')
+    assert.deepEqual(observations.filter(observation => observation.path === 'opaque.unknown').map(value => value.status), ['unsupported', 'unsupported'])
+    assert.equal(writes.length, 0)
+    win.setContentSize(780, 520)
+    await evaluate("filePreviewProbe.theme('light')")
     await open('remote.png')
     await waitFor('Binary preview is unavailable for this remote workspace.')
     assert.equal(await evaluate(`Boolean(${retry})`), false)
@@ -59,6 +84,15 @@ async function previewStates() {
     await click(reload)
     await waitFor('Binary preview is unavailable for this remote workspace.')
     assert.equal(reads.filter(read => read.path === 'remote.png' && read.code === 'REMOTE_WORKSPACE_PREVIEW_UNAVAILABLE').length, 2)
+    await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 310, y: 260 })
+    await open('report.txt')
+    await wait(`${active('.monaco-editor .view-line')}?.textContent.includes('Original')`)
+    await frame('remote-literal-original', 'report.txt')
+    await open('report.txt ')
+    await wait(`${active('.monaco-editor .view-line')}?.textContent.includes('Separate')`)
+    await frame('remote-literal-trailing-space', 'report.txt ')
+    assert.equal(reads.filter(read => read.path === 'report.txt' && read.status === 'read').length, 1)
+    assert.equal(reads.filter(read => read.path === 'report.txt ' && read.status === 'read').length, 1)
   } else {
     win.setContentSize(560, 520)
     await frame('binary-local-dark-narrow', 'opaque.unknown')
@@ -218,8 +252,13 @@ async function restart() {
   await frame('renderer-profile-file-restart','original.png'); report.durable={passed:true,expected,actual,boundary:'A second ordinary Electron process reads original durable File Tabs/Regions/layout/focus/dirty documents before any scene setup. Native workspace bytes pass through production preload into the actual WorkspaceFiles owner.'}
 }
 app.whenReady().then(async()=>{try{
-  const { WorkspaceFiles, WORKSPACE_FILE_INVALIDATED_CHANNEL, AgentMuxSpatialStateStore } = await import(nativeModule)
-  files = new WorkspaceFiles(id => id === 'private-ssh' ? { kind:'ssh', run: () => { assert.fail('This capture does not execute SSH') } } : { kind:'local' })
+  const { WorkspaceFiles, WORKSPACE_FILE_INVALIDATED_CHANNEL, AgentMuxSpatialStateStore, FileObservationRegistry, SshExecutionHost, runProcess } = await import(nativeModule)
+  const ssh = new SshExecutionHost({ id: 'private-ssh', hostname: 'private-remote', runner: async (command, args, options) => {
+    assert.equal(command, 'ssh'); assert.equal(args.at(-2), 'private-remote')
+    return runProcess('/bin/sh', ['-c', args.at(-1)], options)
+  } })
+  files = new WorkspaceFiles(id => id === ssh.id ? ssh : { kind:'local' })
+  observers = new FileObservationRegistry()
   spatial = new AgentMuxSpatialStateStore(path.join(profile,'spatial-state.json'))
   ipcMain.handle('spatial:read',()=>spatial.read());ipcMain.handle('spatial:commit',(_event,input)=>spatial.commit(input))
   disposeSpatial = spatial.subscribe(state=>win?.webContents.send('spatial:changed',state))
@@ -229,20 +268,26 @@ app.whenReady().then(async()=>{try{
   for (const [channel, method] of [['files:readDirectory','readDirectory'], ['files:read','read'], ['files:readPreview','readPreview'], ['files:write','write']]) ipcMain.handle(channel, async (_event, id, input, options) => {
     const target = workspace(id)
     let result
-    if (remotePreview && method === 'readDirectory') result = ['opaque.unknown', 'remote.png'].map(name => ({ name, path:name, isDirectory:false, isSymlink:false }))
-    else if (remotePreview && method === 'read' && input === 'opaque.unknown') result = { status:'binary', path:input, revision:'fixture-remote-binary', byteLength:3 }
-    else if (phase === 'preview-local' && method === 'readPreview' && input === 'changing.png' && !reads.some(read => read.method === 'readPreview' && read.path === input)) result = { status:'changed', message:'The file changed during the read. The next request reads it again.' }
-    else result = await files[method](target, input, options)
+    if (phase === 'preview-local' && method === 'readPreview' && input === 'changing.png' && !reads.some(read => read.method === 'readPreview' && read.path === input)) result = { status:'changed', message:'The file changed during the read. The next request reads it again.' }
+    else if (method === 'read') {
+      if (remotePreview) assert.deepEqual(options, { host: config.hosts[1], workspacePath })
+      result = await files.read(target, input)
+    } else result = await files[method](target, input, options)
     if (method === 'read' || method === 'readPreview') reads.push({ method, workspaceId:id, path:input, status:result.status, code:result.code, byteLength:result.byteLength, readCost:result.readCost })
     if (method === 'write') writes.push({ workspaceId:id, path:input.path, status:result.status })
     return result
   })
-  ipcMain.handle('files:observe',async(event,id,file)=>{if(remotePreview)return;const key=id+'\0'+file;if(!observed.has(key))observed.set(key,await files.observe(workspace(id),file,()=>event.sender.send(WORKSPACE_FILE_INVALIDATED_CHANNEL,{workspaceId:id,path:file})))})
-  ipcMain.handle('files:unobserve',async(_event,id,file)=>{const key=id+'\0'+file;await observed.get(key)?.();observed.delete(key)})
+  ipcMain.handle('files:observe', async (event, id, file, reportUnsupported) => {
+    const result = await observers.observe(id + '\0' + file, async () => files.observe(workspace(id), file,
+      () => event.sender.send(WORKSPACE_FILE_INVALIDATED_CHANNEL, { workspaceId: id, path: file })), reportUnsupported)
+    observations.push({ path: file, status: result?.status ?? 'started' })
+    return result
+  })
+  ipcMain.handle('files:unobserve', (_event, id, file) => observers.unobserve(id + '\0' + file))
   // External application actions are not exercised by this isolated capture; Main contract tests cover their original owner.
   ipcMain.handle('files:reveal',()=>{throw Error('Capture does not open system UI')});ipcMain.handle('files:openSystem',()=>{throw Error('Capture does not open system applications')})
   win=new BrowserWindow({show:false,width:1180,height:850,webPreferences:{sandbox:true,nodeIntegration:false,contextIsolation:true,backgroundThrottling:false,preload:path.join(__dirname,'preload.cjs')}})
   win.webContents.on('console-message',(_event,_level,message)=>{report.consoleMessages.push(message);console.log('RENDERER '+message)});await win.loadFile(html,{query:{phase}});win.webContents.debugger.attach('1.3');await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});await wait('Boolean(window.filePreviewProbe)')
   if(phase==='activation')await activation();else if(phase==='activation-restart')await activationRestart();else if(phase==='restart')await restart();else if(phase.startsWith('preview-'))await previewStates();else await capture();assert.equal(report.consoleMessages.some(message=>message.includes('Content Security Policy')),false,'No blocked production media/frame request');report.passed=true
 }catch(error){report.failure={name:error.name,message:error.message,stack:error.stack}; if(win){await fs.writeFile(path.join(evidence,'failure.png'),(await win.webContents.capturePage()).toPNG());report.failureState=await evaluate('({text:document.body.innerText,active:filePreviewProbe.activeRegion()?.outerHTML,focus:document.activeElement?.outerHTML,pointerEvents:getComputedStyle(document.body).pointerEvents,facts:filePreviewProbe.facts()})').catch(()=>null)}}
-finally{disposeSpatial?.();for(const dispose of observed.values())await dispose();await files?.dispose();await fs.writeFile(path.join(evidence,phase+'-render.json'),JSON.stringify(report,null,2));app.exit(report.passed?0:1)}})
+finally{disposeSpatial?.();await observers?.dispose();await files?.dispose();await fs.writeFile(path.join(evidence,phase+'-render.json'),JSON.stringify(report,null,2));app.exit(report.passed?0:1)}})

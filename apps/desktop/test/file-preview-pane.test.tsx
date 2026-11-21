@@ -11,6 +11,15 @@ vi.mock('@monaco-editor/react', () => ({ default: ({ value, path }: { value: str
 import { FilePreviewPane } from '../src/renderer/src/components/FilePreviewPane'
 import { FileSurfaceView } from '../src/renderer/src/components/FileSurfaceView'
 import { WorkspaceFiles } from '../src/main/workspace-files'
+import { createHash } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { FileObservationRegistry } from '../src/main/file-observation-registry'
+import { NoteFileWriter } from '../../host/src/note-file-writer'
+import { remoteWorkspaceFiles } from './helpers/remote-workspace-file-fixture'
+import { FileReadOwner } from '../../host/src/file-read-owner'
+import type { FileReadParams } from '@agentmux/core/files'
+import type { SourceFilesInput } from '../src/renderer/src/lib/source-files-workbench'
 import { WorkspaceFileSources } from '../src/main/workspace-file-sources'
 import { WorkspaceMediaStreams } from '../src/main/workspace-media-streams'
 import { api } from '../src/renderer/src/lib/api'
@@ -674,4 +683,199 @@ it('keeps media readiness when a cached native load arrives before passive effec
   expect(delivered).toBe(true)
   expect(container.querySelector('[data-decode-state]')?.getAttribute('data-decode-state')).toBe('ready')
   expect(container.textContent).toContain('0:02 · 3 B')
+})
+
+describe('remote original file', () => {
+  async function attachRemote(path: string) {
+    const seeded = seed(path)
+    const remote = await remoteWorkspaceFiles(seeded.file.workspaceId)
+    const { workspace, files } = remote
+    const observations = new FileObservationRegistry()
+    const writer = new NoteFileWriter(files)
+    const observe = vi.spyOn(api.files, 'observe').mockImplementation((id, path, reportUnsupported) => {
+      expect(id).toBe(workspace.id)
+      return observations.observe(id + '\0' + path, async () => files.observe(workspace, path, () => {}), reportUnsupported)
+    })
+    vi.spyOn(api.files, 'unobserve').mockImplementation((id, path) => observations.unobserve(id + '\0' + path))
+    const read = vi.spyOn(api.files, 'read').mockImplementation((id, path) => {
+      expect(id).toBe(workspace.id)
+      return writer.read(workspace, path)
+    })
+    const write = vi.spyOn(api.files, 'write')
+    const openSystem = vi.spyOn(api.files, 'openSystem'), reveal = vi.spyOn(api.files, 'reveal')
+    useAppStore.setState({ config: { ...composerConfig, workspaces: [workspace] } })
+    return { ...seeded, ...remote, observe, read, write, openSystem, reveal, dispose: async () => {
+      await observations.dispose()
+      await remote.cleanup()
+    } }
+  }
+
+  it('opens editable SSH text after the original observation response, with the original line and manual check', async () => {
+    const f = await attachRemote('original.txt')
+    try {
+      const content = 'Original SSH text\nSecond line 字\n'
+      await writeFile(join(f.workspace.path, f.file.path), content)
+      const location = { line: 2, column: 3 }
+      await act(async () => { await useAppStore.getState().openFile(f.file.path, 'group', location, f.workspace.id) })
+      expect(f.observe).toHaveBeenCalledExactlyOnceWith(f.workspace.id, f.file.path, true)
+      expect(f.observe.mock.invocationCallOrder[0]).toBeLessThan(f.read.mock.invocationCallOrder[0]!)
+      expect(useAppStore.getState().documents[f.key]?.content).toBe(content)
+      expect(useAppStore.getState().documentRevealTargets[f.key]).toEqual(location)
+      const originalRegion = useAppStore.getState().tabs[f.id]!.regions[f.file.regionId]
+      await render(<FileSurfaceView tabId={f.id} surface={f.file} />)
+      expect(container.querySelector('textarea')?.value).toBe(content)
+      expect(container.textContent).toContain('External file changes are not watched on this Host.')
+      const updated = 'Same original path after a change\n'
+      await writeFile(join(f.workspace.path, f.file.path), updated)
+      await click('Check original file')
+      await act(async () => vi.waitFor(() => expect(useAppStore.getState().documents[f.key]?.content).toBe(updated)))
+      expect(container.querySelector('textarea')?.value).toBe(updated)
+      expect(f.read.mock.calls).toEqual([[f.workspace.id, f.file.path], [f.workspace.id, f.file.path]])
+      expect(useAppStore.getState().tabs[f.id]!.regions[f.file.regionId]).toBe(originalRegion)
+      expect(f.openSystem).not.toHaveBeenCalled(); expect(f.reveal).not.toHaveBeenCalled(); expect(f.write).not.toHaveBeenCalled()
+    } finally { await f.dispose() }
+  })
+
+  it('opens and rechecks distinct trailing-space, carriage return, and newline files without substituting a neighbor', async () => {
+    const f = await attachRemote('report.txt ')
+    try {
+      const samples = [['report.txt', 'Neighbor text'], [' report.txt', 'Leading-space text'],
+        ['report.txt ', 'Trailing-space text'], ['report.txt\r', 'Carriage-return text'], ['report.txt\n', 'Newline text']] as const
+      for (const [name, body] of samples) await writeFile(join(f.workspace.path, name), body)
+      for (const [name, body] of samples) {
+        await act(async () => { await useAppStore.getState().openFile(name, 'group', undefined, f.workspace.id) })
+        const surfaceId = fileTabId(f.workspace.id, name)
+        const original = useAppStore.getState().tabs[surfaceId]!.regions[initialWorkbenchRegionId(surfaceId)] as FileWorkbenchSurface
+        expect(original.path).toBe(name)
+        await render(<FileSurfaceView tabId={surfaceId} surface={original} />)
+        expect(container.querySelector('textarea')?.value).toBe(body)
+        expect(useAppStore.getState().documents[documentKey(f.workspace.id, name)]?.revision).toBe('sha256:' + createHash('sha256').update(body).digest('hex'))
+      }
+      expect(f.write).not.toHaveBeenCalled()
+    } finally { await f.dispose() }
+  })
+
+  it('retains the original draft when a different SSH connection reuses its Host id and Workspace path', async () => {
+    const f = await attachRemote('original.txt')
+    try {
+      const originalHost = { id: f.workspace.hostId, kind: 'ssh' as const, label: 'Original SSH', hostname: 'original-fixture' }
+      useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, originalHost], workspaces: [f.workspace] } })
+      await writeFile(join(f.workspace.path, f.file.path), 'Original route saved text')
+      await act(async () => { await useAppStore.getState().openFile(f.file.path, 'group', undefined, f.workspace.id) })
+      await render(<FileSurfaceView tabId={f.id} surface={f.file} />)
+      await act(async () => useAppStore.getState().updateDocument(f.id, 'Original unsaved draft', f.file.regionId))
+      const originalRead = f.read.mock.calls.length
+      const originalRegion = useAppStore.getState().tabs[f.id]!.regions[f.file.regionId]
+      f.read.mockResolvedValue({ status: 'read', document: { path: f.file.path, content: 'Other route text', revision: 'different-route' } })
+      await act(async () => useAppStore.setState(state => ({ config: { ...state.config!,
+        hosts: [...composerConfig.hosts, { ...originalHost, hostname: 'different-fixture' }] } })))
+      await click('Check original file')
+      expect(f.read).toHaveBeenCalledTimes(originalRead)
+      expect(useAppStore.getState().documents[f.key]?.content).toBe('Original unsaved draft')
+      expect(useAppStore.getState().documentIssues[f.key]).toMatchObject({ kind: 'read-error', code: 'WORKSPACE_FILE_HOST_CHANGED' })
+      expect(useAppStore.getState().tabs[f.id]!.regions[f.file.regionId]).toBe(originalRegion)
+      expect(f.write).not.toHaveBeenCalled()
+    } finally { await f.dispose() }
+  })
+
+  it('keeps a binary read target after its Reload loses the original SSH connection', async () => {
+    const f = await attachRemote('opaque.unknown')
+    try {
+      const originalHost = { id: f.workspace.hostId, kind: 'ssh' as const, label: 'Original SSH', hostname: 'original-fixture' }
+      useAppStore.setState({ config: { ...composerConfig, hosts: [...composerConfig.hosts, originalHost], workspaces: [f.workspace] } })
+      await writeFile(join(f.workspace.path, f.file.path), Buffer.from([0, 255, 128]))
+      await act(async () => { await useAppStore.getState().openFile(f.file.path, 'group', undefined, f.workspace.id) })
+      const originalRegion = useAppStore.getState().tabs[f.id]!.regions[f.file.regionId]
+      expect(useAppStore.getState().documentIssues[f.key]?.kind).toBe('binary')
+      await render(<FileSurfaceView tabId={f.id} surface={f.file} />)
+      let reply!: (result: Awaited<ReturnType<typeof api.files.read>>) => void
+      f.read.mockImplementationOnce(() => new Promise(resolve => { reply = resolve }))
+      await click('Reload file preview')
+      expect(f.read).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        useAppStore.setState(state => ({ config: { ...state.config!,
+          hosts: [...composerConfig.hosts, { ...originalHost, hostname: 'different-fixture' }] } }))
+        reply({ status: 'read', document: { path: f.file.path, content: 'Late result', revision: 'late' } })
+      })
+      expect(useAppStore.getState().documentIssues[f.key]).toMatchObject({ kind: 'read-error', code: 'WORKSPACE_FILE_HOST_CHANGED',
+        sshTarget: { host: originalHost, workspacePath: f.workspace.path } })
+      await click(' Retry')
+      expect(f.read).toHaveBeenCalledTimes(2)
+      expect(useAppStore.getState().documents[f.key]).toBeUndefined()
+      expect(useAppStore.getState().tabs[f.id]!.regions[f.file.regionId]).toBe(originalRegion)
+      expect(f.write).not.toHaveBeenCalled()
+    } finally { await f.dispose() }
+  })
+
+  it('retains the named Source mapping and never reads a same-name Main file', async () => {
+    const f = await attachRemote('selected.txt')
+    const source = await remoteWorkspaceFiles('source-workspace')
+    try {
+      await writeFile(join(f.workspace.path, f.file.path), 'Wrong Main alias')
+      await writeFile(join(source.workspace.path, f.file.path), 'Original named Source')
+      const zone = { zoneId: 'named-zone', kind: 'temporary' as const, workspaceId: source.workspace.id,
+        hostId: source.workspace.hostId, directoryPath: source.workspace.path }
+      const owner = new FileReadOwner({ catalog: async () => ({ zones: [zone], bindings: [] } as never),
+        files: source.files, workspace: id => id === source.workspace.id ? source.workspace : undefined })
+      const selection: SourceFilesInput = {
+        workspace: f.workspace,
+        target: { hostId: 'named-carrier', expectedRuntimeId: 'named-runtime' },
+        selection: { kind: 'directory', path: source.workspace.path },
+        locator: {
+          mount: { hostId: 'named-carrier', reference: { runtimeId: 'named-runtime', spaceId: 'named-space' },
+            zoneId: zone.zoneId, workspaceId: source.workspace.id },
+          resource: { hostId: source.workspace.hostId, workspaceId: source.workspace.id, workspacePath: source.workspace.path,
+            zoneId: zone.zoneId, zonePath: source.workspace.path, path: '.' }
+        }
+      }
+      const call = vi.spyOn(api.sourceFiles, 'call').mockImplementation((async (target, method, query) => {
+        expect(target).toEqual(selection.target)
+        expect(method).toBe('file.read')
+        return { carrierCurrent: true, result: await owner.read(query as FileReadParams) }
+      }) as typeof api.sourceFiles.call)
+      useAppStore.setState(state => ({ sourceFilesInputs: { ...state.sourceFilesInputs, selections: { [f.workspace.id]: selection } } }))
+      await act(async () => { await useAppStore.getState().openFile(f.file.path, 'group', undefined, f.workspace.id) })
+      const expectedResource = { hostId: source.workspace.hostId, workspaceId: source.workspace.id, workspacePath: source.workspace.path }
+      expect(call).toHaveBeenCalledExactlyOnceWith(selection.target, 'file.read', { zoneId: zone.zoneId, path: f.file.path, expectedResource })
+      expect(f.read).not.toHaveBeenCalled(); expect(f.transport).not.toHaveBeenCalled()
+      const document = useAppStore.getState().documents[f.key]
+      expect(document).toMatchObject({ content: 'Original named Source', readSource: { target: selection.target, resource: expectedResource } })
+      expect(document?.manualObservation).toBeUndefined()
+      await render(<FileSurfaceView tabId={f.id} surface={f.file} />)
+      expect(container.querySelector('textarea')?.value).toBe('Original named Source')
+      expect(f.openSystem).not.toHaveBeenCalled(); expect(f.reveal).not.toHaveBeenCalled(); expect(f.write).not.toHaveBeenCalled()
+    } finally { await source.cleanup(); await f.dispose() }
+  })
+
+  it('never creates writable source for NUL bytes; reload reads the same path and can later attach text', async () => {
+    const f = await attachRemote('opaque.unknown')
+    try {
+      const bytes = Buffer.from([0x41, 0, 0xff, 0x42])
+      const path = join(f.workspace.path, f.file.path)
+      await writeFile(path, bytes)
+      await act(async () => { await useAppStore.getState().openFile(f.file.path, 'group', undefined, f.workspace.id) })
+      expect(f.observe).toHaveBeenCalledExactlyOnceWith(f.workspace.id, f.file.path, true)
+      expect(f.read).toHaveBeenCalledExactlyOnceWith(f.workspace.id, f.file.path)
+      expect(useAppStore.getState().documents[f.key]).toBeUndefined()
+      expect(useAppStore.getState().documentIssues[f.key]).toMatchObject({ kind: 'binary', byteLength: bytes.byteLength })
+      const originalRegion = useAppStore.getState().tabs[f.id]!.regions[f.file.regionId]
+      await render(<FileSurfaceView tabId={f.id} surface={f.file} />)
+      expect(container.querySelector('textarea')).toBeNull()
+      expect(container.textContent).toContain('System opening is unavailable for this workspace.')
+      expect(container.querySelector('[aria-label="Open file in system application"], [aria-label="Reveal in file manager"], [aria-label="Save file"]')).toBeNull()
+      await click('Reload file preview')
+      await act(async () => vi.waitFor(() => {
+        expect(f.read.mock.calls).toEqual([[f.workspace.id, f.file.path], [f.workspace.id, f.file.path]])
+        expect(useAppStore.getState().documentIssues[f.key]?.kind).toBe('binary')
+      }))
+      expect(await readFile(path)).toEqual(bytes)
+      await writeFile(path, 'same path is now text')
+      await click('Reload file preview')
+      await act(async () => vi.waitFor(() => expect(useAppStore.getState().documents[f.key]?.content).toBe('same path is now text')))
+      expect(f.read.mock.calls).toEqual(Array.from({ length: 3 }, () => [f.workspace.id, f.file.path]))
+      expect(useAppStore.getState().tabs[f.id]!.regions[f.file.regionId]).toBe(originalRegion)
+      expect(container.querySelector('textarea')?.value).toBe('same path is now text')
+      expect(f.write).not.toHaveBeenCalled(); expect(f.openSystem).not.toHaveBeenCalled(); expect(f.reveal).not.toHaveBeenCalled()
+    } finally { await f.dispose() }
+  })
 })
