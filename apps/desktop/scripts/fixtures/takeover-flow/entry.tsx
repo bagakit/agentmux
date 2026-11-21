@@ -3,6 +3,8 @@ import { createClientUiRoot } from '../../../test/helpers/client-ui-render'
 import { prepareRendererUpdate, useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
 import { SessionPane } from '../../../src/renderer/src/components/SessionPane'
+import { AgentOperationFeedback } from '../../../src/renderer/src/components/AgentOperationFeedback'
+import { beginAgentOperation } from '../../../src/renderer/src/lib/agent-operation-feedback'
 import { SettingsPanel } from '../../../src/renderer/src/components/SettingsPanel'
 import { WorkbenchPresentationContext } from '../../../src/renderer/src/lib/workbench-presentation'
 import { createWorkbenchTab } from '../../../src/renderer/src/lib/workbench-tabs'
@@ -142,12 +144,22 @@ function Scene() {
       </WorkbenchPresentationContext.Provider>
     </section>
     <footer style={{ display: 'flex', gap: 16, alignItems: 'center', fontSize: 12, color: 'var(--text-3)' }}><span>Original Session and draft stay here.</span><button className="small-button" onClick={() => setSettings(true)}>Promotion settings</button></footer>
+    <div data-promotion-card style={{ display: 'contents' }}><AgentOperationFeedback subject={{ hostId: 'local', regionId: 'prepared-card-source' }} /></div>
     {settings ? <SettingsPanel initialSection="mote-promotion" onClose={() => setSettings(false)} /> : null}
   </main>
 }
 createClientUiRoot(document.getElementById('root')!).render(<Scene />)
 Object.assign(window, { takeoverFlowProbe: { ready: true,
   checkpoint() { return prepareRendererUpdate() },
+  prepareClubFeedback() {
+    const operationId = 'original-club-preparation'
+    const origin = { workspaceId: 'project', tabGroupId: reference.groupId, tabId: reference.tabId, regionId: reference.regionId }
+    beginAgentOperation({ kind: 'takeover', operationId, subject: { hostId: 'local', agentSessionId: original.id, regionId: 'prepared-card-source' },
+      phase: 'partial', startedAt: Date.now(), takeoverSource: { kind: 'session', agentSessionId: original.id, presentationSessionId: original.id,
+        hostId: 'local', expectedRun: original.control.run, cwd: original.workspacePath, label: original.label, executorId: original.executorId,
+        diagnostic: '', origin, destinationKind: 'club', clubPreparation: { operationId, topicId: topics[0]!.id, tabId: 'prepared-club-tab',
+          expectedResource: { hostId: scratch.hostId, workspaceId: scratch.id, workspacePath: scratch.path } } } })
+  },
   theme(light: boolean) { const appearance = { ...config.appearance, appAppearance: light ? 'light' as const : 'dark' as const }; updateThemeSelection(appearance, window); useAppStore.setState(state => ({ config: { ...state.config!, appearance } })) },
   unknown() { if (!held) throw Error('No original request'); const { operationId, reject } = held; records.get(operationId)!.report = report(operationId, 'unknown'); held = null; reject(Error('The original reply was lost. The exact operation is kept.')) },
   retired() { if (!held) throw Error('No original request'); const { operationId, resolve } = held; const value = report(operationId, 'retired'); records.get(operationId)!.report = value; held = null; resolve(value) },

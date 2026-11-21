@@ -20,6 +20,7 @@ import { api } from '../src/renderer/src/lib/api'
 import { useAppStore } from '../src/renderer/src/store'
 import * as storeModule from '../src/renderer/src/store'
 import { beginAgentOperation } from '../src/renderer/src/lib/agent-operation-feedback'
+import { persistedAgentOperations, restoredAgentOperations } from '../src/renderer/src/lib/agent-operation'
 import { SessionTakeoverSurface } from '../src/renderer/src/components/SessionTakeoverSurface'
 import { AgentOperationFeedback } from '../src/renderer/src/components/AgentOperationFeedback'
 import { continueTakeoverOperation, inspectTakeoverOperation, takeOverSession, type TakeoverSource } from '../src/renderer/src/lib/session-takeover'
@@ -343,6 +344,37 @@ async function retainedClub() {
   expect(document.querySelector<HTMLButtonElement>('[aria-label="Takeover destination"]')!.disabled).toBe(true)
   return { ...club, prepared, held }
 }
+it('dismisses the prepared Club card across restore and retains the original Promotion', async () => {
+  const { prepared, held } = await retainedClub()
+  await dom.render(<AgentOperationFeedback subject={{ hostId: 'local', agentSessionId: f.source.agentSessionId }} />)
+  const card = document.querySelector<HTMLButtonElement>('[aria-label="查看晋升进度"]')!
+  expect(card).not.toBeNull()
+  await act(async () => card.click())
+  const result = document.querySelector('.agent-operation-feedback__popover')!
+  expect(result.textContent).toContain('从原 Agent 的 Promotion 继续')
+  expect(result.textContent).not.toContain('旧记录缺少完整请求')
+  await act(async () => result.querySelector<HTMLButtonElement>('[data-operation-action="check"]')!.click())
+  await vi.waitFor(() => expect(retained().phase).toBe('partial'), { timeout: 5000 })
+  expect(result.textContent).toContain('Club 已建立')
+  expect(result.textContent).toContain('接手尚未提交')
+  expect(result.textContent).not.toContain('接手部分完成')
+  expect(api.spatial.openAgent).not.toHaveBeenCalled()
+  await act(async () => result.querySelector<HTMLButtonElement>('[aria-label="关闭操作详情"]')!.click())
+  const dismiss = document.querySelector<HTMLButtonElement>('[aria-label="关闭晋升提示"]')!
+  expect(dismiss).not.toBeNull()
+  await act(async () => dismiss.click())
+  expect(document.querySelector('[aria-label="查看晋升进度"]')).toBeNull()
+  expect(retained().takeoverSource).toEqual(held)
+  const persisted = persistedAgentOperations(useAppStore.getState().agentOperations)
+  await act(async () => useAppStore.setState({ agentOperations: restoredAgentOperations(persisted) }))
+  expect(document.querySelector('[aria-label="查看晋升进度"]')).toBeNull()
+  expect(retained().cardFeedbackDismissed).toBe(true)
+  expect(retained().takeoverSource.clubPreparation).toEqual(prepared)
+  await dom.render(<SessionTakeoverSurface source={{ ...source, destinationKind: 'club' }} active onClose={() => {}} />)
+  expect(document.querySelector('.session-takeover__retained code')?.textContent).toBe(prepared.operationId)
+  expect(await f.client.readAgentSession(f.source.agentSessionId)).toEqual(f.source)
+})
+
 it('reopening and continuing a retained Club preparation unlocks the real second step without creating another Club', async () => {
   const { prepared } = await retainedClub()
   await stageButton('Continue original Club preparation')
