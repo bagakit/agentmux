@@ -165,9 +165,9 @@
   to { opacity: 1; block-size: auto; }
 }
 .cluster-machine-detail-surface {
-  border: 1px solid color-mix(in srgb, var(--green) 12%, var(--line-soft));
+  border: 1px solid color-mix(in srgb, var(--green) 18%, var(--line-soft));
   border-radius: 9px;
-  background: linear-gradient(color-mix(in srgb, var(--green) 2%, var(--surface-1)), var(--surface-1) 90px);
+  background: radial-gradient(ellipse 80% 160px at 80% 0%, color-mix(in srgb, var(--green) 7%, transparent), transparent), var(--surface-1);
 }
 .cluster-machine-detail-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
 .cluster-machine-detail-grid > section { padding: 12px 16px; min-width: 0; }
@@ -188,7 +188,19 @@
   min-width: 0;
 }
 .cluster-machine-path + .cluster-machine-path { border-top: 1px solid var(--line-soft); }
-.cluster-machine-path > span { flex: 1 1 136px; min-width: 0; display: grid; gap: 3px; }
+.cluster-machine-path-label { flex: 1 1 136px; min-width: 0; display: flex; align-items: center; gap: 9px; }
+.cluster-machine-path-label > span:last-child { display: grid; min-width: 0; gap: 3px; }
+.cluster-machine-path-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 29px;
+  height: 29px;
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
 .cluster-machine-path strong, .cluster-machine-path small { font-size: var(--fs-meta); overflow-wrap: anywhere; }
 .cluster-machine-path small { color: var(--text-3); }
 .cluster-machine-path-actions { display: flex; flex-wrap: wrap; gap: 5px; }
@@ -201,13 +213,56 @@
 .cluster-machine-facts dt { color: var(--text-3); }
 .cluster-machine-facts dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; user-select: text; }
 .cluster-machine-opening {
-  padding: 9px 10px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--green) 7%, var(--surface-2));
+  margin: 9px 0 0;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--green) 26%, var(--line-soft));
+  border-inline-start: 2px solid var(--green);
+  border-radius: 7px;
+  background: linear-gradient(105deg, color-mix(in srgb, var(--green) 13%, var(--surface-1)), var(--surface-2) 90%);
+  overflow-wrap: anywhere;
 }
-.cluster-machine-opening > dd:first-of-type { color: var(--green-text); font-weight: 620; }
-.cluster-machine-resource-facts { column-gap: 16px; row-gap: 8px; font-variant-numeric: tabular-nums; }
-.cluster-machine-resource-facts > dd:nth-of-type(-n+3) { color: var(--text); font-weight: 560; }
+.cluster-machine-opening dd { margin: 0; user-select: text; }
+.cluster-machine-opening-used { position: relative; display: grid; gap: 3px; padding-inline-start: 27px; }
+.cluster-machine-opening-used svg { position: absolute; inset-inline-start: 0; inset-block-start: 2px; color: var(--green-text); }
+.cluster-machine-opening-used dt { color: var(--text-2); font-size: var(--fs-meta); }
+.cluster-machine-opening-used dd { color: var(--green-text); font-size: var(--fs-body); font-weight: 660; }
+.cluster-machine-opening-stage {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 6px;
+  padding-inline-start: 27px;
+  color: var(--text-2);
+  font-size: var(--fs-meta);
+}
+.cluster-machine-opening-stage dt { font-weight: 560; }
+.cluster-machine-resource-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 84px), 1fr));
+  margin: 9px 0 0;
+  gap: 6px;
+}
+.cluster-machine-resource-metric {
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid var(--line-soft);
+  border-radius: 7px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--green) 5%, var(--surface-2)), var(--surface-2));
+  overflow-wrap: anywhere;
+}
+.cluster-machine-resource-metric dt { color: var(--text-2); font-size: var(--fs-meta); font-weight: 560; }
+.cluster-machine-resource-metric dd { display: grid; gap: 6px; margin: 5px 0 0; user-select: text; }
+.cluster-machine-resource-metric strong { color: var(--text); font-size: 22px; font-variant-numeric: tabular-nums; font-weight: 650; letter-spacing: -.03em; line-height: 1; }
+.cluster-machine-resource-metric strong span { margin-inline-start: 1px; color: var(--text-2); font-size: var(--fs-meta); font-weight: 560; }
+.cluster-machine-resource-metric .cluster-machine-meter__track {
+  height: 5px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--text-2) 18%, var(--surface-2));
+  mask-image: repeating-linear-gradient(to right, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%);
+}
+.cluster-machine-resource-detail { color: var(--text-2); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; line-height: 1.35; }
+.cluster-machine-resource-facts { padding-top: 3px; font-variant-numeric: tabular-nums; }
 .cluster-machine-diagnostics { padding: 0 16px; border-top: 1px solid var(--line-soft); color: var(--text-2); font-size: var(--fs-meta); }
 .cluster-machine-diagnostics[open] { padding-bottom: 12px; }
 .cluster-machine-diagnostics summary { padding-block: 9px; cursor: pointer; width: fit-content; border-radius: 3px; }

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { SemanticIcon } from '@agentmux/client-ui/icons'
+import { SemanticIcon, type SemanticIconId } from '@agentmux/client-ui/icons'
 import { SearchInput } from '@agentmux/client-ui/input'
 import devicesArt from '@agentmux/client-ui/brand/illustrations/concepts/mesh-relay.jpg'
 import type { NodeResourceSample } from '@agentmux/core/node-publishing'
@@ -33,12 +33,33 @@ type DeviceStatusFilter = typeof deviceStatusFilters[number]['value']
 function uniqueDeviceRoutes(device: SavedDevice) {
   return [...new Map(device.routes.map(route => [route.url, route])).values()]
 }
+function MeterTrack({ ratio }: { ratio: number }) {
+  return <span className="cluster-machine-meter__track" aria-hidden="true">
+    <i style={{ width: `${Math.max(0, Math.min(100, ratio))}%` }} />
+  </span>
+}
 function Measurement({ id, label, ratio, value }: { id: string; label: string; ratio: number | undefined; value: string }) {
   return <span id={id} className="cluster-machine-meter" data-observed={ratio !== undefined}>
     <span className="cluster-machine-meter__label">{label}</span><strong>{value}</strong>
-    {ratio === undefined ? null : <span className="cluster-machine-meter__track" aria-hidden="true">
-      <i style={{ width: `${Math.max(0, Math.min(100, ratio))}%` }} />
-    </span>}
+    {ratio === undefined ? null : <MeterTrack ratio={ratio} />}
+  </span>
+}
+function ResourceMetric({ label, ratio, precision = 0, detail }: { label: string; ratio: number | undefined; precision?: number; detail?: string }) {
+  return <div className="cluster-machine-resource-metric">
+    <dt>{label}</dt>
+    <dd>
+      {ratio === undefined ? null : <>
+        <strong>{ratio.toFixed(precision)}<span>%</span></strong>
+        <MeterTrack ratio={ratio} />
+      </>}
+      {detail ? <span className="cluster-machine-resource-detail">{detail}</span> : null}
+    </dd>
+  </div>
+}
+function ConnectionLabel({ icon, title, detail }: { icon: SemanticIconId; title: string; detail: string }) {
+  return <span className="cluster-machine-path-label">
+    <span className="cluster-machine-path-icon"><SemanticIcon name={icon} size={15} aria-hidden="true" /></span>
+    <span><strong>{title}</strong><small>{detail}</small></span>
   </span>
 }
 
@@ -339,18 +360,22 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
             <header className="cluster-machine-detail-heading">
               <h4><SemanticIcon name="object.network" size={15} aria-hidden="true" />Connections</h4>
             </header>
-            {observedOpening && usedCarrier ? <dl aria-label="Remote View opening" className="cluster-machine-facts cluster-machine-opening">
-              <dt>Remote View used</dt><dd>{usedCarrier}</dd>
+            {observedOpening && usedCarrier ? <dl aria-label="Remote View opening" className="cluster-machine-opening">
+              <div className="cluster-machine-opening-used">
+                <dt><SemanticIcon name="status.completed" size={19} aria-hidden="true" />Remote View used</dt>
+                <dd>{usedCarrier}</dd>
+              </div>
               {observedOpening.failures?.map(failure => {
                 const route = routeLabels[failure.candidate]
-                return route && <Fragment key={failure.candidate + ':' + failure.phase}>
+                return route && <div className="cluster-machine-opening-stage" key={failure.candidate + ':' + failure.phase}>
                   <dt>{route}</dt><dd>{connectionFailureLabel(failure)}</dd>
-                </Fragment>
+                </div>
               })}
             </dl> : null}
             <ul className="cluster-machine-paths">
               {machine.hosts.map(connection => <li className="cluster-machine-path" key={connection.id}>
-                <span><strong>{hostTransportLabel(connection)}</strong><small>{hostConnectionSummary(connection)}</small></span>
+                <ConnectionLabel icon={connection.kind === 'local' ? 'object.display' : connection.transport === 'tailcat' ? 'object.link' : 'object.terminal'}
+                  title={hostTransportLabel(connection)} detail={hostConnectionSummary(connection)} />
                 <div className="cluster-machine-path-actions">
                   {onConnections ? <Button className="cluster-machine-detail-quiet" data-manage-connection={connection.id} aria-label={`Manage ${connection.label}`} onClick={() => onConnections(connection.id)}>Manage</Button> : null}
                   {connection.kind === 'ssh' && (mixed || connection !== host || primaryLink) ? <Button disabled={opening}
@@ -358,12 +383,14 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
                 </div>
               </li>)}
               {machine.relays.map(connection => <li className="cluster-machine-path" key={connection.edgeId}>
-                <span><strong>Relay</strong><small>{connection.label}{resourceCarrier?.kind === 'relay' && resourceCarrier.id === connection.edgeId ? ' · Relay connected' : ''}</small></span>
+                <ConnectionLabel icon="object.hosts" title="Relay"
+                  detail={connection.label + (resourceCarrier?.kind === 'relay' && resourceCarrier.id === connection.edgeId ? ' · Relay connected' : '')} />
                 {mixed || connection !== relay || host || primaryLink ? <Button disabled={opening} aria-label={`Remote View via ${connection.label} (Relay)`}
                   onClick={() => void openRemoteView({ relayEdgeId: connection.edgeId, expectedRuntimeId: connection.runtimeId }, [connection.label])}>Remote View via Relay</Button> : null}
               </li>)}
               {machine.devices.flatMap(device => uniqueDeviceRoutes(device).map(route => <li key={route.url} className="cluster-machine-path">
-                <span><strong>Relay access link</strong><small>{route.gateway}{resourceCarrier?.kind === 'device' && resourceCarrier.id === route.url ? ' · Resources checked' : ''}</small></span>
+                <ConnectionLabel icon="object.link" title="Relay access link"
+                  detail={route.gateway + (resourceCarrier?.kind === 'device' && resourceCarrier.id === route.url ? ' · Resources checked' : '')} />
                 {mixed || deviceLinks.length > 1 || route.url !== primaryLink ? <Button disabled={opening}
                   aria-label={`Remote View via ${route.gateway}`} onClick={() => void openRemoteView(savedDeviceLinkTarget(route.url, device.runtimeId), [route.gateway])}>Remote View via link</Button> : null}
               </li>))}
@@ -376,13 +403,20 @@ function MachineCard({ machine, row, expanded, pairingVerified, openingResult, u
               </Button></header>
             {reply?.status === 'withheld' ? <p>This device does not publish system resources.</p> : null}
             {hostIssue ? <p className="cluster-machine-detail-issue">{hostIssue}</p> : null}
-            {sample ? <dl className="cluster-machine-facts cluster-machine-resource-facts">
-              <dt>CPU</dt><dd>{cpu != null ? `${cpu.toFixed(1)}%` : sample.cpu.state === 'unavailable' ? 'CPU source unavailable' : 'Waiting for a compatible CPU interval'}</dd>
-              <dt>Memory</dt><dd>{memory ? `${bytes(memory.totalBytes - memory.freeBytes)} of ${bytes(memory.totalBytes)} used` : 'Memory source unavailable'}</dd>
-              <dt>Storage</dt><dd>{volume ? `${bytes(volume.availableBytes)} available of ${bytes(volume.totalBytes)}` : 'Volume source unavailable'}</dd>
-              <dt>System</dt><dd>{sample.system.state === 'available' ? `${sample.system.value.platform} · ${sample.system.value.architecture} · Up ${uptime(sample.system.value.uptimeSeconds)}` : 'System source unavailable'}</dd>
-              <dt>Sample</dt><dd>{when(sample.observedAt)} · {source}</dd>
-            </dl> : reply?.status !== 'withheld' && !hostIssue ? <p>No resource sample available yet.</p> : null}
+            {sample ? <>
+              <dl className="cluster-machine-resource-metrics">
+                <ResourceMetric label="CPU" ratio={cpu ?? undefined} precision={1}
+                  detail={cpu == null ? (sample.cpu.state === 'unavailable' ? 'CPU source unavailable' : 'Waiting for a compatible CPU interval') : undefined} />
+                <ResourceMetric label="Memory used" ratio={memoryUsed}
+                  detail={memory ? `${bytes(memory.totalBytes - memory.freeBytes)} of ${bytes(memory.totalBytes)} used` : 'Memory source unavailable'} />
+                <ResourceMetric label="Storage used" ratio={storageUsed}
+                  detail={volume ? `${bytes(volume.availableBytes)} available of ${bytes(volume.totalBytes)}` : 'Volume source unavailable'} />
+              </dl>
+              <dl className="cluster-machine-facts cluster-machine-resource-facts">
+                <dt>System</dt><dd>{sample.system.state === 'available' ? `${sample.system.value.platform} · ${sample.system.value.architecture} · Up ${uptime(sample.system.value.uptimeSeconds)}` : 'System source unavailable'}</dd>
+                <dt>Sample</dt><dd>{when(sample.observedAt)} · {source}</dd>
+              </dl>
+            </> : reply?.status !== 'withheld' && !hostIssue ? <p>No resource sample available yet.</p> : null}
           </section>
         </div>
         <details className="cluster-machine-diagnostics">
