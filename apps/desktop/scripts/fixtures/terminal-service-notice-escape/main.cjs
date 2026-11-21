@@ -4,12 +4,19 @@ const [html, root, evidence, proof = 'complete'] = process.argv.slice(2)
 app.setPath('userData', path.join(root, 'user-data')); app.setPath('sessionData', path.join(root, 'session-data'))
 let win
 const report = { passed: false, scenarios: [], frames: [], userRunTouched: false }
-const evaluate = source => win.webContents.executeJavaScript(source)
+async function evaluate(source) {
+  const result = await win.webContents.executeJavaScript(`(async () => {
+    try { return { value: await eval(${JSON.stringify(source)}) } }
+    catch (error) { return { error: error.stack ?? String(error) } }
+  })()`)
+  if (result.error) throw new Error(result.error)
+  return result.value
+}
 const surface = `(document.querySelector('[data-workbench-region-id="result-input-owner"] .agent-surface') ?? document.querySelector('.agent-surface'))`
-const track = `${surface}.querySelector('.terminal-service-window')`
+const track = `${surface}?.querySelector('.terminal-service-window')`
 const trigger = `${track}?.querySelector('.service-disclosure__trigger')`
 const panel = `${track}?.querySelector('[popover]')`
-const textarea = `${surface}.querySelector('.xterm-helper-textarea')`
+const textarea = `${surface}?.querySelector('.xterm-helper-textarea')`
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function wait(expression, limit = 5000) {
   const end = Date.now() + limit
@@ -62,6 +69,14 @@ async function scene(width,mode,readonly=false) {
   await wait(`Boolean(${textarea})`)
   await wait(`!${surface}.querySelector('.terminal-view__xterm--hydrating')`,mode==='reveal'?9000:5000)
   if(mode==='history') { await evaluate('terminalNotice.historyFailure()');await wait(`${track}?.textContent.includes('Retained history read unconfirmed')`) }
+  let healthy = null
+  if(mode==='combined') {
+    await click(`${surface}.querySelector('.terminal-view__xterm')`);await evaluate(`${textarea}.focus()`);await paint()
+    healthy = await facts()
+    await evaluate('terminalNotice.failResume()')
+    await evaluate('terminalNotice.observed(true)')
+    report.combinedObservation = await evaluate('terminalNotice.observation()')
+  }
   await wait(`Boolean(${trigger})`)
   await paint()
   if(mode==='attachment') {
@@ -69,15 +84,22 @@ async function scene(width,mode,readonly=false) {
     await wait(`${track}.textContent.includes('Private observation failure')`);await key('Escape');await folded()
   }
   await click(`${surface}.querySelector('.terminal-view__xterm')`);await evaluate(`${textarea}.focus()`);const before=await facts()
-  assert.ok(before.trackHeight<=30,'Six passive facts share one compact track')
+  assert.ok(before.trackHeight<=30 && await evaluate(`getComputedStyle(${track}).position === 'absolute'`),'All passive facts share one floating compact track')
   assert.ok(before.height>400,'Compact notice leaves a real Terminal reading/input area')
   assert.ok(before.terminal.rows>15,'Actual xterm still has a nonempty usable grid')
   assert.equal(before.nativeOpen,false,'Passive notices never automatically open their details')
-  const expected={continuation:'Restoring terminal state',geometry:'Confirming replay geometry',viewport:'Synchronizing terminal size',session:'Checking terminal capabilities',attachment:'Private observation failure',reveal:'Restoring this terminal',gap:'Earlier scrollback is unavailable',history:'Retained history read unconfirmed',all:'Restoring terminal state'}[mode]
+  const expected={continuation:'Restoring terminal state',geometry:'Confirming replay geometry',viewport:'Synchronizing terminal size',session:'Checking terminal capabilities',attachment:'Private observation failure',reveal:'Restoring this terminal',gap:'Earlier scrollback is unavailable',history:'Retained history read unconfirmed',all:'Restoring terminal state',combined:'The recovery service did not return the original receipt.'}[mode]
   assert.ok(await evaluate(`${track}.textContent.includes(${JSON.stringify(expected)})`),'Production TerminalView wires the actual '+mode+' fact')
   if(!readonly&&mode!=='reveal') await typed('a')
-  if(mode==='all'||mode==='continuation'||readonly) await frame(width,(readonly?'readonly-':'')+mode+'-compact')
+  if(mode==='combined') {
+    retained(healthy,before)
+    assert.equal(await evaluate(`${surface}.querySelectorAll('.session-status-float').length`),1)
+    assert.equal(await evaluate(`${surface}.querySelectorAll('.agent-resume-notice [popover]').length`),0)
+    assert.equal(before.caption,null)
+  }
+  if(mode==='all'||mode==='continuation'||mode==='combined'||readonly) await frame(width,(readonly?'readonly-':'')+mode+'-compact')
   await open();await paint()
+  if(mode==='all'||mode==='continuation'||mode==='combined'||readonly) await frame(width,(readonly?'readonly-':'')+mode+'-details')
   const originalText=await evaluate(`${panel}.innerText`)
   assert.ok(originalText.length>80,'Original diagnostic and recovery text remain nonempty')
   const contentGeometry=await evaluate(`(()=>{const c=${panel}.querySelector('.service-disclosure__content'),b=c.getBoundingClientRect(),style=getComputedStyle(c);return {clientWidth:c.clientWidth,scrollWidth:c.scrollWidth,scrollbarGutter:style.scrollbarGutter,textRects:[...c.querySelectorAll('.service-window__step,.service-window__mode,.service-window__restore')].flatMap(e=>{const nodes=document.createTreeWalker(e,NodeFilter.SHOW_TEXT),out=[];while(nodes.nextNode()){const n=nodes.currentNode;for(const m of n.textContent.matchAll(/\\S/g)){const r=document.createRange();r.setStart(n,m.index);r.setEnd(n,m.index+1);out.push(...[...r.getClientRects()].map(x=>({left:x.left,right:x.right})))}}return out}),left:b.left,right:b.left+c.clientWidth-parseFloat(style.paddingRight)}})()`)
@@ -90,7 +112,11 @@ async function scene(width,mode,readonly=false) {
   assert.ok(bounds.panel.left>=bounds.owner.left && bounds.panel.right<=bounds.owner.right,'Details stay inside their original Region')
   assert.ok(bounds.panel.bottom<=bounds.terminalBottom-28,'Details keep the original Terminal input line visible')
   if(bounds.composerTop!==null) assert.ok(bounds.panel.bottom<=bounds.composerTop,'Details keep the entire unsent Composer draft visible')
-  if(mode==='all'||mode==='continuation'||readonly) await frame(width,(readonly?'readonly-':'')+mode+'-details')
+  if(mode==='combined') {
+    assert.ok(originalText.includes('Checking terminal capabilities'))
+    assert.ok(originalText.includes('Retry Resume'))
+    retained(before,await facts())
+  }
   if(mode==='all') {
     const point=await evaluate(`(()=>{const p=${panel}.getBoundingClientRect();return{x:p.x+p.width/2,y:p.y+p.height/2}})()`)
     await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseWheel',...point,deltaX:0,deltaY:3000})
@@ -104,12 +130,18 @@ async function scene(width,mode,readonly=false) {
   }
   await click(`${panel}.querySelector('.service-disclosure__close')`);await folded();await paint()
   const after=await facts();retained(before,after)
-  assert.equal(after.caption,null,'Collapse acknowledges the problem without deleting its facts')
+  assert.equal(after.unread,'false','Collapse acknowledges the problem without deleting its facts')
   assert.ok(after.count>0,'The original failure/unknown facts remain available after collapse')
   assert.equal(after.focusedTerminal,true,'Collapse returns to the original Terminal caret')
   if(!readonly&&mode!=='reveal') await typed('b')
   await open();assert.ok(await evaluate(`${panel}.innerText.length>80`),'Review reopens full original facts')
   await key('Escape');await folded()
+  if(mode==='combined') {
+    await evaluate('terminalNotice.confirmResume()')
+    await wait(`!${track}.textContent.includes('Resuming this Session did not complete')`)
+    assert.ok(await evaluate(`${track}.textContent.includes('Checking terminal capabilities')`))
+    retained(before,await facts())
+  }
   if(mode==='reveal') {
     await evaluate('terminalNotice.releaseReveal()');await wait(`!${track}`);await typed('r')
   }
@@ -121,33 +153,64 @@ async function scene(width,mode,readonly=false) {
 }
 async function identity() {
   await evaluate("terminalNotice.seed('session')");await wait(`Boolean(${trigger})`);await wait(`!${surface}.querySelector('.terminal-view__xterm--hydrating')`);await paint()
-  await click(`${track}.querySelector('.service-disclosure__close')`);await paint()
-  await evaluate('terminalNotice.observed(true)');await paint();assert.equal((await facts()).caption,null,'Observation metadata alone cannot reopen a collapsed notice')
+  await open();await click(`${panel}.querySelector('.service-disclosure__close')`);await paint()
+  await evaluate('terminalNotice.observed(true)');await paint();assert.equal((await facts()).unread,'false','Observation metadata alone cannot reopen a collapsed notice')
   await evaluate('terminalNotice.visible(false)');await paint();await evaluate('terminalNotice.visible(true)');await paint()
-  assert.equal((await facts()).caption,null,'Hidden/remounted work surface retains its receipt')
-  await evaluate('terminalNotice.newCause()');await paint();assert.ok((await facts()).caption,'A real new cause remains discoverable')
+  assert.equal((await facts()).unread,'false','Hidden/remounted work surface retains its receipt')
+  await evaluate('terminalNotice.newCause()');await paint();assert.equal((await facts()).unread,'true','A real new cause remains discoverable')
   await open();await evaluate('terminalNotice.newRun()');await paint();await folded()
-  assert.ok((await facts()).caption,'Closing an old Run popover cannot acknowledge an unseen new Run')
-  await click(`${track}.querySelector('.service-disclosure__close')`);await evaluate('terminalNotice.newRun()');await paint()
-  assert.ok((await facts()).caption,'A new Run is isolated from the old acknowledgement')
+  assert.equal((await facts()).unread,'true','Closing an old Run popover cannot acknowledge an unseen new Run')
+  await open();await click(`${panel}.querySelector('.service-disclosure__close')`);await evaluate('terminalNotice.newRun()');await paint()
+  assert.equal((await facts()).unread,'true','A new Run is isolated from the old acknowledgement')
   await evaluate("terminalNotice.seed('session')");await wait(`Boolean(${trigger})`);await paint()
-  await click(`${track}.querySelector('.service-disclosure__close')`)
+  await open();await click(`${panel}.querySelector('.service-disclosure__close')`)
   await evaluate('terminalNotice.observed(false)');await paint();assert.equal(await evaluate(`Boolean(${track})`),false,'All facts resolved allocates no empty notice track')
-  await evaluate('terminalNotice.observed(true)');await paint();assert.ok((await facts()).caption,'Resolved then recurring notice is discoverable again')
+  await evaluate('terminalNotice.observed(true)');await paint();assert.equal((await facts()).unread,'true','Resolved then recurring notice is discoverable again')
   await open();await evaluate('terminalNotice.visible(false)');await wait('terminalNotice.facts().nativeOverlays===0')
   await evaluate('terminalNotice.visible(true)');await paint();assert.equal((await facts()).nativeOpen,false,'Hidden Tab releases the native disclosure')
   report.identity={passed:true}
+}
+async function stopEscape() {
+  report.stage = { mode: 'stop-escape' }
+  await evaluate('terminalNotice.stopUnconfirmed()')
+  const button = `document.querySelector('#original-focus-card [data-operation-action="details"]')`
+  const reader = `document.querySelector('.agent-operation-feedback__popover[data-kind=stop]')`
+  const close = `${reader}.querySelector('[aria-label="关闭操作详情"]')`
+  await wait(`Boolean(${button})`)
+  const before = await facts(), original = await evaluate('terminalNotice.stopFacts()')
+  await click(button)
+  await wait(`${reader}?.style.visibility==='visible'`)
+  assert.ok(await evaluate(`${reader}.textContent.includes('fixture-original-stop')`))
+  await frame(320, 'stop-unconfirmed-details')
+  await key('Escape'); await wait(`!${reader}`)
+  await wait(`document.activeElement===${button}`)
+  await click(button); await wait(`${reader}?.style.visibility==='visible'`)
+  await click(close); await wait(`!${reader}`)
+  await click(button); await wait(`${reader}?.style.visibility==='visible'`)
+  await click(`${surface}.querySelector('.terminal-view__xterm')`); await wait(`!${reader}`)
+  await typed('c')
+  assert.deepEqual(await evaluate('terminalNotice.stopFacts()'), original, 'Leaving the details never resends or settles the original Stop')
+  assert.equal(original.calls, 1)
+  retained(before, await facts())
+  report.stopEscape = { passed: true, operationId: 'fixture-original-stop' }
 }
 app.whenReady().then(async()=>{
   try {
     await fs.mkdir(evidence,{recursive:true});win=new BrowserWindow({show:false,width:1281,height:740,webPreferences:{backgroundThrottling:false,sandbox:false}})
     await win.loadFile(html);win.webContents.debugger.attach('1.3');await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true})
     await wait('Boolean(window.terminalNotice)')
-    for(const width of proof==='complete'?[640,320]:[320]) {
-      for(const mode of proof==='gap'?['gap']:proof==='identity'?['session']:proof!=='complete'?['all']:['continuation','geometry','viewport','session','attachment','reveal','gap','history','all']) await scene(width,mode)
+    for(const width of proof==='complete'||proof==='combined'?[640,320]:[320]) {
+      for(const mode of proof==='combined'?['combined']:proof==='gap'?['gap']:proof==='identity'?['session']:proof!=='complete'?['all']:['combined','continuation','geometry','viewport','session','attachment','reveal','gap','history','all']) await scene(width,mode)
     }
     if(proof==='complete') await scene(320,'continuation',true); if(proof==='complete'||proof==='identity') await identity()
+    if(proof==='combined') await stopEscape()
     assert.ok(report.scenarios.length>0);report.passed=true
-  } catch(error) {report.failure={name:error.name,message:error.message,stack:error.stack,stage:report.stage}}
+  } catch(error) {
+    report.failure={name:error.name,message:error.message,stack:error.stack,stage:report.stage}
+    if (win) report.renderer = await evaluate(`({ observation: window.terminalNotice?.observation(),
+      surfaces: [...document.querySelectorAll('.agent-surface')].map(node => ({ mode: node.dataset.agentSurfaceMode,
+        region: node.closest('[data-workbench-region-id]')?.dataset.workbenchRegionId,
+        notices: [...node.querySelectorAll('.service-disclosure')].map(notice => notice.className) })) })`).catch(() => null)
+  }
   finally {await fs.writeFile(path.join(evidence,'render.json'),JSON.stringify(report,null,2));win?.destroy();app.exit(report.passed?0:1)}
 })

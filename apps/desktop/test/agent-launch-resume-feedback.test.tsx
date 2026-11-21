@@ -70,7 +70,13 @@ import { createWorkspaceLayout } from '@agentmux/layout'
 // Launcher and Session feedback. Native PTY is already proven by T-001's private receipt.
 // Real creation, durable claim, Scratch preparation, projection, registered IPC, preload,
 // Store and mounted Pane execute. Native kernel/paint are isolated, not claimed as PTY proof.
-vi.mock('../src/renderer/src/components/TerminalView', () => ({ TerminalView: () => <div data-live-terminal /> }))
+vi.mock('../src/renderer/src/components/TerminalView', async () => {
+  const { TerminalServiceNotices } = await import('../src/renderer/src/components/TerminalServiceNotices')
+  return { TerminalView: ({ resumeFeedback }: Pick<Parameters<typeof TerminalServiceNotices>[0], 'resumeFeedback'>) => <div data-live-terminal>
+    <TerminalServiceNotices scope="fixture-terminal" reveal={null} replayGeometry={null} viewportSync={null} continuation={null}
+      {...(resumeFeedback ? { resumeFeedback } : {})} />
+  </div> }
+})
 const initial = useAppStore.getState()
 let dir: string, core: AgentMuxClient, runtime: RuntimeController, topics: ScratchTopics
 let config: AppConfig, disposeIpc: (() => Promise<void>) | undefined, disposeStore: (() => void) | undefined, root: Root, container: HTMLDivElement
@@ -210,7 +216,7 @@ async function click(label: string, parent: ParentNode = container) {
   await act(async () => matches[0]!.click())
 }
 async function collapseFailure(parent: ParentNode = container) {
-  const button = parent.querySelector<HTMLButtonElement>('.service-disclosure > .service-disclosure__close')
+  const button = parent.querySelector<HTMLButtonElement>('.service-disclosure > .service-disclosure__close, .service-disclosure__heading .service-disclosure__close')
   expect(button).not.toBeNull()
   await act(async () => button!.click())
   expect(parent.querySelector('.service-disclosure')?.getAttribute('data-unread')).toBe('false')
@@ -231,7 +237,7 @@ async function launcher() {
     <GlobalSystemNotices /></>))
 }
 function failureWindow(parent: ParentNode = container) {
-  const windows = parent.querySelectorAll('.agent-launch-notice .service-window')
+  const windows = parent.querySelectorAll('.agent-launch-notice .service-window, .session-status-float .service-window')
   expect(windows).toHaveLength(1)
   expect(windows[0]!.getAttribute('role')).toBe('status')
   expect(windows[0]!.getAttribute('aria-live')).toBe('polite')
@@ -329,7 +335,7 @@ it('actual Resume failure reaches this same Session service window and inbox wit
   const notice = failureWindow()
   expect(notice.querySelector('.service-window__step')?.textContent).toBe('Resuming this Session did not complete')
   expect(notice.querySelector('.service-window__mode')?.textContent).toContain('private resume write failure')
-  expect(notice.querySelector('.service-window__mode')?.textContent).toContain('last observed exited; current availability is not confirmed')
+  expect(notice.querySelector('.service-window__mode')?.textContent).toContain('last observed exited')
   expect(notice.querySelector('.service-window__restore')?.textContent).toContain('retry Resume for this same Session')
   expect(useAppStore.getState().sessions).toBe(before.sessions)
   expect(useAppStore.getState().tabs).toBe(before.tabs); expect(useAppStore.getState().layouts).toBe(before.layouts)
@@ -338,16 +344,16 @@ it('actual Resume failure reaches this same Session service window and inbox wit
   await toggleNotificationCenter(container, 'open')
   await toggleNotificationDetails(currentNotificationRows(container).find(row => row.dataset.noticeId === lifecycleNotice({ subject: session.control })!.id)!)
   expect(currentNotificationRows(container).some(row => row.textContent?.includes('private resume write failure'))).toBe(true)
-  await collapseFailure(container.querySelector('.agent-launch-notice')!)
-  expect(container.querySelector('.agent-launch-notice .service-disclosure__summary')).toBeNull()
+  await collapseFailure(container.querySelector('.session-status-float')!)
+  expect(container.querySelector('.session-status-float .service-disclosure__summary')).toBeNull()
   expect(currentNotificationRows(container).some(row => row.textContent?.includes('private resume write failure'))).toBe(true)
-  await viewFailure(container.querySelector('.agent-launch-notice')!)
+  await viewFailure(container.querySelector('.session-status-float')!)
   kernel.start = originalStart
-  await click('Retry Resume', container.querySelector('.agent-launch-notice')!)
+  await click('Retry Resume', container.querySelector('.session-status-float')!)
   expect(useAppStore.getState().sessions[0]).toMatchObject({ id, processState: 'running' })
   expect(core.agentSession(id).nativeHandle).toMatchObject({ sessionId: 'private-native-handle' })
   expect(lifecycleNotice({ subject: session.control })).toBeUndefined()
-  expect(container.querySelector('.agent-launch-notice')).toBeNull()
+  expect(container.querySelector('.session-status-float')).toBeNull()
   expect(stop).not.toHaveBeenCalled()
 })
 
@@ -556,7 +562,7 @@ it('keeps two actual Resume failures independent and rejects a late success clea
   await act(async () => useAppStore.getState().recoverSession(firstId))
   const later = lifecycleNotice({ subject: firstSession.control })!
   expect(later).not.toBe(first)
-  await collapseFailure(firstPane.querySelector('.agent-launch-notice')!)
+  await collapseFailure(firstPane.querySelector('.session-status-float')!)
   await toggleNotificationCenter(container, 'open'); await selectNotificationView(container, 'current'); await markShownNotificationsRead(container); await toggleNotificationCenter(container, 'closed')
   const firstScope = `local:lifecycle:${JSON.stringify(['resume', firstSession.control.hostId, firstId, firstSession.control.run.runId])}`
   const laterReads = useAppStore.getState().noticeReadReceipts

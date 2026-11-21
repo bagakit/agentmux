@@ -23,7 +23,7 @@ function Scene() {
   const { contexts } = useAppStore(project)
   return <>{contexts.map(context => <FocusContextRow key={context.id} context={context} selected={false} onSelect={() => {}} />)}</>
 }
-const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]:not(.agent-operation-feedback__popover)')
 const button = (label: string) => document.querySelector<HTMLButtonElement>(`[role="dialog"] [data-confirm-label="${label}"]`)
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
 const stop = () => vi.mocked(api.sessions.stop)
@@ -56,7 +56,13 @@ afterEach(async () => {
   useAppStore.setState(initial, true)
 })
 
-const feedbackButton = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('.agent-operation-feedback__actions button')].find(item => item.textContent === label)!
+const operationPanel = () => document.querySelector<HTMLElement>('.agent-operation-feedback__popover')
+const feedbackButton = (label: string) => [...operationPanel()!.querySelectorAll<HTMLButtonElement>('.agent-operation-feedback__actions button')].find(item => item.textContent === label)!
+async function openOperation() {
+  const trigger = container.querySelector<HTMLButtonElement>('[data-operation-action="details"]')!
+  await act(async () => { trigger.focus(); trigger.click() }); await settle()
+  return trigger
+}
 const operation = (operationId: string) => Object.values(useAppStore.getState().agentOperations).find(item => item.operationId === operationId)
 
 it('the confirmation closes immediately and unknown Stop is checked without replay before explicit same-operation continuation', async () => {
@@ -71,6 +77,14 @@ it('the confirmation closes immediately and unknown Stop is checked without repl
   expect(container.textContent).toContain('停止未确认')
   expect(operation(operationId!)?.phase).toBe('unconfirmed')
   expect(useAppStore.getState().errorNoticeContext?.summary).toContain(operationId)
+  const trigger = await openOperation()
+  expect(container.contains(operationPanel())).toBe(false)
+  await act(async () => operationPanel()!.querySelector<HTMLButtonElement>('[aria-label="关闭操作详情"]')!.click()); await settle()
+  expect(operationPanel()).toBeNull()
+  expect(document.activeElement).toBe(trigger)
+  expect(operation(operationId!)?.phase).toBe('unconfirmed')
+  expect(stop()).toHaveBeenCalledTimes(1)
+  await openOperation()
   await act(async () => feedbackButton('核对原操作').click()); await settle()
   expect(api.sessions.inspectStop).toHaveBeenCalledExactlyOnceWith(target.control, operationId)
   expect(stop()).toHaveBeenCalledTimes(1)
@@ -100,8 +114,9 @@ it('the failed stage and code Core recorded remain in the shared operation detai
   stop().mockRejectedValueOnce(Object.assign(new Error('Runtime refused the stop frame.'), { code: 'CTXMUX_TIMEOUT', stage: 'runtime-stop' }))
   await open(); await act(async () => button('Stop Agent')!.click()); await settle()
   expect(dialog()).toBeNull()
-  expect(container.textContent).toContain('runtime-stop')
-  expect(container.textContent).toContain('CTXMUX_TIMEOUT')
+  await openOperation()
+  expect(operationPanel()?.textContent).toContain('runtime-stop')
+  expect(operationPanel()?.textContent).toContain('CTXMUX_TIMEOUT')
   expect(feedbackButton('核对原操作').disabled).toBe(false)
 })
 

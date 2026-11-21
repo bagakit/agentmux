@@ -2,7 +2,7 @@ import { fixturePath as _hygiene_fixturePath } from "./lib/fixture-values.mjs"
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
@@ -14,8 +14,9 @@ const fixture = join(desktop, 'scripts/fixtures/terminal-service-notice-escape')
 const privateRoot = await mkdtemp(_hygiene_fixturePath("tmp/amx-terminal-notice-"))
 const evidence = join(repository, '.tmp/terminal-service-notice-escape', ("attempt-" + (globalThis.crypto.randomUUID()) + ""))
 const candidateOnly = process.argv.includes('--candidate-only')
+const proof = process.argv.includes('--combined') ? 'combined' : 'complete'
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
-const files = ['components/TerminalServiceNotices.tsx', 'components/TerminalReplayGapNotice.tsx',
+const files = ['components/SessionPane.tsx', 'components/AgentLifecycleFeedback.tsx', 'components/TerminalServiceNotices.tsx', 'components/TerminalReplayGapNotice.tsx',
   'components/TerminalView.tsx', 'components/ServiceNoticeDisclosure.tsx', 'components/ServiceWindowNotice.tsx',
   'lib/use-service-notices.ts', 'styles/terminal.css', 'styles/service-notice.css']
 const sourceRoot = join(desktop, 'src/renderer/src')
@@ -40,9 +41,8 @@ const mutations = [
     change: source => replaceOne(source, 'if (embedded) return content', 'if (embedded) return null') },
   { label: 'run-scope-binding', file: 'components/TerminalView.tsx', probe: 'identity', expected: /new Run is isolated/,
     change: source => replaceOne(source, 'scope={noticeScope} visible={visible} available={!hydrating}', 'scope="private-broken-shared-scope" visible={visible} available={!hydrating}') },
-  { label: 'terminal-input-geometry', file: 'styles/terminal.css', expected: /compact track/,
-    change: source => replaceOne(source, 'flex: 0 0 auto; padding: 0 var(--sp-2); background: var(--surface-0);',
-      'flex: 0 0 55%; padding: 0 var(--sp-2); background: var(--surface-0);') }
+  { label: 'terminal-input-geometry', file: 'styles/service-notice.css', expected: /floating compact track/, probe: 'combined',
+    change: source => replaceOne(source, 'position: absolute; z-index: 42; inset:', 'position: relative; z-index: 42; inset:') }
 ]
 async function renderer(label, mutation = null, probe = 'complete') {
   const directory = join(evidence, label), outDir = join(privateRoot, label, 'out'), processRoot = join(privateRoot, label)
@@ -56,7 +56,7 @@ export class Terminal extends xterm.Terminal { constructor(...args) { super(...a
   dispose() { this.probeIdentity.disposed = true; return super.dispose() } }
 `)
   const loadedSourceInputs = {}, importedStyleInputs = {}, mutationRecords = []
-  await build({ configFile: false, root: fixture, base: './', logLevel: 'error',
+  await build({ configFile: false, root: fixture, base: './', logLevel: 'error', worker: { format: 'es' },
     resolve: { alias: [{ find: /^@xterm\/xterm$/, replacement: wrapper }] },
     plugins: [{ name: 'result-input-private-compile', enforce: 'pre',
       async transform(source, id) {
@@ -70,7 +70,8 @@ export class Terminal extends xterm.Terminal { constructor(...args) { super(...a
         }
       },
       async generateBundle() {
-        for (const file of this.getWatchFiles()) if (file.startsWith(join(desktop, 'src') + '/') && file.endsWith('.css'))
+        for (const file of this.getWatchFiles()) if (file.endsWith('.css') &&
+          (file.startsWith(join(desktop, 'src') + '/') || file.startsWith(join(repository, 'packages/client-ui/src/styles') + '/')))
           importedStyleInputs[file.slice(repository.length + 1)] = hash(await readFile(file))
       }
     }],
@@ -78,29 +79,30 @@ export class Terminal extends xterm.Terminal { constructor(...args) { super(...a
       async Once(root) {
         if (!mutation?.file.endsWith('.css')) return
         const file = join(sourceRoot, mutation.file), original = [], replacement = []
-        root.walkDecls('flex', declaration => {
-          if (declaration.source?.input.file === file && declaration.parent.selector === '.terminal-service-window') original.push(declaration)
+        root.walkDecls('position', declaration => {
+          if (declaration.source?.input.file === file && declaration.parent.selector === '.session-status-float') original.push(declaration)
         })
         if (!original.length) return
         const source = await readFile(file, 'utf8'), changed = mutation.change(source)
-        createRequire(require.resolve('vite'))('postcss').parse(changed, { from: file }).walkDecls('flex', declaration => {
-          if (declaration.parent.selector === '.terminal-service-window') replacement.push(declaration)
+        createRequire(require.resolve('vite'))('postcss').parse(changed, { from: file }).walkDecls('position', declaration => {
+          if (declaration.parent.selector === '.session-status-float') replacement.push(declaration)
         })
-        assert.equal(original.length, 1, 'The actual imported Terminal notice has one flex declaration')
+        assert.equal(original.length, 1, 'The actual imported Terminal notice has one positioning declaration')
         assert.equal(replacement.length, 1, 'The private mutation changes that one imported declaration')
         assert.notEqual(original[0].value, replacement[0].value)
         const originalValue = original[0].value
         original[0].value = replacement[0].value
         await writeFile(join(directory, 'original-source.txt'), source); await writeFile(join(directory, 'mutated-source.txt'), changed)
         mutationRecords.push({ file: file.slice(repository.length + 1), originalSha256: hash(source), mutatedSha256: hash(changed),
-          astDeclaration: { selector: '.terminal-service-window', property: 'flex', originalValue, mutatedValue: replacement[0].value }, productionWritten: false })
+          astDeclaration: { selector: '.session-status-float', property: 'position', originalValue, mutatedValue: replacement[0].value }, productionWritten: false })
       }
     }] } }, define: { __AGENTMUX_WEB_PREVIEW__: 'true', 'process.env.NODE_ENV': '"production"' }, esbuild: { jsx: 'automatic' },
     build: { outDir, emptyOutDir: true, commonjsOptions: { include: [/node_modules/, /xterm-locked-925/] } } })
   assert.ok(Object.keys(loadedSourceInputs).length > 0, 'Actual loaded production sources are nonempty')
   for (const file of files.filter(file => file.endsWith('.tsx'))) assert.ok(loadedSourceInputs['apps/desktop/src/renderer/src/' + file], 'The actual production consumer is compiled: ' + file)
-  for (const file of ['styles/service-notice.css', 'styles/terminal.css', 'styles/composer.css'])
-    assert.equal(importedStyleInputs['apps/desktop/src/renderer/src/' + file], hash(await readFile(join(sourceRoot, file))), 'Actual product stylesheet is imported: ' + file)
+  for (const file of ['apps/desktop/src/renderer/src/styles/service-notice.css', 'apps/desktop/src/renderer/src/styles/terminal.css',
+    'packages/client-ui/src/styles/composer.css'])
+    assert.equal(importedStyleInputs[file], hash(await readFile(join(repository, file))), 'Actual product stylesheet is imported: ' + file)
   if (mutation) assert.equal(mutationRecords.length, 1, 'Exactly one private transform of the intended source')
   const identity = { loadedSourceInputs, importedStyleInputs, compiledFiles: await compiled(outDir),
     terminalWrapperSha256: hash(await readFile(wrapper)), privateMainSha256: hash(mainBytes), mutationRecords }
@@ -116,6 +118,7 @@ export class Terminal extends xterm.Terminal { constructor(...args) { super(...a
 }
 async function callers() {
   const checks = [
+    { symbol: 'TerminalView', definition: 'components/TerminalView.tsx', caller: 'components/SessionPane.tsx', attribute: 'session' },
     { symbol: 'TerminalServiceNotices', definition: 'components/TerminalServiceNotices.tsx', caller: 'components/TerminalView.tsx', attribute: 'scope' },
     { symbol: 'TerminalReplayGapNotice', definition: 'components/TerminalReplayGapNotice.tsx', caller: 'components/TerminalView.tsx', attribute: 'embedded' },
     { symbol: 'ServiceNoticeDisclosure', definition: 'components/ServiceNoticeDisclosure.tsx', caller: 'components/TerminalServiceNotices.tsx', attribute: 'scope' }
@@ -135,10 +138,10 @@ async function callers() {
 try {
   await mkdir(evidence, { recursive: true }); result.sourceCommit = (await exec('git', ['rev-parse', 'HEAD'], { cwd: repository })).stdout.trim()
   result.sourceBefore = await sources(); await callers()
-  result.candidate = await renderer('candidate')
+  result.candidate = await renderer('candidate', null, proof)
   assert.equal(result.candidate.outcome.exitCode, 0, result.candidate.rendered.failure?.message)
   assert.equal(result.candidate.rendered.passed, true)
-  if (!candidateOnly) for (const mutation of mutations) {
+  if (!candidateOnly) for (const mutation of mutations.filter(item => proof === 'complete' || item.probe === proof)) {
     const red = await renderer(mutation.label + '-red', mutation, mutation.probe ?? 'quick')
     assert.equal(red.outcome.exitCode, 1, 'The private production mutation must turn the actual scene RED')
     assert.equal(red.rendered.passed, false); assert.equal(red.rendered.failure.name, 'AssertionError'); assert.match(red.rendered.failure.message, mutation.expected)
@@ -160,6 +163,8 @@ finally {
   result.cleanup = { before: remaining, after: await listProbeProcesses(-1, privateRoot) }
   assert.equal(result.cleanup.after.length, 0, 'All and only owned private probe processes are reaped')
   result.privateRoot = privateRoot
+  await rm(privateRoot, { recursive: true })
+  result.cleanup.privateRootRemoved = true
   await writeFile(join(evidence, 'receipt.json'), JSON.stringify(result, null, 2))
   await writeFile(join(evidence, 'review.md'), `# Terminal 服务通知逃生\n\n候选私有编译真实 SessionPane / TerminalView / xterm / 产品 CSS；只有 preview API 的 Session、basic-vt checkpoint、ordered output、Git 与 result.txt 文件事实受控。不触碰用户 Run 或 OS 剪贴板。\n\n候选身份、行为、变异与清理：[receipt.json](./receipt.json)。本命令未进行独立看图评审。\n\n${(result.candidate?.rendered.frames ?? []).map(frame => `- ${frame.width}px ${frame.name}: [完整截图](./candidate/${frame.file})`).join('\n')}\n`)
   console.log(JSON.stringify({ passed: result.passed, evidence, receipt: join(evidence, 'receipt.json'), review: join(evidence, 'review.md'), failure: result.failure ?? null }))

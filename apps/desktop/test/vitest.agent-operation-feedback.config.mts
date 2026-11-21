@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 
 const mutations: Record<string, { file: string; before: string; after: string }> = {
+  'stop-details-trap-escape': { file: 'components/AgentOperationFeedback.tsx', before: '<Dialog.Content ref={attach}',
+    after: '<Dialog.Content onEscapeKeyDown={event => event.preventDefault()} ref={attach}' },
   'wrong-stop-receipt': { file: 'lib/agent-operation-feedback.ts', before: 'receipt.expectedRun.runId !== control.run.runId', after: 'false' },
   'repeat-stop-on-inspect': { file: 'lib/agent-operation-feedback.ts', before: 'await api.sessions.inspectStop(operation.control, operation.operationId)', after: '(await api.sessions.stop(operation.control, operation.operationId), await api.sessions.inspectStop(operation.control, operation.operationId))' },
   'modal-waits-for-stop': { file: 'components/SessionStop.tsx', before: '    setRequest(null)\n    void stopSessionInBackground(request.intent)', after: '    void stopSessionInBackground(request.intent).then(() => setRequest(null))' },

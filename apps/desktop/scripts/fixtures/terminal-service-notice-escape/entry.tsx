@@ -1,5 +1,10 @@
 import '../result-ready-input-continuity/entry'
 import { flushSync } from 'react-dom'
+import { mountThemeRuntime } from '@agentmux/client-ui/theme'
+import { createClientUiRoot } from '../../../test/helpers/client-ui-render'
+import { FocusContextRow } from '../../../src/renderer/src/components/FocusContextRow'
+import { createFocusProjectionSelector } from '../../../src/renderer/src/lib/focus-context'
+import { stopSessionInBackground } from '../../../src/renderer/src/lib/session-stop-background'
 import { useAppStore } from '../../../src/renderer/src/store'
 import { api } from '../../../src/renderer/src/lib/api'
 import type { RuntimeEvent } from '../../../src/shared/contracts'
@@ -7,7 +12,9 @@ import type { RuntimeEvent } from '../../../src/shared/contracts'
 // Reuse the healthy two-Region Renderer fixture. Only existing API facts/failures are controlled;
 // neither TerminalView nor its notification children are replaced with a fixture component.
 const original = (window as any).resultReady
+mountThemeRuntime(window, { appAppearance: 'dark' })
 const attach = api.sessions.attach, resize = api.sessions.resize, write = api.sessions.write
+const recover = api.sessions.recover
 const onEvent = api.sessions.onEvent
 const listeners = new Set<Parameters<typeof api.sessions.onEvent>[0]>()
 api.sessions.onEvent = (listener, ...args) => {
@@ -16,6 +23,8 @@ api.sessions.onEvent = (listener, ...args) => {
 }
 const ownAttachments = new Set<string>()
 let mode = 'healthy', delayed: (() => void) | null = null, redrawCalls = 0, liveCursor: number | null = null
+let resumeOperation: string | undefined
+let stopCalls = 0
 const current = () => useAppStore.getState().sessions.find(s => s.id === original.sessionId)!
 api.sessions.attach = async (...args) => {
   const result = await attach(...args)
@@ -53,13 +62,61 @@ api.sessions.write = async (...args) => {
 }
 function observed(value: boolean) {
   flushSync(() => useAppStore.setState(state => ({ sessions: state.sessions.map(s => s.id === original.sessionId
-    ? { ...s, ...(value ? { terminalCapability: { state: 'unknown', reason: 'handshake-timeout', observedAt: Date.now() } } : { terminalCapability: undefined }) }
+    ? { ...s, ...(value ? { terminalCapability: { state: 'unknown', mode: 'degraded', reason: 'handshake-timeout', run: s.control.run, observedAt: Date.now() } } : { terminalCapability: undefined }) }
     : s) })))
 }
 Object.assign(window, { terminalNotice: {
   seed(value: string, readonly = false) { mode = value; delayed = null; liveCursor = null; original.seed(readonly ? 'readonly' : 'healthy');
-    if (value === 'session' || value === 'all' || value === 'attachment') observed(true)
-  }, observed, facts: () => ({ ...original.facts(), redrawCalls }), terminal: () => original.terminal(),
+    if (['session', 'all', 'attachment'].includes(value)) observed(true)
+  }, observed, facts: () => {
+    const nativeOverlays = document.querySelectorAll('.service-disclosure__details:popover-open').length
+    return { ...original.facts(), redrawCalls, nativeOverlays, nativeOpen: nativeOverlays > 0 }
+  }, terminal: () => original.terminal(),
+  observation() {
+    const session = current(), state = useAppStore.getState()
+    return { terminalCapability: session.terminalCapability, notifications: state.notificationEvents.map(event => event.message),
+      view: state.viewModes[session.id], operation: resumeOperation, overlays: document.querySelectorAll('.service-disclosure').length }
+  },
+  async failResume() {
+    const session = current()
+    api.sessions.recover = async (_control, _workspace, operationId) => {
+      resumeOperation = operationId
+      throw new Error('The recovery service did not return the original receipt.')
+    }
+    try { await useAppStore.getState().recoverSession(session.id) }
+    finally { api.sessions.recover = recover }
+  },
+  confirmResume() {
+    const session = current()
+    if (session.kind !== 'agent' || !resumeOperation) throw new Error('Missing original fixture operation.')
+    useAppStore.getState().applyEvent({ type: 'core', hostId: session.hostId, event: {
+      type: 'agent-lifecycle-observed', agentSessionId: session.id,
+      lifecycle: { kind: 'resume', lifecycleOperationId: 'native-recovery', operationId: resumeOperation,
+        phase: 'prepared-run', expectedRun: session.control.run },
+      evidence: { source: 'agentmux', run: session.control.run, observedAt: Date.now() }
+    } })
+  },
+  async stopUnconfirmed() {
+    const session = current()
+    if (session.kind !== 'agent') throw new Error('The fixture needs its original Agent.')
+    const stop = api.sessions.stop
+    api.sessions.stop = async () => {
+      stopCalls++
+      throw Object.assign(new Error('The original Stop reply did not arrive.'), { code: 'SESSION_STOP_TIMEOUT' })
+    }
+    try { await stopSessionInBackground({ control: session.control, operationId: 'fixture-original-stop' }) }
+    finally { api.sessions.stop = stop }
+    useAppStore.setState(state => ({ agentFocus: { ...state.agentFocus, execution: { sessionId: session.id, history: [] } } }))
+    const context = createFocusProjectionSelector()(useAppStore.getState()).contexts.find(item => item.id === session.id)
+    if (!context) throw new Error('The original Focus card is missing.')
+    const host = document.createElement('aside')
+    host.id = 'original-focus-card'
+    Object.assign(host.style, { position: 'fixed', top: '56px', right: '16px', width: '300px', zIndex: '45', background: 'var(--surface-1)' })
+    document.body.append(host)
+    const root = createClientUiRoot(host)
+    flushSync(() => root.render(<FocusContextRow context={context} selected={false} onSelect={() => {}} />))
+  },
+  stopFacts: () => ({ calls: stopCalls, operations: useAppStore.getState().agentOperations }),
   releaseReveal() { delayed?.(); delayed = null }, visible: (value: boolean) => original.visible(value),
   historyFailure() { liveCursor = event('\r\nagent > recovered live prompt', 100_000) },
   newCause() { flushSync(() => useAppStore.setState(state => ({ sessions: state.sessions.map(s => s.id === original.sessionId

@@ -100,6 +100,10 @@ exports.runAgentOperations = async function ({ win, result, evaluate, wait, clic
   const sourceCard = index => `${cards}.querySelector('button[data-session-id="'+takeoverProbe.operations.facts().originals[${index}]+'"]')`
   const menuItem = text => `([...document.querySelectorAll('[role="menu"] [role="menuitem"]')].find(node=>node.textContent.trim()===${JSON.stringify(text)}))`
   const feedback = kind => `${cards}.querySelector('.agent-operation-feedback[data-kind="${kind}"]')`
+  const detailTrigger = '[data-operation-action=details]'
+  const trigger = kind => `${feedback(kind)}.querySelector('${detailTrigger}')`
+  const panel = target => `document.getElementById((${target}).getAttribute('aria-controls'))`
+  const check = target => `([...(${panel(target)}).querySelectorAll('button')].find(button=>button.textContent.includes('核对原操作')))`
   const reference = (values, kind) => Object.values(values.operations).find(item => item.kind === kind)
   const own = result.agentOperations = { qualification: workloadPreflight ? 'agent-operation-workload-preflight-v1' : motionOnly ? 'agent-operation-local-motion-v1' : 'stop-fork-feedback-v1', scenarios: [], costSamples: [], motion: [],
     nativeBoundary: 'Controlled exact Native launch/stop/ordered-byte/input facts; production card/controller/spatial/persistence consumers. No vendor CLI or real user Session is operated.' }
@@ -163,11 +167,11 @@ exports.runAgentOperations = async function ({ win, result, evaluate, wait, clic
   async function motionSample(label) {
     const sample = await evaluate(`(()=>{const cards=${cards};return {sampledAt:performance.now(),
       rows:[...cards.querySelectorAll('.agent-operation-feedback')].map(node=>({kind:node.dataset.kind,phase:node.dataset.phase,active:node.dataset.motionActive,
-        label:node.querySelector('summary')?.textContent,rect:node.getBoundingClientRect().toJSON(),
+        label:node.querySelector('[data-operation-action=details]')?.textContent,rect:node.getBoundingClientRect().toJSON(),
         animations:node.getAnimations({subtree:true}).map(animation=>({name:animation.animationName,currentTime:animation.currentTime,playState:animation.playState,duration:animation.effect.getTiming().duration,
           timing:animation.effect.getComputedTiming().progress,target:animation.effect.target?.className})),
         carriers:[...node.querySelectorAll('.agent-operation-feedback__label > [role="status"]')].map(target=>{const style=getComputedStyle(target,'::after'),item=target.closest('.agent-operation-feedback__item');return {
-          operationId:item.querySelector('.agent-operation-feedback__detail code')?.textContent,phase:item.dataset.phase,text:target.textContent,color:getComputedStyle(target).color,
+          operationId:item.dataset.operationId,phase:item.dataset.phase,text:target.textContent,color:getComputedStyle(target).color,
           rect:target.getBoundingClientRect().toJSON(),content:style.content,position:style.backgroundPosition,display:style.display,backgroundClip:style.backgroundClip,
           animationName:style.animationName,durationMs:parseFloat(style.animationDuration)*(style.animationDuration.endsWith('ms')?1:1000),playState:style.animationPlayState,
           animations:target.getAnimations({subtree:true}).filter(animation=>animation.animationName==='agent-operation-shine').map(animation=>({name:animation.animationName,playState:animation.playState,duration:animation.effect.getTiming().duration,currentTime:animation.currentTime}))}})}))}})()`)
@@ -308,19 +312,20 @@ exports.runAgentOperations = async function ({ win, result, evaluate, wait, clic
       return
     }
     if (motionOnly) {
-      const status = `${feedback('stop')}.querySelector('summary')`
+      const status = trigger('stop')
       await click(status)
-      assert.equal(await evaluate(`${feedback('stop')}.querySelector('details').open`), true, 'Native status click opens the original operation reader')
-      assert.ok(await evaluate(`${feedback('stop')}.textContent.includes(${JSON.stringify(slow.operationId)}) && ${feedback('stop')}.textContent.includes(${JSON.stringify(slow.control.run.runId)})`), 'Original operation and Run remain readable')
+      assert.equal(await evaluate(`Boolean(${panel(status)})`), true, 'Native status click opens the original operation reader')
+      assert.ok(await evaluate(`${panel(status)}.textContent.includes(${JSON.stringify(slow.operationId)}) && ${panel(status)}.textContent.includes(${JSON.stringify(slow.control.run.runId)})`), 'Original operation and Run remain readable')
+      await key('Escape', 'Escape', 27)
+      await wait(`!${panel(status)}`, 'Escape closes the original reader')
+      await wait(`document.activeElement === ${status}`, 'Escape returns focus to the exact original trigger')
       await key('Enter', 'Enter', 13)
-      await wait(`!${feedback('stop')}.querySelector('details').open`, 'Native Enter closes the same original reader')
-      await key('Enter', 'Enter', 13)
-      await wait(`${feedback('stop')}.querySelector('details').open`, 'Native Enter reopens the same original reader')
-      assert.equal(await evaluate(`document.activeElement === ${status}`), true, 'Original native status keeps keyboard focus')
+      await wait(`Boolean(${panel(status)})`, 'Native Enter reopens the same original reader')
       await frame('ops-status-keyboard-details')
-      await key('Enter', 'Enter', 13)
+      await key('Escape', 'Escape', 27)
+      await wait(`!${panel(status)}`)
       const { root } = await win.webContents.debugger.sendCommand('DOM.getDocument')
-      const { nodeId } = await win.webContents.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: '#agent-operation-cards .agent-operation-feedback summary' })
+      const { nodeId } = await win.webContents.debugger.sendCommand('DOM.querySelector', { nodeId: root.nodeId, selector: '#agent-operation-cards .agent-operation-feedback [data-operation-action=details]' })
       const { node } = await win.webContents.debugger.sendCommand('DOM.describeNode', { nodeId })
       const ax = await win.webContents.debugger.sendCommand('Accessibility.getFullAXTree')
       const axRoot = ax.nodes.find(entry => entry.backendDOMNodeId === node.backendNodeId)
@@ -402,21 +407,24 @@ exports.runAgentOperations = async function ({ win, result, evaluate, wait, clic
     await evaluate(`takeoverProbe.operations.resolve(${JSON.stringify(slow.operationId)},'lost')`)
     await wait(`${feedback('stop')}?.dataset.phase==='unconfirmed'`)
     const beforeCheck = await operationFacts()
-    await click(`${feedback('stop')}.querySelector('summary')`)
-    await click(`([...${feedback('stop')}.querySelectorAll('button')].find(node=>node.textContent.includes('核对原操作')))`)
+    await click(trigger('stop'))
+    await click(check(trigger('stop')))
     await wait(`takeoverProbe.operations.facts().calls.filter(call=>call.kind==='stop-inspect').length>0`)
     assert.equal((await operationFacts()).calls.filter(call => call.kind === 'stop').length, beforeCheck.calls.filter(call => call.kind === 'stop').length, 'Read-only unknown Stop inspection does not resend')
     await frame('ops-07-stop-unconfirmed-static')
+    await key('Escape', 'Escape', 27)
+    await wait(`!${panel(trigger('stop'))}`, 'An unresolved Stop can be closed without settling it')
+    assert.equal(reference(await operationFacts(), 'stop').operationId, slow.operationId)
     own.scenarios.push('stop-unknown-read-only-inspection')
 
     const fork = await beginFork()
     await frame('ops-09-fork-in-flight')
     if (motionOnly) {
-      const bound = await evaluate(`(()=>{const label=${feedback('fork')}.querySelector('summary'),item=label.closest('.agent-operation-feedback__item');
-        const observed=window.operationSettleObservation={operationId:item.querySelector('code')?.textContent,open:item.open,events:[]};
+      const bound = await evaluate(`(()=>{const label=${trigger('fork')},item=label.closest('.agent-operation-feedback__item');
+        const observed=window.operationSettleObservation={operationId:item.dataset.operationId,open:item.dataset.detailOpen==='true',events:[]};
         for(const type of ['animationstart','animationend'])label.addEventListener(type,event=>{
           if(event.animationName!=='agent-operation-settle')return;
-          observed.events.push({type,trusted:event.isTrusted,operationId:item.querySelector('code')?.textContent,phase:item.dataset.phase,elapsedTime:event.elapsedTime,
+          observed.events.push({type,trusted:event.isTrusted,operationId:item.dataset.operationId,phase:item.dataset.phase,elapsedTime:event.elapsedTime,
             animations:label.getAnimations().filter(animation=>animation.animationName==='agent-operation-settle').map(animation=>({name:animation.animationName,playState:animation.playState,duration:animation.effect.getTiming().duration,currentTime:animation.currentTime}))});
         },true);return {operationId:observed.operationId,open:observed.open}})()`)
       assert.deepEqual(bound, { operationId: fork.operationId, open: false }, 'Finite completion starts on the exact closed original reader')
@@ -436,7 +444,7 @@ exports.runAgentOperations = async function ({ win, result, evaluate, wait, clic
       // A second real controller request separately proves open-reader protection;
       // it does not substitute a synthetic animation event for the closed case.
       const readingFork = await beginFork()
-      await click(`${feedback('fork')}.querySelector('summary')`)
+      await click(trigger('fork'))
       await evaluate(`takeoverProbe.operations.resolve(${JSON.stringify(readingFork.operationId)},'success')`)
       await wait(`Object.values(takeoverProbe.operations.facts().operations).some(item=>item.operationId===${JSON.stringify(readingFork.operationId)}&&item.phase==='succeeded')`)
       await delay(settleMs + 50)
@@ -444,10 +452,10 @@ exports.runAgentOperations = async function ({ win, result, evaluate, wait, clic
       assert.equal(completed.operationId, readingFork.operationId)
       assert.equal(completed.phase, 'succeeded', 'Exact successful Fork remains available to the original open reader after the finite settle window')
       assert.ok(completed.report?.agent?.agentSessionId)
-      assert.equal(await evaluate(`${feedback('fork')}.querySelector('details').open`), true, 'Success does not close the original reader')
+      assert.equal(await evaluate(`Boolean(${panel(trigger('fork'))})`), true, 'Success does not close the original reader')
       await frame('ops-10-confirmed-open-result')
-      const closeReader = `([...${feedback('fork')}.querySelectorAll('button')].find(button=>button.textContent.trim()==='收起'))`
-      await evaluate(`(()=>{const button=${closeReader};button.addEventListener('click',event=>{window.operationReaderClosure={trusted:event.isTrusted,operationId:button.closest('details').querySelector('.agent-operation-feedback__detail code').textContent,phase:button.closest('details').dataset.phase}},{once:true})})()`)
+      const closeReader = `${panel(trigger('fork'))}.querySelector('[aria-label="关闭操作详情"]')`
+      await evaluate(`(()=>{const button=${closeReader};button.addEventListener('click',event=>{const panel=button.closest('[role=dialog]');window.operationReaderClosure={trusted:event.isTrusted,operationId:panel.querySelector('.agent-operation-feedback__detail code').textContent,phase:panel.dataset.phase}},{once:true})})()`)
       await click(closeReader)
       await wait(`!Object.values(takeoverProbe.operations.facts().operations).some(item=>item.operationId===${JSON.stringify(readingFork.operationId)})`, 'Closing the last reader dismisses only the confirmed original decoration')
       const closure = await evaluate('window.operationReaderClosure')
@@ -460,8 +468,8 @@ exports.runAgentOperations = async function ({ win, result, evaluate, wait, clic
     const forkAfter = await operationFacts(), realFork = reference(forkAfter, 'fork')
     assert.ok(realFork.report?.agent?.agentSessionId, 'Partial Fork retains its actual new Native Agent')
     const beforeForkCheck = forkAfter.calls.filter(call => call.kind === 'creation').length
-    await click(`${feedback('fork')}.querySelector('summary')`)
-    await click(`([...${feedback('fork')}.querySelectorAll('button')].find(node=>node.textContent.includes('核对原操作')))`)
+    await click(trigger('fork'))
+    await click(check(trigger('fork')))
     await delay(200)
     assert.equal((await operationFacts()).calls.filter(call => call.kind === 'creation').length, beforeForkCheck, 'Partial creation inspection never creates again')
     await frame('ops-10-partial-real-result')
@@ -511,17 +519,17 @@ exports.runAgentOperations = async function ({ win, result, evaluate, wait, clic
     assert.ok(Object.values(restored.operations).every(operation => operation.phase === 'unconfirmed'), 'Restored references are unknown observations, never fabricated active work')
     assert.equal(restored.launches.length, 0, 'Startup never recreates a previous operation')
     await frame('ops-11-restart-original-references')
-    for (const node of await evaluate(`[...${cards}.querySelectorAll('.agent-operation-feedback summary')].map((node,index)=>index)`)) {
-      await click(`${cards}.querySelectorAll('.agent-operation-feedback summary')[${node}]`)
-    }
-    const checks = await evaluate(`[...${cards}.querySelectorAll('.agent-operation-feedback button')].filter(node=>node.textContent.includes('核对原操作')).length`)
-    assert.ok(checks > 0)
-    for (let index = 0; index < checks; index++) {
-      // Re-query after each real check because confirmed operations can legitimately retire their projection.
-      const target = `([...${cards}.querySelectorAll('.agent-operation-feedback button')].filter(node=>node.textContent.includes('核对原操作'))[${Math.min(index, checks - 1)}])`
-      if (await evaluate(`Boolean(${target})`)) await click(target)
+    const restoredIds = await evaluate(`[...${cards}.querySelectorAll('.agent-operation-feedback__item')].map(node=>node.dataset.operationId)`)
+    let checks = 0
+    for (const id of restoredIds) {
+      const target = `${cards}.querySelector('[data-operation-id=' + CSS.escape(${JSON.stringify(id)}) + '] ${detailTrigger}')`
+      if (!await evaluate(`Boolean(${target})`)) continue
+      await click(target)
+      if (await evaluate(`Boolean(${check(target)})`)) { await click(check(target)); checks++ }
+      await key('Escape', 'Escape', 27)
       await delay(80)
     }
+    assert.ok(checks > 0)
     assert.equal((await facts()).launches.length, 0)
     const afterChecks = await operationFacts(), afterFacts = await facts()
     assert.deepEqual(byIdentity(afterFacts.sessions), byIdentity(baseline.nativeSessions), 'Read-only reconciliation preserves exact surviving Renderer identities')

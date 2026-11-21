@@ -107,7 +107,7 @@ it('hiding the workface pauses motion while retaining its original pending state
   expect(container.querySelector('[data-motion-active="true"]')).not.toBeNull()
   const status = container.querySelector('[role="status"]')!
   expect(status.textContent).toBe('停止中')
-  expect(container.querySelector('summary')!.textContent).toBe('停止中')
+  expect(container.querySelector('[data-operation-action="details"]')!.textContent).toBe('停止中')
   expect(status.getAttribute('data-text')).toBe(status.textContent)
   expect(container.querySelector('.agent-operation-feedback__motion')).toBeNull()
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
@@ -128,7 +128,8 @@ it('explicit Continue reaches Core on the same operation while its earlier reade
   await render()
   const original = Object.values(useAppStore.getState().agentOperations)[0]!
   await act(async () => { await inspectAgentOperation(original) })
-  const button = [...container.querySelectorAll('button')].find(button => button.textContent?.includes('继续同次停止'))
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-operation-action="details"]')!.click())
+  const button = [...document.querySelectorAll('.agent-operation-feedback__popover button')].find(button => button.textContent?.includes('继续同次停止'))
   expect(button).toBeDefined()
   await act(async () => { button!.click() })
   expect(stop.mock.calls).toEqual([[session.control, 'pending-reader'], [session.control, 'pending-reader']])
@@ -164,7 +165,8 @@ it('partial creation preserves its real result and does not mark or remove the s
   settleAgentCreation(fork, report)
   await render()
   expect(container.textContent).toContain('Fork部分完成')
-  expect(container.textContent).toContain('real-created-agent')
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-operation-action="details"]')!.click())
+  expect(document.querySelector('.agent-operation-feedback__popover')?.textContent).toContain('real-created-agent')
   expect(container.querySelector('[data-motion-active="true"]')).toBeNull()
   expect(useAppStore.getState().sessions).toEqual([session])
   expect(useAppStore.getState().agentOperations[agentOperationKey(fork)]?.report).toBe(report)
@@ -260,10 +262,9 @@ it('an open compact result survives sibling decoration completion until its last
   const fork: Operation = { kind: 'fork', operationId: 'compact-reading-result', subject, phase: 'pending', startedAt: 1 }
   beginAgentOperation(fork)
   await act(async () => root.render(<><div className="focus-context-card"><AgentOperationFeedback subject={subject} /></div><AgentOperationFeedback subject={subject} compact /></>))
-  const inline = container.querySelector<HTMLDetailsElement>('.focus-context-card details')!
-  await act(async () => { inline.querySelector('summary')!.click() })
-  expect(inline.open).toBe(true)
-  expect(inline.querySelector('summary button')).toBeNull()
+  const cardTrigger = container.querySelector<HTMLButtonElement>('.focus-context-card [data-operation-action="details"]')!
+  await act(async () => { cardTrigger.click() })
+  expect(cardTrigger.getAttribute('aria-expanded')).toBe('true')
   await openCompactDetail()
   const report = { requestId: fork.operationId, outcome: 'opened', from: null, to: null,
     agent: { agentSessionId: 'created-while-reading', hostId: 'local', runId: 'created-run' }, resource: null, save: {}, issues: [] } as unknown as NonNullable<Operation['report']>
@@ -271,7 +272,8 @@ it('an open compact result survives sibling decoration completion until its last
   await act(async () => {
     container.querySelectorAll('.agent-operation-feedback__label').forEach(label => label.dispatchEvent(Object.assign(new Event('animationend', { bubbles: true }), { animationName: 'agent-operation-settle' })))
   })
-  const panel = document.querySelector('.agent-operation-feedback__popover')
+  const panels = () => document.querySelectorAll('.agent-operation-feedback__popover')
+  const panel = panels()[panels().length - 1]
   expect(panel, 'the original result stays available to its open reader').not.toBeNull()
   expect(panel!.textContent).toContain('created-while-reading')
   expect(useAppStore.getState().agentOperations[agentOperationKey(fork)]?.report).toBe(report)
@@ -280,11 +282,11 @@ it('an open compact result survives sibling decoration completion until its last
   expect(document.querySelector('.agent-operation-feedback__popover')).not.toBeNull()
   visibility.mockReturnValue('visible')
   await act(async () => document.dispatchEvent(new Event('visibilitychange')))
-  await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="关闭操作详情"]')!.click() })
-  expect(document.querySelector('.agent-operation-feedback__popover')).toBeNull()
-  expect(inline.open).toBe(true)
+  await act(async () => { panel!.querySelector<HTMLButtonElement>('[aria-label="关闭操作详情"]')!.click() })
+  expect(panels()).toHaveLength(1)
+  expect(cardTrigger.getAttribute('aria-expanded')).toBe('true')
   expect(useAppStore.getState().agentOperations[agentOperationKey(fork)]?.report).toBe(report)
-  await act(async () => { inline.querySelector('summary')!.click() })
+  await act(async () => { cardTrigger.click() })
   expect(useAppStore.getState().agentOperations[agentOperationKey(fork)]).toBeUndefined()
   expect(useAppStore.getState().sessions).toEqual([session])
 })

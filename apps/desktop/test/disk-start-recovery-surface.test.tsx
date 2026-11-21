@@ -11,6 +11,7 @@ import { createWorkbenchTab } from '../src/renderer/src/lib/workbench-tabs'
 import { composerConfig, composerDOM, composerSession } from './helpers/composer-dom-fixture'
 import { agentCreationFixture } from './helpers/agent-creation-fixture'
 import type { RuntimeEvent } from '../src/shared/contracts'
+import { deliveryFailure } from '@agentmux/core/delivery-attempt'
 
 const dom = composerDOM(), sid = 'storage-wait-original', tabId = 'storage-tab', regionId = 'storage-region'
 function event(hostId = 'local', agentSessionId = sid, message = 'ENOSPC: original Session journal is full. Next attempt in 1 second.'): RuntimeEvent {
@@ -32,6 +33,18 @@ async function mount(readOnly = false) {
     linkOrigin={{ workspaceId: 'workspace', tabGroupId: 'original-group', tabId, regionId }} />)
 }
 async function receive(incoming: RuntimeEvent) { await act(async () => useAppStore.getState().applyEvent(incoming)) }
+
+it('shows a typed disk-full reason while the original Core creation can still continue', async () => {
+  await mount()
+  const incoming = event('local', sid, 'Native storage is unavailable')
+  if (incoming.event.type !== 'agent-error') throw new Error('Expected fixture diagnostic')
+  incoming.event.failure = deliveryFailure(Object.assign(new Error('Native journal failed'), { code: 'ENOSPC' }))
+  await receive(incoming)
+  expect(dom.container.querySelector('.surface-state__title')?.textContent).toBe('Disk full')
+  expect(dom.container.querySelector('.session-connecting')?.textContent).toContain('Free up disk space on this machine.')
+  expect(dom.container.textContent).toContain('continue automatically')
+  expect(api.sessions.launchAgent).not.toHaveBeenCalled()
+})
 
 it('routes the original storage wait through actual Store and Pane, keeps read failures secondary, then settles on actual creation projection', async () => {
   const original = useAppStore.getState(), notice = event()
