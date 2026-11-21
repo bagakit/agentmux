@@ -116,11 +116,12 @@ type AdaptedConversationRecord<Event> = Omit<AgentConversationRecord, 'event'> &
 type AdaptedConversationInput<Event> = Omit<ConversationInputEntity, 'event'> & { event: Event }
 
 function createConversationRecordAdapter<Event extends ConversationEventFacts>(input: ConversationProjectionInput & { routeHostId?: string },
-  timeline: Omit<ConversationTimeline, 'events'> & { events: readonly Event[] }) {
+  timeline: Omit<ConversationTimeline, 'events'> & { events: readonly Event[] }, mode: 'reading' | 'summary') {
   const users = projectSessionUserMessages(input)
   const inputs = new Map(users.map(value => [JSON.stringify([value.source.kind, value.rawId]), value]))
   const records = new Map(timeline.records.map(record => [record.id, record]))
-  function adapt(record: ConversationSourceRecord, contentParts: readonly AgentSessionHistoryContentPart[], event?: Event): AdaptedConversationRecord<Event> {
+  function adapt(record: ConversationSourceRecord, contentParts: readonly AgentSessionHistoryContentPart[],
+    event?: Event, members?: readonly ConversationSourceRecord[]): AdaptedConversationRecord<Event> {
     const original = record.original, item = original.item
     const source: AgentConversationRecordSource = original.kind === 'native'
       ? { kind: 'native', ...input.historyPage!.source, recordId: item.id } : { kind: 'captured', recordId: item.id }
@@ -134,8 +135,8 @@ function createConversationRecordAdapter<Event extends ConversationEventFacts>(i
       content: user?.content ?? contentParts.flatMap(part => part.kind === 'text' ? [part.text] : []).join('\n'), contentParts,
       ...recordedTime(original.kind === 'native' ? original.item.startedAt : original.item.createdAt),
       author: event?.author ?? user?.author ?? conversationRecordAuthor(record, input.agentSessionId),
-      ...(user ? { input: { ...user, ...(record.reference ? { sourceRecord: { record: record.reference, revision: record.revision } } : {}) } } : {}), original, role: event?.role ?? conversationRecordRole(record),
-      ...(event ? { event } : {}), records: event ? event.recordIds.map(id => records.get(id)!) : [record] }
+      ...(mode === 'reading' && user ? { input: { ...user, ...(record.reference ? { sourceRecord: { record: record.reference, revision: record.revision } } : {}) } } : {}), original, role: event?.role ?? conversationRecordRole(record),
+      ...(mode === 'reading' ? { ...(event ? { event } : {}), records: members ?? [record] } : {}) }
   }
   function parts(slots: ConversationEvent['content']): readonly AgentSessionHistoryContentPart[] {
     return slots.flatMap(slot => {
@@ -148,19 +149,20 @@ function createConversationRecordAdapter<Event extends ConversationEventFacts>(i
   }
   function adaptEvent(event: Event): AdaptedConversationRecord<Event> {
     // A canonical anchor may be unread. The complete accepted contribution is still readable.
-    const record = conversationEventPrimary(event.recordIds.map(id => records.get(id)!), event.anchorId)
+    const members = event.recordIds.map(id => records.get(id)!)
+    const record = conversationEventPrimary(members, event.anchorId)
     const projectedParts = parts(event.content.filter(slot => slot.placement === 'body'))
     const original = record.original
     const contentParts = original.kind === 'native' && projectedParts.length === original.item.contentParts.length
       && projectedParts.every((part, index) => part === original.item.contentParts[index]) ? original.item.contentParts : projectedParts
-    return adapt(record, contentParts, event)
+    return adapt(record, contentParts, event, members)
   }
   return { adapt, parts, adaptEvent }
 }
 
 function adaptConversationTimeline<Event extends ConversationEventFacts>(input: ConversationProjectionInput & { routeHostId?: string },
   timeline: Omit<ConversationTimeline, 'events'> & { events: readonly Event[] }) {
-  const { adapt, parts, adaptEvent } = createConversationRecordAdapter(input, timeline)
+  const { adapt, parts, adaptEvent } = createConversationRecordAdapter(input, timeline, 'reading')
   const sourceSlots = new Map<string, ConversationEvent['content'][number][]>()
   for (const event of timeline.events) for (const slot of event.content) {
     const list = sourceSlots.get(slot.recordId) ?? []; list.push(slot); sourceSlots.set(slot.recordId, list)
@@ -185,9 +187,8 @@ export function projectConversationRecords(input: ConversationProjectionInput & 
 /** Same original content/author adapter as full reading; event versions are not computed or exposed. */
 export function projectConversationSummary(input: ConversationProjectionInput & { routeHostId?: string }): AgentConversationSummary[] {
   const timeline = projectConversationEventFacts(input)
-  const adapter = createConversationRecordAdapter(input, timeline)
+  const adapter = createConversationRecordAdapter(input, timeline, 'summary')
   return timeline.events.map(adapter.adaptEvent)
-    .map(({ event: _event, records: _records, input: _input, ...summary }) => summary)
 }
 
 /** Unknown Host does not acquire a navigation identity or hide the recorded content. */
