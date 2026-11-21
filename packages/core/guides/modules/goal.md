@@ -90,6 +90,16 @@ reader. Start, resume and relation saves still need their Source access.
 Read these states from the serving owner. A recognized command does not establish that a
 remote owner supports it or that an input acknowledgement proves Run health.
 
+## Close a Goal without accepting its result
+
+A person or authenticated device can use `goal close --goal ID --expected-updated-at MS --reason TEXT --operation-id OP`.
+Read `goal inspect --goal ID` for the exact updatedAt. Close ends the Goal’s follow-up,
+retaining its report, evidence, acceptance state and Sessions. Choose an original closure
+activity on the same Goal with `--activity ID` if its date should determine history retention.
+Read the original operation in `goal inspect` under `closures` after a missing reply. An
+exact retry returns the original decision even after reopening and never closes it again.
+Use `goal accept` for exact result acceptance and `--finish` to accept and finish together.
+
 ## Cite file evidence
 
 For an openable Grounding or delegation report citation, read the exact file with
