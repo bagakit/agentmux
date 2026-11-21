@@ -366,7 +366,7 @@
 .mote-group-settings__invite-options label { display: flex; align-items: center; gap: 8px; min-inline-size: 0; padding: 8px; border: 1px solid var(--line-soft); border-radius: 9px; cursor: pointer; }
 .mote-group-settings__invite-options label[data-selected="true"] { border-color: var(--focus-line, var(--blue)); background: var(--group-wash); }
 .mote-group-settings__invite-options input { flex: none; margin: 0; accent-color: var(--accent, var(--blue)); }
-.mote-group-settings__invite-options label > :last-child, .mote-group-settings__invite-options label small { display: block; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mote-group-settings__invite-options label > :last-child, .mote-group-settings__invite-options label small { display: block; min-inline-size: 0; overflow-wrap: anywhere; white-space: normal; }
 .mote-group-settings__invite-option small { color: var(--text-2); font-size: var(--fs-meta, 12px); }
 .mote-group-settings__invite-option > .selection-field { inline-size: 100%; min-inline-size: 0; }
 .mote-group-settings__invite-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block-start: 12px; padding: 12px; border-block-start: 1px solid var(--line-soft); }

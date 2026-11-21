@@ -69,24 +69,26 @@ export function MoteGroupInvitePicker({ candidates, linked, active, value, onCha
   if (!available.length) return null
   return <details className="mote-group-settings__invite" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary><span>邀请 Mote</span><span className="mote-group-settings__invite-count">{available.length} 位可选</span></summary>
-    {discovery.issue && hasLinked ? <Notice density="compact" tone="warning" messageRole="status"
-      actions={<Button onClick={discovery.retry}>重读 Base 路由</Button>}>{discovery.issue}</Notice> : null}
-    <div className="mote-group-settings__invite-options">{rows.map(({ candidate, routes, route, selected: checked }) => <div key={candidate.moteId} className="mote-group-settings__invite-option">
-      <label data-selected={checked || undefined}>
-        <input type="checkbox" disabled={disabled} checked={checked} onChange={event => select(candidate, event.target.checked)} />
-        {renderAvatar(candidate)}
-        <span>{candidate.name}{candidate.reference ? <small>Base · {candidate.baseName}</small> : null}</span>
-      </label>
-      {checked && candidate.reference ? routes.length > 1 ? <SelectionField label={`${candidate.name} 的邀请路由`} value={route?.id ?? null}
-        missingOptionLabel="选择已保存路由" disabled={disabled} options={routes.map(item => ({ value: item.id, label: item.id }))}
-        onValueChange={routeId => onChange({ ...value, [candidate.moteId]: routeId })} />
-        : routes.length === 0 ? <small role="status">{discovery.observed ? '群 Base 没有通往该设备的已保存路由。'
-          : discovery.issue ? '邀请路由待确认。' : '正在读取邀请路由…'}</small> : null : null}
-    </div>)}</div>
-    <div className="mote-group-settings__invite-footer">
-      <span aria-live="polite">{selected.length ? `已选 ${selected.length} 位` : '选择要邀请的 Mote'}</span>
-      <Button variant="primary" disabled={disabled || !members.length || members.length !== selected.length}
-        onClick={() => onInvite(members)}>邀请成员</Button>
-    </div>
+    {open ? <>
+      {discovery.issue && hasLinked ? <Notice density="compact" tone="warning" messageRole="status"
+        actions={<Button onClick={discovery.retry}>重读 Base 路由</Button>}>{discovery.issue}</Notice> : null}
+      <div className="mote-group-settings__invite-options">{rows.map(({ candidate, routes, route, selected: checked }) => <div key={candidate.moteId} className="mote-group-settings__invite-option">
+        <label data-selected={checked || undefined}>
+          <input type="checkbox" disabled={disabled} checked={checked} onChange={event => select(candidate, event.target.checked)} />
+          {renderAvatar(candidate)}
+          <span>{candidate.name}{candidate.reference ? <small>Base · {candidate.baseName}</small> : null}</span>
+        </label>
+        {checked && candidate.reference ? routes.length > 1 ? <SelectionField label={`${candidate.name} 的邀请路由`} value={route?.id ?? null}
+          missingOptionLabel="选择已保存路由" disabled={disabled} options={routes.map(item => ({ value: item.id, label: item.id }))}
+          onValueChange={routeId => onChange({ ...value, [candidate.moteId]: routeId })} />
+          : routes.length === 0 ? <small role="status">{discovery.observed ? '群 Base 没有通往该设备的已保存路由。'
+            : discovery.issue ? '邀请路由待确认。' : '正在读取邀请路由…'}</small> : null : null}
+      </div>)}</div>
+      <div className="mote-group-settings__invite-footer">
+        <span aria-live="polite">{selected.length ? `已选 ${selected.length} 位` : '选择要邀请的 Mote'}</span>
+        <Button variant="primary" disabled={disabled || !members.length || members.length !== selected.length}
+          onClick={() => onInvite(members)}>邀请成员</Button>
+      </div>
+    </> : null}
   </details>
 }
