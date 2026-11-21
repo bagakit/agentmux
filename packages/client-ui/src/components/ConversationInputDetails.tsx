@@ -31,7 +31,7 @@ export function ConversationInputDetails({ messageId, source, publicContent, exe
   const contentId = useId()
   const open = opened?.identity === identity
   function readDetails() {
-    const details = senderId ? describeSpeaker?.({ role: 'agent', id: senderId }).readDetails?.() : undefined
+    const details = senderId ? describeSpeaker?.({ role: 'agent', id: senderId }, undefined, declared ? 'declared' : undefined).readDetails?.() : undefined
     return { identity, ...(details && details.sessionId === senderId ? { details } : {}) }
   }
   useEffect(() => {

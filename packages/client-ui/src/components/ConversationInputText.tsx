@@ -24,7 +24,7 @@ type MarkdownProps = Omit<ComponentProps<typeof AgentMarkdown>, 'content' | 'cla
  * Core owns parsing; these spans are declarations and never establish authorship.
  * Full Copy continues to use the original content, independently of this face.
  */
-export function ConversationInputText({ text, prefix, declaredTrigger, inputContext, inputContextSource, a2aReferenceScope, a2aNotificationId, describeSpeaker, ...markdown }: MarkdownProps & {
+export function ConversationInputText({ text, prefix, declaredTrigger, inputContext, inputContextSource, a2aReferenceScope, a2aNotificationId, describeSpeaker, moteSender, ...markdown }: MarkdownProps & {
   text: string
   prefix?: AgentMuxMessagePrefix | null
   declaredTrigger?: AmuxTriggerKind | undefined
@@ -33,6 +33,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
   a2aReferenceScope?: ConversationRef | undefined
   a2aNotificationId?: string | undefined
   describeSpeaker?: DescribeSpeaker | undefined
+  moteSender?: true | undefined
 }) {
   const readA2AMessage = useA2AMessageReader()
   const originals = prefix?.kind === 'references' && a2aReferenceScope && readA2AMessage
@@ -77,7 +78,7 @@ export function ConversationInputText({ text, prefix, declaredTrigger, inputCont
       <pre>{context.raw}</pre>
     </details>)}
     {originals ? <>{originals}{reminder}<details className="conversation-protocol__original"><summary>Original protocol</summary><pre>{text}</pre></details></>
-      : a2a ? <ConversationProtocolCard title={prefix.kind === 'references' ? 'Agent 来信引用' : 'Agent 来信'} kind={prefix.kind === 'references' ? 'a2a-reference' : 'a2a'}
+      : a2a ? <ConversationProtocolCard title={prefix.kind === 'references' ? 'Agent 来信引用' : moteSender ? 'Mote 来信' : 'Agent 来信'} kind={prefix.kind === 'references' ? 'a2a-reference' : 'a2a'}
         icon="conversation.incoming" raw={text} sourceFacts={prefix.kind === 'content' ? <dl className="conversation-protocol__attributes">
           <div><dt>Declared source</dt><dd>{prefix.declaredAgentSessionId}</dd></div><div><dt>Message</dt><dd>{prefix.declaredMessageId}</dd></div>
         </dl> : undefined}>{reading}{reminder}</ConversationProtocolCard>

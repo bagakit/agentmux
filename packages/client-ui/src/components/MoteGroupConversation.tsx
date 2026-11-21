@@ -6,6 +6,7 @@ import { mintObjectId } from '@agentmux/core/object-id'
 import { formatAmuxObjectLink } from '@agentmux/core/sharing'
 import { useClientUiPlatform, useMarkdownCopyText } from '../platform.js'
 import { useContentCopyAction } from '../lib/use-content-copy-action.js'
+import { ConversationSpeakerScope, createSpeakerResolver } from '../lib/conversation-speaker.js'
 import { Button } from './Button.js'
 import { IconButton } from './IconButton.js'
 import { SearchInput } from '../input/SearchInput.js'
@@ -27,6 +28,34 @@ export type MoteGroupCandidate = { target: MotePreferencesTarget; name: string }
 export type MoteGroupDraft = { body: string; recipientIds: string[]; selectedMentions?: string[]; participation?: 'contextual'; operationId?: string; replyToMessageId?: string }
 export type MoteGroupReadingPositions = Map<string, { top: number; atTail: boolean }>
 export type MoteGroupCreation = AgentMuxRpcParams<'space.mote.group.create'>
+
+/** Group membership supplies display identity to the original Session reader in either client. */
+export function MoteGroupThreadIdentity({ thread, members, renderAvatar, children }: {
+  thread: MoteGroupLocalThread | MoteGroupRemoteThread
+  members: readonly MoteGroupMember[]
+  renderAvatar?: RenderMoteGroupAvatar
+  children: ReactNode
+}) {
+  const scope = useMemo(() => {
+    const actors = new Map<string, MoteGroupMember | null>()
+    for (const member of members) {
+      const candidate = member.thread
+      if (!candidate) continue
+      const sameSource = 'runtimeId' in candidate
+        ? 'runtimeId' in thread && candidate.runtimeId === thread.runtimeId
+        : 'hostId' in thread && candidate.hostId === thread.hostId
+      if (!sameSource) continue
+      actors.set(candidate.agentSessionId, actors.has(candidate.agentSessionId) ? null : member)
+    }
+    const original = createSpeakerResolver()
+    return { sessionId: thread.agentSessionId, describeSpeaker: ((speaker, size, attribution) => {
+      const member = speaker.role === 'agent' && !attribution ? actors.get(speaker.id) : undefined
+      return member ? { name: member.name, identifiedMote: true, avatar: <MoteGroupMemberAvatar member={member} render={renderAvatar} {...(size !== undefined && size <= 22 ? { size: 'small' } : {})} /> } : original(speaker, size)
+    }) satisfies typeof original }
+  }, [thread, members, renderAvatar])
+  return <ConversationSpeakerScope.Provider value={scope}>{children}</ConversationSpeakerScope.Provider>
+}
+
 type DraftOwner = {
   read(groupId: string): MoteGroupDraft | null
   write(groupId: string, draft: MoteGroupDraft): void | Promise<void>
@@ -571,7 +600,9 @@ function GroupView({ call, groupId, active = true, initialGroup, initialMoteId, 
     {issue ? <Notice tone="warning" density="compact" messageRole="status" actions={<Button onClick={() => void read()}>重读</Button>}>{issue}</Notice> : null}
     {moteId && !membersOpen ? <div key={moteId} className="mote-group__original-thread" id={timelineId} role="tabpanel" tabIndex={0}
       aria-label={member ? `${member.name} 的群内会话` : '成员群内会话'}>
-      {originalThread ?? <div className="mote-group__empty" role="status">
+      {originalThread != null && member?.thread && group ? <MoteGroupThreadIdentity thread={member.thread} members={group.members} {...(renderMoteAvatar ? { renderAvatar: renderMoteAvatar } : {})}>
+        {originalThread}
+      </MoteGroupThreadIdentity> : <div className="mote-group__empty" role="status">
         <h3>{!group ? '正在读取成员会话' : !member ? '成员来源待确认' : member.thread ? '原会话暂不可读' : '暂无群内会话'}</h3>
         {member && !member.thread ? <p>{member.state === 'active' ? '首次参与群聊时建立会话。' : '此成员没有保留的群内会话。'}</p> : null}
       </div>}

@@ -3,7 +3,7 @@ import * as ContextMenu from '@radix-ui/react-context-menu'
 import { SemanticIcon } from '@agentmux/client-ui/icons'
 import { Button } from '@agentmux/client-ui/components/Button'
 import { Notice } from '@agentmux/client-ui/components/Notice'
-import { MoteGroupAvatar, MoteGroupConversation, useMoteGroups, type MoteGroupDraft, type MoteGroupCreation, type MoteGroupCandidate, type MoteGroupReadingPositions, type RenderMoteGroupAvatar } from '@agentmux/client-ui/components/MoteGroupConversation'
+import { MoteGroupAvatar, MoteGroupConversation, MoteGroupThreadIdentity, useMoteGroups, type MoteGroupDraft, type MoteGroupCreation, type MoteGroupCandidate, type MoteGroupReadingPositions, type RenderMoteGroupAvatar } from '@agentmux/client-ui/components/MoteGroupConversation'
 import type { SpaceAuthorityRef } from '@agentmux/core'
 import type { MoteGroupRemoteThread, MoteGroupSummary } from '@agentmux/core/mote/group'
 import type { MotePreferencesTarget } from '@agentmux/core/mote-preferences'
@@ -251,7 +251,9 @@ export function DesktopMoteThreadGroups({ moteId, active, observe, onCount }: {
       row: <FocusListLine identity={renderAvatar(member.moteId, member.name, member.target) ?? <SemanticIcon name="object.mote" size={17} />}
         title={member.name} supporting={<span className="focus-task-list__summary">{thread ? '群内会话' : '尚未参与'}</span>} />,
       actions: <Button type="button" onClick={() => requestMoteGroupFloatingOpen(group.id)}>打开公开群聊</Button>,
-      conversation: (visible: boolean) => thread ? <MoteSessionConversation {...thread} identity={'mote-group:' + group.id} active={visible} />
+      conversation: (visible: boolean) => thread ? <MoteGroupThreadIdentity thread={thread} members={group.members} renderAvatar={renderAvatar}>
+        <MoteSessionConversation {...thread} identity={'mote-group:' + group.id} active={visible} />
+      </MoteGroupThreadIdentity>
         : <p className="mote-conversation__muted">这位 Mote 尚未参与发言或讨论。首次参与时建立原群内会话。</p>
     }]
   })

@@ -12,7 +12,7 @@
 import type { AgentProviderId, AgentSessionUserMessage, AgentSessionHistoryCollaboration } from '@agentmux/core'
 import { sameConnectionApplication, channelActorKey, type ChannelActorProfileObservation, type ChannelConversationProfileObservation } from '@agentmux/core/connections'
 import { parseAgentMuxMessagePrefix, type AgentMuxMessagePrefix } from '@agentmux/core/agent-message-render'
-import type { ReactNode } from 'react'
+import { createContext, type ReactNode } from 'react'
 
 /**
  * 说话人的类别。**不是身份**——身份是 {@link ConversationSpeaker.id}。
@@ -69,8 +69,10 @@ export type ConversationSenderDetails = {
 /**
  * 把一个身份解析成「叫什么、画哪个 provider」。
  */
-export type DescribeSpeaker = (speaker: ConversationSpeaker, avatarSize?: number) => {
+export type DescribeSpeaker = (speaker: ConversationSpeaker, avatarSize?: number, attribution?: 'declared') => {
   name: string
+  /** A verified Mote display identity for the original record. */
+  identifiedMote?: true
   channelProfile?: ChannelActorProfileObservation
   channelProfileReadIssue?: string
   channelConversation?: ChannelConversationProfileObservation
@@ -81,6 +83,8 @@ export type DescribeSpeaker = (speaker: ConversationSpeaker, avatarSize?: number
   /** Invoked only when the reader explicitly opens this sender's details. */
   readDetails?: () => ConversationSenderDetails | undefined
 }
+
+export const ConversationSpeakerScope = createContext<{ sessionId: string; describeSpeaker: DescribeSpeaker } | undefined>(undefined)
 
 /**
  * 共同 speaker resolver：按真实 speaker.id 解析 Agent 资料，缺失时保留原 id 与未知说明，
