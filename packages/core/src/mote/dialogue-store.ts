@@ -17,7 +17,7 @@ type RetainedHandson = { actor: string; creationId: string; intent: MoteHandsonC
 const handsonTable = `CREATE TABLE IF NOT EXISTS handson_threads (sequence INTEGER PRIMARY KEY AUTOINCREMENT,
   mote_key TEXT NOT NULL, operation_id TEXT NOT NULL, actor TEXT NOT NULL, creation_id TEXT NOT NULL, intent TEXT NOT NULL,
   target_host TEXT, target_session TEXT, thread TEXT NOT NULL, UNIQUE(mote_key,operation_id));
-  CREATE INDEX IF NOT EXISTS handson_mote ON handson_threads(mote_key,sequence);
+  CREATE INDEX IF NOT EXISTS handson_visible_mote ON handson_threads(mote_key,sequence) WHERE json_extract(thread,'$.state') <> 'rejected';
   CREATE INDEX IF NOT EXISTS handson_agent ON handson_threads(target_host,target_session,sequence);`
 /** Original source relationships and bounded Agent statements. No current role, conversation transcript or task state is stored here. */
 export class MoteDialogueStore {
@@ -105,7 +105,7 @@ export class MoteDialogueStore {
     if (!db) return null
     try { return this.originalHandson(db, identity, operationId) } finally { db.close() }
   }
-  async admitHandson(identity: MoteDialogueIdentity, actor: string, intent: MoteHandsonCreate, creationId: string): Promise<RetainedHandson> {
+  async admitHandson(identity: MoteDialogueIdentity, actor: string, intent: MoteHandsonCreate, creationId: string, rejection: string | null): Promise<RetainedHandson> {
     const db = (await this.open(true))!
     try {
       db.exec(handsonTable)
@@ -115,10 +115,10 @@ export class MoteDialogueStore {
         if (prior.actor !== actor || !isDeepStrictEqual(prior.intent, intent)) throw new AgentMuxError('This Handson operation has another original intent or author.', 'MOTE_DIALOGUE_OPERATION_CONFLICT')
         db.exec('COMMIT'); return prior
       }
-      const inserted = db.prepare("INSERT INTO handson_threads(mote_key,operation_id,actor,creation_id,intent,thread) VALUES(?,?,?,?,?,'')")
+      const inserted = db.prepare("INSERT INTO handson_threads(mote_key,operation_id,actor,creation_id,intent,thread) VALUES(?,?,?,?,?,'{}')")
         .run(key(identity), intent.operationId, actor, creationId, JSON.stringify(intent))
       const thread: MoteHandsonThread = { sequence: Number(inserted.lastInsertRowid), target: intent.target, operationId: intent.operationId, title: intent.title,
-        project: intent.project, state: 'pending', address: null, agent: null, issue: null }
+        project: intent.project, state: rejection === null ? 'pending' : 'rejected', address: null, agent: null, issue: rejection }
       db.prepare('UPDATE handson_threads SET thread=? WHERE sequence=?').run(JSON.stringify(thread), thread.sequence)
       db.exec('COMMIT')
       return { actor, creationId, intent, thread }
@@ -134,7 +134,7 @@ export class MoteDialogueStore {
       const prior = source.thread
       if (observation.agent && prior.agent && !sameHandsonAgent(prior.agent, observation.agent))
         throw new AgentMuxError('The observation names another Agent. Keep the original Handson Thread and Session.', 'MOTE_DIALOGUE_SOURCE_CHANGED')
-      if (prior.state === 'ready') { db.exec('COMMIT'); return prior }
+      if (prior.state === 'ready' || prior.state === 'rejected') { db.exec('COMMIT'); return prior }
       const thread = parseMoteHandsonThread({ ...prior, ...observation, agent: observation.agent ?? prior.agent, address: observation.address ?? prior.address })
       db.prepare('UPDATE handson_threads SET target_host=?,target_session=?,thread=? WHERE sequence=?')
         .run(thread.agent?.hostId ?? null, thread.agent?.agentSessionId ?? null, JSON.stringify(thread), thread.sequence)
@@ -155,6 +155,7 @@ export class MoteDialogueStore {
         if (!identity) throw new AgentMuxError('The Handson Mote identity is unavailable.', 'MOTE_DIALOGUE_SOURCE_UNCONFIRMED')
         clauses.push('mote_key=?'); args.push(key(identity))
         if (query.operationId !== undefined) { clauses.push('operation_id=?'); args.push(query.operationId) }
+        else clauses.push("json_extract(thread,'$.state') <> 'rejected'")
       }
       if (query.before !== undefined) { clauses.push('sequence<?'); args.push(query.before) }
       const limit = query.limit ?? 50

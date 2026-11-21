@@ -15,7 +15,7 @@ export type MoteHandsonList = { target: MotePreferencesTarget; operationId?: str
 export type MoteHandsonOrigins = { agent: MoteHandsonAgent; before?: number; limit?: number }
 export type MoteHandsonThread = {
   sequence: number; target: MotePreferencesTarget; operationId: string; title: string; project: MoteHandsonProject
-  state: 'pending' | 'unconfirmed' | 'ready'; address: AgentMuxSpaceAddress | null; agent: MoteHandsonAgent | null; issue: string | null
+  state: 'pending' | 'unconfirmed' | 'link-pending' | 'ready' | 'rejected'; address: AgentMuxSpaceAddress | null; agent: MoteHandsonAgent | null; issue: string | null
 }
 export type MoteHandsonPage = { threads: MoteHandsonThread[]; next: number | null }
 export type MoteHandsonParamsMap = {
@@ -102,8 +102,10 @@ export function parseMoteHandsonThread(value: unknown): MoteHandsonThread {
   }
   const receiver = p.agent === null ? null : agent(p.agent, code)
   const state = p.state
-  if (state !== 'pending' && state !== 'unconfirmed' && state !== 'ready' || state === 'ready' && (!address || !receiver || p.issue !== null) ||
-    state === 'pending' && (address || receiver || p.issue !== null) || state === 'unconfirmed' && p.issue === null) return invalid(code)
+  if (state !== 'pending' && state !== 'unconfirmed' && state !== 'link-pending' && state !== 'ready' && state !== 'rejected' ||
+    (state === 'ready' || state === 'link-pending') && (!address || !receiver) ||
+    (state === 'pending' || state === 'rejected') && (address || receiver) ||
+    (state === 'ready' || state === 'pending') !== (p.issue === null)) return invalid(code)
   return { sequence: positive(p.sequence, code), target: parseMotePreferencesTarget(p.target, code), operationId: text(p.operationId, code), title: text(p.title, code),
     project: targetProject, state, address, agent: receiver, issue: p.issue === null ? null : text(p.issue, code, true) }
 }
@@ -122,7 +124,7 @@ export function parseMoteHandsonResult<M extends MoteHandsonMethod>(method: M, v
   let previous = request.before ?? Infinity
   for (const thread of threads) {
     if (thread.sequence >= previous || ('target' in request
-      ? !sameMotePreferencesTarget(request.target, thread.target) || request.operationId !== undefined && thread.operationId !== request.operationId
+      ? !sameMotePreferencesTarget(request.target, thread.target) || (request.operationId === undefined ? thread.state === 'rejected' : thread.operationId !== request.operationId)
       : !thread.agent || !sameHandsonAgent(request.agent, thread.agent))) return invalid(code)
     previous = thread.sequence
   }
