@@ -48,6 +48,11 @@
 .file-path-label > svg { flex:none; color:var(--text-3); }
 .file-path-label__parent { min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--text-3); }
 .file-path-label__name { flex:none; max-width:100%; overflow:hidden; text-overflow:ellipsis; font-weight:500; color:var(--text); }
+.file-path-label__name:has(> .file-name-text) { min-width:0; flex:0 1 auto; }
+.file-name-text { display:inline-flex; align-items:baseline; max-inline-size:100%; min-inline-size:0; vertical-align:bottom; }
+.file-name-text__body { min-inline-size:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.file-name-text__mark { flex:none; padding-inline:2px; border:1px solid var(--line-soft); border-radius:var(--radius-sm); color:var(--text-2); font:inherit; }
+.file-name-text__spoken { position:absolute; inline-size:1px; block-size:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .file-markdown-image { display:block; margin-block:var(--sp-6); }
 .file-markdown-image > img { display:block; max-width:100%; max-height:68vh; object-fit:contain; border-radius:var(--radius-sm); }
 .file-markdown-image__failure { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-3); padding:var(--sp-4); border:1px solid var(--line-soft); border-radius:var(--radius-sm); color:var(--text-2); font-size:var(--fs-meta); }

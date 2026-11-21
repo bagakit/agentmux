@@ -31,6 +31,7 @@ import { documentKey } from '../lib/workbench-tabs'
 import { fileNavigationSelection, useAppStore } from '../store'
 import { useWorkspaceResource } from '../hooks/useWorkspaceResource'
 import { ConfirmationDialog } from './ConfirmationDialog'
+import { FileNameText } from './FileNameText'
 import * as DropdownMenu from './HoverDropdownMenu'
 import { projectFileExplorerRows } from './file-tree/file-explorer-visibility'
 import {
@@ -357,7 +358,7 @@ function FileTreeRow({
               if (canRename && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) onRename()
             }}
           >
-            {node.name}
+            <FileNameText name={node.name} />
           </button>
         )}
         {dirty ? <ThemeStatusDirtyIcon size={6} className="tree-row__dirty" role="img" aria-hidden="false" aria-label="Unsaved changes" /> : null}

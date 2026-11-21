@@ -109,6 +109,7 @@ import {
 import type { SessionSnapshot } from '../../../shared/contracts'
 import { workbenchTabDisplayName } from '../lib/workbench-tab-presentation'
 import { useNoteFileName } from '../lib/note-source-name'
+import { FileNameText } from './FileNameText'
 import {
   activeWorkbenchSurface,
   documentKey,
@@ -456,7 +457,10 @@ function SortableWorkbenchTab({
               }}
             />
           ) : (
-            <span className="workbench-tab__label">{displayName}</span>
+            <span className="workbench-tab__label">
+              {surface.kind === 'file' && displayName === surface.path.split('/').at(-1)
+                ? <FileNameText name={displayName} /> : displayName}
+            </span>
           )}
           {session?.kind === 'agent' ? <AgentWorkModeBadge source={session} hosts={config?.hosts} embedded /> : null}
           {dirty ? <ThemeStatusDirtyIcon size={6} className="workbench-tab__dirty" role="img" aria-hidden="false" aria-label="Unsaved" /> : null}
